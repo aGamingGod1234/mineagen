@@ -6,7 +6,7 @@ import { isTrustedFrozenData } from './diagnostic-sanitizer.mjs';
 const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
 const COORDINATE_FIELDS = ['x', 'y', 'z'];
 
-/** Converts one validated protocol-v2 observation into the narrow ArenaScript fact shape. */
+/** Converts one validated protocol-v2 observation into the coordinator's fact shape. */
 export function adaptObservation(value) {
 	const source = ownDataRecord(value, 'wire observation');
 	if (source.ready === false) return { ...emptyFacts(source.status === 'PLAYER_DEAD'), ready: false, ...(source.deathScreen === undefined ? {} : { deathScreen: extensionValue(source.deathScreen, 'deathScreen') }), status: optionalIdentifier(source.status, 'wire observation.status') ?? 'unavailable' };

@@ -43,6 +43,7 @@ import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
 import net.minecraft.world.entity.projectile.Projectile;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.ClipContext;
@@ -1410,7 +1411,11 @@ final class ReflexActions {
 		static final int START_TICKS = 10;
 		/** Facing within this of the chosen look counts as there; the use key goes down only then. */
 		static final float AIM_TOLERANCE_DEGREES = 2.0F;
+		/** Seen chewing with this little left on the last tick, a stack that then shrinks was eaten. */
+		static final int LAST_BITE_TICKS = 2;
 		private int slot = -2;
+		private int food;
+		private int chewTicksLeft = Integer.MAX_VALUE;
 		private InteractionHand hand;
 		private String item;
 		private int count;
@@ -1434,49 +1439,59 @@ final class ReflexActions {
 				item = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
 				count = stack.getCount();
 				// Use goes to what the crosshair is on before the food (a table opens, a villager trades), so turn from it first.
-				float[] clear = clearLook(player);
+				float[] clear = clearLook(player, hand, stack);
 				lookYaw = clear[0];
 				lookPitch = clear[1];
-				facing = useTarget(player, player.getYRot(), player.getXRot());
+				facing = useTarget(player, player.getYRot(), player.getXRot(), hand, stack);
+				food = player.getFoodData().getFoodLevel();
 			}
 			ItemStack now = hand == InteractionHand.OFF_HAND ? player.getOffhandItem() : player.getInventory().getItem(slot);
 			if (now.isEmpty() || !item.equals(BuiltInRegistries.ITEM.getKey(now.getItem()).toString()) || now.getCount() < count) {
-				return Step.done("ate " + item);
+				return ate(food, player.getFoodData().getFoodLevel(), chewTicksLeft) ? Step.done("ate " + item)
+						: Step.failed(item + " left the hand but was not eaten");
 			}
+			food = player.getFoodData().getFoodLevel();
+			chewTicksLeft = player.isUsingItem() && player.getUsedItemHand() == hand ? player.getUseItemRemainingTicks() : Integer.MAX_VALUE;
 			float yaw = AgentInputStates.turnYaw(player.getYRot(), lookYaw);
 			float pitch = AgentInputStates.turnPitch(player.getXRot(), lookPitch);
 			boolean aimed = Math.abs(AgentInputStates.shortestAngleDelta(player.getYRot(), lookYaw)) <= AIM_TOLERANCE_DEGREES
 					&& Math.abs(player.getXRot() - lookPitch) <= AIM_TOLERANCE_DEGREES;
 			if (aimed && !player.isUsingItem() && ++heldTicks > START_TICKS) {
-				String target = useTarget(player, player.getYRot(), player.getXRot());
+				String target = useTarget(player, player.getYRot(), player.getXRot(), hand, now);
 				return Step.failed("could not start eating " + item + (target != null ? "; use goes to the " + target
 						: facing != null ? "; turned from the " + facing + " and still could not" : ""));
 			}
-			input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, false, aimed,
+			// One press plants a berry or carrot, so it never goes down on such ground: the body may have drifted since it chose its look.
+			boolean press = aimed && (player.isUsingItem() || !plants(player, crosshairBlock(player, yaw, pitch), hand, now));
+			if (aimed && !press) {
+				float[] clear = clearLook(player, hand, now);
+				lookYaw = clear[0];
+				lookPitch = clear[1];
+			}
+			input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, false, press,
 					yaw, pitch, slot, hand));
-			return Step.running((aimed ? "eating " : "turning to eat ") + item);
+			return Step.running((press ? "eating " : "turning to eat ") + item);
 		}
 
 		/** The current look if use reaches nothing that answers it, else the first clear one of up, down, then around. */
-		static float[] clearLook(ServerPlayer player) {
+		static float[] clearLook(ServerPlayer player, InteractionHand hand, ItemStack stack) {
 			float yaw = player.getYRot();
 			float pitch = player.getXRot();
-			if (useTarget(player, yaw, pitch) == null) return new float[] {yaw, pitch};
+			if (useTarget(player, yaw, pitch, hand, stack) == null) return new float[] {yaw, pitch};
 			float[][] candidates = {{yaw, -90.0F}, {yaw, 90.0F}, {yaw + 90.0F, 0.0F}, {yaw - 90.0F, 0.0F}, {yaw + 180.0F, 0.0F},
 					{yaw + 90.0F, -45.0F}, {yaw - 90.0F, -45.0F}, {yaw + 180.0F, -45.0F}};
 			for (float[] candidate : candidates) {
 				float candidateYaw = Mth.wrapDegrees(candidate[0]);
-				if (useTarget(player, candidateYaw, candidate[1]) == null) return new float[] {candidateYaw, candidate[1]};
+				if (useTarget(player, candidateYaw, candidate[1], hand, stack) == null) return new float[] {candidateYaw, candidate[1]};
 			}
 			return new float[] {yaw, pitch};
 		}
 
 		/** What a use press at this look would act on instead of eating, or null. */
-		static String useTarget(ServerPlayer player, float yaw, float pitch) {
+		static String useTarget(ServerPlayer player, float yaw, float pitch, InteractionHand hand, ItemStack stack) {
 			Vec3 eye = player.getEyePosition();
 			Vec3 direction = Vec3.directionFromRotation(pitch, yaw);
-			Vec3 blockEnd = eye.add(direction.scale(player.blockInteractionRange()));
-			BlockHitResult block = player.level().clip(new ClipContext(eye, blockEnd, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+			BlockHitResult block = crosshairBlock(player, yaw, pitch);
 			double blockDistance = block.getType() == HitResult.Type.MISS ? Double.MAX_VALUE : block.getLocation().distanceTo(eye);
 			Vec3 entityEnd = eye.add(direction.scale(Math.min(player.entityInteractionRange(), blockDistance)));
 			for (Entity entity : player.level().getEntities(player, new AABB(eye, entityEnd).inflate(1.0D),
@@ -1486,7 +1501,28 @@ final class ReflexActions {
 			}
 			if (block.getType() == HitResult.Type.MISS) return null;
 			BlockState state = player.level().getBlockState(block.getBlockPos());
-			return answersUse(player.level(), block.getBlockPos(), state) ? BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath() : null;
+			return answersUse(player.level(), block.getBlockPos(), state) || plants(player, block, hand, stack)
+					? BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath() : null;
+		}
+
+		private static BlockHitResult crosshairBlock(ServerPlayer player, float yaw, float pitch) {
+			Vec3 eye = player.getEyePosition();
+			Vec3 end = eye.add(Vec3.directionFromRotation(pitch, yaw).scale(player.blockInteractionRange()));
+			return player.level().clip(new ClipContext(eye, end, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+		}
+
+		/** Whether a use press on this block plants the food (berries, carrots, potatoes) instead of eating it. */
+		static boolean plants(ServerPlayer player, BlockHitResult hit, InteractionHand hand, ItemStack stack) {
+			if (hit.getType() == HitResult.Type.MISS || !(stack.getItem() instanceof BlockItem crop)) return false;
+			BlockPlaceContext context = new BlockPlaceContext(player, hand, stack, hit);
+			if (!context.canPlace()) return false;
+			BlockState planted = crop.getBlock().getStateForPlacement(context);
+			return planted != null && planted.canSurvive(player.level(), context.getClickedPos());
+		}
+
+		/** A stack that shrank was eaten only if hunger rose with it, or the body was on its last bite; else it was planted, dropped or moved. */
+		static boolean ate(int foodBefore, int foodNow, int chewTicksLeft) {
+			return foodNow > foodBefore || chewTicksLeft <= LAST_BITE_TICKS;
 		}
 
 		/** Blocks whose use acts before the held food: menus, block entities, doors and switches, beds, a composter. */

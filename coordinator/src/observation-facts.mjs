@@ -1,5 +1,5 @@
 // Observation facts: wake trigger classification, movement and knockback sampling, resource memory and hazard contact.
-import { boundedResourceSightings, isDiscoveryBlock, resourceBlockFact } from './resource-sightings.mjs';
+import { isDiscoveryBlock } from './resource-sightings.mjs';
 import { hasHeardSection } from './model-fact-encoding.mjs';
 import { createHash } from 'node:crypto';
 import { ownSighting } from './search-coverage.mjs';
@@ -7,7 +7,7 @@ import { retainedDangerFooting } from './danger-steer-coalescer.mjs';
 import { carryNativeWakeEvents } from './native-wake-events.mjs';
 import { DRAGON_PERCHED_TRIGGER } from './dragon-fight-facts.mjs';
 import { getSwitch } from './switches.mjs';
-// Never held for a running action nor waived by a program's reassessWhen (see classifyObservationTrigger).
+// Never held for a running action (see classifyObservationTrigger).
 export const DIMENSION_CHANGED_TRIGGER = 'dimension_changed';
 // A seen lava flow due at the body within seconds (player.lavaFlow): the last moment a reply can still move it out.
 export const LAVA_FLOW_TRIGGER = 'lava_flow';
@@ -247,7 +247,7 @@ export function classifyObservationTrigger(payload, observation, signals = null)
 	if (changedFacts.includes('heard') && heardLavaNear(observation)) return { attention: true, priority: 'ordinary', trigger: LAVA_HEARD_TRIGGER };
 	if (changedFacts.includes('sighted')) return { attention: true, priority: 'ordinary', trigger: 'structure_sighted' };
 	if (changedFacts.includes('furnaces')) return { attention: true, priority: 'ordinary', trigger: 'furnace_ready' };
-	if (signals?.resourceDiscovery === true) return { attention: true, priority: 'ordinary', trigger: 'resource_discovery', ...(signals.resourceSightings?.length ? { resourceSightings: signals.resourceSightings } : {}) };
+	if (signals?.resourceDiscovery === true) return { attention: true, priority: 'ordinary', trigger: 'resource_discovery' };
 	// sampleOnly: the sample was published only for the drop ahead; it is stored for orders and watchers, never a turn.
 	if (!attention) return { attention: false, priority: 'ordinary', trigger: 'observation', ...(sampleOnly ? { sampleOnly: true } : {}) };
 	return { attention: true, priority: 'ordinary', trigger: 'attention' };
@@ -378,22 +378,16 @@ export function settleOwnBreak(state, actionId, succeeded, endedAtEpochMs, evide
 export function rememberResources(state, observation, record = {}, ownDiscard = null) {
 	const observedAt = Number.isSafeInteger(observation?.observedAtEpochMs) ? observation.observedAtEpochMs : null;
 	const confirmed = (state.brokenBlocks ?? []).filter(broken => broken.at !== null && observedAt !== null && observedAt >= broken.at);
-	state.resourceSightings = [];
+	let discovery = false;
 	for (const candidate of observedResourceCandidates(observation, record)) {
 		if (state.resources.has(candidate.key)) continue;
 		const suppressed = !candidate.item && confirmed.some(broken => broken.revealed.has(candidate.key))
-			|| candidate.item && ownDiscard?.has(candidate.fact.itemId) === true;
+			|| candidate.item && ownDiscard?.has(candidate.itemId) === true;
 		state.resources.add(candidate.key);
-		if (!suppressed) state.resourceSightings.push({
-			...(observedAt === null ? {} : { observedAtEpochMs: observedAt }),
-			...(observation?.world?.dimension === undefined ? {} : { dimension: observation.world.dimension }),
-			[candidate.item ? 'item' : 'block']: candidate.fact,
-		});
+		if (!suppressed) discovery = true;
 	}
 	state.brokenBlocks = (state.brokenBlocks ?? []).filter(broken => !confirmed.includes(broken));
 	while (state.resources.size > MAX_NATIVE_RESOURCE_MEMORY) state.resources.delete(state.resources.values().next().value);
-	const discovery = state.resourceSightings.length > 0;
-	state.resourceSightings = boundedResourceSightings(record, state.resourceSightings);
 	return discovery;
 }
 
@@ -405,11 +399,11 @@ function observedResourceCandidates(observation, record) {
 	const candidates = [];
 	for (const block of [...(observation?.blocks ?? []), ...(observation?.landmarks ?? [])]) {
 		if (!isDiscoveryBlock(block, record)) continue;
-		candidates.push({ key: `${block.x},${block.y},${block.z}:${block.blockId}`, item: false, fact: resourceBlockFact(block) });
+		candidates.push({ key: `${block.x},${block.y},${block.z}:${block.blockId}`, item: false });
 	}
 	for (const item of observation?.items ?? []) {
 		if (typeof item?.stableId !== 'string' || typeof item?.itemId !== 'string') continue;
-		candidates.push({ key: `item:${item.stableId}:${item.itemId}`, item: true, fact: { stableId: item.stableId, itemId: item.itemId, x: item.x, y: item.y, z: item.z } });
+		candidates.push({ key: `item:${item.stableId}:${item.itemId}`, item: true, itemId: item.itemId });
 	}
 	return candidates;
 }
@@ -449,9 +443,7 @@ export function isSurvivalReissueTool(tool) {
 
 export function dangerWakeTrigger(request) {
 	const event = request?.nativeEvent;
-	return event?.event === 'program_attention'
-		? event.status?.decision?.trigger ?? event.trigger ?? request?.trigger
-		: event?.trigger ?? request?.trigger;
+	return event?.trigger ?? request?.trigger;
 }
 
 export function dangerWakeRank(request) {
@@ -487,9 +479,7 @@ export function mergePlannerRequest(previous, next) {
 			mergedEvents: merged.nativeEvent.mergedEvents, trigger: previous.nativeEvent.trigger ?? previous.trigger } };
 	}
 	if (previous.dangerWake === true) merged.dangerWake = true;
-	const sightings = mergeResourceSightings(...[previous.nativeEvent, next.nativeEvent].flatMap(event =>
-		[event?.resourceSightings, event?.status?.decision?.resourceSightings, event?.result?.resourceSightings]));
-	return sightings.length === 0 ? merged : { ...merged, nativeEvent: { ...merged.nativeEvent, resourceSightings: sightings } };
+	return merged;
 }
 
 function mergePlannerRequestFacts(previous, next) {
@@ -513,18 +503,6 @@ function mergePlannerRequestFacts(previous, next) {
 		dangerSummary = Object.keys(rest).length === 0 ? undefined : rest;
 	}
 	const mergedDanger = dangerSummary === undefined ? {} : { dangerSummary };
-	// A program that ended (or asked for a decision) while the model was still in a turn must not be replaced by the
-	// plain observation that followed: the model would wake without the program's result and have to ask for it.
-	const programEvent = previous.nativeEvent?.event;
-	if (['program_ended', 'program_attention', 'program_handoff_rejected'].includes(programEvent) && next.nativeEvent?.event === 'observation'
-			&& next.nativeEvent.conversationOnly !== true && previous.goalRevision === next.goalRevision) {
-		const { programId, status, result } = previous.nativeEvent;
-		const program = { ...(programId === undefined ? {} : { programId }), ...(status === undefined ? {} : { status }), ...(result === undefined ? {} : { result }) };
-		// Danger leads the wake (its own event and trigger) but still carries the program's result or decision handle.
-		if (next.priority === 'urgent') return { ...next, ...mergedDanger, priority, trigger: winner.trigger, nativeEvent: { ...next.nativeEvent, ...program } };
-		return { ...next, ...mergedDanger, priority, trigger: winner.trigger, nativeEvent: { ...previous.nativeEvent, observation: next.nativeEvent.observation ?? previous.nativeEvent.observation,
-			...(next.eventSequence === undefined ? {} : { eventSequence: next.eventSequence }) } };
-	}
 	// The newest facts ride under the kept trigger, so queued danger keeps its danger instruction; a crossing in those
 	// facts stays a pending assessment for the next wake (see dynamic-main.mjs #pendingAssessment).
 	const keptTrigger = previous.nativeEvent?.trigger ?? winner.trigger;
@@ -650,11 +628,6 @@ export function lavaFlowLine(observation) {
 	const step = safe !== null ? `step out of its path to ${safe.join()}` : falls ? 'step out from under it' : 'step out of its path';
 	return `Live Minecraft event: seen lava from ${flow.from.join()} reaches your cell ${flow.at.join()} in ~${flow.inS}s; lava kills ~2.5 s after contact. `
 		+ `Before then: ${step}, dam its inflow ${inflow.join()} with a block, or arm lava_flowing -> leave_lava/place_block, faster than a reply.`;
-}
-
-function mergeResourceSightings(...groups) {
-	// Goal relevance was established at discovery; coalescing only enforces the carrier bounds.
-	return boundedResourceSightings(null, ...groups);
 }
 // Urgent facts that wake an agent with no task: the body is still the model's to defend.
 export const NO_TASK_WAKE_TRIGGERS = new Set(['damage', 'threat', 'lava', LAVA_FLOW_TRIGGER, 'fire', 'suffocation', 'drowning', 'fall', 'low_health', 'low_health_food', 'cloud', 'projectile']);

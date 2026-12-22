@@ -431,7 +431,11 @@ public final class ServerDigController implements ServerController {
 	/** Stands still until the promised drop is in the bag, then hands back the dig's own end. */
 	private TickResult takePromised(ServerPlayer player) {
 		throwForDropInReach(player);
-		if (++heldTicks < HOLD_TICKS && promisedNear(player)) return TickResult.running(progress(player));
+		if (++heldTicks < HOLD_TICKS && promisedNear(player)) {
+			leanToPromised(player);
+			return TickResult.running(progress(player));
+		}
+		releaseInput();
 		TickResult end = heldEnd;
 		heldEnd = null;
 		roomOwed.clear();
@@ -440,8 +444,37 @@ public final class ServerDigController implements ServerController {
 	}
 
 	private boolean promisedNear(ServerPlayer player) {
-		return !player.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, player.getBoundingBox().inflate(1.5D, 1.0D, 1.5D),
-				item -> item.isAlive() && (roomOwed.contains(itemId(item.getItem())) || roomMadeFor.contains(item.getUUID()))).isEmpty();
+		return !promised(player, 1.5D, 1.0D).isEmpty();
+	}
+
+	private List<net.minecraft.world.entity.item.ItemEntity> promised(ServerPlayer player, double wide, double high) {
+		return player.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, player.getBoundingBox().inflate(wide, high, wide),
+				item -> item.isAlive() && (roomOwed.contains(itemId(item.getItem())) || roomMadeFor.contains(item.getUUID())));
+	}
+
+	/** How far from the middle of its block the body steps for a drop just out of reach: its whole width stays on that block. */
+	static final double LEAN = 0.2D;
+
+	/** A drop can roll just past the body's reach: step toward it, crouched and only within the block the body stands on. */
+	private void leanToPromised(ServerPlayer player) {
+		if (!promised(player, 1.0D, 0.5D).isEmpty() || !player.onGround()) {
+			if (lease != null) hold(player, 0.0F, false, false, player.getYRot(), player.getXRot());
+			return;
+		}
+		var drop = promised(player, 1.5D, 1.0D).getFirst();
+		BlockPos at = player.blockPosition();
+		double dx = leanTarget(drop.getX(), at.getX()) - player.getX(), dz = leanTarget(drop.getZ(), at.getZ()) - player.getZ();
+		boolean there = Math.hypot(dx, dz) < 0.05D;
+		float yaw = there ? player.getYRot() : (float) Math.toDegrees(Math.atan2(-dx, dz));
+		float turned = AgentInputStates.turnYaw(player.getYRot(), yaw);
+		boolean facing = Math.abs(AgentInputStates.shortestAngleDelta(turned, yaw)) < 20.0F;
+		applyInput(player, facing && !there ? 1.0F : 0.0F, false, true, false, turned, AgentInputStates.turnPitch(player.getXRot(), 30.0F),
+				player.getInventory().getSelectedSlot());
+	}
+
+	/** On one axis, the nearest place to the drop the body may step to inside {@code block}. */
+	static double leanTarget(double drop, int block) {
+		return Math.clamp(drop, block + 0.5D - LEAN, block + 0.5D + LEAN);
 	}
 
 	private TickResult digTick(ServerPlayer player, long nowEpochMs) {

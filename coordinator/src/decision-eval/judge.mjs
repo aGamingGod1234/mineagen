@@ -76,8 +76,8 @@ function relabel(value, labels, depth = 0) {
 	return value;
 }
 
-// The answer's own arguments are behaviour, not display metadata: a program or sequence whose tail is cut off reads the
-// same as a different program. Accepted calls are already bounded by the production normalizer (program source, sequence
+// The answer's own arguments are behaviour, not display metadata: a sequence whose tail is cut off reads the
+// same as a different one. Accepted calls are already bounded by the production normalizer (sequence
 // length), so they are projected whole. Only entity ids and provider names are replaced; path and control-character
 // blinding would rewrite code literals and newlines, so it is not applied here.
 function projectArgs(value, labels) {

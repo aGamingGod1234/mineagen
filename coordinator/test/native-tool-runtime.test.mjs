@@ -11,7 +11,6 @@ import { decodeModelFacts } from '../src/model-fact-encoding.mjs';
 import { validWhenFor } from '../src/failure-schema.mjs';
 import { ModelNotebook } from '../src/model-notebook.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
-import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 
 function record(overrides = {}) {
 	const fields = {
@@ -41,18 +40,6 @@ function checkedActionDuration(result) {
 function checkedSequenceDurations(result) {
  return { ...result, results: result.results.map(checkedActionDuration) };
 }
-
-test('native program compilation rejects all static errors before any body dispatch', async () => {
-	const sent = [];
-	const runtime = new NativeToolRuntime({ bridge: { send: async (...args) => sent.push(args) } });
-	runtime.updateObservation(record(), { player: { health: 20 }, blocks: [], entities: [], items: [] }, { eventSequence: 1 });
-	await assert.rejects(runtime.execute(nativeCall({ kind: 'run_program', source: 'const bad=`text`; await player.mine({x:1,y:64,z:1,expectedBlockId:"minecraft:stone",wrong:true});' }), record()), error => {
-		assert.deepEqual(error.diagnostics.map(({code}) => code), ['UNSUPPORTED_SYNTAX', 'UNKNOWN_FIELD', 'MISSING_UNHANDLED_POLICY']);
-		return true;
-	});
-	assert.deepEqual(sent, []);
-	await runtime.dispose('agent-a', 'test_complete');
-});
 
 for (const kind of ['action', 'finish']) {
 	test(`cancelling ${kind} settles before its bridge publication`, async () => {
@@ -1643,7 +1630,7 @@ test('howto answers from the latest observed inventory and known stations withou
 	assert.deepEqual(sent, []);
 });
 
-test('native memory operations share the program helper contract and model provenance', async () => {
+test('native memory operations carry the notebook contract and model provenance', async () => {
 	const calls = [];
 	const runtime = new NativeToolRuntime({ bridge: { send: async () => {} }, memoryOperation: async (current, operation) => { calls.push({ current, operation }); return { state: 'SUCCEEDED', reasonCode: 'MEMORY_QUERIED' }; } });
 	await runtime.execute(nativeCall({ kind: 'query_memory', memoryKind: 'receipts', offset: 64, limit: 32 }), record());
@@ -1677,7 +1664,7 @@ test('the dispatch chain is traced per call: journal, bridge send and the Java a
 	for (const event of ['native_tool_dispatch_started', 'native_tool_journal_written', 'native_tool_command_sent']) assert.equal(by(event).callId, 'call-new', event);
 	assert.ok(by('native_tool_journal_written').journalMs >= 0);
 	assert.ok(by('native_tool_command_sent').sendMs >= 0 && by('native_tool_command_sent').dispatchMs >= by('native_tool_command_sent').sendMs);
-	// The sent row names the observation the command was chosen on, its program and its explicit issuer (C17).
+	// The sent row names the observation the command was chosen on, its program id and its explicit issuer (C17).
 	assert.equal(by('native_tool_command_sent').eventSequence, 1);
 	assert.equal(by('native_tool_command_sent').programId, sent[0][2].provenance.programId);
 	assert.equal(by('native_tool_command_sent').issuer, 'model');
@@ -1787,7 +1774,7 @@ test('focused visible target retains its delivered causal baseline for exact bod
 	runtime.onActionResult(record(), { actionId: handle.actionId, state: 'FAILED', reasonCode: 'TARGET_NOT_VISIBLE' });
 });
 
-test('newly observed visible targets replace stale focused baselines for direct and program actions', async () => {
+test('newly observed visible targets replace stale focused baselines for direct actions', async () => {
 	const sent = [];
 	const targetId = '24f7bbba-c3a7-41e7-831b-bec7291dbb23';
 	let runtime;
@@ -1802,133 +1789,6 @@ test('newly observed visible targets replace stale focused baselines for direct 
 		await runtime.execute(nativeCall({ kind: 'action', actionType: 'attack', arguments: { targetId, timeoutMs: 1000 } }), record());
 		assert.equal(sent.at(-1)[2].provenance.eventSequence, identity === 'uuid' ? 5000 : 5001);
 	}
-	await runtime.execute(nativeCall({ kind: 'run_program', source: `program.onUnhandledAttention("continue_and_notify"); await player.attack({ targetId: "${targetId}", timeoutMs: 1000 });` }), record());
-	assert.equal(sent.at(-1)[2].provenance.eventSequence, 5001);
-});
-
-test('native programs preserve selected authorship and refresh before a dependent command', async () => {
-	const notebook = new ModelNotebook();
-	const sent = [];
-	let sequence = 1;
-	const observation = { world: { worldId: 'world-a' }, player: { x: 0, y: 64, z: 0, health: 20 }, blocks: [], entities: [], items: [], inventory: { items: [], tagCounts: {} } };
-	let runtime;
-	runtime = new NativeToolRuntime({ notebook, bridge: { send: async (...args) => {
-		validateProtocolV2Payload(args[0], args[2]);
-		sent.push(args);
-		if (args[0] === 'action_command') queueMicrotask(() => runtime.onActionResult(record(), { actionId: args[2].actionId, state: 'SUCCEEDED', reasonCode: '', executionStarted: true }));
-	} }, requestObservation: async () => ({ observation, eventSequence: ++sequence }) });
-	runtime.updateObservation(record(), observation, { eventSequence: sequence });
-	const result = await runtime.execute(nativeCall({ kind: 'run_program', source: 'program.onUnhandledAttention("continue_and_notify"); await world.remember({ key: "intent", text: "I chose two waits." }); await player.wait(2); await player.wait(3);', maxActions: 4, timeoutMs: 5000 }), record());
-	assert.equal(result.reasonCode, 'PROGRAM_EXHAUSTED');
-	assert.deepEqual(sent.map(([, , payload]) => payload.arguments.durationMs), [2, 3]);
-	assert.deepEqual(sent.map(([, , payload]) => payload.provenance.eventSequence), [1, 2]);
-	assert.ok(sent.every(([, , payload]) => payload.provenance.model === record().model && payload.provenance.reasoningEffort === record().reasoningEffort && payload.provenance.serviceTier === record().serviceTier));
-	assert.match(sent[0][2].provenance.programId, /^native-program-/);
-	assert.match(result.receipts[0].bodyActionId, /^native:/);
-	assert.equal((await notebook.query('agent-a', { worldId: 'world-a', kind: 'notes' })).entries[0].provenance.programId, sent[0][2].provenance.programId);
-});
-
-test('saved programs use an exact notebook key in the current world', async () => {
-	const notebook = new ModelNotebook();
-	const runtime = new NativeToolRuntime({ notebook, bridge: { send: async () => {} } });
-	runtime.updateObservation(record(), { world: { worldId: 'world-a' }, player: { health: 20 }, entities: [], blocks: [], items: [], inventory: { items: [] } }, { eventSequence: 1 });
-	await runtime.execute(nativeCall({ kind: 'notebook', key: 'routine-other', text: 'program.onUnhandledAttention("continue_and_notify"); program.finish("wrong");' }), record());
-	await assert.rejects(runtime.execute(nativeCall({ kind: 'run_program', noteKey: 'routine' }), record()), { code: 'PROGRAM_NOTE_NOT_FOUND' });
-	await runtime.execute(nativeCall({ kind: 'notebook', key: 'routine', text: 'program.onUnhandledAttention("continue_and_notify"); program.finish("saved");' }), record());
-	assert.equal((await runtime.execute(nativeCall({ kind: 'run_program', noteKey: 'routine' }), record())).reasonCode, 'PROGRAM_FINISH_REQUESTED');
-	runtime.updateObservation(record(), { world: { worldId: 'world-b' }, player: { health: 20 } }, { eventSequence: 2 });
-	await assert.rejects(runtime.execute(nativeCall({ kind: 'run_program', noteKey: 'routine' }), record()), { code: 'PROGRAM_NOTE_NOT_FOUND' });
-});
-
-test('saved program lookup paginates fuzzy note matches until the exact key is found', async () => {
-	const queries = [];
-	const source = 'program.onUnhandledAttention("continue_and_notify"); program.finish("paged");';
-	const runtime = new NativeToolRuntime({ bridge: { send: async () => {} }, memoryOperation: async (_record, operation) => {
-		queries.push(operation.arguments);
-		if (operation.arguments.offset === 0) return { entries: Array.from({ length: 64 }, (_, index) => ({ key: `routine-${index}`, text: source })), nextOffset: 64 };
-		return { entries: [{ key: 'routine', text: source }], nextOffset: null };
-	} });
-	runtime.updateObservation(record(), { world: { worldId: 'world-a' }, player: { health: 20 }, entities: [], blocks: [], items: [], inventory: { items: [] } }, { eventSequence: 1 });
-	const result = await runtime.execute(nativeCall({ kind: 'run_program', noteKey: 'routine' }), record());
-	assert.equal(result.reasonCode, 'PROGRAM_FINISH_REQUESTED');
-	assert.deepEqual(queries.map(({ kind, text, offset, limit }) => ({ kind, text, offset, limit })), [
-		{ kind: 'notes', text: 'routine', offset: 0, limit: 64 },
-		{ kind: 'notes', text: 'routine', offset: 64, limit: 64 },
-	]);
-});
-
-test('saved program lookup stops paging after its lifecycle is cancelled', async () => {
-	let runtime;
-	let queries = 0;
-	runtime = new NativeToolRuntime({ bridge: { send: async () => {} }, memoryOperation: async () => {
-		queries += 1;
-		await runtime.dispose('agent-a', 'goal_changed');
-		return { entries: [], nextOffset: 64 };
-	} });
-	runtime.updateObservation(record(), { world: { worldId: 'world-a' }, player: { health: 20 }, entities: [], blocks: [], items: [], inventory: { items: [] } }, { eventSequence: 1 });
-	await assert.rejects(runtime.execute(nativeCall({ kind: 'run_program', noteKey: 'routine' }), record()), { code: 'NATIVE_PROGRAM_CANCELLED' });
-	assert.equal(queries, 1, 'cancellation prevents another paginated lookup');
-});
-
-test('native programs inspect a raw page, use its facts in an action, and request finish', async () => {
-	const sent = [], queries = [];
-	let sequence = 1;
-	const observation = { player: { x: 0, y: 64, z: 0, health: 20 }, inventory: { items: [] } };
-	let runtime;
-	runtime = new NativeToolRuntime({ bridge: { send: async (...args) => {
-		sent.push(args);
-		if (args[0] === 'action_command') queueMicrotask(() => runtime.onActionResult(record(), { actionId: args[2].actionId, state: 'SUCCEEDED', reasonCode: 'MENU_CLOSED' }));
-	} }, inspectObservation: async (_record, query) => {
-		queries.push(query);
-		return { section: 'menu', eventSequence: 1, menu: { menuId: 'minecraft:generic_9x3', containerId: 3, stateId: 9 } };
-	}, requestObservation: async () => ({ observation, eventSequence: ++sequence }) });
-	runtime.updateObservation(record(), observation, { eventSequence: sequence });
-	const result = await runtime.execute(nativeCall({ kind: 'run_program', source: `
-		program.onUnhandledAttention("continue_and_notify");
-		const page = await world.inspect({ section: "menu" });
-		await player.menuClose({ menuId: page.menu.menuId, containerId: page.menu.containerId, stateId: page.menu.stateId });
-		program.finish("Container closed");
-	` }), record());
-	assert.equal(queries.length, 1);
-	assert.equal(queries[0].section, 'menu');
-	assert.equal(sent.length, 1);
-	assert.equal(sent[0][0], 'action_command');
-	assert.deepEqual(sent[0][2].arguments, { menuId: 'minecraft:generic_9x3', containerId: 3, stateId: 9 });
-	assert.equal(result.reasonCode, 'PROGRAM_FINISH_REQUESTED');
-	assert.equal(result.finishRequested, true);
-	assert.equal(result.actions, 1);
-	assert.equal(result.receipts[0].state, 'SUCCEEDED');
-});
-
-for (const failureMode of ['result', 'throw']) {
-	test(`native program inspection preserves ${failureMode} failure for the authored branch`, async () => {
-		const runtime = new NativeToolRuntime({ bridge: { send: async () => assert.fail('failed inspection dispatched an action') }, inspectObservation: async () => {
-			if (failureMode === 'throw') throw Object.assign(new Error('Inspection expired'), { code: 'INSPECTION_EXPIRED' });
-			return { state: 'FAILED', reasonCode: 'INSPECTION_EXPIRED' };
-		} });
-		runtime.updateObservation(record(), { player: { health: 20 } }, { eventSequence: 1 });
-		const result = await runtime.execute(nativeCall({ kind: 'run_program', source: 'program.onUnhandledAttention("continue_and_notify"); const page = await world.inspect({ section: "menu" }); if (page.state === "FAILED" && page.reasonCode === "INSPECTION_EXPIRED") { program.finish("Inspection expired"); } else { await player.wait(1); }' }), record());
-		assert.equal(result.reasonCode, 'PROGRAM_FINISH_REQUESTED');
-		assert.equal(result.actions, 0);
-	});
-}
-
-test('native program cancellation fences its next step and disposal releases its body', async () => {
-	const sent = [];
-	let runtime;
-	runtime = new NativeToolRuntime({ bridge: { send: async (...args) => {
-		sent.push(args);
-		if (args[0] === 'action_cancel') queueMicrotask(() => runtime.onActionResult(record(), { actionId: args[2].actionId, goalRevision: 3, state: 'CANCELLED', reasonCode: 'ACTION_CANCELLED' }));
-	} } });
-	runtime.updateObservation(record(), { player: { x: 0, y: 64, z: 0, health: 20 }, inventory: { items: [] } }, { eventSequence: 1 });
-	const pending = runtime.execute(nativeCall({ kind: 'run_program', source: 'program.onUnhandledAttention("pause_and_notify"); await player.wait(100); await player.wait(3);' }), record());
-	await Promise.resolve();
-	await assert.rejects(runtime.execute(nativeCall({ kind: 'start_action', actionType: 'wait', arguments: { durationMs: 1 } }), record()), { code: 'NATIVE_PROGRAM_IN_PROGRESS' });
-	await runtime.dispose('agent-a', 'goal_changed');
-	const result = await pending;
-	assert.notEqual(result.state, 'SUCCEEDED');
-	assert.equal(sent.filter(([type]) => type === 'action_command').length, 1);
-	assert.ok(sent.some(([type]) => type === 'action_cancel'));
 });
 
 test('focused inspection binds only the page entries actually delivered after native compaction', async () => {
@@ -1943,28 +1803,6 @@ test('focused inspection binds only the page entries actually delivered after na
 		assert.equal(sent.at(-1)[2].provenance.eventSequence, expected);
 		runtime.onActionResult(record(), { actionId: handle.actionId, state: 'FAILED', reasonCode: 'TARGET_NOT_VISIBLE' });
 	}
-});
-
-test('saved program reserves ownership before asynchronous notebook loading', async () => {
-	let release;
-	const runtime = new NativeToolRuntime({ bridge: { send: async () => {} }, memoryOperation: async () => new Promise((resolve) => { release = resolve; }) });
-	runtime.updateObservation(record(), { world: { worldId: 'world-a' }, player: { health: 20 } }, { eventSequence: 1 });
-	const first = runtime.execute(nativeCall({ kind: 'run_program', noteKey: 'routine' }), record());
-	await new Promise((resolve) => setImmediate(resolve));
-	await assert.rejects(runtime.execute(nativeCall({ kind: 'run_program', source: 'program.finish("other");' }), record()), { code: 'NATIVE_PROGRAM_IN_PROGRESS' });
-	release({ entries: [{ key: 'routine', text: 'program.onUnhandledAttention("continue_and_notify"); program.finish("loaded");' }] });
-	assert.equal((await first).reasonCode, 'PROGRAM_FINISH_REQUESTED');
-	assert.equal((await runtime.execute(nativeCall({ kind: 'run_program', source: 'program.onUnhandledAttention("continue_and_notify"); program.finish("next");' }), record())).reasonCode, 'PROGRAM_FINISH_REQUESTED');
-});
-
-test('lifecycle disposal fences a program still loading from the notebook', async () => {
-	let release;
-	const runtime = new NativeToolRuntime({ bridge: { send: async () => {} }, memoryOperation: async () => new Promise((resolve) => { release = resolve; }) });
-	const loading = runtime.execute(nativeCall({ kind: 'run_program', noteKey: 'routine' }), record());
-	await new Promise((resolve) => setImmediate(resolve));
-	await runtime.disposeAll('shutdown');
-	release({ entries: [{ key: 'routine', text: 'program.finish("obsolete");' }] });
-	await assert.rejects(loading, { code: 'NATIVE_PROGRAM_CANCELLED' });
 });
 
 test('camera sweep stops if a heading cannot obtain fresh facts', async () => {
@@ -2348,63 +2186,6 @@ for (const terminalState of ['SUCCEEDED', 'FAILED']) {
 	});
 }
 
-test('native program samples action effects once before the authored continuation', async () => {
-	let samples = 0;
-	let runtime;
-	const observation = { player: { health: 20 }, inventory: { items: [] } };
-	runtime = new NativeToolRuntime({ bridge: { send: async (type, agentId, payload) => {
-		if (type === 'action_command') queueMicrotask(() => runtime.onActionResult(record(), { actionId: payload.actionId, state: 'SUCCEEDED', reasonCode: 'ARRIVED' }));
-	} }, requestObservation: async (_record, { afterEventSequence }) => {
-		samples++;
-		return { eventSequence: afterEventSequence + 1, observation };
-	} });
-	runtime.updateObservation(record(), observation, { eventSequence: 1 });
-	const result = await runtime.execute(nativeCall({ kind: 'run_program', source: 'program.onUnhandledAttention("continue_and_notify"); await player.navigateTo({ x: 1, y: 64, z: 0, tolerance: 1, sprint: false, timeoutMs: 1000 }); program.finish("Arrived");' }), record());
-	assert.equal(result.reasonCode, 'PROGRAM_FINISH_REQUESTED');
-	assert.equal(result.actions, 1);
-	assert.equal(samples, 1);
-});
-
-test('program continuations keep fresh facts without rereading model-facing metadata', async () => {
-	let samples = 0;
-	let settingsReads = 0;
-	let unresolvedReads = 0;
-	let runtime;
-	const observation = { world: { worldId: 'metadata-test' }, player: { health: 20 }, inventory: { items: [] } };
-	runtime = new NativeToolRuntime({
-		bridge: { send: async (type, _agentId, payload) => {
-			if (type === 'action_command') queueMicrotask(() => runtime.onActionResult(record(), {
-				actionId: payload.actionId, state: 'SUCCEEDED', reasonCode: 'WAIT_COMPLETED',
-			}));
-		} },
-		requestObservation: async (_record, { afterEventSequence }) => {
-			samples++;
-			return { eventSequence: afterEventSequence + 1, observation };
-		},
-		executionSettings: async () => { settingsReads++; return { effective: { model: 'test' } }; },
-		notebook: {
-			writeNote: async () => {},
-			query: async () => ({ entries: [] }),
-			recordReceipt: async () => {},
-			listUnresolved: async () => { unresolvedReads++; return { total: 0, entries: [], nextOffset: null }; },
-		},
-	});
-	runtime.updateObservation(record(), observation, { eventSequence: 1 });
-	const result = await runtime.execute(nativeCall({ kind: 'run_program', source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1); await player.wait(2);' }), record());
-	assert.equal(result.reasonCode, 'PROGRAM_EXHAUSTED');
-	assert.equal(result.actions, 2);
-	assert.equal(samples, 2, 'each authored step still receives a fresh server sample');
-	assert.equal(settingsReads, 0);
-	assert.equal(unresolvedReads, 0);
-	const publicFacts = await runtime.execute(nativeCall({ kind: 'observe', callId: 'public-observe' }), record());
-	assert.equal(publicFacts.freshness.fresh, true);
-	assert.equal(publicFacts.executionSettings.effective.model, 'test');
-	assert.equal(publicFacts.unresolvedActions.total, 0);
-	assert.equal(settingsReads, 1);
-	assert.equal(unresolvedReads, 1);
-	await runtime.disposeAll();
-});
-
 test('fresh observation is fenced after asynchronous metadata finishes', async () => {
 	let releaseMetadata;
 	const runtime = new NativeToolRuntime({ bridge: { send: async () => {} },
@@ -2529,22 +2310,6 @@ test('a superseded post-result request cannot repopulate a disposed goal', async
 	requests[0].resolve({ eventSequence: 3, observation: { late: true } });
 	await turn();
 	assert.equal(runtime.hasCurrent(record()), false, 'the late answer is dropped by its lifecycle checks');
-});
-
-test('program continuations use post-result publications that arrive before sampling', async () => {
-	const { runtime, sent, requests } = postResultRuntime();
-	const observation = { player: { health: 20 }, inventory: { items: [] } };
-	runtime.updateObservation(record(), observation, { eventSequence: 1 });
-	const pending = runtime.execute(nativeCall({ kind: 'run_program', source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1); await player.wait(2);' }), record());
-	for (const [index, sequence] of [2, 3].entries()) {
-		while (sent.length <= index) await turn();
-		runtime.onActionResult(record(), { actionId: sent[index][2].actionId, state: 'SUCCEEDED', reasonCode: 'WAIT_COMPLETED' });
-		runtime.updateObservation(record(), observation, { eventSequence: sequence });
-	}
-	const result = await pending;
-	assert.equal(result.reasonCode, 'PROGRAM_EXHAUSTED');
-	assert.equal(result.actions, 2);
-	assert.equal(requests.length, 0, 'both continuations used publications that arrived before sampling');
 });
 
 const navigate = { kind: 'action', actionType: 'navigate_to', arguments: { x: 1, y: 64, z: 0, tolerance: 1, sprint: false, timeoutMs: 1000 } };
@@ -2740,21 +2505,6 @@ test('no consumer mutates the stored raw sample', async () => {
 	assert.ok(frozen.every(Object.isFrozen));
 });
 
-test('program continuations read the stored raw sample without mutating it', async () => {
-	const { runtime, sent } = postResultRuntime({ memoryObservation: (_record, observation) => { deepFreeze(observation); } });
-	const observation = (sequence) => ({ player: { health: 20 }, inventory: { items: [] }, observedAtEpochMs: sequence });
-	runtime.updateObservation(record(), observation(1), { eventSequence: 1 });
-	const pending = runtime.execute(nativeCall({ kind: 'run_program', source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1); await player.wait(2);' }), record());
-	for (const [index, sequence] of [2, 3].entries()) {
-		while (sent.length <= index) await turn();
-		runtime.onActionResult(record(), { actionId: sent[index][2].actionId, state: 'SUCCEEDED', reasonCode: 'WAIT_COMPLETED' });
-		runtime.updateObservation(record(), observation(sequence), { eventSequence: sequence });
-	}
-	const result = await pending;
-	assert.equal(result.reasonCode, 'PROGRAM_EXHAUSTED');
-	assert.equal(result.actions, 2);
-});
-
 test('a publication read after the grace timer by a busy event loop is not counted as missed', async () => {
 	const traces = [];
 	const { runtime, sent, requests } = postResultRuntime({ publicationGraceMs: 40, trace: (event) => traces.push(event) });
@@ -2886,7 +2636,7 @@ test('confirmed break exposure evidence stays out of model-facing action receipt
 	assert.deepEqual(result.actionObservation, facts);
 });
 
-test('break outcome flags reach authored programs while direct results keep only the message the model reads', async () => {
+test('a mined block result keeps only the message the model reads', async () => {
 	const sent = [];
 	let sequence = 1;
 	const observation = { world: { worldId: 'world-a' }, player: { x: 0, y: 64, z: 0, health: 20 }, blocks: [], entities: [], items: [], inventory: { items: [], tagCounts: {} } };
@@ -2898,8 +2648,6 @@ test('break outcome flags reach authored programs while direct results keep only
 			message: 'Broken with hand; no block drops without correct tool/tier; no drops seen', executionStarted: true, physicalAttempted: true, breakOutcome }));
 	} }, requestObservation: async () => ({ observation, eventSequence: ++sequence }) });
 	runtime.updateObservation(record(), observation, { eventSequence: sequence });
-	const program = await runtime.execute(nativeCall({ kind: 'run_program', source: 'program.onUnhandledAttention("continue_and_notify"); await player.mine({ x: 1, y: 64, z: 0, expectedBlockId: "minecraft:stone", timeoutMs: 5000 });', maxActions: 2, timeoutMs: 5000 }), record());
-	assert.deepEqual([program.receipts[0].correctTool, program.receipts[0].noDropsSeen], [false, true]);
 	const direct = await runtime.execute(nativeCall({ kind: 'action', actionType: 'break_block', arguments: { x: 2, y: 64, z: 0, expectedBlockId: 'minecraft:stone', timeoutMs: 5000 } }, { callId: 'call-direct' }), record());
 	assert.equal(direct.breakOutcome, undefined);
 	assert.match(direct.message, /no drops seen/);

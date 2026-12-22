@@ -139,6 +139,10 @@ public final class KillDropRoomVerification {
 				"a climb goes on past a chaser");
 		checks += check(1, !ServerDigController.climbsPast(ServerDigController.Pattern.STAIRS_UP, true) && ServerDigController.stopsDig(6.0D, 6.5D, 8.0D, true, true, false) ? 1 : 0,
 				"the same chaser ends the wait at the top of the climb");
+		// A drop that rolled to the far side of the next block: one step to the edge of the body's own block brings it within reach.
+		checks += check(1, Math.abs(ServerDigController.leanTarget(-264.875D, -264) - -263.7D) < 1.0E-9D ? 1 : 0, "it steps to the near edge of its own block, no further");
+		checks += check(1, ServerDigController.leanTarget(-263.6D, -264) == -263.6D ? 1 : 0, "a drop beside the body needs no more than that");
+		checks += check(1, ServerDigController.leanTarget(-264.875D, -264) - -264.875D < 1.3D ? 1 : 0, "from there the drop is in reach");
 		var reached = ServerController.TickResult.succeeded("DIG_GOAL_REACHED", "Reached y16");
 		var hit = ServerDigController.cutShort(ServerController.TickResult.failed("DAMAGE_TAKEN", "Took 3 damage", 0.5D), reached, java.util.List.of("granite*5 for coal"));
 		checks += check(1, "DAMAGE_TAKEN".equals(hit.reasonCode()) && hit.state() == ServerController.State.FAILED ? 1 : 0, "a hit during the wait is reported, not the dig's own end");

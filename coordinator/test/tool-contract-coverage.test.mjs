@@ -4,7 +4,6 @@ import test from 'node:test';
 import { discoverContracts, contractChanges, readClaimsTable } from './helpers/contract-inventory.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { MINECRAFT_DYNAMIC_TOOLS, NATIVE_AGENT_INSTRUCTIONS } from '../src/native-minecraft-tools.mjs';
-import { ARENA_SCRIPT_API_REFERENCE } from '../src/prompts.mjs';
 import { parse } from 'acorn';
 
 const table = readClaimsTable(readFileSync(new URL('contracts/claims.json', import.meta.url), 'utf8'));
@@ -27,7 +26,6 @@ test('tool descriptions are generated from the canonical claim table without inl
 test('model-facing contract bytes remain within the pinned baseline budgets', () => {
 	assert.ok(Buffer.byteLength(JSON.stringify(MINECRAFT_DYNAMIC_TOOLS)) <= 39_476);
 	assert.ok(Buffer.byteLength(NATIVE_AGENT_INSTRUCTIONS) <= 1_500);
-	assert.ok(Buffer.byteLength(ARENA_SCRIPT_API_REFERENCE) <= 15_735);
 });
 
 test('tool schemas carry no keyword that another keyword already implies', () => {
@@ -51,7 +49,7 @@ test('every model-facing contract change requires its reviewed claim-table entry
 
 test('the contract guard catches additions, removals, description, reference and schema edits', () => {
 	const reviewed = discovered.map(contract => ({ id: contract.id, contract }));
-	for (const kind of ['description', 'parameter', 'schema', 'enum', 'program-reference', 'control-reference', 'strategy-reference', 'result-code']) {
+	for (const kind of ['description', 'parameter', 'schema', 'enum', 'control-reference', 'strategy-reference', 'result-code']) {
 		const changed = structuredClone(discovered), entry = changed.find(entry => entry.kind === kind);
 		entry.claim += ' changed';
 		assert.deepEqual(contractChanges(changed, reviewed), [entry.id]);

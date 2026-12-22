@@ -2,16 +2,12 @@ import { compactEventInstruction } from '../src/dynamic-main.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AgentRegistry } from '../src/agent-registry.mjs';
-import { parseArenaScript } from '../src/arena-script/parser.mjs';
-import { ArenaScriptEngine } from '../src/arena-script/program-engine.mjs';
 import { buildNativeEventInput, classifyObservationTrigger, mergePlannerRequest, NEW_CONTEXT_EVENT_INSTRUCTION } from '../src/dynamic-main.mjs';
 
 const NETHER_ENTRY = 'Entered the Nether: contexts lists its dangers and armed reflexes.';
-import { NativeProgramExecutor } from '../src/native-program-executor.mjs';
 import { FakePlanner, RecordingGoalSupervisor, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
-// Travel through a portal reaches the model as its own ordinary notification, whatever program or action owns the body;
-// the policy the model authored decides whether its routine pauses.
+// Travel through a portal reaches the model as its own ordinary notification, whatever action owns the body.
 
 const CONFIG = { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } };
 const OVERWORLD = 'minecraft:overworld';
@@ -27,29 +23,6 @@ function world(dimension, sequence = 1) {
 function observation(sequence, { dimension = OVERWORLD, attention = true, health = 20, changedFacts = ['blocks'], goalRevision = 1 } = {}) {
 	return { agentId: 'agent-a', payload: { goalRevision, eventSequence: sequence, attention, observedAtEpochMs: sequence, changedFacts,
 		observation: { player: { x: sequence % 7, y: 64, z: 0, health }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} }, world: world(dimension, sequence) } } };
-}
-
-const record = { agentId: 'agent-a', goalRevision: 1, provider: 'codex', model: 'test', reasoningEffort: 'low' };
-async function portalDuringProgram({ policy, filter, trigger, priority }) {
-	let done;
-	const body = new Promise((resolve) => { done = resolve; });
-	const decisions = [];
-	let cancelled = false;
-	const executor = new NativeProgramExecutor();
-	const facts = { player: { health: 20 }, world: { dimension: OVERWORLD }, inventory: { items: [] }, blocks: [], entities: [], items: [] };
-	const result = executor.run(record, { source: `program.onUnhandledAttention("${policy}"${filter ? ', {reassessWhen:() => false}' : ''}); await player.wait(10000);` },
-		{ observation: facts, eventSequence: 1, executeAction: () => body, cancelAction: async () => { cancelled = true; done({ state: 'CANCELLED', reasonCode: 'INPUT_RELEASED' }); }, onDecision: (status) => decisions.push(status.decision) });
-	await tick();
-	executor.onObservation(record, { observation: { ...facts, player: { health: priority === 'urgent' ? 12 : 20 }, world: { dimension: NETHER } }, eventSequence: 2, attention: true, priority, trigger });
-	await tick();
-	await tick();
-	// A paused run hands control back and ends; a notified one is still running.
-	const state = { decisions: decisions.map((decision) => decision.trigger), engineState: executor.status(record)?.engineState ?? 'ENDED', cancelled };
-	done({ state: 'SUCCEEDED', reasonCode: 'DONE' });
-	await tick();
-	await executor.cancel(record);
-	await result;
-	return state;
 }
 
 /** A coordinator whose first turn optionally starts something that owns the body; later turns are scripted. */
@@ -95,20 +68,6 @@ test('a dimension edge outranks ordinary healing in the same sample, after urgen
 	assert.equal(classifyObservationTrigger({ attention: true, changedFacts: ['survival.heal_opportunity'] }, { player: { health: 20 } }, { dimensionChanged: false }).trigger, 'heal_opportunity');
 });
 
-test('programs: the dimension edge notifies past reassessWhen; the authored policy decides the body; danger still pauses it', async () => {
-	assert.deepEqual(await portalDuringProgram({ policy: 'continue_and_notify', filter: true, trigger: 'attention', priority: 'ordinary' }),
-		{ decisions: [], engineState: 'ACTIVE', cancelled: false });
-	for (const filter of [true, false]) {
-		assert.deepEqual(await portalDuringProgram({ policy: 'continue_and_notify', filter, trigger: 'dimension_changed', priority: 'ordinary' }),
-			{ decisions: ['dimension_changed'], engineState: 'ACTIVE', cancelled: false }, `continue filter=${filter}`);
-		assert.deepEqual(await portalDuringProgram({ policy: 'pause_and_notify', filter, trigger: 'dimension_changed', priority: 'ordinary' }),
-			{ decisions: ['dimension_changed'], engineState: 'ENDED', cancelled: true }, `pause filter=${filter}`);
-	}
-	const danger = await portalDuringProgram({ policy: 'pause_and_notify', filter: true, trigger: 'damage', priority: 'urgent' });
-	assert.deepEqual(danger.decisions, ['damage']);
-	assert.equal(danger.cancelled, true);
-});
-
 test('a standalone action does not hold the dimension wake; it carries the assessment once', async () => {
 	const { run, planner, rows } = await coordinator({ firstTool: { kind: 'start_action', actionType: 'wait', arguments: { durationMs: 5000 } } });
 	try {
@@ -129,31 +88,6 @@ test('a standalone action does not hold the dimension wake; it carries the asses
 		assert.match(instructionOf(planner.requests[2]), GENERIC);
 	} finally { await run.coordinator.stop(); }
 });
-
-for (const [policy, paused] of [['continue_and_notify', false], ['pause_and_notify', true]]) {
-	for (const changedFacts of [['world.dimension'], ['world.dimension', 'survival.heal_opportunity']]) {
-		test(`a ${policy} program with a reassessWhen waiver reaches the model on a portal (${changedFacts.join(' + ')})`, async () => {
-			const tool = { kind: 'run_program', background: true, timeoutMs: 30_000,
-				source: `program.onUnhandledAttention("${policy}", {reassessWhen:() => false}); await player.wait(20000);` };
-			const { run, planner } = await coordinator({ firstTool: tool });
-			const commands = () => run.bridge.sent.filter((message) => message.type === 'action_command');
-			try {
-				await eventually(() => commands().length === 1);
-				run.bridge.emit('observation', observation(2, { changedFacts: ['blocks'] }));
-				await tick(); await tick();
-				assert.equal(planner.requests.length, 1);
-				// A healing chance in the same sample does not swallow the crossing.
-				run.bridge.emit('observation', observation(3, { dimension: NETHER, changedFacts }));
-				await eventually(() => planner.requests.length >= 2);
-				const event = wake(planner.requests[1]);
-				assert.equal(event.event, 'program_attention');
-				assert.equal(event.program.decision.trigger, 'dimension_changed');
-				assert.equal(instructionOf(planner.requests[1]), `${compactEventInstruction(NEW_CONTEXT_EVENT_INSTRUCTION)} ${NETHER_ENTRY}`);
-				assert.equal(run.bridge.sent.some((message) => message.type === 'action_cancel'), paused, paused ? 'the authored pause releases the wait' : 'the authored wait keeps running');
-			} finally { await run.coordinator.stop(); }
-		});
-	}
-}
 
 test('a standalone action does not hold a portal crossing that arrives with a healing chance', async () => {
 	const { run, planner } = await coordinator({ firstTool: { kind: 'start_action', actionType: 'wait', arguments: { durationMs: 5000 } } });
@@ -189,39 +123,4 @@ test('queued danger and a crossing merge in either order into a danger wake that
 	}
 	const routine = { ...damage, priority: 'ordinary', trigger: 'attention', nativeEvent: { ...damage.nativeEvent, trigger: 'attention' } };
 	assert.equal(mergePlannerRequest(damage, routine).nativeEvent.trigger, 'damage', 'any later ordinary wake leaves danger named');
-});
-
-/** An engine with an interrupt watcher on health below 19, so one sample can carry a watcher edge and a portal. */
-function watcherEngine(policy) {
-	const dispatched = [], cancelled = [], requests = [];
-	const engine = new ArenaScriptEngine({ dispatch: (command) => dispatched.push(command), cancel: (actionId) => cancelled.push(actionId), requestModel: (context) => requests.push(context) });
-	const facts = (health, dimension) => ({ player: { x: 0, y: 64, z: 0, health }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} }, world: { dimension } });
-	engine.install({ agentId: 'agent-a', goalRevision: 1, modelIdentity: 'model-a', programId: 'program-a', version: 1, eventSequence: 1, observation: facts(20, OVERWORLD),
-		compiled: parseArenaScript(`program.onUnhandledAttention("${policy}"); program.watch(() => player.state().health < 19, {mode:"interrupt",after:"resume"}, async () => {await player.wait(9);}); await player.wait(1000);`) });
-	return { engine, dispatched, cancelled, requests, facts };
-}
-
-test('engine: a portal that coincides with a watcher edge notifies and keeps the authored handler action', () => {
-	const run = watcherEngine('pause_and_notify');
-	run.engine.ingestObservation({ observation: run.facts(18, NETHER), eventSequence: 2, attention: true, priority: 'ordinary', trigger: 'dimension_changed' });
-	assert.deepEqual(run.requests.map((request) => request.trigger), ['dimension_changed']);
-	// The interrupt cancelled the main wait for the handler; the pause policy did not take the handler's turn away.
-	assert.deepEqual(run.cancelled, [run.dispatched[0].actionId]);
-	run.engine.ingestActionResult({ actionId: run.dispatched[0].actionId, state: 'CANCELLED', reasonCode: 'INPUT_RELEASED', eventSequence: 2 });
-	assert.deepEqual(run.dispatched.map((command) => command.action.arguments), [1000, 9], 'the handler runs once the interrupt lands');
-	assert.equal(run.engine.snapshot().status, 'ACTIVE');
-});
-
-test('engine: routine attention coalesced behind a portal notification keeps the dimension trigger', () => {
-	const { engine, requests } = watcherEngine('continue_and_notify');
-	const facts = (health) => ({ player: { x: 0, y: 64, z: 0, health }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} }, world: { dimension: NETHER } });
-	engine.ingestObservation({ observation: facts(20), eventSequence: 2, attention: true, priority: 'ordinary', trigger: 'dimension_changed' });
-	engine.ingestObservation({ observation: facts(20), eventSequence: 3, attention: true, priority: 'ordinary', trigger: 'structure_sighted' });
-	assert.equal(requests.length, 1);
-	engine.applyDirective({ directive: 'continue', ...requests[0] });
-	assert.equal(requests[1].trigger, 'dimension_changed');
-	assert.equal(requests[1].eventSequence, 3);
-	engine.ingestObservation({ observation: facts(12), eventSequence: 4, attention: true, priority: 'urgent', trigger: 'damage' });
-	engine.applyDirective({ directive: 'continue', ...requests.at(-1) });
-	assert.equal(requests.at(-1).trigger, 'damage');
 });

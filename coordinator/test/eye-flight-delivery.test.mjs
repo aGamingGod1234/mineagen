@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildNativeEventInput } from '../src/dynamic-main.mjs';
-import { representativeProgramWake, representativeRecord } from '../src/benchmark/token-budget.mjs';
+import { representativeWake, representativeRecord } from '../src/benchmark/token-budget.mjs';
 import { ModelObservationViews, encodeNativeEventInput, decodeModelFacts, encodeModelFacts } from '../src/model-fact-encoding.mjs';
 import { presentNativeToolResult } from '../src/codex-service.mjs';
 import { presentEyeFlightWake } from '../src/eye-flight-presentation.mjs';
@@ -12,7 +12,7 @@ const facts = count => Array.from({ length: count }, (_, i) => ({ type: 'eye_of_
 	gameTime: 400 + i * 40, observedAtEpochMs: 184000 + i * 2000, dimension: 'minecraft:overworld', from: { x: 100.5, y: 65.5, z: -20.5 },
 	to: { x: 108.5, y: 73.5, z: -28.5 }, yaw: -135, heading: 'northeast', flewBlocks: 11.3, vertical: 'rose', outcome: 'dropped', droppedAt: { x: 108.5, y: 66, z: -28.5 } }));
 function fixture() {
-	const wake = representativeProgramWake(1);
+	const wake = representativeWake(1);
 	wake.observation.observedAtEpochMs = 200000;
 	wake.observation.perception = { latestSequence: 19, earliestSequence: 1, events: [], bossBars: [] };
 	const build = () => buildNativeEventInput(representativeRecord(), wake);

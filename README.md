@@ -8,7 +8,7 @@ Mineagen lets an AI model play Minecraft Java through a real player body, using 
 
 Each agent is a player on the server. It has collision, gravity, health, hunger and an inventory, and it plays in Survival, Creative or Adventure. The world runs at normal speed and nothing is slowed down for the agent.
 
-The brain is an ordinary model that you already use through the Codex CLI or Claude Code. A local coordinator gives the model Minecraft tools: travel, mine, build, craft, smelt, fight, find things, obtain items and run short programs written in ArenaScript. The mod carries out those actions in the game.
+The brain is an ordinary model that you already use through the Codex CLI or Claude Code. A local coordinator gives the model Minecraft tools: travel, mine, build, craft, smelt, fight, find things and obtain items. The mod carries out those actions in the game.
 
 Models take seconds to answer, so a fast layer runs in the game in the meantime. Reflexes react to danger such as lava, fire, drowning, ledges, creepers and arrows without waiting for the model. Scripts the model writes keep the body working between model calls.
 

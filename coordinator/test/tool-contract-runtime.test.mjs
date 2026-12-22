@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ARENA_SCRIPT_API_REFERENCE } from '../src/prompts.mjs';
+import { readFileSync } from 'node:fs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { MINECRAFT_DYNAMIC_TOOLS, minecraftCapabilities, normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
+import { validateAction } from '../src/schema.mjs';
 import { validateToolSchema } from '../src/tool-schema-contract.mjs';
 import { CONTROL_REFERENCE_TOPICS } from '../src/minecraft-control-reference.mjs';
 import { STRATEGY_REFERENCE_TOPICS } from '../src/minecraft-strategy-reference.mjs';
@@ -12,7 +13,7 @@ const call = tool => ({ agentId: record.agentId, goalRevision: 1, turnId: 'contr
 
 test('capabilities describes discoverable topics and complete control pagination', () => {
 	const description = MINECRAFT_DYNAMIC_TOOLS.find(tool => tool.name === 'capabilities').description;
-	for (const fact of ['query sections', 'Read each topic once', 'before writing ArenaScript', 'before unfamiliar calls', 'nextOffset', 'topic all is complete', 'ores', 'no topic lists all']) assert.ok(description.includes(fact), fact);
+	for (const fact of ['query sections', 'Read each topic once', 'before unfamiliar calls', 'nextOffset', 'topic all is complete', 'ores', 'no topic lists all']) assert.ok(description.includes(fact), fact);
 	assert.deepEqual(minecraftCapabilities({ section: 'strategy' }).topics.map(topic => topic.id), STRATEGY_REFERENCE_TOPICS);
 	assert.deepEqual(minecraftCapabilities({ section: 'control' }).topics.map(topic => topic.id), CONTROL_REFERENCE_TOPICS);
 });
@@ -20,7 +21,6 @@ test('capabilities describes discoverable topics and complete control pagination
 test('restored tool advisories retain their trigger, examples and body ownership facts', () => {
 	const descriptions = Object.fromEntries(MINECRAFT_DYNAMIC_TOOLS.map(tool => [tool.name, tool.description]));
 	for (const [tool, facts] of Object.entries({
-		runProgram: ['expectedDurationMs<=timeout', 'Size loops from work, not timeout'],
 		survey: ['portals/bells/beds/workstations', 'nearest visible ground', 'lava pools/spawners/chests', 'Caves/structures show seen ore without digging'],
 		act: ['replaceAction fight_target retargets', 'nearby drops may be gone', 'eyes near a stronghold hover at its anchor, not the portal room; conserve 12 minus filled frames'],
 		finish: ['never repeat work/verification'], control: ['turns before movement/clicks'],
@@ -51,10 +51,10 @@ test('contract: an unavailable observation barrier returns explicitly stale cach
 	assert.deepEqual(sent.filter(([type]) => type !== 'reflex_update'), []);
 });
 
-test('contract: every program, strategy and paged control capability is read-only through the native runtime', async t => {
+test('contract: every strategy and paged control capability is read-only through the native runtime', async t => {
 	const runtime = new NativeToolRuntime({ bridge: { send: async () => assert.fail('Reference query dispatched gameplay') } });
 	t.after(() => runtime.disposeAll());
-	for (const section of ['all', 'program', 'strategy', 'control']) {
+	for (const section of ['all', 'strategy', 'control']) {
 		const result = await runtime.execute(call(normalizeMinecraftToolCall('capabilities', { section })), record);
 		assert.equal(result.version, 1);
 	}
@@ -76,7 +76,7 @@ test('contract: every program, strategy and paged control capability is read-onl
 	}
 });
 
-test('contract: native and program inspection keep the survey include/exclude contract', () => {
+test('contract: inspection keeps the survey include/exclude contract', () => {
 	const args = { section: 'survey', include: ['blocks:minecraft:stone'], exclude: ['built'], limit: 8 };
 	assert.deepEqual(normalizeMinecraftToolCall('inspect', args), { kind: 'inspect', ...args });
 	for (const include of [['hidden'], Array(9).fill('structures')]) assert.throws(() => normalizeMinecraftToolCall('inspect', { ...args, include }), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
@@ -111,11 +111,6 @@ test('contract: navigation keeps one model target and deadline and preserves an 
 	}
 });
 
-test('program reference describes live-authored source and explicit attention handles', () => {
-	assert.ok(ARENA_SCRIPT_API_REFERENCE.includes('runProgram: live-authored source.'));
-	assert.ok(ARENA_SCRIPT_API_REFERENCE.includes('programStatus/respondProgram: attention.'));
-});
-
 test('contract: placement face preference accepts strict mode and preserves factual failure causes', async t => {
 	const args = { x: 1, y: 64, z: 0, face: 'east', itemId: 'minecraft:obsidian' };
 	const plain = normalizeMinecraftToolCall('act', { actionType: 'place_block', arguments: args });
@@ -138,4 +133,25 @@ test('contract: placement face preference accepts strict mode and preserves fact
 	assert.equal(result.reasonCode, 'NO_PLACEMENT_SUPPORT');
 	assert.equal(result.cause, cause);
 	assert.equal(result.message, message);
+});
+
+test('contract: every advertised action accepts its declared fields and refuses a missing required one', () => {
+	const fixtures = new Map([['move_to', { type: 'move_to', x: 1, y: 64, z: 0, tolerance: 1, sprint: true }]]);
+	for (const example of JSON.parse(readFileSync(new URL('../../src/test/resources/player-action-schema-cases.json', import.meta.url), 'utf8'))) {
+		if (example.valid && !fixtures.has(example.action.type)) fixtures.set(example.action.type, example.action);
+	}
+	const reference = readFileSync(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/control-reference.md', import.meta.url), 'utf8');
+	for (const match of reference.matchAll(/```json executor-call\r?\n([\s\S]*?)\r?\n```/g)) {
+		const example = JSON.parse(match[1]), call = normalizeMinecraftToolCall(example.tool, example.arguments);
+		for (const action of call.actions ?? [call]) if (action.actionType && !fixtures.has(action.actionType)) fixtures.set(action.actionType, { type: action.actionType, ...action.arguments });
+	}
+	for (const { actionType, fields, requiredFields } of minecraftCapabilities().actions) {
+		const action = fixtures.get(actionType);
+		assert.ok(action, `no accepted example of ${actionType}`);
+		assert.ok(Object.keys(validateAction(action)).every(field => field === 'type' || fields.includes(field)), actionType);
+		for (const field of requiredFields) {
+			const { [field]: _missing, ...rest } = action;
+			assert.throws(() => validateAction(rest), `${actionType} without ${field}`);
+		}
+	}
 });

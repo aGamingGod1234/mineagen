@@ -1,12 +1,11 @@
 import assert from 'node:assert/strict';
-import { parseArenaScript } from '../src/arena-script/parser.mjs';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
 import { CodexService, SharedCodexAgent, goalSpecInstructions, nativeRecoveryInstructions } from '../src/codex-service.mjs';
 import { CodexStdioTransport } from '../src/codex-app-server.mjs';
 import { profileFingerprint } from '../src/provider-session.mjs';
-import { offeredMinecraftTools } from '../src/native-minecraft-tools.mjs';
+import { MINECRAFT_DYNAMIC_TOOLS } from '../src/native-minecraft-tools.mjs';
 import { finishDecisionJson } from './provider-decision-fixtures.mjs';
 import { eventually } from './fixtures/dynamic-main-fixture.mjs';
 import { coordinatorWithProviderAgent, emitLavaObservation, returnLavaResult } from './fixtures/hazard-provider-fixture.mjs';
@@ -1031,7 +1030,7 @@ test('native Codex turn executes a Minecraft tool and returns its result before 
 	await agent.setGoalRevision(1);
 
 	const threadStart = transport.calls.find((call) => call.method === 'thread/start').params;
-	assert.deepEqual(threadStart.dynamicTools, offeredMinecraftTools());
+	assert.deepEqual(threadStart.dynamicTools, MINECRAFT_DYNAMIC_TOOLS);
 	assert.equal(threadStart.baseInstructions.length < 1_500, true);
 
 	const executed = [];
@@ -1155,54 +1154,6 @@ for (const mode of ['completed', 'streamed', 'turn_items', 'empty', 'failed']) {
 		}
 	});
 }
-
-test('Codex sends every static diagnostic even when the summary exceeds 512 characters', async (t) => {
-	const source = 'program.onUnhandledAttention("pause_and_notify");' + Array.from({length:12}, (_,i) => `const v${i}=player["constructor"];`).join('');
-	const transport = new FakeSharedTransport(); transport.autoComplete = false;
-	const service = new CodexService({cwd:'C:\\workspace'}, {transport}); t.after(() => service.stop());
-	const agent = await service.createAgent(profile('diagnostics'), {controlProtocol:'native_tools'});
-	await agent.setGoalRevision(1);
-	const events = [];
-	const turn = agent.act('Run authored source.', {goalRevision:1, onVerbose:(stage,message) => {if(stage === 'provider_event') events.push(JSON.parse(message));}, executeTool:async () => parseArenaScript(source)});
-	await Promise.resolve();
-	transport.emit('serverRequest', {id:917, method:'item/tool/call', params:{threadId:'thread-1',turnId:'turn-1',callId:'diagnostics',tool:'runProgram',arguments:{source}}});
-	await new Promise(resolve => setImmediate(resolve));
-	const response = transport.calls.find(call => call.method === '$respond' && call.id === 917).result;
-	transport.emit('notification', {method:'turn/completed',params:{threadId:'thread-1',turn:{id:'turn-1',status:'completed'}}});
-	await turn;
-	const result = JSON.parse(response.contentItems[0].text);
-	assert.equal(response.success, false);
-	assert.equal(result.diagnostics.length, 12);
-	assert.equal(result.diagnosticsTruncated, false);
-	assert.ok(result.failure.blockedBy.length <= 512);
-	const rejected = events.find(row => row.event === 'native_tool_rejected');
-	assert.equal(rejected?.diagnosticCount, 12);
-	assert.equal(rejected.diagnosticCodes.length, 12);
-	assert.ok(rejected.diagnosticCodes.every(code => code === 'UNSAFE_MEMBER_ACCESS'));
-	assert.equal(rejected.diagnosticsTruncated, false);
-});
-
-test('Codex failure response preserves repair diagnostics for JSON-escaped fields', async (t) => {
-	const fields = Array.from({length:12},(_,i)=>`${JSON.stringify('use only ' + '\u0001'.repeat(230)+i)}:true`).join(',');
-	const source = `program.onUnhandledAttention("pause_and_notify"); await player.wait({${fields}});`;
-	const transport = new FakeSharedTransport(); transport.autoComplete = false;
-	const service = new CodexService({cwd:'C:\\workspace'}, {transport}); t.after(() => service.stop());
-	const agent = await service.createAgent(profile('escaped-diagnostics'), {controlProtocol:'native_tools'});
-	await agent.setGoalRevision(1);
-	const turn = agent.act('Run authored source.', {goalRevision:1,executeTool:async () => parseArenaScript(source)});
-	await Promise.resolve();
-	transport.emit('serverRequest', {id:918,method:'item/tool/call',params:{threadId:'thread-1',turnId:'turn-1',callId:'escaped-diagnostics',tool:'runProgram',arguments:{source}}});
-	await new Promise(resolve => setImmediate(resolve));
-	const response = transport.calls.find(call => call.method === '$respond' && call.id === 918).result;
-	transport.emit('notification', {method:'turn/completed',params:{threadId:'thread-1',turn:{id:'turn-1',status:'completed'}}});
-	await turn;
-	const result = JSON.parse(response.contentItems[0].text);
-	assert.equal(response.success, false);
-	assert.ok(result.diagnostics?.length > 0);
-	assert.equal(result.diagnosticsTruncated, true);
-	assert.match(result.failure.blockedBy, /UNKNOWN_FIELD/);
-	assert.ok(Buffer.byteLength(response.contentItems[0].text) <= 16384);
-});
 
 test('native Codex drains an in-flight tool before completing its turn', async (t) => {
 	const transport = new FakeSharedTransport();

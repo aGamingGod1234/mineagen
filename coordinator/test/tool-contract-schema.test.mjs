@@ -3,7 +3,7 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { discoverContracts } from './helpers/contract-inventory.mjs';
 import { contractWitnesses, readPath, mutatePath } from './helpers/contract-witnesses.mjs';
-import { ADJUSTED_SCHEMA_FIELDS, MAXIMUM_ADJUSTED_SCHEMA_FIELDS, STEP_VERBS, normalizeMinecraftToolCall, toolAdjustments } from '../src/native-minecraft-tools.mjs';
+import { ADJUSTED_SCHEMA_FIELDS, STEP_VERBS, normalizeMinecraftToolCall, toolAdjustments } from '../src/native-minecraft-tools.mjs';
 
 const witnesses = contractWitnesses();
 const actionCases = JSON.parse(readFileSync(new URL('../../src/test/resources/player-action-schema-cases.json', import.meta.url), 'utf8'));
@@ -43,7 +43,7 @@ for (const claim of discoverContracts().filter(row => row.kind === 'schema')) {
 			}
 			if (types.includes('integer')) (bounded && contract.minimum !== undefined ? adjusted : rejected)(claim, args, 0.5);
 		}
-		for (const [key, delta] of [['minimum', -1], ['maximum', 1]]) if (contract[key] !== undefined && Number.isSafeInteger(contract[key] + delta)) (bounded || key === 'maximum' && MAXIMUM_ADJUSTED_SCHEMA_FIELDS.includes(`${claim.tool}.${claim.path}`) ? adjusted : rejected)(claim, args, contract[key] + delta);
+		for (const [key, delta] of [['minimum', -1], ['maximum', 1]]) if (contract[key] !== undefined && Number.isSafeInteger(contract[key] + delta)) (bounded ? adjusted : rejected)(claim, args, contract[key] + delta);
 		if (contract.minLength > 0) rejected(claim, args, '');
 		if (contract.maxLength !== undefined) (bounded ? adjusted : rejected)(claim, args, `${'word '.repeat(contract.maxLength)}`);
 		if (contract.pattern) rejected(claim, args, 'not a valid identifier !');
@@ -82,8 +82,6 @@ function enumCall(claim) {
 	}
 	if (claim.tool === 'say' && claim.path === 'audience' && claim.value !== 'direct') delete args.recipientId;
 	if (claim.tool === 'say' && claim.path === 'audience' && claim.value === 'direct') args.recipientId = '550e8400-e29b-41d4-a716-446655440000';
-	if (claim.tool === 'respondProgram' && claim.path === 'directive' && claim.value !== 'replace') delete args.source;
-	if (claim.tool === 'respondProgram' && claim.path === 'directive' && claim.value === 'replace') args.source = 'program.onUnhandledAttention("pause_and_notify"); await player.wait(1);';
 	if (claim.tool === 'taskMemory' && claim.path === 'entry.kind' && claim.value === 'route') args.entry = witnesses.find(row => row.tool === 'taskMemory' && row.arguments.entry?.kind === 'route').arguments.entry;
 	if (claim.tool === 'taskMemory' && claim.path === 'operation') args = claim.value === 'remember' ? { operation: 'remember', entry: witnesses.find(row => row.tool === 'taskMemory' && row.arguments.entry).arguments.entry } : { operation: 'query' };
 	if (claim.tool === 'taskPlan' && claim.path === 'operation' && claim.value === 'read') args = { operation: 'read' };

@@ -140,7 +140,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		const runtime = new NativeToolRuntime({
 			...(process.env.FIND_TRACE === '1' ? {
 				trace: (event, fields) => { runtimeTrace.push({ t: traceAt(), event, ...fields }); },
-				onProgramEvent: (_record, event) => { runtimeTrace.push({ t: traceAt(), event: 'model_wake', wake: event?.event, job: event?.job }); },
+				onRuntimeEvent: (_record, event) => { runtimeTrace.push({ t: traceAt(), event: 'model_wake', wake: event?.event, job: event?.job }); },
 			} : {}),
 			bridge: { send: async (type, agentId, payload) => {
 				if (type === 'reflex_update') row.reflexSends = [...(row.reflexSends ?? []), { revision: payload.revision, rules: payload.rules?.length ?? 0 }];

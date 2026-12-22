@@ -6,7 +6,6 @@ import { buildNativeEventInput, burnFacts, classifyObservationTrigger, imminentL
 import { minecraftStrategyReference, STRATEGY_REFERENCE_TOPICS } from '../src/minecraft-strategy-reference.mjs';
 import { MINECRAFT_DYNAMIC_TOOLS, normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { validateAction } from '../src/schema.mjs';
-import { SURVIVAL_TRIGGERS } from '../src/arena-script/program-engine.mjs';
 import { FakePlanner, immutableGoalSpec, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
 const NATIVE_CONFIG = {
@@ -64,8 +63,7 @@ test('fire and lava events carry the burn, food and carried food', () => {
 
 test('burning on dry ground keeps food options and names the continuing burn', () => {
 	for (const trigger of ['damage', 'lava', 'fire']) {
-		const input = buildNativeEventInput({ currentGoal: 'Find a fortress.' }, { event: 'program_attention', trigger: 'program_attention',
-			status: { decision: { trigger, priority: 'urgent' } }, observation: {
+		const input = buildNativeEventInput({ currentGoal: 'Find a fortress.' }, { event: 'observation', trigger, observation: {
 				player: { health: 10, maxHealth: 20, foodLevel: 15, onFire: true, fireTicks: 200,
 					bestFood: { slot: 3, itemId: 'minecraft:cooked_beef', nutrition: 8 } }, inventory: { items: [] },
 			} });
@@ -86,7 +84,6 @@ test('only a lava or fire contact event carries the hazard line, and it never sa
 	assert.ok(Buffer.byteLength(HAZARD_CONTACT_INSTRUCTION) <= 239);
 	assert.match(HAZARD_CONTACT_INSTRUCTION, /Lava costs ~8 HP\/s/);
 	assert.doesNotMatch(HAZARD_CONTACT_INSTRUCTION, /eat|heals? faster|faster than/);
-	const generic = 'Update. Use fresh facts for the goal. Keep authorised routines; answer program decisions.';
 	// Keep the contact line within its original absolute byte budget, even when the generic line gets shorter.
 	assert.ok(Buffer.byteLength(HAZARD_CONTACT_INSTRUCTION) <= 239);
 	// A blaze fireball's fire block under the feet is not lava; its line names the fire block.
@@ -375,7 +372,6 @@ test('a seen lava flow due at the body within 4 s is an urgent wake, once per bo
 	assert.deepEqual([0, 500, 1_000, 9_900, 10_000, 12_000].map((at) => lavaFlowWakeDue(state, at === 500 ? {} : player, at)), [true, false, false, false, true, false]);
 	assert.equal(isHazardContactRequest({ priority: 'urgent', trigger: LAVA_FLOW_TRIGGER, nativeEvent: { trigger: LAVA_FLOW_TRIGGER, observation: { player } } }), true);
 	assert.equal(nativeSteerInterruption({ nativeEvent: { trigger: LAVA_FLOW_TRIGGER, observation: { player } } }), 'danger');
-	assert.ok(SURVIVAL_TRIGGERS.has(LAVA_FLOW_TRIGGER), 'a running program pauses for it like other survival danger');
 });
 
 test('the flow line names where the lava comes from, the cell, when, and where to step or dam', () => {

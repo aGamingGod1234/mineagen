@@ -157,26 +157,10 @@ test('coverage stays in one section across sunset, recovery and action end', () 
  assert.ok(!ended.remove.includes('snapshotCounts'));
 });
 
-test('planning has one advisory instruction with or without routine facts', () => {
- const source = wake();
- source.event = 'program_planning_due';
- const active = buildNativeEventInput(record, source).split('\n')[0];
- delete source.runningAction;
- delete source.runningActionStart;
- source.observation.currentAction = { active: false };
- source.observation.world.dayTime = 6000;
- const idle = buildNativeEventInput(record, source).split('\n')[0];
- assert.equal(active, idle);
- assert.match(idle, /Advisory: no pending decisionId needed/);
- assert.match(idle, /Use current programVersion and timing/);
- assert.match(idle, /do not blindly renew or cancel/);
-});
-
 test('ending an action never expands the unchanged wake instruction', () => {
  for (const patch of [
   {}, { newContext: true }, { awaitingConfirmation: true },
   { trigger: 'low_health_food' },
-  { event: 'program_attention', status: { decision: { trigger: 'damage', priority: 'urgent' } } },
   { conversationOnly: true, dangerWake: true },
   { conversationOnly: true, selfCareWake: true },
   { conversationOnly: true },

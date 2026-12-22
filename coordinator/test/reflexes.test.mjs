@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import test from 'node:test';
 
 import { buildNativeEventInput, nativeObservationSignature } from '../src/dynamic-main.mjs';
-import { createInterpreterFacts } from '../src/arena-script/facts.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
@@ -13,34 +12,24 @@ import { DEFAULT_REFLEXES, DIMENSION_REFLEXES, MAX_REFLEXES, MAX_REFLEX_REPORT_B
 const SHIELD = { id: 'blaze-shield', kind: 'stance', priority: 7, when: [{ type: 'hostile_near', within: 12, mobs: ['blaze'] }], do: { type: 'shield' }, maxS: 8 };
 const SWAP = { id: 'tool-swap', when: { type: 'tool_broke', tool: 'pickaxe' }, do: { type: 'select', tool: 'pickaxe' }, wake: true };
 
-test('runProgram({reflexes}) alone installs rules in canonical wire form; with source it rides on the program', () => {
-	const tool = normalizeMinecraftToolCall('runProgram', { reflexes: [SHIELD, SWAP] });
+test('the reflexes tool installs rules in canonical wire form and takes nothing else', () => {
+	const tool = normalizeMinecraftToolCall('reflexes', { reflexes: [SHIELD, SWAP] });
 	assert.equal(tool.kind, 'reflexes');
 	assert.deepEqual(tool.reflexes[0], { id: 'blaze-shield', kind: 'stance', priority: 7, when: [{ type: 'hostile_near', within: 12, mobs: ['minecraft:blaze'] }], do: { type: 'shield' }, maxMs: 8000 });
 	assert.deepEqual(tool.reflexes[1], { id: 'tool-swap', kind: 'trigger', when: [{ type: 'tool_broke', tool: 'pickaxe' }], do: { type: 'select', tool: 'pickaxe' }, wake: true });
-	const program = normalizeMinecraftToolCall('runProgram', { source: 'await player.wait(1);', background: true, reflexes: [{ id: 'swap', remove: true }] });
-	assert.equal(program.kind, 'run_program');
-	assert.deepEqual(program.reflexes, [{ id: 'swap', remove: true }]);
-	assert.throws(() => normalizeMinecraftToolCall('runProgram', { reflexes: [SHIELD], background: true }), /takes only reflexes/);
-	// The reflexes tool is the same rules-only install, offered even when the program tools are not.
-	assert.deepEqual(normalizeMinecraftToolCall('reflexes', { reflexes: [SHIELD, SWAP] }), tool);
 	assert.deepEqual(normalizeMinecraftToolCall('reflexes', { reflexes: [] }), { kind: 'reflexes', reflexes: [] }, 'an empty list only lists the set');
 	assert.deepEqual(normalizeMinecraftToolCall('reflexes', { reflexes: [{ id: 'swap', remove: true }] }).reflexes, [{ id: 'swap', remove: true }]);
 	assert.throws(() => normalizeMinecraftToolCall('reflexes', { reflexes: [SHIELD], source: 'await player.wait(1);' }), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
 	assert.throws(() => normalizeMinecraftToolCall('reflexes', {}), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
 });
 
-test('act, sequence and a standing order carry reflexes, so the call answering a danger also arms its rules', () => {
+test('act and sequence carry reflexes, so the call answering a danger also arms its rules', () => {
 	const equip = { actionType: 'equip_item', arguments: { sourceSlot: 2, targetSlot: 'offhand', expectedItemId: 'minecraft:shield' } };
 	const act = normalizeMinecraftToolCall('act', { ...equip, reflexes: [SHIELD] });
 	assert.deepEqual(act, { ...normalizeMinecraftToolCall('act', equip), reflexes: normalizeReflexEntries([SHIELD]) });
 	const sequence = normalizeMinecraftToolCall('sequence', { actions: [equip, { actionType: 'select_item', arguments: { itemId: 'minecraft:iron_sword' } }], reflexes: [SWAP] });
 	assert.equal(sequence.kind, 'sequence');
 	assert.deepEqual(sequence.reflexes, normalizeReflexEntries([SWAP]));
-	const standing = normalizeMinecraftToolCall('runProgram', { standing: { id: 'low', when: 'player.state().health < 8', guard: true }, source: 'await player.wait(1);', reflexes: [SHIELD] });
-	assert.equal(standing.kind, 'standing_order');
-	assert.deepEqual(standing.reflexes, normalizeReflexEntries([SHIELD]));
-	assert.throws(() => normalizeMinecraftToolCall('runProgram', { standing: { id: 'low' }, reflexes: [SHIELD] }), /Deleting a standing order takes only standing.id/);
 	assert.throws(() => normalizeMinecraftToolCall('act', { ...equip, reflexes: [{ ...SHIELD, do: { type: 'shield', maxS: 1 } }] }), /do has maxS, a rule field: put it on reflexes\[0\]/);
 });
 
@@ -114,8 +103,6 @@ test('protocol carries reflex_update and the observation reflex status', () => {
 	const observation = validateProtocolV2Payload('observation', { ...wire(), goalRevision: 3, observedAtEpochMs: 1, status: 'ready', eventSequence: 4, attention: false, changedFacts: [],
 		reflexes: { revision: 2, firing: { id: 'blaze-shield', ms: 900, detail: 'shield raised' }, rules: [{ id: 'blaze-shield', kind: 'stance', state: 'firing', fired: 1, expiresInS: 599 }], events: [] } });
 	assert.equal(observation.reflexes.firing.id, 'blaze-shield');
-	const facts = createInterpreterFacts(adaptObservation(observation));
-	assert.equal(facts.world.state.reflexes.rules[0].state, 'firing', 'programs read world.state().reflexes');
 });
 
 function wire(player = {}) {
@@ -139,11 +126,11 @@ test('the runtime sends the set, yields a firing to a direct command, wakes on w
 		reflexBook: new ReflexBook({ defaults: [] }),
 		bridge: { send: async (type, agentId, payload) => { sent.push({ type, payload }); } },
 		requestObservation: async () => ({ observation: adaptObservation(wire()), eventSequence: ++sequence }),
-		onProgramEvent: (_record, event) => { events.push(event); },
+		onRuntimeEvent: (_record, event) => { events.push(event); },
 	});
 	const observe = (reflexes, goalRevision = 3) => runtime.updateObservation(record(goalRevision), adaptObservation({ ...wire(), ...(reflexes === undefined ? {} : { reflexes }) }), { eventSequence: ++sequence });
 	observe(undefined);
-	const installed = await runtime.execute(call(normalizeMinecraftToolCall('runProgram', { reflexes: [SHIELD, SWAP] })), record());
+	const installed = await runtime.execute(call(normalizeMinecraftToolCall('reflexes', { reflexes: [SHIELD, SWAP] })), record());
 	assert.equal(installed.state, 'REFLEXES');
 	assert.deepEqual(installed.reflexes.map((row) => row.state), ['pending', 'pending']);
 	const update = sent.find((entry) => entry.type === 'reflex_update');
@@ -295,7 +282,7 @@ test('replace_action yields a firing the coordinator knows of before it cancels 
 			requestObservation: async () => ({ observation: adaptObservation(wire()), eventSequence: ++sequence }),
 		});
 		runtime.updateObservation(record(), adaptObservation(wire()), { eventSequence: ++sequence });
-		await runtime.execute(call(normalizeMinecraftToolCall('runProgram', { reflexes: [SHIELD] })), record());
+		await runtime.execute(call(normalizeMinecraftToolCall('reflexes', { reflexes: [SHIELD] })), record());
 		const handle = await runtime.execute(call({ kind: 'start_action', actionType: 'wait', arguments: { durationMs: 100 } }, 3, 'call-2'), record());
 		const rules = [{ id: 'blaze-shield', kind: 'stance', state: firing ? 'firing' : 'armed', fired: firing ? 1 : 0, expiresInS: 599 }];
 		runtime.updateObservation(record(), adaptObservation({ ...wire(), reflexes: { revision: 1, ...(firing ? { firing: { id: 'blaze-shield', ms: 400 } } : {}), rules, events: [] } }), { eventSequence: ++sequence });
@@ -341,7 +328,7 @@ test('a replace_action whose yield fails to send still cancels the old action an
 		requestObservation: async () => ({ observation: adaptObservation(wire()), eventSequence: ++sequence }),
 	});
 	runtime.updateObservation(record(), adaptObservation(wire()), { eventSequence: ++sequence });
-	await runtime.execute(call(normalizeMinecraftToolCall('runProgram', { reflexes: [SHIELD] })), record());
+	await runtime.execute(call(normalizeMinecraftToolCall('reflexes', { reflexes: [SHIELD] })), record());
 	const handle = await runtime.execute(call({ kind: 'start_action', actionType: 'wait', arguments: { durationMs: 100 } }, 3, 'call-2'), record());
 	const rules = [{ id: 'blaze-shield', kind: 'stance', state: 'firing', fired: 1, expiresInS: 599 }];
 	runtime.updateObservation(record(), adaptObservation({ ...wire(), reflexes: { revision: 1, firing: { id: 'blaze-shield', ms: 400 }, rules, events: [] } }), { eventSequence: ++sequence });
@@ -377,7 +364,7 @@ test('replace_action yields only once past every refusal: a cancel racing the yi
 		requestObservation: async () => ({ observation: adaptObservation(wire()), eventSequence: ++sequence }),
 	});
 	runtime.updateObservation(record(), adaptObservation(wire()), { eventSequence: ++sequence });
-	await runtime.execute(call(normalizeMinecraftToolCall('runProgram', { reflexes: [SHIELD] })), record());
+	await runtime.execute(call(normalizeMinecraftToolCall('reflexes', { reflexes: [SHIELD] })), record());
 	handle = await runtime.execute(call({ kind: 'start_action', actionType: 'wait', arguments: { durationMs: 100 } }, 3, 'call-2'), record());
 	const rules = [{ id: 'blaze-shield', kind: 'stance', state: 'firing', fired: 1, expiresInS: 599 }];
 	runtime.updateObservation(record(), adaptObservation({ ...wire(), reflexes: { revision: 1, firing: { id: 'blaze-shield', ms: 400 }, rules, events: [] } }), { eventSequence: ++sequence });

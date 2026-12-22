@@ -260,6 +260,15 @@ test('active authored steps expose only their explicit resource ids, tags and la
  assert.equal(views.activeResourceVocabulary({...record,currentGoal:'Other task'},'world-a'),null);
 });
 
+test('a step that asks for four logs is done at four, not at the first', async () => {
+ const views=new LiveTaskViews(),logs=count=>observation(count?[{itemId:'minecraft:oak_log',count,slot:0}]:[]);
+ await views.observe(record,logs(0));
+ await views.operate(record,{operation:'replace',plan:{steps:[{id:'logs',label:'Get wood',kind:'inventory',status:'active',dependsOn:[],detail:'',evidence:{...evidence,itemIds:['minecraft:oak_log'],count:4}}]}});
+ const statuses=[];
+ for(const count of [1,3,4]){await views.observe(record,logs(count));statuses.push(views.snapshot(record).plan.steps[0].status);}
+ assert.deepEqual(statuses,['active','active','complete']);
+});
+
 test('clearing the plan to an empty step list is accepted, not a crash', async () => {
  const views=new LiveTaskViews();await views.observe(record,observation([]));
  const cleared=await views.operate(record,{operation:'replace',plan:{steps:[]}});

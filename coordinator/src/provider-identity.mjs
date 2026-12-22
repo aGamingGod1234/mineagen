@@ -3,7 +3,7 @@ import { PROVIDER_REGISTRY } from './provider-registry.mjs';
 
 const ENTRIES = Object.values(PROVIDER_REGISTRY);
 export const PROVIDER_IDS = Object.freeze(ENTRIES.map((entry) => entry.id));
-/** Providers whose agents drive Minecraft through the native tool loop rather than ArenaScript plans. */
+/** Providers whose agents drive Minecraft through the native tool loop. */
 export const NATIVE_TOOL_PROVIDERS = Object.freeze(ENTRIES.filter((entry) => entry.nativeTools).map((entry) => entry.id));
 /** Providers that see a steer only at the next tool boundary (Codex can take one mid-call). */
 export const TOOL_BOUNDARY_STEER_PROVIDERS = Object.freeze(ENTRIES.filter((entry) => entry.toolBoundarySteer).map((entry) => entry.id));

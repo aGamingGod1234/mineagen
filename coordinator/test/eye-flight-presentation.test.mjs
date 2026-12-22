@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { presentEyeFlightWake } from '../src/eye-flight-presentation.mjs';
 import { buildNativeEventInput } from '../src/dynamic-main.mjs';
-import { representativeProgramWake, representativeRecord } from '../src/benchmark/token-budget.mjs';
+import { representativeWake, representativeRecord } from '../src/benchmark/token-budget.mjs';
 import { encodeNativeEventInput, ModelObservationViews, decodeModelFacts } from '../src/model-fact-encoding.mjs';
 import { presentNativeToolResult } from '../src/codex-service.mjs';
 
@@ -13,7 +13,7 @@ const read = input => JSON.parse(input.slice(input.indexOf('\n') + 1));
 
 for (const path of ['wake', 'observe']) test(`${path} delivers distinct last seen eye heights even when the ending is unseen`, () => {
 	const render = height => {
-		const wake = representativeProgramWake(1);
+		const wake = representativeWake(1);
 		wake.observation.perception = { events: [{ ...flight, flightId: 43, outcome: 'unseen',
 			from: { x: 100.5, y: height < 0 ? -20.5 : 65.5, z: -20.5 },
 			to: height === undefined ? undefined : { x: 108.5, y: height, z: -28.5 } }] };
@@ -28,7 +28,7 @@ for (const path of ['wake', 'observe']) test(`${path} delivers distinct last see
 });
 
 test('a changed last seen eye height replaces its flight once in the delivered view', () => {
-	const wake = representativeProgramWake(1);
+	const wake = representativeWake(1);
 	wake.observation.perception = { events: [{ ...flight, flightId: 43, outcome: 'unseen', to: { ...flight.to, y: 69.5 } }] };
 	const views = new ModelObservationViews();
 	const send = () => decodeModelFacts(read(encodeNativeEventInput(buildNativeEventInput(representativeRecord(), wake), views)));
@@ -40,7 +40,7 @@ test('a changed last seen eye height replaces its flight once in the delivered v
 });
 
 test('bounded perception events remain unchanged and do not bypass production encoding', () => {
-	const wake = representativeProgramWake(1);
+	const wake = representativeWake(1);
 	wake.observation.perception = { events: '[BOUNDED]', bossBars: '[BOUNDED]' };
 	assert.strictEqual(presentEyeFlightWake(wake.observation), wake.observation);
 	const raw = buildNativeEventInput(representativeRecord(), wake);
@@ -90,28 +90,25 @@ test('flight projection preserves inventory, interaction and coverage exactly; n
 	assert.strictEqual(presentEyeFlightWake(absent), absent);
 });
 
-test('late flight formatting preserves actual omission counts after planning and overflow trimming', () => {
-	for (const event of ['program_planning_due', 'program_attention']) {
-		const wake = representativeProgramWake(1);
-		wake.event = event;
-		wake.observation.perception = { events: [flight] };
-		wake.observation.blocks = Array.from({ length: 50 }, (_, index) => ({ ...wake.observation.blocks[index % 32],
-			state: { description: 'x'.repeat(500) } }));
-		const raw = buildNativeEventInput(representativeRecord(), wake);
-		assert.equal(read(raw).observation.perception.events[0].type, 'eye_of_ender_flight');
-		const result = decodeModelFacts(read(encodeNativeEventInput(raw, new ModelObservationViews()))).observation;
-		// Routine coverage is presented as snapshotCounts and omittedRows.
-		assert.equal(result.snapshotCounts.blocks, 50);
-		assert.equal(result.omittedRows.blocks, 50 - result.blocks.length);
-		assert.deepEqual(result.snapshotCounts, read(raw).observation.snapshotCounts);
-		assert.equal(Object.keys(flights(result)).length, 1);
-	}
+test('late flight formatting preserves actual omission counts after overflow trimming', () => {
+	const wake = representativeWake(1);
+	wake.observation.perception = { events: [flight] };
+	wake.observation.blocks = Array.from({ length: 50 }, (_, index) => ({ ...wake.observation.blocks[index % 32],
+		state: { description: 'x'.repeat(500) } }));
+	const raw = buildNativeEventInput(representativeRecord(), wake);
+	assert.equal(read(raw).observation.perception.events[0].type, 'eye_of_ender_flight');
+	const result = decodeModelFacts(read(encodeNativeEventInput(raw, new ModelObservationViews()))).observation;
+	// Routine coverage is presented as snapshotCounts and omittedRows.
+	assert.equal(result.snapshotCounts.blocks, 50);
+	assert.equal(result.omittedRows.blocks, 50 - result.blocks.length);
+	assert.deepEqual(result.snapshotCounts, read(raw).observation.snapshotCounts);
+	assert.equal(Object.keys(flights(result)).length, 1);
 });
 
 test('urgent flight wakes keep the danger instruction and threat facts', () => {
-	const wake = representativeProgramWake(1);
-	wake.status.decision.priority = 'urgent';
-	wake.status.decision.trigger = 'damage';
+	const wake = representativeWake(1);
+	wake.priority = 'urgent';
+	wake.trigger = 'damage';
 	wake.observation.player.inLava = true;
 	wake.observation.perception = { events: [] };
 	const base = buildNativeEventInput(representativeRecord(), wake);
@@ -123,7 +120,7 @@ test('urgent flight wakes keep the danger instruction and threat facts', () => {
 });
 
 test('ordinary to flight to quiet to landing to expiry changes only the sections whose facts changed', () => {
-	const wake = representativeProgramWake(1);
+	const wake = representativeWake(1);
 	wake.observation.world.worldId = 'flight-session';
 	wake.observation.observedAtEpochMs = 2500;
 	wake.observation.perception = { latestSequence: 6, earliestSequence: 1, events: [], bossBars: [] };

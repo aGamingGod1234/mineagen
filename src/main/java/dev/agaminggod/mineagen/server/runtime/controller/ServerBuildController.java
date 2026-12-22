@@ -2,12 +2,14 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
+import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.BucketReach;
 import dev.agaminggod.mineagen.server.perception.CastLava;
 import dev.agaminggod.mineagen.server.perception.PoolMemory;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
+import dev.agaminggod.mineagen.server.runtime.ServerCastObsidianController;
 import dev.agaminggod.mineagen.server.runtime.TargetSightline;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
@@ -101,6 +103,11 @@ public final class ServerBuildController implements ServerController {
 		/** As {@link #useBucket(ServerPlayer, BlockPos, Direction)}, but lava is refused only if its flow reaches the body within {@code lavaGraceSeconds}. */
 		default String useBucket(ServerPlayer body, BlockPos clicked, Direction face, double lavaGraceSeconds) {
 			return useBucket(body, clicked, face);
+		}
+
+		/** cast_obsidian's own way of casting a frame near {@code at}; null when there is none. */
+		default ServerCastObsidianController castFrame(BlockPos at, Direction.Axis axis, boolean resume, long timeoutMs) {
+			return null;
 		}
 
 		/** Whether {@link #clear} would refuse the block for lava heard just behind it (seen fluid is ruled out by the site rules). */
@@ -258,7 +265,7 @@ public final class ServerBuildController implements ServerController {
 		if (ourLava && (lavaAge > LAVA_HOLD_TICKS || !waterLands)) return CastStep.TAKE_BACK;
 		return CastStep.WATER;
 	}
-	private enum Child { NONE, CLEAR, SHELTER, UNCOVER, REVISIT }
+	private enum Child { NONE, CLEAR, SHELTER, UNCOVER, REVISIT, CAST_INSTEAD }
 
 	private final Structure structure;
 	private final BlockPos requested;
@@ -295,6 +302,12 @@ public final class ServerBuildController implements ServerController {
 	private boolean casting;
 	private Direction back;
 	private BlockPos poolAt;
+	/** The frame spots build.castInstead still tries, where it has tried, and the refusal that began it. */
+	private List<BlockPos> castSpots;
+	private ServerCastObsidianController castInstead;
+	private String castInsteadNote = "", castInsteadCode, castInsteadWhy;
+	private boolean frameWhole;
+	private long tickedAt;
 	/** Looks again at remembered lava this build took, what came of them, and lava seen here too little for the frame. */
 	private static final int MAX_REVISITS = 3;
 	private int revisits;
@@ -408,11 +421,23 @@ public final class ServerBuildController implements ServerController {
 		this.environment = environment;
 	}
 
+	/** Only the last part of the order: lights a whole frame that stands at {@code origin}. */
+	public static ServerBuildController lighting(BlockPos origin, Direction.Axis axis, long timeoutMs, long now, Environment environment) {
+		ServerBuildController build = new ServerBuildController(Structure.NETHER_PORTAL, origin, null, null, timeoutMs, now, environment);
+		build.portal = new Portal(origin, axis);
+		build.phase = Phase.LIGHT;
+		build.frameWhole = true;
+		return build;
+	}
+
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
+		tickedAt = now;
 		// Lava this cast poured first stands until the water lands beside it: stopping now would leave it to flow onto the
 		// working spot, so the cell is finished first unless the body is in lava or on fire.
 		boolean finishing = lavaStanding(player) && !player.isInLava() && !player.isOnFire();
+		if (childKind == Child.CAST_INSTEAD) CASTS_INSTEAD.add(player.getUUID());
+		else CASTS_INSTEAD.remove(player.getUUID());
 		if (finishing) OPEN_CELLS.add(player.getUUID());
 		else OPEN_CELLS.remove(player.getUUID());
 		if (now >= deadline && !finishing) return end(player, TickResult.timedOut("BUILD_TIMEOUT", facts(player) + "; the time limit ran out", progress()));
@@ -488,7 +513,7 @@ public final class ServerBuildController implements ServerController {
 
 	@Override
 	public void cancel(ServerPlayer player) {
-		if (player != null) OPEN_CELLS.remove(player.getUUID());
+		if (player != null) { OPEN_CELLS.remove(player.getUUID()); CASTS_INSTEAD.remove(player.getUUID()); }
 		if (child != null) child.cancel(player);
 		child = null;
 		if (walk != null) walk.cancel(player);
@@ -597,13 +622,18 @@ public final class ServerBuildController implements ServerController {
 
 	private TickResult childTick(ServerPlayer player, long now) {
 		TickResult result = child.tick(player, now);
-		if (result.state() == State.RUNNING) return running();
+		if (result.state() == State.RUNNING) {
+			// Lava poured on this tick: open at once, as for the build's own pour, so no reflex pauses it before the water.
+			if (childKind == Child.CAST_INSTEAD && lavaStanding(player)) OPEN_CELLS.add(player.getUUID());
+			return running();
+		}
 		child.cancel(player);
 		Child kind = childKind;
 		child = null;
 		childKind = Child.NONE;
 		switch (kind) {
 			case SHELTER -> { return end(player, result); }
+			case CAST_INSTEAD -> { return castInsteadEnded(player, result); }
 			// Seen again or not, START looks once more: it goes on only with lava in view.
 			case REVISIT -> {
 				if (result.state() != State.SUCCEEDED) { revisitNote += " could not be seen again: " + result.message(); looks = 16; revisits = MAX_REVISITS; }
@@ -628,7 +658,7 @@ public final class ServerBuildController implements ServerController {
 					return plug != null ? plug : running();
 				}
 				if (carving) { TickResult plug = plugInlets(player, result.reasonCode() + " " + result.message()); if (plug != null) return plug; }
-				if (casting && index == 0 && castIndex == 0 && rejectedSites.size() < 3) return chooseAgain(player, now, result.reasonCode() + " " + result.message());
+				if (casting && !frameWhole && index == 0 && castIndex == 0 && rejectedSites.size() < 3) return chooseAgain(player, now, result.reasonCode() + " " + result.message());
 				return fail(player, result.reasonCode(), "Clearing the site: " + result.message());
 			}
 			default -> { return running(); }
@@ -896,6 +926,8 @@ public final class ServerBuildController implements ServerController {
 			return walkTo(player, spot, now);
 		}
 		if (clears.isEmpty()) {
+			// A whole frame cast by cast_obsidian has no placements of its own: with the opening clear again, light it.
+			if (frameWhole) { phase = Phase.LIGHT; return running(); }
 			if (carving) {
 				// The rock left behind the dig and under it is judged from sight: look at each first.
 				if (!carveLooked) {
@@ -930,7 +962,7 @@ public final class ServerBuildController implements ServerController {
 		BlockState state = known(player, cell);
 		if (state == null) return observe(player, cell, now);
 		if (state.isAir()) { BlockPos open = clears.remove(0); if (carving) carveOpened.add(open); return running(); }
-		if (!state.getFluidState().isEmpty() && carving && rejectedSites.size() < 3) return chooseAgain(player, now, "water or lava at " + xyz(cell));
+		if (!state.getFluidState().isEmpty() && carving && !frameWhole && rejectedSites.size() < 3) return chooseAgain(player, now, "water or lava at " + xyz(cell));
 		if (!state.getFluidState().isEmpty()) return fail(player, "BUILD_BLOCKED", "Water or lava flowed into the site at " + xyz(cell));
 		Vec3 eye = player.getEyePosition();
 		if (TargetSightline.block(player.level(), CollisionContext.of(player), eye, cell, player.blockInteractionRange(), null) == null) {
@@ -944,7 +976,7 @@ public final class ServerBuildController implements ServerController {
 		} catch (AgentDomainException refused) {
 			if ("TARGET_NOT_VISIBLE".equals(refused.code()) && cellTicks++ < 20) return running();
 			if (carving) { TickResult plug = plugInlets(player, refused.code() + " at " + xyz(cell)); if (plug != null) return plug; }
-			if (casting && index == 0 && castIndex == 0 && rejectedSites.size() < 3) return chooseAgain(player, now, refused.code() + " at " + xyz(cell));
+			if (casting && !frameWhole && index == 0 && castIndex == 0 && rejectedSites.size() < 3) return chooseAgain(player, now, refused.code() + " at " + xyz(cell));
 			return fail(player, refused.code(), "Clearing " + describe(state) + " at " + xyz(cell) + ": " + refused.getMessage());
 		}
 	}
@@ -1206,6 +1238,8 @@ public final class ServerBuildController implements ServerController {
 		}
 		for (BlockPos cell : portal.frame()) {
 			BlockState state = known(player, cell);
+			// The cast that made this frame counted all ten cells: only one seen now as something else says it is not whole.
+			if (frameWhole && (state == null || !state.is(Blocks.OBSIDIAN) && !SeenTerrain.of(player).seesNow(cell.getX(), cell.getY(), cell.getZ()))) continue;
 			if (state == null) return observe(player, cell, now);
 			if (!state.is(Blocks.OBSIDIAN)) return fail(player, "BUILD_BLOCKED", "Frame cell " + xyz(cell) + " holds " + describe(state) + ", not obsidian");
 		}
@@ -2224,11 +2258,19 @@ public final class ServerBuildController implements ServerController {
 		return player != null && OPEN_CELLS.contains(player.getUUID());
 	}
 
+	/** Bodies whose build casts as cast_obsidian does: the flow reflex stands aside for it as it does for that order. */
+	private static final Set<java.util.UUID> CASTS_INSTEAD = WorldMemory.perWorld(java.util.concurrent.ConcurrentHashMap.newKeySet());
+
+	public static boolean castingInstead(ServerPlayer player) {
+		return player != null && CASTS_INSTEAD.contains(player.getUUID());
+	}
+
 	/** Ticks past {@link #LAVA_HOLD_TICKS} a cell's standing lava may hold off a stop while its take-back walks into reach. */
 	static final int LAVA_FINISH_TICKS = 40;
 
 	/** A cast cell half done: lava this cast poured not yet cooled or taken back, or its water not yet scooped back. */
 	private boolean lavaStanding(ServerPlayer player) {
+		if (childKind == Child.CAST_INSTEAD) return castInstead != null && castInstead.lavaPending(player);
 		if (!casting || phase != Phase.CAST) return false;
 		long time = player.level().getGameTime();
 		if (quickScoop && pouredWater != null) return time - waterTick <= LAVA_FINISH_TICKS;
@@ -3322,8 +3364,77 @@ public final class ServerBuildController implements ServerController {
 					+ code + ": " + why;
 			code = "NO_TOOL";
 		}
+		if (castsInstead(code)) {
+			castInsteadCode = code;
+			castInsteadWhy = why;
+			castSpots = castSpots(player);
+			TickResult next = nextCast(player, null);
+			if (next != null) return next;
+		}
 		LOGGER.info("[build] {} {} in {}: {}", player.getGameProfile().name(), code, phase, why);
 		return end(player, TickResult.failed(code, facts(player) + "; " + why, progress()));
+	}
+
+	/** No site, or nowhere to work from, beside a pool that feeds the frame: cast_obsidian casts from places this order's site rules refuse. */
+	private boolean castsInstead(String code) {
+		return castSpots == null && casting && poolAt != null && phase != Phase.LIGHT && List.of("BUILD_NO_SITE", "BUILD_BLOCKED", "NO_STAND_SPOT", "TARGET_NOT_VISIBLE").contains(code)
+				&& Switches.get("build.castInstead");
+	}
+
+	/** Where to ask for the frame: by the body, then on the pool's near side, then to either side of it; at most one per 4 blocks. */
+	private List<BlockPos> castSpots(ServerPlayer player) {
+		BlockPos body = player.blockPosition();
+		double dx = body.getX() - poolAt.getX(), dz = body.getZ() - poolAt.getZ(), length = Math.max(1.0D, Math.sqrt(dx * dx + dz * dz));
+		dx = dx == 0.0D && dz == 0.0D ? 1.0D : dx / length;
+		dz /= length;
+		List<BlockPos> out = new ArrayList<>();
+		for (BlockPos at : new BlockPos[] { body, spotFrom(dx, dz), spotFrom(-dz, dx), spotFrom(dz, -dx) })
+			if (out.stream().noneMatch(other -> other.closerThan(at, 4.0D))) out.add(at);
+		return out;
+	}
+
+	private BlockPos spotFrom(double x, double z) {
+		return poolAt.offset((int) Math.round(x * 5.0D), 1, (int) Math.round(z * 5.0D));
+	}
+
+	/** The next cast, at {@code begun}'s own frame or the next spot; null when none is left or too little time is. */
+	private TickResult nextCast(ServerPlayer player, ServerCastObsidianController begun) {
+		if (begun == null && castSpots.isEmpty() || deadline - tickedAt < 15_000L) return null;
+		BlockPos at = begun != null ? begun.frameSite() : castSpots.remove(0);
+		castInstead = environment.castFrame(at, begun != null ? begun.frameAxis() : null, begun != null, deadline - tickedAt);
+		if (castInstead == null) return null;
+		LOGGER.info("[build] {} {}: casts near {} as cast_obsidian does{}", player.getGameProfile().name(), castInsteadCode, xyz(at), begun != null ? " (same frame)" : "");
+		castFrameAt = begun != null ? castFrameAt : 0;
+		CASTS_INSTEAD.add(player.getUUID());
+		return startChild(player, Child.CAST_INSTEAD, castInstead);
+	}
+
+	/** Cells the frame held when it was last taken up: it is taken up again only while that grows. */
+	private int castFrameAt;
+
+	private TickResult castInsteadEnded(ServerPlayer player, TickResult result) {
+		ServerCastObsidianController cast = castInstead;
+		castInstead = null;
+		if (result.state() == State.SUCCEEDED) {
+			portal = new Portal(cast.frameSite(), cast.frameAxis());
+			siteNote = "no site of its own (" + castInsteadWhy.split("[:;(]", 2)[0].strip() + "), so cast the frame at " + xyz(portal.origin()) + " axis " + axisName() + " as cast_obsidian does";
+			clears.clear();
+			triedSpots.clear();
+			walks = lightWait = standRetries = 0;
+			frameWhole = true;
+			carving = clearThenCast = false;
+			phase = Phase.LIGHT;
+			return running();
+		}
+		castInsteadNote += "; cast_obsidian's way: " + result.reasonCode() + ", " + cast.standing(player);
+		boolean goesOn = List.of("NO_STAND_SPOT", "FRAME_CELL_UNSEEN", "FRAME_CELL_BLOCKED", "FRAME_SITE_INVALID", "NO_LAVA_IN_REACH", "DIG_STUCK", "TARGET_OBSTRUCTED").contains(result.reasonCode());
+		boolean grew = cast.frameCellsDone() > castFrameAt;
+		castFrameAt = cast.frameCellsDone();
+		// Lava it poured still runs: no cast elsewhere knows of it, so the order ends here and says where it is.
+		if (!grew && cast.leavesLava(player)) goesOn = false;
+		TickResult next = !goesOn ? null : nextCast(player, grew ? cast : null);
+		if (next != null) return next;
+		return goesOn ? fail(player, castInsteadCode, castInsteadWhy + castInsteadNote) : fail(player, result.reasonCode(), result.message() + castInsteadNote);
 	}
 
 	private TickResult end(ServerPlayer player, TickResult result) {
@@ -3376,8 +3487,9 @@ public final class ServerBuildController implements ServerController {
 		text.append("; placed ").append(placed).append(", cleared ").append(cleared);
 		if (walks > 0) text.append(", walks ").append(walks);
 		if (structure == Structure.NETHER_PORTAL) text.append("; carried obsidian ").append(carried(player, "minecraft:obsidian"));
-		if (casting) text.append(String.format(Locale.ROOT, "; cast %d of 10 frame cells: water poured %d, lava poured %d, water scooped %d, lava taken %d, obsidian placed %d",
+		if (casting && castSpots == null) text.append(String.format(Locale.ROOT, "; cast %d of 10 frame cells: water poured %d, lava poured %d, water scooped %d, lava taken %d, obsidian placed %d",
 				Math.min(castIndex, 10), waterPours, lavaPours, scoops, fills, obsidianPlaced)).append(pouredWater == null ? "" : "; water source left at " + xyz(pouredWater));
+		if (childKind == Child.CAST_INSTEAD && castInstead != null) text.append("; casting as cast_obsidian does, ").append(castInstead.standing(player));
 		return text.toString();
 	}
 
@@ -3418,6 +3530,10 @@ public final class ServerBuildController implements ServerController {
 
 	private static boolean solid(ServerPlayer player, BlockPos cell) {
 		return !player.level().getBlockState(cell).getCollisionShape(player.level(), cell).isEmpty();
+	}
+
+	public static boolean carriesLighter(ServerPlayer player) {
+		return lighter(player) != null;
 	}
 
 	private static String lighter(ServerPlayer player) {

@@ -55,7 +55,7 @@ const END_BUCKET_KINDS = new Set(['gather', 'find', 'obtain', 'lookAround']);
 const INVENTORY_ACTIONS = new Set(['select_tool', 'select_item', 'equip_item', 'drop_item', 'menu_click', 'chat', 'craft', 'furnace_transaction', 'use_item']);
 const END_BUCKET_TRIES = 3;
 const TRAVEL_ACTIONS = new Set(['navigate_to', 'move_to', 'travel_to']);
-const BODY_PORTS = ['latest', 'acting', 'programming', 'blocking', 'reflexFiring', 'epoch', 'observe', 'inspect', 'executeAction', 'withBlockingToolRun', 'searchBody', 'knownSources', 'trace'];
+const BODY_PORTS = ['latest', 'acting', 'blocking', 'reflexFiring', 'epoch', 'observe', 'inspect', 'executeAction', 'withBlockingToolRun', 'searchBody', 'knownSources', 'trace'];
 
 function codedError(code, message) { return Object.assign(new Error(message), { code }); }
 
@@ -146,7 +146,7 @@ export class Habits {
 		// A sequence can throw and then fail or time out on a later step: the eye is gone all the same. pickUpThrownEye
 		// itself proves the throw (fewer eyes held and a flight seen), so only a cancelled call or a busy body skips it.
 		if (result === null || typeof result !== 'object' || Array.isArray(result) || !EYE_PICKUP_AFTER.has(result.state)) return result;
-		if (this.#body.acting(record.agentId) || this.#body.programming(record.agentId) || this.#body.blocking(record.agentId) || this.#body.reflexFiring(record.agentId)) return result;
+		if (this.#body.acting(record.agentId) || this.#body.blocking(record.agentId) || this.#body.reflexFiring(record.agentId)) return result;
 		const epoch = this.#body.epoch(record.agentId);
 		let summary;
 		try {
@@ -172,7 +172,7 @@ export class Habits {
 		const tool = request.tool;
 		const actions = tool.kind === 'sequence' ? tool.actions ?? [] : ['action', 'start_action'].includes(tool.kind) ? [tool] : END_BUCKET_KINDS.has(tool.kind) ? [] : null;
 		if (actions === null || actions.some(action => INVENTORY_ACTIONS.has(action?.actionType))) return null;
-		if (this.#body.acting(record.agentId) || this.#body.programming(record.agentId) || this.#body.reflexFiring(record.agentId)) return null;
+		if (this.#body.acting(record.agentId) || this.#body.reflexFiring(record.agentId)) return null;
 		const latest = this.#body.latest(record.agentId);
 		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
 		// The player's own inventory menu (container 0) is always reported while no screen is open; any other menu is a screen.
@@ -202,7 +202,7 @@ export class Habits {
 					menuId, containerId: menu.containerId, stateId: menu.stateId, slot: move.sourceSlot, button: move.hotbarSlot, clickType: 'SWAP',
 					expectedItemId: move.expectedItemId, expectedCount: 1,
 				} });
-				result = await this.#body.executeAction({ ...request, callId: `${request.callId}-end-bucket` }, record, next, null, true, null, null, { issuer: 'guard' });
+				result = await this.#body.executeAction({ ...request, callId: `${request.callId}-end-bucket` }, record, next, null, true, null, { issuer: 'guard' });
 			}
 		} catch (error) {
 			if (error?.code === 'STALE_NATIVE_TOOL') throw error;

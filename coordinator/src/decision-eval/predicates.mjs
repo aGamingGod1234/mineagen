@@ -43,7 +43,7 @@ const WALK_PER_TICK = 4.317 / 20;
 const SPRINT_PER_TICK = 5.612 / 20;
 const SNEAK_PER_TICK = 1.31 / 20;
 const NO_BODY_TOOLS = new Set(['observe', 'inspect', 'capabilities', 'survey', 'taskPlan', 'taskMemory', 'notebook', 'queryMemory',
-	'actionStatus', 'programStatus', 'say', 'finish', 'lookAround', 'exploreFrontier']);
+	'actionStatus', 'say', 'finish', 'lookAround', 'exploreFrontier']);
 const CALL_KEYS = new Set(['tool', 'action', 'args', 'normalized', 'actionArgs', 'awayFrom', 'movesAway', 'approaches', 'targetsEntity', 'usesItem', 'placesBlock',
 	'breaksBlock', 'waits', 'noBodyAction', 'bodyAction', 'any', 'all', 'not',
 	'firstAction', 'firstActionArgs', 'escapesHazard', 'rises', 'freesSlot', 'discardsItem', 'clearsLineOfSight', 'collectsWithoutRoom']);
@@ -81,7 +81,7 @@ export function normalizeCall(tool, args) {
 }
 
 // Body actions a tool call would start, in order, read from the raw arguments. Used when production normalization rejects
-// the call: an invalid call still shows what the model chose. Programs are opaque source and start no listed action.
+// the call: an invalid call still shows what the model chose.
 export function bodyActions(tool, args) {
 	switch (tool) {
 		case 'act': case 'startAction': case 'replaceAction':
@@ -407,7 +407,7 @@ function isWait(call) {
 // A call that changes nothing in the world: reads, notes, plans, chat, waits and pure looking.
 export function hasBodyEffect(call) {
 	if (NO_BODY_TOOLS.has(call.tool)) return false;
-	if (['runProgram', 'queueProgram', 'respondProgram', 'cancelProgram', 'cancelAction', 'takeTask', 'cancelQueuedProgram'].includes(call.tool)) return true;
+	if (['cancelAction', 'takeTask'].includes(call.tool)) return true;
 	if (call.actions.length === 0) return false;
 	return call.actions.some(action => {
 		if (action.actionType === 'wait' || action.actionType === 'chat' || action.actionType === 'look_at') return false;

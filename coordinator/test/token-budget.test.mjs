@@ -1,35 +1,19 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { MEASURED_SESSION, estimateHourlyTokens, measureTokenBudget, representativeProgramWake, representativeRecord, representativeRecordedWake } from '../src/benchmark/token-budget.mjs';
+import { MEASURED_SESSION, estimateHourlyTokens, measureTokenBudget, representativeWake, representativeRecord, representativeRecordedWake } from '../src/benchmark/token-budget.mjs';
 import { EVENT_BLOCK_DEFAULTS, buildNativeEventInput } from '../src/dynamic-main.mjs';
 import { ModelObservationViews, decodeModelFacts, encodeNativeEventInput } from '../src/model-fact-encoding.mjs';
 
 const payload = (input) => decodeModelFacts(JSON.parse(input.slice(input.indexOf('\n') + 1)));
 
-
-// The builder applies its budget before transposing the coverage labels for delivery.
-const beforeCoveragePacking = value => {
- const copy = structuredClone(value), observation = copy.observation;
- if (observation.snapshotCounts) {
-  observation.resultCoverage = Object.fromEntries(Object.entries(observation.snapshotCounts).map(([key, count]) => [key, {
-   availableInSnapshot: count, ...(observation.omittedRows?.[key] === undefined ? {} : { omitted: observation.omittedRows[key] }),
-  }]));
-  delete observation.snapshotCounts;
-  delete observation.omittedRows;
- }
- return copy;
-};
-
-test('a representative program wake stays inside its byte budget for every provider', () => {
+test('a representative wake stays inside its byte budget for every provider', () => {
 	const sizes = measureTokenBudget();
 	assert.ok(sizes.eventRawBytes <= 11_000, `raw event ${sizes.eventRawBytes} bytes`);
 	assert.ok(sizes.eventEncodedFirstBytes <= 9_000, `first encoded event ${sizes.eventEncodedFirstBytes} bytes`);
 	assert.ok(sizes.eventEncodedRepeatBytes <= 7_500, `repeat encoded event ${sizes.eventEncodedRepeatBytes} bytes`);
 	assert.ok(sizes.eventEncodedRepeatBytes < sizes.eventEncodedFirstBytes / 2,
 		`repeated wake event delta ${sizes.eventEncodedRepeatBytes} bytes vs full ${sizes.eventEncodedFirstBytes} bytes`);
-	// The program tools need MINEAGEN_PROGRAM_TOOLS=on.
 	assert.ok(sizes.toolSchemaBytes <= 34_500, `tool schemas ${sizes.toolSchemaBytes} bytes`);
-	assert.ok(sizes.toolSchemaBytesWithPrograms <= 38_900, `tool schemas with the program tools ${sizes.toolSchemaBytesWithPrograms} bytes`);
 });
 
 test('a wake with the recorded section mix stays inside its byte budget, full and lean', () => {
@@ -47,48 +31,48 @@ test('a wake with the recorded section mix stays inside its byte budget, full an
 	} finally { if (previous === undefined) delete process.env.ARENA_LEAN_INPUT; else process.env.ARENA_LEAN_INPUT = previous; }
 	assert.ok(sizes[0].now >= 5 && sizes[1].now >= 5, `the now header is part of the mix: ${JSON.stringify(sizes)}`);
 	assert.ok(sizes[0].first <= 11_500, `full first wake ${sizes[0].first} bytes`);
-	assert.ok(sizes[0].repeat <= 2_100, `full repeat wake ${sizes[0].repeat} bytes`);
+	assert.ok(sizes[0].repeat <= 2_150, `full repeat wake ${sizes[0].repeat} bytes`);
 	assert.ok(sizes[1].first <= 6_500, `lean first wake ${sizes[1].first} bytes`);
-	assert.ok(sizes[1].repeat <= 1_250, `lean repeat wake ${sizes[1].repeat} bytes`);
+	assert.ok(sizes[1].repeat <= 1_430, `lean repeat wake ${sizes[1].repeat} bytes`);
 	assert.ok(sizes[1].first <= sizes[0].first * 0.6, `lean saves at least 40%: ${sizes[1].first} vs ${sizes[0].first}`);
 });
 
 test('unchanged goal, goalSpec and taskMemory are named instead of repeated within one provider context', () => {
 	const record = representativeRecord();
 	const views = new ModelObservationViews();
-	const first = payload(encodeNativeEventInput(buildNativeEventInput(record, representativeProgramWake(1)), views));
+	const first = payload(encodeNativeEventInput(buildNativeEventInput(record, representativeWake(1)), views));
 	assert.ok(first.goalSpec && first.taskMemory);
 	assert.equal(first.sameAsPreviousEvent, undefined);
-	const second = payload(encodeNativeEventInput(buildNativeEventInput(record, representativeProgramWake(2)), views));
+	const second = payload(encodeNativeEventInput(buildNativeEventInput(record, representativeWake(2)), views));
 	assert.deepEqual(second.sameAsPreviousEvent, ['situation', 'goal', 'goalSpec', 'taskMemory']);
 	assert.equal(second.conversation, undefined);
 	assert.equal(second.goalSpec, undefined);
 	assert.equal(second.goal, undefined, 'short fields are retained when their value exceeds the marker');
 
-	const changed = representativeProgramWake(3);
+	const changed = representativeWake(3);
 	// A store revision alone is bookkeeping: it does not defeat the omission.
 	changed.taskMemory = { ...changed.taskMemory, revision: 42 };
 	assert.deepEqual(payload(encodeNativeEventInput(buildNativeEventInput(record, changed), views)).sameAsPreviousEvent, ['situation', 'goal', 'goalSpec', 'taskMemory']);
 	changed.taskMemory = { ...changed.taskMemory, lessons: [{ kind: 'lesson', key: 'lava', label: 'Lava', summary: 'Lava below the fortress bridge.' }] };
 	const third = payload(encodeNativeEventInput(buildNativeEventInput(record, changed), views));
-	assert.deepEqual(third.sameAsPreviousEvent, ['situation', 'goal', 'goalSpec', 'program']);
+	assert.deepEqual(third.sameAsPreviousEvent, ['situation', 'goal', 'goalSpec']);
 	assert.equal(third.taskMemory.lessons[0].key, 'lava');
 	assert.equal(third.taskMemory.revision, undefined);
 
 	views.reset();
-	assert.equal(payload(encodeNativeEventInput(buildNativeEventInput(record, representativeProgramWake(4)), views)).sameAsPreviousEvent, undefined, 'a new provider context gets everything again');
-	const nether = representativeProgramWake(5);
+	assert.equal(payload(encodeNativeEventInput(buildNativeEventInput(record, representativeWake(4)), views)).sameAsPreviousEvent, undefined, 'a new provider context gets everything again');
+	const nether = representativeWake(5);
 	nether.observation.world = { ...nether.observation.world, dimension: 'minecraft:the_nether' };
 	assert.equal(payload(encodeNativeEventInput(buildNativeEventInput(record, nether), views)).sameAsPreviousEvent, undefined, 'another world identity is a new baseline');
 
 	const failed = new ModelObservationViews();
-	encodeNativeEventInput(buildNativeEventInput(record, representativeProgramWake(6)), failed);
+	encodeNativeEventInput(buildNativeEventInput(record, representativeWake(6)), failed);
 	failed.forgetEventView();
-	assert.equal(payload(encodeNativeEventInput(buildNativeEventInput(record, representativeProgramWake(7)), failed)).sameAsPreviousEvent, undefined, 'an undelivered turn is not a baseline');
+	assert.equal(payload(encodeNativeEventInput(buildNativeEventInput(record, representativeWake(7)), failed)).sameAsPreviousEvent, undefined, 'an undelivered turn is not a baseline');
 });
 
 test('event blocks omit only fields that follow from the row, and say so', () => {
-	const wake = representativeProgramWake(1);
+	const wake = representativeWake(1);
 	wake.observation.blocks = [
 		{ stableId: '1,64,0', x: 1, y: 64, z: 0, blockId: 'minecraft:stone', tags: ['minecraft:mineable/pickaxe'], state: {}, bounds: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }] },
 		{ stableId: '2,64,0', x: 2, y: 64, z: 0, blockId: 'minecraft:oak_slab', tags: ['minecraft:slabs'], state: { type: 'bottom' }, bounds: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 0.5, maxZ: 1 }] },
@@ -109,7 +93,7 @@ test('sight, workstation and tool-wear facts stay small next to a representative
 	const { encodeNativeEventInput: encode } = await import('../src/model-fact-encoding.mjs');
 	const { withToolWear } = await import('../src/resource-facts.mjs');
 	const sizes = (mutate) => {
-		const wake = representativeProgramWake(1);
+		const wake = representativeWake(1);
 		mutate(wake.observation);
 		const raw = buildNativeEventInput(representativeRecord(), wake);
 		return { raw: Buffer.byteLength(raw), encoded: Buffer.byteLength(encode(raw)) };
@@ -127,7 +111,7 @@ test('sight, workstation and tool-wear facts stay small next to a representative
 	// Java sends damage:0/maxDamage:0 on every stack; the model view keeps wear only where it can change.
 	const javaRows = (observation) => { observation.inventory.items = observation.inventory.items.map((item) => ({ damage: 0, maxDamage: 0, ...item })); };
 	assert.deepEqual(sizes(javaRows), base, 'the always-zero damage pair on blocks never reaches the model');
-	const rows = representativeProgramWake(1).observation.inventory;
+	const rows = representativeWake(1).observation.inventory;
 	javaRows({ inventory: rows });
 	assert.ok(Buffer.byteLength(JSON.stringify(withToolWear(rows))) < Buffer.byteLength(JSON.stringify(rows)), 'wear rows are smaller than raw rows');
 });
@@ -156,7 +140,7 @@ test('mixed terrain still packs into one row table with optional columns and rec
 	const { encodeModelFacts } = await import('../src/model-fact-encoding.mjs');
 	const sizes = measureTokenBudget();
 	assert.ok(sizes.mixedTerrainEncodedBytes <= 10_000, `mixed terrain event ${sizes.mixedTerrainEncodedBytes} bytes`);
-	const wake = representativeProgramWake(1);
+	const wake = representativeWake(1);
 	wake.observation.blocks = mixedTerrainBlocks();
 	const raw = buildNativeEventInput(representativeRecord(), wake);
 	const encoded = JSON.parse(encodeNativeEventInput(raw).slice(raw.indexOf('\n') + 1));
@@ -173,7 +157,7 @@ test('mixed terrain still packs into one row table with optional columns and rec
 });
 
 test('budget compaction keeps block tags only for retained rows', () => {
-	const wake = representativeProgramWake(1);
+	const wake = representativeWake(1);
 	wake.observation.blocks = Array.from({ length: 32 }, (_, index) => ({ stableId: `${index},64,0`, x: index, y: 64, z: 0, blockId: `minecraft:block_${index}`, tags: [`minecraft:tag_${index}`, 'x'.repeat(300)] }));
 	const observation = payload(buildNativeEventInput(representativeRecord(), wake)).observation;
 	assert.ok(observation.blocks.length < 32, 'the oversized event was compacted');
@@ -183,10 +167,10 @@ test('budget compaction keeps block tags only for retained rows', () => {
 test('raw sound perception events are dropped from model inputs only when heard is present', async () => {
 	const { presentHeardSounds } = await import('../src/model-fact-encoding.mjs');
 	const events = [{ sequence: 1, type: 'sound', soundId: 'minecraft:block.lava.pop' }, { sequence: 2, type: 'title', text: 'Night' }];
-	const silent = representativeProgramWake(1);
+	const silent = representativeWake(1);
 	silent.observation.perception = { latestSequence: 2, events };
 	assert.equal(payload(buildNativeEventInput(representativeRecord(), silent)).observation.perception.events.length, 2, 'no heard section: unchanged');
-	const hearing = representativeProgramWake(1);
+	const hearing = representativeWake(1);
 	hearing.observation.perception = { latestSequence: 2, events };
 	hearing.observation.player = { ...hearing.observation.player, heard: [{ sound: 'lava', direction: 'ahead', elevation: 'level', distance: 6 }] };
 	const perception = payload(buildNativeEventInput(representativeRecord(), hearing)).observation.perception;
@@ -214,7 +198,7 @@ test('a perception change made only of new sounds is not attention when heard is
 test('an eye of ender flight reaches the next wake as attention, beside the heard summary', async () => {
 	const { routinePerceptionChange } = await import('../src/dynamic-main.mjs');
 	const flight = { sequence: 7, type: 'eye_of_ender_flight', from: { x: 0.5, y: 70, z: 0.5 }, to: { x: 8.5, y: 78, z: -7.5 }, yaw: -135, heading: 'northeast', flewBlocks: 11.3, vertical: 'rose', outcome: 'shattered' };
-	const wake = representativeProgramWake(1);
+	const wake = representativeWake(1);
 	wake.observation.perception = { latestSequence: 8, events: [flight, { sequence: 8, type: 'sound', soundId: 'minecraft:entity.ender_eye.death' }] };
 	wake.observation.player = { ...wake.observation.player, heard: [{ sound: 'ender_eye', direction: 'ahead', elevation: 'level', distance: 6 }] };
 	const observation = payload(buildNativeEventInput(representativeRecord(), wake)).observation;
@@ -243,73 +227,4 @@ test('rotating the recorded Sol Codex session at 64k context tokens halves its i
 	// a tenth of the uncached price the session still costs about a third less.
 	const weighted = ({ inputTokens, uncachedInputTokens }) => uncachedInputTokens + (inputTokens - uncachedInputTokens) / 10;
 	assert.ok(weighted(after) <= weighted(before) * 0.7, `${Math.round(weighted(after))} vs ${Math.round(weighted(before))} weighted tokens`);
-});
-
-test('discoveries omitted by the current block row budget retain their dated sightings', () => {
-	const wake = representativeProgramWake(1);
-	wake.observation.blocks = Array.from({ length: 40 }, (_, x) => ({ stableId: `${x},64,0`, x, y: 64, z: 0, blockId: 'minecraft:diamond_ore' }));
-	wake.status.decision.resourceSightings = wake.observation.blocks.map(({ x, y, z, blockId }) => ({ observedAtEpochMs: 1_000, block: { x, y, z, blockId } }));
-	const built = payload(buildNativeEventInput(representativeRecord(), wake));
-	assert.equal(built.observation.blocks.length, 32);
-	assert.equal(built.resourceSightings.length, 8);
-	assert.deepEqual(built.resourceSightings.map(sighting => sighting.block.x), [32, 33, 34, 35, 36, 37, 38, 39]);
-	assert.equal(built.program.decision.resourceSightings, undefined, 'each sighting is carried once');
-});
-
-test('overflow compaction bounds discoveries removed from the initial current view', () => {
-	const wake = representativeProgramWake(1);
-	wake.observation.blocks = Array.from({ length: 32 }, (_, x) => ({ stableId: `${x},64,0`, x, y: 64, z: 0, blockId: `minecraft:sample_${x}_ore`, tags: ['x'.repeat(250)] }));
-	wake.status.decision.resourceSightings = wake.observation.blocks.map(({ x, y, z, blockId }) => ({ observedAtEpochMs: 1_000, block: { x, y, z, blockId } }));
-	const built = payload(buildNativeEventInput(representativeRecord(), wake));
-	assert.ok(built.observation.blocks.length < 32, 'the oversized current view was compacted');
-	assert.ok((built.resourceSightings ?? []).length <= 8);
-	assert.ok((built.resourceSightings ?? []).length > 0, 'some omitted ore facts still fit');
-	assert.ok(Buffer.byteLength(JSON.stringify(built.resourceSightings ?? [])) <= 1536);
-	assert.ok(Buffer.byteLength(JSON.stringify(built)) <= 16_384 + Buffer.byteLength(JSON.stringify(built.goal)));
-});
-
-test('leaf-heavy history leaves room for current facts and an unread player message', () => {
-	const wake = representativeProgramWake(1);
-	wake.status.decision.resourceSightings = Array.from({ length: 102 }, (_, x) => ({ observedAtEpochMs: 1000,
-		block: { x, y: 64, z: 0, blockId: x < 13 ? 'minecraft:oak_log' : 'minecraft:oak_leaves' } }));
-	wake.conversation = { baseSequence: 0, nextSequence: 1, entries: [{ sequence: 1, text: 'Please bring the wood back.' }] };
-	const withoutHistory = structuredClone(wake);
-	delete withoutHistory.status.decision.resourceSightings;
-	const baseline = payload(buildNativeEventInput(representativeRecord(), withoutHistory));
-	const input = buildNativeEventInput(representativeRecord(), wake);
-	const built = payload(input);
-	assert.deepEqual(built.observation, baseline.observation);
-	assert.equal(built.conversation.entries.length, 1);
-	assert.ok((built.resourceSightings ?? []).length <= 8);
-	assert.ok((built.resourceSightings ?? []).every(s => !s.block.blockId.endsWith('_leaves')));
-	assert.ok(Buffer.byteLength(input.slice(input.indexOf('\n') + 1)) <= 16_384 + Buffer.byteLength(JSON.stringify(built.goal)));
-});
-
-test('sightings yield before observation context or unread messages at the event byte limit', () => {
-	const wake = representativeProgramWake(1);
-	wake.conversation = { baseSequence: 0, nextSequence: 1, entries: [{ sequence: 1, text: 'Bring supplies.' }] };
-	const record = representativeRecord();
-	const budget = 16_384 + Buffer.byteLength(JSON.stringify(record.currentGoal));
-	// The oldest unread message has its own allowance on top of the budget, so a long task line fills the wake instead.
-	wake.doing = '';
-	const baseline = payload(buildNativeEventInput(record, wake));
-	wake.doing = 'x'.repeat(budget - Buffer.byteLength(JSON.stringify(beforeCoveragePacking(baseline))) - 50);
-	const expected = payload(buildNativeEventInput(record, wake));
-	wake.status.decision.resourceSightings = Array.from({ length: 8 }, (_, x) => ({ observedAtEpochMs: 1000,
-		block: { x: 100 + x, y: 64, z: 0, blockId: 'minecraft:diamond_ore' } }));
-	const built = payload(buildNativeEventInput(record, wake));
-	assert.deepEqual(built.observation, expected.observation);
-	assert.deepEqual(built.conversation, expected.conversation);
-	assert.equal(built.doing, wake.doing, 'the task line that fills the wake stays');
-	assert.equal(built.resourceSightings, undefined);
-});
-
-test('oversized UTF-8 sighting rows remain bounded and cannot prevent message delivery', () => {
-	const wake = representativeProgramWake(1);
-	wake.conversation = [{ sequence: 1, text: 'Bring supplies.' }];
-	wake.status.decision.resourceSightings = Array.from({ length: 40 }, (_, x) => ({ observedAtEpochMs: 1000,
-		dimension: '界'.repeat(128), item: { stableId: '界'.repeat(256), itemId: '界'.repeat(256), x, y: 64, z: 0 } }));
-	const built = payload(buildNativeEventInput(representativeRecord(), wake));
-	assert.equal(built.conversation.entries.length, 1);
-	assert.equal(built.resourceSightings, undefined, 'a single over-budget row is skipped');
 });

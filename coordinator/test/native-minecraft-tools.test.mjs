@@ -13,10 +13,7 @@ import {
 	UNSEARCHABLE_BLOCKS,
 	STEP_ONLY_ACTIONS,
 } from '../src/native-minecraft-tools.mjs';
-import { ARENA_SCRIPT_API_REFERENCE } from '../src/prompts.mjs';
 import { ACTION_FIELDS } from '../src/constants.mjs';
-import { DEFAULT_ARENA_SCRIPT_LIMITS } from '../src/arena-script/limits.mjs';
-import { parseArenaScript } from '../src/arena-script/parser.mjs';
 import { goalSpecFingerprint, parseGoalSpec } from '../src/goal-spec.mjs';
 import { ModelNotebook } from '../src/model-notebook.mjs';
 import { TaskMemoryStore } from '../src/task-memory-store.mjs';
@@ -37,22 +34,6 @@ test('replaceAction documents both timing paths within its original description 
 	assert.match(description, /Ended: return new handle \+ replacedAction/);
 	assert.match(description, /Uncertain cancellation blocks/);
 	assert.ok(Buffer.byteLength(description, 'utf8') <= 138);
-});
-
-test('respondProgram carries the decision event sequence used to authorize a continue', () => {
-	const tool = normalizeMinecraftToolCall('respondProgram', { programId: 'program-1', goalRevision: 1,
-		decisionId: 'program-1:decision-2', eventSequence: 27, directive: 'continue' });
-	assert.equal(tool.kind, 'respond_program');
-	assert.equal(tool.eventSequence, 27);
-});
-
-test('respondProgram description retains directive semantics within the base byte budget', () => {
-	const description = MINECRAFT_DYNAMIC_TOOLS.find((tool) => tool.name === 'respondProgram').description;
-	assert.match(description, /continue preserves/i);
-	assert.match(description, /replace requires new source/i);
-	assert.match(description, /pause stops/i);
-	assert.match(description, /finish.*factual goal verification/i);
-	assert.ok(Buffer.byteLength(description, 'utf8') <= 237, 'description stays within the base description byte count');
 });
 
 test('oversized real memory query pages round-trip every entry with advancing absolute offsets', async () => {
@@ -120,7 +101,7 @@ test('every native actionType entry point advertises exactly the catalogue enum 
 		sequence: MINECRAFT_DYNAMIC_TOOLS.find(({ name }) => name === 'sequence').inputSchema.properties.actions.items.properties.actionType,
 	};
 	assert.equal(catalogue.length, 50); // 40 + dig_to + travel_to + build_shelter + fight_until + cast_obsidian + barter_until + mine_vein + rest + build + escape
-	// Step-only actions (escape) run through do_step and programs; the raw action enums leave them out to save tool bytes.
+	// Step-only actions (escape) run through do_step; the raw action enums leave them out to save tool bytes.
 	const advertised = catalogue.filter(type => !STEP_ONLY_ACTIONS.has(type));
 	assert.deepEqual([...STEP_ONLY_ACTIONS].filter(type => !catalogue.includes(type)), []);
 	for (const [tool, schema] of Object.entries(schemas)) {
@@ -142,18 +123,10 @@ test('capabilities reflect the shared action contract without inventing fields',
 	assert.deepEqual(minecraftCapabilities().actions.map(({ actionType, fields }) => ({ actionType, fields })), Object.entries(ACTION_FIELDS).map(([actionType, fields]) => ({ actionType, fields: [...fields] })));
 	assert.deepEqual(minecraftCapabilities().actions.find(({ actionType }) => actionType === 'use_item').optionalFields, ['hand', 'expectedItemId', 'mode', 'aimX', 'aimY', 'aimZ', 'acceptLavaRisk']);
 	assert.deepEqual(minecraftCapabilities().actions.find(({ actionType }) => actionType === 'move_to').optionalFields, ['sprint']);
-	// Program limits come from the interpreter's own limit table; the physical allowance stays a separate number.
-	assert.equal(minecraftCapabilities().limits.programCommands, DEFAULT_ARENA_SCRIPT_LIMITS.commandsPerProgram);
-	assert.equal(minecraftCapabilities().limits.programLoopIterations, DEFAULT_ARENA_SCRIPT_LIMITS.loopIterationsPerYield);
-	assert.equal(minecraftCapabilities().limits.programActions, 1024);
 	const copy = minecraftCapabilities();
 	copy.actions[0].fields.push('invented');
 	assert.ok(!minecraftCapabilities().actions[0].fields.includes('invented'));
 	assert.deepEqual(normalizeMinecraftToolCall('capabilities', {}), { kind: 'capabilities' });
-	const reference = minecraftCapabilities({ section: 'program' });
-	assert.deepEqual(normalizeMinecraftToolCall('capabilities', { section: 'program' }), { kind: 'capabilities', section: 'program' });
-	assert.equal(JSON.parse(toolResultContent(reference).contentItems[0].text).reference, reference.reference);
-	assert.match(reference.reference, /program\.watch/);
 });
 
 test('inspection validates the exact server page and target contract', () => {
@@ -269,10 +242,6 @@ test('Minecraft control reference covers every executor tool and action with acc
 		[...expectedActions].sort(),
 	);
 	for (const { tool, arguments: args } of goodCalls) normalizeMinecraftToolCall(tool, args);
-	for (const { arguments: args } of goodCalls.filter(({ tool }) => tool === 'runProgram' || tool === 'queueProgram')) {
-		if (args.source !== undefined) parseArenaScript(args.source);
-	}
-	for (const { arguments: args } of goodCalls.filter(({ tool, arguments: args }) => tool === 'notebook' && args.key === 'bounded-wait')) parseArenaScript(args.text);
 	assert.ok(badCalls.length >= 6, 'examples cover distinct malformed requests');
 	for (const { tool, arguments: args } of badCalls) {
 		assert.throws(() => normalizeMinecraftToolCall(tool, args), (error) => (
@@ -281,120 +250,9 @@ test('Minecraft control reference covers every executor tool and action with acc
 	}
 });
 
-test('program calls bound source bytes, action count and execution time', () => {
-	const source = 'program.onUnhandledAttention("pause_and_notify"); await player.wait(1);';
-	assert.deepEqual(normalizeMinecraftToolCall('runProgram', { source }), { kind: 'run_program', source, maxActions: 64, timeoutMs: 30000 });
-	const capped = normalizeMinecraftToolCall('runProgram', { source, timeoutMs: 600001 });
-	assert.equal(capped.timeoutMs, 600000); assert.ok(toolAdjustments(capped));
-	for (const args of [{ source, maxActions: 1025 }, { source: 'Ã°Å¸Ëœâ‚¬'.repeat(20000) }, { source, planner: 'another-model' }]) assert.throws(() => normalizeMinecraftToolCall('runProgram', args), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
-});
-
-test('program parameters are detached bounded JSON and timing estimates respect the chosen deadline', () => {
-	const source = 'program.onUnhandledAttention("pause_and_notify"); await player.wait(program.parameters().durationMs);';
-	const parameters = { durationMs: 50, target: { x: 1, blockId: 'minecraft:stone' }, choices: [true, null, 2] };
-	const result = normalizeMinecraftToolCall('runProgram', { source, parameters, expectedDurationMs: 50, timeoutMs: 5000 });
-	assert.deepEqual(JSON.parse(JSON.stringify(result.parameters)), parameters);
-	assert.ok(Object.isFrozen(result.parameters) && Object.isFrozen(result.parameters.target));
-	parameters.target.x = 99;
-	assert.equal(result.parameters.target.x, 1);
-	assert.equal(result.expectedDurationMs, 50);
-	assert.equal(result.timeoutMs, 5000);
-	assert.equal(normalizeMinecraftToolCall('runProgram', { noteKey: 'routine', parameters: {}, expectedDurationMs: 30_000 }).expectedDurationMs, 30_000);
-	const cyclic = {}; cyclic.self = cyclic;
-	let nested = {};
-	for (let index = 0; index < 18; index += 1) nested = { child: nested };
-	for (const invalidParameters of [null, [], 1, cyclic, nested, { bad: undefined }, { bad: NaN }, { bad: () => {} }, { large: 'ÃƒÂ©'.repeat(2048) }, Object.fromEntries(Array.from({ length: 257 }, (_, index) => [`key${index}`, 0]))]) {
-		assert.throws(() => normalizeMinecraftToolCall('runProgram', { source, parameters: invalidParameters }), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
-	}
-	assert.equal(normalizeMinecraftToolCall('runProgram', { source, expectedDurationMs: 5001, timeoutMs: 5000 }).expectedDurationMs, 5000);
-	for (const expectedDurationMs of [0, 1.5, '50']) {
-		assert.throws(() => normalizeMinecraftToolCall('runProgram', { source, expectedDurationMs, timeoutMs: 5000 }), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
-	}
-});
-
-test('queued programs require exact predecessor identity, source choice and bounded precondition data', () => {
-	const source = 'program.onUnhandledAttention("pause_and_notify"); await player.wait(1);';
-	const base = { afterProgramId: 'program-1', goalRevision: 3, programVersion: 1, source, precondition: 'player.state().health > 0' };
-	assert.deepEqual(normalizeMinecraftToolCall('queueProgram', base), { kind: 'queue_program', ...base, maxActions: 64, timeoutMs: 30_000 });
-	const { source: _source, ...identity } = base;
-	const saved = normalizeMinecraftToolCall('queueProgram', { ...identity, noteKey: 'routine', parameters: { durationMs: 50 }, maxActions: 1, timeoutMs: 5000, observationIntervalMs: 100, expectedDurationMs: 50 });
-	assert.equal(saved.noteKey, 'routine');
-	assert.equal(saved.parameters.durationMs, 50);
-	assert.equal(saved.maxActions, 1);
-	assert.equal(saved.timeoutMs, 5000);
-	assert.equal(saved.observationIntervalMs, 100);
-	assert.equal(saved.expectedDurationMs, 50);
-	const capped = normalizeMinecraftToolCall('queueProgram', { ...base, timeoutMs: 600001 });
-	assert.equal(capped.timeoutMs, 600000); assert.ok(toolAdjustments(capped));
-	assert.equal(normalizeMinecraftToolCall('queueProgram', { ...base, timeoutMs: 1000, expectedDurationMs: 1001 }).expectedDurationMs, 1000);
-	for (const field of ['afterProgramId', 'goalRevision', 'programVersion', 'precondition', 'source']) {
-		const incomplete = { ...base }; delete incomplete[field];
-		assert.throws(() => normalizeMinecraftToolCall('queueProgram', incomplete), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
-	}
-	for (const override of [{ noteKey: 'also-source' }, { afterProgramId: '' }, { goalRevision: -1 }, { programVersion: 0 }, { programVersion: 1.5 }, { precondition: ' ' }, { precondition: 'ÃƒÂ©'.repeat(2049) }, { maxActions: 1025 }, { parameters: [] }]) {
-		assert.throws(() => normalizeMinecraftToolCall('queueProgram', { ...base, ...override }), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
-	}
-	assert.deepEqual(normalizeMinecraftToolCall('cancelQueuedProgram', { afterProgramId: 'program-1', goalRevision: 3, queueId: 'queue-1' }), { kind: 'cancel_queued_program', afterProgramId: 'program-1', goalRevision: 3, queueId: 'queue-1' });
-	for (const args of [{ afterProgramId: 'program-1', goalRevision: 3 }, { afterProgramId: 'program-1', goalRevision: 3, queueId: ' ' }, { afterProgramId: 'program-1', goalRevision: 3, queueId: 'queue-1', programId: 'other' }]) {
-		assert.throws(() => normalizeMinecraftToolCall('cancelQueuedProgram', args), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
-	}
-});
-
-test('oversized program results preserve factual status, body receipt references and omissions', () => {
-	const raw = { state: 'YIELDED', reasonCode: 'PROGRAM_EXHAUSTED', programId: 'native-program-test', goalRevision: 3, programVersion: 1, pendingSuccessor: { queueId: 'queue-1', afterProgramId: 'native-program-test', goalRevision: 3, programVersion: 1, state: 'QUEUED', maxActions: 2, timeoutMs: 5000, sourceOrigin: 'source' }, actions: 64, eventSequence: 100, receipts: Array.from({ length: 64 }, (_, index) => ({ actionId: `engine:${index}`, bodyActionId: `native:${index}`, actionType: 'wait', sourceStepId: `step-${index}`, state: index === 63 ? 'FAILED' : 'SUCCEEDED', reasonCode: index === 63 ? 'INPUT_REJECTED' : '', executionStarted: true })), observation: { player: { health: 20 }, detail: 'x'.repeat(30000) } };
-	Object.assign(raw, { timing: { elapsedMs: 32000, completedActions: 64, averageActionMs: 500, byAction: [{ actionType: 'wait', count: 64, averageMs: 500 }] }, freshness: { fresh: true, eventSequence: 100 } });
-	for (const receipt of raw.receipts) receipt.durationMs = 500;
-	const result = JSON.parse(toolResultContent(raw).contentItems[0].text);
-	assert.equal(result.programId, raw.programId);
-	assert.equal(result.goalRevision, 3);
-	assert.equal(result.programVersion, 1);
-	assert.deepEqual(result.pendingSuccessor, raw.pendingSuccessor);
-	assert.equal(result.state, 'YIELDED');
-	assert.equal(result.receipts.at(-1).bodyActionId, 'native:63');
-	assert.equal(result.receipts.at(-1).state, 'FAILED');
-	assert.equal(result.receipts.at(-1).durationMs, 500);
-	assert.deepEqual(result.timing, raw.timing);
-	assert.deepEqual(result.freshness, raw.freshness);
-	assert.equal(result.omittedReceipts + result.receipts.length, 64);
-	assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 16384);
-});
-
-test('oversized terminal programs preserve whole-run counts and the exact handoff outcome beyond the receipt ring', () => {
-	const retainedReceipts = Array.from({ length: 64 }, (_, index) => ({ actionId: `engine:${index + 192}`, bodyActionId: `native:${index + 192}`, actionType: 'wait', sourceStepId: `step-${index + 192}`, state: 'SUCCEEDED', reasonCode: 'DONE' }));
-	const base = { state: 'YIELDED', reasonCode: 'PROGRAM_EXHAUSTED', programId: 'native-program-1', goalRevision: 3, programVersion: 1, actions: 256, actionsSucceeded: 256, actionsFailed: 0, receipts: retainedReceipts, observation: { player: { health: 20 }, detail: 'x'.repeat(30000) } };
-	const handedOff = JSON.parse(toolResultContent({ ...base, successorProgramId: 'native-program-2' }).contentItems[0].text);
-	assert.equal(handedOff.actions, 256);
-	assert.equal(handedOff.actionsSucceeded, 256);
-	assert.equal(handedOff.actionsFailed, 0);
-	assert.equal(handedOff.successorProgramId, 'native-program-2');
-	assert.ok(handedOff.receipts.length <= 64);
-	assert.equal(handedOff.discardedSuccessor, undefined);
-	const discardedSuccessor = { queueId: 'queue-1', afterProgramId: 'native-program-1', goalRevision: 3, programVersion: 1, state: 'QUEUED', maxActions: 2, timeoutMs: 5000, sourceOrigin: 'note', reasonCode: 'PREDECESSOR_NOT_SUCCESSFULLY_EXHAUSTED' };
-	const discarded = JSON.parse(toolResultContent({ ...base, actionsSucceeded: 255, actionsFailed: 1, discardedSuccessor }).contentItems[0].text);
-	assert.equal(discarded.actionsSucceeded, 255);
-	assert.equal(discarded.actionsFailed, 1, 'the historical failure survives after leaving the 64-receipt ring');
-	assert.ok(discarded.receipts.every(({ state }) => state === 'SUCCEEDED'));
-	assert.deepEqual(discarded.discardedSuccessor, discardedSuccessor);
-	assert.equal(discarded.successorProgramId, undefined);
-	for (const result of [handedOff, discarded]) assert.ok(Buffer.byteLength(JSON.stringify(result)) <= 16384);
-});
-
-test('generic oversized terminal metadata bounds successor summaries without losing cancellation facts', () => {
-	const discardedSuccessor = { queueId: 'queue-1', afterProgramId: 'native-program-1', goalRevision: 3, programVersion: 1, state: 'QUEUED', maxActions: 2, timeoutMs: 5000, sourceOrigin: 'source', reasonCode: 'PREDECESSOR_NOT_SUCCESSFULLY_EXHAUSTED' };
-	const raw = { state: 'CANCELLED', reasonCode: 'PROGRAM_CANCELLED', programId: 'native-program-1', actionsSucceeded: 50, actionsFailed: 1, discardedSuccessor: { ...discardedSuccessor, source: 'x'.repeat(30000), parameters: { privateData: 'x'.repeat(30000) } } };
-	const text = toolResultContent(raw).contentItems[0].text;
-	const result = JSON.parse(text);
-	assert.equal(result.state, 'CANCELLED');
-	assert.equal(result.reasonCode, 'PROGRAM_CANCELLED');
-	assert.equal(result.actionsSucceeded, 50);
-	assert.equal(result.actionsFailed, 1);
-	assert.deepEqual(result.discardedSuccessor, discardedSuccessor);
-	assert.ok(Buffer.byteLength(text) <= 16384);
-});
-
 test('native Minecraft tools expose the common fast path plus one validated advanced body operation', () => {
 	assert.deepEqual(MINECRAFT_DYNAMIC_TOOLS.map((tool) => tool.name), [
-		'do_step', 'taskMemory', 'observe', 'capabilities', 'inspect', 'actionStatus', 'cancelAction', 'replaceAction', 'startAction', 'notebook', 'queryMemory', 'runProgram', 'queueProgram', 'cancelQueuedProgram', 'programStatus', 'respondProgram', 'cancelProgram', 'reflexes', 'lookAround', 'survey', 'control', 'moveTo', 'travelTo', 'exploreFrontier', 'mine', 'gather', 'say', 'wait', 'act', 'sequence', 'taskPlan', 'takeTask', 'finish',
+		'do_step', 'taskMemory', 'observe', 'capabilities', 'inspect', 'actionStatus', 'cancelAction', 'replaceAction', 'startAction', 'notebook', 'queryMemory', 'reflexes', 'lookAround', 'survey', 'control', 'moveTo', 'travelTo', 'exploreFrontier', 'mine', 'gather', 'say', 'wait', 'act', 'sequence', 'taskPlan', 'takeTask', 'finish',
 	]);
 	assert.ok(MINECRAFT_DYNAMIC_TOOLS.every((tool) => tool.type === 'function'));
 	assert.ok(NATIVE_AGENT_INSTRUCTIONS.length <= 1_500);
@@ -406,22 +264,13 @@ test('native Minecraft tools expose the common fast path plus one validated adva
 	assert.match(NATIVE_AGENT_INSTRUCTIONS, /Omitted facts are unknown/i);
 	assert.match(NATIVE_AGENT_INSTRUCTIONS, /one background do_step/);
 	assert.match(NATIVE_AGENT_INSTRUCTIONS, /queryMemory/);
-	// Live authorship is taught where the program tools are offered: their own descriptions.
-	assert.match(MINECRAFT_DYNAMIC_TOOLS.find((tool) => tool.name === 'runProgram').description, /Use live-authored source/);
 	assert.match(NATIVE_AGENT_INSTRUCTIONS, /Calls idle the body \(stoodStillMs\): batch known steps in one sequence or do_step, next read in inspectAfter; reuse facts/);
-	assert.match(MINECRAFT_DYNAMIC_TOOLS.find((tool) => tool.name === 'queueProgram').description, /Runtime chooses no gameplay/);
-	assert.match(MINECRAFT_DYNAMIC_TOOLS.find((tool) => tool.name === 'queueProgram').description, /Only successful natural PROGRAM_EXHAUSTED starts it, with no pending decision/);
-	assert.match(MINECRAFT_DYNAMIC_TOOLS.find((tool) => tool.name === 'queueProgram').description, /expectedDurationMs must fit it/);
-	assert.match(MINECRAFT_DYNAMIC_TOOLS.find((tool) => tool.name === 'runProgram').description, /Author standing guards with id, when and source/);
 });
 
 test('guidance tells the model to loop bulk work, reuse facts, stop polling and end turns without text', () => {
 	const tools = Object.fromEntries(MINECRAFT_DYNAMIC_TOOLS.map((tool) => [tool.name, tool.description]));
 	assert.ok(NATIVE_AGENT_INSTRUCTIONS.length <= 1_500);
-	// The always-sent text names no program tool: those six are offered only with MINEAGEN_PROGRAM_TOOLS=on.
 	assert.match(NATIVE_AGENT_INSTRUCTIONS, /Give repeat work to one background do_step; chain known next steps with after:<actionId>\./);
-	assert.doesNotMatch(NATIVE_AGENT_INSTRUCTIONS, /runProgram|queueProgram|respondProgram|programStatus|cancelProgram|program\.parameters|standing\.template|after:"reconsider"/);
-	assert.match(ARENA_SCRIPT_API_REFERENCE, /Bulk work is one program: program\.repeatUntil\(\(\) => count >= N.*an unqueued PROGRAM_EXHAUSTED needs another model decision/, 'the trimmed loop facts stay always-sent in the API reference');
 	assert.doesNotMatch(NATIVE_AGENT_INSTRUCTIONS, /exhaustion costs a decision/, 'a queued successor skips the model round');
 	assert.match(NATIVE_AGENT_INSTRUCTIONS, /Reclaim workstations/);
 	assert.match(tools.startAction, /Routine wakes wait up to 15 s.*danger\/dimension changes wake immediately, completion supplies fresh facts/);
@@ -429,7 +278,6 @@ test('guidance tells the model to loop bulk work, reuse facts, stop polling and 
 	assert.match(NATIVE_AGENT_INSTRUCTIONS, /End a turn by stopping, no closing text/);
 	assert.doesNotMatch(tools.startAction, /actionStatus reads it sooner/, 'contradicts the no-polling rule');
 	assert.match(tools.actionStatus, /arrive as events/);
-	assert.match(tools.programStatus, /events arrive asynchronously/);
 	assert.match(tools.observe, /observe reads fresh player facts/);
 	assert.match(tools.moveTo, /Traverse acquired terrain.*~30-block legs/);
 	assert.match(tools.moveTo, /opens wooden doors\/gates on the route and shuts doors behind/);
@@ -452,8 +300,7 @@ test('integration-dependent guidance names the merged situation and exploration 
 	const travel = minecraftCapabilities({ section: 'control', topic: 'travel' }).reference;
 	assert.match(travel, /exploreFrontier coverage shows headings walked or surveyed; unvisited headings add new ground; a negative travel\.feetDy means you went down, not covering ground\./);
 	assert.doesNotMatch(IN_GAME_AGENT_INSTRUCTIONS + travel, /travel\.netDy/);
-	assert.match(travel, /player\.state\(\)\.incomingProjectiles lists visible flights/);
-	assert.match(ARENA_SCRIPT_API_REFERENCE, /Fresh facts\/watchers stay active; urgent, dimension-change and failure\/checkpoint\/exhaustion bypass it\./);
+	assert.match(travel, /Optional player\.incomingProjectiles lists visible flights/);
 });
 
 test('optional mining aim expands only the exact caller-chosen block and preserves the single-action default', () => {
@@ -484,7 +331,7 @@ test('advertised native actions exactly match Java model-authored dispatch', asy
 	const advertisedActions = advertisedActionTypes().toSorted();
 
 	assert.deepEqual(advertisedActions, javaActions.filter(type => !STEP_ONLY_ACTIONS.has(type)));
-	for (const type of STEP_ONLY_ACTIONS) assert.ok(javaActions.includes(type), `${type} runs from do_step and programs`);
+	for (const type of STEP_ONLY_ACTIONS) assert.ok(javaActions.includes(type), `${type} runs from do_step`);
 	assert.ok(advertisedActions.includes('pick_up_item'), 'working Java pickup controller remains reachable');
 	assert.ok(advertisedActions.includes('fight_target') && advertisedActions.includes('flee_from'), 'Java fight/flee controllers are reachable');
 	for (const unsupportedComposite of ['build_sequence', 'follow_entity']) {
@@ -873,7 +720,7 @@ test('a survey drops bulk-terrain block searches the server refuses when somethi
 });
 
 test('a control topic naming an action or tool under the wrong prefix reads the matching topic', () => {
-	for (const [asked, read] of [['tool:use_item', 'action:use_item'], ['use_item', 'action:use_item'], ['action:runProgram', 'tool:runProgram']]) {
+	for (const [asked, read] of [['tool:use_item', 'action:use_item'], ['use_item', 'action:use_item'], ['action:observe', 'tool:observe']]) {
 		const call = normalizeMinecraftToolCall('capabilities', { section: 'control', topic: asked });
 		assert.equal(call.topic, read);
 		assert.match(toolAdjustments(call).topic, new RegExp(`asked ${asked}`));
@@ -1048,26 +895,4 @@ test('do_step maps each verb to the call it runs and rejects a step it cannot ru
 	rejects({ verb: 'gather', target: { itemId: 'oak_log', count: 8 }, why: 'x', until: 'seen:oak_log' });
 	rejects({ verb: 'dig_to', target: { y: 16, stopWhenSeen: 'minecraft:coal_ore' }, why: 'x', until: 'seen:iron_ore' });
 	assert.equal(MINECRAFT_DYNAMIC_TOOLS[0].name, 'do_step', 'the step tool is listed first; the step-by-step tools follow as the fallback');
-});
-
-test('the program tools are offered only with MINEAGEN_PROGRAM_TOOLS=on, and the rest are always offered', async () => {
-	const { MINECRAFT_DYNAMIC_TOOLS: all, PROGRAM_TOOL_NAMES, offeredMinecraftTools, programToolsOffered } = await import('../src/native-minecraft-tools.mjs');
-	assert.deepEqual(PROGRAM_TOOL_NAMES.filter((name) => !all.some((tool) => tool.name === name)), [], 'every program tool is a real tool');
-	const names = (environment) => offeredMinecraftTools(environment).map((tool) => tool.name);
-	assert.deepEqual(names({}), all.map((tool) => tool.name).filter((name) => !PROGRAM_TOOL_NAMES.includes(name)));
-	assert.deepEqual(names({ MINEAGEN_PROGRAM_TOOLS: 'off' }), names({}));
-	assert.deepEqual(names({ MINEAGEN_PROGRAM_TOOLS: ' ON ' }), all.map((tool) => tool.name));
-	assert.ok(names({}).includes('reflexes'), 'rules-only reflexes stay offered without runProgram');
-	// The always-loaded role and skill files rely on no hidden tool: any mention of a program tool, guard or watcher says
-	// it applies when runProgram is offered.
-	for (const file of ['../config/minecraft-agent/AGENTS.md', '../config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md']) {
-		const text = readFileSync(new URL(file, import.meta.url), 'utf8');
-		for (const paragraph of text.split(/\n\s*\n/)) {
-			if (/runProgram|queueProgram|respondProgram|programStatus|cancelProgram|standing guard|program\.watch/i.test(paragraph)) assert.match(paragraph, /when (it|runProgram) is offered/, `${file}: ${paragraph.slice(0, 80)}`);
-		}
-	}
-	assert.equal(programToolsOffered({}), false);
-	assert.equal(programToolsOffered({ MINEAGEN_PROGRAM_TOOLS: 'on' }), true);
-	// The hidden tools stay callable through the normaliser and runtime for the on arm and recorded replays.
-	assert.equal(normalizeMinecraftToolCall('programStatus', {}).kind, 'program_status');
 });

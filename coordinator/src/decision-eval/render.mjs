@@ -126,7 +126,7 @@ function setupTools(testCase) {
 		catch (error) { throw new DecisionEvalRenderError('INVALID_CASE_STATE', `case ${testCase.id}: taskPlan ${args.operation} is rejected by this build: ${error.message}`); }
 	});
 	if (agent.reflexes) {
-		try { tools.push(normalizeMinecraftToolCall('runProgram', { reflexes: agent.reflexes })); }
+		try { tools.push(normalizeMinecraftToolCall('reflexes', { reflexes: agent.reflexes })); }
 		catch (error) { throw new DecisionEvalRenderError('INVALID_CASE_STATE', `case ${testCase.id}: prior reflexes rejected: ${error.message}`); }
 	}
 	return [...tools, ...taskMemorySetup(testCase).tools];

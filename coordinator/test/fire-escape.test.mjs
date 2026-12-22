@@ -61,9 +61,9 @@ test('burn damage does not assume a short fire resistance effect lasts for the w
 
 test('hazard danger events pay for landing and burn facts while other triggers keep terrain detail', () => {
 	const blocks = Array.from({ length: 32 }, (_, x) => ({ blockId: 'minecraft:stone', x, y: 63, z: 0, distance: x }));
-	const payload = (player, trigger = 'damage', status) => {
+	const payload = (player, trigger = 'damage') => {
 		const input = buildNativeEventInput({ currentGoal: 'Reach the fortress.' }, {
-			event: status ? 'program_attention' : 'observation', trigger, status, observation: { player, blocks, inventory: { items: [] } },
+			event: 'observation', trigger, observation: { player, blocks, inventory: { items: [] } },
 		});
 		return JSON.parse(input.slice(input.indexOf('\n') + 1));
 	};
@@ -78,7 +78,6 @@ test('hazard danger events pay for landing and burn facts while other triggers k
 	for (const trigger of ['structure_sighted', 'chat', 'start', 'movement_loop']) {
 		assert.equal(payload({ health: 12, onFire: true, fireTicks: 150 }, trigger).observation.blocks.length, 32, trigger);
 	}
-	assert.equal(payload({ health: 12, onFire: true, fireTicks: 150 }, 'program_attention', { decision: { trigger: 'damage' } }).observation.blocks.length, 12);
 });
 
 for (const [name, pattern] of [['steady lava', [true]], ['alternating lava/burning', [true, false]], ['3 lava : 1 burning', [true, true, true, false]]]) {

@@ -20,7 +20,6 @@ const MAX_CAVES = 1;
 const MAX_HEARD = 2;
 const MAX_OPTIONS_CHARS = 240;
 const MAX_KNOWN_CHARS = 160;
-const MAX_RECEIPTS = 2;
 const FOOTING_BLOCKS = 1.8;
 
 // Plain terrain a player walks on or digs through; ores, fluids, fire, portals, obsidian, logs, crops, nether bricks (they
@@ -255,15 +254,6 @@ export function presentLeanObservation(observation, threatRows = null, maxThreat
 	return out;
 }
 
-function leanProgram(program) {
-	if (!record(program) || !record(program.result) || !Array.isArray(program.result.receipts)) return program;
-	const receipts = program.result.receipts;
-	const failed = state => ['FAILED', 'TIMED_OUT', 'REJECTED', 'CANCELLED'].includes(state);
-	const keep = receipts.filter((receipt, index) => index >= receipts.length - MAX_RECEIPTS || failed(receipt?.state) && index >= receipts.length - 4);
-	if (keep.length === receipts.length) return program;
-	return { ...program, result: { ...program.result, receipts: keep, omittedReceipts: (program.result.omittedReceipts ?? 0) + receipts.length - keep.length } };
-}
-
 function leanTaskMemory(memory) {
 	if (!record(memory)) return memory;
 	// Empty journal lists say nothing; totals still state the counts.
@@ -281,9 +271,7 @@ export function presentLeanWake(value, maxThreats = MAX_THREATS) {
 	}
 	if (record(value.observation)) out.observation = presentLeanObservation(value.observation, threatRows, maxThreats);
 	if (record(value.now)) out.now = leanNow(value.now);
-	if (record(value.program)) out.program = leanProgram(value.program);
 	if (record(value.taskMemory)) out.taskMemory = leanTaskMemory(value.taskMemory);
-	if (Array.isArray(value.resourceSightings) && value.resourceSightings.length > 3) out.resourceSightings = value.resourceSightings.slice(0, 3);
 	if (Array.isArray(value.mergedEvents)) out.mergedEvents = value.mergedEvents.map(entry => {
 		if (!record(entry)) return entry;
 		const { combat: _combat, ...rest } = entry;

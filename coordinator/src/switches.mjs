@@ -232,10 +232,6 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'clock.thinkFreeze', env: 'MINEAGEN_THINK_FREEZE', side: 'coordinator', default: false, parser: ON_WORD, status: 'diagnostic',
 		reason: 'Measurement arm: freezes the world (/tick freeze over RCON) while the model thinks and the body stands idle, to see how much play the model\'s thinking costs. In 31 audited games the body waited on the model for 12.5% of play (180 min) and 17.6% (55 min). Kept as a measuring tool. Its test ran on 10 Dec from a lit-portal save: in 4 games and 5 matched pairs the body stood idle for 0.4 to 1.4% of game time with it on, no freeze lasted over 8.5 s and no game ended frozen. The Nether was reached in 1 of 5 with it and 2 of 5 without, too few to show a difference.',
 		readers: ['coordinator/src/think-freeze.mjs thinkFreezeEnabled (once at start)'] }),
-	// coordinator/src/native-minecraft-tools.mjs programToolsOffered(environment): per call.
-	entry({ name: 'tools.program', env: 'MINEAGEN_PROGRAM_TOOLS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
-		reason: 'Rounds 4-6 called runProgram 21 times in 7,653 calls and the 22 Nov checkpoint round made 27 program-tool calls in 25,038, so the six program tools leave the tool list unless on (#145).',
-		readers: ['coordinator/src/native-minecraft-tools.mjs programToolsOffered (per call)'] }),
 	entry({ name: 'turns.paceEmpty', env: 'MINEAGEN_PACE_EMPTY_TURNS', side: 'coordinator', default: false, parser: ON_EXACT, status: 'default-off',
 		reason: 'Repeated silence near lava used hundreds of idle turns. Check for delayed orders before enabling slower retries.',
 		readers: ['coordinator/src/dynamic-main.mjs createDynamicCoordinator (at startup)'] }),
@@ -516,6 +512,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip with a loose arrival band (3 blocks or more) digs a staircase as soon as the target is below that band. Before, 3 to 4 blocks above it the trip had not arrived and did not dig either, so it circled until the stall. In 24 full games on main (18 to 22 Dec) 7 trips in 4 games stalled 3 to 5 blocks above the target, 10 minutes in all; how many had this cause is not known.',
 		readers: ['ServerTravelController.java digNearBelow (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The near-below room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives; then default on and drop the switch.' } }),
+	// ServerBuildController.java castsInstead() and ServerActionExecutor.java CAST_OBSIDIAN: per call.
+	entry({ name: 'build.castInstead', env: 'MINEAGEN_BUILD_CAST_INSTEAD', property: 'mineagen.build.castInstead', side: 'server', default: true, parser: Object.freeze({ ...ON_WORD, unset: true }),
+		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
+		reason: 'A portal build that finds no site, or nowhere to work from, beside a pool big enough for the frame casts it as cast_obsidian does, at up to four spots round that pool, before it gives up; cast_obsidian lights the frame it finishes. Before, build stopped with the lava in view at 8 pools in 7 of 24 full games on main (18 to 22 Dec). Four of those pools rebuilt: portal lit in 11 of 16 plays with it on, 0 of 16 with it off, 0 damage.',
+		readers: ['ServerBuildController.java castsInstead (per call)', 'ServerActionExecutor.java CAST_OBSIDIAN (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec. Keep it if the refused-pool rooms (scripts/quality/refused-pool-spots.json) still light at least half and a paired fresh-game check shows no more lava deaths or burns; then drop this label.' } }),
 	// ServerTravelController.java toolBeforeOre(): per call.
 	entry({ name: 'travel.toolBeforeOre', env: 'MINEAGEN_TRAVEL_TOOL_BEFORE_ORE', property: 'mineagen.travel.toolBeforeOre', side: 'server', default: true,
 		parser: Object.freeze({ ...ON_WORD, unset: true }), propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
@@ -533,6 +535,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.',
 		readers: ['coordinator/src/native-tool-runtime.mjs #olderOrder (per body order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Full games with it on: no body order thrown back a second or more after the AI was told the last one runs, and no order cut that the AI goes back to (read 30 swaps); then default on and drop the switch.' } }),
+	// coordinator/src/dynamic-main.mjs #keepRunningOrder(): read once when the coordinator starts.
+	entry({ name: 'orders.clockFollowsGame', env: 'MINEAGEN_ORDERS_CLOCK_FOLLOWS_GAME', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'While Minecraft still names the running order (it does so twice a second, also while a reflex holds the body), the coordinator\'s own clocks do not end it. They end 15 seconds after Minecraft last named it, or at their own time if that is later. An AI turn is kept for 30 minutes at most, and an order left running after its turn for 30 minutes of its own. Off, a clock could run out and cancel an order Minecraft still named: 9 times in 5 of the 14 recorded full games on main that kept a full log (7 running, 2 held by a reflex).',
+		readers: ['coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Full games with it on: no PLANNING_LEASE_EXPIRED within 1 second of a look that names the running order (9 on main), and no call open for minutes after its order ended; then default on and drop the switch.' } }),
 	// coordinator/src/native-minecraft-tools.mjs keepsBody(): per result that is too big.
 	entry({ name: 'results.keepBody', env: 'MINEAGEN_RESULTS_KEEP_BODY', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'An answer too big for the AI drops the least needed parts first and always keeps how the order ended, the health, the place, the running order and the nearest hostile mobs. Before, a full bag could push all of those out. In 24 full games on main (18 to 22 Dec) 341 answers with a picture were cut and at least 257 of them held no health; 5 came at health 10 or less.',

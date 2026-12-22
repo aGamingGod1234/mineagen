@@ -159,7 +159,7 @@ test('the model-facing failure replaces message and execution flags instead of r
 	assert.deepEqual(withFailureSchema(presented), presented, 'idempotent');
 	const success = { state: 'SUCCEEDED', reasonCode: 'BLOCK_BROKEN', message: 'Block broken' };
 	assert.equal(withFailureSchema(success), success);
-	const ownCancel = { state: 'CANCELLED', reasonCode: 'MODEL_CANCELLED', message: 'Cancelled by request' };
+	const ownCancel = { state: 'CANCELLED', reasonCode: 'NATIVE_ACTION_CANCELLED', message: 'Cancelled by request' };
 	assert.equal(withFailureSchema(ownCancel), ownCancel, 'a cancel the model asked for is not a failure');
 });
 
