@@ -155,13 +155,13 @@ test('goal spec translation uses an isolated structured provider session without
 	const translatorProfile = calls.find(call => call.type === 'create').profile;
 	assert.notEqual(translatorProfile.agentId, AGENT_ID);
 	assert.equal(translatorProfile.provider, 'codex');
-	assert.equal(translatorProfile.model, 'gpt-6-sol');
+	assert.equal(translatorProfile.model, RECORD.model);
 	assert.equal(translatorProfile.reasoningEffort, 'low');
 	assert.equal(translatorProfile.serviceTier, 'default');
-	assert.equal(typeof calls.find(call => call.type === 'native_turn').decisionOptions.parseOutput, 'function');
-	assert.equal(calls.find(call => call.type === 'native_turn').decisionOptions.turnRecorder, turnRecorder);
-	assert.equal(calls.find(call => call.type === 'native_turn').decisionOptions.attempt, 1);
-	assert.equal(calls.find(call => call.type === 'native_turn').decisionOptions.retry, false);
+	assert.equal(typeof calls.find(call => call.type === 'decide').decisionOptions.parseOutput, 'function');
+	assert.equal(calls.find(call => call.type === 'decide').decisionOptions.turnRecorder, turnRecorder);
+	assert.equal(calls.find(call => call.type === 'decide').decisionOptions.attempt, 1);
+	assert.equal(calls.find(call => call.type === 'decide').decisionOptions.retry, false);
 	assert.equal(calls.at(-1).type, 'remove');
 	assert.deepEqual(registry.states, []);
 });

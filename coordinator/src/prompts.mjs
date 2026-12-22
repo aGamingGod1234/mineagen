@@ -2,7 +2,7 @@ import { ACTION_FIELDS, OPTIONAL_ACTION_FIELDS, CONTROL_BRANCH_CONDITIONS } from
 import { PLAYER_MEMBER_PRIMITIVES } from './arena-script/minecraft-api.mjs';
 import { DEFAULT_ARENA_SCRIPT_LIMITS } from './arena-script/limits.mjs';
 
-const SCRIPT_ACTION_REFERENCE = Object.entries(PLAYER_MEMBER_PRIMITIVES).map(([member, primitive]) => {
+export const SCRIPT_ACTION_REFERENCE = Object.entries(PLAYER_MEMBER_PRIMITIVES).map(([member, primitive]) => {
 	if (primitive === 'wait') return `player.${member}(durationMs)`;
 	const optional = OPTIONAL_ACTION_FIELDS[primitive] ?? [];
 	const fields = [...ACTION_FIELDS[primitive].filter((name) => !optional.includes(name)), ...optional.map((name) => `${name}?`)];
