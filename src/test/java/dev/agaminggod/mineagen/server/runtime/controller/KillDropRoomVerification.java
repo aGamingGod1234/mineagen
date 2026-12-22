@@ -17,10 +17,18 @@ public final class KillDropRoomVerification {
 		checks += check(-1, slot(new String[] { "minecraft:dirt" }, new int[] { 64 }, "minecraft:gravel"), "junk is never thrown to take junk");
 		checks += check(-1, slot(new String[] { "minecraft:dirt" }, new int[] { 64 }, "minecraft:dirt"), "never the item being collected");
 		checks += check(0, KillDropCollector.junkSlot(new String[] { "minecraft:granite", "minecraft:cobblestone" }, new int[] { 20, 64 }, "minecraft:cobblestone",
-				KillDropCollector.junkBut("minecraft:cobblestone"), KillDropCollector.JUNK), "junk asked for by name (a cobblestone vein) costs another junk kind, never its own");
+				KillDropCollector.junkBut("minecraft:cobblestone"), KillDropCollector.JUNK, true), "junk asked for by name (a cobblestone vein) costs another junk kind, never its own");
 		checks += check(-1, KillDropCollector.junkSlot(new String[] { "minecraft:granite", "minecraft:cobblestone" }, new int[] { 20, 10 }, "minecraft:cobblestone",
-				KillDropCollector.junkBut("minecraft:cobblestone"), KillDropCollector.JUNK), "asked-for junk still leaves 16 building blocks");
+				KillDropCollector.junkBut("minecraft:cobblestone"), KillDropCollector.JUNK, true), "asked-for junk still leaves 16 building blocks");
 		checks += check(KillDropCollector.JUNK.size(), KillDropCollector.junkBut(bone).size(), "every junk kind may go for a drop that is not junk");
+		// With body.junkRoom on, the stone for the next furnace or stone pickaxe stays too, and gravel until there is flint.
+		String[] stones = { "minecraft:cobblestone", "minecraft:gravel", "minecraft:granite" };
+		int[] some = { 10, 12, 40 };
+		checks += check(2, needs(stones, some), "the last cobblestone and the only gravel stay; the bigger granite stack goes");
+		checks += check(0, KillDropCollector.junkSlot(stones, some, bone, KillDropCollector.JUNK, KillDropCollector.JUNK, false), "switch off: the smallest stack goes as before");
+		checks += check(1, needs(new String[] { "minecraft:cobblestone", "minecraft:gravel", "minecraft:granite", "minecraft:flint" }, new int[] { 10, 12, 40, 1 }), "with flint in the bag gravel is junk again");
+		checks += check(0, needs(new String[] { "minecraft:cobblestone", "minecraft:cobbled_deepslate" }, new int[] { 10, 16 }), "either stone makes a furnace: 16 of the two together stay");
+		checks += check(-1, needs(new String[] { "minecraft:cobblestone", "minecraft:gravel" }, new int[] { 20, 20 }), "nothing goes when only the last stone and the only gravel are left");
 		String[] ids = new String[41];
 		int[] counts = new int[41];
 		ids[0] = "minecraft:dirt";
@@ -62,6 +70,10 @@ public final class KillDropRoomVerification {
 				new String[] { "minecraft:cobblestone", "minecraft:dirt", "minecraft:dirt" }, new int[] { 64, 20, 64 }, 0),
 				"only the kinds the call listed are thrown, and the 16 kept count only those");
 		return checks;
+	}
+
+	private static int needs(String[] ids, int[] counts) {
+		return KillDropCollector.junkSlot(ids, counts, "minecraft:bone", KillDropCollector.JUNK, KillDropCollector.JUNK, true);
 	}
 
 	private static int slot(String[] ids, int[] counts, String collecting) {

@@ -2198,7 +2198,7 @@ public final class ServerDigController implements ServerController {
 			if (InventoryRoom.canTake(player, drop)) continue;
 			String dropId = itemId(drop);
 			while (!InventoryRoom.canTake(player, drop)) {
-				int slot = roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), roomStacks);
+				int slot = roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), roomStacks, KillDropCollector.junkRoom());
 				if (slot == LEAVE_DROP) { leftOnGround.merge(dropId, drop.getCount(), Integer::sum); break; }
 				if (slot == STOP_FULL) {
 					return stop(player, "INVENTORY_FULL", "Inventory is full; " + dropId + " from " + blockId(state) + " at " + cell(cell) + " would stay on the ground"
@@ -2221,9 +2221,13 @@ public final class ServerDigController implements ServerController {
 
 	/** For a drop that does not fit: {@link #LEAVE_DROP}, a main-inventory slot to Q-drop, or {@link #STOP_FULL}. */
 	static int roomFor(String dropId, Set<String> discard, String[] ids, int[] counts, int thrown) {
+		return roomFor(dropId, discard, ids, counts, thrown, false);
+	}
+
+	static int roomFor(String dropId, Set<String> discard, String[] ids, int[] counts, int thrown, boolean keepNeeds) {
 		if (discard.contains(dropId)) return LEAVE_DROP;
 		if (thrown >= KillDropCollector.ROOM_STACKS) return STOP_FULL;
-		int slot = KillDropCollector.junkSlot(ids, counts, dropId, discard);
+		int slot = KillDropCollector.junkSlot(ids, counts, dropId, discard, discard, keepNeeds);
 		return slot < 0 ? STOP_FULL : slot;
 	}
 

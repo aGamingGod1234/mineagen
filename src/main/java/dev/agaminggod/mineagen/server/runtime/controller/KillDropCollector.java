@@ -195,6 +195,8 @@ public final class KillDropCollector {
 			"minecraft:andesite", "minecraft:granite", "minecraft:tuff", "minecraft:dirt", "minecraft:gravel");
 	/** Junk blocks kept for pillars, bridges and shelters, all kinds together. */
 	static final int KEEP_BLOCKS = 16;
+	/** Stones a furnace and stone tools are made of: {@link #KEEP_BLOCKS} of them stay as well. */
+	private static final java.util.Set<String> CRAFT_STONE = java.util.Set.of("minecraft:cobblestone", "minecraft:cobbled_deepslate");
 	/** Stacks one collector run may throw away. */
 	static final int ROOM_STACKS = 2;
 
@@ -208,18 +210,32 @@ public final class KillDropCollector {
 
 	/** As {@link #junkSlot(String[], int[], String)} over {@code junkKinds}: dig_to throws only what its caller named. */
 	static int junkSlot(String[] ids, int[] counts, String collecting, java.util.Set<String> junkKinds) {
-		return junkSlot(ids, counts, collecting, junkKinds, junkKinds);
+		return junkSlot(ids, counts, collecting, junkKinds, junkKinds, false);
 	}
 
-	/** {@code buildKinds} count toward the blocks kept for building; only {@code junkKinds} are thrown. */
-	static int junkSlot(String[] ids, int[] counts, String collecting, java.util.Set<String> junkKinds, java.util.Set<String> buildKinds) {
+	/**
+	 * {@code buildKinds} count toward the blocks kept for building; only {@code junkKinds} are thrown. {@code keepNeeds}
+	 * also keeps {@link #KEEP_BLOCKS} of the stone crafts take, and as much gravel while the body carries no flint.
+	 */
+	static int junkSlot(String[] ids, int[] counts, String collecting, java.util.Set<String> junkKinds, java.util.Set<String> buildKinds, boolean keepNeeds) {
 		if (collecting == null || junkKinds.contains(collecting)) return -1;
 		int junk = 0;
-		for (int slot = 0; slot < Math.min(36, ids.length); slot++) if (ids[slot] != null && buildKinds.contains(ids[slot])) junk += counts[slot];
+		int stone = 0;
+		int gravel = 0;
+		boolean flint = false;
+		for (int slot = 0; slot < Math.min(36, ids.length); slot++) {
+			if (ids[slot] == null) continue;
+			if (buildKinds.contains(ids[slot])) junk += counts[slot];
+			if (CRAFT_STONE.contains(ids[slot])) stone += counts[slot];
+			if (ids[slot].equals("minecraft:gravel")) gravel += counts[slot];
+			if (ids[slot].equals("minecraft:flint") || ids[slot].equals("minecraft:flint_and_steel")) flint = true;
+		}
 		int best = -1;
 		for (int slot = 0; slot < Math.min(36, ids.length); slot++) {
 			String id = ids[slot];
 			if (id == null || counts[slot] <= 0 || !junkKinds.contains(id) || junk - counts[slot] < KEEP_BLOCKS) continue;
+			if (keepNeeds && CRAFT_STONE.contains(id) && stone - counts[slot] < KEEP_BLOCKS) continue;
+			if (keepNeeds && !flint && id.equals("minecraft:gravel") && gravel - counts[slot] < KEEP_BLOCKS) continue;
 			if (best < 0 || counts[slot] < counts[best]) best = slot;
 		}
 		return best;
@@ -236,7 +252,7 @@ public final class KillDropCollector {
 		int[] counts = new int[36];
 		readSlots(player, ids, counts);
 		String wantedId = BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString();
-		return junkSlot(ids, counts, wantedId, junkBut(wantedId), JUNK) >= 0;
+		return junkSlot(ids, counts, wantedId, junkBut(wantedId), JUNK, junkRoom()) >= 0;
 	}
 
 	/** Junk kinds that may go for an asked-for item, which may itself be junk (cobblestone from a named vein). */
@@ -273,7 +289,7 @@ public final class KillDropCollector {
 			String[] ids = new String[36];
 			int[] counts = new int[36];
 			readSlots(player, ids, counts);
-			int slot = junkSlot(ids, counts, wantedId, junkKinds, JUNK);
+			int slot = junkSlot(ids, counts, wantedId, junkKinds, JUNK, junkRoom());
 			if (slot < 0) break;
 			var removed = inventory.removeItem(slot, counts[slot]);
 			if (removed.isEmpty()) break;
