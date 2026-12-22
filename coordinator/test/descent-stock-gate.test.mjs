@@ -45,9 +45,10 @@ async function harness(t, { stock = () => STOCK, gate, observation = sample() } 
 		}
 		return result;
 	};
+	const see = next => { observation = next; runtime.updateObservation(record, next, { eventSequence: ++n + 1 }); };
 	const turned = () => traces.filter(row => row.event === 'native_descent_stock_turned');
 	const digsDown = () => commands.filter(row => row.type === 'action_command' && row.payload.actionType === 'dig_to' && row.payload.arguments?.y < 48).length;
-	return { run, commands, traces, turned, digsDown, leases };
+	return { run, see, commands, traces, turned, digsDown, leases };
 }
 
 test('a dig down from the surface below the minimum runs the food obtain instead, and says so', async t => {
@@ -97,6 +98,36 @@ test('two turns per life, then the bot goes down short; a met minimum, an attack
 	await off.run(step('dig_to', { y: -55 }));
 	assert.equal(off.digsDown(), 1);
 	assert.equal(off.turned().length, 0);
+});
+
+test('at night the bot digs down as asked and keeps its food turns for daylight', async t => {
+	const at = (dayTime, armor = 0) => { const o = sample(); return { ...o, world: { ...o.world, dayTime }, player: { ...o.player, armor } }; };
+	const h = await harness(t, { observation: at(14_000) });
+	for (let i = 0; i < 3; i++) await h.run(step('dig_to', { y: -55, heading: 'east' }));
+	assert.equal(h.turned().length, 0);
+	assert.equal(h.digsDown(), 3);
+	// Morning in the same life: both turns are still there.
+	h.see(at(24_100));
+	for (let i = 0; i < 3; i++) await h.run(step('dig_to', { y: -55, heading: 'east' }));
+	assert.equal(h.turned().length, 2);
+	assert.equal(h.digsDown(), 4);
+	// The minute before dusk counts as night; full iron armour may still hunt after dark.
+	const dusk = await harness(t, { observation: at(11_500) });
+	await dusk.run(step('dig_to', { y: -55 }));
+	assert.equal(dusk.turned().length, 0);
+	const armoured = await harness(t, { observation: at(14_000, 15) });
+	await armoured.run(step('dig_to', { y: -55 }));
+	assert.equal(armoured.turned().length, 1);
+});
+
+test('with night.cover off a night dig is turned as before', async t => {
+	const before = process.env.MINEAGEN_NIGHT_COVER;
+	process.env.MINEAGEN_NIGHT_COVER = 'off';
+	t.after(() => { if (before === undefined) delete process.env.MINEAGEN_NIGHT_COVER; else process.env.MINEAGEN_NIGHT_COVER = before; });
+	const o = sample();
+	const h = await harness(t, { observation: { ...o, world: { ...o.world, dayTime: 14_000 } } });
+	await h.run(step('dig_to', { y: -55 }));
+	assert.equal(h.turned().length, 1);
 });
 
 test('the view asks only for the food row on the surface with a stone pickaxe, and lets go below ground or after a short hunt', async () => {
