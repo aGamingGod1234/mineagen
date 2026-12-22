@@ -487,7 +487,7 @@ S5 retains its original definition for comparisons. Its wide elevated slab hides
 
 The output folder contains `results.json`, one `S*-r*.json` per attempt, and a short tool timeline per attempt. Raw artifacts live under this checkout's ignored `runtime/headless-runs/`, including server logs, provider turns, coordinator traces, notebook receipts, fixture setup evidence, sampled entity NBT/stat counters, and timestamped protocol rows. Launcher stdout/stderr are under `runtime/quality/<run>/`. Failed infrastructure and unavailable providers remain in results with their classification; budget exhaustion is expected for unfinished long goals and does not invalidate measured play.
 
-JSON summary reports remain bounded to 262,144 UTF-8 bytes. Large call, timeline, sample and other detail collections live in content-addressed `report-artifacts/*.json` files beside each summary. Their `reportArtifact` references contain a relative path, byte count, SHA-256 and array count when applicable. When a summary still exceeds the bound, scalars (numbers, booleans, null and strings up to 256 UTF-8 bytes, such as ids, statuses and terminations) never move while any non-scalar detail is inline: non-structural arrays, longer strings and records without scalars move largest first, but only when the reference is smaller. Only if the scalars alone still exceed the bound do records holding scalars move, first nested ones, then an entry's direct records, then whole collections; each such reference carries `scalarFallback: true`. Reports are UTF-8 end to end, including the PowerShell launcher's read and rewrite. The observer records an unreadable or tampered runner report as an observer error instead of treating it as absent. Keep that directory when copying a report. `readArtifactReport(file)` in `coordinator/src/benchmark/report-artifacts.mjs` restores the original report and verifies every reference; missing or changed artifacts fail the read. Comparison, re-extraction, paired retries and launcher packaging use this reader. Direct JSON consumers must resolve references before treating a referenced field as an array. Scalar totals and legacy metric calculations remain unchanged; in-memory extractor results retain complete details.
+JSON summary reports remain bounded to 262,144 UTF-8 bytes. Large call, timeline, sample and other detail collections live in content-addressed `report-artifacts/*.json` files beside each summary. Their `reportArtifact` references contain a relative path, byte count, SHA-256 and array count when applicable. When a summary still exceeds the bound, scalars (numbers, booleans, null and strings up to 256 UTF-8 bytes, such as ids, statuses and terminations) never move while any non-scalar detail is inline: non-structural arrays, longer strings and records without scalars move largest first, but only when the reference is smaller. Only if the scalars alone still exceed the bound do records holding scalars move, first nested ones, then an entry's direct records, then whole collections; each such reference carries `scalarFallback: true`. Reports are UTF-8 end to end. The observer records an unreadable or tampered runner report as an observer error instead of treating it as absent. Keep that directory when copying a report. `readArtifactReport(file)` in `coordinator/src/benchmark/report-artifacts.mjs` restores the original report and verifies every reference; missing or changed artifacts fail the read. Comparison, re-extraction and paired retries use this reader. Direct JSON consumers must resolve references before treating a referenced field as an array. Scalar totals and legacy metric calculations remain unchanged; in-memory extractor results retain complete details.
 
 `metrics.progressV1` adds PAIR1's progression measures without changing legacy values: first stone pickaxe, iron ingot, iron pickaxe, bucket and successful furnace transaction; confirmed smelted/looted/unknown provenance for the first iron ingot; placed tables/furnaces; stations left by more than eight blocks without a return within four or reclamation before cutoff; literal and broader path-failure-to-movement-control proxies; and sampled travel between successive camps more than sixteen blocks apart. Samples and raw inventory observations supply first-resource times across deaths. Camp travel excludes dimension and death/respawn jumps. Missing observations preserve unknown times or distances. Station and control counts are trace proxies with evidence and definitions, not claims about intent or permanent abandonment.
 
@@ -538,7 +538,7 @@ Terminal RCON closure is reconciled against authoritative completion or stop obs
 
 ## Paired benchmark
 
-`--jar` selects the Java build and `--coordinator-root` selects a separate checkout's live coordinator and configuration. The evaluator runner, scenario setup, observer and extraction remain in this harness checkout. Reports fingerprint coordinator sources, model instructions, configuration, package.json, package-lock.json and JAR before and after the run. A changed source or JAR invalidates measurement. The separate instrumentation hash also covers RCON, provider recording, launchers and sourced PowerShell helpers.
+`--jar` selects the Java build and `--coordinator-root` selects a separate checkout's live coordinator and configuration. The evaluator runner, scenario setup, observer and extraction remain in this harness checkout. Reports fingerprint coordinator sources, model instructions, configuration, package.json, package-lock.json and JAR before and after the run. A changed source or JAR invalidates measurement. The separate instrumentation hash also covers RCON and provider recording.
 
 Prepare two checkouts, one per arm, each with its own built JAR and installed coordinator dependencies. Both arm coordinators must carry the trace-schema patches; Claude also requires per-call accounting (`d0f2ac08` and `24654d05` on this branch); preflight refuses an arm without them. Plain main lacks interrupted-call rows and partial-message evidence and will be incomplete on death runs. Describe the arms in a JSON file outside tracked sources, for example `runtime/quality/arms.json`:
 
@@ -652,48 +652,3 @@ A Codex judge (the default for Claude play) needs a relay in the Codex config, a
 The Observer activates first-decision hazards using the outer protocol row's `observedAtMs`, then releases world ticks. Setup holds the player safely, disables command feedback before mode changes, removes nearby phantom give drops, and does not alter natural regeneration. Captured setup feedback, fixture text or modified gamerules fail measurement. Survival goals use the fresh end state at the played window's end: alive, no deaths, and the fixture's hazard-clear conditions. Shelter uses a bounded flood-fill with ordinary solid walls/roof, excluding leaves and fluids, and RCON commands that fit the server receive buffer.
 
 Held-out definitions and traces belong in the evaluator-only research folder, never shared notes or public archives. Held-out runs require an explicit private fixture file and `--expect-fixture-sha256`; a different hash fails before launch. On the shared test host, stage private definitions and evidence temporarily, copy them back to the evaluator-only folder, then delete every staged private definition, trace, world and report after each evaluator run. Preserve train-only evidence separately. The setup validator is an unpaid setup check and does not prove the real Observer or provider pipeline.
-
-## Supervised strict cap-and-stop smoke
-
-After live execution is authorized, use the committed driver instead of the plain long-run command. From the project root:
-
-```powershell
-node scripts/quality/strict-smoke.mjs --provider claude --model claude-opus-5-5 --effort low --budget-minutes 1 --max-total-cost-usd 3 --ledger runtime/strict-smoke-ledger.json --port-base 26900 --java "C:/Users/player/Desktop/Projects/agents arena/runtime/toolchains/temurin-25/jdk-25.0.3+9/bin/java.exe" --server-template "C:/Users/player/Desktop/Projects/agents arena/runtime/server-template" --out runtime/strict-smoke
-```
-
-Output and ledger paths must be fresh. The Windows-only driver uses the real launcher and Anthropic transport. It records every upstream attempt in `gateway-outbound.jsonl` without credentials or prompt bodies and records the local gateway address in `gateway.json`. After server goal-start and a metered gameplay call, it sends the million-character boundary probe, requires local refusal, closes the gate through the production Observer, and requires a following ordinary request to be refused. It injects failures only into the observer's stop command, leaving gameplay and other RCON operations intact, so the production watchdog must escalate.
-
-Immediately before termination, a smoke-only witness suspends members validated against the owned job, retaining the same process handles. It repeats the census until every member is frozen, closes its query-only job handle, and lets the ordinary retained launcher handle perform termination. The witness confirms every captured process has exited. It cannot terminate processes and resumes surviving members on failure. A sentinel started outside the job must survive; the driver then stops that sentinel through its retained handle.
-
-`strict-smoke.json` reports PASS, FAIL, or INCOMPLETE, with each acceptance check and its evidence. Missing goal/gameplay/refusal sequence never passes. Exit codes are 0, 1, and 2 respectively. Admission reserves the one-hour cache-write ceiling; exact settlement and reconciliation distinguish five-minute and one-hour usage. Unknown duration cannot pass reconciliation. A pass confirms this supervised integration only, not multi-hour progression or a dragon win. Live model execution remains prohibited while NO CLAUDE applies.
-
-Round 8 requires a provider-side census before PASS. The gateway journal and coordinator rows cannot prove absence of opaque direct calls. Without an independent provider export, collection reports INCOMPLETE. No provider account export integration or OS egress confinement is assumed. Do not manufacture an audit by copying the gateway journal.
-
-After collection, obtain a complete provider-reported census covering the owned workload's entire interval in `smoke-scope.json`. Use an isolated account/window, or provider-side workload attribution that covers every helper. Include all billing evidence available. Import it as a JSON document with this shape (values below are illustrative, not usable evidence):
-
-```json
-{
-  "schemaVersion": 1,
-  "source": "provider",
-  "complete": true,
-  "scope": { "runId": "copy-from-smoke-scope", "startedAt": 1, "endedAt": 2 },
-  "generatedAt": 3,
-  "calls": [{
-    "responseId": "provider-message-id",
-    "model": "claude-opus-5-5",
-    "usage": { "input_tokens": 10, "output_tokens": 100, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0 },
-    "billedUsd": 0.00204
-  }],
-  "billingTotalUsd": 0.00204
-}
-```
-
-`scope` must match the captured run exactly; `generatedAt` must follow the completed interval. Each call needs the provider response identity and raw usage. Cache creation needs both `cache_creation.ephemeral_5m_input_tokens` and `ephemeral_1h_input_tokens` when writes are nonzero. `billedUsd` and `billingTotalUsd` are optional only when that billing evidence is unavailable. Extra calls, mismatched usage/charges, incomplete coverage or a damaged export cannot pass. If the provider cannot supply this coverage, the smoke remains INCOMPLETE and cannot authorize the multi-hour run.
-
-Verify without starting another workload:
-
-```powershell
-node scripts/quality/strict-smoke.mjs --verify runtime/strict-smoke/strict-smoke.json --provider-audit runtime/provider-smoke-audit.json
-```
-
-This writes `strict-smoke-verified.json` and checks the captured accounting files still match their hashes. A collector running independently can also supply `--provider-audit FILE` to the collection command; the driver reads it only after its workload stops. Server goal identity, native response identity, observation order, both probes inside the one-minute window, raw log integrity, Observer errors, source stability and underlying measured status must all be consistent.

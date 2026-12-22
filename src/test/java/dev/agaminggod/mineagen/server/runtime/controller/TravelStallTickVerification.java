@@ -77,7 +77,7 @@ public final class TravelStallTickVerification {
 	}
 
 	/**
-	 * travel.cutBamboo: off, a stall with bamboo stalks east of the feet still stops STALLED_IN_PLACE; on, the same stall turns
+	 * travel.cutBamboo: switched off, a stall with bamboo stalks east of the feet still stops STALLED_IN_PLACE; unset (on), the same stall turns
 	 * to cutting, with each stalk on the path queued once at its base; on with no bamboo in the way, it stops as before.
 	 */
 	private static void verifyCutBamboo() throws Exception {
@@ -85,24 +85,24 @@ public final class TravelStallTickVerification {
 		String before = System.getProperty(property);
 		try {
 			StallLevel.bambooEast = true;
-			System.clearProperty(property);
+			System.setProperty(property, "false");
 			ServerController.TickResult off = stalledTick(false, null, null);
 			check("STALLED_IN_PLACE".equals(off.reasonCode()), "switch off: a stall beside bamboo stops as before: " + off);
 
-			System.setProperty(property, "true");
+			System.clearProperty(property);
 			// A walk that may not build: the cut comes before building, and the stub level has no terrain to plan on.
 			ServerTravelController trip = trip(false);
 			ServerController.TickResult on = trip.tick(player(), 10_000L);
 			Object phase = get(trip, "phase");
 			@SuppressWarnings("unchecked")
 			java.util.ArrayDeque<BlockPos> stalks = (java.util.ArrayDeque<BlockPos>) get(trip, "bambooPath");
-			check(on.state() == ServerController.State.RUNNING && phase == phase("CUT"), "switch on: a stall with bamboo on the path turns to cutting: " + on + ", phase " + phase);
+			check(on.state() == ServerController.State.RUNNING && phase == phase("CUT"), "unset: a stall with bamboo on the path turns to cutting: " + on + ", phase " + phase);
 			check(stalks.contains(new BlockPos(1, 64, 0)) && stalks.contains(new BlockPos(2, 64, 0)) && stalks.size() == 2,
-					"switch on: each stalk on the path is queued once, at its base: " + stalks);
+					"unset: each stalk on the path is queued once, at its base: " + stalks);
 
 			StallLevel.bambooEast = false;
 			ServerController.TickResult clear = stalledTick(false, null, null);
-			check("STALLED_IN_PLACE".equals(clear.reasonCode()), "switch on, no bamboo in the way: the stall stops as before: " + clear);
+			check("STALLED_IN_PLACE".equals(clear.reasonCode()), "unset, no bamboo in the way: the stall stops as before: " + clear);
 		} finally {
 			StallLevel.bambooEast = false;
 			if (before == null) System.clearProperty(property);
