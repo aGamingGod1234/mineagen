@@ -191,7 +191,7 @@ public final class KillDropCollector {
 	}
 
 	/** Junk a player throws away for loot, the dig_to discard list (ServerDigController's hints). */
-	static final java.util.Set<String> JUNK = java.util.Set.of("minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:diorite",
+	public static final java.util.Set<String> JUNK = java.util.Set.of("minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:diorite",
 			"minecraft:andesite", "minecraft:granite", "minecraft:tuff", "minecraft:dirt", "minecraft:gravel");
 	/** Junk blocks kept for pillars, bridges and shelters, all kinds together. */
 	static final int KEEP_BLOCKS = 16;
