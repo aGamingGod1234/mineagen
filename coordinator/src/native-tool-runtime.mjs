@@ -2917,7 +2917,7 @@ export class NativeToolRuntime {
 		if (blockingRun.oreSeen === undefined) return result;
 		const needed = oreNeeded(blockingRun.oreNeeds());
 		return withOreSeen(result, blockingRun, { known: this.resourcesFor(record.agentId, { kinds: ['block'] }), needed: (blockId) => needed(blockId) !== null,
-			items: this.#observations.get(record.agentId)?.observation?.inventory?.items ?? [] });
+			missed: this.#searchBody(request, record, executionEpoch, blockingRun, 'obtain').missedPlaces(), items: this.#observations.get(record.agentId)?.observation?.inventory?.items ?? [] });
 	}
 
 	async #runObtain(request, record, tool, executionEpoch, blockingRun) {

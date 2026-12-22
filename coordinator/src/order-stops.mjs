@@ -1,3 +1,4 @@
+import { UNREACHED, sameVein as joinedOre } from './find-search.mjs';
 import { getSwitch } from './switches.mjs';
 import { harvestable } from './need-sources.mjs';
 import { sameVein } from './wake-filter.mjs';
@@ -27,12 +28,17 @@ export function keepOre(run, lead, neededNames) {
  * The obtain's result with the useful ore it passed: what is still remembered there (a mined vein is forgotten) and
  * still needed now that the order is over, nearest first, each spot once. Whether a carried tool mines it is judged from
  * the items held now: the pickaxe it was seen with may have broken since. known: seen-resources.mjs rows from the body.
+ * missed: the places searches and orders gave up on; ore joined to one they could not reach is not told, as an obtain
+ * itself never goes back to it (obtain-runner.mjs rememberedOre).
  */
-export function withOreSeen(result, run, { known = [], needed = () => true, items = [] } = {}) {
+export function withOreSeen(result, run, { known = [], missed = [], needed = () => true, items = [] } = {}) {
+	const unreached = missed.filter((place) => place.why === UNREACHED);
 	const told = new Set();
 	const left = (run.oreSeen ?? []).flatMap(({ row, resource }) => {
-		const there = known.map((entry) => ({ entry, off: Math.hypot(entry.x - row.x, entry.y - row.y, entry.z - row.z) }))
-			.filter(({ entry }) => sameVein({ ...entry, blockId: entry.id }, row)).sort((a, b) => a.off - b.off)[0]?.entry;
+		const near = known.filter((entry) => sameVein({ ...entry, blockId: entry.id }, row));
+		const shut = joinedOre(unreached, near);
+		const there = near.filter((entry) => !shut.has(entry)).map((entry) => ({ entry, off: Math.hypot(entry.x - row.x, entry.y - row.y, entry.z - row.z) }))
+			.sort((a, b) => a.off - b.off)[0]?.entry;
 		if (there === undefined || told.has(there) || !needed(row.blockId)) return [];
 		told.add(there);
 		return [{ row, resource, there, mines: harvestable(row.blockId, items) }];

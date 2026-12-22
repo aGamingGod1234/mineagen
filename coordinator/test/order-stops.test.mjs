@@ -122,6 +122,16 @@ test('ore is kept for an order of the AI only, once per vein, and told if it is 
 	assert.equal(withOreSeen(plain, pair, { known: [{ id: 'minecraft:iron_ore', x: 13, y: 64, z: 0, distance: 4 }], items }).message.match(/@13,64,0/g).length, 1);
 });
 
+test('ore the order or a search could not reach is not told as left there; ore beside it that is another vein still is', () => {
+	const plain = { state: 'SUCCEEDED', message: 'Obtained x' };
+	const run = { oreSeen: [{ row: IRON, resource: 'iron' }] };
+	const vein = [{ id: 'minecraft:iron_ore', x: 9, y: 64, z: 0, distance: 4 }, { id: 'minecraft:iron_ore', x: 10, y: 65, z: 0, distance: 5 }];
+	const missed = [{ x: 10, y: 65, z: 0, why: 'unreachable' }];
+	assert.equal(withOreSeen(plain, run, { known: vein, missed }), plain, 'a cell joined to the one that could not be reached');
+	assert.match(withOreSeen(plain, run, { known: vein, missed: [{ x: 10, y: 65, z: 0, why: 'NOT_FOUND' }] }).message, /@9,64,0/, 'missed for another reason');
+	assert.match(withOreSeen(plain, run, { known: [...vein, { id: 'minecraft:iron_ore', x: 14, y: 64, z: 0, distance: 9 }], missed }).message, /left there: iron_ore x2 @14,64,0/);
+});
+
 // --- Through the coordinator: an obtain runs inside the AI's open call.
 
 async function launch(goal = 'Get iron.', call = { verb: 'obtain', target: { item: 'oak_planks', count: 4 }, why: 'planks' }, first = {}) {
@@ -318,5 +328,16 @@ test('on: iron passed by an order after iron is its next source once the vein it
 			return targets().some(([x, z]) => x === IRON.x && z === IRON.z);
 		});
 		assert.equal(world.state.result, null, 'the same order goes on to it');
+		// That one cannot be had either: the result does not send the AI back to it.
+		await eventually(() => {
+			for (const { payload } of world.sent()) {
+				if (answered.has(payload.actionId)) continue;
+				answered.add(payload.actionId);
+				world.run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: payload.actionId, state: 'FAILED', reasonCode: 'NO_PATH', actionType: payload.actionType, eventSequence: 6_000 + answered.size } });
+			}
+			return world.state.result !== null;
+		});
+		assert.match(JSON.stringify(world.state.result), /could not reach the iron_ore at 9,64,0/);
+		assert.doesNotMatch(world.state.result.message, /Useful ore passed/);
 	} finally { await world.stop(); }
 }));
