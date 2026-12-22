@@ -208,6 +208,10 @@ public final class ServerDigController implements ServerController {
 	/** Discard-listed drops left on the ground because the inventory was full, by kind. */
 	private final Map<String, Integer> leftOnGround = new LinkedHashMap<>();
 	private int roomStacks;
+	/** With body.junkRoom: drops a stack will be thrown for once they lie in reach, and the ones it was thrown for. */
+	private final Set<String> roomOwed = new java.util.HashSet<>();
+	private final Set<java.util.UUID> roomMadeFor = new java.util.HashSet<>();
+	private int roomAgain;
 	static final int SMALL_CAVE_CELLS = 24;
 	private String sealingCode = "WATER_AHEAD";
 
@@ -418,6 +422,7 @@ public final class ServerDigController implements ServerController {
 			phaseTicks = 0;
 			phase = Phase.PASS_LOOK;
 		}
+		throwForDropInReach(player);
 		return switch (phase) {
 			case START -> plan(player);
 			case MINE -> mine(player);
@@ -2210,24 +2215,55 @@ public final class ServerDigController implements ServerController {
 		for (ItemStack drop : Block.getDrops(state, player.level(), cell, null, player, tool)) {
 			if (InventoryRoom.canTake(player, drop)) continue;
 			String dropId = itemId(drop);
+			// One slot takes the whole kind: a stack is already promised for it.
+			if (roomOwed.contains(dropId)) continue;
 			while (!InventoryRoom.canTake(player, drop)) {
-				int slot = ownRoomRule ? ownRoomFor(dropId, keep, inventoryIds(player), inventoryCounts(player), roomStacks)
-						: roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), roomStacks);
+				int slot = ownRoomRule ? ownRoomFor(dropId, keep, inventoryIds(player), inventoryCounts(player), Math.max(roomStacks, roomOwed.size()))
+						: roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), Math.max(roomStacks, roomOwed.size()));
 				if (slot == LEAVE_DROP) { leftOnGround.merge(dropId, drop.getCount(), Integer::sum); break; }
 				if (slot == STOP_FULL) {
 					return stop(player, "INVENTORY_FULL", "Inventory is full; " + dropId + " from " + blockId(state) + " at " + cell(cell) + " would stay on the ground"
 							+ (discard.isEmpty() ? "" : roomStacks >= KillDropCollector.ROOM_STACKS ? " (" + roomStacks + " stacks already thrown this call)"
 									: " (" + KillDropCollector.KEEP_BLOCKS + " discard-listed blocks are kept for building)") + junkOptions(player));
 				}
-				ItemStack junk = player.getInventory().getItem(slot);
-				String label = shortId(itemId(junk)) + "*" + junk.getCount();
-				String refused = environment.discard(player, slot, junk.getCount());
+				// Thrown now, the stack lies in the tunnel ahead and is back in the bag before the drop is mined.
+				if (KillDropCollector.junkRoom()) { roomOwed.add(dropId); break; }
+				String refused = throwFor(player, slot, dropId);
 				if (refused != null) return stop(player, "INVENTORY_FULL", "Discard refused: " + refused + junkOptions(player));
 				roomStacks++;
-				if (notes.size() < 8) notes.add("Q-dropped " + label + " for " + shortId(dropId));
 			}
 		}
 		return null;
+	}
+
+	/** Q-drops the stack in {@code slot}; null when it went, else why not. */
+	private String throwFor(ServerPlayer player, int slot, String dropId) {
+		ItemStack junk = player.getInventory().getItem(slot);
+		String label = shortId(itemId(junk)) + "*" + junk.getCount();
+		String refused = environment.discard(player, slot, junk.getCount());
+		if (refused == null && notes.size() < 8) notes.add("Q-dropped " + label + " for " + shortId(dropId));
+		return refused;
+	}
+
+	/** Loose stone at the feet may take the slot first; it is thrown again at most this often a call. */
+	private static final int ROOM_AGAIN = 6;
+
+	/** As a player does: throws the junk when standing at the drop, which comes in at once while a thrown stack cannot for 2 s. */
+	private void throwForDropInReach(ServerPlayer player) {
+		if (roomOwed.isEmpty() || player.getInventory().getFreeSlot() >= 0) return;
+		for (var item : player.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, player.getBoundingBox().inflate(1.0D, 0.5D, 1.0D),
+				item -> item.isAlive() && !item.hasPickUpDelay() && roomOwed.contains(itemId(item.getItem())))) {
+			if (InventoryRoom.canTake(player, item.getItem())) continue;
+			String dropId = itemId(item.getItem());
+			boolean again = roomMadeFor.contains(item.getUUID());
+			if (again && ++roomAgain > ROOM_AGAIN) return;
+			int thrown = again ? 0 : roomStacks;
+			int slot = ownRoomRule ? ownRoomFor(dropId, keep, inventoryIds(player), inventoryCounts(player), thrown)
+					: roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), thrown);
+			if (slot < 0 || throwFor(player, slot, dropId) != null) continue;
+			if (roomMadeFor.add(item.getUUID())) roomStacks++;
+			return;
+		}
 	}
 
 	static final int LEAVE_DROP = -1;

@@ -799,12 +799,8 @@
 				"count": 8
 			},
 			{
-				"item": "minecraft:andesite",
-				"count": 64
-			},
-			{
 				"item": "minecraft:cobblestone",
-				"count": 1472
+				"count": 1536
 			},
 			{
 				"item": "minecraft:diorite",
@@ -840,9 +836,9 @@
 					"verb": "obtain",
 					"target": {
 						"item": "andesite",
-						"count": 68
+						"count": 8
 					},
-					"why": "four more andesite for the order"
+					"why": "eight andesite for the order"
 				}
 			}
 		],
@@ -860,7 +856,7 @@
 		"expectFinalProbe": [
 			{
 				"index": 0,
-				"match": "Found (6[89]|[7-9][0-9]) matching"
+				"match": "Found ([89]|[1-9][0-9]) matching"
 			}
 		]
 	},
