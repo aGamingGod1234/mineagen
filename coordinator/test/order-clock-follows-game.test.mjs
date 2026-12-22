@@ -17,7 +17,7 @@ const walk = (timeoutMs) => ({ actionType: 'travel_to', arguments: { x: 40, y: 6
 /** One hand-turned clock under the real planner, scheduler, work leases, runtime and coordinator. The AI is a script. */
 async function play(t, script, { on = true } = {}) {
 	const directory = await mkdtemp(join(tmpdir(), 'order-clock-'));
-	let time = 0, ids = 0, sequence = 0, run, turns = 0;
+	let time = 0, ids = 0, sequence = 0, run, calls, turns = 0;
 	const timers = new Map(), now = () => time;
 	const schedule = (callback, delay) => { const handle = ++ids; timers.set(handle, { callback, due: time + delay }); return handle; };
 	const unschedule = (handle) => timers.delete(handle);
@@ -33,7 +33,8 @@ async function play(t, script, { on = true } = {}) {
 			signal.addEventListener('abort', () => { if (first) failed.push({ code: signal.reason?.code, at: time }); reject(signal.reason); }, { once: true });
 			if (!first) return;
 			const call = (callId, tool) => executeTool({ agentId: 'agent-a', goalRevision: 1, turnId: 'turn', callId, tool });
-			script(call);
+			calls = call;
+			void Promise.resolve(script(call)).then((ended) => { if (ended === 'turn over') resolve({ status: 'completed', toolCalls: 1 }); });
 		}),
 	};
 	const codexService = Object.assign(new FakeProvider(), { getAgent: () => agent, createAgent: async () => agent, replaceAgent: async () => agent, removeAgent: async () => {},
@@ -50,14 +51,14 @@ async function play(t, script, { on = true } = {}) {
 	await flush();
 	const naming = ({ actionId, actionType }) => ({ active: true, actionId, actionType });
 	return {
-		failed, commands, now, coordinator: run.coordinator, bridge,
+		failed, commands, bridge, call: (...args) => calls(...args),
 		cancels: () => bridge.sent.filter(({ type }) => type === 'action_cancel').length,
 		/** Lets time pass; Minecraft's looks name `order` (null: they name no order; undefined: no look comes). */
 		async pass(ms, order, step = STEP_MS) {
 			for (const end = time + ms; time < end;) {
 				time = Math.min(end, time + step);
-				if (order !== undefined) { look(order === null ? { active: false } : naming(order)); await flush(); }
 				for (const [handle, timer] of [...timers]) if (timer.due <= time && timers.delete(handle)) { timer.callback(); await flush(); }
+				if (order !== undefined) { look(order === null ? { active: false } : naming(order)); await flush(); }
 			}
 		},
 		async finish(command) {
@@ -121,6 +122,22 @@ test('an order queued behind the running one does not get it cancelled', async (
 	await eventually(() => game.commands().length === 2);
 });
 
+test('a quick second call does not bring back the old time of the first', async (t) => {
+	const game = await waitedWalk(t);
+	await game.pass(20_000, game.commands()[0]);
+	await game.call('read', { kind: 'capabilities' }).catch(() => {});
+	await game.pass(10_000, game.commands()[0]);
+	assert.deepEqual([game.failed, game.cancels()], [[], 0]);
+});
+
+test('an order left running after the AI turn ended is kept too', async (t) => {
+	for (const on of [true, false]) {
+		const game = await play(t, async (call) => { await call('walk', { kind: 'start_action', ...walk(3_000) }); return 'turn over'; }, { on });
+		await game.pass(LEASE_TIMEOUTS_MS.action + 60_000, game.commands()[0]);
+		assert.equal(game.cancels(), on ? 0 : 1);
+	}
+});
+
 test('the 15 minutes of an AI turn do not cut an order Minecraft names, and 30 minutes always do', async (t) => {
 	const game = await waitedWalk(t);
 	await game.pass(TURN_BUDGET_MS + 60_000, game.commands()[0], 5_000);
@@ -149,24 +166,45 @@ test('a paused game neither ends a named order nor uses up its time', async (t) 
 	assert.equal(game.failed.length, 1);
 });
 
-test('the lease of an order left running follows the looks, and time paused does not count', () => {
+/** A clock turned by hand for one part alone. */
+function handClock() {
 	let time = 0;
-	const timers = new Map(), expired = [];
-	const leases = new WorkLeaseSupervisor({ clock: () => time, schedule: (callback, delay) => { const handle = {}; timers.set(handle, { callback, due: time + delay }); return handle; }, cancelSchedule: (handle) => timers.delete(handle),
-		stuckSchedule: () => null, cancelStuckSchedule: () => {}, onExpire: ({ lease }) => { if (lease.kind === 'action') expired.push(time); } });
+	const timers = new Map();
+	return { now: () => time, schedule: (callback, delay) => { const handle = {}; timers.set(handle, { callback, due: time + delay }); return handle; }, cancel: (handle) => timers.delete(handle),
+		pass(ms, each = () => {}) { for (const end = time + ms; time < end;) { time += 1_000; for (const [handle, timer] of [...timers]) if (timer.due <= time && timers.delete(handle)) timer.callback(); each(); } } };
+}
+
+test('the lease of an order left running follows the looks for 30 minutes, and time paused does not count', () => {
+	const clock = handClock(), expired = [];
+	const leases = new WorkLeaseSupervisor({ clock: clock.now, schedule: clock.schedule, cancelSchedule: clock.cancel, stuckSchedule: () => null, cancelStuckSchedule: () => {},
+		onExpire: ({ lease }) => { if (lease.kind === 'action') expired.push(clock.now()); } });
 	const key = { agentId: 'agent-a', goalRevision: 1, lifecycleGeneration: 0, sessionEpoch: 0, profileFingerprint: `sha256:${'a'.repeat(64)}` };
-	const pass = (ms, named) => { for (const end = time + ms; time < end;) { time += 5_000; if (named) leases.keep(token, ORDER_ALIVE_MS); for (const [handle, timer] of [...timers]) if (timer.due <= time && timers.delete(handle)) timer.callback(); } };
 	leases.activate(key);
-	const token = leases.acquire(key, 'action');
-	pass(LEASE_TIMEOUTS_MS.action + 60_000, true);
+	const token = leases.acquire(key, 'action'), named = () => leases.keep(token, ORDER_ALIVE_MS), pausedMs = 2 * ORDER_ALIVE_MAX_MS;
+	clock.pass(LEASE_TIMEOUTS_MS.action + 60_000, named);
 	leases.serverPaused(true);
-	pass(ORDER_ALIVE_MAX_MS, true);
+	clock.pass(pausedMs, named);
 	leases.serverPaused(false);
 	assert.deepEqual(expired, []);
-	pass(60_000, true);
-	assert.deepEqual(expired, [], 'a long pause does not use up the time an order may run');
-	const last = time;
-	pass(60_000, false);
-	assert.deepEqual(expired, [last + ORDER_ALIVE_MS]);
+	clock.pass(ORDER_ALIVE_MAX_MS, named);
+	assert.deepEqual(expired, [ORDER_ALIVE_MAX_MS + pausedMs]);
 	leases.close();
+});
+
+test('the clocks of an AI turn keep the time they had through a pause', async () => {
+	const turn = async (steps) => {
+		const clock = handClock(), scheduler = new PlanningScheduler({ now: clock.now, scheduleTimeout: clock.schedule, cancelTimeout: clock.cancel });
+		let renew, ended = null;
+		scheduler.schedule('agent-a', ({ renewLease, signal }) => { renew = renewLease; signal.addEventListener('abort', () => { ended = clock.now(); }); return new Promise(() => {}); }, { leaseTimeoutMs: 50_000, maxLeaseDurationMs: 60_000 }).catch(() => {});
+		await flush();
+		steps({ clock, scheduler, renew, named: () => scheduler.keep('agent-a', ORDER_ALIVE_MS), pause: (ms) => { scheduler.serverPaused(true); clock.pass(ms); scheduler.serverPaused(false); } });
+		scheduler.close();
+		return ended;
+	};
+	// The AI last spoke at 30 s and may be silent for 50 s; the turn's own 60 s grow with the looks. 100 s are paused.
+	assert.equal(await turn(({ clock, renew, named, pause }) => { clock.pass(30_000, named); renew({ phase: 'provider' }); clock.pass(10_000, named); pause(100_000); clock.pass(100_000, named); }), 180_000);
+	// The last look came at 40 s, just before the pause: 15 s are left after it, also when another call starts.
+	assert.equal(await turn(({ clock, renew, named, pause }) => { renew({ phase: 'tool', timeoutMs: 5_000 }); named(); clock.pass(40_000, named); pause(100_000); clock.pass(1_000); renew({ phase: 'tool', timeoutMs: 1 }); clock.pass(60_000); }), 155_000);
+	// Named without end: 30 minutes and the pause.
+	assert.equal(await turn(({ clock, renew, named, pause }) => { renew({ phase: 'tool', timeoutMs: 5_000 }); clock.pass(40_000, named); pause(100_000); clock.pass(2 * ORDER_ALIVE_MAX_MS, named); }), ORDER_ALIVE_MAX_MS + 100_000);
 });
