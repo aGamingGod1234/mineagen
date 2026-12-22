@@ -2917,7 +2917,7 @@ export class NativeToolRuntime {
 		if (blockingRun.oreSeen === undefined) return result;
 		const needed = oreNeeded(blockingRun.oreNeeds());
 		return withOreSeen(result, blockingRun, { known: this.resourcesFor(record.agentId, { kinds: ['block'] }), needed: (blockId) => needed(blockId) !== null,
-			items: this.#observations.get(record.agentId)?.observation?.inventory?.items ?? [] });
+			floods: this.#obtainPlaced.get(record.agentId)?.approaches ?? [], items: this.#observations.get(record.agentId)?.observation?.inventory?.items ?? [] });
 	}
 
 	async #runObtain(request, record, tool, executionEpoch, blockingRun) {
@@ -2979,7 +2979,7 @@ export class NativeToolRuntime {
 			},
 			// A place obtain could not reach (an ore across a cave): kept with the searches' missed places, so find no longer
 			// reports it or its vein as a sighting.
-			missPlace: (place, why) => this.#searchBody(request, record, executionEpoch, blockingRun, 'obtain').missPlace(place, why),
+			missPlace: (place, why) => { (blockingRun.oreMissed ??= []).push({ ...place, why }); this.#searchBody(request, record, executionEpoch, blockingRun, 'obtain').missPlace(place, why); },
 			missedPlaces: () => this.#searchBody(request, record, executionEpoch, blockingRun, 'obtain').missedPlaces(),
 			// A look round before deciding where a source is: what it shows joins the seen resources (seen-resources.mjs).
 			look: (args) => this.#searchBody(request, record, executionEpoch, blockingRun, 'obtain').look(args),
