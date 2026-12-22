@@ -25,8 +25,6 @@ public final class DetachedFoodTargets {
 	/** Crops at full age, keyed by block id; melons drop slices whenever broken. */
 	private static final Map<String, Integer> CROP_MAX_AGE = Map.of("minecraft:wheat", 7, "minecraft:carrots", 7,
 			"minecraft:potatoes", 7, "minecraft:beetroots", 3);
-	public static final Set<String> BREAKABLE_FOOD = Set.of("minecraft:wheat", "minecraft:carrots", "minecraft:potatoes",
-			"minecraft:beetroots", "minecraft:melon");
 	public static final Set<String> RIGHT_CLICK_FOOD = Set.of("minecraft:sweet_berry_bush", "minecraft:cave_vines",
 			"minecraft:cave_vines_plant");
 

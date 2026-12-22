@@ -99,7 +99,6 @@ public final class SwimPlanning {
 		}
 		public boolean complete() { return complete; }
 		public Surface result() { return result; }
-		public int visitedCells() { return visited.size(); }
 		public void advance(ColumnView view, int budget) {
 			int[][] directions = {{0, 1, 0}, {1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}};
 			while (!complete && budget-- > 0 && !queue.isEmpty()) {

@@ -24,10 +24,6 @@ public record VoiceProfile(String profileId, String tone, double speed, int radi
 		return new VoiceProfile(profileId, tone, DEFAULT_SPEED, radius, false);
 	}
 
-	public VoiceProfile(String profileId) {
-		this(profileId, DEFAULT_TONE, DEFAULT_SPEED, DEFAULT_RADIUS);
-	}
-
 	public static VoiceProfile defaults() {
 		return new VoiceProfile(DEFAULT_PROFILE_ID, DEFAULT_TONE, DEFAULT_SPEED, DEFAULT_RADIUS);
 	}

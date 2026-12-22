@@ -1,6 +1,5 @@
 package dev.agaminggod.mineagen.server.bridge;
 
-import dev.agaminggod.mineagen.agent.AgentValidators;
 import java.util.List;
 import java.util.Objects;
 
@@ -34,20 +33,6 @@ public record CoordinatorStatusSnapshot(
 			long receivedAtEpochMs
 	) {
 		this(reconciled, profiles, supportedProfileCount, rosterReadyCount, rosterCount, scheduler, circuits, List.of(), 0L, null, List.of(), receivedAtEpochMs);
-	}
-
-	public CoordinatorStatusSnapshot(
-			boolean reconciled,
-			List<SupportedProfile> profiles,
-			int supportedProfileCount,
-			int rosterReadyCount,
-			int rosterCount,
-			SchedulerStatus scheduler,
-			List<CircuitHealth> circuits,
-			List<LatencyHealth> latencies,
-			long receivedAtEpochMs
-	) {
-		this(reconciled, profiles, supportedProfileCount, rosterReadyCount, rosterCount, scheduler, circuits, latencies, 0L, null, List.of(), receivedAtEpochMs);
 	}
 
 	public CoordinatorStatusSnapshot {
@@ -85,10 +70,6 @@ public record CoordinatorStatusSnapshot(
 	}
 
 	public record SupportedProfile(String agentId, String provider, String model, String reasoningEffort, String serviceTier) {
-		public SupportedProfile(String agentId, String provider, String model, String reasoningEffort) {
-			this(agentId, provider, model, reasoningEffort, AgentValidators.defaultServiceTier(provider));
-		}
-
 		public SupportedProfile {
 			agentId = nonblank(agentId, "agentId");
 			provider = nonblank(provider, "provider");
@@ -96,14 +77,6 @@ public record CoordinatorStatusSnapshot(
 			reasoningEffort = nonblank(reasoningEffort, "reasoningEffort");
 			serviceTier = nonblank(serviceTier, "serviceTier");
 		}
-	}
-
-	public boolean supports(String agentId, String provider, String model, String reasoningEffort, String serviceTier) {
-		return profiles.stream().anyMatch(profile -> profile.agentId().equals(agentId)
-				&& profile.provider().equals(provider)
-				&& profile.model().equals(model)
-				&& profile.reasoningEffort().equals(reasoningEffort)
-				&& profile.serviceTier().equals(serviceTier));
 	}
 
 	public record ComponentRecovery(
@@ -156,10 +129,6 @@ public record CoordinatorStatusSnapshot(
 					|| totalCapacity > MAX_PROFILES) {
 				throw new IllegalArgumentException("invalid scheduler status");
 			}
-		}
-
-		public long availableCapacity() {
-			return (long) maxConcurrent + maxPending - active - pending;
 		}
 	}
 
