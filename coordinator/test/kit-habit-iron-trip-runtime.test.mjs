@@ -2,6 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
+import { orderDip } from '../src/order-stops.mjs';
+import { routeStepWake } from '../src/step-wake-routing.mjs';
 
 process.env.MINEAGEN_NETHER_KIT = 'off';
 
@@ -10,7 +12,7 @@ test.after(() => clearInterval(keepAlive));
 
 // kit.ironTripArmour through the production obtain path: after an iron kit obtain down a mine, the kit habit runs a nested
 // obtain for the chestplate's raw iron, at most once per IRON_TOPUP_SPACING_MS per agent; this replay has no ore.
-async function session({ onSearch = null } = {}) {
+async function session({ onSearch = null, onLeg = null } = {}) {
 	const record = { agentId: 'trip-agent', goalRevision: 1, provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', serviceTier: 'default' };
 	let sequence = 1;
 	const traces = [];
@@ -45,7 +47,10 @@ async function session({ onSearch = null } = {}) {
 			// The search finds nothing: every leg ends at once with no ore seen.
 			if (onSearch && traces.some(row => row.event === 'native_iron_topup') && !['craft_table', 'craft_inventory', 'place_block', 'break_block', 'equip_item', 'select_tool'].includes(p.actionType)) { const hook = onSearch; onSearch = null; hook(runtime, record); }
 			const state = ['craft_table', 'craft_inventory', 'place_block', 'break_block', 'equip_item', 'select_tool'].includes(p.actionType) ? 'SUCCEEDED' : 'FAILED';
-			queueMicrotask(() => runtime.onActionResult(record, { actionId: p.actionId, goalRevision: 1, state, reasonCode: state === 'SUCCEEDED' ? 'ACTION_COMPLETED' : 'NO_PATH', executionStarted: true }));
+			const answer = () => runtime.onActionResult(record, { actionId: p.actionId, goalRevision: 1, state, reasonCode: state === 'SUCCEEDED' ? 'ACTION_COMPLETED' : 'NO_PATH', executionStarted: true });
+			// onLeg: the trip's first walk or dig is under way as the hook runs, and ends after it.
+			if (onLeg && traces.some(row => row.event === 'native_iron_topup') && ['travel_to', 'dig_to'].includes(p.actionType)) { const hook = onLeg; onLeg = null; setTimeout(() => { hook(runtime, record); answer(); }, 20); return; }
+			queueMicrotask(answer);
 		} } });
 	runtime.updateObservation(record, structuredClone(observation), { eventSequence: sequence });
 	const obtain = async (item, extra = {}) => runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 't', callId: `c-${item}`,
@@ -87,6 +92,31 @@ test('needed ore in reach that stops the iron trip hands its own line back, not 
 		assert.doesNotMatch(result.message, /for danger/);
 		assert.ok(Number.isSafeInteger(result.kitSeconds) && result.kitSeconds >= 0, JSON.stringify(result));
 	} finally { await dispose(); }
+});
+
+test('skills.orderKeepsOre and orderKeepsDip leave the added trip as it was: useful ore and a dip still end it', { timeout: 60_000 }, async () => {
+	process.env.MINEAGEN_SKILLS_ORDER_KEEPS_ORE = 'on';
+	process.env.MINEAGEN_SKILLS_ORDER_KEEPS_DIP = 'on';
+	const traced = [];
+	let dip = null;
+	const { obtain, dispose } = await session({ onLeg: (runtime, record) => {
+		const seen = { world: { dimension: 'minecraft:overworld' }, player: { x: 0.5, y: 20, z: 0.5 }, inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', slot: 'mainhand', count: 1 }] },
+			sighted: { veins: [{ x: 8, y: 20, z: 0, distance: 8, bearing: 0, blockId: 'minecraft:iron_ore', visible: 2 }] } };
+		dip = orderDip({ attention: true, changedFacts: ['player.air'] }, { underWater: true, air: 298, airSecondsLeft: 14.9, breathable: { seconds: 0.5 } }, runtime.orderRun(record));
+		routeStepWake({ record, attention: { trigger: 'observation', priority: 'ordinary' }, observation: seen, forcedContinuation: false, failureSteerOwed: false, modelCallOpen: true, runtime,
+			wakeFilter: { discovery: () => null, fold: () => {}, stalled: () => null, noteStall: () => {} }, neededResources: () => ['iron'], trace: (verdict, reason) => traced.push(`${verdict} ${reason}`) });
+	} });
+	try {
+		const result = await obtain('bucket');
+		assert.equal(dip.held, false, 'the dip keeps its fact');
+		assert.ok(traced.includes('stop blocking walk: iron_ore in reach 8 blocks, iron needed'), JSON.stringify(traced));
+		assert.equal(result.reasonCode, 'NEEDED_ORE_IN_REACH', JSON.stringify(result));
+		assert.equal(result.held, 1, 'the bucket is in hand');
+	} finally {
+		delete process.env.MINEAGEN_SKILLS_ORDER_KEEPS_ORE;
+		delete process.env.MINEAGEN_SKILLS_ORDER_KEEPS_DIP;
+		await dispose();
+	}
 });
 
 test('kit.tripOverrule: ironTrip:false skips the trip that was due and says so; the next iron kit obtain may still run one', { timeout: 60_000 }, async () => {
