@@ -104,7 +104,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private boolean rodExitAbandoned;
 	private int emergencyFails;
 	private static final int EMERGENCY_TRIES = 3;
-	private final long startedAt;
 	private final Item untilItem;
 	private final String untilItemId;
 	private final int untilCount;
@@ -184,7 +183,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private long turtleSinceMs = -1L;
 	private int turtles;
 	private String eatItem;
-	private int sitesFailed, builds, engineRuns, trips, rodsPicked, meals, lintelTicks, outOfCellTicks;
+	private int sitesFailed, builds, engineRuns, trips, meals, lintelTicks, outOfCellTicks;
 	private boolean noSiteLeft;
 	private int startHeld = -1;
 	private long lastBlazeMs, lastBoxContactMs, lastElapsed;
@@ -222,7 +221,6 @@ public final class ServerSpawnerHoldController implements ServerController {
 		this.roofing = roofing;
 		this.spawner = spawner;
 		this.phase = spawner == null ? Phase.SCAN : Phase.SITE;
-		this.startedAt = now;
 		String item = arguments.get("untilItem").getAsString();
 		this.untilItem = BuiltInRegistries.ITEM.getOptional(Identifier.parse(item))
 				.orElseThrow(() -> new AgentDomainException("INVALID_FIELD", "untilItem: no item " + item));

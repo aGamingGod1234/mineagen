@@ -14,7 +14,6 @@ const isObject = value => value !== null && typeof value === 'object' && !isRefe
 const isRecord = value => isObject(value) && !Array.isArray(value);
 // Classified by the string's own UTF-8 bytes; quotes and JSON escaping count only toward serialized sizes.
 const isLongString = value => typeof value === 'string' && bytes(value) > SHORT_STRING_BYTES;
-export const isScalar = value => !isObject(value) && !isReference(value) && !isLongString(value);
 const structured = new WeakMap(), scalarFree = new WeakMap();
 const holdsStructure = (value, key) => {
 	if (!isObject(value)) return false;

@@ -108,4 +108,3 @@ function uncertainty(spot, blocked, tick) {
 
 export const extractPosition = observationPosition;
 export const extractDimension = observationDimension;
-export function cellKey(x, y, z) { return z === undefined ? `${Math.floor(x / CELL_SIZE)},${Math.floor(y / CELL_SIZE)}` : spatialCellKey(x, y, z); }
