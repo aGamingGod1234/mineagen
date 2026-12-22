@@ -979,6 +979,35 @@ test('recovers a conversation captured during a real planner failure without adv
 	}
 });
 
+test('urgent facts that arrive while a turn waits for scheduler capacity reach the agent once it runs', async () => {
+	let releaseBlocker;
+	const blocker = new Promise((resolve) => { releaseBlocker = resolve; });
+	const inputs = [];
+	const provider = realPlannerProvider(async (input) => {
+		inputs.push(typeof input === 'function' ? await input() : input);
+		return { status: 'completed', toolCalls: 1 };
+	});
+	const registry = new AgentRegistry();
+	const scheduler = new PlanningScheduler({ maxConcurrent: 1, maxPending: 4 });
+	const planner = new AgentPlanner({ registry, scheduler, codexService: provider });
+	const run = await start({ registry, scheduler, planner, codexService: provider });
+	try {
+		scheduler.schedule('blocking-agent', async () => blocker);
+		await eventually(() => scheduler.activeAgentIds.includes('blocking-agent'));
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Respond.' } });
+		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: [] } } } });
+		await eventually(() => scheduler.pendingAgentIds.includes('agent-a'));
+		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 2, attention: true, changedFacts: ['player.health'], observation: { player: { x: 0, y: 64, z: 0, health: 18 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: [] } } } });
+		await new Promise((resolve) => setImmediate(resolve));
+		releaseBlocker();
+		await eventually(() => inputs.some((input) => input.includes('"health":"18/20"')));
+		assert.equal(run.bridge.sent.some((message) => message.type === 'agent_error'), false);
+	} finally {
+		releaseBlocker();
+		await run.coordinator.stop();
+	}
+});
+
 test('keeps REQUEST_TIMEOUT retryable with a real planner and retries after backoff', async () => {
 	let now = 100;
 	let attempts = 0;
