@@ -33,6 +33,7 @@ import { getSwitch } from './switches.mjs';
 export const MAX_TOOL_RESULT_BYTES = 16_384;
 const COORDINATE_LIMIT = 30_000_000;
 const MAX_SEQUENCE_ACTIONS = 8;
+const OBTAIN_MIN_TIMEOUT_MS = 60_000;
 const DEFAULT_ACT_TIMEOUT_MS = 30_000;
 const BODY_REFLEX_TOOLS = new Set(['moveTo', 'travelTo', 'control', 'mine', 'gather', 'do_step']);
 // FarSight.UNSEARCHABLE on the server: bulk terrain a blocks:<id> survey search refuses.
@@ -446,7 +447,10 @@ function repairToolArguments(name, value) {
 		case 'act': case 'startAction': case 'replaceAction':
 			args.arguments = repairAction(args.actionType, args.arguments, 'arguments.');
 			break;
-		case 'mine': return args.vein === true ? done(args) : done(repairAction('break_block', args));
+		case 'mine':
+			// As on a mine step: a vein mine takes the log or ore at x,y,z and aims itself, so naming either changes nothing.
+			if (args.vein === true) for (const key of ['expectedBlockId', 'autoAim']) if (args[key] !== undefined) { delete args[key]; adjusted[key] = 'ignored: a vein mine takes the log or ore at x,y,z and aims itself'; }
+			return args.vein === true ? done(args) : done(repairAction('break_block', args));
 		case 'sequence':
 			if (Array.isArray(args.actions)) {
 				// mine is a tool, not an actionType, but models write it as a step. Run the steps the mine tool itself expands to
@@ -895,11 +899,21 @@ function normalizeStep(args) {
 	}
 	// A vein mine takes whatever log or ore it starts on; naming that block (or vein:true) is the natural way to ask for it,
 	// so it is dropped and reported instead of costing a call.
-	if (args.verb === 'mine' && (target.expectedBlockId !== undefined || target.vein === true)) {
+	if (args.verb === 'mine' && (target.expectedBlockId !== undefined || target.blockId !== undefined || target.vein === true)) {
 		dropped = {
-			...(target.expectedBlockId === undefined ? {} : { 'target.expectedBlockId': 'ignored: a vein mine takes the log or ore at x,y,z' }),
+			...Object.fromEntries(['expectedBlockId', 'blockId'].filter(key => target[key] !== undefined).map(key => [`target.${key}`, 'ignored: a vein mine takes the log or ore at x,y,z'])),
 			...(target.vein === true ? { 'target.vein': 'ignored: a mine step is always a vein mine' } : {}) };
-		const { expectedBlockId: _expected, ...rest } = target; if (rest.vein === true) delete rest.vein; target = rest;
+		const { expectedBlockId: _expected, blockId: _block, ...rest } = target; if (rest.vein === true) delete rest.vein; target = rest;
+	}
+	// find by blockId is a find by block, when the target names nothing else to look for.
+	if (args.verb === 'find' && target.blockId !== undefined && FIND_KINDS.every(kind => target[kind] === undefined)) {
+		const { blockId, ...rest } = target; target = { ...rest, block: blockId };
+		dropped = { 'target.blockId': 'read as block' };
+	}
+	// obtain has its own time limits; a time outside them asks for the nearest one.
+	if (args.verb === 'obtain') {
+		target = { ...target }; dropped = {};
+		clampField(target, 'timeoutMs', 'target.timeoutMs', OBTAIN_MIN_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS, dropped);
 	}
 	const line = (value, field, maximum) => {
 		const text = boundedText(value, field, maximum).trim();
@@ -967,7 +981,7 @@ function normalizeObtain(target) {
 	if (!/^#?[a-z0-9_.:\/ -]+$/i.test(item)) invalid('item must be an item id, tag or name');
 	if (args.ironTrip !== undefined && typeof args.ironTrip !== 'boolean') invalid('ironTrip must be boolean');
 	return { kind: 'obtain', arguments: { item, count: optionalInteger(args.count, 1, 'count', 1, 64),
-		timeoutMs: optionalInteger(args.timeoutMs, OBTAIN_DEFAULT_TIMEOUT_MS, 'timeoutMs', 60_000, OBTAIN_MAX_TIMEOUT_MS),
+		timeoutMs: optionalInteger(args.timeoutMs, OBTAIN_DEFAULT_TIMEOUT_MS, 'timeoutMs', OBTAIN_MIN_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS),
 		...(overrule && args.ironTrip === false ? { ironTrip: false } : {}) } };
 }
 
