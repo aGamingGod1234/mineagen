@@ -1,6 +1,6 @@
 import { buildNativeEventInput } from '../dynamic-main.mjs';
 import { ModelObservationViews, encodeNativeEventInput } from '../model-fact-encoding.mjs';
-import { MINECRAFT_DYNAMIC_TOOLS, NATIVE_AGENT_INSTRUCTIONS, minecraftCapabilities, offeredMinecraftTools } from '../native-minecraft-tools.mjs';
+import { MINECRAFT_DYNAMIC_TOOLS, NATIVE_AGENT_INSTRUCTIONS, minecraftCapabilities } from '../native-minecraft-tools.mjs';
 
 /** Byte sizes come from the real builders and encoders; tokens use the rough 4 bytes/token ratio of JSON-heavy English. */
 export const BYTES_PER_TOKEN = 4;
@@ -109,12 +109,10 @@ export function representativeRecord() {
 			successCriteria: ['Kill the ender dragon in The End'], constraints: ['Survival rules', 'No commands'], verification: 'Minecraft checks the advancement' } };
 }
 
-/** The program-attention wake that dominated the session: a background routine running with an ordinary decision pending. */
-export function representativeProgramWake(sequence = 1) {
+/** An ordinary wake with full facts: something useful came into view while the bot works. */
+export function representativeWake(sequence = 1) {
 	return {
-		event: 'program_attention', trigger: 'resource_discovery', programId: 'native-program-fixture-12',
-		status: { state: 'RUNNING', engineState: 'ACTIVE', programVersion: 1, deadlineEpochMs: 1_791_378_200_000,
-			decision: { decisionId: 'native-program-fixture-12:decision-3', programVersion: 1, trigger: 'resource_discovery', priority: 'ordinary', eventSequence: 4_000 + sequence } },
+		event: 'observation', trigger: 'resource_discovery',
 		eventSequence: 4_000 + sequence, taskMemory: representativeTaskMemory(), observation: representativeObservation(sequence),
 		conversation: { mode: 'unread', baseSequence: 12, nextSequence: 12, entries: [] },
 	};
@@ -154,9 +152,9 @@ const BLOCK_TAGS = {
 	'minecraft:grass_block': ['#minecraft:mineable/shovel', '#minecraft:dirt', '#minecraft:animals_spawnable_on', '#minecraft:valid_spawn', '#minecraft:substrate_overworld', '#minecraft:sniffer_diggable_block'],
 };
 
-/** A wake with the section mix of recorded wakes, rather than the many plain blocks of representativeProgramWake. */
+/** A wake with the section mix of recorded wakes, rather than the many plain blocks of representativeWake. */
 export function representativeRecordedWake(sequence = 1) {
-	const wake = representativeProgramWake(sequence);
+	const wake = representativeWake(sequence);
 	const observation = wake.observation;
 	const gear = [
 		['minecraft:iron_pickaxe', 1, 250], ['minecraft:stone_sword', 1, 131], ['minecraft:stone_axe', 1, 131], ['minecraft:shield', 1, 336],
@@ -191,17 +189,14 @@ const bytes = (text) => Buffer.byteLength(typeof text === 'string' ? text : JSON
 
 export function measureTokenBudget({ agentsMarkdown = '', skillMarkdown = '' } = {}) {
 	const record = representativeRecord();
-	const raw = buildNativeEventInput(record, representativeProgramWake(1));
+	const raw = buildNativeEventInput(record, representativeWake(1));
 	const views = new ModelObservationViews();
 	const first = encodeNativeEventInput(raw, views);
-	const second = encodeNativeEventInput(buildNativeEventInput(record, representativeProgramWake(2)), views);
-	// What every call sends by default (no MINEAGEN_PROGRAM_TOOLS), and the whole list for that switch's on arm.
-	const listed = (list) => list.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
-	const tools = listed(offeredMinecraftTools({}));
+	const second = encodeNativeEventInput(buildNativeEventInput(record, representativeWake(2)), views);
+	const tools = MINECRAFT_DYNAMIC_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
 	return {
 		instructionsBytes: bytes(NATIVE_AGENT_INSTRUCTIONS) + bytes(agentsMarkdown) + bytes(skillMarkdown),
 		toolSchemaBytes: bytes(tools),
-		toolSchemaBytesWithPrograms: bytes(listed(MINECRAFT_DYNAMIC_TOOLS)),
 		capabilitiesAllBytes: bytes(minecraftCapabilities({ section: 'all' })),
 		eventRawBytes: bytes(raw),
 		eventEncodedFirstBytes: bytes(first),
@@ -211,7 +206,7 @@ export function measureTokenBudget({ agentsMarkdown = '', skillMarkdown = '' } =
 }
 
 function measureMixedTerrain(record) {
-	const wake = representativeProgramWake(1);
+	const wake = representativeWake(1);
 	wake.observation.blocks = mixedTerrainBlocks();
 	const raw = buildNativeEventInput(record, wake);
 	return { mixedTerrainRawBytes: bytes(raw), mixedTerrainEncodedBytes: bytes(encodeNativeEventInput(raw)) };

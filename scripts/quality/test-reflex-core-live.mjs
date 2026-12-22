@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Provider-free check of the reflex core in a real server: this script stands in for the coordinator, installs reflex
-// rules over the bridge (as a model's runProgram({reflexes}) would), and verifies what the mod does with them:
+// rules over the bridge (as a model's reflexes call would), and verifies what the mod does with them:
 //   1. a shield stance raised toward a blaze blocks its fireballs;
 //   2. a shield trigger on an incoming skeleton arrow;
 //   3. a pickaxe that breaks mid-mining triggers a hotbar swap to the other pickaxe, and the next break uses it;

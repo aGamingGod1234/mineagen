@@ -12,7 +12,6 @@ import {
 import { nightMoveStop } from '../src/night-cover.mjs';
 import { kitHabitEnabled } from '../src/kit-habit.mjs';
 import { instinctsEnabled } from '../src/reflexes.mjs';
-import { programToolsOffered } from '../src/native-minecraft-tools.mjs';
 import { experienceSettings } from '../src/experience-store.mjs';
 
 const ROOT = new URL('../../', import.meta.url);
@@ -99,7 +98,6 @@ const OLD_READERS = {
 	'obtain.costs': (env) => env.MINEAGEN_OBTAIN_COSTS !== 'off',
 	'kit.habit': (env) => String(env?.MINEAGEN_KIT_HABIT ?? '').trim().toLowerCase() !== 'off',
 	'night.cover': (env) => String(env?.MINEAGEN_NIGHT_COVER ?? '').trim().toLowerCase() !== 'off',
-	'tools.program': (env) => String(env?.MINEAGEN_PROGRAM_TOOLS ?? '').trim().toLowerCase() === 'on',
 	// On by default since the default flip; set, it reads as before (a comma list holding `instincts`).
 	'instincts': (env) => env?.MINEAGEN_INSTINCTS == null || String(env.MINEAGEN_INSTINCTS).split(',').map((word) => word.trim()).includes('instincts'),
 	'experience.frozen': (env) => env.MINEAGEN_EXPERIENCE_FROZEN === '1',
@@ -116,8 +114,7 @@ test('every coordinator reader answers as its old expression did, through the re
 			const env = value === undefined ? {} : { [ENV_OF[name]]: value };
 			assert.equal(getSwitch(name, env).value, old(env), `${name} ${JSON.stringify(value)}`);
 		}
-		const env = value === undefined ? {} : { MINEAGEN_PROGRAM_TOOLS: value, MINEAGEN_KIT_HABIT: value, MINEAGEN_INSTINCTS: value };
-		assert.equal(programToolsOffered(env), OLD_READERS['tools.program'](env), `program tools ${JSON.stringify(value)}`);
+		const env = value === undefined ? {} : { MINEAGEN_KIT_HABIT: value, MINEAGEN_INSTINCTS: value };
 		assert.equal(kitHabitEnabled(env), OLD_READERS['kit.habit'](env), `kit habit ${JSON.stringify(value)}`);
 		assert.equal(instinctsEnabled(env), OLD_READERS.instincts(env), `instincts ${JSON.stringify(value)}`);
 		const cover = value === undefined ? {} : { MINEAGEN_NIGHT_COVER: value };
@@ -127,7 +124,7 @@ test('every coordinator reader answers as its old expression did, through the re
 		assert.equal(experienceSettings(frozen).frozen, OLD_READERS['experience.frozen'](frozen), `frozen ${JSON.stringify(value)}`);
 	}
 	// A null value is unset, as the old `?? ''` read it.
-	for (const name of ['kit.habit', 'night.cover', 'tools.program', 'instincts']) {
+	for (const name of ['kit.habit', 'night.cover', 'instincts']) {
 		assert.equal(getSwitch(name, { [ENV_OF[name]]: null }).value, OLD_READERS[name]({ [ENV_OF[name]]: null }), `${name} null`);
 	}
 	// experienceSettings: off is null, lessons needs a folder outside the checkout, an unknown mode refuses to start with
@@ -162,7 +159,6 @@ const READS = [
 	['kit.netherEntry', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.netherEntry', environment)"],
 	['fight.blazeSurvival', 'coordinator/src/skill-fits.mjs', "getSwitch('fight.blazeSurvival', environment)"],
 	['night.cover', 'coordinator/src/night-cover.mjs', "getSwitch('night.cover', environment)"],
-	['tools.program', 'coordinator/src/native-minecraft-tools.mjs', "getSwitch('tools.program', environment)"],
 	['experience', 'coordinator/src/experience-store.mjs', "getSwitch('experience', environment)"],
 	['experience.frozen', 'coordinator/src/experience-store.mjs', "getSwitch('experience.frozen', environment)"],
 	['instincts', 'coordinator/src/reflexes.mjs', "getSwitch('instincts', environment)"],

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdtemp, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -9,30 +9,6 @@ import { fileURLToPath } from 'node:url';
 const script = (relative) => fileURLToPath(new URL(`../../${relative}`, import.meta.url));
 // The env override would change the default these tests pin.
 const env = { ...process.env, ARENA_CODEX_MODEL: '', ARENA_CLAUDE_MODEL: '' };
-
-test('analyze-reflex reads the turns of the model it is given, and defaults to the project model gpt-6.2-sol', async () => {
-	const dir = await mkdtemp(path.join(os.tmpdir(), 'reflex-model-'));
-	try {
-		const run = path.join(dir, 'run');
-		await mkdir(run);
-		const wake = { kind: 'observation', at: 2, text: `wake\n${JSON.stringify({ now: { guard: 'none installed' } })}` };
-		const turn = { model: 'gpt-6.1-sol', timestamp: 1, outcome: 'completed', capture: { calls: [{ index: 0, inputs: [wake], toolCalls: [{ at: 3, name: 'runProgram', arguments: { source: 'x' } }] }] } };
-		await writeFile(path.join(run, 'provider-turns.private.jsonl'), `${JSON.stringify(turn)}\n`);
-		await writeFile(path.join(run, 'coordinator-private.jsonl'), '');
-		const summary = async (...extra) => {
-			const out = path.join(dir, `out-${extra.length}`);
-			execFileSync(process.execPath, [script('scripts/quality/analyze-reflex.mjs'), run, out, ...extra], { stdio: 'pipe', env });
-			return JSON.parse(await readFile(path.join(out, 'summary.json'), 'utf8'));
-		};
-		const sol61 = await summary('--model', 'gpt-6.1-sol');
-		assert.equal(sol61.model, 'gpt-6.1-sol');
-		assert.deepEqual(sol61.wakeGuards, { total: 1, absent: 1 });
-		assert.equal(sol61.authorship.sourceCalls, 1);
-		const fallback = await summary();
-		assert.equal(fallback.model, 'gpt-6.2-sol');
-		assert.deepEqual(fallback.wakeGuards, { total: 0, absent: 0 }, 'the default reads only gpt-6.2-sol turns');
-	} finally { await rm(dir, { recursive: true, force: true }); }
-});
 
 test('portal-kit lane scoring takes --model and defaults to the project model gpt-6.2-sol', async () => {
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'kit-model-'));

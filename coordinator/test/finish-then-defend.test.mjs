@@ -307,27 +307,6 @@ for (const factual of [
 	});
 }
 
-test('a program checkpoint leaves urgent survival attention deliverable', async () => {
-	const bridge = new FakeBridge();
-	const checkpoint = { kind: 'run_program', background: true, timeoutMs: 10000,
-		source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1); program.checkpoint("Awaiting a model decision");' };
-	const { planner, traces, run } = await launch(bridge, [[checkpoint], [], [FIGHT]]);
-	try {
-		await eventually(() => traces.some(row => row.event === 'native_turn_completed') && bridge.sent.some(row => row.type === 'action_command'));
-		const wait = bridge.sent.find(row => row.type === 'action_command');
-		bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: wait.payload.actionId,
-			actionType: 'wait', state: 'SUCCEEDED', reasonCode: 'WAITED', executionStarted: true, eventSequence: 2 } });
-		await eventually(() => planner.requests.length === 2 && traces.filter(row => row.event === 'native_turn_completed').length === 2);
-		assert.match(planner.requests[1].input, /PROGRAM_CHECKPOINT/);
-		bridge.emit('observation', hurt(1, 10, 18));
-		await eventually(() => fights(bridge).length === 1);
-		assert.equal(planner.requests[2].priority, 'urgent');
-		resolveFight(bridge, fights(bridge)[0]);
-		await eventually(() => planner.outcomes.length === 2);
-		assert.equal(planner.outcomes[1].result?.state, 'SUCCEEDED');
-	} finally { await run.coordinator.stop(); }
-});
-
 
 test('confirmation waiting cannot swallow danger sharing a supervised continuation', async () => {
 	const bridge = new DeferredCompletionBridge();

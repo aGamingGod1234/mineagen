@@ -3,9 +3,8 @@ import test from 'node:test';
 
 import { AgentRegistry } from '../src/agent-registry.mjs';
 import { DANGER_STEER_INTERVAL_MS, DangerSteerCoalescer, dangerSteerFacts } from '../src/danger-steer-coalescer.mjs';
-import { buildNativeEventInput, BURNING_INSTRUCTION, FIRE_CONTACT_INSTRUCTION, HAZARD_CONTACT_INSTRUCTION, NO_TASK_DANGER_INSTRUCTION } from '../src/dynamic-main.mjs';
+import { BURNING_INSTRUCTION, FIRE_CONTACT_INSTRUCTION, HAZARD_CONTACT_INSTRUCTION, NO_TASK_DANGER_INSTRUCTION } from '../src/dynamic-main.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
-import { NativeProgramExecutor } from '../src/native-program-executor.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 import { validateAction } from '../src/schema.mjs';
@@ -68,61 +67,10 @@ test('danger steering: materially new facts are never held back', () => {
 	assert.equal(chat.action, 'deliver', 'non-danger steers are never delayed');
 	assert.equal(chat.request.dangerSummary.hitsSinceLastUpdate, 1, 'and carry the folded hits');
 	assert.equal(dangerSteerFacts({ trigger: 'lava' }), null, 'only damage and threat steers are coalesced');
-	assert.equal(dangerSteerFacts({ trigger: 'defensive_handler_completed', nativeEvent: { event: 'program_attention', status: { decision: { trigger: 'damage' } } } }).trigger, 'damage',
-		'program attention is classified by its decision trigger');
-});
-
-test('a damage-paused program shows the one-line danger instruction; ordinary decisions keep theirs', () => {
-	const record = { agentId: 'agent-a', goalRevision: 1, currentGoal: 'Survive the night.' };
-	const paused = buildNativeEventInput(record, { event: 'program_attention', trigger: 'damage', programId: 'p1',
-		status: { state: 'RUNNING', engineState: 'SUSPENDED', programVersion: 1, decision: { decisionId: 'p1:decision-2', trigger: 'damage', priority: 'urgent' } },
-		observation: hurt(12), dangerSummary: { foldedEvents: 3, hitsSinceLastUpdate: 3, healthAtLastUpdate: 18, healthNow: 12, attackers: ['minecraft:zombie'] } });
-	assert.match(paused.split('\n')[0], /nearby threat.*Respond to the pending program decision after the immediate defense/);
-	assert.equal(JSON.parse(paused.slice(paused.indexOf('\n') + 1)).dangerSinceLastUpdate.hitsSinceLastUpdate, 3);
-	const ordinary = buildNativeEventInput(record, { event: 'program_attention', trigger: 'action_failure', programId: 'p1',
-		status: { state: 'RUNNING', engineState: 'SUSPENDED', programVersion: 1, decision: { decisionId: 'p1:decision-1', trigger: 'action_failure' } }, observation: hurt(20) });
-	assert.match(ordinary.split('\n')[0], /nearby threat.*Respond to the pending program decision after the immediate defense/);
-});
-
-test('urgent program hints match the actual danger trigger', () => {
-	for (const trigger of ['threat']) {
-		const input = buildNativeEventInput({ agentId: 'agent-a', goalRevision: 1, currentGoal: 'Survive the night.' }, {
-			event: 'program_attention', trigger: 'program_attention', programId: 'p1',
-			status: { state: 'RUNNING', engineState: 'ACTIVE', programVersion: 1,
-				decision: { decisionId: 'p1:decision-2', trigger, priority: 'urgent' } },
-			observation: hurt(12),
-		});
-		assert.match(input.split('\n')[0], /fight_target \(melee\), .*flee_from, supported cover placement, do_step escape \(cover from shooters, out of water or a hole; hands back once safe\), digging in .*Respond to the pending program decision after/, `${trigger} puts immediate defense before the program reply`);
-	}
-	for (const [trigger, expected] of [
-		['damage', /^danger\. Reply to the program\./],
-		['lava', /^danger\. Reply to the program\./],
-		['fire', /^danger\. Reply to the program\./],
-		['suffocation', /^suffocation\./],
-		['fall', /^fall danger\./],
-		['defensive_handler_completed', /Handler finished/i],
-	]) {
-		const input = buildNativeEventInput({ agentId: 'agent-a', goalRevision: 1, currentGoal: 'Survive the night.' }, {
-			event: 'program_attention', trigger: 'program_attention', programId: 'p1',
-			status: { state: 'RUNNING', engineState: 'ACTIVE', programVersion: 1,
-				decision: { decisionId: 'p1:decision-2', trigger, priority: 'urgent' } },
-			observation: hurt(12, []),
-		});
-		assert.match(input.split('\n')[0], expected, `${trigger} should have a matching short hint`);
-		assert.doesNotMatch(input.split('\n')[0], /fight_target|flee_from/, `${trigger} must not name an unrelated action`);
-	}
 });
 
 // The approved neutral danger lines with byte budgets; the guard compares whole lines, so any rewording lands here on purpose.
-const FRESH_FACTS = 'Reply to the program.';
 const APPROVED_DANGER_LINES = Object.freeze({
-	threat: ['Threat: fight_target/flee_from work while program awaits reply.', 111],
-	damage: [`danger. ${FRESH_FACTS}`, 115],
-	lava: [`danger. ${FRESH_FACTS}`, 115],
-	fire: [`danger. ${FRESH_FACTS}`, 115],
-	suffocation: [`suffocation. ${FRESH_FACTS}`, 110],
-	fall: [`fall danger. ${FRESH_FACTS}`, 120],
-	defensive_handler_completed: ['Handler finished; result/facts below. Reply to the program.', 116],
 	noTask: ['Live Minecraft event: danger. You have no active task; any finished task stays finished, so do not redo it. Options include: fight_target, flee_from, eat or drink, shield or totem, equip armor and weapons, move away. Other work is a player request and needs takeTask.', 271],
 	hazardContact: ['Live Minecraft event: lava/fire contact. Move horizontally out now, holding jump toward higher exits (player.exits up1). Jump alone may leave you in lava. Lava costs ~8 HP/s; burn continues after exit. Escape before food or guards.', 239],
 	fireContact: ['Live Minecraft event: standing in fire. It re-ignites you each tick; the burn grows while you stay. Step to a fire-free cell (harm.exits); breaking the fire block also puts it out. Burn continues after exit. Escape before food or guards.', 239],
@@ -131,12 +79,6 @@ const APPROVED_DANGER_LINES = Object.freeze({
 const approvedDangerLine = (line, [expected, budget]) => line === expected && Buffer.byteLength(line, 'utf8') <= budget;
 
 test('danger lines are the approved neutral text within the budget each replaced', () => {
-	for (const trigger of ['threat', 'damage', 'lava', 'fire', 'suffocation', 'fall', 'defensive_handler_completed']) {
-		const line = buildNativeEventInput({ agentId: 'agent-a', goalRevision: 1, currentGoal: 'Survive the night.' },
-			{ event: 'program_attention', trigger: 'program_attention', programId: 'p1', observation: hurt(12, []),
-				status: { state: 'RUNNING', engineState: 'ACTIVE', programVersion: 1, decision: { decisionId: 'p1:decision-2', trigger, priority: 'urgent' } } }).split('\n')[0];
-		assert.ok(approvedDangerLine(line, APPROVED_DANGER_LINES[trigger]), `${trigger}: ${line}`);
-	}
 	assert.ok(approvedDangerLine(NO_TASK_DANGER_INSTRUCTION, APPROVED_DANGER_LINES.noTask), NO_TASK_DANGER_INSTRUCTION);
 	assert.ok(approvedDangerLine(HAZARD_CONTACT_INSTRUCTION, APPROVED_DANGER_LINES.hazardContact), HAZARD_CONTACT_INSTRUCTION);
 	assert.ok(approvedDangerLine(BURNING_INSTRUCTION, APPROVED_DANGER_LINES.burning), BURNING_INSTRUCTION);
@@ -153,232 +95,62 @@ test('danger lines are the approved neutral text within the budget each replaced
 		const compactMutation = `Live Minecraft event: lava. Lava hits for 4 health per 0.5 s. ${steer}`;
 		assert.ok(Buffer.byteLength(compactMutation) <= APPROVED_DANGER_LINES.hazardContact[1], 'mutation fits the budget');
 		assert.equal(approvedDangerLine(compactMutation, APPROVED_DANGER_LINES.hazardContact), false, steer);
-		assert.equal(approvedDangerLine(APPROVED_DANGER_LINES.threat[0].replace('Threat:', `Threat: ${steer}`), APPROVED_DANGER_LINES.threat), false, steer);
 	}
 });
 
-
 const record = { agentId: 'survivor', provider: 'codex', model: 'test', reasoningEffort: 'high', goalRevision: 1 };
 
-function runtimeHarness(t) {
+/** A blocking fight that danger handed back while its body action still runs. */
+async function interruptedFight(t) {
 	const sent = [];
-	const events = [];
-	let current = hurt(20);
 	const runtime = new NativeToolRuntime({
 		bridge: { send: async (type, agentId, payload) => sent.push({ type, agentId, payload: validateProtocolV2Payload(type, payload) }) },
-		requestObservation: async (_record, { afterEventSequence }) => ({ observation: current, eventSequence: afterEventSequence + 1 }),
-		programExecutor: new NativeProgramExecutor(),
-		onProgramEvent: (_record, event) => events.push(event),
+		requestObservation: async (_record, { afterEventSequence }) => ({ observation: hurt(17), eventSequence: afterEventSequence + 1 }),
 	});
 	t.after(() => runtime.disposeAll());
-	runtime.updateObservation(record, current, { eventSequence: 1 });
+	runtime.updateObservation(record, hurt(20), { eventSequence: 1 });
 	let callId = 0;
-	const call = (name, args = {}) => runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 'turn', callId: String(++callId), tool: normalizeMinecraftToolCall(name, args) }, record);
-	const commands = () => sent.filter(entry => entry.type === 'action_command');
-	const finish = (command, state = 'SUCCEEDED', reasonCode = state) => runtime.onActionResult(record, { actionId: command.payload.actionId, goalRevision: 1, state, reasonCode });
-	const hit = (health, eventSequence) => { current = hurt(health); runtime.updateObservation(record, current, { eventSequence, attention: true, priority: 'urgent', trigger: 'damage' }); };
-	return { runtime, sent, events, call, commands, finish, hit };
-}
-
-async function pausedByDamage(h) {
-	const handle = await h.call('runProgram', { background: true, timeoutMs: 60_000, source: 'program.onUnhandledAttention("pause_and_notify"); await player.wait(1000); await player.wait(2);' });
-	await tick();
-	h.hit(17, 10);
-	await tick();
-	h.finish(h.commands()[0], 'CANCELLED');
-	await tick();
-	const status = await h.call('programStatus');
-	assert.equal(status.engineState, 'SUSPENDED');
-	assert.equal(status.decision.trigger, 'damage');
-	return handle;
-}
-
-test('a damage-paused program lets the model fight directly and resumes later with its decision intact', async t => {
-	const h = runtimeHarness(t);
-	const handle = await pausedByDamage(h);
-	const watched = await h.call('act', { actionType: 'wait', arguments: { durationMs: 5 } });
-	assert.equal(watched.reasonCode, 'PROGRAM_DECISION_PENDING', 'a wait reports the pending decision at once');
-	assert.equal(h.commands().length, 1, 'only fight_target/flee_from take the body from the paused program');
-	const fight = h.call('act', { actionType: 'fight_target', arguments: { targetId: ZOMBIE_B, timeoutMs: 15_000 } });
-	await tick();
-	assert.equal(h.commands().length, 2, 'fight_target dispatches without respondProgram or programStatus first');
-	assert.equal(h.commands()[1].payload.actionType, 'fight_target');
-	const during = await h.call('programStatus');
-	assert.equal(during.engineState, 'SUSPENDED', 'the program stays paused, not cancelled');
-	await assert.rejects(h.call('respondProgram', { programId: handle.programId, goalRevision: 1, decisionId: during.decision.decisionId, directive: 'continue' }),
-		{ code: 'NATIVE_ACTION_IN_PROGRESS' }, 'the program cannot resume under the running fight');
-	h.finish(h.commands()[1], 'SUCCEEDED', 'TARGET_KILLED');
-	assert.equal((await fight).reasonCode, 'TARGET_KILLED');
-	const after = await h.call('programStatus');
-	await h.call('respondProgram', { programId: handle.programId, goalRevision: 1, decisionId: after.decision.decisionId, directive: 'continue' });
-	await tick();
-	assert.equal(h.commands().length, 3, 'the paused routine resumes after the model responds');
-	assert.equal(h.commands()[2].payload.actionType, 'wait');
-});
-
-test('replaceAction for danger starts as a new action when the program body handle already ended', async t => {
-	const h = runtimeHarness(t);
-	const handle = await pausedByDamage(h);
-	const previous = h.commands()[0];
-	const decisionBefore = (await h.call('programStatus')).decision.decisionId;
-	const replacement = await h.call('replaceAction', { actionId: previous.payload.actionId, goalRevision: 1,
-		actionType: 'fight_target', arguments: { targetId: ZOMBIE_B, timeoutMs: 15_000 } });
-	assert.equal(replacement.state, 'RUNNING');
-	assert.equal(replacement.startedAs, 'start_action');
-	assert.deepEqual(replacement.replacedAction, { actionId: previous.payload.actionId, state: 'CANCELLED', reasonCode: 'CANCELLED' });
-	assert.equal(h.commands().length, 2);
-	assert.equal(h.commands()[1].payload.actionType, 'fight_target');
-	assert.equal((await h.call('programStatus', { programId: handle.programId })).decision.decisionId, decisionBefore,
-		'the program decision stays live for a later continue, pause or finish');
-	h.finish(h.commands()[1], 'SUCCEEDED', 'TARGET_KILLED');
-});
-
-test('replaceAction refuses an older successful receipt while the program is danger-paused and idle', async t => {
-	const h = runtimeHarness(t);
-	const handle = await h.call('runProgram', { background: true, timeoutMs: 60_000,
-		source: 'program.onUnhandledAttention("pause_and_notify"); await player.wait(1000); await player.wait(2);' });
-	await tick();
-	const completed = h.commands()[0];
-	h.finish(completed, 'SUCCEEDED', 'ACTION_COMPLETED');
-	await tick();
-	const active = h.commands()[1];
-	h.hit(17, 10);
-	await tick();
-	h.finish(active, 'CANCELLED');
-	await tick();
-	assert.equal((await h.call('programStatus')).engineState, 'SUSPENDED');
-	await assert.rejects(h.call('replaceAction', { actionId: completed.payload.actionId, goalRevision: 1,
-		actionType: 'fight_target', arguments: { targetId: ZOMBIE_B, timeoutMs: 15_000 } }), { code: 'NATIVE_PROGRAM_IN_PROGRESS' });
-	assert.equal(h.commands().length, 2, 'the stale receipt cannot start an unrequested replacement');
-	assert.equal((await h.call('programStatus', { programId: handle.programId })).engineState, 'SUSPENDED');
-});
-
-test('cancelling a direct flee taken during the pause leaves the paused program for the model', async t => {
-	const h = runtimeHarness(t);
-	await pausedByDamage(h);
-	const flee = await h.call('startAction', { actionType: 'flee_from', arguments: { targetId: ZOMBIE_B, distance: 12, timeoutMs: 8_000 } });
-	assert.equal(h.commands().at(-1).payload.actionType, 'flee_from');
-	const cancelling = h.call('cancelAction', { actionId: flee.actionId, goalRevision: 1 });
-	await tick();
-	h.finish(h.commands().at(-1), 'CANCELLED');
-	await cancelling;
-	const status = await h.call('programStatus');
-	assert.equal(status.state, 'RUNNING');
-	assert.equal(status.engineState, 'SUSPENDED');
-	assert.ok(status.decision.decisionId);
-});
-
-async function interruptedPausedFight(h) {
-	const handle = await pausedByDamage(h);
+	const h = {
+		call: (name, args) => runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 'turn', callId: String(++callId), tool: normalizeMinecraftToolCall(name, args) }, record),
+		commands: () => sent.filter(entry => entry.type === 'action_command'),
+		cancels: () => sent.filter(entry => entry.type === 'action_cancel').map(entry => entry.payload.actionId),
+		finish: (actionId, state, reasonCode = state) => runtime.onActionResult(record, { actionId, goalRevision: 1, state, reasonCode }),
+	};
 	const first = h.call('act', { actionType: 'fight_target', arguments: { targetId: ZOMBIE_B, timeoutMs: 15_000 } });
 	await tick();
-	assert.equal(h.runtime.interruptBlockingTool(record.agentId), true);
+	assert.equal(runtime.interruptBlockingTool(record.agentId), true);
 	const interrupted = await first;
 	assert.equal(interrupted.interruptedBy, 'danger');
-	assert.equal((await h.call('programStatus')).engineState, 'SUSPENDED');
-	return { handle, interrupted };
+	return { ...h, interrupted };
 }
 
-test('a second fight_target replaces the danger-interrupted fight of a paused program', async t => {
-	const h = runtimeHarness(t);
-	const { interrupted } = await interruptedPausedFight(h);
+test('a second fight_target replaces the fight danger interrupted', async t => {
+	const h = await interruptedFight(t);
 	const second = h.call('act', { actionType: 'fight_target', arguments: { targetId: ZOMBIE_B, timeoutMs: 15_000 } });
 	await tick();
-	const cancels = h.sent.filter(entry => entry.type === 'action_cancel' && entry.payload.actionId === interrupted.actionId);
-	assert.equal(cancels.length, 1, 'the exact interrupted fight is cancelled');
-	h.finish({ payload: { actionId: interrupted.actionId } }, 'CANCELLED');
+	assert.deepEqual(h.cancels(), [h.interrupted.actionId], 'the exact interrupted fight is cancelled');
+	h.finish(h.interrupted.actionId, 'CANCELLED');
 	await tick();
-	assert.equal(h.commands().length, 3, 'the replacement fight dispatches after the cancel receipt');
-	assert.equal(h.commands()[2].payload.actionType, 'fight_target');
-	assert.equal((await h.call('programStatus')).engineState, 'SUSPENDED', 'the program stays paused');
-	h.finish(h.commands()[2], 'SUCCEEDED', 'TARGET_KILLED');
+	assert.equal(h.commands().length, 2, 'the replacement fight dispatches after the cancel receipt');
+	h.finish(h.commands()[1].payload.actionId, 'SUCCEEDED', 'TARGET_KILLED');
 	assert.equal((await second).reasonCode, 'TARGET_KILLED');
 });
 
-test('replaceAction of the exact danger-interrupted paused-program fight switches it; other handles are refused', async t => {
-	const h = runtimeHarness(t);
-	const { interrupted } = await interruptedPausedFight(h);
-	await assert.rejects(h.call('replaceAction', { actionId: 'not-the-handle', goalRevision: 1, actionType: 'flee_from', arguments: { targetId: ZOMBIE_B, distance: 12, timeoutMs: 8_000 } }),
-		{ code: 'NATIVE_PROGRAM_IN_PROGRESS' });
-	await assert.rejects(h.call('startAction', { actionType: 'flee_from', arguments: { targetId: ZOMBIE_B, distance: 12, timeoutMs: 8_000 } }),
-		{ code: 'NATIVE_PROGRAM_IN_PROGRESS' }, 'a plain startAction still cannot stack on the interrupted fight');
-	const commandsBeforeWait = h.commands().length;
-	assert.equal((await h.call('act', { actionType: 'wait', arguments: { durationMs: 5 } })).reasonCode, 'PROGRAM_DECISION_PENDING');
-	assert.equal(h.commands().length, commandsBeforeWait, 'a wait never takes the body');
-	const replacement = h.call('replaceAction', { actionId: interrupted.actionId, goalRevision: 1, actionType: 'flee_from', arguments: { targetId: ZOMBIE_B, distance: 12, timeoutMs: 8_000 } });
-	await tick();
-	h.finish({ payload: { actionId: interrupted.actionId } }, 'CANCELLED');
-	await tick();
-	assert.equal(h.commands().at(-1).payload.actionType, 'flee_from');
-	h.finish(h.commands().at(-1), 'SUCCEEDED', 'FLED');
-	assert.equal((await replacement).state, 'SUCCEEDED');
-});
-
-test('paused-program replacement survives the interrupted fight finishing during cancellation', async t => {
-	const h = runtimeHarness(t);
-	const { interrupted } = await interruptedPausedFight(h);
-	const before = (await h.call('programStatus')).decision.decisionId;
-	const replacement = h.call('replaceAction', { actionId: interrupted.actionId, goalRevision: 1,
-		actionType: 'flee_from', arguments: { targetId: ZOMBIE_B, distance: 12, timeoutMs: 8_000 } });
-	replacement.catch(() => {});
-	await tick();
-	h.finish({ payload: { actionId: interrupted.actionId } }, 'FAILED', 'NO_PATH');
-	await tick();
-	assert.equal(h.commands().length, 3);
-	assert.equal(h.commands()[2].payload.actionType, 'flee_from');
-	h.finish(h.commands()[2], 'SUCCEEDED', 'FLED');
-	assert.deepEqual((await replacement).replacedAction, { actionId: interrupted.actionId, state: 'FAILED', reasonCode: 'NO_PATH' });
-	assert.equal((await h.call('programStatus')).decision.decisionId, before);
-});
-
-test('an uninterrupted paused-program fight is not offered a replacement the route refuses', async t => {
-	const h = runtimeHarness(t);
-	const handle = await pausedByDamage(h);
-	const fight = await h.call('startAction', { actionType: 'fight_target', arguments: { targetId: ZOMBIE_B, timeoutMs: 15_000 } });
-	const status = await h.call('programStatus');
-	const rejected = await h.call('respondProgram', { programId: handle.programId, goalRevision: 1, decisionId: status.decision.decisionId, directive: 'continue' }).catch(e => e);
-	assert.equal(rejected.code, 'NATIVE_ACTION_IN_PROGRESS');
-	assert.equal(rejected.current.body, 'action');
-	assert.equal(rejected.current.action.actionId, fight.actionId);
-	assert.deepEqual(rejected.current.program.decision.directives, ['pause', 'finish']);
-	assert.deepEqual(rejected.current.next, ['actionStatus', 'cancelAction', 'respondProgram', 'programStatus', 'cancelProgram']);
-	const replace = await h.call('replaceAction', { actionId: fight.actionId, goalRevision: 1, actionType: 'flee_from', arguments: { targetId: ZOMBIE_B, distance: 8, timeoutMs: 15_000 } }).catch(e => e);
-	assert.equal(replace.code, 'NATIVE_PROGRAM_IN_PROGRESS');
-	assert.ok(!replace.current.next.includes('replaceAction'), 'the refusal never re-offers what it just refused');
-	assert.equal(h.commands().length, 2, 'no rejected call sent a body command');
-	const cancelling = h.call('cancelAction', { actionId: fight.actionId, goalRevision: 1 });
-	await tick();
-	const during = await h.call('respondProgram', { programId: handle.programId, goalRevision: 1, decisionId: status.decision.decisionId, directive: 'continue' }).catch(e => e);
-	assert.deepEqual(during.current.next, ['actionStatus', 'respondProgram', 'programStatus', 'cancelProgram'], 'a cancelling action offers its status, not another cancel');
-	await assert.rejects(h.call('cancelAction', { actionId: fight.actionId, goalRevision: 1 }), { code: 'CANCELLATION_IN_PROGRESS' });
-	h.finish(h.commands()[1], 'CANCELLED');
-	await cancelling;
-});
-
-test('a danger-interrupted paused-program fight is offered the replacement its route accepts', async t => {
-	const h = runtimeHarness(t);
-	const { handle, interrupted } = await interruptedPausedFight(h);
-	const status = await h.call('programStatus');
-	const rejected = await h.call('respondProgram', { programId: handle.programId, goalRevision: 1, decisionId: status.decision.decisionId, directive: 'continue' }).catch(e => e);
-	assert.equal(rejected.code, 'NATIVE_ACTION_IN_PROGRESS');
-	assert.equal(rejected.current.action.actionId, interrupted.actionId);
-	assert.deepEqual(rejected.current.next, ['actionStatus', 'cancelAction', 'replaceAction', 'respondProgram', 'programStatus', 'cancelProgram']);
-	const replacement = h.call('replaceAction', { actionId: interrupted.actionId, goalRevision: 1, actionType: 'flee_from', arguments: { targetId: ZOMBIE_B, distance: 8, timeoutMs: 15_000 } });
-	await tick();
-	h.finish({ payload: { actionId: interrupted.actionId } }, 'CANCELLED');
-	await tick();
-	assert.equal(h.commands().at(-1).payload.actionType, 'flee_from', 'the offered replacement is accepted');
-	h.finish(h.commands().at(-1), 'SUCCEEDED', 'FLED');
-	assert.equal((await replacement).state, 'SUCCEEDED');
-});
-
-test('fight/flee are still refused while the program owns the body (not paused)', async t => {
-	const h = runtimeHarness(t);
-	await h.call('runProgram', { background: true, timeoutMs: 60_000, source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1000);' });
-	await tick();
-	await assert.rejects(h.call('act', { actionType: 'fight_target', arguments: { targetId: ZOMBIE_B, timeoutMs: 15_000 } }), { code: 'NATIVE_PROGRAM_IN_PROGRESS' });
-});
-
+for (const [state, reasonCode] of [['CANCELLED', 'CANCELLED'], ['FAILED', 'NO_PATH']]) {
+	test(`replaceAction switches the fight danger interrupted when it ends ${state}; other handles are refused`, async t => {
+		const h = await interruptedFight(t);
+		const flee = { goalRevision: 1, actionType: 'flee_from', arguments: { targetId: ZOMBIE_B, distance: 12, timeoutMs: 8_000 } };
+		await assert.rejects(h.call('replaceAction', { ...flee, actionId: 'not-the-handle' }));
+		await assert.rejects(h.call('startAction', { actionType: flee.actionType, arguments: flee.arguments }), 'a plain startAction cannot stack on the interrupted fight');
+		const replacement = h.call('replaceAction', { ...flee, actionId: h.interrupted.actionId });
+		await tick();
+		h.finish(h.interrupted.actionId, state, reasonCode);
+		await tick();
+		assert.equal(h.commands().at(-1).payload.actionType, 'flee_from');
+		h.finish(h.commands().at(-1).payload.actionId, 'SUCCEEDED', 'FLED');
+		assert.deepEqual((await replacement).replacedAction, { actionId: h.interrupted.actionId, state, reasonCode });
+	});
+}
 
 test('trace replay: kill, then a second zombie hitting every ~1.1 s no longer steers the turn 13 times', async () => {
 	let release;

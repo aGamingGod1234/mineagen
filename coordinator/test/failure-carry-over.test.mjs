@@ -85,27 +85,14 @@ test('bare identities cannot erase distinct explanations; next turn retains the 
 	assert.deepEqual(carry.lines(), []);
 });
 
-test('identified program failures retain bare reasons independently of later success', () => {
+test('identified failures retain bare reasons independently of later success', () => {
  const carry = new FailureCarryOver();
- carry.note({ state: 'FAILED', reasonCode: 'FIRST_PROGRAM_FAILED' }, 'program:first');
- carry.note({ state: 'FAILED', reasonCode: 'SECOND_PROGRAM_FAILED' }, 'program:second');
- carry.note({ state: 'SUCCEEDED', reasonCode: 'PROGRAM_EXHAUSTED' }, 'program:third');
+ carry.note({ state: 'FAILED', reasonCode: 'FIRST_FAILED' }, 'action:first');
+ carry.note({ state: 'FAILED', reasonCode: 'SECOND_FAILED' }, 'action:second');
+ carry.note({ state: 'SUCCEEDED', reasonCode: 'DONE' }, 'action:third');
  assert.equal(carry.lines().length, 2);
- assert.match(carry.lines().join('\n'), /program:first/);
- assert.match(carry.lines().join('\n'), /program:second/);
- assert.match(carry.lines().join('\n'), /FIRST_PROGRAM_FAILED/);
- assert.match(carry.lines().join('\n'), /SECOND_PROGRAM_FAILED/);
-});
-
-
-test('visible identical program failure satisfies only its own identity', () => {
- const carry = new FailureCarryOver();
- const result = { state: 'FAILED', reasonCode: 'SAME_FAILURE' };
- carry.note(result, 'program:first');
- carry.note(result, 'program:second');
- const lines = carry.lines([{ program: { programId: 'first', result } }]);
- assert.equal(lines.length, 1);
- assert.match(lines[0], /program:second/);
+ assert.match(carry.lines().join('\n'), /FIRST_FAILED/);
+ assert.match(carry.lines().join('\n'), /SECOND_FAILED/);
 });
 
 test('visible bare action receipt satisfies only its own identity', () => {

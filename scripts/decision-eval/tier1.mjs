@@ -60,7 +60,7 @@ const categoryOfFamily = new Map(Object.entries(config.categories).flatMap(([cat
 const cases = (await Promise.all(corpus.map((entry) => loadCases(entry)))).flat().filter((entry) => categoryOfFamily.has(entry.family) && entry.split === 'train');
 const caseById = new Map(cases.map((entry) => [entry.id, entry]));
 // A sample ends at its first accepted call; when that call only reads, the answer has not chosen a move yet.
-const READ_TOOLS = new Set(['capabilities', 'lookAround', 'survey', 'observe', 'inspect', 'queryMemory', 'taskMemory', 'exploreFrontier', 'actionStatus', 'programStatus']);
+const READ_TOOLS = new Set(['capabilities', 'lookAround', 'survey', 'observe', 'inspect', 'queryMemory', 'taskMemory', 'exploreFrontier', 'actionStatus']);
 const firstCallReads = (sample) => { const call = (sample.calls ?? []).find((entry) => !entry.normalizeError); return call !== undefined && READ_TOOLS.has(call.name); };
 for (const family of categoryOfFamily.keys()) if (!cases.some((entry) => entry.family === family)) fail(`family ${family} named in tier1.json has no cases in the corpus`);
 

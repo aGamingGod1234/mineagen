@@ -21,7 +21,7 @@ import { getSwitch } from './switches.mjs';
 import { firstStepWake, noteTold, takesOver } from './newer-order.mjs';
 import { Habits } from './system1/habits.mjs';
 import { OrderLedger } from './order-ledger.mjs';
-import { minecraftCapabilities, normalizeMinecraftToolCall, toolAdjustments, toolResultContent, UNSEARCHABLE_BLOCKS, withAdjustments } from './native-minecraft-tools.mjs';
+import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
 import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget } from './gather-targets.mjs';
 import { SkillJobs, mobSteer } from './skill-jobs.mjs';
@@ -32,18 +32,12 @@ import { resolveObtainItem } from './obtain-plan.mjs';
 import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, netherKitEnabled, tripOverruleEnabled } from './kit-habit.mjs';
 import { runInventoryRepair } from './inventory-repair.mjs';
 import { PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
-import { NativeProgramExecutor } from './native-program-executor.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
-import { parseArenaScript } from './arena-script/parser.mjs';
-import { arenaScriptDiagnosticFields } from './arena-script/errors.mjs';
-import { compileProgramPrecondition, evaluateProgramPrecondition } from './program-precondition.mjs';
-import { MAX_STANDING_SOURCE_BYTES, StandingOrderBook, standingOrderCause, guardEpisodeFacts } from './standing-orders.mjs';
 import { ReflexBook } from './reflexes.mjs';
 import { searchFor } from './find-search.mjs';
 import { ORE_LEAD_STEPS, ORE_LEAD_STOP_CODE, STEP_ACTIONS, oreLeadRows, sameVein, stepOreLead } from './wake-filter.mjs';
 import { MINE_REACH, harvestable, oreNeeded } from './need-sources.mjs';
 import { keepOre, withOreSeen } from './order-stops.mjs';
-import { CONTEXT_TRIGGERS, SURVIVAL_TRIGGERS } from './arena-script/program-engine.mjs';
 import { defaultServiceTier } from './constants.mjs';
 import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 import { PLAN_COUNT_ACTIONS, countSkillDurationMs, planCountDefault } from './plan-count.mjs';
@@ -76,16 +70,10 @@ const PUBLICATION_EVIDENCE_RESULTS = 2;
 // Equip, select and place steps finish in 0.1-0.3 s, so the steer still arrives at the first step that takes time.
 const SEQUENCE_STEP_SETTLE_MS = 800;
 const EXPIRED = Symbol('expired');
-// The model may answer danger with these while its program is paused for a decision, without first
-// settling the program decision; the paused program keeps its decision for a later respondProgram.
-// escape is the emergency step: like fight and flee it may borrow the body from a program paused for a danger decision.
-const PAUSED_PROGRAM_DANGER_ACTIONS = new Set(['fight_target', 'flee_from', 'escape']);
-const GUARD_DEFENSIVE_ACTIONS = new Set(['fight_target', 'flee_from', 'block_with_shield', 'use_item', 'respawn']);
-const GUARD_OVERRIDE_KINDS = new Set(['action', 'start_action', 'run_program', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory', 'finish']);
-// A direct model body command takes the body from a firing reflex. Starting a program does not: the program pauses under it.
+// A direct model body command takes the body from a firing reflex.
 // replace_action is one too; it yields in its own branch, once the replacement is accepted and before the old action is cancelled.
 const REFLEX_YIELD_KINDS = new Set(['action', 'start_action', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory']);
-const STOOD_STILL_KINDS = new Set(['action', 'start_action', 'run_program', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory']);
+const STOOD_STILL_KINDS = new Set(['action', 'start_action', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory']);
 const BODY_SEEN_VERBS = new Set(['travel_to', 'dig_to']);
 const STEP_RUNNING_NOTE = 'End your turn: the step runs on its own and you are woken when it ends or the body stops it, or for danger your reflexes did not handle, chat or death.';
 // keepGoing: at most this many legs in one chain, so a model that never replies still gets a completion wake.
@@ -93,28 +81,10 @@ export const MAX_KEEP_GOING_LEGS = 8;
 // A leg that moved the body less than this is no progress (blocked heading), so the chain stops and hands back.
 const KEEP_GOING_MIN_PROGRESS_BLOCKS = 1;
 const RUNNING_ACTION_STATES = new Set(['RUNNING', 'PREPARING', 'CANCELLING', 'CANCELLATION_UNCONFIRMED']);
-// Body calls that may carry reflex rules to install before they act (run_program installs its own).
-const REFLEX_CARRIER_KINDS = new Set(['action', 'sequence', 'gather', 'find', 'obtain', 'standing_order']);
-// Firing outcomes during which the reflex held the body (a paused program's action was not running).
-const REFLEX_HELD_OUTCOMES = new Set(['done', 'timeout', 'failed', 'preempted', 'yielded']);
-// Game time per server tick (the body's GameClock), and the smallest server-lag shortfall worth moving a program deadline for.
-const GAME_MS_PER_TICK = 50;
-const LAG_CREDIT_MIN_MS = 250;
-const LAG_SAME_TICK_MS = 1000;
-/** What a planning notice tells the model about its next call. */
-export const PLANNING_TAIL_NOTE = 'Send the next runProgram or body call when ready, covering every step you can already plan: it starts the moment this program ends naturally (any other ending returns NOT_STARTED with its status).';
-/**
- * A program that ran out of source on a successful last action, with no decision owed: queued or waiting work may start.
- * Earlier failed actions the source passed over do not count (d21 Sol: 6 of 29 queued successors were dropped for one
- * TARGET_AIR); the successor's precondition or the model's own call judges the fresh facts.
- */
-function endedNaturally(outcome) {
-	if (outcome?.state !== 'YIELDED' || outcome.reasonCode !== 'PROGRAM_EXHAUSTED' || outcome.decision != null) return false;
-	const last = Array.isArray(outcome.receipts) ? outcome.receipts.at(-1) : undefined;
-	return last === undefined ? outcome.actionsFailed === 0 && outcome.actionsSucceeded === outcome.actions : last.state === 'SUCCEEDED';
-}
+// Body calls that may carry reflex rules to install before they act.
+const REFLEX_CARRIER_KINDS = new Set(['action', 'sequence', 'gather', 'find', 'obtain']);
 // Rejections about handles or body ownership carry the current handles so the next call can succeed.
-const HANDLE_CONTRACT_CODES = new Set(['STALE_PROGRAM_DECISION', 'PROGRAM_REPLACEMENT_REQUIRED', 'STALE_ACTION', 'STALE_PROGRAM', 'NATIVE_PROGRAM_IN_PROGRESS', 'NATIVE_ACTION_IN_PROGRESS', 'CANCELLATION_IN_PROGRESS']);
+const HANDLE_CONTRACT_CODES = new Set(['STALE_ACTION', 'NATIVE_ACTION_IN_PROGRESS', 'CANCELLATION_IN_PROGRESS']);
 // Waiting only stops repeating the finished work; new operator requests stay the model's to act on.
 export const AWAITING_CONFIRMATION_MESSAGE = 'The remaining condition requires operator confirmation. Report completion once, then end this turn when safe. Do not repeat the finished work or finish checks while waiting. You still own your body: defend, flee, escape hazards, breathe, eat or equip as needed without operator permission; confirmation stays pending. Only operator:true direct/voice requests may change work; other messages supply facts or invite replies. After handling a new operator request, call finish again.';
 
@@ -194,21 +164,12 @@ export class NativeToolRuntime {
 	/** System 1 habits that run before the model's order (system1/habits.mjs). */
 	#habits;
 	#orders = new OrderLedger({ now: () => this.#stepNow() });
-	#programExecutor;
-	#programRuns = new Map();
-	#programResults = new Map();
-	// Model waits on a running program (they never own the body), and detached program ends no tool result has reported yet.
-	#programWaits = new Map();
-	#unreportedProgramEnds = new Map();
-	#onProgramEvent;
+	#onRuntimeEvent;
 	#onWorkStarted;
-	#planningLeadTime;
 	#onModelActionCancelled;
 	#sweeps = new Map();
 	#sessionId;
 	#receipts = new Map();
-	/** Structured break evidence per terminal result, for authored programs only: the model already reads it in the message. */
-	#breakOutcomes = new WeakMap();
 	// Private request metadata follows the bounded receipt lifetime; actionStatus never exposes it.
 	#receiptRequests = new WeakMap();
 	#repeatedFailures = new RepeatedFailureLedger();
@@ -240,7 +201,7 @@ export class NativeToolRuntime {
 		latest: (agentId) => this.#observations.get(agentId), steps: this.#steps, orders: this.#orders, action: (agentId) => this.#actions.get(agentId),
 		cancel: (record, actionId, by) => this.#cancelAction(record, { kind: 'cancel_action', actionId, goalRevision: record.goalRevision }, { by }),
 		interrupt: (agentId, options) => this.interruptBlockingTool(agentId, options), disarm: (agentId) => { if (this.#armedDangerInterrupts.get(agentId) === true) this.disarmBlockingInterrupt(agentId); },
-		workStarted: (...args) => this.#onWorkStarted(...args), onEvent: (...args) => this.#onProgramEvent(...args), now: () => this.#stepNow(), trace: (...args) => this.#trace(...args) });
+		workStarted: (...args) => this.#onWorkStarted(...args), onEvent: (...args) => this.#onRuntimeEvent(...args), now: () => this.#stepNow(), trace: (...args) => this.#trace(...args) });
 	// The admitted background do_step per agent: its intent's action id, the leg running now and its until sighting.
 	#stepRuns = new Map();
 	// Per agent, for the ore sighting wake (stepOreLead): the step it follows and the veins in reach seen during it, and
@@ -258,18 +219,13 @@ export class NativeToolRuntime {
 	#armedDangerInterrupts = new Map();
 	#takeovers = new Map();
 	#communications = new Map();
-	#standing;
-	#standingFiring = new Map();
-	#standingYielding = new Map();
 	#reflexes;
 	#sequence = 0;
 	#publicationGraceMs;
 	#sequenceStepSettleMs;
 	#cancelAckTimeoutMs;
-	// Gameplay time (searches, gather, obtain, waits, program deadlines): wall time unless a fixture passes a game clock.
+	// Gameplay time (searches, gather, obtain, waits): wall time unless a fixture passes a game clock.
 	#clock;
-	// The executor the runtime built on a game clock already pays server lag in its deadline (no wall-time lag credit).
-	#executorOnGameClock = false;
 	/** Wall time a single-player pause began, or null (see {@link serverPaused}). */
 	#pausedAtEpochMs = null;
 	/** Wall time spent in single-player pauses that have ended. */
@@ -304,17 +260,14 @@ export class NativeToolRuntime {
 		// The surface food stock still asked for before going down (live-task-view.mjs descentStock): {item, count, line, y, worldId, deaths}.
 		descentStock = null,
 		memoryObservation = null,
-		programExecutor = null,
-		onProgramEvent = () => {},
+		onRuntimeEvent = () => {},
 		onWorkStarted = () => () => {},
-		planningLeadTime = () => null,
 		onModelActionCancelled = () => {},
 		sessionId = randomUUID(),
 		occupancy = new ExplorationOccupancy(),
 		publicationGraceMs = POST_RESULT_PUBLICATION_GRACE_MS,
 		sequenceStepSettleMs = SEQUENCE_STEP_SETTLE_MS,
 		cancelAckTimeoutMs = 10_000,
-		standingOrders = new StandingOrderBook(clock === WALL_CLOCK ? {} : { now: () => clock.now() }),
 		// The coordinator passes a book with the default survival rules; standalone runtimes (probes, tests) hold the model's rules only.
 		reflexBook = new ReflexBook({ defaults: [], ...(clock === WALL_CLOCK ? {} : { now: () => clock.now() }) }),
 		// After each obtain that succeeds, keep the kit from held items (kit-habit.mjs). Off for bare runtimes and tests.
@@ -333,7 +286,6 @@ export class NativeToolRuntime {
 		if (memoryOperation !== null && typeof memoryOperation !== 'function') throw new TypeError('memoryOperation must be a function');
 		if (taskContext !== null && typeof taskContext !== 'function') throw new TypeError('taskContext must be a function');
 		if (memoryObservation !== null && typeof memoryObservation !== 'function') throw new TypeError('memoryObservation must be a function');
-		if (programExecutor !== null && ['run', 'onObservation', 'cancel'].some((method) => typeof programExecutor?.[method] !== 'function')) throw new TypeError('programExecutor must support run, onObservation, and cancel');
 		if (typeof sessionId !== 'string' || !/^[a-zA-Z0-9._-]{1,128}$/.test(sessionId)) throw new TypeError('sessionId must be 1..128 safe identifier characters');
 		this.#kitHabit = kitHabit === true;
 		if (['ingest', 'candidates', 'load', 'flush', 'clear'].some((method) => typeof occupancy?.[method] !== 'function')) throw new TypeError('occupancy must support observed-memory lifecycle and candidate queries');
@@ -370,7 +322,6 @@ export class NativeToolRuntime {
 		this.#habits = new Habits({ portalStock, descentStock, body: {
 			latest: (agentId) => this.#observations.get(agentId),
 			acting: (agentId) => this.#actions.has(agentId),
-			programming: (agentId) => this.#programRuns.has(agentId),
 			blocking: (agentId) => this.#blockingToolRuns.has(agentId),
 			reflexFiring: (agentId) => this.#reflexes.firing(agentId),
 			epoch: (agentId) => this.#executionEpoch(agentId),
@@ -383,16 +334,10 @@ export class NativeToolRuntime {
 			trace: (event, fields) => this.#trace(event, fields),
 		} });
 		this.#memoryObservation = memoryObservation;
-		this.#programExecutor = programExecutor ?? (this.#clock === WALL_CLOCK ? new NativeProgramExecutor({ sessionId })
-			// The cancel acknowledgement is a bridge round trip, not body time, so it keeps wall-time timers.
-			: new NativeProgramExecutor({ sessionId, now: this.#clock.now, setTimeoutFn: this.#clock.setTimeout, clearTimeoutFn: this.#clock.clearTimeout, acknowledgementSetTimeoutFn: setTimeout, acknowledgementClearTimeoutFn: clearTimeout }));
-		this.#executorOnGameClock = programExecutor === null && this.#clock !== WALL_CLOCK;
-		if (typeof onProgramEvent !== 'function') throw new TypeError('onProgramEvent must be a function');
-		this.#onProgramEvent = onProgramEvent;
+		if (typeof onRuntimeEvent !== 'function') throw new TypeError('onRuntimeEvent must be a function');
+		this.#onRuntimeEvent = onRuntimeEvent;
 		if (typeof onWorkStarted !== 'function') throw new TypeError('onWorkStarted must be a function');
 		this.#onWorkStarted = onWorkStarted;
-		if (typeof planningLeadTime !== 'function') throw new TypeError('planningLeadTime must be a function');
-		this.#planningLeadTime = planningLeadTime;
 		if (typeof onModelActionCancelled !== 'function') throw new TypeError('onModelActionCancelled must be a function');
 		this.#onModelActionCancelled = onModelActionCancelled;
 		this.#sessionId = sessionId.length <= 36 ? sessionId : createHash('sha256').update(sessionId).digest('hex').slice(0, 32);
@@ -403,7 +348,6 @@ export class NativeToolRuntime {
 		this.#sequenceStepSettleMs = sequenceStepSettleMs;
 		if (!Number.isFinite(cancelAckTimeoutMs) || cancelAckTimeoutMs <= 0) throw new TypeError('cancelAckTimeoutMs must be a positive number');
 		this.#cancelAckTimeoutMs = cancelAckTimeoutMs;
-		this.#standing = standingOrders;
 		this.#reflexes = reflexBook;
 	}
 
@@ -499,7 +443,7 @@ export class NativeToolRuntime {
 		pending.wake?.();
 	}
 
-	#storeObservation(record, observation, { eventSequence = 0, conversation = undefined, force = false, attention = false, priority, trigger, changedFacts, resourceSightings } = {}, reuseWorldFacts = false) {
+	#storeObservation(record, observation, { eventSequence = 0, conversation = undefined, force = false } = {}, reuseWorldFacts = false) {
 		validateRecord(record);
 		if (!Number.isSafeInteger(eventSequence) || eventSequence < 0) throw new TypeError('eventSequence must be a nonnegative safe integer');
 		if (force !== true && force !== false) throw new TypeError('force must be a boolean');
@@ -519,21 +463,6 @@ export class NativeToolRuntime {
 		const dead = storedObservation.death != null || storedObservation.status === 'PLAYER_DEAD' || storedObservation.player?.dead === true;
 		this.#habits.onSample(record.agentId, { dead, nether: storedObservation.world?.dimension === 'minecraft:the_nether' });
 		if (dead && netherKitEnabled()) this.#ironTopUps.delete(record.agentId);
-		const program = this.#programRuns.get(record.agentId);
-		// Remember invalidation even if the player returns before storage resolves.
-		const lookupWorld = program?.noteLookupWorld;
-		if (lookupWorld != null && (record.goalRevision !== program.goalRevision
-			|| observationWorldId(storedObservation) !== lookupWorld.worldId || storedObservation.world?.dimension !== lookupWorld.dimension
-			|| storedObservation.ready === false || storedObservation.death != null || storedObservation.status === 'PLAYER_DEAD' || storedObservation.player?.dead === true)) program.noteLookupInvalidated = true;
-		const successor = program?.pendingSuccessor ?? program?.handoff;
-		const queueWorld = successor?.world ?? program?.queueWorld;
-		if (queueWorld != null && (record.goalRevision !== program.goalRevision
-			|| !sameProgramWorld(storedObservation, queueWorld)
-			|| (program.handoff && attention && priority === 'urgent'))) {
-			program.queueAdmission = (program.queueAdmission ?? 0) + 1;
-			program.pendingSuccessor = null;
-			program.handoffInvalidated = 'SUCCESSOR_CONTEXT_CHANGED';
-		}
 		if (hasDurableObservationFacts(raw) && raw.ready !== false && raw.death == null && raw.status !== 'PLAYER_DEAD' && raw.player?.dead !== true) {
 			this.#lastLive.set(record.agentId, {
 				observation: storedObservation,
@@ -566,17 +495,8 @@ export class NativeToolRuntime {
 			observation: storedObservation,
 			...(conversation === undefined ? {} : { conversation: structuredClone(conversation) }),
 		});
-		// The bridge also wakes the planner after a receipt or an explicit sample.
-		// Those empty deltas must not interrupt the routine that requested them.
-		// Preserve real fact changes, explicit triggers, and urgent notifications.
-		const administrativeWake = Array.isArray(changedFacts) && changedFacts.length === 0
-			&& priority !== 'urgent' && (trigger === undefined || trigger === 'attention');
-		this.#programExecutor.onObservation(record, { observation: storedObservation, eventSequence: storedSequence, attention: attention && !administrativeWake, ...(priority === undefined ? {} : { priority }), ...(trigger === undefined ? {} : { trigger }), ...(resourceSightings === undefined ? {} : { resourceSightings }) });
-		// Reflexes first: a guard reads whether a reflex holds the body on this same sample.
 		this.#considerReflexes(record, storedObservation);
 		this.#clock.observe?.(storedObservation);
-		this.#creditServerLag(record, storedObservation);
-		this.#considerStandingOrders(record, storedObservation);
 		return true;
 	}
 
@@ -601,18 +521,6 @@ export class NativeToolRuntime {
 		const live = this.#lastLive.get(agentId);
 		return live === undefined ? null : structuredClone(live);
 	}
-
-	hasStandingGuard(record) {
-		return this.#standing.list(record.agentId).some(order => order.guard === true);
-	}
-
-	guardFeedback(record) {
-		const feedback = this.#standing.feedback(record.agentId);
-		const run = this.#programRuns.get(record.agentId);
-		const active = this.#actions.get(record.agentId);
-		return feedback && run?.standingGuard && active ? `${feedback}; ${run.standingOrder.id} running ${active.actionType}` : feedback;
-	}
-	standingGuardCoverage(record) { return this.#standing.guardCoverage(record.agentId); }
 
 	/** The wake line for reflexes: installed rules and firing reports since the last wake (consumed here). */
 	reflexReport(record) { return this.#reflexes.takeReport(record.agentId); }
@@ -662,102 +570,32 @@ export class NativeToolRuntime {
 			void this.#sendReflexes(record).catch((error) => this.#trace('reflexes_send_failed', { agentId, reasonCode: error?.code ?? 'REFLEX_SEND_FAILED' }));
 		}
 		if (!this.#reflexes.has(agentId) && observation?.reflexes === undefined) return;
-		const firingBefore = this.#reflexes.firing(agentId);
 		const { events, wake, resend } = this.#reflexes.observe(agentId, observation?.reflexes);
 		if (events.length > 0) this.#trace('reflexes_fired', { agentId, goalRevision: record.goalRevision, events: events.map((event) => `${event.id}:${event.outcome}`) });
 		if (resend) void this.#sendReflexes(record).catch((error) => this.#trace('reflexes_send_failed', { agentId, reasonCode: error?.code ?? 'REFLEX_SEND_FAILED' }));
-		this.#creditReflexTime(record, events);
 		const stop = this.#reflexes.stopFiring(agentId);
 		if (stop !== null) void this.#stopForReflex(record, stop).catch((error) => this.#trace('reflex_stop_failed', { agentId, id: stop, reasonCode: error?.code ?? 'REFLEX_STOP_FAILED' }));
-		// A guard that waited for the firing gets its turn on the sample after the firing ends.
-		if (firingBefore && !this.#reflexes.firing(agentId)) this.#reconsiderStandingOrders(record);
 		if (!wake) return;
 		const latest = this.#observations.get(agentId);
 		if (latest?.goalRevision !== record.goalRevision) return;
 		try {
-			Promise.resolve(this.#onProgramEvent(record, { event: 'reflex_report', priority: 'ordinary', goalRevision: record.goalRevision,
+			Promise.resolve(this.#onRuntimeEvent(record, { event: 'reflex_report', priority: 'ordinary', goalRevision: record.goalRevision,
 				observation: structuredClone(latest.observation), eventSequence: latest.eventSequence }))
 				.catch((error) => this.#trace('reflex_wake_failed', { code: error?.code ?? 'REFLEX_WAKE_FAILED' }));
 		} catch (error) { this.#trace('reflex_wake_failed', { code: error?.code ?? 'REFLEX_WAKE_FAILED' }); }
 	}
 
 	/**
-	 * A firing paused the program's action; the time it held the body is not the program's. The program's deadline and
-	 * its work lease move out by that time (at most doubling the program's own timeoutMs).
-	 */
-	#creditReflexTime(record, events) {
-		const pausedMs = events.filter((event) => REFLEX_HELD_OUTCOMES.has(event.outcome)).reduce((sum, event) => sum + event.ms, 0);
-		if (pausedMs <= 0) return;
-		const run = this.#programRuns.get(record.agentId);
-		if (run?.state !== 'RUNNING' || run.goalRevision !== record.goalRevision || typeof this.#programExecutor.extendDeadline !== 'function') return;
-		const credit = this.#programExecutor.extendDeadline(record.agentId, run.programId, pausedMs);
-		if (!(credit > 0)) return;
-		if (run.deadlineEpochMs != null) run.deadlineEpochMs += credit;
-		// The executor counts what the lease was already given (an urgent wait pays the lease up front).
-		const lease = typeof this.#programExecutor.takeLeaseCredit === 'function' ? this.#programExecutor.takeLeaseCredit(record.agentId, run.programId) : credit;
-		if (lease > 0) run.releaseWork?.extend?.(Math.round(lease));
-		this.#trace('reflex_time_credited', { agentId: record.agentId, programId: run.programId, creditMs: credit });
-	}
-
-	/**
-	 * The program is held for the model's urgent answer (up to twice its timeoutMs): the work lease moves out by the hold
-	 * the executor reports, so the lease does not end the step while the answer is on its way. (The lease started while
-	 * the program was prepared, so it still ends that much before an unanswered hold does, as at the plain timeout.)
-	 */
-	#creditUrgentHold(record, run, ms) {
-		if (this.#programRuns.get(record.agentId) !== run || run.state !== 'RUNNING' || !(ms > 0)) return;
-		run.releaseWork?.extend?.(Math.round(ms));
-		this.#trace('urgent_wait_lease_credited', { agentId: record.agentId, programId: run.programId, creditMs: Math.round(ms) });
-	}
-
-	/**
-	 * The body counts its time limits in server ticks (GameClock), so on a lagging server its own timeout comes later in
-	 * wall time. The program's deadline is wall time: it moves out by the wall time the server fell behind the game clock
-	 * while the program ran, so the body's own timeout (with its facts) still comes before PROGRAM_DEADLINE. Both stamps
-	 * come from the same server sample. Only spans in which the world ticked count: a frozen world (tick freeze) stops game
-	 * time but not the server tick count the body reads. The shortfall is a running sum, so tick jitter cancels out and a
-	 * fast server (/tick rate above 20) earns nothing. The credit has its own bound (three program timeouts).
-	 */
-	#creditServerLag(record, observation) {
-		const run = this.#programRuns.get(record.agentId);
-		if (this.#executorOnGameClock || run?.state !== 'RUNNING' || run.goalRevision !== record.goalRevision || typeof this.#programExecutor.extendDeadlineForLag !== 'function') return;
-		const epochMs = observation?.observedAtEpochMs, gameTime = observation?.world?.gameTime;
-		if (!Number.isFinite(epochMs) || !Number.isSafeInteger(gameTime)) return;
-		const last = run.lagClock;
-		// A sample from the same tick (an action result and a requested sample, or a death notice stamped with the last
-		// live gameTime) keeps the old anchor, so the wall time before it still counts once the world ticks again. Only a
-		// stall of a second or more with no tick re-anchors, as a frozen world. An out-of-order sample is ignored.
-		if (last !== undefined && (epochMs < last.epochMs || (gameTime === last.gameTime && epochMs - last.epochMs < LAG_SAME_TICK_MS))) return;
-		run.lagClock = { epochMs, gameTime, behindMs: last?.behindMs ?? 0, creditedMs: last?.creditedMs ?? 0 };
-		if (last === undefined || last.resumed === true || gameTime <= last.gameTime) return;
-		run.lagClock.behindMs += epochMs - last.epochMs - (gameTime - last.gameTime) * GAME_MS_PER_TICK;
-		const due = Math.round(run.lagClock.behindMs - run.lagClock.creditedMs);
-		if (due < LAG_CREDIT_MIN_MS) return;
-		run.lagClock.creditedMs += due;
-		const credit = this.#programExecutor.extendDeadlineForLag(record.agentId, run.programId, due);
-		if (!(credit > 0)) return;
-		if (run.deadlineEpochMs != null) run.deadlineEpochMs += credit;
-		run.releaseWork?.extend?.(credit);
-		this.#trace('lag_time_credited', { agentId: record.agentId, programId: run.programId, creditMs: credit, behindMs: run.lagClock.creditedMs });
-	}
-
-	/**
-	 * A firing `stop` rule holds the body still; here the running program or action is cancelled, so the firing ends and
+	 * A firing `stop` rule holds the body still; here the running action is cancelled, so the firing ends and
 	 * its report wakes the model. Called once per firing.
 	 */
 	async #stopForReflex(record, ruleId) {
 		const { agentId } = record;
 		this.#trace('reflex_stop', { agentId, goalRevision: record.goalRevision, id: ruleId });
-		const run = this.#programRuns.get(agentId);
-		if (run !== undefined && run.goalRevision === record.goalRevision && !run.settled) {
-			run.pendingSuccessor = null;
-			await this.#cancelProgram(record, { kind: 'cancel_program', programId: run.programId, goalRevision: record.goalRevision });
-			return;
-		}
 		const active = this.#actions.get(agentId);
 		if (active !== undefined && active.goalRevision === record.goalRevision) {
 			active.cancelledBy = `reflex:${ruleId}`;
-			await this.#cancelAction(record, { actionId: active.actionId, goalRevision: active.goalRevision }, { invalidateProgram: false });
+			await this.#cancelAction(record, { actionId: active.actionId, goalRevision: active.goalRevision }, { newEpoch: false });
 		}
 	}
 
@@ -766,43 +604,21 @@ export class NativeToolRuntime {
 		return this.#stepNow();
 	}
 
-	/** A single-player pause stopped the game: running programs keep their deadlines until it resumes. */
+	/** A single-player pause stopped the game: step budgets stand still until it resumes (see #stepNow). */
 	serverPaused(paused) {
-		const changed = this.#programExecutor?.serverPaused?.(paused) ?? false;
 		if (paused) this.#pausedAtEpochMs ??= Date.now();
 		else if (this.#pausedAtEpochMs !== null) {
-			// Samples are stamped in wall time and game time stood still: the first sample after the pause only re-anchors
-			// each lag clock, or it would credit the paused time a second time, as server lag.
-			const now = Date.now(), pausedAt = this.#pausedAtEpochMs;
+			this.#pauseHeldMs += Math.max(0, Date.now() - this.#pausedAtEpochMs);
 			this.#pausedAtEpochMs = null;
-			this.#pauseHeldMs += Math.max(0, now - pausedAt);
-			for (const run of this.#programRuns.values()) {
-				if (run.lagClock !== undefined) run.lagClock = { ...run.lagClock, resumed: true };
-				// Only the part of the pause this program lived through, as its executor deadline is credited.
-				if (run.deadlineEpochMs != null) run.deadlineEpochMs += Math.max(0, now - Math.max(pausedAt, run.startedAtMs ?? pausedAt));
-			}
 		}
-		return changed;
 	}
-
-	hasProgram(record, programId) {
-		const run = this.#programRuns.get(record.agentId);
-		return run?.goalRevision === record.goalRevision && (programId === undefined || run.programId === programId);
-	}
-
-	programSnapshot(record, { presentDecision = false } = {}) {
-		if (!this.hasProgram(record)) return null;
-		return this.#programStatus(record, undefined, { deliverWarnings: false, presentDecision });
-	}
-
-	remindProgramDecision(record) { return this.#programExecutor.remindDecision?.(record) === true; }
 
 	get skillJobs() { return this.#jobs; }
 
-	/** True while an action the model itself started (not one a program authored) owns the body. */
+	/** True while an action owns the body. */
 	hasModelAction(record) {
 		const active = this.#actions.get(record.agentId);
-		return active !== undefined && active.goalRevision === record.goalRevision && active.engineActionId === undefined;
+		return active !== undefined && active.goalRevision === record.goalRevision;
 	}
 
 	/**
@@ -815,7 +631,7 @@ export class NativeToolRuntime {
 		const run = this.#stepRuns.get(record.agentId);
 		if (run?.goalRevision === record.goalRevision && this.#actions.get(record.agentId)?.actionId === run.actionId) return run.verb;
 		const active = this.#actions.get(record.agentId);
-		return active !== undefined && active.goalRevision === record.goalRevision && active.engineActionId === undefined && STEP_ACTIONS.has(active.actionType) ? active.actionType : null;
+		return active !== undefined && active.goalRevision === record.goalRevision && STEP_ACTIONS.has(active.actionType) ? active.actionType : null;
 	}
 
 	/**
@@ -834,9 +650,9 @@ export class NativeToolRuntime {
 		return this.#blockingToolRuns.get(record.agentId)?.recovering ?? null;
 	}
 
-	/** True while the body runs anything this coordinator started for the agent: an action, a program or a blocking step. */
+	/** True while the body runs anything this coordinator started for the agent: an action or a blocking step. */
 	bodyBusy(agentId) {
-		return this.#actions.has(agentId) || this.#programRuns.has(agentId) || this.#blockingToolRuns.has(agentId);
+		return this.#actions.has(agentId) || this.#blockingToolRuns.has(agentId);
 	}
 
 	/** The body action this coordinator started, with the arguments it was authored with, or null. */
@@ -846,20 +662,12 @@ export class NativeToolRuntime {
 		return { actionId: active.actionId, actionType: active.actionType, arguments: structuredClone(active.arguments) };
 	}
 
-	canPrepareProgram(record, programId, programVersion) {
-		if (!this.hasProgram(record, programId)) return false;
-		const status = this.#programStatus(record, programId);
-		return status.state === 'RUNNING' && status.engineState === 'ACTIVE'
-			&& status.programVersion === programVersion && status.decision == null;
-	}
-
 	/**
 	 * Stops the running blocking tool for danger, or, given forkStop {reasonCode, message}, for that fork: the run is
 	 * interruptedBy 'fork' and obtain ends with the stop's own code and line instead of DANGER.
 	 */
 	interruptBlockingTool(agentId, { armNext = false, forkStop = null, steer } = {}) {
 		if (forkStop === null) {
-			this.#wakeProgramWaits(agentId, 'danger');
 			// Advice must yield to danger before the asynchronous action interruption marker catches up.
 			const action = this.#actions.get(agentId);
 			if (action?.actionType === 'cast_obsidian') action.suppressCastResumeAdvice = true;
@@ -1057,7 +865,7 @@ export class NativeToolRuntime {
 		validateRequest(request, record);
 		if (lifecycleGeneration !== null && (!Number.isSafeInteger(lifecycleGeneration) || lifecycleGeneration < 0)) throw new TypeError('lifecycleGeneration must be a nonnegative safe integer or null');
 		const idleSince = STOOD_STILL_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat'
-			&& !this.#actions.has(record.agentId) && !this.#programRuns.has(record.agentId) ? this.#bodyIdleSince.get(record.agentId) : undefined;
+			&& !this.#actions.has(record.agentId) ? this.#bodyIdleSince.get(record.agentId) : undefined;
 		const arrivedAt = Date.now();
 		const ranBefore = this.#actions.get(record.agentId), written = request.tool;
 		try {
@@ -1078,9 +886,6 @@ export class NativeToolRuntime {
 			if (idleSince !== undefined && result !== null && typeof result === 'object' && !Array.isArray(result)) result = { ...result, stoodStillMs: Math.max(0, arrivedAt - idleSince) };
 			// Not shown to the model, and set last so no copy drops it: the food hand-back reads the obtain that ran, not the walk.
 			if (turned !== null && result !== null && typeof result === 'object' && !Array.isArray(result)) Object.defineProperty(result, 'stockedTool', { value: turned.request.tool, enumerable: false });
-			// These results report the latest program's end to the model.
-			if (['program_status', 'respond_program', 'cancel_program'].includes(request.tool.kind) && result?.programId === this.#unreportedProgramEnds.get(record.agentId)?.programId
-				&& this.#programRuns.get(record.agentId)?.programId !== result.programId) this.#unreportedProgramEnds.delete(record.agentId);
 			return result;
 		} catch (error) {
 			if (HANDLE_CONTRACT_CODES.has(error?.code) && error.current === undefined) {
@@ -1104,24 +909,14 @@ export class NativeToolRuntime {
 
 	/**
 	 * Compact current handles after a rejected handle or ownership request: who owns the body, the exact
-	 * program/decision/action handles and the operations they accept now. Facts only; it chooses nothing.
+	 * action handle and the operations it accepts now. Facts only; it chooses nothing.
 	 */
 	#currentHandles(record, { actionId } = {}) {
 		const current = { goalRevision: record.goalRevision, body: 'free' };
-		const run = this.#programRuns.get(record.agentId);
-		if (run?.goalRevision === record.goalRevision) {
-			const status = this.#programStatus(record, run.programId);
-			const decision = status.decision == null ? null : { decisionId: status.decision.decisionId, eventSequence: status.decision.eventSequence, trigger: status.decision.trigger, directives: status.decision.directives };
-			current.body = 'program';
-			current.program = { programId: run.programId, state: status.state, ...(status.programVersion === undefined ? {} : { programVersion: status.programVersion }), ...(decision === null ? {} : { decision }) };
-		} else {
-			const ended = this.#programResults.get(record.agentId);
-			if (ended?.goalRevision === record.goalRevision) current.program = { programId: ended.programId, state: ended.state, reasonCode: ended.reasonCode };
-		}
 		const active = this.#actions.get(record.agentId);
 		if (active?.goalRevision === record.goalRevision) {
 			const status = this.#actionStatus(record, active.actionId);
-			if (active.engineActionId === undefined || run?.goalRevision !== record.goalRevision) current.body = 'action';
+			current.body = 'action';
 			current.action = { actionId: active.actionId, actionType: active.actionType, state: status.state };
 		} else {
 			const latest = this.#receipts.get(record.agentId)?.findLast(entry => entry.goalRevision === record.goalRevision && entry.actionType !== 'chat');
@@ -1133,28 +928,18 @@ export class NativeToolRuntime {
 		for (const [name, kind] of [['actionStatus', 'action_status'], ['cancelAction', 'cancel_action'], ['replaceAction', 'replace_action']]) {
 			if (this.#operationRejection(record, { ...actionHandle, kind, actionType: 'fight_target' }) === null) next.push(name);
 		}
-		if (current.program?.decision !== undefined && current.program.decision.directives.length > 0) next.push('respondProgram');
-		for (const [name, kind] of [['programStatus', 'program_status'], ['cancelProgram', 'cancel_program']]) {
-			if (this.#operationRejection(record, { kind, programId: current.program?.programId, goalRevision: record.goalRevision }) === null) next.push(name);
-		}
 		if (next.length > 0) current.next = next;
 		return current;
 	}
 
 	#operationRejection(record, tool) {
 		const { agentId } = record;
-		return nativeOperationRejection({ goalRevision: record.goalRevision, program: this.#programRuns.get(agentId),
+		return nativeOperationRejection({ goalRevision: record.goalRevision,
 			action: [this.#actions.get(agentId), this.#communications.get(agentId)].find(entry => entry?.actionId === tool.actionId),
 			terminal: this.#actions.has(agentId) ? null : this.#terminalActionReceipt(record, tool.actionId, tool.goalRevision),
 			finishing: this.#sequenceFinishReservations.has(agentId), sweeping: this.#sweeps.has(agentId),
 			blocking: this.#blockingToolRuns.has(agentId), completing: this.#completions.has(agentId),
-			pausedReplacement: this.#dangerActionWhilePaused(tool, record),
 		}, tool);
-	}
-
-	/** respondProgram refuses continue/replace while the model's own fight/flee taken under the paused program owns the body. */
-	#dangerActionHoldsPausedProgram(record) {
-		return this.#actions.get(record.agentId)?.pausedProgram === true;
 	}
 
 	async #executeTool(request, record, lifecycleGeneration) {
@@ -1171,7 +956,7 @@ export class NativeToolRuntime {
 			return { ...result, inspected };
 		}
 		if (request.tool.reflexes !== undefined && REFLEX_CARRIER_KINDS.has(request.tool.kind)) {
-			// Rules first, as a rules-only runProgram followed by this call would: a direct command then yields any firing.
+			// Rules first, as a reflexes call followed by this call would: a direct command then yields any firing.
 			const { reflexes: entries, ...tool } = request.tool;
 			const reflexes = await this.#setReflexes(record, entries);
 			let result;
@@ -1181,9 +966,6 @@ export class NativeToolRuntime {
 		}
 		// Every leg's handle names its keepGoing chain, so status, cancel, replace and after reach the leg running now.
 		request = this.#withLegChainHandle(record, request);
-		if (GUARD_OVERRIDE_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat' && this.#programRuns.get(record.agentId)?.standingGuard === true) {
-			await this.#yieldStandingGuard(record);
-		}
 		if (REFLEX_YIELD_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat' && this.#reflexes.firing(record.agentId)) {
 			const epoch = this.#executionEpoch(record.agentId);
 			await this.#sendReflexes(record, { yieldFiring: true });
@@ -1212,30 +994,13 @@ export class NativeToolRuntime {
 				const placedStations = [...this.#placedWorkstations.rows(record.agentId), ...(this.#knownStations?.(record) ?? [])];
 				return howto(request.tool.topic, howtoHoldings({ observation: this.#observations.get(record.agentId)?.observation ?? null, placedStations }), { offset: request.tool.offset ?? 0 });
 			}
-			if (['program', 'control', 'strategy'].includes(request.tool.section)) return { ...minecraftCapabilities(request.tool), ...await this.#executionMetadata(record) };
-			return { ...minecraftCapabilities(), ...await this.#executionMetadata(record), ...await this.#memorySummary(record), runtime: { freshObservations: this.#requestObservation !== null, focusedInspection: this.#inspectObservation !== null, notebook: this.#notebook !== null || this.#memoryOperation !== null, asynchronousActions: true, cancellation: true, reactivePrograms: { available: true, background: true, engine: 'ArenaScript', modelAuthored: true, plannerCalls: false } } };
+			if (['control', 'strategy'].includes(request.tool.section)) return { ...minecraftCapabilities(request.tool), ...await this.#executionMetadata(record) };
+			return { ...minecraftCapabilities(), ...await this.#executionMetadata(record), ...await this.#memorySummary(record), runtime: { freshObservations: this.#requestObservation !== null, focusedInspection: this.#inspectObservation !== null, notebook: this.#notebook !== null || this.#memoryOperation !== null, asynchronousActions: true, cancellation: true } };
 		}
 		if (request.tool.kind === 'action_status') {
 			const status = this.#actionStatus(record, request.tool.actionId);
 			this.#noteFailureReturned(record, status);
 			return status;
-		}
-		if (request.tool.kind === 'program_status') return this.#programStatus(record, request.tool.programId);
-		if (request.tool.kind === 'queue_program') return this.#queueProgram(request, record);
-		if (request.tool.kind === 'cancel_queued_program') return this.#cancelQueuedProgram(record, request.tool);
-		if (request.tool.kind === 'cancel_program') return this.#cancelProgram(record, request.tool);
-		if (request.tool.kind === 'standing_order') return this.#standingOrder(request, record);
-		if (request.tool.kind === 'respond_program') {
-			const run = this.#programRuns.get(record.agentId);
-			const answered = this.#programExecutor.status?.(record)?.decision;
-			await this.#programExecutor.respond(record, request.tool, { pausedAction: this.#dangerActionHoldsPausedProgram(record) });
-			this.#trace('native_program_responded', { agentId: record.agentId, goalRevision: record.goalRevision, programId: request.tool.programId,
-				directive: request.tool.directive, trigger: answered?.trigger ?? null,
-				...(request.tool.directive === 'replace' ? programSourceSummary(request.tool.source) : {}) });
-			if (run && ['replace', 'pause', 'finish'].includes(request.tool.directive)) run.pendingSuccessor = null;
-			if (['pause', 'finish'].includes(request.tool.directive)) await run.result;
-			return { ...this.#programStatus(record, request.tool.programId),
-				...(answered?.resourceSightings?.length ? { resourceSightings: answered.resourceSightings } : {}) };
 		}
 		if (request.tool.kind === 'cancel_action') {
 			this.#holdCancelGate(record, request.tool);
@@ -1257,11 +1022,8 @@ export class NativeToolRuntime {
 					.catch((error) => this.#trace('reflexes_send_failed', { agentId: record.agentId, path: 'replace_action', reasonCode: error?.code ?? 'REFLEX_SEND_FAILED' }))
 					: Promise.resolve());
 			this.#answerLegChain(record, request.tool.actionId);
-			const pausedProgram = this.#programRuns.has(record.agentId);
-			const interrupted = pausedProgram ? this.#interruptedPausedDangerAction(record) : null;
-			if (interrupted !== null) return this.#withBlockingToolRun(record, run => this.#replaceInterruptedDangerAction(request, record, { ...request.tool, kind: 'action' }, interrupted, run, { pausedProgram, yieldFiring }));
 			const previous = this.#actions.has(record.agentId) ? null : this.#terminalActionReceipt(record, request.tool.actionId, request.tool.goalRevision);
-			if (previous !== null) return this.#startReplacementAsNewAction(request, record, previous, { pausedProgram, yieldFiring });
+			if (previous !== null) return this.#startReplacementAsNewAction(request, record, previous, yieldFiring);
 			return this.#withBlockingToolRun(record, run => this.#replaceAction(request, record, run, yieldFiring));
 		}
 		// keepGoing runs until the model's reply: its next body call stops the running leg first, then runs as asked.
@@ -1274,7 +1036,7 @@ export class NativeToolRuntime {
 		const older = this.#olderOrder(record, request);
 		if (older !== null) {
 			this.#holdCancelGate(record, { ...request.tool, kind: 'replace_action', actionId: older.actionId });
-			const expectedEpoch = this.#actionCancellationEpoch(record, older);
+			const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
 			// Danger that comes up while the old order stops must not cost the AI its new one: it is called back once that has been sent.
 			const armed = this.#armedDangerInterrupts.get(record.agentId);
 			const swap = { wake: armed === undefined ? null : { mob: armed }, arm: armed !== undefined };
@@ -1301,47 +1063,6 @@ export class NativeToolRuntime {
 		if (request.tool.keepGoing === true) return this.#executeKeepGoing(request, record, lifecycleGeneration);
 		if (this.#sequenceFinishReservations.has(record.agentId)) throw codedError('NATIVE_ACTION_IN_PROGRESS', 'A finishing native sequence owns the player until its fresh sample and goal verification settle');
 		if (this.#sweeps.has(record.agentId)) throw codedError('NATIVE_ACTION_IN_PROGRESS', 'A camera sweep owns this player until sampling completes');
-		if (this.#programRuns.has(record.agentId)) {
-			if (this.#dangerActionWhilePaused(request.tool, record)) {
-				const interruptedHere = this.#interruptedPausedDangerAction(record);
-				if (interruptedHere !== null) {
-					// The model's own paused-program fight/flee was interrupted by danger: switch it by its exact handle.
-					const switchTool = { ...request.tool, kind: 'action' };
-					return this.#withBlockingToolRun(record, (run) => this.#replaceInterruptedDangerAction(request, record, switchTool, interruptedHere, run, { pausedProgram: true }));
-				}
-				const tool = { ...request.tool, kind: 'action' };
-				const execute = () => this.#executeAction(request, record, tool, null, request.tool.kind !== 'start_action', null, null, { pausedProgram: true });
-				return request.tool.kind === 'action' ? this.#withBlockingToolRun(record, execute) : execute();
-			}
-			if (isWaitTool(request.tool)) return this.#waitOnProgram(record, request.tool.arguments.durationMs);
-			const tail = this.#programRuns.get(record.agentId);
-			if (tail?.planningNoticed === true && tail.standingGuard !== true && this.canPrepareProgram(record, tail.programId, this.#programStatus(record, tail.programId).programVersion)) {
-				const predecessor = await this.#awaitProgramTail(record, tail);
-				if (predecessor.started) {
-					const result = await this.#executeTool(request, record, lifecycleGeneration);
-					return result !== null && typeof result === 'object' ? { ...result, predecessor: predecessor.predecessor } : result;
-				}
-				return predecessor.result;
-			}
-			throw codedError('NATIVE_PROGRAM_IN_PROGRESS', 'A model-authored program owns this player; use programStatus and cancelProgram before issuing another body operation (fight_target/flee_from are allowed while it is paused for your decision)');
-		}
-		if (isWaitTool(request.tool)) {
-			// A background program reported as just started can end before this turn's wait arrives; its end
-			// event is still queued behind the turn, so the wait reports it instead of idling the body.
-			const ended = this.#unreportedProgramEnds.get(record.agentId);
-			if (ended?.goalRevision === record.goalRevision && ended.turnId === request.turnId) {
-				this.#unreportedProgramEnds.delete(record.agentId);
-				return { state: 'SUCCEEDED', reasonCode: 'PROGRAM_ENDED', waitedMs: 0, program: this.#programStatus(record, ended.programId) };
-			}
-		}
-		if (request.tool.kind === 'run_program') {
-			this.#unreportedProgramEnds.delete(record.agentId);
-			// Rules first, so the program starts with its reflexes already armed.
-			const reflexes = request.tool.reflexes === undefined ? null : await this.#setReflexes(record, request.tool.reflexes);
-			if (reflexes === null) return this.#runProgram(request, record);
-			const result = await this.#runProgram(request, record);
-			return result !== null && typeof result === 'object' ? { ...result, reflexes } : result;
-		}
 		if (request.tool.kind === 'start_action') return this.#executeAction(request, record, { ...request.tool, kind: 'action' }, null, false);
 		if (request.tool.kind === 'finish') return this.#finish(request, record, lifecycleGeneration);
 		if (request.tool.kind === 'explore_frontier') return this.#exploreFrontier(request, record);
@@ -1413,10 +1134,10 @@ export class NativeToolRuntime {
 		// action itself instead of being refused as busy, which would cost the model a cancel call first.
 		// As replaceAction: the cancel must end the old action, and a lifecycle change during it (death, a new goal) stops
 		// the escape from starting on a body that is no longer this one. The dispatch path yields a firing reflex itself.
-		const running = step.verb === 'escape' && !this.#programRuns.has(record.agentId) && !this.#legChainOwnsBody(record, tool) ? this.#actions.get(record.agentId) : undefined;
+		const running = step.verb === 'escape' && !this.#legChainOwnsBody(record, tool) ? this.#actions.get(record.agentId) : undefined;
 		let replaced = null;
-		if (running !== undefined && running.goalRevision === record.goalRevision && running.cancelling !== true && running.engineActionId === undefined) {
-			const expectedEpoch = this.#actionCancellationEpoch(record, running);
+		if (running !== undefined && running.goalRevision === record.goalRevision && running.cancelling !== true) {
+			const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
 			const cancelled = await this.#cancelAction(record, { kind: 'cancel_action', actionId: running.actionId, goalRevision: running.goalRevision }, { by: 'escape' });
 			if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while stopping the step escape replaces');
 			if (!TERMINAL_ACTION_STATES.has(cancelled.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'escape needs the running step to be stopped first');
@@ -1495,7 +1216,7 @@ export class NativeToolRuntime {
 	 */
 	stepOreLead(record, observation, neededNames) {
 		const active = this.#actions.get(record.agentId);
-		if (active === undefined || active.goalRevision !== record.goalRevision || active.engineActionId !== undefined
+		if (active === undefined || active.goalRevision !== record.goalRevision
 			|| active.cancelling === true || active.cancellationUncertain === true) return null;
 		const run = this.#stepRuns.get(record.agentId);
 		const owned = run?.goalRevision === record.goalRevision && run.actionId === active.actionId;
@@ -1538,7 +1259,7 @@ export class NativeToolRuntime {
 	/** Whether the model's own blocking walk (moveTo, travelTo) runs now, inside its call: no wake reaches it until the call ends. */
 	blockingWalk(record) {
 		const active = this.#actions.get(record.agentId);
-		return active !== undefined && active.goalRevision === record.goalRevision && active.awaited === true && active.engineActionId === undefined
+		return active !== undefined && active.goalRevision === record.goalRevision && active.awaited === true
 			&& ORE_LEAD_STEPS.has(active.actionType) && this.#blockingToolRuns.has(record.agentId);
 	}
 
@@ -1588,7 +1309,7 @@ export class NativeToolRuntime {
 	#olderOrder(record, request) {
 		const { agentId } = record, active = this.#actions.get(agentId);
 		if (active === undefined || active.goalRevision !== record.goalRevision || !getSwitch('orders.newerTakesOver').value) return null;
-		if (this.#blockingToolRuns.has(agentId) || this.#programRuns.has(agentId) || this.#sweeps.has(agentId) || this.#sequenceFinishReservations.has(agentId)) return null;
+		if (this.#blockingToolRuns.has(agentId) || this.#sweeps.has(agentId) || this.#sequenceFinishReservations.has(agentId)) return null;
 		return takesOver(active, request, this.#clock.now()) ? active : null;
 	}
 
@@ -1597,7 +1318,7 @@ export class NativeToolRuntime {
 		const active = this.#actions.get(record.agentId);
 		const chain = this.#legChains.get(record.agentId);
 		chain.replied = true;
-		const expectedEpoch = this.#actionCancellationEpoch(record, active);
+		const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
 		const cancelled = await this.#cancelAction(record, { actionId: active.actionId, goalRevision: record.goalRevision }, { by: 'model' });
 		if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while stopping the keepGoing leg');
 		if (!TERMINAL_ACTION_STATES.has(cancelled.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'The keepGoing leg must stop before this call runs');
@@ -1616,7 +1337,6 @@ export class NativeToolRuntime {
 		let predecessor;
 		let resolved = null;
 		if (active?.actionId === after && active.goalRevision === record.goalRevision) {
-			if (active.engineActionId !== undefined) throw codedError('STALE_ACTION', `after:${after} names a program action; queue work after a program with queueProgram`);
 			this.#answerLegChain(record, after);
 			const settled = await this.#awaitPredecessor(record, active);
 			if (settled.type === 'error') throw settled.error;
@@ -1729,12 +1449,12 @@ export class NativeToolRuntime {
 		const ended = this.#bodyEnds.get(agentId);
 		const to = ended?.goalRevision === chain.goalRevision ? ended.position : null;
 		if (from == null || to == null || Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) < KEEP_GOING_MIN_PROGRESS_BLOCKS) return stop('NO_PROGRESS');
-		if (this.#actions.has(agentId) || this.#programRuns.has(agentId) || this.#completions.has(agentId) || this.#sequenceFinishReservations.has(agentId) || this.#sweeps.has(agentId)) return stop('BODY_BUSY');
+		if (this.#actions.has(agentId) || this.#completions.has(agentId) || this.#sequenceFinishReservations.has(agentId) || this.#sweeps.has(agentId)) return stop('BODY_BUSY');
 		const current = this.#registry?.get(agentId);
 		if (this.#registry !== null && current?.goalRevision !== chain.goalRevision) return stop('STALE_PLAN');
 		this.#pendingLegChains.set(agentId, chain);
 		try {
-			await this.#executeAction({ ...chain.request, callId: `${chain.request.callId ?? 'keep-going'}-leg${chain.legs + 1}` }, chain.record, chain.request.tool, null, false, null, null, { issuer: 'skill_leg' });
+			await this.#executeAction({ ...chain.request, callId: `${chain.request.callId ?? 'keep-going'}-leg${chain.legs + 1}` }, chain.record, chain.request.tool, null, false, null, { issuer: 'skill_leg' });
 			this.#trace('native_keep_going_leg_started', { agentId, goalRevision: chain.goalRevision, actionId: chain.currentId, leg: chain.legs });
 		} catch (error) { stop(error?.code ?? 'LEG_NOT_STARTED'); }
 		finally { if (this.#pendingLegChains.get(agentId) === chain) this.#pendingLegChains.delete(agentId); }
@@ -1753,7 +1473,7 @@ export class NativeToolRuntime {
 	}
 
 	async #replaceAction(request, record, blockingRun, yieldFiring = null) {
-		const expectedEpoch = this.#actionCancellationEpoch(record, this.#actions.get(record.agentId));
+		const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
 		const cancelled = await this.#cancelWithYield(record, request.tool, yieldFiring, { blockingRun, by: 'model' });
 		if (cancelled.interruptedBy !== undefined) return cancelled;
 		if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while cancelling the replaced action');
@@ -1761,7 +1481,7 @@ export class NativeToolRuntime {
 		if (!TERMINAL_ACTION_STATES.has(cancelled.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'Replacement needs the previous action to be terminal');
 		try {
 			const issued = {};
-			const result = await this.#executeAction(request, record, { ...request.tool, kind: 'action' }, null, true, null, null, { issued });
+			const result = await this.#executeAction(request, record, { ...request.tool, kind: 'action' }, null, true, null, { issued });
 			// Always return the predecessor's terminal receipt, so the model and handle bookkeeping can close it,
 			// and the successor's own ID, which is the handle a later replaceAction must name.
 			return { ...withSuccessorId(issued, result), replacedAction: replacementReceipt(cancelled, request.tool.actionId) };
@@ -1771,15 +1491,15 @@ export class NativeToolRuntime {
 		}
 	}
 
-	async #replaceInterruptedDangerAction(request, record, tool, interrupted, blockingRun, { pausedProgram = false, yieldFiring = null } = {}) {
-		const expectedEpoch = this.#actionCancellationEpoch(record, interrupted);
-		const cancelled = await this.#cancelWithYield(record, { actionId: interrupted.actionId, goalRevision: record.goalRevision }, yieldFiring, { blockingRun });
+	async #replaceInterruptedDangerAction(request, record, tool, interrupted, blockingRun) {
+		const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
+		const cancelled = await this.#cancelWithYield(record, { actionId: interrupted.actionId, goalRevision: record.goalRevision }, null, { blockingRun });
 		if (cancelled.interruptedBy !== undefined) return cancelled;
 		if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while replacing the interrupted action');
 		if (!TERMINAL_ACTION_STATES.has(cancelled.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'Replacement needs the previous action to be terminal');
 		try {
 			const issued = {};
-			const result = await this.#executeAction(request, record, tool, null, true, null, null, { pausedProgram, issued });
+			const result = await this.#executeAction(request, record, tool, null, true, null, { issued });
 			return { ...withSuccessorId(issued, result), replacedAction: replacementReceipt(cancelled, interrupted.actionId) };
 		} catch (error) {
 			error.replacedAction = replacementReceipt(cancelled, interrupted.actionId);
@@ -1832,49 +1552,17 @@ export class NativeToolRuntime {
 		}
 	}
 
-	/**
-	 * True when the model chose fight_target/flee_from while its program is suspended awaiting a decision and owns
-	 * no body action. The program stays paused with its decision intact; respondProgram later resumes, replaces or
-	 * ends it. Nothing here chooses an action: it only removes the respondProgram/programStatus detour under danger.
-	 */
-	#dangerActionWhilePaused(tool, record) {
-		if (!['action', 'start_action', 'replace_action'].includes(tool.kind) || !PAUSED_PROGRAM_DANGER_ACTIONS.has(tool.actionType)) return false;
-		const interrupted = this.#interruptedPausedDangerAction(record);
-		if (interrupted !== null) {
-			// escape (a start_action) may take over a borrowed fight or flee too: falling into water mid-fight needs it.
-			return tool.kind === 'action' || (tool.kind === 'start_action' && tool.actionType === 'escape')
-				|| (tool.kind === 'replace_action' && tool.actionId === interrupted.actionId && tool.goalRevision === interrupted.goalRevision);
-		}
-		if (!this.#pausedProgramForDanger(record)) return false;
-		if (tool.kind === 'replace_action') return this.#terminalActionReceipt(record, tool.actionId, tool.goalRevision) !== null;
-		return true;
-	}
-
-	#pausedProgramForDanger(record, { ownsAction = false } = {}) {
-		const run = this.#programRuns.get(record.agentId);
-		if (run?.goalRevision !== record.goalRevision || run.state !== 'RUNNING' || run.epoch !== this.#executionEpoch(record.agentId)) return false;
-		const status = this.#programExecutor.status?.(record);
-		return status?.decision != null && status.engineState === 'SUSPENDED' && (ownsAction || !this.#actions.has(record.agentId));
-	}
-
-	/** The model's own fight/flee taken while the program is paused, once danger interrupted its blocking call; else null. */
-	#interruptedPausedDangerAction(record) {
-		const active = this.#actions.get(record.agentId);
-		if (active === undefined || active.pausedProgram !== true || active.interruptedBy !== 'danger' || active.goalRevision !== record.goalRevision) return null;
-		return this.#pausedProgramForDanger(record, { ownsAction: true }) ? active : null;
-	}
-
 	#terminalActionReceipt(record, actionId, goalRevision) {
 		if (goalRevision !== record.goalRevision) return null;
 		const latest = this.#receipts.get(record.agentId)?.findLast((entry) => entry.goalRevision === goalRevision && entry.actionType !== 'chat');
 		return latest !== undefined && latest.actionId === actionId && TERMINAL_ACTION_STATES.has(latest.state) ? latest : null;
 	}
 
-	async #startReplacementAsNewAction(request, record, previous, { pausedProgram = false, yieldFiring = null } = {}) {
+	async #startReplacementAsNewAction(request, record, previous, yieldFiring) {
 		try {
 			// Nothing to cancel: the predecessor already ended, so the yield goes just before the replacement starts.
 			if (yieldFiring !== null) await yieldFiring();
-			const started = await this.#executeAction(request, record, { ...request.tool, kind: 'action' }, null, false, null, null, { pausedProgram });
+			const started = await this.#executeAction(request, record, { ...request.tool, kind: 'action' }, null, false);
 			return { ...started, startedAs: 'start_action', replacedAction: replacementReceipt(previous, previous.actionId) };
 		} catch (error) {
 			error.replacedAction = replacementReceipt(previous, previous.actionId);
@@ -1984,679 +1672,6 @@ export class NativeToolRuntime {
 		return { executionSettings: structuredClone(executionSettings) };
 	}
 
-	/** Install, replace or delete one model-authored standing order. Installing never moves the body by itself. */
-	async #standingOrder(request, record) {
-		this.#assertCurrent(record);
-		const { agentId } = record;
-		const tool = request.tool;
-		if (tool.when === undefined) {
-			const deleted = this.#standing.delete(agentId, tool.id);
-			await this.#yieldStandingGuard(record, tool.id);
-			this.#reportClosedGuardEpisodes(agentId);
-			this.#trace('standing_order_deleted', { agentId, goalRevision: record.goalRevision, id: tool.id, deleted });
-			return { state: deleted ? 'DELETED' : 'UNKNOWN_STANDING_ORDER', id: tool.id, standingOrders: this.#standing.list(agentId) };
-		}
-		let source = tool.source;
-		if (tool.noteKey !== undefined) source = (await this.#findProgramNote(request, record, tool.noteKey, () => this.#assertCurrent(record))).text;
-		if (Buffer.byteLength(source, 'utf8') > MAX_STANDING_SOURCE_BYTES) throw codedError('STANDING_ORDER_TOO_LARGE', `A standing order source must be at most ${MAX_STANDING_SOURCE_BYTES} UTF-8 bytes`);
-		// Orders fire on facts that usually come with urgent danger, which pauses a program unless its source says otherwise.
-		if (parseArenaScript(source).survivalPolicy !== 'continue_and_notify') throw codedError('STANDING_ORDER_WOULD_PAUSE', 'Guard unchanged. Replace its same id after adding program.onUnhandledAttention(mode, { survival: "continue_and_notify" }); never delete before replacement validation');
-		this.#clearStaleGuards(record);
-		this.#standing.set(agentId, { id: tool.id, template: tool.template, when: tool.when, source, parameters: tool.parameters,
-			maxActions: tool.maxActions, timeoutMs: tool.timeoutMs, ttlS: tool.ttlS, guard: tool.guard, goalRevision: record.goalRevision, goalText: record.currentGoal });
-		await this.#yieldStandingGuard(record, tool.id);
-		this.#reportClosedGuardEpisodes(agentId);
-		this.#trace('standing_order_set', { agentId, goalRevision: record.goalRevision, id: tool.id, guard: tool.guard === true, origin: tool.template ? 'template' : tool.noteKey ? 'note' : 'source', when: tool.when, ttlS: tool.ttlS, ...programSourceSummary(source) });
-		// A condition that already holds fires on the current facts, as a player already burning acts at once.
-		const latest = this.#observations.get(agentId);
-		if (latest?.goalRevision === record.goalRevision) this.#considerStandingOrders(record, latest.observation);
-		return { state: 'STANDING', id: tool.id,
-			...(tool.template === undefined ? {} : { template: tool.template, parameters: structuredClone(tool.parameters) }),
-			standingOrders: this.#standing.list(agentId) };
-	}
-
-	#clearStaleGuards(record) {
-		this.#standing.clearGuards(record.agentId, order => order.goalRevision === record.goalRevision && order.goalText === record.currentGoal);
-		const run = this.#programRuns.get(record.agentId);
-		if (run?.standingGuard && !this.#standing.isCurrent(record.agentId, run.guardOrder)) {
-			void this.#yieldStandingGuard(run.record).catch(error => this.#trace('standing_order_failed', { agentId: record.agentId, reasonCode: error?.code }));
-		}
-	}
-
-	/** Explicit model body commands and policy edits supersede the currently executing guard, after input release. */
-	async #yieldStandingGuard(record, id = undefined) {
-		const run = this.#programRuns.get(record.agentId);
-		if (run?.standingGuard !== true || (id !== undefined && run.standingOrder?.id !== id)) return;
-		const token = { epoch: this.#executionEpoch(record.agentId) };
-		this.#standingYielding.set(record.agentId, token);
-		try {
-			await this.#cancelProgram(record, { kind: 'cancel_program', programId: run.programId, goalRevision: record.goalRevision });
-			if (this.#executionEpoch(record.agentId) !== token.epoch) throw codedError('STALE_NATIVE_TOOL', 'Body changed while yielding the standing guard');
-		} finally { if (this.#standingYielding.get(record.agentId) === token) this.#standingYielding.delete(record.agentId); }
-	}
-
-	/** Track order conditions on a stored sample and start the first due order when the body can be handed to it. */
-	#considerStandingOrders(record, observation) {
-		const { agentId } = record;
-		if (!this.#standing.has(agentId)) return;
-		this.#clearStaleGuards(record);
-		if (observation?.ready === false || observation?.death != null || observation?.status === 'PLAYER_DEAD' || observation?.player?.dead === true) {
-			this.#standing.rearm(agentId);
-			return;
-		}
-		let order;
-		try { order = this.#standing.evaluate(agentId, observation); }
-		catch (error) { this.#trace('standing_order_evaluation_failed', { agentId, reasonCode: error?.code ?? 'STANDING_ORDER_FAILED' }); return; }
-		this.#reportClosedGuardEpisodes(agentId);
-		// A due order that cannot take the body now stays due while its condition holds and is retried on later samples.
-		const epoch = this.#executionEpoch(agentId);
-		if (order === null || this.#standingFiring.get(agentId)?.epoch === epoch || this.#standingYielding.get(agentId)?.epoch === epoch || this.#standingOrderBlocker(record, order) !== null) return;
-		if (!order.guard) this.#standing.markFired(agentId, order.id);
-		const token = { epoch };
-		this.#standingFiring.set(agentId, token);
-		void this.#fireStandingOrder(record, order, standingOrderCause(observation))
-			.catch((error) => this.#trace('standing_order_failed', { agentId, id: order.id, reasonCode: error?.code ?? 'STANDING_ORDER_FAILED' }))
-			.finally(() => { if (this.#standingFiring.get(agentId) === token) this.#standingFiring.delete(agentId); });
-	}
-
-	/** A due order waits for the body; once an action settles or a program pauses, try it on the latest sample. */
-	#reconsiderStandingOrders(record) {
-		if (!this.#standing.has(record.agentId)) return;
-		setImmediate(() => {
-			const latest = this.#observations.get(record.agentId);
-			if (latest?.goalRevision === record.goalRevision) this.#considerStandingOrders(record, latest.observation);
-		});
-	}
-
-	/**
-	 * Legacy orders wait for a paused program. Guards can interrupt routine programs, but wait for direct model
-	 * defenses and other orders. Cancellation must release the predecessor's input before starting the handler.
-	 */
-	#standingOrderBlocker(record, order) {
-		const { agentId } = record;
-		if (this.#sequenceFinishReservations.has(agentId) || this.#sweeps.has(agentId) || this.#completions.has(agentId)) return 'BODY_BUSY';
-		const run = this.#programRuns.get(agentId);
-		if (run !== undefined && (run.standingOrder !== undefined || run.goalRevision !== record.goalRevision || (!order.guard && !this.#pausedProgramForDanger(record)))) return 'PROGRAM_RUNNING';
-		const active = this.#actions.get(agentId);
-		if (active !== undefined && (active.cancelling || !active.dispatched || active.dispatchPending === true || (!order.guard && active.engineActionId !== undefined) || active.goalRevision !== record.goalRevision)) return 'ACTION_SETTLING';
-		if (order.guard && GUARD_DEFENSIVE_ACTIONS.has(active?.actionType)) return 'MODEL_DEFENSE';
-		// A firing reflex is the faster answer to the same danger; the guard waits for it to end and then fires only if
-		// its condition still holds (reconsidered when the firing ends). Default defend is not one: it holds the body
-		// until the model's command, and an order is that command written ahead (it fires before contact and holds while
-		// a mob chases, so waiting for it kept the model's own escape off for the whole chase; review of PR #176).
-		if (this.#reflexes.firing(agentId) && !this.#reflexes.firingStandsIn(agentId)) return 'REFLEX_FIRING';
-		return null;
-	}
-
-	async #fireStandingOrder(record, order, cause) {
-		const { agentId } = record;
-		const firedAtMs = Date.now();
-		// A firing belongs to the body that was sampled. If that body's lifecycle ends while preemption is awaited
-		// (death, respawn), drop it; the preserved order is reconsidered against the replacement body's own sample.
-		const epoch = this.#executionEpoch(agentId);
-		const stale = () => {
-			if (this.#executionEpoch(agentId) === epoch && this.#standing.isCurrent(agentId, order) && this.#standingYielding.get(agentId)?.epoch !== epoch) return false;
-			this.#trace('standing_order_stale', { agentId, id: order.id });
-			this.#reconsiderStandingOrders(record);
-			return true;
-		};
-		const preempted = [];
-		this.#trace('standing_order_fired', { agentId, goalRevision: record.goalRevision, id: order.id, cause });
-		const paused = this.#programRuns.get(agentId);
-		if (paused !== undefined) {
-			preempted.push({ programId: paused.programId });
-			paused.pendingSuccessor = null;
-			await this.#cancelProgram(record, { kind: 'cancel_program', programId: paused.programId, goalRevision: record.goalRevision });
-			if (stale()) return;
-			if (this.#programRuns.has(agentId)) throw codedError('STANDING_ORDER_BODY_BUSY', 'The paused program did not release the body');
-		}
-		if (this.#standingOrderBlocker(record, order) !== null) return;
-		const active = this.#actions.get(agentId);
-		if (active !== undefined && active.engineActionId === undefined) {
-			preempted.push({ actionId: active.actionId, actionType: active.actionType });
-			active.cancelledBy = `standing:${order.id}`;
-			// A cancellation without an acknowledgement still runs the order; its start then reports the busy body.
-			await this.#cancelAction(record, { actionId: active.actionId, goalRevision: active.goalRevision }, { invalidateProgram: false }).catch(() => {});
-			if (stale()) return;
-		}
-		// As a direct command does, the order takes the body from default defend before its first action (the mod reports
-		// the firing as yielded).
-		if (this.#reflexes.firingStandsIn(agentId)) await this.#sendReflexes(record, { yieldFiring: true });
-		if (stale()) return;
-		if (this.#programRuns.has(agentId)) throw codedError('STANDING_ORDER_BODY_BUSY', 'Another program took the body first');
-		if (order.guard) {
-			if (!order.truth) return;
-			this.#standing.markFired(agentId, order.id);
-		}
-		// issuer: the order's commands are its own, not the model's (C17); its first command dispatches before run.standingOrder is set.
-		const request = { agentId, goalRevision: record.goalRevision, turnId: `standing-${order.id}`, callId: `standing-${order.id}-${order.fired}`, issuer: order.guard ? 'guard' : 'standing_order',
-			tool: { kind: 'run_program', source: order.source, background: true, maxActions: order.maxActions, timeoutMs: order.timeoutMs,
-				...(order.parameters === undefined ? {} : { parameters: order.parameters }) } };
-		const started = this.#runProgram(request, record);
-		const run = this.#programRuns.get(agentId);
-		if (run?.request === request) {
-			run.standingOrder = { id: order.id, when: order.when, firedAtMs, cause, ...(preempted.length === 0 ? {} : { preempted }) };
-			run.standingGuard = order.guard;
-			const { unhandledPolicy, survivalPolicy } = parseArenaScript(order.source);
-			run.standingPolicy = { unhandledPolicy, survivalPolicy };
-			if (order.guard) {
-				run.guardOrder = order;
-				run.guardEpisode = order.episode;
-				run.guardEpisode.run = run;
-				run.guardEpisode.running = true;
-				Object.assign(run.standingOrder, guardEpisodeFacts(run.guardEpisode));
-				if (run.guardEpisode.activations === 1) this.#programEvent(run, { event: 'program_guard_activated', status: this.#programStatus(record, run.programId), priority: 'urgent' });
-			}
-		}
-		await started;
-	}
-
-	#reportClosedGuardEpisodes(agentId) {
-		for (const episode of this.#standing.takeClosedEpisodes(agentId)) this.#reportGuardEpisodeEnd(episode);
-	}
-
-	#reportGuardEpisodeEnd(episode) {
-		if (!episode.closed || episode.running || episode.reported || episode.result == null) return;
-		episode.reported = true;
-		const result = { ...episode.result, standingOrder: { ...episode.run.standingOrder, ...guardEpisodeFacts(episode) } };
-		this.#programEvent(episode.run, { event: 'program_ended', result, priority: 'ordinary' });
-	}
-
-	#createProgramRun(request, record) {
-		const epoch = this.#executionEpoch(record.agentId);
-		let resolve, reject;
-		const result = new Promise((done, fail) => { resolve = done; reject = fail; });
-		let detach;
-		const attentionResult = new Promise(done => { detach = done; });
-		const run = { epoch, request, goalRevision: record.goalRevision, programId: `native-program-${this.#sessionId}-${++this.#sequence}`,
-			state: 'PREPARING', settled: false, result, resolve, reject, detach, detached: request.tool.background === true, record, deadlineEpochMs: null };
-		// The runtime owns this lease even after a background handle or advisory
-		// returns to the provider. Preparation and handoff sampling are bounded too.
-		run.releaseWork = this.#onWorkStarted(record, 'program', { timeoutMs: request.tool.timeoutMs ?? 30_000, programId: run.programId });
-		return { run, attentionResult };
-	}
-
-	async #runProgram(request, record) {
-		const { run, attentionResult } = this.#createProgramRun(request, record);
-		this.#programRuns.set(record.agentId, run);
-		// Own the body before any asynchronous notebook lookup. The returned handle
-		// has the same lifetime and cancellation rules as a foreground program.
-		void this.#executeProgram(request, record, run).then(
-			(outcome) => this.#settleProgram(record.agentId, run, outcome),
-			(error) => this.#settleProgram(record.agentId, run, { state: 'FAILED', reasonCode: error?.code ?? 'PROGRAM_EXECUTION_FAILED', message: String(error?.message ?? error).slice(0, 512), ...arenaScriptDiagnosticFields(error) }, error),
-		);
-		return request.tool.background === true ? this.#programStatus(record, run.programId) : Promise.race([run.result, attentionResult]);
-	}
-
-	#assertQueueAuthority(record, tool, run) {
-		this.#assertCurrent(record);
-		if (tool.goalRevision !== record.goalRevision || this.#programRuns.get(record.agentId) !== run
-			|| run?.epoch !== this.#executionEpoch(record.agentId)
-			|| !this.canPrepareProgram(record, tool.afterProgramId, tool.programVersion)) {
-			throw codedError('STALE_PROGRAM', 'Successor needs the exact running program version with no pending decision');
-		}
-		const latest = this.#observations.get(record.agentId);
-		const world = latest?.goalRevision === record.goalRevision ? liveProgramWorld(latest.observation) : null;
-		if (world === null) throw codedError('LIVE_PROGRAM_CONTEXT_REQUIRED', 'Successor needs a live player and explicit world and dimension');
-		return world;
-	}
-
-	async #queueProgram(request, record) {
-		const tool = request.tool;
-		const run = this.#programRuns.get(record.agentId);
-		const world = this.#assertQueueAuthority(record, tool, run);
-		const precondition = compileProgramPrecondition(tool.precondition);
-		const admission = run.queueAdmission = (run.queueAdmission ?? 0) + 1;
-		run.queueWorld = world;
-		let source = tool.source;
-		if (tool.noteKey !== undefined) {
-			source = (await this.#findProgramNote(request, record, tool.noteKey, () => {
-				const current = this.#assertQueueAuthority(record, tool, run);
-				if (run.queueAdmission !== admission || current.worldId !== world.worldId || current.dimension !== world.dimension) throw codedError('STALE_PROGRAM', 'Successor preparation was superseded or its world changed');
-			})).text;
-		}
-		// Compile before replacing an existing queue, and freeze the resolved source.
-		parseArenaScript(source);
-		const currentWorld = this.#assertQueueAuthority(record, tool, run);
-		if (run.queueAdmission !== admission || currentWorld.worldId !== world.worldId || currentWorld.dimension !== world.dimension) throw codedError('STALE_PROGRAM', 'Successor preparation was superseded or its world changed');
-		const successor = Object.freeze({ queueId: `native-queue-${this.#sessionId}-${++this.#sequence}`,
-			afterProgramId: tool.afterProgramId, goalRevision: tool.goalRevision, programVersion: tool.programVersion,
-			world: Object.freeze(world), precondition, sourceOrigin: tool.noteKey === undefined ? 'source' : 'note',
-			request: { ...request, tool: { kind: 'run_program', source, background: true, parameters: tool.parameters,
-				maxActions: tool.maxActions, timeoutMs: tool.timeoutMs, observationIntervalMs: tool.observationIntervalMs,
-				expectedDurationMs: tool.expectedDurationMs } } });
-		run.pendingSuccessor = successor;
-		this.#trace('native_program_successor_queued', { agentId: record.agentId, ...successorSummary(successor) });
-		return { state: 'QUEUED', programId: run.programId, goalRevision: run.goalRevision, pendingSuccessor: successorSummary(successor) };
-	}
-
-	#cancelQueuedProgram(record, tool) {
-		this.#assertCurrent(record);
-		const run = this.#programRuns.get(record.agentId);
-		const successor = run?.pendingSuccessor;
-		if (tool.goalRevision !== record.goalRevision || successor?.queueId !== tool.queueId || run.programId !== tool.afterProgramId) throw codedError('STALE_PROGRAM_QUEUE', 'Cancellation does not match the exact pending successor');
-		run.pendingSuccessor = null;
-		run.queueAdmission = (run.queueAdmission ?? 0) + 1;
-		return { state: 'CANCELLED', queueId: tool.queueId, afterProgramId: tool.afterProgramId, goalRevision: tool.goalRevision };
-	}
-
-	#settleProgram(agentId, run, outcome, error = null) {
-		if (run.settled) return;
-		run.settled = true;
-		let changedGuardOutcome = false;
-		if (run.guardEpisode !== undefined) {
-			changedGuardOutcome = this.#standing.finishGuard(agentId, run.guardOrder, run.guardEpisode, outcome);
-			Object.assign(run.standingOrder, guardEpisodeFacts(run.guardEpisode));
-			run.standingOrder.outcome = this.#standing.orderFeedback(run.guardOrder);
-		}
-		const result = { ...outcome, programId: run.programId, goalRevision: run.goalRevision, ...(run.standingOrder === undefined ? {} : { standingOrder: { ...run.standingOrder } }) };
-		this.#trace('native_program_ended', { agentId, goalRevision: run.goalRevision, programId: run.programId,
-			termination: programTermination(outcome), state: outcome.state ?? null, reasonCode: outcome.reasonCode ?? null,
-			...(outcome.decision?.trigger === undefined ? {} : { pendingTrigger: outcome.decision.trigger }),
-			...(outcome.trigger === undefined ? {} : { trigger: outcome.trigger }),
-			programVersion: outcome.programVersion ?? null, actions: outcome.actions ?? 0,
-			actionsSucceeded: outcome.actionsSucceeded ?? 0, actionsFailed: outcome.actionsFailed ?? 0,
-			...(run.startedAtMs === undefined ? {} : { durationMs: Math.max(0, Date.now() - run.startedAtMs) }) });
-		const successor = run.pendingSuccessor;
-		run.pendingSuccessor = null;
-		const handoff = successor != null && error === null && endedNaturally(outcome)
-			&& outcome.programVersion === successor.programVersion && this.#executionEpoch(agentId) === run.epoch
-			&& this.#programRuns.get(agentId) === run;
-		if (successor != null && !handoff) result.discardedSuccessor = { ...successorSummary(successor), reasonCode: 'PREDECESSOR_NOT_SUCCESSFULLY_EXHAUSTED' };
-		if (handoff) {
-			run.endedWithFailures = outcome.actionsFailed ?? 0;
-			// Reserve the body synchronously before any fresh-sample await or callback.
-			const next = this.#createProgramRun(successor.request, run.record).run;
-			next.handoff = successor;
-			this.#programRuns.set(agentId, next);
-			result.successorProgramId = next.programId;
-			this.#programResults.set(agentId, result);
-			void this.#startSuccessor(run, next, successor).then(
-				outcome => this.#settleProgram(agentId, next, outcome),
-				error => this.#settleProgram(agentId, next, { state: 'FAILED', reasonCode: error?.code ?? 'SUCCESSOR_EXECUTION_FAILED' }),
-			);
-		}
-		if (this.#programRuns.get(agentId) === run) {
-			this.#programRuns.delete(agentId);
-			if (this.#executionEpoch(agentId) === run.epoch) this.#programResults.set(agentId, result);
-			if (run.detached && this.#executionEpoch(agentId) === run.epoch) {
-				this.#unreportedProgramEnds.set(agentId, { programId: run.programId, goalRevision: run.goalRevision, turnId: run.request.turnId });
-			}
-		}
-		this.#wakeProgramWaits(agentId, 'ended');
-		// Acquire successor ownership above before releasing the predecessor.
-		run.releaseWork();
-		if (error !== null && run.request.tool.background !== true) run.reject(error);
-		else run.resolve(result);
-		if (run.guardEpisode !== undefined) {
-			run.guardEpisode.running = false;
-			run.guardEpisode.result = result;
-			if ((changedGuardOutcome || ['STANDING_CONTINUE_FAILED', 'STANDING_DECISION_REQUIRED'].includes(outcome.reasonCode)) && !run.guardEpisode.closed) this.#programEvent(run, { event: 'program_ended', result, priority: 'urgent' });
-			this.#reportGuardEpisodeEnd(run.guardEpisode);
-		} else if (!handoff && run.detached && this.#executionEpoch(agentId) === run.epoch
-			// A waiting tail call reports a natural end in its own result; another wake would re-decide work already sent.
-			&& !(run.tailCallWaiting === true && error === null && endedNaturally(outcome))) {
-			this.#programEvent(run, { event: 'program_ended', result });
-		}
-		if (!handoff) this.#reconsiderStandingOrders(run.record);
-	}
-
-	async #startSuccessor(previous, run, successor) {
-		const record = run.record;
-		try {
-			this.#assertCurrent(record);
-			if (run.settled || this.#programRuns.get(record.agentId) !== run || run.epoch !== this.#executionEpoch(record.agentId)) throw codedError('STALE_PROGRAM', 'Successor lost execution authority');
-			if (previous.handoffInvalidated || !sameProgramWorld(this.#observations.get(record.agentId)?.observation, successor.world)) throw codedError('SUCCESSOR_CONTEXT_CHANGED', 'Successor world or live player changed');
-			const before = this.#observations.get(record.agentId)?.eventSequence ?? 0;
-			const proof = previous.postResultSample;
-			// Reuse only the exact raw snapshot consumed after the final action result.
-			// A later observation or action invalidates this proof, even in the same world.
-			const reuse = proof !== undefined && proof.result === previous.lastActionResult
-				&& proof.snapshot === this.#observations.get(record.agentId)
-				&& previous.epoch === run.epoch && proof.snapshot.goalRevision === record.goalRevision;
-			const facts = reuse ? null : await this.#observe(record, { includeMetadata: false, deliver: false });
-			const latest = this.#observations.get(record.agentId);
-			this.#assertCurrent(record);
-			if (run.settled || this.#programRuns.get(record.agentId) !== run || run.epoch !== this.#executionEpoch(record.agentId)) throw codedError('STALE_PROGRAM', 'Successor lost execution authority');
-			if (latest?.goalRevision !== record.goalRevision || (!reuse && (facts.freshness.fresh !== true || latest.eventSequence <= before))) throw codedError('FRESH_OBSERVATION_REQUIRED', 'Successor needs a new authoritative sample after predecessor completion');
-			if (run.handoffInvalidated || !sameProgramWorld(latest.observation, successor.world)) throw codedError('SUCCESSOR_CONTEXT_CHANGED', 'Successor world or live player changed');
-			if ((latest.observation.continuity?.rememberedSections?.length ?? 0) > 0) throw codedError('FRESH_OBSERVATION_REQUIRED', 'Successor prerequisites cannot use remembered sections');
-			// Use the raw authoritative snapshot, never decorated remembered facts.
-			if (!evaluateProgramPrecondition(successor.precondition, { observation: latest.observation, parameters: successor.request.tool.parameters })) throw codedError('SUCCESSOR_PRECONDITION_FALSE', 'The agent-authored successor prerequisite is not true');
-			run.handoff = null;
-			const execution = this.#executeProgram(successor.request, record, run);
-			this.#programEvent(run, { event: 'program_handoff_started', predecessorProgramId: previous.programId, queueId: successor.queueId,
-				...(previous.endedWithFailures > 0 ? { predecessorActionsFailed: previous.endedWithFailures } : {}), status: this.#programStatus(record, run.programId) });
-			return await execution;
-		} catch (error) {
-			if (run.handoff != null) {
-				// Cancellation may have released this reservation while sampling. A late
-				// callback must not wake the planner over a replacement program.
-				if (run.settled || this.#programRuns.get(record.agentId) !== run || run.epoch !== this.#executionEpoch(record.agentId)) return { state: 'CANCELLED', reasonCode: 'STALE_PROGRAM' };
-				run.detached = false; // One rejection event, rather than a duplicate terminal wake.
-				const result = { state: 'YIELDED', reasonCode: error?.code ?? 'SUCCESSOR_PRECONDITION_FAILED', queueId: successor.queueId, predecessorProgramId: previous.programId };
-				this.#settleProgram(record.agentId, run, result);
-				this.#programEvent(run, { event: 'program_handoff_rejected', result });
-				return result;
-			}
-			throw error;
-		}
-	}
-
-	/**
-	 * A wait while the model's own program runs, as a player watches their routine: the program keeps the body,
-	 * and the wait returns at its duration or as soon as the program ends, asks for a decision or danger interrupts.
-	 */
-	async #waitOnProgram(record, durationMs) {
-		const run = this.#programRuns.get(record.agentId);
-		if (run?.goalRevision !== record.goalRevision) throw codedError('NATIVE_PROGRAM_IN_PROGRESS', 'A model-authored program owns this player');
-		const startedAt = performance.now();
-		const waited = (reasonCode, extra = {}) => {
-			const program = this.#programStatus(record, run.programId);
-			if (this.#programRuns.get(record.agentId) !== run && this.#unreportedProgramEnds.get(record.agentId)?.programId === run.programId) this.#unreportedProgramEnds.delete(record.agentId);
-			return { state: 'SUCCEEDED', reasonCode, waitedMs: Math.round(performance.now() - startedAt), ...extra, program };
-		};
-		if (this.#programStatus(record, run.programId).decision != null) return waited('PROGRAM_DECISION_PENDING');
-		let wake;
-		const woken = new Promise((resolve) => { wake = resolve; });
-		const waits = this.#programWaits.get(record.agentId) ?? new Set();
-		waits.add(wake);
-		this.#programWaits.set(record.agentId, waits);
-		let timer;
-		const elapsed = new Promise((resolve) => { timer = this.#clock.setTimeout(resolve, durationMs, 'elapsed'); });
-		try {
-			const reason = await Promise.race([elapsed, woken, run.result.then(() => 'ended', () => 'ended')]);
-			if (reason === 'danger') return waited('WAIT_INTERRUPTED', { interruptedBy: 'danger' });
-			return waited(reason === 'ended' ? 'PROGRAM_ENDED' : reason === 'decision' ? 'PROGRAM_DECISION' : 'WAIT_ELAPSED');
-		} finally {
-			this.#clock.clearTimeout(timer);
-			waits.delete(wake);
-			if (waits.size === 0 && this.#programWaits.get(record.agentId) === waits) this.#programWaits.delete(record.agentId);
-		}
-	}
-
-	/**
-	 * The next body call after program_planning_due: the model prepared it while the program finished, so it starts the
-	 * moment the program ends naturally instead of being rejected and re-decided. Any other ending (failure, decision,
-	 * danger, deadline, cancellation) returns the predecessor's status and leaves the call unstarted for a new decision.
-	 */
-	async #awaitProgramTail(record, run) {
-		const startedAt = performance.now();
-		let wake;
-		const woken = new Promise((resolve) => { wake = resolve; });
-		const waits = this.#programWaits.get(record.agentId) ?? new Set();
-		waits.add(wake);
-		this.#programWaits.set(record.agentId, waits);
-		let reason;
-		run.tailCallWaiting = true;
-		try {
-			reason = await Promise.race([woken, run.result.then(() => 'ended', () => 'ended')]);
-		} finally {
-			run.tailCallWaiting = false;
-			waits.delete(wake);
-			if (waits.size === 0 && this.#programWaits.get(record.agentId) === waits) this.#programWaits.delete(record.agentId);
-		}
-		const waitedMs = Math.round(performance.now() - startedAt);
-		this.#assertCurrent(record);
-		const ended = reason === 'ended' || this.#programRuns.get(record.agentId) !== run;
-		const outcome = ended ? this.#programResults.get(record.agentId) : null;
-		const natural = ended && outcome?.programId === run.programId && endedNaturally(outcome) && !this.#programRuns.has(record.agentId);
-		this.#trace('native_program_tail_call', { agentId: record.agentId, goalRevision: run.goalRevision, programId: run.programId, waitedMs, started: natural,
-			reason: natural ? 'PROGRAM_EXHAUSTED' : ended ? (outcome?.reasonCode ?? 'PROGRAM_ENDED') : reason === 'danger' ? 'DANGER' : 'PROGRAM_DECISION' });
-		if (natural) {
-			if (this.#unreportedProgramEnds.get(record.agentId)?.programId === run.programId) this.#unreportedProgramEnds.delete(record.agentId);
-			return { started: true, predecessor: { programId: run.programId, state: outcome.state, reasonCode: outcome.reasonCode, actions: outcome.actions ?? 0,
-				actionsFailed: outcome.actionsFailed ?? 0, waitedMs, ...(outcome.failure === undefined ? {} : { failure: outcome.failure }) } };
-		}
-		return { started: false, result: { state: 'NOT_STARTED', reasonCode: ended ? 'PREDECESSOR_DID_NOT_EXHAUST' : reason === 'danger' ? 'WAIT_INTERRUPTED' : 'PROGRAM_DECISION_PENDING',
-			waitedMs, executed: false, program: this.#programStatus(record, run.programId) } };
-	}
-
-	#wakeProgramWaits(agentId, reason) {
-		for (const wake of this.#programWaits.get(agentId) ?? []) wake(reason);
-	}
-
-	#programEvent(run, event) {
-		const latest = this.#observations.get(run.record.agentId);
-		if (this.#executionEpoch(run.record.agentId) !== run.epoch || latest?.goalRevision !== run.goalRevision) return;
-		try {
-			Promise.resolve(this.#onProgramEvent(run.record, { ...event, programId: run.programId, goalRevision: run.goalRevision,
-				observation: structuredClone(latest.observation), eventSequence: latest.eventSequence })).catch(error => this.#trace('program_notification_failed', { code: error?.code ?? 'PROGRAM_NOTIFICATION_FAILED' }));
-		} catch (error) { this.#trace('program_notification_failed', { code: error?.code ?? 'PROGRAM_NOTIFICATION_FAILED' }); }
-	}
-
-	#programStatus(record, programId, options = { deliverWarnings: true }) {
-		this.#assertCurrent(record);
-		const run = this.#programRuns.get(record.agentId);
-		if (run?.goalRevision === record.goalRevision && (programId === undefined || programId === run.programId)) {
-			const status = { programId: run.programId, goalRevision: run.goalRevision, state: run.state,
-				deadlineEpochMs: run.deadlineEpochMs, maxActions: run.request.tool.maxActions ?? 64,
-				action: this.#actionStatus(record), ...this.#programExecutor.status?.(record, { pausedAction: this.#dangerActionHoldsPausedProgram(record), ...options }),
-				...(run.pendingSuccessor == null ? {} : { pendingSuccessor: successorSummary(run.pendingSuccessor) }),
-				...(run.standingOrder === undefined ? {} : { standingOrder: { ...run.standingOrder, ...(run.guardEpisode === undefined ? {} : guardEpisodeFacts(run.guardEpisode)) } }) };
-			return status;
-		}
-		const result = this.#programResults.get(record.agentId);
-		if (result?.goalRevision === record.goalRevision && (programId === undefined || programId === result.programId)) return structuredClone(result);
-		return { state: programId === undefined ? 'IDLE' : 'UNKNOWN_PROGRAM', goalRevision: record.goalRevision, ...(programId === undefined ? {} : { programId }) };
-	}
-
-	async expireProgram(record, programId) {
-		const run = this.#programRuns.get(record.agentId);
-		if (run?.goalRevision !== record.goalRevision || run.programId !== programId || run.epoch !== this.#executionEpoch(record.agentId)) return null;
-		run.pendingSuccessor = null;
-		run.queueAdmission = (run.queueAdmission ?? 0) + 1;
-		if (run.state === 'PREPARING') {
-			this.#settleProgram(record.agentId, run, { state: 'TIMED_OUT', reasonCode: 'PROGRAM_DEADLINE' });
-		} else if (typeof this.#programExecutor.expire === 'function') {
-			await this.#programExecutor.expire(record, programId);
-		} else {
-			await this.#programExecutor.cancel(record.agentId, 'PROGRAM_DEADLINE');
-		}
-		return run.result;
-	}
-
-	async #cancelProgram(record, tool) {
-		this.#assertCurrent(record);
-		const run = this.#programRuns.get(record.agentId);
-		const rejected = this.#operationRejection(record, tool);
-		if (rejected !== null) throw codedError(rejected.code, rejected.message);
-		const preparing = run.state === 'PREPARING';
-		run.pendingSuccessor = null;
-		run.state = 'CANCELLING';
-		if (preparing) this.#settleProgram(record.agentId, run, { state: 'CANCELLED', reasonCode: 'MODEL_CANCELLED' });
-		else await this.#programExecutor.cancel(record.agentId, 'MODEL_CANCELLED');
-		return run.result;
-	}
-
-	async #executeProgram(request, record, run) {
-		const { epoch } = run;
-		let source = request.tool.source;
-		if (request.tool.noteKey !== undefined) {
-			run.noteLookupWorld = { worldId: this.#worldId(record), dimension: this.#observations.get(record.agentId)?.observation.world?.dimension };
-			source = (await this.#findProgramNote(request, record, request.tool.noteKey, () => {
-				this.#assertCurrent(record);
-				if (run.settled || run.noteLookupInvalidated || epoch !== this.#executionEpoch(record.agentId) || this.#programRuns.get(record.agentId) !== run) throw codedError('NATIVE_PROGRAM_CANCELLED', 'Saved program lookup outlived its execution authority');
-			})).text;
-			run.noteLookupWorld = null;
-		}
-		this.#assertCurrent(record);
-		if (run.settled || run.noteLookupInvalidated || epoch !== this.#executionEpoch(record.agentId) || this.#programRuns.get(record.agentId) !== run) throw codedError('NATIVE_PROGRAM_CANCELLED', 'Saved program lookup outlived its execution authority');
-		if (this.#actions.has(record.agentId) || this.#completions.has(record.agentId)) throw codedError('NATIVE_ACTION_IN_PROGRESS', 'An action or completion verification already owns this player');
-		const latest = this.#observations.get(record.agentId);
-		if (latest?.goalRevision !== record.goalRevision) throw codedError('CURRENT_OBSERVATION_REQUIRED', 'A current player observation is required before running a program');
-		run.state = 'RUNNING';
-		run.startedAtMs = Date.now();
-		// On the executor's clock, so the reported deadline is the one that ends the program.
-		run.deadlineEpochMs = (this.#executorOnGameClock ? this.#clock.now() : run.startedAtMs) + (request.tool.timeoutMs ?? 30_000);
-		this.#trace('native_program_started', { agentId: record.agentId, goalRevision: run.goalRevision, programId: run.programId,
-			origin: request.tool.noteKey === undefined ? 'source' : 'note', background: request.tool.background === true,
-			...(run.handoff == null ? {} : { successor: true }), ...programSourceSummary(source),
-			maxActions: request.tool.maxActions ?? 64, timeoutMs: request.tool.timeoutMs ?? 30_000 });
-		// Measured model latency sets the lead; the executor requires two seconds of overlap when it is unavailable.
-		let planningLeadMs;
-		try {
-			const measured = this.#planningLeadTime(record);
-			if (Number.isFinite(measured) && measured > 0) planningLeadMs = Math.ceil(measured);
-		} catch { /* Telemetry must not prevent authorised work. */ }
-		// The executor samples right after each action returns; that one sample may use
-		// the server's post-result publication. Later interval samples still request.
-		let lastActionResult = null;
-		return await this.#programExecutor.run(record, { source, parameters: request.tool.parameters, expectedDurationMs: request.tool.expectedDurationMs, programId: run.programId, maxActions: request.tool.maxActions, timeoutMs: request.tool.timeoutMs, observationIntervalMs: request.tool.observationIntervalMs, planningLeadMs, provenance: nativeMemoryProvenance(request, record) }, {
-			onPlanningDue: (_status, { planningLeadMs, basis } = {}) => {
-				if (this.#programRuns.get(record.agentId) !== run || this.#executionEpoch(record.agentId) !== run.epoch) return;
-				// With no planner measurement, foreground callers still await their result;
-				// the final-action hint is for an already detached body.
-				if (planningLeadMs == null && request.tool.background !== true) return;
-				const status = { ...this.#programStatus(record, run.programId), planningLeadMs, planningBasis: basis };
-				if (run.pendingSuccessor != null || !this.canPrepareProgram(record, run.programId, status.programVersion)) return;
-				const wasDetached = run.detached;
-				run.detached = true;
-				run.planningNoticed = true;
-				run.detach({ ...status, advisory: 'program_planning_due', next: PLANNING_TAIL_NOTE });
-				this.#trace('native_program_planning_due', { agentId: record.agentId, goalRevision: run.goalRevision,
-					programId: run.programId, programVersion: status.programVersion, planningLeadMs, planningBasis: basis, timing: status.timing });
-				if (wasDetached) this.#programEvent(run, { event: 'program_planning_due', status, priority: 'ordinary' });
-			},
-			onDecision: (_status, { priority } = {}) => {
-				if (this.#programRuns.get(record.agentId) !== run || this.#executionEpoch(record.agentId) !== run.epoch) return;
-				const status = this.#programStatus(record, run.programId);
-				const deliver = (current) => {
-					// The authored attention policy suspended the body: say which trigger paused it, once per decision.
-					if (current.engineState === 'SUSPENDED' && current.decision?.decisionId !== run.pausedDecisionId) {
-						run.pausedDecisionId = current.decision?.decisionId;
-						this.#trace('native_program_paused', { agentId: record.agentId, goalRevision: run.goalRevision, programId: run.programId,
-							programVersion: current.programVersion, trigger: current.decision?.trigger ?? null, priority: priority ?? current.decision?.priority ?? null });
-					}
-					const wasDetached = run.detached;
-					run.detached = true;
-					run.detach(current);
-					this.#wakeProgramWaits(record.agentId, 'decision');
-					if (wasDetached) this.#programEvent(run, { event: 'program_attention', status: current, priority });
-					this.#reconsiderStandingOrders(record);
-				};
-				// An order whose own source declared continue_and_notify for this kind of attention keeps running as authored;
-				// holding its end for that notice would leave the body idle after the reflex. Its program_ended result reports
-				// it. A guard needing a new model decision ends its handler and frees the slot for the next firing.
-				if (standingOrderContinues(run, status)) {
-					const { decisionId, eventSequence } = status.decision;
-					queueMicrotask(() => {
-						if (this.#programRuns.get(record.agentId) !== run || this.#executionEpoch(record.agentId) !== run.epoch) return;
-						try {
-							this.#programExecutor.respond(record, { programId: run.programId, goalRevision: run.goalRevision, decisionId, eventSequence, directive: 'continue' }, { authoredPolicy: true });
-							run.standingOrder.continuedAttention = (run.standingOrder.continuedAttention ?? 0) + 1;
-						} catch (error) {
-							this.#trace('standing_order_continue_failed', { agentId: record.agentId, programId: run.programId, reasonCode: error?.code ?? 'RESPOND_FAILED' });
-							// A held order run would keep the slot until its deadline and block the next firing (A11 G1: 20 s).
-							// End it; its program_ended result carries the pending decision and receipts.
-							if (this.#programRuns.get(record.agentId) === run) {
-								run.pendingSuccessor = null;
-								run.state = 'CANCELLING';
-								void this.#programExecutor.cancel(record.agentId, 'STANDING_CONTINUE_FAILED');
-							}
-						}
-					});
-					return;
-				}
-				if (run.standingGuard) {
-					queueMicrotask(() => {
-						if (this.#programRuns.get(record.agentId) !== run || this.#executionEpoch(record.agentId) !== run.epoch) return;
-						run.state = 'CANCELLING';
-						void this.#programExecutor.cancel(record.agentId, 'STANDING_DECISION_REQUIRED');
-					});
-					return;
-				}
-				deliver(status);
-			},
-			observation: structuredClone(latest.observation), eventSequence: latest.eventSequence,
-			executeAction: async (command) => {
-				if (this.#programRuns.get(record.agentId) !== run || this.#executionEpoch(record.agentId) !== run.epoch) throw codedError('NATIVE_PROGRAM_CANCELLED', 'Program no longer has execution authority');
-				run.postResultSample = undefined;
-				run.lastActionResult = null;
-				const result = await this.#executeAction(request, record, { kind: 'action', actionType: command.action.type, arguments: command.action.arguments }, null, true, command, null,
-					{ issuer: request.issuer ?? 'program' });
-				if (run.standingGuard) this.#standing.recordGuardAction(run.guardOrder, command.action.type, result);
-				lastActionResult = result;
-				run.lastActionResult = result;
-				const receipt = this.#receipts.get(record.agentId)?.findLast((entry) => entry.engineActionId === command.actionId);
-				const breakOutcome = this.#breakOutcomes.get(result);
-				return { ...result, ...(receipt === undefined ? {} : { actionId: receipt.actionId }), ...(breakOutcome === undefined ? {} : { breakOutcome: structuredClone(breakOutcome) }) };
-			},
-			cancelAction: (commandId) => {
-				const active = this.#actions.get(record.agentId);
-				if (active?.engineActionId !== commandId) return { state: 'NO_MATCHING_ACTION' };
-				if (active.cancelling) return active.result;
-				return this.#cancelAction(record, { actionId: active.actionId, goalRevision: active.goalRevision }, { invalidateProgram: false });
-			},
-			inspect: async (query) => {
-				const tool = normalizeMinecraftToolCall('inspect', query);
-				return withAdjustments({ state: 'SUCCEEDED', reasonCode: 'INSPECTED', ...await this.#inspect(tool, record) }, toolAdjustments(tool));
-			},
-			refreshObservation: async () => {
-				const afterResult = lastActionResult;
-				lastActionResult = null;
-				const facts = await this.#observe(record, { includeMetadata: false, afterResult, lean: true });
-				if (facts.freshness.fresh !== true) throw codedError('FRESH_OBSERVATION_REQUIRED', 'Program continuation needs a new authoritative player observation');
-				const snapshot = this.#observations.get(record.agentId);
-				const pending = this.#postResultSamples.get(record.agentId);
-				if (afterResult !== null && afterResult === run.lastActionResult && pending?.result === afterResult
-					&& snapshot?.goalRevision === record.goalRevision && snapshot.eventSequence === facts.eventSequence
-					&& snapshot.eventSequence > pending.eventSequence && this.#executionEpoch(record.agentId) === run.epoch
-					&& this.#programRuns.get(record.agentId) === run) run.postResultSample = { result: afterResult, snapshot };
-				return { observation: facts.observation, eventSequence: facts.eventSequence };
-			},
-			memoryOperation: (operation) => this.#programMemory(request, record, operation),
-			onLeaseCredit: (ms) => this.#creditUrgentHold(record, run, ms),
-		});
-	}
-
-	async #findProgramNote(request, record, key, assertAuthority) {
-		const worldId = this.#worldId(record);
-		const check = () => {
-			assertAuthority();
-			if (this.#worldId(record) !== worldId) throw codedError('NATIVE_PROGRAM_CANCELLED', 'Saved program lookup outlived its world');
-		};
-		let page;
-		try {
-			// Query-shaped arguments let older injected memory adapters return their
-			// first page without a second read. find_note treats text as an exact key.
-			page = await this.#programMemory(request, record, { operation: 'find_note', arguments: { kind: 'notes', text: key, offset: 0, limit: 64 } });
-		} catch (error) {
-			check();
-			if (error?.code !== 'INVALID_MEMORY_OPERATION') throw error;
-		}
-		check();
-		const matches = note => note?.key === key && (note.worldId === undefined || note.worldId === worldId);
-		let note;
-		if (page != null && Object.hasOwn(page, 'note')) note = matches(page.note) ? page.note : null;
-		else {
-			let offset = 0;
-			for (;;) {
-				if (page === undefined) page = await this.#programMemory(request, record, { operation: 'query', arguments: { kind: 'notes', text: key, offset, limit: 64 } });
-				check();
-				note = page?.entries?.find(matches);
-				if (note || !Number.isSafeInteger(page?.nextOffset) || page.nextOffset <= offset) break;
-				offset = page.nextOffset;
-				page = undefined;
-			}
-		}
-		if (!note) throw codedError('PROGRAM_NOTE_NOT_FOUND', 'No saved program exists at that exact notebook key');
-		return note;
-	}
-
-	async #programMemory(request, record, operation) {
-		if (this.#memoryOperation !== null) return this.#memoryOperation(record, operation);
-		if (this.#notebook === null) throw codedError('MEMORY_UNAVAILABLE', 'Durable agent memory is unavailable');
-		const worldId = this.#worldId(record);
-		if (worldId === null) throw codedError('WORLD_ID_REQUIRED', 'A current observed world identity is required for durable memory');
-		if (operation.operation === 'find_note' && typeof this.#notebook.findNote === 'function') {
-			return { state: 'SUCCEEDED', reasonCode: 'NOTE_LOOKED_UP', note: await this.#notebook.findNote(record.agentId, { worldId, key: operation.arguments.text }) };
-		}
-		const tool = normalizeMinecraftToolCall(operation.operation === 'write' ? 'notebook' : 'queryMemory', operation.arguments);
-		if (tool.kind === 'notebook') return { state: 'SUCCEEDED', reasonCode: 'NOTE_WRITTEN', note: await this.#notebook.writeNote(record.agentId, { worldId, key: tool.key, text: tool.text, goalRevision: record.goalRevision, provenance: operation.provenance ?? nativeMemoryProvenance(request, record) }) };
-		return { state: 'SUCCEEDED', reasonCode: 'MEMORY_QUERIED', ...await this.#notebook.query(record.agentId, { worldId, kind: tool.memoryKind, offset: tool.offset, limit: tool.limit, ...(tool.text === undefined ? {} : { text: tool.text }) }) };
-	}
-
 	async #inspect(tool, record, { withSearch = true } = {}) {
 		if (this.#inspectObservation === null) throw codedError('INSPECTION_UNAVAILABLE', 'Focused server inspection is unavailable; observe returns its explicit coverage limits');
 		const epoch = this.#executionEpoch(record.agentId);
@@ -2738,10 +1753,10 @@ export class NativeToolRuntime {
 	#retainReceipt(record, active, result) {
 		const existing = this.#receipts.get(record.agentId)?.findLast((entry) => entry.actionId === active.actionId);
 		if (existing?.source === 'server_action_result' && result.source !== 'server_action_result') return existing;
-		const receipt = { actionId: active.actionId, goalRevision: active.goalRevision, actionType: active.actionType, ...(active.engineActionId === undefined ? {} : { engineActionId: active.engineActionId }), ...result };
+		const receipt = { actionId: active.actionId, goalRevision: active.goalRevision, actionType: active.actionType, ...result };
 		if (result.state === 'UNKNOWN') this.#receiptRequests.set(receipt, {
 			arguments: structuredClone(active.arguments), startPosition: structuredClone(active.startPosition),
-			fromProgram: active.fromProgram, inSequence: active.inSequence,
+			inSequence: active.inSequence,
 		});
 		const receipts = (this.#receipts.get(record.agentId) ?? []).filter((entry) => entry.actionId !== active.actionId);
 		receipts.push(receipt);
@@ -2761,15 +1776,6 @@ export class NativeToolRuntime {
 		return this.#journal(typeof this.#notebook?.recordNotSent === 'function' ? 'recordNotSent' : 'recordUnknown', agentId, active, { reasonCode });
 	}
 
-	#actionCancellationEpoch(record, active) {
-		const epoch = this.#executionEpoch(record.agentId);
-		const run = this.#programRuns.get(record.agentId);
-		// A borrowed action preserves only its still-live program, not its historical ownership flag.
-		const preservesProgram = active?.pausedProgram === true && active.goalRevision === record.goalRevision
-			&& run?.goalRevision === record.goalRevision && !run.settled && run.epoch === epoch;
-		return preservesProgram ? epoch : epoch + 1;
-	}
-
 	/** Wall breaker rods: the model's own cancel or replace of a blaze spawner hold is confirmed by repeating it (spawner-hold.mjs). */
 	#holdCancelGate(record, tool) {
 		const active = this.#actions.get(record.agentId);
@@ -2787,7 +1793,7 @@ export class NativeToolRuntime {
 		}
 	}
 
-	async #cancelAction(record, tool, { invalidateProgram = true, blockingRun = null, beforeCancel = null, by = null } = {}) {
+	async #cancelAction(record, tool, { newEpoch = true, blockingRun = null, beforeCancel = null, by = null } = {}) {
 		const actionMap = [this.#actions, this.#communications].find((actions) => actions.get(record.agentId)?.actionId === tool.actionId);
 		const active = actionMap?.get(record.agentId);
 		const rejected = this.#operationRejection(record, { ...tool, kind: 'cancel_action' });
@@ -2799,14 +1805,8 @@ export class NativeToolRuntime {
 		active.cancelling = true;
 		active.cancellationUncertain = false;
 		// cancelAction and replaceAction both end what the model was waiting on; wakes held for it are released.
-		if (active.engineActionId === undefined) {
-			try { this.#onModelActionCancelled(record); } catch { /* the hook only releases held wakes */ }
-		}
-		const cancellationEpoch = this.#actionCancellationEpoch(record, active);
-		if (invalidateProgram && cancellationEpoch !== this.#executionEpoch(record.agentId)) {
-			this.#executionEpochs.set(record.agentId, cancellationEpoch);
-			if (this.#programRuns.has(record.agentId)) Promise.resolve(this.#programExecutor.cancel(record.agentId, 'MODEL_CANCELLED')).catch((error) => this.#trace('native_program_cancel_failed', { agentId: record.agentId, reasonCode: error?.code ?? 'PROGRAM_CANCEL_FAILED' }));
-		}
+		try { this.#onModelActionCancelled(record); } catch { /* the hook only releases held wakes */ }
+		if (newEpoch) this.#executionEpochs.set(record.agentId, this.#executionEpoch(record.agentId) + 1);
 		if (!active.dispatched) {
 			active.cancelledBeforeDispatch = true;
 			actionMap.delete(record.agentId);
@@ -3383,7 +2383,7 @@ export class NativeToolRuntime {
 						if (seen === null) continue;
 						const active = this.#actions.get(agentId);
 						if (active !== undefined && active.goalRevision === record.goalRevision) {
-							try { await this.#cancelAction(record, { actionId: active.actionId, goalRevision: record.goalRevision }, { invalidateProgram: false, blockingRun }); } catch { /* it ended on its own */ }
+							try { await this.#cancelAction(record, { actionId: active.actionId, goalRevision: record.goalRevision }, { newEpoch: false, blockingRun }); } catch { /* it ended on its own */ }
 						}
 						return;
 					}
@@ -3479,7 +2479,7 @@ export class NativeToolRuntime {
 				hasPostActionFacts ||= index > 0 && action.actionType === 'use_item' || this.#needsPostActionFacts(record, action);
 				blockingRun.sequence = { runningStep: index + 1, completedSteps: results.length, remainingSteps: request.tool.actions.length - index - 1 };
 				// The first step is the model's own choice (its response); later steps carry out the plan it already made.
-				lastResult = await this.#executeAction(request, record, { kind: 'action', ...action }, index, true, null, finishToken, index === 0 ? { issuer: 'model' } : undefined);
+				lastResult = await this.#executeAction(request, record, { kind: 'action', ...action }, index, true, finishToken, index === 0 ? { issuer: 'model' } : undefined);
 				if (lastResult.state === 'RUNNING') return { ...lastResult,
 					sequence: blockingRun.sequence, ...(results.length === 0 ? {} : { results }) };
 				results.push({ actionType: action.actionType, ...lastResult });
@@ -3541,13 +2541,13 @@ export class NativeToolRuntime {
 		return planCountDefault(tool, { needs, entities });
 	}
 
-	async #executeAction(request, record, tool, sequenceIndex = null, waitForCompletion = true, programCommand = null, sequenceFinishToken = null, { pausedProgram = false, issued = null, issuer = null } = {}) {
-		// All native routes, including replacement and authored programs, meet here.
+	async #executeAction(request, record, tool, sequenceIndex = null, waitForCompletion = true, sequenceFinishToken = null, { issued = null, issuer = null } = {}) {
+		// All native routes, including replacement, meet here.
 		tool = constrainNavigationAction(tool, record.currentGoalSpec);
 		// A fight the model called directly on a mob whose drop its plan counts runs to that count (plan-count.mjs).
 		let planCount = null;
 		if (PLAN_COUNT_ACTIONS.has(tool.actionType)) {
-			const counted = this.#planCounted(tool, record, sequenceIndex === null && programCommand === null);
+			const counted = this.#planCounted(tool, record, sequenceIndex === null);
 			tool = counted.tool;
 			planCount = counted.note ?? null;
 			if (planCount !== null && waitForCompletion) {
@@ -3556,7 +2556,7 @@ export class NativeToolRuntime {
 			}
 		}
 		// Classified before dispatch: eating the last food removes the evidence that it was food.
-		const sampleAfter = sequenceIndex === null && programCommand === null && this.#needsPostActionFacts(record, tool);
+		const sampleAfter = sequenceIndex === null && this.#needsPostActionFacts(record, tool);
 		const communication = tool.actionType === 'chat';
 		const actionMap = communication ? this.#communications : this.#actions;
 		const finishReservation = this.#sequenceFinishReservations.get(record.agentId);
@@ -3575,7 +2575,7 @@ export class NativeToolRuntime {
 		const ordinal = ++this.#sequence;
 		const identity = `${this.#sessionId}:${ordinal}:${safeSegment(record.agentId).slice(0, 32)}:${record.goalRevision}`;
 		// The envelope and authorship must identify the same trace at the wire boundary.
-		const traceId = validateTraceId(programCommand?.provenance.traceId ?? `native-${identity.replaceAll(':', '-')}`);
+		const traceId = validateTraceId(`native-${identity.replaceAll(':', '-')}`);
 		const actionId = `native:${identity}`;
 		// Callers that must report this exact action (replacements) read its ID here, not from later receipts.
 		if (issued !== null) issued.actionId = actionId;
@@ -3604,12 +2604,8 @@ export class NativeToolRuntime {
 				eventSequence,
 			},
 		};
-		// Explicit issuer for audits (C17): never inferred from the programId prefix, which programs and legs share.
-		const commandIssuer = issuer ?? (programCommand !== null ? 'program' : sequenceIndex !== null ? 'skill_leg' : 'model');
-		if (programCommand !== null) {
-			const provenance = programCommand.provenance;
-			payload.provenance = { provider: provenance.provider, model: provenance.model ?? provenance.modelIdentity, reasoningEffort: provenance.reasoningEffort, serviceTier: provenance.serviceTier, traceId: provenance.traceId, programId: provenance.programId, programVersion: provenance.version, sourceStepId: provenance.stepId, eventSequence: inspected?.goalRevision === record.goalRevision ? inspected.eventSequence : provenance.authorizingEventSequence ?? provenance.eventSequence, ...(provenance.watcherId == null ? {} : { watcherId: provenance.watcherId }) };
-		}
+		// Explicit issuer for audits (C17).
+		const commandIssuer = issuer ?? (sequenceIndex !== null ? 'skill_leg' : 'model');
 		payload.provenance.issuer = commandIssuer;
 		let resolveAction;
 		let rejectAction;
@@ -3617,7 +2613,7 @@ export class NativeToolRuntime {
 		result.catch(() => {});
 		const blockingRun = waitForCompletion ? this.#blockingToolRuns.get(record.agentId) ?? null : null;
 		const startedFrom = record.goalRevision === this.#observations.get(record.agentId)?.goalRevision ? observationPosition(this.#observations.get(record.agentId)?.observation) : null;
-		const active = { actionId, goalRevision: record.goalRevision, actionType: tool.actionType, arguments: structuredClone(tool.arguments), from: startedFrom, worldId: this.#worldId(record), dimension: this.#dimension(record), result, resolve: resolveAction, reject: rejectAction, dispatched: false, dispatchPending: true, startPosition: this.#startSample(record, latest), ...(ORE_LEAD_STEPS.has(tool.actionType) && latest?.goalRevision === record.goalRevision ? { startVeins: oreLeadRows(latest.observation) } : {}), ...(programCommand === null ? {} : { engineActionId: programCommand.actionId, fromProgram: true }), ...(sequenceIndex === null ? {} : { inSequence: sequenceIndex + 1 }), ...(waitForCompletion && programCommand === null ? { awaited: true } : {}), ...(pausedProgram ? { pausedProgram: true } : {}) };
+		const active = { actionId, goalRevision: record.goalRevision, actionType: tool.actionType, arguments: structuredClone(tool.arguments), from: startedFrom, worldId: this.#worldId(record), dimension: this.#dimension(record), result, resolve: resolveAction, reject: rejectAction, dispatched: false, dispatchPending: true, startPosition: this.#startSample(record, latest), ...(ORE_LEAD_STEPS.has(tool.actionType) && latest?.goalRevision === record.goalRevision ? { startVeins: oreLeadRows(latest.observation) } : {}), ...(sequenceIndex === null ? {} : { inSequence: sequenceIndex + 1 }), ...(waitForCompletion ? { awaited: true } : {}) };
 		if (blockingRun !== null) {
 			blockingRun.trackAction(result, tool.actionType);
 		}
@@ -3628,7 +2624,7 @@ export class NativeToolRuntime {
 			void result.then(releaseWork, releaseWork);
 		}
 		actionMap.set(record.agentId, active);
-		if (!communication && programCommand === null && sequenceIndex === null) {
+		if (!communication && sequenceIndex === null) {
 			const chain = this.#pendingLegChains.get(record.agentId);
 			if (chain !== undefined && chain.goalRevision === record.goalRevision) {
 				this.#pendingLegChains.delete(record.agentId);
@@ -3717,7 +2713,7 @@ export class NativeToolRuntime {
 			} else outcome = settled.value;
 		}
 		if (planCount !== null && outcome !== null && typeof outcome === 'object') outcome = { ...outcome, countMode: planCount };
-		if (tool.actionType === 'break_block' && blockingRun && programCommand === null && active.dimension === 'minecraft:the_nether') {
+		if (tool.actionType === 'break_block' && blockingRun && active.dimension === 'minecraft:the_nether') {
 			const uuid = manualTableDrop(request.tool, sequenceIndex, outcome);
 			if (uuid) {
 				const reset = () => this.#executionEpoch(record.agentId) !== executionEpoch;
@@ -3744,7 +2740,7 @@ export class NativeToolRuntime {
 			}
 		}
 		// Intermediate turns/moves in an already authored batch need no decision sample.
-		// Sequences sample after their final step; programs still refresh before evaluating code.
+		// Sequences sample after their final step.
 		if (sampleAfter && ['look_at', 'move_to'].includes(tool.actionType) && request.hasQueuedBodyAction?.() === true) {
 			this.#trace('native_tool_post_action_sampled', { agentId: record.agentId, goalRevision: record.goalRevision, traceId, actionId, callId, waitMs: 0, skipped: 'queued_body_action' });
 			return outcome;
@@ -3857,7 +2853,7 @@ export class NativeToolRuntime {
 			durationMs: Math.max(0, Math.round(performance.now() - active.startedAtMs)),
 			...(failed ? { failure: failureFacts({
 				code: reasonCode,
-				...(active.fromProgram || active.inSequence ? { tried: triedText(active.actionType, active.arguments) } : {}),
+				...(active.inSequence ? { tried: triedText(active.actionType, active.arguments) } : {}),
 				changed: failureChange({ executionStarted: payload.executionStarted, physicalAttempted: payload.physicalAttempted,
 					from: active.startPosition?.position, fromAgeMs: active.startPosition?.ageMs, to: observationPosition(observation) }),
 				// A cancellation often arrives without server text; the coordinator knows who stopped it.
@@ -3886,7 +2882,6 @@ export class NativeToolRuntime {
 		if (endedAt !== null && active.actionType !== 'chat') this.#bodyEnds.set(record.agentId, { goalRevision: record.goalRevision, position: endedAt,
 			at: this.#clock.at(observation) ?? this.#clock.now() });
 		this.#retainReceipt(record, active, { ...result, source: 'server_action_result' });
-		if (payload.breakOutcome !== undefined) this.#breakOutcomes.set(result, payload.breakOutcome);
 		// The receipt's cell is in the world and dimension the action was dispatched in, even if the body has moved since.
 		const latest = this.#observations.get(record.agentId)?.observation;
 		const moved = latest !== undefined && (active.worldId != null && latest.world?.worldId !== active.worldId || active.dimension != null && latest.world?.dimension !== active.dimension);
@@ -3916,7 +2911,6 @@ export class NativeToolRuntime {
 				eventSequence: latest?.goalRevision === record.goalRevision ? latest.eventSequence : 0 });
 		}
 		active.resolve(result);
-		this.#reconsiderStandingOrders(record);
 		return true;
 	}
 
@@ -3966,10 +2960,6 @@ export class NativeToolRuntime {
 			this.#failedRequests.delete(agentId);
 			if (netherKitEnabled()) this.#ironTopUps.delete(agentId);
 		}
-		// A new goal revision retires authored intent; death/respawn keep the same goal and its policies.
-		if (/^goal_(?!dead$|respawn$)/.test(String(reason))) this.#standing.clearGuards(agentId);
-		// Orders keep their source and remaining time, but their condition starts afresh in the next body.
-		this.#standing.rearm(agentId);
 		// A disposed body tool may still be unwinding an observation or metadata
 		// read. Remove its interruption slot now so a newer lifecycle can own it;
 		// the old call's finally block is identity-checked and cannot clear the new one.
@@ -3984,16 +2974,9 @@ export class NativeToolRuntime {
 		if (chain !== undefined) chain.stopped = true;
 		this.#legChains.delete(agentId);
 		this.#pendingLegChains.delete(agentId);
-		const program = this.#programRuns.get(agentId);
-		program?.releaseWork();
-		if (program?.state === 'PREPARING') this.#settleProgram(agentId, program, { state: 'CANCELLED', reasonCode: 'NATIVE_PROGRAM_CANCELLED' }, codedError('NATIVE_PROGRAM_CANCELLED', 'Program preparation outlived its lifecycle'));
-		this.#programRuns.delete(agentId);
-		this.#programResults.delete(agentId);
 		this.#sweeps.delete(agentId);
-		Promise.resolve(this.#programExecutor.cancel(agentId, reason)).catch((error) => this.#trace('native_program_cancel_failed', { agentId, reasonCode: error?.code ?? 'PROGRAM_CANCEL_FAILED' }));
 		// Physical authority is released before waiting on persistence below.
 		if (FORGET_REASONS.test(String(reason))) {
-			this.#standing.clear(agentId);
 			this.#reflexes.clear(agentId);
 			this.#recovery.forget(agentId);
 			this.#placedWorkstations.clear(agentId);
@@ -4067,7 +3050,6 @@ export class NativeToolRuntime {
 			...this.#actions.keys(),
 			...this.#communications.keys(),
 			...this.#completions.keys(),
-			...this.#programRuns.keys(),
 			...this.#sweeps.keys(),
 			...this.#sequenceFinishReservations.keys(),
 			...this.#lastLive.keys(),
@@ -4162,25 +3144,12 @@ function matchingPositionRadius(predicate, args) {
 	return bounds.length === 0 ? undefined : Math.min(...bounds);
 }
 
-/** True only for attention the order's own source declared continue_and_notify for, on a running (not paused) order. */
-function standingOrderContinues(run, status) {
-	const decision = status?.decision;
-	if (run.standingOrder === undefined || run.standingPolicy === undefined || decision == null || status.engineState !== 'ACTIVE') return false;
-	if (decision.actionFailure !== undefined || decision.trigger === 'defensive_handler_completed' || CONTEXT_TRIGGERS.has(decision.trigger)) return false;
-	const survival = decision.priority === 'urgent' && SURVIVAL_TRIGGERS.has(decision.trigger);
-	return (survival ? run.standingPolicy.survivalPolicy : run.standingPolicy.unhandledPolicy) === 'continue_and_notify';
-}
-
 function validateRecord(record) {
 	if (record === null || typeof record !== 'object') throw new TypeError('record must be an object');
 	for (const field of ['agentId', 'provider', 'model', 'reasoningEffort']) {
 		if (typeof record[field] !== 'string' || record[field].length === 0) throw new TypeError(`record.${field} must be nonblank`);
 	}
 	if (!Number.isSafeInteger(record.goalRevision) || record.goalRevision < 0) throw new TypeError('record.goalRevision must be a nonnegative safe integer');
-}
-
-function isWaitTool(tool) {
-	return tool?.kind === 'action' && tool.actionType === 'wait' && Number.isSafeInteger(tool.arguments?.durationMs);
 }
 
 function validateRequest(request, record) {
@@ -4269,47 +3238,6 @@ function wrapDegrees(value) {
 	return wrapped === -180 ? 180 : wrapped;
 }
 function actionResultKey(goalRevision, actionId) { return `${goalRevision}:${String(actionId ?? '')}`; }
-function liveProgramWorld(observation) {
-	if (observation?.ready !== true || observation.death != null || observation.status === 'PLAYER_DEAD' || observation.player?.dead === true) return null;
-	const worldId = observation.world?.worldId ?? observation.worldId;
-	const dimension = observation.world?.dimension;
-	if (typeof worldId !== 'string' || worldId.length === 0 || typeof dimension !== 'string' || dimension.length === 0) return null;
-	return { worldId, dimension };
-}
-
-function sameProgramWorld(observation, expected) {
-	const world = liveProgramWorld(observation);
-	return world !== null && world.worldId === expected.worldId && world.dimension === expected.dimension;
-}
-
-function successorSummary(successor) {
-	return { queueId: successor.queueId, afterProgramId: successor.afterProgramId, goalRevision: successor.goalRevision,
-		programVersion: successor.programVersion, state: 'QUEUED', maxActions: successor.request.tool.maxActions ?? 64,
-		timeoutMs: successor.request.tool.timeoutMs ?? 30_000, sourceOrigin: successor.sourceOrigin };
-}
-
-/** Size and a short fingerprint of model-authored source, so traces can tell programs apart without logging them. */
-export function programSourceSummary(source) {
-	if (typeof source !== 'string') return {};
-	return { sourceBytes: Buffer.byteLength(source, 'utf8'), sourceHash: createHash('sha256').update(source).digest('hex').slice(0, 12) };
-}
-
-/** Why a program run ended, in one word a trace reader can count. */
-export function programTermination(outcome) {
-	const reason = outcome?.reasonCode;
-	if (outcome?.state === 'CANCELLED') return 'cancelled';
-	if (outcome?.state === 'TIMED_OUT') return 'timed_out';
-	if (outcome?.state === 'FAILED' || outcome?.state === 'UNKNOWN') return 'failed';
-	if (reason === 'PROGRAM_EXHAUSTED') return 'exhausted';
-	if (reason === 'PROGRAM_FINISH_REQUESTED') return 'finished';
-	if (reason === 'MODEL_PAUSED') return 'paused_by_model';
-	if (reason === 'PROGRAM_CHECKPOINT') return 'checkpoint';
-	if (reason === 'PROGRAM_ACTION_LIMIT') return 'action_limit';
-	if (reason === 'PROGRAM_IDLE') return 'idle';
-	if (reason === 'MODEL_DECISION_REQUIRED') return 'decision_required';
-	return 'yielded';
-}
-
 function withSuccessorId(issued, result) {
 	return result !== null && typeof result === 'object' && typeof result.actionId !== 'string' && typeof issued.actionId === 'string' && TERMINAL_ACTION_STATES.has(result.state)
 		? { actionId: issued.actionId, ...result } : result;

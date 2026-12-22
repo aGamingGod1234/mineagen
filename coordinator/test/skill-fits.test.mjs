@@ -111,8 +111,6 @@ test('skill line: plan has-checks and an open Nether entry feed it; it follows g
 	const body = json.slice(json.indexOf('\n') + 1), facts = decodeModelFacts(JSON.parse(body));
 	assert.equal(facts.skillFits, line);
 	assert.ok(body.indexOf('"goalNow"') < body.indexOf('"skillFits"') && body.indexOf('"skillFits"') < body.indexOf('"observation"'));
-	const planning = buildNativeEventInput(r, { event: 'program_planning_due', trigger: 'program_planning_due', observation: nether, skillFits: line });
-	assert.equal(JSON.parse(planning.slice(planning.indexOf('\n') + 1)).skillFits, undefined);
 
 	// Overworld: no obsidian check, but an open Nether entry needs a 10-obsidian frame.
 	const casting = new LiveTaskViews(), c = record();

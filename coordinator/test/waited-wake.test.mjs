@@ -89,12 +89,11 @@ test('a tool that broke is told once, with an order result only if the bot has m
 	}
 });
 
-test('a finished program or job is told by the wake alone, not again as history', () => {
+test('a finished job is told by the wake alone, not again as history', () => {
 	const last = result('same', 'FAILED', 'NO_PATH');
-	for (const event of ['program_ended', 'skill_job_ended']) {
-		const request = { trigger: event, nativeEvent: { event, result: { state: 'FAILED' }, observation: { player: { x: 0 }, lastResult: last } } };
-		assert.deepEqual(waitedWakeEvents(request, last), []);
-		const [entry, ...more] = waitedWakeEvents(request, undefined);
-		assert.deepEqual([entry.event, entry.observation, more], ['observation', { lastResult: last }, []]);
-	}
+	const event = 'skill_job_ended';
+	const request = { trigger: event, nativeEvent: { event, result: { state: 'FAILED' }, observation: { player: { x: 0 }, lastResult: last } } };
+	assert.deepEqual(waitedWakeEvents(request, last), []);
+	const [entry, ...more] = waitedWakeEvents(request, undefined);
+	assert.deepEqual([entry.event, entry.observation, more], ['observation', { lastResult: last }, []]);
 });

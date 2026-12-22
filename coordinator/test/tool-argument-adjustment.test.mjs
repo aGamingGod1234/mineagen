@@ -62,12 +62,6 @@ test('overlong finish summaries are cut', () => {
 	reject('finish', { summary: '   ' });
 });
 
-test('harmless extras are ignored with a note', () => {
-	const queued = normalizeMinecraftToolCall('queueProgram', { afterProgramId: 'p1', goalRevision: 1, programVersion: 1, precondition: 'true', source: 'wait(100)', background: true });
-	assert.equal(queued.background, undefined);
-	assert.match(toolAdjustments(queued).background, /background/);
-});
-
 test('arguments that choose a physical target or meaning are still rejected', () => {
 	reject('inspect', { section: 'item', slot: 300 });
 	reject('inspect', { section: 'block', x: 1e9, y: 64, z: 0 });
@@ -77,8 +71,6 @@ test('arguments that choose a physical target or meaning are still rejected', ()
 	reject('moveTo', { x: 1e9, y: 64, z: 0 });
 	reject('mine', { x: 1, y: 64, z: 2, expectedBlockId: 'minecraft:stone', unknown: true });
 	reject('wait', { durationMs: 99_999_999 });
-	reject('runProgram', { source: 'wait(1)', planner: 'another-model' });
-	reject('queueProgram', { afterProgramId: 'p1', goalRevision: 1, programVersion: 1, precondition: 'true', source: 'wait(1)', timeoutMs: -1 });
 	reject('notebook', { key: 'k', text: 'x'.repeat(2049) });
 	reject('takeTask', { request: 'x'.repeat(513) });
 	reject('say', { message: 'x'.repeat(5000) });

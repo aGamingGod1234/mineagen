@@ -37,7 +37,6 @@ test('all supported families use fixed vocabulary and tool names never copy arbi
 	for (const [name, kind, hasPostAction, success, expected] of [
 		['observe', 'observe', false, true, 'observation'], ['sequence', 'sequence', true, true, 'sequence'],
 		['act', 'action', false, true, 'action'], ['startAction', 'start_action', true, true, 'action_post_observation'],
-		...['run_program', 'queue_program', 'cancel_queued_program', 'program_status', 'cancel_program', 'respond_program'].map(kind => ['runProgram', kind, false, true, 'program']),
 		['lookAround', 'lookAround', false, true, 'camera'], ['inspect', 'inspect', false, true, 'inspection'],
 		...['task_memory', 'task_plan', 'notebook', 'query_memory'].map(kind => ['taskMemory', kind, false, true, 'memory']),
 		['capabilities', 'capabilities', false, true, 'other'], ['observe', 'observe', false, false, 'error'],

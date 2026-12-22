@@ -6,9 +6,8 @@ const snapshotKeys = new WeakMap();
 export function protectedNativeWake(request) {
 	const event = request?.nativeEvent;
 	if (event?.mergedEvents?.length > 0) return true;
-	const trigger = event?.trigger ?? event?.status?.decision?.trigger ?? request?.trigger;
+	const trigger = event?.trigger ?? request?.trigger;
 	return request?.priority === 'urgent' || PROTECTED_TRIGGERS.has(trigger)
-		|| event?.event?.startsWith('program_') && event.event !== 'program_planning_due'
 		// A background obtain or find's end or stop (skill-jobs.mjs) carries its result: it is never dropped for a newer wake.
 		|| event?.event?.startsWith('skill_job_')
 		// A retained failure is protected only until a steer carrying it was accepted by the provider.
@@ -19,7 +18,7 @@ function eventsOf(request) {
 	const event = request?.nativeEvent;
 	if (event === undefined) return [];
 	if (event.mergedEvents !== undefined) return event.mergedEvents;
-	const trigger = event.trigger ?? event.status?.decision?.trigger ?? request.trigger;
+	const trigger = event.trigger ?? request.trigger;
 	if (!protectedNativeWake(request)) return [];
 	const metadata = JSON.stringify([trigger, request.dangerSummary]);
 	const cached = snapshots.get(event);
@@ -63,8 +62,8 @@ export function waitedWakeEvents(request, newestResult) {
 			...(observation.observedAtEpochMs === undefined ? {} : { observedAtEpochMs: observation.observedAtEpochMs }),
 			...(ended ? { lastResult: last } : {}), ...(observation.toolBroke === undefined ? {} : { toolBroke: observation.toolBroke }) } }];
 	};
-	const trigger = own.trigger ?? own.status?.decision?.trigger ?? request.trigger;
-	// A finished program or job is told by the wake itself, so only its sample is history. A queue's events stand for themselves.
+	const trigger = own.trigger ?? request.trigger;
+	// A finished job is told by the wake itself, so only its sample is history. A queue's events stand for themselves.
 	const ownOnly = own.mergedEvents === undefined;
 	const plain = (event) => event.dangerSummary === undefined && (event.event === 'observation'
 		// Ordinary news is owed only for a failure it carries; without one it was urgent, and keeps its own facts.

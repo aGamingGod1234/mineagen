@@ -94,7 +94,6 @@ test('native measurement reconciles exact presented UTF8 bytes, families and per
 		['wait', { durationMs: 100 }, { state: 'SUCCEEDED', note: 'private-payload 雪🌳' }, 'action'],
 		['wait', { durationMs: 100 }, { state: 'FAILED', postAction: sample() }, 'action_post_observation'],
 		['sequence', { actions: [{ actionType: 'wait', arguments: { durationMs: 100 } }, { actionType: 'wait', arguments: { durationMs: 100 } }] }, { state: 'SUCCEEDED', postAction: sample() }, 'sequence'],
-		['programStatus', {}, { state: 'READY' }, 'program'],
 		['lookAround', { centerYaw: 0, pitch: 0, steps: 2, ticksPerStep: 1 }, { state: 'SUCCEEDED' }, 'camera'],
 		['inspect', { section: 'item', slot: 0 }, { note: 'private-payload' }, 'inspection'],
 		['notebook', { key: 'private-key', text: 'private-argument' }, { state: 'READY' }, 'memory'],

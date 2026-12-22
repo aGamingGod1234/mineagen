@@ -30,7 +30,6 @@ test('who stopped a step, read from its end', () => {
 	assert.equal(stoppedBy({ state: 'FAILED', reasonCode: 'NO_ROUTE' }), null, 'a plain failure is the model\'s to read, not a stop');
 	assert.equal(stoppedBy({ state: 'SUCCEEDED', reasonCode: 'ARRIVED' }), null);
 	assert.equal(stoppedBy({ state: 'CANCELLED', reasonCode: 'CANCELLED', cancelledBy: 'reflex:creeper_flee' }), 'reflex', 'a reflex that took the body');
-	assert.equal(stoppedBy({ state: 'CANCELLED', reasonCode: 'CANCELLED', cancelledBy: 'standing:o1' }), 'standing', 'a standing order that took the body');
 });
 
 test('the same order: one item, or a place within a few blocks', () => {

@@ -80,18 +80,16 @@ test('body, writes, dependent reads and finish retain arrival ordering through d
  h.transport.complete(); assert.equal((await promise).toolCalls, 6);
 });
 
-test('exact program controls bypass pending tools, while invalid cancellation and replacement stay ordered', async t => {
+test('an exact cancel bypasses pending tools, while invalid cancellation and replacement stay ordered', async t => {
  const h = await harness(t); const pending = gate(); const started = [];
  t.after(() => pending.resolve());
  const { promise } = await h.start(async request => { started.push(request.callId); if (request.callId === 'slow') await pending.promise; return { state: 'SUCCEEDED' }; });
  h.transport.call('slow', 'observe'); await flush();
  h.transport.call('invalid', 'cancelAction', { goalRevision: 1 });
- h.transport.call('cancel-program', 'cancelProgram', { programId: 'program', goalRevision: 1 });
- h.transport.call('cancel-queue', 'cancelQueuedProgram', { afterProgramId: 'program', queueId: 'queue', goalRevision: 1 });
- h.transport.call('respond', 'respondProgram', { programId: 'program', goalRevision: 1, decisionId: 'decision', directive: 'continue' });
+ h.transport.call('cancel', 'cancelAction', { actionId: 'exact', goalRevision: 1 });
  h.transport.call('replace', 'replaceAction', { actionId: 'exact', goalRevision: 1, actionType: 'wait', arguments: { durationMs: 1 } });
  await flush();
- assert.deepEqual(started, ['slow', 'cancel-program', 'cancel-queue', 'respond']);
+ assert.deepEqual(started, ['slow', 'cancel']);
  assert.ok(!h.transport.responses.some(row => row.id === 'invalid'));
  pending.resolve(); await flush();
  assert.equal(h.transport.responses.find(row => row.id === 'invalid').response.success, false);

@@ -2,8 +2,7 @@ import { createHash } from 'node:crypto';
 import { MINECRAFT_DYNAMIC_TOOLS } from './native-minecraft-tools.mjs';
 
 const TOOLS = new Set(MINECRAFT_DYNAMIC_TOOLS.map(tool => tool.name));
-const FAMILIES = new Set(['observation', 'sequence', 'action', 'action_post_observation', 'program', 'camera', 'inspection', 'memory', 'other', 'error']);
-const PROGRAM_KINDS = new Set(['run_program', 'queue_program', 'cancel_queued_program', 'program_status', 'cancel_program', 'respond_program', 'standing_order']);
+const FAMILIES = new Set(['observation', 'sequence', 'action', 'action_post_observation', 'camera', 'inspection', 'memory', 'other', 'error']);
 const COUNTERS = ['attempts', 'accepted', 'failed', 'pending', 'attemptedBytes', 'acceptedBytes', 'failedBytes', 'pendingBytes', 'executionSamples', 'respondSamples'];
 const digest = value => `sha256:${createHash('sha256').update(value, 'utf8').digest('hex')}`;
 const chain = (previous, value) => digest(`${previous ?? ''}\n${value}`);
@@ -14,7 +13,6 @@ function familyOf(kind, hasPostAction, success) {
 	if (kind === 'sequence' || kind === 'gather' || kind === 'find' || kind === 'obtain') return 'sequence';
 	if (kind === 'observe') return 'observation';
 	if (['action', 'start_action', 'replace_action', 'action_status', 'cancel_action'].includes(kind)) return hasPostAction === true ? 'action_post_observation' : 'action';
-	if (PROGRAM_KINDS.has(kind)) return 'program';
 	if (kind === 'lookAround') return 'camera';
 	if (kind === 'inspect') return 'inspection';
 	if (['task_memory', 'task_plan', 'notebook', 'query_memory'].includes(kind)) return 'memory';

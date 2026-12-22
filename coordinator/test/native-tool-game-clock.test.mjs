@@ -158,50 +158,6 @@ test('obtain: its deadline is game time', async (t) => {
 	assert.ok(!commands.includes('craft_table'), `no craft after the game-time budget ran out (${commands})`);
 });
 
-function programRun(t, clock) {
-	const record = { agentId: 'clock-program', provider: 'codex', model: 'test', reasoningEffort: 'high', goalRevision: 1 };
-	const observation = { player: { x: 0, y: 64, z: 0, health: 20 }, inventory: { items: [], tagCounts: {} }, items: [], entities: [], blocks: [] };
-	const runtime = new NativeToolRuntime({ ...(clock === undefined ? {} : { clock }), bridge: { send: async () => {} },
-		requestObservation: async (_record, { afterEventSequence }) => ({ observation, eventSequence: afterEventSequence + 1 }) });
-	t.after(() => runtime.disposeAll());
-	runtime.updateObservation(record, observation, { eventSequence: 1 });
-	let callId = 0;
-	const call = (name, args = {}) => runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 'turn', callId: String(++callId), tool: normalizeMinecraftToolCall(name, args) }, record);
-	return { call };
-}
-const LONG_PROGRAM = 'program.onUnhandledAttention("continue_and_notify"); await player.wait(100000);';
-
-test('wait on a running program, and the program deadline, run on the game clock', async (t) => {
-	const clock = fakeClock();
-	const { call } = programRun(t, clock);
-	const handle = await call('runProgram', { background: true, timeoutMs: 7_000, source: LONG_PROGRAM });
-	assert.equal(handle.state, 'RUNNING');
-	assert.equal(handle.deadlineEpochMs, clock.now() + 7_000, 'the reported deadline is game time');
-	assert.ok(clock.scheduled.includes(7_000), 'the executor times the program on the game clock');
-	let waited = null;
-	call('wait', { durationMs: 5_000 }).then((result) => { waited = result; });
-	await spin();
-	assert.ok([...clock.timers.values()].some((timer) => timer.ms === 5_000), 'the wait sleeps on the game clock');
-	assert.equal(waited, null, 'no game time passed, so the wait has not elapsed');
-	clock.advance(5_000);
-	await spin();
-	assert.equal(waited?.reasonCode, 'WAIT_ELAPSED');
-});
-
-test('wait on a running program stays on wall timers with no clock', async (t) => {
-	t.mock.timers.enable({ apis: ['setTimeout', 'Date'], now: 2_000_000 });
-	const { call } = programRun(t);
-	const handle = await call('runProgram', { background: true, timeoutMs: 7_000, source: LONG_PROGRAM });
-	assert.equal(handle.deadlineEpochMs, Date.now() + 7_000);
-	let waited = null;
-	call('wait', { durationMs: 5_000 }).then((result) => { waited = result; });
-	await spin();
-	assert.equal(waited, null);
-	t.mock.timers.tick(5_000);
-	await spin();
-	assert.equal(waited?.reasonCode, 'WAIT_ELAPSED');
-});
-
 test('gameClockFromObservations: game ticks, extrapolation with a cap, never backwards, per world', () => {
 	let wall = 1_000_000;
 	const clock = gameClockFromObservations({ tickRate: 60, wallNow: () => wall });
@@ -369,9 +325,4 @@ test('a body action\'s start sample age counts game time on a game clock', async
 	const clock = gameClockFromObservations({ tickRate: 60, wallNow: () => wall });
 	assert.equal(await startSampleChange(clock, { sampleAt: wall, wait: () => { wall += 900; } }), 'moved 4m since a position seen 3s before it started');
 	assert.equal(await startSampleChange(null, { sampleAt: Date.now() - 900, wait: () => {} }), 'moved 4m', 'no clock: 0.9 s of wall time, not named stale');
-});
-
-test('a runtime on a game clock gives its executor wall timers for the cancel acknowledgement', () => {
-	const source = readFileSync(new URL('../src/native-tool-runtime.mjs', import.meta.url), 'utf8');
-	assert.match(source, /acknowledgementSetTimeoutFn: setTimeout, acknowledgementClearTimeoutFn: clearTimeout/);
 });

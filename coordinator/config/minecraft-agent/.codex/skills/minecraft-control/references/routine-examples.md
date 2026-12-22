@@ -1,6 +1,6 @@
 # Construction and combat facts
 
-Write programs live from current observations. This topic supplies mechanics, not executable routines; capabilities section program supplies API syntax.
+This topic supplies mechanics; choose each step live from current observations.
 
 ## Bucket casting
 
@@ -8,7 +8,7 @@ Water flowing onto a lava source (level 0) makes obsidian; flowing lava makes co
 
 A lava source turns to obsidian the instant water (source or flowing) touches it from a side or above, as it is poured or when water arrives; water only below does nothing. Unconverted lava spreads after about 1.5 seconds; until then an empty bucket scoops the source back. A nonflammable mould must contain the water and lava so water reaches each placed source. Check the mould after each failed placement before pouring; a missing wall can spill either fluid. Recover water from its source with an empty bucket. With one bucket, the cooling water stays placed while the bucket ferries lava; refilling from that water removes the coolant. A site beside the supply pool keeps each lava trip short. Flooding the supply pool turns its sources into obsidian that an iron pickaxe cannot collect. Temporary supports must leave the portal interior clear.
 
-Once three frame obsidian are in view, the wake frame line and world.state().portalFrames[0] show the seen frame nearest completion: interior low corner x,y,z, axis, interior [width,height], missing [x,y,z,seen] frame cells (corners optional) and blocked interior cells. A cast cell reads obsidian only after it cools; unseen cells need a look. Fire lights the frame only when nothing is missing and the interior is clear.
+Once three frame obsidian are in view, the wake frame line shows the seen frame nearest completion: its interior size and position, missing frame cells as x,y,z with what was seen there (corners optional), and blocked interior cells. A cast cell reads obsidian only after it cools; unseen cells need a look. Fire lights the frame only when nothing is missing and the interior is clear.
 
 ## Placement and access
 
