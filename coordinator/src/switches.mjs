@@ -239,9 +239,9 @@ export const SWITCHES = Object.freeze([
 		readers: ['coordinator/src/kit-habit.mjs ironTripArmourEnabled (per call)'] }),
 	// coordinator/src/kit-habit.mjs tripOverruleEnabled(environment) and native-minecraft-tools.mjs normalizeObtain: per call.
 	entry({ name: 'kit.tripOverrule', env: 'MINEAGEN_KIT_TRIP_OVERRULE', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'The iron trip the kit habit runs after an iron kit obtain is named with its price on the route line, and the model can skip it with ironTrip:false on that obtain. In 31 games of 6 and 7 Dec the trip ran after 86 calls (160 min no result reported); 49 of them mined no iron.',
+		reason: 'The iron trip the kit habit runs after an iron kit obtain is named with its price on the route line, and the model can skip it with ironTrip:false on that obtain. In 31 games of 6 and 7 Dec the trip ran after 86 calls (160 min no result reported); 49 of them mined no iron. Off: skipping saves time and costs the chestplate. Practice room (19 Dec, scripted player that always skips when it can, 10 runs a side): the bucket call took 6 s against 31 s, a chestplate was worn at the end in 0 of 10 against 10 of 10, deaths 0 on both sides.',
 		readers: ['coordinator/src/kit-habit.mjs tripOverruleEnabled (per call)', 'coordinator/src/native-minecraft-tools.mjs normalizeObtain (per call)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'Decision test on iron-kit obtain wakes down a mine (b2 line C1): the branch skips the trip in at most 10% of answers and abandons the iron work no more often than main plus 6 points; then a paired game batch counts skips and trip minutes per game.' } }),
+		temporary: { retireBy: '2027-01-31', retireTest: 'Decision test on iron-kit obtain wakes down a mine (b2 line C1): the branch skips the trip in at most 10% of answers and abandons the iron work no more often than main plus 6 points; then a paired game batch counts skips and trip minutes per game. The decision test passed in #413 (1 skip in 41 answers, iron work dropped 8 v 8); moved from 31 Dec because the paired games have not been played.' } }),
 	// coordinator/src/reflexes.mjs materializeDefault: per call.
 	entry({ name: 'reflex.unarmouredFloor', env: 'MINEAGEN_UNARMOURED_FLOOR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A fight with under 6 armour keeps the steady retreat (7) and cover (6) floors instead of the fight 4; in 8 fresh games on main 069e471, 40 of 42 deaths had no armour on. off is the A/B off arm.',
@@ -255,10 +255,9 @@ export const SWITCHES = Object.freeze([
 		reason: 'A night respawn with no armour on open ground rests before its first errand; in 8 fresh games on main 069e471, 5 of 42 deaths came from going straight back out after a night respawn. off is the A/B off arm.',
 		readers: ['coordinator/src/night-cover.mjs restsFirst (per call)'] }),
 	// coordinator/src/think-freeze.mjs thinkFreezeEnabled(environment): once at coordinator start.
-	entry({ name: 'clock.thinkFreeze', env: 'MINEAGEN_THINK_FREEZE', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'Measurement arm: freezes the world (/tick freeze over RCON) while the model thinks and the body stands idle, to see how much play the model\'s thinking costs. In 31 audited games the body waited on the model for 12.5% of play (180 min) and 17.6% (55 min).',
-		readers: ['coordinator/src/think-freeze.mjs thinkFreezeEnabled (once at start)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'Checkpoint batch from a lit-portal save point with MINEAGEN_THINK_FREEZE=on, 4 games of 30 min: kept only if body-idle game time is 2% or less, no freeze lasts over 180 s and no game ends frozen; then a freeze-versus-main paired batch shows whether the model\'s thinking time changes Nether progress.' } }),
+	entry({ name: 'clock.thinkFreeze', env: 'MINEAGEN_THINK_FREEZE', side: 'coordinator', default: false, parser: ON_WORD, status: 'diagnostic',
+		reason: 'Measurement arm: freezes the world (/tick freeze over RCON) while the model thinks and the body stands idle, to see how much play the model\'s thinking costs. In 31 audited games the body waited on the model for 12.5% of play (180 min) and 17.6% (55 min). Kept as a measuring tool. Its test ran on 10 Dec from a lit-portal save: in 4 games and 5 matched pairs the body stood idle for 0.4 to 1.4% of game time with it on, no freeze lasted over 8.5 s and no game ended frozen. The Nether was reached in 1 of 5 with it and 2 of 5 without, too few to show a difference.',
+		readers: ['coordinator/src/think-freeze.mjs thinkFreezeEnabled (once at start)'] }),
 	// coordinator/src/native-minecraft-tools.mjs programToolsOffered(environment): per call.
 	entry({ name: 'tools.program', env: 'MINEAGEN_PROGRAM_TOOLS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
 		reason: 'Rounds 4-6 called runProgram 21 times in 7,653 calls and the 22 Nov checkpoint round made 27 program-tool calls in 25,038, so the six program tools leave the tool list unless on (#145).',
@@ -462,7 +461,7 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'travel.cutBamboo', env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', side: 'server', default: true,
 		parser: Object.freeze({ ...ON_WORD, unset: true }),
 		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
-		reason: 'A walk that has stalled (feet moved under a block in 10 s, nothing placed or mined) with bamboo stalks on its path breaks those stalks at their base one at a time, aiming at the stalk itself, then plans again, as a player cuts through a bamboo jungle; nothing else about the walk changes. A stalk stands off the middle of its block, and the tunnel step aimed at the block middle and never swung. Bamboo crossing room (10 Dec, 10 runs each): main stood still in 9 of 10, on crossed 10 of 10, deaths 0 v 0.',
+		reason: 'A walk that has stalled (feet moved under a block in 10 s, nothing placed or mined) with bamboo stalks on its path breaks those stalks at their base one at a time, aiming at the stalk itself, then plans again, as a player cuts through a bamboo jungle; nothing else about the walk changes. A stalk stands off the middle of its block, and the tunnel step aimed at the block middle and never swung. Bamboo crossing room (10 Dec, 10 runs each): main stood still in 9 of 10, on crossed 10 of 10, deaths 0 v 0. Again on 22 Dec against that day\'s main: 10 of 10 stood still, 10 of 10 crossed, deaths 0 v 0.',
 		readers: ['ServerTravelController.java cutBambooEnabled (per call)'],
 		temporary: { retireBy: '2027-01-10', retireTest: 'On by default since 22 Dec on the crossing room alone. Keep it if paired fresh games show no drop in progress or rise in deaths, then remove the switch.' } }),
 	// ServerTravelController.java handPassageEnabled() reads the property or environment on each call.
