@@ -157,7 +157,7 @@ export class AgentPlanner {
 		return window === undefined ? emptyNativeDecisionTiming(identity) : window.window.snapshot(window.identity);
 	}
 
-	requestGoalSpec({ agentId, request, correctiveFeedback = null }) {
+	requestGoalSpec({ agentId, request, correctiveFeedback = null, onGoal = null }) {
 		const record = this.#registry.get(agentId);
 		if (record === null || record === undefined) throw codedError('UNKNOWN_AGENT', `Agent '${agentId}' is not registered`);
 		const checkedRequest = parseGoalSpecRequest(request);
@@ -180,7 +180,7 @@ export class AgentPlanner {
 		const queuedAt = this.#now();
 		const translator = new GoalSpecTranslator({
    trace: (event, fields) => this.#traceNativeTiming(record, event, fields),
-			generate: ({ prompt, schema }) => this.#scheduler.schedule(translatorId, async ({ signal }) => {
+			generate: ({ prompt, schema, onOutput = null }) => this.#scheduler.schedule(translatorId, async ({ signal }) => {
 				const queueWaitMs = elapsed(queuedAt, this.#now());
 				health.executing += 1;
 				let agent = null;
@@ -197,6 +197,7 @@ export class AgentPlanner {
 						outputSchema: schema,
 						parseOutput: parseGoalSpecJson,
 						systemPrompt: '',
+						...(onOutput === null ? {} : { onVerbose: (stage, text) => { if (stage === 'output') onOutput(text); } }),
 						...(this.#turnRecorder === null ? {} : { turnRecorder: this.#turnRecorder,
 							attempt: (correctiveFeedback?.attempt ?? 0) + 1, retry: correctiveFeedback !== null,
 							queueWaitMs }),
@@ -208,7 +209,7 @@ export class AgentPlanner {
 				}
 			}, { lane: translatorProfile.provider, priority: 'ordinary', capacityClass: 'auxiliary' }),
 		});
-		return translator.translate(checkedRequest, { correctiveFeedback }).then((result) => {
+		return translator.translate(checkedRequest, { correctiveFeedback, onGoal }).then((result) => {
 			health.retired = true;
 			return result;
 		}).finally(() => {

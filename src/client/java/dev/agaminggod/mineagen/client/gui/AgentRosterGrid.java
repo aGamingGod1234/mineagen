@@ -9,7 +9,6 @@ import dev.agaminggod.mineagen.control.AgentRosterPage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
@@ -29,7 +28,6 @@ public final class AgentRosterGrid {
 	private final Font font;
 	private final AgentRosterPage page;
 	private final AgentRosterGridLayout layout;
-	private final Set<String> selectedIds;
 	private final Actions actions;
 	private final List<AbstractWidget> widgets;
 
@@ -37,8 +35,6 @@ public final class AgentRosterGrid {
 			Font font,
 			AgentRosterPage page,
 			AgentRosterGridLayout layout,
-			Set<String> selectedIds,
-			Mode mode,
 			Predicate<String> contextFocusedById,
 			Function<String, AgentVisualIdentity.Resolved> visualById,
 			Actions actions
@@ -47,8 +43,6 @@ public final class AgentRosterGrid {
 		this.page = Objects.requireNonNull(page, "page must not be null");
 		this.layout = Objects.requireNonNull(layout, "layout must not be null");
 		validatePageLayout(page, layout);
-		this.selectedIds = immutableSelectedSnapshot(selectedIds);
-		Objects.requireNonNull(mode, "mode must not be null");
 		Objects.requireNonNull(contextFocusedById, "context focus lookup must not be null");
 		Objects.requireNonNull(visualById, "visual lookup must not be null");
 		this.actions = Objects.requireNonNull(actions, "actions must not be null");
@@ -72,8 +66,6 @@ public final class AgentRosterGrid {
 					bounds.height(),
 					page.firstIndex() + index,
 					page.totalFiltered(),
-					this.selectedIds.contains(entry.id()),
-					mode,
 					() -> contextFocusedById.test(entry.id()),
 					this::handleIntent
 			));
@@ -124,9 +116,6 @@ public final class AgentRosterGrid {
 		switch (intent.type()) {
 			case FOCUS -> actions.focus(intent.agentId());
 			case OPEN -> actions.open(intent.agentId());
-			case TOGGLE -> actions.toggle(intent.agentId());
-			case SELECT_RANGE -> actions.selectRangeTo(intent.agentId());
-			case SELECT_ALL -> actions.selectAll();
 			case MOVE_LEFT -> move(intent.agentId(), Direction.LEFT);
 			case MOVE_RIGHT -> move(intent.agentId(), Direction.RIGHT);
 			case MOVE_UP -> move(intent.agentId(), Direction.UP);
@@ -228,7 +217,7 @@ public final class AgentRosterGrid {
 		Objects.requireNonNull(page, "page must not be null");
 		Objects.requireNonNull(layout, "layout must not be null");
 		if (page.totalFiltered() < 0 || page.page() < 1 || page.pageCount() < 1
-				|| page.page() > page.pageCount() || page.hiddenSelectedCount() < 0) {
+				|| page.page() > page.pageCount()) {
 			throw new IllegalArgumentException("Roster page metadata cannot be negative or out of range");
 		}
 		int pageSize = layout.pageSize();
@@ -270,15 +259,6 @@ public final class AgentRosterGrid {
 		return List.copyOf(Objects.requireNonNull(values, "values must not be null"));
 	}
 
-	public static <T> Set<T> immutableSelectedSnapshot(Set<T> values) {
-		return Set.copyOf(Objects.requireNonNull(values, "values must not be null"));
-	}
-
-	public enum Mode {
-		FOCUS_ONLY,
-		MULTI_SELECT
-	}
-
 	public enum Direction {
 		LEFT,
 		RIGHT,
@@ -297,12 +277,6 @@ public final class AgentRosterGrid {
 		void focus(String id);
 
 		void open(String id);
-
-		void toggle(String id);
-
-		void selectRangeTo(String id);
-
-		void selectAll();
 
 		void changePage(int delta);
 	}

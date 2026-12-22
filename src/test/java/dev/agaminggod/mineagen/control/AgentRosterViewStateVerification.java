@@ -13,12 +13,12 @@ public final class AgentRosterViewStateVerification {
 	public static int verify() {
 		int assertions = 0;
 		assertions += verifyEntryAndFilterNormalization();
-		assertions += verifyFocusAndGridMovement();
-		assertions += verifyRangeAndFilteredSelection();
+		assertions += verifyFocus();
+		assertions += verifyFilteredPage();
 		assertions += verifyPagingAtRosterBounds();
 		assertions += verifyReconciliationAndSnapshots();
 		assertions += verifyInvalidAuthoritativeRostersAreAtomic();
-		assertions += verifyUnavailableSelectionReconciliation();
+		assertions += verifyUnavailableFocusReconciliation();
 		return assertions;
 	}
 
@@ -45,59 +45,27 @@ public final class AgentRosterViewStateVerification {
 		return 10;
 	}
 
-	private static int verifyFocusAndGridMovement() {
+	private static int verifyFocus() {
 		AgentRosterViewState state = new AgentRosterViewState();
 		state.reconcile(entries(8, Set.of("agent-6")));
 
 		assertEquals("agent-1", state.focusedId(), "first reconciled entry receives focus");
 		state.focus("agent-2");
-		state.toggle("agent-4");
-		assertEquals("agent-2", state.focusedId(), "toggle does not move focus");
-		assertEquals(List.of("agent-4"), List.copyOf(state.selectedIds()), "selection is explicit and ordered");
-		state.focus("agent-4");
-		state.moveFocus(4, 0, 1);
-		assertEquals("agent-4", state.focusedId(), "four-column movement clamps at the row edge");
-		state.moveFocus(4, 1, 0);
-		assertEquals("agent-8", state.focusedId(), "four-column movement advances by one row");
-		state.moveFocus(4, 0, -1);
-		assertEquals("agent-7", state.focusedId(), "four-column movement moves within a row");
-		state.focus("agent-2");
-		state.moveFocus(2, 1, 0);
-		assertEquals("agent-4", state.focusedId(), "two-column movement advances by one row");
-		state.moveFocus(2, -1, 0);
-		assertEquals("agent-2", state.focusedId(), "two-column movement returns to the prior row");
+		assertEquals("agent-2", state.focusedId(), "focus moves to a listed entry");
 		state.focus("agent-6");
 		assertEquals("agent-6", state.focusedId(), "focus may inspect an unavailable entry");
-		state.toggle("agent-6");
-		assertEquals(List.of("agent-4"), List.copyOf(state.selectedIds()), "unavailable entry cannot be toggled on");
-		expectFailure(() -> state.moveFocus(0, 1, 0), "non-positive grid columns");
-		return 11;
+		state.focus("missing");
+		assertEquals("agent-6", state.focusedId(), "an unknown entry does not take focus");
+		return 4;
 	}
 
-	private static int verifyRangeAndFilteredSelection() {
+	private static int verifyFilteredPage() {
 		AgentRosterViewState state = new AgentRosterViewState();
 		state.reconcile(entries(8, Set.of("agent-3")));
-		state.toggle("agent-2");
-		state.selectRangeTo("agent-5");
-
-		assertEquals(List.of("agent-2", "agent-4", "agent-5"), List.copyOf(state.selectedIds()),
-				"range is additive and skips unavailable entries");
-		state.selectRangeTo("agent-7");
-		assertEquals(List.of("agent-2", "agent-4", "agent-5", "agent-6", "agent-7"),
-				List.copyOf(state.selectedIds()), "range endpoint becomes the next anchor");
 		state.setFilter(new AgentRosterFilter("", "gemini", ""));
-		AgentRosterPage filtered = state.page(8);
 		assertEquals(List.of("agent-2", "agent-4", "agent-6", "agent-8"),
-				filtered.entries().stream().map(AgentRosterEntry::id).toList(), "provider filter preserves row-major order");
-		assertEquals(2, filtered.hiddenSelectedCount(), "page reports valid selections hidden by the filter");
-		state.selectAll();
-		assertEquals(List.of("agent-2", "agent-4", "agent-5", "agent-6", "agent-7", "agent-8"),
-				List.copyOf(state.selectedIds()), "select all adds only the filtered selectable result set");
-		state.clearSelection();
-		state.selectRangeTo("agent-4");
-		assertEquals(List.of("agent-4"), List.copyOf(state.selectedIds()),
-				"clearing selection also resets the previous range anchor");
-		return 6;
+				state.page(8).entries().stream().map(AgentRosterEntry::id).toList(), "provider filter preserves row-major order");
+		return 1;
 	}
 
 	private static int verifyPagingAtRosterBounds() {
@@ -139,8 +107,6 @@ public final class AgentRosterViewStateVerification {
 		ArrayList<AgentRosterEntry> mutableRoster = new ArrayList<>(entries(4, Set.of()));
 		state.reconcile(mutableRoster);
 		state.focus("agent-1");
-		state.toggle("agent-1");
-		state.toggle("agent-2");
 		state.setFilter(new AgentRosterFilter("", "", "working"));
 		mutableRoster.clear();
 		assertEquals(2, state.page(8).totalFiltered(), "caller mutation cannot change reconciled roster state");
@@ -151,45 +117,28 @@ public final class AgentRosterViewStateVerification {
 				entry(4, true)
 		));
 		assertEquals("agent-2", state.focusedId(), "removed focus falls back to first current filtered entry");
-		assertEquals(List.of("agent-2"), List.copyOf(state.selectedIds()),
-				"reconcile removes selected IDs absent from the authoritative roster");
-		Set<String> selectedSnapshot = state.selectedIds();
-		expectUnsupported(() -> selectedSnapshot.add("agent-3"), "selected IDs are immutable");
 		state.reconcile(List.of(entry(1, false), entry(3, false)));
 		assertEquals("agent-1", state.focusedId(),
 				"focus falls back to the authoritative roster when the filter has no results");
 		state.reconcile(List.of());
 		assertEquals("", state.focusedId(), "empty authoritative roster clears focus");
-		assertEquals(Set.of(), state.selectedIds(), "empty authoritative roster clears selection");
-		return 7;
+		return 4;
 	}
 
-	private static int verifyUnavailableSelectionReconciliation() {
+	private static int verifyUnavailableFocusReconciliation() {
 		AgentRosterViewState state = new AgentRosterViewState();
 		state.reconcile(List.of(entry(1, false), entry(2, true)));
 		state.focus("agent-2");
-		state.toggle("agent-2");
-		assertEquals(List.of("agent-2"), List.copyOf(state.selectedIds()),
-				"available entry can enter explicit scope");
-
 		state.reconcile(List.of(entry(1, false), unavailableEntry(2)));
-		assertEquals(Set.of(), state.selectedIds(),
-				"entry becoming unavailable is pruned from explicit scope");
 		assertEquals("agent-2", state.focusedId(),
 				"unavailable focused entry remains inspectable after reconciliation");
-		assertEquals(0, state.page(8).hiddenSelectedCount(),
-				"pruned unavailable entry is not retained as hidden selection");
-		state.toggle("agent-2");
-		assertEquals(Set.of(), state.selectedIds(),
-				"unavailable entry cannot be restored to explicit scope by toggling");
-		return 5;
+		return 1;
 	}
 
 	private static int verifyInvalidAuthoritativeRostersAreAtomic() {
 		AgentRosterViewState state = new AgentRosterViewState();
 		state.reconcile(entries(3, Set.of()));
 		state.focus("agent-2");
-		state.toggle("agent-2");
 		AgentRosterPage before = state.page(8);
 		AgentRosterEntry duplicate = new AgentRosterEntry(
 				"agent-1", "Duplicate", "claude", "Opus 5.5", "Idle", true, ""
@@ -199,8 +148,6 @@ public final class AgentRosterViewStateVerification {
 				"duplicate authoritative roster ID");
 		assertEquals(before, state.page(8), "duplicate rejection preserves the previous roster page");
 		assertEquals("agent-2", state.focusedId(), "duplicate rejection preserves focus");
-		assertEquals(List.of("agent-2"), List.copyOf(state.selectedIds()),
-				"duplicate rejection preserves explicit selection");
 
 		ArrayList<AgentRosterEntry> rosterWithNull = new ArrayList<>();
 		rosterWithNull.add(entry(1, false));
@@ -208,15 +155,11 @@ public final class AgentRosterViewStateVerification {
 		expectNullFailure(() -> state.reconcile(rosterWithNull), "null authoritative roster entry");
 		assertEquals(before, state.page(8), "null-entry rejection preserves the previous roster page");
 		assertEquals("agent-2", state.focusedId(), "null-entry rejection preserves focus");
-		assertEquals(List.of("agent-2"), List.copyOf(state.selectedIds()),
-				"null-entry rejection preserves explicit selection");
 
 		expectNullFailure(() -> state.reconcile(null), "null authoritative roster");
 		assertEquals(before, state.page(8), "null-list rejection preserves the previous roster page");
 		assertEquals("agent-2", state.focusedId(), "null-list rejection preserves focus");
-		assertEquals(List.of("agent-2"), List.copyOf(state.selectedIds()),
-				"null-list rejection preserves explicit selection");
-		return 12;
+		return 9;
 	}
 
 	private static List<AgentRosterEntry> entries(int count, Set<String> unavailableIds) {

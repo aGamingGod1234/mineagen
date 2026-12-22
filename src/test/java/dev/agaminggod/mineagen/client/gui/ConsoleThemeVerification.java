@@ -36,10 +36,6 @@ public final class ConsoleThemeVerification {
 				"Claude uses the shared provider color");
 		assertTrue(ConsoleTheme.ROSTER_FOCUS != ConsoleTheme.ACCENT,
 				"roster focus remains visually distinct from amber selection");
-		assertTrue(ConsoleTheme.ROSTER_SELECTED_SURFACE != ConsoleTheme.ROSTER_UNAVAILABLE_SURFACE,
-				"selected and unavailable roster surfaces remain distinct");
-		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.TEXT, ConsoleTheme.ROSTER_SELECTED_SURFACE) >= 4.5D,
-				"selected roster surface preserves normal-text contrast");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.TEXT, ConsoleTheme.ROSTER_UNAVAILABLE_SURFACE) >= 4.5D,
 				"unavailable roster surface preserves normal-text contrast");
 		assertTrue(ConsoleTheme.CLAUDE != ConsoleTheme.CODEX,
@@ -50,7 +46,6 @@ public final class ConsoleThemeVerification {
 		};
 		int[] rosterSurfaces = {
 				ConsoleTheme.SURFACE,
-				ConsoleTheme.ROSTER_SELECTED_SURFACE,
 				ConsoleTheme.ROSTER_UNAVAILABLE_SURFACE
 		};
 		for (int providerColor : providerColors) {
