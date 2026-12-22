@@ -2186,6 +2186,9 @@ public final class ServerBuildController implements ServerController {
 		walks = 0;
 		frontierFetches = 0;
 		triedSpots.clear();
+		// A cell seen before the click may be forgotten by now: the places it was seen from count again.
+		lookedFrom.clear();
+		lineDigs = 0;
 		fetchDigLooked.clear();
 		switch (kind) {
 			case WATER -> {

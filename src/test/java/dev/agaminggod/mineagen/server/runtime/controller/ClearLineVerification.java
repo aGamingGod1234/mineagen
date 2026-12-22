@@ -16,7 +16,7 @@ public final class ClearLineVerification {
 	}
 
 	public static int verify() {
-		check(!ClearLine.enabled(), "off by default");
+		check(ClearLine.enabled(), "on by default");
 		BlockGetter level = EmptyBlockGetter.INSTANCE;
 		BlockPos cell = new BlockPos(4, 1, 0);
 		Vec3 eye = new Vec3(0.5D, 1.6D, 0.5D);
@@ -42,6 +42,6 @@ public final class ClearLineVerification {
 		check(ClearLine.open(level, known::get, eye, cell) == 0.0D, "leaves hide what is behind them");
 		known.put(way, Blocks.GLASS.defaultBlockState());
 		check(ClearLine.open(level, known::get, eye, cell) > 0.0D, "glass does not");
-		return 13;
+		return 12;
 	}
 }
