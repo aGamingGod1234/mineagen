@@ -76,12 +76,11 @@ Install and sign in to the provider CLI on the coordinator machine: Codex CLI or
 
 ## Releasing
 
-`.github/workflows/release.yml` publishes a GitHub Release in the public repository, `aGamingGod1234/mineagen`. It does nothing in any other repository.
+`.github/workflows/release.yml` publishes a GitHub Release in this repository. It does nothing in a fork.
 
 1. Bump `mod_version` in `gradle.properties` and merge the change.
-2. Export the tree with `node scripts/export-public.mjs <empty folder>`, check it with `node scripts/check-public-tree.mjs <that folder>`, and publish it to the public repository through a pull request.
-3. On the public repository, run the Release workflow by hand on `main` with the tag name, for example `v0.2.1`. This dry run builds every file, writes the checksums and keeps the files as run artifacts for 3 days. It creates no release.
-4. Push the tag `v<version>` on the public `main` commit. Tags cannot be moved or deleted, so check the commit first.
+2. Run the Release workflow by hand on `main` with the tag name, for example `v0.2.1`. This dry run builds every file, writes the checksums and keeps the files as run artifacts for 3 days. It creates no release.
+3. Push the tag `v<version>` on the `main` commit. Tags cannot be moved or deleted, so check the commit first.
 
 The workflow fails unless the tag is `v` followed by `mod_version`. It checks and builds the mod for 26.1, 26.2 and 26.3, then publishes the release with generated notes and these files:
 
