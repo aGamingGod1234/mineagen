@@ -2,7 +2,6 @@
 import { getSwitch } from './switches.mjs';
 
 export const skipFailed = (environment = process.env) => getSwitch('find.portalSkipFailed', environment).value;
-export const heardLavaSteer = (environment = process.env) => getSwitch('find.heardLava', environment).value;
 const SOUND_YAW = Object.freeze({ front: 0, front_right: 45, right: 90, back_right: 135, back: 180, back_left: -135, left: -90, front_left: -45 });
 // A heard source this close (horizontally) to where the body stood is given up: reached with no frame in view.
 const HEARD_THERE = 4;
@@ -56,7 +55,6 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 	const eyes = body.eyeSearchState ??= {};
 	const s = eyes.portal ??= { origin: { x: o.player.x, y: o.player.y, z: o.player.z }, visited: [], pending: [], walked: 0 };
 	const skip = skipFailed();
-	const steer = heardLavaSteer();
 	s.failed ??= [];
 	s.heardDropped ??= [];
 	let failsHere = 0;
@@ -124,8 +122,8 @@ export async function findPortalRoom(body, { observation, deadline, within, dang
 		if (safety()) return finish('FIND_DANGER', safety());
 		if (arrival()) return finish('FIND_SEEN', 'Portal room reached', arrival());
 		collect();
-		// find.heardLava: spots nearest the lava heard go first; a source reached with no frame in view is a decoy pool.
-		let heard = steer ? heardLavaPoint(o.player, s.heardDropped) : null;
+		// Spots nearest the lava heard go first; a source reached with no frame in view is a decoy pool.
+		let heard = heardLavaPoint(o.player, s.heardDropped);
 		if (heard && Math.hypot(heard.x - o.player.x, heard.z - o.player.z) <= HEARD_THERE) {
 			s.heardDropped.push(heard);
 			heard = heardLavaPoint(o.player, s.heardDropped);
