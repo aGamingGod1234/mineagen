@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.server.runtime.ArmSwing;
 import carpet.script.utils.Tracer;
+import dev.agaminggod.mineagen.server.perception.PoolMemory;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.runtime.InventoryRoom;
@@ -430,7 +431,7 @@ public final class ServerDigController implements ServerController {
 			if (lava != null && "minecraft:lava".equals(stopWhenSeen)) {
 				// A lava search stops at a source a bucket can take, not at flowing lava.
 				BlockPos source = ServerTravelController.sees(player, "minecraft:lava", true);
-				if (source != null) return seen(player, source);
+				if (source != null) { PoolMemory.saw(player, source); return seen(player, source); }
 			}
 		}
 		if (stopWhenSeen != null && !"minecraft:lava".equals(stopWhenSeen)) {
@@ -2290,6 +2291,7 @@ public final class ServerDigController implements ServerController {
 			BlockPos beyond = ServerTravelController.sees(player, "minecraft:lava", true);
 			if (beyond != null) { lava = beyond; source = true; }
 		}
+		PoolMemory.saw(player, lava);
 		boolean held = player.getMainHandItem().is(Items.WATER_BUCKET) || player.getOffhandItem().is(Items.WATER_BUCKET);
 		boolean carried = bucketSlot(player) >= 0;
 		String bucket = held ? "water bucket held" : carried ? "water bucket carried in hotbar/offhand" : "no water bucket in hotbar/offhand";
