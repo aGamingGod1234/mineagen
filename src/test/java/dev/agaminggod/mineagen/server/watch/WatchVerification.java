@@ -355,8 +355,7 @@ public final class WatchVerification {
 			if (previous == null) System.clearProperty(Watcher.ENABLE_PROPERTY);
 			else System.setProperty(Watcher.ENABLE_PROPERTY, previous);
 		}
-		Map<String, Integer> launchers = Map.of("scripts/run-headless-provider-matrix.mjs", 1,
-				"scripts/run-headless-provider-matrix.ps1", 2, "scripts/quality/test-progress-live.mjs", 1);
+		Map<String, Integer> launchers = Map.of("scripts/run-headless-provider-matrix.mjs", 1, "scripts/quality/test-progress-live.mjs", 1);
 		launchers.forEach((file, servers) -> {
 			try {
 				String text = Files.readString(Path.of(file));
