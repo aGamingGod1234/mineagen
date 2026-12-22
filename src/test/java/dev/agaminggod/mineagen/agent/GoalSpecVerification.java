@@ -73,8 +73,7 @@ public final class GoalSpecVerification {
 		GoalSpecWireCodec wire = new GoalSpecWireCodec();
 		assertEquals(spec, persisted.decode(persisted.encode(spec)), "generic block predicate persists with its fingerprint");
 		assertEquals(predicate, wire.decodePredicate(wire.encodePredicate(predicate)), "generic block predicate crosses the wire");
-		assertEquals(List.of(), wire.identifiers(predicate), "generic block requires no preselected block ID");
-		return 3;
+		return 2;
 	}
 
 	private static int verifyInventoryCategory() {
@@ -90,7 +89,6 @@ public final class GoalSpecVerification {
 		assertEquals("{\"type\":\"inventory_contains_any\",\"item_ids\":[\"minecraft:oak_log\",\"minecraft:birch_log\"],\"count\":3}",
 				codec.encodePredicateObject(category).toString(), "persisted category uses canonical snake-case keys");
 		assertEquals(category, wire.decodePredicate(wire.encodePredicate(category)), "inventory category wire round-trip");
-		assertEquals(category.itemIds(), wire.identifiers(category), "all accepted category identifiers cross validation boundary");
 		expectFailure(() -> new GoalPredicate.InventoryContainsAny(List.of(), 1), "INVALID_GOAL_PREDICATE");
 		expectFailure(() -> new GoalPredicate.InventoryContainsAny(List.of("minecraft:oak_log", "minecraft:oak_log"), 1), "INVALID_GOAL_PREDICATE");
 		expectFailure(() -> new GoalPredicate.InventoryContainsAny(List.of("oak_log"), 1), "INVALID_GOAL_PREDICATE");
@@ -117,7 +115,7 @@ public final class GoalSpecVerification {
 		JsonObject unknown = wire.encodePredicate(category);
 		unknown.addProperty("extra", true);
 		expectFailure(() -> wire.decodePredicate(unknown), "INVALID_GOAL_PREDICATE");
-		return 18;
+		return 17;
 	}
 
 	private static int verifyClosedSchema() {

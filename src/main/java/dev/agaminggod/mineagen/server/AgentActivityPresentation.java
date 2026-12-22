@@ -109,17 +109,4 @@ public final class AgentActivityPresentation {
 				? AgentFeedPolicy.problem(action, "ACTION_TIMEOUT", "") : problem;
 	}
 
-
-	public static boolean shouldAnnounceAction(ActionType type) {
-		Objects.requireNonNull(type, "type must not be null");
-		return false;
-	}
-
-	public static boolean shouldAnnounceFailure(String reasonCode) {
-		return AgentFeedPolicy.shouldAnnounceFailure(reasonCode);
-	}
-
-	public static boolean shouldShowInChat(String reasonCode, boolean routine) {
-		return !routine || shouldAnnounceFailure(reasonCode);
-	}
 }

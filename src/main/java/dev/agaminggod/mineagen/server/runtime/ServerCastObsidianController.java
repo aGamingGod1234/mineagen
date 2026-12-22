@@ -4,6 +4,7 @@ import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.perception.PoolMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
+import dev.agaminggod.mineagen.server.runtime.controller.ClearLine;
 import dev.agaminggod.mineagen.server.runtime.controller.PoolRevisit;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerController;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerLookController;
@@ -146,6 +147,14 @@ public final class ServerCastObsidianController implements ServerController {
 	private FrameRead lastRead;
 	private BlockPos lookCell;
 	private int lookTicks;
+	/** Spots observe() looked at the current cell from, blocks dug out of the way of it, and the break under way (switch frame.clearLine). */
+	private final Set<BlockPos> lookedFrom = new HashSet<>();
+	private final Set<BlockPos> lineRefused = new HashSet<>();
+	private ServerController lineDig;
+	private BlockPos lineCell;
+	private int lineDigs;
+	/** Cells the view did not settle on: not put ahead of an unseen one again. */
+	private final Set<BlockPos> unsettled = new HashSet<>();
 
 	public ServerCastObsidianController(BlockPos site, String axis, boolean frame, int count, long timeoutMs, long startedAt,
 			BiPredicate<ServerPlayer, BlockPos> mayModify) {
@@ -228,6 +237,14 @@ public final class ServerCastObsidianController implements ServerController {
 			if (looked.state() == State.SUCCEEDED) revisitNote = "";
 			else { revisitNote += " could not be seen again: " + looked.message(); revisits = MAX_REVISITS; lookSteps = 7; }
 		}
+		if (lineDig != null) {
+			TickResult dug = lineDig.tick(player, nowEpochMs);
+			if (dug.state() == State.RUNNING) return TickResult.running(progress(level));
+			lineDig.cancel(player);
+			lineDig = null;
+			if (dug.state() != State.SUCCEEDED) lineRefused.add(lineCell);
+			pause = 4;
+		}
 		if (pause > 0) { pause--; return TickResult.running(progress(level)); }
 		if (step == null) {
 			TickResult planned = frame ? planFrame(player, level, nowEpochMs) : planCount(player, level, nowEpochMs);
@@ -262,6 +279,8 @@ public final class ServerCastObsidianController implements ServerController {
 		walk = null;
 		if (revisit != null) revisit.cancel(player);
 		revisit = null;
+		if (lineDig != null) lineDig.cancel(player);
+		lineDig = null;
 		step = null;
 	}
 
@@ -581,12 +600,23 @@ public final class ServerCastObsidianController implements ServerController {
 		return perTick <= 0.0D ? Double.POSITIVE_INFINITY : Math.ceil(1.0D / perTick);
 	}
 
+	/** Whether a face of the cell is in reach from here (never the ground underfoot). */
+	private static boolean minable(ServerPlayer player, ServerLevel level, BlockPos cell) {
+		return !cell.equals(player.blockPosition().below())
+				&& TargetSightline.block(level, CollisionContext.of(player), player.getEyePosition(), cell, player.blockInteractionRange(), null) != null;
+	}
+
 	/** Mines the next blocking cell: walk into reach, turn onto it, hold attack until it breaks. */
 	private TickResult digNext(ServerPlayer player, ServerLevel level, long now) {
 		BlockPos cell = digs.get(0);
 		BlockState state = known(player, cell);
-		// Rock seen comes out first: it is what hides the cells behind it.
-		if (state == null && lookTicks == 0 && Switches.get("build.castInstead")) for (int i = 1; i < digs.size(); i++) {
+		// Inside rock a cell shows only once its neighbours are out: the ones it can mine from here go first.
+		if (state == null && ClearLine.enabled() && !minable(player, level, cell)) for (int i = 1; i < digs.size(); i++) if (!unsettled.contains(digs.get(i)) && known(player, digs.get(i)) != null && minable(player, level, digs.get(i))) {
+			digs.add(0, digs.remove(i));
+			return TickResult.running(progress(level));
+		}
+		// Without frame.clearLine: any rock seen comes out first, for it is what hides the cells behind it.
+		if (state == null && lookTicks == 0 && !ClearLine.enabled() && Switches.get("build.castInstead")) for (int i = 1; i < digs.size(); i++) {
 			BlockState other = known(player, digs.get(i));
 			if (other == null || clearance(player, level, digs.get(i), other) != 1) continue;
 			java.util.Collections.swap(digs, 0, i);
@@ -642,6 +672,7 @@ public final class ServerCastObsidianController implements ServerController {
 		boolean onTarget = crosshair instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(cell);
 		if (!onTarget && ++aimTicks > MAX_TURN_TICKS * 2) {
 			releaseInput();
+			unsettled.add(cell);
 			digs.add(digs.remove(0));
 			mining = null;
 			if (++skips > 16) return stop(player, "DIG_STUCK", "The view did not settle on " + xyz(cell));
@@ -936,17 +967,62 @@ public final class ServerCastObsidianController implements ServerController {
 
 	/** An unseen frame cell: look at it, then walk to a spot in reach of it, else hand back naming it unknown. */
 	private TickResult observe(ServerPlayer player, ServerLevel level, BlockPos cell, long now) {
-		if (!cell.equals(lookCell)) { lookCell = cell.immutable(); lookTicks = 0; }
+		if (!cell.equals(lookCell)) { lookCell = cell.immutable(); lookTicks = 0; lookedFrom.clear(); lineDigs = 0; }
 		if (lookTicks++ < LOOK_TICKS) {
 			ServerLookController.turnToward(player, Vec3.atCenterOf(cell));
 			return TickResult.running(progress(level));
 		}
 		lookTicks = 0;
-		BlockPos spot = walks < MAX_WALKS ? standSpot(player, level, cell) : null;
-		if (spot != null) return walkTo(player, level, spot, now);
-		TickResult way = makeWay(player, level, cell);
-		if (way != null) return way;
+		boolean line = frame && ClearLine.enabled();
+		if (line) lookedFrom.add(player.blockPosition().immutable());
+		BlockPos spot = walks >= MAX_WALKS ? null : !line ? standSpot(player, level, cell) : lookedFrom.size() <= ClearLine.MAX_LOOKS ? lineSpot(player, level, cell) : null;
+		if (spot != null) {
+			lookedFrom.add(spot);
+			return walkTo(player, level, spot, now);
+		}
+		BlockPos way = line && opener != null && lineDigs < ClearLine.MAX_DIGS
+				? ClearLine.inTheWay(level, knownView(player), player.getEyePosition(), cell, at -> opensLine(player, level, at)) : null;
+		if (way != null) {
+			lineDigs++;
+			lineCell = way;
+			releaseInput();
+			try {
+				lineDig = opener.open(player, way, Math.min(15_000L, Math.max(1L, timeoutMs - elapsed.elapsedMs())));
+			} catch (dev.agaminggod.mineagen.agent.AgentDomainException refused) {
+				lineRefused.add(way);
+			}
+			return TickResult.running(progress(level));
+		}
+		TickResult next = makeWay(player, level, cell);
+		if (next != null) return next;
 		return stop(player, "FRAME_CELL_UNSEEN", "Frame cell " + xyz(cell) + " is not in view (unknown: looked at it and found no seen spot to see it from); move where you can see it, then call again");
+	}
+
+	/** The best seen spot with a clear line to the cell: near, with many open lines. */
+	private BlockPos lineSpot(ServerPlayer player, ServerLevel level, BlockPos cell) {
+		Function<BlockPos, BlockState> known = knownView(player);
+		BlockPos best = null;
+		double bestCost = Double.MAX_VALUE;
+		for (BlockPos at : BlockPos.betweenClosed(cell.offset(-6, -6, -6), cell.offset(6, 3, 6))) {
+			if (lookedFrom.contains(at) || !standable(known, level, at) || frameCells().contains(at) || interior(at) || interior(at.above())) continue;
+			Vec3 eye = new Vec3(at.getX() + 0.5D, at.getY() + player.getEyeHeight(), at.getZ() + 0.5D);
+			if (eye.distanceTo(Vec3.atCenterOf(cell)) > ClearLine.SEE_FROM) continue;
+			double cost = Vec3.atBottomCenterOf(at).distanceTo(player.position()) + (triedSpots.contains(at) ? 3.0D : 0.0D);
+			if (cost >= bestCost) continue;
+			double open = ClearLine.open(level, known, eye, cell);
+			if (open <= 0.0D) continue;
+			cost += 6.0D * (1.0D - open);
+			if (cost < bestCost) { bestCost = cost; best = at.immutable(); }
+		}
+		return best;
+	}
+
+	/** Never a frame cell or a block beside one (its own digs aside), nor a block that holds back water, lava or gravel. */
+	private boolean opensLine(ServerPlayer player, ServerLevel level, BlockPos at) {
+		BlockState state = known(player, at);
+		return clearance(player, level, at, state) == 1 && !lineRefused.contains(at) && (digs.contains(at) || !keepsClosed(at))
+				&& PoolRevisit.refusal(at, player.blockPosition(), knownView(player), new HashSet<>(PoolMemory.near(player, at, 1, 1, 1)), c -> false) == null
+				&& TargetSightline.block(level, CollisionContext.of(player), player.getEyePosition(), at, player.blockInteractionRange(), null) != null;
 	}
 
 	/** Whether a cell beside {@code cell} is known to hold water (vanilla casts lava that touches water). */
@@ -1298,6 +1374,7 @@ public final class ServerCastObsidianController implements ServerController {
 			if (!built.add(spot)) continue;
 			walks = 0;
 			triedSpots.clear();
+			lookedFrom.clear();
 			walkSpot = spot;
 			climbing = true;
 			walk = climber.climb(player, spot, this::frameRoom, Math.min(40_000L, timeoutMs - elapsed.elapsedMs()));

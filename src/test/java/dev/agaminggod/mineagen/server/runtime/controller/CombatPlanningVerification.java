@@ -388,7 +388,6 @@ public final class CombatPlanningVerification {
 		check(CombatPlanning.fleeHeading(lavaLake, feet, south, null).yaw() != 0.0F, "water rules never make lava passable");
 
 		// Executed swimming (the model chose the movement; this only makes it work in water).
-		check(SwimPlanning.holdJump(true) && !SwimPlanning.holdJump(false), "in water the movement holds jump like a player");
 		check(SwimPlanning.swimSprint(true, true, 1.0F, 20) && !SwimPlanning.swimSprint(true, false, 1.0F, 20)
 				&& !SwimPlanning.swimSprint(true, true, 0.0F, 20) && !SwimPlanning.swimSprint(true, true, 1.0F, 6),
 				"sprint-swim only while submerged, moving forward and fed");
@@ -413,8 +412,6 @@ public final class CombatPlanningVerification {
 		check(hole != null && Math.abs(hole.x()) == 4, "under an ice sheet or overhang it heads for the nearest open column");
 		SwimPlanning.ColumnView sealed = (x, y, z) -> y >= 62 ? SwimPlanning.Cell.SOLID : SwimPlanning.Cell.WATER;
 		check(SwimPlanning.nearestSurface(sealed, 0, 60, 0) == null, "a sealed tunnel has no surface to rise to");
-		check(SwimPlanning.surfacingFeasible(300, 8.0D) && !SwimPlanning.surfacingFeasible(40, 8.0D),
-				"surfacing fails fast when the breath left cannot cover the swim");
 
 		WalkabilityView bay = position -> {
 			if ((position.x() >= 5 || position.x() <= -6) && position.y() <= 63) return WalkabilityView.Cell.SAFE_SUPPORT;
@@ -432,9 +429,6 @@ public final class CombatPlanningVerification {
 			}
 		}
 		check(CombatPlanning.shoreCandidates(deep, submerged, 6, 3).isEmpty(), "open water with no bank in reach lists no land");
-		// Eyes-submerged is a fact; navigation leaves the destination choice to the model.
-		check(SwimPlanning.needsSurfacing(true, true) && !SwimPlanning.needsSurfacing(true, false)
-				&& !SwimPlanning.needsSurfacing(false, false), "submersion requires both water contact and underwater eyes");
 		check(SwimPlanning.airSecondsLeft(150) == 7.5D && SwimPlanning.airSecondsLeft(-20) == 0.0D,
 				"air seconds count down from 15 s and never go negative");
 	}

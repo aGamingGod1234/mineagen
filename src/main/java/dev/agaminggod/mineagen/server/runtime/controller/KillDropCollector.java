@@ -37,6 +37,8 @@ public final class KillDropCollector {
 	private final java.util.Set<UUID> built = new java.util.HashSet<>();
 	private boolean crouched;
 	private java.util.function.Predicate<ServerPlayer> mayDrop;
+	private boolean ownBreaks;
+	private java.util.Set<String> keep = java.util.Set.of();
 	private int roomStacks;
 	private boolean refuseLavaGaps;
 	/** A drop over an edge: the walk stops at the brink, the body looks down at it as a player does, then walks again. */
@@ -76,6 +78,13 @@ public final class KillDropCollector {
 	/** Q-drop up to {@link #ROOM_STACKS} junk stacks when a drop does not fit. */
 	public KillDropCollector makingRoom(java.util.function.Predicate<ServerPlayer> mayDrop) {
 		this.mayDrop = mayDrop;
+		return this;
+	}
+
+	/** The drops are the body's own mined blocks (mine_vein), not a fight's loot: only body.junkRoom's rule throws for them. */
+	public KillDropCollector ownBreaks(java.util.Set<String> keep) {
+		this.ownBreaks = true;
+		this.keep = keep;
 		return this;
 	}
 
@@ -134,6 +143,7 @@ public final class KillDropCollector {
 				ServerController.TickResult result = current.tick(player, nowEpochMs);
 				if (result.state() == ServerController.State.RUNNING) return null;
 				current.cancel(player);
+				roomStacks += current.thrownForRoom().size();
 				var lastSeen = ObservedDrops.recall(player, currentId);
 				if (mayModify != null && lastSeen != null && LedgeFetch.NO_WAY.contains(result.reasonCode())
 						&& deadline - nowEpochMs > 1000L && built.add(currentId)) {
@@ -156,6 +166,7 @@ public final class KillDropCollector {
 					continue;
 				}
 				notes.add(result.state() == ServerController.State.SUCCEEDED ? "picked up " + currentLabel
+								+ (current.thrownForRoom().isEmpty() ? "" : " (made room: dropped " + String.join(", ", current.thrownForRoom()) + ")")
 						: "left " + currentLabel + ": " + result.reasonCode() + " (" + result.message() + ")");
 				current = null;
 			}
@@ -178,23 +189,29 @@ public final class KillDropCollector {
 			if (mayTake != null && !mayTake.test(player, item)) { notes.add("left " + label + ": PROTECTION_DENIED"); continue; }
 			long left = deadline - nowEpochMs;
 			if (left <= 0L) { notes.add("left " + label + ": the " + budgetMs / 1000 + " s collect time ran out"); continue; }
-			if (!InventoryRoom.canTake(player, item.getItem())) {
+			// Its own mined blocks: the walk throws the junk once it stands at the drop. Thrown here, it can be back in the bag by then.
+			boolean roomAtDrop = ownBreaks && mayDrop != null && roomStacks < ROOM_STACKS && hasJunkFor(player, item.getItem(), keep);
+			if (!roomAtDrop && !InventoryRoom.canTake(player, item.getItem())) {
 				String room = makeRoom(player, item.getItem());
 				if (room != null) notes.add(room);
 				if (!InventoryRoom.canTake(player, item.getItem())) { notes.add("left " + label + ": INVENTORY_FULL"); continue; }
 			}
 			current = new ServerItemPickupController(player, item, nowEpochMs, left).crouched(crouched);
 			if (refuseLavaGaps) current.refusesLavaGapJumps();
+			if (ownBreaks) current.makingRoom(mayDrop, keep).roomStacks(ROOM_STACKS - roomStacks);
 			currentLabel = label;
 			currentId = id;
 		}
 	}
 
 	/** Junk a player throws away for loot, the dig_to discard list (ServerDigController's hints). */
-	static final java.util.Set<String> JUNK = java.util.Set.of("minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:diorite",
+	public static final java.util.Set<String> JUNK = java.util.Set.of("minecraft:cobblestone", "minecraft:cobbled_deepslate", "minecraft:diorite",
 			"minecraft:andesite", "minecraft:granite", "minecraft:tuff", "minecraft:dirt", "minecraft:gravel");
 	/** Junk blocks kept for pillars, bridges and shelters, all kinds together. */
 	static final int KEEP_BLOCKS = 16;
+	/** Stones a furnace, stone tools and the End's pillars are made of: with body.junkRoom on, this many of them stay. */
+	static final int KEEP_STONE = 64;
+	private static final java.util.Set<String> CRAFT_STONE = java.util.Set.of("minecraft:cobblestone", "minecraft:cobbled_deepslate");
 	/** Stacks one collector run may throw away. */
 	static final int ROOM_STACKS = 2;
 
@@ -208,47 +225,126 @@ public final class KillDropCollector {
 
 	/** As {@link #junkSlot(String[], int[], String)} over {@code junkKinds}: dig_to throws only what its caller named. */
 	static int junkSlot(String[] ids, int[] counts, String collecting, java.util.Set<String> junkKinds) {
+		return junkSlot(ids, counts, collecting, junkKinds, junkKinds, false);
+	}
+
+	/**
+	 * {@code buildKinds} count toward the blocks kept for building; only {@code junkKinds} are thrown. {@code keepNeeds}
+	 * also keeps {@link #KEEP_STONE} of the stone crafts take, and {@link #KEEP_BLOCKS} gravel while the body carries no flint.
+	 */
+	static int junkSlot(String[] ids, int[] counts, String collecting, java.util.Set<String> junkKinds, java.util.Set<String> buildKinds, boolean keepNeeds) {
 		if (collecting == null || junkKinds.contains(collecting)) return -1;
 		int junk = 0;
-		for (int slot = 0; slot < Math.min(36, ids.length); slot++) if (ids[slot] != null && junkKinds.contains(ids[slot])) junk += counts[slot];
+		int stone = 0;
+		int gravel = 0;
+		boolean flint = false;
+		for (int slot = 0; slot < Math.min(36, ids.length); slot++) {
+			if (ids[slot] == null) continue;
+			if (buildKinds.contains(ids[slot])) junk += counts[slot];
+			if (CRAFT_STONE.contains(ids[slot])) stone += counts[slot];
+			if (ids[slot].equals("minecraft:gravel")) gravel += counts[slot];
+			if (ids[slot].equals("minecraft:flint") || ids[slot].equals("minecraft:flint_and_steel")) flint = true;
+		}
 		int best = -1;
 		for (int slot = 0; slot < Math.min(36, ids.length); slot++) {
 			String id = ids[slot];
 			if (id == null || counts[slot] <= 0 || !junkKinds.contains(id) || junk - counts[slot] < KEEP_BLOCKS) continue;
+			if (keepNeeds && CRAFT_STONE.contains(id) && stone - counts[slot] < KEEP_STONE) continue;
+			if (keepNeeds && !flint && id.equals("minecraft:gravel") && gravel - counts[slot] < KEEP_BLOCKS) continue;
 			if (best < 0 || counts[slot] < counts[best]) best = slot;
 		}
 		return best;
 	}
 
+	/** Whether dig_to, travel_to, mine_vein and pick_up_item throw junk for room as loot pickup does (switch body.junkRoom). */
+	public static boolean junkRoom() {
+		return dev.agaminggod.mineagen.server.Switches.get("body.junkRoom");
+	}
+
+	/** The items an order names in {@code keep}: what it is collecting, never thrown and never left on the ground. */
+	public static java.util.Set<String> kept(com.google.gson.JsonObject arguments) {
+		var kept = new java.util.HashSet<String>();
+		if (arguments.has("keep")) for (var id : arguments.getAsJsonArray("keep")) kept.add(id.getAsString().contains(":") ? id.getAsString() : "minecraft:" + id.getAsString());
+		return java.util.Set.copyOf(kept);
+	}
+
+	/** Whether the body still needs a piece of this junk: under a furnace's worth of stone, or gravel with no flint yet. */
+	static boolean needed(String id, String[] ids, int[] counts) {
+		int held = 0;
+		for (int slot = 0; slot < Math.min(36, ids.length); slot++) {
+			if (ids[slot] == null) continue;
+			if (id.equals("minecraft:gravel") && (ids[slot].equals("minecraft:flint") || ids[slot].equals("minecraft:flint_and_steel"))) return false;
+			if (CRAFT_STONE.contains(id) ? CRAFT_STONE.contains(ids[slot]) : ids[slot].equals(id)) held += counts[slot];
+		}
+		return (CRAFT_STONE.contains(id) || id.equals("minecraft:gravel")) && held < KEEP_BLOCKS;
+	}
+
+	/** Whether {@link #throwJunk} would find a stack to throw for {@code wanted}, with body.junkRoom's rule. */
+	public static boolean hasJunkFor(ServerPlayer player, net.minecraft.world.item.ItemStack wanted, java.util.Set<String> keep) {
+		String[] ids = new String[36];
+		int[] counts = new int[36];
+		readSlots(player, ids, counts);
+		String wantedId = BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString();
+		return junkSlot(ids, counts, wantedId, junkBut(wantedId, keep), JUNK, true) >= 0;
+	}
+
+	/** Junk kinds that may go for an asked-for item, which may itself be junk (cobblestone from a named vein). */
+	static java.util.Set<String> junkBut(String wantedId) {
+		return junkBut(wantedId, java.util.Set.of());
+	}
+
+	/** As {@link #junkBut(String)}, less what the order is collecting. */
+	static java.util.Set<String> junkBut(String wantedId, java.util.Set<String> keep) {
+		if (!JUNK.contains(wantedId) && keep.isEmpty()) return JUNK;
+		var others = new java.util.HashSet<>(JUNK);
+		others.remove(wantedId);
+		others.removeAll(keep);
+		return others;
+	}
+
+	private static void readSlots(ServerPlayer player, String[] ids, int[] counts) {
+		for (int slot = 0; slot < 36; slot++) {
+			var stack = player.getInventory().getItem(slot);
+			ids[slot] = stack.isEmpty() ? null : BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+			counts[slot] = stack.getCount();
+		}
+	}
+
 	/** Throws junk stacks until the drop fits, at most {@link #ROOM_STACKS} a run; the note says what went, or null. */
 	private String makeRoom(ServerPlayer player, net.minecraft.world.item.ItemStack wanted) {
-		if (mayDrop == null || !mayDrop.test(player)) return null;
+		if (ownBreaks || mayDrop == null || !mayDrop.test(player)) return null;
+		var cause = dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.KILL_DROP;
+		List<String> dropped = !junkRoom() ? List.of()
+				: throwJunk(player, wanted, ROOM_STACKS - roomStacks, junkBut("", keep), true, cause);
+		// Loot a fight won is worth the smallest junk stack even when every stack is one the rule above would keep.
+		if (dropped.isEmpty()) dropped = throwJunk(player, wanted, ROOM_STACKS - roomStacks, JUNK, false, cause);
+		roomStacks += dropped.size();
+		return dropped.isEmpty() ? null : "made room: dropped " + String.join(", ", dropped);
+	}
+
+	/** Q-drops the smallest {@code junkKinds} stacks until {@code wanted} fits, at most {@code most}; what went, one entry a stack. */
+	static List<String> throwJunk(ServerPlayer player, net.minecraft.world.item.ItemStack wanted, int most, java.util.Set<String> junkKinds, boolean keepNeeds,
+			dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause cause) {
 		List<String> dropped = new ArrayList<>();
 		String wantedId = BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString();
 		var inventory = player.getInventory();
-		while (roomStacks < ROOM_STACKS && !InventoryRoom.canTake(player, wanted)) {
+		while (dropped.size() < most && !InventoryRoom.canTake(player, wanted)) {
 			String[] ids = new String[36];
 			int[] counts = new int[36];
-			for (int slot = 0; slot < 36; slot++) {
-				var stack = inventory.getItem(slot);
-				if (stack.isEmpty()) continue;
-				ids[slot] = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-				counts[slot] = stack.getCount();
-			}
-			int slot = junkSlot(ids, counts, wantedId);
+			readSlots(player, ids, counts);
+			int slot = junkSlot(ids, counts, wantedId, junkKinds, JUNK, keepNeeds);
 			if (slot < 0) break;
 			var removed = inventory.removeItem(slot, counts[slot]);
 			if (removed.isEmpty()) break;
 			// As a Q drop: thrown ahead, owned by the body (AdvancedInteractionService.drop does the same).
-			if (dev.agaminggod.mineagen.server.runtime.ItemDropLedger.record(player, dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.KILL_DROP,
+			if (dev.agaminggod.mineagen.server.runtime.ItemDropLedger.record(player, cause,
 					dev.agaminggod.mineagen.compat.McCompat.drop(player, removed, true, true)) == null) {
 				inventory.setItem(slot, removed);
 				break;
 			}
-			roomStacks++;
 			dropped.add(counts[slot] + "x " + ids[slot]);
 		}
-		return dropped.isEmpty() ? null : "made room: dropped " + String.join(", ", dropped);
+		return dropped;
 	}
 
 	/** collect:false: the body does not leave to collect while a hostile is within this many blocks. */

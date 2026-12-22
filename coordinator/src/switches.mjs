@@ -467,6 +467,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'In lava with no landing it can climb to (the only one seen is two up, none is seen, or half a second of swimming closes no distance), the lava reflex makes one: it puts a held block into the lava beside it and climbs onto it, or with no block or no face to place on mines a two-high step into the wall beside it; then it walks off clear of the pool, and it keeps the body from the model until it is out. Portal-pool practice rooms from recorded deaths: 0 of 30 died with it on against 11 of 30 on main, all of the gap in one pool shape (one deep under a landing two up). false is the A/B off arm.',
 		readers: ['ReflexActions.java LeaveFire.cutStepEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The one-mob portal-pool rooms (a magma cube or ghast beside the pool): no more deaths with it on than off; then make it permanent.' } }),
+	// KillDropCollector.java junkRoom(): per call.
+	entry({ name: 'body.junkRoom', env: 'MINEAGEN_JUNK_ROOM', property: 'mineagen.body.junkRoom', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'With a full bag, dig_to and travel_to without a discard list leave dug stone, dirt and gravel on the ground, and dig_to, travel_to, mine_vein and pick_up_item throw up to two stacks of those for a drop worth having, as loot pickup already does; an ore vein throws them on its walk to the drops. 16 building blocks, 64 cobblestone or cobbled deepslate, and 16 gravel until there is flint always stay, and so does the stone an obtain order is collecting (its keep list). In 24 full games on main (18 to 22 Dec) 180 orders ended on a full bag, about 7 a game, while the bag held stacks of plain stone.',
+		readers: ['KillDropCollector.java junkRoom (per call)', 'coordinator/src/obtain-runner.mjs (per obtain: names the stone its order collects)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The full-bag rooms (scripts/quality/bag-full-spots.json), on against off on one build: more rooms finished and no new deaths; then default on and drop the switch.' } }),
 	// coordinator/src/observation-facts.mjs mergePlannerRequest: per merge.
 	entry({ name: 'wake.respawnLead', env: 'MINEAGEN_WAKE_RESPAWN_LEAD', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'A queued respawn wake keeps its name over a later routine wake of the same priority, as a dimension change does, so the next turn opens with the respawn lead (where the drops lie, their compass heading and the ground round them out of sight). The model presses respawn inside its own turn, so the respawn wake waits for that turn to end; in the 20 Dec games a routine wake replaced it after 8 of 8 such respawns and 0 of 17 respawns showed the lead. The death spot, distance and lost items still arrived through the pending re-read.',
@@ -512,17 +518,23 @@ export const SWITCHES = Object.freeze([
 		readers: ['ServerTravelController.java digNearBelow (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The near-below room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives; then default on and drop the switch.' } }),
 	// ServerBuildController.java castsInstead() and ServerActionExecutor.java CAST_OBSIDIAN: per call.
-	entry({ name: 'build.castInstead', env: 'MINEAGEN_BUILD_CAST_INSTEAD', property: 'mineagen.build.castInstead', side: 'server', default: false, parser: ON_WORD,
-		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'A portal build that finds no site, or nowhere to work from, beside a pool big enough for the frame casts it as cast_obsidian does, at up to four spots round that pool, before it gives up; cast_obsidian lights the frame it finishes. Before, build stopped with the lava in view at 8 pools in 7 of 24 full games on main (18 to 22 Dec).',
+	entry({ name: 'build.castInstead', env: 'MINEAGEN_BUILD_CAST_INSTEAD', property: 'mineagen.build.castInstead', side: 'server', default: true, parser: Object.freeze({ ...ON_WORD, unset: true }),
+		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
+		reason: 'A portal build that finds no site, or nowhere to work from, beside a pool big enough for the frame casts it as cast_obsidian does, at up to four spots round that pool, before it gives up; cast_obsidian lights the frame it finishes. Before, build stopped with the lava in view at 8 pools in 7 of 24 full games on main (18 to 22 Dec). Four of those pools rebuilt: portal lit in 11 of 16 plays with it on, 0 of 16 with it off, 0 damage.',
 		readers: ['ServerBuildController.java castsInstead (per call)', 'ServerActionExecutor.java CAST_OBSIDIAN (per call)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'The refused-pool rooms (scripts/quality/refused-pool-spots.json), on against off on one build: lit in at least half of the plays where the old way fails, no burns, no pool worse; then default on and drop the switch.' } }),
+		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec. Keep it if the refused-pool rooms (scripts/quality/refused-pool-spots.json) still light at least half and a paired fresh-game check shows no more lava deaths or burns; then drop this label.' } }),
 	// ServerTravelController.java toolBeforeOre(): per call.
 	entry({ name: 'travel.toolBeforeOre', env: 'MINEAGEN_TRAVEL_TOOL_BEFORE_ORE', property: 'mineagen.travel.toolBeforeOre', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
 		reason: 'A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.',
 		readers: ['ServerTravelController.java toolBeforeOre (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The ore-in-the-way room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives and the ore is in the bag; then default on and drop the switch.' } }),
+	// ClearLine.java enabled(): per look at an unseen frame cell.
+	entry({ name: 'frame.clearLine', env: 'MINEAGEN_FRAME_CLEAR_LINE', property: 'mineagen.frame.clearLine', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'build nether_portal and cast_obsidian look at an unseen frame cell only from a spot with a clear line to it, and with no such spot dig out one block in the way. Before, they picked spots by distance alone, also behind a wall, and gave up when those ran out. In 24 full games on main (18 to 22 Dec) 4 portal orders in 3 games stopped on a cell they never saw.',
+		readers: ['ClearLine.java enabled (ServerBuildController.java observe, ServerCastObsidianController.java observe and digNext, per look)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The pool-behind-rock portal room (behind-rock-build in scripts/quality/pool-memory-spots.json): lit in 9 of 12 or more with no damage; then default on and drop the switch.' } }),
 	// coordinator/src/native-tool-runtime.mjs #olderOrder(): per body order.
 	entry({ name: 'orders.newerTakesOver', env: 'MINEAGEN_ORDERS_NEWER_TAKES_OVER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.',

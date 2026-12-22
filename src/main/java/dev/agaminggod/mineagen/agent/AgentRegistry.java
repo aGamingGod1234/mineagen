@@ -170,21 +170,6 @@ public final class AgentRegistry {
 		);
 	}
 
-	public synchronized int availableCapacity() {
-		return maxAgents - records.size();
-	}
-
-	public synchronized void requireCapacity(int requested) {
-		if (requested < 0) throw new IllegalArgumentException("requested capacity must not be negative");
-		int available = maxAgents - records.size();
-		if (requested > available) {
-			throw new AgentDomainException(
-					"AGENT_LIMIT_REACHED",
-					"Agent limit reached: " + maxAgents + " total, " + available + " available"
-			);
-		}
-	}
-
 	public synchronized AgentRecord create(
 			String model,
 			String reasoning,
@@ -414,10 +399,6 @@ public final class AgentRegistry {
 		return apply(AgentLifecycleReducer.actionFinished(require(id), revision, nowEpochMs));
 	}
 
-	public synchronized AgentTransition completeGoal(AgentId id, long revision, long nowEpochMs) {
-		return apply(AgentLifecycleReducer.completeGoal(require(id), revision, nowEpochMs));
-	}
-
 	public synchronized AgentTransition satisfyGoal(AgentId id, long revision, GoalEvidence evidence, long nowEpochMs) {
 		return apply(AgentLifecycleReducer.satisfyGoal(require(id), revision, evidence, nowEpochMs));
 	}
@@ -433,27 +414,6 @@ public final class AgentRegistry {
 			long nowEpochMs
 	) {
 		return apply(AgentLifecycleReducer.rejectQueuedGoal(require(id), expectedGoalId, reason, nowEpochMs));
-	}
-
-	/** Accepts a repeated coordinator completion only after factual satisfaction already completed the goal. */
-	public synchronized AgentRecord coordinatorCompleted(AgentId id, long revision, long nowEpochMs) {
-		AgentRecord current = require(id);
-		if (current.goalRevision() != revision) {
-			throw new AgentDomainException("STALE_REVISION", "Coordinator completion revision is stale");
-		}
-		if (current.state() == AgentLifecycleState.COMPLETED
-				&& current.currentGoal().filter(goal -> goal.status() == dev.agaminggod.mineagen.agent.goal.GoalStatus.SATISFIED).isPresent()) {
-			return current;
-		}
-		throw new AgentDomainException("GOAL_NOT_SATISFIED", "Coordinator completion cannot replace factual goal satisfaction");
-	}
-
-	public synchronized AgentRecord setRespawnPolicy(AgentId id, RespawnPolicy policy, long nowEpochMs) {
-		AgentRecord revised = require(id).withRespawnPolicy(
-				Objects.requireNonNull(policy, "policy must not be null"), nowEpochMs);
-		records.put(id, revised);
-		onChange.run();
-		return revised;
 	}
 
 	/** Makes a dead agent's respawn continuation durable unless the goal revision changed (a stop or steer wins). */

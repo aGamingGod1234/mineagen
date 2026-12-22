@@ -1,0 +1,1262 @@
+[
+	{
+		"name": "bag-full-tunnel",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1280
+			},
+			{
+				"item": "minecraft:andesite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 192
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 128
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "dig_to",
+					"arguments": {
+						"pattern": "tunnel",
+						"heading": "north",
+						"maxBlocks": 16,
+						"timeoutMs": 60000
+					}
+				}
+			}
+		],
+		"expectCode": "DIG_LIMIT_REACHED",
+		"finalProbe": [
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		]
+	},
+	{
+		"name": "bag-full-trip",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1280
+			},
+			{
+				"item": "minecraft:andesite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 192
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 128
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 298.5,
+						"y": 8,
+						"z": -272.5,
+						"tolerance": 2,
+						"timeoutMs": 90000
+					}
+				}
+			}
+		],
+		"expectCode": "ARRIVED",
+		"finalProbe": [
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		]
+	},
+	{
+		"name": "bag-full-vein",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1280
+			},
+			{
+				"item": "minecraft:andesite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 192
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 128
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"setblock 298 15 -263 minecraft:iron_ore",
+			"setblock 298 16 -263 minecraft:iron_ore",
+			"setblock 298 16 -264 minecraft:iron_ore",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "mine_vein",
+					"arguments": {
+						"x": 298,
+						"y": 16,
+						"z": -263,
+						"maxBlocks": 8,
+						"timeoutMs": 60000
+					}
+				}
+			}
+		],
+		"expectCode": "VEIN_MINED",
+		"finalProbe": [
+			"clear Probe minecraft:raw_iron 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found 3 matching"
+			}
+		]
+	},
+	{
+		"name": "bag-full-long-vein",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1280
+			},
+			{
+				"item": "minecraft:andesite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 192
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 128
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"fill 298 15 -266 298 16 -263 minecraft:iron_ore",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "mine_vein",
+					"arguments": {
+						"x": 298,
+						"y": 16,
+						"z": -263,
+						"maxBlocks": 8,
+						"timeoutMs": 90000
+					}
+				}
+			}
+		],
+		"expectCode": "VEIN_MINED",
+		"finalProbe": [
+			"clear Probe minecraft:raw_iron 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found 6 matching"
+			}
+		]
+	},
+	{
+		"name": "roomy-long-vein",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1280
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"fill 298 15 -266 298 16 -263 minecraft:iron_ore",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "mine_vein",
+					"arguments": {
+						"x": 298,
+						"y": 16,
+						"z": -263,
+						"maxBlocks": 8,
+						"timeoutMs": 90000
+					}
+				}
+			}
+		],
+		"expectCode": "VEIN_MINED",
+		"finalProbe": [
+			"clear Probe minecraft:raw_iron 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found 6 matching"
+			}
+		]
+	},
+	{
+		"name": "bag-full-needs",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:iron_sword",
+				"count": 1
+			},
+			{
+				"item": "minecraft:iron_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:bucket",
+				"count": 1
+			},
+			{
+				"item": "minecraft:water_bucket",
+				"count": 1
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cooked_beef",
+				"count": 10
+			},
+			{
+				"item": "minecraft:coal",
+				"count": 40
+			},
+			{
+				"item": "minecraft:charcoal",
+				"count": 5
+			},
+			{
+				"item": "minecraft:iron_ingot",
+				"count": 12
+			},
+			{
+				"item": "minecraft:gold_ingot",
+				"count": 3
+			},
+			{
+				"item": "minecraft:diamond",
+				"count": 2
+			},
+			{
+				"item": "minecraft:redstone",
+				"count": 40
+			},
+			{
+				"item": "minecraft:lapis_lazuli",
+				"count": 12
+			},
+			{
+				"item": "minecraft:oak_log",
+				"count": 20
+			},
+			{
+				"item": "minecraft:oak_planks",
+				"count": 32
+			},
+			{
+				"item": "minecraft:stick",
+				"count": 12
+			},
+			{
+				"item": "minecraft:crafting_table",
+				"count": 1
+			},
+			{
+				"item": "minecraft:furnace",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:obsidian",
+				"count": 4
+			},
+			{
+				"item": "minecraft:white_bed",
+				"count": 1
+			},
+			{
+				"item": "minecraft:white_wool",
+				"count": 2
+			},
+			{
+				"item": "minecraft:string",
+				"count": 3
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 20
+			},
+			{
+				"item": "minecraft:gravel",
+				"count": 10
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 40
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 64
+			},
+			{
+				"item": "minecraft:andesite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 256
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"setblock 298 15 -263 minecraft:iron_ore",
+			"setblock 298 16 -263 minecraft:iron_ore",
+			"setblock 298 16 -264 minecraft:iron_ore",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "mine_vein",
+					"arguments": {
+						"x": 298,
+						"y": 16,
+						"z": -263,
+						"maxBlocks": 8,
+						"timeoutMs": 60000
+					}
+				}
+			}
+		],
+		"expectCode": "VEIN_MINED",
+		"finalProbe": [
+			"clear Probe minecraft:raw_iron 0",
+			"clear Probe minecraft:iron_sword 0",
+			"clear Probe minecraft:bucket 0",
+			"clear Probe minecraft:water_bucket 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cooked_beef 0",
+			"clear Probe minecraft:coal 0",
+			"clear Probe minecraft:charcoal 0",
+			"clear Probe minecraft:iron_ingot 0",
+			"clear Probe minecraft:gold_ingot 0",
+			"clear Probe minecraft:diamond 0",
+			"clear Probe minecraft:redstone 0",
+			"clear Probe minecraft:lapis_lazuli 0",
+			"clear Probe minecraft:oak_log 0",
+			"clear Probe minecraft:oak_planks 0",
+			"clear Probe minecraft:stick 0",
+			"clear Probe minecraft:crafting_table 0",
+			"clear Probe minecraft:furnace 0",
+			"clear Probe minecraft:obsidian 0",
+			"clear Probe minecraft:white_bed 0",
+			"clear Probe minecraft:white_wool 0",
+			"clear Probe minecraft:string 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:gravel 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found 3 matching"
+			},
+			{
+				"index": 1,
+				"match": "Found 1 matching"
+			},
+			{
+				"index": 2,
+				"match": "Found 1 matching"
+			},
+			{
+				"index": 3,
+				"match": "Found 1 matching"
+			},
+			{
+				"index": 4,
+				"match": "Found 8 matching"
+			},
+			{
+				"index": 5,
+				"match": "Found 10 matching"
+			},
+			{
+				"index": 6,
+				"match": "Found 40 matching"
+			},
+			{
+				"index": 7,
+				"match": "Found 5 matching"
+			},
+			{
+				"index": 8,
+				"match": "Found 12 matching"
+			},
+			{
+				"index": 9,
+				"match": "Found 3 matching"
+			},
+			{
+				"index": 10,
+				"match": "Found 2 matching"
+			},
+			{
+				"index": 11,
+				"match": "Found 40 matching"
+			},
+			{
+				"index": 12,
+				"match": "Found 12 matching"
+			},
+			{
+				"index": 13,
+				"match": "Found 20 matching"
+			},
+			{
+				"index": 14,
+				"match": "Found 32 matching"
+			},
+			{
+				"index": 15,
+				"match": "Found 12 matching"
+			},
+			{
+				"index": 16,
+				"match": "Found 1 matching"
+			},
+			{
+				"index": 17,
+				"match": "Found 1 matching"
+			},
+			{
+				"index": 18,
+				"match": "Found 4 matching"
+			},
+			{
+				"index": 19,
+				"match": "Found 1 matching"
+			},
+			{
+				"index": 20,
+				"match": "Found 2 matching"
+			},
+			{
+				"index": 21,
+				"match": "Found 3 matching"
+			},
+			{
+				"index": 22,
+				"match": "Found 20 matching"
+			},
+			{
+				"index": 23,
+				"match": "Found 10 matching"
+			}
+		]
+	},
+	{
+		"name": "bag-full-table",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:crafting_table",
+				"count": 1
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1280
+			},
+			{
+				"item": "minecraft:andesite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 192
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 64
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "do_step",
+				"arguments": {
+					"verb": "obtain",
+					"target": {
+						"item": "furnace",
+						"count": 1
+					},
+					"why": "a furnace for iron"
+				}
+			}
+		],
+		"expectCode": "OBTAINED",
+		"finalProbe": [
+			"clear Probe minecraft:crafting_table 0",
+			"clear Probe minecraft:furnace 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found 1 matching"
+			},
+			{
+				"index": 1,
+				"match": "Found 1 matching"
+			}
+		]
+	},
+	{
+		"name": "bag-full-order-andesite",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1536
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 192
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 128
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"fill 296 15 -264 300 17 -263 minecraft:andesite",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "do_step",
+				"arguments": {
+					"verb": "obtain",
+					"target": {
+						"item": "andesite",
+						"count": 8
+					},
+					"why": "eight andesite for the order"
+				}
+			}
+		],
+		"expectCode": "OBTAINED",
+		"finalProbe": [
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found ([89]|[1-9][0-9]) matching"
+			}
+		]
+	},
+	{
+		"name": "bag-full-first-stone",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 832
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 768
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 512
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "do_step",
+				"arguments": {
+					"verb": "obtain",
+					"target": {
+						"item": "cobblestone",
+						"count": 8
+					},
+					"why": "stone for a furnace"
+				}
+			}
+		],
+		"expectCode": "OBTAINED",
+		"finalProbe": [
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found ([89]|[1-9][0-9]+) matching"
+			}
+		]
+	},
+	{
+		"name": "bag-full-tunnel-ore",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1280
+			},
+			{
+				"item": "minecraft:andesite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 192
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 128
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"setblock 298 15 -268 minecraft:coal_ore",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "dig_to",
+					"arguments": {
+						"pattern": "tunnel",
+						"heading": "north",
+						"maxBlocks": 16,
+						"timeoutMs": 60000
+					}
+				}
+			}
+		],
+		"expectCode": "DIG_LIMIT_REACHED",
+		"finalProbe": [
+			"clear Probe minecraft:coal 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found [1-9][0-9]* matching"
+			}
+		]
+	},
+	{
+		"name": "bag-full-pickup",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1280
+			},
+			{
+				"item": "minecraft:andesite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 192
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 128
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"fill 298 15 -269 298 16 -262 minecraft:air",
+			"tp Probe 298.5 15 -260.5 180 10",
+			"summon minecraft:item 298.5 15.1 -267.5 {UUID:[I;17,18,19,20],Motion:[0d,0d,0d],PickupDelay:0s,Item:{id:\"minecraft:diamond\",count:1}}"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "pick_up_item",
+					"arguments": {
+						"targetSelector": "00000011-0000-0012-0000-001300000014",
+						"timeoutMs": 30000
+					}
+				}
+			}
+		],
+		"expectCode": "ITEM_PICKED_UP",
+		"finalProbe": [
+			"clear Probe minecraft:diamond 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found 1 matching"
+			}
+		]
+	},
+	{
+		"name": "bag-full-pickup-stone",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1536
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 192
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 128
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"fill 298 15 -269 298 16 -262 minecraft:air",
+			"tp Probe 298.5 15 -260.5 180 10",
+			"summon minecraft:item 298.5 15.1 -267.5 {UUID:[I;17,18,19,20],Motion:[0d,0d,0d],PickupDelay:0s,Item:{id:\"minecraft:andesite\",count:8}}"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "pick_up_item",
+					"arguments": {
+						"targetSelector": "00000011-0000-0012-0000-001300000014",
+						"timeoutMs": 30000
+					}
+				}
+			}
+		],
+		"expectCode": "ITEM_PICKED_UP",
+		"finalProbe": [
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found 8 matching"
+			}
+		]
+	},
+	{
+		"name": "bag-full-tunnel-fills-up",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 300000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 64
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 64
+			},
+			{
+				"item": "minecraft:oak_log",
+				"count": 2112
+			}
+		],
+		"setup": [
+			"forceload add 280 -340 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 292 10 -330 304 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"fill 298 15 -328 298 16 -263 minecraft:andesite",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "dig_to",
+					"arguments": {
+						"pattern": "tunnel",
+						"heading": "north",
+						"maxBlocks": 90,
+						"timeoutMs": 240000,
+						"keep": [
+							"minecraft:andesite"
+						]
+					}
+				}
+			}
+		],
+		"expectCode": "INVENTORY_FULL",
+		"finalProbe": [
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:oak_log 0",
+			"clear Probe minecraft:stone_pickaxe 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found 6[0-9] matching"
+			}
+		]
+	}
+]
