@@ -926,8 +926,8 @@ public final class ServerBuildController implements ServerController {
 			return walkTo(player, spot, now);
 		}
 		if (clears.isEmpty()) {
-			// A whole frame cast by cast_obsidian has no placements of its own: with the opening clear again, light it.
-			if (frameWhole) { phase = Phase.LIGHT; return running(); }
+			// A whole frame needs no more placements: with the opening clear again, light it.
+			if (frameWhole || !castOrder.isEmpty() && castIndex >= castOrder.size()) { phase = Phase.LIGHT; return running(); }
 			if (carving) {
 				// The rock left behind the dig and under it is judged from sight: look at each first.
 				if (!carveLooked) {
@@ -3367,7 +3367,8 @@ public final class ServerBuildController implements ServerController {
 					+ code + ": " + why;
 			code = "NO_TOOL";
 		}
-		if (castsInstead(code)) {
+		// Lava this build poured itself and left running: no cast knows of it, so none is begun.
+		if (castsInstead(player, code) && !leftLava.ends(pouredLava, false, at -> known(player, at))) {
 			castInsteadCode = code;
 			castInsteadWhy = why;
 			castSpots = castSpots(player);
@@ -3379,8 +3380,11 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/** No site, or nowhere to work from, beside a pool that feeds the frame: cast_obsidian casts from places this order's site rules refuse. */
-	private boolean castsInstead(String code) {
-		return castSpots == null && casting && poolAt != null && phase != Phase.LIGHT && unfinishedRefusal(code, castIndex, castOrder.size()) && Switches.get("build.castInstead");
+	private boolean castsInstead(ServerPlayer player, String code) {
+		// The last cell counts once it is obsidian, also while its water still stands.
+		BlockState at = castIndex < castOrder.size() ? known(player, castOrder.get(castIndex)[0]) : null;
+		int cast = castIndex + (at != null && at.is(Blocks.OBSIDIAN) ? 1 : 0);
+		return castSpots == null && casting && poolAt != null && phase != Phase.LIGHT && unfinishedRefusal(code, cast, castOrder.size()) && Switches.get("build.castInstead");
 	}
 
 	/** A refusal that says this site cannot be worked. With all of its {@code cells} cast the frame stands: only its light is left, never another frame. */
@@ -3418,6 +3422,7 @@ public final class ServerBuildController implements ServerController {
 
 	/** Cells the frame held when it was last taken up: it is taken up again only while that grows. */
 	private int castFrameAt;
+	private boolean castWhole;
 	private final LeftLava leftLava = new LeftLava();
 
 	/** Lava a cast poured and left uncooled: the cast that takes the frame up again does not know of it. */
@@ -3453,6 +3458,9 @@ public final class ServerBuildController implements ServerController {
 		boolean goesOn = List.of("NO_STAND_SPOT", "FRAME_CELL_UNSEEN", "FRAME_CELL_BLOCKED", "FRAME_SITE_INVALID", "NO_LAVA_IN_REACH", "DIG_STUCK", "TARGET_OBSTRUCTED").contains(result.reasonCode());
 		boolean grew = cast.frameCellsDone() > castFrameAt;
 		castFrameAt = cast.frameCellsDone();
+		// All ten cells stand: whatever keeps this frame from being lit, no other one is begun.
+		if (castFrameAt >= 10) castWhole = true;
+		if (castWhole && !grew) goesOn = false;
 		// Lava it poured still runs: no cast elsewhere knows of it, so the order ends here and says where it is.
 		if (leftLava.ends(cast.leavesLava(player) ? cast.pendingLava() : null, grew, at -> known(player, at))) {
 			goesOn = false;
