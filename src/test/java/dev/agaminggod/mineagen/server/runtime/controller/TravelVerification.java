@@ -41,6 +41,9 @@ public final class TravelVerification {
 		check(ServerTravelController.digsDown(70.0D, 65.9D, 3.0D), "a target four blocks below the band digs down");
 		check(!ServerTravelController.digsDown(70.0D, 66.0D, 3.0D), "a target within the band plus a block is walked or built to");
 		check(!ServerTravelController.digsDown(70.0D, 90.0D, 3.0D), "a target above never digs down");
+		check(ServerTravelController.digsDown(70.0D, 66.0D, 3.0D, true) && !ServerTravelController.digsDown(70.0D, 66.0D, 3.0D, false)
+				&& !ServerTravelController.digsDown(70.0D, 67.0D, 3.0D, true) && !ServerTravelController.digsDown(70.0D, 69.0D, 0.6D, true)
+				&& !ServerTravelController.digsDown(70.0D, 90.0D, 3.0D, true), "with the switch a loose trip digs just past its band; a route leg does not");
 		check(!ServerTravelController.digsDown(70.0D, Double.NaN, 3.0D), "a trip without a target y never digs down");
 		check(!ServerTravelController.digsDown(70.0D, 69.0D, 0.6D), "a route leg's next shaft level one block down is not a staircase");
 		check(ServerTravelController.MAX_DIGS == 3, "a trip digs at most three staircases before it hands back");
