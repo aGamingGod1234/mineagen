@@ -323,6 +323,9 @@ public final class ServerBuildController implements ServerController {
 	private int standRetries;
 	/** Walks observe() sent to spots stood on for the current cell; after 3 it tries seen spots, then hands back. */
 	private int stoodWalks;
+	/** Spots observe() looked at the current cell from, and blocks it dug out of the way of it (switch frame.clearLine). */
+	private final Set<BlockPos> lookedFrom = new HashSet<>();
+	private int lineDigs;
 	private boolean clearThenCast;
 	/** A carved site is being dug; once it is open the body looks round and chooses a site again. */
 	private boolean carving;
@@ -3086,15 +3089,77 @@ public final class ServerBuildController implements ServerController {
 
 	/** A cell not seen yet: look at it, then walk somewhere it can be seen from; with no spot left, hand back. */
 	private TickResult observe(ServerPlayer player, BlockPos cell, long now) {
-		if (!cell.equals(lookCell)) { lookCell = cell.immutable(); lookTicks = 0; stoodWalks = 0; }
+		if (!cell.equals(lookCell)) { lookCell = cell.immutable(); lookTicks = 0; stoodWalks = 0; lookedFrom.clear(); lineDigs = 0; }
 		if (lookTicks++ < 20) { releaseInput(); ServerLookController.turnToward(player, Vec3.atCenterOf(cell)); return running(); }
 		lookTicks = 0;
+		if (portal != null && ClearLine.enabled()) return observeAlongLine(player, cell, now);
 		BlockPos stood = stoodWalks < 3 ? stoodSpotFor(player, cell) : null;
 		if (stood != null) stoodWalks++;
 		BlockPos spot = stood != null ? stood : standFor(player, eye -> eye.distanceTo(Vec3.atCenterOf(cell)) < player.blockInteractionRange() - 0.5D);
 		LOGGER.info("[build] {} unseen cell {}: walk to {} ({})", player.getGameProfile().name(), xyz(cell), spot == null ? "none" : xyz(spot), stood != null ? "a spot stood on" : "a seen spot");
 		if (spot == null) return fail(player, "BUILD_BLOCKED", "Cell " + xyz(cell) + " stays unseen" + lastWalk());
 		return walkTo(player, spot, now);
+	}
+
+	/** From a spot with a clear line to the cell; with none left, one block in the way is dug out and it looks again. */
+	private TickResult observeAlongLine(ServerPlayer player, BlockPos cell, long now) {
+		lookedFrom.add(player.blockPosition().immutable());
+		BlockPos spot = lookedFrom.size() <= ClearLine.MAX_LOOKS ? lineSpot(player, cell) : null;
+		if (spot != null) {
+			LOGGER.info("[build] {} unseen cell {}: walk to {} (clear line)", player.getGameProfile().name(), xyz(cell), xyz(spot));
+			lookedFrom.add(spot);
+			return walkTo(player, spot, now);
+		}
+		BlockPos way = lineDigs < ClearLine.MAX_DIGS ? ClearLine.inTheWay(player.level(), at -> lineKnown(player, at), player.getEyePosition(), cell, at -> opensLine(player, at)) : null;
+		LOGGER.info("[build] {} unseen cell {}: {}", player.getGameProfile().name(), xyz(cell), way == null ? "no clear line" : "digs " + xyz(way) + " out of the way");
+		if (way == null) return fail(player, "BUILD_BLOCKED", "Cell " + xyz(cell) + " stays unseen: no spot with a clear line to it" + lastWalk());
+		lineDigs++;
+		uncoverCell = way;
+		uncoverForFetch = true;
+		releaseInput();
+		try {
+			return startChild(player, Child.UNCOVER, environment.uncover(player, way, Math.min(15_000L, Math.max(1L, deadline - now))));
+		} catch (AgentDomainException refused) {
+			uncoverDead.add(way);
+			return running();
+		}
+	}
+
+	/** The best spot, seen or stood on, with a clear line to the cell: many open lines, near, and on the frame's open side. */
+	private BlockPos lineSpot(ServerPlayer player, BlockPos cell) {
+		ServerLevel level = (ServerLevel) player.level();
+		BlockPos around = portal.at(1, 1);
+		BlockPos best = null;
+		double bestCost = Double.MAX_VALUE;
+		for (BlockPos at : BlockPos.betweenClosed(around.offset(-6, -3, -6), around.offset(6, 3, 6))) {
+			if (lookedFrom.contains(at) || blocked(at) || blocked(at.above()) || !standable(player, level, at) && !stoodOn(player, at)) continue;
+			Vec3 eye = Vec3.atBottomCenterOf(at).add(0.0D, player.getEyeHeight(), 0.0D);
+			if (eye.distanceTo(Vec3.atCenterOf(cell)) > ClearLine.SEE_FROM) continue;
+			double cost = Vec3.atBottomCenterOf(at).distanceTo(player.position()) + (sideOfFrame(at) > 0 ? 4.0D : 0.0D) + (triedSpots.contains(at) ? 3.0D : 0.0D);
+			if (cost >= bestCost) continue;
+			double open = ClearLine.open(level, c -> lineKnown(player, c), eye, cell);
+			if (open <= 0.0D) continue;
+			cost += 6.0D * (1.0D - open);
+			if (cost < bestCost) { bestCost = cost; best = at.immutable(); }
+		}
+		return best;
+	}
+
+	/** Known, or a wall or frame block of this build that sight has forgotten: it still stands there. */
+	private BlockState lineKnown(ServerPlayer player, BlockPos at) {
+		BlockState state = known(player, at);
+		return state == null && (mould.contains(at) || madeSolid.contains(at)) ? Blocks.OBSIDIAN.defaultBlockState() : state;
+	}
+
+	/** Never a block of the frame, its opening or its mould, nor one that holds back water, lava or gravel. */
+	private boolean opensLine(ServerPlayer player, BlockPos at) {
+		BlockState state = known(player, at);
+		Set<BlockPos> lava = new HashSet<>(poolMemory);
+		lava.addAll(PoolMemory.near(player, at, 1, 1, 1));
+		return state != null && !blocked(at) && !madeSolid.contains(at) && !uncoverDead.contains(at)
+				&& PoolRevisit.refusal(at, player.blockPosition(), c -> known(player, c), lava, c -> false) == null
+				&& clearTicks(player, player.level(), at, state) <= MAX_CLEAR_TICKS
+				&& TargetSightline.block(player.level(), CollisionContext.of(player), player.getEyePosition(), at, player.blockInteractionRange(), null) != null;
 	}
 
 	/** The nearest cell this build stood on, by steps it took, within reach of {@code cell} and off the mould's side; null when none. */

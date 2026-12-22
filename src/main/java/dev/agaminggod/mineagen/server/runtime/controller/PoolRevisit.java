@@ -165,7 +165,7 @@ public final class PoolRevisit implements ServerController {
 	 * Why {@code cell} is left closed, or null: the body's own cells and floor, a kept cell, and any cell with lava remembered
 	 * or fluid known beside or over it (it would run out through the hole; under the block it stays) or sand resting on it.
 	 */
-	static String refusal(BlockPos cell, BlockPos feet, Function<BlockPos, BlockState> known, Set<BlockPos> lava, Predicate<BlockPos> keep) {
+	public static String refusal(BlockPos cell, BlockPos feet, Function<BlockPos, BlockState> known, Set<BlockPos> lava, Predicate<BlockPos> keep) {
 		if (cell.equals(feet) || cell.equals(feet.above()) || cell.equals(feet.below())) return "the body stands on or in the block in the way";
 		if (keep.test(cell)) return "the block in the way at " + cell.toShortString() + " is part of the frame";
 		BlockState state = known.apply(cell);
