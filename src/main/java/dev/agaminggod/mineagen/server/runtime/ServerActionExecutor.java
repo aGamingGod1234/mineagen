@@ -2098,7 +2098,9 @@ public final class ServerActionExecutor {
 			}
 			public ServerCastObsidianController castFrame(BlockPos at, Direction.Axis axis, boolean resume, long timeoutMs) {
 				return new ServerCastObsidianController(at, axis == null ? null : axis.getSerializedName(), true, resume, 4, timeoutMs, GameClock.nowMs(),
-						(body, cell) -> protection.mayModifyBlock(body, body.level(), cell)).opensWith(this::uncover);
+						(body, cell) -> protection.mayModifyBlock(body, body.level(), cell)).opensWith(this::uncover).climbsWith((body, to, keep, limitMs) ->
+						new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(to.getX() + 0.5D, to.getY(), to.getZ() + 0.5D, 1.0D, limitMs, true, null, null,
+								(player, cell) -> !keep.test(cell) && protection.mayModifyBlock(player, player.level(), cell), GameClock.nowMs()));
 			}
 			public boolean lavaHeardBehind(ServerPlayer body, BlockPos at) {
 				return dev.agaminggod.mineagen.server.perception.HearingPerception.lavaHeardPoint(body, at, LAVA_HEARD_REACH) != null;

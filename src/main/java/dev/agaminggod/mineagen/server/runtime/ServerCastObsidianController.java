@@ -135,7 +135,7 @@ public final class ServerCastObsidianController implements ServerController {
 	private final Set<BlockPos> waterFirst = new HashSet<>();
 	private final Set<BlockPos> lavaFirst = new HashSet<>();
 	private int waterTicks;
-	private ServerNavigationController walk;
+	private dev.agaminggod.mineagen.server.runtime.controller.ServerController walk;
 	private int walks;
 	private final Set<BlockPos> triedSpots = new HashSet<>();
 	private String lastWalkFailure;
@@ -173,6 +173,20 @@ public final class ServerCastObsidianController implements ServerController {
 		return this;
 	}
 
+	/** Gets the body to a spot no walk reaches, placing steps; {@code keep}: cells it leaves as they are. */
+	interface Climber { dev.agaminggod.mineagen.server.runtime.controller.ServerController climb(ServerPlayer body, BlockPos to, java.util.function.Predicate<BlockPos> keep, long timeoutMs); }
+
+	private static final int MAX_CLIMBS = 10, MAX_UNCOVERS = 6;
+	private Climber climber;
+	private BlockPos walkSpot;
+	private boolean climbing;
+	private int climbs, uncovers;
+
+	ServerCastObsidianController climbsWith(Climber climber) {
+		this.climber = climber;
+		return this;
+	}
+
 	@Override
 	public TickResult tick(ServerPlayer player, long nowEpochMs) {
 		ServerLevel level = (ServerLevel) player.level();
@@ -193,6 +207,14 @@ public final class ServerCastObsidianController implements ServerController {
 			if (moved.state() == State.RUNNING) return TickResult.running(progress(level));
 			walk.cancel(player);
 			walk = null;
+			if (moved.state() != State.SUCCEEDED && !climbing && climber != null && climbs < MAX_CLIMBS && walkSpot != null && pendingLava == null) {
+				// The spot was seen but no walk gets there: go again placing steps, as travel_to does.
+				climbs++;
+				climbing = true;
+				walk = climber.climb(player, walkSpot, at -> frame && (frameCells().contains(at) || interior(at) || waterRoom.contains(at)), Math.min(30_000L, timeoutMs - elapsed.elapsedMs()));
+				return TickResult.running(progress(level));
+			}
+			climbing = false;
 			// A failed walk leaves that spot tried; the next plan picks another.
 			if (moved.state() != State.SUCCEEDED) lastWalkFailure = moved.reasonCode() + " " + moved.message();
 		}
@@ -272,10 +294,17 @@ public final class ServerCastObsidianController implements ServerController {
 		return TickResult.running(progress(level));
 	}
 
+	/** Frame cells this call poured lava into and then water beside, not seen since: that lava is obsidian, whatever memory shows. */
+	private final Set<BlockPos> castUnseen = new HashSet<>();
+
 	/** The cell as the body knows it: seen or touched now, else remembered (frame cells: as seen during this call), else null. */
 	private BlockState known(ServerPlayer player, BlockPos at) {
 		BlockState seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player).known(at.getX(), at.getY(), at.getZ());
 		boolean frameCell = frame && axis != null && frameCells().contains(at);
+		if (frameCell && castUnseen.contains(at)) {
+			if (dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player).seesNow(at.getX(), at.getY(), at.getZ())) castUnseen.remove(at);
+			else return Blocks.OBSIDIAN.defaultBlockState();
+		}
 		if (seen != null) { if (frameCell) frameRecall.put(at.immutable(), seen); return seen; }
 		return frameCell ? frameRecall.get(at) : null;
 	}
@@ -919,6 +948,18 @@ public final class ServerCastObsidianController implements ServerController {
 		lookTicks = 0;
 		BlockPos spot = walks < MAX_WALKS ? standSpot(player, level, cell) : null;
 		if (spot != null) return walkTo(player, level, spot, now);
+		if (climber != null && uncovers < MAX_UNCOVERS) {
+			// Rock between the eye and the cell comes out, by the rule a look again at a remembered pool opens blocks with.
+			BlockHitResult hit = level.clip(new ClipContext(player.getEyePosition(), Vec3.atCenterOf(cell), ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, player));
+			BlockPos block = hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos().immutable() : null;
+			BlockState state = block == null ? null : known(player, block);
+			if (state != null && !digs.contains(block) && clearance(player, level, block, state) == 1
+					&& PoolRevisit.refusal(block, player.blockPosition(), knownView(player), new HashSet<>(PoolMemory.near(player, block, 1, 1, 1)), at -> false) == null) {
+				uncovers++;
+				digs.add(0, block);
+				return TickResult.running(progress(level));
+			}
+		}
 		return stop(player, "FRAME_CELL_UNSEEN", "Frame cell " + xyz(cell) + " is not in view (unknown: looked at it and found no seen spot to see it from); move where you can see it, then call again");
 	}
 
@@ -1224,7 +1265,7 @@ public final class ServerCastObsidianController implements ServerController {
 		if (DEBUG_TRACE) trace.append(now.kind().name().charAt(0)).append(now.kind().name().charAt(5 < now.kind().name().length() ? 5 : 0))
 				.append(xyz(now.cell())).append('@').append(player.tickCount).append(' ');
 		switch (now.kind()) {
-			case POUR_WATER -> { waterPours++; placedWater = now.cell(); waterTicks = 0; if (pendingLava != null && touches(now.cell(), pendingLava)) pendingLava = null; }
+			case POUR_WATER -> { if (frame && waterFor != null && touches(now.cell(), waterFor) && knownLava(player, waterFor)) castUnseen.add(waterFor.immutable()); waterPours++; placedWater = now.cell(); waterTicks = 0; if (pendingLava != null && touches(now.cell(), pendingLava)) pendingLava = null; }
 			case SCOOP_WATER -> { scoops++; if (now.cell().equals(placedWater)) placedWater = null; }
 			case POUR_LAVA -> { lavaPours++; if (lavaFirst.contains(now.cell()) && !BucketUse.cooled(level, now.cell())) pendingLava = now.cell(); }
 			case FILL_LAVA -> { fills++; PoolMemory.forget(player, now.clicked()); }
@@ -1252,6 +1293,7 @@ public final class ServerCastObsidianController implements ServerController {
 		walks++;
 		triedSpots.add(best);
 		if (System.getenv("DEV_CAST_TRACE") != null && devLines++ < 400) com.mojang.logging.LogUtils.getLogger().info("[castwalk] {} to {}", xyz(player.blockPosition()), xyz(best));
+		walkSpot = best;
 		walk = new ServerNavigationController(new Vec3(best.getX() + 0.5D, best.getY(), best.getZ() + 0.5D), 0.4D, false, now, 20_000L);
 		return TickResult.running(progress(level));
 	}
