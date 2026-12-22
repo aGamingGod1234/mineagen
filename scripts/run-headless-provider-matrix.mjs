@@ -133,7 +133,7 @@ export async function copyTemplateTree(source, target, { filter = () => true } =
 }
 
 export async function runMatrix(options) {
-	if (process.platform === 'win32') throw new Error('Quality games run on Linux only');
+	if (process.platform === 'win32') throw new Error('Scored games run on Linux only; practice rooms can run on Windows');
 	const root = path.resolve(options.ProjectRoot), coordinatorRoot = path.resolve(options.CoordinatorRoot ?? root);
 	const matrixFile = path.resolve(options.MatrixPath), template = path.resolve(options.ServerTemplate), jar = path.resolve(options.ModJar);
 	const matrix = normalizeHeadlessMatrix(JSON.parse(await readFile(matrixFile, 'utf8')));
