@@ -450,8 +450,10 @@ public final class ServerVeinController implements ServerController {
 		if (player.isCreative() || player.getInventory().getFreeSlot() >= 0) return null;
 		for (ItemStack drop : Block.getDrops(state, player.level(), at, null, player, player.getMainHandItem())) {
 			if (InventoryRoom.canTake(player, drop)) continue;
-			// Thrown right before the break: the drop takes the slot well inside the 2 s before thrown junk can come back.
-			if (mayDrop != null && mayDrop.test(player)) thrownForRoom.addAll(KillDropCollector.throwJunk(player, drop, KillDropCollector.ROOM_STACKS - thrownForRoom.size(),
+			boolean mayThrow = mayDrop != null && mayDrop.test(player);
+			// The walk to the drops throws the junk as it sets out; thrown here, it is back in the bag before the walk starts.
+			if (mayThrow && kind == VeinPlan.Kind.VEIN && mayTake != null && KillDropCollector.hasJunkFor(player, drop)) continue;
+			if (mayThrow) thrownForRoom.addAll(KillDropCollector.throwJunk(player, drop, KillDropCollector.ROOM_STACKS - thrownForRoom.size(),
 					KillDropCollector.junkBut(BuiltInRegistries.ITEM.getKey(drop.getItem()).toString()), dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.DIG));
 			if (!InventoryRoom.canTake(player, drop)) return stop(player, "INVENTORY_FULL", "Inventory is full; "
 					+ BuiltInRegistries.ITEM.getKey(drop.getItem()) + " from " + blockId(state) + " at " + cell(at) + " would stay on the ground", false, now);
@@ -528,7 +530,7 @@ public final class ServerVeinController implements ServerController {
 
 	private TickResult stop(ServerPlayer player, String code, String why, boolean timedOut, long now) {
 		cancel(player);
-		String message = why + (broken.isEmpty() && leaves == 0 ? "" : "; so far " + facts(now)) + (kind == null ? "" : left(player));
+		String message = why + (broken.isEmpty() && leaves == 0 ? madeRoom() : "; so far " + facts(now)) + (kind == null ? "" : left(player));
 		return timedOut ? TickResult.timedOut(code, message, progress()) : TickResult.failed(code, message, progress());
 	}
 
@@ -540,7 +542,11 @@ public final class ServerVeinController implements ServerController {
 	private String facts(long now) {
 		return String.format(Locale.ROOT, "%s %d %s in %.1f s%s", kind == VeinPlan.Kind.TREE ? "felled:" : "mined:", broken.size(),
 				blockName, (now - startedAt) / 1000.0D, leaves == 0 ? "" : ", cleared " + leaves + " leaves")
-				+ (thrownForRoom.isEmpty() ? "" : "; made room: dropped " + String.join(", ", thrownForRoom));
+				+ madeRoom();
+	}
+
+	private String madeRoom() {
+		return thrownForRoom.isEmpty() ? "" : "; made room: dropped " + String.join(", ", thrownForRoom);
 	}
 
 	/** Seen blocks of the tree or vein still standing, and why each was left. */

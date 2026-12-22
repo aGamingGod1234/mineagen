@@ -208,9 +208,14 @@ public final class KillDropCollector {
 
 	/** As {@link #junkSlot(String[], int[], String)} over {@code junkKinds}: dig_to throws only what its caller named. */
 	static int junkSlot(String[] ids, int[] counts, String collecting, java.util.Set<String> junkKinds) {
+		return junkSlot(ids, counts, collecting, junkKinds, junkKinds);
+	}
+
+	/** {@code buildKinds} count toward the blocks kept for building; only {@code junkKinds} are thrown. */
+	static int junkSlot(String[] ids, int[] counts, String collecting, java.util.Set<String> junkKinds, java.util.Set<String> buildKinds) {
 		if (collecting == null || junkKinds.contains(collecting)) return -1;
 		int junk = 0;
-		for (int slot = 0; slot < Math.min(36, ids.length); slot++) if (ids[slot] != null && junkKinds.contains(ids[slot])) junk += counts[slot];
+		for (int slot = 0; slot < Math.min(36, ids.length); slot++) if (ids[slot] != null && buildKinds.contains(ids[slot])) junk += counts[slot];
 		int best = -1;
 		for (int slot = 0; slot < Math.min(36, ids.length); slot++) {
 			String id = ids[slot];
@@ -231,7 +236,7 @@ public final class KillDropCollector {
 		int[] counts = new int[36];
 		readSlots(player, ids, counts);
 		String wantedId = BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString();
-		return junkSlot(ids, counts, wantedId, junkBut(wantedId)) >= 0;
+		return junkSlot(ids, counts, wantedId, junkBut(wantedId), JUNK) >= 0;
 	}
 
 	/** Junk kinds that may go for an asked-for item, which may itself be junk (cobblestone from a named vein). */
@@ -268,7 +273,7 @@ public final class KillDropCollector {
 			String[] ids = new String[36];
 			int[] counts = new int[36];
 			readSlots(player, ids, counts);
-			int slot = junkSlot(ids, counts, wantedId, junkKinds);
+			int slot = junkSlot(ids, counts, wantedId, junkKinds, JUNK);
 			if (slot < 0) break;
 			var removed = inventory.removeItem(slot, counts[slot]);
 			if (removed.isEmpty()) break;

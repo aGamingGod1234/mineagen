@@ -42,7 +42,7 @@ public final class ServerItemPickupController implements ServerController {
 	/** pick_up_item's own walks keep the knockback margin and share these holds; null on a fight's or barter's pickup. */
 	private KnockbackHolds knockbackHolds;
 	private java.util.function.Predicate<ServerPlayer> mayDrop;
-	private int stacksThrown;
+	private final java.util.List<String> thrownForRoom = new java.util.ArrayList<>();
 	/** The drop-collecting pickup (mine_vein, {@link KillDropCollector}) refuses to jump a gap floored by lava for a drop. */
 	private boolean refuseLavaGapJumps;
 
@@ -206,9 +206,9 @@ public final class ServerItemPickupController implements ServerController {
 		stopNavigation(player);
 		if (!InventoryRoom.canTake(player, item.getItem()) && mayDrop != null && mayDrop.test(player)) {
 			ItemStack wanted = item.getItem();
-			stacksThrown += KillDropCollector.throwJunk(player, wanted, KillDropCollector.ROOM_STACKS - stacksThrown,
+			thrownForRoom.addAll(KillDropCollector.throwJunk(player, wanted, KillDropCollector.ROOM_STACKS - thrownForRoom.size(),
 					KillDropCollector.junkBut(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString()),
-					dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.DIG).size();
+					dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.DIG));
 		}
 		if (!InventoryRoom.canTake(player, item.getItem())) {
 			return fail(player, "INVENTORY_FULL", InventoryRoom.noRoomMessage(item.getItem()));
@@ -219,13 +219,13 @@ public final class ServerItemPickupController implements ServerController {
 	private TickResult succeed(ServerPlayer player) {
 		BrinkGuard.keepLevel(player, this, false);
 		stopNavigation(player);
-		return TickResult.succeeded("ITEM_PICKED_UP", "Collected into inventory");
+		return TickResult.succeeded("ITEM_PICKED_UP", "Collected into inventory" + (thrownForRoom.isEmpty() ? "" : "; made room: dropped " + String.join(", ", thrownForRoom)));
 	}
 
 	private TickResult fail(ServerPlayer player, String reasonCode, String message) {
 		BrinkGuard.keepLevel(player, this, false);
 		stopNavigation(player);
-		return TickResult.failed(reasonCode, message, 0.0D);
+		return TickResult.failed(reasonCode, message + (thrownForRoom.isEmpty() ? "" : "; made room: dropped " + String.join(", ", thrownForRoom)), 0.0D);
 	}
 
 	private void stopNavigation(ServerPlayer player) {
