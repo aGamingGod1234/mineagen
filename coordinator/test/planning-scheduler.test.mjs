@@ -396,12 +396,12 @@ test('cancellation without a lease force-releases ignored-abort work after the s
 	assert.equal(scheduler.hasScheduled('agent-a'), false);
 });
 
-test('closing the scheduler cancels lease and settlement timers and removes settling fences', async () => {
+test('closing the scheduler cancels running and waiting turns, their timers and settling fences', async () => {
 	const timers = [];
 	const cancelled = [];
 	const scheduler = new PlanningScheduler({
 		maxConcurrent: 1,
-		maxPending: 0,
+		maxPending: 1,
 		settlementGraceMs: 10,
 		scheduleTimeout(callback, delay) {
 			const timer = { callback, delay };
@@ -412,13 +412,15 @@ test('closing the scheduler cancels lease and settlement timers and removes sett
 	});
 	const hung = scheduler.schedule('agent-a', () => new Promise(() => {}), { leaseTimeoutMs: 25 });
 	await Promise.resolve();
+	const waiting = scheduler.schedule('agent-b', () => assert.fail('a waiting turn must not start at shutdown'));
 	scheduler.close('shutdown');
-	await assert.rejects(hung, (error) => error.code === 'PLAN_CANCELLED');
+	await Promise.all([hung, waiting].map((turn) => assert.rejects(turn, (error) => error.code === 'PLAN_CANCELLED')));
 	assert.deepEqual(timers.map((timer) => timer.delay), [25, 10]);
 	assert.deepEqual(cancelled, timers);
 	assert.equal(scheduler.pressureSnapshot.settling, 0);
 	assert.equal(scheduler.pressureSnapshot.used, 0);
 	assert.equal(scheduler.hasScheduled('agent-a'), false);
+	assert.equal(scheduler.hasScheduled('agent-b'), false);
 });
 
 test('a failed provider turn releases its slot without affecting another lane', async () => {

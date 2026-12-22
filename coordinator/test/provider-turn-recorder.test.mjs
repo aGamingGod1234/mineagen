@@ -395,12 +395,15 @@ test('empty usage metadata alone remains valid unknown evidence', async () => {
 	assert.equal(recorder.statusSnapshot().incompleteCapture, false);
 });
 
+// For tests that write to a real disk: the recorder drops rows after 250 ms, and a slow disk can take longer. That limit has tests of its own.
+const NO_WRITE_LIMIT = Object.freeze({ schedule: () => null, cancel: () => {} });
+
 test('native usage gap and attribution evidence survives private-file and public-row roundtrips', async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), 'provider-usage-roundtrip-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));
 	const privatePath = join(directory, 'usage.jsonl');
 	const publicRows = [];
-	const recorder = new ProviderTurnRecorder({ runId: 'run', scenarioId: 'scenario', privatePath,
+	const recorder = new ProviderTurnRecorder({ runId: 'run', scenarioId: 'scenario', privatePath, ...NO_WRITE_LIMIT,
 		// This synthetic fixture exercises disk persistence; ACL lifecycle has separate coverage.
 		preparePrivateArtifact: async () => {},
 		publicSink: (row) => publicRows.push(JSON.parse(JSON.stringify(row))) });
@@ -432,7 +435,7 @@ test('tool response summaries persist to disk and public rows without inventing 
 	t.after(() => rm(directory, { recursive: true, force: true }));
 	const privatePath = join(directory, 'summary.jsonl');
 	const publicRows = [];
-	const recorder = new ProviderTurnRecorder({ runId: 'summary', scenarioId: 'offline', privatePath,
+	const recorder = new ProviderTurnRecorder({ runId: 'summary', scenarioId: 'offline', privatePath, ...NO_WRITE_LIMIT,
 		preparePrivateArtifact: async () => {}, publicSink: row => publicRows.push(JSON.parse(JSON.stringify(row))) });
 	const summary = new ToolResponseSummary();
 	const fields = { name: 'observe', kind: 'observe', success: true,
