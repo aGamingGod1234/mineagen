@@ -24,7 +24,7 @@ test('coordinator binds the Minecraft bridge without eagerly starting a provider
 		await new Promise((resolve) => { releaseProvider = resolve; });
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, codexService: provider },
 	);
 
@@ -51,7 +51,7 @@ test('concurrent coordinator stop callers await the same provider cleanup', asyn
 		await stopGate;
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, codexService: provider },
 	);
 	await coordinator.start();
@@ -85,7 +85,7 @@ test('an empty ready roster does not initialize providers through bootstrap cata
 	}]));
 	const provider = new ProviderService(services);
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: provider },
 	);
 	await coordinator.start();
@@ -116,7 +116,7 @@ test('a roster saved under one provider still publishes every provider to the su
 		models: [model('codex', 'gpt-6-luna'), model('claude', 'claude-opus-5-5')],
 	});
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: provider },
 	);
 	await coordinator.start();
@@ -1497,7 +1497,7 @@ test('headless coordinator closes capture only after provider final turn cleanup
 	provider.stop = async () => { events.push('provider-stop'); await pending; events.push('final-turn'); };
 	const recorder = { close: async () => { events.push('capture-close'); }, record() {} };
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge: new FakeBridge(), codexService: provider, providerTurnRecorder: recorder },
 	);
 	await coordinator.start();

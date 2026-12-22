@@ -322,7 +322,7 @@ test('reconciliation skips death planning when the dead agent has no current goa
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
 		{ bridge, registry, planner, codexService: new FakeProvider() },
 	);
 	await coordinator.start();
@@ -416,7 +416,7 @@ test('per-agent event intake reserves terminal-result capacity under ordinary ov
 		};
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: new FakeProvider(), maxPendingAgentOperations: 1, memoryDirectory: directory },
 	);
 	const errors = [];
@@ -468,7 +468,7 @@ test('per-agent event intake reserves lifecycle transaction capacity under ordin
 		};
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: new FakeProvider(), maxPendingAgentOperations: 1 },
 	);
 	const errors = [];
@@ -531,7 +531,7 @@ test('per-agent transaction intake is bounded and an unadmitted goal control rem
 		};
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: new FakeProvider(), maxPendingAgentOperations: 1, maxPendingAgentTransactions: 1 },
 	);
 	const errors = [];
@@ -579,7 +579,7 @@ test('dead-agent recovery does not delay readiness for later reconciled agents',
 		return withCompletionContract({ summary: 'Respawn.', directive: 'replace', source: 'program.onUnhandledAttention("continue_and_notify"); await player.respawn();' }, request.goalRevision);
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
 		{ bridge, registry, planner, codexService: new FakeProvider() },
 	);
 	await coordinator.start();
@@ -609,7 +609,7 @@ test('reconciliation reissues one dead-state turn to the selected session and pr
 		return withCompletionContract({ summary: 'Respawn.', directive: 'replace', source: 'program.onUnhandledAttention("continue_and_notify"); await player.respawn();' }, request.goalRevision);
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
 		{ bridge, registry, planner, codexService: new FakeProvider() },
 	);
 	await coordinator.start();
@@ -644,7 +644,7 @@ test('disconnect fences the old dead respawn result before reconnect installs a 
 	};
 	const errors = [];
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
 		{ bridge, registry, planner, codexService: new FakeProvider() },
 	);
 	coordinator.on('runtimeError', (error) => errors.push(error));

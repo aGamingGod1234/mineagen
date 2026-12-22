@@ -153,7 +153,7 @@ class FakePlanner {
 		return { registry, complete: Promise.resolve({ registry, providers: { valid: registry.records, invalid: [], catalog: { models: [] } } }) };
 	}
 	async reconcile(records) { return this.beginReconcile(records).complete; }
-	async requestPlan(request) { this.requests.push(request); return withCompletionContract({ summary: 'Wait twice.', directive: 'replace', source: SOURCE }, request.goalRevision); }
+	async requestNativeTurn(request) { this.requests.push(request); return { status: 'completed', toolCalls: 1 }; }
 	async requestGoalSpec(request) {
 		this.goalSpecRequests.push(request);
 		return { requestId: request.request.requestId, summary: 'Obtain an iron pickaxe.', predicate: { type: 'inventory_contains', itemId: 'minecraft:iron_pickaxe', count: 1 } };
@@ -276,7 +276,7 @@ async function start(dependencies = {}) {
 	const planner = dependencies.planner ?? new FakePlanner(registry);
 	const scheduler = dependencies.scheduler ?? new PlanningScheduler();
 	const codexService = dependencies.codexService ?? new FakeProvider();
-	const config = dependencies.config ?? { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } };
+	const config = dependencies.config ?? { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } };
 	const coordinator = createDynamicCoordinator(config, { bridge, registry, planner, scheduler, codexService, ...dependencies });
 	await coordinator.start();
 	bridge.emit('ready', { serverInstanceId: 'test', registry: dependencies.initialRegistry ?? [record()] });

@@ -178,7 +178,7 @@ test('ArenaScript infrastructure failure replaces the exact session and retries 
 		cancelGoalSchedule: timers.cancel,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'arena_script', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {

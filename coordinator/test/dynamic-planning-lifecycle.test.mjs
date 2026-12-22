@@ -303,7 +303,7 @@ test('old agent removal awaiting reconciliation cannot remove replacement-sessio
 		};
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: new FakeProvider() },
 	);
 	await coordinator.start();
@@ -624,7 +624,7 @@ test('publishes a bootstrap catalog before slower full reconciliation completes'
 		models: [{ provider: 'codex', id: 'gpt-5.6-luna' }],
 	});
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-luna', reasoningEffort: 'xhigh', serviceTier: 'fast' } } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-luna', reasoningEffort: 'xhigh', serviceTier: 'fast' } } },
 		{ bridge, registry, planner, codexService: provider },
 	);
 	await coordinator.start();
@@ -725,7 +725,7 @@ test('a restored roster provider is reconciled and promoted without restarting t
 		}) };
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{
 			bridge, registry, planner, codexService: provider,
 			epochNow: () => now,
@@ -776,7 +776,7 @@ test('provider recovery reattaches the live roster instead of replaying the hand
 	};
 	const planner = new AgentPlanner({ registry, scheduler: new PlanningScheduler(), codexService: provider });
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: provider, setStatusInterval: () => ({ id: 'status' }), clearStatusInterval: () => {} },
 	);
 	await coordinator.start();
@@ -826,7 +826,7 @@ test('provider recovery keeps removed agents absent', async () => {
 	};
 	const planner = new AgentPlanner({ registry, scheduler: new PlanningScheduler(), codexService: provider });
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: provider, setStatusInterval: () => ({ id: 'status' }), clearStatusInterval: () => {} },
 	);
 	await coordinator.start();
@@ -866,7 +866,7 @@ test('a replacement connection discards the old reconciliation completion and it
 		return { registry: reconciledRegistry, complete };
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: new FakeProvider() },
 	);
 	await coordinator.start();
@@ -904,7 +904,7 @@ test('late provider completion from an older connection cannot install an action
 		return withCompletionContract({ summary: 'Wait.', directive: 'replace', source: SOURCE }, request.goalRevision);
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: new FakeProvider() },
 	);
 	await coordinator.start();
