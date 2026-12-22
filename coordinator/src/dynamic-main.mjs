@@ -12,7 +12,7 @@ import { fileURLToPath } from 'node:url';
 import { AgentPlanner } from './agent-planner.mjs';
 import { AgentRegistry, AgentRegistryError, DynamicAgentState } from './agent-registry.mjs';
 import { ActiveGoalSupervisor } from './active-goal-supervisor.mjs';
-import { MAX_LEASE_TIMEOUT_MS, actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
+import { MAX_LEASE_TIMEOUT_MS, ORDER_ALIVE_MS, actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 import { AgentWorkspaceManager } from './agent-workspace.mjs';
 import { codexWorkspace, createMinecraftAgentWorkspace } from './minecraft-agent-route.mjs';
 import { ClaudeProviderService } from './claude-service.mjs';
@@ -188,6 +188,9 @@ export class DynamicCoordinator extends EventEmitter {
 	#conversationWakeTransactions = new Map();
 	#goalSpecRequests = new Map();
 	#goalStartsBeforePlan;
+	#clockFollowsGame;
+	/** The lease of each body order that runs on without a call waiting for it, and whose it is. */
+	#bodyLeases = new Map();
 	#beforePlans = new GoalsBeforePlans({
 		send: (entry) => void this.#sendForEpoch(entry.connectionEpoch, 'goal_spec_proposal', entry.agentId, entry.proposal).catch((error) => this.#emitRuntimeError(error)),
 		wanted: (entry) => { const record = this.#registry.get(entry.agentId); return record === null ? [] : requestsStillWanted(record); },
@@ -246,12 +249,13 @@ export class DynamicCoordinator extends EventEmitter {
 	#lastRosterTraceAt = 0;
 	#dangerSteerIntervalMs;
 
-	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, paceEmptyTurns = false, goalStartsBeforePlan = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
+	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, paceEmptyTurns = false, goalStartsBeforePlan = false, clockFollowsGame = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
 		super();
 		if (thinkFreezeFactory !== null && typeof thinkFreezeFactory !== 'function') throw new TypeError('thinkFreezeFactory must be a function or null');
 		this.#thinkFreezeFactory = thinkFreezeFactory;
 		this.#paceEmptyTurns = paceEmptyTurns;
 		this.#goalStartsBeforePlan = goalStartsBeforePlan;
+		this.#clockFollowsGame = clockFollowsGame;
 		this.#dangerSteerIntervalMs = dangerSteerIntervalMs;
 		this.#memoryDirectory = memoryDirectory;
 		this.#decisionLog = decisionLog;
@@ -380,10 +384,12 @@ export class DynamicCoordinator extends EventEmitter {
 				const key = this.#supervisionKey(record);
 				this.#goalSupervisor.activate(key);
 				const token = this.#goalSupervisor.begin(key, kind, options);
+				this.#bodyLeases.set(token, record.agentId);
 				let released = false;
 				const release = () => {
 					if (released) return;
 					released = true;
+					this.#bodyLeases.delete(token);
 					this.#goalSupervisor.end(token);
 				};
 				// A job that waits for its last walk moves its lease out by that time.
@@ -980,6 +986,7 @@ export class DynamicCoordinator extends EventEmitter {
 						eventSequence: Number.isSafeInteger(wireObservation?.eventSequence) ? wireObservation.eventSequence : null, ...rejectionTraceFields(error, 'INVALID_OBSERVATION') });
 					throw error;
 				}
+				if (this.#clockFollowsGame) this.#keepRunningOrder(record, observation);
 				const refreshMemorySummary = () => {
 					const memoryKey = `${record.goalRevision}:${this.#playerMemory.worldId(record)}`;
 					if (this.#memorySummaries.get(record.agentId)?.key !== memoryKey) {
@@ -3927,6 +3934,22 @@ export class DynamicCoordinator extends EventEmitter {
 		return { changed: text, strategy };
 	}
 
+	/**
+	 * Minecraft's look names the order this coordinator runs, so the order is alive: running, or held by a reflex. None of our
+	 * clocks may run out and cancel it now: its own lease, the leases of the open calls, and the AI turn's.
+	 */
+	#keepRunningOrder(record, observation) {
+		const named = observation.currentAction;
+		if (named?.active !== true || this.#nativeRuntime.runningAction(record)?.actionId !== named.actionId) return;
+		for (const [token, agentId] of this.#bodyLeases) if (agentId === record.agentId) this.#goalSupervisor.keep(token, ORDER_ALIVE_MS);
+		const work = this.#providerWork.get(record.agentId);
+		if (work?.goalRevision !== record.goalRevision) return;
+		for (const token of [work.supervisionToken, ...[...work.toolSupervision.values()].map((call) => call.token)]) {
+			if (token !== null) this.#goalSupervisor.keep(token, ORDER_ALIVE_MS);
+		}
+		this.#scheduler.keep?.(record.agentId, ORDER_ALIVE_MS);
+	}
+
 	#trackRunningAction(agentId, observation) {
 		const action = observation?.currentAction;
 		if (action === undefined) return;
@@ -4196,6 +4219,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		kitHabit: kitHabitEnabled(coordinatorEnvironment),
 		paceEmptyTurns,
 		goalStartsBeforePlan: getSwitch('goal.startBeforePlan', coordinatorEnvironment).value,
+		clockFollowsGame: getSwitch('orders.clockFollowsGame', coordinatorEnvironment).value,
 		thinkFreezeFactory: thinkFreezeEnabled(coordinatorEnvironment) ? (options) => createServerThinkFreeze({ ...options, environment: coordinatorEnvironment }) : null,
 		clearWakeHoldTimeout: dependencies.clearWakeHoldTimeout,
 		...(dependencies.dangerSteerIntervalMs === undefined ? {} : { dangerSteerIntervalMs: dependencies.dangerSteerIntervalMs }),

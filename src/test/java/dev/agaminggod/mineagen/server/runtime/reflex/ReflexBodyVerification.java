@@ -314,6 +314,10 @@ public final class ReflexBodyVerification {
 			if (old < 0 || !entry.wanted().equals(entry.options().get(old).id())) oldPoor++;
 		}
 		check(ReflexActions.Eat.bestFood(hotbar(null), 10, 20.0F) == -1, "nothing edible: no choice");
+		check(ReflexActions.Eat.ate(12, 14, Integer.MAX_VALUE), "hunger rose with the shrinking stack: eaten");
+		check(ReflexActions.Eat.ate(20, 20, 1), "a golden apple finished at full hunger: eaten");
+		check(!ReflexActions.Eat.ate(12, 12, Integer.MAX_VALUE), "a planted berry never fed the body: not eaten");
+		check(!ReflexActions.Eat.ate(12, 12, 20), "food dropped mid-chew: not eaten");
 		System.out.println("PASS: eat reflex food choice, poor picks in " + cases.size() + " vanilla hotbars: before " + oldPoor + ", after " + newPoor);
 	}
 

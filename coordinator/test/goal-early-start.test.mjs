@@ -104,7 +104,7 @@ async function held({ on = true } = {}) {
 		return true;
 	};
 	const traces = [], errors = [];
-	const run = await start({ registry, planner, env: { ...process.env, MINEAGEN_GOAL_START_BEFORE_PLAN: on ? 'on' : '' }, traceWriter: { write: (row) => traces.push(row) },
+	const run = await start({ registry, planner, env: { ...process.env, MINEAGEN_GOAL_START_BEFORE_PLAN: on ? '' : 'off' }, traceWriter: { write: (row) => traces.push(row) },
 		setGoalSpecTimeout: timers.schedule, clearGoalSpecTimeout: timers.cancel });
 	run.coordinator.on('runtimeError', (error) => errors.push(error));
 	const proposals = () => run.bridge.sent.filter(({ type }) => type === 'goal_spec_proposal');
