@@ -377,7 +377,7 @@ test('find.unseenHeading: a flight back with no heading walks on along the last 
 	const headless = b => ({ yaw: undefined, outcome: 'unseen', lostFromView: true, vertical: undefined, flewBlocks: undefined, to: { x: b.o.player.x + 0.4, y: 70, z: b.o.player.z } });
 	let n = 0;
 	const secondHeadless = b => (++n % 2 === 0 ? headless(b) : {});
-	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', undefined, async () => {
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'off', async () => {
 		n = 0;
 		const b = bearingBody(secondHeadless);
 		const first = await searchFor({ structure: 'stronghold', throwCap: 3 }, b, { timeoutMs: 120_000, within: 2000 });
@@ -413,7 +413,16 @@ test('find.unseenHeading: a flight back with no heading walks on along the last 
 		const calls = b.calls.length;
 		const again = await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
 		assert.match(again.message, /twice/);
-		assert.equal(b.calls.slice(calls).some(c => ['use_item', 'escape', 'travel_to'].includes(c.type)), false, 'no more eyes after two headless throws');
+		assert.equal(b.calls.slice(calls).some(c => ['use_item', 'escape', 'travel_to'].includes(c.type)), false, 'no more eyes after two headless throws at that spot');
+		// The AI walks off as told: the next find throws once from there, not again from the same place.
+		b.o.player.x += 30;
+		const elsewhere = await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.match(elsewhere.message, /twice/);
+		assert.equal(b.calls.slice(calls).filter(c => c.type === 'use_item').length, 1, 'one more eye from the new spot');
+		// Afloat there is no throw: the refusal stands.
+		b.o.player.x += 30; b.o.player.inWater = true;
+		await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.equal(b.calls.slice(calls).filter(c => c.type === 'use_item').length, 1);
 	});
 	// Walled in on every side: one throw, four short walks tried once, no second eye.
 	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {

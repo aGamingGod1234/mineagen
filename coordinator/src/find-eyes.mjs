@@ -394,13 +394,14 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				// One more eye at most, and never from the spot that just hid one.
 				const wet = () => o.player.inWater === true || o.player.underWater === true;
 				const hidden = state.throws.filter(t => !Number.isFinite(t.yaw)).length;
-				if (hidden >= 2) return finish('FIND_BLOCKED', 'Eye heading not observed twice; walk to open dry ground before the next find');
+				const moved = () => Math.hypot(last.from.x - o.player.x, last.from.z - o.player.z) > HEADLESS_SPOT_BLOCKS;
+				// Twice hidden: this find is over, and the next one throws once the body stands on other dry ground, as the refusal asks.
+				if (hidden >= 2 && (!moved() || wet())) return finish('FIND_BLOCKED', 'Eye heading not observed twice; walk to open dry ground before the next find');
 				if (wet() && !state.leftWater) {
 					state.leftWater = true;
 					const end = await act('escape', { timeoutMs: Math.floor(Math.min(60_000, left())) });
 					if (end) return end;
 				}
-				const moved = () => Math.hypot(last.from.x - o.player.x, last.from.z - o.player.z) > HEADLESS_SPOT_BLOCKS;
 				for (const turn of state.walkedOff ? [] : [0, 90, 180, 270]) {
 					state.walkedOff = true;
 					if (moved() || wet()) break;
