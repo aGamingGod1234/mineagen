@@ -425,7 +425,7 @@ public final class ServerDigController implements ServerController {
 	private TickResult sight(ServerPlayer player, long nowEpochMs) {
 		if (player.tickCount % 20 != 0) return null;
 		if ("minecraft:lava".equals(stopWhenSeen) && heardLavaEnabled()) steerTowardHeard(player);
-		if (lavaFirst == null || "minecraft:lava".equals(stopWhenSeen)) {
+		if (lavaFirst == null || PoolMemory.enabled() || "minecraft:lava".equals(stopWhenSeen)) {
 			BlockPos lava = ServerTravelController.sees(player, "minecraft:lava");
 			if (lava != null) { PoolMemory.saw(player, lava); noteLava(player, lava, nowEpochMs - startedAt); }
 			if (lava != null && "minecraft:lava".equals(stopWhenSeen)) {
