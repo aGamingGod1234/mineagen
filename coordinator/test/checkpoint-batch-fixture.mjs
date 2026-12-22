@@ -45,6 +45,11 @@ case $cmd in
       if [ -f "$F/WAVE" ] && [[ "$dec" == *'then echo RUNNING; elif test -f'* ]]; then
         for i in $(seq 1 3000); do pgrep -f "$F/bx_[^/]*/[c]k/game.sh " >/dev/null || break; sleep 0.02; done
       fi
+      # A BROKEN machine's game check waits for its game to end: on a real machine the next look comes a minute after the
+      # launch, and one look that finds a dying game still running would clear the batch's count of launches that died in a row.
+      if [ -f "$F/$id/BROKEN" ] && [[ "$dec" == *'then echo RUNNING; elif test -f'* ]]; then
+        while pgrep -f "$F/$id/[c]k/game.sh " >/dev/null; do sleep 0.02; done
+      fi
       o=$(cd "$F/$id" && HOME="$F/$id" bash /dev/fd/3 3<<< "$dec"); rc=$?
     else
       o=$(cd "$F/$id" && HOME="$F/$id" bash -c "$c"); rc=$?
