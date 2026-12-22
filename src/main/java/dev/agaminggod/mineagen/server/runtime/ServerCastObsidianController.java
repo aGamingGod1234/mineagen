@@ -1,7 +1,9 @@
 package dev.agaminggod.mineagen.server.runtime;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.server.perception.PoolMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
+import dev.agaminggod.mineagen.server.runtime.controller.PoolRevisit;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerController;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerLookController;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerNavigationController;
@@ -65,7 +67,9 @@ public final class ServerCastObsidianController implements ServerController {
 	static final int MAX_TURN_TICKS = 30;
 	static final int MAX_WALKS = 12;
 	static final int SEARCH = 6;
-	static final int LAVA_SEARCH = 16;
+	static final int LAVA_SEARCH = PoolMemory.CAST_RANGE;
+	/** Looks again at remembered lava one call may take. */
+	static final int MAX_REVISITS = 2;
 	/** How far from the model's x,y,z a frame site may move: the model names the area, the body picks the clear plane. */
 	static final int SITE_SEARCH = 6;
 	/** Mining ticks a frame dig accepts per block with the best carried tool (deepslate: 15 with an iron pickaxe). */
@@ -95,7 +99,11 @@ public final class ServerCastObsidianController implements ServerController {
 	private LeasedServerInputController input;
 	private final Set<BlockPos> poolMemory = new HashSet<>();
 	private Vec3 lookAim;
-	private int lookSteps, looks;
+	private int lookSteps, looks, revisits;
+	private ServerController revisit;
+	private String revisitNote = "";
+	private long tickedAt;
+	private PoolRevisit.Opener opener;
 	private String siteNote;
 	/** A lava-first pour that has no water on it yet: a stop before the water click leaves it flowing. */
 	private BlockPos pendingLava;
@@ -158,9 +166,16 @@ public final class ServerCastObsidianController implements ServerController {
 		this.elapsed = new ElapsedTimeAccumulator(startedAt);
 	}
 
+	/** The break a look again at remembered lava opens blocks with; without one the call gives up as before. */
+	ServerCastObsidianController opensWith(PoolRevisit.Opener opener) {
+		this.opener = opener;
+		return this;
+	}
+
 	@Override
 	public TickResult tick(ServerPlayer player, long nowEpochMs) {
 		ServerLevel level = (ServerLevel) player.level();
+		tickedAt = nowEpochMs;
 		if (dimension == null) start(player, level);
 		if (!player.level().dimension().equals(dimension)) return stop(player, "ACTION_DIMENSION_CHANGED", "The body changed dimension");
 		if (elapsed.advance(nowEpochMs) >= timeoutMs) {
@@ -180,6 +195,15 @@ public final class ServerCastObsidianController implements ServerController {
 			// A failed walk leaves that spot tried; the next plan picks another.
 			if (moved.state() != State.SUCCEEDED) lastWalkFailure = moved.reasonCode() + " " + moved.message();
 		}
+		if (revisit != null) {
+			TickResult looked = revisit.tick(player, nowEpochMs);
+			if (looked.state() == State.RUNNING) return TickResult.running(progress(level));
+			revisit.cancel(player);
+			revisit = null;
+			// Lava in view again: the plan goes on from what the eye sees. Not seen: the look around has already been made.
+			if (looked.state() == State.SUCCEEDED) revisitNote = "";
+			else { revisitNote += " could not be seen again: " + looked.message(); revisits = MAX_REVISITS; lookSteps = 7; }
+		}
 		if (pause > 0) { pause--; return TickResult.running(progress(level)); }
 		if (step == null) {
 			TickResult planned = frame ? planFrame(player, level, nowEpochMs) : planCount(player, level, nowEpochMs);
@@ -198,6 +222,8 @@ public final class ServerCastObsidianController implements ServerController {
 		releaseInput();
 		if (walk != null) walk.cancel(player);
 		walk = null;
+		if (revisit != null) revisit.cancel(player);
+		revisit = null;
 		step = null;
 	}
 
@@ -596,9 +622,22 @@ public final class ServerCastObsidianController implements ServerController {
 	/** No lava source known: look where the pool was last seen, then around in 60 degree steps, before giving up. */
 	private TickResult lookForLava(ServerPlayer player, ServerLevel level, String why) {
 		if (lookSteps >= 7) {
+			// Water this call poured is taken back before the body leaves it.
+			if (placedWater != null && revisitable(player)) {
+				Step scoop = scoopStep(player, level, placedWater);
+				if (scoop != null) { step = scoop; return TickResult.running(progress(level)); }
+			}
 			lookSteps = 0;
 			lookAim = null;
-			return stop(player, "NO_LAVA_IN_REACH", why + " after a full look around");
+			if (placedWater == null && pendingLava == null && revisitable(player)) {
+				List<BlockPos> remembered = remembered(player);
+				revisits++;
+				revisitNote = "; lava remembered at " + xyz(remembered.get(0)) + " (seen " + PoolMemory.secondsSince(player, remembered.get(0)) + " s ago)";
+				releaseInput();
+				revisit = new PoolRevisit(remembered, this::keepsClosed, opener, tickedAt, timeoutMs - elapsed.elapsedMs());
+				return TickResult.running(progress(level));
+			}
+			return stop(player, "NO_LAVA_IN_REACH", why + " after a full look around" + revisitNote);
 		}
 		if (lookAim == null) {
 			Vec3 eye = player.getEyePosition();
@@ -616,6 +655,23 @@ public final class ServerCastObsidianController implements ServerController {
 			pause = 4;
 		}
 		return TickResult.running(progress(level));
+	}
+
+	private boolean revisitable(ServerPlayer player) {
+		return opener != null && revisits < MAX_REVISITS && !remembered(player).isEmpty();
+	}
+
+	private List<BlockPos> remembered(ServerPlayer player) {
+		List<BlockPos> out = PoolMemory.near(player, player.blockPosition(), LAVA_SEARCH, 6, 4);
+		if (frame) out.removeIf(at -> frameCells().contains(at) || interior(at));
+		return out;
+	}
+
+	/** The frame, its opening and the blocks right behind or before it (the mould) stay shut. */
+	private boolean keepsClosed(BlockPos at) {
+		if (!frame) return false;
+		for (BlockPos cell : frameCells()) if (cell.distManhattan(at) <= 1) return true;
+		return interior(at);
 	}
 
 	private List<BlockPos> seenLava(ServerPlayer player, ServerLevel level) {
@@ -1142,7 +1198,7 @@ public final class ServerCastObsidianController implements ServerController {
 			case POUR_WATER -> { waterPours++; placedWater = now.cell(); waterTicks = 0; if (pendingLava != null && touches(now.cell(), pendingLava)) pendingLava = null; }
 			case SCOOP_WATER -> { scoops++; if (now.cell().equals(placedWater)) placedWater = null; }
 			case POUR_LAVA -> { lavaPours++; if (lavaFirst.contains(now.cell()) && !BucketUse.cooled(level, now.cell())) pendingLava = now.cell(); }
-			case FILL_LAVA -> fills++;
+			case FILL_LAVA -> { fills++; PoolMemory.forget(player, now.clicked()); }
 			case PLACE_MOULD -> moulds++;
 		}
 		return TickResult.running(progress(level));
@@ -1194,7 +1250,7 @@ public final class ServerCastObsidianController implements ServerController {
 	}
 
 	/** Seen sturdy ground, seen open body cells and no seen lava beside; {@code shapes} only gives known states their shape. */
-	static boolean standable(Function<BlockPos, BlockState> known, net.minecraft.world.level.BlockGetter shapes, BlockPos at) {
+	public static boolean standable(Function<BlockPos, BlockState> known, net.minecraft.world.level.BlockGetter shapes, BlockPos at) {
 		BlockState below = known.apply(at.below());
 		if (below == null || !below.isFaceSturdy(shapes, at.below(), Direction.UP) || !below.getFluidState().isEmpty()) return false;
 		for (BlockPos body : new BlockPos[] { at, at.above() }) {
@@ -1217,6 +1273,7 @@ public final class ServerCastObsidianController implements ServerController {
 		List<BlockPos> out = knownLavaSources(BlockPos.betweenClosed(feet.offset(-radius, -6, -radius), feet.offset(radius, 4, radius)),
 				lavaView(at -> seen.recalled(at.getX(), at.getY(), at.getZ()), level::getBlockState, at -> seen.known(at.getX(), at.getY(), at.getZ())));
 		knownOpen.addAll(out);
+		PoolMemory.saw(player, out);
 		Vec3 eye = player.getEyePosition();
 		out.sort(Comparator.comparingDouble(at -> Vec3.atCenterOf(at).distanceToSqr(eye)));
 		return out;
