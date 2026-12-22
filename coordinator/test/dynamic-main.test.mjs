@@ -726,8 +726,8 @@ test('task views show a provider failure the agent recovers from as one Problem 
 });
 
 test('task views show a failure that ends the goal as one scoped Error and no Problem', async () => {
-	const failures = await failedPlanTaskView('CONTROL_PROTOCOL_MISMATCH', (events) => events.some(({ stage }) => stage === 'error'));
-	assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), ['error:Coordinator error (CONTROL_PROTOCOL_MISMATCH).']);
+	const failures = await failedPlanTaskView('MINECRAFT_WORKSPACE_MISMATCH', (events) => events.some(({ stage }) => stage === 'error'));
+	assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), ['error:Coordinator error (MINECRAFT_WORKSPACE_MISMATCH).']);
 });
 
 test('task views show quiet lifecycle failures as neither Problem nor Error', async () => {
