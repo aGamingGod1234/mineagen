@@ -17,9 +17,9 @@ async function scratch(t) {
 }
 
 test('the coordinator half resolves the environment, and a refused value is recorded, not thrown', () => {
-	const ok = coordinatorSwitches({ MINEAGEN_CAVE_FIRST: 'on' });
-	assert.match(ok.line, /^switches find\.caveFirst=on@env /);
-	assert.deepEqual(ok.record['find.caveFirst'], { value: true, source: 'env' });
+	const ok = coordinatorSwitches({ MINEAGEN_FIND_DRY_START: 'off' });
+	assert.match(ok.line, /^switches find\.dryStart=off@env /);
+	assert.deepEqual(ok.record['find.dryStart'], { value: false, source: 'env' });
 	assert.deepEqual(coordinatorSwitches({ MINEAGEN_EXPERIENCE: 'maybe' }), { error: 'MINEAGEN_EXPERIENCE must be one of off, lessons' });
 });
 
@@ -33,7 +33,7 @@ test('the server half is the line the mod logged at start, read from any server 
 	assert.deepEqual(await serverSwitchLines(path.join(dir, 'missing')), []);
 	const record = await switchRecord(dir, {});
 	assert.equal(record.server.length, 2);
-	assert.match(record.coordinator.line, /^switches find\.caveFirst=off /);
+	assert.match(record.coordinator.line, /^switches find\.dryStart=on /);
 });
 
 test('finishRun writes the switch set into the summary; a merge passes its own', async (t) => {

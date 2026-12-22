@@ -122,14 +122,6 @@ function entry(fields) {
  * `readers` names where each is read and when (per call, module load, class load); a reader keeps its timing.
  */
 export const SWITCHES = Object.freeze([
-	// coordinator/src/find-search.mjs caveFirst(environment): per call.
-	entry({ name: 'find.caveFirst', env: 'MINEAGEN_CAVE_FIRST', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
-		reason: 'Room batch 21 Nov (16 spawns x 10 repeats per arm): iron found in 9 of 30 runs on against 18 of 30 off; 75% of 103 cave walks found no walking way in (#68).',
-		readers: ['coordinator/src/find-search.mjs caveFirst (per call)'] }),
-	// coordinator/src/find-search.mjs lavaStairs(): per call, from process.env.
-	entry({ name: 'find.lavaStairs', env: 'MINEAGEN_LAVA_STAIRS', side: 'coordinator', default: false, parser: ON_EXACT, status: 'default-off',
-		reason: 'Stairs from the surface won lava-gate-8 (0 to 7 of 10) but lost lava-gate-3 (8 to 0 of 10, pickaxes wore out) and lava-gate-6 (deaths 0 to 7 of 10) (#74).',
-		readers: ['coordinator/src/find-search.mjs lavaStairs (per call, process.env only)'] }),
 	// coordinator/src/find-search.mjs dryStart(environment): per call.
 	entry({ name: 'find.dryStart', env: 'MINEAGEN_FIND_DRY_START', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
 		reason: 'A lava search from the surface walks off seen water before its first dig down (kit gates on main: 55 of 79 first digs met water, 3 lit); off is the A/B off arm.',
@@ -142,10 +134,6 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'find.portalSkipFailed', env: 'MINEAGEN_PORTAL_SKIP_FAILED', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The portal-room search remembers a passage spot it could not walk to and tries the next one instead of handing back the same spot: a 27 Nov twelve-eyes game spent 87 min inside a stronghold, handed back the same unreachable spots 3-5 times each and never came within 40 blocks of the portal room; off is the A/B off arm.',
 		readers: ['coordinator/src/find-portal-room.mjs skipFailed (per call)'] }),
-	// coordinator/src/find-portal-room.mjs heardLavaSteer(): per call.
-	entry({ name: 'find.heardLava', env: 'MINEAGEN_FIND_HEARD_LAVA', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
-		reason: 'The stronghold portal-room search walks first to the seen passage spots nearest lava it hears (the room has a lava pool under its stairs), with none left walks toward the sound, and where the sound lies below a drop the walk refuses digs stairs then a short tunnel toward it until the frame shows; a source reached with no frame in view is given up. In the g4 stronghold room main stood still and handed back (FIND_BLOCKED) in 10 of 10 runs 15 blocks from the room it could hear. 18 Dec, twice 10 a side: room reached 0 of 10 off v 10 of 10 on both times, deaths 0 v 0, lava contact 0 v 0. Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. off is the A/B off arm.',
-		readers: ['coordinator/src/find-portal-room.mjs heardLavaSteer (per call)'] }),
 	// coordinator/src/find-eyes.mjs longLegs(): per call.
 	entry({ name: 'find.eyeLongLegs', env: 'MINEAGEN_EYE_LONG_LEGS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'The eye search walks up to 300 blocks between throws while the eye keeps its bearing or the throw\'s crossing puts the stronghold far ahead, counts its search circle from the last throw, and walks on instead of throwing over the sea: a 27 Nov twelve-eyes game threw 8 eyes 60 blocks apart on one bearing over an ocean, lost 7 and never reached a stronghold about 1,000 blocks off; off is the A/B off arm.',
@@ -160,15 +148,6 @@ export const SWITCHES = Object.freeze([
 		reason: 'The eye search\'s swim hops from a bank aim up to 8 blocks below the feet, not 2, so a body stopped on its own bridge high over a lake with no blocks drops into the water and swims on. In eye room g6 main stalled at that gap in 6 of 10 runs (about 650 refusals in 15 min).',
 		readers: ['coordinator/src/find-eyes.mjs swimDrop (per call)'],
 		temporary: { retireBy: '2027-01-15', retireTest: 'Eye room g6, 10 runs a arm: runs that stall at a lake gap main 6/10 v branch 0/10, room passes no worse, and two water rooms no worse; then default on.' } }),
-	entry({ name: 'nether.tableRecovery', env: 'MINEAGEN_NETHER_TABLE_RECOVERY', side: 'coordinator', default: true,
-		// Keep the tested interpretation of every explicit value. Only an absent setting changes.
-		parser: Object.freeze({ ...ON_EXACT, unset: true }), status: 'default-on',
-		reason: 'When a manual break leaves the last crafting table on the ground in the Nether, trade one surplus stack of netherrack for it before walking away. Nether table rooms (one build, off v on, 10 pairs each): table kept 0/20 off v 20/20 on, deaths 0 v 0.',
-		readers: ['coordinator/src/native-tool-runtime.mjs after a manual break'] }),
-	// coordinator/src/eye-pickup.mjs eyePickupEnabled(): per call.
-	entry({ name: 'eyes.pickup', env: 'MINEAGEN_EYES_PICKUP', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
-		reason: 'After the model throws an eye itself (an act or sequence use_item, not find\'s throws, which find recovers), the body watches the flight and walks to a dropped eye within 24 blocks to pick it up, with no bridging, a 45 s cap and a stop for danger. 8 twelve-eyes games: 36 of 45 throws were the model\'s own and about 22 dropped eyes were left lying. Eye pickup rooms (18 Dec, five spots): dropped eyes picked up 0 of 53 valid throws off v 48 of 48 on, deaths 0 v 0. Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. off is the A/B off arm.',
-		readers: ['coordinator/src/eye-pickup.mjs eyePickupEnabled (per call)'] }),
 	// coordinator/src/skill-fits.mjs routeLine and coordinator/src/live-task-view.mjs openOrder: per call.
 	entry({ name: 'route.eyesHold', env: 'MINEAGEN_EYES_HOLD', side: 'coordinator', default: true,
 		parser: Object.freeze({ id: 'off-if:0|off', kind: 'boolean', unset: true, parse: (raw) => !['0', 'off'].includes(String(raw)) }), status: 'default-on',
@@ -225,10 +204,6 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'kit.habit', env: 'MINEAGEN_KIT_HABIT', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Keeps a shield, iron armour and food in reach after each obtain; off is the A/B off arm (#32).',
 		readers: ['coordinator/src/kit-habit.mjs kitHabitEnabled (per call)'] }),
-	// coordinator/src/obtain-plan.mjs keepPickaxeMakings: per call.
-	entry({ name: 'kit.shieldPlanks', env: 'MINEAGEN_KIT_SHIELD_PLANKS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
-		reason: 'A shield keeps back one pickaxe\'s sticks instead of eight, and none while two pickaxes that mine iron are held, so the kit habit makes the shield from held wood. In game 4 of 6 Dec (kit-gap-17) the eight-stick reserve left 5 planks against the shield\'s 7 and no shield was made. Kit rooms (18 Dec, 10 a side in each of two starts): shield made from held wood 0 of 20 off v 17 of 20 on, iron pickaxe made 9 of 10 in both arms. Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. off is the A/B off arm.',
-		readers: ['coordinator/src/obtain-plan.mjs keepPickaxeMakings (per call)'] }),
 	// coordinator/src/kit-habit.mjs rekitEnabled(environment): per call. coordinator/src/reflexes.mjs materializeDefault: per call.
 	entry({ name: 'kit.rekit', env: 'MINEAGEN_REKIT', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Armour from carried iron before a second bucket, armour put on when hurt, and eating with a mob 4+ blocks off when hurt (cautious stance). 40 of 42 deaths in 8 fresh games on main 069e471 had no armour, one with 13 iron carried; off is the A/B off arm.',
@@ -281,10 +256,6 @@ export const SWITCHES = Object.freeze([
 		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
 		reason: 'Issue 2 Step 2 instincts arm: stance, heal, pace, fight-through, weapon and food (#24). All 300 practice rooms x10, 23 Nov: passes 2,786 of 3,203 off against 2,811 of 3,218 on, deaths 75 against 63; one room changed: travel fights through a zombie instead of stopping (#185).',
 		readers: ['coordinator/src/reflexes.mjs instinctsEnabled (per call; env only)', 'Instincts.java enabled (per call; property or env)'] }),
-	// coordinator/src/reflexes.mjs dimensionReflexes(environment): per call (dynamic-main at startup, each ReflexBook).
-	entry({ name: 'end.fallCatch', env: 'MINEAGEN_END_FALL_CATCH', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
-		reason: 'Arms default-end-fall in the End: a fall of 4+ blocks places the water bucket below. End knock-off room, 10 runs a side: 60 of 60 throws caught against 0 of 60, deaths 0 against 30 (#277). off drops the rule; the equal-priority tie-break for falling rules stays in the mod.',
-		readers: ['coordinator/src/reflexes.mjs dimensionReflexes (per call)'] }),
 	// coordinator/src/system1/habits.mjs #endBucketFirst: per call.
 	entry({ name: 'end.bucketHotbar', env: 'MINEAGEN_END_BUCKET_HOTBAR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'In the End, a body command from an idle body first swaps a water bucket stored in slots 9-35 onto the hotbar, where the fall catch can place it. off leaves the bucket where it is.',

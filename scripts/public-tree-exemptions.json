@@ -157,7 +157,7 @@
     "file": "coordinator/test/dynamic-main.test.mjs",
     "line": 634,
     "rule": "credential",
-    "sha256": "006b5a391d895135c57c2d7deedc564fda178f7449a7f0f9a53ab84f20d4b83d",
+    "sha256": "ba8abefe6cfc82f0f58f0d16ddbd930a2bf93f037c5f32ce763fb34c3674af39",
     "reason": "Invented key shape in a redaction, sanitizer or environment test; not a real credential."
   },
   {

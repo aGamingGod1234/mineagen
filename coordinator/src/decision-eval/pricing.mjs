@@ -2,7 +2,7 @@
  * Token price proxies for decision-eval cost tracking, shared by the runner (play model calls) and the judge.
  *
  * Source: coordinator/src/token-cost.mjs on branch claude/q4-suite (commit a9f30846), read, not merged. The Claude rows
- * equal the production proxy CALL_PRICE_USD in claude-service.mjs (fitted to the costs Claude Code reports; a test keeps
+ * equal the production proxy CONTEXT_PRICE_USD in handoff-budget.mjs (fitted to the costs Claude Code reports; a test keeps
  * them equal). These are comparison weights, not an invoice or current list prices. Codex priority/fast service tiers
  * bill at tierMultiplier times the base rate.
  */
