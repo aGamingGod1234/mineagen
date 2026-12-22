@@ -147,7 +147,8 @@ function armTemplate(record) {
 	// A recording arm carries a launcher that records the agent; the batch checks for it.
 	if (key) { mkdirSync(path.join(arm, 'scripts')); writeFileSync(path.join(arm, 'scripts/run-headless-provider-matrix.mjs'), "export const REPLAY_STOP_COMMAND = 'replay stop players @a';\n"); }
 	execFileSync('git', ['init', '-q', arm]); execFileSync('git', ['-C', arm, 'add', 'README', ...(key ? ['scripts'] : [])]);
-	execFileSync('git', ['-C', arm, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-qm', 'arm']);
+	// No background upkeep: git makes and drops a lock file in .git/objects after the commit returns, while setup copies the folder.
+	execFileSync('git', ['-C', arm, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', '-c', 'maintenance.auto=false', 'commit', '-qm', 'arm']);
 	armTemplateCache.set(key, arm);
 	process.once('exit', () => { try { rmSync(arm, { recursive: true, force: true }); } catch {} });
 	return arm;
