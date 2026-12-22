@@ -165,6 +165,7 @@ export function validateAction(value) {
 		case 'mine_vein':
 			requireCoordinates(action, true, 'action');
 			if (action.maxBlocks !== undefined) requireIntRange(action.maxBlocks, 'action.maxBlocks', 1, 64);
+			requireItemIds(action, 'keep');
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		case 'rest':
@@ -341,6 +342,7 @@ export function validateAction(value) {
 			break;
 		case 'pick_up_item':
 			requireTargetId(action.targetSelector, 'action.targetSelector', 'item');
+			requireItemIds(action, 'keep');
 			if (action.timeoutMs !== undefined) requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		case 'place_block':
@@ -668,11 +670,16 @@ function invalid(code, message) {
 function validateDigContinuation(action) {
 	if (action.throughCaves !== undefined && ![true, false, 'small'].includes(action.throughCaves)) throw invalid('INVALID_FIELD', 'action.throughCaves must be false, true or small');
 	if (action.sealFluids !== undefined) requireBoolean(action.sealFluids, 'action.sealFluids');
-	if (action.discard !== undefined) {
-		if (!Array.isArray(action.discard) || action.discard.length > 36) throw invalid('INVALID_FIELD', 'action.discard must be at most 36 item ids');
-		for (const id of action.discard) {
-			requireText(id, 'action.discard item', MAX_IDENTIFIER_LENGTH);
-			if (!/^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/.test(id)) throw invalid('INVALID_FIELD', 'discard items must be item ids');
-		}
+	requireItemIds(action, 'discard');
+	requireItemIds(action, 'keep');
+}
+
+function requireItemIds(action, field) {
+	const ids = action[field];
+	if (ids === undefined) return;
+	if (!Array.isArray(ids) || ids.length > 36) throw invalid('INVALID_FIELD', `action.${field} must be at most 36 item ids`);
+	for (const id of ids) {
+		requireText(id, `action.${field} item`, MAX_IDENTIFIER_LENGTH);
+		if (!/^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/.test(id)) throw invalid('INVALID_FIELD', `${field} items must be item ids`);
 	}
 }

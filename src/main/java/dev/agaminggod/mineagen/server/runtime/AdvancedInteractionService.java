@@ -320,11 +320,11 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		} finally { leases.release(key, id); }
 	}
 
-	public Result validatePickUp(ServerPlayer agent, ItemEntity item) {
+	public Result validatePickUp(ServerPlayer agent, ItemEntity item, java.util.Set<String> keep) {
 		if (!item.isAlive() || item.getItem().isEmpty()) return Result.failed("ITEM_UNAVAILABLE", "Item entity is no longer available");
 		if (!protection.mayTakeEntity(agent, item)) return Result.failed("PROTECTION_DENIED", "Item pickup denied");
 		if (!InventoryRoom.canTake(agent, item.getItem()) && !(KillDropCollector.junkRoom() && protection.mayDropItem(agent)
-				&& KillDropCollector.hasJunkFor(agent, item.getItem()))) return Result.failed("INVENTORY_FULL", InventoryRoom.noRoomMessage(item.getItem()));
+				&& KillDropCollector.hasJunkFor(agent, item.getItem(), keep))) return Result.failed("INVENTORY_FULL", InventoryRoom.noRoomMessage(item.getItem()));
 		return Result.succeeded("Item may be approached for normal player collision pickup");
 	}
 

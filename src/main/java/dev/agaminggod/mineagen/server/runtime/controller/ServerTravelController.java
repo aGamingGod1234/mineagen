@@ -284,7 +284,7 @@ public final class ServerTravelController implements ServerController {
 		stairs.addProperty("x", x);
 		stairs.addProperty("z", z);
 		stairs.addProperty("timeoutMs", timeoutMs);
-		for (String option : java.util.List.of("throughCaves", "discard", "sealFluids")) if (trip.has(option)) stairs.add(option, trip.get(option).deepCopy());
+		for (String option : java.util.List.of("throughCaves", "discard", "keep", "sealFluids")) if (trip.has(option)) stairs.add(option, trip.get(option).deepCopy());
 		return stairs;
 	}
 

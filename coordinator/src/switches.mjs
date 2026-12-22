@@ -498,10 +498,10 @@ export const SWITCHES = Object.freeze([
 		readers: ['ReflexActions.java LeaveFire.cutStepEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The one-mob portal-pool rooms (a magma cube or ghast beside the pool): no more deaths with it on than off; then make it permanent.' } }),
 	// KillDropCollector.java junkRoom(): per call.
-	entry({ name: 'body.junkRoom', env: 'MINEAGEN_JUNK_ROOM', property: 'mineagen.body.junkRoom', side: 'server', default: false, parser: ON_WORD,
+	entry({ name: 'body.junkRoom', env: 'MINEAGEN_JUNK_ROOM', property: 'mineagen.body.junkRoom', side: 'both', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
 		reason: 'With a full bag, dig_to and travel_to without a discard list leave dug stone, dirt and gravel on the ground, and dig_to, travel_to, mine_vein and pick_up_item throw up to two stacks of those for a drop worth having, as loot pickup already does; an ore vein throws them on its walk to the drops. In 24 full games on main (18 to 22 Dec) 191 orders ended on a full bag, about 8 a game, while the bag held stacks of plain stone.',
-		readers: ['KillDropCollector.java junkRoom (per call)'],
+		readers: ['KillDropCollector.java junkRoom (per call)', 'coordinator/src/obtain-runner.mjs (per obtain: names the stone its order collects)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The full-bag rooms (scripts/quality/bag-full-spots.json), on against off on one build: more rooms finished and no new deaths; then default on and drop the switch.' } }),
 	// coordinator/src/observation-facts.mjs mergePlannerRequest: per merge.
 	entry({ name: 'wake.respawnLead', env: 'MINEAGEN_WAKE_RESPAWN_LEAD', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',

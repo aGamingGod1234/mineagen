@@ -42,6 +42,7 @@ public final class ServerItemPickupController implements ServerController {
 	/** pick_up_item's own walks keep the knockback margin and share these holds; null on a fight's or barter's pickup. */
 	private KnockbackHolds knockbackHolds;
 	private java.util.function.Predicate<ServerPlayer> mayDrop;
+	private java.util.Set<String> keep = java.util.Set.of();
 	private final java.util.List<String> thrownForRoom = new java.util.ArrayList<>();
 	/** The drop-collecting pickup (mine_vein, {@link KillDropCollector}) refuses to jump a gap floored by lava for a drop. */
 	private boolean refuseLavaGapJumps;
@@ -73,8 +74,9 @@ public final class ServerItemPickupController implements ServerController {
 	}
 
 	/** A full bag throws junk at the drop instead of leaving it; {@code mayDrop} is the protection policy's rule. */
-	public ServerItemPickupController makingRoom(java.util.function.Predicate<ServerPlayer> mayDrop) {
+	public ServerItemPickupController makingRoom(java.util.function.Predicate<ServerPlayer> mayDrop, java.util.Set<String> keep) {
 		this.mayDrop = mayDrop;
+		this.keep = keep;
 		return this;
 	}
 
@@ -207,7 +209,7 @@ public final class ServerItemPickupController implements ServerController {
 		if (!InventoryRoom.canTake(player, item.getItem()) && mayDrop != null && mayDrop.test(player)) {
 			ItemStack wanted = item.getItem();
 			thrownForRoom.addAll(KillDropCollector.throwJunk(player, wanted, KillDropCollector.ROOM_STACKS - thrownForRoom.size(),
-					KillDropCollector.junkBut(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString()),
+					KillDropCollector.junkBut(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString(), keep), true,
 					dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.DIG));
 		}
 		if (!InventoryRoom.canTake(player, item.getItem())) {

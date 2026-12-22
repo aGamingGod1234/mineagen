@@ -778,5 +778,165 @@
 				"match": "Found 1 matching"
 			}
 		]
+	},
+	{
+		"name": "bag-full-order-andesite",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:andesite",
+				"count": 64
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 1472
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 256
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 192
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 128
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"fill 296 15 -264 300 17 -263 minecraft:andesite",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "do_step",
+				"arguments": {
+					"verb": "obtain",
+					"target": {
+						"item": "andesite",
+						"count": 68
+					},
+					"why": "four more andesite for the order"
+				}
+			}
+		],
+		"expectCode": "OBTAINED",
+		"finalProbe": [
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found (6[89]|[7-9][0-9]) matching"
+			}
+		]
+	},
+	{
+		"name": "bag-full-first-stone",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:diorite",
+				"count": 832
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 768
+			},
+			{
+				"item": "minecraft:dirt",
+				"count": 512
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "do_step",
+				"arguments": {
+					"verb": "obtain",
+					"target": {
+						"item": "cobblestone",
+						"count": 8
+					},
+					"why": "stone for a furnace"
+				}
+			}
+		],
+		"expectCode": "OBTAINED",
+		"finalProbe": [
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found ([89]|[1-9][0-9]+) matching"
+			}
+		]
 	}
 ]

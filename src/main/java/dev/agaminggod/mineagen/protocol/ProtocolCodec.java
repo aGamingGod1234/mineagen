@@ -362,6 +362,7 @@ public final class ProtocolCodec {
 			}
 			case PICK_UP_ITEM -> {
 				requireBoundedText(arguments, FIELD_TARGET_SELECTOR, ProtocolConstants.MAX_TARGET_SELECTOR_LENGTH, false);
+				validateItemIds(arguments, "keep");
 				if (present(arguments, FIELD_TIMEOUT_MS)) requireDuration(arguments, FIELD_TIMEOUT_MS);
 			}
 			case DROP_ITEM -> validateDropItem(arguments);
@@ -370,6 +371,7 @@ public final class ProtocolCodec {
 			case MINE_VEIN -> {
 				validateCoordinates(arguments, true);
 				if (present(arguments, "maxBlocks")) requireIntegralRange(arguments, "maxBlocks", 1, 64);
+				validateItemIds(arguments, "keep");
 				requireDuration(arguments, FIELD_TIMEOUT_MS);
 			}
 			case BUILD_SHELTER -> {
@@ -625,12 +627,16 @@ public final class ProtocolCodec {
 				throw invalidField("throughCaves must be false, true or small");
 		}
 		if (present(command, "sealFluids")) requireBoolean(command, "sealFluids");
-		if (present(command, "discard")) {
-			var values = command.get("discard");
-			if (!values.isJsonArray() || values.getAsJsonArray().size() > 36) throw invalidField("discard must be at most 36 item ids");
-			for (var value : values.getAsJsonArray()) {
-				JsonObject item = new JsonObject(); item.add("itemId", value); requireIdentifier(item, "itemId");
-			}
+		validateItemIds(command, "discard");
+		validateItemIds(command, "keep");
+	}
+
+	private static void validateItemIds(JsonObject command, String field) throws ProtocolException {
+		if (!present(command, field)) return;
+		var values = command.get(field);
+		if (!values.isJsonArray() || values.getAsJsonArray().size() > 36) throw invalidField(field + " must be at most 36 item ids");
+		for (var value : values.getAsJsonArray()) {
+			JsonObject item = new JsonObject(); item.add("itemId", value); requireIdentifier(item, "itemId");
 		}
 	}
 
@@ -1197,7 +1203,7 @@ public final class ProtocolCodec {
 		fields.put(ActionType.CHAT, List.of(FIELD_MESSAGE, FIELD_AUDIENCE, FIELD_RECIPIENT_ID));
 		fields.put(ActionType.WAIT, List.of(FIELD_DURATION_MS));
 		fields.put(ActionType.SET_DOOR, List.of(FIELD_X, FIELD_Y, FIELD_Z, FIELD_OPEN));
-		fields.put(ActionType.PICK_UP_ITEM, List.of(FIELD_TARGET_SELECTOR, FIELD_TIMEOUT_MS));
+		fields.put(ActionType.PICK_UP_ITEM, List.of(FIELD_TARGET_SELECTOR, "keep", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.DROP_ITEM, List.of(FIELD_SLOT, FIELD_COUNT));
 		fields.put(ActionType.NAVIGATE_TO, List.of(
 				FIELD_X, FIELD_Y, FIELD_Z, FIELD_TOLERANCE, FIELD_SPRINT, FIELD_TIMEOUT_MS
@@ -1208,10 +1214,10 @@ public final class ProtocolCodec {
 		fields.put(ActionType.ESCAPE, List.of(FIELD_TIMEOUT_MS));
 		fields.put(ActionType.BUILD, List.of("structure", FIELD_X, FIELD_Y, FIELD_Z, FIELD_ITEM_ID, "size", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.BUILD_SHELTER, List.of(FIELD_X, FIELD_Y, FIELD_Z, "opening", FIELD_ITEM_ID, "roof", FIELD_TIMEOUT_MS));
-		fields.put(ActionType.MINE_VEIN, List.of(FIELD_X, FIELD_Y, FIELD_Z, "maxBlocks", FIELD_TIMEOUT_MS));
-		fields.put(ActionType.DIG_TO, List.of("pattern", FIELD_Y, FIELD_X, FIELD_Z, "heading", "maxBlocks", "throughCaves", "discard", "sealFluids", "maxShaftY", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", FIELD_TIMEOUT_MS));
+		fields.put(ActionType.MINE_VEIN, List.of(FIELD_X, FIELD_Y, FIELD_Z, "maxBlocks", "keep", FIELD_TIMEOUT_MS));
+		fields.put(ActionType.DIG_TO, List.of("pattern", FIELD_Y, FIELD_X, FIELD_Z, "heading", "maxBlocks", "throughCaves", "discard", "keep", "sealFluids", "maxShaftY", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.TRAVEL_TO, List.of(
-				FIELD_X, FIELD_Y, FIELD_Z, FIELD_YAW, FIELD_DISTANCE, FIELD_TOLERANCE, "build", "throughCaves", "discard", "sealFluids", "retrace", "dimension", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", "minHealth", "fightThrough", FIELD_TIMEOUT_MS
+				FIELD_X, FIELD_Y, FIELD_Z, FIELD_YAW, FIELD_DISTANCE, FIELD_TOLERANCE, "build", "throughCaves", "discard", "keep", "sealFluids", "retrace", "dimension", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", "minHealth", "fightThrough", FIELD_TIMEOUT_MS
 		));
 		fields.put(ActionType.FIGHT_TARGET, List.of(
 				FIELD_TARGET_ID, FIELD_DESIRED_RANGE, FIELD_FLEE_AT_HEALTH, FIELD_CONTINUE_WITH_ATTACKERS, FIELD_TARGET_POLICY, FIELD_INCLUDE_PLAYERS, FIELD_PURSUE, FIELD_SNEAK, "shield", "collect", "untilItem", "untilCount", "roof", FIELD_TIMEOUT_MS

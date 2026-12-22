@@ -85,6 +85,7 @@ public final class ServerVeinController implements ServerController {
 	/** Who may take a drop; null leaves a vein's drops where they fell. */
 	private java.util.function.BiPredicate<ServerPlayer, net.minecraft.world.entity.Entity> mayTake;
 	private java.util.function.Predicate<ServerPlayer> mayDrop;
+	private Set<String> keep = Set.of();
 	/** Junk stacks thrown for room this call. */
 	private final java.util.List<String> thrownForRoom = new java.util.ArrayList<>();
 	/** Items near the block before its break, so only what the break let fall counts as its drop. */
@@ -111,8 +112,9 @@ public final class ServerVeinController implements ServerController {
 	}
 
 	/** A full bag throws junk for a block's drop instead of ending the vein; {@code mayDrop} is the protection policy's rule. */
-	public ServerVeinController makingRoom(java.util.function.Predicate<ServerPlayer> mayDrop) {
+	public ServerVeinController makingRoom(java.util.function.Predicate<ServerPlayer> mayDrop, Set<String> keep) {
 		this.mayDrop = mayDrop;
+		this.keep = keep;
 		return this;
 	}
 
@@ -452,9 +454,9 @@ public final class ServerVeinController implements ServerController {
 			if (InventoryRoom.canTake(player, drop)) continue;
 			boolean mayThrow = mayDrop != null && mayDrop.test(player);
 			// The walk to the drops throws the junk as it sets out; thrown here, it is back in the bag before the walk starts.
-			if (mayThrow && kind == VeinPlan.Kind.VEIN && mayTake != null && KillDropCollector.hasJunkFor(player, drop)) continue;
+			if (mayThrow && kind == VeinPlan.Kind.VEIN && mayTake != null && KillDropCollector.hasJunkFor(player, drop, keep)) continue;
 			if (mayThrow) thrownForRoom.addAll(KillDropCollector.throwJunk(player, drop, KillDropCollector.ROOM_STACKS - thrownForRoom.size(),
-					KillDropCollector.junkBut(BuiltInRegistries.ITEM.getKey(drop.getItem()).toString()), dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.DIG));
+					KillDropCollector.junkBut(BuiltInRegistries.ITEM.getKey(drop.getItem()).toString(), keep), true, dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.DIG));
 			if (!InventoryRoom.canTake(player, drop)) return stop(player, "INVENTORY_FULL", "Inventory is full; "
 					+ BuiltInRegistries.ITEM.getKey(drop.getItem()) + " from " + blockId(state) + " at " + cell(at) + " would stay on the ground", false, now);
 		}
@@ -481,7 +483,7 @@ public final class ServerVeinController implements ServerController {
 		String text = facts(now) + (why == null ? "" : "; " + why) + left(player);
 		if (kind == VeinPlan.Kind.VEIN && mayTake != null && anyAlive(player, drops) && deadline - now > 1_000L) {
 			minedText = text;
-			collector = new KillDropCollector(drops, mayTake, now, Math.min(COLLECT_MS, deadline - now - 500L)).refusingLavaGaps().makingRoom(mayDrop);
+			collector = new KillDropCollector(drops, mayTake, now, Math.min(COLLECT_MS, deadline - now - 500L)).refusingLavaGaps().makingRoom(mayDrop).ownBreaks(keep);
 			phase = Phase.COLLECT;
 			return TickResult.running(progress());
 		}

@@ -201,6 +201,9 @@ public final class ServerDigController implements ServerController {
 	private boolean smallCaves;
 	private boolean sealFluids;
 	private Set<String> discard = Set.of();
+	/** No discard list came with the call: body.junkRoom's own rule, which keeps what the body or its order needs. */
+	private boolean ownRoomRule;
+	private Set<String> keep = Set.of();
 	/** Discard-listed drops left on the ground because the inventory was full, by kind. */
 	private final Map<String, Integer> leftOnGround = new LinkedHashMap<>();
 	private int roomStacks;
@@ -215,6 +218,15 @@ public final class ServerDigController implements ServerController {
 		discard = junk.stream().map(id -> id.contains(":") ? id : "minecraft:" + id).collect(java.util.stream.Collectors.toUnmodifiableSet());
 		return this;
 	}
+
+	/** body.junkRoom without a discard list: plain stone stays on the ground or makes room, but never {@code keep}. */
+	public ServerDigController ownRoomRule(Set<String> keep) {
+		this.ownRoomRule = true;
+		this.keep = keep;
+		discard = KillDropCollector.JUNK;
+		return this;
+	}
+
 	public static boolean sealFluidsOption(com.google.gson.JsonObject arguments) {
 		return !arguments.has("sealFluids") || arguments.get("sealFluids").getAsBoolean();
 	}
@@ -2198,7 +2210,8 @@ public final class ServerDigController implements ServerController {
 			if (InventoryRoom.canTake(player, drop)) continue;
 			String dropId = itemId(drop);
 			while (!InventoryRoom.canTake(player, drop)) {
-				int slot = roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), roomStacks, KillDropCollector.junkRoom());
+				int slot = ownRoomRule ? ownRoomFor(dropId, keep, inventoryIds(player), inventoryCounts(player), roomStacks)
+						: roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), roomStacks);
 				if (slot == LEAVE_DROP) { leftOnGround.merge(dropId, drop.getCount(), Integer::sum); break; }
 				if (slot == STOP_FULL) {
 					return stop(player, "INVENTORY_FULL", "Inventory is full; " + dropId + " from " + blockId(state) + " at " + cell(cell) + " would stay on the ground"
@@ -2221,13 +2234,22 @@ public final class ServerDigController implements ServerController {
 
 	/** For a drop that does not fit: {@link #LEAVE_DROP}, a main-inventory slot to Q-drop, or {@link #STOP_FULL}. */
 	static int roomFor(String dropId, Set<String> discard, String[] ids, int[] counts, int thrown) {
-		return roomFor(dropId, discard, ids, counts, thrown, false);
-	}
-
-	static int roomFor(String dropId, Set<String> discard, String[] ids, int[] counts, int thrown, boolean keepNeeds) {
 		if (discard.contains(dropId)) return LEAVE_DROP;
 		if (thrown >= KillDropCollector.ROOM_STACKS) return STOP_FULL;
-		int slot = KillDropCollector.junkSlot(ids, counts, dropId, discard, discard, keepNeeds);
+		int slot = KillDropCollector.junkSlot(ids, counts, dropId, discard);
+		return slot < 0 ? STOP_FULL : slot;
+	}
+
+	/** Ground a tunnel cuts through that is worth no stack of stone. */
+	private static final Set<String> PLAIN_GROUND = Set.of("minecraft:netherrack", "minecraft:basalt", "minecraft:calcite", "minecraft:end_stone",
+			"minecraft:sandstone", "minecraft:red_sandstone");
+
+	/** {@link #roomFor} for body.junkRoom: stone the order collects or the body still needs is taken, or stops the dig as a full bag does. */
+	static int ownRoomFor(String dropId, Set<String> keep, String[] ids, int[] counts, int thrown) {
+		boolean wanted = keep.contains(dropId) || KillDropCollector.needed(dropId, ids, counts);
+		if (!wanted && (KillDropCollector.JUNK.contains(dropId) || PLAIN_GROUND.contains(dropId))) return LEAVE_DROP;
+		if (thrown >= KillDropCollector.ROOM_STACKS) return STOP_FULL;
+		int slot = KillDropCollector.junkSlot(ids, counts, dropId, KillDropCollector.junkBut(dropId, keep), KillDropCollector.JUNK, true);
 		return slot < 0 ? STOP_FULL : slot;
 	}
 
