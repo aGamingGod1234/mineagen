@@ -34,6 +34,22 @@ test('coordinator runtime include/exclude lists match build.gradle verbatim', ()
 	assert.deepEqual([...COORDINATOR_RUNTIME_EXCLUDES], extractGroovyList(gradle, 'coordinatorRuntimeExcludes'));
 });
 
+test('every file the shipped coordinator imports ships with it', () => {
+	const seen = new Set(), missing = [], queue = ['coordinator/src/dynamic-main.mjs', 'coordinator/scripts/read-decisions.mjs'];
+	while (queue.length > 0) {
+		const file = queue.pop();
+		if (seen.has(file)) continue;
+		seen.add(file);
+		if (!isCoordinatorRuntimeFile(file)) { missing.push(file); continue; }
+		if (!file.endsWith('.mjs')) continue;
+		for (const [, target] of readRepo(file).matchAll(/(?:\bfrom|\bimport|\bimport\(|\bnew URL\()\s*['"](\.{1,2}\/[^'"]+\.(?:mjs|js|json))['"]/g)) {
+			queue.push(path.posix.join(path.posix.dirname(file), target));
+		}
+	}
+	assert.ok(seen.size > 100, `Only ${seen.size} files were followed`);
+	assert.deepEqual(missing, []);
+});
+
 test('docs-only changes skip all test jobs except docs/distribution', () => {
 	assert.equal(isDocOnly('docs/goal-progress.md'), true);
 	assert.equal(isDocOnly('README.md'), true);
