@@ -9,7 +9,6 @@ const STATIONS = new Set(['inventory', 'crafting_table', 'furnace']);
 const SMELT_TICKS = 200;
 const PLANK_FUEL_TICKS = 300;
 const COAL_FUEL_TICKS = 1600;
-const CYCLE = Symbol('cycle');
 // Mining cost per block once its tool is held, by kind; anything else the world generates costs DEFAULT_MINE.
 const DEFAULT_MINE = 10;
 const MINE_COSTS = [

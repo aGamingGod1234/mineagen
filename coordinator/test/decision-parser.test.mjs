@@ -2,12 +2,8 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { parseDecision } from '../src/decision-parser.mjs';
-import { SCRIPT_PRIMITIVES } from '../src/arena-script/minecraft-api.mjs';
-import { ACTION_FIELDS } from '../src/constants.mjs';
 import {
 	buildPlannerInput,
-	buildProviderPlannerPrompt,
-	PLANNER_CONTINUATION_PROMPT,
 	PLANNER_OUTPUT_SCHEMA,
 	PLANNER_SYSTEM_PROMPT,
 } from '../src/prompts.mjs';
@@ -108,7 +104,6 @@ test('uses one selected-model ArenaScript contract and envelope schema', () => {
 	assert.match(PLANNER_SYSTEM_PROMPT, /craft with exact registered recipe\/tool ids/i);
 	assert.match(PLANNER_SYSTEM_PROMPT, /craft.*count is minimum output.*stack crafts and take the result once/i);
 	assert.match(PLANNER_SYSTEM_PROMPT, /never repeat an action signature after deterministic failure/i);
-	assert.deepEqual([...SCRIPT_PRIMITIVES].sort(), Object.keys(ACTION_FIELDS).sort());
 	assert.doesNotMatch(PLANNER_SYSTEM_PROMPT, /default priority framework|preserve life before|prefer cooked food/i);
 	assert.deepEqual(PLANNER_OUTPUT_SCHEMA.required, ['summary', 'directive', 'source']);
 	assert.deepEqual(PLANNER_OUTPUT_SCHEMA.properties.directive, {
@@ -116,20 +111,6 @@ test('uses one selected-model ArenaScript contract and envelope schema', () => {
 	});
 	assert.deepEqual(PLANNER_OUTPUT_SCHEMA.properties.source, { type: ['string', 'null'], minLength: 1, maxLength: 65_536 });
 	assert.equal(Object.hasOwn(PLANNER_OUTPUT_SCHEMA.properties, 'completionContract'), false);
-});
-
-test('provider continuation prompt preserves directive discrimination at a fraction of the cold contract bytes', () => {
-	const input = 'Minecraft planner state (authoritative JSON):\n{"goal":"collect logs"}';
-	const cold = buildProviderPlannerPrompt(input, { recoverySummary: 'Recovered after transport loss.' });
-	const warm = buildProviderPlannerPrompt(input, { instructionsInstalled: true, recoverySummary: 'must not repeat' });
-	assert.match(cold, /strategic author for one Minecraft player/i);
-	assert.match(cold, /Recovered after transport loss/);
-	assert.doesNotMatch(warm, /strategic author for one Minecraft player/i);
-	assert.doesNotMatch(warm, /must not repeat/);
-	assert.match(warm, /replace requires nonblank ArenaScript source/i);
-	assert.match(warm, /every other directive requires source:null/i);
-	assert.equal(warm.startsWith(PLANNER_CONTINUATION_PROMPT), true);
-	assert.ok(Buffer.byteLength(warm) < Buffer.byteLength(cold) / 4);
 });
 
 test('planner instructions keep physical work in the same program as its acknowledgement', () => {

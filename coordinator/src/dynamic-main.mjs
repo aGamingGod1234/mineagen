@@ -3588,13 +3588,6 @@ export class DynamicCoordinator extends EventEmitter {
 		return next;
 	}
 
-	#invalidateLifecycleWork(message) {
-		if (['queue', 'dequeue'].includes(message.payload.operation)) return;
-		const current = this.#registry.get(message.agentId);
-		if (current !== null && message.payload.goalRevision <= current.goalRevision) return;
-		this.#invalidateAcceptedLifecycle(message.agentId);
-	}
-
 	#invalidateAcceptedLifecycle(agentId) {
 		this.#pendingAttention.delete(agentId);
 		this.#dropDeferredWake(agentId);

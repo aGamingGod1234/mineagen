@@ -2,7 +2,8 @@ import { privateInputUrl, privateModule } from '../scripts/private-inputs.mjs';
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { CALL_PRICE_USD, estimateCallCostUsd } from '../src/claude-service.mjs';
+import { estimateCallCostUsd } from '../src/claude-service.mjs';
+import { CONTEXT_PRICE_USD } from '../src/handoff-budget.mjs';
 import { estimateJudgeCostUsd, JUDGE_PRICES_PER_MILLION } from '../src/decision-eval/judge.mjs';
 import { codexTokens, estimateTokenCostUsd, TOKEN_PRICES_PER_MILLION } from '../src/decision-eval/pricing.mjs';
 import { readFile } from 'node:fs/promises';
@@ -16,7 +17,7 @@ const replay = JSON.parse(await readFile(privateInputUrl('coordinator/test/fixtu
 test('the shared Claude rows equal the production Claude proxy', () => {
 	for (const model of ['claude-opus-5-5', 'claude-sonnet-5-5', 'claude-fable-5-1']) {
 		const row = TOKEN_PRICES_PER_MILLION[`claude:${model}`];
-		for (const key of ['input', 'cacheRead', 'cacheWrite', 'output']) assert.ok(Math.abs(row[key] / 1e6 - CALL_PRICE_USD[key]) < 1e-15, `${model} ${key}`);
+		for (const key of ['input', 'cacheRead', 'cacheWrite', 'output']) assert.ok(Math.abs(row[key] / 1e6 - CONTEXT_PRICE_USD[key]) < 1e-15, `${model} ${key}`);
 	}
 	const call = { input: 120, cacheRead: 17_330, cacheWrite: 6_300, output: 140 };
 	assert.ok(Math.abs(estimateTokenCostUsd(call, { provider: 'claude', model: 'claude-opus-5-5' }) - estimateCallCostUsd(call)) < 1e-12);

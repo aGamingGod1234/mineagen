@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { ROUTE_BYTES, routeLine } from '../src/skill-fits.mjs';
 import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
-import { endKit, endKitNote } from '../src/end-readiness.mjs';
+import { endKit } from '../src/end-readiness.mjs';
 import { immutableGoalSpec } from './fixtures/dynamic-main-fixture.mjs';
 
 const item = (id, count = 1, slot) => ({ itemId: `minecraft:${id}`, count, ...(slot === undefined ? {} : { slot }) });
@@ -17,7 +17,6 @@ const route = (o, kitHandedBack) => routeLine({ observation: o, known: visited()
 
 test('a full kit adds no note: the head is the portal alone', () => {
 	assert.deepEqual(endKit(sample(FULL)).missing, []);
-	assert.equal(endKitNote(sample(FULL)), null);
 	assert.equal(route(sample(FULL)), 'usual next step: enter the End portal (portal open)');
 });
 

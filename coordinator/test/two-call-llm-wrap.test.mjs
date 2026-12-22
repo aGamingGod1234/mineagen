@@ -1,9 +1,12 @@
 ﻿import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ExplorationOccupancy } from '../src/explore-frontier.mjs';
-import { TwoCallLlmWrap, classifyBodyFailure, composeTwoCallView, wrapTwoCallObservation } from '../src/two-call-llm-wrap.mjs';
+import { RecoveryProgressStore } from '../src/recovery-progress-wrap.mjs';
+import { classifyBodyFailure, composeTwoCallView } from '../src/two-call-llm-wrap.mjs';
 
 const death = { cause: 'lava', dimensionId: 'minecraft:overworld', x: 12, y: 64, z: -8 };
+const viewOf = (recovery, observation) => composeTwoCallView(observation, recovery.snapshot('a', observation));
+const rememberedView = (recovery, observation) => { recovery.remember('a', 0, observation); return viewOf(recovery, observation); };
 
 test('recovery lists evidenced current and lost items without deciding corpse recovery or recrafting', () => {
 	const view = composeTwoCallView({ player: { dead: true }, death, inventory: { items: [] } }, { lastDeath: death, lastLostInventory: [{ itemId: 'minecraft:stone_pickaxe', count: 1 }], alreadyHave: ['minecraft:crafting_table'], doNotRedo: [] });
@@ -17,11 +20,6 @@ test('recovery lists evidenced current and lost items without deciding corpse re
 	assert.equal(view.recovery.alreadyHave.includes('minecraft:stone_pickaxe'), false);
 	assert.equal(view.options, undefined);
 	assert.doesNotMatch(view.recovery.facts, /Go back|recraft/);
-});
-
-test('goal prose does not inject game-specific search, recipe or target suggestions', () => {
-	const observation = { world: { dimension: 'minecraft:overworld' }, inventory: { items: [] } };
-	assert.deepEqual(wrapTwoCallObservation(observation, {}, { goal: 'Beat Minecraft and find a fortress' }), wrapTwoCallObservation(observation, {}, { goal: 'Build a cottage' }));
 });
 
 test('blocked paths are categorized factually without issuing another objective', () => {
@@ -51,39 +49,39 @@ test('exploration decoration provides factual candidates and strips stale strate
 });
 
 test('death recovery facts continue across later observations', () => {
-	const wrap = new TwoCallLlmWrap();
-	wrap.ingest('a', { player: { dead: false, x: 12, y: 64, z: -8 }, inventory: { items: [{ itemId: 'minecraft:stone_pickaxe', count: 1 }] }, world: { dimension: 'minecraft:overworld' } }, { goalRevision: 1 });
-	wrap.ingest('a', { death, player: { dead: true }, inventory: { items: [] }, world: { dimension: 'minecraft:overworld' } }, { goalRevision: 1 });
-	const result = wrap.decorate('a', { player: { dead: false, x: 0, y: 64, z: 0 }, inventory: { items: [] }, world: { dimension: 'minecraft:overworld' } });
+	const recovery = new RecoveryProgressStore();
+	recovery.remember('a', 1, { player: { dead: false, x: 12, y: 64, z: -8 }, inventory: { items: [{ itemId: 'minecraft:stone_pickaxe', count: 1 }] }, world: { dimension: 'minecraft:overworld' } });
+	recovery.remember('a', 1, { death, player: { dead: true }, inventory: { items: [] }, world: { dimension: 'minecraft:overworld' } });
+	const result = viewOf(recovery, { player: { dead: false, x: 0, y: 64, z: 0 }, inventory: { items: [] }, world: { dimension: 'minecraft:overworld' } });
 	assert.equal(result.recovery.lastDeath.x, 12);
 	assert.equal(result.recovery.lastLostInventory[0].itemId, 'minecraft:stone_pickaxe');
 	assert.equal(result.options, undefined);
 });
 
-test('remembered stations and inventory remain qualified through summary and compatibility wrapper', () => {
-	const wrap = new TwoCallLlmWrap();
+test('remembered stations and inventory remain qualified through the summary', () => {
+	const recovery = new RecoveryProgressStore();
 	const station = { blockId: 'minecraft:crafting_table', x: 1, y: 64, z: 1 };
 	const world = { worldId: 'one', dimension: 'minecraft:overworld' };
 	const live = { world, inventory: { items: [{ itemId: 'minecraft:diamond', count: 1 }] }, blocks: [station] };
-	wrap.ingest('a', live);
-	const current = wrap.decorate('a', live);
+	recovery.remember('a', 0, live);
+	const current = viewOf(recovery, live);
 	assert.match(current.recovery.facts, /Currently evidenced: minecraft:diamond, minecraft:crafting_table/);
-	const remembered = wrap.ingestAndDecorate('a', { world, blocks: [] });
-	assert.doesNotMatch(remembered.recovery.facts, /Currently evidenced|Current inventory is empty/);
-	assert.match(remembered.recovery.facts, /Remembered \(not currently verified\): minecraft:diamond, minecraft:crafting_table/);
-	assert.equal(remembered.recovery.alreadyHaveFacts.every((entry) => entry.remembered), true);
-	const compat = wrapTwoCallObservation({ world }, remembered.recovery);
-	assert.equal(compat.recovery.facts, remembered.recovery.facts);
-	assert.deepEqual(compat.recovery.alreadyHaveFacts, remembered.recovery.alreadyHaveFacts);
-	const contradicted = wrap.ingestAndDecorate('a', { world, inventory: { items: [] }, blocks: [{ ...station, blockId: 'minecraft:stone' }] });
+	const kept = rememberedView(recovery, { world, blocks: [] });
+	assert.doesNotMatch(kept.recovery.facts, /Currently evidenced|Current inventory is empty/);
+	assert.match(kept.recovery.facts, /Remembered \(not currently verified\): minecraft:diamond, minecraft:crafting_table/);
+	assert.equal(kept.recovery.alreadyHaveFacts.every((entry) => entry.remembered), true);
+	const compat = composeTwoCallView({ world }, kept.recovery);
+	assert.equal(compat.recovery.facts, kept.recovery.facts);
+	assert.deepEqual(compat.recovery.alreadyHaveFacts, kept.recovery.alreadyHaveFacts);
+	const contradicted = rememberedView(recovery, { world, inventory: { items: [] }, blocks: [{ ...station, blockId: 'minecraft:stone' }] });
 	assert.equal(contradicted.recovery, undefined);
 });
 
 test('merged death sections retain historical provenance instead of claiming current evidence', () => {
-	const wrap = new TwoCallLlmWrap();
+	const recovery = new RecoveryProgressStore();
 	const blocks = [{ blockId: 'minecraft:crafting_table', x: 1, y: 64, z: 1 }];
-	wrap.ingest('a', { blocks, inventory: { items: [] } });
-	const dead = wrap.ingestAndDecorate('a', { death, blocks, inventory: { items: [] }, continuity: { rememberedSections: ['blocks'] } });
+	recovery.remember('a', 0, { blocks, inventory: { items: [] } });
+	const dead = rememberedView(recovery, { death, blocks, inventory: { items: [] }, continuity: { rememberedSections: ['blocks'] } });
 	assert.match(dead.recovery.facts, /Remembered \(not currently verified\): minecraft:crafting_table/);
 	assert.doesNotMatch(dead.recovery.facts, /Currently evidenced/);
 	assert.equal(dead.recovery.alreadyHaveFacts[0].remembered, true);

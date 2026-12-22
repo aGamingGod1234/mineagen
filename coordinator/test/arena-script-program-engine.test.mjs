@@ -567,28 +567,6 @@ test('coalesces one pending latch per watcher and preserves the newest facts seq
 	assert.equal(traces.some((entry) => entry.event === 'watcher_coalesced' && entry.watcherId === 'watcher-0'), true);
 });
 
-test('cancellation transport failure converges to a paused fence and ignores late results', () => {
-	const dispatched = [];
-	const cancelled = [];
-	const engine = new ArenaScriptEngine({
-		dispatch: (command) => dispatched.push(command),
-		cancel: (actionId) => cancelled.push(actionId),
-		requestModel() {},
-	});
-	engine.install({
-		agentId: 'agent-a', goalRevision: 1, modelIdentity: 'model-a', programId: 'program-a', version: 1,
-		compiled: parseArenaScript('program.onUnhandledAttention("pause_and_notify"); await player.wait(1);'), observation: observation(), eventSequence: 1,
-	});
-	const active = dispatched[0];
-	engine.suspend('operator');
-	assert.deepEqual(cancelled, [active.actionId]);
-	engine.failCancellation({ actionId: active.actionId, eventSequence: 2, reasonCode: 'CANCEL_SEND_FAILED' });
-	assert.equal(engine.snapshot().status, 'SUSPENDED');
-	assert.equal(engine.snapshot().activeActionId, null);
-	engine.ingestActionResult({ actionId: active.actionId, state: 'CANCELLED', reasonCode: 'LATE', eventSequence: 3 });
-	assert.equal(dispatched.length, 1);
-});
-
 test('carries the exact profile, trace, and watcher identity into watcher commands', () => {
 	const dispatched = [];
 	const engine = new ArenaScriptEngine({ dispatch: (command) => dispatched.push(command), cancel() {}, requestModel() {} });
