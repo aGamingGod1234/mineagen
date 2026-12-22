@@ -9,7 +9,7 @@ const viewOf = (recovery, observation) => composeTwoCallView(observation, recove
 const rememberedView = (recovery, observation) => { recovery.remember('a', 0, observation); return viewOf(recovery, observation); };
 
 test('recovery lists evidenced current and lost items without deciding corpse recovery or recrafting', () => {
-	const view = composeTwoCallView({ player: { dead: true }, death, inventory: { items: [] } }, { lastDeath: death, lastLostInventory: [{ itemId: 'minecraft:stone_pickaxe', count: 1 }], alreadyHave: ['minecraft:crafting_table'], doNotRedo: [] });
+	const view = composeTwoCallView({ player: { dead: true }, death, inventory: { items: [] } }, { lastDeath: death, lastLostInventory: [{ itemId: 'minecraft:stone_pickaxe', count: 1 }], alreadyHave: ['minecraft:crafting_table'] });
 	assert.equal(view.failureClass, 'lifecycle');
 	// The dimension and whole-block coordinates make the fact usable after a respawn elsewhere.
 	assert.deepEqual(view.recovery.lastDeath, death);

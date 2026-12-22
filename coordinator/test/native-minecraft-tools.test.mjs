@@ -643,7 +643,6 @@ test('tool results are compact deterministic inputText content', () => {
 					count: 64,
 				})),
 				alreadyHave: Array.from({ length: 32 }, (_, index) => `minecraft:${'b'.repeat(240)}_${index}`),
-				doNotRedo: Array.from({ length: 24 }, (_, index) => `minecraft:${'c'.repeat(240)}_${index}`),
 				facts: 'f'.repeat(8_000),
 			},
 		},
