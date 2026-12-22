@@ -2,7 +2,6 @@ import { EventEmitter } from 'node:events';
 import { createProtocolV2Envelope, validateProtocolV2Envelope, validateProtocolV2Payload } from '../../src/protocol-v2.mjs';
 import { adaptObservation } from '../../src/observation-adapter.mjs';
 import { goalSpecFingerprint } from '../../src/goal-spec.mjs';
-import { simulatorCraftRecipe } from '../../src/simulator/virtual-world.mjs';
 
 export const SELECTED_PROFILE = Object.freeze({
 	agentId: 'task10-agent',
@@ -581,7 +580,7 @@ export class FaultInjectingMinecraftBridge extends EventEmitter {
 			if (Math.hypot(args.x - this.#world.position.x, args.y - this.#world.position.y, args.z - this.#world.position.z) > 4.5) return 'TARGET_TOO_FAR';
 		}
 		if (actionType === 'craft_inventory' || actionType === 'craft_table') {
-			const recipe = simulatorCraftRecipe(args.recipeId);
+			const recipe = craftRecipe(args.recipeId);
 			if (!recipe) return 'RECIPE_NOT_FOUND';
 			if (actionType === 'craft_inventory' && recipe.table) return 'RECIPE_GRID_MISMATCH';
 			if (actionType === 'craft_table' && this.#world.blocks.get(`${args.x},${args.y},${args.z}`) !== 'minecraft:crafting_table') return 'CRAFTING_TABLE_NOT_FOUND';
@@ -621,7 +620,7 @@ export class FaultInjectingMinecraftBridge extends EventEmitter {
 			}
 		}
 		if (actionType === 'craft_inventory' || actionType === 'craft_table') {
-			const recipe = simulatorCraftRecipe(args.recipeId);
+			const recipe = craftRecipe(args.recipeId);
 			for (const [id, count] of Object.entries(recipe.inputs)) {
 				const remaining = this.#world.inventory.get(id) - count;
 				if (remaining === 0) this.#world.inventory.delete(id); else this.#world.inventory.set(id, remaining);
@@ -759,4 +758,21 @@ function wireObservation(world, goalRevision, eventSequence, attention) {
 		currentAction: { active: false },
 		lastResult: { present: false },
 	};
+}
+
+// Only the recipes tests use are modeled; a larger count stacks more batches, as the production crafting transaction does.
+function craftRecipe(recipeId) {
+	const recipes = {
+		'minecraft:planks': { output: 'minecraft:oak_planks', count: 4, inputs: { 'minecraft:oak_log': 1 } },
+		'minecraft:oak_planks': { output: 'minecraft:oak_planks', count: 4, inputs: { 'minecraft:oak_log': 1 } },
+		'minecraft:sticks': { output: 'minecraft:stick', count: 4, inputs: { 'minecraft:oak_planks': 2 } },
+		'minecraft:stick': { output: 'minecraft:stick', count: 4, inputs: { 'minecraft:oak_planks': 2 } },
+		'minecraft:crafting_table': { output: 'minecraft:crafting_table', count: 1, inputs: { 'minecraft:oak_planks': 4 } },
+		'minecraft:wooden_pickaxe': { output: 'minecraft:wooden_pickaxe', count: 1, table: true, inputs: { 'minecraft:oak_planks': 3, 'minecraft:stick': 2 } },
+		'minecraft:iron_pickaxe': { output: 'minecraft:iron_pickaxe', count: 1, table: true, inputs: { 'minecraft:iron_ingot': 3, 'minecraft:stick': 2 } },
+		'minecraft:stone_pickaxe': { output: 'minecraft:stone_pickaxe', count: 1, table: true, inputs: { 'minecraft:cobblestone': 3, 'minecraft:stick': 2 } },
+		'minecraft:stone_axe': { output: 'minecraft:stone_axe', count: 1, table: true, inputs: { 'minecraft:cobblestone': 3, 'minecraft:stick': 2 } },
+		'minecraft:stone_sword': { output: 'minecraft:stone_sword', count: 1, table: true, inputs: { 'minecraft:cobblestone': 2, 'minecraft:stick': 1 } },
+	};
+	return Object.hasOwn(recipes, recipeId) ? recipes[recipeId] : null;
 }

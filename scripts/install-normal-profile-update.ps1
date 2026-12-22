@@ -85,25 +85,11 @@ if ($TestProcessClassification) {
 function Get-ExpectedCoordinatorFiles([string] $CoordinatorRoot) {
     $developmentOnly = @(
         'config/headless-provider-matrix.json',
-        'config/latency-acceptance.json',
-        'config/latency-experiment-matrix.json',
-        'config/latency-headless-matrix.json',
-        'config/latency-matrix.json',
-        'config/task9-performance-matrix.json',
         'src/benchmark/',
-        'src/simulator/',
         'src/headless-matrix.mjs',
         'src/headless-rcon.mjs',
         'src/headless-world.mjs',
-        'src/headless-world-spawn.mjs',
-        'src/headless-config.mjs',
-        'src/headless-capabilities.mjs',
-        'src/player-capability-probe.mjs',
-        'src/native-tool-ab-runner.mjs',
-        'src/native-tool-ab-trial.mjs',
-        'src/native-tool-cli-boundary.mjs',
-        'src/native-tool-load-probe.mjs',
-        'src/native-tool-probe.mjs'
+        'src/headless-world-spawn.mjs'
     )
     $paths = [Collections.Generic.List[string]]::new()
     foreach ($fixed in @('package.json', 'package-lock.json', 'scripts/read-decisions.mjs')) {

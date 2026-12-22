@@ -1,5 +1,5 @@
 {
-  "description": "Break targets the server's TargetSightline.block (Java) and the simulator's break_block must judge alike. Blocks are stone full cubes; the eye is feet + 1.62; reach is 4.5 in survival and 5 in creative. Cases named 'review sweep' come from the seeded random comparison in review round 3 (seed 0x51c8b2fd), with the server's answer. Checked by TargetSightlineVerification and simulator-actions.test.mjs.",
+  "description": "Break targets for the server's TargetSightline.block (Java). Blocks are stone full cubes; the eye is feet + 1.62; reach is 4.5 in survival and 5 in creative. Cases named 'review sweep' come from the seeded random comparison in review round 3 (seed 0x51c8b2fd), with the server's answer. Checked by TargetSightlineVerification.",
   "cases": [
     {"name": "only the face point nearest the eye is within reach", "feet": [-0.4999, 1, 0.5], "gameMode": "survival", "blocks": [[-1, 0, 0]], "target": [4, 2, 0], "visible": true},
     {"name": "a strip about 0.05 high under a blocker", "feet": [0.3, 1, 0.5], "gameMode": "survival", "blocks": [[0, 0, 0], [2, 1, 0]], "target": [3, 0, 0], "visible": true},
