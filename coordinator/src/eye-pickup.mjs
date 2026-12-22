@@ -1,10 +1,8 @@
-// eyes.pickup: an eye the model throws itself (act or sequence use_item, not find's throws, which find-eyes.mjs recovers)
+// An eye the model throws itself (act or sequence use_item, not find's throws, which find-eyes.mjs recovers)
 // is watched to where it drops and picked up, as a player walks over to a dropped eye.
-import { getSwitch } from './switches.mjs';
 import { eyesHeld, DROP_SEARCH_BLOCKS, EYE_FLIGHT_BLOCKS, EYE_WATCH_BLOCKS, NO_WAY_CODES } from './find-eyes.mjs';
 import { hostileIsDanger } from './find-search.mjs';
 
-export const eyePickupEnabled = (environment = process.env) => getSwitch('eyes.pickup', environment).value;
 const EYE = 'minecraft:ender_eye';
 // The whole pickup, watch included, from the throw's hand-back: past this the eye is left and the call hands back.
 export const EYE_PICKUP_MS = 45_000;

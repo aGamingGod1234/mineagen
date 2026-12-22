@@ -171,9 +171,9 @@ test('property: scalars never move while details remain; bound and exact restore
 	summary.runs.forEach((run, i) => { assert.equal(run.repetition, i + 1); assert.equal(run.status, value.runs[i].status); });
 });
 
-test('short strings are classified by raw UTF-8 bytes, not JSON-escaped length', async () => {
-	// Barely over the cap: a 256-byte string of quotes stays inline as a scalar, and the 257-byte detail moves instead.
-	const metrics = { label: '"'.repeat(256), detail: 'd'.repeat(257) };
+for (const [name, detail] of [['257 plain letters', 'd'.repeat(257)], ['129 accented letters (258 bytes)', 'é'.repeat(129)]]) test(`short strings are classified by raw UTF-8 bytes, not JSON-escaped length: ${name}`, async () => {
+	// Barely over the cap: a 256-byte string of quotes stays inline as a scalar, and the longer detail moves instead.
+	const metrics = { label: '"'.repeat(256), detail };
 	const report = { runs: [{ scenario: 'S1', status: 'PASSED', metrics }] };
 	for (let k = 0; Buffer.byteLength(JSON.stringify(report)) < MAX_SUMMARY_REPORT_BYTES - 250; k++) metrics[`p${k}`] = 'x'.repeat(200);
 	metrics.pad = 'y'.repeat(Math.min(256, MAX_SUMMARY_REPORT_BYTES + 20 - Buffer.byteLength(JSON.stringify(report)) - 10));

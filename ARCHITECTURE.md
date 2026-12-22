@@ -317,7 +317,6 @@ Memory is its own layer, kept per agent under the coordinator's workspace. It le
 |---|---|---|
 | Decision log | `decision-log.mjs` | **Flag-gated: `ARENA_DECISION_LOG`**, on unless set to `0`. Records each decision and links it to its action. Budget per bot: `ARENA_DECISION_LOG_FILE_MB`, `_ROLLS`, `_SESSIONS`, `_QUEUE` (default 4 MiB, 2 rolls, 4 sessions, 64 queued rows; long runs and checkpoint games get 16 MiB and 7 rolls). Writes `session_start`, `rotated`, `gap` and `coverage` rows naming every pruned, rotated-away or dropped row |
 | Strict spend | `strict-spend-runtime.mjs` | **Flag-gated: `ARENA_STRICT_SPEND_GATE=1`**, off by default. Sends every Claude call through a local spend gateway, for benchmarks |
-| Control protocol | `dynamic-config.mjs`, `dynamic-main.mjs` | Config `codex.controlProtocol`: `native_tools` by default, or `arena_script` |
 | Voice | `voice/`, `voice-worker.mjs` | Optional speech: text to speech and transcription providers in `voice/`, and the voice supervisor and speech worker in `voice-worker.mjs` |
 | Decision eval | `decision-eval/` | Replays recorded moments through the real model without running the tool calls |
 

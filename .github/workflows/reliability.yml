@@ -50,7 +50,7 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
   coordinator-windows:
-    name: Coordinator (Windows, shard ${{ matrix.shard }}/2)
+    name: Coordinator (Windows, shard ${{ matrix.shard }}/4)
     needs: detect
     if: needs.detect.outputs.win_coord == 'true'
     runs-on: windows-latest
@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -81,10 +81,13 @@ jobs:
       - name: Prepare the owned job helper
         working-directory: coordinator
         run: node scripts/prepare-owned-job.mjs
-      - name: Test coordinator (shard ${{ matrix.shard }}/2)
+      - name: Test coordinator (shard ${{ matrix.shard }}/4)
         working-directory: coordinator
         # Model-facing contract tests run in coordinator.yml on Linux and are OS-independent.
-        run: node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/2
+        env:
+          # Prints the slowest files, to keep WINDOWS_HEAVY_TEST_WEIGHTS right.
+          ARENA_TEST_PROFILE: 1
+        run: node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/4
 
   java-and-package:
     name: Java and package (Windows)

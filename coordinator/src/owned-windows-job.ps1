@@ -1,6 +1,6 @@
-param([string]$CommandJson, [switch]$LibraryOnly, [string]$EvidencePath)
+param([string]$CommandJson, [switch]$LibraryOnly)
 # The command's exact environment arrives in this variable, never on the command line, which event 4688, Sysmon and
-# EDR record. Take it out of this process before anything else starts, so no helper or witness inherits it.
+# EDR record. Take it out of this process before anything else starts, so no helper inherits it.
 $ownedEnvironmentJson = [Environment]::GetEnvironmentVariable('ARENA_OWNED_JOB_ENVIRONMENT', 'Process')
 [Environment]::SetEnvironmentVariable('ARENA_OWNED_JOB_ENVIRONMENT', $null, 'Process')
 $ErrorActionPreference = 'Stop'
@@ -46,32 +46,6 @@ public static class ArenaOwnedJob {
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool IsProcessInJob(IntPtr process, IntPtr job, out bool member);
     [DllImport("kernel32.dll", SetLastError = true)] static extern bool TerminateProcess(IntPtr process, uint code);
     [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
-    [DllImport("kernel32.dll", SetLastError = true)] static extern bool DuplicateHandle(IntPtr source, IntPtr handle, IntPtr target, out IntPtr duplicate, uint access, bool inherit, uint options);
-    public static void AttachWithEvidence(string evidencePath, string witnessScript) {
-        evidencePath = Path.GetFullPath(evidencePath);
-        Directory.CreateDirectory(Path.GetDirectoryName(evidencePath));
-        if (File.Exists(evidencePath)) throw new InvalidOperationException("Job evidence must use a fresh path");
-        string control = evidencePath + ".control-" + Guid.NewGuid().ToString("N");
-        var info = new ProcessStartInfo("powershell.exe", "-NoProfile -NonInteractive -ExecutionPolicy Bypass -File " + Quote(witnessScript) + " -ControlPath " + Quote(control) + " -EvidencePath " + Quote(evidencePath));
-        info.UseShellExecute = false; info.CreateNoWindow = true;
-        using (var witness = Process.Start(info)) {
-            Attach();
-            IntPtr witnessJob, witnessWrapper;
-            // The witness can query membership but cannot terminate the job.
-            if (!DuplicateHandle(GetCurrentProcess(), ownedJob, witness.Handle, out witnessJob, 4, false, 0)) throw new Win32Exception();
-            if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), witness.Handle, out witnessWrapper, 0x00100000, false, 0)) throw new Win32Exception();
-            File.WriteAllText(control + ".writing", witnessJob.ToInt64() + " " + witnessWrapper.ToInt64());
-            File.Move(control + ".writing", control);
-            var deadline = DateTime.UtcNow.AddSeconds(20);
-            while (!File.Exists(control + ".ready")) {
-                if (witness.HasExited || DateTime.UtcNow > deadline) throw new InvalidOperationException("Job witness did not become ready");
-                System.Threading.Thread.Sleep(20);
-            }
-            // The witness publishes the signal by rename and deletes it again on exit, so this cleanup is best
-            // effort: a scanner or indexer briefly holding the file must not fail an attach that already succeeded.
-            try { File.Delete(control + ".ready"); } catch (IOException) { } catch (UnauthorizedAccessException) { }
-        }
-    }
     // Kept open for this wrapper's lifetime, non-inheritable and never reopened by PID.
     static IntPtr ownedJob;
     static string Quote(string value) {
@@ -122,13 +96,6 @@ public static class ArenaOwnedJob {
             System.Threading.Tasks.Task.WaitAll(output, error);
             return child.ExitCode;
         }
-    }
-    public static bool IsMember(uint pid) {
-        if (ownedJob == IntPtr.Zero) return false;
-        IntPtr handle = OpenProcess(0x1000, false, pid);
-        if (handle == IntPtr.Zero) return false;
-        try { bool member; return IsProcessInJob(handle, ownedJob, out member) && member; }
-        finally { CloseHandle(handle); }
     }
     public static void StopRemainingMembers() {
         if (ownedJob == IntPtr.Zero) return;
@@ -200,8 +167,7 @@ if ($ownedJobAssembly) { Add-Type -LiteralPath $ownedJobAssembly } else { Add-Ty
 if ($LibraryOnly) { return }
 if ([string]::IsNullOrWhiteSpace($CommandJson)) { throw "CommandJson is required" }
 # Fail closed before executing any workload if job ownership cannot be established.
-if ($EvidencePath) { [ArenaOwnedJob]::AttachWithEvidence($EvidencePath, (Join-Path $PSScriptRoot 'owned-job-witness.ps1')) }
-else { [ArenaOwnedJob]::Attach() }
+[ArenaOwnedJob]::Attach()
 $invocation = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($CommandJson)) | ConvertFrom-Json
 $ownedCommand = [string]$invocation.command
 $ownedArguments = @($invocation.args | ForEach-Object { [string]$_ })

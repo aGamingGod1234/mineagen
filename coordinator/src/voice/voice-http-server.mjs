@@ -1,4 +1,4 @@
-import { typedError, abortError } from './voice-errors.mjs';
+import { typedError, abortError, abortHelpers, voiceFailureCode } from './voice-errors.mjs';
 import { TtsAdmissionQueue } from './tts-admission-queue.mjs';
 import { createServer } from 'node:http';
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -8,6 +8,8 @@ import { MAX_TTS_AUDIO_SECONDS, resampleS16leMono } from './pcm-audio.mjs';
 import { TtsCache } from './tts-cache.mjs';
 import { providerCacheNamespace, synthesisCacheNamespace } from './tts-cache-identity.mjs';
 import { builtInVoiceProfiles, directorVoiceProfiles } from './voice-profile-store.mjs';
+
+const { abortReason, awaitAbortable } = abortHelpers('Voice provider request was cancelled');
 
 const MAX_REQUEST_BYTES = 8 * 1024;
 const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
@@ -965,11 +967,6 @@ function defaultSchedule(callback, delay) {
 	return timer;
 }
 
-function voiceFailureCode(error) {
-	const value = error?.code;
-	return typeof value === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(value) ? value : 'VOICE_UNAVAILABLE';
-}
-
 function parseJson(body) {
 	try {
 		return JSON.parse(body.toString('utf8'));
@@ -1242,31 +1239,3 @@ function safeSignatureEquals(actual, expected) {
 function isAuthenticationNonce(value) {
 	return typeof value === 'string' && /^[A-Za-z0-9_-]{32}$/.test(value);
 }
-
-
-function awaitAbortable(value, signal) {
-	if (signal.aborted) return Promise.reject(abortReason(signal));
-	return new Promise((resolve, reject) => {
-		let settled = false;
-		const finish = (operation, result) => {
-			if (settled) return;
-			settled = true;
-			signal.removeEventListener('abort', onAbort);
-			operation(result);
-		};
-		const onAbort = () => finish(reject, abortReason(signal));
-		signal.addEventListener('abort', onAbort, { once: true });
-		Promise.resolve(value).then(
-			(result) => signal.aborted ? onAbort() : finish(resolve, result),
-			(error) => finish(reject, error),
-		);
-	});
-}
-
-function abortReason(signal) {
-	if (signal.reason instanceof Error) return signal.reason;
-	const error = new Error('Voice provider request was cancelled');
-	error.name = 'AbortError';
-	return error;
-}
-

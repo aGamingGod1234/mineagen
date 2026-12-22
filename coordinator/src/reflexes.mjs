@@ -49,11 +49,6 @@ export const DIMENSION_REFLEXES = Object.freeze({
 		{ id: 'default-end-fall', kind: 'trigger', priority: 9, when: [{ type: 'falling', blocks: 4 }], do: { type: 'place', item: 'minecraft:water_bucket', where: 'below' }, maxMs: 8_000, ttlMs: 3_600_000 },
 	].map((rule) => Object.freeze(rule))),
 });
-/** The dimension defaults the switches leave armed: MINEAGEN_END_FALL_CATCH=off drops the End fall catch (end.fallCatch). */
-export function dimensionReflexes(environment = process.env) {
-	if (getSwitch('end.fallCatch', environment).value) return DIMENSION_REFLEXES;
-	return Object.freeze({ ...DIMENSION_REFLEXES, 'minecraft:the_end': Object.freeze(DIMENSION_REFLEXES['minecraft:the_end'].filter((rule) => rule.id !== 'default-end-fall')) });
-}
 /**
  * The last breath (reflex.airLastBreath): when the model switches the air reflex off (or replaces it with its own rule),
  * this one stays in its place and rises only at the last bubble. The model cannot remove it.
@@ -411,9 +406,9 @@ export class ReflexBook {
 	// The latest sample that carried the inventory: a scoop is read against it, so a sample without one between hides none.
 	#stocked = new Map();
 
-	/** dimensionDefaults: {dimension: rules} armed only there; by default dimensionReflexes() with the production defaults. */
+	/** dimensionDefaults: {dimension: rules} armed only there; by default DIMENSION_REFLEXES with the production defaults. */
 	// instincts defaults to the switch, so a practice room's book plays as the coordinator's does in a model game.
-	constructor({ now = Date.now, defaults = DEFAULT_REFLEXES, dimensionDefaults = defaults === DEFAULT_REFLEXES ? dimensionReflexes(process.env) : {}, instincts = instinctsEnabled(process.env) } = {}) {
+	constructor({ now = Date.now, defaults = DEFAULT_REFLEXES, dimensionDefaults = defaults === DEFAULT_REFLEXES ? DIMENSION_REFLEXES : {}, instincts = instinctsEnabled(process.env) } = {}) {
 		this.#now = now; this.#defaults = defaults; this.#dimensionDefaults = dimensionDefaults; this.#instincts = instincts === true;
 	}
 

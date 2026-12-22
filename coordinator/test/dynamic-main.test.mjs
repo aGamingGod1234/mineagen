@@ -2,12 +2,11 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { AgentRegistry, DynamicAgentState } from '../src/agent-registry.mjs';
-import { normalizeDynamicConfig, NEW_CONTEXT_EVENT_INSTRUCTION } from '../src/dynamic-main.mjs';
+import { normalizeDynamicConfig } from '../src/dynamic-main.mjs';
 import { PlanningScheduler } from '../src/planning-scheduler.mjs';
 import { ProviderService } from '../src/provider-service.mjs';
 import { GoalSpecTranslator } from '../src/goal-spec-translator.mjs';
-import { withCompletionContract } from './fixtures/completion-contract.mjs';
-import { SOURCE, createDynamicCoordinator, FakeBridge, FakeProvider, FakePlanner, record, eventually, ManualTimerQueue, start } from './fixtures/dynamic-main-fixture.mjs';
+import { bodyTurn, createDynamicCoordinator, FakeBridge, FakeProvider, FakePlanner, record, eventually, ManualTimerQueue, start } from './fixtures/dynamic-main-fixture.mjs';
 
 const CODEX_MISSING = "Codex CLI is not installed on the server machine (no 'codex' found on PATH). Install it, sign in with 'codex login', then restart Minecraft and relaunch this agent. This agent cannot think until that is fixed.";
 function missingHealth(provider, message) {
@@ -24,7 +23,7 @@ test('coordinator binds the Minecraft bridge without eagerly starting a provider
 		await new Promise((resolve) => { releaseProvider = resolve; });
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, codexService: provider },
 	);
 
@@ -51,7 +50,7 @@ test('concurrent coordinator stop callers await the same provider cleanup', asyn
 		await stopGate;
 	};
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, codexService: provider },
 	);
 	await coordinator.start();
@@ -85,7 +84,7 @@ test('an empty ready roster does not initialize providers through bootstrap cata
 	}]));
 	const provider = new ProviderService(services);
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: provider },
 	);
 	await coordinator.start();
@@ -116,7 +115,7 @@ test('a roster saved under one provider still publishes every provider to the su
 		models: [model('codex', 'gpt-6-luna'), model('claude', 'claude-opus-5-5')],
 	});
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge, registry, planner, codexService: provider },
 	);
 	await coordinator.start();
@@ -519,35 +518,6 @@ test('dynamic config migrates legacy input and rejects unknown or future schema 
 	}), /claude\.serviceTiers/);
 });
 
-test('verbose feed never publishes raw provider chunks', async () => {
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	planner.requestPlan = async (request) => {
-		planner.requests.push(request);
-		request.onVerbose('output', 'Provider error: verbose mode is on');
-		request.onVerbose('provider', 'Provider response received.');
-		// The plan summary is the one path that still reaches the wire, so the raw chunk rides it through the sanitizer.
-		return withCompletionContract({
-			summary: 'Keep watch. {"type":"response.output_text.delta","delta":"Provider error: verbose mode is on"}',
-			directive: 'replace', source: SOURCE,
-		}, request.goalRevision);
-	};
-	const run = await start({ registry, planner });
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Keep watch.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-			goalRevision: 1, eventSequence: 1,
-			observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-		} });
-		await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-		const feed = run.bridge.sent.filter(({ type }) => type === 'verbose_event');
-		assert.deepEqual(feed.map(({ payload }) => `${payload.stage}:${payload.message}`), ['decision:Keep watch.']);
-		assert.doesNotMatch(JSON.stringify(feed), /verbose mode is on|response\.output_text|delta/);
-	} finally {
-		await run.coordinator.stop();
-	}
-});
-
 test('the step line reaches Minecraft only after the coordinator\'s own planning_state for the goal', async () => {
 	const run = await start();
 	try {
@@ -567,8 +537,85 @@ test('the step line reaches Minecraft only after the coordinator\'s own planning
 	}
 });
 
+/** What player chat shows when a model turn says `message`; null when nothing is shown. */
+async function chatAfter(message) {
+	const registry = new AgentRegistry();
+	const planner = new FakePlanner(registry);
+	planner.requestNativeTurn = async (request) => {
+		planner.requests.push(request);
+		request.onVerbose('output', 'Provider error: verbose mode is on');
+		request.onVerbose('retry', 'Provider error: retrying. password=raw-error-secret');
+		request.onVerbose('agent_message', message);
+		return { status: 'completed', toolCalls: 0 };
+	};
+	const run = await start({ registry, planner });
+	try {
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
+		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
+		await eventually(() => planner.requests.length === 1);
+		const feed = run.bridge.sent.filter(({ type }) => type === 'verbose_event');
+		assert.ok(feed.every(({ agentId, payload }) => agentId === 'agent-a' && payload.goalRevision === 1 && payload.stage === 'decision' && payload.message.length <= 256));
+		assert.ok(feed.length <= 1);
+		return feed[0]?.payload.message ?? null;
+	} finally {
+		await run.coordinator.stop();
+	}
+}
+
+test('player chat shows the model\'s own sentence', async () => {
+	for (const message of [
+		'Use [the east entrance] and wait.',
+		'Take an action-oriented approach and wait.',
+		'Make a call-back plan before nightfall.',
+		'Calling ExamplePlayer with a question is appropriate.',
+	]) assert.equal(await chatAfter(message), message);
+});
+
+test('player chat drops provider fragments, tool calls and internal ids', async () => {
+	assert.equal(await chatAfter('Keep watch. {"type":"response.output_text.delta","delta":"Provider error: verbose mode is on"}'), 'Keep watch.');
+	assert.equal(await chatAfter('Hold position while watching the entrance. tool call dispatch actionId=native-action-123e4567-e89b-12d3-a456-426614174000 uuid=123e4567-e89b-12d3-a456-426614174000 password=hunter2 diagnostic trace.'),
+		'Hold position while watching the entrance.');
+	assert.equal(await chatAfter('{"tool":"move_to","arguments":{"x":1}}'), null);
+	for (const probe of [
+		'00000000-0000-0000-0000-000000000000',
+		'native:agent-a:1:7',
+		'action-progress-1',
+		'call_abc123',
+		'Calling move_to with x=1',
+		'agent-a:1:1:1:program-1-1:1:1:arena-state-1',
+		'program-1-1:1:1:arena-state-1',
+		'agent-a:1:1:1:program-1-1:1:1:step-1',
+		'program-1-1:1:1:step-1',
+		'trace-agent-a-1-1-initial',
+	]) assert.equal(await chatAfter(`Proceed safely. ${probe}`), 'Proceed safely.');
+});
+
+test('player chat redacts passwords, tokens and keys', async () => {
+	assert.equal(await chatAfter('Credentials sk-proj-abcdefghijklmnopqrstuvwxyz0123456789 and AIzaabcdefghijklmnopqrstuvwxyz0123456789 must stay hidden.'), 'Credentials [REDACTED_KEY] and [REDACTED_KEY] must stay hidden.');
+	assert.equal(await chatAfter('Wait. password=hunter2 Authorization: Bearer top-secret Basic Zm9vOmJhcg== api-key="key-value"'),
+		'Wait. password=[REDACTED] Authorization: [REDACTED] [REDACTED_AUTH] api-key=[REDACTED]');
+});
+
+test('player chat stays safe when a long message is cut short', async () => {
+	const safeSentence = 'I will gather wood before searching for iron.';
+	assert.equal(await chatAfter(`${safeSentence} ${' '.repeat(1_000)}Calling move_to with x=1`), safeSentence);
+	const prefix = `Safe route ${'x'.repeat(242)} `;
+	assert.equal(await chatAfter(`${prefix}trace-agent-a-1-1-initial${'z'.repeat(1_000_000)}`), null);
+	for (const probe of ['00000000-0000-0000-0000-000000000000', 'actionId=native:agent-a:1:7', 'call_abc123']) assert.equal(await chatAfter(prefix + probe), prefix.trim());
+	for (const [spaces, probe] of [
+		[995, '00000000-0000-0000-0000-000000000000'],
+		[1_014, 'action-progress-12345'],
+		[1_014, 'native:agent-a:1:7'],
+		[1_014, 'call_abc123'],
+		[998, 'Calling move_to with x=1'],
+		[999, 'Calling move_to with x=1'],
+		[1_000, 'Calling move_to with x=1'],
+	]) assert.equal(await chatAfter(`Safe ${' '.repeat(spaces)}${probe}`), null);
+});
+
 test('repeated inbound action progress never becomes verbose player chat', async () => {
 	const run = await start();
+	run.planner.requestNativeTurn = bodyTurn;
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
 		run.bridge.emit('observation', { agentId: 'agent-a', payload: {
@@ -589,203 +636,9 @@ test('repeated inbound action progress never becomes verbose player chat', async
 	}
 });
 
-test('verbose feed publishes the parsed plan summary once', async () => {
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	planner.requestPlan = async (request) => {
-		planner.requests.push(request);
-		request.onVerbose('decision', '{"directive":"replace","summary":"raw planner JSON"}');
-		return withCompletionContract({ summary: 'Move to the safe ledge.', directive: 'replace', source: SOURCE }, request.goalRevision);
-	};
-	const run = await start({ registry, planner });
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Move safely.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-			goalRevision: 1, eventSequence: 1,
-			observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-		} });
-		await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-		const decisions = run.bridge.sent
-			.filter(({ type, payload }) => type === 'verbose_event' && payload.stage === 'decision')
-			.map(({ payload }) => payload.message);
-		assert.deepEqual(decisions, ['Move to the safe ledge.']);
-	} finally {
-		await run.coordinator.stop();
-	}
-});
-
-test('curated verbose boundaries preserve natural summaries while removing untrusted identifiers and retry prose', async () => {
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	planner.requestPlan = async (request) => {
-		planner.requests.push(request);
-		request.onVerbose('agent_message', 'I will hold position. actionId=native-action-123e4567-e89b-12d3-a456-426614174000 traceId=trace-123e4567-e89b-12d3-a456-426614174000');
-		request.onVerbose('retry', 'Provider error: verbose mode is on. callId=call-123e4567-e89b-12d3-a456-426614174000');
-		return withCompletionContract({
-			summary: 'Hold position while watching the entrance. tool call dispatch actionId=native-action-123e4567-e89b-12d3-a456-426614174000 uuid=123e4567-e89b-12d3-a456-426614174000 password=hunter2 diagnostic trace.',
-			directive: 'replace', source: SOURCE,
-		}, request.goalRevision);
-	};
-	const run = await start({ registry, planner });
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Hold position.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-			goalRevision: 1, eventSequence: 1,
-			observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-		} });
-		await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-		const feed = run.bridge.sent.filter(({ type }) => type === 'verbose_event');
-		assert.deepEqual(feed.filter(({ payload }) => payload.stage === 'output').map(({ payload }) => payload.message), []);
-		assert.deepEqual(feed.filter(({ payload }) => payload.stage === 'decision').map(({ payload }) => payload.message), ['Hold position while watching the entrance.']);
-		assert.deepEqual(feed.filter(({ payload }) => payload.stage === 'retry'), []);
-		assert.equal(feed.every(({ payload }) => payload.message.length <= 256), true);
-		assert.doesNotMatch(JSON.stringify(feed), /123e4567-e89b-12d3-a456-426614174000|actionId|callId|tool call|diagnostic|hunter2|verbose mode is on/i);
-	} finally {
-		await run.coordinator.stop();
-	}
-});
-
-test('verbose decisions reject actual identifier and tool-execution formats', async () => {
-	for (const probe of [
-		'00000000-0000-0000-0000-000000000000',
-		'native:agent-a:1:7',
-		'action-progress-1',
-		'call_abc123',
-		'Calling move_to with x=1',
-		'agent-a:1:1:1:program-1-1:1:1:arena-state-1',
-		'program-1-1:1:1:arena-state-1',
-		'agent-a:1:1:1:program-1-1:1:1:step-1',
-		'program-1-1:1:1:step-1',
-		'trace-agent-a-1-1-initial',
-	]) {
-		const registry = new AgentRegistry();
-		const planner = new FakePlanner(registry);
-		planner.requestPlan = async (request) => {
-			planner.requests.push(request);
-			return withCompletionContract({ summary: `Proceed safely. ${probe}`, directive: 'replace', source: SOURCE }, request.goalRevision);
-		};
-		const run = await start({ registry, planner });
-		try {
-			run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Proceed safely.' } });
-			run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-				goalRevision: 1, eventSequence: 1,
-				observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-			} });
-			await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-			const decisions = run.bridge.sent.filter(({ type, payload }) => type === 'verbose_event' && payload.stage === 'decision').map(({ payload }) => payload.message);
-			assert.deepEqual(decisions, ['Proceed safely.']);
-			assert.doesNotMatch(JSON.stringify(decisions), new RegExp(probe.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'));
-		} finally {
-			await run.coordinator.stop();
-		}
-	}
-});
-
-test('verbose decisions redact standalone provider credentials', async () => {
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	planner.requestPlan = async (request) => {
-		planner.requests.push(request);
-		return withCompletionContract({
-			summary: 'Credentials sk-proj-abcdefghijklmnopqrstuvwxyz0123456789 and AIzaabcdefghijklmnopqrstuvwxyz0123456789 must stay hidden.',
-			directive: 'replace',
-			source: SOURCE,
-		}, request.goalRevision);
-	};
-	const run = await start({ registry, planner });
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-			goalRevision: 1, eventSequence: 1,
-			observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-		} });
-		await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-		assert.deepEqual(
-			run.bridge.sent.filter(({ type, payload }) => type === 'verbose_event' && payload.stage === 'decision').map(({ payload }) => payload.message),
-			['Credentials [REDACTED_KEY] and [REDACTED_KEY] must stay hidden.'],
-		);
-	} finally {
-		await run.coordinator.stop();
-	}
-});
-
-test('verbose summaries preserve ordinary action and call prose while rejecting only structural tool syntax', async () => {
-	for (const summary of [
-		'Take an action-oriented approach and wait.',
-		'Make a call-back plan before nightfall.',
-		'Calling ExamplePlayer with a question is appropriate.',
-	]) {
-		const registry = new AgentRegistry();
-		const planner = new FakePlanner(registry);
-		planner.requestPlan = async (request) => {
-			planner.requests.push(request);
-			return withCompletionContract({ summary, directive: 'replace', source: SOURCE }, request.goalRevision);
-		};
-		const run = await start({ registry, planner });
-		try {
-			run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
-			run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-			await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-			assert.deepEqual(run.bridge.sent.filter(({ type, payload }) => type === 'verbose_event' && payload.stage === 'decision').map(({ payload }) => payload.message), [summary]);
-		} finally {
-			await run.coordinator.stop();
-		}
-	}
-});
-
-test('verbose boundary caps huge raw summaries before sanitizing and blocks a crossing trace marker', async () => {
-	const prefix = `Safe route ${'x'.repeat(242)} `;
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	planner.requestPlan = async (request) => {
-		planner.requests.push(request);
-		return withCompletionContract({ summary: `${prefix}trace-agent-a-1-1-initial${'z'.repeat(1_000_000)}`, directive: 'replace', source: SOURCE }, request.goalRevision);
-	};
-	const run = await start({ registry, planner });
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-		const decision = run.bridge.sent.find(({ type, payload }) => type === 'verbose_event' && payload.stage === 'decision').payload.message;
-		assert.equal(decision, 'Plan accepted.');
-		assert.equal(decision.length <= 256, true);
-		assert.doesNotMatch(decision, /trace-agent-a-1-1-initial/i);
-	} finally {
-		await run.coordinator.stop();
-	}
-});
-
-test('native completed agent messages reject ArenaScript program identities', async () => {
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	planner.requestPlan = async () => assert.fail('native control must not use ArenaScript planning');
-	planner.requestNativeTurn = async (request) => {
-		planner.requests.push(request);
-		request.onVerbose('agent_message', 'Proceed safely. agent-a:1:1:1:program-1-1:1:1:arena-state-1');
-		return { status: 'completed', toolCalls: 0 };
-	};
-	const run = await start({
-		registry,
-		planner,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
-	});
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => planner.requests.length === 1);
-		assert.deepEqual(
-			run.bridge.sent.filter(({ type, payload }) => type === 'verbose_event' && ['decision', 'output'].includes(payload.stage)).map(({ payload }) => ({ stage: payload.stage, message: payload.message })),
-			[{ stage: 'decision', message: 'Proceed safely.' }],
-		);
-	} finally {
-		await run.coordinator.stop();
-	}
-});
-
 test('the latency chain marks event ready and input built, and provider stage events reach the trace but never the chat', async () => {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
-	planner.requestPlan = async () => assert.fail('native control must not use ArenaScript planning');
 	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		request.onVerbose('provider_event', JSON.stringify({ event: 'native_provider_turn_sent', turnId: '1:1' }));
@@ -799,7 +652,7 @@ test('the latency chain marks event ready and input built, and provider stage ev
 		registry,
 		planner,
 		traceWriter: { write: (event, fields) => { traces.push({ event, ...fields }); } },
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
 	});
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
@@ -829,226 +682,6 @@ test('the latency chain marks event ready and input built, and provider stage ev
 	}
 });
 
-test('verbose raw cap never publishes a partial identifier after whitespace normalization', async () => {
-	const probes = [
-		`Safe ${' '.repeat(995)}00000000-0000-0000-0000-000000000000`,
-		`Safe ${' '.repeat(1_014)}action-progress-12345`,
-		`Safe ${' '.repeat(1_014)}native:agent-a:1:7`,
-		`Safe ${' '.repeat(1_014)}call_abc123`,
-	];
-	for (const summary of probes) {
-		const registry = new AgentRegistry();
-		const planner = new FakePlanner(registry);
-		planner.requestPlan = async (request) => {
-			planner.requests.push(request);
-			return withCompletionContract({ summary, directive: 'replace', source: SOURCE }, request.goalRevision);
-		};
-		const run = await start({ registry, planner });
-		try {
-			run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Proceed safely.' } });
-			run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-				goalRevision: 1, eventSequence: 1,
-				observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-			} });
-			await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-			assert.deepEqual(
-				run.bridge.sent.filter(({ type, payload }) => type === 'verbose_event' && payload.stage === 'decision').map(({ payload }) => payload.message),
-				['Plan accepted.'],
-			);
-		} finally {
-			await run.coordinator.stop();
-		}
-	}
-});
-
-test('verbose raw cap never publishes a partial structural tool clause', async () => {
-	for (const padding of [998, 999, 1_000]) {
-		const registry = new AgentRegistry();
-		const planner = new FakePlanner(registry);
-		planner.requestPlan = async (request) => {
-			planner.requests.push(request);
-			return withCompletionContract({
-				summary: `Safe ${' '.repeat(padding)}Calling move_to with x=1`,
-				directive: 'replace', source: SOURCE,
-			}, request.goalRevision);
-		};
-		const run = await start({ registry, planner });
-		try {
-			run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Proceed safely.' } });
-			run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-				goalRevision: 1, eventSequence: 1,
-				observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-			} });
-			await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-			assert.deepEqual(
-				run.bridge.sent.filter(({ type, payload }) => type === 'verbose_event' && payload.stage === 'decision').map(({ payload }) => payload.message),
-				['Plan accepted.'],
-			);
-		} finally {
-			await run.coordinator.stop();
-		}
-	}
-});
-
-test('native verbose raw cap suppresses partial structural tool clauses', async () => {
-	for (const padding of [998, 999, 1_000]) {
-		const registry = new AgentRegistry();
-		const planner = new FakePlanner(registry);
-		planner.requestPlan = async () => assert.fail('native control must not use ArenaScript planning');
-		planner.requestNativeTurn = async (request) => {
-			planner.requests.push(request);
-			request.onVerbose('agent_message', `Safe ${' '.repeat(padding)}Calling move_to with x=1`);
-			return { status: 'completed', toolCalls: 0 };
-		};
-		const run = await start({
-			registry,
-			planner,
-			config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
-		});
-		try {
-			run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Proceed safely.' } });
-			run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-				goalRevision: 1, eventSequence: 1,
-				observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-			} });
-			await eventually(() => planner.requests.length === 1);
-			assert.deepEqual(
-				run.bridge.sent.filter(({ type, payload }) => type === 'verbose_event' && ['decision', 'output'].includes(payload.stage)).map(({ payload }) => payload.message),
-				[],
-			);
-		} finally {
-			await run.coordinator.stop();
-		}
-	}
-});
-
-test('verbose raw cap retains complete safe sentences before a truncated clause', async () => {
-	const safeSentence = 'I will gather wood before searching for iron.';
-	const summary = `${safeSentence} ${' '.repeat(1_000)}Calling move_to with x=1`;
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	planner.requestPlan = async (request) => {
-		planner.requests.push(request);
-		return withCompletionContract({ summary, directive: 'replace', source: SOURCE }, request.goalRevision);
-	};
-	const run = await start({ registry, planner });
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Find iron.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-			goalRevision: 1, eventSequence: 1,
-			observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-		} });
-		await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-		assert.deepEqual(
-			run.bridge.sent.filter(({ type, payload }) => type === 'verbose_event' && payload.stage === 'decision').map(({ payload }) => payload.message),
-			[safeSentence],
-		);
-	} finally {
-		await run.coordinator.stop();
-	}
-
-	const nativeRegistry = new AgentRegistry();
-	const nativePlanner = new FakePlanner(nativeRegistry);
-	nativePlanner.requestPlan = async () => assert.fail('native control must not use ArenaScript planning');
-	nativePlanner.requestNativeTurn = async (request) => {
-		nativePlanner.requests.push(request);
-		request.onVerbose('agent_message', summary);
-		return { status: 'completed', toolCalls: 0 };
-	};
-	const nativeRun = await start({
-		registry: nativeRegistry,
-		planner: nativePlanner,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
-	});
-	try {
-		nativeRun.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Find iron.' } });
-		nativeRun.bridge.emit('observation', { agentId: 'agent-a', payload: {
-			goalRevision: 1, eventSequence: 1,
-			observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-		} });
-		await eventually(() => nativePlanner.requests.length === 1);
-		assert.deepEqual(
-			nativeRun.bridge.sent.filter(({ type, payload }) => type === 'verbose_event' && payload.stage === 'decision').map(({ payload }) => payload.message),
-			[safeSentence],
-		);
-	} finally {
-		await nativeRun.coordinator.stop();
-	}
-});
-
-test('verbose boundaries scan identifiers that cross the 256-character public limit', async () => {
-	for (const probe of [
-		'00000000-0000-0000-0000-000000000000',
-		'actionId=native:agent-a:1:7',
-		'call_abc123',
-	]) {
-		const prefix = `Safe route ${'x'.repeat(242)} `;
-		const registry = new AgentRegistry();
-		const planner = new FakePlanner(registry);
-		planner.requestPlan = async (request) => {
-			planner.requests.push(request);
-			return withCompletionContract({ summary: `${prefix}${probe}`, directive: 'replace', source: SOURCE }, request.goalRevision);
-		};
-		const run = await start({ registry, planner });
-		try {
-			run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Proceed safely.' } });
-			run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-				goalRevision: 1, eventSequence: 1,
-				observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-			} });
-			await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-			const decision = run.bridge.sent.find(({ type, payload }) => type === 'verbose_event' && payload.stage === 'decision').payload.message;
-			assert.equal(decision, prefix.trim());
-			assert.equal(decision.length <= 256, true);
-		} finally {
-			await run.coordinator.stop();
-		}
-	}
-});
-
-test('native turns alone may publish one safe agent message and decision summaries preserve brackets or fall back safely', async () => {
-	const nativeRegistry = new AgentRegistry();
-	const nativePlanner = new FakePlanner(nativeRegistry);
-	nativePlanner.requestPlan = async () => assert.fail('native control must not use ArenaScript planning');
-	nativePlanner.requestNativeTurn = async (request) => {
-		nativePlanner.requests.push(request);
-		request.onVerbose('agent_message', 'Use [the east entrance] and wait.');
-		return { status: 'completed', toolCalls: 0 };
-	};
-	const nativeRun = await start({
-		registry: nativeRegistry,
-		planner: nativePlanner,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
-	});
-	try {
-		nativeRun.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
-		nativeRun.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => nativePlanner.requests.length === 1);
-		assert.deepEqual(
-			nativeRun.bridge.sent.filter(({ type, payload }) => type === 'verbose_event' && ['decision', 'output'].includes(payload.stage)).map(({ payload }) => ({ stage: payload.stage, message: payload.message })),
-			[{ stage: 'decision', message: 'Use [the east entrance] and wait.' }],
-		);
-	} finally {
-		await nativeRun.coordinator.stop();
-	}
-
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	planner.requestPlan = async (request) => {
-		planner.requests.push(request);
-		return withCompletionContract({ summary: '{"tool":"move_to","arguments":{"x":1}}', directive: 'replace', source: SOURCE }, request.goalRevision);
-	};
-	const run = await start({ registry, planner });
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.bridge.sent.some(({ type }) => type === 'action_command'));
-		assert.deepEqual(run.bridge.sent.filter(({ type, payload }) => type === 'verbose_event' && payload.stage === 'decision').map(({ payload }) => payload.message), ['Plan accepted.']);
-	} finally {
-		await run.coordinator.stop();
-	}
-});
-
 async function taskViewEventsWhen(run, done) {
 	for (let attempt = 0; attempt < 400; attempt += 1) {
 		const before = run.bridge.sent.filter(({ type }) => type === 'task_view').length;
@@ -1064,7 +697,7 @@ async function taskViewEventsWhen(run, done) {
 async function failedPlanTaskView(code, done) {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
-	planner.requestPlan = async (request) => {
+	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		throw Object.assign(new Error(`private ${code} diagnostic`), { code });
 	};
@@ -1085,24 +718,16 @@ async function failedPlanTaskView(code, done) {
 	}
 }
 
-test('task views keep authentication and planning recovery out of Error', async () => {
-	for (const [code, expected] of [
-		['AUTHENTICATION_REQUIRED', 'Provider access is unavailable; retrying automatically from fresh state.'],
-		['PLANNING_TIMEOUT', 'Provider work failed; recovering automatically from fresh state.'],
-	]) {
+test('task views show a provider failure the agent recovers from as one Problem and no Error', async () => {
+	for (const code of ['AUTHENTICATION_REQUIRED', 'PLANNING_TIMEOUT', 'REQUEST_TIMEOUT']) {
 		const failures = await failedPlanTaskView(code, (events) => events.some(({ stage }) => stage === 'retry'));
-		assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), [`retry:${expected}`]);
+		assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), ['retry:scheduled work timed out; recovering automatically.'], code);
 	}
 });
 
-test('task views show retryable provider failures as one canonical Problem and no Error', async () => {
-	const failures = await failedPlanTaskView('REQUEST_TIMEOUT', (events) => events.some(({ stage }) => stage === 'retry'));
-	assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), ['retry:Provider output was incomplete; retrying from the next fresh observation.']);
-});
-
-test('task views show non-retryable domain failures as one scoped Error and no Problem', async () => {
-	const failures = await failedPlanTaskView('INVALID_GOAL_SPEC', (events) => events.some(({ stage }) => stage === 'error'));
-	assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), ['error:Coordinator error (INVALID_GOAL_SPEC).']);
+test('task views show a failure that ends the goal as one scoped Error and no Problem', async () => {
+	const failures = await failedPlanTaskView('MINECRAFT_WORKSPACE_MISMATCH', (events) => events.some(({ stage }) => stage === 'error'));
+	assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), ['error:Coordinator error (MINECRAFT_WORKSPACE_MISMATCH).']);
 });
 
 test('task views show quiet lifecycle failures as neither Problem nor Error', async () => {
@@ -1113,18 +738,15 @@ test('the activity feed sends only sanitized, revision-bound decision events', a
 	const bridge = new FakeBridge();
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
-	planner.requestPlan = async (request) => {
+	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		request.onVerbose('planner', 'x'.repeat(1_000));
 		request.onVerbose('provider', 'Provider response received');
 		request.onVerbose('output', 'Visible plan output. password=hunter2 Authorization: Bearer top-secret Basic Zm9vOmJhcg== api-key="key-value"');
 		request.onVerbose('error', 'Raw provider stderr private body password=raw-error-secret');
 		request.onVerbose('decision', 'Decision accepted');
-		// The plan summary reaches the wire, so the secret probes ride it through the sanitizer.
-		return withCompletionContract({
-			summary: 'Wait. password=hunter2 Authorization: Bearer top-secret Basic Zm9vOmJhcg== api-key="key-value"',
-			directive: 'replace', source: SOURCE,
-		}, request.goalRevision);
+		request.onVerbose('agent_message', 'Wait. password=hunter2 Authorization: Bearer top-secret Basic Zm9vOmJhcg== api-key="key-value"');
+		return bodyTurn(request);
 	};
 	const run = await start({ bridge, registry, planner });
 	try {
@@ -1176,6 +798,7 @@ test('verbose send failures never break planning or action delivery', async () =
 		return originalSend(type, agentId, payload);
 	};
 	const run = await start({ bridge });
+	run.planner.requestNativeTurn = async (request) => { request.onVerbose('agent_message', 'Waiting here.'); return bodyTurn(request); };
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.', updatedAtEpochMs: 1 } });
 		run.bridge.emit('observation', { agentId: 'agent-a', payload: {
@@ -1219,7 +842,7 @@ test('native reconciliation starts an observation-only provider prewarm without 
 		codexService: provider,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -1241,7 +864,7 @@ test('native reconciliation does not prewarm an explicitly paused agent', async 
 		initialRegistry: [{ ...record(), state: DynamicAgentState.PAUSED, currentGoal: 'Wait for ExamplePlayer.', goalRevision: 1 }],
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -1260,7 +883,7 @@ test('native reconciliation re-arms an unfinished persisted goal', async () => {
 		cancelGoalSchedule: timers.cancel,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -1278,7 +901,7 @@ test('a newly registered native agent starts observation-only provider prewarm a
 		codexService: provider,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -1307,12 +930,8 @@ test('new agent readiness does not wait for a stale catalog refresh', async () =
 	const run = await start({ codexService: provider });
 	try {
 		run.bridge.emit('agent_registered', { agentId: 'agent-b', payload: record('agent-b') });
-		await new Promise((resolve) => setImmediate(resolve));
-		assert.equal(
-			run.bridge.sent.some((message) => message.type === 'agent_ready' && message.agentId === 'agent-b'),
-			true,
-			'registration acknowledgement must not share the optional catalog-refresh critical path',
-		);
+		// The refresh stays blocked until this test ends, so an answer here did not wait for it.
+		await eventually(() => run.bridge.sent.some((message) => message.type === 'agent_ready' && message.agentId === 'agent-b'));
 	} finally {
 		releaseRefresh();
 		await run.coordinator.stop();
@@ -1323,7 +942,6 @@ test('native Codex control dispatches and returns a real body result inside one 
 	const timers = new ManualTimerQueue();
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
-	planner.requestPlan = async () => assert.fail('native Codex control must not request ArenaScript');
 	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		const result = await request.executeTool({
@@ -1343,7 +961,7 @@ test('native Codex control dispatches and returns a real body result inside one 
 		cancelGoalSchedule: timers.cancel,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -1389,7 +1007,7 @@ test('native reads use correlated fresh samples and focused pages while an actio
 		results.page = await execute({ kind: 'inspect', section: 'inventory', offset: 8, limit: 2 });
 		return { status: 'completed', toolCalls: call };
 	};
-	const run = await start({ bridge, registry, planner, goalSchedule: timers.schedule, cancelGoalSchedule: timers.cancel, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	const run = await start({ bridge, registry, planner, goalSchedule: timers.schedule, cancelGoalSchedule: timers.cancel, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	try {
 		bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Inspect my surroundings.' } });
 		bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 7, observation: { player: { x: 3, y: 64, z: 4, health: 17 } } } });
@@ -1497,7 +1115,7 @@ test('headless coordinator closes capture only after provider final turn cleanup
 	provider.stop = async () => { events.push('provider-stop'); await pending; events.push('final-turn'); };
 	const recorder = { close: async () => { events.push('capture-close'); }, record() {} };
 	const coordinator = createDynamicCoordinator(
-		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'arena_script' } },
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 		{ bridge: new FakeBridge(), codexService: provider, providerTurnRecorder: recorder },
 	);
 	await coordinator.start();
