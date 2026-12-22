@@ -192,13 +192,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#clockFollowsGame;
 	/** The lease of each body order that runs on without a call waiting for it, and whose it is. */
 	#bodyLeases = new Map();
-	#beforePlans = new GoalsBeforePlans({
-		send: (entry) => void this.#sendForEpoch(entry.connectionEpoch, 'goal_spec_proposal', entry.agentId, entry.proposal).catch((error) => this.#emitRuntimeError(error)),
-		wanted: (entry) => { const record = this.#registry.get(entry.agentId); return record === null ? [] : requestsStillWanted(record); },
-		adopt: async (entry, plan) => { const record = this.#registry.get(entry.agentId); return record !== null && this.#taskViews.adoptPlan(record, entry.request.originalRequest, plan); },
-		forget: (entry) => this.#taskViews.forgetSuggestion(entry.agentId, entry.request.originalRequest), stored: (entry) => this.#taskViews.hasSuggestion(entry.agentId, entry.request.originalRequest),
-		cancel: (entry) => this.#cancelTranslation(entry), trace: (event, fields) => this.#writeTrace(event, fields),
-	});
+	#beforePlans;
 	#goalSpecRequestCap;
 	#setGoalSpecTimeout;
 	#clearGoalSpecTimeout;
@@ -259,6 +253,14 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#clockFollowsGame = clockFollowsGame;
 		this.#dangerSteerIntervalMs = dangerSteerIntervalMs;
 		this.#memoryDirectory = memoryDirectory;
+		this.#beforePlans = new GoalsBeforePlans({
+			send: (entry) => void this.#sendForEpoch(entry.connectionEpoch, 'goal_spec_proposal', entry.agentId, entry.proposal).catch((error) => this.#emitRuntimeError(error)),
+			wanted: (entry) => { const record = this.#registry.get(entry.agentId); return record === null ? [] : requestsStillWanted(record); },
+			adopt: async (entry, plan) => { const record = this.#registry.get(entry.agentId); return record !== null && this.#taskViews.adoptPlan(record, entry.request.originalRequest, plan); },
+			forget: (entry) => this.#taskViews.forgetSuggestion(entry.agentId, entry.request.originalRequest), stored: (entry) => this.#taskViews.hasSuggestion(entry.agentId, entry.request.originalRequest),
+			cancel: (entry) => this.#cancelTranslation(entry), trace: (event, fields) => this.#writeTrace(event, fields),
+			ask: async (entry) => { await this.#reconciliation; return (await this.#planner.requestGoalSpec({ agentId: entry.agentId, request: entry.request })).plan; }, directory: memoryDirectory,
+		});
 		this.#decisionLog = decisionLog;
 		if (providerCliHealth !== null && typeof providerCliHealth.check !== 'function') throw new TypeError('providerCliHealth.check must be a function');
 		this.#providerCliHealth = providerCliHealth;
@@ -575,6 +577,8 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#health = null;
 		this.#bridge.stop();
 		this.#unbindBridge();
+		// Before the scheduler ends them: a plan cut off by this stop is asked for again after the next start.
+		this.#cancelGoalSpecRequests();
 		this.#scheduler.close('Dynamic coordinator stopped');
 		this.#goalSupervisor.close();
 		await Promise.allSettled([this.#reconciliation, ...[...this.#agentOperations.values()].map((queue) => queue.drainPromise)]);
@@ -802,7 +806,6 @@ export class DynamicCoordinator extends EventEmitter {
 			};
 			existing.proposal = null;
 			// A goal refused while its plan is still being written: that translation's end no longer speaks for the entry.
-			existing.translation = null;
 			this.#cancelTranslation(existing);
 			if (existing.rejectionAttempts <= MAX_GOAL_SPEC_CORRECTION_ATTEMPTS) {
 				const delay = Math.min(GOAL_SPEC_RETRY_MAX_MS, GOAL_SPEC_RETRY_BASE_MS * (2 ** (existing.rejectionAttempts - 1)));
@@ -1005,6 +1008,8 @@ export class DynamicCoordinator extends EventEmitter {
 				if (worldSignals?.endCrystals != null) observation.endCrystals = worldSignals.endCrystals;
 				// After the world signals, so the plan's stage checks read the same End crystal tally the wake shows.
 				await this.#taskViews.observe(record, observation, wireObservation).catch((error) => this.#writeTrace('task_view_observation_error', { code: error?.code ?? 'PLAN_VIEW_ERROR' }));
+				// A sample without a body loads no saved plan, so it cannot tell whether the goal has one.
+				if (!noTask && observation.ready === true) this.#askLostPlanAgain(record);
 				this.#stepStatus.update(record, connectionEpoch);
 				const heard = this.#withoutSoundOnlyAttention(record.agentId, message.payload, wireObservation);
 				const dipped = withoutOrderDip(heard, { record, observation, player: wireObservation?.player, runtime: this.#nativeRuntime, wakeFilter: this.#wakeFilter, trace: (row) => this.#writeTrace('native_wake_filtered', row) });
@@ -3664,7 +3669,7 @@ export class DynamicCoordinator extends EventEmitter {
 				...(this.#goalStartsBeforePlan ? { onGoal: this.#beforePlans.listener(entry, () => this.#goalSpecRequests.get(key) === entry) } : {}),
 			});
 			if (entry.translation !== translation) return;
-			if (plan !== undefined && !await this.#beforePlans.arrived(entry, plan)) this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, plan);
+			if (!await this.#beforePlans.arrived(entry, plan)) this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, plan);
 			// A goal already sent stays the one Minecraft judges.
 			entry.proposal ??= proposal;
 			entry.attempts = 0;
@@ -3738,7 +3743,16 @@ export class DynamicCoordinator extends EventEmitter {
 		entry.resolveCompletion();
 	}
 
+	/** A goal played without the plan that a pause, a lost connection or a restart cut off. Its view has loaded any saved plan by now. */
+	#askLostPlanAgain(record) {
+		const goal = record.currentGoalSpec?.originalRequest ?? record.currentGoal;
+		if (!this.#goalStartsBeforePlan || typeof goal !== 'string') return;
+		void this.#beforePlans.again(record.agentId, goal, randomUUID(), () => this.#taskViews.snapshot(this.#registry.get(record.agentId) ?? record).plan === null);
+	}
+
+	/** Stops a translation; its end no longer speaks for the entry, so a plan cut off here stays owed. */
 	#cancelTranslation(entry) {
+		entry.translation = null;
 		try { this.#planner.cancelGoalSpec?.(entry.agentId, entry.requestId); } catch { /* cancellation is best effort */ }
 	}
 
