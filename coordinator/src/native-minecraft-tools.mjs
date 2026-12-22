@@ -1092,16 +1092,21 @@ export function toolResultContent(value, success = true, reserveBytes = 0) {
 		return { success, contentItems: [{ type: 'inputText', text: JSON.stringify(isPlainObject(compacted) ? { ...compacted, inspected } : compacted) }] };
 	}
 	if (Buffer.byteLength(text, 'utf8') > limit) {
+		const keep = keepsBody(), room = keep ? limit : MAX_TOOL_RESULT_BYTES;
+		const cutOutcome = () => keep ? truncatedOutcome(value) : { state: 'TRUNCATED' };
+		const kept = () => keep ? { ...bodyFacts(value), ...hostilesNear(value) } : {};
 		const candidates = [
-			...(value?.postAction?.observation === undefined || isSequenceResult(value) ? [] : [() => compactActionFeedback(value)]),
-			...(Array.isArray(value?.entries) ? [() => compactInspectionResult(value), () => compactInspectionResult(value, true)] : []),
+			...(value?.postAction?.observation === undefined || isSequenceResult(value) ? [] : [() => compactActionFeedback(value, room)]),
+			...(Array.isArray(value?.entries) ? [() => compactInspectionResult(value, false, room), () => compactInspectionResult(value, true, room)] : []),
 			...(value?.section === 'item' && ['pages', 'tooltipPage'].some((key) => Array.isArray(value[key]?.entries)) ? [() => compactItemInspection(value)] : []),
-			...(isSequenceResult(value) ? [() => compactSequenceResult(value)] : []),
-			...(Array.isArray(value?.receipts) && typeof value?.programId === 'string' ? [() => compactProgramResult(value)] : []),
-			() => compactToolResult(value),
-			() => ({ state: 'TRUNCATED', ...resultMetadata(value), ...survivalFacts(value, 8), detail: 'Details exceeded the result limit. Use inspect for focused pages.' }),
-			() => ({ state: 'TRUNCATED', ...resultMetadata(value), ...survivalFacts(value, 2), detail: 'Details exceeded the result limit. Use inspect for focused pages.' }),
-			() => ({ state: 'TRUNCATED', detail: 'Tool result exceeded the coordinator limit. Use inspect for focused facts; omitted data is unknown.' }),
+			...(isSequenceResult(value) ? [() => compactSequenceResult(value, room)] : []),
+			...(Array.isArray(value?.receipts) && typeof value?.programId === 'string' ? [() => compactProgramResult(value, room)] : []),
+			// With the body kept, a result whose picture is in postAction skips this form: it does not read it.
+			...(keep && value?.observation === undefined && value?.postAction?.observation !== undefined ? [] : [() => compactToolResult(value, room)]),
+			() => ({ ...cutOutcome(), ...resultMetadata(value), ...kept(), ...survivalFacts(value, 8), detail: 'Details exceeded the result limit. Use inspect for focused pages.' }),
+			() => ({ ...cutOutcome(), ...resultMetadata(value), ...kept(), ...survivalFacts(value, 2), detail: 'Details exceeded the result limit. Use inspect for focused pages.' }),
+			...(keep ? [() => ({ ...cutOutcome(), ...kept(), detail: 'Details exceeded the result limit. Use inspect for focused pages.' })] : []),
+			() => ({ ...cutOutcome(), detail: 'Tool result exceeded the coordinator limit. Use inspect for focused facts; omitted data is unknown.' }),
 		];
 		for (const candidate of candidates) {
 			text = JSON.stringify(candidate());
@@ -1111,7 +1116,7 @@ export function toolResultContent(value, success = true, reserveBytes = 0) {
 	return { success, contentItems: [{ type: 'inputText', text }] };
 }
 
-function compactActionFeedback(value) {
+function compactActionFeedback(value, limit) {
 	const result = {
 		...resultMetadata(value),
 		state: boundedResultField(value.state, 64),
@@ -1123,7 +1128,7 @@ function compactActionFeedback(value) {
 		truncated: true,
 		detail: 'Detailed action observations were omitted. postAction contains the follow-up facts; inspect omitted details.',
 	};
-	result.postAction = compactPostAction(value.postAction, MAX_TOOL_RESULT_BYTES - Buffer.byteLength(JSON.stringify(result), 'utf8') - 64);
+	result.postAction = compactPostAction(value.postAction, limit - Buffer.byteLength(JSON.stringify(result), 'utf8') - 64);
 	return result;
 }
 
@@ -1131,15 +1136,15 @@ function compactPostAction(value, budget) {
 	if (Buffer.byteLength(JSON.stringify(value), 'utf8') <= budget) return value;
 	const compact = compactToolResult(value, budget);
 	if (Buffer.byteLength(JSON.stringify(compact), 'utf8') <= budget) return compact;
-	const items = asToolArray(value.observation?.inventory?.items);
+	const items = asToolArray(value.observation?.inventory?.items), keep = keepsBody(), body = keep ? bodyFacts(value) : {};
 	const fallback = {
 		truncated: true,
 		detail: 'Goal and observation details exceeded the result limit. Inventory entries below are partial; inspect omitted facts.',
 		eventSequence: safeResultInteger(value.eventSequence),
 		freshness: { fresh: value.freshness?.fresh === true, ...(value.freshness?.reasonCode === undefined ? {} : { reasonCode: boundedResultField(value.freshness.reasonCode, 128) }) },
-		observation: { inventory: { items: [] }, resultCoverage: { ...value.observation?.resultCoverage, inventory: { retained: 0, availableInSnapshot: items.length }, omittedSections: [...new Set([
+		observation: { ...body, ...(keep ? hostilesNear(value) : {}), inventory: { items: [] }, resultCoverage: { ...value.observation?.resultCoverage, inventory: { retained: 0, availableInSnapshot: items.length }, omittedSections: [...new Set([
 			...(value.observation?.resultCoverage?.omittedSections ?? []),
-			...Object.keys(value.observation ?? {}).filter(key => key !== 'inventory' && key !== 'resultCoverage'),
+			...Object.keys(value.observation ?? {}).filter(key => key !== 'inventory' && key !== 'resultCoverage' && !Object.hasOwn(body, key)),
 		])] } },
 	};
 	// Metadata is optional too: large tag maps must not displace authoritative
@@ -1161,11 +1166,64 @@ function compactPostAction(value, budget) {
 	return fallback;
 }
 
+/** MINEAGEN_RESULTS_KEEP_BODY=on: an answer cut to fit keeps the body, its order and the nearest hostile mobs. Off until its test passes. */
+const keepsBody = () => getSwitch('results.keepBody').value;
+
+// What the AI must be told however full the picture is: how its body is, where, and what it is doing.
+const BODY_FIELDS = ['health', 'maxHealth', 'foodLevel', 'air', 'armor', 'dead', 'onFire', 'inLava', 'inWater', 'underWater', 'suffocating', 'onGround'];
+
+// An order's result carries its picture in postAction.
+function pictureOf(value) {
+	return [value?.observation, value?.postAction?.observation].find(isPlainObject) ?? value;
+}
+
+function bodyFacts(value) {
+	const o = pictureOf(value);
+	return {
+		...(typeof o?.world?.dimension === 'string' ? { world: { dimension: boundedResultField(o.world.dimension, 128) } } : {}),
+		...(isPlainObject(o?.player) ? { player: selectResultFields(o.player, BODY_FIELDS) } : {}),
+		...selectResultFields(o, ['position', 'currentAction']),
+	};
+}
+
+const isDangerous = (row) => row?.hostile === true || row?.targetingAgent === true;
+
+// The nearest hostile mobs, in the few words a nearly full result still has room for.
+function hostilesNear(value) {
+	const rows = asToolArray(pictureOf(value)?.entities).filter(isDangerous);
+	return rows.length === 0 ? {} : { entities: rows.slice(0, 4).map((row) => selectResultFields(row, ['uuid', 'type', 'distance', 'hostile', 'targetingAgent'])),
+		...(rows.length > 4 ? { omittedHostiles: rows.length - 4 } : {}) };
+}
+
+// A result cut to the bone still says how the order ended.
+function truncatedOutcome(value) {
+	return { state: typeof value?.state === 'string' ? boundedResultField(value.state, 64) : 'TRUNCATED', truncated: true,
+		...(typeof value?.reasonCode === 'string' ? { reasonCode: boundedResultField(value.reasonCode, 128) } : {}),
+		...(Number.isSafeInteger(value?.failedAt) ? { failedAt: value.failedAt } : {}) };
+}
+
+// Room kept for the creatures and blocks around the body.
+const NEARBY_BYTES = 3_072;
+// Each step drops what the AI can best do without or can ask for again, the least needed first.
+const LEAST_NEEDED = [
+	(c) => { for (const part of [c, c.observation]) { delete part.executionSettings; if (part.unresolvedActions?.total === 0) delete part.unresolvedActions; } },
+	(c) => { for (const key of ['death', 'recovery', 'failureClass']) if (Object.hasOwn(c.observation, key)) delete c[key]; },
+	(c) => { c.observation.inventory.items = c.observation.inventory.items.map((item) => { const { tags, ...rest } = item ?? {}; return rest; }); },
+	(c) => { delete c.observation.inventory.tagCounts; },
+	(c) => { delete c.observation.lastLiveInventory; delete c.observation.ownStairs; },
+	(c) => { delete c.observation.perception; },
+	(c) => { if (c.observation.recovery) c.observation.recovery = compactRecovery(c.observation.recovery, 2); },
+	(c) => { delete c.goalSpec; delete c.observation.coverage; },
+	(c) => { delete c.observation.interaction; delete c.observation.furnaces; },
+	(c) => { for (const key of ['sighted', 'leftBehind', 'descent']) delete c.observation[key]; },
+];
+
 function compactToolResult(value, budget = MAX_TOOL_RESULT_BYTES) {
 	if (value === null || typeof value !== 'object' || Array.isArray(value)) {
 		return { state: 'TRUNCATED', detail: 'Tool result exceeded the coordinator limit. Call observe for fresh compact facts.' };
 	}
 	const observation = value.observation !== null && typeof value.observation === 'object' ? value.observation : value;
+	const keep = keepsBody();
 	const hasMinecraftFacts = observation.player !== undefined
 		|| observation.inventory !== undefined
 		|| observation.death !== undefined
@@ -1189,6 +1247,7 @@ function compactToolResult(value, budget = MAX_TOOL_RESULT_BYTES) {
 			player: observation.player ?? {},
 			inventory: { ...selectResultFields(observation.inventory, INVENTORY_FACT_FIELDS), items: asToolArray(observation.inventory?.items).slice(0, 16) },
 			...(observation.position === undefined ? {} : { position: observation.position }),
+			...(!keep || observation.currentAction === undefined ? {} : { currentAction: observation.currentAction }),
 			...(observation.velocity === undefined ? {} : { velocity: observation.velocity }),
 			...(observation.view === undefined ? {} : { view: observation.view }),
 			...(observation.interaction === undefined ? {} : { interaction: compactInteraction(observation.interaction) }),
@@ -1212,22 +1271,32 @@ function compactToolResult(value, budget = MAX_TOOL_RESULT_BYTES) {
 	};
 	const sections = ['entities', 'items', 'blocks', 'landmarks', 'nearbyContainers'].filter(section => section !== 'items' || Array.isArray(observation.items));
 	const sources = Object.fromEntries(sections.map((section) => [section, asToolArray(observation[section])]));
+	const hostiles = keep ? sources.entities.filter(isDangerous) : [];
+	if (hostiles.length > 0) sources.entities = [...hostiles, ...sources.entities.filter((row) => !isDangerous(row))];
+	// Compared row by row below, so the original needs the same order.
+	const ordered = hostiles.length > 0 ? { ...observation, entities: sources.entities } : observation;
+	if (keep) for (const drop of LEAST_NEEDED) {
+		if (Buffer.byteLength(JSON.stringify(compact), 'utf8') <= budget - NEARBY_BYTES) break;
+		drop(compact);
+	}
 	for (const section of sections) {
 		compact.observation[section] = [];
 		compact.observation.resultCoverage[section] = { retained: 0, availableInSnapshot: sources[section].length, detailsOmitted: true };
 	}
-	updateObservationOmissions(observation, compact.observation);
+	updateObservationOmissions(ordered, compact.observation);
 	// Share the remaining budget across kinds of visible facts before adding more of any one kind.
-	for (let index = 0; index < 32; index++) for (const section of sections) {
+	// Every hostile mob comes before the first plain block.
+	const order = [...hostiles.slice(0, 32).map((_, index) => ['entities', index]), ...Array.from({ length: 32 }, (_, index) => sections.map((section) => [section, index])).flat()];
+	for (const [section, index] of order) {
 		if (index >= sources[section].length || compact.observation[section].length !== index) continue;
 		const entry = sources[section][index];
 		const row = selectResultFields(entry, COMPACT_ROW_FIELDS);
 		compact.observation[section].push(row);
-		updateObservationOmissions(observation, compact.observation);
+		updateObservationOmissions(ordered, compact.observation);
 		if (Buffer.byteLength(JSON.stringify(compact), 'utf8') > budget - 256) compact.observation[section].pop();
 		compact.observation.resultCoverage[section].retained = compact.observation[section].length;
 	}
-	updateObservationOmissions(observation, compact.observation);
+	updateObservationOmissions(ordered, compact.observation);
 	for (const section of sections) {
 		compact.observation.resultCoverage[section].detailsOmitted = compact.observation[section].length < sources[section].length
 			|| compact.observation.resultCoverage.omittedFields.some(path => path.startsWith(`${section}[]`));
@@ -1297,16 +1366,16 @@ function compactInteraction(interaction) {
 	return { ...interaction, ...(menu == null ? {} : { menu: { ...menu, ...(Array.isArray(menu.slots) ? { slots: menu.slots.slice(0, 8), resultCoverage: { retained: Math.min(menu.slots.length, 8), availableInSnapshot: menu.slots.length } } : {}) } }) };
 }
 
-function compactInspectionResult(value, trimMetadata = false) {
+function compactInspectionResult(value, trimMetadata = false, limit = MAX_TOOL_RESULT_BYTES) {
 	const result = { ...(trimMetadata ? compactInspectionMetadata(value) : value), entries: [], truncated: true, detail: 'Inspection entries exceeded the result limit; continue at nextOffset.', coverage: { ...value.coverage, resultTruncated: true } };
 	for (let entry of value.entries) {
 		const candidate = { ...result, entries: [...result.entries, entry] };
-		if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') > MAX_TOOL_RESULT_BYTES - 128) {
+		if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') > limit - 128) {
 			// Preserve whole rows when they can fit on the next page. An individually
 			// oversized receipt still needs a factual identity and a way past it.
 			if (result.entries.length > 0 || entry?.kind !== 'receipt') break;
 			entry = compactMemoryReceipt(entry);
-			if (Buffer.byteLength(JSON.stringify({ ...result, entries: [entry] }), 'utf8') > MAX_TOOL_RESULT_BYTES - 128) break;
+			if (Buffer.byteLength(JSON.stringify({ ...result, entries: [entry] }), 'utf8') > limit - 128) break;
 			result.coverage.complete = false;
 		}
 		result.entries.push(entry);
@@ -1406,11 +1475,11 @@ function isSequenceResult(value) {
 	return value !== null && typeof value === 'object' && !Array.isArray(value) && Array.isArray(value.results);
 }
 
-function compactProgramResult(value) {
+function compactProgramResult(value, limit = MAX_TOOL_RESULT_BYTES) {
 	const result = { ...resultMetadata(value), state: boundedResultField(value.state, 64), reasonCode: boundedResultField(value.reasonCode, 128), programId: boundedResultField(value.programId, 256), actions: safeResultInteger(value.actions), eventSequence: safeResultInteger(value.eventSequence), ...(value.finishRequested === true ? { finishRequested: true } : {}), ...(typeof value.summary === 'string' ? { summary: boundedResultField(value.summary, 256) } : {}), receipts: [], truncated: true, detail: 'Program observations were omitted. Query historical receipts by bodyActionId and observe for current facts.' };
 	if (value.observation) {
-		const compact = compactToolResult({ observation: value.observation }, MAX_TOOL_RESULT_BYTES - 2048);
-		if (Buffer.byteLength(JSON.stringify(compact), 'utf8') < MAX_TOOL_RESULT_BYTES - 2048) {
+		const compact = compactToolResult({ observation: value.observation }, limit - 2048);
+		if (Buffer.byteLength(JSON.stringify(compact), 'utf8') < limit - 2048) {
 			result.observation = compact.observation;
 			result.detail = 'Compact current facts retained. Query historical receipts by bodyActionId; inspect omitted details.';
 		}
@@ -1420,14 +1489,14 @@ function compactProgramResult(value) {
 		for (const flag of ['executionStarted', 'physicalAttempted']) if (typeof receipt[flag] === 'boolean') next[flag] = receipt[flag];
 		if (Number.isSafeInteger(receipt.durationMs)) next.durationMs = receipt.durationMs;
 		if (receipt.failure !== undefined) next.failure = receipt.failure;
-		if (Buffer.byteLength(JSON.stringify({ ...result, receipts: [next, ...result.receipts] }), 'utf8') > MAX_TOOL_RESULT_BYTES - 128) break;
+		if (Buffer.byteLength(JSON.stringify({ ...result, receipts: [next, ...result.receipts] }), 'utf8') > limit - 128) break;
 		result.receipts.unshift(next);
 	}
 	result.omittedReceipts = Math.max(0, value.omittedReceipts ?? 0) + value.receipts.length - result.receipts.length;
 	return result;
 }
 
-function compactSequenceResult(value) {
+function compactSequenceResult(value, limit = MAX_TOOL_RESULT_BYTES) {
 	const sourceResults = value.results.slice(0, MAX_SEQUENCE_ACTIONS);
 	const result = {
 		state: boundedResultField(value.state, 64),
@@ -1447,18 +1516,18 @@ function compactSequenceResult(value) {
 	if (value.finish !== undefined) result.finish = compactSequenceFinish(value.finish);
 	if (Array.isArray(value.samples)) {
 		const samples = value.samples.slice(0, 8);
-		if (Buffer.byteLength(JSON.stringify({ ...result, samples }), 'utf8') <= MAX_TOOL_RESULT_BYTES - 2_048) result.samples = samples;
+		if (Buffer.byteLength(JSON.stringify({ ...result, samples }), 'utf8') <= limit - 2_048) result.samples = samples;
 		else result.omittedSamples = value.samples.length;
 	}
 	if (value.postAction !== undefined) {
-		result.postAction = compactPostAction(value.postAction, MAX_TOOL_RESULT_BYTES - Buffer.byteLength(JSON.stringify(result), 'utf8') - 512);
+		result.postAction = compactPostAction(value.postAction, limit - Buffer.byteLength(JSON.stringify(result), 'utf8') - 512);
 	}
 	let omittedObservations = sourceResults.length !== value.results.length;
 	for (let index = 0; index < sourceResults.length; index += 1) {
 		const observation = sourceResults[index]?.actionObservation;
 		if (observation === undefined) continue;
 		const candidate = { ...result, results: result.results.map((step, stepIndex) => stepIndex === index ? { ...step, actionObservation: observation } : step) };
-		if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= MAX_TOOL_RESULT_BYTES - 512) result.results[index] = candidate.results[index];
+		if (Buffer.byteLength(JSON.stringify(candidate), 'utf8') <= limit - 512) result.results[index] = candidate.results[index];
 		else omittedObservations = true;
 	}
 	if (omittedObservations) result.detail = value.postAction === undefined

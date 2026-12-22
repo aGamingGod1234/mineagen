@@ -553,6 +553,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.',
 		readers: ['ServerTravelController.java toolBeforeOre (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The ore-in-the-way room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives and the ore is in the bag; then default on and drop the switch.' } }),
+	// coordinator/src/native-minecraft-tools.mjs keepsBody(): per result that is too big.
+	entry({ name: 'results.keepBody', env: 'MINEAGEN_RESULTS_KEEP_BODY', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'An answer too big for the AI drops the least needed parts first and always keeps how the order ended, the health, the place, the running order and the nearest hostile mobs. Before, a full bag could push all of those out. In 24 full games on main (18 to 22 Dec) 341 answers with a picture were cut and at least 257 of them held no health; 5 came at health 10 or less.',
+		readers: ['coordinator/src/native-minecraft-tools.mjs keepsBody (per result that is too big)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'coordinator/test/cut-result-keeps-body.test.mjs and a replay of recorded cut answers: every one keeps health, place and outcome; then default on and drop the switch.' } }),
 	// coordinator/src/goal-spec-translator.mjs onGoal: read once when the coordinator starts.
 	entry({ name: 'goal.startBeforePlan', env: 'MINEAGEN_GOAL_START_BEFORE_PLAN', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
 		reason: 'A new request starts as soon as its goal is written, and the route plan written behind it joins the game when it is done. Off, the bot stands still until the whole answer is there: 47 to 48 seconds in 4 of 4 recorded full games, of which the goal itself is the first twentieth of the text (24 of 24 recorded answers). A plan the bot writes for itself in the meantime stays.',
