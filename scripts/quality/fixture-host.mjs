@@ -286,7 +286,8 @@ const leasedHere = pid => [...processHosts.values()].some(pool => [...pool].some
  * Makes room for a slot's next warm JVM. A slot plays one room at a time, so when its next room has another switch set or
  * JAR, the JVM of its last one sits idle with its memory until it times out; a few such rooms in a row filled the
  * machine and the kernel killed servers mid-room. While free memory is short, this shuts the slot's idle JVMs for other
- * keys down, longest unused first. A JVM that is playing, or belongs to another slot, is left alone.
+ * keys down, longest unused first. A JVM that is playing, or belongs to another slot, is left alone. A slot has one user
+ * at a time (room-batch-remote.mjs gives every arm its own): a second process in it could lose the host it just took.
  */
 export async function makeRoomForHost({ sharedDir, slot, key, wantedMb = HOST_ROOM_MB, freeMb = () => os.freemem() / 2 ** 20 }) {
 	const closed = [];

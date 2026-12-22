@@ -81,7 +81,7 @@ const meetsBar = (passWhen, fields) => Number.isFinite(fields?.[passWhen.field])
  * A field nobody wrote stays null (unknown), never 0.
  */
 export async function otherEvidence(dir) {
-	let failed = null, failedPass = false, deathsUnread = false;
+	let failed = null, failedPass = false, failedInPlay = false, deathsUnread = false;
 	const fields = {}, corrupt = [], integrity = [], notExercised = [];
 	// The deepest object that names a death or a hurt counts it; a parent (a variant, a summary, a deathCounter) that
 	// repeats its children's total adds nothing. A bare "damage" counts only beside died/deaths, since elsewhere it is
@@ -102,6 +102,8 @@ export async function otherEvidence(dir) {
 		if (value.mode === 'none' && typeof value.alive === 'boolean') return { deaths: null, damage: null };
 		if (value.pass === false || value.ok === false) failed ??= value.pass === false ? 'pass' : 'ok';
 		if (value.pass === false) failedPass = true;
+		// A pass: false for any reason but a lost server is the body's own fail.
+		if (value.pass === false && !SERVER_GONE.test(JSON.stringify([value.error, value.failReason, value.reason, value.message]))) failedInPlay = true;
 		// The default-reflex edge room's bar is staying on the bridge (its own tally); resistance keeps both bodies alive.
 		if (value.offBridge === true) failed ??= 'offBridge';
 		if (Array.isArray(value.integrity)) integrity.push(...value.integrity);
@@ -130,20 +132,20 @@ export async function otherEvidence(dir) {
 	}
 	// A crowd, defend or rest room that caught an error writes error.txt and still exits 0.
 	const error = names.includes('error.txt') ? (await readFile(path.join(dir, 'error.txt'), 'utf8').catch(() => '')).split('\n')[0] || 'error.txt' : null;
-	return { deaths, damage: damage === null ? null : +damage.toFixed(1), failed, failedPass, deathsUnread, fields, corrupt, integrity, error, notExercised };
+	return { deaths, damage: damage === null ? null : +damage.toFixed(1), failed, failedPass, failedInPlay, deathsUnread, fields, corrupt, integrity, error, notExercised };
 }
-/** The thrown error of a fixture that failed by exception, from its log, folded to count. */
-async function failureLine(log) {
-	const text = await readFile(log, 'utf8').catch(() => '');
-	const line = text.split('\n').reverse().find(item => /^\s*(\w*Error|AssertionError)\b/.test(item) || /^Error:/.test(item));
+/** The errors a fixture's log prints, each on its own line, last one last. */
+const errorLines = async log => (await readFile(log, 'utf8').catch(() => '')).split('\n').map(line => line.trim()).filter(line => /^(<ref \*\d+> )?\[?(\w*Error|AssertionError)\b/.test(line));
+/** The error a fixture failed by, folded to count. */
+function failureLine(line) {
 	if (!line) return null;
 	// A thrown action result carries its own code; that is the reason to count, not the JSON around it.
 	const code = /"reasonCode":"([A-Z_]+)"/.exec(line)?.[1];
-	return code ? `Error: ${code}` : foldReason(line.trim());
+	return code ? `Error: ${code}` : foldReason(line);
 }
 
-/** What a fixture's log says when its server went away under it (killed by the system, or crashed): no result, whatever its exit code. */
-const SERVER_GONE = /ECONNRESET|ECONNREFUSED|Fixture host socket closed|server exit unconfirmed/;
+/** The errors a fixture dies on when its server went away under it (killed by the system, or crashed). */
+const SERVER_GONE = /ECONNRESET|ECONNREFUSED|EPIPE|Fixture host socket closed|server exit unconfirmed|RCON (socket|client) (is )?closed|no active fixture server/;
 /**
  * One arm of a fixture that writes no finishRun rows, judged by its exit code (0 pass, 1 fail, anything else invalid)
  * and its own JSON files: deaths and damage where they name them, and a room with no pass bar (meta bar "none") or a
@@ -152,11 +154,11 @@ const SERVER_GONE = /ECONNRESET|ECONNREFUSED|Fixture host socket closed|server e
  * finishRun: there a crashed finishRun fixture with no rows reads INVALID, where this scorer still reads its exit code.
  */
 export async function judgeExitRun(dir, { run = {}, killed = null, log = null, meta = null } = {}) {
-	const evidence = await otherEvidence(dir);
+	const evidence = await otherEvidence(dir), errors = killed ? [] : await errorLines(log ?? `${dir}.log`), thrown = errors.at(-1);
 	let verdict = killed ? 'INVALID' : run.exit === 0 ? 'PASS' : run.exit === 1 ? 'FAIL' : 'INVALID';
-	let reason = verdict === 'PASS' ? null : killed ?? (log ? await failureLine(log) : null) ?? `exit ${run.exit ?? '?'}`;
-	// A room that lost its server exits 1 like one the body failed.
-	if (verdict === 'FAIL') { const gone = SERVER_GONE.exec(await readFile(log ?? `${dir}.log`, 'utf8').catch(() => '')); if (gone) { verdict = 'INVALID'; reason = `lost its server: ${gone[0]}`; } }
+	let reason = verdict === 'PASS' ? null : killed ?? (log ? failureLine(thrown) : null) ?? `exit ${run.exit ?? '?'}`;
+	// A room that lost its server exits 1 like one the body failed. A death, a fail or a broken assertion noted before that stands.
+	if (verdict === 'FAIL' && SERVER_GONE.test(thrown ?? '') && !(evidence.deaths > 0) && !evidence.failedInPlay && !errors.some(line => line.startsWith('AssertionError'))) { verdict = 'INVALID'; reason = `lost its server: ${foldReason(thrown)}`; }
 	const passWhen = meta?.passWhen;
 	const survivalBar = meta?.bar === 'none' || passWhen;
 	// What the fixture wrote outranks its exit code: an error it caught, a file cut short, or a pass: false it recorded.
@@ -354,13 +356,15 @@ const pct = rate => rate === null || rate === undefined ? '-' : `${Math.round(ra
 const secs = value => value === null || value === undefined ? '-' : value >= 120 ? `${(value / 60).toFixed(1)}m` : `${Math.round(value)}s`;
 const pooledLine = (label, test) => `${label}: ${test.before.pass}/${test.before.valid} -> ${test.after.pass}/${test.after.valid} over ${test.rooms.length} rooms; `
 	+ (test.rooms.length ? `pooled exact test p(better) ${showP(test.pBetter)}, p(worse) ${showP(test.pWorse)}` : 'no test (no room with valid runs on both sides)');
+/** Passes over valid runs, and the runs that gave no result, so a build that loses its servers does not look better for it. */
+const rate = side => { const without = (side.invalid ?? 0) + (side.lost ?? 0); return `${side.pass}/${side.pass + side.fail} (${pct(side.passRate)})${without ? `, ${without} without a result` : ''}`; };
 export function formatComparison(rows, { targets = [] } = {}) {
 	const lines = ['room | before | after | change | deaths before -> after'];
 	const order = { worse: 0, better: 1, 'within noise': 2, 'no valid runs': 3, 'new room': 4, 'not run': 5, same: 6 };
 	for (const row of [...rows].sort((a, b) => (order[a.change] ?? 9) - (order[b.change] ?? 9) || a.room.localeCompare(b.room))) {
 		if (!row.before || !row.after) { lines.push(`${row.room} | ${row.before ? `${row.before.pass}/${row.before.pass + row.before.fail}` : '-'} | ${row.after ? `${row.after.pass}/${row.after.pass + row.after.fail}` : '-'} | ${row.change} |`); continue; }
 		const p = row.pAdjusted === undefined ? '' : row.change === 'better' || row.change === 'worse' || row.p < 0.05 ? ` (p=${showP(row.p)}, Holm ${showP(row.pAdjusted)})` : '';
-		lines.push(`${row.room} | ${row.before.pass}/${row.before.pass + row.before.fail} (${pct(row.before.passRate)}) | ${row.after.pass}/${row.after.pass + row.after.fail} (${pct(row.after.passRate)}) | ${row.change}${p} | ${row.before.deaths ?? '?'} -> ${row.after.deaths ?? '?'}`);
+		lines.push(`${row.room} | ${rate(row.before)} | ${rate(row.after)} | ${row.change}${p} | ${row.before.deaths ?? '?'} -> ${row.after.deaths ?? '?'}`);
 	}
 	const count = change => rows.filter(row => row.change === change).length;
 	lines.push(`${count('better')} better, ${count('worse')} worse (Fisher p, Holm-adjusted over ${rows.filter(row => row.pAdjusted !== undefined).length} rooms, < 0.05), ${count('within noise') + count('same')} unchanged within noise, ${count('no valid runs')} without valid runs, ${count('new room')} new, ${count('not run')} not run`);

@@ -33,13 +33,23 @@ test('an exit-code room that lost its server is invalid, not a fail of the body'
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'bench-gone-'));
 	t.after(() => rm(dir, { recursive: true, force: true }));
 	const judge = async (log, exit = 1) => { await writeFile(path.join(dir, 'new.log'), log); return judgeExitRun(path.join(dir, 'new'), { run: { exit } }); };
-	for (const line of ['Error: read ECONNRESET', 'Error: connect ECONNREFUSED 127.0.0.1:38883', 'Error: Replay server exit unconfirmed; preserve its world', 'Error: Fixture host socket closed']) {
+	for (const line of ['Error: read ECONNRESET', 'Error: connect ECONNREFUSED 127.0.0.1:38883', 'Error: Replay server exit unconfirmed; preserve its world', 'Error: Fixture host socket closed',
+		'<ref *1> Error: Replay server exit unconfirmed', 'RconError: RCON socket closed', 'RconError: RCON client is closed', 'Error: no active fixture server']) {
 		const { verdict, reason } = await judge(`room\n${line}\n`);
 		assert.equal(verdict, 'INVALID', line);
 		assert.match(reason, /^lost its server: /);
 	}
 	assert.equal((await judge('Error: fell 12 blocks\n')).verdict, 'FAIL');
 	assert.equal((await judge('socket ECONNRESET while closing\n', 0)).verdict, 'PASS', 'a pass stands');
+	const lost = 'Error: Replay server exit unconfirmed; preserve its world\n';
+	assert.equal((await judge(`read ECONNRESET, connected again\nError: fell 12 blocks\n`)).verdict, 'FAIL', 'it failed by another error');
+	assert.equal((await judge(`AssertionError [ERR_ASSERTION]: fell 12 blocks\n${lost}`)).verdict, 'FAIL', 'the assertion came first');
+	const wrote = async rows => { await mkdir(path.join(dir, 'new'), { recursive: true }); await writeFile(path.join(dir, 'new', 'results.json'), JSON.stringify(rows)); return (await judge(lost)).verdict; };
+	assert.equal(await wrote({ a: { pass: true, deaths: 1 } }), 'FAIL', 'a death it recorded stands');
+	assert.equal(await wrote({ a: { pass: true }, b: { pass: false } }), 'FAIL', 'a fail it recorded stands');
+	assert.equal(await wrote({ a: { pass: false, error: 'Error: fell 12 blocks' } }), 'FAIL', 'a fail with its own error stands');
+	assert.equal(await wrote({ a: { pass: true }, b: { pass: false, error: 'RconError: read ECONNRESET\n    at Socket' } }), 'INVALID', 'the pass: false is the lost server');
+	await rm(path.join(dir, 'new'), { recursive: true });
 	await rm(path.join(dir, 'new.log'));
 	assert.equal((await judgeExitRun(path.join(dir, 'new'), { run: { exit: 1 } })).verdict, 'FAIL', 'no log to read');
 });
@@ -106,6 +116,8 @@ test('a change counts as better or worse only past a two-sided Fisher test', () 
 	const change = Object.fromEntries(rows.map(row => [row.room, row.change]));
 	assert.deepEqual(change, { a: 'better', b: 'within noise', c: 'worse', fresh: 'new room', gone: 'not run' });
 	assert.match(formatComparison(rows), /1 better, 1 worse/);
+	const lossy = formatComparison(compareScores({ rooms: { a: score(8, 2) } }, { rooms: { a: { ...score(5, 1), invalid: 3, lost: 1 } } }));
+	assert.match(lossy, /^a \| 8\/10 \(80%\) \| 5\/6 \(83%\), 4 without a result \|/m, 'runs a build lost stand beside its pass rate');
 });
 
 const tally = (pass, fail) => ({ pass, fail, invalid: 0, lost: 0, passRate: pass + fail ? pass / (pass + fail) : null, deaths: 0, damage: 0, medianSeconds: 1 });
