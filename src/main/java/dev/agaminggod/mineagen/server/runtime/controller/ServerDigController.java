@@ -555,7 +555,7 @@ public final class ServerDigController implements ServerController {
 		releaseInput();
 		return TickResult.succeeded("TARGET_SEEN", summary(player, stopWhenSeen + " seen at " + cell(at) + ", "
 				+ fmt(Math.sqrt(at.distToCenterSqr(player.getEyePosition()))) + " blocks away (dy" + signed(at.getY() - player.blockPosition().getY()) + ")"
-				+ ("minecraft:lava".equals(stopWhenSeen) ? lavaOptions(player) : "")));
+				+ ("minecraft:lava".equals(stopWhenSeen) ? lavaOptions(player, at) : "")));
 	}
 
 	@Override
@@ -2291,8 +2291,9 @@ public final class ServerDigController implements ServerController {
 				+ "; choose discard:[item ids] in the next dig_to call to Q-drop only those stacks when full (default []), or drop_item {slot,count}";
 	}
 
-	private String lavaOptions(ServerPlayer player) {
-		BlockPos lava = ServerTravelController.sees(player, "minecraft:lava");
+	/** {@code found}: the lava a search stopped for, named before any other when it is a source. */
+	private String lavaOptions(ServerPlayer player, BlockPos found) {
+		BlockPos lava = found != null && player.level().getFluidState(found).isSource() ? found : ServerTravelController.sees(player, "minecraft:lava");
 		boolean source = lava != null && player.level().getFluidState(lava).isSource();
 		if (lava != null && !source) {
 			BlockPos beyond = ServerTravelController.seesLavaSource(player);
@@ -2460,7 +2461,7 @@ public final class ServerDigController implements ServerController {
 	}
 
 	private TickResult stop(ServerPlayer player, String code, String why) {
-		if ("LAVA_AHEAD".equals(code) && !why.contains("cast_obsidian")) why += lavaOptions(player);
+		if ("LAVA_AHEAD".equals(code) && !why.contains("cast_obsidian")) why += lavaOptions(player, null);
 		// Let go of a crouch at an edge (leaning out to look or to place) and the body slides off it: step back first.
 		if (pendingCode == null && lease != null && player.onGround() && player.isShiftKeyDown()) {
 			BlockPos at = player.blockPosition();
