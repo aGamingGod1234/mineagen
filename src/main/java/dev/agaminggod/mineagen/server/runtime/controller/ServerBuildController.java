@@ -3380,7 +3380,8 @@ public final class ServerBuildController implements ServerController {
 
 	/** No site, or nowhere to work from, beside a pool that feeds the frame: cast_obsidian casts from places this order's site rules refuse. */
 	private boolean castsInstead(String code) {
-		return castSpots == null && casting && poolAt != null && phase != Phase.LIGHT && List.of("BUILD_NO_SITE", "BUILD_BLOCKED", "NO_STAND_SPOT", "TARGET_NOT_VISIBLE").contains(code)
+		boolean allCast = !castOrder.isEmpty() && castIndex >= castOrder.size();
+		return castSpots == null && !allCast && casting && poolAt != null && phase != Phase.LIGHT && List.of("BUILD_NO_SITE", "BUILD_BLOCKED", "NO_STAND_SPOT", "TARGET_NOT_VISIBLE").contains(code)
 				&& Switches.get("build.castInstead");
 	}
 
@@ -3414,6 +3415,8 @@ public final class ServerBuildController implements ServerController {
 
 	/** Cells the frame held when it was last taken up: it is taken up again only while that grows. */
 	private int castFrameAt;
+	/** Lava a cast poured and left uncooled; the cast that takes the frame up again does not know of it. */
+	private BlockPos castLavaAt;
 
 	private TickResult castInsteadEnded(ServerPlayer player, TickResult result) {
 		ServerCastObsidianController cast = castInstead;
@@ -3422,6 +3425,7 @@ public final class ServerBuildController implements ServerController {
 			portal = new Portal(cast.frameSite(), cast.frameAxis());
 			siteNote = "no site of its own (" + castInsteadWhy.split("[:;(]", 2)[0].strip() + "), so cast the frame at " + xyz(portal.origin()) + " axis " + axisName() + " as cast_obsidian does";
 			clears.clear();
+			mould.clear();
 			triedSpots.clear();
 			walks = lightWait = standRetries = 0;
 			frameWhole = true;
@@ -3434,7 +3438,15 @@ public final class ServerBuildController implements ServerController {
 		boolean grew = cast.frameCellsDone() > castFrameAt;
 		castFrameAt = cast.frameCellsDone();
 		// Lava it poured still runs: no cast elsewhere knows of it, so the order ends here and says where it is.
-		if (!grew && cast.leavesLava(player)) goesOn = false;
+		if (cast.leavesLava(player)) castLavaAt = cast.pendingLava();
+		if (castLavaAt != null) {
+			BlockState left = known(player, castLavaAt);
+			if (left != null && !TravelBuilder.lava(left)) castLavaAt = null;
+			else if (!grew) {
+				goesOn = false;
+				if (!cast.leavesLava(player)) castInsteadNote += "; lava poured at " + xyz(castLavaAt) + " may still run";
+			}
+		}
 		TickResult next = !goesOn ? null : nextCast(player, grew ? cast : null);
 		if (next != null) return next;
 		return goesOn ? fail(player, castInsteadCode, castInsteadWhy + castInsteadNote) : fail(player, result.reasonCode(), result.message() + castInsteadNote);

@@ -294,6 +294,10 @@ public final class ServerCastObsidianController implements ServerController {
 		return pendingLava != null && knownLava(player, pendingLava);
 	}
 
+	public BlockPos pendingLava() {
+		return pendingLava;
+	}
+
 	private String lavaLeft(ServerPlayer player) {
 		if (!leavesLava(player)) return "";
 		double reach = BucketUse.lavaReachSeconds(dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player)::known, player.getBoundingBox(), pendingLava,
