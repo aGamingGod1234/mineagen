@@ -99,6 +99,7 @@ public final class PovClient {
 		ClientPlayConnectionEvents.DISCONNECT.register((handler, client) -> client.execute(() -> {
 			endLocal(client);
 			TRACKER.resetConnection();
+			PovScreens.forgetWorld();
 		}));
 		ClientLevelEvents.AFTER_CLIENT_LEVEL_CHANGE.register((client, level) -> {
 			if (TRACKER.session().isPresent() && sessionLevel != null && level != sessionLevel && !followLevel(client)) endLocal(client);

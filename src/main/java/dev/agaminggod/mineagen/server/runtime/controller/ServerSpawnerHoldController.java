@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.client.navigation.LocalPathfinder;
 import dev.agaminggod.mineagen.compat.McEntityTypes;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.runtime.ElapsedTimeAccumulator;
@@ -51,15 +52,15 @@ public final class ServerSpawnerHoldController implements ServerController {
 	 */
 	private record Held(BlockPos spawner, BlockPos cell, Direction opening, Direction mouth, boolean shielded) {
 	}
-	private static final Map<UUID, Held> LAST_HOLD = new java.util.concurrent.ConcurrentHashMap<>();
+	private static final Map<UUID, Held> LAST_HOLD = WorldMemory.perWorld(new java.util.concurrent.ConcurrentHashMap<>());
 	/** No spawner in view when the fight starts: look round for one this long before the ordinary fight takes over. */
 	private static final int SCAN_TICKS = 80;
 
 	private static final Set<String> POOR_FOODS = Set.of("minecraft:rotten_flesh", "minecraft:spider_eye", "minecraft:poisonous_potato",
 			"minecraft:pufferfish", "minecraft:suspicious_stew", "minecraft:chorus_fruit", "minecraft:chicken");
 	/** Bodies in their hold cell now: the default back-off reflexes stand aside for them (ReflexEngine). */
-	private static final Set<UUID> HOLDING = java.util.concurrent.ConcurrentHashMap.newKeySet();
-	private static final Set<UUID> BOX_FIRE = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	private static final Set<UUID> HOLDING = WorldMemory.perWorld(java.util.concurrent.ConcurrentHashMap.newKeySet());
+	private static final Set<UUID> BOX_FIRE = WorldMemory.perWorld(java.util.concurrent.ConcurrentHashMap.newKeySet());
 	private static final long WALK_MS = 30_000L;
 	private static final long BUILD_MS = 60_000L;
 	private static final long COLLECT_MS = 20_000L;
@@ -264,7 +265,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	/** A fortress spawner seen in the last NOTICE_TICKS: a player who built cover still knows where it is. */
 	private record Noticed(BlockPos spawner, long tick) {
 	}
-	private static final Map<UUID, Noticed> NOTICED = new java.util.concurrent.ConcurrentHashMap<>();
+	private static final Map<UUID, Noticed> NOTICED = WorldMemory.perWorld(new java.util.concurrent.ConcurrentHashMap<>());
 	private static final long NOTICE_TICKS = 6_000L;
 
 	public static void notice(ServerPlayer player) {

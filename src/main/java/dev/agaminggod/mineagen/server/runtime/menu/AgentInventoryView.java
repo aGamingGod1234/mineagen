@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.menu;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.Collections;
 import java.util.Objects;
 import java.util.Set;
@@ -11,7 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
  * action marks it here for the POV publisher to mirror to spectators. Server thread only.
  */
 public final class AgentInventoryView {
-	private static final Set<ServerPlayer> OPEN = Collections.newSetFromMap(new WeakHashMap<>());
+	private static final Set<ServerPlayer> OPEN = WorldMemory.perWorld(Collections.newSetFromMap(new WeakHashMap<>()));
 
 	private AgentInventoryView() {
 	}

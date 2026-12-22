@@ -16,7 +16,7 @@ import net.minecraft.server.level.ServerPlayer;
 
 /** Operator-only, on-demand views. No subscription creates provider work. */
 public final class LiveTaskViewSync {
- private static final Map<MinecraftServer, State> STATES=new WeakHashMap<>();
+ private static final Map<MinecraftServer, State> STATES=WorldMemory.perWorld(new WeakHashMap<>());
  private static final class State {
   final Map<UUID,CachedView> cached=new HashMap<>();
   final Map<UUID,Set<UUID>> waiting=new HashMap<>();

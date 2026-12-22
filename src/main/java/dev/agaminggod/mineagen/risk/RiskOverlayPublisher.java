@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.risk;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.perception.RiskAssessment;
 import dev.agaminggod.mineagen.server.perception.ServerObservationCollector;
@@ -22,7 +23,7 @@ import net.minecraft.world.entity.LivingEntity;
 public final class RiskOverlayPublisher {
 	static final int INTERVAL_TICKS = 10;
 	static final double RANGE = 24.0D;
-	private static final Map<UUID, RiskOverlayPayload> LAST_SENT = new HashMap<>();
+	private static final Map<UUID, RiskOverlayPayload> LAST_SENT = WorldMemory.perWorld(new HashMap<>());
 	private static boolean registered;
 
 	private RiskOverlayPublisher() {
