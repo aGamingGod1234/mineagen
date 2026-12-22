@@ -28,15 +28,17 @@ export function keepOre(run, lead, neededNames) {
  * The obtain's result with the useful ore it passed: what is still remembered there (a mined vein is forgotten) and
  * still needed now that the order is over, nearest first, each spot once. Whether a carried tool mines it is judged from
  * the items held now: the pickaxe it was seen with may have broken since. known: seen-resources.mjs rows from the body.
- * missed: the places searches and orders gave up on; ore joined to one they could not reach is not told, as an obtain
- * itself never goes back to it (obtain-runner.mjs rememberedOre).
+ * Ore joined to a place this order gave up on is not told: one it could not reach (run.oreMissed, kept by the obtain
+ * body's missPlace) or whose way in flooded (floods: obtain-runner.mjs approaches, which an obtain keeps off for a while). An older
+ * order's plain miss does not count, because the body may stand on another side of the ore now. Memory holds one spot per 6 blocks (seen-resources.mjs
+ * MERGE), so a second vein that close to a missed one goes untold with it.
  */
-export function withOreSeen(result, run, { known = [], missed = [], needed = () => true, items = [] } = {}) {
-	const unreached = missed.filter((place) => place.why === UNREACHED);
+export function withOreSeen(result, run, { known = [], floods = [], needed = () => true, items = [] } = {}) {
+	const missed = [...(run.oreMissed ?? []).filter((place) => place.why === UNREACHED), ...floods.map(({ source }) => source)];
 	const told = new Set();
 	const left = (run.oreSeen ?? []).flatMap(({ row, resource }) => {
 		const near = known.filter((entry) => sameVein({ ...entry, blockId: entry.id }, row));
-		const shut = joinedOre(unreached, near);
+		const shut = joinedOre(missed.filter((place) => place.blockId === undefined || sameVein({ ...row, blockId: place.blockId }, row)), near);
 		const there = near.filter((entry) => !shut.has(entry)).map((entry) => ({ entry, off: Math.hypot(entry.x - row.x, entry.y - row.y, entry.z - row.z) }))
 			.sort((a, b) => a.off - b.off)[0]?.entry;
 		if (there === undefined || told.has(there) || !needed(row.blockId)) return [];
