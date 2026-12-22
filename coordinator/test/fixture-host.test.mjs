@@ -170,7 +170,7 @@ test('sprint tick rate switches cleanly, reports askedTps, and works in planBenc
 		{ room: 'r-normal', line: 'node scripts/quality/test-rest-live.mjs $OUT $JAR', tickRate: 20 },
 	], { repeats: 1, slots: 1 });
 	assert.match(plan.commands, /@r-sprint\.c1 FIXTURE_TICK_RATE=sprint node/);
-	assert.doesNotMatch(plan.commands, /@r-normal\.c1 FIXTURE_TICK_RATE=/);
+	assert.match(plan.commands, /@r-normal\.c1 FIXTURE_TICK_RATE=20 node/);
 });
 
 test('fixtureClock high-rate sleep syncs promptly without a 100 ms wall stall', async () => {
