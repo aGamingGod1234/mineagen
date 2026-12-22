@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectRuns, compareGroups, compareScores, fisher, foldReason, formatComparison, formatScoreboard, groupScores, planBenchmark, pooledTest, scoreRooms } from '../../scripts/quality/lib/benchmark-score.mjs';
+import { collectRuns, compareGroups, compareScores, fisher, foldReason, formatComparison, formatScoreboard, groupScores, planBenchmark, pooledTest, scoreRooms, judgeExitRun } from '../../scripts/quality/lib/benchmark-score.mjs';
 import { handRolledTickRate } from '../../scripts/quality/lib/fixture-play.mjs';
 import { roomVerdict } from '../../scripts/quality/lib/fixture-run.mjs';
 import { damageCounter, recordDamageEvidence } from '../../scripts/quality/lib/damage-counter.mjs';
@@ -27,6 +27,45 @@ test('a benchmark plays each room as copies x side-by-side arms, longest first, 
 	assert.throws(() => planBenchmark([{ room: 'a', line: LINE }, { room: 'a', line: LINE }]), /twice/);
 	assert.throws(() => planBenchmark([{ room: 'a', line: 'node x.mjs' }]), /\$OUT/);
 	assert.throws(() => planBenchmark([{ room: 'a', line: LINE }], { repeats: 2, slots: 3 }), /slots/);
+});
+
+test('an exit-code room that lost its server is invalid, not a fail of the body', async t => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'bench-gone-'));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const judge = async (log, exit = 1) => { await writeFile(path.join(dir, 'new.log'), log); return judgeExitRun(path.join(dir, 'new'), { run: { exit } }); };
+	for (const line of ['Error: read ECONNRESET', 'Error: connect ECONNREFUSED 127.0.0.1:38883', 'Error: Replay server exit unconfirmed; preserve its world', 'Error: Fixture host socket closed',
+		'<ref *1> Error: Replay server exit unconfirmed', 'RconError: RCON socket closed', 'RconError: RCON client is closed', 'Error: no active fixture server', 'ProtocolV2Error: Multiplexed bridge handshake is incomplete']) {
+		const { verdict, reason } = await judge(`room\n${line}\n`);
+		assert.equal(verdict, 'INVALID', line);
+		assert.match(reason, /^lost its server: /);
+	}
+	assert.equal((await judge('Error: fell 12 blocks\n')).verdict, 'FAIL');
+	assert.equal((await judge('socket ECONNRESET while closing\n', 0)).verdict, 'PASS', 'a pass stands');
+	const lost = 'Error: Replay server exit unconfirmed; preserve its world\n';
+	assert.equal((await judge(`read ECONNRESET, connected again\nError: fell 12 blocks\n`)).verdict, 'FAIL', 'it failed by another error');
+	assert.equal((await judge(`AssertionError [ERR_ASSERTION]: fell 12 blocks\n${lost}`)).verdict, 'FAIL', 'the assertion came first');
+	const wrote = async rows => { await mkdir(path.join(dir, 'new'), { recursive: true }); await writeFile(path.join(dir, 'new', 'results.json'), JSON.stringify(rows)); return (await judge(lost)).verdict; };
+	assert.equal(await wrote({ a: { pass: true, deaths: 1 } }), 'FAIL', 'a death it recorded stands');
+	assert.equal(await wrote({ a: { alive: true, offBridge: true } }), 'FAIL', 'a fall off the bridge it recorded stands');
+	assert.equal(await wrote({ a: { pass: true }, b: { pass: false } }), 'FAIL', 'a fail it recorded stands');
+	assert.equal(await wrote({ a: { pass: false, error: 'Error: fell 12 blocks' } }), 'FAIL', 'a fail with its own error stands');
+	assert.equal(await wrote({ a: { pass: true }, b: { pass: false, error: 'RconError: read ECONNRESET\n    at Socket' } }), 'INVALID', 'the pass: false is the lost server');
+	assert.equal(await wrote({ results: [{ ok: false, reached: false, distance: 14 }] }), 'FAIL', 'a measured ok: false stands');
+	assert.equal(await wrote({ results: [{ ok: false, error: 'RconError: read ECONNRESET' }] }), 'INVALID', 'the ok: false is the lost server');
+	// Fixtures that catch the error leave it in their own JSON only.
+	const handshake = 'ProtocolV2Error: Multiplexed bridge handshake is incomplete\n    at request';
+	const caught = async (value, log = '[scenario] cast: FAIL\n', exit = 1) => { await writeFile(path.join(dir, 'new', 'results.json'), JSON.stringify(value)); return (await judge(log, exit)).verdict; };
+	assert.equal(await caught({ cast: { pass: false, error: handshake } }), 'INVALID', 'caught, nothing in the log');
+	assert.equal(await caught({ cast: { pass: false, error: handshake } }, 'Error: TIMEOUT observation\n'), 'INVALID', 'another error ended the fixture later');
+	assert.equal(await caught({ cast: { pass: false, error: handshake } }, 'cast: FAIL\n', 0), 'INVALID', 'caught by a fixture that exits 0');
+	assert.equal(await caught({ steps: {}, error: 'RconError: RCON socket closed' }), 'INVALID', 'an error on the file itself');
+	assert.equal(await caught({ pass: false, cases: [{ pass: true }, { pass: false, error: handshake }] }), 'INVALID', 'the total only repeats the lost case');
+	assert.equal(await caught({ pass: false, cases: [{ pass: false, distance: 14 }, { pass: false, error: handshake }] }), 'FAIL', 'a case failed before the server was lost');
+	assert.equal(await caught({ a: { died: true }, b: { pass: false, error: handshake } }), 'FAIL', 'a death before the server was lost');
+	assert.equal(await caught({ cast: { pass: true }, reconnect: { error: handshake } }, 'fine\n', 0), 'PASS', 'a pass stands');
+	await rm(path.join(dir, 'new'), { recursive: true });
+	await rm(path.join(dir, 'new.log'));
+	assert.equal((await judgeExitRun(path.join(dir, 'new'), { run: { exit: 1 } })).verdict, 'FAIL', 'no log to read');
 });
 
 test('runs are read per row, by exit code without rows, and a room that never came back is lost', async t => {
@@ -91,6 +130,8 @@ test('a change counts as better or worse only past a two-sided Fisher test', () 
 	const change = Object.fromEntries(rows.map(row => [row.room, row.change]));
 	assert.deepEqual(change, { a: 'better', b: 'within noise', c: 'worse', fresh: 'new room', gone: 'not run' });
 	assert.match(formatComparison(rows), /1 better, 1 worse/);
+	const lossy = formatComparison(compareScores({ rooms: { a: score(8, 2) } }, { rooms: { a: { ...score(5, 1), invalid: 3, lost: 1 } } }));
+	assert.match(lossy, /^a \| 8\/10 \(80%\) \| 5\/6 \(83%\), 4 without a result \|/m, 'runs a build lost stand beside its pass rate');
 });
 
 const tally = (pass, fail) => ({ pass, fail, invalid: 0, lost: 0, passRate: pass + fail ? pass / (pass + fail) : null, deaths: 0, damage: 0, medianSeconds: 1 });
