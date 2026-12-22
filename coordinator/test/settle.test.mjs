@@ -114,12 +114,13 @@ test('a copy already playing that ends otherwise opens a settled room again, whi
 		fails: (n, arm) => end(n < 10 || !isNew(arm)),
 		hangs: (n, arm) => n > 3 && isNew(arm) ? null : end(true),
 		reversed: (n, arm) => end(isNew(arm) === n < 8),
+		unread: (n, arm) => end(true, { damage: n > 9 && isNew(arm) ? null : 1 }),
 		steady: () => end(true),
 	}, 10);
-	assert.deepEqual(report.map(group => [group.group, group.settled, group.reopened]), [['dies', null, true], ['fails', null, true], ['hangs', null, true], ['reversed', null, true], ['steady', 'same', false]]);
+	assert.deepEqual(report.map(group => [group.group, group.settled, group.reopened]), [['dies', null, true], ['fails', null, true], ['hangs', null, true], ['reversed', null, true], ['unread', null, true], ['steady', 'same', false]]);
 	assert.equal(watch.done(all[0]), false, 'copies it still has are played');
 	const text = settleText(report);
-	assert.match(text, /1 the same on every arm after 3 .* 0 different after 7 .* Played on: 4\./);
+	assert.match(text, /1 the same on every arm after 3 .* 0 different after 7 .* Played on: 5\./);
 	assert.match(text, /NOT SETTLED AFTER ALL: dies \(new 10\/10 passed, 1 deaths; old 10\/10 passed, 0 deaths\)/);
 	assert.match(text, /NOT SETTLED AFTER ALL: hangs \(new 3\/3 passed, 0 deaths; old 10\/10 passed, 0 deaths\)/);
 });
@@ -131,8 +132,50 @@ test('the summary names the rooms that differ, and counts lost copies and deaths
 	assert.equal(report[2].counts.new.deaths, null, 'unknown, never 0');
 	assert.equal(report[3].counts, null, 'its cases are counted in its rows');
 	const text = settleText(report);
-	assert.match(text, /1 the same on every arm after 3 .* \(1 of them record no deaths\), 1 different after 7 .* Played on: 2, 1 of them with copies lost\. 1 copies not played/);
+	assert.match(text, /1 the same on every arm after 3 .* \(1 of them record no deaths\), 1 different after 7 .* Played on: 2, 1 of them with copies lost\. 1 copies not played .*, 8 copies lost: gone 7, unread 1\n/);
 	assert.match(text, /different: split \(new 7\/7 passed, 0 deaths; old 0\/7 passed, 7 deaths\)/);
+});
+
+/** Plays 10 copies of room a on 4 machines; copy 4 is still playing when copies 1 to 3 settle the room, then ends as fourth(try) says. */
+async function queued(fourth) {
+	const all = rooms(Array.from({ length: 10 }, (_, i) => `a.c${i + 1}`)), played = [], ends = new Map();
+	const watch = settleWatch({ rooms: all, arms: ARMS, out: 'x', read: async dir => ends.get(path.basename(path.dirname(dir)))(path.basename(dir)) });
+	const outcomes = await runQueue({ rooms: all, workers: [1, 2, 3, 4].map(id => ({ id })), replace: async () => ({ id: 5 }), skip: watch.done, maxTopUps: () => 0, more: async (room, outcome) => { await watch.update(room, outcome); return []; },
+		attempt: async (worker, { room }, n) => {
+			played.push(room);
+			const last = room === 'a.c4';
+			while (last && !watch.done(all[9]) && n === 1) await new Promise(done => setTimeout(done, 1));
+			const result = last ? fourth(n) : () => end(true);
+			if (!result) return { lost: true, reason: 'its machine died' };
+			ends.set(room, result);
+			return { lost: false, arms: {} };
+		} });
+	return { played, outcomes, report: watch.report(outcomes) };
+}
+
+test('a room that opens again gets the copies it was spared back', async () => {
+	const { played, outcomes, report } = await queued(() => arm => end(true, { deaths: arm === 'new' ? 1 : 0 }));
+	assert.equal(new Set(played).size, 10);
+	assert.ok(outcomes.every(outcome => !outcome.skipped && !outcome.lost));
+	assert.deepEqual([report[0].reopened, report[0].notPlayed, report[0].counts.new], [true, 0, { pass: 10, valid: 10, deaths: 1 }]);
+	assert.match(settleText(report), /its first \d valid copies gave a clear answer, and a copy already playing went against it/);
+});
+
+test('a copy that lost its machine is played again after its room settled, and shows as lost when it dies twice', async () => {
+	const once = await queued(n => n === 1 ? null : () => end(true));
+	assert.equal(once.played.filter(room => room === 'a.c4').length, 2);
+	assert.deepEqual([once.report[0].settled, once.report[0].lost], ['same', 0]);
+	const twice = await queued(() => null);
+	assert.equal(twice.outcomes[3].lost, true);
+	assert.deepEqual([twice.report[0].settled, twice.report[0].lost], ['same', 1]);
+	assert.match(settleText(twice.report), /, 1 copies lost: a 1$/);
+});
+
+test('a settled room that a copy with several cases opens again still gets its line', async () => {
+	const { report } = await queued(() => () => ({ several: true, pass: true, deaths: 0, damage: 0 }));
+	assert.doesNotThrow(() => settleText(report));
+	const reopened = settleText([{ group: 'a', settled: null, reopened: true, copies: 3, planned: 4, notPlayed: 0, lost: 0, counts: null }]);
+	assert.match(reopened, /NOT SETTLED AFTER ALL: a \(several cases a run, counted in their rows\)/);
 });
 
 test('a room with more than ten copies looks for a small effect and plays them all', async () => {

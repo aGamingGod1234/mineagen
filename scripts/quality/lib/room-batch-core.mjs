@@ -95,8 +95,11 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 	// and the rooms already playing finish.
 	const skipped = [];
 	const stopNow = () => { if (stop && queue.length && stop()) for (const item of queue.splice(0)) { skipped.push(item); log(`room ${item.room.room} ${item.tries ? 'not played again' : 'not played'}: ${typeof stop.reason === 'function' ? stop.reason() : 'the batch stopped'}`); } };
-	// skip(room), when it turns true (the room's answer is clear, lib/settle.mjs), leaves that room out of the queue.
-	const skipSettled = () => { if (skip) for (let i = queue.length - 1; i >= 0; i--) if (skip(queue[i].room)) skipped.push(Object.assign(queue.splice(i, 1)[0], { why: 'its answer is clear' })); };
+	// skip(room), when it turns true (the room's answer is clear, lib/settle.mjs), leaves that room out of the queue; when
+	// it turns false again, the room is back in. A room lost once is played again whatever skip says: a build that kills its
+	// machine must show as lost.
+	const skipSettled = () => { if (skip) for (let i = queue.length - 1; i >= 0; i--) if (!queue[i].tries && skip(queue[i].room)) skipped.unshift(...queue.splice(i, 1)); };
+	const bringBack = () => { if (skip) for (let i = skipped.length - 1; i >= 0; i--) if (!skip(skipped[i].room)) queue.unshift(...skipped.splice(i, 1)); };
 	const all = [...rooms];
 	// more(room, outcome) -> rooms to add (top-ups): they join the queue before this worker looks for its next room.
 	let settling = 0;
@@ -106,6 +109,7 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 		try {
 			const extra = await Promise.resolve().then(() => more(room, outcome)).catch(error => { log(`top-up after ${room.room} failed: ${error.message}`); return []; });
 			for (const added of extra ?? []) { all.push(added); queue.push({ room: added, tries: 0, triedOn: new Set() }); }
+			bringBack();
 			stopNow();
 			skipSettled();
 		} finally { settling--; wake(); }
@@ -168,7 +172,7 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 	for (const worker of workers) running.push(loop(worker));
 	for (const arrival of arrivals) running.push(Promise.resolve(arrival).then(worker => { if (worker) running.push(loop(worker)); }, () => {}));
 	for (let i = 0; i < running.length; i++) await running[i];
-	for (const item of skipped) results.set(item.room.room, { skipped: true, lost: false, reason: item.why ?? (typeof stop?.reason === 'function' ? stop.reason() : 'the batch stopped'), room: item.room.room, attempts: item.tries });
+	for (const item of skipped) results.set(item.room.room, { skipped: true, lost: false, reason: skip?.(item.room) ? 'its answer is clear' : typeof stop?.reason === 'function' ? stop.reason() : 'the batch stopped', room: item.room.room, attempts: item.tries });
 	// Rooms no worker could take (every machine that could was lost) are reported lost, never silently dropped.
 	for (const item of queue) results.set(item.room.room, { lost: true, reason: item.tries ? 'no other machine left' : 'no machine left', room: item.room.room, attempts: item.tries });
 	return all.map(room => results.get(room.room));

@@ -18,7 +18,7 @@
 //
 // A copy still playing holds the reading back, so which copies finish first cannot choose the answer. A copy that is
 // lost or invalid on every arm counts as no copy. Copies already playing when a room settles still finish: one that ends
-// otherwise reopens the room, which then counts as neither and plays whatever copies it still has.
+// otherwise, or lacks a count the others have, reopens the room, which then counts as neither and plays its other copies.
 import path from 'node:path';
 import { armResult, copyNumber, copyOrder, lineScript, repeatGroup, roomBar } from './room-batch-core.mjs';
 
@@ -43,7 +43,7 @@ export function judgeCopies(copies, arms) {
 		const n = valid.length, first = valid[0];
 		if (!arms.every(arm => sameEnd(copy[arm], first[arm]))) break;
 		if (n < SAME_AFTER) continue;
-		if (['deaths', 'damage'].some(field => patchy(valid.flatMap(item => arms.map(arm => item[arm][field]))))) continue;
+		if (unevenRecord(valid, arms)) continue;
 		const same = arms.every(arm => sameEnd(first[arm], first[arms[0]]));
 		if (same && !hurtMore(valid, arms)) return { settled: 'same', copies: n };
 		if (!same && n >= DIFFERENT_AFTER && !passesButDies(first, arms)) return { settled: 'different', copies: n };
@@ -56,8 +56,11 @@ const passesButDies = (copy, arms) => arms.some(a => arms.some(b => copy[a].pass
 /** Whether one arm took more damage than another in every copy. */
 const hurtMore = (copies, arms) => arms.some(a => arms.some(b => copies.every(copy => copy[a].damage > copy[b].damage)));
 
-/** Whether a copy goes against a settled room: valid on one arm only, or an arm ends otherwise than in its first valid copy. */
-const goesAgainst = (copy, first, arms) => arms.some(arm => copy[arm]) && arms.some(arm => !copy[arm] || !sameEnd(copy[arm], first[arm]));
+/** Whether deaths or damage are recorded in some of these runs and missing in others. */
+const unevenRecord = (copies, arms) => ['deaths', 'damage'].some(field => patchy(copies.flatMap(copy => arms.map(arm => copy[arm][field]))));
+
+/** Whether a copy goes against a settled room: valid on one arm only, several cases, or an arm ends otherwise than in its first valid copy. */
+const goesAgainst = (copy, first, arms) => arms.some(arm => copy[arm]) && arms.some(arm => !copy[arm] || copy[arm].several || !sameEnd(copy[arm], first[arm]));
 
 /**
  * Whether a batch settles its rooms one by one: a comparison (its arms play another jar, or some room gives them another
@@ -93,10 +96,10 @@ export function settleWatch({ rooms, arms, out, meta = {}, code = null, read = a
 			if (group.settled) log(`room ${repeatGroup(room.room)}: ${group.settled} in its first ${group.copies} valid copies; its copies not yet started are not played`);
 		}
 		if (!group.settled || group.reopened) return;
-		const home = group.rooms.map(copy => results.get(copy.room)).filter(Boolean), first = home.find(copy => arms.every(arm => copy[arm]));
-		if (!home.some(copy => goesAgainst(copy, first, arms))) return;
+		const home = group.rooms.map(copy => results.get(copy.room)).filter(Boolean), valid = home.filter(copy => arms.every(arm => copy[arm]));
+		if (!home.some(copy => goesAgainst(copy, valid[0], arms)) && !unevenRecord(valid, arms)) return;
 		group.reopened = true;
-		log(`room ${repeatGroup(room.room)}: open again, a copy that was already playing ended otherwise`);
+		log(`room ${repeatGroup(room.room)}: open again, a copy that was already playing ended otherwise or lacks a count`);
 	};
 	const report = outcomes => {
 		const by = new Map(outcomes.filter(Boolean).map(outcome => [outcome.room, outcome]));
@@ -118,8 +121,9 @@ export function settleWatch({ rooms, arms, out, meta = {}, code = null, read = a
 export function settleText(report) {
 	const is = settled => report.filter(group => group.settled === settled), open = is(null), short = open.filter(group => group.lost).length;
 	const unread = is('same').filter(group => Object.values(group.counts).some(({ deaths }) => deaths === null)).length;
-	const counts = group => Object.entries(group.counts).map(([arm, { pass, valid, deaths }]) => `${arm} ${pass}/${valid} passed, ${deaths ?? 'unknown'} deaths`).join('; ');
-	return [`rooms that stopped early: ${is('same').length} the same on every arm after ${SAME_AFTER} valid copies or more${unread ? ` (${unread} of them record no deaths)` : ''}, ${is('different').length} different after ${DIFFERENT_AFTER} or more. Played on: ${open.length}${short ? `, ${short} of them with copies lost` : ''}. ${report.reduce((total, group) => total + group.notPlayed, 0)} copies not played (--play-all plays them)`,
+	const lost = report.reduce((total, group) => total + group.lost, 0);
+	const counts = group => !group.counts ? 'several cases a run, counted in their rows' : Object.entries(group.counts).map(([arm, { pass, valid, deaths }]) => `${arm} ${pass}/${valid} passed, ${deaths ?? 'unknown'} deaths`).join('; ');
+	return [`rooms that stopped early: ${is('same').length} the same on every arm after ${SAME_AFTER} valid copies or more${unread ? ` (${unread} of them record no deaths)` : ''}, ${is('different').length} different after ${DIFFERENT_AFTER} or more. Played on: ${open.length}${short ? `, ${short} of them with copies lost` : ''}. ${report.reduce((total, group) => total + group.notPlayed, 0)} copies not played (--play-all plays them)${lost ? `, ${lost} copies lost: ${report.filter(group => group.lost).map(group => `${group.group} ${group.lost}`).join(', ')}` : ''}`,
 		...is('different').map(group => `  different: ${group.group} (${counts(group)})`),
-		...report.filter(group => group.reopened).map(group => `  NOT SETTLED AFTER ALL: ${group.group} (${counts(group)}${group.notPlayed ? `; ${group.notPlayed} copies not played` : ''}): its first ${group.copies} valid copies agreed, and a copy already playing ended otherwise`)].join('\n');
+		...report.filter(group => group.reopened).map(group => `  NOT SETTLED AFTER ALL: ${group.group} (${counts(group)}${group.notPlayed ? `; ${group.notPlayed} copies not played` : ''}): its first ${group.copies} valid copies gave a clear answer, and a copy already playing went against it or lacks a count`)].join('\n');
 }
