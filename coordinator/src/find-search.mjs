@@ -137,8 +137,6 @@ export function stairBudget(uses, depthLeft, reserve = DESCENT_RESERVE) {
 const TIMED = new Set(['travel_to', 'dig_to', 'fight_target', 'break_block', 'build_shelter', 'escape', 'flee_from']);
 const SHELTER_BLOCKS = new Set(['minecraft:cobblestone', 'minecraft:cobbled_deepslate', 'minecraft:dirt', 'minecraft:stone', 'minecraft:deepslate', 'minecraft:andesite', 'minecraft:diorite', 'minecraft:granite', 'minecraft:tuff', 'minecraft:netherrack']);
 const MAX_PEEKS = 2;
-// Shafts a lava find short of pickaxe uses may start: one, and one more after a stop turned it.
-const MAX_SHORT_SHAFTS = 2;
 // Retreats up its own stairs from a mob cave a lava find makes before it fights on where it stands.
 const MAX_MOB_RETREATS = 1;
 // Falls or spills of the target fluid seen with no source (far sight's flowing rows) a search walks over to.
@@ -160,23 +158,10 @@ const MAX_RELOCATIONS = 2;
 const RELOCATE = 12;
 const CLEAR_CAVE = 24;
 const MAX_CAVE_VISITS = 8;
-// Cave first: before the first dig down for an ore, walk (never dig) into a cave the body has seen or remembers.
-const CAVE_WALKS = 2;
-const CAVE_NEAR = 6;
 const CAVE_MOB_CLEAR = 12;
-// No cave walks with a hostile this close: a search asked again after a mob hand-back starts beside the mob's cave.
-const CAVE_MOB_SENSE = 24;
-// One cave walk's time, and the search time a cave walk leaves for the dig down after it.
-const CAVE_WALK_MS = 45_000;
-const CAVE_DIG_RESERVE_MS = 90_000;
-// Missed places for caves carry this blockId, so a failed cave walk never hides ore or water near it from a later search.
-const CAVE_MISS = 'mineagen:cave';
 const HOSTILE_TYPE = (type) => MELEE.test(String(type)) || RANGED.has(type) || /(^|:)(creeper|phantom|vex|evoker|ravager|warden)$/.test(String(type));
 // Water seen this close to a cave row is a flooded floor: a walk in ends swimming.
 const CAVE_WATER_NEAR = 4;
-const WET_WALK_STOPS = new Set(['WATER_AHEAD', 'TUNNEL_FLOODED', 'BREATH_LOW', 'AIR_RESERVE_REACHED', 'BREATH_NOT_COVERED']);
-/** Off unless MINEAGEN_CAVE_FIRST=on: most cave walks found no walking way into a seen cave. */
-export const caveFirst = (environment = process.env) => getSwitch('find.caveFirst', environment).value;
 /** Off only with MINEAGEN_FIND_DRY_START=off: no walk off seen water before the first dig down. */
 export const dryStart = (environment = process.env) => getSwitch('find.dryStart', environment).value;
 export const dryFlood = (environment = process.env) => getSwitch('find.dryFlood', environment).value;
@@ -211,9 +196,6 @@ const SKY_REACH = 48;
 const FLOODED_REACH = 96;
 // The way up a flooded shaft when no open-sky spot is remembered: about the depth a shaft from the surface meets an aquifer.
 const SHAFT_UP = 12;
-/** The bucket shaft unless MINEAGEN_LAVA_STAIRS=on: stairs wear the pickaxes out tunnelling at depth and can walk into a zombie spawner room. */
-export const lavaStairs = () => getSwitch('find.lavaStairs').value;
-export const lavaShaft = () => !lavaStairs();
 // Swimming up a flooded stair: pulses of this many ticks, at most this many (the stair from y16 to the surface is ~50 up).
 const STAIR_PULSE_TICKS = 40;
 const MAX_WATER_STEPS = 6;
@@ -480,13 +462,11 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			...(legs.length === 0 ? {} : { route: legs.slice(-8).map((leg) => `${leg.how} ${leg.reasonCode ?? leg.state}`) }) };
 	};
 	const describe = (seen) => `${seen.id.replace(/^minecraft:/, '')} seen at ${seen.x},${seen.y},${seen.z}, ${seen.distance} blocks away (${seen.via})`;
-	// What the cave-first walks did, for the result: the model learns which way paid.
-	let caveNote = '';
-	const found = (seen) => ({ state: 'SUCCEEDED', reasonCode: 'FIND_SEEN', message: `Found: ${describe(seen)}${caveNote}`,
+	const found = (seen) => ({ state: 'SUCCEEDED', reasonCode: 'FIND_SEEN', message: `Found: ${describe(seen)}`,
 		find: { target: profile.label, seen, covered: covered() } });
 	const handBack = (state, reasonCode, why, extra = {}) => {
 		const c = covered();
-		return { state, reasonCode, ...extra, message: `${why}. Covered in ${c.seconds} s: ${c.legs} leg(s), walked ${c.walked} blocks, now ${c.fromStart} from the start at y${c.y}${c.deepestY < c.startY - 2 ? ` (deepest y${c.deepestY})` : ''}; ${profile.label} not seen${caveNote}`,
+		return { state, reasonCode, ...extra, message: `${why}. Covered in ${c.seconds} s: ${c.legs} leg(s), walked ${c.walked} blocks, now ${c.fromStart} from the start at y${c.y}${c.deepestY < c.startY - 2 ? ` (deepest y${c.deepestY})` : ''}; ${profile.label} not seen`,
 			find: { target: profile.label, covered: c } };
 	};
 	let nightEnded = null;
@@ -1224,7 +1204,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		let heading = nearestCardinal(chooseHeading(body.frontier(observation)?.coverage?.headings));
 		// A descent stopped for a mob: later descents stop at cave openings, never crossing the cave floor.
 		let mobCave = false, mobRetreats = 0;
-		let descentStops = 0, shaftStops = 0, lookedAt = rock ? bodyAt(observation) : null;
+		let descentStops = 0, lookedAt = rock ? bodyAt(observation) : null;
 		// Turns after a stop: from the last heading that went its full leg, right, then left, then back; never to and fro.
 		let base = null, turns = 0;
 		const turn = () => { base ??= heading; turns += 1; heading = CARDINALS[(CARDINALS.indexOf(base) + [1, 3, 2][(turns - 1) % 3]) % 4]; };
@@ -1318,77 +1298,11 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const descentCap = (pattern) => cap(pattern);
 		// Ores only: lava keeps its own band and rock searches have no depth.
 		let walkedUp = false;
-		let cavePicked = !caveFirst() || profile.ids.has('minecraft:lava') || rock;
 		const waterCells = () => [observation, observation?.sighted, lastSurvey].flatMap((source) => ['blocks', 'veins'].flatMap((section) => Array.isArray(source?.[section]) ? source[section] : []))
 			.filter((row) => row?.blockId === 'minecraft:water').map(cellOf).filter((cell) => cell !== null);
 		const waterBeside = (at) => waterCells().filter((cell) => cell.y <= at.y + 1 && cell.y >= at.y - DRY_START_BELOW
 			&& Math.hypot(cell.x + 0.5 - at.x, cell.z + 0.5 - at.z) <= DRY_START_NEAR)
 			.sort((a, b) => Math.hypot(a.x + 0.5 - at.x, a.z + 0.5 - at.z) - Math.hypot(b.x + 0.5 - at.x, b.z + 0.5 - at.z))[0];
-		const caveChoices = (here) => {
-			const wet = waterCells();
-			const hostiles = [...(observation?.entities ?? []).filter((row) => row?.hostile === true && row.alive !== false), ...sweepHostiles].filter((row) => [row?.x, row?.y, row?.z].every(Number.isFinite));
-			const caveMisses = (body.missedPlaces?.() ?? []).filter((place) => place.blockId === CAVE_MISS);
-			return [...caves.values()].filter((row) => !row.visited && row.y <= here.y + 2 && row.y >= profile.depth - CAVE_BAND
-				&& Math.hypot(row.x + 0.5 - here.x, row.z + 0.5 - here.z) <= CAVE_REACH && Math.hypot(row.x + 0.5 - origin.x, row.z + 0.5 - origin.z) <= within
-				&& Math.hypot(row.x + 0.5 - here.x, row.y - here.y, row.z + 0.5 - here.z) >= CAVE_NEAR
-				&& !caveMisses.some((place) => Math.hypot(place.x - row.x, place.y - row.y, place.z - row.z) <= SAME_PLACE)
-				&& !hostiles.some((mob) => Math.hypot(mob.x - row.x - 0.5, mob.y - row.y, mob.z - row.z - 0.5) <= CAVE_MOB_CLEAR)
-				&& !wet.some((cell) => Math.hypot(cell.x - row.x, cell.y - row.y, cell.z - row.z) <= CAVE_WATER_NEAR))
-				.sort((a, b) => Math.hypot(a.x - here.x, a.y - here.y, a.z - here.z) - Math.hypot(b.x - here.x, b.y - here.y, b.z - here.z));
-		};
-		// Build off: a cave with no walking way in costs a few seconds and no pickaxe use.
-		const caveWalks = async (from) => {
-			for (const row of body.known?.(observation)?.sightings ?? []) {
-				if (row?.kind !== 'cave' || ![row.x, row.y, row.z].every(Number.isFinite)) continue;
-				const key = `${row.x},${row.y},${row.z}`;
-				if (!caves.has(key)) caves.set(key, { x: row.x, y: row.y, z: row.z, air: row.air, visited: false });
-			}
-			let tried = 0, entered = 0, flooded = 0;
-			for (; tried < CAVE_WALKS && left() >= MIN_LEG_MS; tried += 1) {
-				const here = bodyAt(observation);
-				if (left() < CAVE_WALK_MS + CAVE_DIG_RESERVE_MS) break;
-				const near = [...(observation?.entities ?? []).filter((row) => row?.hostile === true && row.alive !== false), ...(threatRows(observation) ?? []), ...sweepHostiles]
-					.some((row) => (Number.isFinite(row.distance) ? row.distance : Math.hypot(row.x - here.x, row.y - here.y, row.z - here.z)) <= CAVE_MOB_SENSE);
-				if (near) break;
-				const cave = caveChoices(here)[0];
-				if (cave === undefined) break;
-				caveVisits += 1;
-				for (const row of caves.values()) if (Math.hypot(row.x - cave.x, row.y - cave.y, row.z - cave.z) <= CAVE_NEAR) row.visited = true;
-				const walk = await leg('walk into a cave', 'travel_to', { x: cave.x + 0.5, y: cave.y, z: cave.z + 0.5, tolerance: 3, build: false, stopWhenSeen: profile.stopId, timeoutMs: CAVE_WALK_MS });
-				const code = walk.result?.reasonCode, arrived = code === 'ARRIVED';
-				// Water on the way in or underfoot: a flooded cave.
-				if (!walk.seen && !walk.interrupted && !walk.ended && (WET_WALK_STOPS.has(code) || inWater())) {
-					flooded += 1; tried += 1;
-					body.missPlace?.({ x: cave.x, y: cave.y, z: cave.z, blockId: CAVE_MISS }, 'flooded cave');
-					if (observation?.player?.underWater === true) { const drowning = await surface(); if (drowning !== null) return drowning; }
-					const back = await leg('back out of the flooded cave', 'travel_to', { x: from.x, y: from.y, z: from.z, tolerance: 2, build: false, stopWhenSeen: profile.stopId });
-					const out = await settle(back);
-					if (out !== null) return out;
-					break;
-				}
-				const walked = await settle(walk);
-				if (walked !== null) { caveNote = `; walked into ${entered + (arrived ? 1 : 0)} of ${tried + 1} cave(s) before digging`; return walked; }
-				// A mob met on the way: no more wandering into caves near it.
-				if (code === 'HOSTILE_NEAR' || HIT_STOPS.has(code) || FIGHT_STOPS.has(code)) { tried += 1; break; }
-				if (!arrived) { if (!BLOCKED.has(code)) body.missPlace?.({ x: cave.x, y: cave.y, z: cave.z, blockId: CAVE_MISS }, 'no walking way into the cave'); continue; }
-				entered += 1;
-				const inside = await look(20);
-				lookedAt = bodyAt(observation);
-				if (inside.interrupted || inside.seen || inside.ended) { caveNote = `; walked into ${entered} of ${tried + 1} cave(s) before digging`; return settle(inside); }
-			}
-			// A walk that gave up still moved the body, and one stopped at a pond's edge makes the dig down meet the water.
-			const stopped = bodyAt(observation);
-			if (tried > 0 && entered === 0 && flooded === 0 && stopped !== null && Math.hypot(stopped.x - from.x, stopped.y - from.y, stopped.z - from.z) > 2) {
-				const back = await leg('back to where the cave walks began', 'travel_to', { x: from.x, y: from.y, z: from.z, tolerance: 1.5, build: false, stopWhenSeen: profile.stopId, timeoutMs: CAVE_WALK_MS });
-				const out = await settle(back);
-				if (out !== null) return out;
-			}
-			if (tried > 0) {
-				const now = bodyAt(observation);
-				caveNote = `; walked into ${entered} of ${tried} cave(s) first${flooded > 0 ? ` (${flooded} flooded, walked back out)` : ''}${entered > 0 && now !== null && now.y < from.y - 2 ? `, down to y${Math.floor(now.y)}` : ''}, then dug`;
-			}
-			return null;
-		};
 		while (left() >= MIN_LEG_MS) {
 			const at = bodyAt(observation);
 			// Only digs count: walling off or a fight in place is not a dig going nowhere.
@@ -1577,24 +1491,12 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				if (!['DIG_GOAL_REACHED', 'DIG_LIMIT_REACHED'].includes(outcome.result?.reasonCode)) { descentStops += 1; turn(); }
 				continue;
 			}
-			// Cave first, once, before the first dig of this search.
-			if (!cavePicked && profile.depth !== null && !level && at.y > profile.depth + 3) {
-				cavePicked = true;
-				if (!legs.some((entry) => entry.actionType === 'dig_to')) {
-					const picked = await caveWalks(at);
-					if (picked !== null) return picked;
-					continue;
-				}
-			}
 			if (profile.depth !== null && !level && at.y > profile.depth + 3 && descentStops < MAX_DESCENT_STOPS) {
 				const wetGround = wetSpots().some((spot) => Math.hypot(spot.x + 0.5 - at.x, spot.z + 0.5 - at.z) <= WET_REGION);
-				// With MINEAGEN_LAVA_STAIRS=on a lava find digs stairs: stairs lead back up out of a flood and stop at a cave's lip.
 				const lava = profile.ids.has('minecraft:lava');
 				// Stairs only as far as the pickaxes last; the rest goes down the cheaper bucket shaft.
 				const stairs = lava && profile.depth !== null ? stairBudget(pickaxeUses(observation), Math.floor(at.y + 1e-3) - profile.depth) : Infinity;
-				const short = lava && !lavaShaft() && stairs < STEP_CELLS.steep_down * 2 && water && !wetGround && shaftStops < MAX_SHORT_SHAFTS;
-				const pattern = short || ((!lava || lavaShaft()) && water && descentStops === 0 && !wetGround) ? 'shaft' : 'steep_down';
-				if (short) shaftStops += 1;
+				const pattern = water && descentStops === 0 && !wetGround ? 'shaft' : 'steep_down';
 				if (pattern !== 'shaft') {
 					inward();
 					if (stepsLeft(heading) < 1) return handBack('FAILED', 'FIND_NOT_FOUND', `Searched to ${within} blocks from the start`);
@@ -1639,7 +1541,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 					if (cave.interrupted || cave.seen || cave.ended) return settle(cave);
 					// A cave going down is a way to the depth with no digging.
 					const floor = String(outcome.result?.message ?? '').match(/lowest floor[^-\d]*(-?\d+),\s*(-?\d+),\s*(-?\d+)/i);
-					// Not to a floor with a hostile or water by it: the same rule a cave-first walk keeps.
+					// Not to a floor with a hostile or water by it.
 					const low = floor === null ? null : { x: Number(floor[1]), y: Number(floor[2]), z: Number(floor[3]) };
 					const hostiles = [...(observation?.entities ?? []).filter((row) => row?.hostile === true && row.alive !== false), ...sweepHostiles].filter((row) => [row?.x, row?.y, row?.z].every(Number.isFinite));
 					const fit = low !== null && !mobCave && !hostiles.some((mob) => Math.hypot(mob.x - low.x - 0.5, mob.y - low.y, mob.z - low.z - 0.5) <= CAVE_MOB_CLEAR)

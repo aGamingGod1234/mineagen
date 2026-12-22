@@ -1,4 +1,4 @@
-import { typedError } from './voice-errors.mjs';
+import { abortError, timeoutError, typedError } from './voice-errors.mjs';
 import { spawn } from 'node:child_process';
 import path from 'node:path';
 
@@ -66,7 +66,7 @@ export class WindowsTtsProvider {
 		requireText(text);
 		if ([...text].length > 280) throw new TypeError('text must be at most 280 Unicode code points');
 		if (!Number.isFinite(speed) || speed < 0.5 || speed > 2) throw new TypeError('speed must be between 0.5 and 2');
-		if (signal?.aborted) throw abortError();
+		if (signal?.aborted) throw abortError('Windows speech synthesis was cancelled');
 
 		const pcm = await runPowerShell({
 			executable: this.#executable,
@@ -109,11 +109,11 @@ function runPowerShell({ executable, text, rate, timeoutMs, signal, spawnProcess
 		const stop = () => child.kill();
 		const onAbort = () => {
 			stop();
-			finish(() => reject(abortError()));
+			finish(() => reject(abortError('Windows speech synthesis was cancelled')));
 		};
 		const timer = setTimeout(() => {
 			stop();
-			finish(() => reject(timeoutError()));
+			finish(() => reject(timeoutError('TTS_TIMEOUT', 'Windows speech synthesis timed out')));
 		}, timeoutMs);
 		timer.unref?.();
 		signal?.addEventListener('abort', onAbort, { once: true });
@@ -165,16 +165,3 @@ function defaultPowerShellExecutable() {
 function requireText(value) {
 	if (typeof value !== 'string' || value.trim() === '') throw new TypeError('text must not be blank');
 }
-
-function abortError() {
-	const error = new Error('Windows speech synthesis was cancelled');
-	error.name = 'AbortError';
-	return error;
-}
-
-function timeoutError() {
-	const error = typedError('TTS_TIMEOUT', 'Windows speech synthesis timed out');
-	error.name = 'TimeoutError';
-	return error;
-}
-

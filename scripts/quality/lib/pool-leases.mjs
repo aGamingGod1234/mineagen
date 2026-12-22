@@ -39,6 +39,15 @@ export function processStart(pid) {
 }
 
 async function readJson(file) { try { return JSON.parse(await readFile(file, 'utf8')); } catch { return null; } }
+/**
+ * A lease file's content: null when there is none or it does not parse (leases are written by rename, so that one is
+ * corrupt), { unreadable: code } when it is there but could not be read, for one with too many files open. Its holder may
+ * well be alive, so such a lease counts as live.
+ */
+async function readLease(file) {
+	try { return JSON.parse(await readFile(file, 'utf8')); }
+	catch (error) { return error.code === 'ENOENT' || error instanceof SyntaxError ? null : { unreadable: error.code ?? error.message }; }
+}
 async function writeJsonAtomic(file, value) {
 	const tmp = `${file}.${process.pid}.${randomBytes(3).toString('hex')}.tmp`;
 	await writeFile(tmp, JSON.stringify(value) + '\n');
@@ -155,6 +164,7 @@ export function leaseStore({ dir = defaultPoolDir(), leaseStaleMs = 5 * 60_000, 
 	// keeps its machines until it is stopped.
 	const staleness = lease => {
 		if (!lease) return 'missing';
+		if (lease.unreadable) return null;
 		if (!processAlive(lease.pid)) return `process ${lease.pid} is gone`;
 		const started = lease.pidStart ? processStart(lease.pid) : null;
 		if (started !== null && started !== lease.pidStart) return `process ${lease.pid} is a different process now`;
@@ -171,7 +181,8 @@ export function leaseStore({ dir = defaultPoolDir(), leaseStaleMs = 5 * 60_000, 
 		if (!held.size) return;
 		await withMutex(async () => {
 			for (const [name, token] of held) {
-				const lease = await readJson(leaseFile(name));
+				const lease = await readLease(leaseFile(name));
+				if (lease?.unreadable) { log(`lease heartbeat on ${name} skipped: its file could not be read (${lease.unreadable})`); continue; }
 				if (lease?.token !== token) { held.delete(name); log(`lost the lease on ${name}: another batch broke it`); continue; }
 				await writeJsonAtomic(leaseFile(name), { ...lease, heartbeatAt: now() });
 			}
@@ -186,8 +197,9 @@ export function leaseStore({ dir = defaultPoolDir(), leaseStaleMs = 5 * 60_000, 
 		async verify(name) {
 			const token = held.get(name);
 			if (!token) return false;
-			const lease = await readJson(leaseFile(name));
+			const lease = await readLease(leaseFile(name));
 			if (lease?.token === token) return true;
+			if (lease?.unreadable) { log(`the lease on ${name} could not be checked (${lease.unreadable})`); return false; }
 			held.delete(name);
 			log(`lost the lease on ${name}: another batch broke it`);
 			return false;
@@ -207,7 +219,7 @@ export function leaseStore({ dir = defaultPoolDir(), leaseStaleMs = 5 * 60_000, 
 			await setup();
 			const out = [];
 			for (const file of (await readdir(leasesDir)).filter(item => item.endsWith('.json'))) {
-				const lease = await readJson(path.join(leasesDir, file));
+				const lease = await readLease(path.join(leasesDir, file));
 				out.push({ name: file.slice(0, -5), lease, stale: staleness(lease) });
 			}
 			return out;
@@ -221,8 +233,7 @@ export function leaseStore({ dir = defaultPoolDir(), leaseStaleMs = 5 * 60_000, 
 				for (const name of names) {
 					const file = leaseFile(name);
 					if (!includeAside && await readJson(path.join(asideDir, `${name}.json`))) continue;
-					// Lease files are written by rename, so one that does not parse is corrupt and counts as stale.
-					const current = await readJson(file);
+					const current = await readLease(file);
 					if (current && !staleness(current)) continue;
 					if (current) {
 						log(`breaking the stale lease on ${name} (${staleness(current)}, batch ${current.batch ?? '?'})`);
@@ -292,7 +303,7 @@ export function leaseStore({ dir = defaultPoolDir(), leaseStaleMs = 5 * 60_000, 
 		/** Removes a stale lease file; a live one stays. */
 		async clear(name) {
 			return withMutex(async () => {
-				const lease = await readJson(leaseFile(name));
+				const lease = await readLease(leaseFile(name));
 				if (lease && !staleness(lease)) return false;
 				await keepLastUse(name, lease);
 				await rm(leaseFile(name), { force: true });
