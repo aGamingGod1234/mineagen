@@ -29,17 +29,6 @@ public record AgentControlSnapshot(
 	}
 
 	public AgentControlSnapshot(
-			boolean canControl,
-			boolean automationAvailable,
-			String automationStatus,
-			long generatedAtEpochMs,
-			List<AgentControlAgent> agents
-	) {
-		this(SCHEMA_VERSION, canControl, automationAvailable, automationStatus, generatedAtEpochMs, agents,
-				AgentControlCatalog.currentOptions());
-	}
-
-	public AgentControlSnapshot(
 			int schemaVersion, boolean canControl, boolean automationAvailable, String automationStatus,
 			long generatedAtEpochMs, List<AgentControlAgent> agents, List<AgentControlModelOption> catalog
 	) {
@@ -129,47 +118,6 @@ public record AgentControlSnapshot(
 				.map(record -> fromRecord(record, entityPresent.test(record)))
 				.toList();
 		return new AgentControlSnapshot(canControl, generatedAtEpochMs, agents);
-	}
-
-	public static AgentControlSnapshot fromRecords(
-			boolean canControl,
-			boolean automationAvailable,
-			String automationStatus,
-			long generatedAtEpochMs,
-			List<AgentRecord> records
-	) {
-		AgentControlSnapshot ready = fromRecords(canControl, generatedAtEpochMs, records);
-		return new AgentControlSnapshot(
-				canControl, automationAvailable, automationStatus, generatedAtEpochMs, ready.agents()
-		);
-	}
-
-	public static AgentControlSnapshot fromRecords(
-			boolean canControl,
-			boolean automationAvailable,
-			String automationStatus,
-			long generatedAtEpochMs,
-			List<AgentRecord> records,
-			List<AgentControlModelOption> catalog
-	) {
-		AgentControlSnapshot ready = fromRecords(canControl, generatedAtEpochMs, records);
-		return new AgentControlSnapshot(
-				SCHEMA_VERSION, canControl, automationAvailable, automationStatus,
-				generatedAtEpochMs, ready.agents(), catalog
-		);
-	}
-
-	public static AgentControlSnapshot fromRecords(
-			boolean canControl,
-			boolean automationAvailable,
-			String automationStatus,
-			long generatedAtEpochMs,
-			List<AgentRecord> records,
-			List<AgentControlModelOption> catalog,
-			Predicate<AgentId> entityPresent
-	) {
-		return fromRecords(canControl, automationAvailable, automationStatus, generatedAtEpochMs, records, catalog,
-				AgentControlCatalog.providerRows(), entityPresent);
 	}
 
 	public static AgentControlSnapshot fromRecords(

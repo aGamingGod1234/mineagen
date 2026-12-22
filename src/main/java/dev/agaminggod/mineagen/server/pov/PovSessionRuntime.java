@@ -143,11 +143,6 @@ public final class PovSessionRuntime {
 		return text.substring(0, text.offsetByCodePoints(0, MAX_REPORT_CODE_POINTS - 3)) + "...";
 	}
 
-	public static PovSession start(ServerPlayer operator, AgentId agentId, PovMode mode) {
-		AgentRecord record = AgentManager.get(operator.level().getServer()).registry().require(agentId);
-		return start(operator, agentId, mode, record.profile().userName().orElse(agentId.shortValue()));
-	}
-
 	/** {@code selector} is how the operator named the agent, reused in follow-up hints. */
 	public static PovSession start(ServerPlayer operator, AgentId agentId, PovMode mode, String selector) {
 		Objects.requireNonNull(operator, "operator must not be null");

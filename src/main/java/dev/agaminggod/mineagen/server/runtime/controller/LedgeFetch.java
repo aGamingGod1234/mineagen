@@ -47,7 +47,6 @@ final class LedgeFetch {
 	/** Health lost on a trip that turns it back. */
 	static final float TURN_BACK_LOSS = 6.0F;
 
-	private final UUID drop;
 	private final Item item;
 	private final BlockPos landing;
 	private final BlockPos base;
@@ -86,7 +85,6 @@ final class LedgeFetch {
 
 	private LedgeFetch(UUID drop, Item item, BlockPos landing, BlockPos base, int height, Vec3 back,
 			BiPredicate<ServerPlayer, BlockPos> mayModify, int held, long now) {
-		this.drop = drop;
 		this.item = item;
 		this.landing = landing;
 		this.base = base;

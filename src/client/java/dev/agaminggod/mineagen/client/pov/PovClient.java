@@ -11,10 +11,8 @@ import dev.agaminggod.mineagen.control.AgentControlCommandBuilder;
 import dev.agaminggod.mineagen.pov.AgentPovMenuPayload;
 import dev.agaminggod.mineagen.pov.AgentPovPosePayload;
 import dev.agaminggod.mineagen.pov.AgentPovStatePayload;
-import dev.agaminggod.mineagen.pov.PovDeath;
 import dev.agaminggod.mineagen.pov.PovIdentity;
 import dev.agaminggod.mineagen.pov.PovStopPayload;
-import dev.agaminggod.mineagen.pov.PovVitals;
 import java.util.Optional;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientLevelEvents;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
@@ -64,9 +62,7 @@ public final class PovClient {
 	private static PovBodyPosition.Position lastFollowed;
 	private static boolean registered;
 	private static AgentPovStatePayload latestState;
-	private static AgentPovMenuPayload latestMenu;
 	private static float attackStrength = 1.0F;
-	private static int poseFlags;
 	private static int silentTicks;
 	private static ClientLevel sessionLevel;
 	private static boolean cameraCaptured;
@@ -134,33 +130,8 @@ public final class PovClient {
 		return EXIT_VIEW.matches(event);
 	}
 
-	public static Optional<PovVitals> vitals() {
-		return Optional.ofNullable(latestState).map(AgentPovStatePayload::vitals);
-	}
-
-	public static Optional<PovDeath> death() {
-		return Optional.ofNullable(latestState).flatMap(AgentPovStatePayload::death);
-	}
-
-	public static Optional<AgentPovStatePayload> latestState() {
-		return Optional.ofNullable(latestState);
-	}
-
-	public static Optional<AgentPovMenuPayload> latestMenu() {
-		return Optional.ofNullable(latestMenu);
-	}
-
-	/** The last server look reset {@link PovLook} adopted; echoed with takeover input. */
-	public static int lookResetSeq() {
-		return TRACKER.lookResetSeq();
-	}
-
 	public static float attackStrength() {
 		return attackStrength;
-	}
-
-	public static int poseFlags() {
-		return poseFlags;
 	}
 
 	public static boolean isActive() {
@@ -253,7 +224,6 @@ public final class PovClient {
 		silentTicks = 0;
 		PovView.acceptPose(payload.yaw(), payload.pitch());
 		attackStrength = payload.attackStrength();
-		poseFlags = payload.flags();
 		if (PovLatencyProbe.ENABLED) LATENCY.acknowledged(payload.inputSequence(), System.nanoTime());
 		if (isTakeover() && !payload.hasFlag(AgentPovPosePayload.FLAG_DEAD)) BODY_POSITION.accept(payload.x(), payload.y(), payload.z());
 		if (result == PovSessionTracker.PoseResult.LOOK_RESET) PovLook.reset(payload.yaw(), payload.pitch());
@@ -263,7 +233,6 @@ public final class PovClient {
 		PovClientSession current = TRACKER.session().orElse(null);
 		if (current == null || !TRACKER.matches(payload.sessionId())) return;
 		silentTicks = 0;
-		latestMenu = payload;
 		PovScreens.onMenu(current, payload);
 	}
 
@@ -282,9 +251,7 @@ public final class PovClient {
 			cameraCaptured = true;
 		}
 		if (sessionLevel == null) sessionLevel = client.level;
-		latestMenu = null;
 		attackStrength = 1.0F;
-		poseFlags = 0;
 		hasLastPosition = false;
 		discardAnchor();
 		PovView.reset();
@@ -485,9 +452,7 @@ public final class PovClient {
 	private static void endLocal(Minecraft client) {
 		boolean active = TRACKER.clear();
 		latestState = null;
-		latestMenu = null;
 		attackStrength = 1.0F;
-		poseFlags = 0;
 		silentTicks = 0;
 		hasLastPosition = false;
 		BODY.reset();

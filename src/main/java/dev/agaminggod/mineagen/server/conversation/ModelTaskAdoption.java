@@ -129,10 +129,6 @@ public final class ModelTaskAdoption {
 				if (iterator.next().sequence() == sequence) iterator.remove();
 			}
 		}
-
-		public synchronized void forget(AgentId agentId) {
-			byAgent.remove(agentId);
-		}
 	}
 
 	/** Who asked for a model-adopted task, so that player may confirm an open task is done. */
@@ -160,10 +156,6 @@ public final class ModelTaskAdoption {
 			Entry entry = byAgent.get(agentId);
 			return operator && entry != null && playerId != null && entry.requesterId().equals(playerId)
 					&& entry.goalId().isPresent() && entry.goalId().equals(currentGoalId);
-		}
-
-		public synchronized void forget(AgentId agentId) {
-			byAgent.remove(agentId);
 		}
 	}
 }

@@ -3,9 +3,6 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { mkdtemp, writeFile, rm } from 'node:fs/promises';
 import os from 'node:os';
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { fileURLToPath } from 'node:url';
 import { parseLocatedPosition, applyQualitySetup, activateQualitySetup } from '../src/benchmark/quality-scenarios.mjs';
 import { loadGeneralityFixtures, validatePredicate, predicateMet, extractGeneralityMarkers, summarizeGenerality, buildGeneralityJudgeTimeline, findGeneralityInputLeaks } from '../src/benchmark/generality-suite.mjs';
 import { parseSuiteArgs, suiteSchedule, boundedMap } from '../../scripts/quality/run-generality.mjs';
@@ -69,17 +66,6 @@ test('outbound completion does not hide later inbound terminal progress',()=>{
  const scenario={objective:{type:'inventory',items:[{item:'minecraft:oak_log',count:4}]}};
  const protocolRows=[{direction:'server_to_coordinator',envelope:{type:'goal_control',at:100,payload:{operation:'start'}}},{direction:'coordinator_to_server',envelope:{type:'goal_control',at:1100,payload:{operation:'complete'}}},{direction:'server_to_coordinator',envelope:{type:'observation',payload:{observedAtEpochMs:1150,player:{health:20},inventory:{items:[{itemId:'minecraft:oak_log',count:4}]}}}},{direction:'server_to_coordinator',envelope:{type:'goal_control',at:1200,payload:{operation:'complete'}}}];
  assert.equal(extractGeneralityMarkers({scenario,metrics:{deaths:0,timeline:[]},protocolRows}).goalPredicateMet,true);
-});
-test('real PowerShell scenario config separates Minecraft workspace per server',{skip:process.platform!=='win32'},async()=>{
- const dir=await mkdtemp(path.join(os.tmpdir(),'suite-config-'));
- try {
-  const source=path.join(dir,'source.json'),a=path.join(dir,'a.json'),b=path.join(dir,'b.json');
-  await writeFile(source,JSON.stringify({bridge:{port:1},codex:{},minecraftAgentRoot:'old-shared-root'}));
-  const launcher=fileURLToPath(new URL('../../scripts/run-headless-provider-matrix.ps1',import.meta.url));
-  const script=`$ast=[System.Management.Automation.Language.Parser]::ParseFile('${launcher}',[ref]$null,[ref]$null); $f=$ast.Find({param($n) $n -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $n.Name -eq 'New-ScenarioConfig'},$true); Invoke-Expression $f.Extent.Text; New-ScenarioConfig '${source}' '${a}' 26900 '${dir}/wa'; New-ScenarioConfig '${source}' '${b}' 26910 '${dir}/wb'`;
-  await promisify(execFile)('powershell.exe',['-NoProfile','-EncodedCommand',Buffer.from(script,'utf16le').toString('base64')]);
-  const read=await import('node:fs/promises');const aa=JSON.parse(await read.readFile(a,'utf8')),bb=JSON.parse(await read.readFile(b,'utf8'));assert.notEqual(aa.minecraftAgentRoot,bb.minecraftAgentRoot);assert.equal(path.dirname(aa.minecraftAgentRoot),path.resolve(aa.workspaceRoot));
- }finally{await rm(dir,{recursive:true,force:true});}
 });
 
 test('preparation observations are not gameplay evidence when goal never starts',()=>{

@@ -34,6 +34,24 @@ test('coordinator runtime include/exclude lists match build.gradle verbatim', ()
 	assert.deepEqual([...COORDINATOR_RUNTIME_EXCLUDES], extractGroovyList(gradle, 'coordinatorRuntimeExcludes'));
 });
 
+test('every file the shipped coordinator imports ships with it', () => {
+	const seen = new Set(), missing = [], queue = [
+		'coordinator/src/dynamic-main.mjs', 'coordinator/src/job-gate.mjs', 'coordinator/src/posix-process-wrapper.mjs', 'coordinator/scripts/read-decisions.mjs',
+	];
+	while (queue.length > 0) {
+		const file = queue.pop();
+		if (seen.has(file)) continue;
+		seen.add(file);
+		if (!isCoordinatorRuntimeFile(file)) { missing.push(file); continue; }
+		if (!file.endsWith('.mjs')) continue;
+		for (const [, target] of readRepo(file).matchAll(/(?:\bfrom|\bimport|\bimport\(|\bnew URL\()\s*['"](\.{1,2}\/[^'"]+\.(?:mjs|js|json))['"]/g)) {
+			queue.push(path.posix.join(path.posix.dirname(file), target));
+		}
+	}
+	assert.ok(seen.size > 100, `Only ${seen.size} files were followed`);
+	assert.deepEqual(missing, []);
+});
+
 test('docs-only changes skip all test jobs except docs/distribution', () => {
 	assert.equal(isDocOnly('docs/goal-progress.md'), true);
 	assert.equal(isDocOnly('README.md'), true);
@@ -232,7 +250,6 @@ test('Java-referenced coordinator and quality fixtures trigger the owning Java v
 		'scripts/quality/ladder.json',
 		'scripts/quality/test-progress-live.mjs',
 		'scripts/run-headless-provider-matrix.mjs',
-		'scripts/run-headless-provider-matrix.ps1',
 	]) {
 		for (const event of ['pull_request', 'push']) {
 			const res = classifyChanges([file], { event, draft: false });
@@ -243,10 +260,6 @@ test('Java-referenced coordinator and quality fixtures trigger the owning Java v
 		const draft = classifyChanges([file], { event: 'pull_request', draft: true });
 		assert.equal(draft.run_java_core, true, `${file} (draft) must run java-core`);
 	}
-
-	const psMatrix = classifyChanges(['scripts/run-headless-provider-matrix.ps1'], { event: 'pull_request', draft: false });
-	assert.equal(psMatrix.win_coord, true);
-	assert.equal(psMatrix.win_pkg, true);
 
 	const ownedJobPs1 = classifyChanges(['coordinator/src/owned-windows-job.ps1'], { event: 'pull_request', draft: false });
 	assert.equal(ownedJobPs1.run_java_targets, true);

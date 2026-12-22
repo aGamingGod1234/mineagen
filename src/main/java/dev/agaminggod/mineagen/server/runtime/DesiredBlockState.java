@@ -66,10 +66,6 @@ public record DesiredBlockState(String blockId, Map<String, String> properties) 
 		return new DesiredBlockState(blockId, properties);
 	}
 
-	public String expectedBlockId() {
-		return blockId;
-	}
-
 	/** The requested block, or its wall variant from the same item (a torch or sign on a side face); requested properties need the exact block. */
 	public boolean acceptsBlockId(String actualBlockId) {
 		if (blockId.equals(actualBlockId)) return true;

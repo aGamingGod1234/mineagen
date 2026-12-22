@@ -60,8 +60,6 @@ public final class VoiceDirectorSavedData extends SavedData {
 				settings.speed(), settings.tone(), settings.explicitSpeed());
 	}
 
-	public Map<String, VoiceProfile> profiles() { return Map.copyOf(profiles); }
-
 	public void putProfile(AgentId agentId, VoiceProfile profile) {
 		Objects.requireNonNull(agentId, "agentId must not be null");
 		Objects.requireNonNull(profile, "profile must not be null");

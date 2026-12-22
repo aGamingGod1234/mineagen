@@ -40,10 +40,6 @@ public final class StartupWorldProvenance {
 		return observed;
 	}
 
-	static void observe(Observation observation) {
-		observed = observation;
-	}
-
 	/** Fresh only if the early observation names this world and found no state, and only Main's new-world files appeared. */
 	public static AgentInterventionAudit.World decide(Observation early, Path root, java.util.List<String> filesNow, boolean initialized) {
 		if (early == null || !early.dir().equals(root)) return AgentInterventionAudit.World.UNKNOWN;

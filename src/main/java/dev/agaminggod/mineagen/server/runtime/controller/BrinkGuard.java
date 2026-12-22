@@ -706,11 +706,6 @@ public final class BrinkGuard {
 		return unsupportedAt(player, player.getBoundingBox().move(dx, 0.0D, dz));
 	}
 
-	/** The body's box shifted at most {@link #BRACE_REACH} any way (over open footing) would hang over a lethal column. */
-	static boolean nearLethal(ServerPlayer player, WalkabilityView world) {
-		return nearLethal(player, world, false, false);
-	}
-
 	private static boolean nearLethal(ServerPlayer player, WalkabilityView world, boolean keepLevel, boolean brace) {
 		AABB box = player.getBoundingBox();
 		Memory memory = MEMORY.get(player);
@@ -844,12 +839,6 @@ public final class BrinkGuard {
 
 	/** {@link Fall#below} of a drop whose bottom nobody has seen (lethal for no one, but no place to be shoved). */
 	static final String UNKNOWN = "unknown";
-
-	/** A drop from {@code box} the player knows kills: {@link #fall} other than unknown. */
-	static boolean lethal(ServerPlayer player, WalkabilityView world, AABB box) {
-		Fall fall = fall(player, world, box);
-		return fall != null && !fall.unknown();
-	}
 
 	/**
 	 * What a body dropping straight from {@code box} dies of (lava or fire, the void, a killing fall); null if survivable,

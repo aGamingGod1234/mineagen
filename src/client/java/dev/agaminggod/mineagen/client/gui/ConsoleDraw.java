@@ -147,10 +147,6 @@ public final class ConsoleDraw {
 		else surface(graphics, x + offset, y + offset, dot, dot, RADIUS_SMALL, mark.color());
 	}
 
-	public static void strong(GuiGraphicsExtractor graphics, Font font, String text, int x, int y, int color) {
-		graphics.text(font, ConsoleText.strong(text), x, y, color, false);
-	}
-
 	public static void scaledText(GuiGraphicsExtractor graphics, Font font, Component text, float x, float y, float size, int color) {
 		graphics.pose().pushMatrix();
 		graphics.pose().translate(x, y);
@@ -187,13 +183,6 @@ public final class ConsoleDraw {
 	public static int withAlpha(int color, float alpha) {
 		int a = Math.round(((color >>> 24) & 0xFF) * Math.clamp(alpha, 0F, 1F));
 		return a << 24 | (color & 0xFFFFFF);
-	}
-
-	private static void shape(GuiGraphicsExtractor graphics, String kind, int radius, int x, int y, int width, int height, int color) {
-		int scale = guiScale();
-		int set = Math.min(scale, MAX_SHAPE_SCALE);
-		Identifier id = Identifier.fromNamespaceAndPath("mineagen", "console/" + kind + "_r" + radius + "_s" + set);
-		blitScaled(graphics, id, x, y, width, height, color, scale, set);
 	}
 
 	/** The pose undoes the GUI scale and the set's scale restores it, so a matching set maps one texel per pixel. */

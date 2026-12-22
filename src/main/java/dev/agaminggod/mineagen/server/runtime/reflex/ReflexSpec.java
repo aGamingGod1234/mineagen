@@ -271,15 +271,8 @@ public final class ReflexSpec {
 	}
 
 	public static final class InvalidRuleException extends IllegalArgumentException {
-		private final String code;
-
-		public InvalidRuleException(String code, String message) {
+		InvalidRuleException(String message) {
 			super(message);
-			this.code = code;
-		}
-
-		public String code() {
-			return code;
 		}
 	}
 
@@ -475,6 +468,6 @@ public final class ReflexSpec {
 	}
 
 	private static InvalidRuleException invalid(String message) {
-		return new InvalidRuleException("INVALID_REFLEX", message);
+		return new InvalidRuleException(message);
 	}
 }

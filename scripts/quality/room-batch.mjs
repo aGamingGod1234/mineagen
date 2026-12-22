@@ -16,6 +16,7 @@
 // --play-all plays every copy listed.
 // ROOMS.txt, one line per room (see parseCommands in lib/room-batch-core.mjs):
 //   @carve-hidden-lava BUILD_ONLY=carve-hidden-lava node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive
+// A line without FIXTURE_TICK_RATE plays at 60 where its fixture is known to play the same game (lib/play-rate.mjs).
 // The code is the commit REF (default HEAD) as git archive of the paths fixtures use (BUNDLE_PATHS in lib/boat-pool.mjs)
 // plus this checkout's coordinator/node_modules. A local file named by absolute path in a line (a private spots file)
 // is copied to every machine and the line points at the copy. Code, helper, jars and inputs travel as one bundle.
@@ -64,6 +65,7 @@ import { AI_ARM, SCRIPT_ARM, aiRoomCommands, findRefreshedSignIn, selectAiRooms 
 import { runBatch } from './lib/room-batch-run.mjs';
 import { DIFFERENT_AFTER, SAME_AFTER, settlesRooms } from './lib/settle.mjs';
 import { cardLine, cardWatch, interleaveCopies, roomCardProblems } from './lib/room-card.mjs';
+import { applyPlayRate } from './lib/play-rate.mjs';
 import { loadCard, planText } from './verdict.mjs';
 import { BUNDLE_PATHS, boatPool, buildBundle } from './lib/boat-pool.mjs';
 import { extraStartsWanted, warmBoatPool } from './lib/boat-warm.mjs';
@@ -151,6 +153,8 @@ if (!Number.isInteger(startsPerMinute) || startsPerMinute < 1) fail('ROOM_BATCH_
 const extraStarts = extraStartsWanted(flags.extraStarts);
 commandsText ??= await readFile(flags.commands, 'utf8');
 const parsedRooms = parseCommands(commandsText, flags.arms.map(arm => arm.name));
+// The real model's rooms play at 20: its timeouts are wall time.
+const { sped: spedUp, uneven } = flags.player === undefined ? applyPlayRate(parsedRooms) : { sped: [], uneven: [] };
 const out = path.resolve(flags.out);
 // --card CARD.json --new ARM --old ARM: the batch plays under a test card (verdict.mjs). Copies play interleaved across
 // rooms (A.c1, B.c1, A.c2, ...), the verdict is judged as rooms come home, and once it is reached no room starts.
@@ -177,13 +181,15 @@ const rewrite = (value, layout) => layout.inputs[value] ?? value;
 
 const code = execFileSync('git', ['-C', root, 'rev-parse', flags.code ?? 'HEAD'], { encoding: 'utf8' }).trim();
 const sha256 = file => createHash('sha256').update(readFileSync(file)).digest('hex');
-const batch = { player: flags.player ?? 'script', name: flags.name ?? `room-batch-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`, pool: poolName, code, snapshot: windowsHosts ? null : snapshot, type: windowsHosts ? null : type, vms, roomTimeoutMs, warmPool, keepWorlds: flags.keepWorlds === true,
+const batch = { player: flags.player ?? 'script', name: flags.name ?? `room-batch-${new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '')}`, pool: poolName, code, snapshot: windowsHosts ? null : snapshot, type: windowsHosts ? null : type, vms, roomTimeoutMs, warmPool, playRate: Object.fromEntries(spedUp.map(room => [room, 60])), keepWorlds: flags.keepWorlds === true,
 	arms: flags.arms.map(arm => ({ name: arm.name, jar: path.basename(arm.jar), sha256: sha256(arm.jar) })), rooms: rooms.map(room => room.room), inputs: inputs.map(input => input.name),
 	card: card ? { file: path.basename(flags.card), newArm: card.newArm, oldArm: card.oldArm } : null };
 const where = windowsHosts ? `${vms} room slots on ${windowsHosts.length} Windows PCs` : `${vms} ${type} machines from ${snapshot ?? '(no snapshot)'}`;
 console.log(`${batch.name}: ${rooms.length} rooms x ${flags.arms.length} arms, ${where}, code ${code.slice(0, 8)}`);
 for (const pc of windowsHosts ?? []) if (pc.cutoffAt != null) console.log(pc.cutoffAt <= Date.now() ? `${pc.host}: inside its closed window ${pc.cutoff}, so it plays no room in this batch` : `${pc.host}: no room starts after ${new Date(pc.cutoffAt).toString().slice(0, 21)} (cutoff ${pc.cutoff}, in ${Math.round((pc.cutoffAt - Date.now()) / 60_000)} min); a room still playing there then is stopped and re-queued on another PC`);
 if (settle && rooms.length > new Set(rooms.map(room => repeatGroup(room.room))).size) console.log(`a room stops once its answer is clear: ${SAME_AFTER} valid copies the same on every arm, or ${DIFFERENT_AFTER} cleanly different (--play-all plays every copy)`);
+if (spedUp.length) console.log(`${spedUp.length} of ${rooms.length} rooms name no speed and play at 60 ticks per second: their fixture was shown to play the same game there (lib/play-rate.mjs); FIXTURE_TICK_RATE=20 in a line keeps it at 20`);
+if (uneven.length) console.log(`WARNING: ${uneven.join(', ')}: the arms play at different speeds (one line names FIXTURE_TICK_RATE and another does not, or names another)`);
 if (flags.dryRun) { for (const room of rooms) for (const line of room.lines) console.log(`  ${room.room} [${line.arm}] ${Object.entries(line.env).map(([k, v]) => `${k}=${v}`).join(' ')} node ${line.args.join(' ')}`); process.exit(0); }
 if (!windowsHosts && !snapshot && !machines.length) fail('--snapshot or ROOM_BATCH_SNAPSHOT names the saved image (make it with room-image.mjs)');
 const serverMods = [];
