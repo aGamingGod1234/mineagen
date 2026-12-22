@@ -276,22 +276,21 @@ public final class BlockObservationLazyVisibilityVerification {
 
 		Map<BlockPos, net.minecraft.world.level.block.state.BlockState> mutableStates = new HashMap<>();
 		BlockPos cachedPosition = new BlockPos(1, 0, 0);
-		List<BlockObservationOrdering.Candidate> cached = List.of(
-				new BlockObservationOrdering.Candidate(1, 0, 0, "minecraft:stone"));
+		BlockObservationOrdering.Candidate cached = new BlockObservationOrdering.Candidate(1, 0, 0, "minecraft:stone");
 		mutableStates.put(cachedPosition, Blocks.STONE.defaultBlockState());
 		assertEquals(
-				List.of(new BlockObservationOrdering.Candidate(1, 0, 0, "minecraft:stone")),
-				ServerObservationCollector.refreshCurrentBlockCandidates(cached, BlockPos.ZERO, mutableStates::get),
+				new BlockObservationOrdering.Candidate(1, 0, 0, "minecraft:stone"),
+				ServerObservationCollector.refreshCurrentBlockCandidate(cached, BlockPos.ZERO, mutableStates::get),
 				"cached candidates initially reflect the live block state");
 		mutableStates.put(cachedPosition, Blocks.DIRT.defaultBlockState());
 		assertEquals(
-				List.of(new BlockObservationOrdering.Candidate(1, 0, 0, "minecraft:dirt")),
-				ServerObservationCollector.refreshCurrentBlockCandidates(cached, BlockPos.ZERO, mutableStates::get),
+				new BlockObservationOrdering.Candidate(1, 0, 0, "minecraft:dirt"),
+				ServerObservationCollector.refreshCurrentBlockCandidate(cached, BlockPos.ZERO, mutableStates::get),
 				"cached candidates refresh their block ID after an in-window mutation");
 		mutableStates.put(cachedPosition, Blocks.AIR.defaultBlockState());
 		assertEquals(
-				List.of(),
-				ServerObservationCollector.refreshCurrentBlockCandidates(cached, BlockPos.ZERO, mutableStates::get),
+				null,
+				ServerObservationCollector.refreshCurrentBlockCandidate(cached, BlockPos.ZERO, mutableStates::get),
 				"cached candidates omit a block that became air");
 		assertions += 3;
 

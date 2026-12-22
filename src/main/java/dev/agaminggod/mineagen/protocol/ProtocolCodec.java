@@ -1,24 +1,11 @@
 package dev.agaminggod.mineagen.protocol;
 
-import com.google.gson.Gson;
-import com.google.gson.GsonBuilder;
 import com.google.gson.JsonElement;
-import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
-import com.google.gson.JsonParseException;
-import com.google.gson.JsonParser;
 import com.google.gson.JsonPrimitive;
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.InputStream;
-import java.io.OutputStream;
 import java.math.BigDecimal;
-import java.nio.ByteBuffer;
-import java.nio.charset.CharacterCodingException;
-import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.util.EnumMap;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -26,10 +13,6 @@ import java.util.UUID;
 
 public final class ProtocolCodec {
 	public static final int MAX_ACTION_ARGUMENT_BYTES = 32_768;
-	private static final String FIELD_PROTOCOL_VERSION = ProtocolConstants.FIELD_PROTOCOL_VERSION;
-	private static final String FIELD_COMMAND_ID = "commandId";
-	private static final String FIELD_TYPE = "type";
-	private static final String FIELD_ISSUED_AT_EPOCH_MS = "issuedAtEpochMs";
 	private static final String FIELD_X = "x";
 	private static final String FIELD_Y = "y";
 	private static final String FIELD_Z = "z";
@@ -92,238 +75,8 @@ public final class ProtocolCodec {
 	private static final String FIELD_BUTTON_ID = "buttonId";
 	private static final String FIELD_NAME = "name";
 
-	private static final List<String> ENVELOPE_FIELDS = List.of(
-			FIELD_PROTOCOL_VERSION,
-			FIELD_COMMAND_ID,
-			FIELD_TYPE,
-			FIELD_ISSUED_AT_EPOCH_MS
-	);
 	private static final List<String> BLOCK_FACES = List.of("down", "up", "north", "south", "west", "east");
 	private static final Map<ActionType, List<String>> ACTION_FIELDS = createActionFields();
-	private static final Gson GSON = new GsonBuilder().disableHtmlEscaping().create();
-	private static final ThreadLocal<byte[]> LINE_BUFFER = ThreadLocal.withInitial(() -> new byte[4096]);
-
-	public ActionCommand decodeCommand(String json) throws ProtocolException {
-		enforceLineLimit(json);
-		JsonObject commandObject = parseObject(json);
-		ActionType actionType = requireActionType(commandObject);
-		JsonObject arguments = validateActionArguments(
-				actionType,
-				copyActionArguments(commandObject, actionType)
-		);
-
-		validateProtocolVersion(commandObject);
-		String commandId = requireBoundedText(
-				commandObject,
-				FIELD_COMMAND_ID,
-				ProtocolConstants.MAX_COMMAND_ID_LENGTH,
-				false
-		);
-		long issuedAtEpochMs = requirePositiveLong(commandObject, FIELD_ISSUED_AT_EPOCH_MS);
-		validateKnownFields(commandObject, actionType);
-
-		return new ActionCommand(commandId, actionType, arguments, issuedAtEpochMs);
-	}
-
-	public String encode(Object value) throws ProtocolException {
-		String json = serialize(toVersionedJsonObject(value));
-		enforceLineLimit(json);
-		return json;
-	}
-
-	public JsonObject toVersionedJsonObject(Object value) throws ProtocolException {
-		if (value == null) {
-			throw invalidField("Protocol value must not be null");
-		}
-
-		return value instanceof ActionCommand command
-				? encodeCommand(command)
-				: ensureProtocolVersion(encodeObject(value));
-	}
-
-	public String readLine(InputStream input) throws IOException, ProtocolException {
-		if (input == null) {
-			throw invalidField("Input stream must not be null");
-		}
-		byte[] buf = LINE_BUFFER.get();
-		int size = 0;
-		boolean nonAscii = false;
-		while (true) {
-			int next = input.read();
-			if (next == -1) {
-				if (size == 0) return null;
-				throw new ProtocolException("INCOMPLETE_FRAME", "JSON line ended before a newline delimiter");
-			}
-			if (next == '\n') {
-				int length = size;
-				if (length > 0 && buf[length - 1] == '\r') length--;
-				if (!nonAscii) return new String(buf, 0, length, StandardCharsets.ISO_8859_1);
-				return decodeUtf8Line(buf, length);
-			}
-			if (size >= ProtocolConstants.MAX_LINE_BYTES) {
-				throw new ProtocolException(
-						ProtocolConstants.ERROR_LINE_TOO_LARGE,
-						"JSON line exceeds maximum of " + ProtocolConstants.MAX_LINE_BYTES + " UTF-8 bytes"
-				);
-			}
-			if (size == buf.length) {
-				buf = java.util.Arrays.copyOf(buf, Math.min(ProtocolConstants.MAX_LINE_BYTES, buf.length << 1));
-				LINE_BUFFER.set(buf);
-			}
-			if (next >= 0x80) nonAscii = true;
-			buf[size++] = (byte) next;
-		}
-	}
-
-	public void writeLine(OutputStream output, String json) throws IOException, ProtocolException {
-		if (output == null) {
-			throw invalidField("Output stream must not be null");
-		}
-		enforceLineLimit(json);
-		output.write(json.getBytes(StandardCharsets.UTF_8));
-		output.write('\n');
-		output.flush();
-	}
-
-	private static String decodeUtf8Line(byte[] bytes, int length) throws ProtocolException {
-		try {
-			return StandardCharsets.UTF_8.newDecoder()
-					.onMalformedInput(CodingErrorAction.REPORT)
-					.onUnmappableCharacter(CodingErrorAction.REPORT)
-					.decode(ByteBuffer.wrap(bytes, 0, length))
-					.toString();
-		} catch (CharacterCodingException exception) {
-			throw new ProtocolException("INVALID_ENCODING", "JSON line must be valid UTF-8", exception);
-		}
-	}
-
-	private static JsonObject ensureProtocolVersion(JsonObject encoded) throws ProtocolException {
-		if (encoded.has(FIELD_PROTOCOL_VERSION)) {
-			validateProtocolVersion(encoded);
-			return encoded;
-		}
-
-		JsonObject versioned = new JsonObject();
-		versioned.addProperty(FIELD_PROTOCOL_VERSION, ProtocolConstants.PROTOCOL_VERSION);
-		for (Map.Entry<String, JsonElement> entry : encoded.entrySet()) {
-			versioned.add(entry.getKey(), entry.getValue().deepCopy());
-		}
-		return versioned;
-	}
-
-	private static String serialize(JsonObject encoded) throws ProtocolException {
-		try {
-			return GSON.toJson(encoded);
-		} catch (RuntimeException exception) {
-			throw new ProtocolException(
-					ProtocolConstants.ERROR_ENCODING_FAILED,
-					"Could not encode protocol value as JSON: " + exception.getMessage(),
-					exception
-			);
-		}
-	}
-
-	private static JsonObject encodeCommand(ActionCommand command) throws ProtocolException {
-		JsonObject encoded = new JsonObject();
-		encoded.addProperty(FIELD_PROTOCOL_VERSION, ProtocolConstants.PROTOCOL_VERSION);
-		encoded.addProperty(FIELD_COMMAND_ID, command.commandId());
-		encoded.addProperty(FIELD_TYPE, command.type().wireName());
-		encoded.addProperty(FIELD_ISSUED_AT_EPOCH_MS, command.issuedAtEpochMs());
-
-		for (Map.Entry<String, JsonElement> entry : command.arguments().entrySet()) {
-			if (encoded.has(entry.getKey())) {
-				throw unknownField(entry.getKey(), command.type());
-			}
-			encoded.add(entry.getKey(), entry.getValue().deepCopy());
-		}
-
-		validateActionArguments(command.type(), command.arguments());
-		validateKnownFields(encoded, command.type());
-		return encoded;
-	}
-
-	private static JsonObject encodeObject(Object value) throws ProtocolException {
-		try {
-			JsonElement element = GSON.toJsonTree(value);
-			if (!element.isJsonObject()) {
-				throw invalidField("Encoded protocol value must be a JSON object");
-			}
-			return element.getAsJsonObject();
-		} catch (ProtocolException exception) {
-			throw exception;
-		} catch (RuntimeException exception) {
-			throw new ProtocolException(
-					ProtocolConstants.ERROR_ENCODING_FAILED,
-					"Could not encode protocol value as JSON: " + exception.getMessage(),
-					exception
-			);
-		}
-	}
-
-	private static JsonObject parseObject(String json) throws ProtocolException {
-		try {
-			JsonElement parsed = JsonParser.parseString(json);
-			if (!parsed.isJsonObject()) {
-				throw malformedJson("Command JSON must be an object", null);
-			}
-			return parsed.getAsJsonObject();
-		} catch (JsonParseException exception) {
-			throw malformedJson("Malformed JSON command: " + exception.getMessage(), exception);
-		}
-	}
-
-	private static void enforceLineLimit(String json) throws ProtocolException {
-		if (json == null) {
-			throw invalidField("Command JSON must not be null");
-		}
-		int len = json.length();
-		if (len * 3 <= ProtocolConstants.MAX_LINE_BYTES) return;
-		int byteLength = utf8ByteLength(json);
-		if (byteLength > ProtocolConstants.MAX_LINE_BYTES) {
-			throw new ProtocolException(
-					ProtocolConstants.ERROR_LINE_TOO_LARGE,
-					"Command line is " + byteLength + " UTF-8 bytes; maximum is "
-							+ ProtocolConstants.MAX_LINE_BYTES
-			);
-		}
-	}
-
-	private static int utf8ByteLength(String s) {
-		int len = s.length(), bytes = 0;
-		for (int i = 0; i < len; i++) {
-			char c = s.charAt(i);
-			if (c < 0x80) bytes++;
-			else if (c < 0x800) bytes += 2;
-			else if (Character.isHighSurrogate(c) && i + 1 < len && Character.isLowSurrogate(s.charAt(i + 1))) {
-				bytes += 4;
-				i++;
-			} else if (Character.isSurrogate(c)) bytes++;
-			else bytes += 3;
-		}
-		return bytes;
-	}
-
-	private static ActionType requireActionType(JsonObject command) throws ProtocolException {
-		String wireName = requireString(command, FIELD_TYPE);
-		if (isProtocolBlank(wireName)) {
-			throw invalidField("Field '" + FIELD_TYPE + "' must not be blank");
-		}
-		return ActionType.fromWireName(wireName)
-				.orElseThrow(() -> new ProtocolException(
-						ProtocolConstants.ERROR_UNKNOWN_ACTION,
-						"Unknown action type '" + wireName + "'"
-				));
-	}
-
-	private static void validateProtocolVersion(JsonObject command) throws ProtocolException {
-		long version = requireIntegralLong(command, FIELD_PROTOCOL_VERSION);
-		if (version != ProtocolConstants.PROTOCOL_VERSION) {
-			throw new ProtocolException(
-					ProtocolConstants.ERROR_UNSUPPORTED_VERSION,
-					"Unsupported protocolVersion " + version + "; expected " + ProtocolConstants.PROTOCOL_VERSION
-			);
-		}
-	}
 
 	public static JsonObject validateActionArguments(ActionType actionType, JsonObject arguments)
 			throws ProtocolException {
@@ -362,6 +115,7 @@ public final class ProtocolCodec {
 			}
 			case PICK_UP_ITEM -> {
 				requireBoundedText(arguments, FIELD_TARGET_SELECTOR, ProtocolConstants.MAX_TARGET_SELECTOR_LENGTH, false);
+				validateItemIds(arguments, "keep");
 				if (present(arguments, FIELD_TIMEOUT_MS)) requireDuration(arguments, FIELD_TIMEOUT_MS);
 			}
 			case DROP_ITEM -> validateDropItem(arguments);
@@ -370,6 +124,7 @@ public final class ProtocolCodec {
 			case MINE_VEIN -> {
 				validateCoordinates(arguments, true);
 				if (present(arguments, "maxBlocks")) requireIntegralRange(arguments, "maxBlocks", 1, 64);
+				validateItemIds(arguments, "keep");
 				requireDuration(arguments, FIELD_TIMEOUT_MS);
 			}
 			case BUILD_SHELTER -> {
@@ -467,16 +222,6 @@ public final class ProtocolCodec {
 			if (value != null) validatedArguments.add(field, value.deepCopy());
 		}
 		return validatedArguments;
-	}
-
-	private static JsonObject copyActionArguments(JsonObject command, ActionType actionType) {
-		JsonObject arguments = new JsonObject();
-		for (String field : ACTION_FIELDS.get(actionType)) {
-			if (command.has(field)) {
-				arguments.add(field, command.get(field).deepCopy());
-			}
-		}
-		return arguments;
 	}
 
 	private static void validateMoveTo(JsonObject command) throws ProtocolException {
@@ -625,12 +370,16 @@ public final class ProtocolCodec {
 				throw invalidField("throughCaves must be false, true or small");
 		}
 		if (present(command, "sealFluids")) requireBoolean(command, "sealFluids");
-		if (present(command, "discard")) {
-			var values = command.get("discard");
-			if (!values.isJsonArray() || values.getAsJsonArray().size() > 36) throw invalidField("discard must be at most 36 item ids");
-			for (var value : values.getAsJsonArray()) {
-				JsonObject item = new JsonObject(); item.add("itemId", value); requireIdentifier(item, "itemId");
-			}
+		validateItemIds(command, "discard");
+		validateItemIds(command, "keep");
+	}
+
+	private static void validateItemIds(JsonObject command, String field) throws ProtocolException {
+		if (!present(command, field)) return;
+		var values = command.get(field);
+		if (!values.isJsonArray() || values.getAsJsonArray().size() > 36) throw invalidField(field + " must be at most 36 item ids");
+		for (var value : values.getAsJsonArray()) {
+			JsonObject item = new JsonObject(); item.add("itemId", value); requireIdentifier(item, "itemId");
 		}
 	}
 
@@ -973,14 +722,6 @@ public final class ProtocolCodec {
 		return duration;
 	}
 
-	private static long requirePositiveLong(JsonObject object, String field) throws ProtocolException {
-		long value = requireIntegralLong(object, field);
-		if (value <= 0L) {
-			throw outOfRange(field, "a positive integer");
-		}
-		return value;
-	}
-
 	private static long requireIntegralLong(JsonObject object, String field) throws ProtocolException {
 		JsonPrimitive primitive = requireNumber(object, field);
 		try {
@@ -1136,16 +877,6 @@ public final class ProtocolCodec {
 		return object.get(field);
 	}
 
-	private static void validateKnownFields(JsonObject command, ActionType actionType) throws ProtocolException {
-		Set<String> allowedFields = new HashSet<>(ENVELOPE_FIELDS);
-		allowedFields.addAll(ACTION_FIELDS.get(actionType));
-		for (String field : command.keySet()) {
-			if (!allowedFields.contains(field)) {
-				throw unknownField(field, actionType);
-			}
-		}
-	}
-
 	private static void validateKnownArgumentFields(JsonObject arguments, ActionType actionType)
 			throws ProtocolException {
 		List<String> allowedFields = ACTION_FIELDS.get(actionType);
@@ -1174,10 +905,6 @@ public final class ProtocolCodec {
 		);
 	}
 
-	private static ProtocolException malformedJson(String message, Throwable cause) {
-		return new ProtocolException(ProtocolConstants.ERROR_MALFORMED_JSON, message, cause);
-	}
-
 	private static Map<ActionType, List<String>> createActionFields() {
 		Map<ActionType, List<String>> fields = new EnumMap<>(ActionType.class);
 		fields.put(ActionType.MOVE_TO, List.of(FIELD_X, FIELD_Y, FIELD_Z, FIELD_TOLERANCE, FIELD_SPRINT));
@@ -1197,7 +924,7 @@ public final class ProtocolCodec {
 		fields.put(ActionType.CHAT, List.of(FIELD_MESSAGE, FIELD_AUDIENCE, FIELD_RECIPIENT_ID));
 		fields.put(ActionType.WAIT, List.of(FIELD_DURATION_MS));
 		fields.put(ActionType.SET_DOOR, List.of(FIELD_X, FIELD_Y, FIELD_Z, FIELD_OPEN));
-		fields.put(ActionType.PICK_UP_ITEM, List.of(FIELD_TARGET_SELECTOR, FIELD_TIMEOUT_MS));
+		fields.put(ActionType.PICK_UP_ITEM, List.of(FIELD_TARGET_SELECTOR, "keep", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.DROP_ITEM, List.of(FIELD_SLOT, FIELD_COUNT));
 		fields.put(ActionType.NAVIGATE_TO, List.of(
 				FIELD_X, FIELD_Y, FIELD_Z, FIELD_TOLERANCE, FIELD_SPRINT, FIELD_TIMEOUT_MS
@@ -1208,10 +935,10 @@ public final class ProtocolCodec {
 		fields.put(ActionType.ESCAPE, List.of(FIELD_TIMEOUT_MS));
 		fields.put(ActionType.BUILD, List.of("structure", FIELD_X, FIELD_Y, FIELD_Z, FIELD_ITEM_ID, "size", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.BUILD_SHELTER, List.of(FIELD_X, FIELD_Y, FIELD_Z, "opening", FIELD_ITEM_ID, "roof", FIELD_TIMEOUT_MS));
-		fields.put(ActionType.MINE_VEIN, List.of(FIELD_X, FIELD_Y, FIELD_Z, "maxBlocks", FIELD_TIMEOUT_MS));
-		fields.put(ActionType.DIG_TO, List.of("pattern", FIELD_Y, FIELD_X, FIELD_Z, "heading", "maxBlocks", "throughCaves", "discard", "sealFluids", "maxShaftY", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", FIELD_TIMEOUT_MS));
+		fields.put(ActionType.MINE_VEIN, List.of(FIELD_X, FIELD_Y, FIELD_Z, "maxBlocks", "keep", FIELD_TIMEOUT_MS));
+		fields.put(ActionType.DIG_TO, List.of("pattern", FIELD_Y, FIELD_X, FIELD_Z, "heading", "maxBlocks", "throughCaves", "discard", "keep", "sealFluids", "maxShaftY", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.TRAVEL_TO, List.of(
-				FIELD_X, FIELD_Y, FIELD_Z, FIELD_YAW, FIELD_DISTANCE, FIELD_TOLERANCE, "build", "throughCaves", "discard", "sealFluids", "retrace", "dimension", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", "minHealth", "fightThrough", FIELD_TIMEOUT_MS
+				FIELD_X, FIELD_Y, FIELD_Z, FIELD_YAW, FIELD_DISTANCE, FIELD_TOLERANCE, "build", "throughCaves", "discard", "keep", "sealFluids", "retrace", "dimension", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", "minHealth", "fightThrough", FIELD_TIMEOUT_MS
 		));
 		fields.put(ActionType.FIGHT_TARGET, List.of(
 				FIELD_TARGET_ID, FIELD_DESIRED_RANGE, FIELD_FLEE_AT_HEALTH, FIELD_CONTINUE_WITH_ATTACKERS, FIELD_TARGET_POLICY, FIELD_INCLUDE_PLAYERS, FIELD_PURSUE, FIELD_SNEAK, "shield", "collect", "untilItem", "untilCount", "roof", FIELD_TIMEOUT_MS

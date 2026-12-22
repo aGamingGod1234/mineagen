@@ -86,10 +86,6 @@ test('danger line leads the wake and the raw side glance is not repeated in the 
 	assert.equal(payload.observation.player.edges, undefined);
 	const keys = Object.keys(payload);
 	assert.ok(keys.indexOf('danger') < keys.indexOf('observation'));
-	const planning = buildNativeEventInput(record(), { event: 'program_planning_due', trigger: 'program_planning_due', observation, goalNow: 'x 0/2' });
-	const planned = JSON.parse(planning.slice(planning.indexOf('\n') + 1));
-	assert.equal(planned.danger, undefined);
-	assert.equal(planned.goalNow, undefined);
 });
 
 test('lava heard nearby wakes the model once as lava_heard; far lava and a hit from behind keep their own wakes', () => {

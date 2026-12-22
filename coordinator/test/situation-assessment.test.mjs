@@ -123,13 +123,6 @@ test('a new goal revision starts clean: an undelivered assessment of the old goa
 	} finally { await run.coordinator.stop(); }
 });
 
-test('a planning advisory never carries the assessment, so it cannot consume it', () => {
-	const input = buildNativeEventInput({ currentGoal: 'g', goalRevision: 1 }, { event: 'program_planning_due', newContext: true, programId: 'p', planningLeadMs: 5000,
-		status: { state: 'RUNNING', programVersion: 1 }, observation: { world: world(NETHER), player: { health: 20 }, inventory: { items: [] } } });
-	assert.notEqual(instructionOf({ input }), compactEventInstruction(NEW_CONTEXT_EVENT_INSTRUCTION));
-	assert.equal(Object.hasOwn(wake({ input }), 'situation'), false);
-});
-
 test('a same-dimension death whose respawn arrives as a new revision still re-reads the situation once', async () => {
 	const { run, planner, rows } = await coordinator();
 	try {

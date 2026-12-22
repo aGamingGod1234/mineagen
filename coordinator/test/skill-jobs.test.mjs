@@ -176,7 +176,7 @@ test('while a job runs: reads and chat pass, other body orders are refused, canc
 			assert.equal(h.jobs.gate({ tool }, RECORD), null, tool.kind);
 		}
 		for (const tool of [{ kind: 'action', actionType: 'travel_to' }, { kind: 'start_action', actionType: 'mine_vein' }, { kind: 'obtain' }, { kind: 'action', actionType: 'wait' },
-			{ kind: 'run_program' }, { kind: 'observe', step: { verb: 'look' } }]) {
+			{ kind: 'observe', step: { verb: 'look' } }]) {
 			assert.throws(() => h.jobs.gate({ tool }, RECORD), (error) => error.code === 'NATIVE_ACTION_IN_PROGRESS' && error.message.includes(receipt.jobId), JSON.stringify(tool));
 		}
 		// cancelAction with the job's id: the job is stopped, its leg cancelled, and the call answers with the job's result.
@@ -464,7 +464,7 @@ test('mob stops: a hostile near, a mob\'s hit and a blaze; not a fall or lava', 
 	assert.equal(mobStop('LAVA_AHEAD', 'a mob'), false);
 });
 
-test('job wakes are protected and show the job, as a program\'s end is', () => {
+test('job wakes are protected and show the job', () => {
 	const job = { jobId: 'job-1', verb: 'obtain', target: { item: 'oak_log', count: 2 }, state: 'SUCCEEDED', result: { state: 'SUCCEEDED', reasonCode: 'OBTAINED' } };
 	assert.equal(protectedNativeWake({ priority: 'ordinary', nativeEvent: { event: JOB_ENDED_EVENT, trigger: JOB_ENDED_EVENT } }), true);
 	assert.equal(protectedNativeWake({ priority: 'ordinary', nativeEvent: { event: JOB_NIGHT_EVENT, trigger: JOB_NIGHT_EVENT } }), true);

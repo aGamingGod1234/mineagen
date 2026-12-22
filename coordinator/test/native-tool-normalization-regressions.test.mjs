@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { MAX_CHAT_LENGTH, MAX_DURATION_MS } from '../src/constants.mjs';
-import { MINECRAFT_DYNAMIC_TOOLS, minecraftCapabilities, normalizeMinecraftToolCall, toolAdjustments } from '../src/native-minecraft-tools.mjs';
+import { MINECRAFT_DYNAMIC_TOOLS, minecraftCapabilities, normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { validateAction } from '../src/schema.mjs';
 
 const recipientId = '550e8400-e29b-41d4-a716-446655440000';
@@ -124,65 +124,4 @@ test('mine vein:true runs mine_vein with only its own fields', () => {
 	assert.doesNotThrow(() => validateAction({ type: 'mine_vein', ...at, timeoutMs: 1_000 }));
 	assert.throws(() => validateAction({ type: 'mine_vein', ...at, maxBlocks: 1.5, timeoutMs: 1_000 }));
 	assert.throws(() => validateAction({ type: 'mine_vein', x: 1, y: 64, timeoutMs: 1_000 }));
-});
-
-test('template tuning at either mistaken boundary is repaired once and conflicts identify the legal call', () => {
-	for (const args of [
-		{ standing: { template: 'survival', fightAtHealth: 12 } },
-		{ standing: { template: 'survival' }, fightAtHealth: 12 },
-	]) {
-		const tool = normalizeMinecraftToolCall('runProgram', args);
-		assert.equal(tool.parameters.fightAtHealth, 12);
-		assert.match(JSON.stringify(toolAdjustments(tool)), /moved to parameters.fightAtHealth/);
-		assert.deepEqual(args.parameters, undefined, 'caller arguments were not mutated');
-	}
-	assert.throws(() => normalizeMinecraftToolCall('runProgram', { standing: { template: 'survival', fightAtHealth: 12 }, parameters: { fightAtHealth: 5 } }), /Conflicting.*runProgram.*parameters/);
-	assert.throws(() => normalizeMinecraftToolCall('runProgram', { standing: { template: 'survival' }, parameters: { wrong: true } }), /runProgram.*parameters.*fightAtHealth.*unknown parameters.wrong/);
-});
-
-test('template parameters merge unambiguous standing fields with root parameters regardless of position key order', () => {
-	const args = { standing: { template: 'survival', threats: false, escape: { z: 3, y: 64, x: 1 } },
-		parameters: { threats: false, fallDepth: 6, escape: { x: 1, y: 64, z: 3 } } };
-	const before = structuredClone(args);
-	const normalized = normalizeMinecraftToolCall('runProgram', args);
-	assert.equal(normalized.parameters.threats, false);
-	assert.equal(normalized.parameters.fallDepth, 6);
-	assert.deepEqual({ ...normalized.parameters.escape }, { x: 1, y: 64, z: 3 });
-	assert.deepEqual(args, before);
-	assert.match(toolAdjustments(normalized)['standing.escape'], /moved to parameters.escape/);
-	assert.throws(() => normalizeMinecraftToolCall('runProgram', { ...args,
-		parameters: { ...args.parameters, escape: { x: 2, y: 64, z: 3 } },
-	}), /Conflicting standing.escape/);
-});
-
-test('survival accepts the action spelling fleeAtHealth as its shared fight threshold without guessing conflicts', () => {
-	for (const args of [
-		{ standing: { template: 'survival', fleeAtHealth: 12 } },
-		{ standing: { template: 'survival' }, parameters: { fleeAtHealth: 12 } },
-		{ standing: { template: 'survival', fleeAtHealth: 12 }, parameters: { fightAtHealth: 12, fleeAtHealth: 12 } },
-	]) {
-		const before = structuredClone(args);
-		const normalized = normalizeMinecraftToolCall('runProgram', args);
-		assert.equal(normalized.parameters.fightAtHealth, 12);
-		assert.equal(normalized.parameters.fleeAtHealth, undefined);
-		assert.match(JSON.stringify(toolAdjustments(normalized)), /parameters.fightAtHealth.*engage\/bailout threshold/);
-		assert.deepEqual(args, before);
-	}
-	for (const args of [
-		{ standing: { template: 'survival', fleeAtHealth: 12 }, parameters: { fightAtHealth: 8 } },
-		{ standing: { template: 'survival' }, parameters: { fleeAtHealth: 12, fightAtHealth: 8 } },
-		{ standing: { template: 'survival', fightAtHealth: 8 }, parameters: { fleeAtHealth: 12 } },
-	]) assert.throws(() => normalizeMinecraftToolCall('runProgram', args), /Conflicting/);
-	for (const fleeAtHealth of [null, false, 0, 21]) assert.throws(() => normalizeMinecraftToolCall('runProgram', {
-		standing: { template: 'survival', fleeAtHealth },
-	}), /parameters.fightAtHealth/);
-});
-
-test('oversized run and queued program deadlines clamp with notes, including expected duration', () => {
-	for (const name of ['runProgram', 'queueProgram']) {
-		const tool = normalizeMinecraftToolCall(name, { source: 'await player.wait(1);', timeoutMs: 800_000, expectedDurationMs: 700_000, ...(name === 'queueProgram' ? { afterProgramId: 'p', goalRevision: 1, programVersion: 1, precondition: 'true' } : {}) });
-		assert.equal(tool.timeoutMs, 600_000); assert.equal(tool.expectedDurationMs, 600_000);
-		assert.match(toolAdjustments(tool).timeoutMs, /max, asked 800000/);
-		assert.match(toolAdjustments(tool).expectedDurationMs, /max, asked 700000/);
-	}
 });

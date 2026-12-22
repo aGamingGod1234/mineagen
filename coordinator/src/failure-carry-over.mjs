@@ -19,7 +19,7 @@ export function correlateFailureEvent(value, source = value) {
 // Distinct explanations delivered during the active turn survive even when a newer steer omits them.
 export class FailureCarryOver {
 	#receipts = new Map();
-	/** Walk only supported result envelopes, including sequences and completed program runs. */
+	/** Walk only supported result envelopes, including sequences. */
 	noteEnvelope(value, identity, seen = new Set()) {
 		if (value === null || typeof value !== 'object' || seen.has(value)) return;
 		seen.add(value);
@@ -30,8 +30,8 @@ export class FailureCarryOver {
 				this.noteEnvelope(entry, typeof entry?.actionId === 'string' ? `action:${entry.actionId}` : undefined, seen);
 			}
 		}
-		for (const key of ['result', 'lastResult', 'observation', 'postAction', 'program', 'status', 'replacedAction', 'current']) {
-			this.noteEnvelope(data(key), key === 'result' && typeof value.programId === 'string' ? `program:${value.programId}` : undefined, seen);
+		for (const key of ['result', 'lastResult', 'observation', 'postAction', 'status', 'replacedAction', 'current']) {
+			this.noteEnvelope(data(key), undefined, seen);
 		}
 	}
 	beginTurn() {
@@ -47,7 +47,7 @@ export class FailureCarryOver {
 		}
 		if (!FAILURE_STATES.has(value.state) || (!value.failure && !value.message && identity === undefined)) return;
 		if (failureCode(value.reasonCode)?.[0] === 'ok') return;
-		// Bare identified program/action reasons are facts, not missing explanations to invent.
+		// Bare identified action reasons are facts, not missing explanations to invent.
 		if (value.failure || value.message) value = presentFailures(value);
 		const receipt = Object.fromEntries(FIELDS.filter(key => value[key] !== undefined).map(key => [key, structuredClone(value[key])]));
 		// Compact wakes can omit actionId. Type/code are not identity: two targets can fail alike.
@@ -60,8 +60,8 @@ export class FailureCarryOver {
 	}
 	lines(visible = []) {
 		visible = visible.map(value => presentFailures(value));
-		return [...this.#receipts.entries()].filter(([identity, receipt]) => !visible.some(value => containsReceipt(value, receipt, identity)))
-			.map(([identity, receipt]) => `Earlier failure receipt${typeof identity === 'string' && identity.startsWith('program:') ? ` (${identity})` : ''}: ${JSON.stringify(receipt)}`);
+		return [...this.#receipts.values()].filter(receipt => !visible.some(value => containsReceipt(value, receipt)))
+			.map(receipt => `Earlier failure receipt: ${JSON.stringify(receipt)}`);
 	}
 }
 
@@ -94,10 +94,8 @@ export function shareVisibleFailureFields(result, visible) {
 	return { value: copy, shared };
 }
 
-function containsReceipt(value, receipt, identity) {
+function containsReceipt(value, receipt) {
 	if (value === null || typeof value !== 'object') return false;
-	if (typeof identity === 'string' && identity.startsWith('program:')) {
-		if (value.programId === identity.slice('program:'.length) && containsReceipt(value.result, receipt)) return true;
-	} else if (Object.entries(receipt).every(([key, field]) => isDeepStrictEqual(value[key], field))) return true;
-	return Object.values(value).some(child => containsReceipt(child, receipt, identity));
+	if (Object.entries(receipt).every(([key, field]) => isDeepStrictEqual(value[key], field))) return true;
+	return Object.values(value).some(child => containsReceipt(child, receipt));
 }

@@ -13,8 +13,7 @@ const fixture = JSON.parse(fs.readFileSync(privateInputUrl('coordinator/test/fix
 const cases = fixture.cases;
 const byId = suffix => cases.find(c => c.id === `deaths-${suffix}`);
 const header = (player, trigger = 'damage') => buildNativeEventInput({ agentId: 'death-test', goalRevision: 1, currentGoal: 'Beat the game' }, {
-	event: 'program_attention', trigger: 'program_attention', programId: 'p',
-	status: { state: 'RUNNING', engineState: 'SUSPENDED', decision: { decisionId: 'p:1', trigger, priority: 'urgent' } },
+	event: 'observation', trigger, priority: 'urgent',
 	observation: { player, inventory: { items: [] }, blocks: [], entities: [] },
 }).split('\n')[0];
 
@@ -51,20 +50,19 @@ test('recorded raw traversal and falling gravel retain the actual cause evidence
 test('active suffocation overrides generic damage and full-food recovery across health levels', () => {
 	for (const health of [20, 19, 7, 1]) {
 		const line = header({ health, foodLevel: 20, suffocating: true });
-		assert.match(line, /Break the observed block.*cancelProgram/);
+		assert.match(line, /Break the observed block/);
 		assert.doesNotMatch(line, /^danger\. Reply/);
 	}
 	assert.doesNotMatch(header({ health: 20, suffocating: false }), /suffocating inside/);
 });
 
-test('an imminent creeper overrides a pending melee decision even when another mob ranks first', () => {
+test('an imminent creeper is named even when another mob ranks first', () => {
 	for (const signal of ['imminent', 'creeper_close', 'swelling']) {
 		const line = header({ health: 15, threats: [
 			{ uuid: 'skeleton', type: 'minecraft:skeleton', targeting: true },
 			{ uuid: 'creeper', type: 'minecraft:creeper', distance: 4.9, signals: [signal], swelling: signal === 'swelling' },
 		] }, 'threat');
 		assert.match(line, /creeper creeper 4.9m.*flee_from now.*during a fight/);
-		assert.match(line, /Respond to the pending program decision after/);
 	}
 });
 

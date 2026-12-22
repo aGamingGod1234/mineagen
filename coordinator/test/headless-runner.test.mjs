@@ -14,7 +14,6 @@ const scenario = (overrides = {}) => normalizeHeadlessScenario({
 		{ type: 'lifecycle', state: 'COMPLETED' },
 		{ type: 'chat', message: 'HEADLESS_PASS' },
 		{ type: 'action', actionType: 'move', args: { x: 1 }, resultState: 'SUCCEEDED' },
-		{ type: 'program', event: 'program_finished', status: 'COMPLETED' },
 		{ type: 'rcon', command: 'data get entity @s Pos', match: '1.0' },
 	],
 	...overrides,
@@ -116,9 +115,7 @@ test('runs a real-provider scenario with exact RCON sequence and injected eviden
 			{ direction: 'inbound', envelope: { type: 'action_result', payload: { actionId: 'move-1', actionType: 'move', state: 'SUCCEEDED', reasonCode: 'DESTINATION_REACHED' } } },
 		])],
 		['coordinator.jsonl', jsonl([
-			{ event: 'program_step', actionType: 'chat', arguments: { message: 'HEADLESS_PASS' }, result: null },
-			{ event: 'program_step', actionType: 'chat', arguments: { message: 'HEADLESS_PASS' }, result: { state: 'SUCCEEDED', reasonCode: 'DONE' } },
-			{ event: 'program_finished', status: 'COMPLETED' },
+			{ event: 'chat', message: 'HEADLESS_PASS' },
 		])],
 		['server.log', 'agent chat: HEADLESS_PASS\n'],
 	]);
@@ -860,21 +857,19 @@ test('returns cleanup failure even when cleanup report writing also fails', asyn
 	assert.equal(report.status, 'FAILED');
 });
 
-test('evaluates exact chat, action arguments, program, lifecycle, and read-only RCON assertions', () => {
+test('evaluates exact chat, action arguments, lifecycle, and read-only RCON assertions', () => {
 	const result = evaluateHeadlessAssertions([
 		{ type: 'lifecycle', state: 'COMPLETED' },
 		{ type: 'chat', message: 'hello' },
 		{ type: 'action', actionType: 'place_block', args: { x: 2, face: 'up' }, resultState: 'SUCCEEDED' },
-		{ type: 'program', event: 'program_finished', status: 'COMPLETED' },
 		{ type: 'rcon', command: 'list', match: 'There are 1' },
 	], {
 		lifecycle: 'COMPLETED', chats: ['hello'],
 		actions: [{ actionType: 'place_block', arguments: { x: 2, face: 'up', extra: true }, result: { state: 'SUCCEEDED' } }],
-		program: [{ event: 'program_finished', status: 'COMPLETED' }],
 		rcon: [{ command: 'list', text: 'There are 1 of a max of 20 players online' }],
 	});
 	assert.equal(result.passed, true);
-	assert.equal(result.results.length, 5);
+	assert.equal(result.results.length, 4);
 });
 
 test('classifies timeout, terminal ERROR/DEAD, skipped profiles, assertion mismatch, and cleanup failure', async (t) => {
@@ -949,10 +944,7 @@ test('a chat action counts as delivered only when its joined result succeeded', 
 	for (const rows of [[command, result('FAILED')], [command, result('CANCELLED')], [command, result('RUNNING')], [command]]) {
 		assert.equal((await runChatEvidence({ protocol: rows })).report.classification, 'ASSERTION_MISMATCH', JSON.stringify(rows.at(-1)));
 	}
-	const step = (state) => ({ event: 'program_step', actionType: 'chat', arguments: { message: 'HEADLESS_PASS' }, result: state === null ? null : { state } });
-	for (const state of [null, 'FAILED']) assert.equal((await runChatEvidence({ coordinator: [step(state)] })).report.classification, 'ASSERTION_MISMATCH');
 	assert.equal((await runChatEvidence({ protocol: [command, result('SUCCEEDED')] })).report.classification, 'PASSED');
-	assert.equal((await runChatEvidence({ coordinator: [step('SUCCEEDED')] })).report.classification, 'PASSED');
 	assert.equal((await runChatEvidence({ coordinator: [{ event: 'chat', message: 'HEADLESS_PASS' }] })).report.classification, 'PASSED');
 });
 

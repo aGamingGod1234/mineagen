@@ -84,7 +84,7 @@ export function perchKillMath(observation, health) {
 	return parts.join(' ');
 }
 
-/** The wake's lead line; a program decision built from a later sample reads the dragon from that sample. */
+/** The wake's lead line. */
 export function dragonPerchLine(observation) {
 	const perch = perchedDragon(observation) ?? observation?.dragonPerch;
 	if (perch == null) return `Live Minecraft event: the ender dragon landed on the exit fountain and is not seen perched now. ${PERCH_FACTS}`;

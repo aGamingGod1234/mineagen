@@ -30,7 +30,7 @@ const STOP_CODES = new Map([['NEEDED_ORE_IN_REACH', 'ore_lead'], ['SEARCH_STALLE
 	['NIGHT', 'night'], ['FIND_NIGHT', 'night'], ['AGENT_DEAD', 'death']]);
 // A walk or dig that will not go on into water or lava is a route the model has to change, read as its lastResult.
 const ROUTE_CODES = new Set(['WATER_AHEAD', 'LAVA_AHEAD', 'TUNNEL_FLOODED']);
-const LIFECYCLE_CODES = new Set(['NATIVE_ACTION_CANCELLED', 'STALE_NATIVE_TOOL', 'NATIVE_PROGRAM_CANCELLED']);
+const LIFECYCLE_CODES = new Set(['NATIVE_ACTION_CANCELLED', 'STALE_NATIVE_TOOL']);
 const NEAR_BLOCKS = 12;
 const NEAR_Y = 8;
 // An action the body is still running (the tool runtime's running states).
@@ -40,8 +40,8 @@ const DEATH_REASONS = /^(?:goal_dead|goal_respawn|dead_registration_replaced)$/;
 /** Who stopped a step that ended with this result, or null when nothing else stopped it. */
 export function stoppedBy(result) {
 	if (result === null || typeof result !== 'object') return null;
-	// A reflex firing or a standing order taking the body names itself on the cancel it sends.
-	const canceller = typeof result.cancelledBy === 'string' ? /^(reflex|standing):/.exec(result.cancelledBy)?.[1] : undefined;
+	// A reflex firing that takes the body names itself on the cancel it sends.
+	const canceller = typeof result.cancelledBy === 'string' ? /^(reflex):/.exec(result.cancelledBy)?.[1] : undefined;
 	if (canceller !== undefined) return canceller;
 	const code = typeof result.reasonCode === 'string' ? result.reasonCode : null;
 	if (code !== null && ROUTE_CODES.has(code)) return null;
@@ -144,8 +144,8 @@ export class OrderLedger {
 		// A hand-back that put the order down names it, even with no code: not the ACTION_CANCELLED its action ended with.
 		const reasonCode = order.byCode !== undefined ? order.byCode : result?.reasonCode ?? error?.code ?? null;
 		// A cancel counts only when the step ended cancelled: one that failed or lost the race to another end left it running.
-		// A reflex or standing order that sent the cancel the step ended with names itself, ahead of an earlier cancel.
-		const named = result?.state === 'CANCELLED' && /^(?:reflex|standing):/.test(result.cancelledBy ?? '');
+		// A reflex that sent the cancel the step ended with names itself, ahead of an earlier cancel.
+		const named = result?.state === 'CANCELLED' && /^reflex:/.test(result.cancelledBy ?? '');
 		const stopper = order.by ?? (named ? null : result === null || result.state === 'CANCELLED' ? order.cancelBy : null);
 		let by;
 		if (result?.state === 'SUCCEEDED' || Number.isFinite(result?.held) && Number.isFinite(result?.asked) && result.held >= result.asked) by = null;

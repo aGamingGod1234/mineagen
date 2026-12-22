@@ -113,32 +113,6 @@ public record TransactionSnapshot(List<SlotState> slots) {
 		return new TransactionPostcondition.Verdict.Succeeded("Exact debit and credit confirmed");
 	}
 
-	public RollbackPlan rollbackPlan(TransactionSnapshot current, int sourceIndex, int destinationIndex) {
-		Objects.requireNonNull(current, "current must not be null");
-		Map<Integer, SlotState> beforeByIndex = byIndex();
-		Map<Integer, SlotState> currentByIndex = current.byIndex();
-		if (!beforeByIndex.keySet().equals(currentByIndex.keySet())) {
-			throw new IllegalStateException("slot set changed before rollback");
-		}
-		for (int index : beforeByIndex.keySet()) {
-			if (index != sourceIndex && index != destinationIndex
-					&& !beforeByIndex.get(index).equals(currentByIndex.get(index))) {
-				throw new IllegalStateException("unrelated slot changed before rollback");
-			}
-		}
-		SlotState sourceBefore = require(beforeByIndex, sourceIndex);
-		SlotState sourceCurrent = require(currentByIndex, sourceIndex);
-		SlotState destinationBefore = require(beforeByIndex, destinationIndex);
-		SlotState destinationCurrent = require(currentByIndex, destinationIndex);
-		int sourceCredit = sourceBefore.count() - sourceCurrent.count();
-		int destinationDebit = destinationCurrent.count() - destinationBefore.count();
-		if (sourceCredit < 0 || destinationDebit < 0 || destinationDebit > sourceCredit
-				|| !compatible(sourceBefore, sourceCurrent) || !compatible(sourceBefore, destinationCurrent)) {
-			throw new IllegalStateException("transaction state cannot be rolled back safely");
-		}
-		return new RollbackPlan(sourceIndex, destinationIndex, sourceCredit, destinationDebit, this);
-	}
-
 	private Map<Integer, SlotState> byIndex() {
 		HashMap<Integer, SlotState> result = new HashMap<>();
 		for (SlotState slot : slots) result.put(slot.index(), slot);
@@ -196,13 +170,6 @@ public record TransactionSnapshot(List<SlotState> slots) {
 				return failed("OWNERSHIP_LOST", "Transferred stacks are not fully owned by destination or escrow");
 			}
 			return new TransactionPostcondition.Verdict.Succeeded("Transfer ownership is conserved");
-		}
-
-		public int rollbackSourceCredit(int recoveredDestinationCount) {
-			if (recoveredDestinationCount < 0 || recoveredDestinationCount > destinationCredit) {
-				throw new IllegalArgumentException("recovered destination count is invalid");
-			}
-			return escrowCount + recoveredDestinationCount;
 		}
 	}
 
@@ -278,17 +245,6 @@ public record TransactionSnapshot(List<SlotState> slots) {
 
 		public void markPlacementAttempted() {
 			placementAttempted = true;
-		}
-
-		public TransactionPostcondition.Verdict verifyPlacement(List<OwnedStack> observedAfterPlacement) {
-			if (!placementAttempted) {
-				return failed("CRAFT_PLACEMENT_NOT_ATTEMPTED", "Recipe placement was not marked as attempted");
-			}
-			if (!ownedBeforePlacement.equals(aggregateOwned(observedAfterPlacement))) {
-				return failed("CRAFT_PLACEMENT_ACCOUNTING_FAILED",
-						"Recipe placement changed total inventory or crafting-grid ownership");
-			}
-			return new TransactionPostcondition.Verdict.Succeeded("Recipe placement ownership is conserved");
 		}
 
 		public boolean mayReportCleanFailure(List<OwnedStack> observedCurrentOwnership) {
@@ -406,26 +362,6 @@ public record TransactionSnapshot(List<SlotState> slots) {
 		public ItemIdentity {
 			Objects.requireNonNull(itemId, "itemId must not be null");
 			Objects.requireNonNull(fingerprint, "fingerprint must not be null");
-		}
-	}
-
-	public record RollbackPlan(
-			int sourceIndex,
-			int destinationIndex,
-			int sourceCredit,
-			int destinationDebit,
-			TransactionSnapshot target
-	) {
-		public TransactionSnapshot apply(TransactionSnapshot current) {
-			Map<Integer, SlotState> targetByIndex = target.byIndex();
-			ArrayList<SlotState> restored = new ArrayList<>(current.slots());
-			for (int index = 0; index < restored.size(); index++) {
-				int slotIndex = restored.get(index).index();
-				if (slotIndex == sourceIndex || slotIndex == destinationIndex) {
-					restored.set(index, targetByIndex.get(slotIndex));
-				}
-			}
-			return new TransactionSnapshot(restored);
 		}
 	}
 }

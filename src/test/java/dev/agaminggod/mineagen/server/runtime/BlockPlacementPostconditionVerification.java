@@ -46,6 +46,7 @@ public final class BlockPlacementPostconditionVerification {
 				),
 				"wrong requested facing is rejected"
 		);
+		DesiredBlockState oakLog = DesiredBlockState.parse(null, "minecraft:oak_log");
 		DesiredBlockState torch = DesiredBlockState.parse(null, "minecraft:torch");
 		assertEquals(
 				BlockPlacementPostcondition.Decision.SUCCEEDED,
@@ -86,33 +87,19 @@ public final class BlockPlacementPostconditionVerification {
 				BlockPlacementPostcondition.Decision.SUCCEEDED,
 				BlockPlacementPostcondition.evaluate(
 						"minecraft:air",
-						"minecraft:oak_log",
-						"minecraft:oak_log",
+						Blocks.OAK_LOG.defaultBlockState(),
+						oakLog,
 						true,
 						false
 				),
 				"expected placed block succeeds"
 		);
 		assertEquals(
-				BlockPlacementPostcondition.Decision.SUCCEEDED,
-				BlockPlacementPostcondition.evaluate(
-						"minecraft:air", "minecraft:oak_log", "minecraft:oak_log", false
-				),
-				"legacy block-id postcondition remains compatible"
-		);
-		assertEquals(
-				BlockPlacementPostcondition.Decision.CONFLICT,
-				BlockPlacementPostcondition.evaluate(
-						"minecraft:oak_log", "minecraft:oak_log", "minecraft:oak_log", false
-				),
-				"legacy block-id postcondition preserves occupied-target conflict"
-		);
-		assertEquals(
 				BlockPlacementPostcondition.Decision.WAITING,
 				BlockPlacementPostcondition.evaluate(
 						"minecraft:air",
-						"minecraft:air",
-						"minecraft:oak_log",
+						Blocks.AIR.defaultBlockState(),
+						oakLog,
 						false,
 						false
 				),
@@ -122,8 +109,8 @@ public final class BlockPlacementPostconditionVerification {
 				BlockPlacementPostcondition.Decision.CONFLICT,
 				BlockPlacementPostcondition.evaluate(
 						"minecraft:air",
-						"minecraft:stone",
-						"minecraft:oak_log",
+						Blocks.STONE.defaultBlockState(),
+						oakLog,
 						false,
 						false
 				),
@@ -133,8 +120,8 @@ public final class BlockPlacementPostconditionVerification {
 				BlockPlacementPostcondition.Decision.TIMED_OUT,
 				BlockPlacementPostcondition.evaluate(
 						"minecraft:air",
-						"minecraft:air",
-						"minecraft:oak_log",
+						Blocks.AIR.defaultBlockState(),
+						oakLog,
 						false,
 						true
 				),
@@ -144,8 +131,8 @@ public final class BlockPlacementPostconditionVerification {
 				BlockPlacementPostcondition.Decision.ALREADY_SATISFIED,
 				BlockPlacementPostcondition.evaluate(
 						"minecraft:oak_log",
-						"minecraft:oak_log",
-						"minecraft:oak_log",
+						Blocks.OAK_LOG.defaultBlockState(),
+						oakLog,
 						false,
 						false
 				),
@@ -155,8 +142,8 @@ public final class BlockPlacementPostconditionVerification {
 				BlockPlacementPostcondition.Decision.CONFLICT,
 				BlockPlacementPostcondition.evaluate(
 						"minecraft:air",
-						"minecraft:oak_log",
-						"minecraft:oak_log",
+						Blocks.OAK_LOG.defaultBlockState(),
+						oakLog,
 						false,
 						false
 				),
@@ -166,14 +153,14 @@ public final class BlockPlacementPostconditionVerification {
 				BlockPlacementPostcondition.Decision.CONFLICT,
 				BlockPlacementPostcondition.evaluate(
 						"minecraft:oak_log",
-						"minecraft:air",
-						"minecraft:oak_log",
+						Blocks.AIR.defaultBlockState(),
+						oakLog,
 						false,
 						false
 				),
 				"an already-satisfied target removed before confirmation is a conflict"
 		);
-		return 10;
+		return 8;
 	}
 
 }

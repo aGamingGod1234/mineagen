@@ -27,7 +27,6 @@ const ASSERTION_KEYS = {
 	lifecycle: new Set(['type', 'state']),
 	chat: new Set(['type', 'message']),
 	action: new Set(['type', 'actionType', 'args', 'resultState']),
-	program: new Set(['type', 'event', 'status']),
 	rcon: new Set(['type', 'command', 'match']),
 	audit: new Set(['type', 'autonomy']),
 };
@@ -77,9 +76,6 @@ function normalizeAssertion(value, index) {
 			result.args = structuredClone(value.args);
 			if (JSON.stringify(result.args).length > MAX_ASSERTION_ARGS) throw new RangeError(`${field}.args exceeds bounded length`);
 		}
-	} else if (type === 'program') {
-		result.event = text(value.event, `${field}.event`);
-		if (value.status !== undefined) result.status = text(value.status, `${field}.status`);
 	} else if (type === 'audit') {
 		// Only an unassisted run is a supported expectation; there is nothing to gain from asserting assistance.
 		if (value.autonomy !== 'autonomous') throw new TypeError(`${field}.autonomy must be autonomous`);
@@ -936,10 +932,6 @@ function evaluateAssertion(assertion, evidence, index) {
 			&& (assertion.args === undefined || objectSubset(assertion.args, entry.arguments ?? entry.args ?? {}))
 			&& (assertion.resultState === undefined || entry.result?.state === assertion.resultState));
 	}
-	else if (type === 'program') {
-		actual = evidence.program ?? [];
-		passed = actual.some((entry) => entry?.event === assertion.event && (assertion.status === undefined || entry.status === assertion.status));
-	}
 	else if (type === 'rcon') {
 		actual = (evidence.rcon ?? []).filter((entry) => entry.command === assertion.command).map((entry) => entry.text);
 		passed = actual.some((value) => value.includes(assertion.match));
@@ -968,14 +960,10 @@ function makeEvidence({ terminalState, protocolAudit, protocolRows = [], traceRo
 	const resultByActionId = new Map(normalizedRows
 			.filter((row) => row.type === 'action_result' && typeof row.payload?.actionId === 'string')
 			.map((row) => [row.payload.actionId, row.payload]));
-	const actions = [
-		...normalizedRows.filter((row) => row.type === 'action_command').map((row) => {
-			const action = row.payload ?? row;
-			return { ...action, result: resultByActionId.get(action.actionId) ?? null };
-		}),
-		...traceRows.filter((row) => row.event === 'program_step' && typeof row.actionType === 'string')
-			.map((row) => ({ actionType: row.actionType, arguments: row.arguments ?? {}, result: row.result ?? null })),
-	];
+	const actions = normalizedRows.filter((row) => row.type === 'action_command').map((row) => {
+		const action = row.payload ?? row;
+		return { ...action, result: resultByActionId.get(action.actionId) ?? null };
+	});
 	const chats = [...new Set([
 		...traceRows.filter((row) => row.event === 'chat').map((row) => row.message ?? row.text),
 		...normalizedRows.filter((row) => row.type === 'chat').map((row) => row.payload?.message ?? row.message),
@@ -983,9 +971,7 @@ function makeEvidence({ terminalState, protocolAudit, protocolRows = [], traceRo
 		...actions.filter((row) => row.actionType === 'chat' && row.result?.state === 'SUCCEEDED').map((row) => row.arguments?.message ?? row.args?.message),
 		...extractChatMarkers(serverLog),
 	].filter((value) => typeof value === 'string'))];
-	const program = traceRows.filter((row) => typeof row.event === 'string' && row.event.startsWith('program_'));
-	program.push(...normalizedRows.filter((row) => typeof row.type === 'string' && row.type.startsWith('program_')).map((row) => ({ event: row.type, ...(row.payload ?? {}) })));
-	return { lifecycle: terminalState, terminalState, chats, actions, program, rcon };
+	return { lifecycle: terminalState, terminalState, chats, actions, rcon };
 }
 
 async function collectHeadlessEvidence({ directory, readFile, tailReader, protocolAudit, providerTurnsPath, evidenceOffsets, protocolAuditOffset, assertions, terminalState, rconEvidence, readOnlyCommand, deadline, postRunDeadline = deadline, allowRconReads = true, now, startedAt, poll, scenario, generatedName, spawnPosition = null, waitForEvidence = true }) {
@@ -1426,8 +1412,7 @@ function createProtocolEvidenceCollector(scope) {
 					const command = pending.get(actionKey);
 					if (command && row.payload?.state === assertion.resultState) witnesses.set(key, [command, raw]);
 					pending.delete(actionKey);
-				} else if ((assertion.type === 'chat' && row.type === 'chat')
-					|| (assertion.type === 'program' && typeof row.type === 'string' && row.type.startsWith('program_'))) {
+				} else if (assertion.type === 'chat' && row.type === 'chat') {
 					if (evaluateHeadlessAssertions([assertion], makeEvidence({ protocolRows: [raw] })).passed) witnesses.set(key, [raw]);
 				}
 			}
@@ -1593,11 +1578,7 @@ function performanceMetrics(profile, fileEvidence, protocolAudit, agentId = null
 		const value = row.type === 'observation' ? row.payload?.metrics?.collectionMs ?? row.payload?.metrics?.observationMs : null;
 		return Number.isFinite(value) && value >= 0 ? [value] : [];
 	});
-	const authoritativeResult = actionResultObservationLatencies(rawRows);
-	const result = authoritativeResult.length > 0 ? authoritativeResult : (fileEvidence.traceRows ?? []).flatMap((row) => {
-		const value = row?.event === 'program_step' && row?.result !== null ? row?.timing?.bridgeSendToCompletionMs : null;
-		return Number.isFinite(value) && value >= 0 ? [value] : [];
-	});
+	const result = actionResultObservationLatencies(rawRows);
 	const usageRows = fileEvidence.usage ?? [];
 	const completeUsage = fileEvidence.coverage?.provider?.complete === true;
 	const usageCount = usageRows.reduce((sum, row) => sum + row.count, 0);

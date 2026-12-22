@@ -2,7 +2,6 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.client.navigation.*;
-import dev.agaminggod.mineagen.world.WorldMutationRevisions;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.Shapes;
@@ -21,7 +20,7 @@ public final class NavigationPreparationVerification {
 		verifyRegionSupport();
 		verifySharedExhaustion();
 		verifyCancellation();
-		return 19 + verifyPortalEntry() + verifyEndpointConvergence() + verifyFractionalPointSupport() + verifyLocalRevisionScopes()
+		return 19 + verifyPortalEntry() + verifyEndpointConvergence() + verifyFractionalPointSupport()
 				+ verifySubmergedEndpointsAndBreath();
 	}
 
@@ -140,30 +139,6 @@ public final class NavigationPreparationVerification {
 		check(!ServerNavigationController.approachableEndpoint(feet, destination, 0.2D, Double.NaN, destination),
 				"missing collision support remains rejected");
 		return 6;
-	}
-
-	private static int verifyLocalRevisionScopes() {
-		WorldMutationRevisions revisions = new WorldMutationRevisions();
-		MinecraftNavigationWorld.SampledRevisions local = new MinecraftNavigationWorld.SampledRevisions(
-				(center, radius) -> revisions.revision(center.getX(), center.getZ(), radius));
-		local.sample(128, 128);
-		long wide = revisions.revision(128, 128, 257);
-		revisions.recordMutation(240, 240);
-		check(local.isCurrent(), "distant same-region changes preserve local search facts");
-		check(revisions.revision(128, 128, 257) > wide, "wide perception still observes the distant change");
-		revisions.recordMutation(127, 127);
-		check(!local.isCurrent(), "neighboring collision reach invalidates across a chunk boundary");
-		MinecraftNavigationWorld.SampledRevisions negative = new MinecraftNavigationWorld.SampledRevisions(
-				(center, radius) -> revisions.revision(center.getX(), center.getZ(), radius));
-		negative.sample(-16, -16);
-		revisions.recordMutation(-17, -17);
-		check(!negative.isCurrent(), "negative chunk boundaries preserve collision invalidation");
-		MinecraftNavigationWorld.SampledRevisions evicted = new MinecraftNavigationWorld.SampledRevisions(
-				(center, radius) -> revisions.revision(center.getX(), center.getZ(), radius));
-		evicted.sample(0, 0);
-		for (int i = 1; i <= 300; i++) revisions.revision(i * 2048, 0, 0);
-		check(!evicted.isCurrent(), "eviction never revives stale local terrain");
-		return 5;
 	}
 
 	private static void verifyEndpointComposition() {

@@ -5,8 +5,8 @@ import { AgentRegistry } from '../src/agent-registry.mjs';
 import { decodeModelFacts, encodeNativeEventInput } from '../src/model-fact-encoding.mjs';
 import { FakePlanner, RecordingGoalSupervisor, eventually, start, resolveNativeSteerInput, factToWireObservation } from './fixtures/dynamic-main-fixture.mjs';
 
-// Decision boundaries the model did not cause: a program event reaching a turn still making tool calls rides on its
-// next tool result, and routine perception queued behind a turn that left a program running belongs to that program.
+// Decision boundaries the model did not cause: danger and player messages that reach a turn still making tool calls
+// ride on its next tool result.
 
 const CONFIG = { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } };
 const OVERWORLD = 'minecraft:overworld';
@@ -49,25 +49,14 @@ async function coordinator(during) {
 	return { run, planner, rows, steers, commands, endTurn };
 }
 
-const program = (policy, body) => ({ kind: 'run_program', background: true, timeoutMs: 30_000, source: `program.onUnhandledAttention("${policy}"); ${body}` });
-
-
-
-for (const order of [ ['failure','damage','success','dm','threat'], ['failure','success','dm','threat','damage'], ['dm','failure','threat','success','damage'] ]) for (const reject of [false,true]) {
+for (const order of [['damage','dm','threat'], ['dm','threat','damage'], ['threat','damage','dm']]) for (const reject of [false,true]) {
  test(`mixed events ${order.join('/')} rejected=${reject}`, async()=>{
-  let execute;
-  const {run,planner,rows,commands,endTurn}=await coordinator(async({call})=>{execute=call;await call('first',program('continue_and_notify','await player.wait(5);'));});
-  let deliver;const gate=new Promise(resolve=>{deliver=resolve;});let steering=false;let completed=0;
+  const {run,planner,rows,endTurn}=await coordinator(async()=>{});
+  let deliver;const gate=new Promise(resolve=>{deliver=resolve;});let steering=false;
   try {
    planner.steerNativeTurn=async request=>{steering=true;await gate;await resolveNativeSteerInput(request);if(reject)throw Object.assign(new Error('closing'),{code:'TURN_NOT_ACTIVE'});planner.delivered=request.input;};
-   await eventually(()=>commands().length===1);
    for(const name of order){
-    if(name==='failure'||name==='success'){
-     if(completed>0){await execute('second',program('continue_and_notify','await player.wait(5);'));await eventually(()=>commands().length===2);}
-     run.bridge.emit('action_result',{agentId:'agent-a',payload:{goalRevision:1,actionId:commands().at(-1).payload.actionId,state:name==='failure'?'FAILED':'SUCCEEDED',reasonCode:name==='failure'?'MIXED_ORIGINAL_FAILURE':'WAIT_DONE',actionType:'wait',eventSequence:run.bridge.latestSequences.get('agent-a')+1}});
-     completed++;
-     await eventually(()=>rows.filter(r=>r.event==='native_event_ready'&&r.eventName==='program_ended').length===completed);
-    }else if(name==='dm'){
+    if(name==='dm'){
      run.bridge.emit('conversation_event',{agentId:'agent-a',payload:{sequence:1,kind:'player_message',sourceId:'operator',recipientId:'agent-a',scope:'direct',text:'MIXED_OPERATOR_DM',goalRevision:1,observedAtEpochMs:4}});
     }else{
      const danger=observation(run.bridge.latestSequences.get('agent-a')+1,{changedFacts:[name==='damage'?'player.health':'threats.skeleton']});
@@ -89,8 +78,6 @@ for (const order of [ ['failure','damage','success','dm','threat'], ['failure','
    const payload=JSON.parse(input.slice(input.indexOf('\n')+1));
    const events=[payload,...(payload.mergedEvents??[])];
    for(const kind of ['damage','threat'])assert.ok(events.some(e=>e.trigger===kind),kind+' missing '+JSON.stringify({rootTrigger:payload.trigger,historicalTriggers:events.map(e=>e.trigger),threatFacts:events.map(e=>e.observation?.player?.threats).filter(v=>v?.length),interruption:nativeSteerInterruption({priority:'urgent',trigger:payload.trigger,nativeEvent:payload}),ready:rows.filter(r=>r.event==='native_event_ready').map(r=>({trigger:r.trigger,event:r.eventName}))}));
-   assert.match(input,/MIXED_ORIGINAL_FAILURE/);
-   assert.equal(payload.mergedEvents.filter(e=>e.event==='program_ended').length,2);
    assert.equal(input.split('MIXED_OPERATOR_DM').length-1,1);
    if(!reject)await endTurn();
   }finally{deliver();await run.coordinator.stop();}
@@ -142,3 +129,16 @@ for (const dmFirst of [true, false]) for (const reject of [false, true]) {
   } finally { deliver(); await run.coordinator.stop(); }
  });
 }
+
+test('routine perception queued in a turn that leaves the body idle still wakes the model', async () => {
+	let proceed;
+	const sampled = new Promise((resolve) => { proceed = resolve; });
+	const { run, planner, rows, endTurn } = await coordinator(async () => { await sampled; });
+	try {
+		run.bridge.emit('observation', observation(2, { changedFacts: ['entities'] }));
+		await eventually(() => rows.some(({ event, mode }) => event === 'native_event_ready' && mode === 'pending'));
+		proceed();
+		await endTurn();
+		await eventually(() => planner.requests.length === 2);
+	} finally { proceed(); await run.coordinator.stop(); }
+});

@@ -69,11 +69,8 @@ test('long repeated identifiers still use exact shared values', () => {
 
 for (const [name, patterns] of [
  ['takeTask', [/No task: adopt delivered operator words/, /request must match exactly; omitted uses latest/, /resume:true resumes paused work/, /requesterId selects operator/, /Minecraft starts, validates \(PENDING\), or refuses/, /success starts a task turn/]],
- ['programStatus', [/Program completion does not complete the goal/]],
  ['mine', [/instant-break grass\/flowers via vanilla attacks/, /reports it; solids fail/]],
- ['capabilities', [/program: read before writing ArenaScript/i, /Read each topic once/, /topic all is complete/, /no topic lists all/]],
- ['queueProgram', [/Queue one authored successor/, /Replaces pending successor/, /Only successful natural PROGRAM_EXHAUSTED/]],
- ['cancelQueuedProgram', [/exact pending successor/]],
+ ['capabilities', [/Read each topic once/, /topic all is complete/, /no topic lists all/]],
 ]) {
  test(`${name} description keeps its operational constraints explicit`, () => {
   const description = MINECRAFT_DYNAMIC_TOOLS.find(tool => tool.name === name).description;

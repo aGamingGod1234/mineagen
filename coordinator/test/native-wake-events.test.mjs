@@ -10,18 +10,15 @@ const parse = input => JSON.parse(input.slice(input.indexOf('\n') + 1));
 const wake = (trigger, sequence) => ({ goalRevision: 1, priority: 'urgent', trigger,
 	nativeEvent: { event: 'observation', trigger, eventSequence: sequence,
 		observation: { player: { health: 20 - sequence, lastAttacker: { type: `attacker-${sequence}` } }, world: { dimension: 'minecraft:overworld' } } } });
-const ended = (sequence, state = 'SUCCEEDED') => ({ goalRevision: 1, priority: 'ordinary', trigger: 'program_ended',
-	nativeEvent: { event: 'program_ended', programId: `program-${sequence}`, eventSequence: sequence,
-		result: { state, reasonCode: `result-${sequence}`, receipts: [{ actionId: `action-${sequence}`, state, reasonCode: `receipt-${sequence}` }] }, observation: { player: { health: 20 } } } });
+const ended = (sequence, state = 'SUCCEEDED') => ({ goalRevision: 1, priority: 'ordinary', trigger: 'skill_job_ended',
+	nativeEvent: { event: 'skill_job_ended', trigger: 'skill_job_ended', eventSequence: sequence,
+		job: { jobId: `job-${sequence}`, verb: 'obtain', target: { item: 'stick' }, state, result: { state, reasonCode: `result-${sequence}` } }, observation: { player: { health: 20 } } } });
 
 const protectedKinds = {
 	danger: sequence => ({ ...wake('threat', sequence), nativeEvent: { ...wake('threat', sequence).nativeEvent,
 		observation: { player: { health: 20, threats: [{ type: 'minecraft:skeleton', signals: ['ranged_aiming'] }] } } } }),
 	failure: sequence => ended(sequence, 'FAILED'),
 	operator: sequence => ({ ...wake('conversation', sequence), nativeEvent: { ...wake('conversation', sequence).nativeEvent, conversationOnly: true } }),
-	decision: sequence => ({ goalRevision: 1, priority: 'urgent', trigger: 'attention', nativeEvent: {
-		event: 'program_attention', eventSequence: sequence, programId: `p-${sequence}`,
-		status: { engineState: 'PAUSED', decision: { decisionId: `decision-${sequence}`, trigger: 'attention' } } } }),
 };
 for (const [firstKind, first] of Object.entries(protectedKinds)) for (const [secondKind, second] of Object.entries(protectedKinds)) {
 	test(`protected pair ${firstKind} then ${secondKind} retains both original envelopes`, () => {
@@ -30,7 +27,7 @@ for (const [firstKind, first] of Object.entries(protectedKinds)) for (const [sec
 		assert.equal(protectedNativeWake(merged), true);
 		assert.equal(merged.nativeEvent.mergedEvents.length, 2);
 		for (const original of [a, b]) assert.deepEqual(merged.nativeEvent.mergedEvents.find(event => event.eventSequence === original.nativeEvent.eventSequence),
-			{ ...original.nativeEvent, trigger: original.nativeEvent.trigger ?? original.nativeEvent.status?.decision?.trigger ?? original.trigger });
+			{ ...original.nativeEvent, trigger: original.nativeEvent.trigger ?? original.trigger });
 		if ([firstKind, secondKind].includes('danger')) {
 			assert.equal(merged.priority, 'urgent');
 			assert.equal(merged.trigger, 'threat');
@@ -50,17 +47,10 @@ for (const trigger of ['damage', 'threat', 'fire', 'lava', 'drowning', 'suffocat
 	});
 }
 
-test('a carried program decision does not hide the leading observation danger from a later DM', () => {
-	const merged = [protectedKinds.decision(1), protectedKinds.danger(2), protectedKinds.operator(3)].reduce(mergePlannerRequest, null);
-	assert.equal(merged.nativeEvent.trigger, 'threat');
-	assert.equal(merged.nativeEvent.mergedEvents.length, 3);
-	assert.equal(nativeSteerInterruption(merged), 'danger');
-});
-
 for (const trigger of ['damage', 'threat', 'fire', 'lava', 'drowning', 'fall', 'projectile', 'action_failure']) {
-	for (const dangerFirst of [true, false]) test(`${trigger} history survives program merge, danger first=${dangerFirst}`, () => {
-		const danger = wake(trigger, 1), program = ended(2);
-		const merged = mergePlannerRequest(...(dangerFirst ? [danger, program] : [program, danger]));
+	for (const dangerFirst of [true, false]) test(`${trigger} history survives a job-end merge, danger first=${dangerFirst}`, () => {
+		const danger = wake(trigger, 1), job = ended(2);
+		const merged = mergePlannerRequest(...(dangerFirst ? [danger, job] : [job, danger]));
 		const payload = parse(buildNativeEventInput(record, merged.nativeEvent));
 		assert.equal(payload.trigger, trigger);
 		assert.equal(payload.mergedEvents.length, 2);
@@ -71,21 +61,9 @@ for (const trigger of ['damage', 'threat', 'fire', 'lava', 'drowning', 'fall', '
 		const encodedHistory = encoded.mergedEvents.find(event => event.trigger === trigger);
 		assert.equal(encodedHistory.hud.health, 19, 'historical health survives provider encoding');
 		assert.equal(encodedHistory.hud.lastAttacker.type, 'attacker-1');
-		assert.ok(payload.mergedEvents.some(event => event.program?.result.reasonCode === 'result-2'));
+		assert.ok(payload.mergedEvents.some(event => event.job?.result.reasonCode === 'result-2'));
 	});
 }
-
-test('distinct failures and paused decision handles survive arbitrary later merges and encoding', () => {
-	const requests = [ended(1, 'FAILED'), ended(2, 'FAILED'), ended(3)];
-	for (let index = 4; index <= 5; index++) requests.push({ goalRevision: 1, priority: 'ordinary', trigger: 'attention',
-		nativeEvent: { event: 'program_attention', programId: `p-${index}`, status: { engineState: 'PAUSED', decision: { decisionId: `decision-${index}`, trigger: 'attention' } } } });
-	const merged = requests.reduce(mergePlannerRequest, null);
-	const payload = decodeModelFacts(parse(encodeNativeEventInput(buildNativeEventInput(record, merged.nativeEvent))));
-	assert.equal(payload.mergedEvents.length, 5);
-	for (const id of [1, 2]) assert.ok(payload.mergedEvents.some(event => event.program?.result.reasonCode === `result-${id}`));
-	for (const id of [4, 5]) assert.ok(payload.mergedEvents.some(event => event.program?.decision?.decisionId === `decision-${id}`));
-	assert.equal(mergePlannerRequest(merged, requests[0]).nativeEvent.mergedEvents.length, 5, 'retry does not duplicate an identical envelope');
-});
 
 test('protected history exceeds optional context budget without dropping a danger or unread DM', () => {
 	let request = null;
@@ -117,23 +95,12 @@ test('owed history remains protected under a later ordinary observation', () => 
 	assert.equal(merged.nativeEvent.mergedEvents[0].trigger, 'action_failure');
 });
 
-test('a leading urgent decision keeps its own program identity when another program ends', () => {
-	const decision = { goalRevision: 1, priority: 'urgent', trigger: 'threat', nativeEvent: {
-		event: 'program_attention', programId: 'paused-program', status: { engineState: 'PAUSED', decision: { decisionId: 'paused-decision', priority: 'urgent', trigger: 'threat' } },
-	} };
-	const payload = parse(buildNativeEventInput(record, mergePlannerRequest(decision, ended(2)).nativeEvent));
-	assert.equal(payload.program.programId, 'paused-program');
-	assert.equal(payload.program.decision.decisionId, 'paused-decision');
-	assert.ok(payload.mergedEvents.some(event => event.program?.programId === 'program-2'));
-});
-
-test('an owed event keeps its own facts and failed receipts but not its copy of the world', () => {
+test('an owed event keeps its own facts but not its copy of the world', () => {
 	const blocks = Array.from({ length: 32 }, (_, x) => ({ x, y: 64, z: 0, blockId: 'minecraft:stone' }));
 	const first = ended(1, 'FAILED'), next = ended(2);
 	first.nativeEvent.observation.blocks = blocks;
 	first.nativeEvent.observation.lastResult = { actionId: 'action-1', state: 'FAILED', reasonCode: 'NO_PATH' };
 	next.nativeEvent.observation.blocks = blocks.slice(0, 8);
-	first.nativeEvent.result.receipts = Array.from({ length: 20 }, (_, index) => ({ actionId: `a-${index}`, state: index === 0 ? 'FAILED' : 'SUCCEEDED', reasonCode: `r-${index}`, message: `receipt-${index}` }));
 	const before = parse(buildNativeEventInput(record, first.nativeEvent));
 	const payload = parse(buildNativeEventInput(record, mergePlannerRequest(first, next).nativeEvent));
 	const history = payload.mergedEvents[0];
@@ -141,9 +108,7 @@ test('an owed event keeps its own facts and failed receipts but not its copy of 
 	assert.deepEqual(history.observation.player, before.observation.player);
 	assert.deepEqual(history.observation.lastResult, before.observation.lastResult);
 	assert.equal(payload.observation.blocks.length, 8, 'the wake itself carries the newest world');
-	assert.equal(history.program.result.receipts.length, 9);
-	assert.equal(history.program.result.receipts[0].message, 'receipt-0');
-	assert.equal(history.program.result.omittedReceipts, 11);
+	assert.deepEqual(history.job.result, first.nativeEvent.job.result);
 });
 
 test('an owed event keeps every fact of its own: death, recovery, failure, tool break, action, perception, dimension', () => {
@@ -175,7 +140,7 @@ test('an owed event newer than the wake\'s own sample keeps its world', () => {
 	assert.ok(kept?.observation?.inventory, 'the newer owed event keeps its own inventory');
 });
 
-test('live-shaped samples are ordered by their own timestamps, also when a merge pairs a program\'s sequence with an older sample', () => {
+test('live-shaped samples are ordered by their own timestamps, also when an older sample follows a job end', () => {
 	// Live observation wakes carry their sequence on the request only; each sample has its own observedAtEpochMs.
 	const sample = (at, itemId) => ({ observedAtEpochMs: at, player: { health: 18 }, inventory: { items: [{ slot: 0, itemId, count: 1 }] }, world: { dimension: 'minecraft:overworld' } });
 	const older = { goalRevision: 1, priority: 'urgent', trigger: 'damage', eventSequence: 5, nativeEvent: { event: 'observation', trigger: 'damage', observation: sample(1_000, 'minecraft:oak_log') } };
@@ -183,24 +148,12 @@ test('live-shaped samples are ordered by their own timestamps, also when a merge
 	assert.match(buildNativeEventInput(record, mergePlannerRequest(newer, older).nativeEvent), /iron_pickaxe/, 'newer owed observation keeps its world');
 	const forward = parse(buildNativeEventInput(record, mergePlannerRequest(older, newer).nativeEvent));
 	assert.ok(forward.mergedEvents.every((entry) => entry.observation?.inventory === undefined), 'in order, owed events leave the world to the wake');
-	// A program event's sequence (10) lands beside an older observation wake's sample (sequence 5, earlier timestamp).
-	const program = { goalRevision: 1, priority: 'urgent', trigger: 'damage', eventSequence: 10, nativeEvent: { event: 'program_attention', programId: 'p-1', goalRevision: 1, eventSequence: 10,
-		status: { engineState: 'PAUSED', decision: { decisionId: 'p-1:d-1', trigger: 'damage' } }, observation: sample(2_000, 'minecraft:iron_pickaxe') } };
+	// A job end (sequence 10) queued before a wake that carries an older sample (sequence 5, earlier timestamp).
+	const job = { ...ended(10), priority: 'urgent', eventSequence: 10 };
+	job.nativeEvent.observation = sample(2_000, 'minecraft:iron_pickaxe');
 	const delivery = { goalRevision: 1, priority: 'urgent', trigger: 'continuation', eventSequence: 5, nativeEvent: { event: 'observation', trigger: 'continuation', observation: sample(1_000, 'minecraft:oak_log') } };
-	const merged = mergePlannerRequest(program, delivery);
-	assert.equal(merged.nativeEvent.eventSequence, 10, 'the program\'s sequence sits beside the older sample');
+	const merged = mergePlannerRequest(job, delivery);
 	assert.match(buildNativeEventInput(record, merged.nativeEvent), /iron_pickaxe/, 'the newest inventory still reaches the model');
-});
-
-test('older failed receipts of an owed result are capped at 8 beside its newest 8', () => {
-	const first = ended(1, 'FAILED'), next = wake('threat', 3);
-	first.nativeEvent.result.receipts = Array.from({ length: 64 }, (_, index) => ({ actionId: `a-${index}`, state: 'FAILED', reasonCode: `r-${index}` }));
-	first.nativeEvent.result.failure = 'the whole program failed';
-	const history = parse(buildNativeEventInput(record, mergePlannerRequest(next, first).nativeEvent)).mergedEvents.find((entry) => entry.program?.result !== undefined);
-	assert.equal(history.program.result.receipts.length, 16);
-	assert.equal(history.program.result.omittedReceipts, 48);
-	assert.equal(history.program.result.receipts.at(-1).actionId, 'a-63', 'the newest receipt is kept');
-	assert.equal(history.program.result.failure, 'the whole program failed');
 });
 
 test('86 owed danger wakes from a long step stay in order and the wake stays bounded', () => {
@@ -232,7 +185,7 @@ test('owed history past 16 KB shortens its oldest non-danger entries first and k
 	const hit = (sequence) => ({ goalRevision: 1, priority: 'urgent', trigger: 'damage', nativeEvent: { event: 'observation', trigger: 'damage', eventSequence: sequence,
 		observation: { observedAtEpochMs: sequence, player: { health: 12, x: sequence, y: 64, z: 0, lastAttacker: { type: 'minecraft:blaze' }, threats: watched(sequence) }, world: { dimension: 'minecraft:the_nether' } } } });
 	const failed = ended(3, 'FAILED');
-	failed.nativeEvent.result.failure = 'the bridge to the fortress failed';
+	failed.nativeEvent.job.result.failure = 'the bridge to the fortress failed';
 	let merged = null;
 	for (let sequence = 1; sequence <= 30; sequence += 1) {
 		const next = sequence === 3 ? failed : sequence % 10 === 5 ? hit(sequence) : attention(sequence);
@@ -255,8 +208,8 @@ test('owed history past 16 KB shortens its oldest non-danger entries first and k
 		assert.ok(JSON.stringify(entry).includes('minecraft:blaze'), 'a hit keeps its attacker');
 	}
 	const failure = owed.find((entry) => entry.eventSequence === 3);
-	assert.equal(failure.program.result.failure, 'the bridge to the fortress failed', 'an owed failure keeps its explanation');
-	assert.equal(failure.program.result.receipts.at(-1).state, 'FAILED');
+	assert.equal(failure.job.result.failure, 'the bridge to the fortress failed', 'an owed failure keeps its explanation');
+	assert.equal(failure.job.result.state, 'FAILED');
 	assert.equal(owed[0].shortened, true, 'the oldest non-danger entry is shortened first');
 	assert.equal(owed[0].trigger, 'attention');
 	// 290 mobs no entry shares never fit 16 KB, so every entry is shortened; each still lists its own mobs.
@@ -337,13 +290,10 @@ for (const [trigger, player, lead] of [
 	['drowning', { underWater: true, air: 60, maxAir: 300, breathable: { x: 4, y: 65, z: 8, distance: 1, direction: 'up' } }, /drowning\. 3s air left; Breathable 4,65,8 1m up/],
 	['cloud', { clouds: [{ harmful: true, contact: true, nearestExit: { x: 4, y: 64, z: 8 } }], harm: { source: 'minecraft:dragon_breath', hpLossPerSecond: 3 } }, /harmful cloud contact\. 3 HP\/s; Nearest exit 4,64,8/],
 	['projectile', { incomingProjectiles: [{ type: 'minecraft:small_fireball', damaging: true, etaSeconds: 0.4, bearing: 20 }] }, /incoming small_fireball hits in 0.4s, bearing 20/],
-]) test(`${trigger} wake and program decision lead with the current danger facts`, () => {
-	for (const event of ['observation', 'program_attention']) {
-		const input = buildNativeEventInput(record, { event, trigger, observation: { player },
-			...(event === 'program_attention' ? { status: { engineState: 'SUSPENDED', decision: { decisionId: 'd1', trigger, priority: 'urgent' } } } : {}) });
-		assert.match(input.split('\n')[0], lead);
-		assert.doesNotMatch(input.split('\n')[0], /Update; act on fresh facts/);
-	}
+]) test(`${trigger} wake leads with the current danger facts`, () => {
+	const input = buildNativeEventInput(record, { event: 'observation', trigger, observation: { player } });
+	assert.match(input.split('\n')[0], lead);
+	assert.doesNotMatch(input.split('\n')[0], /Update; act on fresh facts/);
 });
 
 test('F1 air feedback distinguishes surfacing from travel and offers refill and route choices', () => {
@@ -360,7 +310,7 @@ test('afloat recovery is explained after surfacing, including when the air bar i
 		const player = { health: 14, inWater: true, underWater: false, onGround: false, air, maxAir: 300 };
 		const lead = patch => buildNativeEventInput(record, { event: 'observation', trigger: 'attention',
 			observation: { player: { ...player, ...patch }, currentAction: { active: false } } }).split('\n')[0];
-		assert.match(lead({}), /body still afloat.*Released input sinks.*Guard deletion cancels/);
+		assert.match(lead({}), /body still afloat.*Released input sinks/);
 		for (const patch of [{ onGround: true }, { inWater: false }, { passenger: true }, { dead: true }]) {
 			assert.doesNotMatch(lead(patch), /body still afloat/);
 		}

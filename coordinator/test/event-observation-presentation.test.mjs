@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { buildNativeEventInput, healingFacts } from '../src/dynamic-main.mjs';
-import { createFactView } from '../src/arena-script/facts.mjs';
 import { presentEventObservation } from '../src/event-observation-presentation.mjs';
 
 const event = observation => JSON.parse(buildNativeEventInput({ currentGoal: 'Gather logs', goalRevision: 1 }, { event: 'observation', observation }).split('\n')[1]).observation;
@@ -21,10 +20,6 @@ test('event aliases are removed only when identical; runtime facts remain intact
  assert.equal(projected.interaction.input.pitch, 8);
  assert.deepEqual(projected.interaction.menu, before.interaction.menu);
  assert.deepEqual(source, before);
- const runtime = createFactView(source);
- assert.equal(runtime.player.hunger, 18);
- assert.deepEqual({ ...runtime.player.heardLava }, sound);
- assert.equal(runtime.player.highestRiskThreat.uuid, 'mob');
  const divergent = presentEventObservation({ player: { hunger: 8, foodLevel: 18, fire: true, onFire: false } });
  assert.equal(divergent.player.hunger, 8); assert.equal(divergent.player.fire, true);
 });
@@ -38,7 +33,6 @@ test('wakes show the facts behind safety and healing labels, not the labels; run
  assert.equal(projected.player.canEat, true);
  assert.deepEqual(projected.player.bestFood, food);
  assert.equal(source.player.safe, true);
- assert.equal(createFactView(source).player.canHealNow, true);
 });
 
 test('healing facts in wakes carry no verdict labels, supplied or computed; runtime healing keeps them', () => {
@@ -56,7 +50,6 @@ test('healing facts in wakes carry no verdict labels, supplied or computed; runt
   assert.equal(Object.hasOwn(event.observation.player, 'safe'), false, `${label}: player.safe`);
  }
  assert.equal(healingFacts(observation).safe, true, 'runtime healing keeps the label');
- assert.equal(createFactView(observation).player.safe, true, 'scripts keep the label');
  assert.deepEqual(observation, before);
  assert.deepEqual(supplied, suppliedBefore);
 });

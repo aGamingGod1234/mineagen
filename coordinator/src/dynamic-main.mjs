@@ -34,7 +34,7 @@ import { ExplorationOccupancy } from './explore-frontier.mjs';
 import { ProviderService } from './provider-service.mjs';
 import { ProviderTurnRecorder } from './provider-turn-recorder.mjs';
 import { DangerSteerCoalescer } from './danger-steer-coalescer.mjs';
-import { owedWakeEvents, protectedNativeWake } from './native-wake-events.mjs';
+import { owedWakeEvents, protectedNativeWake, waitedWakeEvents, withWaitedSightings } from './native-wake-events.mjs';
 import { defaultServiceTier } from './constants.mjs';
 import { PlanningScheduler } from './planning-scheduler.mjs';
 import { MAX_VERBOSE_MESSAGE_LENGTH, MultiplexedServerBridge, ProtocolV2Error, VERBOSE_STAGES } from './protocol-v2.mjs';
@@ -93,7 +93,7 @@ export { loadDynamicConfig, normalizeDynamicConfig, parseDynamicCliArguments, re
 export { createVoiceSupervisor, startVoiceWorker } from './voice-worker.mjs';
 export { classifyObservationTrigger, detectMovementLoop, FOOD_PLANT_BLOCKS, heardLavaNear, hudFacts, imminentLavaFlow, inHazardContact, isHazardContactRequest, isSelfPreservationTool, LAVA_FLOW_TRIGGER, LAVA_HEARD_TRIGGER, lavaFlowLine, lavaFlowWakeDue, mergePlannerRequest, nativeObservationSignature, rememberResources, routinePerceptionChange, settleOwnBreak, startOwnBreak, survivalFactKeys, withoutOwnSightings } from './observation-facts.mjs';
 export { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION, carriedCombatOptions, dangerFactLine, edgeNote, fightSteerDecision, FIRE_CONTACT_INSTRUCTION, FOOD_BERRY_BLOCKS, foodSourceKeys, HAZARD_CONTACT_INSTRUCTION, healingFacts, healingOptions, healNudgeVerdict, healWakeVerdict, lowHealthWake, nativeSteerInterruption, NO_TASK_DANGER_INSTRUCTION, NO_TASK_HEAL_INSTRUCTION, standNote, TASK_HEAL_INSTRUCTION, threatOutlook } from './danger-lines.mjs';
-export { buildNativeEventInput, compactEventInstruction, EVENT_BLOCK_DEFAULTS, EVENT_ITEM_DEFAULTS, GENERIC_FACTS_INSTRUCTION, GENERIC_UPDATE_INSTRUCTION, isLeanDangerWake, LEAN_DANGER_NOTE } from './wake-input.mjs';
+export { buildNativeEventInput, compactEventInstruction, EVENT_BLOCK_DEFAULTS, EVENT_ITEM_DEFAULTS, GENERIC_FACTS_INSTRUCTION, isLeanDangerWake, LEAN_DANGER_NOTE } from './wake-input.mjs';
 
 const REPEATED_EMPTY_OBSERVATION_RETRY_MS = 15_000;
 const FAILOVER_RESTART_DELAY_MS = 1_000;
@@ -107,8 +107,6 @@ const PARKED_NATIVE_STATES = [DynamicAgentState.IDLE, DynamicAgentState.COMPLETE
 const GENERIC_WAKE_TRIGGERS = new Set(['attention', 'observation']);
 // Folded by a running step yet still named on the wake its end brings: what was seen, not how the body moved.
 const STEP_NAMED_TRIGGERS = new Set(['resource_discovery', 'structure_sighted', 'lava_heard', 'furnace_ready', 'heal_opportunity']);
-// Ordinary perception a running program already receives and answers through its own decisions (onObservation).
-const PROGRAM_OWNED_PERCEPTION_TRIGGERS = new Set(['attention', 'observation', 'resource_discovery', 'structure_sighted', 'lava_heard', 'heal_opportunity', 'projectile']);
 // Longest an ordinary wake is held for the model's own running action. Long walks (navigate_to ran up to 37 s) must
 // still let the model change course, and the model's own decision p95 is about 8 s.
 const ORDINARY_WAKE_HOLD_MS = 15_000;
@@ -147,7 +145,6 @@ export class DynamicCoordinator extends EventEmitter {
 	#providerProbeDeadlines = new Map();
 	#deferredProviderRecovery = new Map();
 	#nativeRuntimeEpochs = new Map();
-	#nativeProgramLeases = new Map();
 	#traceUsageSamples = new Map();
 	#conversationMemories = new Map();
 	#pendingConversationInboxes = new Map();
@@ -320,7 +317,7 @@ export class DynamicCoordinator extends EventEmitter {
 			send: (type, agentId, payload) => this.#sendRuntimeMessage(type, agentId, payload),
 		};
 		this.#nativeRuntime = new NativeToolRuntime({
-			// A test's virtual clock (game-clock.mjs shape) for program deadlines and step budgets; production keeps wall time.
+			// A test's virtual clock (game-clock.mjs shape) for step budgets; production keeps wall time.
 			...(nativeClock === undefined ? {} : { clock: nativeClock }),
 			// The game's rule book arms the default survival rules (ruling 16); a bare runtime has the model's rules only.
 			// The End's own defaults arm whenever the coordinator arms defaults at all (late-game wall, order 12).
@@ -363,11 +360,6 @@ export class DynamicCoordinator extends EventEmitter {
 				return this.#playerMemory.observe(record, observation, options);
 			},
 			executionSettings: (record) => this.#planner.getExecutionSettings?.(record.agentId) ?? null,
-			// Preparation needs the whole response-to-request path (adapter delivery included), as one sample series.
-			planningLeadTime: (record) => {
-				const timing = this.#planner.getNativeDecisionTiming?.(record.agentId);
-				return timing?.responseGapP95Ms ?? timing?.p95Ms ?? null;
-			},
 			onModelActionCancelled: (record) => this.#releaseHeldWakeForCancelledAction(record),
 			occupancy,
 			bridge: nativeBridge,
@@ -388,27 +380,17 @@ export class DynamicCoordinator extends EventEmitter {
 				const key = this.#supervisionKey(record);
 				this.#goalSupervisor.activate(key);
 				const token = this.#goalSupervisor.begin(key, kind, options);
-				const programLease = kind === 'program' ? { token, programId: options.programId } : null;
-				if (programLease !== null) this.#nativeProgramLeases.set(record.agentId, programLease);
 				let released = false;
 				const release = () => {
 					if (released) return;
 					released = true;
-					if (this.#nativeProgramLeases.get(record.agentId) === programLease) this.#nativeProgramLeases.delete(record.agentId);
 					this.#goalSupervisor.end(token);
 				};
-				// Time a reflex held the body moves the lease out with the program's own deadline.
+				// A job that waits for its last walk moves its lease out by that time.
 				release.extend = (ms) => !released && this.#goalSupervisor.extend?.(token, ms);
 				return release;
 			},
-			onProgramEvent: (record, event) => {
-				// Already-authorized successor work owns the body; no planner wake is needed.
-				if (event.event === 'program_handoff_started') {
-					this.#writeTrace('native_program_handoff_started', { agentId: record.agentId, goalRevision: record.goalRevision,
-						programId: event.programId, predecessorProgramId: event.predecessorProgramId, queueId: event.queueId,
-						...(event.predecessorActionsFailed > 0 ? { predecessorActionsFailed: event.predecessorActionsFailed } : {}) });
-					return;
-				}
+			onRuntimeEvent: (record, event) => {
 				const connectionEpoch = this.#nativeRuntimeEpochs.get(record.agentId);
 				const lifecycleGeneration = this.#lifecycleGeneration(record.agentId);
 				const current = this.#registry.get(record.agentId);
@@ -417,7 +399,7 @@ export class DynamicCoordinator extends EventEmitter {
 				if (event.event === 'skill_job_ended') this.#taskViews.noteFoodHandback(current, event.tool, event.job?.result);
 				this.#scheduleNativeTurn(current, { agentId: current.agentId, goalRevision: current.goalRevision,
 					observation: event.observation, eventSequence: event.eventSequence, preserveState: true,
-					priority: event.priority ?? event.status?.decision?.priority ?? 'ordinary', trigger: event.status?.decision?.trigger ?? event.event,
+					priority: event.priority ?? 'ordinary', trigger: event.event,
 					connectionEpoch, lifecycleGeneration, nativeEvent: event });
 			},
 		});
@@ -491,23 +473,11 @@ export class DynamicCoordinator extends EventEmitter {
 		if (key.sessionEpoch !== connectionEpoch || key.profileFingerprint !== profileFingerprint(record)) return;
 		this.#writeTrace('work_lease_expired', { ...key, kind: lease.kind, operationId: lease.operationId });
 		this.#publishVerbose(key.agentId, key.goalRevision, 'retry', `${lease.kind} work timed out; recovering automatically.`);
-		if (lease.kind === 'program') {
-			const owned = this.#nativeProgramLeases.get(key.agentId);
-			if (owned?.token.operationId === lease.operationId) {
-				// The executor deadline and outer lease can fire in either order.
-				// Settle only this program, retaining its physical cancellation fence.
-				void this.#nativeRuntime.expireProgram(record, owned.programId)
-					.catch((error) => this.#reportAgentError(key.agentId, error, connectionEpoch));
-			}
-			return;
-		}
-		let preserveProgram = false;
 		if (lease.kind === 'provider') {
 			const work = this.#providerWork.get(key.agentId);
 			if (work?.kind === 'native' && work.goalRevision === key.goalRevision
 				&& work.lifecycleGeneration === key.lifecycleGeneration
 				&& work.supervisionToken?.operationId === lease.operationId) {
-				preserveProgram = this.#preparationHasRunningProgram(work, record);
 				work.expired = true;
 				this.#restoreNativeConversation(work.steerRequest);
 				this.#restoreNativeConversation(work.request);
@@ -526,7 +496,7 @@ export class DynamicCoordinator extends EventEmitter {
 				void this.#reportAgentError(key.agentId, error, connectionEpoch);
 			}
 		}
-		if (['provider', 'action', 'completion'].includes(lease.kind) && !preserveProgram) {
+		if (['provider', 'action', 'completion'].includes(lease.kind)) {
 			this.#nativeObservationSignatures.delete(key.agentId);
 			void this.#nativeRuntime.dispose(key.agentId, `${lease.kind}_lease_expired`)
 				.catch((error) => this.#reportAgentError(key.agentId, error, connectionEpoch));
@@ -1083,20 +1053,17 @@ export class DynamicCoordinator extends EventEmitter {
 				if (unchangedHeartbeat && !failureSteerOwed) {
 					if (this.#nativeRuntime.refreshObservation(record, observation, { eventSequence: message.payload.eventSequence, conversation })) return;
 				}
-				const accepted = this.#nativeRuntime.updateObservation(record, observation, { eventSequence: message.payload.eventSequence, conversation, attention: attention.attention, priority: attention.priority, trigger: attention.trigger, resourceSightings: worldSignals?.resourceSightings, changedFacts: message.payload.changedFacts });
+				const accepted = this.#nativeRuntime.updateObservation(record, observation, { eventSequence: message.payload.eventSequence, conversation });
 				// Accepted native snapshots are ingested by the runtime callback, which
 				// also preserves requested samples and enriched sparse death facts.
 				if (!accepted) this.#playerMemory.observe(record, observation);
 				const pendingSummary = refreshMemorySummary();
 				if (pendingSummary !== undefined && !await pendingSummary) return;
 				this.#goalSupervisor.observed(supervisionKey);
-				// Stored above for standing orders and watchers; a sample published only for the drop ahead is no turn. A
+				// Stored above for reflex rules and watchers; a sample published only for the drop ahead is no turn. A
 				// finished action's held wake still resumes here (its completion owns the next observation).
 				if (attention.sampleOnly === true && attention.attention === false && !forcedContinuation && pendingAttention?.goalRevision !== record.goalRevision
 					&& this.#actionDeferredWakes.get(record.agentId)?.actionEnded !== true) return;
-				// The program owns ordinary progress. It explicitly notifies the model
-				// when reconsideration or a new intention is needed.
-				if (this.#nativeRuntime.hasProgram(record) && !forcedContinuation && pendingAttention?.goalRevision !== record.goalRevision) return;
 				// The model can only wait for its own running action, and the action's result is followed by an
 				// attention observation that wakes it with fresher facts. Danger, conversation and forced
 				// continuations (a pending attention) still wake it now.
@@ -1217,7 +1184,7 @@ export class DynamicCoordinator extends EventEmitter {
 					return;
 				}
 				if (this.#nativeRuntime.isActionResultStale(record, message.payload)) return;
-				throw new ProtocolV2Error('UNEXPECTED_ACTION_RESULT', `Agent '${message.agentId}' has no outstanding program action`);
+				throw new ProtocolV2Error('UNEXPECTED_ACTION_RESULT', `Agent '${message.agentId}' has no outstanding action`);
 			}, { connectionEpoch });
 		});
 		this.#listen('action_result', (message, connectionEpoch) => {
@@ -1359,9 +1326,8 @@ export class DynamicCoordinator extends EventEmitter {
 	/**
 	 * A single-player pause stops the game, not the bot's work. Every wall-clock timer that can end a live step holds
 	 * here, in one place, and resumes with the time it had left:
-	 * - work leases (provider 45 s, action 125 s+, program, completion) and the 30 s no-progress check (goal supervisor);
+	 * - work leases (provider 45 s, action 125 s+, completion) and the 30 s no-progress check (goal supervisor);
 	 * - the planner's per-phase lease (a foreground tool's 130 s) and its overall turn budget (planning scheduler);
-	 * - each running program's deadline, its world sampling and its server-lag clock (native runtime, program executor);
 	 * - the time budgets of obtain, gather and find steps (native runtime's step clock);
 	 * - the 10 s timeout of a fresh-sample request already sent (inspection client).
 	 * The body's own limits run on game time in the mod, which stands still while paused.
@@ -1612,7 +1578,6 @@ export class DynamicCoordinator extends EventEmitter {
 			endCrystals,
 			movementLoop,
 			resourceDiscovery,
-			resourceSightings: state.resourceSightings,
 			dimensionChanged,
 			toolBreak,
 		};
@@ -1827,7 +1792,7 @@ export class DynamicCoordinator extends EventEmitter {
 	 */
 	#withHealNudge(record, observation, attention) {
 		if (attention.priority === 'urgent') return attention;
-		// Another named trigger (a structure, a resource, a program edge) keeps its own wake; the nudge waits for the next sample.
+		// Another named trigger (a structure, a resource) keeps its own wake; the nudge waits for the next sample.
 		if (attention.attention === true && !['observation', 'attention'].includes(attention.trigger)) return attention;
 		const latch = this.#healNudges.get(record.agentId);
 		const verdict = healNudgeVerdict(observation, latch?.goalRevision === record.goalRevision ? latch : null, safeClockRead(this.#epochNow));
@@ -1907,7 +1872,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#scheduleNativeTurn(record, request) {
 		if (!this.#isConnectionEpochCurrent(request.connectionEpoch)
 				|| !this.#isLifecycleGenerationCurrent(record.agentId, request.lifecycleGeneration)) return;
-		if (!this.#nativePreparationIsCurrent(record, request) || this.#confirmationBlocksRequest(record, request)) return;
+		if (this.#confirmationBlocksRequest(record, request)) return;
 		if (this.#awaitingNativeConfirmation(record, request.lifecycleGeneration)) request = { ...request, preserveState: true };
 		request = this.#afterProviderProbeDeadline(record, request);
 		if (request === null) return;
@@ -1918,12 +1883,10 @@ export class DynamicCoordinator extends EventEmitter {
 				&& existing.goalRevision === request.goalRevision
 				&& existing.lifecycleGeneration === request.lifecycleGeneration
 				&& existing.connectionEpoch === request.connectionEpoch
-				&& (request.priority === 'urgent' || request.nativeEvent?.event === 'program_planning_due'
-						|| protectedNativeWake(request))
+				&& (request.priority === 'urgent' || protectedNativeWake(request))
 			) {
 				this.#traceEventReady(record, request, existing.traceId, 'steer');
-				if (request.nativeEvent?.event === 'program_planning_due') this.#queueNativePreparation(existing, request);
-				else this.#queueNativeSteer(existing, request);
+				this.#queueNativeSteer(existing, request);
 				return existing.promise;
 			}
 			this.#traceEventReady(record, request, existing.traceId, 'pending');
@@ -1952,7 +1915,6 @@ export class DynamicCoordinator extends EventEmitter {
 			// Repeated damage/threat steers into this turn fold into one summary (see danger-steer-coalescer.mjs).
 			dangerSteer: new DangerSteerCoalescer(this.#dangerSteerIntervalMs === undefined ? undefined : { intervalMs: this.#dangerSteerIntervalMs }),
 			dangerSteerTimer: null,
-			preparationPromise: null,
 			traceId: planningTraceId(record.agentId, record.goalRevision, request.lifecycleGeneration, 'native'),
 			promise: null,
 			supervisionKey,
@@ -2127,17 +2089,6 @@ export class DynamicCoordinator extends EventEmitter {
 
 	#dropAllDeferredWakes() {
 		for (const agentId of [...this.#actionDeferredWakes.keys()]) this.#dropDeferredWake(agentId);
-	}
-
-	#nativePreparationIsCurrent(record, request) {
-		const event = request?.nativeEvent;
-		return event?.event !== 'program_planning_due'
-			|| this.#nativeRuntime.canPrepareProgram(record, event.programId, event.status?.programVersion);
-	}
-
-	#preparationHasRunningProgram(work, record) {
-		return (work.request?.nativeEvent?.event === 'program_planning_due' || work.preparingProgram != null)
-			&& this.#nativeRuntime.hasProgram(record);
 	}
 
 	#queueNativeSteer(work, request) {
@@ -2353,61 +2304,6 @@ export class DynamicCoordinator extends EventEmitter {
 		work.steerPromise = tracked;
 	}
 
-	#queueNativePreparation(work, request) {
-		// Planning is a one-shot advisory. It must never delay or replace an
-		// urgent steering request, and its eventual failure must not become a
-		// replayable pending turn.
-		if (work.preparationPromise !== null
-				|| work.request?.priority === 'urgent'
-				|| work.steerQueued?.priority === 'urgent'
-				|| work.pending?.priority === 'urgent'
-				|| work.steerPromise !== null) return;
-		const preparation = this.#deliverNativePreparation(work, request);
-		const tracked = preparation.finally(() => {
-			if (work.preparationPromise === tracked) work.preparationPromise = null;
-		});
-		work.preparationPromise = tracked;
-	}
-
-	async #deliverNativePreparation(work, request) {
-		try {
-			const record = this.#registry.get(work.agentId);
-			if (record === null || record.goalRevision !== work.goalRevision
-					|| work.expired === true
-					|| this.#providerWork.get(work.agentId) !== work
-					|| !this.#isConnectionEpochCurrent(work.connectionEpoch)
-					|| !this.#isLifecycleGenerationCurrent(work.agentId, work.lifecycleGeneration)
-					|| !this.#nativePreparationIsCurrent(record, request)
-					|| work.steerQueued?.priority === 'urgent'
-					|| work.pending?.priority === 'urgent'
-					|| work.steerPromise !== null) return;
-			work.preparingProgram = { programId: request.nativeEvent.programId, programVersion: request.nativeEvent.status?.programVersion };
-			const preparedInput = await this.#nativeTurnInput(record, request, { deliverConversation: false });
-			await this.#planner.steerNativeTurn({
-				agentId: work.agentId,
-				goalRevision: work.goalRevision,
-				input: preparedInput,
-			});
-			this.#noteSurvivalDelivered(work, request, request.survivalFacts);
-			this.#playerMemory.confirmShown(record.agentId, preparedInput);
-			this.#writeTrace('native_turn_prepared', {
-				agentId: work.agentId,
-				goalRevision: work.goalRevision,
-				traceId: work.traceId,
-				trigger: request.trigger,
-			});
-		} catch (error) {
-			// Advisory delivery has no turn ownership. Do not restore conversation
-			// state or queue a stale reminder after the body turn has moved on.
-			this.#writeTrace('native_turn_preparation_skipped', {
-				agentId: work.agentId,
-				goalRevision: work.goalRevision,
-				traceId: work.traceId,
-				errorCode: String(error?.code ?? 'PREPARATION_FAILED').slice(0, 128),
-			});
-		}
-	}
-
 	async #drainNativeSteering(work) {
 		const isCurrent = () => work.expired !== true
 			&& this.#providerWork.get(work.agentId) === work
@@ -2427,7 +2323,6 @@ export class DynamicCoordinator extends EventEmitter {
 			try {
 				const record = this.#registry.get(work.agentId);
 				if (record === null || record.goalRevision !== work.goalRevision) throw Object.assign(new Error('Native steering belongs to an obsolete goal'), { code: 'STALE_PLAN' });
-				if (!this.#nativePreparationIsCurrent(record, request)) continue;
 				const buildInput = async () => {
 					while (true) {
 						if (work.steerQueued !== null) {
@@ -2631,7 +2526,7 @@ export class DynamicCoordinator extends EventEmitter {
 			if (!deliveredConfirmationAuthority && !sameSupervisionKey(this.#confirmationWorkAuthority.get(work.agentId), work.supervisionKey)
 					&& !isConfirmationContextTool(toolRequest.tool)) {
 				return { state: 'REJECTED', reasonCode: 'OPERATOR_REQUEST_REQUIRED', executed: false,
-					message: 'Finished work awaits the operator. Other messages allow facts and replies, not new work, plans, intent, programs or memory directives.' };
+					message: 'Finished work awaits the operator. Other messages allow facts and replies, not new work, plans, intent or memory directives.' };
 			}
 		}
 
@@ -2654,8 +2549,6 @@ export class DynamicCoordinator extends EventEmitter {
 			|| toolRequest.tool.kind === 'gather'
 			|| toolRequest.tool.kind === 'find'
 			|| toolRequest.tool.kind === 'obtain'
-			|| toolRequest.tool.kind === 'run_program'
-			|| toolRequest.tool.kind === 'respond_program'
 			|| toolRequest.tool.kind === 'start_action'
 			|| toolRequest.tool.kind === 'replace_action';
 		const supervisionKind = executesBody ? 'action' : toolRequest.tool.kind === 'finish' ? 'completion' : null;
@@ -2704,7 +2597,6 @@ export class DynamicCoordinator extends EventEmitter {
 				this.#confirmationWorkAuthority.set(work.agentId, work.supervisionKey);
 			}
 			if (toolRequest.tool.kind === 'action' && toolRequest.tool.actionType === 'chat' && result?.state === 'SUCCEEDED') work.successfulChat = true;
-			if (result?.advisory === 'program_planning_due') work.preparingProgram = { programId: result.programId, programVersion: result.programVersion };
 			const current = this.#registry.get(work.agentId);
 			if (current?.goalRevision === work.goalRevision
 				&& this.#isConnectionEpochCurrent(work.connectionEpoch)
@@ -2872,7 +2764,7 @@ export class DynamicCoordinator extends EventEmitter {
 			const idle = empty && pending === null && !work.receivedSteer && work.request.priority !== 'urgent' && !work.survivalAware;
 			if (idle && signature?.emptyReply && work.request.nativeEvent.trigger === 'continuation'
 					&& GENERIC_WAKE_TRIGGERS.has(work.request.trigger) && this.#isActiveNativeGoal(work)
-					&& !this.#nativeRuntime.hasModelAction(record) && !this.#nativeRuntime.hasProgram(record)) {
+					&& !this.#nativeRuntime.hasModelAction(record)) {
 				this.#goalSupervisor.recover(work.supervisionKey, { reason: 'repeated_empty_turn', retryDelayMs: REPEATED_EMPTY_OBSERVATION_RETRY_MS });
 			}
 			if (signature) signature.emptyReply = idle;
@@ -2883,10 +2775,6 @@ export class DynamicCoordinator extends EventEmitter {
 				...(pendingWaitMs === null ? {} : { pendingWaitMs, pendingTrigger: pending?.trigger ?? null }) });
 		}
 		if (this.#reschedulePendingNativeTurn(pending)) return result;
-		if (this.#isActiveNativeGoal(work) && this.#nativeRuntime.remindProgramDecision(record)) {
-			this.#writeTrace('native_program_decision_followup', { agentId: work.agentId, goalRevision: work.goalRevision });
-			return result;
-		}
 		if (work.request.nativeConversationDelivery?.omittedEntries > 0
 			&& await work.request.nativeConversationDelivery.inbox.hasUnreadWake()
 			&& this.#reschedulePendingNativeTurn({ ...work.request, conversationRetry: false })) return result;
@@ -2941,18 +2829,6 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#restoreNativeConversation(work.request);
 		if (classification === 'stale') {
 			if (work.request.conversationOnly === true) this.#goalSupervisor.terminate(work.supervisionKey);
-			this.#reschedulePendingNativeTurn(pending);
-			return null;
-		}
-		if (this.#preparationHasRunningProgram(work, record)) {
-			this.#writeTrace('native_preparation_failed_current_program_preserved', { agentId: work.agentId, goalRevision: work.goalRevision,
-				errorCode: sanitizeDiagnosticErrorCode(error, { fallback: 'NATIVE_TURN_FAILED' }) });
-			this.#goalSupervisor.ensure(work.supervisionKey, 'program_preparation_failed');
-			// The mod fails the goal on agent_error, cancelling the program kept here; only a terminal error may end it.
-			if (classification === 'terminal') await this.#reportAgentError(work.agentId, error, work.connectionEpoch);
-			else this.#publishVerbose(work.agentId, work.goalRevision, 'retry', 'The model turn ended early; the running program continues and its next event wakes the model.', work.connectionEpoch, {
-				component: 'provider', boundary: 'planning', code: sanitizeDiagnosticErrorCode(error, { fallback: 'NATIVE_TURN_FAILED' }), state: 'retrying',
-			});
 			this.#reschedulePendingNativeTurn(pending);
 			return null;
 		}
@@ -3029,20 +2905,12 @@ export class DynamicCoordinator extends EventEmitter {
 			? PARKED_NATIVE_STATES
 			: [DynamicAgentState.STARTING, DynamicAgentState.PLANNING, DynamicAgentState.ACTING, DynamicAgentState.DEAD];
 		if (!eligible.includes(record.state)) return false;
-		if (!this.#nativePreparationIsCurrent(record, request) || this.#confirmationBlocksRequest(record, request)) return false;
+		if (this.#confirmationBlocksRequest(record, request)) return false;
 		// An ordinary observation queued behind a turn that then started its own action is stale for the same reason.
 		if (!protectedNativeWake(request) && request.conversationOnly !== true && request.nativeEvent?.event === 'observation'
 				&& request.nativeEvent.trigger !== 'continuation' && request.nativeEvent.trigger !== DIMENSION_CHANGED_TRIGGER
 				&& !(request.nativeConversationDelivery?.omittedEntries > 0) && this.#nativeRuntime.hasModelAction(record)
 				&& !released && this.#holdWakeForModelAction(record, request)) return false;
-		// Routine perception queued behind a turn that left a program running belongs to that program, exactly as a live
-		// observation does: the program decides whether it needs the model (its decisions, end and danger still wake).
-		if (!protectedNativeWake(request) && request.conversationOnly !== true && request.nativeEvent?.event === 'observation'
-				&& PROGRAM_OWNED_PERCEPTION_TRIGGERS.has(request.nativeEvent.trigger ?? request.trigger)
-				&& !(request.nativeConversationDelivery?.omittedEntries > 0) && !released && this.#nativeRuntime.hasProgram(record)) {
-			this.#writeTrace('native_wake_left_to_program', { agentId: record.agentId, goalRevision: record.goalRevision, trigger: request.trigger ?? null });
-			return false;
-		}
 		// Waking the model for any reason ends the hold; its named reason rides this wake only if the wake is generic.
 		const resumed = this.#resumeDeferredWake(record, request);
 		if (resumed !== request.trigger && request.nativeEvent?.event === 'observation' && request.nativeEvent.trigger !== 'continuation') {
@@ -3909,7 +3777,7 @@ export class DynamicCoordinator extends EventEmitter {
 
 	async #nativeTurnInput(record, request, { deliverConversation = true, freshObservation = false } = {}) {
 		if (request.nativeEvent === undefined) return request.input;
-		const taskMemory = request.nativeEvent.event === 'program_planning_due' ? null : await this.#playerMemory.taskContext(record);
+		const taskMemory = await this.#playerMemory.taskContext(record);
 		const isCurrent = () => this.#registry.get(record.agentId)?.goalRevision === record.goalRevision
 			&& this.#isConnectionEpochCurrent(request.connectionEpoch)
 			&& this.#isLifecycleGenerationCurrent(record.agentId, request.lifecycleGeneration);
@@ -3925,62 +3793,48 @@ export class DynamicCoordinator extends EventEmitter {
 		if (reservation) request.nativeConversationDelivery = { inbox, token: reservation.token, omittedEntries: 0 };
 		try {
 			if (!isCurrent()) throw Object.assign(new Error('Native input belongs to an obsolete lifecycle'), { code: 'STALE_PLAN' });
-			const program = this.#nativeRuntime.programSnapshot(record, { presentDecision: true });
-			const pendingProgram = program?.decision == null ? null : program;
-			const latest = freshObservation || pendingProgram !== null || request.nativeEvent.status?.decision != null
-				? this.#nativeRuntime.latestObservation(record) : null;
 			// Observation wakes carry their sequence on the request, not the envelope.
 			const triggeringSequence = request.nativeEvent.eventSequence ?? request.eventSequence;
+			const newest = this.#nativeRuntime.latestObservation(record);
+			// A wake can wait for minutes behind a long turn: the model must decide on how things are now, not on how they were
+			// when the wake was made. A death keeps its own facts: they are what it reports.
+			const waited = !freshObservation && request.nativeEvent.event !== 'player_death'
+				&& request.nativeEvent.observation !== undefined && newest?.eventSequence > triggeringSequence;
+			const latest = freshObservation || waited ? newest : null;
 			const refreshed = latest !== null && latest.eventSequence !== triggeringSequence;
-			const owed = refreshed ? owedWakeEvents(request) : [];
+			const owed = waited ? waitedWakeEvents(request, latest.observation.lastResult) : refreshed ? owedWakeEvents(request) : [];
 			// The fresh observation is the current snapshot; a protected trigger's own facts travel as history.
-			let nativeEvent = latest === null ? request.nativeEvent : {
-				...request.nativeEvent, eventSequence: latest.eventSequence, observation: latest.observation,
+			const nativeEvent = latest === null ? request.nativeEvent : {
+				...request.nativeEvent, eventSequence: latest.eventSequence,
+				observation: waited ? withWaitedSightings(latest.observation, request.nativeEvent) : latest.observation,
 				...(owed.length === 0 ? {} : { mergedEvents: owed }),
 			};
-			// Any wake can interrupt a decision. Keep the live handle and choices beside its fresh facts.
-			if (pendingProgram !== null) {
-				const historical = nativeEvent.programId !== undefined && nativeEvent.programId !== pendingProgram.programId;
-				const history = historical ? owedWakeEvents(request) : [];
-				const { result, ...current } = nativeEvent;
-				nativeEvent = { ...current, programId: pendingProgram.programId, status: { ...pendingProgram,
-					decision: { ...pendingProgram.decision, request: 'Call respondProgram before ending this turn: use this programId, goalRevision, decisionId, eventSequence and a listed directive; replace also needs source. Choose from the fresh facts.' } },
-					...(!historical && result !== undefined ? { result } : {}),
-					...(historical ? { event: 'program_attention', trigger: pendingProgram.decision.trigger,
-						mergedEvents: history.length > 0 ? history : [{ ...nativeEvent, mergedEvents: undefined }] } : {}) };
-			} else if (nativeEvent.status?.decision != null) {
-				// Delivery can wait behind task-memory I/O while the model answers or the program ends.
-				nativeEvent = { ...nativeEvent, status: program?.programId === nativeEvent.programId ? program : undefined };
-			}
 			// A failed last result is owed until the provider accepts this input, like the conversation reserved above.
 			const failureReservation = {};
 			const observation = this.#nativeRuntime.decorateObservation(record, nativeEvent.observation ?? {}, { reservation: failureReservation });
 			if (failureReservation.failure !== undefined) request.failureDelivery = failureReservation.failure;
 			if (failureReservation.steer !== undefined) request.failureSteer = failureReservation.steer;
 			const loopState = this.#nativeWorldSignals.get(record.agentId);
-			// Advisories have no delivery ownership. Leave loop facts for an observation-validated body event.
-			const movementLoop = nativeEvent.event !== 'program_planning_due' && loopState?.movementLoopDue === true
+			const movementLoop = loopState?.movementLoopDue === true
 				&& loopState.movementLoopValidatedVersion === loopState.movementLoopVersion
 				&& loopState.movementLoopDelivery?.version !== loopState.movementLoopVersion;
-			const isPlanning = nativeEvent.event === 'program_planning_due';
 			const reflexRules = this.#nativeRuntime.reflexRules(record);
-			const uncovered = isPlanning ? [] : uncoveredDangers(observation, reflexRules);
-			const contextsOwed = !isPlanning && this.#contextTracker(record.agentId).owed();
+			const uncovered = uncoveredDangers(observation, reflexRules);
+			const contextsOwed = this.#contextTracker(record.agentId).owed();
 			const { changed, strategy } = this.#situationChangeLine(record, request, nativeEvent, observation, uncovered, contextsOwed);
-			const contexts = isPlanning ? null : this.#contextEntryLine(record, request, observation, reflexRules);
-			const continuity = this.#taskViews.continuity(record, { observation, guardInstalled: this.#nativeRuntime.hasStandingGuard(record), guardCoverage: this.#nativeRuntime.standingGuardCoverage(record) });
-			const guardOutcome = this.#nativeRuntime.guardFeedback(record);
+			const contexts = this.#contextEntryLine(record, request, observation, reflexRules);
+			const continuity = this.#taskViews.continuity(record, { observation, noGuard: true });
 			// Reflex rules the model armed and what fired since its last wake.
 			const reflexes = this.#nativeRuntime.reflexReport(record);
 			// Facts the wake filter held while the model's action ran (hits absorbed, items gained, routine updates).
 			const whileActing = this.#wakeFilter.take(record.agentId, observation);
 			const pace = continuity === null ? null : this.#bodyPace.line(record.agentId);
 			// The ore sighting wake's facts and the step it would interrupt (stepOreLead), once.
-			const oreLead = isPlanning ? null : this.#nativeRuntime.oreLeadLine?.(record) ?? null;
+			const oreLead = this.#nativeRuntime.oreLeadLine?.(record) ?? null;
 			const ownPours = this.#nativeRuntime.reflexPours?.(record, observation) ?? [];
 			const input = buildNativeEventInput(record, {
 				...nativeEvent, movementLoop, taskMemory, ownPours, progress: this.#taskViews.progress(record), goalNow: this.#taskViews.goalLine(record), doing: this.#taskViews.doingLine(record), skillFits: this.#taskViews.skillLine?.(record) ?? null,
-				continuity: guardOutcome || reflexes || pace || whileActing || oreLead ? { ...continuity, ...(guardOutcome ? { guardOutcome } : {}), ...(reflexes ? { reflexes } : {}), ...(whileActing ? { whileActing } : {}), ...(oreLead ? { oreLead } : {}), ...(pace ? { pace } : {}) } : continuity, dangerSummary: request.dangerSummary,
+				continuity: reflexes || pace || whileActing || oreLead ? { ...continuity, ...(reflexes ? { reflexes } : {}), ...(whileActing ? { whileActing } : {}), ...(oreLead ? { oreLead } : {}), ...(pace ? { pace } : {}) } : continuity, dangerSummary: request.dangerSummary,
 				awaitingConfirmation: this.#awaitingNativeConfirmation(record, request.lifecycleGeneration),
 				confirmationFacts: this.#nativeConfirmationWaits.get(record.agentId)?.facts ?? null,
 				observation, actionReceipt: request.nativeEvent.observation?.lastResult, newContext: this.#pendingAssessment(record, request, nativeEvent, observation), changed, strategy, contexts, uncovered,
@@ -4052,13 +3906,12 @@ export class DynamicCoordinator extends EventEmitter {
 	 */
 	#situationChangeLine(record, request, nativeEvent, observation, uncovered = [], contextsOwed = false) {
 		this.#settleSituationChange(request, false);
-		if (nativeEvent?.event === 'program_planning_due') return { changed: null, strategy: null };
 		let tracker = this.#situationChanges.get(record.agentId);
 		if (tracker === undefined) {
 			tracker = new SituationChangeTracker();
 			this.#situationChanges.set(record.agentId, tracker);
 		}
-		const trigger = nativeEvent?.status?.decision?.trigger ?? nativeEvent?.trigger;
+		const trigger = nativeEvent?.trigger;
 		const { text, strategy, token } = tracker.line(observation, {
 			at: Date.now(), event: nativeEvent?.event, trigger: nativeEvent?.trigger,
 			// Danger and low-health wakes already report the health they lost, and lava contact has its own instruction.

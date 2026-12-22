@@ -41,8 +41,8 @@ public final class ConsoleThemeVerification {
 		assertTrue(ConsoleTheme.CLAUDE != ConsoleTheme.CODEX,
 				"Claude provider color is distinct from every other provider");
 		int[] providerColors = {
-				ConsoleTheme.rosterProviderColor("codex"),
-				ConsoleTheme.rosterProviderColor("claude")
+				ConsoleTheme.providerColor("codex"),
+				ConsoleTheme.providerColor("claude")
 		};
 		int[] rosterSurfaces = {
 				ConsoleTheme.SURFACE,

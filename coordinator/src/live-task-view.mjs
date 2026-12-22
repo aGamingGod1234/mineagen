@@ -747,7 +747,7 @@ export class LiveTaskViews {
   return line;
  }
  /** The wake header: the model's working intent, checked against the plan and observed facts. */
- continuity(record, { observation = null, orders = null, guardInstalled = undefined, guardCoverage = null, annotate = null } = {}) {
+ continuity(record, { observation = null, noGuard = false, annotate = null } = {}) {
   if (!record.currentGoal) return null;
   const current = this.#state(record);
   // An event built from an older sample states that sample's facts: its step statuses, results, effect and dimension.
@@ -770,7 +770,7 @@ export class LiveTaskViews {
   const guardThreatsNear = nearThreats.length, guardThreatsTargeting = nearThreats.filter(t => t.targeting === true).length;
   const stepProgress = progressFacts(current, Number.isFinite(current.observation?.observedAtEpochMs) ? current.observation.observedAtEpochMs : this.#now(), progressFocus(current));
   const route = this.#routeNow(record, current, state);
-  return composeContinuityHeader({ goal: record.currentGoal, intent: state.intent, evidence: intentEvidence(state), since, progress: this.#progressLine(state), route, stepProgress: stepProgress.progress ?? null, repeats: stepProgress.repeats ?? null, search: stepProgress.search ?? null, ...this.#memoryFacts(record, state, shown, observation?.recovery ?? null), results: state.results, running, effect: state.effect, orders, guardInstalled, guardCoverage, guardThreatsNear, guardThreatsTargeting, annotate });
+  return composeContinuityHeader({ goal: record.currentGoal, intent: state.intent, evidence: intentEvidence(state), since, progress: this.#progressLine(state), route, stepProgress: stepProgress.progress ?? null, repeats: stepProgress.repeats ?? null, search: stepProgress.search ?? null, ...this.#memoryFacts(record, state, shown, observation?.recovery ?? null), results: state.results, running, effect: state.effect, noGuard, guardThreatsNear, guardThreatsTargeting, annotate });
  }
  // The route reads the sample the plan line reads: a queued observation evicted from the sample cache would name a
  // step the plan already counts as met (an older inventory before a craft).

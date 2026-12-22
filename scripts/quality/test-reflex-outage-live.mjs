@@ -39,7 +39,7 @@ class HoldPlanner extends ReplayPlanner {
 		if (!this.armed) {
 			this.armed = true;
 			void request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision, turnId: 'outage', callId: 'outage-0',
-				tool: normalizeMinecraftToolCall('runProgram', { reflexes: [MODEL_RULE] }) }).catch(error => { this.error = error; });
+				tool: normalizeMinecraftToolCall('reflexes', { reflexes: [MODEL_RULE] }) }).catch(error => { this.error = error; });
 		}
 		return done;
 	}

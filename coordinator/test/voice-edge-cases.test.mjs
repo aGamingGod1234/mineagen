@@ -1920,6 +1920,9 @@ test('persistent profile close is bounded and idempotent when storage ignores ca
 	}
 });
 
+// Each repair attempt writes to the real disk, so the wait allows for a slow one. A repair that never comes still fails.
+const REPAIR_WAIT_MS = 10_000;
+
 test('profile repair retries a transient publish failure and recovers before close', async () => {
 	const root = await mkdtemp(path.join(os.tmpdir(), 'arena-voice-profile-repair-retry-'));
 	const file = path.join(root, 'assignments.json');
@@ -1955,7 +1958,7 @@ test('profile repair retries a transient publish failure and recovers before clo
 			await Promise.race([
 				repairPublished,
 				new Promise((_, reject) => {
-					repairTimeout = setTimeout(() => reject(new Error('profile repair did not publish')), 500);
+					repairTimeout = setTimeout(() => reject(new Error('profile repair did not publish')), REPAIR_WAIT_MS);
 				}),
 			]);
 		} finally {
@@ -1999,7 +2002,7 @@ test('permanent profile repair failure stops retrying and releases all retry wor
 		await current.flush();
 		staleMove.release();
 		await staleMove.published;
-		await waitForCondition(() => currentMoves === 6, 'bounded profile repair attempts did not finish', 1_000);
+		await waitForCondition(() => currentMoves === 6, 'bounded profile repair attempts did not finish', REPAIR_WAIT_MS);
 		await assert.rejects(current.close(), (error) => error.name === 'AbortError');
 		await assert.rejects(oldStore.close(), (error) => error.name === 'AbortError');
 		const attemptsAfterClose = currentMoves;

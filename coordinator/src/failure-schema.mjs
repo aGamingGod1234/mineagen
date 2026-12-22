@@ -1,7 +1,7 @@
 import { FAILURE_CODES } from './failure-codes.mjs';
 
 /**
- * failure: { tried?, changed?, blockedBy, validWhen?, repeat? } for every tool, action, program step and script call.
+ * failure: { tried?, changed?, blockedBy, validWhen?, repeat? } for every tool and action.
  * blockedBy and validWhen are facts; neither names an action for the model.
  */
 export const FAILURE_STATES = new Set(['FAILED', 'TIMED_OUT', 'REJECTED', 'CANCELLED']);
@@ -65,7 +65,7 @@ export function withFailureSchema(result, context = {}) {
 	if (!isFailureResult(result)) return result;
 	const { message, executionStarted, physicalAttempted, repeatedFailure, failure, ...rest } = result;
 	const existing = failure !== null && typeof failure === 'object' ? failure : null;
-	// Context from the envelope (a sequence or program step) names the request when the producer did not.
+	// Context from the envelope (a sequence step) names the request when the producer did not.
 	const facts = existing !== null ? (existing.tried === undefined && typeof context.tried === 'string' ? { tried: context.tried.slice(0, 160), ...existing } : existing) : failureFacts({
 		code: result.reasonCode,
 		tried: context.tried,
@@ -76,7 +76,7 @@ export function withFailureSchema(result, context = {}) {
 	return { ...rest, failure: facts };
 }
 
-/** Applies withFailureSchema to a tool result and the results it carries: sequence steps, program receipts, an action status's last result. */
+/** Applies withFailureSchema to a tool result and the results it carries: sequence steps, an action status's last result. */
 export function presentFailures(value, depth = 0) {
 	if (value === null || typeof value !== 'object' || Array.isArray(value) || depth > 2) return value;
 	let next = withFailureSchema(value);
@@ -87,7 +87,7 @@ export function presentFailures(value, depth = 0) {
 	}
 	// A view keeps a delivered failure as its bare code; only a raw result with its text is converted.
 	if (isFailureResult(next.lastResult) && (next.lastResult.message !== undefined || next.lastResult.failure !== undefined)) next = { ...next, lastResult: withFailureSchema(next.lastResult) };
-	// Envelopes that carry another result: a program's ended run, follow-up facts and their observation.
+	// Envelopes that carry another result: a job's ended run, follow-up facts and their observation.
 	for (const key of ['result', 'postAction', 'observation']) {
 		if (next[key] !== null && typeof next[key] === 'object' && !Array.isArray(next[key])) {
 			const nested = presentFailures(next[key], depth + 1);

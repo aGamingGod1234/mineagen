@@ -12,7 +12,7 @@ flowchart LR
   W["Instructions and minecraft-control skill"] --> P
   M["Facts, conversation and task memory"] --> C
   R["Route suggestion: routeLine"] --> C
-  C <--> T["Native tool runtime<br/>compound helpers and ArenaScript programs"]
+  C <--> T["Native tool runtime<br/>compound helpers"]
   T <-->|"TCP JSON lines, loopback, HMAC"| B["MultiplexedServerBridge"]
   B --> E["ServerActionExecutor and controllers"]
   X["ReflexEngine"] -->|"can pause actions"| E
@@ -53,7 +53,7 @@ Three moments show who should decide what. Each says what happens today and what
 - Meant to: the respawn wake leads with the drops and the heading. The order the bot was on when it died is kept in memory and offered back once the drops are safe.
 
 **The model's call fails, or a turn is cut short.**
-- Today: a failed call disposes the session, and that cancels the body's running walk or dig (only a running program is spared). Not seen in these games, but during a model outage the body would stand still. An order stopped by danger is mentioned once and then forgotten: of 387 orders cut short, 80 were never picked up again, and about 21 were truly lost.
+- Today: a failed call disposes the session, and that cancels the body's running walk or dig. Not seen in these games, but during a model outage the body would stand still. An order stopped by danger is mentioned once and then forgotten: of 387 orders cut short, 80 were never picked up again, and about 21 were truly lost.
 - Meant to: a failed call resets the session, not the body. A stopped order stays in memory until the model takes it up again or drops it on purpose.
 
 ## A body action through the server
@@ -81,7 +81,7 @@ sequenceDiagram
 
 `MultiplexedServerBridge.executeAcceptedInput` flushes staged acceptances, ticks reflexes, then ticks the executor. If the acceptance journal is not durable, the affected agents are held. `ServerActionExecutor.tick` skips reflex-paused actions and accounts for their paused time. Observations and results are published through the bridge; a tool's admission alone does not prove its physical effect.
 
-The model can start body work through native actions or model-authored programs. The coordinator's `arena-script/` modules validate and interpret programs; the Java executor remains the physical action boundary. A compound call such as `obtain` can issue several body actions. The route suggestion itself issues none.
+The model starts body work through native actions; the Java executor is the physical action boundary. A compound call such as `obtain` can issue several body actions. The route suggestion itself issues none.
 
 ## Route suggestions and game progression
 

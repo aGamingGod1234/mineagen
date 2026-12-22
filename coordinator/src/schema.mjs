@@ -1,6 +1,7 @@
 import {
 	ACTION_FIELDS,
 	OPTIONAL_ACTION_FIELDS,
+	OWN_ACTION_FIELDS,
 	CONTROL_BRANCH_CONDITIONS,
 	CONTROL_THRESHOLD_MAXIMA,
 	BLOCK_FACES,
@@ -41,7 +42,7 @@ export function validateAction(value) {
 	if (!ACTION_TYPES.has(type)) throw invalid('UNKNOWN_ACTION', `Unsupported action '${type}'`);
 	const optionalFields = OPTIONAL_ACTION_FIELDS[type] ?? [];
 	const requiredFields = ACTION_FIELDS[type].filter((field) => !optionalFields.includes(field));
-	requireKeys(action, ['type', ...ACTION_FIELDS[type]], 'action', ['type', ...requiredFields]);
+	requireKeys(action, ['type', ...ACTION_FIELDS[type], ...(OWN_ACTION_FIELDS[type] ?? [])], 'action', ['type', ...requiredFields]);
 
 	if (['travel_to', 'dig_to'].includes(type) && ['boundaryX', 'boundaryZ', 'boundaryRadius'].some((key) => action[key] !== undefined)) {
 		requireFiniteRange(action.boundaryX, 'action.boundaryX', -30_000_000, 30_000_000);
@@ -50,7 +51,7 @@ export function validateAction(value) {
 	}
 	switch (type) {
 		case 'move_to':
-			// One default for the native act path and ArenaScript: sprint is on unless the caller says otherwise.
+			// One default for every caller: sprint is on unless the caller says otherwise.
 			if (action.sprint === undefined) action.sprint = true;
 			requireCoordinates(action, false, 'action');
 			requireFiniteRange(action.tolerance, 'action.tolerance', MIN_MOVEMENT_TOLERANCE, MAX_MOVEMENT_TOLERANCE);
@@ -165,6 +166,7 @@ export function validateAction(value) {
 		case 'mine_vein':
 			requireCoordinates(action, true, 'action');
 			if (action.maxBlocks !== undefined) requireIntRange(action.maxBlocks, 'action.maxBlocks', 1, 64);
+			requireItemIds(action, 'keep');
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		case 'rest':
@@ -341,6 +343,7 @@ export function validateAction(value) {
 			break;
 		case 'pick_up_item':
 			requireTargetId(action.targetSelector, 'action.targetSelector', 'item');
+			requireItemIds(action, 'keep');
 			if (action.timeoutMs !== undefined) requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		case 'place_block':
@@ -550,7 +553,7 @@ export function validateActionProvenance(value) {
 }
 
 /** Who issued a command, recorded for audits (never inferred from the programId prefix). */
-export const ACTION_ISSUERS = Object.freeze(['model', 'skill_leg', 'program', 'standing_order', 'guard']);
+export const ACTION_ISSUERS = Object.freeze(['model', 'skill_leg', 'guard']);
 
 function requireIssuer(value) {
 	if (!ACTION_ISSUERS.includes(value)) throw invalid('INVALID_FIELD', `provenance.issuer must be one of ${ACTION_ISSUERS.join(', ')}`);
@@ -668,11 +671,16 @@ function invalid(code, message) {
 function validateDigContinuation(action) {
 	if (action.throughCaves !== undefined && ![true, false, 'small'].includes(action.throughCaves)) throw invalid('INVALID_FIELD', 'action.throughCaves must be false, true or small');
 	if (action.sealFluids !== undefined) requireBoolean(action.sealFluids, 'action.sealFluids');
-	if (action.discard !== undefined) {
-		if (!Array.isArray(action.discard) || action.discard.length > 36) throw invalid('INVALID_FIELD', 'action.discard must be at most 36 item ids');
-		for (const id of action.discard) {
-			requireText(id, 'action.discard item', MAX_IDENTIFIER_LENGTH);
-			if (!/^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/.test(id)) throw invalid('INVALID_FIELD', 'discard items must be item ids');
-		}
+	requireItemIds(action, 'discard');
+	requireItemIds(action, 'keep');
+}
+
+function requireItemIds(action, field) {
+	const ids = action[field];
+	if (ids === undefined) return;
+	if (!Array.isArray(ids) || ids.length > 36) throw invalid('INVALID_FIELD', `action.${field} must be at most 36 item ids`);
+	for (const id of ids) {
+		requireText(id, `action.${field} item`, MAX_IDENTIFIER_LENGTH);
+		if (!/^(?:[a-z0-9_.-]+:)?[a-z0-9_./-]+$/.test(id)) throw invalid('INVALID_FIELD', `${field} items must be item ids`);
 	}
 }

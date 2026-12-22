@@ -41,6 +41,10 @@ public final class ServerItemPickupController implements ServerController {
 	private final double startingY;
 	/** pick_up_item's own walks keep the knockback margin and share these holds; null on a fight's or barter's pickup. */
 	private KnockbackHolds knockbackHolds;
+	private java.util.function.Predicate<ServerPlayer> mayDrop;
+	private java.util.Set<String> keep = java.util.Set.of();
+	private int roomStacks = KillDropCollector.ROOM_STACKS;
+	private final java.util.List<String> thrownForRoom = new java.util.ArrayList<>();
 	/** The drop-collecting pickup (mine_vein, {@link KillDropCollector}) refuses to jump a gap floored by lava for a drop. */
 	private boolean refuseLavaGapJumps;
 
@@ -68,6 +72,24 @@ public final class ServerItemPickupController implements ServerController {
 	public ServerItemPickupController keepsKnockbackMargin() {
 		this.knockbackHolds = new KnockbackHolds();
 		return this;
+	}
+
+	/** A full bag throws junk at the drop instead of leaving it; {@code mayDrop} is the protection policy's rule. */
+	public ServerItemPickupController makingRoom(java.util.function.Predicate<ServerPlayer> mayDrop, java.util.Set<String> keep) {
+		this.mayDrop = mayDrop;
+		this.keep = keep;
+		return this;
+	}
+
+	/** At most this many stacks may still go: one of several pickups that share {@link KillDropCollector#ROOM_STACKS}. */
+	ServerItemPickupController roomStacks(int stacks) {
+		this.roomStacks = stacks;
+		return this;
+	}
+
+	/** The stacks this pickup threw away for its drop. */
+	java.util.List<String> thrownForRoom() {
+		return java.util.List.copyOf(thrownForRoom);
 	}
 
 	public ServerItemPickupController crouched(boolean crouched) {
@@ -196,6 +218,12 @@ public final class ServerItemPickupController implements ServerController {
 	/** In collision range vanilla's pickup owns the inventory; with no slot for the stack the result says so at once. */
 	private TickResult atDrop(ServerPlayer player) {
 		stopNavigation(player);
+		if (!InventoryRoom.canTake(player, item.getItem()) && mayDrop != null && mayDrop.test(player)) {
+			ItemStack wanted = item.getItem();
+			thrownForRoom.addAll(KillDropCollector.throwJunk(player, wanted, roomStacks - thrownForRoom.size(),
+					KillDropCollector.junkBut(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString(), keep), true,
+					dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.DIG));
+		}
 		if (!InventoryRoom.canTake(player, item.getItem())) {
 			return fail(player, "INVENTORY_FULL", InventoryRoom.noRoomMessage(item.getItem()));
 		}
@@ -205,13 +233,13 @@ public final class ServerItemPickupController implements ServerController {
 	private TickResult succeed(ServerPlayer player) {
 		BrinkGuard.keepLevel(player, this, false);
 		stopNavigation(player);
-		return TickResult.succeeded("ITEM_PICKED_UP", "Collected into inventory");
+		return TickResult.succeeded("ITEM_PICKED_UP", "Collected into inventory" + (thrownForRoom.isEmpty() ? "" : "; made room: dropped " + String.join(", ", thrownForRoom)));
 	}
 
 	private TickResult fail(ServerPlayer player, String reasonCode, String message) {
 		BrinkGuard.keepLevel(player, this, false);
 		stopNavigation(player);
-		return TickResult.failed(reasonCode, message, 0.0D);
+		return TickResult.failed(reasonCode, message + (thrownForRoom.isEmpty() ? "" : "; made room: dropped " + String.join(", ", thrownForRoom)), 0.0D);
 	}
 
 	private void stopNavigation(ServerPlayer player) {

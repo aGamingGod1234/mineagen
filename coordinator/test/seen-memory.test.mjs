@@ -174,14 +174,12 @@ test('runtime memory reaches the real event builder and is omitted when empty', 
 	runtime.updateObservation(record, view(100, { landmarks: [log], items: [drop] }), { eventSequence: 1 });
 	runtime.updateObservation(record, view(340), { eventSequence: 2 });
 	const observation = runtime.decorateObservation(record, view(340));
-	for (const event of ['observation', 'program_planning_due']) {
-		const input = buildNativeEventInput(record, { event, observation });
-		const payload = JSON.parse(input.slice(input.indexOf('\n') + 1));
-		assert.equal(payload.observation.recentlySeen.items[0].count, 2);
-		assert.equal(payload.observation.recentlySeen.blocks[0].src, 'seen 12s');
-		const empty = buildNativeEventInput(record, { event, observation: view(340) });
-		assert.doesNotMatch(empty, /recentlySeen/);
-	}
+	const input = buildNativeEventInput(record, { event: 'observation', observation });
+	const payload = JSON.parse(input.slice(input.indexOf('\n') + 1));
+	assert.equal(payload.observation.recentlySeen.items[0].count, 2);
+	assert.equal(payload.observation.recentlySeen.blocks[0].src, 'seen 12s');
+	const empty = buildNativeEventInput(record, { event: 'observation', observation: view(340) });
+	assert.doesNotMatch(empty, /recentlySeen/);
 	await runtime.dispose('a', 'shutdown');
 });
 

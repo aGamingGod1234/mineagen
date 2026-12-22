@@ -1202,21 +1202,6 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	/** Complete and total steps of the live plan; {0, 0} with no plan. */
-	static int[] planProgress(com.google.gson.JsonObject view) {
-		if (view == null || !view.has("plan") || !view.get("plan").isJsonObject()) return new int[] {0, 0};
-		com.google.gson.JsonObject plan = view.getAsJsonObject("plan");
-		if (!plan.has("steps") || !plan.get("steps").isJsonArray()) return new int[] {0, 0};
-		int done = 0, total = 0;
-		for (var element : plan.getAsJsonArray("steps")) {
-			if (!element.isJsonObject()) continue;
-			total++;
-			var status = element.getAsJsonObject().get("status");
-			if (status != null && status.isJsonPrimitive() && "complete".equals(status.getAsString())) done++;
-		}
-		return new int[] {done, total};
-	}
-
 	private void renderRail(GuiGraphicsExtractor graphics, Board current) {
 		Rail rail = current.rail();
 		int left = rail.left(), width = rail.width();

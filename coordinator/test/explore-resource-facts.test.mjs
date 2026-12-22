@@ -105,13 +105,11 @@ test('sight and workstation facts reach the model in every event projection, inc
 		sighted: SIGHTED, leftBehind: LEFT_BEHIND,
 		blocks: Array.from({ length: 128 }, (_, index) => ({ x: index, y: 60, z: 0, blockId: `minecraft:block_${index}`, tags: [`#minecraft:tag_${index}`, 'x'.repeat(400)] })),
 	});
-	for (const event of ['observation', 'program_planning_due']) {
-		const input = payload(buildNativeEventInput({ goalRevision: 1, currentGoal: 'beat the game' }, { event, observation: big }));
-		assert.deepEqual(input.observation.sighted, SIGHTED, `${event}: sighted survives`);
-		assert.deepEqual(input.observation.leftBehind, LEFT_BEHIND, `${event}: leftBehind survives`);
-		assert.equal(input.observation.inventory.items[0].usesLeft, 11, `${event}: usesLeft survives row compaction`);
-		assert.ok(input.observation.blocks.length <= 12, `${event}: the event was compacted`);
-	}
+	const input = payload(buildNativeEventInput({ goalRevision: 1, currentGoal: 'beat the game' }, { event: 'observation', observation: big }));
+	assert.deepEqual(input.observation.sighted, SIGHTED, 'sighted survives');
+	assert.deepEqual(input.observation.leftBehind, LEFT_BEHIND, 'leftBehind survives');
+	assert.equal(input.observation.inventory.items[0].usesLeft, 11, 'usesLeft survives row compaction');
+	assert.ok(input.observation.blocks.length <= 12, 'the event was compacted');
 	const small = payload(buildNativeEventInput({ goalRevision: 1, currentGoal: 'beat the game' }, { observation: observation() }));
 	assert.equal(small.observation.sighted, undefined, 'nothing seen adds nothing');
 	assert.equal(small.observation.leftBehind, undefined);

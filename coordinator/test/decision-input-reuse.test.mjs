@@ -28,7 +28,7 @@ test('tag totals are derivable only from the exact retained rows, without changi
  }
 });
 
-for (const section of ['all', 'program', 'control', 'strategy']) {
+for (const section of ['all', 'control', 'strategy']) {
  test(`${section} reference reuse requires delivery, retains live metadata, and resets with the provider context`, () => {
   const views = new ModelObservationViews();
   const tool = { kind: 'capabilities', section };
@@ -51,8 +51,8 @@ for (const section of ['all', 'program', 'control', 'strategy']) {
 
 test('changed documentation and holdings-sensitive how-to are always delivered', () => {
  const views = new ModelObservationViews();
- const tool = { kind: 'capabilities', section: 'program' };
- const original = minecraftCapabilities({ section: 'program' });
+ const tool = { kind: 'capabilities', section: 'control' };
+ const original = minecraftCapabilities({ section: 'control' });
  const first = presentNativeToolResult(original, tool, views);
  first.commit();
  const changed = payload(presentNativeToolResult({ ...original, reference: `${original.reference}\nChanged contract.` }, tool, views));

@@ -1,7 +1,6 @@
 package dev.agaminggod.mineagen.agent;
 
 import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -185,42 +184,6 @@ public final class AgentLifecycleReducer {
 				nowEpochMs,
 				""
 		), false, false);
-	}
-
-	public static AgentTransition completeGoal(AgentRecord current, long revision, long nowEpochMs) {
-		requireState(
-				current,
-				"complete goal",
-				AgentLifecycleState.STARTING,
-				AgentLifecycleState.PLANNING,
-				AgentLifecycleState.ACTING
-		);
-		requireRevision(current, revision);
-		if (current.currentGoal().isEmpty()) {
-			throw new AgentDomainException("NO_CURRENT_GOAL", "Agent has no current goal to complete");
-		}
-		List<AgentGoal> queue = current.queuedGoals();
-		if (queue.isEmpty()) {
-			AgentRecord completed = current.withLifecycle(
-					AgentLifecycleState.IDLE,
-					Optional.empty(),
-					nextRevision(current),
-					List.of(),
-					nowEpochMs,
-					""
-			);
-			return transition(current, completed, true, true);
-		}
-		AgentGoal promoted = queue.getFirst().activatedAt(nowEpochMs);
-		AgentRecord promotedRecord = current.withLifecycle(
-				AgentLifecycleState.STARTING,
-				Optional.of(promoted),
-				nextRevision(current),
-				queue.subList(1, queue.size()),
-				nowEpochMs,
-				""
-		);
-		return transition(current, promotedRecord, true, true);
 	}
 
 	public static AgentTransition satisfyGoal(
