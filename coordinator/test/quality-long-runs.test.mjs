@@ -173,7 +173,8 @@ test('property: scalars never move while details remain; bound and exact restore
 
 test('short strings are classified by raw UTF-8 bytes, not JSON-escaped length', async () => {
 	// Barely over the cap: a 256-byte string of quotes stays inline as a scalar, and the 257-byte detail moves instead.
-	const metrics = { label: '"'.repeat(256), detail: 'd'.repeat(257) };
+	// 129 accented letters are 129 characters but 258 bytes, so they move too.
+	const metrics = { label: '"'.repeat(256), detail: 'd'.repeat(257), accented: 'é'.repeat(129) };
 	const report = { runs: [{ scenario: 'S1', status: 'PASSED', metrics }] };
 	for (let k = 0; Buffer.byteLength(JSON.stringify(report)) < MAX_SUMMARY_REPORT_BYTES - 250; k++) metrics[`p${k}`] = 'x'.repeat(200);
 	metrics.pad = 'y'.repeat(Math.min(256, MAX_SUMMARY_REPORT_BYTES + 20 - Buffer.byteLength(JSON.stringify(report)) - 10));
@@ -183,6 +184,7 @@ test('short strings are classified by raw UTF-8 bytes, not JSON-escaped length',
 	assert.ok(Buffer.byteLength(files.get(file)) <= MAX_SUMMARY_REPORT_BYTES);
 	assert.equal(summary.runs[0].metrics.label, metrics.label);
 	assert.ok(summary.runs[0].metrics.detail.reportArtifact);
+	assert.ok(summary.runs[0].metrics.accented.reportArtifact);
 	assert.doesNotMatch(files.get(file), /scalarFallback/);
 	assert.deepEqual(await hydrateArtifactReport(JSON.parse(files.get(file)), file, { read: async target => files.get(path.resolve(target)) }), report);
 });
