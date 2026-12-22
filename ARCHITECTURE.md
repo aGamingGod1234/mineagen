@@ -399,7 +399,6 @@ flowchart LR
 - `scripts/check-public-tree.mjs` is the gate. It fails on home-folder paths, private hosts and networks, credentials, recorded usage figures, private email addresses, non-public CI runners and large or binary files. `scripts/public-tree-exemptions.json` exempts single exact lines in files; text such as commit messages has no exemptions.
 - `scripts/hooks/pre-commit`, `scripts/hooks/commit-msg` and `scripts/hooks/pre-push` run it locally: on staged files, on each commit's message and emails, and on pushed branch and tag names and the commits the remote lacks. Turn them on with `git config core.hooksPath scripts/hooks`.
 - `scripts/pull-request-text.mjs` writes the pull request text and commit messages to files for CI to scan.
-- `scripts/export-public.mjs` copies only the files listed in `scripts/export-public.allowlist`.
 
 | Workflow | What it runs |
 |---|---|
@@ -414,7 +413,7 @@ flowchart LR
 | Java unit and verification tests | `src/test/java/`, plus per-target bases in `src/compat/<target>/testJava/` | `./gradlew check`, `./gradlew verifyCore` |
 | Coordinator tests | `coordinator/test/` | `npm test` in `coordinator/`, through `coordinator/scripts/run-public-suite.mjs` |
 | Contract tests | `coordinator/test/` | `npm run test:contracts` in `coordinator/` |
-| Script tests | `scripts/tests/`, `src/test/python/` | Node and Python tests for the export, private inputs and the live-server harness |
+| Script tests | `scripts/tests/`, `src/test/python/` | Node and Python tests for the publication gate, change selection, private inputs and the live-server harness |
 | Live gameplay tests | `scripts/quality/test-*-live.mjs` | One mechanic on a real server; see [Benchmarks and quality tooling](#benchmarks-and-quality-tooling) |
 
 ## Distribution
