@@ -277,8 +277,8 @@ async function tryAttachDescriptor(descriptorPath, busyPids = null) {
 	return null;
 }
 
-/** Free memory a new warm JVM wants (2 GB heap at most, plus its own overhead and what a playing server beside it grows into). */
-const HOST_ROOM_MB = 3072;
+/** Free memory to have before a new warm JVM starts: two of them, since a room's arms start theirs side by side and do not see each other's. */
+const HOST_ROOM_MB = 4096;
 
 const leasedHere = pid => [...processHosts.values()].some(pool => [...pool].some(entry => entry.pid === pid && entry.busy));
 

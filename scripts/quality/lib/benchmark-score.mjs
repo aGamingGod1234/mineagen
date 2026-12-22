@@ -142,6 +142,8 @@ async function failureLine(log) {
 	return code ? `Error: ${code}` : foldReason(line.trim());
 }
 
+/** What a fixture's log says when its server went away under it (killed by the system, or crashed): no result, whatever its exit code. */
+const SERVER_GONE = /ECONNRESET|ECONNREFUSED|Fixture host socket closed|server exit unconfirmed/;
 /**
  * One arm of a fixture that writes no finishRun rows, judged by its exit code (0 pass, 1 fail, anything else invalid)
  * and its own JSON files: deaths and damage where they name them, and a room with no pass bar (meta bar "none") or a
@@ -153,6 +155,8 @@ export async function judgeExitRun(dir, { run = {}, killed = null, log = null, m
 	const evidence = await otherEvidence(dir);
 	let verdict = killed ? 'INVALID' : run.exit === 0 ? 'PASS' : run.exit === 1 ? 'FAIL' : 'INVALID';
 	let reason = verdict === 'PASS' ? null : killed ?? (log ? await failureLine(log) : null) ?? `exit ${run.exit ?? '?'}`;
+	// A room that lost its server exits 1 like one the body failed.
+	if (verdict === 'FAIL') { const gone = SERVER_GONE.exec(await readFile(log ?? `${dir}.log`, 'utf8').catch(() => '')); if (gone) { verdict = 'INVALID'; reason = `lost its server: ${gone[0]}`; } }
 	const passWhen = meta?.passWhen;
 	const survivalBar = meta?.bar === 'none' || passWhen;
 	// What the fixture wrote outranks its exit code: an error it caught, a file cut short, or a pass: false it recorded.

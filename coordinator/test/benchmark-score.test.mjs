@@ -5,7 +5,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { collectRuns, compareGroups, compareScores, fisher, foldReason, formatComparison, formatScoreboard, groupScores, planBenchmark, pooledTest, scoreRooms } from '../../scripts/quality/lib/benchmark-score.mjs';
+import { collectRuns, compareGroups, compareScores, fisher, foldReason, formatComparison, formatScoreboard, groupScores, planBenchmark, pooledTest, scoreRooms, judgeExitRun } from '../../scripts/quality/lib/benchmark-score.mjs';
 import { handRolledTickRate } from '../../scripts/quality/lib/fixture-play.mjs';
 import { roomVerdict } from '../../scripts/quality/lib/fixture-run.mjs';
 import { damageCounter, recordDamageEvidence } from '../../scripts/quality/lib/damage-counter.mjs';
@@ -27,6 +27,21 @@ test('a benchmark plays each room as copies x side-by-side arms, longest first, 
 	assert.throws(() => planBenchmark([{ room: 'a', line: LINE }, { room: 'a', line: LINE }]), /twice/);
 	assert.throws(() => planBenchmark([{ room: 'a', line: 'node x.mjs' }]), /\$OUT/);
 	assert.throws(() => planBenchmark([{ room: 'a', line: LINE }], { repeats: 2, slots: 3 }), /slots/);
+});
+
+test('an exit-code room that lost its server is invalid, not a fail of the body', async t => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'bench-gone-'));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const judge = async (log, exit = 1) => { await writeFile(path.join(dir, 'new.log'), log); return judgeExitRun(path.join(dir, 'new'), { run: { exit } }); };
+	for (const line of ['Error: read ECONNRESET', 'Error: connect ECONNREFUSED 127.0.0.1:38883', 'Error: Replay server exit unconfirmed; preserve its world', 'Error: Fixture host socket closed']) {
+		const { verdict, reason } = await judge(`room\n${line}\n`);
+		assert.equal(verdict, 'INVALID', line);
+		assert.match(reason, /^lost its server: /);
+	}
+	assert.equal((await judge('Error: fell 12 blocks\n')).verdict, 'FAIL');
+	assert.equal((await judge('socket ECONNRESET while closing\n', 0)).verdict, 'PASS', 'a pass stands');
+	await rm(path.join(dir, 'new.log'));
+	assert.equal((await judgeExitRun(path.join(dir, 'new'), { run: { exit: 1 } })).verdict, 'FAIL', 'no log to read');
 });
 
 test('runs are read per row, by exit code without rows, and a room that never came back is lost', async t => {
