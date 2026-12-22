@@ -1,6 +1,7 @@
 import {
 	ACTION_FIELDS,
 	OPTIONAL_ACTION_FIELDS,
+	OWN_ACTION_FIELDS,
 	CONTROL_BRANCH_CONDITIONS,
 	CONTROL_THRESHOLD_MAXIMA,
 	BLOCK_FACES,
@@ -41,7 +42,7 @@ export function validateAction(value) {
 	if (!ACTION_TYPES.has(type)) throw invalid('UNKNOWN_ACTION', `Unsupported action '${type}'`);
 	const optionalFields = OPTIONAL_ACTION_FIELDS[type] ?? [];
 	const requiredFields = ACTION_FIELDS[type].filter((field) => !optionalFields.includes(field));
-	requireKeys(action, ['type', ...ACTION_FIELDS[type]], 'action', ['type', ...requiredFields]);
+	requireKeys(action, ['type', ...ACTION_FIELDS[type], ...(OWN_ACTION_FIELDS[type] ?? [])], 'action', ['type', ...requiredFields]);
 
 	if (['travel_to', 'dig_to'].includes(type) && ['boundaryX', 'boundaryZ', 'boundaryRadius'].some((key) => action[key] !== undefined)) {
 		requireFiniteRange(action.boundaryX, 'action.boundaryX', -30_000_000, 30_000_000);

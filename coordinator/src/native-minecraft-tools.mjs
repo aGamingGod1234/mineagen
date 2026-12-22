@@ -835,7 +835,7 @@ function normalizeMinecraftToolArguments(name, value) {
 				throw Object.assign(codedError('INVALID_MINECRAFT_TOOL_ARGUMENTS', error?.message ?? 'invalid action arguments'), {
 					actionContract: { actionType: args.actionType,
 						requiredFields: ACTION_FIELDS[args.actionType].filter((field) => !(OPTIONAL_ACTION_FIELDS[args.actionType] ?? []).includes(field)),
-						optionalFields: (OPTIONAL_ACTION_FIELDS[args.actionType] ?? []).filter((field) => field !== 'keep'),
+						optionalFields: [...(OPTIONAL_ACTION_FIELDS[args.actionType] ?? [])],
 						...conditionalActionFields(args.actionType),
 						...(args.actionType === 'menu_close' ? { hint: 'menuId is the observed namespaced string, not containerId. The default minecraft:inventory menu with containerId 0 does not block gameplay and need not be closed.' } : {}),
 					},
