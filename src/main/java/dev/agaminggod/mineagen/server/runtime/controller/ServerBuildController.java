@@ -294,8 +294,10 @@ public final class ServerBuildController implements ServerController {
 	private boolean casting;
 	private Direction back;
 	private BlockPos poolAt;
-	/** One look again at remembered lava a build, and what came of it. */
-	private boolean revisited, noted;
+	/** Looks again at remembered lava this build took, what came of them, and lava seen here too little for the frame. */
+	private static final int MAX_REVISITS = 3;
+	private int revisits;
+	private final Set<BlockPos> pockets = new HashSet<>();
 	private String revisitNote = "";
 	/** Why the last survey found no site, kept for the hand-back after a walk to level ground. */
 	private String siteRejects = "";
@@ -483,7 +485,6 @@ public final class ServerBuildController implements ServerController {
 	@Override
 	public void cancel(ServerPlayer player) {
 		if (player != null) OPEN_CELLS.remove(player.getUUID());
-		if (player != null && PoolMemory.enabled()) noteCast(player, false);
 		if (child != null) child.cancel(player);
 		child = null;
 		if (walk != null) walk.cancel(player);
@@ -538,10 +539,6 @@ public final class ServerBuildController implements ServerController {
 				if (casting && clearTicks(player, (ServerLevel) player.level(), BlockPos.ZERO, Blocks.STONE.defaultBlockState()) > MAX_CLEAR_TICKS)
 					return fail(player, "NO_TOOL", "Casting the frame digs (opening the pool, carving a site, clearing the frame) and no carried pickaxe mines stone in time; make one, then build again");
 				if (casting) {
-					if (looks == 0 && lookAim == null) {
-						PoolNote note = LAST_POOL.get(player.getUUID());
-						lastFrame = note != null && note.dimension().equals(player.level().dimension()) && player.level().getGameTime() - note.tick() <= POOL_NOTE_TICKS ? note.frame() : null;
-					}
 					List<BlockPos> pool = lavaSources(player, center, CAST_LAVA_RANGE);
 					if (pool.isEmpty() && looks < 16) {
 						if (lookAim == null) {
@@ -557,22 +554,24 @@ public final class ServerBuildController implements ServerController {
 					lookAim = null;
 					// The pool an earlier build here saw, now out of sight: a player remembers where it was.
 					if (pool.isEmpty() && !PoolMemory.enabled()) pool = rememberedPool(player, center);
-					if (pool.isEmpty() && !revisited) {
+					// The nearest pool that feeds the whole cast, by the rule find stops on (CastLava): a pocket is no cast site.
+					int need = CastLava.needed(player);
+					poolAt = pool.stream().filter(at -> CastLava.sources(player.level()::getBlockState, at, need) >= need).findFirst().orElse(null);
+					if (poolAt == null && revisits < MAX_REVISITS) {
+						pockets.addAll(pool);
 						List<BlockPos> remembered = PoolMemory.near(player, center, CAST_LAVA_RANGE, 16, 8);
+						remembered.removeIf(at -> pockets.stream().anyMatch(pocket -> pocket.closerThan(at, 3.0D)));
 						if (!remembered.isEmpty()) {
-							revisited = true;
+							revisits++;
 							revisitNote = "; lava remembered at " + xyz(remembered.get(0)) + " (seen " + PoolMemory.secondsSince(player, remembered.get(0)) + " s ago)";
 							return startChild(player, Child.REVISIT, new PoolRevisit(remembered, cell -> false, environment::uncover, now, deadline - now));
 						}
 					}
 					if (pool.isEmpty()) return fail(player, "BUILD_NO_SITE", "Casting the frame needs a lava pool seen within " + CAST_LAVA_RANGE + " blocks of "
 							+ xyz(center) + " and none is after a look around" + revisitNote + "; find lava first (find block minecraft:lava), then build here again");
-					// The nearest pool that feeds the whole cast, by the rule find stops on (CastLava): a pocket is no cast site.
-					int need = CastLava.needed(player);
-					poolAt = pool.stream().filter(at -> CastLava.sources(player.level()::getBlockState, at, need) >= need).findFirst().orElse(null);
 					if (poolAt == null) return fail(player, "BUILD_NO_SITE", "The lava seen near " + xyz(center) + " is a pocket of "
 							+ CastLava.sources(player.level()::getBlockState, pool.get(0), need) + " source(s) a bucket takes, and the cast needs " + need
-							+ " (one per frame cell not carried as obsidian); find lava (find block minecraft:lava) for a bigger pool, then build there");
+							+ " (one per frame cell not carried as obsidian)" + revisitNote + "; find lava (find block minecraft:lava) for a bigger pool, then build there");
 					if (requested == null) center = castCenter(player, poolAt);
 					phase = Phase.APPROACH;
 					return running();
@@ -603,7 +602,7 @@ public final class ServerBuildController implements ServerController {
 			case SHELTER -> { return end(player, result); }
 			// Seen again or not, START looks once more: it goes on only with lava in view.
 			case REVISIT -> {
-				if (result.state() != State.SUCCEEDED) { revisitNote += " could not be seen again: " + result.message(); looks = 16; }
+				if (result.state() != State.SUCCEEDED) { revisitNote += " could not be seen again: " + result.message(); looks = 16; revisits = MAX_REVISITS; }
 				return running();
 			}
 			case UNCOVER -> {
@@ -684,7 +683,6 @@ public final class ServerBuildController implements ServerController {
 				cost += 0.3D * Math.sqrt(origin.distSqr(center));
 				// The site carved for this cast comes first: another plane by it leaves dug air for the mould and a low roof.
 				if (candidate.equals(carved) && side == carvedBack) cost -= 100.0D;
-				if (PoolMemory.enabled() && lastFrame != null && candidate.origin().equals(lastFrame.origin()) && side == lastFrame.back()) cost -= 80.0D;
 				// A site whose clearing clear's lava gate would refuse (lava heard just behind a block) is no site.
 				if (cost < bestCost && digRefusedByLava(player, siteClears(player, candidate, side)) != null) { lavaRefused++; continue; }
 				if (cost < bestCost) { bestCost = cost; best = candidate; bestBack = side; bestSure = sure; }
@@ -3264,24 +3262,13 @@ public final class ServerBuildController implements ServerController {
 
 	private TickResult end(ServerPlayer player, TickResult result) {
 		OPEN_CELLS.remove(player.getUUID());
-		noteCast(player, result.state() == State.SUCCEEDED);
+		if (casting && !PoolMemory.enabled() && !poolMemory.isEmpty()) LAST_POOL.put(player.getUUID(), new PoolNote(player.level().dimension(), player.level().getGameTime(), Set.copyOf(poolMemory)));
 		cancel(player);
 		return result;
 	}
 
-	/** Kept once a build: its end writes it, and with pool.sharedMemory on a cancel too. */
-	private void noteCast(ServerPlayer player, boolean done) {
-		if (noted || !casting || poolMemory.isEmpty()) return;
-		noted = true;
-		LAST_POOL.put(player.getUUID(), new PoolNote(player.level().dimension(), player.level().getGameTime(), Set.copyOf(poolMemory),
-				portal != null && back != null && castIndex > 0 && !done ? new FrameNote(portal.origin(), back) : null));
-	}
-
 	/** The lava sources a body's last cast build saw, for the next build call (one per body; 10 min). */
-	private record PoolNote(ResourceKey<Level> dimension, long tick, Set<BlockPos> sources, FrameNote frame) { }
-	private record FrameNote(BlockPos origin, Direction back) { }
-	/** The part-cast frame of this body's last build (from {@link #LAST_POOL}), preferred as the site when it still fits. */
-	private FrameNote lastFrame;
+	private record PoolNote(ResourceKey<Level> dimension, long tick, Set<BlockPos> sources) { }
 	private static final java.util.Map<java.util.UUID, PoolNote> LAST_POOL = new java.util.concurrent.ConcurrentHashMap<>();
 	static final long POOL_NOTE_TICKS = 12_000L;
 
