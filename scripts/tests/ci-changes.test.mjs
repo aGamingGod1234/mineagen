@@ -35,7 +35,9 @@ test('coordinator runtime include/exclude lists match build.gradle verbatim', ()
 });
 
 test('every file the shipped coordinator imports ships with it', () => {
-	const seen = new Set(), missing = [], queue = ['coordinator/src/dynamic-main.mjs', 'coordinator/scripts/read-decisions.mjs'];
+	const seen = new Set(), missing = [], queue = [
+		'coordinator/src/dynamic-main.mjs', 'coordinator/src/job-gate.mjs', 'coordinator/src/posix-process-wrapper.mjs', 'coordinator/scripts/read-decisions.mjs',
+	];
 	while (queue.length > 0) {
 		const file = queue.pop();
 		if (seen.has(file)) continue;
