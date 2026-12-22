@@ -354,6 +354,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelStallTickVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.HandPassageCallVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.DigSlotVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LavaTipVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.SwimOutVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.DoorNavigationVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.NavigationKnockbackVerification.verify();

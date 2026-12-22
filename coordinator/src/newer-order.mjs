@@ -11,7 +11,8 @@ const NEWER_ORDER_MS = 1_000;
 const FIRST_STEP_MS = 1_500;
 // These go with a running order instead of ending it: the hands, the eyes, and waiting for it.
 const BESIDE_ORDERS = new Set(['chat', 'wait', 'look_at', 'select_tool', 'select_item', 'equip_item', 'drop_item', 'menu_click', 'menu_close', 'respawn']);
-const NEWER_ORDER_KINDS = new Set(['action', 'start_action', 'sequence', 'gather', 'find', 'obtain']);
+// Not get, gather or find: those first look at the bag and the view, and often need no movement at all.
+const NEWER_ORDER_KINDS = new Set(['action', 'start_action', 'sequence']);
 
 // An order as the AI wrote it, whatever the order of its fields. A new time limit alone is the same order.
 function orderText(value) {

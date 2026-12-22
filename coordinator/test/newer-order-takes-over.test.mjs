@@ -98,11 +98,39 @@ for (const [name, wake] of [
 	h.finish(h.commands[1], 'SUCCEEDED', 'OK');
 });
 
+const LOGS = [{ itemId: 'minecraft:oak_log', count: 8, slot: 3 }], ORE = [{ blockId: 'minecraft:iron_ore', x: 3, y: 64, z: 0, distance: 3, visible: true }];
 for (const [name, order] of [
-	['gather', tool('gather', { itemId: 'minecraft:oak_log', count: 1 })],
-	['get-item', tool('do_step', { verb: 'obtain', target: { item: 'oak_log' }, why: 'wood for tools' })],
-	['search', tool('do_step', { verb: 'find', target: { block: 'iron_ore', timeoutMs: 60_000 }, why: 'need iron' })],
-]) test('danger during the swap lets a ' + name + ' order make its first move, then calls the AI back', async t => {
+	['gather logs that are in the bag', tool('gather', { itemId: 'minecraft:oak_log', count: 4 })],
+	['get logs that are in the bag', tool('do_step', { verb: 'obtain', target: { item: 'oak_log', count: 4 }, why: 'wood for tools' })],
+	['find an ore that is in view', tool('do_step', { verb: 'find', target: { block: 'iron_ore', timeoutMs: 60_000 }, why: 'need iron' })],
+]) test('an order that needs no movement leaves the running walk alone: ' + name, async t => {
+	const h = setup(t, { player: { x: 0, y: 64, z: 0, onGround: true, health: 20, foodLevel: 20, threats: [] }, inventory: { items: LOGS }, blocks: ORE });
+	await h.call(start('travel_to', walk));
+	h.pass(8_000);
+	assert.equal((await h.call(order)).state, 'SUCCEEDED');
+	assert.equal(h.cancels.length, 0);
+});
+
+test('danger the AI heard of while the orders swap does not cut the order after', async t => {
+	const h = setup(t);
+	await h.call(start('travel_to', walk));
+	h.pass(8_000);
+	const pending = h.call(start('move_to', { ...walk, tolerance: 1 }));
+	await tick();
+	h.rt.interruptBlockingTool(record.agentId, { armNext: true });
+	h.rt.disarmBlockingInterrupt(record.agentId);
+	h.finish(h.commands[0]);
+	await pending;
+	h.finish(h.commands[1], 'SUCCEEDED', 'ARRIVED');
+	const next = h.call(act('block_with_shield', shield));
+	const early = await Promise.race([next, new Promise(done => setTimeout(done, 50, null))]);
+	assert.equal(early, null, 'the shield is not cut short');
+	h.finish(h.commands[2], 'SUCCEEDED', 'OK');
+	assert.equal((await next).state, 'SUCCEEDED');
+});
+
+test('danger during the swap lets a sequence make its first move, then calls the AI back', async t => {
+	const order = tool('sequence', { actions: [{ actionType: 'look_at', arguments: { x: 1, y: 64, z: 1 } }, { actionType: 'move_to', arguments: { x: 5, y: 64, z: 0, tolerance: 1 } }] });
 	const h = setup(t, { player: { x: 0, y: 64, z: 0, onGround: true, health: 20, foodLevel: 20, threats: [] }, blocks: [{ blockId: 'minecraft:oak_log', x: 6, y: 64, z: 0, distance: 6, visible: true }] });
 	await h.call(start('travel_to', walk));
 	h.pass(8_000);

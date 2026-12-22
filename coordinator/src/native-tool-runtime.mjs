@@ -890,6 +890,7 @@ export class NativeToolRuntime {
 	/** The danger steer that armed the next blocking tool reached the model (or its turn ended). */
 	disarmBlockingInterrupt(agentId) {
 		this.#armedDangerInterrupts.delete(agentId);
+		Object.assign(this.#takeovers.get(agentId) ?? {}, { wake: null, arm: false });
 	}
 
 	/**
