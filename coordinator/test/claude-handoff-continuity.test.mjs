@@ -82,7 +82,7 @@ for (const state of ['FAILED', 'REJECTED']) test(`second handoff retains deliver
   } finally { await h.close(); }
 });
 
-for (const placement of ['root', 'merged-observation', 'merged-program', 'merged-program-receipt'])
+for (const placement of ['root', 'merged-observation'])
 for (const steerKind of ['none', 'same-action', 'different-action']) test(`${placement} reserved event failure survives two handoffs exactly once with ${steerKind} steer`, async () => {
   const original = { actionType: 'move_to', state: 'FAILED', reasonCode: 'NO_PATH', failure: { tried: 'move_to 27,64,0', blockedBy: 'ORIGINAL_BLOCKER', changed: 'moved 1m', repeat: { count: 2 }, validWhen: 'route clear' } };
   const next = { actionType: 'move_to', state: 'FAILED', reasonCode: 'NO_PATH', failure: { tried: 'move_to 99,64,0', blockedBy: 'OTHER_BLOCKER' } };
@@ -101,7 +101,7 @@ for (const steerKind of ['none', 'same-action', 'different-action']) test(`${pla
   } }, { contextRotationTokens: 80_000 });
   try {
     agent = await h.service.createAgent(profile(), { controlProtocol: 'native_tools' });
-    const initial = placement === 'root' ? input(original) : `Wake.\n${JSON.stringify({ event: 'program_ended', program: { programId: 'new-success', result: { state: 'SUCCEEDED' } }, mergedEvents: [placement === 'merged-observation' ? { event: 'action_result', observation: { lastResult: original } } : { event: 'program_ended', program: { programId: 'failed-program', result: placement === 'merged-program' ? { state: original.state, reasonCode: original.reasonCode, failure: original.failure } : { state: 'FAILED', reasonCode: 'PROGRAM_FAILED', receipts: [{ ...original, actionId: 'failed-action' }] } } }] })}`;
+    const initial = placement === 'root' ? input(original) : `Wake.\n${JSON.stringify({ event: 'observation', mergedEvents: [{ event: 'action_result', observation: { lastResult: original } }] })}`;
     await agent.act(initial, { goalRevision: 0, executeTool: async () => {
       if (++executions === 1 && steerKind !== 'none') steer = agent.steer(input(steerKind === 'different-action' ? next : { actionType: original.actionType, state: original.state, reasonCode: original.reasonCode }), { goalRevision: 0 });
       return { state: 'SUCCEEDED', reasonCode: 'CHAT_SENT' };
@@ -111,42 +111,6 @@ for (const steerKind of ['none', 'same-action', 'different-action']) test(`${pla
     for (const child of h.children.slice(1)) {
       const handoff = child.received[0];
       for (const fact of ['ORIGINAL_BLOCKER', 'move_to 27,64,0', 'moved 1m', 'route clear']) assert.equal(handoff.split(fact).length - 1, 1, fact);
-      if (steerKind === 'different-action') for (const fact of ['OTHER_BLOCKER', 'move_to 99,64,0']) assert.equal(handoff.split(fact).length - 1, 1, fact);
-    }
-  } finally { await h.close(); }
-});
-
-for (const steerKind of ['same-action', 'different-action']) test(`bare failed receipt in succeeded program survives two handoffs with ${steerKind} steer`, async () => {
-  const original = { actionType: 'move_to', state: 'FAILED', reasonCode: 'NO_PATH', failure: { tried: 'move_to 27,64,0', blockedBy: 'ORIGINAL_BLOCKER', changed: 'moved 1m', repeat: { count: 2 }, validWhen: 'route clear' } };
-  const next = { actionType: 'move_to', state: 'FAILED', reasonCode: 'NO_PATH', failure: { tried: 'move_to 99,64,0', blockedBy: 'OTHER_BLOCKER' } };
-  const input = value => `Wake.\n${JSON.stringify({ observation: { lastResult: value } })}`;
-  let agent, steer, executions = 0;
-  const h = await harness({ async onUser(child, content) {
-    child.received = [...(child.received ?? []), content];
-    const index = h.children.indexOf(child);
-    if (index === 2) { done(child); return; }
-    for (const [step, context] of (index === 0 ? [85_000] : [40_000, 165_000]).entries()) {
-      usage(child, `reserved-${index}-${step}`, context);
-      const reply = await child.rpc('tools/call', { name: 'say', arguments: { message: 'continue' } });
-      if (JSON.stringify(reply).includes('SESSION_ROTATED')) { done(child); return; }
-    }
-    done(child);
-  } }, { contextRotationTokens: 80_000 });
-  try {
-    agent = await h.service.createAgent(profile(), { controlProtocol: 'native_tools' });
-    const initial = `Wake.\n${JSON.stringify({ event: 'program_ended', program: { programId: 'caught-failure', result: { state: 'SUCCEEDED', reasonCode: 'PROGRAM_EXHAUSTED', receipts: [{ actionId: 'executor:failed-action', actionType: 'move_to', sourceStepId: 'step:1', state: 'FAILED', reasonCode: 'BARE_RECEIPT_NO_PATH' }] } } })}`;
-    await agent.act(initial, { goalRevision: 0, executeTool: async () => {
-      if (++executions === 1 && steerKind !== 'none') steer = agent.steer(input(steerKind === 'different-action' ? next : { actionType: original.actionType, state: original.state, reasonCode: original.reasonCode }), { goalRevision: 0 });
-      return { state: 'SUCCEEDED', reasonCode: 'CHAT_SENT' };
-    } });
-    if (steer) await steer;
-    assert.equal(h.children.length, 3);
-    for (const child of h.children.slice(1)) {
-      const handoff = child.received[0];
-      // Terminal handle digests also name this receipt; its factual carry-over is retained once.
-      const receipts = handoff.split('\n').filter(line => line.startsWith('Earlier failure receipt:'));
-      assert.equal(receipts.filter(line => line.includes('executor:failed-action') && line.includes('BARE_RECEIPT_NO_PATH')).length, 1);
-      assert.doesNotMatch(handoff, /not reported/);
       if (steerKind === 'different-action') for (const fact of ['OTHER_BLOCKER', 'move_to 99,64,0']) assert.equal(handoff.split(fact).length - 1, 1, fact);
     }
   } finally { await h.close(); }
@@ -188,7 +152,7 @@ test('internal action identity joins compact event and named status through a ne
   } finally { await h.close(); }
 });
 
-for (const envelope of ['sequence', 'program']) test(`${envelope} nested failure keeps target, blocker and effect through three handoffs`, async () => {
+test('sequence nested failure keeps target, blocker and effect through three handoffs', async () => {
   const failure = { actionId: 'nested:failed', actionType: 'move_to', state: 'FAILED', reasonCode: 'NO_PATH', failure: { tried: 'move_to 121,64,0', changed: 'moved 1m', blockedBy: 'NESTED_SEQUENCE_BLOCKER' } };
   let executions = 0;
   const h = await harness({ async onUser(child, content) {
@@ -197,7 +161,7 @@ for (const envelope of ['sequence', 'program']) test(`${envelope} nested failure
     if (index === 3) { done(child); return; }
     for (const [step, context] of (index === 0 ? [70_000] : [30_000, 800_000]).entries()) {
       usage(child, `nested-${index}-${step}`, context);
-      const reply = await child.rpc('tools/call', index === 0 && envelope === 'sequence'
+      const reply = await child.rpc('tools/call', index === 0
         ? { name: 'sequence', arguments: { actions: [{ actionType: 'move_to', arguments: { x: 121, y: 64, z: 0, tolerance: 1 } }, { actionType: 'move_to', arguments: { x: 123, y: 64, z: 0, tolerance: 1 } }] } }
         : { name: 'say', arguments: { message: 'continue' } });
       if (JSON.stringify(reply).includes('SESSION_ROTATED')) { done(child); return; }
@@ -208,8 +172,7 @@ for (const envelope of ['sequence', 'program']) test(`${envelope} nested failure
     const a = await h.service.createAgent(profile(), { controlProtocol: 'native_tools' });
     await a.act(event, { goalRevision: 0, executeTool: async () => ++executions !== 1
       ? { state: 'SUCCEEDED', reasonCode: 'CHAT_SENT' }
-      : envelope === 'sequence' ? { state: 'FAILED', results: [failure] }
-        : { programId: 'program:fixture', result: { state: 'FAILED', receipts: [failure] } } });
+      : { state: 'FAILED', results: [failure] } });
     assert.equal(h.children.length, 4);
     for (const child of h.children.slice(1)) for (const fact of ['NESTED_SEQUENCE_BLOCKER', 'move_to 121,64,0', 'moved 1m']) {
       assert.equal(child.received[0].split(fact).length - 1, 1, fact);

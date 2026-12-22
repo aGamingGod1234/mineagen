@@ -196,7 +196,6 @@ test('without a model-authored intent the header names no intent or next step', 
 	assert.equal(now.valid, undefined);
 	assert.equal(composeContinuityHeader({ goal: 'beat the game' }), null, 'nothing beyond the goal means no header');
 	assert.throws(() => normalizeMinecraftToolCall('taskPlan', { operation: 'intent', intent: { step: 'rods' } }), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
-	assert.equal(composeContinuityHeader({ goal: 'g', progress: 'p', orders: { active: ['eat_low'], lastFired: 'eat_low 12s ago' } }).orders, 'eat_low; last fired eat_low 12s ago');
 });
 
 test('an event built from an older sample states that sample\'s dimension; a restart while dead does not recount the death', async () => {
@@ -333,13 +332,11 @@ test('a lost world step is contradicted only by a different block seen at its ce
 
 
 test('the wake header states only known absence of a persistent guard', () => {
-	assert.deepEqual(composeContinuityHeader({ goal: 'g', guardInstalled: false }), { guard: 'none installed' });
-	assert.equal(composeContinuityHeader({ goal: 'g', guardInstalled: false, guardThreatsNear: 2, guardThreatsTargeting: 1 }).guard, 'none installed; threats near: 2, 1 targeting you');
-	assert.equal(composeContinuityHeader({ goal: 'g', guardInstalled: false, guardThreatsNear: 1 }).guard, 'none installed; threats near: 1');
-	assert.equal(composeContinuityHeader({ goal: 'g', guardInstalled: true, guardCoverage: 'g: installed, condition false, fired 0x', guardThreatsNear: true }).guard, 'g: installed, condition false, fired 0x');
-	assert.equal(composeContinuityHeader({ goal: 'g', guardInstalled: true }), null);
+	assert.deepEqual(composeContinuityHeader({ goal: 'g', noGuard: true }), { guard: 'none installed' });
+	assert.equal(composeContinuityHeader({ goal: 'g', noGuard: true, guardThreatsNear: 2, guardThreatsTargeting: 1 }).guard, 'none installed; threats near: 2, 1 targeting you');
+	assert.equal(composeContinuityHeader({ goal: 'g', noGuard: true, guardThreatsNear: 1 }).guard, 'none installed; threats near: 1');
 	assert.equal(composeContinuityHeader({ goal: 'g' }), null);
-	assert.equal(composeContinuityHeader({ goal: '', guardInstalled: false }), null);
+	assert.equal(composeContinuityHeader({ goal: '', noGuard: true }), null);
 });
 
 privateTest('recorded full-game route failures keep obstruction and drop evidence in the next wake', async () => {

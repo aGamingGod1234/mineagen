@@ -39,7 +39,7 @@ export function takesOver(active, { tool, requestArrivedAt }, now) {
 	// Measured from when the AI wrote the call: a slow read in the same message may have held it up.
 	const heldUp = Number.isFinite(requestArrivedAt) ? Math.max(0, performance.now() - requestArrivedAt) : 0;
 	if (now - heldUp - active.toldAt < NEWER_ORDER_MS) return false;
-	if (active.cancelling || active.cancellationUncertain || active.dispatchUncertain || active.engineActionId !== undefined) return false;
+	if (active.cancelling || active.cancellationUncertain || active.dispatchUncertain) return false;
 	if (!NEWER_ORDER_KINDS.has(tool.kind) || BESIDE_ORDERS.has(tool.actionType)) return false;
 	if (tool.kind === 'sequence' && tool.actions.every((step) => BESIDE_ORDERS.has(step.actionType))) return false;
 	// The same order again is not a change of mind. The one sent may have gained details of ours.

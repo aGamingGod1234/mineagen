@@ -2481,7 +2481,7 @@ test('rendered mob and spawner appearance survives wire validation and adaptatio
 	assert.deepEqual(adapted.blocks[0].appearance, { mob: 'minecraft:blaze' });
 });
 
-test('a recent teleport of the agent body passes validation and stays out of ArenaScript facts', () => {
+test('a recent teleport of the agent body passes validation and stays out of the adapted facts', () => {
 	const payload = currentCollectorObservation();
 	payload.player.teleportTick = 41;
 	const wire = validateProtocolV2Payload('observation', payload);
@@ -3593,15 +3593,13 @@ test('the edible heal food survives protocol validation and reaches the player a
 	assert.throws(() => validateProtocolV2Payload('observation', extra), ProtocolV2Error);
 });
 
-test('remembered furnace completion crosses the real wire, adapter and immutable script facts', async () => {
-	const { createInterpreterFacts } = await import('../src/arena-script/facts.mjs');
+test('remembered furnace completion crosses the real wire, and adapter', () => {
 	const row = { dimension: 'minecraft:overworld', x: 1, y: 64, z: 2, state: 'loaded', input: { itemId: 'minecraft:air', count: 0 }, fuel: { itemId: 'minecraft:air', count: 0 }, output: { itemId: 'minecraft:iron_ingot', count: 8 }, observedAtEpochMs: 81000, estimatedReadyAtEpochMs: 81000, readySequence: 1, message: 'furnace at 1,64,2: 8 minecraft:iron_ingot ready' };
 	const wire = { ...readyServerObservation(), attention: true, changedFacts: ['furnaces'], furnaces: [row] };
 	const validated = validateProtocolV2Payload('observation', JSON.parse(JSON.stringify(wire)));
 	assert.deepEqual(validated.furnaces, [row]);
 	const adapted = adaptObservation(validated);
 	assert.deepEqual(adapted.furnaces, [row]);
-	assert.deepEqual(JSON.parse(JSON.stringify(createInterpreterFacts(adapted).world.state.furnaces)), [row]);
 	assert.throws(() => validateProtocolV2Payload('observation', { ...wire, furnaces: [{ ...row, state: 'guessed_ready' }] }), { code: 'INVALID_PAYLOAD' });
 	assert.throws(() => validateProtocolV2Payload('observation', { ...wire, furnaces: [{ ...row, output: { itemId: 'minecraft:iron_ingot', count: -1 } }] }), { code: 'INVALID_PAYLOAD' });
 });

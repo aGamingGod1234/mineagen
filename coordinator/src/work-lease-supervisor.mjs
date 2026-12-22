@@ -3,7 +3,6 @@ import { MAX_DURATION_MS, OPTIONAL_ACTION_FIELDS } from './constants.mjs';
 export const LEASE_TIMEOUTS_MS = Object.freeze({
 	provider: 45_000,
 	action: 125_000,
-	program: 30_000,
 	wait: 10_000,
 	recovery: 15_000,
 	scheduled: 2_000,
@@ -13,6 +12,13 @@ export const LEASE_TIMEOUTS_MS = Object.freeze({
 export const FACTUAL_PROGRESS_TIMEOUT_MS = 30_000;
 export const MAX_LEASE_TIMEOUT_MS = 900_000;
 const MIN_ACTION_LEASE_GRACE_MS = 30_000;
+/**
+ * orders.clockFollowsGame: Minecraft names the running order twice a second, also while a reflex holds the body. Each time,
+ * the clocks on that order get at least this much longer, so only silence or an order that ended lets them run out ...
+ */
+export const ORDER_ALIVE_MS = 15_000;
+/** ... up to this long after the AI turn began, or after the lease of an order left running began, however long Minecraft goes on naming it. */
+export const ORDER_ALIVE_MAX_MS = 1_800_000;
 
 /**
  * Never shorter than the default action lease and never ending before the action's own timeout. The mod times actions in game
@@ -141,6 +147,7 @@ export class WorkLeaseSupervisor {
 				const held = Math.max(0, now - Math.max(pausedAt, lease.lastProgressAt));
 				lease.deadline += held;
 				lease.lastProgressAt += held;
+				lease.aliveUntil += held;
 				this.#armLease(entry, lease);
 			}
 			if (entry.state !== 'suspended' && entry.state !== 'terminated') {
@@ -159,6 +166,19 @@ export class WorkLeaseSupervisor {
 		const { entry, lease } = resolved;
 		this.#cancelLeaseTimer(lease);
 		lease.deadline += ms;
+		this.#armLease(entry, lease);
+		return true;
+	}
+
+	/** Leaves a live lease at least {@code ms} from now, never past ORDER_ALIVE_MAX_MS after it began (time paused not counted). */
+	keep(token, ms) {
+		const resolved = this.#resolveToken(token);
+		if (resolved === null || this.#pausedAt !== null) return false;
+		const { entry, lease } = resolved, now = this.#now();
+		const deadline = Math.min(now + ms, lease.aliveUntil);
+		if (deadline <= lease.deadline) return false;
+		this.#cancelLeaseTimer(lease);
+		lease.deadline = deadline;
 		this.#armLease(entry, lease);
 		return true;
 	}
@@ -270,6 +290,7 @@ export class WorkLeaseSupervisor {
 			createdAt: now,
 			lastProgressAt: now,
 			deadline: now + delay,
+			aliveUntil: now + ORDER_ALIVE_MAX_MS,
 			timeoutMs: delay,
 			automated,
 			handle: null,

@@ -88,7 +88,6 @@ test('lean wakes are the survival decisions: danger triggers, low health, hazard
 	assert.equal(isLeanDangerWake({ trigger: 'damage' }), true);
 	assert.equal(isLeanDangerWake({ trigger: 'low_health' }), true);
 	assert.equal(isLeanDangerWake({ trigger: 'attention', observation: { player: { onFire: true } } }), true);
-	assert.equal(isLeanDangerWake({ trigger: 'program_attention', status: { decision: { priority: 'urgent', trigger: 'threat' } } }), true);
 	assert.equal(isLeanDangerWake({ trigger: 'resource_discovery', observation: { lastResult: { reasonCode: 'LOW_HEALTH_BAILOUT' } } }), true);
 	assert.equal(isLeanDangerWake({ trigger: 'resource_discovery', observation: { lastResult: { reasonCode: 'LOW_HEALTH_BAILOUT' }, currentAction: { active: true } } }), false);
 	assert.equal(isLeanDangerWake({ trigger: 'attention' }), false);

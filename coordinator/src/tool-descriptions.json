@@ -22,7 +22,7 @@
     "capabilities": [
       {
         "id": "tool:capabilities:description",
-        "claim": "List action fields, query sections, limits and runtime support; no gameplay. Read each topic once. program: read before writing ArenaScript. control: lists topics; read tool:<name> or action:<actionType> before unfamiliar calls, follow nextOffset; topic all is complete. strategy: mechanics incl ores; no topic lists all. howto: topic <item>: sources vs what you have."
+        "claim": "List action fields, query sections, limits and runtime support; no gameplay. Read each topic once. control: lists topics; read tool:<name> or action:<actionType> before unfamiliar calls, follow nextOffset; topic all is complete. strategy: mechanics incl ores; no topic lists all. howto: topic <item>: sources vs what you have."
       }
     ],
     "inspect": [
@@ -65,42 +65,6 @@
       {
         "id": "tool:queryMemory:description",
         "claim": "Page this agent/world's notes, historical receipts and unresolved dispatches. Follow nextOffset. Earlier outcomes never establish current state."
-      }
-    ],
-    "runProgram": [
-      {
-        "id": "tool:runProgram:description",
-        "claim": "ArenaScript; receipt branches/tryResult(call,onError) handle failures. Use live-authored source; saved programs are outside this player's allowed actions. background:true gives handle; else await. One body. observationIntervalMs samples; expectedDurationMs<=timeout. Size loops from work, not timeout; queue early. standing:{id,when,ttlS}; guard:true repeats; goal clears. Same id replaces; bad edits keep guard. {id} deletes. Author standing guards with id, when and source; standing ignores background."
-      }
-    ],
-    "queueProgram": [
-      {
-        "id": "tool:queueProgram:description",
-        "claim": "Queue one authored successor for exact running afterProgramId/goalRevision/programVersion. Live-authored source; pure precondition reads fresh handoff facts and must be exactly true. Replaces pending successor. Only successful natural PROGRAM_EXHAUSTED starts it, with no pending decision and unchanged world/dimension/lifecycle. Failure/death/cancellation/manual finish/deadlines discard it. Timeout starts at handoff; expectedDurationMs must fit it. Runtime chooses no gameplay."
-      }
-    ],
-    "cancelQueuedProgram": [
-      {
-        "id": "tool:cancelQueuedProgram:description",
-        "claim": "Withdraw exact pending successor by afterProgramId/goalRevision/queueId. Predecessor keeps running; stale handles cannot cancel replacements."
-      }
-    ],
-    "programStatus": [
-      {
-        "id": "tool:programStatus:description",
-        "claim": "Read running program, pending decision/successor or latest terminal result immediately; changes nothing. End/decision events arrive asynchronously. Program completion does not complete the goal."
-      }
-    ],
-    "respondProgram": [
-      {
-        "id": "tool:respondProgram:description",
-        "claim": "Answer exact pending decision with a listed directive: continue preserves routine; replace requires new source; pause stops; finish requires factual goal verification. eventSequence identifies fresh facts."
-      }
-    ],
-    "cancelProgram": [
-      {
-        "id": "tool:cancelProgram:description",
-        "claim": "Cancel exact agent/goal-revision program and await result. New body actions stay blocked until cancellation is confirmed."
       }
     ],
     "reflexes": [

@@ -19,7 +19,7 @@ function hazardOf(request) {
 
 export function dangerSteerFacts(request) {
 	const event = request?.nativeEvent;
-	const trigger = event?.event === 'program_attention' ? event.status?.decision?.trigger ?? request?.trigger : request?.trigger;
+	const trigger = request?.trigger;
 	if (!DANGER_STEER_TRIGGERS.has(trigger)) return null;
 	const observation = event?.observation ?? request?.observation ?? {};
 	const player = observation?.player ?? {};

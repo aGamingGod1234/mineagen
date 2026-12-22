@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Provider-free check of the reflex core in a real server: this script stands in for the coordinator, installs reflex
-// rules over the bridge (as a model's runProgram({reflexes}) would), and verifies what the mod does with them:
+// rules over the bridge (as a model's reflexes call would), and verifies what the mod does with them:
 //   1. a shield stance raised toward a blaze blocks its fireballs;
 //   2. a shield trigger on an incoming skeleton arrow;
 //   3. a pickaxe that breaks mid-mining triggers a hotbar swap to the other pickaxe, and the next break uses it;
@@ -11,6 +11,7 @@
 //   8. a full inventory fires a stop rule mid-walk: the body holds, the walk is cancelled (as the coordinator does), and
 //      the report asks to wake the model.
 //   9. a meal that starts facing a crafting table (mid bread craft at it) turns away and eats, and the craft finishes.
+//  10. (eatBerries, eatCarrots, eatBread) a hungry body that looks at ground its food grows on eats it and plants nothing.
 // Always launch under slot.sh live; ports come from SLOT_PORT_BASE. Operator commands build fixtures and spawn mobs only.
 // FIXTURE_TICK_RATE (test only): each check's setup (building, items, rules) runs at 20 TPS; its play, from the summon,
 // teleport into water or first action to its last read, runs at the fixture rate with its windows in game time (now,
@@ -405,6 +406,38 @@ try {
 		results.eatAtTable.valid = foodStart < 16 && craftActive && craftStillActive;
 		results.eatAtTable.pass = results.eatAtTable.valid && crafted?.state === 'SUCCEEDED' && rows.some((row) => row.outcome === 'done' && /ate minecraft:bread/.test(row.detail ?? ''));
 		await setReflexes([]); await command(`clear ${agent}`); await command('setblock 0 80 2 minecraft:air');
+	}
+	// 10. A meal that starts facing ground the food can be planted on (24 recorded games: 4 meals planted a berry bush and
+	// were reported as eaten). Pass: the report says it ate, hunger rose, and nothing was planted. Bread has nowhere to grow.
+	for (const [name, food, ground, crop] of [['eatBerries', 'sweet_berries', 'grass_block', 'sweet_berry_bush'],
+		['eatCarrots', 'carrot', 'farmland[moisture=7]', 'carrots'], ['eatBread', 'bread', 'grass_block', null]]) {
+		if (only.length > 0 && !only.includes(name)) continue;
+		await setReflexes([]); await command(`clear ${agent}`); await command(`effect clear ${agent}`);
+		await command('fill -3 80 -3 3 82 4 minecraft:air'); await command('fill -3 79 -3 3 79 4 minecraft:stone');
+		await command(`fill -3 79 1 3 79 4 minecraft:${ground}`);
+		await command(`tp ${agent} 0.5 80 0.5 0 50`);
+		let foodStart = (await observe()).player?.foodLevel ?? 20;
+		for (let tries = 0; tries < 20 && foodStart >= 14; tries += 1) {
+			await command(`effect give ${agent} minecraft:hunger 1 255 true`); await rate.idleSleep(1200);
+			foodStart = (await observe()).player?.foodLevel ?? 20;
+		}
+		await command(`effect clear ${agent}`);
+		await command(`item replace entity ${agent} hotbar.2 with minecraft:${food} 3`);
+		await command(`tp ${agent} 0.5 80 0.5 0 50`); o = await observe();
+		foodStart = o.player?.foodLevel ?? 20;
+		const pitchStart = o.view?.pitch ?? null, held = countOf(o, `minecraft:${food}`);
+		const played = await rate.play();
+		await setReflexes([{ id: name, kind: 'stance', priority: 3, when: { type: 'hunger_below', value: 18 }, do: { type: 'eat' }, cooldownS: 20 }]);
+		await rate.clock.sleep(5000); o = await observe();
+		const tick = await played();
+		const planted = crop !== null && /successfully filled/i.test(await command(`fill -3 80 -3 3 82 4 minecraft:air replace minecraft:${crop}`));
+		const rows = events(o, name);
+		results[name] = { events: rows, foodStart, food: o.player?.foodLevel, held, left: countOf(o, `minecraft:${food}`), pitchStart, planted, tick };
+		results[name].valid = foodStart < 18 && held === 3 && Math.abs(pitchStart - 50) < 1;
+		results[name].notExercised = !results[name].valid;
+		results[name].pass = results[name].valid && !planted && o.player?.foodLevel > foodStart && results[name].left === held - 1
+			&& rows.some((row) => row.outcome === 'done' && row.detail === `ate minecraft:${food}`);
+		await setReflexes([]); await command(`clear ${agent}`);
 	}
 	results.status = o?.reflexes;
 	await writeFile(join(out, 'tick.json'), JSON.stringify(await rate.report(), null, 2));

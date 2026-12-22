@@ -99,7 +99,7 @@ Counted on the ten from-scratch games of 20 Dec 2026. Each fix lands behind a sw
 | The body ends orders for mobs, hunger and health. Travel, build, dig, vein and obsidian casting each have their own mob range (6, 10 or 12 blocks). It should hold instead | 166 body actions ended this way in 10 games, 143 of them for a nearby mob (100 walks, 33 digs) |
 | Danger is defined in at least 13 places, with different thresholds (low health is 8 in the controllers and 10 in `CorneredStand`) | The same mob 8 blocks away ends a walk, leaves a build running, and may or may not wake the model. Tuning one place does not move the others |
 | A stopped order is not kept anywhere. It is mentioned once, then forgotten, and a death or a session refresh wipes it with the conversation | Of 387 orders cut short, 80 were never picked up again, and about 21 were truly lost. Walk-backs to the drops after a death arrived 3 of 9 times |
-| A failed model call cancels the body's running order (only a running program is spared) | Not seen in these games. During a model outage the body would stand still instead of finishing its walk |
+| A failed model call cancels the body's running order | Not seen in these games. During a model outage the body would stand still instead of finishing its walk |
 | After a respawn the model pressed itself, the next turn does not open with the respawn lead (where the drops lie and which way): the respawn wake waits for the model's own turn to end, and a later routine wake replaces it in the queue. `wake.respawnLead` (off) keeps it | 0 of 17 respawns showed the lead. The death spot itself still reached the model |
 | Habits are hidden in tool dispatch: the Nether kit check, portal and descent stock checks, rest-first after a night respawn | The model cannot see why its order turned into something else |
 
@@ -234,7 +234,7 @@ flowchart LR
   WAKE --> INPUT["Wake input"]
   INPUT --> PROV["Provider service<br/>Codex or Claude"]
   PROV --> TOOLS["Tool runtime<br/>native-tool-runtime"]
-  TOOLS --> OPS["Compound helpers<br/>obtain, find, ArenaScript"]
+  TOOLS --> OPS["Compound helpers<br/>obtain, find"]
   TOOLS --> BOOK["Reflex book"]
   OPS --> CMD["action_command"]
   TOOLS --> CMD
@@ -274,8 +274,6 @@ Long Codex sessions rotate to a fresh session, and `context-carry-over.mjs` carr
 - `native-tool-runtime.mjs` runs every tool call and sends the resulting body work to the mod.
 - `tool-descriptions.json` holds the reviewed text of each tool's description, and the coordinator refuses to define a tool without one. `tool-schema-contract.mjs` checks arguments against the advertised schema. `npm run test:contracts` in `coordinator/` tests these contracts.
 - Compound helpers issue several body actions for one call. `obtain-runner.mjs` and `obtain-plan.mjs` get an item through its whole gather, craft and smelt chain using `coordinator/config/howto-index.json`. At low health, obtain recovers by itself (eats carried food or waits for natural regeneration, by the rule in `fork-rule.mjs`) and hands back `LOW_HEALTH` only at a real fork, with the reason. `find-search.mjs` searches for a block, biome or structure like a player would. It hands off to `find-fortress.mjs` for the walk along seen Nether fortress floor toward a spawner, and to `find-eyes.mjs` and `find-portal-room.mjs` for the stronghold.
-- `arena-script/` is ArenaScript, a small JavaScript-like language the model can write to keep the body busy between calls. It is parsed with `acorn` and run by its own interpreter, never as real JavaScript. Programs start with `runProgram` and run in `program-runtime-manager.mjs`. **Flag-gated: `MINEAGEN_PROGRAM_TOOLS=on`** (off by default). The six program tools (`PROGRAM_TOOL_NAMES`: `runProgram`, `queueProgram`, `respondProgram`, `programStatus`, `cancelProgram`, `cancelQueuedProgram`) reach the model only with it on; the runtime behind them is the same either way.
-- `standing-orders.mjs` holds short-lived rules the model sets up ("when X happens, do Y").
 
 ### Route suggestions and `now.route`
 

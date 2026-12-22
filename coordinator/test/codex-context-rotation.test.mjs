@@ -175,7 +175,7 @@ test('Codex interrupts and rotates at a tool boundary, handing off the current e
 			executions += 1;
 			run.transport.hold = true;
 			run.transport.tool = null;
-			return { state: 'SUCCEEDED', reasonCode: 'BLOCK_BROKEN', actionId: 'action-7', programId: 'program-9', decisionId: 'decision-4', queueId: 'queue-2' };
+			return { state: 'SUCCEEDED', reasonCode: 'BLOCK_BROKEN', actionId: 'action-7' };
 		} });
 		await turn(); await turn(); await turn();
 		assert.equal(run.agent.rotations, 1);
@@ -186,7 +186,7 @@ test('Codex interrupts and rotates at a tool boundary, handing off the current e
 		assert.match(continuation, /^Mid-turn continuation:/);
 		assert.doesNotMatch(continuation, /your earlier turns are not shown/);
 		assert.match(continuation, /latest third event/);
-		for (const id of ['action-7', 'program-9', 'decision-4', 'queue-2']) assert.match(continuation, new RegExp(id));
+		assert.match(continuation, /action-7/);
 		assert.equal(run.transport.calls.filter(({ method }) => method === 'turn/interrupt').at(-1).params.threadId, 'thread-1');
 		const oldCall = { id: 'late-old-call', method: 'item/tool/call', params: { threadId: 'thread-1', turnId: 'turn-3', callId: 'late-old-call', tool: 'mine', arguments: { x: 9, y: 64, z: 0 } } };
 		run.transport.emit('serverRequest', oldCall);
@@ -236,16 +236,14 @@ test('Codex hands a steer queued on the running tool to the replacement thread o
 	} finally { await run.service.stop(); }
 });
 
-test('carry-over remembers recent tools, chat and program state in a bounded text', () => {
+test('carry-over remembers recent tools and chat in a bounded text', () => {
 	const carry = new ContextCarryOver();
 	for (let index = 0; index < 12; index++) carry.rememberTool({ kind: 'action', actionType: 'break_block', arguments: { x: index } }, { state: 'SUCCEEDED', reasonCode: 'BLOCK_BROKEN' });
-	carry.rememberTool({ kind: 'run_program', source: 'x' }, { programId: 'p-1', state: 'RUNNING', engineState: 'ACTIVE' });
 	carry.rememberTool({ kind: 'inspect' }, null, Object.assign(new Error('no'), { code: 'INSPECTION_UNAVAILABLE' }));
 	carry.noteEvent(event());
 	const text = carry.text('Session refreshed');
-	assert.equal((text.match(/^- action:break_block/gm) ?? []).length, 4, 'only the last six tool calls are kept');
+	assert.equal((text.match(/^- action:break_block/gm) ?? []).length, 5, 'only the last six tool calls are kept');
 	assert.match(text, /inspect \{\} -> error INSPECTION_UNAVAILABLE/);
-	assert.match(text, /"programId":"p-1"/);
 	assert.match(text, /"ExamplePlayer": "find lava"/);
 });
 

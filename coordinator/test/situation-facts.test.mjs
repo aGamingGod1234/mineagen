@@ -210,10 +210,8 @@ test('walking in and out from under a roof never re-sends the situation line', (
 test('a new task context swaps the generic instruction; danger and ordinary wakes keep theirs', () => {
 	assert.equal(eventInput(0).split('\n')[0], compactEventInstruction(NEW_CONTEXT_EVENT_INSTRUCTION));
 	assert.match(eventInput(5).split('\n')[0], /^Update; act on fresh facts\./);
-	const danger = buildNativeEventInput(record, { event: 'program_attention', trigger: 'damage', newContext: true, observation: adaptObservation(netherWire(13)),
-		programId: 'p', status: { state: 'RUNNING', decision: { trigger: 'damage', priority: 'urgent' } } });
+	const danger = buildNativeEventInput(record, { event: 'observation', trigger: 'damage', newContext: true, observation: adaptObservation(netherWire(13)) });
 	assert.match(danger.split('\n')[0], /^low health\. Food 17\/20 cannot regenerate health/);
-	assert.match(danger.split('\n')[0], /Respond to the pending program decision after the immediate defense/);
 });
 
 // The byte baseline is main's own event builder at this change's merge base, loaded from git and fed what main's server

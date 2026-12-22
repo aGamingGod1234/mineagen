@@ -4,16 +4,11 @@ import { presentNativeToolResult } from '../src/codex-service.mjs';
 import { decodeModelFacts } from '../src/model-fact-encoding.mjs';
 import { toolResultContent, MAX_TOOL_RESULT_BYTES } from '../src/native-minecraft-tools.mjs';
 import { Session } from 'node:inspector';
-import { createInterpreterFacts, isTrustedInterpreterFacts } from '../src/arena-script/facts.mjs';
-import { ArenaScriptInterpreter } from '../src/arena-script/interpreter.mjs';
-import { SCRIPT_BINDINGS } from '../src/arena-script/minecraft-api.mjs';
-import { parseArenaScript } from '../src/arena-script/parser.mjs';
 import { nativeObservationSignature } from '../src/dynamic-main.mjs';
 import { ExplorationOccupancy } from '../src/explore-frontier.mjs';
 import { goalSpecFingerprint } from '../src/goal-spec.mjs';
 import { encodeJsonLine } from '../src/jsonl.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
-import { NativeProgramExecutor } from '../src/native-program-executor.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
 import { ObservedMemoryStore } from '../src/observed-memory-store.mjs';
@@ -21,7 +16,7 @@ import { createProtocolV2Envelope, validateProtocolV2Payload } from '../src/prot
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-test('g05: protocol-valid rich facts execute through native programs without losing geometry', async () => {
+test('g05: protocol-valid rich facts reach the runtime without losing geometry', async () => {
 
 const materials = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'mangrove', 'cherry', 'bamboo', 'crimson', 'warped', 'stone', 'cobblestone', 'mossy_cobblestone', 'brick', 'stone_brick'];
 function observation(count, rich = true) {
@@ -50,39 +45,15 @@ function wire(count, rich = true) {
   const payload = validateProtocolV2Payload('observation', JSON.parse(encoded).payload);
   return { payload, bytes: Buffer.byteLength(encoded) };
 }
-function keys(value) {
-  return value !== null && typeof value === 'object' ? Object.keys(value).length + Object.values(value).reduce((sum, child) => sum + keys(child), 0) : 0;
-}
 const record = { agentId: 'f003-agent', goalRevision: 1, provider: 'codex', model: 'offline-fixture', reasoningEffort: 'high', serviceTier: 'priority' };
-const source = 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1);';
-const cases = [];
 for (const [count, rich] of [[64, true], [115, true], [116, true], [117, true], [128, true], [128, false]]) {
-  const { payload, bytes } = wire(count, rich);
+  const { payload } = wire(count, rich);
   const adapted = adaptObservation(payload);
-  const facts = createInterpreterFacts(adapted);
-  assert.equal(facts.world.blocks.length, count);
+  assert.equal(adapted.blocks.length, count);
   for (let i = 0; i < count; i++) {
-    assert.deepEqual(JSON.parse(JSON.stringify(facts.world.blocks[i].bounds ?? null)), adapted.blocks[i].bounds ?? null);
-    assert.deepEqual(JSON.parse(JSON.stringify(facts.world.blocks[i].state ?? null)), adapted.blocks[i].state ?? null);
+    assert.deepEqual(adapted.blocks[i].bounds, payload.blocks[i].bounds);
+    assert.deepEqual(adapted.blocks[i].state, payload.blocks[i].state);
   }
-  if (rich && count === 128) {
-    assert.equal(isTrustedInterpreterFacts(facts), true);
-    const vm = new ArenaScriptInterpreter(parseArenaScript(source), SCRIPT_BINDINGS);
-    assert.throws(() => vm.start(structuredClone(facts)), error => error.code === 'FACT_LIMIT', 'plain caller data cannot forge the observation trust brand');
-  }
-  const timers = new Set();
-  const executor = new NativeProgramExecutor({ sessionId: `f003-${count}-${rich}`, setTimeoutFn: () => { const handle = {}; timers.add(handle); return handle; }, clearTimeoutFn: h => timers.delete(h) });
-  let actions = 0;
-  const result = await executor.run(record, { source }, {
-    observation: payload, eventSequence: 1,
-    executeAction: async () => { actions++; return { state: 'SUCCEEDED', reasonCode: 'DONE' }; },
-    cancelAction: async () => {}, refreshObservation: async () => ({ observation: payload, eventSequence: 2 }),
-  });
-  assert.equal(result.reasonCode, 'PROGRAM_EXHAUSTED');
-  assert.equal(actions, 1);
-  assert.equal(executor.status(record), null);
-  assert.equal(timers.size, 0);
-  cases.push({ count, rich, bytes, rootKeys: keys(facts), worldKeys: keys(facts.world), trusted: isTrustedInterpreterFacts(facts), state: result.state, reasonCode: result.reasonCode, actions, cleanedUp: true });
 }
 
 let current = adaptObservation(wire(128).payload), sequence = 1, call = 0, runtime;
@@ -99,104 +70,22 @@ runtime = new NativeToolRuntime({
   requestObservation: async () => ({ observation: current, eventSequence: ++sequence }),
 });
 function execute(tool) {
-  if (tool.kind === 'run_program') {
-    const { kind, ...arguments_ } = tool;
-    tool = normalizeMinecraftToolCall('runProgram', arguments_);
-  }
   return runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 'f003-turn', callId: `f003-call-${++call}`, tool }, record);
 }
 try {
   assert.equal(runtime.updateObservation(record, current, { eventSequence: sequence }), true);
-  const completed = await execute({ kind: 'run_program', source });
-  assert.equal(completed.state, 'YIELDED');
-  assert.equal(completed.reasonCode, 'PROGRAM_EXHAUSTED');
-  assert.equal(completed.actions, 1);
-  assert.equal(sent.length, 1);
-  assert.equal(outstandingLeases, 0);
-  const statusAfterCompletion = await execute({ kind: 'program_status', programId: completed.programId });
-  assert.equal(statusAfterCompletion.state, 'YIELDED');
-  const alternateSource = await execute({ kind: 'run_program', source: 'program.onUnhandledAttention("continue_and_notify"); program.finish("no actions");' });
-  assert.notEqual(alternateSource.reasonCode, 'FACT_LIMIT');
-  assert.equal(sent.length, 1);
   const individualAction = await execute({ kind: 'action', actionType: 'wait', arguments: { durationMs: 1 } });
   assert.equal(individualAction.state, 'SUCCEEDED');
-  assert.equal(sent.length, 2);
+  assert.equal(sent.length, 1);
   current = adaptObservation(wire(64).payload);
   assert.equal(runtime.updateObservation(record, current, { eventSequence: ++sequence }), true);
-  const recovered = await execute({ kind: 'run_program', source });
-  assert.equal(recovered.reasonCode, 'PROGRAM_EXHAUSTED');
-  assert.equal(recovered.actions, 1);
-  assert.equal(sent.length, 3);
+  assert.equal((await execute({ kind: 'action', actionType: 'wait', arguments: { durationMs: 1 } })).state, 'SUCCEEDED');
+  assert.equal(sent.length, 2);
   assert.ok(acknowledgements.every(Boolean));
   assert.equal(outstandingLeases, 0);
 } finally {
   await runtime.dispose(record.agentId, 'agent_removed');
   assert.equal(outstandingLeases, 0);
-}
-});
-
-test('g05: formal parameters shadow function self names before and after yields', async () => {
-
-const prefix = 'program.onUnhandledAttention("continue_and_notify");';
-const facts = { player: { x: 0, y: 64, z: 0, health: 20 }, world: {}, inventory: { tagCounts: {} } };
-const cases = [
-  { id: 'declaration-collision', helper: 'function count(count) { return count; }', call: 'count(7)', broken: true },
-  { id: 'declaration-renamed-control', helper: 'function count(value) { return value; }', call: 'count(7)' },
-  { id: 'named-expression-collision', helper: 'const count = function inner(inner) { return inner; };', call: 'count(7)', broken: true },
-  { id: 'named-expression-renamed-control', helper: 'const count = function inner(value) { return value; };', call: 'count(7)' },
-  { id: 'anonymous-expression-outer-name-control', helper: 'const count = function(count) { return count; };', call: 'count(7)' },
-  { id: 'arrow-outer-name-control', helper: 'const count = (count) => count;', call: 'count(7)' },
-  { id: 'yielded-declaration-collision', helper: 'async function count(count) { await player.wait(1); return count; }', call: 'await count(7)', broken: true, yields: true },
-  { id: 'yielded-declaration-renamed-control', helper: 'async function count(value) { await player.wait(1); return value; }', call: 'await count(7)', yields: true },
-  { id: 'yielded-named-expression-collision', helper: 'const count = async function inner(inner) { await player.wait(1); return inner; };', call: 'await count(7)', broken: true, yields: true },
-  { id: 'yielded-named-expression-renamed-control', helper: 'const count = async function inner(value) { await player.wait(1); return value; };', call: 'await count(7)', yields: true },
-];
-for (const entry of cases) {
-  const source = `${prefix} ${entry.helper} await player.wait(${entry.call});`;
-  const compiled = parseArenaScript(source);
-  const interpreter = new ArenaScriptInterpreter(compiled, SCRIPT_BINDINGS);
-  let yielded = 0, outcome;
-  try {
-    outcome = interpreter.start(facts);
-    if (entry.yields) {
-      assert.equal(outcome.kind, 'command');
-      assert.equal(outcome.call.arguments, 1);
-      yielded++;
-      outcome = interpreter.resume({ stateToken: outcome.stateToken, state: 'SUCCEEDED', reasonCode: 'DONE' }, facts);
-    }
-  } catch (error) {
-    outcome = { code: error.code, message: error.message };
-  }
-  assert.equal(outcome.kind, 'command');
-  assert.equal(outcome.call.arguments, 7);
-}
-
-// Ordinary ECMAScript lexical precedence is a comparison, not an implementation substitute.
-function count(count) { return count; }
-const named = function inner(inner) { return inner; };
-assert.equal(count(7), 7);
-assert.equal(named(7), 7);
-
-const record = { agentId: 'f005-offline', goalRevision: 1, provider: 'codex', model: 'offline-fixture', reasoningEffort: 'high', serviceTier: 'priority' };
-const observation = { player: { x: 0, y: 64, z: 0, health: 20 }, entities: [], items: [], blocks: [], inventory: { items: [], tagCounts: {} } };
-for (const collision of [true, false]) {
-  const actions = [], cancellations = [];
-  let sequence = 1;
-  const executor = new NativeProgramExecutor({ sessionId: 'f005-offline' });
-  const parameter = collision ? 'count' : 'value';
-  const source = `${prefix} function count(${parameter}) { return ${parameter}; } await player.wait(count(7));`;
-  const request = normalizeMinecraftToolCall('runProgram', { source });
-  assert.equal(request.kind, 'run_program');
-  const result = await executor.run(record, request, {
-    observation, eventSequence: sequence,
-    executeAction: async command => { actions.push(command); return { state: 'SUCCEEDED', reasonCode: 'DONE' }; },
-    cancelAction: async (...args) => { cancellations.push(args); },
-    refreshObservation: async () => ({ observation, eventSequence: ++sequence }),
-  });
-  assert.equal(executor.status(record), null);
-  assert.equal(result.reasonCode, 'PROGRAM_EXHAUSTED');
-  assert.equal(actions.length, 1);
-  assert.equal(actions[0].action.arguments.durationMs, 7);
 }
 });
 
@@ -262,22 +151,6 @@ async function scenario(path, control, args, expectedTolerance, { replaceTermina
       assert.equal(result.state, 'SUCCEEDED');
       assert.equal(commands.length, 2);
       if (replaceTerminal !== 'CANCELLED') assert.equal(result.replacedAction.state, replaceTerminal);
-    } else {
-      const background = path === 'runProgram-background';
-      const handle = await call('runProgram', { source: `program.onUnhandledAttention("pause_and_notify"); await player.navigateTo(${JSON.stringify(args)});`, background, timeoutMs: 2000, maxActions: 1 });
-      initialState = handle.state;
-      if (background) {
-        assert.equal(handle.state, 'RUNNING');
-        // Wait only for local JS scheduling, no live polling or model/game execution.
-        for (let i = 0; i < 20; i++) {
-          await defer();
-          result = await call('programStatus', { programId: handle.programId });
-          if (result.reasonCode === 'PROGRAM_EXHAUSTED') break;
-        }
-      } else result = handle;
-      assert.equal(result.reasonCode, 'PROGRAM_EXHAUSTED');
-      assert.equal(result.actionsSucceeded, 1);
-      assert.equal(result.actionsFailed, 0);
     }
     const nav = commands.filter(c => c.actionType === 'navigate_to');
     assert.equal(nav.length, 1);
@@ -293,7 +166,7 @@ async function scenario(path, control, args, expectedTolerance, { replaceTermina
 }
 
 try {
-  const paths = ['moveTo', 'act', 'sequence', 'startAction', 'replaceAction', 'runProgram', 'runProgram-background'];
+  const paths = ['moveTo', 'act', 'sequence', 'startAction', 'replaceAction'];
   for (const path of paths) {
     await scenario(path, 'matching-broad', { ...target, tolerance: 4, sprint: false, timeoutMs: 1000 }, 1);
     await scenario(path, 'unrelated-endpoint', { ...target, x: 20, tolerance: 4, sprint: false, timeoutMs: 1000 }, 4);

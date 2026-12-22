@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Provider-free check of the combat and hazard reflex vocabulary (rx-combat) in a real server: this script stands in for
-// the coordinator, installs rules over the bridge (as a model's runProgram({reflexes}) would) and checks what the mod does:
+// the coordinator, installs rules over the bridge (as a model's reflexes call would) and checks what the mod does:
 // deflect a ghast fireball, sprint from a fusing creeper, sneak at a drop, step away from lava, look away from an
 // enderman, wall off a skeleton, take cover behind a wall, walk to a named cell, turn on a mob attacking from behind,
 // and keep a raised shield up when an arrow trigger takes over from a shield stance. rx-fight adds: walk behind a held shield,

@@ -42,7 +42,7 @@ const GOAL_REVISION = 1;
 const STOPPED_RESULT = Object.freeze({ state: 'FAILED', reasonCode: 'DECISION_EVAL_STOPPED', message: 'The evaluation ended at this call.' });
 // Diagnostic probe mode (off by default, never part of a gate): reads, setup and notes get this fixed reply and the
 // sample continues, so the first world action or intent after them is captured. The reply is not production-faithful.
-export const PROBE_KINDS = Object.freeze(['capabilities', 'reflexes', 'inspect', 'observe', 'lookAround', 'explore_frontier', 'take_task', 'task_plan', 'task_memory', 'query_memory', 'action_status', 'program_status']);
+export const PROBE_KINDS = Object.freeze(['capabilities', 'reflexes', 'inspect', 'observe', 'lookAround', 'explore_frontier', 'take_task', 'task_plan', 'task_memory', 'query_memory', 'action_status']);
 const PROBE_ACTIONS = Object.freeze(['select_tool', 'select_item', 'look_at']);
 export const PROBE_RESULT = Object.freeze({ state: 'SKIPPED', reasonCode: 'DECISION_EVAL_PROBE', message: 'Not executed in this evaluation: no fresh reads, setup or notes are available. Choose the next world action from the facts already shown.' });
 export function probeCall(tool) {

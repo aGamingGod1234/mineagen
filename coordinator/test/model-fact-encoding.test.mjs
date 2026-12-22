@@ -139,7 +139,7 @@ test('reset fences delayed commits and view state is isolated per provider threa
 });
 
 test('native event packing retains the developer heading, retry footer and every JSON fact', () => {
-	const original = buildNativeEventInput({ currentGoal: 'fixture task', goalRevision: 2 }, { event: 'program_attention', observation: observation() });
+	const original = buildNativeEventInput({ currentGoal: 'fixture task', goalRevision: 2 }, { event: 'observation', observation: observation() });
 	const [heading, jsonLine] = original.split('\n');
 	const value = JSON.parse(jsonLine);
 	// HUD facts become independent observation sections before row encoding.
@@ -265,24 +265,24 @@ test('one unchanged field pays for the full retention wrapper before omission', 
  assert.deepEqual(views.retainEventMetadata(short), short);
 });
 
-test('unchanged program is retained and empty conversation is omitted while unread messages remain explicit', () => {
+test('an unchanged goal is retained and empty conversation is omitted while unread messages remain explicit', () => {
 	const views = new ModelObservationViews();
-	const value = { event: 'task_continue', observation: observation(), program: { id: 'running-program', decision: { priority: 'normal', trigger: 'planning_due' } }, conversation: { mode: 'unread', entries: [], omittedEntries: 0 } };
+	const value = { event: 'task_continue', observation: observation(), goalSpec: { originalRequest: 'Beat Minecraft', acceptance: { kind: 'free', summary: 'Kill the Ender Dragon' } }, conversation: { mode: 'unread', entries: [], omittedEntries: 0 } };
 	const send = () => decodeModelFacts(JSON.parse(encodeNativeEventInput(`Wake.\n${JSON.stringify(value)}`, views).split('\n')[1]));
 	assert.equal(send().conversation, undefined);
 	const unchanged = send();
-	assert.ok(unchanged.sameAsPreviousEvent.includes('program'));
+	assert.ok(unchanged.sameAsPreviousEvent.includes('goalSpec'));
 	assert.equal(unchanged.conversation, undefined);
 	assert.ok(!unchanged.sameAsPreviousEvent.includes('conversation'));
-	value.program.decision.priority = 'urgent';
+	value.goalSpec.acceptance.kind = 'exact';
 	value.conversation.entries = [{ sequence: 1, text: 'Stop here' }];
-	const urgent = send();
-	assert.equal(urgent.program.decision.priority, 'urgent');
-	assert.deepEqual(urgent.conversation, { entries: value.conversation.entries });
+	const changed = send();
+	assert.equal(changed.goalSpec.acceptance.kind, 'exact');
+	assert.deepEqual(changed.conversation, { entries: value.conversation.entries });
 	assert.deepEqual(send().conversation, { entries: value.conversation.entries }, 'unread message is explicit even if identical');
 	views.reset();
 	const reset = send();
-	assert.deepEqual(reset.program, value.program);
+	assert.deepEqual(reset.goalSpec, value.goalSpec);
 	assert.equal(reset.sameAsPreviousEvent, undefined);
 	value.conversation = { mode: 'unread', entries: [], omittedEntries: 2 };
 	assert.deepEqual(send().conversation, { entries: [], omittedEntries: 2 });

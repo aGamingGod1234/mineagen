@@ -1,5 +1,6 @@
 import { DEFAULT_AGENT_CAP, MAX_IDENTIFIER_LENGTH } from './constants.mjs';
 import { normalizeErrorCode } from './provider-turn-telemetry.mjs';
+import { ORDER_ALIVE_MAX_MS } from './work-lease-supervisor.mjs';
 
 const DEFAULT_MAX_CONCURRENT = 4;
 const DEFAULT_URGENT_BURST = 3;
@@ -379,6 +380,9 @@ export class PlanningScheduler {
 				phaseTimeoutMs: entry.leaseTimeoutMs,
 				leaseDeadline: entry.maxLeaseDurationMs === null ? null : this.#now() + entry.maxLeaseDurationMs,
 				admittedAt: this.#now(),
+				phaseDueAt: this.#now() + entry.leaseTimeoutMs,
+				aliveUntil: 0,
+				aliveCap: this.#now() + ORDER_ALIVE_MAX_MS,
 				settlementTimeoutHandle: null,
 				cancelError: null,
 				promiseSettled: false,
@@ -482,12 +486,32 @@ export class PlanningScheduler {
 		this.#pausedAt = null;
 		for (const entry of this.#active.values()) {
 			// Only the part of the pause this turn lived through: one admitted while paused gets the time since admission.
-			if (entry.leaseDeadline !== null) entry.leaseDeadline += Math.max(0, now - Math.max(pausedAt, entry.admittedAt ?? pausedAt));
+			const held = Math.max(0, now - Math.max(pausedAt, entry.admittedAt ?? pausedAt));
+			if (entry.leaseDeadline !== null) entry.leaseDeadline += held;
+			entry.phaseDueAt += held;
+			entry.aliveUntil += held;
+			entry.aliveCap += held;
 			if (entry.pausedRemainingMs == null || entry.controller.signal.aborted) continue;
 			const remaining = entry.pausedRemainingMs;
 			entry.pausedRemainingMs = null;
 			this.#armLease(entry, remaining);
 		}
+		return true;
+	}
+
+	/**
+	 * Minecraft still names the body order this agent runs: the turn's budget leaves at least {@code ms} more, and so does
+	 * the clock of a tool call it waits on, up to ORDER_ALIVE_MAX_MS after the turn began (time paused not counted). A silent
+	 * provider still ends at its own time, which it also gets in full after an order that outlived the budget.
+	 */
+	keep(agentId, ms) {
+		const entry = this.#active.get(agentId);
+		if (entry === undefined || entry.leaseDeadline === null || this.#pausedAt !== null || entry.controller.signal.aborted) return false;
+		const now = this.#now();
+		entry.aliveUntil = Math.min(now + ms, entry.aliveCap);
+		entry.leaseDeadline = Math.max(entry.leaseDeadline, entry.aliveUntil);
+		const due = Math.min(entry.leasePhase === 'tool' ? Math.max(entry.phaseDueAt, entry.aliveUntil) : entry.phaseDueAt, entry.leaseDeadline);
+		if (due > entry.leaseDueAt) this.#armLease(entry, Math.ceil(due - now));
 		return true;
 	}
 
@@ -508,13 +532,16 @@ export class PlanningScheduler {
 		if (!Number.isSafeInteger(timeoutMs) || timeoutMs <= 0) throw new TypeError('planning renewal timeoutMs must be a positive safe integer');
 		if (entry.leaseDeadline === null || this.#active.get(entry.agentId) !== entry || entry.controller.signal.aborted) return false;
 		// Paused, the budget stands still at the moment the pause began, or at admission for a turn admitted while paused.
-		const remainingMs = entry.leaseDeadline - (this.#pausedAt === null ? this.#now() : Math.max(this.#pausedAt, entry.admittedAt ?? this.#pausedAt));
+		const now = this.#pausedAt === null ? this.#now() : Math.max(this.#pausedAt, entry.admittedAt ?? this.#pausedAt);
+		if (phase === 'provider' && entry.aliveUntil > now) entry.leaseDeadline = Math.max(entry.leaseDeadline, Math.min(now + timeoutMs, entry.aliveCap));
+		const remainingMs = entry.leaseDeadline - now;
 		if (remainingMs <= 0) {
 			this.#expire(entry.agentId, entry.controller);
 			return false;
 		}
 		entry.leasePhase = phase;
-		this.#armLease(entry, Math.min(timeoutMs, remainingMs));
+		entry.phaseDueAt = now + timeoutMs;
+		this.#armLease(entry, Math.min(phase === 'tool' ? Math.max(timeoutMs, entry.aliveUntil - now) : timeoutMs, remainingMs));
 		return true;
 	}
 

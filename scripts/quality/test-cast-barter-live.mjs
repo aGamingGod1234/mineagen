@@ -23,6 +23,9 @@ import { boot, unshownTickRate } from './watch-replay.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { damageCounter, recordDamageEvidence, deathCounter, recordDeathEvidence } from './lib/damage-counter.mjs';
 
+// This room lights the frame by hand from the result text, so cast_obsidian must leave it unlit.
+process.env.MINEAGEN_BUILD_CAST_INSTEAD ??= 'off';
+
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const [mode, fixtureFile, outArg, jarArg] = process.argv.slice(2);
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(process.env.SLOT_PORT_BASE);

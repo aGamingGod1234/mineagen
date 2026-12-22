@@ -5,7 +5,6 @@ import test from 'node:test';
 import { decodeModelFacts, encodeNativeEventInput, ModelObservationViews } from '../src/model-fact-encoding.mjs';
 
 import { buildNativeEventInput, GENERIC_FACTS_INSTRUCTION } from '../src/dynamic-main.mjs';
-import { PLANNING_TAIL_NOTE } from '../src/native-tool-runtime.mjs';
 
 const record = {
 	currentGoal: 'Beat Minecraft',
@@ -17,7 +16,7 @@ function payloadOf(input) {
 	return JSON.parse(input.slice(input.indexOf('\n') + 1));
 }
 
-test('failure recovery keeps the blocker beside fresh geometry and leaves decisions and danger in control', () => {
+test('failure recovery keeps the blocker beside fresh geometry and leaves danger in control', () => {
 	const observation = {
 		player: { health: 20, underWater: false },
 		lastResult: { actionType: 'break_block', state: 'FAILED', reasonCode: 'TARGET_NOT_VISIBLE', failure: { blockedBy: 'A leaf blocks the interaction ray' } },
@@ -27,8 +26,6 @@ test('failure recovery keeps the blocker beside fresh geometry and leaves decisi
 	assert.match(input.split('\n')[0], /Action failed: break_block TARGET_NOT_VISIBLE/);
 	assert.equal(payloadOf(input).observation.lastResult.failure.blockedBy, 'A leaf blocks the interaction ray');
 	assert.ok(payloadOf(input).observation.blocks.some(block => block.blockId === 'minecraft:oak_leaves'));
-	const pending = buildNativeEventInput(record, { observation, status: { decision: { decisionId: 'pending', trigger: 'attention' } } });
-	assert.doesNotMatch(pending.split('\n')[0], /No program decision is pending/);
 	const danger = buildNativeEventInput(record, { trigger: 'drowning', observation: { ...observation, player: { health: 18, underWater: true, airSecondsLeft: 0 } } });
 	assert.match(danger.split('\n')[0], /drowning/);
 	assert.doesNotMatch(danger.split('\n')[0], /Action failed/);
@@ -146,42 +143,6 @@ test('oversized native event input keeps death recovery instead of dropping it',
 	assert.equal(payload.conversation.nextSequence, 12);
 	assert.equal(payload.conversation.omittedEntries, 0, 'optional world compaction makes room for the entire unread conversation');
 	assert.ok(Buffer.byteLength(input, 'utf8') <= 20_000);
-});
-
-test('planning due input carries timing and version while keeping the current routine advisory', () => {
-	const input = buildNativeEventInput(record, {
-		event: 'program_planning_due',
-		programId: 'program-1',
-		planningLeadMs: 2_000,
-		status: { state: 'RUNNING', engineState: 'ACTIVE', programVersion: 7, deadlineEpochMs: 9_000,
-			planningBasis: 'measured_progress', timing: { elapsedMs: 4000, completedActions: 8, averageActionMs: 500, remainingActions: 3, estimatedRemainingMs: 1500,
-				byAction: [{ actionType: 'break_block', count: 8, averageMs: 500 }] } },
-		observation: {
-			observedAtEpochMs: 8_000,
-			coverage: { complete: false, sections: { blocks: { returned: 1, total: 40, omittedByWire: 39 } } },
-			player: { x: 4, y: 65, z: -2 },
-			blocks: [{ blockId: 'minecraft:lava', x: 4, y: 64, z: -2 }],
-			currentAction: { type: 'move_to', state: 'RUNNING' },
-			stoppedOrder: { verb: 'dig_to', reasonCode: 'DIG_STUCK' },
-		},
-	});
-	const payload = payloadOf(input);
-	assert.match(input, /prepare the next intention while the current routine runs/i);
-	assert.match(input, /no pending decisionId needed/i);
-	assert.equal(payload.event, 'program_planning_due');
-	assert.equal(payload.trigger, 'program_planning_due');
-	assert.deepEqual(payload.program, {
-		programId: 'program-1', state: 'RUNNING', engineState: 'ACTIVE', programVersion: 7,
-		deadlineEpochMs: 9_000, planningLeadMs: 2_000,
-		planningBasis: 'measured_progress', next: PLANNING_TAIL_NOTE, timing: { elapsedMs: 4000, completedActions: 8, averageActionMs: 500, remainingActions: 3, estimatedRemainingMs: 1500,
-			byAction: [{ actionType: 'break_block', count: 8, averageMs: 500 }] },
-	});
-	assert.equal(payload.observation.observedAtEpochMs, 8_000);
-	assert.equal(payload.observation.coverage.sections.blocks.omittedByWire, 39);
-	assert.equal(payload.observation.blocks[0].blockId, 'minecraft:lava');
-	assert.equal(payload.observation.currentAction.state, 'RUNNING');
-	assert.deepEqual(payload.observation.stoppedOrder, { verb: 'dig_to', reasonCode: 'DIG_STUCK' }, 'the planning-due wake keeps the stopped order');
-	assert.equal(Object.hasOwn(payload.program, 'decision'), false);
 });
 
 test('owed events keep the stopped order, whole and shortened', () => {
@@ -341,11 +302,10 @@ test('new-context and healing wakes do not prefer continuing a routine', () => {
   const input = buildNativeEventInput(record, { event: 'observation', ...options, observation: { player: { health: 8 } } });
   assert.doesNotMatch(input.split('\n')[0], /keep authorised routines/i);
   assert.match(input.split('\n')[0], /^low health(?: with food in reach)?\./);
-  if (options.newContext) assert.doesNotMatch(input.split('\n')[0], /program decision/);
  }
 });
 
-test('survival facts lead even when a fresh context has no pending program decision', () => {
+test('survival facts lead in a fresh context', () => {
  const base = { health: 20, maxHealth: 20, foodLevel: 20, gameMode: 'survival' };
  for (const [player, world, expected] of [
   [{ underWater: true, air: 100, maxAir: 300 }, {}, /^drowning\. 5s air left/],
@@ -359,21 +319,10 @@ test('survival facts lead even when a fresh context has no pending program decis
   const before = structuredClone(observation);
   const input = buildNativeEventInput(record, { event: 'observation', trigger: 'start', newContext: player.skyOpen !== true, observation });
   assert.match(input.split('\n')[0], expected);
-  assert.doesNotMatch(input.split('\n')[0], /program decision|program awaits/);
   assert.deepEqual(observation, before, 'presentation never changes runtime facts or chooses a body action');
   if (player.foodLevel === 4) assert.match(payloadOf(input).healing.options[0], /^eat carried minecraft:bread: select_item itemId:minecraft:bread, then use_item durationMs:2000$/);
  }
 });
-
-test('a detached program checkpoint wake carries the model\'s own reason', async () => {
-	const { buildNativeEventInput } = await import('../src/dynamic-main.mjs');
-	const input = buildNativeEventInput({ agentId: 'agent-a', goalRevision: 1, currentGoal: 'Beat Minecraft' }, {
-		event: 'program_ended', programId: 'p1',
-		result: { state: 'YIELDED', reasonCode: 'PROGRAM_CHECKPOINT', summary: 'no iron in this cave; need a new area', actions: 3, actionsSucceeded: 3, actionsFailed: 0, receipts: [] },
-	});
-	assert.match(input, /no iron in this cave; need a new area/);
-});
-
 
 test('low health below regeneration hunger calls for food instead of working while healing', () => {
  for (const foodLevel of [15, 17, 18, 20]) {

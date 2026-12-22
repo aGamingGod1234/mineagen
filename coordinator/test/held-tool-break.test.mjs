@@ -3,10 +3,9 @@ import test from 'node:test';
 import { AgentRegistry } from '../src/agent-registry.mjs';
 import { buildNativeEventInput, classifyObservationTrigger } from '../src/dynamic-main.mjs';
 import { heldToolBreak } from '../src/held-tool-break.mjs';
-import { NativeProgramExecutor } from '../src/native-program-executor.mjs';
 import { FakePlanner, RecordingGoalSupervisor, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
-// A held tool breaking reaches the model while a program runs. Nothing swaps the tool: the model decides.
+// A held tool breaking reaches the model. Nothing swaps the tool: the model decides.
 
 const CONFIG = { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } };
 const tick = () => new Promise((resolve) => setImmediate(resolve));
@@ -56,45 +55,20 @@ test('the break is its own ordinary trigger; danger in the same sample keeps pre
 	assert.deepEqual(event.observation.toolBroke, BROKEN, 'the wake names what broke and the spares');
 });
 
-const record = { agentId: 'agent-a', goalRevision: 1, provider: 'codex', model: 'test', reasoningEffort: 'low' };
-test('programs: the break notifies at once, past reassessWhen and the ordinary window; the authored policy decides the body', async () => {
-	for (const [policy, paused] of [['continue_and_notify', false], ['pause_and_notify', true]]) {
-		let done;
-		const body = new Promise((resolve) => { done = resolve; });
-		const decisions = [];
-		let cancelled = false;
-		const executor = new NativeProgramExecutor();
-		const facts = { player: { health: 20 }, world: { dimension: 'minecraft:overworld' }, inventory: inventory(), blocks: [], entities: [], items: [] };
-		const result = executor.run(record, { source: `program.onUnhandledAttention("${policy}", {reassessWhen:() => false}); await player.wait(10000);` },
-			{ observation: facts, eventSequence: 1, executeAction: () => body, cancelAction: async () => { cancelled = true; done({ state: 'CANCELLED', reasonCode: 'INPUT_RELEASED' }); }, onDecision: (status) => decisions.push(status.decision) });
-		await tick();
-		executor.onObservation(record, { observation: { ...facts, inventory: inventory({ held: null }) }, eventSequence: 2, attention: true, priority: 'ordinary', trigger: 'tool_broke' });
-		await tick(); await tick();
-		assert.deepEqual(decisions.map((decision) => decision.trigger), ['tool_broke'], policy);
-		assert.equal(cancelled, paused, policy);
-		done({ state: 'SUCCEEDED', reasonCode: 'DONE' });
-		await tick();
-		await executor.cancel(record);
-		await result;
-	}
-});
-
 function observation(sequence, inv, changedFacts = ['blocks']) {
 	return { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: sequence, attention: true, observedAtEpochMs: sequence, changedFacts,
 		observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: inv,
 			world: { dimension: 'minecraft:overworld', gameTime: 1_000 + sequence, dayTime: 1_000 + sequence, raining: false, thundering: false } } } };
 }
 
-test('a background mining program reaches the model when its held pickaxe breaks, with the spare pickaxes', async () => {
+test('a pickaxe that breaks during a background action names the wake its end brings, with the spare pickaxes', async () => {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
 	const rows = [];
 	planner.getExecutionSettings = () => ({ provider: 'codex', model: 'gpt-5.6-sol', reasoningEffort: 'high' });
-	const program = { kind: 'run_program', background: true, timeoutMs: 30_000,
-		source: 'program.onUnhandledAttention("continue_and_notify", {reassessWhen:() => false}); await player.wait(20000);' };
 	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
-		if (planner.requests.length === 1) await request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision, turnId: 'turn-1', callId: 'c1', tool: program });
+		if (planner.requests.length === 1) await request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision, turnId: 'turn-1', callId: 'c1', tool: { kind: 'start_action', actionType: 'wait', arguments: { durationMs: 20000 } } });
 		return { toolCalls: planner.requests.length === 1 ? 1 : 0 };
 	};
 	const run = await start({ registry, planner, goalSupervisor: new RecordingGoalSupervisor(), traceWriter: { write(event, fields) { rows.push({ event, ...fields }); } }, config: CONFIG });
@@ -106,11 +80,14 @@ test('a background mining program reaches the model when its held pickaxe breaks
 		await tick(); await tick();
 		assert.equal(planner.requests.length, 1);
 		run.bridge.emit('observation', observation(3, inventory({ held: null }), []));
+		await tick(); await tick();
+		assert.equal(run.bridge.sent.some((message) => message.type === 'action_cancel'), false, 'the action keeps running; nothing swaps the tool');
+		const command = run.bridge.sent.find((message) => message.type === 'action_command');
+		run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: command.payload.actionId, state: 'SUCCEEDED', reasonCode: 'WAIT_DONE', actionType: 'wait', eventSequence: 50 } });
+		run.bridge.emit('observation', observation(51, inventory({ held: null }), []));
 		await eventually(() => planner.requests.length >= 2);
 		const event = wake(planner.requests[1]);
-		assert.equal(event.event, 'program_attention');
-		assert.equal(event.program.decision.trigger, 'tool_broke');
-		assert.deepEqual(event.observation.toolBroke, BROKEN);
-		assert.equal(run.bridge.sent.some((message) => message.type === 'action_cancel'), false, 'the authored routine keeps running; nothing swaps the tool');
+		assert.equal(event.trigger, 'tool_broke');
+		assert.match(event.changed, /lost stone pickaxe/);
 	} finally { await run.coordinator.stop(); }
 });

@@ -25,7 +25,7 @@ const NOT_YET_ON_FINISH_RUN = [
 	'test-nether-gather-live.mjs', 'test-place-face-live.mjs',
 	'test-portal-frame-live.mjs', 'test-portal-walkin-live.mjs', 'test-progress-live.mjs',
 	'test-ranged-blaze-live.mjs', 'test-reflex-combat-live.mjs', 'test-reflex-core-live.mjs',
-	'test-respawn-recovery-live.mjs', 'test-rest-live.mjs', 'test-route-recovery-live.mjs', 'test-routines-live.mjs',
+	'test-respawn-recovery-live.mjs', 'test-rest-live.mjs', 'test-route-recovery-live.mjs',
 	'test-savepoints-live.mjs', 'test-shelter-forest-live.mjs', 'test-shelter-live.mjs', 'test-shelter-ranged-live.mjs',
 	'test-shelter-repair-live.mjs', 'test-shelter-terrain-live.mjs',
 	'test-travel-resume-live.mjs',

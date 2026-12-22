@@ -20,7 +20,7 @@ test('strategy knowledge is an on-demand capabilities section with bounded whole
 		assert.deepEqual(JSON.parse(rendered), page, 'transport keeps the whole topic');
 		assert.doesNotMatch(page.reference, /<!-- \/?registry-/, 'generator markers stay in source, outside model-facing topics');
 	}
-	for (const args of [{ section: 'strategy', topic: 'cheats' }, { section: 'strategy', topic: 'water', offset: 0 }, { section: 'program', topic: 'water' }]) {
+	for (const args of [{ section: 'strategy', topic: 'cheats' }, { section: 'strategy', topic: 'water', offset: 0 }]) {
 		assert.throws(() => normalizeMinecraftToolCall('capabilities', args), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
 	}
 	for (const [asked, topic] of [['stronghold', 'end'], ['The End', 'end'], ['eye_of_ender', 'end'], ['blaze', 'nether']]) {
@@ -29,7 +29,7 @@ test('strategy knowledge is an on-demand capabilities section with bounded whole
 	assert.ok(!NATIVE_AGENT_INSTRUCTIONS.includes('strategy'), 'always-loaded instructions do not grow');
 	const description = MINECRAFT_DYNAMIC_TOOLS.find((tool) => tool.name === 'capabilities').description;
 	assert.ok(Buffer.byteLength(description) <= 384, 'contract and topic discovery fit the existing description budget');
-	for (const contract of ['List action fields, query sections, limits and runtime support; no gameplay.', 'Read each topic once.', 'read before writing ArenaScript', 'read tool:<name> or action:<actionType> before unfamiliar calls, follow nextOffset; topic all is complete.']) assert.ok(description.includes(contract), contract);
+	for (const contract of ['List action fields, query sections, limits and runtime support; no gameplay.', 'Read each topic once.', 'read tool:<name> or action:<actionType> before unfamiliar calls, follow nextOffset; topic all is complete.']) assert.ok(description.includes(contract), contract);
 	assert.match(description, /strategy:[^.]*\bores\b/);
 	assert.ok(description.includes('no topic lists all.'), 'the topic index remains discoverable after merging other sections');
 });
@@ -242,5 +242,5 @@ test('the End topic carries a directly valid optional cloud rule without another
  assert.ok(Buffer.byteLength(toolResultContent(page).contentItems[0].text) <= 4096);
  const wrong = structuredClone(args);
  wrong.reflexes[0].when = { cloud_near: { within: 3 } };
- assert.throws(() => normalizeMinecraftToolCall('runProgram', wrong), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
+ assert.throws(() => normalizeMinecraftToolCall('reflexes', wrong), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' });
 });

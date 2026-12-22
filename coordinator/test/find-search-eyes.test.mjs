@@ -377,7 +377,7 @@ test('find.unseenHeading: a flight back with no heading walks on along the last 
 	const headless = b => ({ yaw: undefined, outcome: 'unseen', lostFromView: true, vertical: undefined, flewBlocks: undefined, to: { x: b.o.player.x + 0.4, y: 70, z: b.o.player.z } });
 	let n = 0;
 	const secondHeadless = b => (++n % 2 === 0 ? headless(b) : {});
-	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', undefined, async () => {
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'off', async () => {
 		n = 0;
 		const b = bearingBody(secondHeadless);
 		const first = await searchFor({ structure: 'stronghold', throwCap: 3 }, b, { timeoutMs: 120_000, within: 2000 });
@@ -413,7 +413,58 @@ test('find.unseenHeading: a flight back with no heading walks on along the last 
 		const calls = b.calls.length;
 		const again = await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
 		assert.match(again.message, /twice/);
-		assert.equal(b.calls.slice(calls).some(c => ['use_item', 'escape', 'travel_to'].includes(c.type)), false, 'no more eyes after two headless throws');
+		assert.equal(b.calls.slice(calls).some(c => ['use_item', 'escape', 'travel_to'].includes(c.type)), false, 'no more eyes after two headless throws at that spot');
+		// The AI walks off as told: the next find throws once from there, not again from the same place.
+		b.o.player.x += 30;
+		const elsewhere = await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.match(elsewhere.message, /twice/);
+		assert.equal(b.calls.slice(calls).filter(c => c.type === 'use_item').length, 1, 'one more eye from the new spot');
+		// Afloat there is no throw: the refusal stands.
+		b.o.player.x += 30; b.o.player.inWater = true;
+		await searchFor({ structure: 'stronghold', throwCap: 8 }, b, { timeoutMs: 120_000, within: 2000 });
+		assert.equal(b.calls.slice(calls).filter(c => c.type === 'use_item').length, 1);
+	});
+	// The AI walks to and fro between two spots that both hid an eye: no third eye from either.
+	const eyesThrown = b => b.calls.filter(c => c.type === 'use_item').length;
+	const search = b => searchFor({ structure: 'stronghold', throwCap: 32, allowEyeReserveUse: true }, b, { timeoutMs: 120_000, within: 2000 });
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		const b = bearingBody(headless), first = { x: b.o.player.x, z: b.o.player.z };
+		await search(b);
+		const second = { x: b.o.player.x, z: b.o.player.z };
+		assert.equal(eyesThrown(b), 2);
+		for (const spot of [first, second, first, second]) { Object.assign(b.o.player, spot); await search(b); }
+		assert.equal(eyesThrown(b), 2, 'a spot that hid an eye never gets another');
+		// New ground each time: four hidden eyes in all, then no more.
+		let last;
+		for (let i = 1; i <= 6; i++) { b.o.player.x += 30; last = await search(b); }
+		assert.equal(eyesThrown(b), 4);
+		assert.match(last.message, /not observed 4 times/);
+	});
+	// Under a tree beside such a spot, the bot's own walk back to open sky ends on it: no eye there either.
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		const b = bearingBody(headless);
+		await search(b);
+		const sky = { x: b.o.player.x, y: b.o.player.y, z: b.o.player.z };
+		b.openSky = () => sky;
+		const inner = b.act;
+		b.act = async (type, args, options) => { const result = await inner(type, args, options);
+			if (type === 'travel_to') b.o.player.skyOpen = Math.hypot(b.o.player.x - sky.x, b.o.player.z - sky.z) < 2; return result; };
+		for (let i = 0; i < 4; i++) { b.o.player.x = sky.x + 6; b.o.player.skyOpen = false; await search(b); }
+		assert.equal(eyesThrown(b), 2);
+		// Walked off into water instead: no eye from there.
+		b.o.player.x = sky.x + 40; b.o.player.skyOpen = true; b.o.player.inWater = true;
+		await search(b);
+		assert.equal(eyesThrown(b), 2);
+	});
+	// One hides, the later ones are never seen in flight: they count toward the four as well.
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		const b = bearingBody(headless);
+		const inner = b.act;
+		b.act = async (type, args, options) => type === 'wait' && eyesThrown(b) > 1 ? (b.calls.push({ type, args }), { state: 'SUCCEEDED', reasonCode: 'WAITED' }) : inner(type, args, options);
+		let last;
+		for (let i = 0; i < 8; i++) last = await search(b);
+		assert.equal(eyesThrown(b), 4);
+		assert.match(last.message, /not observed 4 times/);
 	});
 	// Walled in on every side: one throw, four short walks tried once, no second eye.
 	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {

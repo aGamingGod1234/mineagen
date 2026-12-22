@@ -26,7 +26,7 @@ export function withToolWear(inventory) {
 	return changed ? { ...inventory, items } : inventory;
 }
 
-/** Model-facing tool results: wear on the observation and on post-action observations. Programs keep raw damage. */
+/** Model-facing tool results: wear on the observation and on post-action observations. */
 export function presentToolWear(value) {
 	if (value === null || typeof value !== 'object' || Array.isArray(value)) return value;
 	const wear = (holder) => holder !== null && typeof holder === 'object' && holder.inventory !== undefined ? { ...holder, inventory: withToolWear(holder.inventory) } : holder;
