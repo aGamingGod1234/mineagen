@@ -191,13 +191,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#clockFollowsGame;
 	/** The lease of each body order that runs on without a call waiting for it, and whose it is. */
 	#bodyLeases = new Map();
-	#beforePlans = new GoalsBeforePlans({
-		send: (entry) => void this.#sendForEpoch(entry.connectionEpoch, 'goal_spec_proposal', entry.agentId, entry.proposal).catch((error) => this.#emitRuntimeError(error)),
-		wanted: (entry) => { const record = this.#registry.get(entry.agentId); return record === null ? [] : requestsStillWanted(record); },
-		adopt: async (entry, plan) => { const record = this.#registry.get(entry.agentId); return record !== null && this.#taskViews.adoptPlan(record, entry.request.originalRequest, plan); },
-		forget: (entry) => this.#taskViews.forgetSuggestion(entry.agentId, entry.request.originalRequest), stored: (entry) => this.#taskViews.hasSuggestion(entry.agentId, entry.request.originalRequest),
-		cancel: (entry) => this.#cancelTranslation(entry), trace: (event, fields) => this.#writeTrace(event, fields),
-	});
+	#beforePlans;
 	#goalSpecRequestCap;
 	#setGoalSpecTimeout;
 	#clearGoalSpecTimeout;
@@ -258,6 +252,14 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#clockFollowsGame = clockFollowsGame;
 		this.#dangerSteerIntervalMs = dangerSteerIntervalMs;
 		this.#memoryDirectory = memoryDirectory;
+		this.#beforePlans = new GoalsBeforePlans({
+			send: (entry) => void this.#sendForEpoch(entry.connectionEpoch, 'goal_spec_proposal', entry.agentId, entry.proposal).catch((error) => this.#emitRuntimeError(error)),
+			wanted: (entry) => { const record = this.#registry.get(entry.agentId); return record === null ? [] : requestsStillWanted(record); },
+			adopt: async (entry, plan) => { const record = this.#registry.get(entry.agentId); return record !== null && this.#taskViews.adoptPlan(record, entry.request.originalRequest, plan); },
+			forget: (entry) => this.#taskViews.forgetSuggestion(entry.agentId, entry.request.originalRequest), stored: (entry) => this.#taskViews.hasSuggestion(entry.agentId, entry.request.originalRequest),
+			cancel: (entry) => this.#cancelTranslation(entry), trace: (event, fields) => this.#writeTrace(event, fields),
+			ask: async (entry) => { await this.#reconciliation; return (await this.#planner.requestGoalSpec({ agentId: entry.agentId, request: entry.request })).plan; }, directory: memoryDirectory,
+		});
 		this.#decisionLog = decisionLog;
 		if (providerCliHealth !== null && typeof providerCliHealth.check !== 'function') throw new TypeError('providerCliHealth.check must be a function');
 		this.#providerCliHealth = providerCliHealth;
@@ -851,6 +853,7 @@ export class DynamicCoordinator extends EventEmitter {
 				if (resumesGoal) {
 					await this.#sendForEpoch(connectionEpoch, 'agent_ready', record.agentId, { goalRevision: record.goalRevision });
 				}
+				if (resumesGoal && ['resume', 'respawn'].includes(message.payload.operation)) this.#askLostPlanAgain(record);
 				if (!acceptedStillCurrent()) return;
 				if (message.payload.operation === 'complete' && record.state === DynamicAgentState.COMPLETED) {
 					await this.#resumeUnreadNativeConversation(record, connectionEpoch, lifecycleGeneration);
@@ -1375,6 +1378,7 @@ export class DynamicCoordinator extends EventEmitter {
 					this.#goalSupervisor.activate(this.#supervisionKey(record));
 				}
 				await this.#sendForEpoch(connectionEpoch, 'agent_ready', profile.agentId, { goalRevision: record.goalRevision, reconciled: true });
+				if (record.state === DynamicAgentState.STARTING) this.#askLostPlanAgain(record);
 				this.#supportedAgentIds.add(profile.agentId);
 				this.#usageLedger.registerAgent(record);
 				this.#publishVerbose(record.agentId, record.goalRevision, 'lifecycle', 'Agent reconciled and ready.', connectionEpoch);
@@ -3735,6 +3739,17 @@ export class DynamicCoordinator extends EventEmitter {
 		else this.#cancelTranslation(entry);
 		entry.releaseCapacity();
 		entry.resolveCompletion();
+	}
+
+	/** A goal played again without a plan, after a pause, a lost connection or a restart cut its plan off. */
+	#askLostPlanAgain(record) {
+		const goal = record.currentGoalSpec?.originalRequest ?? record.currentGoal;
+		if (typeof goal !== 'string' || this.#taskViews.snapshot(record).plan !== null) return;
+		void this.#beforePlans.again(record.agentId, goal, randomUUID()).then((plan) => {
+			const current = this.#registry.get(record.agentId);
+			// No sample of the world yet: the goal takes the plan with its first one. A plan of its own stays.
+			if (plan !== undefined && (current?.currentGoalSpec?.originalRequest ?? current?.currentGoal) === goal && this.#taskViews.snapshot(current).plan === null) this.#taskViews.suggest(record.agentId, goal, plan);
+		});
 	}
 
 	#cancelTranslation(entry) {

@@ -1,6 +1,10 @@
+import { AtomicAgentStore } from './observed-memory-store.mjs';
+
 /** The keys the goal itself needs; the translator writes them before the optional plan. */
 const GOAL_KEYS = ['requestId', 'summary', 'predicate'];
 const MAX_GOAL_CHARS = 65_536;
+/** Requests of one agent whose plan may be asked for again; the oldest goes first. */
+const MAX_PLANS_OWED = 8;
 
 /**
  * Reads the translator's answer as it is written and hands back the goal (request id, summary, completion check) once
@@ -66,13 +70,17 @@ export function requestsStillWanted(record, operation = ENDED_BY[record.state]) 
 export class GoalsBeforePlans {
 	#early = new Set();
 	#coming = new Set();
-	#send; #wanted; #adopt; #forget; #stored; #cancel; #trace;
+	#owed = new Map();
+	#owedStore;
+	#send; #wanted; #adopt; #forget; #stored; #cancel; #trace; #ask;
 
 	/**
 	 * send(entry) sends entry.proposal; wanted(entry) lists the agent's played and queued requests; adopt(entry, plan)
 	 * resolves to whether the goal being played took the plan; forget(entry) drops a plan stored earlier for the same
-	 * words; stored(entry) tells whether one is; cancel(entry) stops the translation. */
-	constructor({ send, wanted, adopt, forget, stored, cancel, trace }) {
+	 * words; stored(entry) tells whether one is; cancel(entry) stops the translation; ask(entry) has a request translated
+	 * again and resolves to its plan, or undefined. directory: where the plans still owed are kept over a restart. */
+	constructor({ send, wanted, adopt, forget, stored, cancel, trace, ask, directory = null }) {
+		this.#ask = ask; this.#owedStore = new AtomicAgentStore({ directory, namespace: 'plan-owed' });
 		this.#send = send; this.#wanted = wanted; this.#adopt = adopt; this.#forget = forget; this.#stored = stored; this.#cancel = cancel; this.#trace = trace;
 	}
 
@@ -85,6 +93,7 @@ export class GoalsBeforePlans {
 			if (this.#wanted(entry).includes(entry.request.originalRequest) || [...this.#early].some((other) => sameWords(other, entry))) return;
 			this.#forget(entry);
 			this.#early.add(entry);
+			this.#owe(entry.agentId, entry.request.originalRequest, entry.request);
 			entry.proposal = goal;
 			this.#record('goal_sent_before_plan', entry);
 			this.#send(entry);
@@ -97,6 +106,7 @@ export class GoalsBeforePlans {
 	/** The whole answer brought a plan. True when nothing is left to store: the goal being played took it, or a newer one waits for these words. */
 	async arrived(entry, plan) {
 		if (!this.#early.has(entry)) return false;
+		this.#owe(entry.agentId, entry.request.originalRequest, null);
 		if (this.#coming.has(entry)) {
 			const adopted = await this.#adopt(entry, plan);
 			this.#record('goal_late_plan', entry, { adopted });
@@ -105,7 +115,50 @@ export class GoalsBeforePlans {
 		return this.#stored(entry);
 	}
 
-	lost(entry, error) { this.#record('goal_late_plan_lost', entry, { reason: error?.code ?? null }); }
+	lost(entry, error) {
+		this.#owe(entry.agentId, entry.request.originalRequest, null);
+		this.#record('goal_late_plan_lost', entry, { reason: error?.code ?? null });
+	}
+
+	/**
+	 * The agent plays `goal` again after a pause, a lost connection or a restart. A plan that was cut off by it is asked for
+	 * once more; that answer is left to finish through a second pause, so it is never asked for a third time.
+	 * Resolves to the plan when the goal could not take it yet, else undefined.
+	 */
+	async again(agentId, goal, requestId) {
+		const request = (await this.#owedBy(agentId)).get(goal);
+		if (request === undefined || [...this.#early].some((other) => sameWords(other, { agentId, request }))) return;
+		this.#owe(agentId, goal, null);
+		const entry = { agentId, requestId, request: { ...request, requestId } };
+		try {
+			const plan = await this.#ask(entry);
+			const adopted = plan !== undefined && await this.#adopt(entry, plan);
+			this.#record('goal_plan_asked_again', entry, { adopted });
+			return adopted ? undefined : plan;
+		} catch (error) { this.#record('goal_late_plan_lost', entry, { reason: error?.code ?? null }); }
+	}
+
+	/** The requests of one agent whose plan has not come, by their words; read from disk the first time. */
+	#owedBy(agentId) {
+		let owed = this.#owed.get(agentId);
+		if (owed === undefined) {
+			owed = this.#owedStore.read(agentId).catch(() => null).then((saved) => new Map((Array.isArray(saved) ? saved : [])
+				.filter((request) => typeof request?.originalRequest === 'string').map((request) => [request.originalRequest, request])));
+			this.#owed.set(agentId, owed);
+		}
+		return owed;
+	}
+
+	/** Notes the plan of a request as owed, or with null as settled. */
+	#owe(agentId, goal, request) {
+		void this.#owedBy(agentId).then((owed) => {
+			if (request === null && !owed.has(goal)) return;
+			owed.delete(goal);
+			if (request !== null) owed.set(goal, request);
+			while (owed.size > MAX_PLANS_OWED) owed.delete(owed.keys().next().value);
+			return this.#owedStore.write(agentId, [...owed.values()]);
+		}).catch(() => { /* only a second try at an optional plan is lost */ });
+	}
 
 	ended(entry) { this.#coming.delete(entry); this.#early.delete(entry); }
 
