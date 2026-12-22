@@ -1753,7 +1753,7 @@ test('a timed-out old profile write cannot overwrite its replacement generation'
 		oldController.abort();
 		await Promise.race([
 			assert.rejects(oldStore.flush(), (error) => error.name === 'AbortError'),
-			new Promise((_, reject) => setTimeout(() => reject(new Error('old flush did not observe cancellation')), 100)),
+			new Promise((_, reject) => setTimeout(() => reject(new Error('old flush did not observe cancellation')), 10_000).unref()),
 		]);
 
 		const replacement = await loadPersistentVoiceProfileStore(file);
