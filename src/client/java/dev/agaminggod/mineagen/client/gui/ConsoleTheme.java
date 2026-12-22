@@ -34,7 +34,6 @@ public final class ConsoleTheme {
 	public static final int PRIMARY_HOVER = 0xFFFFFFFF;
 	public static final int PRIMARY_INK = 0xFF131416;
 	public static final int ROSTER_FOCUS = 0xFFCDD0D4;
-	public static final int ROSTER_SELECTED_SURFACE = 0xFF263129;
 	public static final int ROSTER_UNAVAILABLE_SURFACE = 0xFF17181B;
 
 	public static int stateColor(dev.agaminggod.mineagen.control.AgentControlPresentation.StateTone tone) {

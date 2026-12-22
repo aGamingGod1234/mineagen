@@ -216,7 +216,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private List<ServerActionResult> pendingDurableTerminalResults = new ArrayList<>();
 	private int consecutiveJournalFailures;
 	private long lastJournalFailureWarningNanos;
-	private List<PendingRespawnPublication> pendingRespawnPublications = new ArrayList<>();
 	private final DurableActionJournal actionJournal;
 	private final Set<AgentId> protocolKnownAgentIds = new HashSet<>();
 	private final Set<AgentId> coordinatorReadyAgentIds = new HashSet<>();
@@ -248,8 +247,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private long catalogDiscoveryRetryAtNanos;
 	private long catalogDiscoveryGeneration;
 	private String catalogDiscoveryFailureCode;
-	private volatile long admissionTicks;
-	private volatile long publicationTicks;
 
 	public MultiplexedServerBridge(AgentManager manager) {
 		this(manager, configuredPort(), configuredSecretPath());
@@ -345,7 +342,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		this.actionExecutor = new ServerActionExecutor(
 				manager, this::sendActionResult, this::sendActionProgress,
 				dev.agaminggod.mineagen.server.runtime.ServerProtectionPolicy.TRUSTED_LOCAL_OPERATOR,
-				this::sendRespawnResultBeforeControl,
 				conversationRouter
 		);
 		this.observations = new ServerObservationCollector(manager, actionExecutor);
@@ -424,13 +420,11 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	/** Admits coordinator work and applies action input at tick start; server thread only. */
 	public void startTick() {
 		lastTickNanos = System.nanoTime();
-		admissionTicks++;
 		flushPublicChat();
 		drainServerTasks();
 	}
 
 	public void endTick() {
-		publicationTicks++;
 		flushPublicChat();
 		// Physics run after startTick returns, so urgent input is applied before these expensive world reads.
 		serverTasks.drainInspections(SERVER_INSPECTION_TASKS_PER_TICK, this::runServerTask);
@@ -569,6 +563,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				allowUnchanged, fitter, false, null);
 	}
 
+	/** For a freshly collected tree the caller never touches again; see {@link ObservationPublication#publishOwned}. */
 	private static ObservationPublication.Result publishOwnedObservationWithInputGuard(
 			ObservationPublication publication, Optional<LeasedServerInputController> inputController,
 			AgentId agentId, Object sourceSession, JsonObject observation,
@@ -1309,7 +1304,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				publishCommittedActionResult(result);
 				durableResults.remove(0);
 			}
-			publishDurableRespawnResults();
 			return true;
 		} catch (AgentDomainException exception) {
 			LOGGER.debug("Committed action publication will retry next tick: {}", exception.getMessage());
@@ -1342,11 +1336,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private List<ServerActionResult> pendingDurableTerminalResults() {
 		if (pendingDurableTerminalResults == null) pendingDurableTerminalResults = new ArrayList<>();
 		return pendingDurableTerminalResults;
-	}
-
-	private List<PendingRespawnPublication> pendingRespawnPublications() {
-		if (pendingRespawnPublications == null) pendingRespawnPublications = new ArrayList<>();
-		return pendingRespawnPublications;
 	}
 
 	private void acceptGoalSpecProposal(BridgeEnvelope envelope) {
@@ -2588,7 +2577,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private record RejectionIdentity(String agentId, long goalRevision, String actionId, String actionType, String traceId) { }
 	private record RecoveryObservationIdentity(long coordinatorLifecycleGeneration, long goalRevision) { }
 	private record StepStatus(long goalRevision, String text, String waiting) { }
-	private record PendingRespawnPublication(ServerActionResult result, AgentTransition transition, Runnable commit) { }
 
 	static String boundedRejectionMessage(String message) {
 		return boundedMessage(message, "Action rejected");
@@ -3034,52 +3022,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		if (!ConversationWakePolicy.wakesRecipient(event.kind(), event.audience(), conversationRouter.isOperatorPlayer(event))) return;
 		observationPublication.markAttention(event.agentId());
 		queueUrgentObservation(event.agentId());
-	}
-
-	private void sendRespawnResultBeforeControl(ServerActionResult result, AgentTransition transition, Runnable commit) {
-		if (!actionJournal.terminalIfAcceptedForTick(result)) {
-			throw new AgentDomainException("ACTION_JOURNAL_MISSING", "Respawn result has no durable acceptance record");
-		}
-		pendingRespawnPublications().add(new PendingRespawnPublication(result, transition, commit));
-	}
-
-	private void publishDurableRespawnResults() {
-		List<PendingRespawnPublication> publications = pendingRespawnPublications();
-		for (int index = 0; index < publications.size();) {
-			PendingRespawnPublication pending = publications.get(index);
-			if (publishRespawnResultBeforeControl(pending)) publications.remove(index);
-			else index++;
-		}
-	}
-
-	private boolean publishRespawnResultBeforeControl(PendingRespawnPublication pending) {
-		ServerActionResult result = pending.result();
-		AgentTransition transition = pending.transition();
-		synchronized (publicationLock) {
-			Session active = session;
-			if (active == null || !active.open.get() || !active.authenticated.get()) {
-				return false;
-			}
-			BridgeEnvelope resultEnvelope = new BridgeEnvelope(2, serverInstanceId, result.agentId().toString(), "action_result",
-					"server-" + messageIds.incrementAndGet(), actionResultPayload(result, active));
-			BridgeEnvelope controlEnvelope = new BridgeEnvelope(2, serverInstanceId, transition.after().agentId().toString(), "goal_control",
-					"server-" + messageIds.incrementAndGet(), goalControlPayload(transition, "respawn"));
-			terminalResults.retain(result);
-			try {
-				if (!terminalResults.claim(result, active)) throw new BridgeProtocolException("ACTION_RESULT_REPLAY_CONFLICT", "Respawn result is already queued");
-				active.enqueuePair(resultEnvelope, controlEnvelope,
-						() -> commitRespawnTerminal(pending.commit(), () -> { }));
-			} catch (RuntimeException exception) {
-				terminalResults.discard(result, active);
-				LOGGER.debug("Respawn result/control pair will retry after durable commit: {}", exception.getMessage());
-				return false;
-			}
-		}
-		programActions.terminal(result);
-		observations.invalidate(result.agentId());
-		observationPublication.markAttention(result.agentId());
-		queueUrgentObservation(result.agentId());
-		return true;
 	}
 
 	private JsonObject actionResultPayload(ServerActionResult result, Session target) {
@@ -3572,13 +3514,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				System::currentTimeMillis,
 				manager::validateGoalForActivation
 		);
-	}
-
-	static void commitRespawnTerminal(Runnable commit, Runnable persistTerminal) {
-		Objects.requireNonNull(commit, "commit must not be null");
-		Objects.requireNonNull(persistTerminal, "persistTerminal must not be null");
-		commit.run();
-		persistTerminal.run();
 	}
 
 	private static DurableActionJournal defaultActionJournal(AgentManager manager) {

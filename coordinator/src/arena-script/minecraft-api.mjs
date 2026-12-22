@@ -1,7 +1,5 @@
 import { ACTION_FIELDS } from '../constants.mjs';
 
-export const SCRIPT_PRIMITIVES = Object.freeze(new Set(Object.keys(ACTION_FIELDS)));
-
 export const PLAYER_MEMBER_PRIMITIVES = Object.freeze({
 	...Object.fromEntries(Object.keys(ACTION_FIELDS).map((primitive) => [primitive.replace(/_([a-z])/g, (_match, letter) => letter.toUpperCase()), primitive])),
 	navigateTo: 'navigate_to', lookAt: 'look_at', attack: 'attack',
@@ -14,15 +12,6 @@ export const PLAYER_MEMBER_PRIMITIVES = Object.freeze({
 	dismount: 'dismount', startFallFlying: 'start_fall_flying',
 	menuTransfer: 'menu_transfer', menuButton: 'menu_button', anvilRename: 'anvil_rename',
 	respawn: 'respawn',
-});
-
-export const EXACT_TARGET_ACTIONS = Object.freeze({
-	attack: Object.freeze(['targetId', 'timeoutMs']),
-	pickUpItem: Object.freeze(['targetSelector']),
-	useRanged: ACTION_FIELDS.use_ranged,
-	fightTarget: ACTION_FIELDS.fight_target,
-	fleeFrom: ACTION_FIELDS.flee_from,
-	interactEntity: Object.freeze(['targetId', 'hand', 'expectedItemId']),
 });
 
 export const FACTUAL_API_PATHS = Object.freeze(new Set([

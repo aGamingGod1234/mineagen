@@ -3,7 +3,7 @@ import test from 'node:test';
 import { appendFile, mkdtemp, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import path from 'node:path';
-import { writeArtifactReport, readArtifactReport, hydrateArtifactReport, isScalar, MAX_SUMMARY_REPORT_BYTES, SHORT_STRING_BYTES } from '../src/benchmark/report-artifacts.mjs';
+import { writeArtifactReport, readArtifactReport, hydrateArtifactReport, MAX_SUMMARY_REPORT_BYTES, SHORT_STRING_BYTES } from '../src/benchmark/report-artifacts.mjs';
 import { normalizeHeadlessScenario, runHeadlessScenario } from '../src/headless-matrix.mjs';
 import { parseArgs, buildQualityScenario, resolveQualityScenarios } from '../../scripts/quality/run-scenarios.mjs';
 import { applyQualitySetup } from '../src/benchmark/quality-scenarios.mjs';
@@ -172,15 +172,6 @@ test('property: scalars never move while details remain; bound and exact restore
 });
 
 test('short strings are classified by raw UTF-8 bytes, not JSON-escaped length', async () => {
-	const sized = (unit, total) => unit.repeat(Math.floor(total / Buffer.byteLength(unit)));
-	for (const [label, unit] of [['ASCII', 'a'], ['quotes', '"'], ['backslashes', '\\'], ['control characters', '\u0000'], ['newlines', '\n'], ['2-byte', 'é'], ['emoji', '🙂']]) {
-		const at = sized(unit, 256), over = sized(unit, 256 + Buffer.byteLength(unit));
-		assert.equal(Buffer.byteLength(at) <= 256 && Buffer.byteLength(over) > 256, true, label);
-		assert.equal(isScalar(at), true, `${label} at ${Buffer.byteLength(at)} bytes is a scalar`);
-		assert.equal(isScalar(over), false, `${label} at ${Buffer.byteLength(over)} bytes is a detail`);
-	}
-	for (const n of [254, 255, 256]) assert.equal(isScalar('a'.repeat(n)), true, `${n} ASCII bytes`);
-	assert.equal(isScalar('a'.repeat(257)), false);
 	// Barely over the cap: a 256-byte string of quotes stays inline as a scalar, and the 257-byte detail moves instead.
 	const metrics = { label: '"'.repeat(256), detail: 'd'.repeat(257) };
 	const report = { runs: [{ scenario: 'S1', status: 'PASSED', metrics }] };

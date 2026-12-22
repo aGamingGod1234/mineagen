@@ -85,7 +85,6 @@ public final class ServerRestController implements ServerController {
 	private boolean lookedDown;
 	private int surfaceY;
 	private float shelterHealth;
-	private boolean slept;
 	/** Health when sheltering began (building damage is reported) and when opening began (a hit there stops it). */
 	private float buildHealth = Float.NaN;
 	private float openHealth;
@@ -459,7 +458,6 @@ public final class ServerRestController implements ServerController {
 	private TickResult sleeping(ServerPlayer player, long now) {
 		if (player.isSleeping()) return TickResult.running(progress(player));
 		if (morning(player)) {
-			slept = true;
 			return finish(player, TickResult.succeeded("RESTED", "Slept through the night in the bed at " + bed.toShortString()
 					+ "; the spawn point is set there" + facts(player)));
 		}

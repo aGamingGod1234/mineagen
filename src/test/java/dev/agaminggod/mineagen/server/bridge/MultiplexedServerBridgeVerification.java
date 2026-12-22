@@ -157,19 +157,6 @@ public final class MultiplexedServerBridgeVerification {
 		assertTrue(idleAgent.equals(published.getFirst()),
 				"an idle registered agent without an active action is sampled and published");
 
-		List<String> durableRespawn = new ArrayList<>();
-		MultiplexedServerBridge.commitRespawnTerminal(
-				() -> durableRespawn.add("commit"),
-				() -> durableRespawn.add("terminal")
-		);
-		assertEquals(List.of("commit", "terminal"), durableRespawn,
-				"respawn success becomes durable only after the rollback-capable lifecycle commit");
-		AtomicBoolean terminalPersisted = new AtomicBoolean();
-		assertThrows(IllegalStateException.class, () -> MultiplexedServerBridge.commitRespawnTerminal(
-				() -> { throw new IllegalStateException("commit rejected"); },
-				() -> terminalPersisted.set(true)
-		), "failed respawn commit does not persist terminal success");
-		assertTrue(!terminalPersisted.get(), "failed respawn commit leaves the accepted journal phase intact");
 		verifyDeathFacts();
 		verifyTraceWireValidation();
 		verifyIdleDirectReplyRevisionPolicy(registered.getFirst());

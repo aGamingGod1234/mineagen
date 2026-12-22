@@ -10,7 +10,6 @@ import { getSwitch } from './switches.mjs';
 // Experience that outlives one world: one player profile's lessons, written by the coordinator's own review of
 // deaths and failures (never by the model). One file per game.
 
-export const EXPERIENCE_MODES = Object.freeze(['off', 'lessons']);
 const VERSION = 1;
 // A bound on what one load reads, not a carry window. Past it, load reads an arbitrary subset (names are hashes)
 // and a resumed game may restart empty.

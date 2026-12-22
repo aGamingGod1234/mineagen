@@ -376,8 +376,6 @@ export class ModelObservationViews {
  #resetObservations() { this.#baseline = null; this.#history.clear(); this.#historyBytes = 0; this.#latestViewId = null; this.#generation++; }
  /** An event may have been encoded but not delivered; force a full view until delivery is certain again. */
  forgetEventView() { this.reset(); }
- /** A turn that may not have reached the model must not become the baseline for omitted event fields. */
- forgetEventMetadata() { this.#eventMetadata = null; }
  retainEventMetadata(value, { keep = [] } = {}) {
   const identity = observationIdentity(value.observation);
   const previous = this.#eventMetadata;

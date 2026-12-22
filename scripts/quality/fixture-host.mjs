@@ -16,7 +16,8 @@ import net from 'node:net';
 import { StringDecoder } from 'node:string_decoder';
 import { createHash, randomBytes } from 'node:crypto';
 import { existsSync, openSync, closeSync } from 'node:fs';
-import { mkdir, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rename, rm, stat, utimes, writeFile } from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
 import { fixtureCacheRoot, stageServer, templateFingerprint } from './fixture-servers.mjs';
@@ -276,6 +277,43 @@ async function tryAttachDescriptor(descriptorPath, busyPids = null) {
 	return null;
 }
 
+/** Free memory to have before a new warm JVM starts: two of them, since a room's arms start theirs side by side and do not see each other's. */
+const HOST_ROOM_MB = 4096;
+
+const leasedHere = pid => [...processHosts.values()].some(pool => [...pool].some(entry => entry.pid === pid && entry.busy));
+
+/**
+ * Makes room for a slot's next warm JVM. A slot plays one room at a time, so when its next room has another switch set or
+ * JAR, the JVM of its last one sits idle with its memory until it times out; a few such rooms in a row filled the
+ * machine and the kernel killed servers mid-room. While free memory is short, this shuts the slot's idle JVMs for other
+ * keys down, longest unused first. A JVM that is playing, or belongs to another slot, is left alone. A slot has one user
+ * at a time (room-batch-remote.mjs gives every arm its own): a second process in it could lose the host it just took.
+ */
+export async function makeRoomForHost({ sharedDir, slot, key, wantedMb = HOST_ROOM_MB, freeMb = () => os.freemem() / 2 ** 20 }) {
+	const closed = [];
+	if (freeMb() >= wantedMb) return closed;
+	const idle = [];
+	for (const name of await readdir(sharedDir).catch(() => [])) {
+		if (!/^host-.+\.json$/.test(name)) continue;
+		const file = path.join(sharedDir, name), info = await descriptorInfo(file);
+		if (info?.slot === slot && info.key !== key && !leasedHere(info.pid)) idle.push({ file, info, usedAt: await stat(file).then(found => found.mtimeMs, () => 0) });
+	}
+	idle.sort((a, b) => a.usedAt - b.usedAt);
+	for (const { file, info } of idle) {
+		if (freeMb() >= wantedMb) break;
+		const conn = new FixtureHostConnection({ port: info.port, secret: info.secret, pid: info.pid });
+		const pong = await conn.ping(1500).catch(() => null);
+		if (!pong?.ok || pong.active) { conn.close(); continue; }
+		await conn.shutdown(2000);
+		conn.close();
+		for (let waited = 0; waited < 3000 && isPidAlive(info.pid); waited += 50) await new Promise(done => setTimeout(done, 50));
+		if (isPidAlive(info.pid)) { try { process.kill(info.pid, 'SIGKILL'); } catch {} }
+		await rm(file, { force: true }).catch(() => {});
+		closed.push(info.key);
+	}
+	return closed;
+}
+
 /**
  * Acquires (or launches once) an idle warm JVM host for (template, jar, jvmArgs).
  * Concurrent callers (such as ARENA_FIXTURE_AHEAD>=1) never share an occupied host; each caller gets its own
@@ -329,6 +367,8 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 		primaryAlive = Boolean(liveDesc);
 		const attached = await tryAttachDescriptor(descriptorPath, busyPids);
 		if (attached) {
+			// The descriptor's time says when its JVM was last used (makeRoomForHost).
+			await utimes(descriptorPath, new Date(), new Date()).catch(() => {});
 			const entry = { key, ...attached, local: false, busy: true };
 			pool.add(entry);
 			return leaseHandle(pool, entry, true);
@@ -337,6 +377,7 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 
 	// 3. Spawn a new warm JVM host for this key (overflow hosts beside an active shared primary stay local).
 	await mkdir(baseDir, { recursive: true });
+	if (sharedDir) await makeRoomForHost({ sharedDir, slot, key });
 	const stageDir = path.join(baseDir, `stage-${key}`);
 	if (!existsSync(path.join(stageDir, 'fabric-server-launch.jar'))) {
 		const tempStage = `${stageDir}.tmp-${process.pid}-${++spawnSeq}`;
@@ -409,7 +450,7 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 	}
 	if (sharedDir && !overflow) {
 		const tmpDesc = `${descriptorPath}.tmp-${process.pid}-${seq}`;
-		await writeFile(tmpDesc, JSON.stringify({ port: ready.port, secret, pid: child.pid, key, createdAt: Date.now() }) + '\n', { mode: 0o600 });
+		await writeFile(tmpDesc, JSON.stringify({ port: ready.port, secret, pid: child.pid, key, slot, createdAt: Date.now() }) + '\n', { mode: 0o600 });
 		await rename(tmpDesc, descriptorPath).catch(() => {});
 	}
 	const conn = new FixtureHostConnection({ port: ready.port, secret, pid: child.pid });
@@ -434,7 +475,6 @@ export async function shutdownLocalFixtureHosts() {
 /** Kills any persistent host JVM spawned by this batch directory (e.g. during teardown). */
 export async function killHostDescriptorsIn(dir) {
 	if (!dir || !existsSync(dir)) return;
-	const { readdir } = await import('node:fs/promises');
 	for (const name of await readdir(dir).catch(() => [])) {
 		if (!name.startsWith('host-') || !name.endsWith('.json')) continue;
 		try {

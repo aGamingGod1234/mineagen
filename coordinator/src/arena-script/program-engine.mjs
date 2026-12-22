@@ -147,25 +147,6 @@ export class ArenaScriptEngine {
 		return this.snapshot();
 	}
 
-	/** Converges a failed cancel transport without allowing old work to resume. */
-	failCancellation({ actionId, eventSequence, reasonCode = 'CANCEL_SEND_FAILED' } = {}) {
-		if (!this.#active || !this.#cancelling || this.#active.actionId !== actionId || this.#cancelling.actionId !== actionId) return this.snapshot();
-		if (!Number.isSafeInteger(eventSequence) || eventSequence < 0) return this.snapshot();
-		this.#completed.set(actionId, `FAILED\u0000${reasonCode}\u0000${eventSequence}`);
-		this.#active = null;
-		this.#cancelling = null;
-		this.#transition = null;
-		this.#pendingResult = null;
-		this.#deferredBase = null;
-		this.#boundary = [];
-		this.#boundaryByWatcher.clear();
-		this.#invalidateLifecycleRequests();
-		this.#eventSequence = Math.max(this.#eventSequence, eventSequence);
-		this.#status = 'SUSPENDED';
-		this.#emitTrace('program_cancel_failed', { actionId, eventSequence, reasonCode });
-		return this.snapshot();
-	}
-
 	applyDirective(directive = {}) {
 		const request = this.#pendingRequest;
 		if (!request || !sameRequest(directive, request)) return this.snapshot();

@@ -9,6 +9,7 @@ import {
 } from './goal-spec.mjs';
 import { parsePlanCheck } from './plan-checks.mjs';
 import { getSwitch } from './switches.mjs';
+import { EarlyGoalReader } from './goal-early-start.mjs';
 import { TASK_PLAN_OUTPUT_SCHEMA, TASK_PLAN_SCHEMA, validateTaskPlan, validateTaskStep } from './live-task-view.mjs';
 
 export const MAX_GOAL_SPEC_CORRECTION_ATTEMPTS = 3;
@@ -76,7 +77,8 @@ export class GoalSpecTranslator {
 		this.#generate = generate; this.#trace = trace;
 	}
 
-	async translate(requestValue, { signal, correctiveFeedback = null } = {}) {
+	/** onGoal, when given, receives the checked goal without its plan as soon as the answer holds it, at most once. */
+	async translate(requestValue, { signal, correctiveFeedback = null, onGoal = null } = {}) {
 		const request = parseGoalSpecRequest(requestValue);
 		const correction = normalizeCorrectiveFeedback(correctiveFeedback, request.requestId);
 		if (signal?.aborted) throw signal.reason ?? codedError('GOAL_SPEC_CANCELLED', 'Goal translation was cancelled');
@@ -85,6 +87,7 @@ export class GoalSpecTranslator {
 			prompt: buildGoalSpecTranslatorPrompt(request, { correctiveFeedback: correction }),
 			schema: { ...GOAL_SPEC_PROPOSAL_SCHEMA, required: [...GOAL_SPEC_PROPOSAL_SCHEMA.required, 'plan'], properties: { ...GOAL_SPEC_PROPOSAL_SCHEMA.properties, plan: TASK_PLAN_OUTPUT_SCHEMA } },
 			signal,
+			...(onGoal === null ? {} : { onOutput: this.#earlyGoal(request, onGoal) }),
 		});
 		let value = output;
 		if (typeof output === 'string') {
@@ -97,6 +100,22 @@ export class GoalSpecTranslator {
 		// Optional display advice cannot reject an otherwise valid completion goal.
 		if (plan !== undefined) { try { proposal.plan = salvageTaskPlan(plan, (event, fields) => this.#trace(event, { requestId: request.requestId, ...fields })); }
 		catch (error) { this.#trace('goal_plan_invalid', { requestId: request.requestId, reason: error.message }); } }
+		return this.#checked(request, proposal);
+	}
+
+	#earlyGoal(request, onGoal) {
+		const reader = new EarlyGoalReader();
+		return (delta) => {
+			const value = reader.push(delta);
+			if (value === null) return;
+			let proposal;
+			// An unusable goal is left to the whole answer, whose checks report it.
+			try { proposal = this.#checked(request, { ...parseGoalSpecProposal(normalizeStructuredProposal(value)) }); } catch { return; }
+			onGoal(proposal);
+		};
+	}
+
+	#checked(request, proposal) {
 		if (proposal.requestId !== request.requestId) {
 			throw codedError('GOAL_SPEC_REQUEST_MISMATCH', 'Translator proposal does not match the outstanding request');
 		}

@@ -1,5 +1,4 @@
 import path from 'node:path';
-import { existsSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 import { readJsonl, resolveJsonlPath, rotatedJsonlFiles } from './jsonl-stream.mjs';
 import { decodeModelFacts } from '../model-fact-encoding.mjs';

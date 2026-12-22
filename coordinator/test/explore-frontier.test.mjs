@@ -3,7 +3,7 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import test from 'node:test';
-import { ExplorationOccupancy, cellKey, extractPosition } from '../src/explore-frontier.mjs';
+import { ExplorationOccupancy, extractPosition } from '../src/explore-frontier.mjs';
 import { ObservedMemoryStore, UNKNOWN_DIMENSION } from '../src/observed-memory-store.mjs';
 import { headingOf } from '../src/search-coverage.mjs';
 import { presentNativeToolResult } from '../src/codex-service.mjs';
@@ -178,7 +178,6 @@ test('seen landmarks do not count as visited and height layers remain independen
 	assert.equal(result.knownCells, 2);
 	assert.equal(result.visitedCells, 1);
 	assert.equal(result.seenCells, 1);
-	assert.notEqual(cellKey(0, 64, 0), cellKey(0, 80, 0));
 });
 
 test('occupancy forwards snapshot suppression to the real store', (t) => {

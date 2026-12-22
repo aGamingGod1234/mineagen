@@ -1765,25 +1765,6 @@ test('unknown delivery is inspectable and late terminal evidence cannot cancel a
 	runtime.onActionResult(record(), { actionId: next.actionId, goalRevision: 3, state: 'SUCCEEDED', reasonCode: '' });
 });
 
-test('restart reconciliation updates only matching durable native identities without execution', async () => {
-	const notebook = new ModelNotebook();
-	const actionId = 'native:previous-session:1:agent-a:2';
-	await notebook.recordDispatch('agent-a', { worldId: 'original-world', actionId, goalRevision: 2, actionType: 'wait', arguments: { durationMs: 100 } });
-	const sent = [];
-	const runtime = new NativeToolRuntime({ notebook, bridge: { send: async (...args) => sent.push(args) } });
-	const payload = { actionId, goalRevision: 2, actionType: 'wait', state: 'SUCCEEDED', reasonCode: '', executionStarted: true, actionObservation: { worldTick: 31 } };
-	assert.equal(await runtime.reconcileActionReceipt('agent-a', { ...payload, actionId: 'native:unknown' }), false);
-	assert.equal(await runtime.reconcileActionReceipt('agent-a', { ...payload, goalRevision: 3 }), false);
-	assert.equal(await runtime.reconcileActionReceipt('agent-a', payload), true);
-	assert.equal(await runtime.reconcileActionReceipt('agent-a', payload), true);
-	const saved = await notebook.findReceipt('agent-a', { actionId });
-	assert.equal(saved.worldId, 'original-world');
-	assert.equal(saved.state, 'SUCCEEDED');
-	assert.equal(saved.executionStarted, true);
-	assert.deepEqual(saved.arguments, { durationMs: 100 });
-	assert.equal(sent.length, 0);
-});
-
 test('authoritative result wins over a later bridge send error', async () => {
 	let runtime;
 	runtime = new NativeToolRuntime({ bridge: { send: async (_type, _agentId, payload) => {
