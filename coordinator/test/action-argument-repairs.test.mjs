@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { repairActionArguments } from '../src/action-argument-repairs.mjs';
-import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
+import { normalizeMinecraftToolCall, toolAdjustments } from '../src/native-minecraft-tools.mjs';
 
 test('dig_to reads "staircase" as stairs toward y, "stair_down" as stairs_down and a numeric heading as a yaw, and says so', () => {
 	const repaired = repairActionArguments('dig_to', { pattern: 'staircase', y: 16, heading: 180 });
@@ -23,4 +23,29 @@ test('the act path applies the dig_to repair before validation', () => {
 	const args = call.tool?.arguments ?? call.arguments?.arguments ?? call.arguments;
 	assert.equal(args.pattern, undefined, JSON.stringify(call).slice(0, 300));
 	assert.equal(args.heading, 'north');
+});
+
+test('small slips recorded games repeated run as the order they mean, with a note, and nothing else changes', () => {
+	const step = (verb, target) => normalizeMinecraftToolCall('do_step', { verb, target, why: 'get there' });
+	const notes = tool => toolAdjustments(tool);
+	// A closer stop than a walk can make, and fighting on a retrace, are asks the bot cannot meet: still refused, not weakened.
+	const at = { x: 8.5, y: 10, z: -42.5 };
+	assert.throws(() => step('travel_to', { ...at, tolerance: 0.5 }), /tolerance/);
+	assert.throws(() => step('travel_to', { ...at, retrace: true, fightThrough: true }), /fightThrough/);
+
+	const vein = step('mine', { x: 1, y: 20, z: 2 });
+	const named = step('mine', { x: 1, y: 20, z: 2, blockId: 'minecraft:iron_ore' });
+	assert.deepEqual(named, vein);
+	assert.match(notes(named)['target.blockId'], /takes the log or ore at x,y,z/);
+	assert.deepEqual(step('mine', { x: 1, y: 20, z: 2, blockId: 'deepslate_iron_ore', expectedBlockId: 'minecraft:iron_ore' }), vein, 'one ore under two names');
+	assert.throws(() => step('mine', { x: 1, y: 20, z: 2, blockId: 'minecraft:iron_ore', expectedBlockId: 'minecraft:coal_ore' }), /blockId/, 'two different ores are not guessed between');
+	for (const blockId of ['minecraft:crafting_table', 'minecraft:obsidian', 'minecraft:stripped_oak_log', 7]) assert.throws(() => step('mine', { x: 1, y: 20, z: 2, blockId }), /blockId/, 'no log or ore: ' + blockId);
+
+	assert.equal(step('obtain', { item: 'flint_and_steel', timeoutMs: 55_000 }).arguments.timeoutMs, 60_000);
+	assert.match(notes(step('obtain', { item: 'flint_and_steel', timeoutMs: 55_000 }))['target.timeoutMs'], /min, asked 55000/);
+	assert.throws(() => step('obtain', { item: 'flint_and_steel', timeoutMs: 'soon' }), /timeoutMs/);
+	for (const timeoutMs of [0, -5]) assert.throws(() => step('obtain', { item: 'flint_and_steel', timeoutMs }), /timeoutMs/, 'a time of zero or less names no time');
+
+	// A search that names no distance or time would run up to nine minutes: the refusal lists both, and the AI then sets them.
+	assert.throws(() => step('find', { blockId: 'minecraft:lava' }), /blockId/);
 });

@@ -243,6 +243,7 @@ const READS = [
 	['travel.handPassage', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.handPassage")'],
 	['search.heardLava', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerDigController.java', 'Switches.get("search.heardLava")'],
 	['dig.heardLavaOpen', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerDigController.java', 'Switches.get("dig.heardLavaOpen")'],
+	['pool.sharedMemory', 'src/main/java/dev/agaminggod/mineagen/server/perception/PoolMemory.java', 'Switches.get("pool.sharedMemory")'],
 	['reflex.lavaCutStep', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.lavaCutStep")'],
 	['body.junkRoom', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/KillDropCollector.java', 'Switches.get("body.junkRoom")'],
 	['reflex.respawnRearm', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('reflex.respawnRearm')"],
@@ -261,6 +262,8 @@ const READS = [
 	['skills.orderKeepsDip', 'coordinator/src/order-stops.mjs', "getSwitch('skills.orderKeepsDip').value"],
 	['memory.frameCells', 'coordinator/src/plan-checks.mjs', "getSwitch('memory.frameCells', environment).value"],
 	['memory.frameCells', 'coordinator/src/need-sources.mjs', "getSwitch('memory.frameCells', environment).value"],
+	['travel.digNearBelow', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.digNearBelow")'],
+	['travel.toolBeforeOre', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.toolBeforeOre")'],
 	['goal.startBeforePlan', 'coordinator/src/dynamic-main.mjs', "getSwitch('goal.startBeforePlan', coordinatorEnvironment).value"],
 ];
 
@@ -283,14 +286,16 @@ test('every reader reads its switch through the registry, and no switch variable
 	const cases = {
 		'reflex.airCeiling': { env: 'MINEAGEN_REFLEX_AIR_CEILING', property: 'mineagen.reflex.airCeiling', table: [[undefined, true], ['off', false], [' ON ', true], ['true', false]],
 			properties: [[undefined, true], ['false', false], ['TRUE', true], [' true', false], ['on', false]] },
-		'travel.cutBamboo': { env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', table: [[undefined, false], [' ON ', true], ['true', false]],
-			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
+		'travel.cutBamboo': { env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', table: [[undefined, true], ['off', false], [' ON ', true], ['true', false]],
+			properties: [[undefined, true], ['false', false], ['TRUE', true], [' true', false], ['on', false]] },
 		'travel.handPassage': { env: 'MINEAGEN_TRAVEL_HAND_PASSAGE', property: 'mineagen.travel.handPassage', table: [[undefined, true], ['off', false], [' ON ', true], ['true', false]],
 			properties: [[undefined, true], ['false', false], ['TRUE', true], [' true', false], ['on', false]] },
 		'search.heardLava': { env: 'MINEAGEN_SEARCH_HEARD_LAVA', property: 'mineagen.search.heardLava', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'dig.heardLavaOpen': { env: 'MINEAGEN_DIG_HEARD_LAVA_OPEN', property: 'mineagen.dig.heardLavaOpen', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
+		'pool.sharedMemory': { env: 'MINEAGEN_POOL_SHARED_MEMORY', property: 'mineagen.pool.sharedMemory', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
 		'reflex.lavaCutStep': { env: 'MINEAGEN_REFLEX_LAVA_CUT_STEP', property: 'mineagen.reflex.lavaCutStep', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'body.junkRoom': { env: 'MINEAGEN_JUNK_ROOM', property: 'mineagen.body.junkRoom', table: [[undefined, false], [' ON ', true], ['true', false]],
@@ -325,6 +330,10 @@ test('every reader reads its switch through the registry, and no switch variable
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'reflex.defaultRearm': { env: 'MINEAGEN_REFLEX_DEFAULT_REARM', property: 'mineagen.reflex.defaultRearm', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
+		'travel.digNearBelow': { env: 'MINEAGEN_TRAVEL_DIG_NEAR_BELOW', property: 'mineagen.travel.digNearBelow', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['TRUE', true], ['on', false]] },
+		'travel.toolBeforeOre': { env: 'MINEAGEN_TRAVEL_TOOL_BEFORE_ORE', property: 'mineagen.travel.toolBeforeOre', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['TRUE', true], ['on', false]] },
 	};
 	for (const [name, { env, property, table = [], properties = [] }] of Object.entries(cases)) {
 		for (const [value, expected] of table) {
@@ -483,8 +492,10 @@ public class SwitchesParity {
 						|| "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_REFLEX_AIR_CEILING")).trim()),
 				// travel.retraceFightThrough is new (no old reader): what its parsers mean, property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.travel.retraceFightThrough")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH")).trim()),
-				// travel.cutBamboo is new (no old reader): property true or env on.
-				"true".equalsIgnoreCase(p.get("mineagen.travel.cutBamboo")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_CUT_BAMBOO")).trim()),
+				// travel.cutBamboo (no old reader; on by default since 22 Dec): on when neither is set, property true or env on.
+				(!p.containsKey("mineagen.travel.cutBamboo") && !env.containsKey("MINEAGEN_TRAVEL_CUT_BAMBOO"))
+						|| "true".equalsIgnoreCase(p.get("mineagen.travel.cutBamboo"))
+						|| "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_CUT_BAMBOO")).trim()),
 				(!p.containsKey("mineagen.travel.handPassage") && !env.containsKey("MINEAGEN_TRAVEL_HAND_PASSAGE"))
 						|| "true".equalsIgnoreCase(p.get("mineagen.travel.handPassage"))
 						|| "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_HAND_PASSAGE")).trim()),
@@ -492,12 +503,18 @@ public class SwitchesParity {
 				heardLava,
 				// dig.heardLavaOpen (no old reader; on by default since 19 Dec): on unless env or property says false.
 				heardLavaOpen,
+				// pool.sharedMemory is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.pool.sharedMemory")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_POOL_SHARED_MEMORY")).trim()),
 				// reflex.lavaCutStep is new (no old reader): on unless env or property says false.
 				cutStep,
 				// body.junkRoom is new (no old reader): property true or env on.
-				"true".equalsIgnoreCase(p.get("mineagen.body.junkRoom")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_JUNK_ROOM")).trim()) };
+				"true".equalsIgnoreCase(p.get("mineagen.body.junkRoom")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_JUNK_ROOM")).trim()),
+				// travel.digNearBelow is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.travel.digNearBelow")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_DIG_NEAR_BELOW")).trim()),
+				// travel.toolBeforeOre is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.travel.toolBeforeOre")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_TOOL_BEFORE_ORE")).trim()) };
 		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "reflex.lavaCutStep", "body.junkRoom" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.toolBeforeOre" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();
@@ -506,7 +523,6 @@ public class SwitchesParity {
 	public static void main(String[] args) throws Exception {
 		BufferedReader in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));
 		Base64.Decoder decoder = Base64.getDecoder();
-		StringBuilder out = new StringBuilder();
 		for (String line; (line = in.readLine()) != null; ) {
 			Map<String, String> env = new HashMap<>();
 			Map<String, String> properties = new HashMap<>();
@@ -516,9 +532,8 @@ public class SwitchesParity {
 				String value = new String(decoder.decode(parts[2]), StandardCharsets.UTF_8);
 				(parts[0].equals("E") ? env : properties).put(key, value);
 			}
-			out.append(Switches.describe(Switches.resolve(env, properties))).append('\\t').append(old(env, properties)).append('\\n');
+			System.out.print(Switches.describe(Switches.resolve(env, properties)) + '\\t' + old(env, properties) + '\\n');
 		}
-		System.out.print(out);
 	}
 }
 `;
@@ -538,21 +553,18 @@ test('the Java Switches mirror resolves and describes the same values as the coo
 	const java = jdkTool('java');
 	if (!javac || !java) return t.skip('no JDK on this machine');
 	const server = SWITCHES.filter((item) => item.side !== 'coordinator');
-	const typed = VALUES.filter((value) => value !== undefined);
-	const cases = [{ env: {}, properties: {} }];
-	for (const item of server) {
-		for (const value of typed) {
-			if (item.env) cases.push({ env: { [item.env]: value }, properties: {} });
-			if (item.property) cases.push({ env: {}, properties: { [item.property]: value } });
-			if (item.env && item.property) for (const other of typed) cases.push({ env: { [item.env]: value }, properties: { [item.property]: other } });
-		}
-	}
-	for (const value of typed) {
-		cases.push({
-			env: Object.fromEntries(server.filter((item) => item.env).map((item) => [item.env, value])),
-			properties: Object.fromEntries(server.filter((item) => item.property).map((item) => [item.property, value])),
+	// Every switch meets every pair of values, unset included, but all switches share each case: one line then checks
+	// them all, and a new switch adds no cases. Neighbours get different pairs, so reading another switch's source shows.
+	const pairs = VALUES.flatMap((env) => VALUES.map((property) => [env, property]));
+	const cases = [{ env: {}, properties: {} }, ...pairs.map((_, start) => {
+		const env = {}, properties = {};
+		server.forEach((item, index) => {
+			const [envValue, propertyValue] = pairs[(start + index * 31) % pairs.length];
+			if (item.env && envValue !== undefined) env[item.env] = envValue;
+			if (item.property && propertyValue !== undefined) properties[item.property] = propertyValue;
 		});
-	}
+		return { env, properties };
+	})];
 	const b64 = (text) => Buffer.from(text, 'utf8').toString('base64');
 	const input = cases.map(({ env, properties }) => [
 		...Object.entries(env).map(([key, value]) => `E,${b64(key)},${b64(value)}`),
@@ -564,7 +576,7 @@ test('the Java Switches mirror resolves and describes the same values as the coo
 		const switchesJava = fileURLToPath(new URL('src/main/java/dev/agaminggod/mineagen/server/Switches.java', ROOT));
 		const compiled = spawnSync(javac, ['-J-XX:TieredStopAtLevel=1', '-d', join(work, 'classes'), switchesJava, join(work, 'SwitchesParity.java')], { encoding: 'utf8' });
 		assert.equal(compiled.status, 0, compiled.stderr);
-		const ran = spawnSync(java, ['-XX:TieredStopAtLevel=1', '-Xms16m', '-Xmx64m', '-cp', join(work, 'classes'), 'SwitchesParity'], { input: `${input}\n`, encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 });
+		const ran = spawnSync(java, ['-XX:TieredStopAtLevel=1', '-Xms16m', '-Xmx64m', '-cp', join(work, 'classes'), 'SwitchesParity'], { input: `${input}\n`, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024 });
 		assert.equal(ran.status, 0, ran.stderr);
 		const lines = ran.stdout.split(/\r?\n/).filter(Boolean);
 		assert.equal(lines.length, cases.length, 'one Java line per case');
