@@ -2,10 +2,8 @@ package dev.agaminggod.mineagen.control;
 
 import dev.agaminggod.mineagen.agent.AgentConstants;
 import dev.agaminggod.mineagen.agent.AgentLifecycleState;
-import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
-import java.util.Optional;
 import java.util.Set;
 
 public final class AgentControlActions {
@@ -42,20 +40,5 @@ public final class AgentControlActions {
 			case "remove" -> true;
 			default -> false;
 		};
-	}
-
-	public static boolean everySupports(List<AgentControlAgent> agents, String operation) {
-		List<AgentControlAgent> checkedAgents = List.copyOf(Objects.requireNonNull(agents, "agents must not be null"));
-		return !checkedAgents.isEmpty() && firstUnsupported(checkedAgents, operation).isEmpty();
-	}
-
-	public static Optional<AgentControlAgent> firstUnsupported(
-			List<AgentControlAgent> agents,
-			String operation
-	) {
-		List<AgentControlAgent> checkedAgents = List.copyOf(
-				Objects.requireNonNull(agents, "agents must not be null"));
-		String checkedOperation = Objects.requireNonNull(operation, "operation must not be null");
-		return checkedAgents.stream().filter(agent -> !supports(agent, checkedOperation)).findFirst();
 	}
 }

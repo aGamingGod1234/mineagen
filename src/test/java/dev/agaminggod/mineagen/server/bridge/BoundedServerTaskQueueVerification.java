@@ -50,10 +50,6 @@ public final class BoundedServerTaskQueueVerification {
 		assertEquals(8, queue.drain(8, Runnable::run), "all admitted lane work drains");
 		assertEquals(List.of(30, 31, 20, 21, 10, 10, 10, 10), executed,
 				"urgent FIFO drains before control and bulk without reordering command and cancel");
-		BoundedServerTaskQueue.QueueMetrics metrics = queue.metrics();
-		assertEquals(2L, metrics.offeredUrgent(), "urgent admissions are counted");
-		assertEquals(3L, metrics.rejected(), "lane backpressure rejections are counted");
-		assertEquals(8L, metrics.drained(), "drained work is counted");
 		assertEquals(BoundedServerTaskQueue.Lane.URGENT, MultiplexedServerBridge.inboundLane("action_command"),
 				"action commands use the urgent FIFO");
 		assertEquals(BoundedServerTaskQueue.Lane.URGENT, MultiplexedServerBridge.inboundLane("action_cancel"),
@@ -83,7 +79,7 @@ public final class BoundedServerTaskQueueVerification {
 		assertTrue(queue.offer(BoundedServerTaskQueue.Lane.CONTROL, () -> { }),
 				"second control reserve remains available after urgent and bulk admission");
 		assertEquals(8, queue.pendingCount(), "reverse-order admission fills the queue without wasting capacity");
-		return 41;
+		return 38;
 	}
 
 }

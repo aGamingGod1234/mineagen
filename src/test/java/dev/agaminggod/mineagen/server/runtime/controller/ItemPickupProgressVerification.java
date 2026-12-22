@@ -26,13 +26,13 @@ public final class ItemPickupProgressVerification {
 		assertEquals(1L, ServerItemPickupController.remainingNavigationTimeout(10_000L, Long.MAX_VALUE),
 				"item pickup bounds remaining navigation timeout after elapsed-time saturation");
 		assertEquals(ItemPickupProgress.Decision.RUNNING,
-				ItemPickupProgress.evaluate(2, 2, true, false), "approaching a live item keeps moving");
+				ItemPickupProgress.evaluate(2, 2, 0, 0, true, false), "approaching a live item keeps moving");
 		assertEquals(ItemPickupProgress.Decision.SUCCEEDED,
-				ItemPickupProgress.evaluate(2, 3, false, false), "only an observed inventory increase succeeds");
+				ItemPickupProgress.evaluate(2, 3, 0, 0, false, false), "only an observed inventory increase succeeds");
 		assertEquals(ItemPickupProgress.Decision.ITEM_UNAVAILABLE,
-				ItemPickupProgress.evaluate(2, 2, false, false), "a vanished item never becomes synthetic loot");
+				ItemPickupProgress.evaluate(2, 2, 0, 0, false, false), "a vanished item never becomes synthetic loot");
 		assertEquals(ItemPickupProgress.Decision.TIMED_OUT,
-				ItemPickupProgress.evaluate(2, 2, true, true), "a live unreachable item times out");
+				ItemPickupProgress.evaluate(2, 2, 0, 0, true, true), "a live unreachable item times out");
 		assertEquals(ItemPickupProgress.Decision.RUNNING,
 				ItemPickupProgress.evaluate(0, 1, 0, 0, true, false),
 				"collecting a different identical drop while the requested one is still on the ground is not this pickup");

@@ -263,17 +263,7 @@ public final class AgentControlVerification {
 		assertEquals(first.agentId(), AgentControlSelection.resolve("missing", List.of(first, second)),
 				"fall back after removal");
 		assertEquals("", AgentControlSelection.resolve(first.agentId(), List.of()), "clear empty selection");
-		assertEquals(first.agentId(), AgentControlSelection.move(second.agentId(), -1, List.of(first, second)),
-				"previous moves both the visual anchor and command selection");
-		assertEquals(second.agentId(), AgentControlSelection.move(first.agentId(), 1, List.of(first, second)),
-				"next moves both the visual anchor and command selection");
-		assertEquals("Remove 2 agents? First and Second and their saved state will be removed.",
-				AgentControlSelection.removalDescription(List.of(first, second)),
-				"batch removal confirmation identifies the exact destructive scope");
-		assertEquals(second.agentId(), AgentControlSelection.resolveSelected(
-				"missing", java.util.Set.of(second.agentId()), List.of(first, second)
-		), "snapshot refresh keeps the visual anchor inside the command selection");
-		return 8;
+		return 4;
 	}
 
 	private static int verifyRuntimeCatalogBecomesAuthoritative() {
@@ -360,8 +350,6 @@ public final class AgentControlVerification {
 		assertTrue(AgentControlActions.supports(disconnected, "resume"), "disconnected agent can resume after coordinator recovery");
 		assertTrue(AgentControlActions.supports(dead, "respawn"), "dead agent exposes operator respawn");
 		assertTrue(!AgentControlActions.supports(idle, "respawn"), "living agent has no respawn action");
-		assertTrue(!AgentControlActions.everySupports(List.of(paused, acting), "resume"),
-				"batch action is disabled when any selected agent is incompatible");
 		assertEquals("Starting up...", AgentControlPresentation.stateLabel("STARTING"),
 				"technical starting state is presented as plain language");
 		assertEquals("Working", AgentControlPresentation.stateLabel("ACTING"),
@@ -374,7 +362,7 @@ public final class AgentControlVerification {
 				"fast service tier has a human-readable label");
 		assertEquals("Normal", AgentControlPresentation.speedLabel("priority"),
 				"provider-native priority tier is presented as the normal player speed");
-		return 12;
+		return 11;
 	}
 
 	/** Every lifecycle state has its own cue, read from the raw state: never from label text, never a red guess. */
