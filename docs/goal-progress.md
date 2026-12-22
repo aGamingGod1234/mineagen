@@ -34,7 +34,7 @@ Counts come from each game's milestone timeline and death records. A missing rec
 
 ## Status of full rounds (last round 2026-12-22)
 
-The last full round ran on 22 Dec, on main as of #516: the first of the nightly 4-game rounds. Before it, two rounds ran on 20 Dec, on main as of #455 and #458. Before those, a round ran on 6 Dec (issue #346). Shorter games and save-point games played between 19 Nov and 6 Dec are in [Evidence since 19 Nov](#evidence-since-19-nov); they do not add rows to this table.
+Two 4-game nightly rounds ran on 22 Dec, first on main as of #516 and then in the evening on main as of #575. Two earlier rounds ran on 20 Dec, on main as of #455 and #458. Before those, a round ran on 6 Dec (issue #346). Shorter games and save-point games played between 19 Nov and 6 Dec are in [Evidence since 19 Nov](#evidence-since-19-nov); they do not add rows to this table.
 
 Full games from a fresh world:
 
@@ -52,6 +52,7 @@ Full games from a fresh world:
 | 20 Dec, main as of #455, low effort, at 180 minutes | 2026-12-20 | 10 | 4 | 104 | 3 | 1 | 2 | 1.7 |
 | 20 Dec evening, main as of #458, low effort, at 180 minutes, 6 valid of 10 | 2026-12-20 | 6 | 4 | 166 | 1 | 0 | 1 | 1.0 |
 | 22 Dec nightly, main as of #516, low effort, at 180 minutes, 4 valid of 4 | 2026-12-22 | 4 | 1 | 132 | 0 | 0 | 0 | 0.8 |
+| 22 Dec evening nightly, main as of #575, low effort, at 180 minutes, 2 valid of 4 (2 excluded for slow model responses) | 2026-12-22 | 2 | 1 | 95.7 | 0 | 0 | 0 | 1.5 |
 
 Round 3 changed the test tooling and played no games. Round 6 dropped the two seeds that had not reached the Nether in rounds 4 or 5. Every game in rounds 4 to 6 got the iron pickaxe and the shield. The median time to the iron pickaxe was 8 minutes in round 5. Single-seed experiments after round 6 and games started from a Nether save point are not in this table.
 
@@ -70,7 +71,7 @@ The 20 Dec evening row is a second round of 10 games, set up the same way, on ma
 
 The start-up fix held in all 10 games. Every game started on the surface, at y 64 to 84, with 0 games inside stone and 0 deaths in the first minute, against 4 games at y 0 in the afternoon round. Against the afternoon round, the Nether count is 4 of 6 against 4 of 10, p = 0.61, and the fortress count is 1 of 6 against 3 of 10, p = 1.0. Neither passes the noise rule. Counting all 10 games as played, 8 lit a portal, 7 reached the Nether, 2 found a fortress and 2 got 1 blaze rod each. The model refused 0 calls.
 
-The 22 Dec row is the first nightly round: 4 games on 4 fresh random worlds with GPT-6.2 Sol at low reasoning and 180-minute games, with no early stop. All 4 were valid, and none was slow by the scorer's rule: the median answer was 4.5 to 5.0 seconds. In those 4 games:
+The first nightly round on 22 Dec had 4 games on 4 fresh random worlds with GPT-6.2 Sol at low reasoning and 180-minute games, with no early stop. All 4 were valid, and none was slow by the scorer's rule: the median answer was 4.5 to 5.0 seconds. In those 4 games:
 
 - Every game got an iron pickaxe, a bucket and flint and steel, by minute 15 to 31, 18 to 51 and 35 to 51.
 - 2 lit a portal, at minutes 128 and 141, and 1 went through, at minute 132. The other 2 held flint and steel for about two hours without lighting a portal.
