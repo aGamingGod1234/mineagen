@@ -194,7 +194,6 @@ const READS = [
 	['end.closeWait', 'coordinator/src/dragon-fight-facts.mjs', "getSwitch('end.closeWait', environment)"],
 	['route.pearlPlan', 'coordinator/src/need-sources.mjs', "getSwitch('route.pearlPlan', environment)"],
 	['instincts', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/Instincts.java', 'Switches.get("instincts")'],
-	['travel.walkAround', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.walkAround")'],
 	['travel.shallowShore', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.shallowShore")'],
 	['travel.skipBuried', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerRetraceController.java', 'Switches.get("travel.skipBuried")'],
 	['travel.gazeGuard', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'static final boolean GAZE_GUARD = dev.agaminggod.mineagen.server.Switches.get("travel.gazeGuard");'],
@@ -263,6 +262,7 @@ const READS = [
 	['memory.frameCells', 'coordinator/src/need-sources.mjs', "getSwitch('memory.frameCells', environment).value"],
 	['travel.digNearBelow', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.digNearBelow")'],
 	['travel.toolBeforeOre', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.toolBeforeOre")'],
+	['goal.startBeforePlan', 'coordinator/src/dynamic-main.mjs', "getSwitch('goal.startBeforePlan', coordinatorEnvironment).value"],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {
@@ -284,8 +284,6 @@ test('every reader reads its switch through the registry, and no switch variable
 	const cases = {
 		'reflex.airCeiling': { env: 'MINEAGEN_REFLEX_AIR_CEILING', property: 'mineagen.reflex.airCeiling', table: [[undefined, true], ['off', false], [' ON ', true], ['true', false]],
 			properties: [[undefined, true], ['false', false], ['TRUE', true], [' true', false], ['on', false]] },
-		'travel.walkAround': { env: 'MINEAGEN_TRAVEL_WALK_AROUND', property: 'mineagen.travel.walkAround', table: [[undefined, false], [' ON ', true], ['true', false]],
-			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
 		'travel.cutBamboo': { env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], [' true', false], ['on', false]] },
 		'travel.handPassage': { env: 'MINEAGEN_TRAVEL_HAND_PASSAGE', property: 'mineagen.travel.handPassage', table: [[undefined, true], ['off', false], [' ON ', true], ['true', false]],
@@ -431,8 +429,6 @@ public class SwitchesParity {
 		boolean instincts = "true".equalsIgnoreCase(p.get("mineagen.instincts"))
 				|| (listed != null && Arrays.stream(listed.split(",")).map(String::trim).anyMatch("instincts"::equals))
 				|| (listed == null && p.get("mineagen.instincts") == null);
-		boolean walkAround = "true".equalsIgnoreCase(p.get("mineagen.travel.walkAround"))
-				|| "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_WALK_AROUND")).trim());
 		String shoreEnv = env.get("MINEAGEN_TRAVEL_SHALLOW_SHORE"), shoreProperty = p.get("mineagen.travel.shallowShore");
 		Boolean shoreFromEnv = shoreEnv == null ? null : !"false".equalsIgnoreCase(shoreEnv.trim());
 		Boolean shoreFromProperty = shoreProperty == null ? null : !"false".equals(shoreProperty);
@@ -457,7 +453,7 @@ public class SwitchesParity {
 		Boolean cutFromEnv = cutEnv == null ? null : !"false".equalsIgnoreCase(cutEnv.trim());
 		Boolean cutFromProperty = cutProperty == null ? null : !"false".equals(cutProperty);
 		boolean cutStep = Boolean.TRUE.equals(cutFromEnv) || Boolean.TRUE.equals(cutFromProperty) || cutFromEnv == null && cutFromProperty == null;
-		boolean[] values = { instincts, walkAround, shallowShore, !"false".equals(p.get("mineagen.travel.skipBuried")),
+		boolean[] values = { instincts, shallowShore, !"false".equals(p.get("mineagen.travel.skipBuried")),
 				!"false".equals(p.get("mineagen.travel.gazeGuard")),
 				!"false".equals(p.get("mineagen.travel.endermanFight")),
 				!"false".equals(p.get("mineagen.fight.chargeGuard")),
@@ -505,7 +501,7 @@ public class SwitchesParity {
 				"true".equalsIgnoreCase(p.get("mineagen.travel.digNearBelow")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_DIG_NEAR_BELOW")).trim()),
 				// travel.toolBeforeOre is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.travel.toolBeforeOre")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_TOOL_BEFORE_ORE")).trim()) };
-		String[] names = { "instincts", "travel.walkAround", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
+		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
 				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "reflex.lavaCutStep", "travel.digNearBelow", "travel.toolBeforeOre" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");

@@ -120,11 +120,3 @@ export function endKit(o, { handedBack = new Set() } = {}) {
 	}
 	return { missing, fixes };
 }
-
-/** The route-line note: fixes in reach first, then what is still missing; null with a full kit. */
-export function endKitNote(o, options) {
-	const kit = endKit(o, options);
-	if (kit === null || kit.missing.length === 0) return null;
-	const fixes = kit.fixes.length > 0 ? `${kit.fixes.join(', ')}; ` : '';
-	return `End kit: ${fixes}lacks ${kit.missing.join(', ')}`;
-}

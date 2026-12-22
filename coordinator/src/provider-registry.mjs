@@ -31,5 +31,3 @@ export const PROVIDER_REGISTRY = Object.freeze({
 		defaultServiceTier: 'priority',
 	}),
 });
-
-export const LIMIT_KINDS = Object.freeze(['plan_percent', 'credits', 'requests', 'unknown']);

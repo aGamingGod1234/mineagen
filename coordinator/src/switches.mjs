@@ -306,11 +306,6 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'route.pearlPlan', env: 'MINEAGEN_ROUTE_PEARL_PLAN', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Pearl lines count toward the eye plan (15 pearls) or a larger step count, instead of the step\'s own count or 12. A check naming the frame\'s 12 eyes stopped the pearl hunt at 12 while the route asked for 15, and 1 in 5 thrown eyes breaks. off keeps the step count.',
 		readers: ['coordinator/src/need-sources.mjs pearlTarget (per call)'] }),
-	// ServerTravelController.java walkAroundEnabled(): per call; property or env.
-	entry({ name: 'travel.walkAround', env: 'MINEAGEN_TRAVEL_WALK_AROUND', property: 'mineagen.travel.walkAround', side: 'server', default: false, parser: ON_WORD,
-		propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'Practice rooms 21 Nov (Nether courses): pickaxe uses per 100 blocks gained 69.8 on against 60.2 off (50 runs each), and 148.6 against 141.8 (34 each) (#68).',
-		readers: ['ServerTravelController.java walkAroundEnabled (per call)'] }),
 	// ServerTravelController.java shallowShoreEnabled(): per call; property or env.
 	entry({ name: 'travel.shallowShore', env: 'MINEAGEN_TRAVEL_SHALLOW_SHORE', property: 'mineagen.travel.shallowShore', side: 'server', default: true,
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
@@ -552,6 +547,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.',
 		readers: ['ServerTravelController.java toolBeforeOre (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The ore-in-the-way room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives and the ore is in the bag; then default on and drop the switch.' } }),
+	// coordinator/src/goal-spec-translator.mjs onGoal: read once when the coordinator starts.
+	entry({ name: 'goal.startBeforePlan', env: 'MINEAGEN_GOAL_START_BEFORE_PLAN', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'A new request starts as soon as its goal is written, and the route plan written behind it joins the game when it is done. Off, the bot stands still until the whole answer is there: 47 to 48 seconds in 4 of 4 recorded full games, of which the goal itself is the first twentieth of the text (24 of 24 recorded answers). A plan the bot writes for itself in the meantime stays.',
+		readers: ['coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Paired fresh starts, on against off: seconds from the request to the first order shorter, and minutes to the first log and the stone pickaxe no worse; then default on.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

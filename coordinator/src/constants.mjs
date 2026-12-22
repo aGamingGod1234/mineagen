@@ -1,4 +1,3 @@
-export const PROTOCOL_VERSION = 1;
 export const MULTIPLEXED_PROTOCOL_VERSION = 2;
 export const MAX_LINE_BYTES = 65_536;
 export const MAX_COMMAND_ID_LENGTH = 128;
@@ -13,8 +12,6 @@ export const MAX_PLANNER_GOAL_LENGTH = MAX_GOAL_LENGTH + 128 + 64 * (MAX_GOAL_LE
 export const MAX_IDENTIFIER_LENGTH = 256;
 export const MAX_PROVENANCE_TEXT_LENGTH = 256;
 export const MAX_DESIRED_STATE_LENGTH = 512;
-export const MAX_BUILD_SEQUENCE_PLACEMENTS = 32;
-export const MAX_TARGET_SELECTOR_LENGTH = 256;
 export const MAX_TARGET_ID_LENGTH = 36;
 export const MAX_REASON_CODE_LENGTH = 128;
 export const MAX_RESULT_MESSAGE_LENGTH = 2_048;
@@ -42,13 +39,6 @@ export function defaultServiceTier(provider) {
 export const DEFAULT_CONNECTION_QUEUE_CAP = 256;
 export const DEFAULT_AGENT_MESSAGE_QUEUE_CAP = 32;
 export const MAX_BRIDGE_SECRET_LENGTH = 512;
-
-export const TERMINAL_ACTION_STATES = Object.freeze([
-	'SUCCEEDED',
-	'FAILED',
-	'CANCELLED',
-	'TIMED_OUT',
-]);
 
 export const ACTION_FIELDS = Object.freeze({
 	move_to: Object.freeze(['x', 'y', 'z', 'tolerance', 'sprint']),

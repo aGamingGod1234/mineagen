@@ -12,7 +12,6 @@ import {
 	writeHeadlessCliFailure,
 	runHeadlessScenario,
 } from '../src/headless-matrix.mjs';
-import { SPEED_SCENARIOS, createSpeedMatrix } from '../src/benchmark/live-speed-benchmark.mjs';
 
 const validScenario = (overrides = {}) => ({
 	id: 'codex-chat-completion', provider: 'codex', model: 'gpt-5.6-sol',
@@ -363,26 +362,6 @@ test('headless structured reports retain bounded token metrics and sanitize nest
 	assert.match(report.metrics.note, /\[location redacted\]/);
 	assert.ok(Buffer.byteLength(report.metrics.detail, 'utf8') <= 4096);
 	assert.ok(Buffer.byteLength(JSON.stringify(report), 'utf8') < 16_384);
-});
-
-test('speed matrix gives same-provider profiles distinct stable ids and rejects exact duplicates', () => {
-	const low = { provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', serviceTier: 'fast' };
-	const medium = { ...low, reasoningEffort: 'medium' };
-	const claude = { provider: 'claude', model: 'claude-opus-5-5', reasoningEffort: 'low', serviceTier: 'priority' };
-	const matrix = createSpeedMatrix({ profiles: [low, medium, claude], repetitions: 1, scenarioIds: ['mine-stone'] });
-	const ids = matrix.scenarios.map((scenario) => scenario.id);
-	assert.equal(new Set(ids).size, 3);
-	assert.ok(ids.includes('live-speed-mine-stone-claude-r1'), 'a provider used once keeps its plain id');
-	assert.deepEqual(createSpeedMatrix({ profiles: [low, medium, claude], repetitions: 1, scenarioIds: ['mine-stone'] }).scenarios.map((s) => s.id), ids);
-	assert.equal(normalizeHeadlessMatrix(matrix).scenarios.length, 3);
-	assert.throws(() => createSpeedMatrix({ profiles: [low, { ...low }] }), /must not repeat/);
-});
-
-test('speed matrix omits the unverified zombie scenario and rejects selecting it', () => {
-	assert.ok(!SPEED_SCENARIOS.some((scenario) => scenario.id === 'zombie-response'));
-	assert.ok(!createSpeedMatrix({ repetitions: 1 }).scenarios.some((scenario) => scenario.id.includes('zombie')));
-	assert.throws(() => createSpeedMatrix({ scenarioIds: ['zombie-response'] }), /unsupported benchmark scenario/);
-	assert.equal(createSpeedMatrix({ repetitions: 1, scenarioIds: ['walk-120'] }).scenarios.every((scenario) => scenario.requireFactualSuccess === true), true);
 });
 
  test('RCON failure retains the failing command and named reason', async () => {

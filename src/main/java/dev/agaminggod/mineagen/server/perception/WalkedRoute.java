@@ -588,6 +588,7 @@ public final class WalkedRoute {
 		return up || down;
 	}
 
+	/** The cost of starting the route at e: on it (within 2, same floor) or, for a join, a weighted short leg to it. */
 	private static double joinCost(int fx, int fy, int fz, int ex, int ey, int ez, boolean join) {
 		if (!join) {
 			if (ey != fy) return Double.POSITIVE_INFINITY;
