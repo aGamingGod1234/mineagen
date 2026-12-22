@@ -4,13 +4,13 @@ import dev.agaminggod.mineagen.compat.McCompat;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
-import java.util.WeakHashMap;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.game.ClientboundBossEventPacket;
@@ -33,7 +33,7 @@ import net.minecraft.world.BossEvent;
 
 /** Observes only packets already addressed to this player, never global world events. */
 public final class PlayerObservationEvents {
-	private static final Map<ServerPlayer, Stream> PLAYERS = new WeakHashMap<>();
+	private static final Map<ServerPlayer, Stream> PLAYERS = WorldMemory.perBody();
 	private static final String[] DIRECTIONS = { "front", "front_right", "right", "back_right", "back", "back_left", "left", "front_left" };
 
 	// The agent activity line this thread is broadcasting (see activityLine), matched by identity.

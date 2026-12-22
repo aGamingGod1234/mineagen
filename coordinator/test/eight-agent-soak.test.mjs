@@ -10,7 +10,8 @@ import { AgentWorkspaceManager } from '../src/agent-workspace.mjs';
 import { PlanningScheduler } from '../src/planning-scheduler.mjs';
 import { ProviderHealthRegistry } from '../src/provider-health-registry.mjs';
 
-const VALID_DECISION = Object.freeze({ summary: 'Advance safely.', directive: 'replace', source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(25);' });
+const COMPLETED = Object.freeze({ status: 'completed', toolCalls: 0 });
+const executeTool = async () => ({ state: 'SUCCEEDED' });
 
 test('eight-agent fake-provider soak preserves capacity, isolation, cancellation, and circuit recovery', async () => {
 	const root = await mkdtemp(path.join(os.tmpdir(), 'arena-eight-agent-soak-'));
@@ -20,7 +21,7 @@ test('eight-agent fake-provider soak preserves capacity, isolation, cancellation
 		const scheduler = new PlanningScheduler({ maxConcurrent: 4, maxPending: 4, onPressure: (snapshot) => pressures.push(snapshot) });
 		const workspaceManager = new AgentWorkspaceManager(root);
 		const sessions = new Map();
-		const pendingDecisions = [];
+		const pendingTurns = [];
 		let phase = 'complete';
 		const providerService = {
 			async createAgent(record) {
@@ -32,11 +33,11 @@ test('eight-agent fake-provider soak preserves capacity, isolation, cancellation
 					provider: record.provider,
 					workspace,
 					async setGoalRevision() {},
-					decide(_input, { signal }) {
+					act(_input, { signal }) {
 						if (signal.aborted) return Promise.reject(signal.reason);
 						return new Promise((resolve, reject) => {
 							const entry = { agentId: record.agentId, resolve, reject, settled: false };
-							pendingDecisions.push(entry);
+							pendingTurns.push(entry);
 							signal.addEventListener('abort', () => {
 								if (entry.settled) return;
 								entry.settled = true;
@@ -45,7 +46,7 @@ test('eight-agent fake-provider soak preserves capacity, isolation, cancellation
 							if (phase === 'complete') queueMicrotask(() => {
 								if (entry.settled) return;
 								entry.settled = true;
-								resolve(VALID_DECISION);
+								resolve(COMPLETED);
 							});
 						});
 					},
@@ -67,15 +68,15 @@ test('eight-agent fake-provider soak preserves capacity, isolation, cancellation
 		}
 
 		phase = 'block';
-		const firstWave = Array.from({ length: 8 }, (_, index) => planner.requestPlan({ agentId: `soak-${index + 1}`, input: `private-${index}`, goalRevision: 1 }));
+		const firstWave = Array.from({ length: 8 }, (_, index) => planner.requestNativeTurn({ executeTool, agentId: `soak-${index + 1}`, input: `private-${index}`, goalRevision: 1 }));
 		await eventually(() => scheduler.activeCount === 4 && scheduler.pendingCount === 4);
-		await assert.rejects(planner.requestPlan({ agentId: 'soak-9', input: 'must reject', goalRevision: 1 }), (error) => error?.code === 'SCHEDULER_CAPACITY');
+		await assert.rejects(planner.requestNativeTurn({ executeTool, agentId: 'soak-9', input: 'must reject', goalRevision: 1 }), (error) => error?.code === 'SCHEDULER_CAPACITY');
 		assert.ok(pressures.some((snapshot) => snapshot.warning), '75 percent pressure warning was emitted');
 
-		await eventually(() => pendingDecisions.length >= 4);
-		resolveCurrent(pendingDecisions);
-		await eventually(() => pendingDecisions.length >= 8);
-		resolveCurrent(pendingDecisions);
+		await eventually(() => pendingTurns.length >= 4);
+		resolveCurrent(pendingTurns);
+		await eventually(() => pendingTurns.length >= 8);
+		resolveCurrent(pendingTurns);
 		await Promise.all(firstWave);
 		assert.equal(sessions.size, 8);
 		assert.equal(new Set([...sessions.values()].map((session) => session.workspace)).size, 8);
@@ -83,7 +84,7 @@ test('eight-agent fake-provider soak preserves capacity, isolation, cancellation
 
 		for (let index = 1; index <= 8; index += 1) registry.setState(`soak-${index}`, DynamicAgentState.ACTING, { goalRevision: 1 });
 		phase = 'cancel';
-		const cancellationWave = Array.from({ length: 8 }, (_, index) => planner.requestPlan({ agentId: `soak-${index + 1}`, input: 'cancel wave', goalRevision: 1 }));
+		const cancellationWave = Array.from({ length: 8 }, (_, index) => planner.requestNativeTurn({ executeTool, agentId: `soak-${index + 1}`, input: 'cancel wave', goalRevision: 1 }));
 		await eventually(() => scheduler.activeCount === 4 && scheduler.pendingCount === 4);
 		scheduler.close('soak complete');
 		const cancelled = await Promise.allSettled(cancellationWave);
@@ -92,8 +93,8 @@ test('eight-agent fake-provider soak preserves capacity, isolation, cancellation
 
 		let healthTime = 0;
 		const health = new ProviderHealthRegistry({ minimumSamples: 2, failureRateToOpen: 1, cooldownMs: 10, now: () => healthTime });
-		const claudeHealth = { provider: 'claude', model: 'claude-model', operation: 'decide' };
-		const codexHealth = { provider: 'codex', model: 'codex-model', operation: 'decide' };
+		const claudeHealth = { provider: 'claude', model: 'claude-model', operation: 'native_turn' };
+		const codexHealth = { provider: 'codex', model: 'codex-model', operation: 'native_turn' };
 		health.record(telemetry('claude', 'PROVIDER_UNAVAILABLE'));
 		health.record(telemetry('claude', 'PROVIDER_UNAVAILABLE'));
 		assert.equal(health.canAttempt(claudeHealth), false);
@@ -112,12 +113,12 @@ function resolveCurrent(entries) {
 	for (const entry of entries) {
 		if (entry.settled) continue;
 		entry.settled = true;
-		entry.resolve(VALID_DECISION);
+		entry.resolve(COMPLETED);
 	}
 }
 
 function telemetry(provider, errorCode) {
-	return { provider, model: `${provider}-model`, operation: 'decide', attempt: 1, queueWaitMs: 0, durationMs: 10, errorCode, timeout: false, retry: false, restart: false };
+	return { provider, model: `${provider}-model`, operation: 'native_turn', attempt: 1, queueWaitMs: 0, durationMs: 10, errorCode, timeout: false, retry: false, restart: false };
 }
 
 async function eventually(predicate, message = 'condition was not reached') {

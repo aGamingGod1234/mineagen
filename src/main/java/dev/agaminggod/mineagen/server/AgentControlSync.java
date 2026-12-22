@@ -31,10 +31,10 @@ import org.slf4j.LoggerFactory;
 
 public final class AgentControlSync {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AgentControlSync.class);
-	private static final Map<MinecraftServer, Long> CONTROL_REVISIONS = new WeakHashMap<>();
+	private static final Map<MinecraftServer, Long> CONTROL_REVISIONS = WorldMemory.perWorld(new WeakHashMap<>());
 	private static final SnapshotRequestLimiter SNAPSHOT_REQUESTS = new SnapshotRequestLimiter();
 	/** Each player's latest command result, sent in their own snapshots so the Control Center shows refusals. */
-	private static final Map<UUID, AgentControlResult> LATEST_RESULTS = new java.util.concurrent.ConcurrentHashMap<>();
+	private static final Map<UUID, AgentControlResult> LATEST_RESULTS = WorldMemory.perWorld(new java.util.concurrent.ConcurrentHashMap<>());
 	private static final java.util.concurrent.atomic.AtomicLong RESULT_SEQUENCE = new java.util.concurrent.atomic.AtomicLong();
 	private static boolean registered;
 

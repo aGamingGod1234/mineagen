@@ -106,7 +106,7 @@ public final class PoolRevisit implements ServerController {
 		}
 		BlockPos cell = inView == null ? hit(player, player.getEyePosition(), aim, ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY) : inBodysWay(player, aim);
 		String refused = cell == null ? "nothing seen in the way" : opens >= MAX_OPENS ? opens + " blocks opened"
-				: refusal(cell, player.blockPosition(), at -> seen.known(at.getX(), at.getY(), at.getZ()), new HashSet<>(sources), keep);
+				: refusal(cell, player.blockPosition(), at -> seen.known(at.getX(), at.getY(), at.getZ()), lavaBeside(player, cell), keep);
 		if (refused == null && ServerBuildController.clearTicks(player, player.level(), cell, player.level().getBlockState(cell)) > ServerBuildController.MAX_CLEAR_TICKS)
 			refused = "no carried tool mines the block at " + cell.toShortString() + " in time";
 		if (refused != null) return inView != null ? seenAgain() : next(refused);
@@ -118,6 +118,13 @@ public final class PoolRevisit implements ServerController {
 		} catch (AgentDomainException blocked) {
 			return inView != null ? seenAgain() : next(blocked.getMessage());
 		}
+	}
+
+	/** The lava to look for, and any other remembered right beside {@code cell}: a pocket the caller passes over still runs out. */
+	private Set<BlockPos> lavaBeside(ServerPlayer player, BlockPos cell) {
+		Set<BlockPos> lava = new HashSet<>(sources);
+		lava.addAll(PoolMemory.near(player, cell, 1, 1, 1));
+		return lava;
 	}
 
 	private static BlockPos hit(ServerPlayer player, Vec3 from, Vec3 to, ClipContext.Block shape, ClipContext.Fluid fluid) {

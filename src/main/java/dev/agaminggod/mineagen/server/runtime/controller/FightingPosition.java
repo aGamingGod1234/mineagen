@@ -5,10 +5,10 @@ import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.LocalPathfinder;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView.Cell;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 
@@ -24,7 +24,7 @@ public final class FightingPosition {
 	static final double PUSH_REACH = 3.3D;
 	private static final int[][] SIDES = {{0, -1}, {1, 0}, {0, 1}, {-1, 0}};
 	private static final String[] SIDE_NAMES = {"N", "E", "S", "W"};
-	private static final Map<ServerPlayer, Cached> CACHE = new WeakHashMap<>();
+	private static final Map<ServerPlayer, Cached> CACHE = WorldMemory.perBody();
 
 	private record Cached(GridPosition feet, long tick, JsonObject facts) {}
 

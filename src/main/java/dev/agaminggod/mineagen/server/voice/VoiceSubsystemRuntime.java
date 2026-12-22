@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.voice;
 
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -28,14 +29,14 @@ public final class VoiceSubsystemRuntime {
 	private static final int MAX_DIAGNOSTIC_AGENTS = 64;
 	private static final long INITIAL_START_RETRY_NANOS = TimeUnit.SECONDS.toNanos(1L);
 	private static final long MAX_START_RETRY_NANOS = TimeUnit.SECONDS.toNanos(30L);
-	private static final Map<MinecraftServer, Holder> INSTANCES = new WeakHashMap<>();
+	private static final Map<MinecraftServer, Holder> INSTANCES = WorldMemory.perWorld(new WeakHashMap<>());
 	private static final ConcurrentMap<MinecraftServer, Set<java.util.UUID>> AGENT_PLAYERS =
-			new ConcurrentHashMap<>();
-	private static final Map<MinecraftServer, StartupRetry> STARTUP_RETRIES = new WeakHashMap<>();
-	private static final Map<MinecraftServer, LegacyStartupRetry> LEGACY_STARTUP_RETRIES = new WeakHashMap<>();
+			WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final Map<MinecraftServer, StartupRetry> STARTUP_RETRIES = WorldMemory.perWorld(new WeakHashMap<>());
+	private static final Map<MinecraftServer, LegacyStartupRetry> LEGACY_STARTUP_RETRIES = WorldMemory.perWorld(new WeakHashMap<>());
 	private static final Map<MinecraftServer, LinkedHashMap<AgentId, String>> AVAILABILITY_DIAGNOSTICS =
-			new WeakHashMap<>();
-	private static final Map<MinecraftServer, String> RUNTIME_DIAGNOSTICS = new WeakHashMap<>();
+			WorldMemory.perWorld(new WeakHashMap<>());
+	private static final Map<MinecraftServer, String> RUNTIME_DIAGNOSTICS = WorldMemory.perWorld(new WeakHashMap<>());
 
 	private VoiceSubsystemRuntime() {
 	}

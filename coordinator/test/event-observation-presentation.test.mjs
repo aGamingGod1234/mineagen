@@ -91,7 +91,7 @@ test('recovery keeps deaths, historical facts and unfamiliar fields', () => {
  const inventory = { items: [{ itemId: 'minecraft:oak_log', count: 2 }] };
  const recovery = { alreadyHave: ['minecraft:oak_log'], facts: 'Currently evidenced: minecraft:oak_log.' };
  assert.equal(presentEventObservation({ inventory, recovery }).recovery, undefined);
- for (const extra of [{ lastDeath: { cause: 'lava' } }, { alreadyHaveFacts: [{ remembered: true }] }, { doNotRedo: ['old base'] }]) {
+ for (const extra of [{ lastDeath: { cause: 'lava' } }, { alreadyHaveFacts: [{ remembered: true }] }]) {
   const value = { ...recovery, ...extra };
   assert.deepEqual(presentEventObservation({ inventory, recovery: value }).recovery, value);
  }
@@ -190,12 +190,12 @@ test('last live inventory stays historical when no recovery stack list replaces 
 
 test('runtime recovery restates held stacks without erasing death or remembered evidence', () => {
  const inventory = { items: [{ itemId: 'minecraft:oak_log', count: 2 }, { itemId: 'minecraft:oak_log', count: 3 }] };
- const recovery = { alreadyHave: ['minecraft:oak_log'], alreadyHaveFacts: [{ kind: 'inventory', itemId: 'minecraft:oak_log', count: 5 }], doNotRedo: [], facts: 'Currently evidenced: minecraft:oak_log.' };
+ const recovery = { alreadyHave: ['minecraft:oak_log'], alreadyHaveFacts: [{ kind: 'inventory', itemId: 'minecraft:oak_log', count: 5 }], facts: 'Currently evidenced: minecraft:oak_log.' };
  assert.equal(presentEventObservation({ inventory, recovery }).recovery, undefined);
  for (const extra of [{ unfamiliar: true },
   { alreadyHaveFacts: [{ kind: 'inventory', itemId: 'minecraft:oak_log', count: 4 }] },
   { alreadyHaveFacts: [{ kind: 'inventory', itemId: 'minecraft:oak_log', count: 5, remembered: true }] },
-  { alreadyHaveFacts: [{ kind: 'placed', blockId: 'minecraft:crafting_table', x: 0, y: 64, z: 0 }] }, { doNotRedo: ['unknown'] }]) {
+  { alreadyHaveFacts: [{ kind: 'placed', blockId: 'minecraft:crafting_table', x: 0, y: 64, z: 0 }] }]) {
   const value = { ...recovery, ...extra };
   assert.deepEqual(presentEventObservation({ inventory, recovery: value }).recovery, value);
  }
@@ -206,7 +206,7 @@ test('runtime recovery restates held stacks without erasing death or remembered 
 test('death recovery retains historical losses while current inventory is presented once', () => {
  const inventory = { items: [{ itemId: 'minecraft:oak_log', count: 5 }] };
  const recovery = { lastDeath: { cause: 'lava' }, lastLostInventory: [{ itemId: 'minecraft:stone', count: 12 }],
-  alreadyHave: ['minecraft:oak_log'], alreadyHaveFacts: [{ kind: 'inventory', itemId: 'minecraft:oak_log', count: 5 }], doNotRedo: [],
+  alreadyHave: ['minecraft:oak_log'], alreadyHaveFacts: [{ kind: 'inventory', itemId: 'minecraft:oak_log', count: 5 }],
   facts: 'Last death: lava. Current inventory: minecraft:oak_log. Currently evidenced: minecraft:oak_log. Lost on death: minecraft:stone.' };
  const before = structuredClone(recovery);
  const projected = presentEventObservation({ inventory, recovery });
@@ -215,7 +215,6 @@ test('death recovery retains historical losses while current inventory is presen
  assert.equal(projected.recovery.facts, 'Last death: lava. Lost on death: minecraft:stone.');
  assert.equal(projected.recovery.alreadyHave, undefined);
  assert.equal(projected.recovery.alreadyHaveFacts, undefined);
- assert.equal(projected.recovery.doNotRedo, undefined);
  assert.deepEqual(recovery, before);
  // Partial or remembered inventory cannot justify removing any statement about what is carried now.
  const remembered = presentEventObservation({ inventory, recovery, continuity: { rememberedSections: ['inventory'] } });

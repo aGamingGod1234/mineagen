@@ -22,6 +22,7 @@ import dev.agaminggod.mineagen.server.AgentManager;
 import dev.agaminggod.mineagen.server.AgentServerRuntime;
 import dev.agaminggod.mineagen.server.GoalControl;
 import dev.agaminggod.mineagen.server.OfflineAgentPlayers;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.conversation.ConversationEvent;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -60,7 +61,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class PovSessionRuntime {
 	private static final Logger LOGGER = LoggerFactory.getLogger(PovSessionRuntime.class);
-	private static final Map<MinecraftServer, State> STATES = new ConcurrentHashMap<>();
+	private static final Map<MinecraftServer, State> STATES = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	// A random base keeps a stale client from matching a session id issued before a restart.
 	private static final AtomicLong NEXT_SESSION_ID = new AtomicLong(ThreadLocalRandom.current().nextLong(1L, 1L << 40));
 	static final String REPORT_PREFIX = "Operator takeover report: ";
@@ -297,7 +298,6 @@ public final class PovSessionRuntime {
 			}
 		} finally {
 			STATES.remove(server);
-			PovMessageRelay.clearAll();
 			AgentControlReservations.releaseAll(server);
 		}
 	}

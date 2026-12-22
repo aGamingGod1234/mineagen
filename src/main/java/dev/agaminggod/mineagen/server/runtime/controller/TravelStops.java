@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.Set;
 
@@ -30,9 +31,9 @@ public final class TravelStops {
 
 	/** Ticks a {@link #cannotReach} answer is kept while neither the mob nor the body changes block. */
 	static final int REACH_RECHECK_TICKS = 20;
-	private static final java.util.Map<net.minecraft.world.entity.Mob, long[]> REACH = new java.util.WeakHashMap<>();
+	private static final java.util.Map<net.minecraft.world.entity.Mob, long[]> REACH = WorldMemory.perWorld(new java.util.WeakHashMap<>());
 	static final int LINE_MEMORY_TICKS = 200;
-	private static final java.util.Map<net.minecraft.world.entity.Mob, java.util.Map<java.util.UUID, Long>> LINE = new java.util.WeakHashMap<>();
+	private static final java.util.Map<net.minecraft.world.entity.Mob, java.util.Map<java.util.UUID, Long>> LINE = WorldMemory.perWorld(new java.util.WeakHashMap<>());
 
 	/**
 	 * A melee mob at least 2 blocks above or below whose own pathfinder ends short of the body, such as a zombie under a

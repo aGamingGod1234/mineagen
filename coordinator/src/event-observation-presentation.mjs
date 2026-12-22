@@ -68,15 +68,13 @@ export function presentEventObservation(observation, { inventoryLimit = 32 } = {
   && Object.keys(row).every(key => ['kind', 'itemId', 'count'].includes(key))
   && (observation.inventory?.items ?? []).filter(item => item.itemId === row.itemId).reduce((n, item) => n + item.count, 0) === row.count;
  const currentInventory = observation.inventory !== undefined && (observation.inventory.items?.length ?? 0) <= inventoryLimit && !observation.continuity?.rememberedSections?.includes('inventory');
- const haveMatches = recovery && isDeepStrictEqual(recovery.alreadyHave, ids)
-  && (recovery.doNotRedo === undefined || Array.isArray(recovery.doNotRedo) && recovery.doNotRedo.length === 0);
+ const haveMatches = recovery && isDeepStrictEqual(recovery.alreadyHave, ids);
  const rowsMatch = Array.isArray(recovery?.alreadyHaveFacts) && recovery.alreadyHaveFacts.every(restatedRow);
  if (currentInventory && haveMatches && rowsMatch
-  && Object.keys(recovery).every(key => ['alreadyHave', 'alreadyHaveFacts', 'doNotRedo', 'facts', 'lastDeath', 'lastLostInventory'].includes(key))) {
+  && Object.keys(recovery).every(key => ['alreadyHave', 'alreadyHaveFacts', 'facts', 'lastDeath', 'lastLostInventory'].includes(key))) {
   const copy = { ...recovery };
   delete copy.alreadyHave;
   delete copy.alreadyHaveFacts;
-  delete copy.doNotRedo;
   if (typeof copy.facts === 'string') {
    const inventoryFact = ids.length === 0 ? 'Current inventory is empty.' : `Current inventory: ${ids.join(', ')}.`;
    const haveFact = `Currently evidenced: ${ids.join(', ')}.`;

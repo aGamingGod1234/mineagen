@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.*;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -19,7 +20,7 @@ import net.minecraft.world.level.storage.LevelResource;
 public final class RouteMemory {
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(RouteMemory.class);
 	private static final String[] RESOURCE_KINDS = { "wood", "planks", "crafting table", "chest" };
-	private static final Map<UUID, RouteMemory> PLAYERS = new HashMap<>();
+	private static final Map<UUID, RouteMemory> PLAYERS = WorldMemory.perWorld(new HashMap<>());
 	private static MinecraftServer server;
 	static final int FILE_FORMAT = 1;
 	/** Saved footsteps: the newest this many, about twice what a long game walks. */
