@@ -227,6 +227,7 @@ const READS = [
 	['dig.heardLavaOpen', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerDigController.java', 'Switches.get("dig.heardLavaOpen")'],
 	['pool.sharedMemory', 'src/main/java/dev/agaminggod/mineagen/server/perception/PoolMemory.java', 'Switches.get("pool.sharedMemory")'],
 	['reflex.lavaCutStep', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.lavaCutStep")'],
+	['body.junkRoom', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/KillDropCollector.java', 'Switches.get("body.junkRoom")'],
 	['orders.newerTakesOver', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.newerTakesOver')"],
 	['reflex.respawnRearm', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('reflex.respawnRearm')"],
 	['reflex.airLastBreath', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.airLastBreath')"],
@@ -279,6 +280,8 @@ test('every reader reads its switch through the registry, and no switch variable
 			properties: [[undefined, true], ['false', false], ['TRUE', true], [' true', false], ['on', false]] },
 		'reflex.lavaCutStep': { env: 'MINEAGEN_REFLEX_LAVA_CUT_STEP', property: 'mineagen.reflex.lavaCutStep', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
+		'body.junkRoom': { env: 'MINEAGEN_JUNK_ROOM', property: 'mineagen.body.junkRoom', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['TRUE', true], ['on', false]] },
 		'travel.shallowShore': { env: 'MINEAGEN_TRAVEL_SHALLOW_SHORE', property: 'mineagen.travel.shallowShore', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'travel.skipBuried': { property: 'mineagen.travel.skipBuried', properties: [[undefined, true], ['false', false], ['FALSE', true], ['no', true]] },
@@ -487,12 +490,14 @@ public class SwitchesParity {
 						|| "true".equalsIgnoreCase(p.get("mineagen.pool.sharedMemory")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_POOL_SHARED_MEMORY")).trim()),
 				// reflex.lavaCutStep is new (no old reader): on unless env or property says false.
 				cutStep,
+				// body.junkRoom is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.body.junkRoom")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_JUNK_ROOM")).trim()),
 				// travel.digNearBelow is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.travel.digNearBelow")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_DIG_NEAR_BELOW")).trim()),
 				// travel.toolBeforeOre is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.travel.toolBeforeOre")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_TOOL_BEFORE_ORE")).trim()) };
 		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "travel.digNearBelow", "travel.toolBeforeOre" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.toolBeforeOre" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

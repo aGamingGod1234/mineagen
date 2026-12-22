@@ -100,7 +100,8 @@ export function checkedObtainBody(body, { allowRefusals = false } = {}) {
 	wrap(body, 'act', 'obtain act', (actionType, args) => checkObtainAct(actionType, args, { allowRefusals }));
 	wrap(body, 'mine', 'mine', (args) => check('mine', args, describe('mine', args), allowRefusals));
 	wrap(body, 'moveTo', 'moveTo', (args) => check('moveTo', args, describe('moveTo', args), allowRefusals));
-	wrap(body, 'gather', 'gather', ({ itemIds, ...args } = {}) => check('gather', { itemId: itemIds?.[0], ...args }, describe('gather', { itemIds, ...args }), allowRefusals));
+	// keep goes past the tool to gather's own pickups, as the runtime's obtain body sends it.
+	wrap(body, 'gather', 'gather', ({ itemIds, keep: _keep, ...args } = {}) => check('gather', { itemId: itemIds?.[0], ...args }, describe('gather', { itemIds, ...args }), allowRefusals));
 	wrap(body, 'closeMenu', 'closeMenu', (args) => check('act', { actionType: 'menu_close', arguments: args }, describe('menu_close', args), allowRefusals));
 	wrap(body, 'look', 'look', (args) => checkLook(args, allowRefusals));
 	return mark(body);
