@@ -89,14 +89,20 @@ jobs:
         run: node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/4
 
   java-and-package:
-    name: Java and package (Windows)
+    name: Java and package (Windows, ${{ matrix.half }})
     needs: detect
     if: needs.detect.outputs.win_pkg == 'true'
     runs-on: windows-latest
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        half: [package, updater]
     concurrency:
-      group: ${{ github.workflow }}-java-windows-${{ github.event.pull_request.number || github.sha }}-${{ github.event.pull_request.draft }}
+      group: ${{ github.workflow }}-java-windows-${{ matrix.half }}-${{ github.event.pull_request.number || github.sha }}-${{ github.event.pull_request.draft }}
       cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+    # The updater half always builds like a pull request; only the package half runs check, packages every target, saves
+    # caches and uploads on main.
     steps:
       - uses: actions/checkout@v5
         with:
@@ -116,7 +122,7 @@ jobs:
         run: |
           $hash263 = (node scripts/gradle-cache-key.mjs 26.3).Trim()
           $hashAll = (node scripts/gradle-cache-key.mjs all).Trim()
-          $all = ('${{ github.event_name }}' -eq 'push') -and ('${{ needs.detect.outputs.win_all_targets }}' -eq 'true')
+          $all = ('${{ github.event_name }}' -eq 'push') -and ('${{ matrix.half }}' -eq 'package') -and ('${{ needs.detect.outputs.win_all_targets }}' -eq 'true')
           "hash263=$hash263" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "hashAll=$hashAll" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           "scope=$($all ? 'all' : 'mc26.3')" | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
@@ -152,7 +158,7 @@ jobs:
           .\scripts\install-node-runtime.ps1 -ProjectRoot .
           .\scripts\verify-startup-packaging.ps1 -PackageRoot .
       - name: Save the pinned Node runtime
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.node-runtime-cache.outputs.cache-hit != 'true'
+        if: matrix.half == 'package' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.node-runtime-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: runtime/toolchains/node
@@ -165,82 +171,64 @@ jobs:
         env:
           WIN_ALL_TARGETS: ${{ needs.detect.outputs.win_all_targets }}
           GRADLE_CACHE_HIT: ${{ steps.gradle-cache.outputs.cache-hit }}
+          HALF: ${{ matrix.half }}
         run: |
           .\scripts\test-minecraft-server-loopback-policy.ps1
           .\scripts\test-runtime-target-isolation.ps1
           # Gradle's build includes check. Linux runs check on PRs; Windows runs check on pushes to main.
           $tasks = @('assemble', 'packageWindowsDistribution')
-          if ($env:GITHUB_EVENT_NAME -eq 'push') { $tasks = @('build', 'packageWindowsDistribution') }
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:HALF -eq 'package') { $tasks = @('build', 'packageWindowsDistribution') }
           # Reuse the Gradle daemon when 26.1 and 26.2 will also be packaged in this job with a warm cache.
           $daemonArgs = @('--no-daemon')
-          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:WIN_ALL_TARGETS -eq 'true' -and $env:GRADLE_CACHE_HIT -eq 'true') {
+          if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:HALF -eq 'package' -and $env:WIN_ALL_TARGETS -eq 'true' -and $env:GRADLE_CACHE_HIT -eq 'true') {
             $daemonArgs = @()
           }
           .\gradlew.bat @tasks @daemonArgs --console=plain -x sourcesJar
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       # Seed the smaller 26.3-only cache before 26.1/26.2 pollute ~/.gradle/caches (unless we already restored "all").
       - name: Prune transient Gradle locks before 26.3 cache save
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true' && !startsWith(steps.gradle-cache.outputs.cache-matched-key, 'gradle-Windows-all-') && steps.gradle-cache.outputs.cache-matched-key != format('gradle-{0}-mc26.3-{1}', runner.os, steps.cache-key.outputs.hash263)
+        if: matrix.half == 'package' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true' && !startsWith(steps.gradle-cache.outputs.cache-matched-key, 'gradle-Windows-all-') && steps.gradle-cache.outputs.cache-matched-key != format('gradle-{0}-mc26.3-{1}', runner.os, steps.cache-key.outputs.hash263)
         shell: bash
         run: |
           rm -rf ~/.gradle/caches/journal-1
           find ~/.gradle/caches \( -name '*.lock' -o -name 'gc.properties' \) -delete
       - name: Save the 26.3 Gradle cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true' && !startsWith(steps.gradle-cache.outputs.cache-matched-key, 'gradle-Windows-all-') && steps.gradle-cache.outputs.cache-matched-key != format('gradle-{0}-mc26.3-{1}', runner.os, steps.cache-key.outputs.hash263)
+        if: matrix.half == 'package' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true' && !startsWith(steps.gradle-cache.outputs.cache-matched-key, 'gradle-Windows-all-') && steps.gradle-cache.outputs.cache-matched-key != format('gradle-{0}-mc26.3-{1}', runner.os, steps.cache-key.outputs.hash263)
         uses: actions/cache/save@v5
         with:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-mc26.3-${{ steps.cache-key.outputs.hash263 }}
-      # The two installer checks run side by side, each with its own temp directory and its own log, printed at the end.
-      # The server boot below waits for them: both installers refuse to run while a Minecraft server is up.
-      - name: Verify package contents and Windows installers
+      # Two machines share the slow checks. The updater check takes about as long as everything else together.
+      - name: Update an installed copy, with a failure injected at each step
+        if: matrix.half == 'updater'
+        shell: powershell
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          .\scripts\verify-distribution-runtime.ps1
+          .\scripts\test-install-normal-profile-update.ps1 -ProjectRoot .
+      - name: Verify package contents and install from it
+        if: matrix.half == 'package'
         shell: powershell
         run: |
           $ProgressPreference = 'SilentlyContinue'
           $builtMod = ".\build\libs\mineagen-$env:MOD_VERSION.jar"
           $archive = ".\build\distributions\$env:DISTRIBUTION_NAME.zip"
+          .\scripts\verify-coordinator-packaging.ps1 -JarPath $builtMod
           $unpacked = Join-Path $env:RUNNER_TEMP 'mineagen-standalone'
-          $checks = [ordered]@{}
-          function Start-Check([string] $Name, [string] $Command) {
-            $log = Join-Path $env:RUNNER_TEMP "$Name.log"
-            $start = [Diagnostics.ProcessStartInfo]::new()
-            $start.FileName = (Get-Process -Id $PID).Path
-            $body = "`$ErrorActionPreference = 'Stop'; `$ProgressPreference = 'SilentlyContinue'; try { & { $Command } *> '$log'; exit 0 } catch { `$_ | Out-String | Add-Content -LiteralPath '$log'; exit 1 }"
-            $start.Arguments = '-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
-            $start.UseShellExecute = $false
-            $start.WorkingDirectory = (Get-Location).ProviderPath
-            $checks[$Name] = @{ Process = [Diagnostics.Process]::Start($start); Log = $log; Started = Get-Date }
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $archive).Path, $unpacked)
+          $packagedMod = Join-Path $unpacked "mods\mineagen-$env:MOD_VERSION.jar"
+          if ((Get-FileHash -LiteralPath $packagedMod).Hash -ne (Get-FileHash -LiteralPath $builtMod).Hash) {
+            throw 'The standalone archive does not contain the built Mineagen mod.'
           }
-          $failed = @()
-          try {
-            Start-Check 'normal-profile-updater' './scripts/test-install-normal-profile-update.ps1 -ProjectRoot .'
-            .\scripts\verify-coordinator-packaging.ps1 -JarPath $builtMod
-            .\scripts\verify-distribution-runtime.ps1
-            Add-Type -AssemblyName System.IO.Compression.FileSystem
-            [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $archive).Path, $unpacked)
-            $packagedMod = Join-Path $unpacked "mods\mineagen-$env:MOD_VERSION.jar"
-            if ((Get-FileHash -LiteralPath $packagedMod).Hash -ne (Get-FileHash -LiteralPath $builtMod).Hash) {
-              throw 'The standalone archive does not contain the built Mineagen mod.'
-            }
-            Start-Check 'installer' "./scripts/test-install-distribution.ps1 -PackageRoot '$unpacked' -JavaPath '$env:JAVA_HOME/bin/javaw.exe'"
-            # SHA-256 equality guarantees identical contents to $builtMod, already checked above.
-            .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
-            .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
-          } finally {
-            foreach ($name in @($checks.Keys)) {
-              $check = $checks[$name]
-              $check.Process.WaitForExit()
-              $status = $check.Process.ExitCode
-              $seconds = [int]($check.Process.ExitTime - $check.Started).TotalSeconds
-              Write-Host "=== $name exited with $status after $seconds s"
-              Get-Content -LiteralPath $check.Log | Write-Host
-              if ($status -ne 0) { $failed += $name }
-            }
-          }
-          if ($failed.Count -ne 0) { throw "Failed: $($failed -join ', ')." }
+          # SHA-256 equality guarantees identical contents to $builtMod, already checked above.
+          .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
+          .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
+          .\scripts\test-install-distribution.ps1 -PackageRoot $unpacked -JavaPath (Join-Path $env:JAVA_HOME 'bin\javaw.exe')
       - name: Boot exact staged Fabric mod set
+        if: matrix.half == 'package'
         shell: powershell
         run: |
           $ProgressPreference = 'SilentlyContinue'
@@ -250,7 +238,7 @@ jobs:
             -ServerTemplate .\runtime\server-template `
             -JavaPath (Join-Path $env:JAVA_HOME 'bin\java.exe')
       - name: Package and verify the 26.1 and 26.2 Windows ZIPs
-        if: github.event_name == 'push' && needs.detect.outputs.win_all_targets == 'true'
+        if: matrix.half == 'package' && github.event_name == 'push' && needs.detect.outputs.win_all_targets == 'true'
         shell: powershell
         run: |
           try {
@@ -266,17 +254,17 @@ jobs:
             .\gradlew.bat --stop
           }
       - name: Stop Gradle daemon on failure
-        if: failure() && github.event_name == 'push' && needs.detect.outputs.win_all_targets == 'true'
+        if: failure() && matrix.half == 'package' && github.event_name == 'push' && needs.detect.outputs.win_all_targets == 'true'
         shell: powershell
         run: .\gradlew.bat --stop
       - name: Prune transient Gradle locks before combined cache save
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-key.outputs.scope == 'all' && steps.gradle-cache.outputs.cache-hit != 'true'
+        if: matrix.half == 'package' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-key.outputs.scope == 'all' && steps.gradle-cache.outputs.cache-hit != 'true'
         shell: bash
         run: |
           rm -rf ~/.gradle/caches/journal-1
           find ~/.gradle/caches \( -name '*.lock' -o -name 'gc.properties' \) -delete
       - name: Save the combined Gradle cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-key.outputs.scope == 'all' && steps.gradle-cache.outputs.cache-hit != 'true'
+        if: matrix.half == 'package' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.cache-key.outputs.scope == 'all' && steps.gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: |
@@ -285,7 +273,7 @@ jobs:
           key: gradle-${{ runner.os }}-all-${{ steps.cache-key.outputs.hashAll }}
       - name: Upload verified standalone distribution
         # Only main keeps a ZIP. Artifact storage can run out, and that must not fail a tested build.
-        if: github.event_name == 'push'
+        if: matrix.half == 'package' && github.event_name == 'push'
         continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
