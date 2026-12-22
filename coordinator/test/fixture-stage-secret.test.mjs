@@ -15,7 +15,8 @@ const run = (file, env, out) => new Promise((done) => {
 	let text = '';
 	child.stdout.on('data', (chunk) => { text += chunk; }); child.stderr.on('data', (chunk) => { text += chunk; });
 	const timer = setTimeout(() => child.kill('SIGKILL'), 30000);
-	child.on('exit', (code) => { clearTimeout(timer); done({ code, text }); });
+	// 'close', not 'exit': the last of the output can arrive after the process is gone.
+	child.on('close', (code) => { clearTimeout(timer); done({ code, text }); });
 });
 
 test('live fixtures that stage a flat server reach the template copy', async () => {
