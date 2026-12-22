@@ -11,7 +11,7 @@ test('standard launchers use the current dynamic coordinator only', async () => 
 	const packageJson = JSON.parse(await readFile(path.join(coordinator, 'package.json'), 'utf8'));
 	assert.equal(packageJson.scripts.start, 'node src/dynamic-main.mjs');
 	assert.equal(packageJson.engines.node, '>=22');
-	const launcher = await readFile(path.join(project, 'scripts', 'start-coordinator.ps1'), 'utf8');
+	const launcher = await readFile(path.join(project, 'scripts', 'start-dynamic-coordinator.ps1'), 'utf8');
 	assert.match(launcher, /src[\\/]dynamic-main\.mjs/);
 	assert.match(launcher, /config[\\/]dynamic-agents\.json/);
 	assert.doesNotMatch(launcher, /src[\\/]main\.mjs|config[\\/]agents\.json|--agent/);

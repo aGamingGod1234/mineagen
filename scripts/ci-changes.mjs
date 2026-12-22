@@ -101,12 +101,8 @@ const GATE_AND_JS_SCRIPT_FILES = new Set([
 	'scripts/check-public-tree.mjs',
 	'scripts/pull-request-text.mjs',
 	'scripts/public-tree-exemptions.json',
-	'scripts/export-public.mjs',
-	'scripts/export-public.allowlist',
 	'scripts/doctor.mjs',
 	'scripts/loot-yield.mjs',
-	'scripts/navigation-tick-log.mjs',
-	'scripts/estimate-navigation-continuation.mjs',
 	'scripts/generate-agent-skins.mjs',
 ]);
 
@@ -300,7 +296,7 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 			coordFiles = true;
 			if (
 				file.endsWith('.ps1')
-				|| /^scripts\/(?:check-public-tree|export-public|prepare-server-template|doctor)\.mjs$/.test(file)
+				|| /^scripts\/(?:check-public-tree|prepare-server-template|doctor)\.mjs$/.test(file)
 				|| file.startsWith('scripts/hooks/')
 				|| (file.startsWith('scripts/tests/') && file.endsWith('.test.mjs'))
 				|| /^scripts\/quality\/(?:room-batch|fixture-servers|boat-pool|lib\/(?:fixture-play|windows|signin-health))/.test(file)
