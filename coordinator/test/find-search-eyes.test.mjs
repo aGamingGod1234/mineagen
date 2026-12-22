@@ -451,6 +451,10 @@ test('find.unseenHeading: a flight back with no heading walks on along the last 
 			if (type === 'travel_to') b.o.player.skyOpen = Math.hypot(b.o.player.x - sky.x, b.o.player.z - sky.z) < 2; return result; };
 		for (let i = 0; i < 4; i++) { b.o.player.x = sky.x + 6; b.o.player.skyOpen = false; await search(b); }
 		assert.equal(eyesThrown(b), 2);
+		// Walked off into water instead: no eye from there.
+		b.o.player.x = sky.x + 40; b.o.player.skyOpen = true; b.o.player.inWater = true;
+		await search(b);
+		assert.equal(eyesThrown(b), 2);
 	});
 	// Walled in on every side: one throw, four short walks tried once, no second eye.
 	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
