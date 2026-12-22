@@ -25,11 +25,11 @@ test('stone a craft takes is named only while two thrown stacks could leave too 
 test('keep is checked like discard and is not offered by the mine tool', () => {
 	const order = (actionType, args) => normalizeMinecraftToolCall('act', { actionType, arguments: args });
 	const vein = { x: 1, y: 2, z: 3, timeoutMs: 30_000 };
-	assert.deepEqual(act('mine_vein', { ...vein, keep: ['minecraft:andesite'] }).arguments.keep, ['minecraft:andesite']);
+	assert.deepEqual(order('mine_vein', { ...vein, keep: ['minecraft:andesite'] }).arguments.keep, ['minecraft:andesite']);
 	assert.throws(() => order('mine_vein', { ...vein, keep: ['Bad Id'] }), /keep/);
 	assert.throws(() => normalizeMinecraftToolCall('mine', { ...vein, vein: true, keep: ['minecraft:andesite'] }), /keep/);
 	for (const [type, args] of [['dig_to', { pattern: 'tunnel', heading: 'north', maxBlocks: 8 }], ['travel_to', { x: 1, y: 2, z: 3, tolerance: 2 }]]) {
-		assert.deepEqual(act(type, { ...args, timeoutMs: 30_000, keep: ['minecraft:andesite'] }).arguments.keep, ['minecraft:andesite']);
+		assert.deepEqual(order(type, { ...args, timeoutMs: 30_000, keep: ['minecraft:andesite'] }).arguments.keep, ['minecraft:andesite']);
 		assert.throws(() => order(type, { ...args, timeoutMs: 30_000, keep: 'andesite' }), /keep/);
 	}
 });
