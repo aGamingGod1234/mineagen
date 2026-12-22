@@ -10,22 +10,26 @@ import { warmBoots, worldProperties, worldCacheKey, stageServer } from '../../sc
 const posixOnly = { skip: process.platform === 'win32' ? 'live slots use flock and POSIX signals, which Windows lacks' : false };
 
 function fakeServers() {
-	const log = [];
+	const log = [], begun = new Map();
+	const begin = name => { if (!begun.has(name)) begun.set(name, Promise.withResolvers()); return begun.get(name); };
 	const boot = async (dir, options) => {
 		log.push(`boot ${path.basename(dir)} ${options.port}`);
+		begin(path.basename(dir)).resolve();
 		await new Promise(done => setTimeout(done, 5));
 		return { dir, commands: [], async command(text) { this.commands.push(text); return ''; }, async stop() { log.push(`stop ${path.basename(dir)}`); } };
 	};
-	return { log, boot, replayPort: (base, index) => base + index * 4 };
+	return { log, boot, bootBegun: name => begin(name).promise, replayPort: (base, index) => base + index * 4 };
 }
 
-test('warmBoots boots the next case while the current one runs and thaws it when taken', async () => {
-	const { log, boot, replayPort } = fakeServers();
+test('warmBoots boots the next case while the current one runs and thaws it when taken', { timeout: 30_000 }, async () => {
+	const { log, boot, bootBegun, replayPort } = fakeServers();
 	const root = await mkdtemp(path.join(tmpdir(), 'warm-'));
 	const seen = [];
 	for await (const { item, index, server } of warmBoots(['a', 'b', 'c'], (item) => ({ dir: path.join(root, item), options: { port: 28000 } }), { boot, replayPort, ahead: 1, minFreeMb: 0, keepWorld: true, pool: null })) {
 		seen.push([item, index]);
-		await new Promise(done => setTimeout(done, 20));
+		// A case plays until the next one's boot has begun. Were that boot to wait for the case to end, neither would ever
+		// happen; the test's time limit is only there for that.
+		if (item !== 'c') await bootBegun(item === 'a' ? 'b' : 'c');
 		log.push(`ran ${item}`);
 		const fixture = server.commands.filter(text => text !== 'tick query');
 		if (index > 0) assert.deepEqual(fixture, ['tick freeze', 'tick unfreeze']);

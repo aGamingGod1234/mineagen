@@ -53,7 +53,6 @@ public final class Switches {
 	/** Server and both-side switches; the reason, numbers and readers for each are in coordinator/src/switches.mjs. */
 	public static final List<Switch> ALL = List.of(
 		new Switch("instincts", "MINEAGEN_INSTINCTS", "mineagen.instincts", "both", true, LIST_HAS_INSTINCTS, JAVA_GET_BOOLEAN, "default-on"),
-		new Switch("travel.walkAround", "MINEAGEN_TRAVEL_WALK_AROUND", "mineagen.travel.walkAround", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
 		new Switch("travel.shallowShore", "MINEAGEN_TRAVEL_SHALLOW_SHORE", "mineagen.travel.shallowShore", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
 		new Switch("travel.skipBuried", null, "mineagen.travel.skipBuried", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		new Switch("travel.gazeGuard", null, "mineagen.travel.gazeGuard", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
@@ -88,11 +87,15 @@ public final class Switches {
 		new Switch("reflex.defaultRearm", "MINEAGEN_REFLEX_DEFAULT_REARM", "mineagen.reflex.defaultRearm", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
 		new Switch("reflex.airCeiling", "MINEAGEN_REFLEX_AIR_CEILING", "mineagen.reflex.airCeiling", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		new Switch("travel.retraceFightThrough", "MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH", "mineagen.travel.retraceFightThrough", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
-		new Switch("travel.cutBamboo", "MINEAGEN_TRAVEL_CUT_BAMBOO", "mineagen.travel.cutBamboo", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
+		new Switch("travel.cutBamboo", "MINEAGEN_TRAVEL_CUT_BAMBOO", "mineagen.travel.cutBamboo", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		new Switch("travel.handPassage", "MINEAGEN_TRAVEL_HAND_PASSAGE", "mineagen.travel.handPassage", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		new Switch("search.heardLava", "MINEAGEN_SEARCH_HEARD_LAVA", "mineagen.search.heardLava", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
 		new Switch("dig.heardLavaOpen", "MINEAGEN_DIG_HEARD_LAVA_OPEN", "mineagen.dig.heardLavaOpen", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
-		new Switch("reflex.lavaCutStep", "MINEAGEN_REFLEX_LAVA_CUT_STEP", "mineagen.reflex.lavaCutStep", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on")
+		new Switch("pool.sharedMemory", "MINEAGEN_POOL_SHARED_MEMORY", "mineagen.pool.sharedMemory", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
+		new Switch("reflex.lavaCutStep", "MINEAGEN_REFLEX_LAVA_CUT_STEP", "mineagen.reflex.lavaCutStep", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
+		new Switch("body.junkRoom", "MINEAGEN_JUNK_ROOM", "mineagen.body.junkRoom", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("travel.digNearBelow", "MINEAGEN_TRAVEL_DIG_NEAR_BELOW", "mineagen.travel.digNearBelow", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("travel.toolBeforeOre", "MINEAGEN_TRAVEL_TOOL_BEFORE_ORE", "mineagen.travel.toolBeforeOre", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);
 
 	private static final Map<String, Switch> BY_NAME = byName();

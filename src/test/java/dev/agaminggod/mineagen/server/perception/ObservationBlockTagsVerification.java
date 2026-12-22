@@ -4,6 +4,7 @@ import static dev.agaminggod.mineagen.verification.Verify.check;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.server.bridge.BridgeEnvelopeCodec;
 import java.util.List;
 
 /** Block tags listed once per type must give every row back exactly the tags it carried. */
@@ -49,8 +50,9 @@ public final class ObservationBlockTagsVerification {
 		check(empty.size() == 0, "an observation without block rows gains nothing");
 
 		JsonObject oversize = observation.deepCopy();
-		ServerObservationWireBudget.Fitted fitted = ServerObservationWireBudget.fit(oversize, candidate -> !hasAnyTags(candidate));
-		check(!fitted.observation().has(ObservationBlockTags.FIELD) && fitted.reductions().contains("candidateTags"),
+		ServerObservationWireBudget.Fitted fitted = ServerObservationWireBudget.fit(oversize,
+				BridgeEnvelopeCodec::jsonElementUtf8Bytes, BridgeEnvelopeCodec.jsonElementUtf8Bytes(oversize) - 1);
+		check(!hasAnyTags(fitted.takeObservation()) && fitted.reductions().contains("candidateTags"),
 				"the wire budget drops the dictionary together with the tags it would otherwise keep");
 		return 9;
 	}

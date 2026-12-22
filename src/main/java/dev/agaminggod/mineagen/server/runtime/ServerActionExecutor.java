@@ -17,6 +17,7 @@ import dev.agaminggod.mineagen.server.conversation.ConversationAudience;
 import dev.agaminggod.mineagen.server.conversation.ServerAgentConversationRouter;
 import dev.agaminggod.mineagen.server.runtime.controller.HazardEntry;
 import dev.agaminggod.mineagen.server.runtime.controller.HazardExits;
+import dev.agaminggod.mineagen.server.runtime.controller.KillDropCollector;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerController;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerFightController;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerFleeController;
@@ -831,7 +832,7 @@ public final class ServerActionExecutor {
        arguments.has("minHealth") ? (float)number(arguments,"minHealth") : null,
        (body, cell) -> protection.mayModifyBlock(body,body.level(),cell),
        toY -> {
-        JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
+        JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "keep", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
         return digController(shaft);
        },GameClock.nowMs()).resumeWith(arguments.toString())
        // Off (the default): retrace legs keep no fight settings and stop for any hostile.
@@ -863,7 +864,8 @@ public final class ServerActionExecutor {
 						: dev.agaminggod.mineagen.server.runtime.controller.VeinPlan.DEFAULT_MAX_BLOCKS;
 				yield ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerVeinController(
 						at, maxBlocks, integer(arguments, "timeoutMs"), GameClock.nowMs(), (body, cell, timeoutMs) -> veinBreak(request, body, cell, timeoutMs))
-						.collectsDrops(protection::mayTakeEntity));
+						.collectsDrops(protection::mayTakeEntity)
+						.makingRoom(KillDropCollector.junkRoom() ? protection::mayDropItem : null, KillDropCollector.kept(arguments)));
 			}
 			case BUILD_SHELTER -> ActiveAction.controller(request, player, shelterController(request, arguments));
 			case BUILD -> ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController(
@@ -874,7 +876,7 @@ public final class ServerActionExecutor {
 					BlockPos.containing(number(arguments, "x"), number(arguments, "y"), number(arguments, "z")),
 					nullableString(arguments, "axis"), arguments.has("frame") && bool(arguments, "frame"), arguments.has("resume") && bool(arguments, "resume"),
 					arguments.has("count") ? integer(arguments, "count") : 4, integer(arguments, "timeoutMs"), GameClock.nowMs(),
-					(body, cell) -> protection.mayModifyBlock(body, body.level(), cell)));
+					(body, cell) -> protection.mayModifyBlock(body, body.level(), cell)).opensWith(buildEnvironment(request)::uncover));
 			// Model-chosen rest: a bed when one can be had, else walls or a roofed hole, until morning.
 			case REST -> ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerRestController(
 					integer(arguments, "timeoutMs"), GameClock.nowMs(), restEnvironment(request)));
@@ -1048,10 +1050,11 @@ public final class ServerActionExecutor {
 					if (!"ITEM_ALREADY_PICKED_UP".equals(unavailable.code())) throw unavailable;
 					yield ActiveAction.controller(request, player, collectedPickup(unavailable.getMessage()));
 				}
-				requireResult(advancedInteractions.validatePickUp(player, item));
+				requireResult(advancedInteractions.validatePickUp(player, item, KillDropCollector.kept(arguments)));
 				yield ActiveAction.controller(request, player,
 						(arguments.has("timeoutMs") ? new ServerItemPickupController(player, item, GameClock.nowMs(), integer(arguments, "timeoutMs"))
-								: new ServerItemPickupController(player, item, GameClock.nowMs())).keepsKnockbackMargin());
+								: new ServerItemPickupController(player, item, GameClock.nowMs())).keepsKnockbackMargin()
+								.makingRoom(KillDropCollector.junkRoom() ? protection::mayDropItem : null, KillDropCollector.kept(arguments)));
 			}
 			case DROP_ITEM -> ActiveAction.immediate(request, player, () -> requireResult(
 					advancedInteractions.drop(player, integer(arguments, "slot"), integer(arguments, "count"))
@@ -2210,7 +2213,7 @@ public final class ServerActionExecutor {
 			}
 		};
 		try {
-			return new ServerDigController(ServerDigController.Pattern.parse(nullableString(arguments, "pattern")), y, x, z,
+			var dig = new ServerDigController(ServerDigController.Pattern.parse(nullableString(arguments, "pattern")), y, x, z,
 					heading == null ? null : Direction.byName(heading),
 					arguments.has("maxBlocks") ? integer(arguments, "maxBlocks") : 1024,
 					arguments.has("timeoutMs") ? integer(arguments, "timeoutMs") : 600_000L, GameClock.nowMs(), environment,
@@ -2222,6 +2225,7 @@ public final class ServerActionExecutor {
 							arguments.has("discard") ? java.util.stream.StreamSupport.stream(arguments.getAsJsonArray("discard").spliterator(), false).map(value -> value.getAsString()).toList() : java.util.List.of())
 					.acceptUnseenBelow(arguments.has("throughCaves") && arguments.get("throughCaves").getAsJsonPrimitive().isBoolean() && bool(arguments, "throughCaves"))
 					.inferDirection(nullableString(arguments, "pattern") == null);
+			return arguments.has("discard") || !KillDropCollector.junkRoom() ? dig : dig.ownRoomRule(KillDropCollector.kept(arguments));
 		} catch (IllegalArgumentException invalid) {
 			throw new AgentDomainException("INVALID_DIG_GOAL", invalid.getMessage());
 		}

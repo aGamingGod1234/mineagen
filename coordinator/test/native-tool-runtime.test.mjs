@@ -1088,7 +1088,6 @@ test('bridge disconnect keeps recovery memory until the agent is removed', async
 		world: { dimension: 'minecraft:overworld' },
 	});
 	assert.ok(decorated.recovery.alreadyHave.includes('minecraft:iron_pickaxe'));
-	assert.equal(decorated.recovery.doNotRedo, undefined);
 	await runtime.dispose('agent-a', 'agent_removed');
 	const forgotten = runtime.decorateObservation(current, {
 		player: { x: 1, y: 64, z: 1, dead: false },

@@ -1,10 +1,11 @@
 import test, { after, before, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { armTotals, formatSummary, mergeArms, parseCommands, plannedOf, repeatGroup, runQueue, splitWords, stageRoom, topUp } from '../../scripts/quality/lib/room-batch-core.mjs';
+import { interleaveCopies } from '../../scripts/quality/lib/room-card.mjs';
 import { runBatch, serverModsLine } from '../../scripts/quality/lib/room-batch-run.mjs';
 import { regionFiles, slimRoom } from '../../scripts/quality/lib/room-worlds.mjs';
 import { cutoffTime, nextClockTime, nextSlot, parseWindowsHosts, pastCutoff, portClashes, slotPortBase, windowsBatchDir, windowsPath, windowsPool } from '../../scripts/quality/lib/windows-pool.mjs';
@@ -224,6 +225,39 @@ function scriptedPool(out, play) {
 		async keepAlive() {}, async usage() { return {}; }, async destroy() {},
 	} };
 }
+
+test('a comparison stops playing a room once its answer is clear, and a mixed room plays every copy', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-settle-'));
+	try {
+		// steady passes on both arms, split passes on new only, mixed fails its second copy.
+		const passes = { steady: () => true, split: (_, arm) => arm === 'new', mixed: name => !name.endsWith('.c2') };
+		const { pool, jobs } = scriptedPool(out, (name, arm) => [{ ...row(name), pass: passes[name.split('.')[0]](name, arm) }]);
+		const rooms = interleaveCopies(parseCommands(['steady', 'split', 'mixed'].flatMap(name => [1, 2, 3, 4, 5, 6, 7, 8, 9].map(copy => `@${name}.c${copy} BUILD_ONLY=a ${LINE}`)).join('\n'), ['new', 'old']));
+		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, out, pollMs: 1, log: () => {}, settle: true });
+		const played = name => jobs.filter(job => job.room.startsWith(`${name}.`)).length;
+		assert.deepEqual([played('steady'), played('split'), played('mixed')], [3, 7, 9]);
+		assert.deepEqual(result.settled.map(group => [group.group, group.settled, group.copies, group.planned]), [['steady', 'same', 3, 9], ['split', 'different', 7, 9], ['mixed', null, 9, 9]]);
+		assert.equal(result.merged.new.summary.planned, 19, 'copies not played are no runs at all');
+		assert.match(result.text, /rooms that stopped early: 1 the same .* 1 different .* Played on: 1\. 8 copies not played/);
+		assert.match(result.text, /different: split \(new 7\/7 passed, 0 deaths; old 0\/7 passed, 0 deaths\)/);
+		await assert.rejects(runBatch({ batch: {}, rooms, arms: [], pool, vms: 1, out, valid: 3, settle: true }), /does not settle/);
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
+
+test('a copy that comes home while the batch is being stopped still opens its settled room again', async () => {
+	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-settle-stop-'));
+	try {
+		const stop = new AbortController(), { pool } = scriptedPool(out, (name, arm) => [{ ...row(name), deaths: name === 'a.c4' && arm === 'new' ? 1 : 0 }]);
+		const lines = [];
+		const late = { ...pool, async fetch(vm, name) {
+			if (name === 'a.c4') { while (!lines.some(line => line.startsWith('room a: same'))) await new Promise(done => setTimeout(done, 1)); stop.abort(); }
+			return pool.fetch(vm, name);
+		} };
+		const rooms = parseCommands(Array.from({ length: 10 }, (_, i) => `@a.c${i + 1} BUILD_ONLY=a ${LINE}`).join('\n'), ['new', 'old']);
+		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool: late, vms: 4, out, pollMs: 1, log: line => lines.push(line), signal: stop.signal, settle: true });
+		assert.deepEqual([result.settled[0].settled, result.settled[0].reopened, result.settled[0].counts.new.deaths], [null, true, 1]);
+	} finally { await rm(out, { recursive: true, force: true }); }
+});
 
 test('--valid N replays INVALID copies with both arms until each arm has N valid runs, and stops at 2N', async () => {
 	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-valid-'));
@@ -655,15 +689,24 @@ test('Windows PCs: the host list, one port range per arm from the slot base, slo
 	assert.notEqual(dir1, dir2, 'two concurrent batches with the same name get separate directories');
 });
 
-test('the room launch returns at once and leaves only the helper running, so ssh never waits out a room', { skip: process.platform === 'win32' }, async () => {
+test('the room launch returns at once and leaves only the helper running, so ssh never waits out a room', { skip: process.platform === 'win32', timeout: 60_000 }, async () => {
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'room-batch-launch-'));
 	try {
 		const helper = path.join(dir, 'helper.mjs');
-		await writeFile(helper, `import { writeFileSync } from 'node:fs'; setTimeout(() => writeFileSync(process.argv[2] + '.ran', 'yes'), 350);\n`);
+		// The helper plays its room until the test, back from the launch, says go. A launch that waited for the helper would
+		// never get to say it, so the helper gives up after 20 s and leaves that answer.
+		await writeFile(helper, `import { existsSync, renameSync, writeFileSync } from 'node:fs';
+const job = process.argv[2], began = Date.now();
+const timer = setInterval(() => {
+	const go = existsSync(job + '.go');
+	if (!go && Date.now() - began < 20_000) return;
+	clearInterval(timer);
+	writeFileSync(job + '.tmp', go ? 'yes' : 'the launch waited for the helper');
+	renameSync(job + '.tmp', job + '.ran');
+}, 20);\n`);
 		await mkdir(path.join(dir, 'out', 'r'), { recursive: true });
 		const script = launchScript({ outDir: path.join(dir, 'out', 'r'), code: dir, helper, jobFile: path.join(dir, 'job.json'), log: path.join(dir, 'job.log'), node: process.execPath });
 		const { spawn } = await import('node:child_process');
-		const began = Date.now();
 		// Like boat ssh: the call ends only when every holder of the output pipe has closed it.
 		const output = await new Promise((resolve, reject) => {
 			const child = spawn('bash', ['-c', script], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -673,10 +716,12 @@ test('the room launch returns at once and leaves only the helper running, so ssh
 			child.stdout.on('end', () => resolve(text));
 		});
 		assert.equal(output.trim(), 'started');
-		assert.ok(Date.now() - began < 300, `the launch held the output open for ${Date.now() - began} ms`);
-		const deadline = Date.now() + 10_000;
-		while (Date.now() < deadline) { try { await readFile(path.join(dir, 'job.json.ran')); break; } catch { await new Promise(done => setTimeout(done, 25)); } }
-		assert.equal(await readFile(path.join(dir, 'job.json.ran'), 'utf8'), 'yes', 'the helper kept running after the launch returned');
+		await writeFile(path.join(dir, 'job.json.go'), '');
+		// The helper answers within 20 s even when it is never told to go; past that it is not running at all.
+		let ran = null;
+		const until = Date.now() + 30_000;
+		while (ran === null && Date.now() < until) { ran = await readFile(path.join(dir, 'job.json.ran'), 'utf8').catch(() => null); if (ran === null) await new Promise(done => setTimeout(done, 25)); }
+		assert.equal(ran, 'yes', 'the launch returned while the helper was still running');
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -1432,9 +1477,20 @@ test('leases are exclusive across processes, the lease of a batch that died is b
 	try {
 		const lib = new URL('../../scripts/quality/lib/pool-leases.mjs', import.meta.url).href;
 		const racer = `const { leaseStore } = await import(${JSON.stringify(lib)}); const store = leaseStore({ dir: ${JSON.stringify(dir)} });
-console.log(JSON.stringify(await store.take(['m1', 'm2'], { batch: String(process.pid) }))); setTimeout(() => process.exit(0), 300);`;
-		const children = Array.from({ length: 6 }, () => spawn(process.execPath, ['--input-type=module', '-e', racer], { stdio: ['ignore', 'pipe', 'inherit'] }));
-		const taken = await Promise.all(children.map(child => new Promise(resolve => { let text = ''; child.stdout.on('data', chunk => { text += chunk; }); child.on('exit', () => resolve(JSON.parse(text.trim()))); })));
+process.stdout.write(JSON.stringify(await store.take(['m1', 'm2'], { batch: String(process.pid) })) + '\\n'); process.stdin.resume(); process.stdin.on('end', () => process.exit(0));`;
+		const children = Array.from({ length: 6 }, () => spawn(process.execPath, ['--input-type=module', '-e', racer], { stdio: ['pipe', 'pipe', 'inherit'] }));
+		// Every racer lives, holding what it took, until all six have answered: a racer that starts late must find a live
+		// holder's lease, not one its holder left behind.
+		const closed = children.map(child => new Promise(resolve => child.on('close', resolve)));
+		let taken;
+		try {
+			taken = await Promise.all(children.map((child, index) => new Promise((resolve, reject) => {
+				let text = '';
+				child.stdout.on('data', chunk => { text += chunk; if (text.endsWith('\n')) resolve(JSON.parse(text)); });
+				closed[index].then(code => reject(new Error(`a racer exited ${code} before it answered`)));
+			})));
+		} finally { for (const child of children) child.stdin.end(); }
+		await Promise.all(closed);
 		assert.deepEqual(taken.filter(Boolean).sort(), ['m1', 'm2'], 'each machine went to exactly one of six racing batches');
 		const store = leaseStore({ dir });
 		// Every racer has exited: their leases are stale and the next batch breaks them.
@@ -1448,6 +1504,22 @@ console.log(JSON.stringify(await store.take(['m1', 'm2'], { batch: String(proces
 		assert.equal(await leaseStore({ dir }).take(['m4']), 'm4');
 		store.stop();
 	} finally { await rm(dir, { recursive: true, force: true }); }
+});
+
+test('a lease file that cannot be read is in use, never free', { skip: process.platform === 'win32' || process.getuid?.() === 0 ? 'needs a file this user cannot read' : false }, async () => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'lease-unreadable-'));
+	const holder = leaseStore({ dir }), other = leaseStore({ dir });
+	try {
+		assert.equal(await holder.take(['m1']), 'm1');
+		const file = path.join(dir, 'leases', 'm1.json');
+		await chmod(file, 0o000);
+		assert.equal(await other.take(['m1']), null, 'no second batch takes the machine');
+		assert.equal(await other.clear('m1'), false, 'the lease stays');
+		assert.deepEqual((await other.list()).map(item => [item.name, item.stale]), [['m1', null]]);
+		assert.equal(await holder.verify('m1'), false, 'nobody acts on a lease they could not check');
+		await chmod(file, 0o600);
+		assert.equal(await holder.verify('m1'), true, 'the holder still has its machine');
+	} finally { holder.stop(); other.stop(); await rm(dir, { recursive: true, force: true }); }
 });
 
 test('machine starts are paced over every batch on the computer, a full minute is retried and a nearly full hour stops creation', { skip: process.platform === 'win32' }, async () => {

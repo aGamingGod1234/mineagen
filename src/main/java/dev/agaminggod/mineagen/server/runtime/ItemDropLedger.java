@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -19,7 +20,7 @@ public final class ItemDropLedger {
 	private static final Logger LOGGER = LoggerFactory.getLogger(ItemDropLedger.class);
 
 	public enum Cause {
-		/** dig_to making room for a block's drop with a full inventory. */
+		/** dig_to, mine_vein or pick_up_item making room for a drop with a full inventory. */
 		DIG,
 		/** The kill-drop collector making room for loot. */
 		KILL_DROP,
@@ -40,12 +41,12 @@ public final class ItemDropLedger {
 
 	/** {stacks thrown, units thrown, units picked up again} per cause, all bodies together. */
 	private static final Map<Cause, long[]> TOTALS = new EnumMap<>(Cause.class);
-	private static final LinkedHashMap<UUID, Cause> THROWN = new LinkedHashMap<>(16, 0.75F, false) {
+	private static final LinkedHashMap<UUID, Cause> THROWN = WorldMemory.perWorld(new LinkedHashMap<>(16, 0.75F, false) {
 		@Override
 		protected boolean removeEldestEntry(Map.Entry<UUID, Cause> eldest) {
 			return size() > REMEMBERED;
 		}
-	};
+	});
 
 	private ItemDropLedger() {
 	}

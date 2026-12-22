@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.server.runtime.ArmSwing;
 import carpet.script.utils.Tracer;
+import dev.agaminggod.mineagen.server.perception.PoolMemory;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.runtime.InventoryRoom;
@@ -19,6 +20,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -167,7 +169,8 @@ public final class ServerDigController implements ServerController {
 	private final String stopWhenSeen;
 	/** The first lava seen within {@link #LAVA_NEAR} blocks, how far and when (ms into the call). */
 	private BlockPos lavaFirst;
-	private BlockPos lavaAtStop;
+	/** The last lava source a stop named, and the last one this dig put a block into: that one is a pool no more. */
+	private BlockPos lavaAtStop, lavaPlugged;
 	private double lavaFirstDistance;
 	private long lavaFirstMs;
 	// The shaft's fall after the floor breaks: from where, a water clutch placed, and the landing.
@@ -201,9 +204,16 @@ public final class ServerDigController implements ServerController {
 	private boolean smallCaves;
 	private boolean sealFluids;
 	private Set<String> discard = Set.of();
+	/** No discard list came with the call: body.junkRoom's own rule, which keeps what the body or its order needs. */
+	private boolean ownRoomRule;
+	private Set<String> keep = Set.of();
 	/** Discard-listed drops left on the ground because the inventory was full, by kind. */
 	private final Map<String, Integer> leftOnGround = new LinkedHashMap<>();
 	private int roomStacks;
+	/** With body.junkRoom: kinds a stack is promised to until one lies in reach and it is thrown, and the drops it was thrown for. */
+	private final Set<String> roomOwed = new java.util.HashSet<>();
+	private final Set<java.util.UUID> roomMadeFor = new java.util.HashSet<>();
+	private int roomAgain;
 	static final int SMALL_CAVE_CELLS = 24;
 	private String sealingCode = "WATER_AHEAD";
 
@@ -215,6 +225,15 @@ public final class ServerDigController implements ServerController {
 		discard = junk.stream().map(id -> id.contains(":") ? id : "minecraft:" + id).collect(java.util.stream.Collectors.toUnmodifiableSet());
 		return this;
 	}
+
+	/** body.junkRoom without a discard list: plain stone stays on the ground or makes room, but never {@code keep}. */
+	public ServerDigController ownRoomRule(Set<String> keep) {
+		this.ownRoomRule = true;
+		this.keep = keep;
+		discard = KillDropCollector.JUNK;
+		return this;
+	}
+
 	public static boolean sealFluidsOption(com.google.gson.JsonObject arguments) {
 		return !arguments.has("sealFluids") || arguments.get("sealFluids").getAsBoolean();
 	}
@@ -405,6 +424,7 @@ public final class ServerDigController implements ServerController {
 			phaseTicks = 0;
 			phase = Phase.PASS_LOOK;
 		}
+		throwForDropInReach(player);
 		return switch (phase) {
 			case START -> plan(player);
 			case MINE -> mine(player);
@@ -424,13 +444,17 @@ public final class ServerDigController implements ServerController {
 	private TickResult sight(ServerPlayer player, long nowEpochMs) {
 		if (player.tickCount % 20 != 0) return null;
 		if ("minecraft:lava".equals(stopWhenSeen) && heardLavaEnabled()) steerTowardHeard(player);
-		if (lavaFirst == null || "minecraft:lava".equals(stopWhenSeen)) {
+		if (lavaFirst == null || PoolMemory.enabled() || "minecraft:lava".equals(stopWhenSeen)) {
 			BlockPos lava = ServerTravelController.sees(player, "minecraft:lava");
-			if (lava != null) noteLava(player, lava, nowEpochMs - startedAt);
+			if (lava != null) {
+				// Flow in front of a pool does not hide it from the memory.
+				if (PoolMemory.enabled()) PoolMemory.saw(player, player.level().getFluidState(lava).isSource() ? lava : ServerTravelController.seesLavaSource(player));
+				noteLava(player, lava, nowEpochMs - startedAt);
+			}
 			if (lava != null && "minecraft:lava".equals(stopWhenSeen)) {
 				// A lava search stops at a source a bucket can take, not at flowing lava.
 				BlockPos source = ServerTravelController.sees(player, "minecraft:lava", true);
-				if (source != null) return seen(player, source);
+				if (source != null) { PoolMemory.saw(player, source); return seen(player, source); }
 			}
 		}
 		if (stopWhenSeen != null && !"minecraft:lava".equals(stopWhenSeen)) {
@@ -552,7 +576,7 @@ public final class ServerDigController implements ServerController {
 		releaseInput();
 		return TickResult.succeeded("TARGET_SEEN", summary(player, stopWhenSeen + " seen at " + cell(at) + ", "
 				+ fmt(Math.sqrt(at.distToCenterSqr(player.getEyePosition()))) + " blocks away (dy" + signed(at.getY() - player.blockPosition().getY()) + ")"
-				+ ("minecraft:lava".equals(stopWhenSeen) ? lavaOptions(player) : "")));
+				+ ("minecraft:lava".equals(stopWhenSeen) ? lavaOptions(player, at) : "")));
 	}
 
 	@Override
@@ -1502,6 +1526,10 @@ public final class ServerDigController implements ServerController {
 			placed = placeRefusal == null;
 		}
 		if (!placed && ++placeAttempts < PLACE_ATTEMPTS) return TickResult.running(progress(player));
+		if (placed && placeAt.equals(lavaAtStop)) {
+			lavaPlugged = lavaAtStop;
+			lavaAtStop = null;
+		}
 		String what = shortId(placeItem) + " at " + cell(placeAt) + (placed || placeRefusal == null ? "" : " (" + placeRefusal + ")");
 		if (sealing) {
 			sealing = false;
@@ -1759,8 +1787,9 @@ public final class ServerDigController implements ServerController {
 
 	/** Lava in the shaft's wall flows into it: plugged with a carried block as a player would, then handed back. */
 	private TickResult lavaInWall(ServerPlayer player, BlockPos lava, BlockPos beside) {
-		lavaAtStop = lava.immutable();
-		String what = "Lava at " + cell(lava) + " in the wall of the shaft at " + cell(beside);
+		boolean source = player.level().getFluidState(lava).isSource();
+		if (source) lavaAtStop = lava.immutable();
+		String what = "Lava at " + cell(lava) + (source ? "" : " (flowing, not a pool)") + " in the wall of the shaft at " + cell(beside);
 		TickResult sealed = sealLava(player, lava, what);
 		if (sealed != null) return sealed;
 		String filler = filler(player);
@@ -2197,23 +2226,57 @@ public final class ServerDigController implements ServerController {
 		for (ItemStack drop : Block.getDrops(state, player.level(), cell, null, player, tool)) {
 			if (InventoryRoom.canTake(player, drop)) continue;
 			String dropId = itemId(drop);
+			// One slot takes the whole kind: a stack is already promised for it. Once thrown, a kind that fills up again is asked anew.
+			if (roomOwed.contains(dropId)) continue;
 			while (!InventoryRoom.canTake(player, drop)) {
-				int slot = roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), roomStacks);
+				int slot = ownRoomRule ? ownRoomFor(dropId, keep, inventoryIds(player), inventoryCounts(player), roomStacks + roomOwed.size())
+						: roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), roomStacks + roomOwed.size());
 				if (slot == LEAVE_DROP) { leftOnGround.merge(dropId, drop.getCount(), Integer::sum); break; }
 				if (slot == STOP_FULL) {
 					return stop(player, "INVENTORY_FULL", "Inventory is full; " + dropId + " from " + blockId(state) + " at " + cell(cell) + " would stay on the ground"
 							+ (discard.isEmpty() ? "" : roomStacks >= KillDropCollector.ROOM_STACKS ? " (" + roomStacks + " stacks already thrown this call)"
 									: " (" + KillDropCollector.KEEP_BLOCKS + " discard-listed blocks are kept for building)") + junkOptions(player));
 				}
-				ItemStack junk = player.getInventory().getItem(slot);
-				String label = shortId(itemId(junk)) + "*" + junk.getCount();
-				String refused = environment.discard(player, slot, junk.getCount());
+				// Thrown now, the stack lies in the tunnel ahead and is back in the bag before the drop is mined.
+				if (KillDropCollector.junkRoom()) { roomOwed.add(dropId); break; }
+				String refused = throwFor(player, slot, dropId);
 				if (refused != null) return stop(player, "INVENTORY_FULL", "Discard refused: " + refused + junkOptions(player));
 				roomStacks++;
-				if (notes.size() < 8) notes.add("Q-dropped " + label + " for " + shortId(dropId));
 			}
 		}
 		return null;
+	}
+
+	/** Q-drops the stack in {@code slot}; null when it went, else why not. */
+	private String throwFor(ServerPlayer player, int slot, String dropId) {
+		ItemStack junk = player.getInventory().getItem(slot);
+		String label = shortId(itemId(junk)) + "*" + junk.getCount();
+		String refused = environment.discard(player, slot, junk.getCount());
+		if (refused == null && notes.size() < 8) notes.add("Q-dropped " + label + " for " + shortId(dropId));
+		return refused;
+	}
+
+	/** Loose stone at the feet may take the slot first; it is thrown again at most this often a call. */
+	private static final int ROOM_AGAIN = 6;
+
+	/** As a player does: throws the junk when standing at the drop, which comes in at once while a thrown stack cannot for 2 s. */
+	private void throwForDropInReach(ServerPlayer player) {
+		if ((roomOwed.isEmpty() && roomMadeFor.isEmpty()) || player.getInventory().getFreeSlot() >= 0) return;
+		for (var item : player.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, player.getBoundingBox().inflate(1.0D, 0.5D, 1.0D),
+				item -> item.isAlive() && !item.hasPickUpDelay()
+						&& (roomOwed.contains(itemId(item.getItem())) || roomMadeFor.contains(item.getUUID())))) {
+			if (InventoryRoom.canTake(player, item.getItem())) continue;
+			String dropId = itemId(item.getItem());
+			boolean again = roomMadeFor.contains(item.getUUID());
+			if (again && ++roomAgain > ROOM_AGAIN) return;
+			int thrown = again ? 0 : roomStacks;
+			int slot = ownRoomRule ? ownRoomFor(dropId, keep, inventoryIds(player), inventoryCounts(player), thrown)
+					: roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), thrown);
+			if (slot < 0 || throwFor(player, slot, dropId) != null) continue;
+			if (roomMadeFor.add(item.getUUID())) roomStacks++;
+			roomOwed.remove(dropId);
+			return;
+		}
 	}
 
 	static final int LEAVE_DROP = -1;
@@ -2224,6 +2287,19 @@ public final class ServerDigController implements ServerController {
 		if (discard.contains(dropId)) return LEAVE_DROP;
 		if (thrown >= KillDropCollector.ROOM_STACKS) return STOP_FULL;
 		int slot = KillDropCollector.junkSlot(ids, counts, dropId, discard);
+		return slot < 0 ? STOP_FULL : slot;
+	}
+
+	/** Ground a tunnel cuts through that is worth no stack of stone. */
+	private static final Set<String> PLAIN_GROUND = Set.of("minecraft:netherrack", "minecraft:basalt", "minecraft:calcite", "minecraft:end_stone",
+			"minecraft:sandstone", "minecraft:red_sandstone");
+
+	/** {@link #roomFor} for body.junkRoom: stone the order collects or the body still needs is taken, or stops the dig as a full bag does. */
+	static int ownRoomFor(String dropId, Set<String> keep, String[] ids, int[] counts, int thrown) {
+		boolean wanted = keep.contains(dropId) || KillDropCollector.needed(dropId, ids, counts);
+		if (!wanted && (KillDropCollector.JUNK.contains(dropId) || PLAIN_GROUND.contains(dropId))) return LEAVE_DROP;
+		if (thrown >= KillDropCollector.ROOM_STACKS) return STOP_FULL;
+		int slot = KillDropCollector.junkSlot(ids, counts, dropId, KillDropCollector.junkBut(dropId, keep), KillDropCollector.JUNK, true);
 		return slot < 0 ? STOP_FULL : slot;
 	}
 
@@ -2283,16 +2359,41 @@ public final class ServerDigController implements ServerController {
 				+ "; choose discard:[item ids] in the next dig_to call to Q-drop only those stacks when full (default []), or drop_item {slot,count}";
 	}
 
-	private String lavaOptions(ServerPlayer player) {
-		BlockPos pool = ServerTravelController.sees(player, "minecraft:lava");
-		boolean current = pool != null;
-		if (pool == null) pool = lavaAtStop;
+	/** {@code found}: the lava a search stopped for, named before any other when it is a source. */
+	private String lavaOptions(ServerPlayer player, BlockPos found) {
+		BlockPos lava = found != null && player.level().getFluidState(found).isSource() ? found : ServerTravelController.sees(player, "minecraft:lava");
+		boolean source = lava != null && player.level().getFluidState(lava).isSource();
+		if (lava != null && !source) {
+			BlockPos beyond = ServerTravelController.seesLavaSource(player);
+			if (beyond != null) { lava = beyond; source = true; }
+		}
+		PoolMemory.saw(player, lava);
 		boolean held = player.getMainHandItem().is(Items.WATER_BUCKET) || player.getOffhandItem().is(Items.WATER_BUCKET);
 		boolean carried = bucketSlot(player) >= 0;
 		String bucket = held ? "water bucket held" : carried ? "water bucket carried in hotbar/offhand" : "no water bucket in hotbar/offhand";
-		if (pool == null) return "; " + bucket + "; pool coordinates not seen: the lava sound only gives direction/range; expose it safely before cast_obsidian";
-		return "; lava pool " + (current ? "seen at " : "last seen before plugging at ") + cell(pool) + "; " + bucket + "; cast_obsidian {x:" + pool.getX() + ",y:" + pool.getY()
+		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
+		return lavaTip(lava, source, lavaAtStop != null ? lavaAtStop : besidePlug(lavaPlugged, at -> seen.known(at.getX(), at.getY(), at.getZ())), bucket);
+	}
+
+	/** A source known right beside the one this dig plugged: the rest of its pool; null when none was seen. */
+	static BlockPos besidePlug(BlockPos plugged, Function<BlockPos, BlockState> known) {
+		if (plugged != null) for (Direction side : Direction.values()) {
+			BlockState state = known.apply(plugged.relative(side));
+			if (state != null && state.getFluidState().isSource() && state.getFluidState().getType().isSame(Fluids.LAVA)) return plugged.relative(side);
+		}
+		return null;
+	}
+
+	/**
+	 * What a lava stop tells the caller to do next. Only a source is a pool to cast at: {@code inView} is one when
+	 * {@code source}, else running lava a bucket cannot take; {@code sourceBefore} is a source seen earlier in this call.
+	 */
+	static String lavaTip(BlockPos inView, boolean source, BlockPos sourceBefore, String bucket) {
+		BlockPos pool = inView != null && source ? inView : sourceBefore;
+		if (pool != null) return "; lava pool " + (pool == inView ? "seen at " : "last seen before plugging at ") + cell(pool) + "; " + bucket + "; cast_obsidian {x:" + pool.getX() + ",y:" + pool.getY()
 				+ ",z:" + pool.getZ() + ",count:4,timeoutMs:300000} casts at this seen pool (needs water bucket and empty bucket; move into reach if needed)";
+		if (inView != null) return "; running lava seen at " + cell(inView) + ", not a pool: a bucket cannot take it, and no source to cast from is in view; " + bucket;
+		return "; " + bucket + "; pool coordinates not seen: the lava sound only gives direction/range; expose it safely before cast_obsidian";
 	}
 
 	/** Route digging's hotbar slot by {@link MiningTools#routeSlot}, swapped in from the main inventory when needed. */
@@ -2428,7 +2529,7 @@ public final class ServerDigController implements ServerController {
 	}
 
 	private TickResult stop(ServerPlayer player, String code, String why) {
-		if ("LAVA_AHEAD".equals(code) && !why.contains("cast_obsidian")) why += lavaOptions(player);
+		if ("LAVA_AHEAD".equals(code) && !why.contains("cast_obsidian")) why += lavaOptions(player, null);
 		// Let go of a crouch at an edge (leaning out to look or to place) and the body slides off it: step back first.
 		if (pendingCode == null && lease != null && player.onGround() && player.isShiftKeyDown()) {
 			BlockPos at = player.blockPosition();

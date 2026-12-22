@@ -1,6 +1,6 @@
 import { observationWorldId } from '../explore-frontier.mjs';
 import { getSwitch } from '../switches.mjs';
-import { eyePickupEnabled, usesItem, flightKeys, pickUpThrownEye, eyePickupLine, EYE_PICKUP_MS } from '../eye-pickup.mjs';
+import { usesItem, flightKeys, pickUpThrownEye, eyePickupLine, EYE_PICKUP_MS } from '../eye-pickup.mjs';
 import { eyesHeld } from '../find-eyes.mjs';
 import { bucketHotbarMove } from '../end-readiness.mjs';
 import { normalizeMinecraftToolCall } from '../native-minecraft-tools.mjs';
@@ -90,7 +90,7 @@ export class Habits {
 		return this.#settleOrder(stage, request, record, null);
 	}
 
-	/** eyes.pickup after an order that beforeOrder watched (its eyeThrow); returns the result, with eyePickup when it ran. */
+	/** The eye pickup after an order that beforeOrder watched (its eyeThrow); returns the result, with eyePickup when it ran. */
 	afterOrder(request, record, result, eyeThrow) {
 		return eyeThrow === null ? result : this.#eyePickupAfter(request, record, result, eyeThrow);
 	}
@@ -129,9 +129,9 @@ export class Habits {
 		return { request: next, turned, eyeThrow };
 	}
 
-	/** eyes.pickup: what an eye throw by the model's own act or sequence starts from (eyes held, flight receipts seen). */
+	/** What an eye throw by the model's own act or sequence starts from (eyes held, flight receipts seen). */
 	#eyeThrowBefore(request, record) {
-		if (!usesItem(request.tool) || !eyePickupEnabled()) return null;
+		if (!usesItem(request.tool)) return null;
 		const latest = this.#body.latest(record.agentId);
 		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
 		const eyesBefore = o ? eyesHeld(o) : 0;
@@ -139,7 +139,7 @@ export class Habits {
 	}
 
 	/**
-	 * eyes.pickup: after the model's own eye throw (find recovers its own), watch the eye and pick it up where it drops,
+	 * After the model's own eye throw (find recovers its own), watch the eye and pick it up where it drops,
 	 * inside a blocking run so danger stops it, capped at EYE_PICKUP_MS. The result gains eyePickup and a message line.
 	 */
 	async #eyePickupAfter(request, record, result, { eyesBefore, flightsBefore }) {

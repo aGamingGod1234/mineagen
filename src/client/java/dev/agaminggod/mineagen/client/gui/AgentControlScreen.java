@@ -35,7 +35,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.Set;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
@@ -523,13 +522,13 @@ public final class AgentControlScreen extends Screen {
 		int top = bodyTop();
 		addRosterFilters(layout.canvasLeft(), top, layout.canvasWidth());
 		if (layout.splitWorkspace()) {
-			addRosterGrid(overviewRosterBounds(layout, filtersVisible), AgentRosterGrid.Mode.FOCUS_ONLY);
+			addRosterGrid(overviewRosterBounds(layout, filtersVisible));
 			addOverviewActions(layout.contextLeft(), top, layout.contextWidth());
 			addOverviewFooter();
 		} else {
 			int shown = rosterState.page(1).totalFiltered();
 			overviewNow = overviewNowBounds(layout, filtersVisible, shown);
-			addRosterGrid(overviewRosterBounds(layout, filtersVisible, shown), AgentRosterGrid.Mode.FOCUS_ONLY);
+			addRosterGrid(overviewRosterBounds(layout, filtersVisible, shown));
 			addCompactOverviewActions(layout.contentLeft(), layout.footerY(), layout.contentWidth());
 		}
 	}
@@ -1203,21 +1202,6 @@ public final class AgentControlScreen extends Screen {
 		}
 	}
 
-	/** Complete and total steps of the live plan; {0, 0} with no plan. */
-	static int[] planProgress(com.google.gson.JsonObject view) {
-		if (view == null || !view.has("plan") || !view.get("plan").isJsonObject()) return new int[] {0, 0};
-		com.google.gson.JsonObject plan = view.getAsJsonObject("plan");
-		if (!plan.has("steps") || !plan.get("steps").isJsonArray()) return new int[] {0, 0};
-		int done = 0, total = 0;
-		for (var element : plan.getAsJsonArray("steps")) {
-			if (!element.isJsonObject()) continue;
-			total++;
-			var status = element.getAsJsonObject().get("status");
-			if (status != null && status.isJsonPrimitive() && "complete".equals(status.getAsString())) done++;
-		}
-		return new int[] {done, total};
-	}
-
 	private void renderRail(GuiGraphicsExtractor graphics, Board current) {
 		Rail rail = current.rail();
 		int left = rail.left(), width = rail.width();
@@ -1329,7 +1313,7 @@ public final class AgentControlScreen extends Screen {
 				value -> applyRosterFilter(new AgentRosterFilter(rosterFilter.query(), rosterFilter.provider(), value))));
 	}
 
-	private void addRosterGrid(AgentControlLayout.Bounds region, AgentRosterGrid.Mode mode) {
+	private void addRosterGrid(AgentControlLayout.Bounds region) {
 		if (snapshot == null || region.width() < 24 || region.height() < 24) return;
 		AgentRosterPage probe = rosterState.page(1);
 		AgentRosterGridLayout gridLayout;
@@ -1340,14 +1324,10 @@ public final class AgentControlScreen extends Screen {
 			return;
 		}
 		AgentRosterPage rosterPage = rosterState.page(Math.max(1, gridLayout.pageSize()));
-		Set<String> selected = mode == AgentRosterGrid.Mode.MULTI_SELECT
-				? rosterState.selectedIds() : Set.of();
 		rosterGrid = new AgentRosterGrid(
 				font,
 				rosterPage,
 				gridLayout,
-				selected,
-				mode,
 				id -> id.equals(rosterState.focusedId()),
 				id -> rosterVisuals.get(id),
 				new AgentRosterGrid.Actions() {
@@ -1360,25 +1340,7 @@ public final class AgentControlScreen extends Screen {
 					@Override
 					public void open(String id) {
 						selectAgent(id);
-						if (mode == AgentRosterGrid.Mode.FOCUS_ONLY) show(Page.MANAGE);
-					}
-
-					@Override
-					public void toggle(String id) {
-						rosterState.toggle(id);
-						rebuildWidgets();
-					}
-
-					@Override
-					public void selectRangeTo(String id) {
-						rosterState.selectRangeTo(id);
-						rebuildWidgets();
-					}
-
-					@Override
-					public void selectAll() {
-						rosterState.selectAll();
-						rebuildWidgets();
+						show(Page.MANAGE);
 					}
 
 					@Override

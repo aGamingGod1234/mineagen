@@ -80,7 +80,7 @@ flowchart TB
 | Reflexes and System 1 | Mod: `server/runtime/reflex/`, `server/perception/ThreatPerception.java`. Coordinator: `reflexes.mjs`, `wake-filter.mjs`, `observation-facts.mjs` | The one danger sense (which mob matters at what range, low health, low food). Fast answers: leave lava, retreat, eat, cover. Habits a player runs without thinking. Noticing: ore on the way, a search going nowhere | Pause the body, move it, then give it back. Wake the model when it cannot answer alone | End an order for good, or change the plan |
 | Coordinator | `coordinator/src/dynamic-main.mjs`, `native-tool-runtime.mjs`, `wake-input.mjs`, the provider services | Plumbing: when the model wakes, what it is shown, which tools it has, turning a tool call into body work, sessions and retries | Call every layer through its interface | Make a game decision. Cancel the body's order because its own call or the model's call failed |
 | System 2 | The model, through the provider CLI | The plan. Starting, replacing, resuming and ending orders | Call any tool | (It is the only layer that may end its own order for good) |
-| Memory and plan | `task-memory-store.mjs`, `live-task-view.mjs`, `fact-ledger.mjs`, `model-notebook.mjs` | What must survive a turn, a session refresh and a death: the goal, the plan, and any order that was stopped before it finished | Be read by the coordinator when it builds a wake | Decide anything |
+| Memory and plan | `task-memory-store.mjs`, `live-task-view.mjs`, `model-notebook.mjs` | What must survive a turn, a session refresh and a death: the goal, the plan, and any order that was stopped before it finished | Be read by the coordinator when it builds a wake | Decide anything |
 
 **The rule for orders.** Only System 2 ends its own order for good. When the body or a reflex stops an order, the order is kept, and the model is told and offered it back.
 
@@ -303,7 +303,6 @@ Memory is its own layer, kept per agent under the coordinator's workspace. It le
 | Notebook | `model-notebook.mjs`, `notebook-action-journal.mjs` | The model's own notes, kept apart from server receipts, saved as a checksummed log |
 | Task memory | `task-memory-store.mjs` | Places, routes, progress, lessons, deaths and trails, through the `taskMemory` tool |
 | Observed memory | `observed-memory-store.mjs` | Where things were seen, in 8-block cells |
-| Facts | `fact-ledger.mjs` | Revisioned facts about each agent |
 | Chat | `conversation-memory.mjs` | Chat history, and which messages wake the agent |
 | Experience | `experience-runtime.mjs`, `experience-lessons.mjs`, `experience-store.mjs` | **Flag-gated: `MINEAGEN_EXPERIENCE=lessons`**, off by default. Lessons from death and failure reviews, as rule ids with fixed-vocabulary slots, kept per player profile outside the checkout and carried into later games on other seeds |
 
@@ -317,7 +316,6 @@ Memory is its own layer, kept per agent under the coordinator's workspace. It le
 |---|---|---|
 | Decision log | `decision-log.mjs` | **Flag-gated: `ARENA_DECISION_LOG`**, on unless set to `0`. Records each decision and links it to its action. Budget per bot: `ARENA_DECISION_LOG_FILE_MB`, `_ROLLS`, `_SESSIONS`, `_QUEUE` (default 4 MiB, 2 rolls, 4 sessions, 64 queued rows; long runs and checkpoint games get 16 MiB and 7 rolls). Writes `session_start`, `rotated`, `gap` and `coverage` rows naming every pruned, rotated-away or dropped row |
 | Strict spend | `strict-spend-runtime.mjs` | **Flag-gated: `ARENA_STRICT_SPEND_GATE=1`**, off by default. Sends every Claude call through a local spend gateway, for benchmarks |
-| Control protocol | `dynamic-config.mjs`, `dynamic-main.mjs` | Config `codex.controlProtocol`: `native_tools` by default, or `arena_script` |
 | Voice | `voice/`, `voice-worker.mjs` | Optional speech: text to speech and transcription providers in `voice/`, and the voice supervisor and speech worker in `voice-worker.mjs` |
 | Decision eval | `decision-eval/` | Replays recorded moments through the real model without running the tool calls |
 

@@ -18,7 +18,7 @@ test('preserves bounded requested versus effective execution evidence without fi
 		appendFile: async (_path, text) => privateRows.push(JSON.parse(text)), publicSink: (row) => publicRows.push(row),
 	});
 	const executionSettings = createExecutionSettings({ provider: 'kimi', model: 'kimi-code/k3', reasoningEffort: 'xhigh', serviceTier: 'priority' }, {
-		transport: 'acp', controlProtocol: 'arena_script', effective: { model: 'kimi-for-coding', thinkingMode: 'on' },
+		transport: 'acp', controlProtocol: 'native_tools', effective: { model: 'kimi-for-coding', thinkingMode: 'on' },
 		evidence: { model: 'provider_reported', reasoningEffort: 'process_environment', serviceTier: 'not_supported' },
 		limitations: ['effort_not_reported_by_provider'],
 	});

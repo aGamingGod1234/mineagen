@@ -34,7 +34,6 @@ public final class ConsoleTheme {
 	public static final int PRIMARY_HOVER = 0xFFFFFFFF;
 	public static final int PRIMARY_INK = 0xFF131416;
 	public static final int ROSTER_FOCUS = 0xFFCDD0D4;
-	public static final int ROSTER_SELECTED_SURFACE = 0xFF263129;
 	public static final int ROSTER_UNAVAILABLE_SURFACE = 0xFF17181B;
 
 	public static int stateColor(dev.agaminggod.mineagen.control.AgentControlPresentation.StateTone tone) {
@@ -54,8 +53,6 @@ public final class ConsoleTheme {
 	public static final int CLAUDE = 0xFFD97757;
 	/** Boat is where agents run, not a model: its pill, machine block and sign-in row share this blue. */
 	public static final int BOAT = 0xFF8EC5FF;
-	// Slightly lighter Claude orange so roster text clears 4.5:1 on the selected surface.
-	public static final int ROSTER_CLAUDE = 0xFFE08A6D;
 
 	private ConsoleTheme() {
 	}
@@ -72,14 +69,6 @@ public final class ConsoleTheme {
 			case "codex" -> CODEX;
 			case "claude" -> CLAUDE;
 			default -> TEXT;
-		};
-	}
-
-	public static int rosterProviderColor(String provider) {
-		if (provider == null) return TEXT;
-		return switch (provider.toLowerCase(Locale.ROOT)) {
-			case "claude" -> ROSTER_CLAUDE;
-			default -> providerColor(provider);
 		};
 	}
 

@@ -25,7 +25,6 @@ class EmptyPlanner {
 			}),
 		};
 	}
-	async requestPlan() { throw new Error('empty-roster smoke must not plan'); }
 	async interrupt() {}
 	async remove() {}
 }

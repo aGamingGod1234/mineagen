@@ -21,11 +21,6 @@ public final class SwimPlanning {
 	private SwimPlanning() {
 	}
 
-	/** In water a player holds jump to rise and stay afloat; at a shore it also climbs out (vanilla water step). */
-	public static boolean holdJump(boolean inWater) {
-		return inWater;
-	}
-
 	/** Hold jump only off the ground in water or with the eyes under; in one-deep water it would only hop. */
 	public static boolean floatJump(boolean inWater, boolean onGround, boolean eyesInWater) {
 		return inWater && (!onGround || eyesInWater);
@@ -49,11 +44,6 @@ public final class SwimPlanning {
 	/** Ticks without a hit or gained ground before TARGET_UNREACHABLE; only an agent that must swim gets longer. */
 	public static int unreachableTicks(boolean agentSwimming, int landTicks) {
 		return agentSwimming ? Math.max(landTicks, WATER_UNREACHABLE_TICKS) : landTicks;
-	}
-
-	/** Whether the eyes are submerged; this fact alone never starts a surfacing action. */
-	public static boolean needsSurfacing(boolean inWater, boolean eyesInWater) {
-		return inWater && eyesInWater;
 	}
 
 	/** Conservative swim speed for breath budgeting (rising measures about 3.5 blocks/s). */
@@ -136,11 +126,6 @@ public final class SwimPlanning {
 		return search.result();
 	}
 
-	/** Enough breath to swim the distance to the surface at a conservative speed (fail fast otherwise). */
-	public static boolean surfacingFeasible(int air, double distance) {
-		return airSecondsLeft(air) >= distance / SURFACING_BLOCKS_PER_SECOND;
-	}
-
 	/** Breath budgeting keeps three seconds in reserve for ordinary dives; an authored breathable target can use it. */
 	public static final int AIR_RESERVE_TICKS = 60;
 
@@ -172,11 +157,6 @@ public final class SwimPlanning {
 	/** Seconds of breath left before drowning damage starts (Respiration only makes it last longer). */
 	public static double airSecondsLeft(int air) {
 		return Math.max(0, air) / (double) AIR_TICKS_PER_SECOND;
-	}
-
-	/** The breathable cell's floor is the lowest acceptable eye height, not a target: a higher body keeps its height. */
-	public static double surfacingEyeY(int openY, double eyeY) {
-		return Math.max(openY, eyeY);
 	}
 
 	/** Highest ledge above the water's top a swimmer climbs onto (measured: 0.875 climbs, 0.9375 never does). */

@@ -1,12 +1,13 @@
 package dev.agaminggod.mineagen.server.bridge;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.Map;
 import java.util.Optional;
 import java.util.WeakHashMap;
 import net.minecraft.server.MinecraftServer;
 
 public final class CoordinatorStatusStore {
-	private static final Map<MinecraftServer, CoordinatorStatusSnapshot> STATUS = new WeakHashMap<>();
+	private static final Map<MinecraftServer, CoordinatorStatusSnapshot> STATUS = WorldMemory.perWorld(new WeakHashMap<>());
 
 	private CoordinatorStatusStore() {
 	}

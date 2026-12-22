@@ -44,11 +44,11 @@ public final class ObservationPageVerification {
 		}
 		original.add("blocks", blocks);
 		original.add("coverage", ObservationPage.coverage(original));
-		JsonObject reduced = ServerObservationWireBudget.fit(original, value -> value.toString().length() <= 650).observation();
+		JsonObject reduced = ServerObservationWireBudget.fit(original, value -> value.toString().length(), 650).takeObservation();
 		JsonObject section = reduced.getAsJsonObject("coverage").getAsJsonObject("sections").getAsJsonObject("blocks");
 		check(section.get("returned").getAsInt() == reduced.getAsJsonArray("blocks").size(), "wire coverage matches delivered candidates");
 		check(section.get("returned").getAsInt() + section.get("omittedByWire").getAsInt() == 8, "wire omissions retain original count");
-		JsonObject twice = ServerObservationWireBudget.fit(reduced, value -> value.toString().length() <= 510).observation();
+		JsonObject twice = ServerObservationWireBudget.fit(reduced, value -> value.toString().length(), 510).takeObservation();
 		JsonObject twiceSection = twice.getAsJsonObject("coverage").getAsJsonObject("sections").getAsJsonObject("blocks");
 		check(twiceSection.get("returned").getAsInt() + twiceSection.get("omittedByWire").getAsInt() == 8, "repeated envelope fitting preserves omission total");
 		return 35;

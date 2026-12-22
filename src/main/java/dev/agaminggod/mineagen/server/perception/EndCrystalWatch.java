@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -43,7 +44,7 @@ public final class EndCrystalWatch {
 		final Map<UUID, Gone> gone = new LinkedHashMap<>();
 	}
 
-	private static final Map<ServerLevel, State> STATES = new WeakHashMap<>();
+	private static final Map<ServerLevel, State> STATES = WorldMemory.perWorld(new WeakHashMap<>());
 
 	private EndCrystalWatch() { }
 

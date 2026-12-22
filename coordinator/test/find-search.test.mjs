@@ -1557,9 +1557,7 @@ test('batch 1 r5 seeds 3 and 6: the walk off water under a lava dig goes where t
 	assert.equal(await run([]), 0, 'no look ground: away from the water named, as before');
 });
 
-test('batch 1 r5 seed 3: a lava dig near water met under an earlier dig down takes the stair, not the 1-wide shaft it cannot climb out of when it floods', async (t) => {
-	process.env.MINEAGEN_LAVA_STAIRS = 'on';
-	t.after(() => { delete process.env.MINEAGEN_LAVA_STAIRS; });
+test('batch 1 r5 seed 3: a lava dig near water met under an earlier dig down takes the stair, not the 1-wide shaft it cannot climb out of when it floods', async () => {
 	const start = sample({ player: { x: 249.5, y: 67, z: -217.5, yaw: 0, health: 20, skyOpen: true },
 		inventory: { items: [{ itemId: 'minecraft:water_bucket', count: 1 }, { itemId: 'minecraft:iron_pickaxe', count: 1 }] } });
 	const run = async (wetSpots) => {
@@ -1571,31 +1569,8 @@ test('batch 1 r5 seed 3: a lava dig near water met under an earlier dig down tak
 	};
 	// Two wet spots from the search before, 30 blocks west: the same aquifer region.
 	assert.equal(await run([{ x: 219, y: 65, z: -219, why: 'water under a dig down' }, { x: 219, y: 65, z: -209, why: 'water under a dig down' }]), 'steep_down');
-	assert.equal(await run([{ x: 100, y: 65, z: -219, why: 'water under a dig down' }]), 'steep_down', 'a lava find digs stairs, water met or not');
-	assert.equal(await run([]), 'steep_down', 'no water met: stairs, not the bucket shaft');
-	// Stairs off (the default): the bucket shaft.
-	delete process.env.MINEAGEN_LAVA_STAIRS;
-	try {
-		assert.equal(await run([{ x: 100, y: 65, z: -219, why: 'water under a dig down' }]), 'shaft', 'stairs off: water met far off says nothing of the ground here');
-		assert.equal(await run([]), 'shaft', 'stairs off: no water met, the bucket shaft as before');
-	} finally { process.env.MINEAGEN_LAVA_STAIRS = 'on'; }
-});
-
-test('lava-gate-1 and -8: a lava find from spawn digs stairs down, never the 1-wide shaft that flooded or dropped it into a mob cave', async (t) => {
-	process.env.MINEAGEN_LAVA_STAIRS = 'on';
-	t.after(() => { delete process.env.MINEAGEN_LAVA_STAIRS; });
-	const start = sample({ player: { x: 16.5, y: 70, z: -47.5, yaw: 0, health: 20, skyOpen: true },
-		inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }, { itemId: 'minecraft:water_bucket', count: 1 }, { itemId: 'minecraft:cobblestone', count: 16 }] } });
-	const body = fakeBody({ start, frontier: { candidates: [], coverage: { headings: {} } },
-		acts: { dig_to: [{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:lava seen at 20,-54,-40, 6 blocks away' } }] } });
-	await searchFor({ block: 'minecraft:lava' }, body);
-	const digs = body.calls.filter((call) => call.actionType === 'dig_to').map((call) => call.args.pattern);
-	assert.deepEqual(digs, ['steep_down']);
-	// An ore find keeps the bucket shaft.
-	const ore = fakeBody({ start, frontier: { candidates: [], coverage: { headings: {} } },
-		acts: { dig_to: [{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:iron_ore seen at 20,16,-40, 4 blocks away' } }] } });
-	await searchFor({ block: 'minecraft:iron_ore' }, ore);
-	assert.equal(ore.calls.find((call) => call.actionType === 'dig_to')?.args.pattern, 'shaft');
+	assert.equal(await run([{ x: 100, y: 65, z: -219, why: 'water under a dig down' }]), 'shaft', 'water met far off says nothing of the ground here');
+	assert.equal(await run([]), 'shaft', 'no water met: the bucket shaft');
 });
 
 test('batches 1-2: a lava shaft starts with the water bucket in the hotbar, so the dig cuts one column, not two', async () => {
@@ -1824,170 +1799,6 @@ test('lava-gate-1: afloat at the bottom of its own shaft open to the sky, the la
 	assert.equal(result.reasonCode, 'FIND_SEEN', result.message);
 });
 
-// Cave first is opt-in (MINEAGEN_CAVE_FIRST=on); the tests from here on run with it on, except the switch test, which sets it itself.
-const caveFirstBefore = process.env.MINEAGEN_CAVE_FIRST;
-test('cave first tests run with the switch on', () => { process.env.MINEAGEN_CAVE_FIRST = 'on'; });
-test.after(() => { if (caveFirstBefore === undefined) delete process.env.MINEAGEN_CAVE_FIRST; else process.env.MINEAGEN_CAVE_FIRST = caveFirstBefore; });
-const DOWN = { move: (player, args) => ({ y: args.y }), result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:iron_ore seen at 3,20,9, 3 blocks away' } };
-const cave = (x, y, z) => ({ x, y, z, air: 60 });
-
-test('cave first: a cave in the first look, below and within reach, is walked into with build off before any dig', async () => {
-	const body = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } },
-		looks: [{ survey: { caves: [cave(20, 50, 0)] } }, { survey: { veins: [{ blockId: 'minecraft:iron_ore', x: 24, y: 46, z: 2, visible: 3 }] } }],
-		acts: { travel_to: [{ move: () => ({ x: 20.5, y: 50, z: 0.5 }), result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } }], dig_to: [DOWN] } });
-	const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
-	assert.equal(result.reasonCode, 'FIND_SEEN', result.message);
-	assert.match(result.message, /walked into 1 of 1 cave\(s\) before digging/);
-	const walk = body.calls.find((call) => call.actionType === 'travel_to').args;
-	assert.deepEqual([walk.x, walk.y, walk.z, walk.build], [20.5, 50, 0.5, false]);
-	assert.equal(body.calls.some((call) => call.actionType === 'dig_to'), false, 'seen from inside the cave: no dig at all');
-});
-
-test('cave first: a cave with no walking way in is marked and left, and the dig down runs from where the body stands', async () => {
-	const missed = [];
-	const body = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } }, looks: [{ survey: { caves: [cave(20, 50, 0)] } }],
-		acts: { travel_to: [{ ms: 3_000, result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'No seen standing spot ahead gets closer, and build is false' } }], dig_to: [DOWN] } });
-	body.missPlace = (place, why) => missed.push({ ...place, why });
-	const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
-	assert.equal(result.reasonCode, 'FIND_SEEN', result.message);
-	assert.deepEqual(body.calls.filter((call) => call.actionType).map((call) => call.actionType), ['travel_to', 'dig_to']);
-	assert.equal(body.calls[1].args.build, false);
-	assert.deepEqual(missed.map((row) => [row.x, row.y, row.z, row.why]), [[20, 50, 0, 'no walking way into the cave']]);
-	assert.match(result.message, /walked into 0 of 1 cave\(s\) first, then dug/);
-});
-
-test('cave first: a remembered cave counts; the cave the body stands at, one above it, one far under the band and one with a mob near do not', async () => {
-	const known = { sightings: [{ kind: 'cave', what: 'cave', x: 0, y: 30, z: 30, air: 50 }] };
-	const body = fakeBody({ known, frontier: { candidates: [], coverage: { headings: {} } },
-		start: sample({ entities: [{ type: 'minecraft:zombie', hostile: true, x: 30, y: 60, z: 4, distance: 30 }] }),
-		looks: [{ survey: { caves: [cave(2, 68, 1), cave(10, 80, 0), cave(0, -20, 20), cave(30, 60, 0)] } }],
-		acts: { travel_to: [{ move: () => ({ x: 0.5, y: 30, z: 30.5 }), result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } }], dig_to: [DOWN] } });
-	const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
-	assert.equal(result.reasonCode, 'FIND_SEEN', result.message);
-	const walks = body.calls.filter((call) => call.actionType === 'travel_to').map((call) => [call.args.x, call.args.y, call.args.z]);
-	assert.deepEqual(walks, [[0.5, 30, 30.5]], 'only the remembered cave');
-	assert.match(result.message, /walked into 1 of 1 cave\(s\) first, down to y30, then dug/);
-});
-
-test('cave first: at most two walks, and a mob met on a walk ends the walking', async () => {
-	const walks = (body) => body.calls.filter((call) => call.actionType === 'travel_to').length;
-	const three = [cave(20, 50, 0), cave(-20, 50, 0), cave(0, 50, 20)];
-	const arrive = (x, z) => ({ move: () => ({ x, y: 50, z }), result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } });
-	const all = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } }, looks: [{ survey: { caves: three } }, { survey: {} }, { survey: {} }],
-		acts: { travel_to: [arrive(20.5, 0.5), arrive(-19.5, 0.5), arrive(0.5, 20.5)], dig_to: [DOWN] } });
-	assert.equal((await searchFor({ block: 'minecraft:iron_ore' }, all)).reasonCode, 'FIND_SEEN');
-	assert.equal(walks(all), 2);
-	const mob = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } }, looks: [{ survey: { caves: three } }],
-		acts: { travel_to: [{ result: { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', message: 'minecraft:zombie 1a2b 14 blocks away' } }], dig_to: [DOWN] } });
-	await searchFor({ block: 'minecraft:iron_ore' }, mob);
-	assert.equal(walks(mob), 1, 'no second cave walk after the mob');
-});
-
-test('cave first: the walk back to where the cave walks began that stops for damage hands back, it does not dig on', async () => {
-	const body = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } }, looks: [{ survey: { caves: [cave(20, 50, 0)] } }],
-		acts: { travel_to: [
-			// The walk into the cave gives up 9 blocks out, so the body walks back before digging.
-			{ move: () => ({ x: 9.5, z: 0.5 }), result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'No seen standing spot ahead gets closer, and build is false' } },
-			{ move: () => ({ health: 10 }), result: { state: 'FAILED', reasonCode: 'TRAVEL_DAMAGED', message: 'Stopped: lost 10 health on the way' } },
-		], dig_to: [DOWN] } });
-	const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
-	assert.equal(result.reasonCode, 'FIND_DANGER', result.message);
-	assert.equal(body.calls.some((call) => call.actionType === 'dig_to'), false, 'no dig after the damaged walk back');
-});
-
-test('cave first runs once, before the first dig: a cave the descent opened after a mob stop is not walked to', async () => {
-	const body = fakeBody({ start: sample({ inventory: { items: [{ itemId: 'minecraft:stone_sword', count: 1 }, { itemId: 'minecraft:cobblestone', count: 20 }] } }),
-		frontier: { candidates: [], coverage: { headings: {} } },
-		looks: [{ survey: {} }, { survey: { caves: [cave(10, 45, 0)] } }],
-		acts: {
-			dig_to: [
-				{ move: () => ({ y: 55 }), result: { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', message: 'Stopped: minecraft:skeleton 86ef at 0,45,-6, 10 blocks away. At 0,55,0; dug past caves at 10,45,0 (y45)' } },
-				{ result: { state: 'SUCCEEDED', reasonCode: 'DIG_LIMIT_REACHED', message: 'Mined the maxBlocks limit' } },
-				DOWN,
-			],
-			build_shelter: [{ result: { state: 'SUCCEEDED', reasonCode: 'SHELTER_BUILT' } }],
-		} });
-	const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
-	assert.equal(result.reasonCode, 'FIND_SEEN', result.message);
-	assert.equal(body.calls.some((call) => call.actionType === 'travel_to' && call.args.build === false), false);
-	assert.doesNotMatch(result.message, /cave\(s\)/);
-});
-
-test('cave first runs only with MINEAGEN_CAVE_FIRST=on, and never for lava', async () => {
-	const run = async (target) => {
-		const body = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } }, looks: [{ survey: { caves: [cave(20, 50, 0)] } }], acts: { dig_to: [DOWN] } });
-		await searchFor(target, body);
-		return body.calls.some((call) => call.actionType === 'travel_to' && call.args.build === false);
-	};
-	assert.equal(await run({ block: 'minecraft:lava' }), false);
-	delete process.env.MINEAGEN_CAVE_FIRST;
-	assert.equal(await run({ block: 'minecraft:iron_ore' }), false, 'off by default');
-	process.env.MINEAGEN_CAVE_FIRST = 'off';
-	assert.equal(await run({ block: 'minecraft:iron_ore' }), false);
-	process.env.MINEAGEN_CAVE_FIRST = 'on';
-	assert.equal(await run({ block: 'minecraft:iron_ore' }), true);
-	assert.equal(await run({ block: 'minecraft:lava' }), false);
-});
-
-test('cave first: a cave with water seen beside it is left alone, and a walk that ends in water walks back out and digs from dry ground', async () => {
-	const seenWet = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } },
-		looks: [{ survey: { caves: [cave(20, 50, 0)], blocks: [{ blockId: 'minecraft:water', x: 21, y: 49, z: 1 }] } }], acts: { dig_to: [DOWN] } });
-	assert.equal((await searchFor({ block: 'minecraft:iron_ore' }, seenWet)).reasonCode, 'FIND_SEEN');
-	assert.equal(seenWet.calls.some((call) => call.actionType === 'travel_to'), false, 'the flooded cave is not walked to');
-	const missed = [];
-	const swim = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } }, looks: [{ survey: { caves: [cave(20, 50, 0), cave(-20, 50, 0)] } }],
-		acts: { travel_to: [
-			{ move: () => ({ x: 18.5, y: 50, z: 0.5, inWater: true }), result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'Could not get out of the water in 30 s' } },
-			{ move: () => ({ x: 0.5, y: 70, z: 0.5, inWater: false }), result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } }],
-		dig_to: [DOWN] } });
-	swim.missPlace = (place, why) => missed.push({ ...place, why });
-	const result = await searchFor({ block: 'minecraft:iron_ore' }, swim);
-	assert.equal(result.reasonCode, 'FIND_SEEN', result.message);
-	const travels = swim.calls.filter((call) => call.actionType === 'travel_to').map((call) => [call.args.x, call.args.y, call.args.z, call.args.build]);
-	assert.deepEqual(travels, [[20.5, 50, 0.5, false], [0.5, 70, 0.5, false]], 'into the cave, then back to the start; no second cave');
-	assert.ok(missed.some((row) => row.why === 'flooded cave'));
-	assert.match(result.message, /1 flooded, walked back out/);
-	assert.equal(swim.calls.filter((call) => call.actionType === 'dig_to').length, 1);
-});
-
-test('cave first: no cave walk with a hostile within 24 blocks of the body (a search asked again after a mob stop)', async () => {
-	const body = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } },
-		start: sample({ entities: [{ type: 'minecraft:creeper', hostile: true, x: -10, y: 70, z: 10, distance: 14 }] }),
-		looks: [{ survey: { caves: [cave(20, 50, 0)] } }], acts: { dig_to: [DOWN] } });
-	await searchFor({ block: 'minecraft:iron_ore' }, body);
-	assert.equal(body.calls.some((call) => call.actionType === 'travel_to'), false);
-});
-
-test('cave first: a mob seen on any heading of the look rules out its cave; walks are time-capped; cave misses never hide ore', async () => {
-	const sweep = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } },
-		looks: [{ survey: { caves: [cave(30, 50, 0)] }, samples: [{ entities: [{ type: 'minecraft:skeleton', x: 31, y: 50, z: 2 }] }, { entities: [] }] }], acts: { dig_to: [DOWN] } });
-	await searchFor({ block: 'minecraft:iron_ore' }, sweep);
-	assert.equal(sweep.calls.some((call) => call.actionType === 'travel_to'), false, 'the skeleton beside it was seen on an earlier heading');
-	const missed = [];
-	const capped = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } }, looks: [{ survey: { caves: [cave(20, 50, 0)] } }],
-		acts: { travel_to: [{ result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'build is false' } }], dig_to: [DOWN] } });
-	capped.missPlace = (place, why) => missed.push({ ...place, why });
-	await searchFor({ block: 'minecraft:iron_ore' }, capped);
-	assert.equal(capped.calls.find((call) => call.actionType === 'travel_to').args.timeoutMs, 45_000);
-	assert.deepEqual(missed.map((row) => row.blockId), ['mineagen:cave'], 'a cave miss is typed, so ore and water searches ignore it');
-	const late = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } }, looks: [{ survey: { caves: [cave(20, 50, 0)] } }], acts: { dig_to: [DOWN] } });
-	await searchFor({ block: 'minecraft:iron_ore' }, late, { timeoutMs: 100_000 });
-	assert.equal(late.calls.some((call) => call.actionType === 'travel_to'), false, 'too little time left for a walk and a dig after it');
-});
-
-test('cave first: when no cave walk got in, the body walks back to where the walks began before it digs', async () => {
-	const body = fakeBody({ frontier: { candidates: [], coverage: { headings: {} } }, looks: [{ survey: { caves: [cave(-8, 56, -5)] } }],
-		acts: { travel_to: [
-			{ move: () => ({ x: -7.5, y: 63, z: -3.6 }), result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'No seen standing spot ahead gets closer, and build is false' } },
-			{ move: () => ({ x: 0.5, y: 70, z: 0.5 }), result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } }],
-		dig_to: [DOWN] } });
-	const result = await searchFor({ block: 'minecraft:iron_ore' }, body);
-	assert.equal(result.reasonCode, 'FIND_SEEN', result.message);
-	const order = body.calls.filter((call) => call.actionType).map((call) => `${call.actionType}${call.args.build === false ? ':walk' : ''}`);
-	assert.deepEqual(order, ['travel_to:walk', 'travel_to:walk', 'dig_to']);
-	assert.deepEqual([body.calls[2].args.x, body.calls[2].args.y, body.calls[2].args.z], [0.5, 70, 0.5]);
-});
-
 test('playtest 22 Nov: below the ore band, find walks back up its own route before cutting new stairs', async () => {
 	const deep = { x: 396.5, y: 11, z: -260.5, yaw: 0, health: 20, skyOpen: false };
 	const body = fakeBody({ start: sample({ player: deep }), frontier: { candidates: [], coverage: { headings: {} } },
@@ -2033,12 +1844,10 @@ test('review: a remembered ore the caller priced out is no known-place trip', as
 	assert.equal(await trips(true), 0, 'priced out: no trip');
 });
 
-test('lava-gate-3 kit: stairs only as far as the pickaxes also cover a shaft for the rest and the search at depth, then the bucket shaft', async (t) => {
-	process.env.MINEAGEN_LAVA_STAIRS = 'on';
-	t.after(() => { delete process.env.MINEAGEN_LAVA_STAIRS; });
+test('lava-gate-3 kit: with no water bucket, a stairs leg goes only as far as the pickaxes also cover the rest of the way down and the search at depth', async () => {
 	// An iron (250) and a stone (131) pickaxe, new: 377 uses past the 2 each dig keeps back.
 	const kit = [{ itemId: 'minecraft:iron_pickaxe', count: 1, maxDamage: 250, damage: 0 }, { itemId: 'minecraft:stone_pickaxe', count: 1, maxDamage: 131, damage: 0 },
-		{ itemId: 'minecraft:water_bucket', count: 1 }, { itemId: 'minecraft:cobblestone', count: 16 }];
+		{ itemId: 'minecraft:cobblestone', count: 16 }];
 	assert.equal(pickaxeUses({ inventory: { items: kit } }), 377);
 	assert.equal(pickaxeUses({ inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }] } }), Infinity, 'no wear reported: unknown');
 	assert.equal(stairBudget(377, 125), 2 * (377 - 125 - DESCENT_RESERVE));
@@ -2047,20 +1856,18 @@ test('lava-gate-3 kit: stairs only as far as the pickaxes also cover a shaft for
 	const body = fakeBody({ start, frontier: { candidates: [], coverage: { headings: {} } },
 		acts: { dig_to: [
 			// The stairs spend their budget (one use a block) and stop at the limit, about 46 blocks down.
-			{ move: () => ({ y: 25 }), then: { inventory: { items: [{ ...kit[0], damage: 184 }, kit[1], kit[2], kit[3]] } }, result: { state: 'SUCCEEDED', reasonCode: 'DIG_LIMIT_REACHED', message: 'Mined the maxBlocks limit' } },
+			{ move: () => ({ y: 25 }), then: { inventory: { items: [{ ...kit[0], damage: 184 }, kit[1], kit[2]] } }, result: { state: 'SUCCEEDED', reasonCode: 'DIG_LIMIT_REACHED', message: 'Mined the maxBlocks limit' } },
 			{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:lava seen at 4,-54,0, 4 blocks away' } }] } });
 	const result = await searchFor({ block: 'minecraft:lava' }, body);
 	assert.equal(result.reasonCode, 'FIND_SEEN', result.message);
 	const digs = body.calls.filter((call) => call.actionType === 'dig_to').map((call) => call.args);
-	assert.deepEqual(digs.map((args) => args.pattern), ['steep_down', 'shaft']);
+	assert.deepEqual(digs.map((args) => args.pattern), ['steep_down', 'steep_down']);
 	assert.ok(digs[0].maxBlocks <= stairBudget(377, 71 - findProfile({ block: 'minecraft:lava' }).depth), 'the stairs leg is capped at the budget');
 });
 
-test('lava-gate-6: after stairs stop for a mob in the cave below, the next descent stops at cave openings instead of crossing the cave', async (t) => {
-	process.env.MINEAGEN_LAVA_STAIRS = 'on';
-	t.after(() => { delete process.env.MINEAGEN_LAVA_STAIRS; });
+test('lava-gate-6: after stairs stop for a mob in the cave below, the next descent stops at cave openings instead of crossing the cave', async () => {
 	const start = sample({ player: { x: 0.5, y: 71, z: 0.5, yaw: 0, health: 20, skyOpen: true },
-		inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }, { itemId: 'minecraft:water_bucket', count: 1 }, { itemId: 'minecraft:stone_sword', count: 1 }] } });
+		inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }, { itemId: 'minecraft:stone_sword', count: 1 }] } });
 	const body = fakeBody({ start, frontier: { candidates: [], coverage: { headings: {} } },
 		acts: { dig_to: [
 			{ move: () => ({ y: -5 }), result: { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', message: 'Stopped: minecraft:zombie 95d3ca29-7f2f-401f-a6b2-bc81a81c1e25 at 3,-5,0, 3.3 blocks away. At 0,-5,0, steep_down heading south' } },
@@ -2078,26 +1885,9 @@ test('lava-gate-6: after stairs stop for a mob in the cave below, the next desce
 	assert.notEqual(digs.at(-1).heading, digs[0].heading, 'and goes down another way');
 });
 
-test('the default lava descent is the bucket shaft; MINEAGEN_LAVA_STAIRS=on digs stairs', async (t) => {
-	const start = sample({ player: { x: 16.5, y: 70, z: -47.5, yaw: 0, health: 20, skyOpen: true },
-		inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }, { itemId: 'minecraft:water_bucket', count: 1 }] } });
-	const first = async () => {
-		const body = fakeBody({ start, frontier: { candidates: [], coverage: { headings: {} } },
-			acts: { dig_to: [{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:lava seen at 20,-54,-40, 6 blocks away' } }] } });
-		await searchFor({ block: 'minecraft:lava' }, body);
-		return body.calls.find((call) => call.actionType === 'dig_to').args.pattern;
-	};
-	assert.equal(await first(), 'shaft');
-	process.env.MINEAGEN_LAVA_STAIRS = 'on';
-	t.after(() => { delete process.env.MINEAGEN_LAVA_STAIRS; });
-	assert.equal(await first(), 'steep_down');
-});
-
-test('stairs into a mob cave: when neither the flee nor the walk back up gets away, the danger goes back, no dig from the same spot', async (t) => {
-	process.env.MINEAGEN_LAVA_STAIRS = 'on';
-	t.after(() => { delete process.env.MINEAGEN_LAVA_STAIRS; });
+test('stairs into a mob cave: when neither the flee nor the walk back up gets away, the danger goes back, no dig from the same spot', async () => {
 	const start = sample({ player: { x: 0.5, y: 71, z: 0.5, yaw: 0, health: 20, skyOpen: true },
-		inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }, { itemId: 'minecraft:water_bucket', count: 1 }, { itemId: 'minecraft:stone_sword', count: 1 }] } });
+		inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }, { itemId: 'minecraft:stone_sword', count: 1 }] } });
 	const body = fakeBody({ start, frontier: { candidates: [], coverage: { headings: {} } },
 		acts: {
 			dig_to: [{ move: () => ({ y: -5 }), result: { state: 'FAILED', reasonCode: 'HOSTILE_NEAR', message: 'Stopped: minecraft:zombie 95d3ca29-7f2f-401f-a6b2-bc81a81c1e25 at 3,-5,0, 3.3 blocks away. At 0,-5,0, steep_down heading south' } },

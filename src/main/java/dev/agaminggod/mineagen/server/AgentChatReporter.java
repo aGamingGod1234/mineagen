@@ -19,7 +19,7 @@ public final class AgentChatReporter {
 	public static final Set<String> NOTICE_SEVERITIES = Set.of("error", "warning", "info");
 	public static final int MAX_NOTICE_LENGTH = 2_048;
 	private static final Logger LOGGER = LoggerFactory.getLogger(AgentChatReporter.class);
-	private static final java.util.Map<MinecraftServer, AgentFeedPolicy> FEEDS = java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+	private static final java.util.Map<MinecraftServer, AgentFeedPolicy> FEEDS = WorldMemory.perWorld(java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>()));
 
 	private static AgentFeedPolicy feed(AgentManager manager) { return feed(manager.server()); }
 
@@ -33,11 +33,6 @@ public final class AgentChatReporter {
 		if (server.isSameThread()) return false;
 		server.execute(task);
 		return true;
-	}
-
-	static void release(MinecraftServer server) {
-		if (defer(server, () -> release(server))) return;
-		FEEDS.remove(server);
 	}
 
 	/** Feed sends pass through the same packet hook, so exclude them from vanilla overlay protection. */

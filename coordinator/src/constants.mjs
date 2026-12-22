@@ -93,6 +93,11 @@ export const ACTION_FIELDS = Object.freeze({
 	respawn: Object.freeze([]),
 });
 
+// Fields the coordinator adds to its own legs. Nothing the AI reads names them.
+// keep: the stone and dirt an obtain order is collecting, which the body must not throw or leave.
+const KEEP = Object.freeze(['keep']);
+export const OWN_ACTION_FIELDS = Object.freeze({ dig_to: KEEP, travel_to: KEEP, mine_vein: KEEP, pick_up_item: KEEP });
+
 export const OPTIONAL_ACTION_FIELDS = Object.freeze({
 	move_to: Object.freeze(['sprint']),
 	// Either x and z (y optional) or yaw and distance; the action validation checks which.

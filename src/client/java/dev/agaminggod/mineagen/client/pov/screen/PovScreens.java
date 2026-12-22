@@ -393,6 +393,11 @@ public final class PovScreens {
 		if (screen != null && dev.agaminggod.mineagen.client.compat.McClientCompat.screen(client) == screen) dev.agaminggod.mineagen.client.compat.McClientCompat.setScreen(client, null);
 	}
 
+	/** The mirror player holds the client's copy of the world it was made in. */
+	public static void forgetWorld() {
+		ownProxy = null;
+	}
+
 	private static void clearMirror() {
 		mirrorScreen = null;
 		mirrorMenu = null;

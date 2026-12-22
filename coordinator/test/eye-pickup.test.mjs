@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { usesItem, flightKeys, eyePickupEnabled, eyePickupLine } from '../src/eye-pickup.mjs';
+import { usesItem, flightKeys, eyePickupLine } from '../src/eye-pickup.mjs';
 import { pickUpThrownEye } from './helpers/checked-body.mjs';
 
 const EYE = 'minecraft:ender_eye';
@@ -36,12 +36,6 @@ function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hos
 		},
 	};
 }
-
-test('eyes.pickup is on unless MINEAGEN_EYES_PICKUP=off', () => {
-	assert.equal(eyePickupEnabled({}), true);
-	assert.equal(eyePickupEnabled({ MINEAGEN_EYES_PICKUP: 'on' }), true);
-	assert.equal(eyePickupEnabled({ MINEAGEN_EYES_PICKUP: 'off' }), false);
-});
 
 test('only an act or sequence with a use_item step may throw', () => {
 	assert.equal(usesItem({ kind: 'action', actionType: 'use_item' }), true);

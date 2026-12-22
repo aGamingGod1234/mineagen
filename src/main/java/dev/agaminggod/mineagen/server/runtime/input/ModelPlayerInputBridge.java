@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.input;
 
 import carpet.patches.EntityPlayerMPFake;
 import dev.agaminggod.mineagen.agent.AgentId;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard;
 import java.lang.ref.WeakReference;
 import java.util.Map;
@@ -13,7 +14,7 @@ import net.minecraft.world.entity.vehicle.boat.AbstractBoat;
 
 /** Runs the client-only input mechanics for a currently leased fake player's authored frame. */
 public final class ModelPlayerInputBridge {
-	private static final Map<ServerPlayer, Binding> BINDINGS = new WeakHashMap<>();
+	private static final Map<ServerPlayer, Binding> BINDINGS = WorldMemory.perWorld(new WeakHashMap<>());
 	private ModelPlayerInputBridge() { }
 
 	static synchronized void bind(ServerPlayer player, AgentId agentId, AgentInputState state) {

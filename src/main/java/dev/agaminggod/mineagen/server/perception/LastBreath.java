@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -18,7 +19,7 @@ public final class LastBreath {
 	static final int MAX_TRAIL = 64;
 	/** One tick's move between eye cells (a diagonal swim changes all three); more is a teleport, not a swim. */
 	static final int MAX_STEP = 3;
-	private static final Map<UUID, LastBreath> PLAYERS = new HashMap<>();
+	private static final Map<UUID, LastBreath> PLAYERS = WorldMemory.perWorld(new HashMap<>());
 	private final List<BlockPos> trail = new ArrayList<>();
 	private BlockPos previousBreath;
 	private String dimension;
@@ -30,7 +31,6 @@ public final class LastBreath {
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents.END_SERVER_TICK.register(server -> {
 			for (ServerPlayer player : server.getPlayerList().getPlayers()) PLAYERS.computeIfAbsent(player.getUUID(), id -> new LastBreath()).observe(player);
 		});
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> PLAYERS.clear());
 	}
 
 	/** Eye cells from the eye's cell back to where it last breathed (that cell last); empty when in air or unknown. */

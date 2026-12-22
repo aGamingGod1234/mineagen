@@ -317,7 +317,8 @@ const LINE_CAPS = {
 	// 5_323: a goal sent before its plan (goal.startBeforePlan): the calls and the switch; the rest is goal-early-start.mjs.
 	'coordinator/src/dynamic-main.mjs': 5_323,
 	// order ledger hooks (#481): one-line calls for a step's begin, call, end, cancel and dispose.
-	'coordinator/src/native-tool-runtime.mjs': 4_513,
+	// 4_561: a newer order takes over (orders.newerTakesOver): stopping the old order and holding a wake for the new one; the rule is newer-order.mjs.
+	'coordinator/src/native-tool-runtime.mjs': 4_561,
 };
 
 test('the coordinator plumbing files do not grow', () => {

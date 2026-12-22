@@ -1117,7 +1117,6 @@ function compactRecoveryForEvent(recovery) {
 		...(recovery.lastDeath === undefined ? {} : { lastDeath: recovery.lastDeath }),
 		...(Array.isArray(recovery.lastLostInventory) ? { lastLostInventory: recovery.lastLostInventory.slice(0, 16) } : {}),
 		...(Array.isArray(recovery.alreadyHave) ? { alreadyHave: recovery.alreadyHave.slice(-32) } : {}),
-		...(Array.isArray(recovery.doNotRedo) ? { doNotRedo: recovery.doNotRedo.slice(0, 24) } : {}),
 		...(typeof recovery.facts === 'string' ? { facts: recovery.facts } : {}),
 	};
 }

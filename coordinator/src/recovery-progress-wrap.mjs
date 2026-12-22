@@ -94,8 +94,6 @@ export function hasDurableObservationFacts(observation) {
 		|| observation.world !== undefined;
 }
 
-export function doNotRedoFor() { return []; }
-
 function ingestObservation(record, observation) {
 	// Body lifecycle clocks are kept per world (and producer epoch); see lifecycleFor.
 	const clock = bodyClock(observation);
@@ -221,8 +219,7 @@ function deriveRecovery(record, observation) {
 			.map((item) => ({ kind: 'placed', ...withoutClock(item), remembered: true })),
 	]);
 	const alreadyHave = uniqueIds(alreadyHaveFacts.map((entry) => entry.itemId ?? entry.blockId));
-	const doNotRedo = doNotRedoFor(alreadyHave);
-	if (lastDeath === null && alreadyHave.length === 0 && lastLostInventory.length === 0 && doNotRedo.length === 0) return null;
+	if (lastDeath === null && alreadyHave.length === 0 && lastLostInventory.length === 0) return null;
 	const dropTicking = lastDeath !== null && record?.lastDeath === lastDeath ? dropTickingView(record, observation) : null;
 	return Object.freeze({
 		...(lastDeath === null ? {} : { lastDeath }),
@@ -230,7 +227,6 @@ function deriveRecovery(record, observation) {
 		...(lastLostInventory.length === 0 ? {} : { lastLostInventory: lastLostInventory.map(cloneItem) }),
 		alreadyHave,
 		alreadyHaveFacts,
-		doNotRedo,
 	});
 }
 

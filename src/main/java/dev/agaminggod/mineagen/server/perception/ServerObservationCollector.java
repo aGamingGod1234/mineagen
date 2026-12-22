@@ -9,6 +9,7 @@ import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.AgentManager;
 import dev.agaminggod.mineagen.server.ObservedWorldIdentity;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.runtime.BlockPlacementAttemptPolicy;
 import dev.agaminggod.mineagen.server.runtime.ServerActionExecutor;
 import dev.agaminggod.mineagen.server.runtime.ServerActionRequest;
@@ -124,7 +125,7 @@ public final class ServerObservationCollector {
 	private final ProjectilePerception projectiles = new ProjectilePerception();
 	private final SurvivalPerception survival = new SurvivalPerception(perceivedHarm);
 	private final Map<AgentId, InventorySnapshot> lastInventories = new HashMap<>();
-	private static final IdentityHashMap<Holder<?>, List<String>> TAG_VALUES = new IdentityHashMap<>();
+	private static final IdentityHashMap<Holder<?>, List<String>> TAG_VALUES = WorldMemory.perWorld(new IdentityHashMap<>());
 
 	public ServerObservationCollector(AgentManager manager, ServerActionExecutor actionExecutor) {
 		this.manager = Objects.requireNonNull(manager, "manager must not be null");
@@ -1780,24 +1781,7 @@ public final class ServerObservationCollector {
 		return level.getGameTime();
 	}
 
-	/** Re-reads cached spatial candidates so mutation cannot leave stale block IDs or air entries. */
-	static List<BlockObservationOrdering.Candidate> refreshCurrentBlockCandidates(
-			List<BlockObservationOrdering.Candidate> candidates,
-			BlockPos center,
-			Function<BlockPos, BlockState> stateAt
-	) {
-		Objects.requireNonNull(candidates, "candidates must not be null");
-		Objects.requireNonNull(center, "center must not be null");
-		Objects.requireNonNull(stateAt, "stateAt must not be null");
-		ArrayList<BlockObservationOrdering.Candidate> current = new ArrayList<>(candidates.size());
-		for (BlockObservationOrdering.Candidate candidate : candidates) {
-			BlockObservationOrdering.Candidate refreshed = refreshCurrentBlockCandidate(candidate, center, stateAt);
-			if (refreshed != null) current.add(refreshed);
-		}
-		return List.copyOf(current);
-	}
-
-	private static BlockObservationOrdering.Candidate refreshCurrentBlockCandidate(
+	static BlockObservationOrdering.Candidate refreshCurrentBlockCandidate(
 			BlockObservationOrdering.Candidate candidate,
 			BlockPos center,
 			Function<BlockPos, BlockState> stateAt

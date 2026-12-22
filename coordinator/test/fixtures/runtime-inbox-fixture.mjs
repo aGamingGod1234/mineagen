@@ -60,7 +60,6 @@ async function fixture(handlers={}) {
     return capture('steer',{...request,input});
   }
   const planner={
-    async requestPlan(){throw new Error('ArenaScript planning is outside this native probe');},
     beginReconcile(records,options){ const result=registry.reconcile(records,options); return {registry:result,complete:Promise.resolve({registry:result,providers:{valid:result.records,invalid:[],catalog:{models:[]}}})}; },
     async requestNativeTurn(request){ const call=capture('start',request); activeTurns.add(request.agentId); try { await handlers.start?.(call,calls,request); call.accepted=true; return {toolCalls:handlers.toolCalls ?? 1}; } finally { activeTurns.delete(request.agentId); } },
     async steerNativeTurn(request){ if(!activeTurns.has(request.agentId)) throw Object.assign(new Error('native turn ended'),{code:'TURN_NOT_ACTIVE'}); const call=await captureSteer(request); await handlers.steer?.(call,calls); call.accepted=true; return {}; },

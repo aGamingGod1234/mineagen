@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.runtime.input;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.Map;
 import java.util.Optional;
 import java.util.WeakHashMap;
@@ -13,7 +14,7 @@ import org.slf4j.LoggerFactory;
 
 public final class AgentInputRuntime {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AgentInputRuntime.class);
-	private static final Map<MinecraftServer, LeasedServerInputController> CONTROLLERS = new WeakHashMap<>();
+	private static final Map<MinecraftServer, LeasedServerInputController> CONTROLLERS = WorldMemory.perWorld(new WeakHashMap<>());
 
 	private AgentInputRuntime() {
 	}

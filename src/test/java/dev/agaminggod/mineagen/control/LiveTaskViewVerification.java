@@ -42,10 +42,7 @@ public final class LiveTaskViewVerification {
   var badWarning=decimals.deepCopy();badWarning.getAsJsonObject("roster").getAsJsonArray("accounts").get(0).getAsJsonObject().addProperty("warning","purple");reject(badWarning.toString());assertions++;
   var huge=decimals.deepCopy();var big=new JsonObject();big.addProperty("x",new java.math.BigDecimal("9007199254740993"));huge.add("usage",big);reject(huge.toString());assertions++;
   var decision=new JsonObject();decision.addProperty("goalRevision",1);decision.addProperty("action","walk_to {x:12,y:64,z:3}");decision.addProperty("purpose","Reach the river");decision.add("reasoning",com.google.gson.JsonNull.INSTANCE);
-  if(!LiveDecisionText.lines(null).getFirst().contains("Waiting"))throw new AssertionError("empty decision narration");assertions++;
-  if(!LiveDecisionText.lines(decision).equals(java.util.List.of("Action: walk_to {x:12,y:64,z:3}","Purpose: Reach the river")))throw new AssertionError("action-only fallback");assertions++;
   decision.addProperty("reasoning","The river provides water for a bucket.");
-  if(!LiveDecisionText.lines(decision).getFirst().startsWith("Thinking:"))throw new AssertionError("visible summary");assertions++;
   var withDecision=root.deepCopy();withDecision.add("decision",decision);LiveTaskViewData.parse(withDecision.toString());assertions++;
   decision.addProperty("reasoning","x".repeat(321));reject(withDecision.toString());assertions++;
   return assertions;
