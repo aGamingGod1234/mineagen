@@ -190,9 +190,10 @@ export const SWITCHES = Object.freeze([
 		reason: 'A call that leaves the Overworld surface for the mine (dig or walk below y 48, an obtain of kit iron, obsidian or lava, a find for lava or ore) while the route still asks for the food minimum before going down runs that obtain instead (twice per life at most, with a stone pickaxe held); 6 of 7 fresh games of 27 Nov went down with 1-8 food and built the portal underground, where stock.portalGate is off; off leaves the minimum as route advice.',
 		readers: ['coordinator/src/system1/habits.mjs #descentStockGate (per call)'] }),
 	// coordinator/src/system1/habits.mjs #descentStockGate: per call.
-	entry({ name: 'stock.descentDayOnly', env: 'MINEAGEN_DESCENT_STOCK_DAY_ONLY', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
-		reason: 'From dusk to dawn, while night.cover keeps a lightly armoured body off open ground, stock.descentGate lets the descent go ahead and keeps its turns for daylight: the night hunt is refused as soon as it walks (22 night turns in 24 fresh games of 20-22 Dec: 19 ended within 8 s, none brought food). off turns descents into the food obtain at night too.',
-		readers: ['coordinator/src/system1/habits.mjs #descentStockGate (per call)'] }),
+	entry({ name: 'stock.descentDayOnly', env: 'MINEAGEN_DESCENT_STOCK_DAY_ONLY', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'From dusk to dawn, while night.cover keeps a lightly armoured body off open ground, stock.descentGate lets the descent go ahead and keeps its turns for daylight: the night hunt is refused as soon as it walks (22 night turns in 24 fresh games of 20-22 Dec: 19 ended within 8 s, none brought food). Off, descents are turned into the food obtain at night too.',
+		readers: ['coordinator/src/system1/habits.mjs #descentStockGate (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Off after the scripted night room of 22 Dec (bare bot, food bar 16, no food in the bag, 20 runs each way at 2 places): on, the dig began after 3 to 6 s in 20 of 20 against 21 to 29 s, but 3 of 20 runs were hurt (4 to 8 health, no deaths) against 0 of 20, all three by a skeleton at the same block of one cave the stairs cut into. With a food bar of 5 both ways are the same: the dig itself refuses. Default on once a night room at 5 or more other places shows no more hurt runs than off; else drop it.' } }),
 	// coordinator/src/skill-fits.mjs doorOn(environment): per call (routeLine, the PORTAL_LIT hint).
 	// coordinator/src/system1/habits.mjs #netherKitGate, #portalStockGate: per call.
 	// coordinator/src/minecraft-agent-workspace.mjs and goal-spec-translator.mjs: per workspace and per goal.

@@ -51,6 +51,15 @@ async function harness(t, { stock = () => STOCK, gate, observation = sample() } 
 	return { run, see, commands, traces, turned, digsDown, leases };
 }
 
+/** Sets variables for one test and puts the old values back after it; undefined clears one. */
+function setEnv(t, values) {
+	for (const [name, value] of Object.entries(values)) {
+		const before = process.env[name];
+		t.after(() => { if (before === undefined) delete process.env[name]; else process.env[name] = before; });
+		if (value === undefined) delete process.env[name]; else process.env[name] = value;
+	}
+}
+
 test('a dig down from the surface below the minimum runs the food obtain instead, and says so', async t => {
 	const h = await harness(t);
 	const result = await h.run(step('dig_to', { y: -55, heading: 'east' }));
@@ -100,7 +109,8 @@ test('two turns per life, then the bot goes down short; a met minimum, an attack
 	assert.equal(off.turned().length, 0);
 });
 
-test('at night the bot digs down as asked and keeps its food turns for daylight', async t => {
+test('with the day-only switch on, at night the bot digs down as asked and keeps its food turns for daylight', async t => {
+	setEnv(t, { MINEAGEN_DESCENT_STOCK_DAY_ONLY: 'on' });
 	const at = (dayTime, armor = 0) => { const o = sample(); return { ...o, world: { ...o.world, dayTime }, player: { ...o.player, armor } }; };
 	const h = await harness(t, { observation: at(14_000) });
 	for (let i = 0; i < 3; i++) await h.run(step('dig_to', { y: -55, heading: 'east' }));
@@ -121,16 +131,13 @@ test('at night the bot digs down as asked and keeps its food turns for daylight'
 });
 
 test('with the day-only switch or night.cover off, a night dig is turned as before', async t => {
-	for (const name of ['MINEAGEN_DESCENT_STOCK_DAY_ONLY', 'MINEAGEN_NIGHT_COVER']) {
-		const before = process.env[name];
-		process.env[name] = 'off';
-		try {
-			const o = sample();
-			const h = await harness(t, { observation: { ...o, world: { ...o.world, dayTime: 14_000 } } });
-			await h.run(step('dig_to', { y: -55 }));
-			assert.equal(h.turned().length, 1, name);
-			assert.equal(h.digsDown(), 0, name);
-		} finally { if (before === undefined) delete process.env[name]; else process.env[name] = before; }
+	for (const env of [{ MINEAGEN_DESCENT_STOCK_DAY_ONLY: undefined }, { MINEAGEN_DESCENT_STOCK_DAY_ONLY: 'on', MINEAGEN_NIGHT_COVER: 'off' }]) {
+		setEnv(t, env);
+		const o = sample();
+		const h = await harness(t, { observation: { ...o, world: { ...o.world, dayTime: 14_000 } } });
+		await h.run(step('dig_to', { y: -55 }));
+		assert.equal(h.turned().length, 1, JSON.stringify(env));
+		assert.equal(h.digsDown(), 0, JSON.stringify(env));
 	}
 });
 
