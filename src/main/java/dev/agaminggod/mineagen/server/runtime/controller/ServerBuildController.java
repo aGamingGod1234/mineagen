@@ -922,6 +922,8 @@ public final class ServerBuildController implements ServerController {
 			return walkTo(player, spot, now);
 		}
 		if (clears.isEmpty()) {
+			// A whole frame cast by cast_obsidian has no placements of its own: with the opening clear again, light it.
+			if (frameWhole) { phase = Phase.LIGHT; return running(); }
 			if (carving) {
 				// The rock left behind the dig and under it is judged from sight: look at each first.
 				if (!carveLooked) {
@@ -3416,6 +3418,7 @@ public final class ServerBuildController implements ServerController {
 			triedSpots.clear();
 			walks = lightWait = standRetries = 0;
 			frameWhole = true;
+			carving = clearThenCast = false;
 			phase = Phase.LIGHT;
 			return running();
 		}
