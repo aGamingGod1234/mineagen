@@ -1109,7 +1109,7 @@
 		]
 	},
 	{
-		"name": "bag-full-stone-vein",
+		"name": "bag-full-pickup-stone",
 		"seed": "5596758903284113703",
 		"time": 1000,
 		"monsters": false,
@@ -1149,8 +1149,9 @@
 			"kill @e[type=minecraft:item,distance=..40]",
 			"fill 288 2 -280 308 22 -252 minecraft:stone",
 			"fill 298 15 -262 298 16 -256 minecraft:air",
-			"fill 298 15 -264 298 16 -263 minecraft:andesite",
-			"tp Probe 298.5 15 -260.5 180 10"
+			"fill 298 15 -269 298 16 -262 minecraft:air",
+			"tp Probe 298.5 15 -260.5 180 10",
+			"summon minecraft:item 298.5 15.1 -267.5 {UUID:[I;17,18,19,20],Motion:[0d,0d,0d],PickupDelay:0s,Item:{id:\"minecraft:andesite\",count:8}}"
 		],
 		"after": {
 			"ms": 1500
@@ -1162,18 +1163,15 @@
 			{
 				"name": "act",
 				"arguments": {
-					"actionType": "mine_vein",
+					"actionType": "pick_up_item",
 					"arguments": {
-						"x": 298,
-						"y": 16,
-						"z": -263,
-						"maxBlocks": 8,
-						"timeoutMs": 60000
+						"targetSelector": "00000011-0000-0012-0000-001300000014",
+						"timeoutMs": 30000
 					}
 				}
 			}
 		],
-		"expectCode": "VEIN_MINED",
+		"expectCode": "ITEM_PICKED_UP",
 		"finalProbe": [
 			"clear Probe minecraft:andesite 0",
 			"clear Probe minecraft:stone_pickaxe 0",
@@ -1187,7 +1185,7 @@
 		"expectFinalProbe": [
 			{
 				"index": 0,
-				"match": "Found 4 matching"
+				"match": "Found 8 matching"
 			}
 		]
 	},
