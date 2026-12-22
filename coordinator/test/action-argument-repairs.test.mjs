@@ -26,19 +26,12 @@ test('the act path applies the dig_to repair before validation', () => {
 });
 
 test('small slips recorded games repeated run as the order they mean, with a note, and nothing else changes', () => {
-	const at = { x: 8.5, y: 10, z: -42.5 };
 	const step = (verb, target) => normalizeMinecraftToolCall('do_step', { verb, target, why: 'get there' });
 	const notes = tool => toolAdjustments(tool);
-	const close = step('travel_to', { ...at, tolerance: 0.5 });
-	assert.equal(close.arguments.tolerance, 1);
-	assert.match(notes(close)['target.tolerance'], /asked 0\.5/);
-	assert.equal(step('travel_to', { ...at, tolerance: 2.5 }).arguments.tolerance, 2.5, 'a legal tolerance is left alone');
-	for (const tolerance of [-1, 65, '0.5']) assert.throws(() => step('travel_to', { ...at, tolerance }), /tolerance/);
-
-	const back = step('travel_to', { ...at, retrace: true, fightThrough: true });
-	assert.equal(back.arguments.fightThrough, undefined);
-	assert.match(notes(back)['target.fightThrough'], /a retrace stops/);
-	assert.equal(step('travel_to', { ...at, fightThrough: true }).arguments.fightThrough, true, 'a plain trip still fights through');
+	// A closer stop than a walk can make, and fighting on a retrace, are asks the bot cannot meet: still refused, not weakened.
+	const at = { x: 8.5, y: 10, z: -42.5 };
+	assert.throws(() => step('travel_to', { ...at, tolerance: 0.5 }), /tolerance/);
+	assert.throws(() => step('travel_to', { ...at, retrace: true, fightThrough: true }), /fightThrough/);
 
 	const vein = step('mine', { x: 1, y: 20, z: 2 });
 	const named = step('mine', { x: 1, y: 20, z: 2, blockId: 'minecraft:iron_ore' });
@@ -52,11 +45,4 @@ test('small slips recorded games repeated run as the order they mean, with a not
 
 	assert.deepEqual(step('find', { blockId: 'minecraft:lava' }), step('find', { block: 'minecraft:lava' }));
 	assert.throws(() => step('find', { blockId: 'minecraft:lava', mob: 'pig' }), /blockId/, 'two targets are not guessed between');
-});
-
-test('with travel.retraceFightThrough on a retrace keeps fightThrough', () => {
-	const before = process.env.MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH;
-	process.env.MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH = 'on';
-	try { assert.equal(repairActionArguments('travel_to', { x: 1, y: 2, z: 3, retrace: true, fightThrough: true }).arguments.fightThrough, true); }
-	finally { if (before === undefined) delete process.env.MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH; else process.env.MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH = before; }
 });

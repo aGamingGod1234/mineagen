@@ -1,5 +1,4 @@
 import { MAX_DURATION_MS } from './constants.mjs';
-import { getSwitch } from './switches.mjs';
 
 const STAIRCASE_NAMES = new Set(['staircase', 'stairs', 'staircase_down', 'stair_down', 'stairs_downward']);
 // A staircase with no direction: dig_to with no pattern climbs when its y is above the feet, else goes down.
@@ -14,10 +13,7 @@ export function repairActionArguments(type, input) {
 	const extraMoveTimeout = type === 'move_to' && Number.isSafeInteger(input.timeoutMs) && input.timeoutMs >= 1 && input.timeoutMs <= MAX_DURATION_MS;
 	const staircaseName = type === 'dig_to' && typeof input.pattern === 'string' && STAIRCASE_NAMES.has(input.pattern.toLowerCase());
 	const yawHeading = type === 'dig_to' && typeof input.heading === 'number' && Number.isFinite(input.heading);
-	// travel_to stops within a block of its target at best, and a retrace never fights through unless its switch is on.
-	const closeTolerance = type === 'travel_to' && typeof input.tolerance === 'number' && input.tolerance >= 0 && input.tolerance < 1;
-	const retraceFight = type === 'travel_to' && input.retrace === true && input.fightThrough === true && !getSwitch('travel.retraceFightThrough').value;
-	if (!miningDefault && !extraMoveTimeout && !staircaseName && !yawHeading && !closeTolerance && !retraceFight) return { arguments: input };
+	if (!miningDefault && !extraMoveTimeout && !staircaseName && !yawHeading) return { arguments: input };
 	const args = Object.assign(Object.create(null), input), adjusted = {};
 	if (miningDefault) {
 		args.timeoutMs = 15_000;
@@ -37,14 +33,6 @@ export function repairActionArguments(type, input) {
 	if (yawHeading) {
 		args.heading = YAW_HEADINGS[((Math.round(input.heading / 90) % 4) + 4) % 4];
 		adjusted.heading = `${args.heading} (asked ${input.heading}, read as a yaw)`;
-	}
-	if (closeTolerance) {
-		args.tolerance = 1;
-		adjusted.tolerance = `1 (min for travel_to, asked ${input.tolerance}; navigate_to stops closer)`;
-	}
-	if (retraceFight) {
-		delete args.fightThrough;
-		adjusted.fightThrough = 'ignored: a retrace stops when a hostile comes near; fight it, then retrace again';
 	}
 	return { arguments: args, ...(Object.keys(adjusted).length ? { adjusted } : {}) };
 }
