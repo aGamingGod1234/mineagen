@@ -80,10 +80,6 @@ final class CombatBailout implements ServerController {
 		return finished = receipt(code, trigger, result);
 	}
 
-	static TickResult receipt(String trigger, TickResult retreat) {
-		return receipt("LOW_HEALTH_BAILOUT", trigger, retreat);
-	}
-
 	static TickResult receipt(String code, String trigger, TickResult retreat) {
 		// Escaping is not completing the requested kill/count. Preserve the bailout handoff code.
 		if (retreat.reasonCode().equals("AGENT_DEAD")) return retreat;

@@ -4,6 +4,7 @@ import test from 'node:test';
 
 import { bootTickRate, installTickRate, frozenFixtureSetup } from '../../scripts/quality/watch-replay.mjs';
 import { watchObservations } from '../../scripts/quality/lib/fixture-play.mjs';
+import { SAME_GAME_AT_60 } from '../../scripts/quality/lib/play-rate.mjs';
 
 // A fake server: records the commands a fixture sends and the tick rate it is left at.
 function server() {
@@ -214,12 +215,8 @@ test('unshownTickRate keeps a fixture that missed the A/B bar at 20 unless an A/
 	assert.equal(warnings.length, 1);
 });
 
-// The 21 Nov 20 vs 60 TPS A/B (10 runs a side, same jar): these fixtures played the same game at 60, so they take
+// The 21 Nov 20 vs 60 TPS A/B (10 runs a side, same jar): SAME_GAME_AT_60 played the same game at 60, so they take
 // FIXTURE_TICK_RATE. Every other converted fixture stays at 20 through unshownTickRate until an A/B shows it.
-const SHOWN_AT_60 = ['bed', 'bed-spawn', 'bow-crystal', 'build', 'caged-crystal', 'controller-contracts', 'cornered', 'crowd',
-	'defend', 'dig', 'drawn-bow', 'end-breath', 'enderman', 'end-survive', 'end-void', 'find', 'find-spot', 'fire', 'gather', 'gold-route',
-	'knockback-edge', 'nether-fight', 'nether-gather', 'portal-walkin', 'ranged-blaze', 'reflex-failspots', 'route-recovery', 'savepoints', 'shelter',
-	'shelter-forest', 'shelter-ranged', 'shelter-terrain', 'travel-resume', 'warped-pearl', 'water'];
 // Escape, iron-kit and barter-room (its model turns) use wall time for play. The other fixtures manage their own rates (see the README).
 const NEVER_RAISED = ['barter-odds', 'barter-room', 'escape', 'iron-kit', 'lag-clock', 'rest'];
 test('only fixtures the A/B showed at 60 TPS take FIXTURE_TICK_RATE; the rest stay at 20', async () => {
@@ -228,7 +225,7 @@ test('only fixtures the A/B showed at 60 TPS take FIXTURE_TICK_RATE; the rest st
 	const fixtures = (await readdir(dir)).filter((name) => /^test-.+-live\.mjs$/.test(name)).map((name) => name.slice(5, -9));
 	for (const fixture of fixtures) {
 		const source = await readFile(new URL(`test-${fixture}-live.mjs`, dir), 'utf8');
-		if (SHOWN_AT_60.includes(fixture)) {
+		if (SAME_GAME_AT_60.has(fixture)) {
 			assert.doesNotMatch(source, /unshownTickRate\(/, `${fixture} was shown at 60 TPS`);
 			assert.match(source, /fixtureTickRate\(\)|handRolledTickRate\(/, `${fixture} takes FIXTURE_TICK_RATE`);
 		} else if (NEVER_RAISED.includes(fixture)) {

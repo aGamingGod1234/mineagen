@@ -67,9 +67,6 @@ public final class HazardExits {
 
 	/** {@code up}: height from the body's level; {@code seenAgoS}: 0 when all is in view, else the oldest remembered cell's age. */
 	public record Exit(int x, int y, int z, String direction, double distance, int up, int lavaCells, int gaps, boolean unseen, int seenAgoS) {
-		public Exit(int x, int y, int z, String direction, double distance, int up, int lavaCells, int gaps, boolean unseen) {
-			this(x, y, z, direction, distance, up, lavaCells, gaps, unseen, 0);
-		}
 	}
 
 	record Path(int lavaCells, int gaps, boolean unseen) {
@@ -144,17 +141,6 @@ public final class HazardExits {
 
 	public static List<Exit> scan(ServerPlayer player) {
 		return scan(SeenHazardTerrain.of(player), player.position(), player.getYRot());
-	}
-
-	public static Cells cells(BlockGetter level) {
-		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
-		return (x, y, z) -> classify(level, cursor.set(x, y, z), level.getBlockState(cursor));
-	}
-
-	static Cell classify(BlockGetter level, BlockPos position, BlockState state) {
-		Cell hazard = hazard(state);
-		if (hazard != null) return hazard;
-		return state.getCollisionShape(level, position).isEmpty() ? Cell.OPEN : Cell.SOLID;
 	}
 
 	static Cell hazard(BlockState state) {

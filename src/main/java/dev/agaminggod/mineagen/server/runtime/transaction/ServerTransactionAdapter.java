@@ -96,22 +96,16 @@ public interface ServerTransactionAdapter {
 	}
 
 	final class ConfirmedUseTimer {
-		private long startedAtEpochMs = -1L;
 		private ElapsedTimeAccumulator elapsed;
 
 		public void observeStarted(boolean observedUsing, long nowEpochMs) {
 			if (observedUsing && elapsed == null) {
-				startedAtEpochMs = nowEpochMs;
 				elapsed = new ElapsedTimeAccumulator(nowEpochMs);
 			}
 		}
 
 		public boolean durationElapsed(long nowEpochMs, long requestedDurationMs) {
 			return elapsed != null && elapsed.advance(nowEpochMs) >= Math.max(1L, requestedDurationMs);
-		}
-
-		public long startedAtEpochMs() {
-			return startedAtEpochMs;
 		}
 	}
 

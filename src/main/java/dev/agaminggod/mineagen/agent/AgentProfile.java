@@ -32,15 +32,6 @@ public record AgentProfile(
 		this(provider, model, reasoning, AgentValidators.defaultServiceTier(provider), userName, skinVariant, AgentGameMode.SURVIVAL);
 	}
 
-	public AgentProfile(String provider, String model, String reasoning, Optional<String> userName, int skinVariant,
-	                    AgentGameMode gameMode) {
-		this(provider, model, reasoning, AgentValidators.defaultServiceTier(provider), userName, skinVariant, gameMode);
-	}
-
-	public AgentProfile(String model, String reasoning, Optional<String> userName, int skinVariant) {
-		this("codex", model, reasoning, AgentValidators.defaultServiceTier("codex"), userName, skinVariant, AgentGameMode.SURVIVAL);
-	}
-
 	public String nameTag() {
 		return AgentIdentity.defaultDisplayName(this);
 	}

@@ -9,7 +9,6 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.math.BigDecimal;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
@@ -45,7 +44,6 @@ public final class BridgeEnvelopeCodec {
 	private static final byte[] NULL_BYTES = "null".getBytes(StandardCharsets.US_ASCII);
 	private static final byte[] TRUE_BYTES = "true".getBytes(StandardCharsets.US_ASCII);
 	private static final byte[] FALSE_BYTES = "false".getBytes(StandardCharsets.US_ASCII);
-	private static final byte[] HEX = "0123456789abcdef".getBytes(StandardCharsets.US_ASCII);
 
 	// HTML-safe escape table for ASCII < 128 matching Gson's default JsonWriter HTML_SAFE_REPLACEMENT_CHARS.
 	private static final byte[][] ASCII_ESCAPES = new byte[128][];
