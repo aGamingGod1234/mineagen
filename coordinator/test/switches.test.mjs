@@ -96,7 +96,6 @@ test('enum, integer, number and list parsers validate', () => {
 // The coordinator readers as they read before they moved onto the registry, copied here so the move is checked against
 // them: each reader now calls getSwitch and must answer exactly as its old expression did.
 const OLD_READERS = {
-	// The old reader also had MINEAGEN_LAVA_SHAFT=on force the shaft; that rollback arm is gone (stairs are off by default).
 	'obtain.costs': (env) => env.MINEAGEN_OBTAIN_COSTS !== 'off',
 	'kit.habit': (env) => String(env?.MINEAGEN_KIT_HABIT ?? '').trim().toLowerCase() !== 'off',
 	'night.cover': (env) => String(env?.MINEAGEN_NIGHT_COVER ?? '').trim().toLowerCase() !== 'off',

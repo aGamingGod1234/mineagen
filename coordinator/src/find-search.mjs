@@ -462,7 +462,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			...(legs.length === 0 ? {} : { route: legs.slice(-8).map((leg) => `${leg.how} ${leg.reasonCode ?? leg.state}`) }) };
 	};
 	const describe = (seen) => `${seen.id.replace(/^minecraft:/, '')} seen at ${seen.x},${seen.y},${seen.z}, ${seen.distance} blocks away (${seen.via})`;
-	// What the cave-first walks did, for the result: the model learns which way paid.
 	const found = (seen) => ({ state: 'SUCCEEDED', reasonCode: 'FIND_SEEN', message: `Found: ${describe(seen)}`,
 		find: { target: profile.label, seen, covered: covered() } });
 	const handBack = (state, reasonCode, why, extra = {}) => {
