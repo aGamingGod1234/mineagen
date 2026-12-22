@@ -1,7 +1,6 @@
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 
 export const MAX_SUMMARY_REPORT_BYTES = 262_144;
 const encode = value => JSON.stringify(value);
@@ -159,11 +158,4 @@ export async function hydrateArtifactReport(value, file, { read = readFile } = {
 
 export async function readArtifactReport(file) {
 	return hydrateArtifactReport(JSON.parse((await readFile(file, 'utf8')).replace(/^\uFEFF/, '')), file);
-}
-
-if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
-	const reading = process.argv[2] === '--read';
-	if (process.argv.length !== (reading ? 5 : 4)) throw new Error('Usage: report-artifacts.mjs INPUT.json OUTPUT.json | --read INPUT.json HYDRATED.json');
-	if (reading) await writeFile(process.argv[4], JSON.stringify(await readArtifactReport(process.argv[3])) + '\n', { encoding: 'utf8' });
-	else await writeArtifactReport(process.argv[3], await readArtifactReport(process.argv[2]));
 }

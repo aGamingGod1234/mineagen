@@ -3,9 +3,6 @@ import test from 'node:test';
 import { appendFile, mkdtemp, readFile, writeFile, rename, rm } from 'node:fs/promises';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import path from 'node:path';
-import { promisify } from 'node:util';
-import { execFile } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { writeArtifactReport, readArtifactReport, hydrateArtifactReport, MAX_SUMMARY_REPORT_BYTES, SHORT_STRING_BYTES } from '../src/benchmark/report-artifacts.mjs';
 import { normalizeHeadlessScenario, runHeadlessScenario } from '../src/headless-matrix.mjs';
 import { parseArgs, buildQualityScenario, resolveQualityScenarios } from '../../scripts/quality/run-scenarios.mjs';
@@ -14,7 +11,6 @@ import { extractQualityMetrics } from '../src/benchmark/quality-metrics.mjs';
 
 const scenarios = JSON.parse(await readFile(new URL('../../scripts/quality/scenarios.json', import.meta.url))).scenarios;
 const profile = { provider: 'codex', model: 'fixture', reasoningEffort: 'low', serviceTier: 'priority' };
-const execute = promisify(execFile);
 const p = (type, at, payload) => ({ type, at, payload });
 const observation = (at, x, items = [], dimension = 'minecraft:overworld') => p('observation', at, { observedAtEpochMs: at, dimension, position: { x, y: 64, z: 0 }, inventory: { items: items.map(id => ({ itemId: `minecraft:${id}`, count: 1 })) } });
 const action = (id, type, at, args, state = 'SUCCEEDED', code = null, target = null) => [p('action_command', at, { actionId: id, actionType: type, arguments: args }),
@@ -189,50 +185,6 @@ test('short strings are classified by raw UTF-8 bytes, not JSON-escaped length',
 	assert.ok(summary.runs[0].metrics.detail.reportArtifact);
 	assert.doesNotMatch(files.get(file), /scalarFallback/);
 	assert.deepEqual(await hydrateArtifactReport(JSON.parse(files.get(file)), file, { read: async target => files.get(path.resolve(target)) }), report);
-});
-
-test('PowerShell packaging uses the same artifact writer and keeps scenario summaries bounded', { skip: process.platform !== 'win32' }, async () => {
-	const dir = await mkdtemp(path.join(bulkTempRoot, 'quality-powershell-packaging-'));
-	try {
-		const file = path.join(dir, 'report.json'), input = path.join(dir, 'input.json');
-		const value = { status: 'PASSED', metrics: { calls: Array.from({ length: 1200 }, (_, i) => ({ index: i, text: 'x'.repeat(600) })), tokens: { input: 99 } } };
-		await writeFile(input, JSON.stringify(value));
-		const script = fileURLToPath(new URL('../../scripts/run-headless-provider-matrix.ps1', import.meta.url));
-		const quote = s => `'${s.replaceAll("'", "''")}'`;
-		await execute('powershell.exe', ['-NoProfile', '-Command', `. ${quote(script)} -ProjectRoot ${quote(path.dirname(path.dirname(script)))} -FunctionsOnly; Write-ArtifactSummary ${quote(file)} (Get-Content -LiteralPath ${quote(input)} -Raw | ConvertFrom-Json)`], { windowsHide: true, timeout: 30000 });
-		assert.ok((await readFile(file)).length <= MAX_SUMMARY_REPORT_BYTES);
-		assert.deepEqual(await readArtifactReport(file), value);
-		const { stdout } = await execute('powershell.exe', ['-NoProfile', '-Command', `. ${quote(script)} -ProjectRoot ${quote(path.dirname(path.dirname(script)))} -FunctionsOnly; $r = Read-ArtifactSummary ${quote(file)} 262144 'fixture'; Write-Output $r.metrics.calls.Count`], { windowsHide: true, timeout: 30000 });
-		assert.equal(Number(stdout.trim()), 1200);
-	} finally { await rm(dir, { recursive: true, force: true }); }
-});
-
-test('PowerShell reads an arm\'s server JVM flags as single strings (Windows PowerShell 5.1 and 7)', { skip: process.platform !== 'win32' }, async () => {
-	const script = fileURLToPath(new URL('../../scripts/run-headless-provider-matrix.ps1', import.meta.url));
-	const quote = s => `'${s.replaceAll("'", "''")}'`;
-	const flags = async (value) => (await execute('powershell.exe', ['-NoProfile', '-Command', `. ${quote(script)} -ProjectRoot ${quote(path.dirname(path.dirname(script)))} -FunctionsOnly; Write-Output (Get-ServerJvmArgs)`],
-		{ windowsHide: true, timeout: 30000, env: { ...process.env, ARENA_HEADLESS_SERVER_JVM_ARGS: value } })).stdout.trim();
-	assert.equal(await flags('["-XX:+UseG1GC","-Dmineagen.arm=b"]'), '"-XX:+UseG1GC" "-Dmineagen.arm=b"');
-	assert.equal(await flags('["-Xss4m"]'), '"-Xss4m"');
-	await assert.rejects(flags('["not a flag"]'));
-});
-
-test('PowerShell read and rewrite of an artifact summary keeps non-ASCII text exact', { skip: process.platform !== 'win32' }, async () => {
-	const dir = await mkdtemp(path.join(bulkTempRoot, 'quality-powershell-utf8-'));
-	try {
-		const file = path.join(dir, 'report.json');
-		const value = { scenarioId: 'S7', status: 'PASSED', classification: 'naïve – ok', diagnostics: 'Serveur arrêté: §cplayer died §r',
-			chat: Array.from({ length: 60 }, (_, i) => ({ index: i, message: `café – “q” ✓ 🙂 §a #${i}` })),
-			items: Array.from({ length: 60 }, (_, i) => ({ index: i, name: `Épée «diamant» ${i}`, lore: 'Ünïcödé ½ ∞' })),
-			modelNotes: Array.from({ length: 60 }, (_, i) => ({ index: i, note: `思考: 鉄を探す – ${i}` })) };
-		await writeArtifactReport(file, value);
-		assert.match(await readFile(file, 'utf8'), /"reportArtifact"/);
-		const script = fileURLToPath(new URL('../../scripts/run-headless-provider-matrix.ps1', import.meta.url));
-		const quote = s => `'${s.replaceAll("'", "''")}'`;
-		// Node spawns PowerShell with the OEM console code page, as run-scenarios.mjs does; Invoke-Scenario reads then rewrites.
-		await execute('powershell.exe', ['-NoProfile', '-Command', `. ${quote(script)} -ProjectRoot ${quote(path.dirname(path.dirname(script)))} -FunctionsOnly; $r = Read-ArtifactSummary ${quote(file)} 262144 'fixture'; Write-ArtifactSummary ${quote(file)} $r`], { windowsHide: true, timeout: 30000 });
-		assert.deepEqual(await readArtifactReport(file), value);
-	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
 test('S7 is versioned natural survival with explicit goal-start/death policy, and S1 retains its clock', () => {

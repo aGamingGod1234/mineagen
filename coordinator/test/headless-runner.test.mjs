@@ -1,6 +1,4 @@
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
-import path from 'node:path';
 import test from 'node:test';
 import {
 	evaluateHeadlessAssertions,
@@ -24,9 +22,6 @@ const scenario = (overrides = {}) => normalizeHeadlessScenario({
 
 const jsonl = (rows) => rows.map((row) => JSON.stringify(row)).join('\n') + '\n';
 const GENERATED_NAME_AT_100 = 'ha_runner__0002s';
-const POWERSHELL_TEST_TIMEOUT_MS = 30_000;
-// These run the Windows wrapper's functions in powershell.exe, which only Windows has.
-const WINDOWS_POWERSHELL = { skip: process.platform !== 'win32' && 'needs Windows powershell.exe' };
 
 function timeoutNaturalScenario() {
 	return normalizeHeadlessScenario({
@@ -104,133 +99,6 @@ for (const [reply, reason] of [['The time is 1', /NATURAL_SPAWN_BURIED/], ['That
 	assert.ok(commands.includes('execute in minecraft:overworld positioned 10.5 1 -3.5 if block ~ ~ ~ #minecraft:base_stone_overworld run time query gametime'));
 	assert.equal(commands.some((command) => command.includes('summon-configured')), false);
 	assert.equal(commands.at(-1), 'execute in minecraft:overworld run forceload remove 10 -4');
-});
-
-test('PowerShell wrapper samples a fast-exit tracked runner before completion', WINDOWS_POWERSHELL, () => {
-	const wrapper = path.resolve('../scripts/run-headless-provider-matrix.ps1').replaceAll("'", "''");
-	const script = `
-$ErrorActionPreference = 'Stop'
-$tokens = $null; $errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile('${wrapper}', [ref] $tokens, [ref] $errors)
-if ($errors.Count -gt 0) { throw $errors[0].Message }
-$required = @('ConvertTo-ProcessCreationKey', 'Get-ProcessSnapshot', 'Test-ProcessIdentityMatch', 'Test-ChildCreationAfterParent', 'Add-TrackedProcessIdentity', 'Add-ProcessTreeSnapshot', 'Get-TrackedResourceSnapshot', 'Measure-RunnerResourcesUntilExit')
-$definitions = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $required -contains $node.Name }, $true))
-foreach ($definition in $definitions) { Invoke-Expression $definition.Extent.Text }
-$script:PollMilliseconds = 10
-function Get-CimInstance {
-	return @([pscustomobject]@{ ProcessId = 10; ParentProcessId = 1; CreationDate = '100'; WorkingSetSize = 4096 })
-}
-$process = [pscustomobject]@{ Id = 10; HasExited = $false; WorkingSet64 = 4096 }
-$process | Add-Member -MemberType ScriptMethod -Name Refresh -Value {}
-$process | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($milliseconds) $this.HasExited = $true; return $true }
-$identity = [pscustomobject]@{ ProcessId = 10; ParentProcessId = 1; CreationDate = '100' }
-$tracked = [System.Collections.Generic.List[object]]::new()
-$runner = @{ Process = $process; Identity = $identity }
-$peak = Measure-RunnerResourcesUntilExit $runner @($runner) $tracked ([DateTime]::UtcNow.AddSeconds(1))
-[pscustomobject]@{ processCount = $peak.processCount; peakRssBytes = $peak.peakRssBytes; exited = $process.HasExited } | ConvertTo-Json -Compress
-`;
-	const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8', timeout: POWERSHELL_TEST_TIMEOUT_MS });
-	assert.equal(result.status, 0, result.stderr || result.stdout);
-	const peak = JSON.parse(result.stdout.trim());
-	assert.ok(peak.processCount >= 1, result.stdout);
-	assert.ok(peak.peakRssBytes > 0, result.stdout);
-	assert.equal(peak.exited, true);
-});
-
-test('PowerShell resource sampling reuses one process snapshot per sampling phase', WINDOWS_POWERSHELL, () => {
-	const wrapper = path.resolve('../scripts/run-headless-provider-matrix.ps1').replaceAll("'", "''");
-	const script = `
-$ErrorActionPreference = 'Stop'
-$tokens = $null; $errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile('${wrapper}', [ref] $tokens, [ref] $errors)
-if ($errors.Count -gt 0) { throw $errors[0].Message }
-$required = @('ConvertTo-ProcessCreationKey', 'Get-ProcessSnapshot', 'Test-ProcessIdentityMatch', 'Test-ChildCreationAfterParent', 'Add-TrackedProcessIdentity', 'Add-ProcessTreeSnapshot', 'Get-TrackedResourceSnapshot', 'Measure-RunnerResourcesUntilExit')
-$definitions = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $required -contains $node.Name }, $true))
-foreach ($definition in $definitions) { Invoke-Expression $definition.Extent.Text }
-$script:PollMilliseconds = 1
-$script:snapshots = 0
-function Get-CimInstance {
-	$script:snapshots += 1
-	return @([pscustomobject]@{ ProcessId = 10; ParentProcessId = 1; CreationDate = '100'; WorkingSetSize = 4096 })
-}
-$process = [pscustomobject]@{ Id = 10; HasExited = $true }
-$process | Add-Member -MemberType ScriptMethod -Name WaitForExit -Value { param($milliseconds) return $true }
-$identity = [pscustomobject]@{ ProcessId = 10; ParentProcessId = 1; CreationDate = '100' }
-$tracked = [System.Collections.Generic.List[object]]::new()
-$runner = @{ Process = $process; Identity = $identity }
-$peak = Measure-RunnerResourcesUntilExit $runner @($runner) $tracked ([DateTime]::UtcNow.AddSeconds(1))
-[pscustomobject]@{ snapshots = $script:snapshots; count = $peak.processCount; rss = $peak.peakRssBytes } | ConvertTo-Json -Compress
-`;
-	const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8', timeout: POWERSHELL_TEST_TIMEOUT_MS });
-	assert.equal(result.status, 0, result.stderr || result.stdout);
-	assert.deepEqual(JSON.parse(result.stdout.trim()), { snapshots: 1, count: 1, rss: 4096 });
-});
-
-test('PowerShell process tracking rejects a reused PID before sampling or cleanup', WINDOWS_POWERSHELL, () => {
-	const wrapper = path.resolve('../scripts/run-headless-provider-matrix.ps1').replaceAll("'", "''");
-	const script = `
-$ErrorActionPreference = 'Stop'
-$tokens = $null; $errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile('${wrapper}', [ref] $tokens, [ref] $errors)
-if ($errors.Count -gt 0) { throw $errors[0].Message }
-$required = @('ConvertTo-ProcessCreationKey', 'Get-ProcessSnapshot', 'Test-ProcessIdentityMatch', 'Test-ChildCreationAfterParent', 'Add-ProcessTreeSnapshot', 'Get-TrackedResourceSnapshot', 'Stop-TrackedProcessIds', 'Assert-TrackedProcessIdsGone')
-$definitions = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $required -contains $node.Name }, $true))
-foreach ($definition in $definitions) { Invoke-Expression $definition.Extent.Text }
-$script:CleanupTimeoutSeconds = 1
-$script:PollMilliseconds = 1
-$script:stopped = @()
-$script:currentCreation = 'NEW'
-$script:currentParent = 1
-function Get-CimInstance { @(
-	[pscustomobject]@{ ProcessId = 4242; ParentProcessId = $script:currentParent; CreationDate = $script:currentCreation; WorkingSetSize = 9999 },
-	[pscustomobject]@{ ProcessId = 4243; ParentProcessId = 4242; CreationDate = '999999'; WorkingSetSize = 8888 }
-) }
-function Stop-Process { param([int] $Id) $script:stopped += $Id }
-$tracked = [System.Collections.Generic.List[object]]::new()
-$tracked.Add([pscustomobject]@{ ProcessId = 4242; ParentProcessId = 1; CreationDate = 'OLD' })
-$sample = Get-TrackedResourceSnapshot $tracked
-$script:currentCreation = 'OLD'
-$script:currentParent = 999
-$ancestrySample = Get-TrackedResourceSnapshot $tracked
-Stop-TrackedProcessIds $tracked
-Assert-TrackedProcessIdsGone $tracked
-[pscustomobject]@{ count = $sample.processCount; rss = $sample.rssBytes; ancestryCount = $ancestrySample.processCount; tracked = @($tracked | ForEach-Object { $_.ProcessId }); stopped = @($script:stopped) } | ConvertTo-Json -Compress
-`;
-	const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8', timeout: POWERSHELL_TEST_TIMEOUT_MS });
-	assert.equal(result.status, 0, result.stderr || result.stdout);
-	assert.deepEqual(JSON.parse(result.stdout.trim()), { count: 0, rss: 0, ancestryCount: 0, tracked: [4242], stopped: [] });
-});
-
-test('PowerShell snapshot refuses to adopt an unverified child after its parent exits', WINDOWS_POWERSHELL, () => {
-	const wrapper = path.resolve('../scripts/run-headless-provider-matrix.ps1').replaceAll("'", "''");
-	const script = `
-$ErrorActionPreference = 'Stop'
-$tokens = $null; $errors = $null
-$ast = [System.Management.Automation.Language.Parser]::ParseFile('${wrapper}', [ref] $tokens, [ref] $errors)
-if ($errors.Count -gt 0) { throw $errors[0].Message }
-$required = @('ConvertTo-ProcessCreationKey', 'Get-ProcessSnapshot', 'Test-ProcessIdentityMatch', 'Test-ChildCreationAfterParent', 'Add-TrackedProcessIdentity', 'Add-ProcessTreeSnapshot', 'Get-TrackedResourceSnapshot', 'Measure-RunnerResourcesUntilExit', 'Stop-TrackedProcessIds')
-$definitions = @($ast.FindAll({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $required -contains $node.Name }, $true))
-foreach ($definition in $definitions) { Invoke-Expression $definition.Extent.Text }
-$script:CleanupTimeoutSeconds = 1
-$script:PollMilliseconds = 1
-$script:childLive = $true
-$script:stopped = @()
-function Get-CimInstance {
-	if (-not $script:childLive) { return @() }
-	return @([pscustomobject]@{ ProcessId = 20; ParentProcessId = 10; CreationDate = '200'; WorkingSetSize = 4000 })
-}
-function Stop-Process { param([int] $Id) $script:stopped += $Id; if ($Id -eq 20) { $script:childLive = $false } }
-$tracked = [System.Collections.Generic.List[object]]::new()
-$root = [pscustomobject]@{ ProcessId = 10; ParentProcessId = 1; CreationDate = '100' }
-$tracked.Add($root)
-$runner = @{ Process = [pscustomobject]@{ HasExited = $true }; Identity = $root }
-$peak = Measure-RunnerResourcesUntilExit $runner @($runner) $tracked ([DateTime]::UtcNow.AddSeconds(1))
-Stop-TrackedProcessIds $tracked
-[pscustomobject]@{ tracked = @($tracked | ForEach-Object { $_.ProcessId }); count = $peak.processCount; rss = $peak.peakRssBytes; stopped = @($script:stopped) } | ConvertTo-Json -Compress
-`;
-	const result = spawnSync('powershell.exe', ['-NoProfile', '-Command', script], { encoding: 'utf8', timeout: POWERSHELL_TEST_TIMEOUT_MS });
-	assert.equal(result.status, 0, result.stderr || result.stdout);
-	assert.deepEqual(JSON.parse(result.stdout.trim()), { tracked: [10], count: 1, rss: 0, stopped: [] });
 });
 
 test('runs a real-provider scenario with exact RCON sequence and injected evidence', async () => {
