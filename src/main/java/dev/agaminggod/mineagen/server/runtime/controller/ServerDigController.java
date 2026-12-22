@@ -1759,7 +1759,7 @@ public final class ServerDigController implements ServerController {
 
 	/** Lava in the shaft's wall flows into it: plugged with a carried block as a player would, then handed back. */
 	private TickResult lavaInWall(ServerPlayer player, BlockPos lava, BlockPos beside) {
-		lavaAtStop = lava.immutable();
+		if (player.level().getFluidState(lava).isSource()) lavaAtStop = lava.immutable();
 		String what = "Lava at " + cell(lava) + " in the wall of the shaft at " + cell(beside);
 		TickResult sealed = sealLava(player, lava, what);
 		if (sealed != null) return sealed;
@@ -2284,15 +2284,28 @@ public final class ServerDigController implements ServerController {
 	}
 
 	private String lavaOptions(ServerPlayer player) {
-		BlockPos pool = ServerTravelController.sees(player, "minecraft:lava");
-		boolean current = pool != null;
-		if (pool == null) pool = lavaAtStop;
+		BlockPos lava = ServerTravelController.sees(player, "minecraft:lava");
+		boolean source = lava != null && player.level().getFluidState(lava).isSource();
+		if (lava != null && !source) {
+			BlockPos beyond = ServerTravelController.sees(player, "minecraft:lava", true);
+			if (beyond != null) { lava = beyond; source = true; }
+		}
 		boolean held = player.getMainHandItem().is(Items.WATER_BUCKET) || player.getOffhandItem().is(Items.WATER_BUCKET);
 		boolean carried = bucketSlot(player) >= 0;
 		String bucket = held ? "water bucket held" : carried ? "water bucket carried in hotbar/offhand" : "no water bucket in hotbar/offhand";
-		if (pool == null) return "; " + bucket + "; pool coordinates not seen: the lava sound only gives direction/range; expose it safely before cast_obsidian";
-		return "; lava pool " + (current ? "seen at " : "last seen before plugging at ") + cell(pool) + "; " + bucket + "; cast_obsidian {x:" + pool.getX() + ",y:" + pool.getY()
+		return lavaTip(lava, source, lavaAtStop, bucket);
+	}
+
+	/**
+	 * What a lava stop tells the caller to do next. Only a source is a pool to cast at: {@code inView} is one when
+	 * {@code source}, else running lava a bucket cannot take; {@code sourceBefore} is a source seen earlier in this call.
+	 */
+	static String lavaTip(BlockPos inView, boolean source, BlockPos sourceBefore, String bucket) {
+		BlockPos pool = inView != null && source ? inView : sourceBefore;
+		if (pool != null) return "; lava pool " + (pool == inView ? "seen at " : "last seen before plugging at ") + cell(pool) + "; " + bucket + "; cast_obsidian {x:" + pool.getX() + ",y:" + pool.getY()
 				+ ",z:" + pool.getZ() + ",count:4,timeoutMs:300000} casts at this seen pool (needs water bucket and empty bucket; move into reach if needed)";
+		if (inView != null) return "; running lava seen at " + cell(inView) + ", not a pool: a bucket cannot take it, and no source to cast from is in view; " + bucket;
+		return "; " + bucket + "; pool coordinates not seen: the lava sound only gives direction/range; expose it safely before cast_obsidian";
 	}
 
 	/** Route digging's hotbar slot by {@link MiningTools#routeSlot}, swapped in from the main inventory when needed. */
