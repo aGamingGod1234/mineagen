@@ -798,6 +798,8 @@ export function rememberedFrames(observation, known = null, environment = proces
 	if (!getSwitch('memory.frameCells', environment).value) return null;
 	if (!Array.isArray(known?.frames)) return [];
 	const dimension = observation?.world?.dimension;
+	// With a lit portal remembered here, no frame needs finishing; an unlit fit beside it is most likely a misread of it.
+	if (known.frames.some((row) => row?.dimension === dimension && row.lit === true)) return [];
 	// A row with no obsidian left is no frame to finish.
 	return known.frames.filter((row) => row?.dimension === dimension && row.lit !== true && [row.x, row.y, row.z, row.obsidian, row.needed].every(Number.isFinite) && row.obsidian > 0);
 }
