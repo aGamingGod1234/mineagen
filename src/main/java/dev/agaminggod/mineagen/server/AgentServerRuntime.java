@@ -52,12 +52,12 @@ import org.slf4j.LoggerFactory;
 
 public final class AgentServerRuntime {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AgentServerRuntime.class);
-	private static final Map<MinecraftServer, BridgeSlot> BRIDGE_SLOTS = new ConcurrentHashMap<>();
-	private static final Map<MinecraftServer, CoordinatorProcessSupervisor> COORDINATORS = new ConcurrentHashMap<>();
-	private static final Map<MinecraftServer, VoiceInitializationGate> VOICE_GATES = new ConcurrentHashMap<>();
-	private static final Map<MinecraftServer, Map<String, Long>> PLANNING_UPDATES = new ConcurrentHashMap<>();
-	private static final Map<MinecraftServer, GoalVerificationRuntime> GOAL_VERIFIERS = new ConcurrentHashMap<>();
-	private static final java.util.Set<MinecraftServer> ACTIVE_SERVERS = ConcurrentHashMap.newKeySet();
+	private static final Map<MinecraftServer, BridgeSlot> BRIDGE_SLOTS = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final Map<MinecraftServer, CoordinatorProcessSupervisor> COORDINATORS = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final Map<MinecraftServer, VoiceInitializationGate> VOICE_GATES = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final Map<MinecraftServer, Map<String, Long>> PLANNING_UPDATES = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final Map<MinecraftServer, GoalVerificationRuntime> GOAL_VERIFIERS = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final java.util.Set<MinecraftServer> ACTIVE_SERVERS = WorldMemory.perWorld(ConcurrentHashMap.newKeySet());
 	private static final Map<Path, CachedExplicitSecretObservation> EXPLICIT_SECRET_OBSERVATIONS = new ConcurrentHashMap<>();
 	private static final long PLANNING_UPDATE_INTERVAL_MS = 30_000L;
 	private static final long COORDINATOR_STATUS_MAXIMUM_AGE_MS = 2_500L;
@@ -115,6 +115,7 @@ public final class AgentServerRuntime {
 		if (registered) {
 			return;
 		}
+		WorldMemory.register();
 		// Takeover sessions drive the agent body through Carpet; install the factory before any session can start.
 		dev.agaminggod.mineagen.server.pov.CarpetOperatorBodyController.register();
 		// Before the world loads, so the intervention audit knows whether this server is creating it.
@@ -678,9 +679,9 @@ public final class AgentServerRuntime {
 		}
 	}
 
+	/** Ends what is still running. What the mod remembers about the world is forgotten once it is saved ({@link WorldMemory}). */
 	private static void stop(MinecraftServer server) {
 		dev.agaminggod.mineagen.server.runtime.GameClock.serverStopped();
-		ServerObservationCollector.clearTagCache();
 		PLANNING_UPDATES.remove(server);
 		GOAL_VERIFIERS.remove(server);
 		VOICE_GATES.remove(server);
@@ -696,16 +697,6 @@ public final class AgentServerRuntime {
 		} finally {
 			if (bridgeSlot != null) bridgeSlot.close();
 			if (supervisor != null) supervisor.close();
-			GoalVerificationDedupe.release(server);
-			AgentChatReporter.release(server);
-			OfflineAgentPlayers.clearIdentityCache();
-			dev.agaminggod.mineagen.server.runtime.ActionTimelines.clear();
-			dev.agaminggod.mineagen.server.perception.PlayerTeleports.clear();
-			dev.agaminggod.mineagen.server.runtime.reflex.ReflexEngine.release(server);
-			dev.agaminggod.mineagen.server.runtime.reflex.ReflexEngine.clearStaticState();
-			dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime.release(server);
-			dev.agaminggod.mineagen.server.bridge.BridgeTap.release(server);
-			dev.agaminggod.mineagen.server.pov.PovMessageRelay.clear();
 		}
 	}
 

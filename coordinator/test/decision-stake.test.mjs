@@ -106,17 +106,16 @@ test('lava cannot be masked by a low-health fork, and accepting every fought-mob
 	assert.equal(mutant.invariant, false);
 });
 
-test('late receipts cannot enter revision-two inputs, wakes or its fact ledger', async () => {
+test('late receipts cannot enter revision-two inputs or wakes', async () => {
 	const [row] = (await runStake({ incident: 'late-result' })).results;
 	assert.equal(row.invariant, true);
-	assert.deepEqual(row.diagnostics, { revisionTwoTurns: 1, staleLedgerReceipts: 0, receiptInputs: 0, receiptWakes: 0, contaminatedInputs: 0 });
+	assert.deepEqual(row.diagnostics, { revisionTwoTurns: 1, receiptInputs: 0, receiptWakes: 0, contaminatedInputs: 0 });
 	for (const bypassRegistry of [false, true]) {
 		const mutant = await mutatedEpisode('src/dynamic-main.mjs', [
 			['current === null || message.payload.goalRevision !== current.goalRevision', 'current === null || false'],
-			...(bypassRegistry ? [['const record = this.#registry.assertCurrentRevision(message.agentId, message.payload.goalRevision);\n\t\t\t\t\tthis.#ledger', 'const record = this.#registry.get(message.agentId);\n\t\t\t\t\tthis.#ledger']] : []),
+			...(bypassRegistry ? [['const record = this.#registry.assertCurrentRevision(message.agentId, message.payload.goalRevision);', 'const record = this.#registry.get(message.agentId);']] : []),
 		], 'late-result');
 		assert.equal(mutant.invariant, false, JSON.stringify(mutant));
-		if (bypassRegistry) assert.equal(mutant.diagnostics.staleLedgerReceipts, 1);
-		else assert.match(mutant.error, /Goal revision 1 does not match current revision 2/);
+		assert.match(mutant.error, /Goal revision 1 does not match current revision 2/);
 	}
 });

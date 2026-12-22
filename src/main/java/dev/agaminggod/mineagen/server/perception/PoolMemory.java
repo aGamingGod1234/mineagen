@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
 import dev.agaminggod.mineagen.server.Switches;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -29,8 +30,8 @@ public final class PoolMemory {
 	/** How far across from the body cast_obsidian takes lava. */
 	public static final int CAST_RANGE = 16;
 	private static final int MAX_CELLS = 4096;
-	// Server thread only.
-	private static final Map<UUID, PoolMemory> BODIES = new HashMap<>();
+	// Server thread only. By player id: it survives a death, a portal trip and leaving, and goes when the world closes.
+	private static final Map<UUID, PoolMemory> BODIES = WorldMemory.perWorld(new HashMap<>());
 
 	// Each dimension's cells in the order they were last seen, oldest first.
 	private final Map<ResourceKey<Level>, Map<BlockPos, Long>> seen = new HashMap<>();
@@ -80,10 +81,6 @@ public final class PoolMemory {
 		Map<BlockPos, Long> cells = memory == null ? null : memory.seen.get(player.level().dimension());
 		Long tick = cells == null ? null : cells.get(at);
 		return tick == null ? -1L : Math.max(0L, (player.level().getGameTime() - tick) / 20L);
-	}
-
-	static void clear() {
-		BODIES.clear();
 	}
 
 	void add(ResourceKey<Level> dimension, Iterable<BlockPos> sources, long tick) {

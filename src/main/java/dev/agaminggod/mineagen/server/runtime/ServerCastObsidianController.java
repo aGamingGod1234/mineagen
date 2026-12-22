@@ -229,8 +229,6 @@ public final class ServerCastObsidianController implements ServerController {
 			else { revisitNote += " could not be seen again: " + looked.message(); revisits = MAX_REVISITS; lookSteps = 7; }
 		}
 		if (pause > 0) { pause--; return TickResult.running(progress(level)); }
-		if (System.getenv("DEV_CAST_TRACE") != null && player.tickCount % 100 == 0)
-			com.mojang.logging.LogUtils.getLogger().info("[casttrace] site {} {} digs {} read {} water {} for {} lookSteps {} looks {} walks {} skips {} clicks {}/{}/{}/{}/{} step {} refusals {}", xyz(site), axis, digs, lastRead, placedWater, waterFor, lookSteps, looks, walks, skips, waterPours, lavaPours, scoops, fills, moulds, step, refusals);
 		if (step == null) {
 			TickResult planned = frame ? planFrame(player, level, nowEpochMs) : planCount(player, level, nowEpochMs);
 			if (planned != null) return planned;
@@ -764,10 +762,7 @@ public final class ServerCastObsidianController implements ServerController {
 		return null;
 	}
 
-	private int devLines;
-
 	private TickResult stop(ServerPlayer player, String reason, String why) {
-		if (System.getenv("DEV_CAST_TRACE") != null) com.mojang.logging.LogUtils.getLogger().info("[caststop] {} at {} site {} axis {}: {}", reason, xyz(player.blockPosition()), site == null ? "-" : xyz(site), axis, why);
 		release(player);
 		return TickResult.failed(reason, summary(player, why), progress((ServerLevel) player.level()));
 	}
@@ -1250,7 +1245,6 @@ public final class ServerCastObsidianController implements ServerController {
 		}
 		if (!result.consumesAction()) return TickResult.running(progress(level));
 		ArmSwing.use(player, InteractionHand.MAIN_HAND);
-		if (System.getenv("DEV_CAST_TRACE") != null && devLines++ < 400) com.mojang.logging.LogUtils.getLogger().info("[caststep] t{} {} cell {} clicked {} from {} known {} live {} next {} nextKnown {} nextLive {} hasLava {}", player.tickCount, now.kind(), xyz(now.cell()), xyz(now.clicked()), xyz(player.blockPosition()), known(player, now.cell()), level.getBlockState(now.cell()), lastRead == null || lastRead.next() == null ? "-" : xyz(lastRead.next()), lastRead == null || lastRead.next() == null ? "-" : known(player, lastRead.next()), lastRead == null || lastRead.next() == null ? "-" : level.getBlockState(lastRead.next()), find(player, Items.LAVA_BUCKET) >= 0);
 		triedSpots.clear();
 		walks = 0;
 		if (DEBUG_TRACE) trace.append(now.kind().name().charAt(0)).append(now.kind().name().charAt(5 < now.kind().name().length() ? 5 : 0))
@@ -1307,7 +1301,6 @@ public final class ServerCastObsidianController implements ServerController {
 			walkSpot = spot;
 			climbing = true;
 			walk = climber.climb(player, spot, this::frameRoom, Math.min(40_000L, timeoutMs - elapsed.elapsedMs()));
-			if (System.getenv("DEV_CAST_TRACE") != null) com.mojang.logging.LogUtils.getLogger().info("[castbuilt] {} to {} for {}", xyz(player.blockPosition()), xyz(spot), xyz(target));
 			return TickResult.running(progress(level));
 		}
 		return null;
@@ -1335,7 +1328,6 @@ public final class ServerCastObsidianController implements ServerController {
 		if (DEBUG_TRACE) trace.append("w").append(xyz(best)).append('@').append(player.tickCount).append(' ');
 		walks++;
 		triedSpots.add(best);
-		if (System.getenv("DEV_CAST_TRACE") != null && devLines++ < 400) com.mojang.logging.LogUtils.getLogger().info("[castwalk] {} to {}", xyz(player.blockPosition()), xyz(best));
 		walkSpot = best;
 		walk = new ServerNavigationController(new Vec3(best.getX() + 0.5D, best.getY(), best.getZ() + 0.5D), 0.4D, false, now, 20_000L);
 		return TickResult.running(progress(level));

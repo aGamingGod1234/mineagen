@@ -1173,8 +1173,11 @@ function compactPostAction(value, budget, besideSteps = false) {
 	// The body and the mobs near it. Beside a sequence's steps they shrink to the health before the steps have to go;
 	// a single order's answer has a smaller form of its own that keeps them (toolResultContent).
 	const facts = keepsBody() ? [4, 1, 0].map((mobs) => ({ ...bodyFacts(value), ...hostilesNear(value, mobs) })) : [{}];
-	if (keepsBody() && besideSteps) facts.push({ player: selectResultFields(pictureOf(value)?.player, ['health', 'airSecondsLeft']) }, {});
-	const forms = facts.map(smallest), fallback = forms.find((form) => Buffer.byteLength(JSON.stringify(form), 'utf8') <= budget - 64) ?? forms.at(-1);
+	if (keepsBody() && besideSteps) facts.push(...[['health', 'airSecondsLeft', 'x', 'y', 'z'], ['health', 'airSecondsLeft']].map((keys) => ({ player: selectResultFields(pictureOf(value)?.player, keys) })), {});
+	// Measured with the list of what each leaves out: that list alone can be several hundred bytes.
+	const forms = facts.map(smallest);
+	if (keepsBody()) for (const form of forms) updateObservationOmissions(value.observation, form.observation);
+	const fallback = forms.find((form) => Buffer.byteLength(JSON.stringify(form), 'utf8') <= budget - 64) ?? forms.at(-1);
 	// Metadata is optional too: large tag maps must not displace authoritative
 	// receipts. Keep whole fields when they fit and explicitly mark rejected ones.
 	for (const [key, field] of Object.entries(selectResultFields(value.observation?.inventory, INVENTORY_FACT_FIELDS))) {
@@ -1198,7 +1201,7 @@ function compactPostAction(value, budget, besideSteps = false) {
 const keepsBody = () => getSwitch('results.keepBody').value;
 
 // What the AI must be told however full the picture is: how its body is, where, and what it is doing.
-const BODY_FIELDS = ['health', 'maxHealth', 'foodLevel', 'air', 'airBubbles', 'airSecondsLeft', 'armor', 'dead', 'onFire', 'inLava', 'inWater', 'underWater', 'suffocating', 'onGround'];
+const BODY_FIELDS = ['x', 'y', 'z', 'health', 'maxHealth', 'foodLevel', 'air', 'airBubbles', 'airSecondsLeft', 'armor', 'dead', 'onFire', 'inLava', 'inWater', 'underWater', 'suffocating', 'onGround'];
 
 // An order's result carries its picture in postAction.
 function pictureOf(value) {
@@ -1220,7 +1223,7 @@ const dangerous = (rows) => asToolArray(rows).filter(isDangerous).sort((a, b) =>
 // The nearest hostile mobs, in the few words a nearly full result still has room for.
 function hostilesNear(value, most = 4) {
 	const rows = dangerous(pictureOf(value)?.entities);
-	return rows.length === 0 || most === 0 ? {} : { entities: rows.slice(0, most).map((row) => selectResultFields(row, ['uuid', 'type', 'distance', 'hostile', 'targetingAgent'])),
+	return rows.length === 0 || most === 0 ? {} : { entities: rows.slice(0, most).map((row) => selectResultFields(row, ['stableId', 'uuid', 'type', 'distance', 'hostile', 'targetingAgent'])),
 		...(rows.length > most ? { omittedHostiles: rows.length - most } : {}) };
 }
 

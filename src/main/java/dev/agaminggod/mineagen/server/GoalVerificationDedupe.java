@@ -11,7 +11,7 @@ import net.minecraft.server.MinecraftServer;
 
 /** Announces each goal-verification outcome once per server, though both the runtime and the bridge report it. */
 public final class GoalVerificationDedupe {
-	private static final Map<MinecraftServer, GoalVerificationDedupe> SERVER_STATES = new ConcurrentHashMap<>();
+	private static final Map<MinecraftServer, GoalVerificationDedupe> SERVER_STATES = WorldMemory.perWorld(new ConcurrentHashMap<>());
 
 	private final Map<AgentId, GoalVerificationActivity> goalVerifications = new HashMap<>();
 
@@ -20,12 +20,6 @@ public final class GoalVerificationDedupe {
 				Objects.requireNonNull(server, "server must not be null"),
 				ignored -> new GoalVerificationDedupe()
 		);
-	}
-
-	static void release(MinecraftServer server) {
-		if (server == null) return;
-		GoalVerificationDedupe state = SERVER_STATES.remove(server);
-		if (state != null) state.clear();
 	}
 
 	public synchronized void clear() {

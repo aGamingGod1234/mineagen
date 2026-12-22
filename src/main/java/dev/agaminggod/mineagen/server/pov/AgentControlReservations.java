@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.pov;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.control.AgentControlCommandBuilder;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
@@ -17,7 +18,7 @@ import net.minecraft.server.MinecraftServer;
  */
 public final class AgentControlReservations {
 	public static final String RESERVED_CODE = "AGENT_RESERVED";
-	private static final Map<MinecraftServer, Table> TABLES = new ConcurrentHashMap<>();
+	private static final Map<MinecraftServer, Table> TABLES = WorldMemory.perWorld(new ConcurrentHashMap<>());
 
 	private AgentControlReservations() {
 	}

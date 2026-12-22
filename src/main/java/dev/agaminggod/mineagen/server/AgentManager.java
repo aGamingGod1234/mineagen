@@ -78,7 +78,7 @@ import org.slf4j.LoggerFactory;
 
 public final class AgentManager {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AgentManager.class);
-	private static final Map<MinecraftServer, AgentManager> INSTANCES = new WeakHashMap<>();
+	private static final Map<MinecraftServer, AgentManager> INSTANCES = WorldMemory.perWorld(new WeakHashMap<>());
 	private static final int AGENT_TICKET_RADIUS = 2;
 	private static final long PLAYER_SPAWN_TIMEOUT_MS = 10_000L;
 	private static final int MAX_PLAYER_NAME_ALLOCATION_ATTEMPTS = 64;
@@ -144,13 +144,7 @@ public final class AgentManager {
 
 	public static synchronized void release(MinecraftServer server) {
 		AgentManager manager = INSTANCES.remove(server);
-		if (manager != null) {
-			try {
-				manager.releaseOwnedState();
-			} finally {
-				OfflineAgentPlayers.clearIdentityCache();
-			}
-		}
+		if (manager != null) manager.releaseOwnedState();
 	}
 
 	private synchronized Map<AgentId, List<String>> itemsAtLastDeath() {

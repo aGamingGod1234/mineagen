@@ -36,7 +36,7 @@ Paths below are relative to the repository root. Java paths beginning with `serv
 | Perception | `server/perception/ServerObservationCollector.java` collects player state, inventory and world observations. Its entity/block caps are 64 and 128; these are collection limits, not promises that every sample contains that many rows. |
 | Reflexes | `coordinator/src/reflexes.mjs` defines the default rules and their wire representation. `server/runtime/reflex/ReflexEngine.java` executes them. |
 | Danger notifications | `coordinator/src/danger-steer-coalescer.mjs` coalesces repeated danger steers, with a default interval of 2,000 ms. Materially new danger can be delivered immediately. |
-| Memory | `coordinator/src/fact-ledger.mjs` retains bounded facts; `conversation-memory.mjs` retains chat; `context-carry-over.mjs` carries tool digests into a replacement session. `task-memory-store.mjs` persists task evidence scoped by world, dimension and agent. This is memory infrastructure, not proof of learning across games. |
+| Memory | `coordinator/src/conversation-memory.mjs` retains chat; `context-carry-over.mjs` carries tool digests into a replacement session. `task-memory-store.mjs` persists task evidence scoped by world, dimension and agent. This is memory infrastructure, not proof of learning across games. |
 
 In the coordinator rows, subsequent bare filenames share the `coordinator/src/` prefix. In the Java rows, `server/` is the package directory below the Java root above.
 

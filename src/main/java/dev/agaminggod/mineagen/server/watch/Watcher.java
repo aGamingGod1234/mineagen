@@ -7,6 +7,7 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.bridge.BridgeTap;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.runtime.ServerActionExecutor;
@@ -74,7 +75,7 @@ public final class Watcher {
 			ActionType.FOLLOW_ENTITY, ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL, ActionType.PICK_UP_ITEM);
 	private static final Pattern UUID_TEXT = Pattern.compile("[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}");
 
-	private static final Map<MinecraftServer, Watcher> WATCHERS = new WeakHashMap<>();
+	private static final Map<MinecraftServer, Watcher> WATCHERS = WorldMemory.perWorld(new WeakHashMap<>());
 	private static boolean registered;
 
 	/** What the coordinator was last given, per agent (written from the bridge's delivery path). */
@@ -89,14 +90,14 @@ public final class Watcher {
 	/** A sound event this recent still tells the agent where the source is. */
 	static final long HEARD_FRESH_MS = 5_000L;
 
-	private static final Map<AgentId, Delivered> DELIVERED = new ConcurrentHashMap<>();
+	private static final Map<AgentId, Delivered> DELIVERED = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	/** Per agent, entity UUID to the first delivery of its current continuous presence in observations. */
-	private static final Map<AgentId, Map<String, Long>> FIRST_SEEN = new ConcurrentHashMap<>();
-	private static final Map<AgentId, Long> LAST_ATTENTION = new ConcurrentHashMap<>();
-	private static final Map<AgentId, Long> LAST_MODEL = new ConcurrentHashMap<>();
-	private static final Map<AgentId, String> LAST_PROGRAM = new ConcurrentHashMap<>();
+	private static final Map<AgentId, Map<String, Long>> FIRST_SEEN = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final Map<AgentId, Long> LAST_ATTENTION = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final Map<AgentId, Long> LAST_MODEL = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final Map<AgentId, String> LAST_PROGRAM = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	/** Commands the bridge accepted since the agent's last Watcher tick. */
-	private static final Map<AgentId, ConcurrentLinkedQueue<DangerLog.Command>> ACCEPTED = new ConcurrentHashMap<>();
+	private static final Map<AgentId, ConcurrentLinkedQueue<DangerLog.Command>> ACCEPTED = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	private static final int MAX_ACCEPTED = 64;
 
 	private final MinecraftServer server;
@@ -192,13 +193,6 @@ public final class Watcher {
 				watcher = WATCHERS.remove(server);
 			}
 			if (watcher != null) watcher.stop();
-			DELIVERED.clear();
-			FIRST_SEEN.clear();
-			LAST_ATTENTION.clear();
-			LAST_MODEL.clear();
-			LAST_PROGRAM.clear();
-			ACCEPTED.clear();
-			ProgressWatch.clearStaticState();
 		});
 		BridgeTap.listen(new BridgeTap.Listener() {
 			@Override

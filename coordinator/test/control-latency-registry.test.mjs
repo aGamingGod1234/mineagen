@@ -122,7 +122,7 @@ test('trace retry reasons are normalized, bounded, and credential-safe', () => {
 		startMs: 1, endMs: 2, outcome: 'failed', retryReason: `malformed decision ${secret}`,
 	});
 	const phase = registry.traceSnapshot()[0].phases[0];
-	assert.equal(phase.retryReason, 'MALFORMED_DECISION');
+	assert.equal(phase.retryReason, 'ERROR');
 	assert.ok(phase.retryReason.length <= 64);
 	assert.equal(JSON.stringify(registry.traceSnapshot()).includes(secret), false);
 });

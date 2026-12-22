@@ -9,7 +9,6 @@ export const SOURCE_DIRECTORY = path.dirname(fileURLToPath(import.meta.url));
 const COORDINATOR_DIRECTORY = path.resolve(SOURCE_DIRECTORY, '..');
 export const PROJECT_DIRECTORY = path.resolve(COORDINATOR_DIRECTORY, '..');
 const DEFAULT_DYNAMIC_CONFIG_PATH = path.join(COORDINATOR_DIRECTORY, 'config', 'dynamic-agents.json');
-const DEFAULT_INVALID_DECISION_RETRIES = 1;
 export const DEFAULT_VOICE_PORT = 8_766;
 export const DEFAULT_VOICE_MAX_CONCURRENT = 5;
 export const DEFAULT_VOICE_PROFILE_ASSIGNMENTS_PATH = path.join('runtime', 'voice-profile-assignments.json');
@@ -83,6 +82,7 @@ export function normalizeDynamicConfig(value, environment = process.env) {
 		assertKnownConfigKeys(value.codex.launchProfile, ['agentId', 'model', 'reasoningEffort', 'serviceTier', 'planningTimeoutMs', 'maxDecisionBytes', 'cwd'], 'codex.launchProfile');
 	}
 	assertKnownConfigKeys(value.claude ?? {}, ['provider', 'cwd', 'executable', 'models', 'reasoningEfforts', 'planningTimeoutMs', 'startupTimeoutMs', 'interruptTimeoutMs', 'maxDecisionBytes', 'stdoutLimitBytes', 'stderrLimitBytes', 'runtimeRoot', 'fastMode'], 'claude');
+	// invalidDecisionRetries belonged to the old script loop; configs may still carry it.
 	assertKnownConfigKeys(value.limits ?? {}, ['agentCap', 'goalQueueCap', 'planningConcurrency', 'planningMode', 'urgentReserve', 'invalidDecisionRetries'], 'limits');
 	const secret = value.bridge.secret ?? environment[value.bridge.secretEnvironmentVariable ?? 'ARENA_AGENT_BRIDGE_SECRET'];
 	const cwd = value.codex.cwd ?? PROJECT_DIRECTORY;
@@ -134,7 +134,6 @@ export function normalizeDynamicConfig(value, environment = process.env) {
 			planningConcurrency,
 			planningMode,
 			urgentReserve,
-			invalidDecisionRetries: nonNegativeInteger(value.limits?.invalidDecisionRetries ?? DEFAULT_INVALID_DECISION_RETRIES, 'limits.invalidDecisionRetries'),
 		},
 	};
 }
@@ -215,11 +214,6 @@ function requireEnvironmentVariableName(value, field) {
 
 export function positiveInteger(value, field) {
 	if (!Number.isSafeInteger(value) || value <= 0) throw new TypeError(`${field} must be a positive safe integer`);
-	return value;
-}
-
-function nonNegativeInteger(value, field) {
-	if (!Number.isSafeInteger(value) || value < 0) throw new TypeError(`${field} must be a non-negative safe integer`);
 	return value;
 }
 
