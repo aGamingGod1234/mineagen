@@ -348,3 +348,19 @@ test('threat wakes offer supported cover after a blocked escape without choosing
  assert.match(input.split('\n')[0], /After blocked flight or a failed cover search, build cover or open a different exit/);
  assert.deepEqual(observation, before);
 });
+
+test('the AI is told once rows are no longer left out of its view', () => {
+	const views = new ModelObservationViews();
+	const send = (entities) => decodeModelFacts(payloadOf(encodeNativeEventInput(buildNativeEventInput(record, { observation: { player: { health: 20 }, entities } }), views)));
+	const cows = Array.from({ length: 40 }, (_, x) => ({ type: 'minecraft:cow', uuid: `cow-${x}`, x, y: 64, z: 0 }));
+	assert.ok(send(cows).observation.omittedRows.entities > 0);
+	const { observationView } = send([]);
+	assert.ok(observationView.remove.includes('omittedRows'), 'the old omission count is taken back');
+});
+
+test('a chat-only wake opens with the same line while the bot is busy', () => {
+	const firstLine = (currentAction, extra) => buildNativeEventInput(record, { event: 'observation', conversationOnly: true, ...extra, observation: { player: { health: 20 }, currentAction } }).split('\n')[0];
+	for (const extra of [{}, { trigger: 'damage', dangerWake: true }, { trigger: 'damage', selfCareWake: true }]) {
+		assert.equal(firstLine({ active: true, actionId: 'a1', actionType: 'move_to' }, extra), firstLine({ active: false }, extra));
+	}
+});

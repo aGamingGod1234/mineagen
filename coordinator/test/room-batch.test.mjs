@@ -1656,25 +1656,26 @@ test('rooms start on the first machine while a later one is still coming up, and
 	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-run-'));
 	try {
 		const events = [];
-		let made = 0;
+		let made = 0, started, lateTimer;
+		// The second machine comes up only once a room has started on the first, or after ten seconds if none does.
+		const firstStart = new Promise(done => { started = done; });
 		const pool = {
-			async create() { const vm = { id: `vm${++made}` }; if (vm.id === 'vm2') await new Promise(done => setTimeout(done, 250)); return vm; },
+			async create() { const vm = { id: `vm${++made}` }; if (vm.id === 'vm2') { await Promise.race([firstStart, new Promise(done => { lateTimer = setTimeout(done, 10_000); })]); clearTimeout(lateTimer); events.push('vm2 up'); } return vm; },
 			async prepare() { return { code: '/c', out: '/o', jars: { new: '/j/new.jar', old: '/j/old.jar' }, inputs: {}, javaHome: '/jdk', template: '/t' }; },
-			async start(vm, job) { events.push({ at: Date.now(), what: `start ${vm.id} ${job.room}` }); },
+			async start(vm, job) { events.push(`start ${vm.id} ${job.room}`); started(); },
 			async poll() { await new Promise(done => setTimeout(done, 150)); return 'done'; },
 			async alive() { return true; },
 			async fetch(vm, roomName) { for (const arm of ['new', 'old']) await writeRoom(out, roomName, arm, [row(`spot-${roomName}`)]); return { seconds: 1, arms: { new: { exit: 0 }, old: { exit: 0 } }, machine: {} }; },
 			async keepAlive() {}, async usage() { return {}; },
-			async release(vm) { events.push({ at: Date.now(), what: `release ${vm.id}` }); return true; },
-			async destroy(vm) { events.push({ at: Date.now(), what: `delete ${vm.id}` }); },
+			async release(vm) { events.push(`release ${vm.id}`); return true; },
+			async destroy(vm) { events.push(`delete ${vm.id}`); },
 		};
 		const rooms = parseCommands(`@a ${LINE}\n@b ${LINE}\n@c ${LINE}\n@d ${LINE}`, ['new', 'old']);
-		const began = Date.now();
 		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 2, out, log: quiet });
-		assert.ok(events[0].what.startsWith('start vm1') && events[0].at - began < 200, 'the first room did not wait for the late machine');
-		assert.ok(events.some(event => event.what.startsWith('start vm2')), 'the late machine joined the queue');
+		assert.ok(events[0].startsWith('start vm1'), 'the first room did not wait for the late machine');
+		assert.ok(events.some(event => event.startsWith('start vm2')), 'the late machine joined the queue');
 		assert.ok(result.outcomes.every(outcome => !outcome.lost));
-		assert.deepEqual(events.filter(event => event.what.startsWith('delete')), []);
+		assert.deepEqual(events.filter(event => event.startsWith('delete')), []);
 		assert.ok(result.machines.every(vm => vm.returned && !vm.destroyed));
 	} finally { await rm(out, { recursive: true, force: true }); }
 });
@@ -1781,16 +1782,16 @@ test('a stop during prepare gives a machine back to the pool only once its uploa
 	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-run-'));
 	try {
 		const events = [];
+		const controller = new AbortController();
 		const pool = {
 			async create() { return { id: 'vm1' }; },
-			async prepare() { await new Promise(done => setTimeout(done, 400)); events.push('prepare ended'); return { code: '/c', out: '/o', jars: {}, inputs: {}, javaHome: '/jdk', template: '/t' }; },
+			// The stop comes once the upload is under way, however long the disk took to get there.
+			async prepare() { setTimeout(() => controller.abort(), 0); await new Promise(done => setTimeout(done, 300)); events.push('prepare ended'); return { code: '/c', out: '/o', jars: {}, inputs: {}, javaHome: '/jdk', template: '/t' }; },
 			async start() {}, async poll() { return 'done'; }, async alive() { return true; }, async fetch() { return {}; },
 			async keepAlive() {}, async usage() { return {}; },
 			async release() { events.push('release'); return true; },
 			async destroy() { events.push('delete'); },
 		};
-		const controller = new AbortController();
-		setTimeout(() => controller.abort(), 100);
 		const rooms = parseCommands(`@a ${LINE}`, ['new']);
 		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }], pool, vms: 1, out, log: quiet, signal: controller.signal });
 		assert.deepEqual(events, ['prepare ended', 'release']);
@@ -1915,16 +1916,15 @@ test('review fixes: a stuck upload is set aside, a never-written mutex is broken
 	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-run-'));
 	try {
 		const events = [];
+		const controller = new AbortController();
 		const pool = {
 			async create() { return { id: 'vm1' }; },
-			prepare: () => new Promise(() => {}),
+			prepare() { setTimeout(() => controller.abort(), 0); return new Promise(() => {}); },
 			async start() {}, async poll() { return 'done'; }, async alive() { return true; }, async fetch() { return {}; },
 			async keepAlive() {}, async usage() { return {}; },
 			async release() { events.push('release'); return true; },
 			async destroy() { events.push('set aside'); },
 		};
-		const controller = new AbortController();
-		setTimeout(() => controller.abort(), 50);
 		await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms: parseCommands(`@a ${LINE}`, ['new']), arms: [{ name: 'new' }], pool, vms: 1, out, log: quiet, signal: controller.signal, prepareGraceMs: 100 });
 		assert.deepEqual(events, ['set aside']);
 	} finally { await rm(out, { recursive: true, force: true }); }
