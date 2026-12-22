@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
 import test from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { HEAVY_TEST_WEIGHTS, WINDOWS_HEAVY_TEST_WEIGHTS, defaultShardWeights, parseShardFlag, partitionShard } from '../scripts/run-public-suite.mjs';
 
 test('parseShardFlag parses both = and space forms and strips --test-shard from remaining args', () => {
@@ -37,4 +40,13 @@ test('partitionShard assigns every file to exactly one shard and balances heavy 
 	assert.deepEqual([...winS1, ...winS2].sort(), winFiles);
 	const winLoad = (list) => list.reduce((sum, f) => sum + (WINDOWS_HEAVY_TEST_WEIGHTS[f] ?? 1), 0);
 	assert.ok(Math.abs(winLoad(winS1) - winLoad(winS2)) <= 3, `Windows 2-shard loads stay balanced: ${winLoad(winS1)} vs ${winLoad(winS2)}`);
+});
+
+test('a shard with nothing to test fails, and every heavy file it balances still exists', () => {
+	const root = fileURLToPath(new URL('../', import.meta.url));
+	const run = spawnSync(process.execPath, ['scripts/run-public-suite.mjs', '--test-shard=99999/99999'], { cwd: root, encoding: 'utf8' });
+	assert.equal(run.status, 1, run.stdout + run.stderr);
+	assert.match(run.stderr, /shard 99999\/99999 selected no test files/);
+	const stale = [...Object.keys(HEAVY_TEST_WEIGHTS), ...Object.keys(WINDOWS_HEAVY_TEST_WEIGHTS)].filter((file) => !existsSync(root + file));
+	assert.deepEqual(stale, []);
 });
