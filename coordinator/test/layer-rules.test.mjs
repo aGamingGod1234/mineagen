@@ -314,7 +314,8 @@ test('no new mob range, health level or food level is set from a number outside 
 const SLACK = 50;
 const LINE_CAPS = {
 	// 5_298: the step wake routing (until-seen, ore lead, stall) moved out to step-wake-routing.mjs.
-	'coordinator/src/dynamic-main.mjs': 5_298,
+	// 5_320: a goal sent before its plan (goal.startBeforePlan): the calls and the switch; the rest is goal-early-start.mjs.
+	'coordinator/src/dynamic-main.mjs': 5_320,
 	// order ledger hooks (#481): one-line calls for a step's begin, call, end, cancel and dispose.
 	'coordinator/src/native-tool-runtime.mjs': 4_513,
 };

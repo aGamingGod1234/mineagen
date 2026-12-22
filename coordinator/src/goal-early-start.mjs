@@ -52,3 +52,49 @@ export class EarlyGoalReader {
 		return null;
 	}
 }
+
+/** goal.startBeforePlan: goals sent ahead of their plan, and the plans still being written for goals already accepted. */
+export class GoalsBeforePlans {
+	#coming = new Set();
+	#send; #adopt; #cancel; #trace;
+
+	/** send(entry) sends entry.proposal; adopt(entry) resolves to whether the suggested plan was taken; cancel(entry) stops the translation. */
+	constructor({ send, adopt, cancel, trace }) {
+		this.#send = send; this.#adopt = adopt; this.#cancel = cancel; this.#trace = trace;
+	}
+
+	/** Takes the goal of one translation of an entry, once, while `waiting()` says the entry still waits for it. */
+	listener(entry, waiting) {
+		const translation = entry.translation;
+		return (goal) => {
+			if (!waiting() || entry.translation !== translation || entry.proposal !== null) return;
+			entry.proposal = goal;
+			this.#record('goal_sent_before_plan', entry);
+			this.#send(entry);
+		};
+	}
+
+	/** The goal is accepted or already played while its plan is still being written. */
+	expect(entry) { this.#coming.add(entry); }
+
+	/** The plan is suggested: a goal being played takes it now, any other takes it when it starts. */
+	async arrived(entry) {
+		if (this.#coming.has(entry)) this.#record('goal_late_plan', entry, { adopted: await this.#adopt(entry) });
+	}
+
+	lost(entry, error) { this.#record('goal_late_plan_lost', entry, { reason: error?.code ?? null }); }
+
+	ended(entry) { this.#coming.delete(entry); }
+
+	/** Stops the plans of one agent, or of all, except for the request `playing`. */
+	drop(agentId, playing) {
+		for (const entry of this.#coming) {
+			if (agentId !== null && entry.agentId !== agentId || playing !== null && entry.request.originalRequest === playing) continue;
+			this.#coming.delete(entry);
+			entry.translation = null;
+			this.#cancel(entry);
+		}
+	}
+
+	#record(event, entry, fields = {}) { this.#trace(event, { agentId: entry.agentId, requestId: entry.requestId, ...fields }); }
+}
