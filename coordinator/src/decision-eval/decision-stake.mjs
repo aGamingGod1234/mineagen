@@ -5,7 +5,6 @@ import { fileURLToPath } from 'node:url';
 import { createDynamicCoordinator } from '../dynamic-main.mjs';
 import { formatStake } from './stake-summary.mjs';
 import { searchDanger } from '../search-danger.mjs';
-import { FactLedger } from '../fact-ledger.mjs';
 import { AgentRegistry } from '../agent-registry.mjs';
 import { PlanningScheduler } from '../planning-scheduler.mjs';
 import { goalSpecFingerprint } from '../goal-spec.mjs';
@@ -23,7 +22,7 @@ const TRACE_FIELDS = ['trigger', 'verdict', 'reason', 'reasonCode', 'actionType'
 const isDecision = event => /native_.*(wake_filtered|steer|interrupt|hand_back|tool_rejected)/.test(event);
 
 /** Replay admission and steering on supported recorded facts, without simulating physical results. */
-export async function replayEpisode(episode, { createCoordinator = createDynamicCoordinator, judgeDanger = searchDanger, Ledger = FactLedger } = {}) {
+export async function replayEpisode(episode, { createCoordinator = createDynamicCoordinator, judgeDanger = searchDanger } = {}) {
 	if (!['threat', 'hit-then-lava', 'late-result'].includes(episode.kind)) throw new Error('UNSUPPORTED: episode kind');
 	const wallStart = performance.now();
 	return withVirtualClock(episode.initial.observedAtEpochMs, async clock => {
@@ -31,15 +30,8 @@ export async function replayEpisode(episode, { createCoordinator = createDynamic
 		const bridge = new HarnessBridge({ inspection: query => query.section === 'observation'
 			? { result: { observation: { ...structuredClone(latest), eventSequence: ++sequence, observedAtEpochMs: clock.now }, eventSequence: sequence } } : null });
 		const registry = new AgentRegistry(), planner = new ReplayPlanner(registry), traces = new TraceLog();
-		const steers = [], returned = [], inputs = [], ledgerReceipts = [];
+		const steers = [], returned = [], inputs = [], staleReceipts = [];
 		let currentRevision = 1;
-		// The runner already owns the process clock exclusively. Observe this private boundary
-		// without adding a production testing API, and restore it with the clock on every exit.
-		const ingest = Ledger.prototype.ingest;
-		Ledger.prototype.ingest = function(source, payload) {
-			if (source === 'action_result' && currentRevision === 2) ledgerReceipts.push(structuredClone(payload));
-			return ingest.call(this, source, payload);
-		};
 		planner.interrupt = async () => { for (const turn of planner.turns) turn.finish({ status: 'interrupted', toolCalls: 0 }); };
 		const requestTurn = planner.requestNativeTurn.bind(planner);
 		planner.requestNativeTurn = request => { inputs.push({ revision: request.goalRevision, input: request.input }); return requestTurn(request); };
@@ -58,6 +50,7 @@ export async function replayEpisode(episode, { createCoordinator = createDynamic
 			setWakeHoldTimeout: clock.schedule, clearWakeHoldTimeout: clock.cancel, setGoalSpecTimeout: clock.schedule, clearGoalSpecTimeout: clock.cancel,
 			setStatusInterval: () => ({}), clearStatusInterval: () => {}, reflexDefaults: [],
 		});
+		coordinator.on('actionResult', ({ payload }) => { if (payload.goalRevision < currentRevision) staleReceipts.push(payload); });
 		const deliver = async (type, message) => {
 			const pending = [];
 			bridge.emit(type, { connectionEpoch: 1, ...message, waitUntil: promise => pending.push(promise) });
@@ -99,13 +92,13 @@ export async function replayEpisode(episode, { createCoordinator = createDynamic
 				await settle(60);
 				const receiptWakes = traces.events.slice(traceBefore).filter(row => /native_turn_(requested|steered)|native_wake/.test(row.event));
 				const receiptInputs = inputs.length - inputsBefore;
-				// A fresh revision-2 input also exercises the ledger's later rendering path.
+				// A fresh revision-2 input would also show the old receipt.
 				await observe(episode.initial, 'threat'); await settle(60);
 				const contaminatedInputs = inputs.filter(row => row.revision === 2 && JSON.stringify(row.input).includes(marker)).length;
 				diagnostics = { revisionTwoTurns: planner.turns.filter(turn => turn.request.goalRevision === 2).length,
-					staleLedgerReceipts: ledgerReceipts.filter(row => row.goalRevision === 1).length, receiptInputs, receiptWakes: receiptWakes.length, contaminatedInputs };
+					staleReceipts: staleReceipts.length, receiptInputs, receiptWakes: receiptWakes.length, contaminatedInputs };
 				invariant = registry.get(REPLAY_AGENT_ID).goalRevision === 2 && bridge.count('action_command') === commandsBefore
-					&& diagnostics.staleLedgerReceipts === 0 && receiptInputs === 0 && receiptWakes.length === 0 && contaminatedInputs === 0;
+					&& diagnostics.staleReceipts === 0 && receiptInputs === 0 && receiptWakes.length === 0 && contaminatedInputs === 0;
 			} else if (episode.kind === 'hit-then-lava') {
 				const zombie = episode.observation.threats.entries.find(row => row.type === 'minecraft:zombie');
 				const hit = structuredClone(episode.observation);
@@ -133,10 +126,8 @@ export async function replayEpisode(episode, { createCoordinator = createDynamic
 					notifies: decisions.filter(row => row.verdict === 'notify').length, interruptions: interruptionRequests, steers: steers.length, handBacks: returned.length,
 					dangerCalls: decisions.filter(row => ['damage', 'threat', 'lava'].includes(row.trigger)).length }, wallMs: performance.now() - wallStart };
 		} finally {
-			try {
-				for (const turn of planner.turns) turn.finish({ status: 'completed', toolCalls: 0 });
-				await coordinator.stop();
-			} finally { Ledger.prototype.ingest = ingest; }
+			for (const turn of planner.turns) turn.finish({ status: 'completed', toolCalls: 0 });
+			await coordinator.stop();
 		}
 	});
 }
