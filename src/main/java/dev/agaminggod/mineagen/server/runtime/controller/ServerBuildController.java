@@ -3380,9 +3380,12 @@ public final class ServerBuildController implements ServerController {
 
 	/** No site, or nowhere to work from, beside a pool that feeds the frame: cast_obsidian casts from places this order's site rules refuse. */
 	private boolean castsInstead(String code) {
-		boolean allCast = !castOrder.isEmpty() && castIndex >= castOrder.size();
-		return castSpots == null && !allCast && casting && poolAt != null && phase != Phase.LIGHT && List.of("BUILD_NO_SITE", "BUILD_BLOCKED", "NO_STAND_SPOT", "TARGET_NOT_VISIBLE").contains(code)
-				&& Switches.get("build.castInstead");
+		return castSpots == null && casting && poolAt != null && phase != Phase.LIGHT && unfinishedRefusal(code, castIndex, castOrder.size()) && Switches.get("build.castInstead");
+	}
+
+	/** A refusal that says this site cannot be worked. With all of its {@code cells} cast the frame stands: only its light is left, never another frame. */
+	static boolean unfinishedRefusal(String code, int cast, int cells) {
+		return !(cells > 0 && cast >= cells) && List.of("BUILD_NO_SITE", "BUILD_BLOCKED", "NO_STAND_SPOT", "TARGET_NOT_VISIBLE").contains(code);
 	}
 
 	/** Where to ask for the frame: by the body, then on the pool's near side, then to either side of it; at most one per 4 blocks. */
@@ -3415,8 +3418,21 @@ public final class ServerBuildController implements ServerController {
 
 	/** Cells the frame held when it was last taken up: it is taken up again only while that grows. */
 	private int castFrameAt;
-	/** Lava a cast poured and left uncooled; the cast that takes the frame up again does not know of it. */
-	private BlockPos castLavaAt;
+	private final LeftLava leftLava = new LeftLava();
+
+	/** Lava a cast poured and left uncooled: the cast that takes the frame up again does not know of it. */
+	static final class LeftLava {
+		private BlockPos at;
+
+		/** After a cast that left {@code poured} (or null): true when no other frame may be begun, as lava still runs or was not seen cooled. */
+		boolean ends(BlockPos poured, boolean grew, java.util.function.Function<BlockPos, BlockState> known) {
+			if (poured != null) at = poured.immutable();
+			if (at == null) return false;
+			BlockState state = known.apply(at);
+			if (state != null && !TravelBuilder.lava(state)) at = null;
+			return at != null && !grew;
+		}
+	}
 
 	private TickResult castInsteadEnded(ServerPlayer player, TickResult result) {
 		ServerCastObsidianController cast = castInstead;
@@ -3438,14 +3454,9 @@ public final class ServerBuildController implements ServerController {
 		boolean grew = cast.frameCellsDone() > castFrameAt;
 		castFrameAt = cast.frameCellsDone();
 		// Lava it poured still runs: no cast elsewhere knows of it, so the order ends here and says where it is.
-		if (cast.leavesLava(player)) castLavaAt = cast.pendingLava();
-		if (castLavaAt != null) {
-			BlockState left = known(player, castLavaAt);
-			if (left != null && !TravelBuilder.lava(left)) castLavaAt = null;
-			else if (!grew) {
-				goesOn = false;
-				if (!cast.leavesLava(player)) castInsteadNote += "; lava poured at " + xyz(castLavaAt) + " may still run";
-			}
+		if (leftLava.ends(cast.leavesLava(player) ? cast.pendingLava() : null, grew, at -> known(player, at))) {
+			goesOn = false;
+			if (!cast.leavesLava(player)) castInsteadNote += "; lava poured at " + xyz(leftLava.at) + " may still run";
 		}
 		TickResult next = !goesOn ? null : nextCast(player, grew ? cast : null);
 		if (next != null) return next;
