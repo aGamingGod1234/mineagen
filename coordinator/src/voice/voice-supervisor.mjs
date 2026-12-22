@@ -1,3 +1,5 @@
+import { typedError, voiceFailureCode } from './voice-errors.mjs';
+
 const DEFAULT_INITIAL_RETRY_MS = 1_000;
 const DEFAULT_MAX_RETRY_MS = 30_000;
 const DEFAULT_STARTUP_TIMEOUT_MS = 10_000;
@@ -156,7 +158,7 @@ export class VoiceSupervisor {
 			return;
 		}
 		if (worker === null || typeof worker !== 'object' || typeof worker.close !== 'function') {
-			await this.#failAttempt(token, voiceError('VOICE_UNAVAILABLE', 'Voice worker is unavailable'));
+			await this.#failAttempt(token, typedError('VOICE_UNAVAILABLE', 'Voice worker is unavailable'));
 			return;
 		}
 		token.candidate = worker;
@@ -200,7 +202,7 @@ export class VoiceSupervisor {
 	#timeoutAttempt(token, code) {
 		if (!this.#ownsAttempt(token)) return;
 		token.timer = null;
-		const error = voiceError(code, 'Voice lifecycle operation timed out');
+		const error = typedError(code, 'Voice lifecycle operation timed out');
 		token.failureRecorded = true;
 		this.#recordFailure(error);
 		token.controller.abort(error);
@@ -275,7 +277,7 @@ export class VoiceSupervisor {
 	#recordFailure(error) {
 		if (this.#closed) return;
 		this.#failures = Math.min(1_000_000, this.#failures + 1);
-		this.#failureCode = failureCode(error);
+		this.#failureCode = voiceFailureCode(error);
 		this.#statusGeneration += 1;
 		if (this.#onFailure !== null
 				&& this.#reportedFailureCodes.size < MAX_FAILURE_REPORTS_PER_OUTAGE
@@ -365,20 +367,8 @@ function defaultSchedule(callback, delay) {
 	return timer;
 }
 
-function failureCode(error) {
-	return typeof error?.code === 'string' && /^[A-Z][A-Z0-9_]{0,63}$/.test(error.code)
-		? error.code
-		: 'VOICE_UNAVAILABLE';
-}
-
-function voiceError(code, message) {
-	const error = new Error(message);
-	error.code = code;
-	return error;
-}
-
 function abortError(message) {
-	const error = voiceError('VOICE_OPERATION_CANCELLED', message);
+	const error = typedError('VOICE_OPERATION_CANCELLED', message);
 	error.name = 'AbortError';
 	return error;
 }

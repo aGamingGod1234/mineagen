@@ -1,7 +1,9 @@
-import { abortError } from './voice-errors.mjs';
+import { abortError, abortHelpers } from './voice-errors.mjs';
 import { mkdir, readFile, rename, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { openAiVoiceForProfile } from './openai-voice-catalog.mjs';
+
+const { abortReason, awaitAbortable } = abortHelpers('Voice profile discovery was cancelled');
 
 const PERSISTENT_FILES = new Map();
 const PERSIST_RETRY_BASE_MS = 10;
@@ -617,26 +619,6 @@ function combineSignals(...signals) {
 	return present.length === 1 ? present[0] : AbortSignal.any(present);
 }
 
-function awaitAbortable(value, signal) {
-	if (signal === undefined) return value;
-	if (signal.aborted) return Promise.reject(abortReason(signal));
-	return new Promise((resolve, reject) => {
-		let settled = false;
-		const finish = (operation, result) => {
-			if (settled) return;
-			settled = true;
-			signal.removeEventListener('abort', onAbort);
-			operation(result);
-		};
-		const onAbort = () => finish(reject, abortReason(signal));
-		signal.addEventListener('abort', onAbort, { once: true });
-		Promise.resolve(value).then(
-			(result) => signal.aborted ? onAbort() : finish(resolve, result),
-			(error) => finish(reject, error),
-		);
-	});
-}
-
 function waitForRetry(delayMs, signal) {
 	if (signal.aborted) return Promise.reject(abortReason(signal));
 	return new Promise((resolve, reject) => {
@@ -650,11 +632,3 @@ function waitForRetry(delayMs, signal) {
 		signal.addEventListener('abort', onAbort, { once: true });
 	});
 }
-
-function abortReason(signal) {
-	if (signal?.reason instanceof Error) return signal.reason;
-	const error = new Error('Voice profile discovery was cancelled');
-	error.name = 'AbortError';
-	return error;
-}
-
