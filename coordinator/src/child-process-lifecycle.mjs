@@ -1,9 +1,6 @@
 import { spawn as nodeSpawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { readFile, writeFile } from 'node:fs/promises';
-import path, { resolve } from 'node:path';
-const ownedEvidence = new WeakMap();
-const ownedPreparation = new WeakMap();
+import path from 'node:path';
 
 export const DEFAULT_CHILD_STOP_TIMEOUT_MS = 2_000;
 const windowsJobLauncher = fileURLToPath(new URL('./owned-windows-job.ps1', import.meta.url));
@@ -14,16 +11,12 @@ const WINDOWS_ENVIRONMENT_VALUE_LIMIT = 32_767;
 
 // The provider environment holds API keys and OAuth tokens, so it rides in the wrapper's environment, never its command line, which process listings record.
 export function spawnOwnedProcess(command, args, options = {}, { platform = process.platform, spawn = nodeSpawn } = {}) {
-	const { ownedJobEvidencePath, ...spawnOptions } = options;
-	if (ownedJobEvidencePath && platform !== 'win32') throw new Error('owned job completion evidence requires Windows');
-	if (platform !== 'win32') return spawn(command, args, spawnOptions);
-	const environment = spawnOptions.env ? windowsEnvironmentBlock(spawnOptions.env) : null;
+	if (platform !== 'win32') return spawn(command, args, options);
+	const environment = options.env ? windowsEnvironmentBlock(options.env) : null;
 	const commandJson = Buffer.from(JSON.stringify({ command, args }), 'utf8').toString('base64');
-	const child = spawn(windowsPowerShellExecutable(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', windowsJobLauncher, '-CommandJson', commandJson, ...(ownedJobEvidencePath ? ['-EvidencePath', ownedJobEvidencePath] : [])], {
-		...spawnOptions, ...(environment ? { env: windowsWrapperEnvironment(environment) } : {}), windowsHide: true,
+	return spawn(windowsPowerShellExecutable(), ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', windowsJobLauncher, '-CommandJson', commandJson], {
+		...options, ...(environment ? { env: windowsWrapperEnvironment(environment) } : {}), windowsHide: true,
 	});
-	if (ownedJobEvidencePath) ownedEvidence.set(child, resolve(ownedJobEvidencePath));
-	return child;
 }
 
 // The first build takes seconds on a fresh host, which would otherwise land inside the first provider launch and its deadline.
@@ -81,26 +74,6 @@ function windowsPowerShellExecutable() {
 	return typeof systemRoot === 'string' && systemRoot !== ''
 		? path.win32.join(systemRoot, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe')
 		: 'powershell.exe';
-}
-
-export function prepareOwnedJobStop(child, options = {}) {
-	if (!ownedPreparation.has(child)) ownedPreparation.set(child, prepareOwnedJobStopOnce(child, options));
-	return ownedPreparation.get(child);
-}
-
-async function prepareOwnedJobStopOnce(child, { timeoutMs = 15000 } = {}) {
-	const evidence = ownedEvidence.get(child);
-	if (!evidence) throw new Error('Owned process has no smoke cleanup witness');
-	await writeFile(evidence + '.freeze', 'freeze');
-	const deadline = performance.now() + timeoutMs;
-	while (performance.now() < deadline) {
-		const ready = await readFile(evidence + '.ready', 'utf8').catch(() => '');
-		if (ready === 'FROZEN_JOB_HANDLE_CLOSED') return;
-		const failed = await readFile(evidence, 'utf8').catch(() => '');
-		if (failed) throw new Error('Owned job witness could not freeze cleanup census: ' + failed);
-		await new Promise(resolve => setTimeout(resolve, 20));
-	}
-	throw new Error('Owned job witness did not prepare cleanup before deadline');
 }
 
 export async function terminateChildProcess(child, {
