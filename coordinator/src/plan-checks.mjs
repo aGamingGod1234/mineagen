@@ -221,6 +221,12 @@ function frameInteriorKeys(f) {
  return keys;
 }
 
+/** Every block of a remembered fit, frame and opening; a row kept without its opening size counts as 2x3. */
+export function frameSpan(row) {
+ const f = validInterior(row.interior) ? row : { ...row, interior: [2, 3] };
+ return [...frameCellKeys(f), ...frameInteriorKeys(f)];
+}
+
 function rememberFrameCells(known, f, dimension, row) {
  const read = frameEvidence(f);
  if (!read) return null;

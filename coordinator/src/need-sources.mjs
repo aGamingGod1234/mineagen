@@ -3,7 +3,7 @@ import { PEARL_PLAN } from './eye-plan.mjs';
 import { getSwitch } from './switches.mjs';
 // Facts only: the model weighs the sources and chooses where to go.
 import { headingOf, notableBuilt, sightingKind } from './search-coverage.mjs';
-import { TOOLS } from './plan-checks.mjs';
+import { frameSpan, TOOLS } from './plan-checks.mjs';
 import { howtoIndex } from './howto.mjs';
 import { goldSourceFact, GOLD_SOURCE_BYTES } from './gold-source-facts.mjs';
 import { RESOURCE_KEEP_RADIUS } from './seen-resources.mjs';
@@ -798,10 +798,11 @@ export function rememberedFrames(observation, known = null, environment = proces
 	if (!getSwitch('memory.frameCells', environment).value) return null;
 	if (!Array.isArray(known?.frames)) return [];
 	const dimension = observation?.world?.dimension;
-	// With a lit portal remembered here, no frame needs finishing; an unlit fit beside it is most likely a misread of it.
-	if (known.frames.some((row) => row?.dimension === dimension && row.lit === true)) return [];
+	// An unlit fit sharing blocks with a lit portal is most likely a misread of it. A frame anywhere else is a frame of its own.
+	const lit = new Set(known.frames.filter((row) => row?.dimension === dimension && row.lit === true).flatMap(frameSpan));
 	// A row with no obsidian left is no frame to finish.
-	return known.frames.filter((row) => row?.dimension === dimension && row.lit !== true && [row.x, row.y, row.z, row.obsidian, row.needed].every(Number.isFinite) && row.obsidian > 0);
+	return known.frames.filter((row) => row?.dimension === dimension && row.lit !== true && [row.x, row.y, row.z, row.obsidian, row.needed].every(Number.isFinite) && row.obsidian > 0
+		&& !frameSpan(row).some((key) => lit.has(key)));
 }
 
 /** A Nether portal is at hand: a lit frame in view, or held plus framed obsidian completes one. */

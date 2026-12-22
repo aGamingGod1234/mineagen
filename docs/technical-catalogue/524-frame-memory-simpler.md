@@ -1,5 +1,5 @@
-# #524 Frame memory: drop the frame-vs-frame rules
+# #524 Frame memory: hide only the frame misread from a lit portal
 
-- **Problem:** The bot remembers portal frames block by block, but the frame finder sometimes reads a frame one block off when part of it is out of view. Each rule that let one frame rule another out fixed one case and broke another: real frames were refused, or stale ones listed.
-- **Solution:** Drop those rules. Each frame keeps only its own blocks, and while a lit portal is remembered nearby the bot is not told to finish any other frame.
-- **Result:** Measured on 22,783 simulated looks. Misread frames heading the obsidian line next to a lit portal: 78 → 0. Finished frames read as short: 31 → 0. The removed rules were about 25 lines; the new rule is 2.
+- **Problem:** The bot remembers portal frames block by block, but when part of a lit portal is out of view the frame finder can read a second, half-built frame out of the same blocks. The rules that let one remembered frame rule another out missed this: in 2 recorded games the bot would have been told to finish a frame that was never there, with a lit portal beside it.
+- **Solution:** Drop those rules. Each remembered frame keeps only its own blocks, and an unlit frame is left out of the advice only when it shares blocks with a portal known to be lit.
+- **Result:** Measured by replaying 9,544 frame sightings from 24 recorded games: looks naming such a misread frame went from 307 to 0, with no finished frame hidden and no real part-built frame lost. In a simulator (22,783 looks), finished frames read as short went from 31 to 0. The recordings were played without this memory, so they show what the bot would have been told, not how it would have played.

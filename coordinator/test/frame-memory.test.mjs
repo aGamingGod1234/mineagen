@@ -261,15 +261,14 @@ test('a misread look beside a lit portal asks for no obsidian: the misread fit i
  assert.deepEqual(shape(known), ['10,64,20 2,3 10/10', '10,63,20 2,4 8/12 lit']);
  assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 3 }), known).ok, true);
  assert.deepEqual(rememberedFrames(look({}, { at: 3 }), known, ON), []);
- // A second frame built beside a lit portal is remembered as it grows, but the obsidian line does not name it while
- // the portal here is lit: the lit portal is the way in.
+ // A second frame built beside a lit portal, sharing no block with it, is a frame of its own: remembered and named.
  known = emptyKnown();
  rememberPlanFacts(known, look(all(), { lit: true }), ON);
  const next = { ...CORNER, x: 14 }, nextCells = frameOf(next);
  rememberPlanFacts(known, look(all('obsidian', nextCells.slice(0, 4)), { corner: next, at: 2, unseenInterior: 6 }), ON);
  assert.deepEqual(shape(known), ['10,64,20 2,3 10/10 lit', '14,64,20 2,3 4/10']);
- assert.deepEqual(rememberedFrames(look({}, { at: 3 }), known, ON), []);
- // Put out (a frame block seen gone), the portal no longer hides the frames memory holds.
+ assert.deepEqual(rememberedFrames(look({}, { at: 3 }), known, ON).map(f => `${f.x} ${f.obsidian}`), ['14 4']);
+ // Put out (a frame block seen gone), the portal's own frame is one to finish again.
  rememberPlanFacts(known, look({ ...all(), [TOP[0]]: 'air' }, { at: 4 }), ON);
  assert.equal(known.frames[0].lit, false);
  assert.deepEqual(rememberedFrames(look({}, { at: 5 }), known, ON).map(f => `${f.x} ${f.obsidian}`).sort(), ['10 9', '14 4']);
@@ -344,16 +343,63 @@ test('water seen inside a remembered portal, while the frame is read under anoth
  assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 3 }), known).ok, false);
 });
 
-test('a lit portal in reach heads the line; a finished unlit frame elsewhere is not named while a portal here is lit', () => {
+// Two misreads from recorded games, moved to CORNER: a portal along z, lit, and an earlier fit along x read at one of its sides.
+const ALONG_Z = { ...CORNER, axis: 'z' };
+function litBesideMisread(corner, seen, options = {}) {
+ const known = emptyKnown(), early = look(seen, { corner, ...options });
+ early.sighted.portalFrames[0].blocked = options.blocked ?? [];
+ rememberPlanFacts(known, early, ON);
+ const before = rememberedFrames(look({}, { at: 2 }), known, ON).length;
+ rememberPlanFacts(known, look(all('obsidian', frameOf(ALONG_Z)), { corner: ALONG_Z, lit: true, at: 3 }), ON);
+ const away = look({}, { at: 4 });
+ away.sighted.portalFrames = [];
+ return { known, before, away, line: obsidianLine(away, known, ON) };
+}
+
+test('a recorded 3x3 misread at the side of a portal is not named once the portal is seen lit', () => {
+ // Six of twelve: the bottom row and the side it shares with the portal; stone inside, the top out of view.
+ const corner = { x: 11, y: 64, z: 22, axis: 'x', interior: [3, 3] };
+ const seen = { ...all('obsidian', ['11,63,22', '12,63,22', '13,63,22', '10,64,22', '10,65,22', '10,66,22']), '14,64,22': 'air' };
+ const { known, before, away, line } = litBesideMisread(corner, seen, { unseenInterior: 1, blocked: [[13, 65, 22, 'deepslate'], [11, 66, 22, 'deepslate'], [12, 66, 22, 'deepslate']] });
+ assert.equal(before, 1, 'named while no portal is lit');
+ assert.equal(known.frames.find(f => f.x === 11).obsidian, 6, 'still remembered');
+ assert.deepEqual(rememberedFrames(away, known, ON), []);
+ assert.doesNotMatch(line, /remembered frame/);
+});
+
+test('a recorded 2x3 misread at the side of a portal is not named once the portal is seen lit', () => {
+ // Five of ten: the bottom pair and the side it shares with the portal; air above, stone beyond.
+ const corner = { x: 11, y: 64, z: 19, axis: 'x', interior: [2, 3] };
+ const seen = { ...all('obsidian', ['11,63,19', '12,63,19', '10,64,19', '10,65,19', '10,66,19']), '11,67,19': 'air', '12,67,19': 'air', '13,64,19': 'deepslate', '13,65,19': 'air', '13,66,19': 'air' };
+ const { known, before, away, line } = litBesideMisread(corner, seen);
+ assert.equal(before, 1, 'named while no portal is lit');
+ assert.equal(known.frames.find(f => f.x === 11).obsidian, 5, 'still remembered');
+ assert.deepEqual(rememberedFrames(away, known, ON), []);
+ assert.doesNotMatch(line, /remembered frame/);
+});
+
+test('a finished second frame stays named while a lit portal is far away', () => {
  const known = emptyKnown();
  rememberPlanFacts(known, look(all()), ON);
- // Far from the finished frame, a lit portal one block away.
+ // The recorded case: the lit portal lies hundreds of blocks off, and the bot stands by the finished frame.
+ const portal = { ...CORNER, x: 510, interior: [2, 3] };
+ const o = { ...look(all('obsidian', frameOf(portal)), { corner: portal, lit: true, at: 2 }), position: { x: 511, y: 64, z: 21 } };
+ rememberPlanFacts(known, o, ON);
+ const home = look({}, { at: 3 });
+ home.sighted.portalFrames = [];
+ assert.deepEqual(rememberedFrames(home, known, ON).map(f => `${f.x} ${f.obsidian}/${f.needed}`), ['10 10/10']);
+ assert.match(obsidianLine(home, known, ON), /none more needed for the remembered frame .*@10,64,20 \(10\/10/);
+});
+
+test('beside a lit portal, the line lists that portal first, and still names the finished frame elsewhere', () => {
+ const known = emptyKnown();
+ rememberPlanFacts(known, look(all()), ON);
  const portal = { ...CORNER, x: 510, interior: [2, 3] };
  const o = { ...look(all('obsidian', frameOf(portal)), { corner: portal, lit: true, at: 2 }), position: { x: 511, y: 64, z: 21 } };
  rememberPlanFacts(known, o, ON);
  const line = obsidianOptions({ position: o.position, items: [], frames: framesInView(o, known, ON), remembered: rememberedFrames(o, known, ON), cap: 4000 });
+ assert.match(line, /remembered frame [^@]*@10,64,20 \(10\/10/);
  assert.match(line, /cheapest first: lit portal in view 1m NW ~<1;/);
- assert.doesNotMatch(line, /remembered frame/);
  assert.equal(known.frames.find(f => f.x === 10).obsidian, 10, 'the finished frame is still remembered');
 });
 
