@@ -248,6 +248,19 @@ test('a misread look beside a lit portal adds no phantom frame: a fit memory con
  assert.deepEqual(shape(known), ['10,64,20 2,3 10/10 lit', '14,64,20 2,3 4/10']);
 });
 
+test('a frame block seen gone puts a lit portal out even when memory never saw that block', () => {
+ const known = emptyKnown();
+ // First seen lit with only the bottom and one block of the left side in view.
+ rememberPlanFacts(known, look(all('obsidian', [...BOTTOM, LEFT[0]]), { lit: true }), ON);
+ assert.equal(frameRow(known).obsidian, 3);
+ assert.equal(frameRow(known).lit, true);
+ // A 2x4 fit on the same bottom row sees a side block, never seen before, as air; its inside is out of view.
+ const tall = { ...CORNER, interior: [2, 4] };
+ rememberPlanFacts(known, look({ ...all('obsidian', [...BOTTOM, LEFT[0]]), [LEFT[1]]: 'air' }, { corner: tall, at: 2, unseenInterior: 8 }), ON);
+ assert.equal(frameRow(known).lit, false);
+ assert.equal(evaluatePlanCheck('frame:lit', look({}, { at: 3 }), known).ok, false);
+});
+
 test('a frame still looked at stays in memory however many other fits are seen meanwhile', () => {
  const known = emptyKnown();
  rememberPlanFacts(known, look(all()), ON);

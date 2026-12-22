@@ -235,8 +235,11 @@ function rememberFrameCells(known, f, dimension, row) {
   for (const key of otherKeys) {
    const seen = read.evidence.get(key);
    if (seen === true && !held.has(key)) { held.add(key); changed = true; }
-   // A frame block seen gone puts a lit portal out, as breaking one does in the game.
-   if (seen === false && held.delete(key)) { changed = true; if (other.lit) other.lit = false; }
+   // A frame block seen gone puts a lit portal out, as breaking one does in the game, even one never seen as obsidian.
+   if (seen === false) {
+    if (held.delete(key)) changed = true;
+    if (other.lit) { other.lit = false; changed = true; }
+   }
   }
   other.cells = otherKeys.filter(key => held.has(key)); other.obsidian = other.cells.length;
  }
