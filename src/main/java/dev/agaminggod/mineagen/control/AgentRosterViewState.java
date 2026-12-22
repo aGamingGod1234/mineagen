@@ -1,18 +1,14 @@
 package dev.agaminggod.mineagen.control;
 
-import java.util.Collections;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Objects;
 import java.util.Set;
 
 public final class AgentRosterViewState {
 	private List<AgentRosterEntry> roster = List.of();
-	private final Set<String> selectedIds = new HashSet<>();
 	private AgentRosterFilter filter = AgentRosterFilter.all();
 	private String focusedId = "";
-	private String rangeAnchorId = "";
 	private int currentPage = 1;
 
 	public void reconcile(List<AgentRosterEntry> entries) {
@@ -24,10 +20,6 @@ public final class AgentRosterViewState {
 			}
 		}
 		roster = candidateRoster;
-		selectedIds.removeIf(id -> {
-			AgentRosterEntry entry = entry(id);
-			return entry == null || !entry.selectable();
-		});
 		if (entryIndex(focusedId, roster) >= 0) {
 			return;
 		}
@@ -47,87 +39,6 @@ public final class AgentRosterViewState {
 		return focusedId;
 	}
 
-	public void moveFocus(int columns, int rowDelta, int columnDelta) {
-		if (columns < 1) {
-			throw new IllegalArgumentException("Roster columns must be positive");
-		}
-		List<AgentRosterEntry> filtered = filteredEntries();
-		if (filtered.isEmpty()) {
-			return;
-		}
-		int currentIndex = entryIndex(focusedId, filtered);
-		if (currentIndex < 0) {
-			focusedId = filtered.getFirst().id();
-			return;
-		}
-		int currentRow = currentIndex / columns;
-		int currentColumn = currentIndex % columns;
-		int maximumRow = (filtered.size() - 1) / columns;
-		int targetRow = clamp(currentRow + rowDelta, 0, maximumRow);
-		int targetColumn = clamp(currentColumn + columnDelta, 0, columns - 1);
-		int targetIndex = Math.min(targetRow * columns + targetColumn, filtered.size() - 1);
-		focusedId = filtered.get(targetIndex).id();
-	}
-
-	public void toggle(String id) {
-		AgentRosterEntry entry = entry(id);
-		if (entry == null) {
-			return;
-		}
-		rangeAnchorId = id;
-		if (!entry.selectable()) {
-			selectedIds.remove(id);
-			return;
-		}
-		if (!selectedIds.add(id)) {
-			selectedIds.remove(id);
-		}
-	}
-
-	public void selectRangeTo(String id) {
-		List<AgentRosterEntry> filtered = filteredEntries();
-		int endpoint = entryIndex(id, filtered);
-		if (endpoint < 0) {
-			return;
-		}
-		int anchor = entryIndex(rangeAnchorId, filtered);
-		if (anchor < 0) {
-			anchor = endpoint;
-		}
-		int first = Math.min(anchor, endpoint);
-		int last = Math.max(anchor, endpoint);
-		for (int index = first; index <= last; index++) {
-			AgentRosterEntry entry = filtered.get(index);
-			if (entry.selectable()) {
-				selectedIds.add(entry.id());
-			}
-		}
-		rangeAnchorId = id;
-	}
-
-	public void selectAll() {
-		for (AgentRosterEntry entry : filteredEntries()) {
-			if (entry.selectable()) {
-				selectedIds.add(entry.id());
-			}
-		}
-	}
-
-	public void clearSelection() {
-		selectedIds.clear();
-		rangeAnchorId = "";
-	}
-
-	public Set<String> selectedIds() {
-		LinkedHashSet<String> ordered = new LinkedHashSet<>();
-		for (AgentRosterEntry entry : roster) {
-			if (selectedIds.contains(entry.id())) {
-				ordered.add(entry.id());
-			}
-		}
-		return Collections.unmodifiableSet(ordered);
-	}
-
 	public void setFilter(AgentRosterFilter filter) {
 		this.filter = Objects.requireNonNull(filter, "filter");
 	}
@@ -144,25 +55,13 @@ public final class AgentRosterViewState {
 		List<AgentRosterEntry> pageEntries = filtered.subList(fromIndex, toIndex);
 		int firstIndex = pageEntries.isEmpty() ? 0 : fromIndex + 1;
 		int lastIndex = pageEntries.isEmpty() ? 0 : toIndex;
-
-		Set<String> visibleIds = new HashSet<>();
-		for (AgentRosterEntry entry : filtered) {
-			visibleIds.add(entry.id());
-		}
-		int hiddenSelectedCount = 0;
-		for (String selectedId : selectedIds) {
-			if (!visibleIds.contains(selectedId)) {
-				hiddenSelectedCount++;
-			}
-		}
 		return new AgentRosterPage(
 				pageEntries,
 				firstIndex,
 				lastIndex,
 				filtered.size(),
 				currentPage,
-				pageCount,
-				hiddenSelectedCount
+				pageCount
 		);
 	}
 
@@ -179,11 +78,6 @@ public final class AgentRosterViewState {
 	public void previousPage(int pageSize) {
 		currentPage--;
 		page(pageSize);
-	}
-
-	private AgentRosterEntry entry(String id) {
-		int index = entryIndex(id, roster);
-		return index < 0 ? null : roster.get(index);
 	}
 
 	private List<AgentRosterEntry> filteredEntries() {
