@@ -62,7 +62,8 @@ for(const scenario of (only==='ladder'?['ladder']:only==='buried'?['buried']:['c
    } else {await s.command('fill 7 99 -2 11 99 2 minecraft:end_portal_frame[eye=true]');await s.command('fill 8 99 -1 10 99 1 minecraft:end_portal');}
   }
   const spawnX=scenario==='ladder'?1.5:0.5;
-  const registered=s.inbox.wait('agent_registered');await s.command(`execute positioned ${spawnX} ${y} 0.5 run mineagen summon gpt-6.1-sol low ${A}`);
+  // The world around the start is still being made here: on a slow small machine that alone held the server 20-46 s.
+  const registered=s.inbox.wait('agent_registered',()=>true,120000);await s.command(`execute positioned ${spawnX} ${y} 0.5 run mineagen summon gpt-6.1-sol low ${A}`);
   const e=await registered;s.record={...(e.payload.record??e.payload),agentId:e.agentId};
   s.bridge.on('goal_control',e=>{if(e.agentId===s.record.agentId&&Number.isSafeInteger(e.payload.goalRevision)){s.record.goalRevision=e.payload.goalRevision;s.bridge.send('agent_ready',s.record.agentId,{goalRevision:s.record.goalRevision,reconciled:false}).catch(()=>{});}});
   await s.bridge.send('agent_ready',s.record.agentId,{goalRevision:s.record.goalRevision,reconciled:false});
