@@ -1961,6 +1961,9 @@ test('an interrupt while an exact cancellation is still running keeps its result
 	} finally { releaseCancel(); await close(); }
 });
 
+// The real provider-silence limit in the tests whose control join runs into it. The turn's first message has to arrive
+// within it too, so it leaves room for a pause on a busy machine: 100 ms did not.
+const SHORT_PLANNING_MS = 1_000;
 const withinMs = (promise, ms, label) => {
 	let timer;
 	return Promise.race([
@@ -2012,7 +2015,7 @@ for (const mode of ['warm', 'cold']) {
 				await new Promise((resolve) => setTimeout(resolve, 10));
 				void child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'action-stuck', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_stuck_cancel' } }).catch(() => null);
 			},
-		}, { ...(mode === 'warm' ? { contextRotationTokens: 80_000 } : {}), planningTimeoutMs: 400 });
+		}, { ...(mode === 'warm' ? { contextRotationTokens: 80_000 } : {}), planningTimeoutMs: SHORT_PLANNING_MS });
 		try {
 			const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 			const first = agent.act('Stop it.', { goalRevision: 0, executeTool: async ({ tool, callId }) => {
@@ -2099,7 +2102,7 @@ test('a cold handoff whose control join times out still runs the replacement ses
 			await child.rpc('tools/call', { name: 'observe', arguments: {}, _meta: { 'claudecode/toolUseId': 'replacement-observe' } }).catch(() => null);
 			child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'continued', session_id: 'session-2' });
 		},
-	}, { planningTimeoutMs: 100 });
+	}, { planningTimeoutMs: SHORT_PLANNING_MS });
 	try {
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 		const turn = agent.act('Stop.', { goalRevision: 0, executeTool: async ({ tool, callId }) => {
@@ -2111,7 +2114,7 @@ test('a cold handoff whose control join times out still runs the replacement ses
 		void turn.catch(() => {});
 		await waitFor(() => executed.length === 2);
 		releaseObserve();
-		const outcome = await withinMs(turn.then((result) => result, (error) => error), 2_000, 'the recovered turn');
+		const outcome = await withinMs(turn.then((result) => result, (error) => error), 10_000, 'the recovered turn');
 		assert.match(continuation ?? '', /outcome is not confirmed/);
 		assert.equal(outcome?.status, 'completed', `the replacement turn completes: ${outcome?.code ?? ''}`);
 		assert.ok(executed.includes('replacement-observe'), 'the replacement observe runs despite the stuck old cancellation');
@@ -2149,7 +2152,7 @@ test('a late detached cancellation never retires the replacement session and onl
 			}
 			if (child.exitCode === null) child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'continued', session_id: `session-${index}` });
 		},
-	}, { planningTimeoutMs: 300, contextRotationTokens: 80_000 });
+	}, { planningTimeoutMs: SHORT_PLANNING_MS, contextRotationTokens: 80_000 });
 	try {
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 		const turn = agent.act('Stop.', { goalRevision: 0, executeTool: async ({ callId }) => {
@@ -2164,7 +2167,7 @@ test('a late detached cancellation never retires the replacement session and onl
 		await waitFor(() => inputs.length >= 2);
 		await new Promise((resolve) => setTimeout(resolve, 30));
 		releaseCancel();
-		const result = await withinMs(turn, 3_000, 'the replacement turn');
+		const result = await withinMs(turn, 10_000, 'the replacement turn');
 		await cancelReply;
 		assert.equal(result.status, 'completed');
 		assert.equal(inputs.length, 2, 'the late cancellation starts no extra continuation');
@@ -2212,7 +2215,7 @@ test('a late detached outcome rides on the next mid-turn continuation exactly on
 			}
 			if (child.exitCode === null) child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'continued', session_id: `session-${index}` });
 		},
-	}, { planningTimeoutMs: 300, contextRotationTokens: 80_000 });
+	}, { planningTimeoutMs: SHORT_PLANNING_MS, contextRotationTokens: 80_000 });
 	try {
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 		const turn = agent.act('Stop.', { goalRevision: 0, executeTool: async ({ callId }) => {
@@ -2224,7 +2227,7 @@ test('a late detached outcome rides on the next mid-turn continuation exactly on
 		void turn.catch(() => {});
 		await waitFor(() => executed.length === 2);
 		releaseObserve();
-		const result = await withinMs(turn, 4_000, 'the turn');
+		const result = await withinMs(turn, 10_000, 'the turn');
 		assert.equal(result.status, 'completed');
 		assert.equal(inputs.length, 3, 'only the legitimate boundary adds a continuation');
 		assert.match(inputs[2], /MIDTURN_LATE_MARKER/, 'the late outcome reaches the model in that continuation');
@@ -2259,7 +2262,7 @@ test('a late detached outcome survives an end-of-turn rotation and reaches the n
 			if (inputs.length === 4) { lateUsage(child, 'large', 85_000); await thirdGate; }
 			child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: 'session-x' });
 		},
-	}, { planningTimeoutMs: 300, contextRotationTokens: 80_000 });
+	}, { planningTimeoutMs: SHORT_PLANNING_MS, contextRotationTokens: 80_000 });
 	try {
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 		const turn = agent.act('Recover.', { goalRevision: 0, executeTool: async ({ callId }) => {
@@ -2271,7 +2274,7 @@ test('a late detached outcome survives an end-of-turn rotation and reaches the n
 		void turn.catch(() => {});
 		await waitFor(() => executed.length === 2);
 		releaseObserve();
-		await withinMs(turn, 3_000, 'the recovered turn');
+		await withinMs(turn, 10_000, 'the recovered turn');
 		await agent.act('Second recovered turn.', { goalRevision: 0, executeTool: async () => ({}) });
 		const third = agent.act('Third recovered turn.', { goalRevision: 0, executeTool: async () => ({}) });
 		await waitFor(() => inputs.length === 4 && children.length === 3);
@@ -2279,7 +2282,7 @@ test('a late detached outcome survives an end-of-turn rotation and reaches the n
 		releaseCancel();
 		assert.match(JSON.stringify(await cancelReply), /SESSION_ROTATED/);
 		releaseThird();
-		await withinMs(third, 3_000, 'the third turn');
+		await withinMs(third, 10_000, 'the third turn');
 		await waitFor(() => children[1].exitCode !== null);
 		await agent.act('Read historical outcome.', { goalRevision: 0, executeTool: async () => ({}) });
 		assert.match(inputs.at(-1), /ROTATION_LATE_MARKER/, 'end-of-turn rotation keeps the undelivered late outcome');
