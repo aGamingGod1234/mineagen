@@ -11,13 +11,9 @@ import { DEFAULT_NATIVE_DECISION_TIMING_WINDOW, NativeDecisionTimingWindow } fro
 import { reportVisibleOutput } from './verbose-output.mjs';
 import { parseGoalSpecRequest } from './goal-spec.mjs';
 import { GoalSpecTranslator, fallbackCompiledDragonGoal } from './goal-spec-translator.mjs';
-import { classifyRecoveryFailure } from './recovery-policy.mjs';
-import { sanitizeDiagnosticErrorCode, sanitizeDiagnosticErrorMessage } from './diagnostic-sanitizer.mjs';
 import { defaultServiceTier } from './constants.mjs';
 import { countSkillDurationMs } from './plan-count.mjs';
 
-const DEFAULT_INVALID_DECISION_RETRIES = 1;
-const MAX_RETRY_ERROR_LENGTH = 512;
 const MAX_VERBOSE_MESSAGE_LENGTH = 256;
 const DEFAULT_PLANNING_LEASE_TIMEOUT_MS = 125_000;
 export const DEFAULT_NATIVE_TURN_BUDGET_MS = 900_000;
@@ -25,15 +21,6 @@ const TOOL_SETTLEMENT_GRACE_MS = 5_000;
 // ServerFightUntilController: fight_until runs timeoutMs (default 180 s); fight_target/use_ranged in count mode run at
 // least that default; both at most 600 s. collect (default on in both) walks to drops for up to 15 s.
 const COLLECT_MS = 15_000;
-const RETRYABLE_DECISION_ERRORS = new Set([
-	'EMPTY_DECISION',
-	'MALFORMED_DECISION',
-	'INVALID_DECISION',
-	'UNKNOWN_DECISION_FIELD',
-	'MISSING_DECISION_FIELD',
-	'DECISION_FIELD_MISMATCH',
-	'DUPLICATE_DECISION_FIELD',
-]);
 const REFERENCE_KEY = /^[a-z0-9:_.-]{1,64}$/;
 
 /**
@@ -63,12 +50,10 @@ export class AgentPlanner {
 	#registry;
 	#scheduler;
 	#codexService;
-	#invalidDecisionRetries;
 	#healthRegistry;
 	#latencyRegistry;
 	#telemetrySink;
 	#now;
-	#recorder;
 	#turnRecorder;
 	#decisionLog;
 	#planningLeaseTimeoutMs;
@@ -83,13 +68,10 @@ export class AgentPlanner {
 		registry,
 		scheduler,
 		codexService,
-		invalidDecisionRetries = DEFAULT_INVALID_DECISION_RETRIES,
 		healthRegistry = new ProviderHealthRegistry(),
 		latencyRegistry = null,
 		telemetrySink = () => {},
 		now = () => performance.now(),
-		recorder = null,
-		benchmarkRecorder = null,
 		turnRecorder = null,
 		decisionLog = null,
 		planningLeaseTimeoutMs = DEFAULT_PLANNING_LEASE_TIMEOUT_MS,
@@ -100,15 +82,10 @@ export class AgentPlanner {
 		if (registry === null || registry === undefined) throw new TypeError('registry is required');
 		if (scheduler === null || scheduler === undefined) throw new TypeError('scheduler is required');
 		if (codexService === null || codexService === undefined) throw new TypeError('codexService is required');
-		if (!Number.isSafeInteger(invalidDecisionRetries) || invalidDecisionRetries < 0) {
-			throw new TypeError('invalidDecisionRetries must be a non-negative safe integer');
-		}
 		if (typeof healthRegistry?.canAttempt !== 'function' || typeof healthRegistry?.record !== 'function') throw new TypeError('healthRegistry must provide canAttempt and record');
 		if (latencyRegistry !== null && typeof latencyRegistry.recordTracePhase !== 'function') throw new TypeError('latencyRegistry.recordTracePhase must be a function');
 		if (typeof telemetrySink !== 'function') throw new TypeError('telemetrySink must be a function');
 		if (typeof now !== 'function') throw new TypeError('now must be a function');
-		const selectedRecorder = recorder ?? benchmarkRecorder;
-		if (selectedRecorder !== null && typeof selectedRecorder.record !== 'function') throw new TypeError('recorder.record must be a function');
 		if (turnRecorder !== null && (typeof turnRecorder !== 'object' || typeof turnRecorder.record !== 'function')) throw new TypeError('turnRecorder must provide record or be null');
 		if (!Number.isSafeInteger(planningLeaseTimeoutMs) || planningLeaseTimeoutMs <= 0) throw new TypeError('planningLeaseTimeoutMs must be a positive safe integer');
 		if (!Number.isSafeInteger(nativeTurnBudgetMs) || nativeTurnBudgetMs < planningLeaseTimeoutMs) throw new TypeError('nativeTurnBudgetMs must be a safe integer at least planningLeaseTimeoutMs');
@@ -120,12 +97,10 @@ export class AgentPlanner {
 		this.#registry = registry;
 		this.#scheduler = scheduler;
 		this.#codexService = codexService;
-		this.#invalidDecisionRetries = invalidDecisionRetries;
 		this.#healthRegistry = healthRegistry;
 		this.#latencyRegistry = latencyRegistry;
 		this.#telemetrySink = telemetrySink;
 		this.#now = now;
-		this.#recorder = selectedRecorder;
 		this.#turnRecorder = turnRecorder;
 		this.#decisionLog = decisionLog;
 		this.#planningLeaseTimeoutMs = planningLeaseTimeoutMs;
@@ -249,13 +224,12 @@ export class AgentPlanner {
 		const queuedAt = this.#now();
 		let leaseAgent = null;
 		safeVerbose(onVerbose, 'planner', `Native turn queued with ${priority} priority.`);
-		this.#record('planner_requested', record, { operation: 'native_turn', preserveState, retry: false, lane: record.provider, priority, traceId });
 		return this.#scheduler.schedule(agentId, async ({ signal, renewLease = () => false }) => {
 			const admittedAt = this.#now();
 			const queueWaitMs = elapsed(queuedAt, admittedAt);
 			safeVerbose(onVerbose, 'planner', 'Native turn admitted by the planning scheduler.');
 			this.#traceNativeTiming(record, 'native_turn_admitted', { traceId, queueWaitMs });
-			this.#recordTracePhase(record, traceId, 'queue_wait', queuedAt, admittedAt, 'completed');
+			this.#recordTracePhase(traceId, 'queue_wait', queuedAt, admittedAt, 'completed');
 			this.#registry.assertCurrentRevision(agentId, goalRevision);
 			if (!preserveState) this.#registry.setState(agentId, DynamicAgentState.PLANNING, { goalRevision });
 			leaseAgent = currentProviderAgent(this.#codexService, agentId);
@@ -306,7 +280,7 @@ export class AgentPlanner {
 					providerSegmentOriginAt = null;
 					timingWindow.window.recordProviderSegment({ durationMs, responseGapMs, outcome, sample: outcome === 'completed' && boundary === 'tool_request' });
 					const summary = timingWindow.window.snapshot(timingIdentity);
-					this.#recordNativeTiming(record, 'native_decision_timing', {
+					this.#traceNativeTiming(record, 'native_decision_timing', {
 						traceId, segmentIndex: providerSegmentIndex, segmentDurationMs: Math.max(0, durationMs), outcome, boundary,
 						...timingIdentity,
 						timingCount: summary.count, timingLifetimeCount: summary.lifetimeCount, timingP50Ms: summary.p50Ms, timingP95Ms: summary.p95Ms,
@@ -321,7 +295,7 @@ export class AgentPlanner {
 					firstToolAt = requestedAt;
 					const elapsedMs = elapsed(nativeTurnStartedAt, requestedAt);
 					timingWindow.window.recordFirstToolRequest(elapsedMs);
-					this.#recordNativeTiming(record, 'native_first_tool_requested', {
+					this.#traceNativeTiming(record, 'native_first_tool_requested', {
 						traceId, elapsedMs, providerOnlyMs: elapsedMs, segmentDurationMs,
 						toolKind: request?.tool?.kind ?? request?.toolName ?? 'unknown', ...timingIdentity,
 					});
@@ -353,7 +327,7 @@ export class AgentPlanner {
 									const deliveryMs = elapsed(unpublished.get(metadata.callId), deliveredAt);
 									unpublished.delete(metadata.callId);
 									timingWindow.window.recordToolResultDelivery(deliveryMs);
-									this.#recordNativeTiming(record, 'native_tool_result_delivered', { traceId, callId: metadata.callId, deliveryMs, ...timingIdentity });
+									this.#traceNativeTiming(record, 'native_tool_result_delivered', { traceId, callId: metadata.callId, deliveryMs, ...timingIdentity });
 									if (unpublished.size === 0 && pendingTools.size === 0 && providerSegmentStartedAt !== null) {
 										providerSegmentStartedAt = Math.max(providerSegmentStartedAt, deliveredAt);
 									}
@@ -365,7 +339,7 @@ export class AgentPlanner {
 								const executorEnteredAt = this.#now();
 								const hasArrival = Number.isFinite(request?.requestArrivedAt);
 								recordToolRequest(request, hasArrival ? request.requestArrivedAt : executorEnteredAt);
-								this.#recordNativeTiming(record, 'native_tool_queue_timing', {
+								this.#traceNativeTiming(record, 'native_tool_queue_timing', {
 									traceId, callId: request?.callId ?? null, turnId: request?.turnId ?? null, toolKind: request?.tool?.kind ?? 'unknown',
 									queueWaitMs: Number.isFinite(request?.queueWaitMs) ? request.queueWaitMs : null,
 									arrivalObserved: hasArrival, ...timingIdentity,
@@ -397,13 +371,13 @@ export class AgentPlanner {
 										executeMs: elapsed(executorEnteredAt, this.#now()), state: typeof toolResult?.state === 'string' ? toolResult.state.slice(0, 64) : null,
 									});
 									const reference = nativeToolReferenceTraceFields(request?.tool, toolResult);
-									if (reference !== null) this.#recordNativeTiming(record, 'native_tool_reference', { traceId, callId: request?.callId ?? null, ...reference, ...timingIdentity });
+									if (reference !== null) this.#traceNativeTiming(record, 'native_tool_reference', { traceId, callId: request?.callId ?? null, ...reference, ...timingIdentity });
 									if (!firstUsableToolRecorded && isUsableNativeToolResult(toolResult)) {
 										firstUsableToolRecorded = true;
 										const usableAt = this.#now();
 										const elapsedMs = elapsed(nativeTurnStartedAt, usableAt);
 										timingWindow.window.recordFirstUsableTool(elapsedMs);
-										this.#recordNativeTiming(record, 'native_first_tool_result', {
+										this.#traceNativeTiming(record, 'native_first_tool_result', {
 											traceId, elapsedMs, elapsedIncludesToolExecution: true,
 											toolKind: request?.tool?.kind ?? 'unknown', ...timingIdentity,
 										});
@@ -429,13 +403,11 @@ export class AgentPlanner {
 						throw error;
 					}
 				}, agent, onVerbose);
-				this.#record('planner_decision_completed', record, { operation: 'native_turn', attempt: 1, queueWaitMs, directive: 'native_tools', traceId });
 				this.#recordNativeTurn(record, leaseAgent, admittedAt, queueWaitMs, traceId, result?.nativeTurn, null, result?.nativeCapture);
 				safeVerbose(onVerbose, 'decision', 'Native provider turn completed.');
 				return result;
 			} catch (error) {
 				this.#recordNativeTurn(record, leaseAgent, admittedAt, queueWaitMs, traceId, error?.nativeTurn, error, error?.nativeCapture);
-				this.#record('planner_failed', record, { operation: 'native_turn', errorCode: error?.code ?? 'NATIVE_TURN_FAILED', retry: false, traceId });
 				safeVerbose(onVerbose, 'error', verboseErrorMessage('Native turn failed', error));
 				throw error;
 			} finally {
@@ -447,7 +419,7 @@ export class AgentPlanner {
 			priority,
 			leaseTimeoutMs: this.#planningLeaseTimeoutMs,
 			maxLeaseDurationMs: this.#nativeTurnBudgetMs,
-			onLeaseExpired: () => this.#replaceExactSession(record, leaseAgent, 'native_tools', 'planning_lease_expired'),
+			onLeaseExpired: () => this.#replaceExpiredSession(record, leaseAgent),
 		});
 	}
 
@@ -477,155 +449,6 @@ export class AgentPlanner {
 		return agent.steer(input, { goalRevision, ...(onInterrupt === null ? {} : { onInterrupt }), ...(onDiscard === null ? {} : { onDiscard }) });
 	}
 
-	requestPlan({ agentId, input, prepareInput = null, goalRevision, recoverySummary = null, preserveState = false, priority = null, planningPriority = null, traceId: requestedTraceId = null, onVerbose = null }) {
-		const record = this.#registry.assertCurrentRevision(agentId, goalRevision);
-		const traceIdProvided = requestedTraceId !== null;
-		const traceId = traceIdProvided ? validateTraceId(requestedTraceId) : defaultTraceId(agentId, goalRevision);
-		const selectedPriority = planningPriority ?? priority ?? record.planningPriority ?? record.priority ?? 'ordinary';
-		const queuedAt = this.#now();
-		const trace = { retryReason: null, phasesRecorded: false };
-		let leaseAgent = null;
-		safeVerbose(onVerbose, 'planner', `Planning request queued with ${selectedPriority} priority.`);
-		this.#record('planner_requested', record, { operation: 'plan', preserveState, retry: false, lane: record.provider, priority: selectedPriority, traceId });
-		return this.#scheduler.schedule(agentId, async ({ signal }) => {
-			const admittedAt = this.#now();
-			const queueWaitMs = elapsed(queuedAt, admittedAt);
-			safeVerbose(onVerbose, 'planner', 'Planning request admitted by the scheduler.');
-			this.#record('planner_admitted', record, { operation: 'plan', queueWaitMs, preserveState, lane: record.provider, priority: selectedPriority, traceId });
-			this.#recordTracePhase(record, traceId, 'queue_wait', queuedAt, admittedAt, 'completed');
-			this.#registry.assertCurrentRevision(agentId, goalRevision);
-			if (!preserveState) this.#registry.setState(agentId, DynamicAgentState.PLANNING, { goalRevision });
-			leaseAgent = currentProviderAgent(this.#codexService, agentId);
-			try {
-				let agent;
-				let initializationRetryCount = 0;
-				while (true) {
-					try {
-						agent = await this.#providerAttempt(record, {
-							operation: 'create_agent',
-							attempt: initializationRetryCount + 1,
-							queueWaitMs,
-							retry: initializationRetryCount > 0,
-							traceId,
-						}, async () => {
-							const created = await this.#codexService.createAgent(record, { recoverySummary, controlProtocol: 'arena_script' });
-							await created.setGoalRevision(goalRevision);
-							leaseAgent = created;
-							return created;
-						}, null, onVerbose);
-						break;
-					} catch (error) {
-						const recovery = classifyRecoveryFailure(error);
-						if (
-							recovery.immediateRetry
-							&& initializationRetryCount < 1
-							&& this.#isCurrent(agentId, goalRevision)
-							&& !signal.aborted
-						) {
-							initializationRetryCount += 1;
-							safeVerbose(onVerbose, 'retry', verboseErrorMessage('Retrying provider initialization', error));
-							const replacement = await this.#replaceExactSession(record, leaseAgent, 'arena_script', 'provider_initialization_retry');
-							if (replacement !== null) {
-								agent = replacement;
-								leaseAgent = replacement;
-								await replacement.setGoalRevision(goalRevision);
-								break;
-							}
-							continue;
-						}
-						throw error;
-					}
-				}
-
-				let retryCount = 0;
-				let providerRetryCount = 0;
-				let prepared = prepareInput === null ? { input, contextReceipt: null } : prepareInput(agent);
-				let plannerInput = prepared.input;
-				while (true) {
-					try {
-						const attempt = retryCount + providerRetryCount + 1;
-						const decision = await this.#providerAttempt(record, {
-							operation: 'decide', attempt, queueWaitMs, retry: attempt > 1, traceId,
-						}, () => agent.decide(plannerInput, {
-							goalRevision,
-							signal,
-							onVerbose: (stage, message) => safeVerbose(onVerbose, stage, message),
-							...(this.#turnRecorder === null ? {} : { turnRecorder: this.#turnRecorder, attempt, retry: attempt > 1, queueWaitMs }),
-						}), agent, onVerbose);
-						safeVerbose(onVerbose, 'output', 'Provider returned a planner response.');
-						this.#registry.assertCurrentRevision(agentId, goalRevision);
-						const parseBoundary = this.#now();
-						if (!trace.phasesRecorded) {
-							this.#recordTracePhase(record, traceId, 'provider_first_byte', parseBoundary, parseBoundary, 'completed');
-							this.#recordTracePhase(record, traceId, 'provider_final_byte', parseBoundary, parseBoundary, 'completed');
-							this.#recordTracePhase(record, traceId, 'parse', parseBoundary, parseBoundary, 'completed', trace.retryReason);
-							trace.phasesRecorded = true;
-						}
-						this.#record('planner_decision_completed', record, { operation: 'decide', attempt, queueWaitMs, directive: decision?.directive ?? null, traceId });
-						safeVerbose(onVerbose, 'decision', `Planner decision accepted with directive '${decision?.directive ?? 'unknown'}'.`);
-						return { ...decision, goalRevision, ...(prepared.contextReceipt === null ? {} : { contextReceipt: prepared.contextReceipt }), ...(traceIdProvided ? { traceId } : {}) };
-					} catch (error) {
-						const recovery = classifyRecoveryFailure(error);
-						if (
-							RETRYABLE_DECISION_ERRORS.has(error?.code)
-							&& retryCount < this.#invalidDecisionRetries
-							&& this.#isCurrent(agentId, goalRevision)
-							&& !signal.aborted
-						) {
-							retryCount += 1;
-							trace.retryReason = normalizeRetryReason(error?.code ?? 'INVALID_DECISION');
-							safeVerbose(onVerbose, 'retry', verboseErrorMessage(`Corrective decision retry ${retryCount}`, error));
-							plannerInput = buildCorrectiveRetryInput(prepared.input, error, retryCount);
-							continue;
-						}
-						if (
-							recovery.immediateRetry
-							&& providerRetryCount < 1
-							&& this.#isCurrent(agentId, goalRevision)
-							&& !signal.aborted
-						) {
-							providerRetryCount += 1;
-							safeVerbose(onVerbose, 'retry', verboseErrorMessage(`Provider retry ${providerRetryCount}`, error));
-							const replacement = await this.#replaceExactSession(record, agent, 'arena_script', 'provider_turn_retry');
-							if (replacement !== null) {
-								agent = replacement;
-								leaseAgent = replacement;
-								await replacement.setGoalRevision(goalRevision);
-							}
-							prepared = prepareInput === null ? { input, contextReceipt: null } : prepareInput(agent);
-							plannerInput = prepared.input;
-							continue;
-						}
-						throw error;
-					}
-				}
-			} catch (error) {
-				const recovery = classifyRecoveryFailure(error);
-				this.#record('planner_failed', record, { operation: 'plan', errorCode: error?.code ?? 'PLANNING_FAILED', retry: true, traceId });
-				safeVerbose(onVerbose, 'error', verboseErrorMessage('Planning failed', error));
-				if (
-					error?.code !== 'STALE_PLAN'
-					&& error?.code !== 'PLAN_CANCELLED'
-					&& !recovery.quiet
-					&& !recovery.retryable
-					&& this.#isCurrent(agentId, goalRevision)
-					&& !preserveState
-				) {
-					this.#registry.setState(agentId, DynamicAgentState.ERROR, {
-						goalRevision,
-						error: { code: sanitizeDiagnosticErrorCode(error, { fallback: 'PLANNING_FAILED' }), message: sanitizeDiagnosticErrorMessage(error, { maxBytes: 2_048 }) },
-					});
-				}
-				throw error;
-			}
-		}, {
-			lane: record.provider,
-			priority: selectedPriority,
-			leaseTimeoutMs: this.#planningLeaseTimeoutMs,
-			onLeaseExpired: () => this.#replaceExactSession(record, leaseAgent, 'arena_script', 'planning_lease_expired'),
-		});
-	}
-
 	async #providerAttempt(record, fields, operation, sessionAgent = null, onVerbose = null) {
 		const healthIdentity = { provider: record.provider, model: record.model, operation: fields.operation, profileFingerprint: profileFingerprint(record) };
 		if (!this.#healthRegistry.canAttempt(healthIdentity)) {
@@ -633,18 +456,15 @@ export class AgentPlanner {
 			error.code = 'PROVIDER_CIRCUIT_OPEN';
 			const deadline = this.#healthRegistry.snapshot?.(healthIdentity)?.nextProbeAtEpochMs;
 			if (Number.isFinite(deadline)) error.nextProbeAtEpochMs = deadline;
-			this.#record('provider_attempt_rejected', record, { ...fields, operation: fields.operation, errorCode: error.code });
 			safeVerbose(onVerbose, 'error', `Provider circuit rejected ${fields.operation}.`);
 			throw error;
 		}
 		const startedAt = this.#now();
-		this.#record('provider_request_started', record, { ...fields, ...readExecutionSettings(sessionAgent), operation: fields.operation });
 		safeVerbose(onVerbose, 'provider', `Provider ${fields.operation} request started (attempt ${fields.attempt}).`);
 		try {
 			const result = await operation();
 			const sessionFields = { profileFingerprint: healthIdentity.profileFingerprint, ...readSessionFields(sessionAgent ?? result) };
 			const durationMs = elapsed(startedAt, this.#now());
-			this.#record('provider_response_completed', record, { ...fields, ...sessionFields, ...nativeTurnEvidence(result?.nativeTurn), ...readExecutionSettings(sessionAgent ?? result), operation: fields.operation, durationMs, errorCode: null });
 			safeVerbose(onVerbose, 'provider', `Provider ${fields.operation} request completed.`);
 			this.#publishTelemetry(createProviderTurnTelemetry({
 				provider: record.provider,
@@ -654,7 +474,6 @@ export class AgentPlanner {
 				...nativeTurnEvidence(result?.nativeTurn),
 				durationMs,
 				errorCode: null,
-				retryReason: fields.retryReason,
 				timeout: false,
 				restart: false,
 			}));
@@ -662,7 +481,6 @@ export class AgentPlanner {
 		} catch (error) {
 			const sessionFields = { ...readSessionFields(sessionAgent), profileFingerprint: healthIdentity.profileFingerprint };
 			const durationMs = elapsed(startedAt, this.#now());
-			this.#record('provider_response_failed', record, { ...fields, ...sessionFields, ...nativeTurnEvidence(error?.nativeTurn), ...readExecutionSettings(sessionAgent), operation: fields.operation, durationMs, errorCode: error?.code ?? 'ERROR' });
 			safeVerbose(onVerbose, 'provider', verboseErrorMessage(`Provider ${fields.operation} request failed`, error));
 			this.#publishTelemetry(createProviderTurnTelemetry({
 				provider: record.provider,
@@ -680,7 +498,7 @@ export class AgentPlanner {
 		}
 	}
 
-	async #replaceExactSession(record, expectedAgent, controlProtocol, resetReason) {
+	async #replaceExpiredSession(record, expectedAgent) {
 		if (typeof this.#codexService.replaceAgent !== 'function') return null;
 		const capturedFingerprint = profileFingerprint(record);
 		const latestRecord = this.#registry.assertCurrentRevision(record.agentId, record.goalRevision);
@@ -702,8 +520,8 @@ export class AgentPlanner {
 		const owned = expectedAgent ?? current;
 		return this.#codexService.replaceAgent(record, {
 			recoverySummary: latestRecord.lastSummary ?? null,
-			resetReason,
-			controlProtocol,
+			resetReason: 'planning_lease_expired',
+			controlProtocol: 'native_tools',
 			...(Number.isSafeInteger(owned?.sessionGeneration) ? { expectedSessionGeneration: owned.sessionGeneration } : {}),
 		});
 	}
@@ -718,31 +536,12 @@ export class AgentPlanner {
 		try { this.#telemetrySink(telemetry); } catch { /* telemetry consumers cannot fail planning */ }
 	}
 
-	#recordTracePhase(record, traceId, phase, startMs, endMs, outcome, retryReason = null) {
+	#recordTracePhase(traceId, phase, startMs, endMs, outcome) {
 		if (!Number.isFinite(startMs) || !Number.isFinite(endMs) || endMs < startMs) {
 			this.#invalidateTrace(traceId);
 			return;
 		}
-		let normalizedRetryReason = null;
-		if (retryReason !== null) {
-			try { normalizedRetryReason = normalizeRetryReason(retryReason); }
-			catch { this.#invalidateTrace(traceId); return; }
-		}
-		const fields = {
-			traceId,
-			phase,
-			startMonotonicMs: startMs,
-			endMonotonicMs: endMs,
-			durationMs: Math.max(0, endMs - startMs),
-			outcome,
-			...(normalizedRetryReason === null ? {} : { retryReason: normalizedRetryReason }),
-		};
-		if (this.#latencyRegistry !== null) {
-			try {
-				this.#latencyRegistry.recordTracePhase(traceId, phase, { startMs, endMs, outcome, ...(normalizedRetryReason === null ? {} : { retryReason: normalizedRetryReason }) });
-			} catch { return; }
-		}
-		this.#record(phase, record, fields);
+		try { this.#latencyRegistry?.recordTracePhase(traceId, phase, { startMs, endMs, outcome }); } catch { /* telemetry cannot interrupt planning */ }
 	}
 
 	#invalidateTrace(traceId) {
@@ -765,12 +564,7 @@ export class AgentPlanner {
 		return window;
 	}
 
-	#recordNativeTiming(record, event, fields) {
-		this.#record(event, record, fields);
-		this.#traceNativeTiming(record, event, fields);
-	}
-
-	/** Trace-file only: stage timestamps for latency analysis that benchmark recorders do not consume. */
+	/** Trace-file only: stage timestamps for latency analysis. */
 	#traceNativeTiming(record, event, fields) {
 		if (this.#nativeTimingSink === null) return;
 		try {
@@ -785,22 +579,6 @@ export class AgentPlanner {
 			});
 			if (result !== null && result !== undefined && typeof result.then === 'function') Promise.resolve(result).catch(() => {});
 		} catch { /* timing diagnostics cannot affect native control */ }
-	}
-
-	#record(stage, record, fields = {}) {
-		if (this.#recorder === null) return;
-		try {
-			const context = {
-				agentId: record.agentId,
-				provider: record.provider,
-				model: record.model,
-				reasoningEffort: record.reasoningEffort,
-				serviceTier: record.serviceTier ?? defaultServiceTier(record.provider),
-				goalRevision: record.goalRevision,
-				...(fields.traceId === undefined ? {} : { traceId: fields.traceId }),
-			};
-			this.#recorder.record(stage, context, fields);
-		} catch { /* benchmark telemetry cannot affect planning */ }
 	}
 
 	async interrupt(agentId, reason = 'Agent planning interrupted') {
@@ -1002,14 +780,6 @@ export function nativeToolLeaseMs(tool, fallbackMs) {
 		return total + (Number.isSafeInteger(declared) && declared > 0 ? declared : fallbackMs) + collectMs;
 	}, 0);
 	return durationMs + TOOL_SETTLEMENT_GRACE_MS;
-}
-
-function buildCorrectiveRetryInput(input, error, retryCount) {
-	const code = String(error?.code ?? 'INVALID_DECISION').slice(0, 128);
-	const message = String(error?.message ?? error).replace(/\s+/g, ' ').slice(0, MAX_RETRY_ERROR_LENGTH);
-	return `${input}\n\nThe previous planner response was rejected by the trusted runtime validator `
-		+ `(corrective retry ${retryCount}). Error code: ${code}. Validation message: ${message}. `
-		+ 'Return a fresh decision that exactly matches the required JSON schema. Do not repeat or discuss the invalid response.';
 }
 
 function safeVerbose(callback, stage, message) {

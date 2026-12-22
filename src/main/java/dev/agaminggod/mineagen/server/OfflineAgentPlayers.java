@@ -51,7 +51,7 @@ import net.minecraft.util.Mth;
 import net.minecraft.world.level.storage.LevelResource;
 
 public final class OfflineAgentPlayers {
-	private static final Map<AgentId, CachedIdentity> IDENTITIES = new LinkedHashMap<>();
+	private static final Map<AgentId, CachedIdentity> IDENTITIES = WorldMemory.perWorld(new LinkedHashMap<>());
 
 	private OfflineAgentPlayers() {
 	}
@@ -67,10 +67,6 @@ public final class OfflineAgentPlayers {
 	/** Drops only immutable derived identity data; live ServerPlayer instances are never cached here. */
 	static synchronized void invalidateIdentity(AgentId agentId) {
 		IDENTITIES.remove(Objects.requireNonNull(agentId, "agentId must not be null"));
-	}
-
-	static synchronized void clearIdentityCache() {
-		IDENTITIES.clear();
 	}
 
 	private static synchronized CachedIdentity identity(AgentId agentId, AgentProfile profile) {

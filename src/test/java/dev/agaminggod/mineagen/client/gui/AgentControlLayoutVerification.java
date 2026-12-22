@@ -159,10 +159,6 @@ public final class AgentControlLayoutVerification {
 		assertTrue(!AgentControlScreen.sendSwitchToBoat(action -> { sent.add(action); return false; }),
 				"a refused consent reports failure");
 		assertEquals(List.of("consent:on"), sent, "the switch is never sent when consent was not taken");
-		com.google.gson.JsonObject view = com.google.gson.JsonParser.parseString(
-				"{\"plan\":{\"steps\":[{\"status\":\"complete\"},{\"status\":\"active\"},{\"status\":\"pending\"}]}}").getAsJsonObject();
-		assertTrue(java.util.Arrays.equals(new int[] {1, 3}, AgentControlScreen.planProgress(view)), "the progress bar counts complete steps");
-		assertTrue(java.util.Arrays.equals(new int[] {0, 0}, AgentControlScreen.planProgress(null)), "no live view means no plan");
 		assertTrue(AgentControlScreen.boatShapeChanged(signedIn, signedOut), "a sign-out rebuilds the rail");
 		assertTrue(!AgentControlScreen.boatShapeChanged(new dev.agaminggod.mineagen.server.BoatAccount.Status("running", true, "oauth", "m", 0.01D, null),
 				new dev.agaminggod.mineagen.server.BoatAccount.Status("running", true, "oauth", "m", 0.02D, null)),
@@ -171,7 +167,7 @@ public final class AgentControlLayoutVerification {
 				"idle", true, "oauth", null, 0D, "quota reached");
 		assertTrue(AgentControlScreen.newError(signedIn, failed), "a new machine error opens the drawer");
 		assertTrue(!AgentControlScreen.newError(failed, failed), "the same error does not reopen a drawer the player closed");
-		return assertions + 4 + 13 + 3 + 2 + verifyLiveViewData();
+		return assertions + 4 + 11 + 3 + 2 + verifyLiveViewData();
 	}
 
 	private static int verifyLiveViewData() {

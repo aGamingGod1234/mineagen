@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.world.WorldMutationRevisionAccess;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -11,7 +12,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Random;
-import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -68,7 +68,7 @@ public final class HearingPerception {
 	static final String DRIP_LAVA = "minecraft:block.pointed_dripstone.drip_lava";
 	static final String DRIP_WATER = "minecraft:block.pointed_dripstone.drip_water";
 
-	private static final Map<ServerPlayer, Listener> LISTENERS = new WeakHashMap<>();
+	private static final Map<ServerPlayer, Listener> LISTENERS = WorldMemory.perBody();
 
 	private HearingPerception() { }
 

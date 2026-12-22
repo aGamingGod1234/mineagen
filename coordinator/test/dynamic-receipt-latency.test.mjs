@@ -5,7 +5,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ModelNotebook } from '../src/model-notebook.mjs';
 import { AgentRegistry } from '../src/agent-registry.mjs';
-import { FactLedger } from '../src/fact-ledger.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { FakePlanner, RecordingGoalSupervisor, factToWireObservation, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
 
@@ -63,9 +62,8 @@ test('live terminal and later observations pass a delayed durable receipt, but A
 	} finally { storage.resolve(); await run.close(); }
 });
 
-test('wrong-type terminal cannot release a native wait, mutate facts, or cancel valid work', async (t) => {
+test('wrong-type terminal cannot release a native wait or cancel valid work', async (t) => {
 	const run = await fixture({ blocking: true });
-	const ingest = t.mock.method(FactLedger.prototype, 'ingest');
 	const recordReceipt = t.mock.method(ModelNotebook.prototype, 'recordReceipt');
 	let settled = false, delivered = 0;
 	run.actionPromise.then(() => { settled = true; }, () => { settled = true; });
@@ -77,7 +75,6 @@ test('wrong-type terminal cannot release a native wait, mutate facts, or cancel 
 		await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(settled, false, 'a chat receipt cannot complete the pending wait');
 		assert.equal((await run.execute({ kind: 'action_status', actionId: run.handle.actionId, goalRevision: 1 })).state, 'RUNNING');
-		assert.equal(ingest.mock.calls.filter(({ arguments: args }) => args[0] === 'action_result').length, 0);
 		assert.equal(recordReceipt.mock.callCount(), 0);
 		assert.equal(delivered, 0);
 		assert.equal(run.acks.length, 0);

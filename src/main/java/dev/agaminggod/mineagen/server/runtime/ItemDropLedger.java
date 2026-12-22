@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -40,12 +41,12 @@ public final class ItemDropLedger {
 
 	/** {stacks thrown, units thrown, units picked up again} per cause, all bodies together. */
 	private static final Map<Cause, long[]> TOTALS = new EnumMap<>(Cause.class);
-	private static final LinkedHashMap<UUID, Cause> THROWN = new LinkedHashMap<>(16, 0.75F, false) {
+	private static final LinkedHashMap<UUID, Cause> THROWN = WorldMemory.perWorld(new LinkedHashMap<>(16, 0.75F, false) {
 		@Override
 		protected boolean removeEldestEntry(Map.Entry<UUID, Cause> eldest) {
 			return size() > REMEMBERED;
 		}
-	};
+	});
 
 	private ItemDropLedger() {
 	}

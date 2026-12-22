@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.util.Map;
@@ -17,7 +18,7 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 public final class SeenHazardTerrain {
 	// Geometry changes invalidate this list; ages and expiry are still checked on every recall. Values retain no body.
-	private static final Map<SeenTerrain.Memory<?>, Landings> REMEMBERED_LANDINGS = new WeakHashMap<>();
+	private static final Map<SeenTerrain.Memory<?>, Landings> REMEMBERED_LANDINGS = WorldMemory.perWorld(new WeakHashMap<>());
 	private record Landings(long version, long[] positions) {
 	}
 

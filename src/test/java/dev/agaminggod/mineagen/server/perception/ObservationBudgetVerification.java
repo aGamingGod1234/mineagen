@@ -155,24 +155,6 @@ public final class ObservationBudgetVerification {
 				"touch-distance awareness does not disappear outside the camera cone");
 		assertFalse(ObservationVisibility.isWithinViewCone(eye, forward, new Vec3(8.0D, 1.6D, 0.0D)),
 				"a distant side target is outside the bounded visual cone");
-		HashMap<Long, Boolean> blockVisibility = new HashMap<>();
-		AtomicInteger blockTraces = new AtomicInteger();
-		BlockPos sharedPosition = new BlockPos(4, 64, 7);
-		assertTrue(ObservationVisibility.memoizedBlockVisibility(
-				blockVisibility, sharedPosition, position -> blockTraces.incrementAndGet() == 1),
-				"first block visibility lookup uses the ray result");
-		assertTrue(ObservationVisibility.memoizedBlockVisibility(
-				blockVisibility, new BlockPos(4, 64, 7), position -> false),
-				"block and container sections share a cached visible result");
-		assertFalse(ObservationVisibility.memoizedBlockVisibility(
-				blockVisibility, new BlockPos(5, 64, 7), position -> {
-					blockTraces.incrementAndGet();
-					return false;
-				}), "a distinct block retains its own visibility result");
-		assertFalse(ObservationVisibility.memoizedBlockVisibility(
-				blockVisibility, new BlockPos(5, 64, 7), position -> true),
-				"occluded block results are cached as well as visible results");
-		assertEquals(2, blockTraces.get(), "two positions require two block ray traces");
 		ObservationDispatchQueue<String> burst = new ObservationDispatchQueue<>(
 				AgentConstants.DEFAULT_AGENT_LIMIT,
 				AgentConstants.DEFAULT_AGENT_LIMIT

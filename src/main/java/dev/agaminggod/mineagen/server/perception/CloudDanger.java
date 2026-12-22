@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -15,15 +16,15 @@ import net.minecraft.world.phys.Vec3;
 
 /** Visible cloud geometry and the body's own contact/effect cues, never hidden potion contents. */
 public final class CloudDanger {
-	private static final java.util.Map<ServerPlayer, java.util.Set<AreaEffectCloud>> KNOWN_HARM = new java.util.WeakHashMap<>();
+	private static final java.util.Map<ServerPlayer, java.util.Set<AreaEffectCloud>> KNOWN_HARM = WorldMemory.perBody();
 	/** Harmful clouds this player has sensed, so it remembers a breath cloud behind it after turning away. */
-	private static final java.util.Map<ServerPlayer, java.util.Set<AreaEffectCloud>> SENSED = new java.util.WeakHashMap<>();
-	private static final java.util.Map<ServerPlayer, Alerts> ALERTS = new java.util.WeakHashMap<>();
+	private static final java.util.Map<ServerPlayer, java.util.Set<AreaEffectCloud>> SENSED = WorldMemory.perBody();
+	private static final java.util.Map<ServerPlayer, Alerts> ALERTS = WorldMemory.perBody();
 	private static final class Alerts {
 		Object level;
 		final java.util.Map<AreaEffectCloud, Boolean> clouds = new java.util.WeakHashMap<>();
 	}
-	private static final java.util.Map<ServerPlayer, Frame> FRAMES = new java.util.WeakHashMap<>();
+	private static final java.util.Map<ServerPlayer, Frame> FRAMES = WorldMemory.perBody();
 	private static final class Frame {
 		final long tick;
 		final Object level;
@@ -43,7 +44,6 @@ public final class CloudDanger {
 	private CloudDanger() { }
 
 	static void forget(ServerPlayer player) { FRAMES.remove(player); ALERTS.remove(player); KNOWN_HARM.remove(player); SENSED.remove(player); }
-	static void clear() { FRAMES.clear(); ALERTS.clear(); KNOWN_HARM.clear(); SENSED.clear(); }
 
 	private static boolean sensed(ServerPlayer player, AreaEffectCloud cloud) {
 		var known = SENSED.get(player);

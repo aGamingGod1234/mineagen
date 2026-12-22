@@ -8,7 +8,7 @@ import { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, buildNativeEventInput, classif
 import { MINECRAFT_DYNAMIC_TOOLS, NATIVE_AGENT_INSTRUCTIONS, toolResultContent } from '../src/native-minecraft-tools.mjs';
 import { AWAITING_CONFIRMATION_MESSAGE } from '../src/native-tool-runtime.mjs';
 import { adaptObservation, survivalFacts, threatFacts } from '../src/observation-adapter.mjs';
-import { PLANNER_SYSTEM_PROMPT } from '../src/prompts.mjs';
+import { ARENA_SCRIPT_API_REFERENCE } from '../src/prompts.mjs';
 import { validateAction } from '../src/schema.mjs';
 
 const ZOMBIE = '00000000-0000-0000-0000-0000000000aa';
@@ -97,12 +97,12 @@ test('fight_target accepts a model-chosen targetPolicy everywhere it is authored
 	const act = MINECRAFT_DYNAMIC_TOOLS.find((tool) => tool.name === 'act').description;
 	assert.match(act, /fight_target keeps target unless continueWithAttackers or highest_risk\/nearest_attacker/);
 	assert.match(act, /replaceAction fight_target retargets.*keeping weapon\/swing timing/);
-	assert.match(PLANNER_SYSTEM_PROMPT, /targetPolicy:"highest_risk"\|"nearest_attacker"/);
-	assert.match(PLANNER_SYSTEM_PROMPT, /\.canHealNow, \.lowHealthNoFood and \.bestFood describe food and safety/);
-	assert.doesNotMatch(PLANNER_SYSTEM_PROMPT, /Eat when|Never escape with navigateTo|if \(t\.type/);
-	assert.match(PLANNER_SYSTEM_PROMPT, /players threaten \(attacked\) only after hurting you/);
-	assert.match(PLANNER_SYSTEM_PROMPT, /risk is uncapped/);
-	assert.doesNotMatch(PLANNER_SYSTEM_PROMPT, /Low health: flee, eat\./, 'the vague low-health rule is replaced by a concrete threshold');
+	assert.match(ARENA_SCRIPT_API_REFERENCE, /targetPolicy:"highest_risk"\|"nearest_attacker"/);
+	assert.match(ARENA_SCRIPT_API_REFERENCE, /\.canHealNow, \.lowHealthNoFood and \.bestFood describe food and safety/);
+	assert.doesNotMatch(ARENA_SCRIPT_API_REFERENCE, /Eat when|Never escape with navigateTo|if \(t\.type/);
+	assert.match(ARENA_SCRIPT_API_REFERENCE, /players threaten \(attacked\) only after hurting you/);
+	assert.match(ARENA_SCRIPT_API_REFERENCE, /risk is uncapped/);
+	assert.doesNotMatch(ARENA_SCRIPT_API_REFERENCE, /Low health: flee, eat\./, 'the vague low-health rule is replaced by a concrete threshold');
 });
 
 test('native guidance stays under the cap and says when to heal and that confirmation never blocks requests', () => {
@@ -125,7 +125,7 @@ test('fight_target includePlayers is an explicit model opt-in, documented with t
 	assert.throws(() => validateAction({ type: 'fight_target', targetId: ZOMBIE, includePlayers: 'yes', timeoutMs: 15000 }), /includePlayers/);
 	parseArenaScript(`program.onUnhandledAttention("continue_and_notify"); await player.fightTarget({ targetId: "${ZOMBIE}", includePlayers: false, timeoutMs: 15000 });`);
 	assert.match(MINECRAFT_DYNAMIC_TOOLS.find((tool) => tool.name === 'act').description, /players need includePlayers:true/);
-	assert.match(PLANNER_SYSTEM_PROMPT, /players only if includePlayers:true/);
+	assert.match(ARENA_SCRIPT_API_REFERENCE, /players only if includePlayers:true/);
 });
 
 const riskyEntity = (index) => ({ uuid: `00000000-0000-0000-0000-${String(index).padStart(12, '0')}`, stableId: `00000000-0000-0000-0000-${String(index).padStart(12, '0')}`,

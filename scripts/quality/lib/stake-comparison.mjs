@@ -168,8 +168,8 @@ export async function collectComparison(context, { incident = null, root, git: r
 		await run('worktree', 'add', '--detach', tree, context.base); added = true;
 		await cp(path.join(REPO_ROOT, 'coordinator/node_modules'), path.join(tree, 'coordinator/node_modules'), { recursive: true });
 		const load = loadBase = loadTree(tree);
-		const [{ createDynamicCoordinator }, { searchDanger }, { FactLedger }] = await Promise.all([load('dynamic-main.mjs'), load('search-danger.mjs'), load('fact-ledger.mjs')]);
-		const baseline = await runStake({ incident, root, replayOptions: { createCoordinator: createDynamicCoordinator, judgeDanger: searchDanger, Ledger: FactLedger } });
+		const [{ createDynamicCoordinator }, { searchDanger }] = await Promise.all([load('dynamic-main.mjs'), load('search-danger.mjs')]);
+		const baseline = await runStake({ incident, root, replayOptions: { createCoordinator: createDynamicCoordinator, judgeDanger: searchDanger } });
 		for (const row of report.results) {
 			const old = baseline.results.find(old => old.id === row.id);
 			if (!old || old.error) throw new Error(`Base episode ${row.id} unsupported: ${old?.error ?? 'missing'}`);

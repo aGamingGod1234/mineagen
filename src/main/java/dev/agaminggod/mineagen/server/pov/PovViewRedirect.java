@@ -2,7 +2,6 @@ package dev.agaminggod.mineagen.server.pov;
 
 import dev.agaminggod.mineagen.pov.PovViewAnchors;
 import java.util.List;
-import java.util.concurrent.atomic.LongAdder;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -16,16 +15,6 @@ import net.minecraft.world.phys.Vec3;
  * (agent offline or in another level) every helper returns the vanilla value.
  */
 public final class PovViewRedirect {
-	private static final LongAdder ANCHORED_VIEWER_ADDS = new LongAdder();
-	private static final LongAdder ENTITY_RANGE_CHECKS = new LongAdder();
-
-	/** Cumulative hook work, not timings or a count of packets sent. */
-	public record TrackingWork(long anchoredViewerAdds, long entityRangeChecks) { }
-
-	public static TrackingWork trackingWork() {
-		return new TrackingWork(ANCHORED_VIEWER_ADDS.sum(), ENTITY_RANGE_CHECKS.sum());
-	}
-
 	private PovViewRedirect() {
 	}
 
@@ -46,7 +35,6 @@ public final class PovViewRedirect {
 
 	public static Vec3 positionAnchor(ServerPlayer player, Vec3 fallback) {
 		ServerPlayer anchor = anchorOf(player);
-		if (anchor != null) ENTITY_RANGE_CHECKS.increment();
 		return anchor == null ? fallback : anchor.position();
 	}
 
@@ -97,10 +85,7 @@ public final class PovViewRedirect {
 	public static void addAnchoredViewers(List<ServerPlayer> players, List<ServerPlayer> viewers) {
 		for (int index = 0; index < players.size(); index++) {
 			ServerPlayer player = players.get(index);
-			if (followsAnchor(player)) {
-				viewers.add(player);
-				ANCHORED_VIEWER_ADDS.increment();
-			}
+			if (followsAnchor(player)) viewers.add(player);
 		}
 	}
 }

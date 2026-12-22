@@ -71,12 +71,6 @@ public final class GoalSpecWireCodec {
 		return json;
 	}
 
-	public List<String> identifiers(GoalPredicate predicate) {
-		ArrayList<String> result = new ArrayList<>();
-		collectIdentifiers(predicate, result);
-		return List.copyOf(result);
-	}
-
 	private GoalPredicate decode(JsonObject json, int depth, Counter leaves) {
 		if (depth > MAX_DEPTH) throw invalid("Goal predicate nesting is too deep");
 		String type = string(json, "type");
@@ -122,19 +116,6 @@ public final class GoalSpecWireCodec {
 
 	private void compound(JsonObject json, String type, List<GoalPredicate> predicates) {
 		json.addProperty("type", type); JsonArray values = new JsonArray(); predicates.forEach(value -> values.add(encodePredicate(value))); json.add("predicates", values);
-	}
-
-	private static void collectIdentifiers(GoalPredicate predicate, List<String> target) {
-		switch (predicate) {
-			case GoalPredicate.InventoryContains value -> target.add(value.itemId());
-			case GoalPredicate.InventoryContainsAny value -> target.addAll(value.itemIds());
-			case GoalPredicate.AdvancementGranted value -> target.add(value.advancementId());
-			case GoalPredicate.EntityKilledByAgent value -> target.add(value.entityType());
-			case GoalPredicate.BlockMatches value -> target.add(value.blockId());
-			case GoalPredicate.AllOf value -> value.predicates().forEach(child -> collectIdentifiers(child, target));
-			case GoalPredicate.AnyOf value -> value.predicates().forEach(child -> collectIdentifiers(child, target));
-			default -> { }
-		}
 	}
 
 	private static Map<String, String> properties(JsonObject json, String field) {

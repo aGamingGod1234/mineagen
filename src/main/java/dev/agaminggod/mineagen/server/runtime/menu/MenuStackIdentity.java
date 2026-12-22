@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.mojang.serialization.JsonOps;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
@@ -18,7 +19,7 @@ import net.minecraft.world.item.ItemStack;
 
 /** An opaque identity for an observed item variant, independent of stack count. */
 public final class MenuStackIdentity {
-	private static final Map<ItemStack, Cached> CACHE = new WeakHashMap<>();
+	private static final Map<ItemStack, Cached> CACHE = WorldMemory.perWorld(new WeakHashMap<>());
 	private static final int MAX_CACHE_ENTRIES = 2_048;
 	private MenuStackIdentity() {
 	}

@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.Map;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -15,8 +16,8 @@ import net.minecraft.world.phys.Vec3;
 public final class EyeFlightObservation {
 	private static final String[] COMPASS = { "south", "southwest", "west", "northwest", "north", "northeast", "east", "southeast" };
 	private static final int MAX_TRACKED_FLIGHTS = 128;
-	private static final Map<EyeOfEnder, Flight> FLIGHTS = new java.util.LinkedHashMap<>();
-	private static final Map<java.util.UUID, BearingLines> LINES = new java.util.HashMap<>();
+	private static final Map<EyeOfEnder, Flight> FLIGHTS = WorldMemory.perWorld(new java.util.LinkedHashMap<>());
+	private static final Map<java.util.UUID, BearingLines> LINES = WorldMemory.perWorld(new java.util.HashMap<>());
 
 	private EyeFlightObservation() { }
 
@@ -44,10 +45,6 @@ public final class EyeFlightObservation {
 					publish(eye, flight);
 				}
 			}
-		});
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
-			FLIGHTS.entrySet().removeIf(entry -> entry.getKey().level().getServer() == server);
-			LINES.clear();
 		});
 	}
 

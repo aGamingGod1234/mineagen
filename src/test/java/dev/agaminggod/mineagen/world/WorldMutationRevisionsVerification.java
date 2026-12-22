@@ -38,7 +38,19 @@ public final class WorldMutationRevisionsVerification {
 		require(revisions.retainedRegions() <= 256, "travel retains a bounded regional index");
 		revisions.recordMutation(0, 0);
 		require(revisions.revision(0, 0, 257) > beforeEviction, "revisiting an evicted region cannot revive stale candidates");
-		return 11;
+		// Small radii are tracked per chunk, so a write further off in the same region leaves them alone.
+		long local = revisions.revision(136, 136, 9);
+		revisions.recordMutation(240, 240);
+		require(revisions.revision(136, 136, 9) == local, "distant same-region changes preserve a small query");
+		revisions.recordMutation(127, 127);
+		require(revisions.revision(136, 136, 9) > local, "neighboring collision reach invalidates across a chunk boundary");
+		long negativeLocal = revisions.revision(-8, -8, 9);
+		revisions.recordMutation(-17, -17);
+		require(revisions.revision(-8, -8, 9) > negativeLocal, "negative chunk boundaries use floor coordinates");
+		long localBeforeEviction = revisions.revision(8, 8, 9);
+		for (int index = 1; index <= 300; index++) revisions.revision(index * 2_048, 0, 0);
+		require(revisions.revision(8, 8, 9) > localBeforeEviction, "eviction cannot revive a small query's old answer");
+		return 15;
 	}
 
 	private static void require(boolean condition, String label) {

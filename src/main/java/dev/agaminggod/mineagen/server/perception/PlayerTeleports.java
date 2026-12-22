@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
@@ -14,9 +15,9 @@ public final class PlayerTeleports {
 	public static final long REPORT_TICKS = 400L;
 	private static final int MAX_PLAYERS = 1024;
 	// Keyed by UUID because a respawn replaces the ServerPlayer object while keeping the identity.
-	private static final Map<UUID, Teleport> LATEST = new LinkedHashMap<>(16, 0.75F, true) {
+	private static final Map<UUID, Teleport> LATEST = WorldMemory.perWorld(new LinkedHashMap<>(16, 0.75F, true) {
 		@Override protected boolean removeEldestEntry(Map.Entry<UUID, Teleport> eldest) { return size() > MAX_PLAYERS; }
-	};
+	});
 
 	/** {@code mark} is the tick, or one more than the previous mark when teleports share a tick, so each stays distinct. */
 	record Teleport(long tick, long mark) {
@@ -40,9 +41,5 @@ public final class PlayerTeleports {
 
 	static Long recent(Teleport teleport, long now) {
 		return teleport != null && now - teleport.tick() <= REPORT_TICKS && now >= teleport.tick() ? teleport.mark() : null;
-	}
-
-	public static void clear() {
-		synchronized (LATEST) { LATEST.clear(); }
 	}
 }

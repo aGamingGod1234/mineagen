@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.input;
 
 import dev.agaminggod.mineagen.agent.AgentId;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.Map;
 import java.util.Objects;
 import java.util.WeakHashMap;
@@ -10,7 +11,7 @@ import net.minecraft.world.InteractionHand;
 
 /** Bridges exact-hand use into Carpet's USE-before-ATTACK action-pack slot. */
 public final class CarpetActionArbitration {
-	private static final Map<ServerPlayer, Binding> BINDINGS = new WeakHashMap<>();
+	private static final Map<ServerPlayer, Binding> BINDINGS = WorldMemory.perWorld(new WeakHashMap<>());
 
 	private CarpetActionArbitration() {
 	}

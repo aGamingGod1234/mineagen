@@ -4578,7 +4578,7 @@ public final class MultiplexedServerBridgeVerification {
 			return deliver[0];
 		};
 		java.util.function.BiFunction<AgentId, JsonObject, ServerObservationWireBudget.Fitted> fit =
-				(id, payload) -> ServerObservationWireBudget.fit(payload, ignored -> true);
+				(id, payload) -> ServerObservationWireBudget.fit(payload, ignored -> 0, 0);
 		String creeper = "00000000-0000-4000-8000-0000000000c9";
 		String other = "00000000-0000-4000-8000-0000000000d1";
 		List<String> old = new ArrayList<>();
@@ -5124,8 +5124,8 @@ public final class MultiplexedServerBridgeVerification {
 		source.add("entities", entities);
 		var fitted = MultiplexedServerBridge.fitInspectionObservation(codec, serverId, agent, correlation, source);
 		assertTrue(!fitted.reductions().isEmpty(), "oversized observation is fitted for its correlated envelope");
-		JsonObject reply = MultiplexedServerBridge.inspectionObservationReply(correlation, fitted.observation());
-		assertTrue(codec.encodedLineBytes(new BridgeEnvelope(2, serverId, agent.toString(), "observation", "m".repeat(128), fitted.observation()))
+		JsonObject reply = MultiplexedServerBridge.inspectionObservationReply(correlation, fitted.takeObservation());
+		assertTrue(codec.encodedLineBytes(new BridgeEnvelope(2, serverId, agent.toString(), "observation", "m".repeat(128), fitted.takeObservation()))
 				<= BridgeEnvelopeCodec.MAX_LINE_BYTES, "normal observation remains within the full wire budget");
 		assertTrue(codec.encodedLineBytes(new BridgeEnvelope(2, serverId, agent.toString(), "inspection_result", "m".repeat(128), reply))
 				<= BridgeEnvelopeCodec.MAX_LINE_BYTES, "correlated observation including request id and nesting remains within the full wire budget");
@@ -5144,7 +5144,7 @@ public final class MultiplexedServerBridgeVerification {
 				"reusing an observation-fitted payload overflows its correlated inspection envelope");
 		var boundaryFit = MultiplexedServerBridge.fitInspectionObservation(codec, serverId, agent, correlation, boundary);
 		assertTrue(codec.encodedLineBytes(new BridgeEnvelope(2, serverId, agent.toString(), "inspection_result", "m".repeat(128),
-				MultiplexedServerBridge.inspectionObservationReply(correlation, boundaryFit.observation()))) <= BridgeEnvelopeCodec.MAX_LINE_BYTES,
+				MultiplexedServerBridge.inspectionObservationReply(correlation, boundaryFit.takeObservation()))) <= BridgeEnvelopeCodec.MAX_LINE_BYTES,
 				"inspection fitting fixes the exact double-envelope boundary failure");
 		source.addProperty("protected", "p".repeat(66_000));
 		assertThrows(BridgeProtocolException.class, () -> MultiplexedServerBridge.fitInspectionObservation(codec, serverId, agent, correlation, source),
@@ -5248,14 +5248,14 @@ public final class MultiplexedServerBridgeVerification {
 		JsonObject noEdge = first.deepCopy();
 		noEdge.getAsJsonObject("player").remove("footing");
 		MultiplexedServerBridge.dangerFootingFitter((id, payload) -> {}, state,
-				(id, payload) -> ServerObservationWireBudget.fit(payload, ignored -> true)).apply(agent, noEdge);
+				(id, payload) -> ServerObservationWireBudget.fit(payload, ignored -> 0, 0)).apply(agent, noEdge);
 		state.commit(agent, noEdge);
 		repeat = first.deepCopy();
 		state.omitUnchangedFooting(agent, repeat);
 		assertEquals(true, repeat.getAsJsonObject("player").has("footing"), "footing-less probe and delivery clear stale edge, including after respawn");
 		int[] probes = {0};
 		var fitter = MultiplexedServerBridge.dangerFootingFitter((id, payload) -> probes[0]++, state,
-				(id, payload) -> ServerObservationWireBudget.fit(payload, ignored -> true));
+				(id, payload) -> ServerObservationWireBudget.fit(payload, ignored -> 0, 0));
 		fitter.apply(agent, first.deepCopy());
 		fitter.apply(agent, first.deepCopy());
 		assertEquals(1, probes[0], "two fitter passes compute exposure once even when no footing is added");

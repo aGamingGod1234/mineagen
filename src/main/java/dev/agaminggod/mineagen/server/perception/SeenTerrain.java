@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.Arrays;
@@ -8,7 +9,6 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.function.LongPredicate;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -34,20 +34,19 @@ public final class SeenTerrain {
 	static final long RECHECK_TICKS = 20L;
 	private static final Object UNKNOWN = new Object();
 	// Server thread only. A value holds its body, so an entry goes as soon as the body leaves the world.
-	private static final Map<ServerPlayer, PlayerMemory> PLAYERS = new IdentityHashMap<>();
+	private static final Map<ServerPlayer, PlayerMemory> PLAYERS = WorldMemory.perWorld(new IdentityHashMap<>());
 	private static long sweptAt;
 	private static boolean registered;
 
 	private SeenTerrain() {
 	}
 
-	/** Forgets a body when it leaves its world (respawn, dimension change, logout) and everything on server stop. */
+	/** Forgets a body when it leaves its world (respawn, dimension change, logout). */
 	public static synchronized void register() {
 		if (registered) return;
 		ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
 			if (entity instanceof ServerPlayer player) forget(player);
 		});
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> { PLAYERS.clear(); CloudDanger.clear(); PoolMemory.clear(); });
 		registered = true;
 	}
 

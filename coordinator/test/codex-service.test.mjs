@@ -3,7 +3,7 @@ import { parseArenaScript } from '../src/arena-script/parser.mjs';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
 
-import { CodexService, SharedCodexAgent, goalSpecInstructions, nativeRecoveryInstructions, recoveryInstructions } from '../src/codex-service.mjs';
+import { CodexService, SharedCodexAgent, goalSpecInstructions, nativeRecoveryInstructions } from '../src/codex-service.mjs';
 import { CodexStdioTransport } from '../src/codex-app-server.mjs';
 import { profileFingerprint } from '../src/provider-session.mjs';
 import { offeredMinecraftTools } from '../src/native-minecraft-tools.mjs';
@@ -11,6 +11,7 @@ import { finishDecisionJson } from './provider-decision-fixtures.mjs';
 import { eventually } from './fixtures/dynamic-main-fixture.mjs';
 import { coordinatorWithProviderAgent, emitLavaObservation, returnLavaResult } from './fixtures/hazard-provider-fixture.mjs';
 
+const GOAL_OUTPUT = { outputSchema: { type: 'object' }, parseOutput: JSON.parse };
 const MODEL = {
 	id: 'gpt-5.6-sol',
 	model: 'gpt-5.6-sol',
@@ -78,11 +79,11 @@ test('Codex distinguishes submitted settings from provider-confirmed values', as
 		return result;
 	};
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('confirmed'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('confirmed'), { controlProtocol: 'goal_spec' });
 	assert.equal(agent.executionSettings.effective.model, 'gpt-5.6-sol');
 	assert.equal(agent.executionSettings.effective.serviceTier, 'fast');
 	assert.equal(agent.executionSettings.effective.reasoningEffort, null, 'the thread default is not the requested turn effort');
-	await agent.decide('state', { goalRevision: 0 });
+	await agent.decide('state', { ...GOAL_OUTPUT, goalRevision: 0 });
 	assert.equal(agent.executionSettings.requested.reasoningEffort, 'high');
 	assert.equal(agent.executionSettings.effective.reasoningEffort, null);
 	assert.equal(agent.executionSettings.evidence.reasoningEffort, 'submitted');
@@ -414,16 +415,16 @@ test('direct Codex callers default to native Minecraft tools when protocol is om
 test('Codex service shares one initialized transport across isolated agent threads', async () => {
 	const transport = new FakeSharedTransport();
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const first = await service.createAgent(profile('agent-a'), { controlProtocol: 'arena_script' });
-	const second = await service.createAgent(profile('agent-b'), { controlProtocol: 'arena_script' });
+	const first = await service.createAgent(profile('agent-a'), { controlProtocol: 'goal_spec' });
+	const second = await service.createAgent(profile('agent-b'), { controlProtocol: 'goal_spec' });
 	assert.equal(transport.calls.filter((call) => call.method === 'initialize').length, 1);
 	assert.equal(transport.calls.find((call) => call.method === 'model/list').params.includeHidden, false);
 	assert.equal(transport.calls.filter((call) => call.method === 'thread/start').length, 2);
 	await first.setGoalRevision(1);
 	await second.setGoalRevision(3);
 	const [firstDecision, secondDecision] = await Promise.all([
-		first.decide('First observation.', { goalRevision: 1 }),
-		second.decide('Second observation.', { goalRevision: 3 }),
+		first.decide('First observation.', { ...GOAL_OUTPUT, goalRevision: 1 }),
+		second.decide('Second observation.', { ...GOAL_OUTPUT, goalRevision: 3 }),
 	]);
 	assert.equal(firstDecision.directive, 'finish');
 	assert.equal(secondDecision.directive, 'finish');
@@ -433,7 +434,7 @@ test('Codex service shares one initialized transport across isolated agent threa
 test('recovery instructions restrict the output channel without ordering immediate action', () => {
 	assert.equal(nativeRecoveryInstructions(null), 'Use only the Minecraft tools. Each compact event brings fresh facts.');
 	assert.equal(nativeRecoveryInstructions('Three iron ingots remain.'), 'Use only the Minecraft tools. Prior factual summary: "Three iron ingots remain."');
-	for (const text of [nativeRecoveryInstructions(''), nativeRecoveryInstructions('x'), recoveryInstructions(null), recoveryInstructions('x')]) {
+	for (const text of [nativeRecoveryInstructions(''), nativeRecoveryInstructions('x')]) {
 		assert.doesNotMatch(text, /Act immediately|\bnow\b/, text);
 	}
 	assert.throws(() => nativeRecoveryInstructions('x'.repeat(2_049)), TypeError);
@@ -467,11 +468,11 @@ test('Codex session metadata stays warm on the same exact profile across sequent
 	const transport = new FakeSharedTransport();
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
 	const selected = profile('agent-session');
-	const agent = await service.createAgent(selected, { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(selected, { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
-	await agent.decide('first authoritative state', { goalRevision: 1 });
+	await agent.decide('first authoritative state', { ...GOAL_OUTPUT, goalRevision: 1 });
 	const first = agent.sessionMetadata();
-	await agent.decide('second authoritative state', { goalRevision: 1 });
+	await agent.decide('second authoritative state', { ...GOAL_OUTPUT, goalRevision: 1 });
 	const second = agent.sessionMetadata();
 	assert.equal(first.sessionGeneration, 1);
 	assert.equal(first.sessionState, 'warm');
@@ -535,13 +536,13 @@ test('Codex transport loss fences the owning threads and coalesces one exact rep
 	const transport = new FakeSharedTransport();
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
 	const selected = profile('agent-transport-loss');
-	const stale = await service.createAgent(selected, { controlProtocol: 'arena_script' });
+	const stale = await service.createAgent(selected, { controlProtocol: 'goal_spec' });
 	transport.emit('exit', Object.assign(new Error('app server exited'), { code: 'PROCESS_EXITED' }));
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.equal(service.getAgent(selected.agentId), null);
-	await assert.rejects(stale.decide('late work', { goalRevision: 0 }), (error) => error?.code === 'SESSION_INVALIDATED');
-	const first = service.replaceAgent(selected, { controlProtocol: 'arena_script', expectedSessionGeneration: 1 });
-	const second = service.replaceAgent(selected, { controlProtocol: 'arena_script', expectedSessionGeneration: 1 });
+	await assert.rejects(stale.decide('late work', { ...GOAL_OUTPUT, goalRevision: 0 }), (error) => error?.code === 'SESSION_INVALIDATED');
+	const first = service.replaceAgent(selected, { controlProtocol: 'goal_spec', expectedSessionGeneration: 1 });
+	const second = service.replaceAgent(selected, { controlProtocol: 'goal_spec', expectedSessionGeneration: 1 });
 	const [replacement, duplicate] = await Promise.all([first, second]);
 	assert.equal(replacement, duplicate);
 	assert.equal(replacement.sessionGeneration, 2);
@@ -616,9 +617,9 @@ test('Codex service accepts the streamed agent-message contract when no complete
 	const transport = new FakeSharedTransport();
 	transport.autoComplete = false;
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-streamed'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-streamed'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
-	const decisionPromise = agent.decide('Observation.', { goalRevision: 1 });
+	const decisionPromise = agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1 });
 	await Promise.resolve();
 	const text = finishDecisionJson();
 	transport.emit('notification', { method: 'item/agentMessage/delta', params: { threadId: 'thread-1', turnId: 'turn-1', itemId: 'message-1', delta: text } });
@@ -631,10 +632,11 @@ test('Codex streams only visible agent output in real time and isolates verbose 
 	const transport = new FakeSharedTransport();
 	transport.autoComplete = false;
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-verbose-output'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-verbose-output'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
 	const events = [];
 	const decisionPromise = agent.decide('Observation.', {
+		...GOAL_OUTPUT,
 		goalRevision: 1,
 		onVerbose(stage, message) {
 			events.push({ stage, message });
@@ -663,13 +665,13 @@ test('Codex malformed output records one final error row for the attempt', async
 		this.emit('notification', { method: 'turn/completed', params: { threadId, turnId, turn: { id: turnId, status: 'completed' } } });
 	};
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-malformed-record'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-malformed-record'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
 	const rows = [];
 	const turnRecorder = { async record(row) { rows.push(row); } };
-	await assert.rejects(agent.decide('Observation.', { goalRevision: 1, turnRecorder, attempt: 3, retry: true }), (error) => error?.code === 'MALFORMED_DECISION');
+	await assert.rejects(agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1, turnRecorder, attempt: 3, retry: true }), SyntaxError);
 	assert.equal(rows.length, 1);
-	assert.equal(rows[0].error?.code, 'MALFORMED_DECISION');
+	assert.equal(rows[0].error?.name, 'SyntaxError');
 	assert.equal(rows[0].output, 'not-json');
 	assert.equal(rows[0].attempt, 3);
 	assert.ok(rows[0].timing.durationMs >= 0);
@@ -689,10 +691,10 @@ test('Codex records authoritative identity, scheduler wait, native token usage, 
 		this.emit('notification', { method: 'turn/completed', params: { threadId, turnId, turn: { id: turnId, status: 'completed' } } });
 	};
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-native-metrics'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-native-metrics'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
 	const rows = [];
-	await agent.decide('Observation.', { goalRevision: 1, queueWaitMs: 37, turnRecorder: { async record(row) { rows.push(row); } } });
+	await agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1, queueWaitMs: 37, turnRecorder: { async record(row) { rows.push(row); } } });
 	assert.equal(rows[0].agentId, 'agent-native-metrics');
 	assert.equal(rows[0].timing.queueWaitMs, 37);
 	assert.deepEqual(rows[0].tokens, { input: 101, output: 23, reasoning: 7, cached: 41, cacheWrite: 5 });
@@ -706,10 +708,10 @@ test('Codex marks an explicit provider 429 as rate limited without inventing tok
 		this.emit('notification', { method: 'turn/completed', params: { threadId, turnId, turn: { id: turnId, status: 'failed', error: { codexErrorInfo: 'usageLimitExceeded', message: 'quota unavailable' } } } });
 	};
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-rate-limited'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-rate-limited'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
 	const rows = [];
-	await assert.rejects(agent.decide('Observation.', { goalRevision: 1, attempt: 2, retry: true, turnRecorder: { async record(row) { rows.push(row); } } }));
+	await assert.rejects(agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1, attempt: 2, retry: true, turnRecorder: { async record(row) { rows.push(row); } } }));
 	assert.equal(rows[0].rateLimited, true);
 	assert.equal(rows[0].retry, true);
 	assert.equal(Object.hasOwn(rows[0], 'tokens'), false);
@@ -722,10 +724,10 @@ test('Codex does not label overloaded or prose-only failures as rate limited', a
 		this.emit('notification', { method: 'turn/completed', params: { threadId, turnId, turn: { id: turnId, status: 'failed', error: { codexErrorInfo: 'serverOverloaded', message: 'prose mentions HTTP 429 and too many requests' } } } });
 	};
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-not-rate-limited'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-not-rate-limited'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
 	const rows = [];
-	await assert.rejects(agent.decide('Observation.', { goalRevision: 1, turnRecorder: { async record(row) { rows.push(row); } } }));
+	await assert.rejects(agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1, turnRecorder: { async record(row) { rows.push(row); } } }));
 	assert.equal(Object.hasOwn(rows[0], 'rateLimited'), false);
 	await service.stop();
 });
@@ -734,10 +736,11 @@ test('Codex service cancels an over-budget streamed planner decision before pars
 	const transport = new FakeSharedTransport();
 	transport.autoComplete = false;
 	const service = new CodexService({ cwd: 'C:\\workspace', maxDecisionBytes: 32 }, { transport });
-	const agent = await service.createAgent(profile('agent-bounded'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-bounded'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
 	const events = [];
 	const decisionPromise = agent.decide('Observation.', {
+		...GOAL_OUTPUT,
 		goalRevision: 1,
 		onVerbose(stage, message) { events.push({ stage, message }); },
 	});
@@ -759,8 +762,8 @@ test('Codex threads use provider-scoped per-agent workspaces', async () => {
 		},
 	};
 	const service = new CodexService({ cwd: 'C:\\\\workspace' }, { transport, workspaceManager });
-	await service.createAgent(profile('agent-a'), { controlProtocol: 'arena_script' });
-	await service.createAgent(profile('agent-b'), { controlProtocol: 'arena_script' });
+	await service.createAgent(profile('agent-a'), { controlProtocol: 'goal_spec' });
+	await service.createAgent(profile('agent-b'), { controlProtocol: 'goal_spec' });
 
 	assert.deepEqual(prepared, [
 		{ provider: 'codex', agentId: 'agent-a' },
@@ -832,9 +835,9 @@ test('concurrent stop paths interrupt a Codex turn exactly once and reject its l
 	const transport = new FakeSharedTransport();
 	transport.autoComplete = false;
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-a'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-a'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
-	const decision = agent.decide('Observation.', { goalRevision: 1 });
+	const decision = agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1 });
 	await Promise.resolve();
 	await Promise.all([agent.interrupt(), agent.interrupt(), agent.setGoalRevision(2)]);
 	transport.complete('thread-1', 'turn-1');
@@ -848,10 +851,10 @@ test('an abort-time stale interrupt rejection cannot escape as an unhandled proc
 	transport.autoComplete = false;
 	transport.rejectInterrupt = true;
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-abort-race'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-abort-race'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
 	const controller = new AbortController();
-	const decision = agent.decide('Observation.', { goalRevision: 1, signal: controller.signal });
+	const decision = agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1, signal: controller.signal });
 	await Promise.resolve();
 	controller.abort();
 	transport.complete('thread-1', 'turn-1');
@@ -874,9 +877,9 @@ test('Codex turn start is bounded by the planning timeout', async () => {
 		},
 		cancelSchedule() {},
 	}, { transport });
-	const agent = await service.createAgent(profile('agent-turn-start-timeout'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-turn-start-timeout'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
-	const decision = agent.decide('Observation.', { goalRevision: 1 });
+	const decision = agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1 });
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.deepEqual(transport.calls.find((call) => call.method === 'turn/start').options, { timeoutMs: 25 });
 	assert.equal(scheduled.length, 1);
@@ -890,10 +893,10 @@ test('aborting before turn start settles the decision promptly', async () => {
 	const transport = new FakeSharedTransport();
 	transport.holdTurnStart = true;
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-abort-before-turn-id'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-abort-before-turn-id'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
 	const controller = new AbortController();
-	const decision = agent.decide('Observation.', { goalRevision: 1, signal: controller.signal });
+	const decision = agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1, signal: controller.signal });
 	await new Promise((resolve) => setImmediate(resolve));
 	controller.abort();
 	const result = await Promise.race([
@@ -909,9 +912,9 @@ test('disposing before turn start settles the decision promptly', async () => {
 	const transport = new FakeSharedTransport();
 	transport.holdTurnStart = true;
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-dispose-before-turn-id'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-dispose-before-turn-id'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
-	const decision = agent.decide('Observation.', { goalRevision: 1 });
+	const decision = agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1 });
 	await new Promise((resolve) => setImmediate(resolve));
 	await agent.dispose();
 	const result = await Promise.race([
@@ -928,9 +931,9 @@ test('a completed notification cannot be mistaken for a delayed turn-start respo
 	transport.holdTurnStart = true;
 	transport.autoComplete = false;
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-notification-before-start-response'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-notification-before-start-response'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
-	const decision = agent.decide('Observation.', { goalRevision: 1 });
+	const decision = agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1 });
 	await new Promise((resolve) => setImmediate(resolve));
 	transport.complete('thread-1', 'turn-delayed');
 	transport.turnStartResolvers[0]({ turn: { id: 'turn-delayed' } });
@@ -943,9 +946,9 @@ test('a late prior-turn completion cannot satisfy a new turn before its ID is kn
 	transport.holdTurnStart = true;
 	transport.autoComplete = false;
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
-	const agent = await service.createAgent(profile('agent-stale-notification'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-stale-notification'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
-	const decision = agent.decide('Observation.', { goalRevision: 1 });
+	const decision = agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1 });
 	await new Promise((resolve) => setImmediate(resolve));
 	const staleText = finishDecisionJson({ summary: 'Stale prior turn' });
 	transport.emit('notification', { method: 'item/completed', params: { threadId: 'thread-1', turnId: 'turn-old', item: { type: 'agentMessage', text: staleText } } });
@@ -965,9 +968,9 @@ test('an empty completion before the turn-start response rejects without an unha
 	transport.autoComplete = false;
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
 	t.after(() => service.stop());
-	const agent = await service.createAgent(profile('agent-empty-before-start-response'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-empty-before-start-response'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
-	const decision = agent.decide('Observation.', { goalRevision: 1 });
+	const decision = agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1 });
 	await new Promise((resolve) => setImmediate(resolve));
 	transport.emit('notification', {
 		method: 'turn/completed',
@@ -983,9 +986,9 @@ test('interrupting before turn start settles the decision promptly', async (t) =
 	transport.holdTurnStart = true;
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
 	t.after(() => service.stop());
-	const agent = await service.createAgent(profile('agent-interrupt-before-turn-id'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-interrupt-before-turn-id'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
-	const decision = agent.decide('Observation.', { goalRevision: 1 });
+	const decision = agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1 });
 	await new Promise((resolve) => setImmediate(resolve));
 	await agent.interrupt();
 	const result = await Promise.race([
@@ -1003,9 +1006,9 @@ test('interrupting as turn-start resolves still cleans up the late provider turn
 	transport.autoComplete = false;
 	const service = new CodexService({ cwd: 'C:\\workspace' }, { transport });
 	t.after(() => service.stop());
-	const agent = await service.createAgent(profile('agent-interrupt-at-turn-start'), { controlProtocol: 'arena_script' });
+	const agent = await service.createAgent(profile('agent-interrupt-at-turn-start'), { controlProtocol: 'goal_spec' });
 	await agent.setGoalRevision(1);
-	const decision = agent.decide('Observation.', { goalRevision: 1 });
+	const decision = agent.decide('Observation.', { ...GOAL_OUTPUT, goalRevision: 1 });
 	await new Promise((resolve) => setImmediate(resolve));
 	transport.turnStartResolvers[0]({ turn: { id: 'turn-late' } });
 	await agent.interrupt();

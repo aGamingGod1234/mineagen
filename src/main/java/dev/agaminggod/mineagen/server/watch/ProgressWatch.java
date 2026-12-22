@@ -5,6 +5,7 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonNull;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentId;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.CrystalCage;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
@@ -87,16 +88,10 @@ final class ProgressWatch {
 		};
 	}
 
-	private static final Map<AgentId, Map<String, LinkedHashMap<Long, Long>>> DELIVERED = new ConcurrentHashMap<>();
-	private static final Map<AgentId, String> DIMENSION = new ConcurrentHashMap<>();
+	private static final Map<AgentId, Map<String, LinkedHashMap<Long, Long>>> DELIVERED = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final Map<AgentId, String> DIMENSION = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	/** Terminal action results since the last line: actionType to "STATE" or "STATE:reasonCode" to count. */
-	private static final Map<AgentId, Map<String, Map<String, Integer>>> RESULTS = new ConcurrentHashMap<>();
-
-	static void clearStaticState() {
-		DELIVERED.clear();
-		DIMENSION.clear();
-		RESULTS.clear();
-	}
+	private static final Map<AgentId, Map<String, Map<String, Integer>>> RESULTS = WorldMemory.perWorld(new ConcurrentHashMap<>());
 
 	private final Map<String, Map<String, Map<Long, BoundingBox>>> structures = new HashMap<>();
 	private List<ChunkPos> strongholdRings;

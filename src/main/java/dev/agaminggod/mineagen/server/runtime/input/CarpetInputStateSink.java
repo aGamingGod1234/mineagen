@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.input;
 
 import dev.agaminggod.mineagen.compat.McCompat;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.runtime.ArmSwing;
 import carpet.helpers.EntityPlayerActionPack;
 import carpet.script.utils.Tracer;
@@ -31,9 +32,9 @@ import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 
 public final class CarpetInputStateSink implements InputStateSink {
-	private static final Map<EntityPlayerActionPack.Action, Boolean> ATTACK_PRESSES = new WeakHashMap<>();
+	private static final Map<EntityPlayerActionPack.Action, Boolean> ATTACK_PRESSES = WorldMemory.perWorld(new WeakHashMap<>());
 	/** Player UUID to agent: bodies whose entity melee arrives only as explicit operator clicks. */
-	private static final Map<UUID, AgentId> CLICK_ONLY_MELEE = new HashMap<>();
+	private static final Map<UUID, AgentId> CLICK_ONLY_MELEE = WorldMemory.perWorld(new HashMap<>());
 	private static final ThreadLocal<AttackTarget> ATTACK_TARGET = new ThreadLocal<>();
 	private record AttackTarget(ServerPlayer player, HitResult hit) { }
 	private final AgentManager manager;

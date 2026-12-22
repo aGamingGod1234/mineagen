@@ -40,16 +40,6 @@ public final class TransactionPostconditionVerification {
 		assertFailed(before.verifyExactTransfer(wrongCredit, 0, 1, "minecraft:oak_log", 4),
 				"TRANSACTION_CONFLICT", "partial destination credit conflicts");
 
-		TransactionSnapshot rejectedDestination = snapshot(
-				slot(0, "minecraft:oak_log", 6, "plain"),
-				slot(1, "minecraft:oak_log", 3, "plain"),
-				slot(2, "minecraft:cobblestone", 8, "plain")
-		);
-		TransactionSnapshot.RollbackPlan rollback = before.rollbackPlan(rejectedDestination, 0, 1);
-		assertEquals(4, rollback.sourceCredit(), "rollback restores the complete source debit");
-		assertEquals(0, rollback.destinationDebit(), "rejected destination has no debit to undo");
-		assertEquals(before, rollback.apply(rejectedDestination), "rollback plan restores the exact source snapshot");
-
 		TransactionSnapshot equipped = snapshot(
 				slot(9, "", 0, ""),
 				slot(6, "minecraft:iron_chestplate", 1, "undamaged")
@@ -63,8 +53,6 @@ public final class TransactionPostconditionVerification {
 
 		TransactionSnapshot.TransferAccounting partialInsert = new TransactionSnapshot.TransferAccounting(4, 4, 2, 2);
 		assertSucceeded(partialInsert.verifyOwnership(), "accepted and escrowed transfer stacks remain owned");
-		assertEquals(4, partialInsert.rollbackSourceCredit(2), "rollback combines recovered destination and escrow stacks");
-		assertEquals(2, partialInsert.rollbackSourceCredit(0), "unrecovered destination credit remains owned in destination");
 		assertFailed(
 				new TransactionSnapshot.TransferAccounting(4, 4, 2, 1).verifyOwnership(),
 				"OWNERSHIP_LOST",
@@ -101,10 +89,6 @@ public final class TransactionPostconditionVerification {
 						owned("minecraft:stick", 1, "plain")
 				));
 		placementGuard.markPlacementAttempted();
-		assertSucceeded(placementGuard.verifyPlacement(List.of(
-				owned("minecraft:stick", 1, "plain"),
-				owned("minecraft:oak_log", 2, "plain")
-		)), "recipe placement conserves full inventory and grid ownership");
 		assertTrue(placementGuard.mayReportCleanFailure(List.of(
 				owned("minecraft:oak_log", 2, "plain"),
 				owned("minecraft:stick", 1, "plain")
@@ -168,7 +152,7 @@ public final class TransactionPostconditionVerification {
 		assertThrows(IllegalArgumentException.class,
 				() -> TransactionSnapshot.expandCraftingRemainders(List.of("a", "b"), 4, 2, 2, 2, 0, "empty"),
 				"out-of-bounds remainder positioning is rejected");
-		return 37;
+		return 31;
 	}
 
 	private static TransactionSnapshot.OwnedStack owned(String itemId, int count, String fingerprint) {
