@@ -296,6 +296,22 @@ public final class ServerTravelController implements ServerController {
 		return Double.isFinite(targetY) && feetY - targetY > heightTolerance + (heightTolerance >= 1.0D && heightTolerance < 3.0D ? 0.0D : 1.0D);
 	}
 
+	/** Per call: a trip aimed at a point digs down as soon as it is past its own arrival band, whatever the band. */
+	static boolean digNearBelow() {
+		return Boolean.TRUE.equals(dev.agaminggod.mineagen.server.Switches.get("travel.digNearBelow"));
+	}
+
+	/** A 3-block band left a gap: 3 to 4 above the target it had not arrived and did not dig either. A route leg keeps its extra block. */
+	static boolean digsDown(double feetY, double targetY, double heightTolerance, boolean nearBelow) {
+		return digsDown(feetY, targetY, heightTolerance)
+				|| nearBelow && heightTolerance >= 3.0D && Double.isFinite(targetY) && feetY - targetY > heightTolerance;
+	}
+
+	/** Per call: the ore stop looks at the pickaxe the trip is about to use, not at what is in the hand. */
+	static boolean toolBeforeOre() {
+		return Boolean.TRUE.equals(dev.agaminggod.mineagen.server.Switches.get("travel.toolBeforeOre"));
+	}
+
 	static boolean digsUp(double feetY, double targetY, double heightTolerance) {
 		return Double.isFinite(targetY) && targetY - feetY > heightTolerance;
 	}
@@ -1036,7 +1052,7 @@ public final class ServerTravelController implements ServerController {
 			return swimTick(player, nowEpochMs);
 		}
 		if (!build) return fail(player, "NO_ROUTE", "No seen standing spot ahead gets closer, and build is false" + lastFailureText());
-		if (descent != null && digs < MAX_DIGS && (digsDown(player.getY(), targetY, heightTolerance()) || !surfacedHere(player) && digsUp(player.getY(), targetY, heightTolerance())))
+		if (descent != null && digs < MAX_DIGS && (digsDown(player.getY(), targetY, heightTolerance(), digNearBelow()) || !surfacedHere(player) && digsUp(player.getY(), targetY, heightTolerance())))
 			return startDig(player, nowEpochMs);
 		if (buildRefusal != null) return fail(player, buildRefusalCode, "No seen way on toward the target, and building cannot continue: " + buildRefusal + lastFailureText());
 		return startBuild(player, world, nowEpochMs);
@@ -1845,12 +1861,12 @@ public final class ServerTravelController implements ServerController {
 		tunnelWatch = 0;
 		tunnelDug.add(diggingCell);
 		BlockState state = player.level().getBlockState(target);
-		if (dev.agaminggod.mineagen.server.runtime.TargetSightline.block(player.level(), net.minecraft.world.phys.shapes.CollisionContext.of(player),
+		int slot = handSlot >= 0 ? handSlot : TravelBuilder.toolSlot(player, state);
+		if ((!toolBeforeOre() || player.getInventory().getSelectedSlot() == slot) && dev.agaminggod.mineagen.server.runtime.TargetSightline.block(player.level(), net.minecraft.world.phys.shapes.CollisionContext.of(player),
 				player.getEyePosition(), target, player.blockInteractionRange(), null) != null) {
 			String harvestStop = dev.agaminggod.mineagen.server.runtime.OreHarvestFacts.stopReason(player, state, target);
 			if (harvestStop != null) return fail(player, "ORE_TOOL_REQUIRED", harvestStop);
 		}
-		int slot = handSlot >= 0 ? handSlot : TravelBuilder.toolSlot(player, state);
 		if (player.getInventory().getSelectedSlot() != slot) {
 			digSlot.switching(player.getInventory());
 			select(player, slot, nowEpochMs);
@@ -1986,12 +2002,12 @@ public final class ServerTravelController implements ServerController {
 		}
 		String why = TravelBuilder.unmineable(state);
 		if (why != null || !mayModify.test(player, over)) return moveFailed(player, "Cannot mine the block over the head at " + cell(over) + (why == null ? ": protected" : ": " + why));
-		if (dev.agaminggod.mineagen.server.runtime.TargetSightline.block(player.level(), net.minecraft.world.phys.shapes.CollisionContext.of(player),
+		int slot = TravelBuilder.toolSlot(player, state);
+		if ((!toolBeforeOre() || player.getInventory().getSelectedSlot() == slot) && dev.agaminggod.mineagen.server.runtime.TargetSightline.block(player.level(), net.minecraft.world.phys.shapes.CollisionContext.of(player),
 				player.getEyePosition(), over, player.blockInteractionRange(), null) != null) {
 			String harvestStop = dev.agaminggod.mineagen.server.runtime.OreHarvestFacts.stopReason(player, state, over);
 			if (harvestStop != null) return fail(player, "ORE_TOOL_REQUIRED", harvestStop);
 		}
-		int slot = TravelBuilder.toolSlot(player, state);
 		if (player.getInventory().getSelectedSlot() != slot) { digSlot.switching(player.getInventory()); select(player, slot, nowEpochMs); return null; }
 		float perTick = state.getDestroyProgress(player, player.level(), over);
 		if (perTick <= 0.0F || 1.0F / perTick > TravelBuilder.MAX_MINE_TICKS || moveTicks > 200) return moveFailed(player, "Could not mine the block over the head at " + cell(over));
