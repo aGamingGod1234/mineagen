@@ -185,7 +185,6 @@ const READS = [
 	['dig.floorLavaGuard', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'static boolean FLOOR_LAVA_GUARD = dev.agaminggod.mineagen.server.Switches.get("dig.floorLavaGuard");'],
 	['reflex.plugInflow', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'static boolean PLUG_INFLOW = dev.agaminggod.mineagen.server.Switches.get("reflex.plugInflow");'],
 	['fight.spawnerHold', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SpawnerHold.java', 'public static final boolean ENABLED = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHold");'],
-	['fight.spawnerHoldOpen', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SpawnerHold.java', 'public static final boolean OPEN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHoldOpen");'],
 	['fight.spawnerKillBox', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SpawnerHold.java', 'public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");'],
 	['fight.forestHunt', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/WarpedForestHunt.java', 'static boolean enabled = dev.agaminggod.mineagen.server.Switches.get("fight.forestHunt");'],
 	['fight.shelterStare', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean SHELTER_STARE = dev.agaminggod.mineagen.server.Switches.get("fight.shelterStare");'],
@@ -195,7 +194,6 @@ const READS = [
 	['fight.hopShelterReturn', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean HOP_SHELTER_RETURN = dev.agaminggod.mineagen.server.Switches.get("fight.hopShelterReturn");'],
 	['fight.hopFirmSite', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean HOP_FIRM_SITE = dev.agaminggod.mineagen.server.Switches.get("fight.hopFirmSite");'],
 	['fight.fullIds', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'Switches.get("fight.fullIds")'],
-	['fight.skipUnreachable', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/UnreachableTargets.java', 'Switches.get("fight.skipUnreachable")'],
 	['killPosition', 'src/main/java/dev/agaminggod/mineagen/server/perception/KillSighting.java', 'Switches.get("killPosition")'],
 	['watch', 'src/main/java/dev/agaminggod/mineagen/server/watch/Watcher.java', 'Switches.get("watch")'],
 	['fight.holdBailRetreat', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/CombatBailout.java', 'Switches.get("fight.holdBailRetreat")'],
@@ -304,7 +302,6 @@ test('every reader reads its switch through the registry, and no switch variable
 		'reflex.plugInflow': { property: 'mineagen.reflex.plugInflow', properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'perception.spawnerPlatform': { property: 'mineagen.perception.spawnerPlatform', properties: [[undefined, true], ['false', false], [' false', true]] },
 		'fight.spawnerHold': { property: 'mineagen.fight.spawnerHold', properties: [[undefined, true], ['false', false], [' false', true]] },
-		'fight.spawnerHoldOpen': { property: 'mineagen.fight.spawnerHoldOpen', properties: [[undefined, true], ['false', false], ['0', true]] },
 		'fight.spawnerKillBox': { property: 'mineagen.fight.spawnerKillBox', properties: [[undefined, true], ['false', false], ['0', true]] },
 		'fight.forestHunt': { property: 'mineagen.fight.forestHunt', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
 		'fight.shelterStare': { property: 'mineagen.fight.shelterStare', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
@@ -314,7 +311,6 @@ test('every reader reads its switch through the registry, and no switch variable
 		'fight.hopShelterReturn': { property: 'mineagen.fight.hopShelterReturn', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
 		'fight.hopFirmSite': { property: 'mineagen.fight.hopFirmSite', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
 		'fight.fullIds': { property: 'mineagen.fight.fullIds', properties: [[undefined, true], ['false', false], ['FALSE', true]] },
-		'fight.skipUnreachable': { property: 'mineagen.fight.skipUnreachable', properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'killPosition': { property: 'mineagen.killPosition', properties: [[undefined, true], ['false', false], [' FALSE ', false], ['no', true]] },
 		'watch': { property: 'mineagen.watch', properties: [[undefined, false], ['true', true], [' TRUE ', true], ['1', false]] },
 		'end.strikeRearm': { env: 'MINEAGEN_END_STRIKE_REARM', property: 'mineagen.end.strikeRearm', table: [[undefined, true], [' FALSE ', false], ['off', true]],
@@ -463,7 +459,6 @@ public class SwitchesParity {
 				!"false".equals(p.get("mineagen.reflex.plugInflow")),
 				!"false".equals(p.get("mineagen.perception.spawnerPlatform")),
 				!"false".equals(p.get("mineagen.fight.spawnerHold")),
-				!"false".equals(p.get("mineagen.fight.spawnerHoldOpen")),
 				!"false".equals(p.get("mineagen.fight.spawnerKillBox")),
 				"true".equalsIgnoreCase(p.get("mineagen.fight.forestHunt")),
 				"true".equalsIgnoreCase(p.get("mineagen.fight.shelterStare")),
@@ -473,7 +468,6 @@ public class SwitchesParity {
 				"true".equalsIgnoreCase(p.get("mineagen.fight.hopShelterReturn")),
 				"true".equalsIgnoreCase(p.get("mineagen.fight.hopFirmSite")),
 				!"false".equals(p.get("mineagen.fight.fullIds")),
-				!"false".equals(p.get("mineagen.fight.skipUnreachable")),
 				!"false".equalsIgnoreCase(p.getOrDefault("mineagen.killPosition", "true").trim()),
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_HOLD_BAIL_RETREAT")).trim()),
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_REST_SOFT_GROUND")).trim()),
@@ -520,8 +514,8 @@ public class SwitchesParity {
 						|| "true".equalsIgnoreCase(p.get("mineagen.travel.toolBeforeOre")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_TOOL_BEFORE_ORE")).trim()),
 				// fight.ownShelter is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.fight.ownShelter")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_FIGHT_OWN_SHELTER")).trim()) };
-		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "build.castInstead", "travel.toolBeforeOre", "fight.ownShelter" };
+		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerKillBox",
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "build.castInstead", "travel.toolBeforeOre", "fight.ownShelter" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

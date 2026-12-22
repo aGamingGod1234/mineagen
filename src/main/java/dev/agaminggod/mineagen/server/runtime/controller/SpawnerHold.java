@@ -9,8 +9,6 @@ import net.minecraft.core.Direction;
 public final class SpawnerHold {
 	/** On by default; -Dmineagen.fight.spawnerHold=false turns it off. */
 	public static final boolean ENABLED = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHold");
-	/** On by default: fight in the open while healthy, wall in to heal below TURTLE_HEALTH. */
-	public static final boolean OPEN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHoldOpen");
 	public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");
 	static final int BOX_MIN = 3, BOX_MAX = 10, BOX_BELOW = 1, BOX_ABOVE = 3;
 	static final float BOX_RETREAT_HEALTH = 14.0F, BOX_BURN_RETREAT_HEALTH = 15.5F;
