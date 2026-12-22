@@ -53,7 +53,6 @@ public final class SurvivalPerception {
 
 	private final PerceivedHarm harm;
 
-	public SurvivalPerception() { this(new PerceivedHarm()); }
 	SurvivalPerception(PerceivedHarm harm) { this.harm = harm; }
 
 	private final Map<AgentId, Latch> latches = new HashMap<>();

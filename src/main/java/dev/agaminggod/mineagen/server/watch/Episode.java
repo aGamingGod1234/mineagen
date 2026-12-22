@@ -72,7 +72,6 @@ public final class Episode {
 		this.lastActiveTick = gameTime;
 	}
 
-	public String id() { return id; }
 	public String kind() { return kind; }
 	public String key() { return key; }
 	public String outcome() { return outcome; }
@@ -81,10 +80,5 @@ public final class Episode {
 	public float damage() { return damage; }
 	public double minEtaS() { return minEtaS; }
 	public boolean closed() { return closed; }
-	public int[] block() { return block; }
-	public String entityId() { return entityId; }
-	public long openedEpochMs() { return openedEpochMs; }
 	public long firstHarmEpochMs() { return firstHarmEpochMs; }
-	public List<Firing> fired() { return fired; }
-	public Set<String> armed() { return armed; }
 }

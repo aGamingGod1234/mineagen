@@ -87,10 +87,6 @@ public record AgentRecord(
 		return copy(state, resume, currentGoal, goalRevision, queuedGoals, entityUuid, entityLocation, lastSummary, inventorySnapshot, automaticProgress, respawnPolicy, deathSnapshot, nowEpochMs, lastError);
 	}
 
-	public AgentRecord withRecovery(String revisedSummary, String revisedInventorySnapshot, long nowEpochMs) {
-		return copy(state, currentGoal, goalRevision, queuedGoals, entityUuid, entityLocation, revisedSummary, revisedInventorySnapshot, automaticProgress, respawnPolicy, deathSnapshot, nowEpochMs, lastError);
-	}
-
 	public AgentRecord withRespawnPolicy(RespawnPolicy revisedPolicy, long nowEpochMs) {
 		return copy(state, currentGoal, goalRevision, queuedGoals, entityUuid, entityLocation, lastSummary, inventorySnapshot, automaticProgress, revisedPolicy, deathSnapshot, nowEpochMs, lastError);
 	}

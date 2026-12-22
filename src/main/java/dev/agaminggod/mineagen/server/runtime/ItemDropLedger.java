@@ -77,25 +77,6 @@ public final class ItemDropLedger {
 		LOGGER.info("Mineagen drop picked up: player={} cause={} item={} count={}", name(player), cause.label(), itemId, gained);
 	}
 
-	public static long[] totals(Cause cause) {
-		synchronized (TOTALS) {
-			long[] totals = TOTALS.get(cause);
-			return totals == null ? new long[3] : totals.clone();
-		}
-	}
-
-	/** One line in cause order: "dig 3 stacks/150 units/40 back, ...", or "none". */
-	public static String summary() {
-		StringBuilder line = new StringBuilder();
-		for (Cause cause : Cause.values()) {
-			long[] totals = totals(cause);
-			if (totals[0] == 0) continue;
-			if (!line.isEmpty()) line.append(", ");
-			line.append(cause.label()).append(' ').append(totals[0]).append(" stacks/").append(totals[1]).append(" units/").append(totals[2]).append(" back");
-		}
-		return line.isEmpty() ? "none" : line.toString();
-	}
-
 	private static String name(ServerPlayer player) {
 		return player == null ? "?" : player.getGameProfile().name();
 	}

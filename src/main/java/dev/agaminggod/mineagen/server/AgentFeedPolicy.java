@@ -130,7 +130,6 @@ final class AgentFeedPolicy {
 		agent.activity = activity;
 		agent.actionId = actionId;
 		agent.finishedAt = -1;
-		agent.startedAt = now;
 		agent.progressAt = now;
 	}
 
@@ -262,7 +261,6 @@ final class AgentFeedPolicy {
 		String actionId;
 		int count;
 		long finishedAt = -1;
-		long startedAt;
 		long progressAt;
 		long planningSince = -1;
 		boolean placed;

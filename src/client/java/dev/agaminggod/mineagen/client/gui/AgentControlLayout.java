@@ -134,10 +134,6 @@ public record AgentControlLayout(
 		return currentFilter.equals(nextFilter) ? currentPage : 1;
 	}
 
-	public Bounds rosterBounds(boolean filtersVisible, boolean reserveActionRow) {
-		return rosterBounds(contentTop, filtersVisible, reserveActionRow);
-	}
-
 	public Bounds rosterBounds(int bodyTop, boolean filtersVisible, boolean reserveActionRow) {
 		int top = Math.min(contentBottom, bodyTop + (filtersVisible ? ROSTER_FILTER_HEIGHT : 0));
 		int bottom = Math.max(top, contentBottom - (reserveActionRow ? CONTROL_HEIGHT + WORKSPACE_ACTION_GAP : 0));

@@ -6,7 +6,6 @@ import dev.agaminggod.mineagen.agent.AgentDomainException;
 /** The model's explicit fight_target / use_ranged options carried into count mode; a null field keeps the engine default. */
 public record CountFightChoices(Boolean pursue, Boolean shield, boolean sneak, Double desiredRange, Integer drawDurationMs, Boolean trackTarget,
 		CombatPlanning.TargetPolicy targetPolicy, Boolean continueWithAttackers, boolean includePlayers) {
-	static final CountFightChoices NONE = new CountFightChoices(null, null, false, null, null, null, CombatPlanning.TargetPolicy.NAMED, null, false);
 	static final String[] FIELDS = { "pursue", "shield", "sneak", "desiredRange", "drawDurationMs", "trackTarget",
 			"targetPolicy", "continueWithAttackers", "includePlayers" };
 

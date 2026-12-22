@@ -20,11 +20,6 @@ public final class Switches {
 	 * comma list holds the token.
 	 */
 	public record Flag(String token, boolean meansOn, boolean trim, boolean anyCase, boolean list) {
-		public String id() {
-			if (list) return "list-has:" + token;
-			return (meansOn ? "on-if:" : "off-if:") + token + (trim ? "/trim" : "") + (anyCase ? "/any-case" : "");
-		}
-
 		public boolean parse(String raw) {
 			if (list) {
 				for (String word : raw.split(",", -1)) {

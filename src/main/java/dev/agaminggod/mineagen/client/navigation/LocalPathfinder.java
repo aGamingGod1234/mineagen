@@ -822,22 +822,9 @@ public final class LocalPathfinder implements PathPlanner {
 		return false;
 	}
 
-	/** A landing pool two or more blocks deep. */
-	static boolean deepWater(WalkabilityView view, GridPosition landing) {
-		return deepWater(view, landing.x(), landing.y(), landing.z(), view.traversalAt(landing));
-	}
-
 	private static boolean deepWater(WalkabilityView view, int x, int y, int z, TraversalType landingTraversal) {
 		if (landingTraversal != TraversalType.SWIM || view.cellAt(x, y, z) != WalkabilityView.Cell.WATER) return false;
 		return y > Integer.MIN_VALUE && view.cellAt(x, y - 1, z) == WalkabilityView.Cell.WATER;
-	}
-
-	private static boolean isClearDropShaft(WalkabilityView view, int x, int landingY, int z, int sourceFeetY) {
-		int top = sourceFeetY + 1;
-		for (int y = landingY; y <= top; y++) {
-			if (!isClear(view, x, y, z)) return false;
-		}
-		return true;
 	}
 
 	private static int swimCost(WalkabilityView view, int x, int y, int z) {
@@ -896,14 +883,6 @@ public final class LocalPathfinder implements PathPlanner {
 			this.timeBudgetNanos = timeBudgetNanos;
 			this.monotonicClock = monotonicClock;
 			this.startedAtNanos = monotonicClock.getAsLong();
-		}
-
-		public int maximumExpandedNodes() {
-			return maximumExpandedNodes;
-		}
-
-		public long timeBudgetNanos() {
-			return timeBudgetNanos;
 		}
 
 		public int expandedNodes() {

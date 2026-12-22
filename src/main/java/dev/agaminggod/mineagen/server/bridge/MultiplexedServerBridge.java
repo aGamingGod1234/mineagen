@@ -259,20 +259,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		this(manager, configuredPort(), configuredSecretPath(), goalVerificationRuntime);
 	}
 
-	public MultiplexedServerBridge(AgentManager manager, Path secretPath) {
-		this(manager, DEFAULT_PORT, secretPath);
-	}
-
 	public MultiplexedServerBridge(AgentManager manager, int port, Path secretPath) {
 		this(manager, port, secretPath, defaultGoalVerificationRuntime(manager));
-	}
-
-	public MultiplexedServerBridge(
-			AgentManager manager,
-			Path secretPath,
-			GoalVerificationRuntime goalVerificationRuntime
-	) {
-		this(manager, DEFAULT_PORT, secretPath, goalVerificationRuntime);
 	}
 
 	public MultiplexedServerBridge(
@@ -306,16 +294,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				manager, port, readSecret(secretPath), defaultGoalVerificationRuntime(manager),
 				serverSockets, nanoTime, actionJournal
 		);
-	}
-
-	private MultiplexedServerBridge(
-			AgentManager manager,
-			int port,
-			Path secretPath,
-			GoalVerificationRuntime goalVerificationRuntime,
-			ServerSocketFactory serverSockets
-	) {
-		this(manager, port, secretPath, goalVerificationRuntime, serverSockets, System::nanoTime);
 	}
 
 	private MultiplexedServerBridge(
@@ -547,29 +525,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		return terminalResults;
 	}
 
-	public BridgePerformanceSnapshot performanceSnapshot() {
-		BoundedServerTaskQueue.QueueMetrics queue = serverTasks.metrics();
-		return new BridgePerformanceSnapshot(
-				admissionTicks, publicationTicks,
-				queue.offeredUrgent(), queue.offeredControl(), queue.offeredBulk(),
-				queue.rejected(), queue.drained(),
-				queue.pendingUrgent(), queue.pendingControl(), queue.pendingBulk()
-		);
-	}
-
-	public record BridgePerformanceSnapshot(
-			long admissionTicks,
-			long publicationTicks,
-			long offeredUrgent,
-			long offeredControl,
-			long offeredBulk,
-			long rejectedInbound,
-			long drainedInbound,
-			int pendingUrgent,
-			int pendingControl,
-			int pendingBulk
-	) { }
-
 	public String authenticatedLaunchId() {
 		Session active = session;
 		return active == null || !active.open.get() || !active.authenticated.get()
@@ -612,15 +567,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			java.util.function.BiFunction<AgentId, JsonObject, ServerObservationWireBudget.Fitted> fitter) {
 		return publishObservationWithInputGuard(publication, inputController, agentId, sourceSession, observation, writer,
 				allowUnchanged, fitter, false, null);
-	}
-
-	/** For a freshly collected tree the caller never touches again; see {@link ObservationPublication#publishOwned}. */
-	static ObservationPublication.Result publishOwnedObservationWithInputGuard(
-			ObservationPublication publication, Optional<LeasedServerInputController> inputController,
-			AgentId agentId, Object sourceSession, JsonObject observation,
-			ObservationPublication.Writer writer, boolean allowUnchanged) {
-		return publishObservationWithInputGuard(publication, inputController, agentId, sourceSession, observation, writer,
-				allowUnchanged, publication.fitter, true, null);
 	}
 
 	private static ObservationPublication.Result publishOwnedObservationWithInputGuard(
@@ -710,13 +656,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			throw new AgentDomainException("COORDINATOR_DISCONNECTED", COORDINATOR_OFFLINE_MESSAGE);
 		}
 		return conversationRouter.deliverPlayerMessageFromNativeWhisper(source, recipientAgentId, text);
-	}
-
-	public DeliveryReceipt sendPlayerProximitySpeech(ServerPlayer source, String text, boolean whispering) {
-		if (!authenticated()) {
-			throw new AgentDomainException("COORDINATOR_DISCONNECTED", COORDINATOR_OFFLINE_MESSAGE);
-		}
-		return conversationRouter.deliverPlayerProximitySpeech(source, text, whispering ? 16.0D : 48.0D);
 	}
 
 	public ServerAgentConversationRouter.ProximitySpeechAudience capturePlayerProximitySpeechAudience(
@@ -3440,10 +3379,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		};
 	}
 
-	private void retryObservation(AgentId agentId) {
-		retryObservation(agentId, false);
-	}
-
 	private void retryObservation(AgentId agentId, boolean heartbeat) {
 		try {
 			manager.registry().require(agentId);
@@ -4771,10 +4706,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			if (!outbound.offer(response)) throw new BridgeProtocolException("CONNECTION_BACKPRESSURE", "Could not publish server authentication response");
 			queuedByAgent.merge(response.agentId(), 1, Integer::sum);
 			retainQueuedBytes(response, responseBytes);
-		}
-
-		synchronized void completeHandshake(List<BridgeEnvelope> envelopes, String launchId, long sessionGeneration) {
-			completeHandshake(envelopes, launchId, sessionGeneration, null);
 		}
 
 		synchronized void completeHandshake(List<BridgeEnvelope> envelopes, String launchId, long sessionGeneration, List<AgentRecord> records) {

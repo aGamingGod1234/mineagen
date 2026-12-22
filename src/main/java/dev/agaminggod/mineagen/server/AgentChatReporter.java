@@ -223,11 +223,6 @@ public final class AgentChatReporter {
 				.ifPresent(message -> report(manager, record, message, ChatFormatting.RED));
 	}
 
-	public static void completed(AgentManager manager, AgentRecord record, String summary) {
-		if (defer(manager.server(), () -> completed(manager, record, summary))) return;
-		report(manager, record, summary == null || summary.isBlank() ? "Task complete" : summary, ChatFormatting.GREEN);
-	}
-
 	public static void goalVerified(AgentManager manager, AgentRecord record, java.util.List<GoalEvidence.Fact> facts) {
 		if (defer(manager.server(), () -> goalVerified(manager, record, facts))) return;
 		GoalEvidence.Fact fact = firstFact(facts, true);
@@ -244,10 +239,6 @@ public final class AgentChatReporter {
 		if (facts == null || facts.isEmpty()) return null;
 		return facts.stream().filter(fact -> !fact.satisfied()).findFirst()
 				.orElse(fallbackToFirst ? facts.getFirst() : null);
-	}
-
-	public static void failed(AgentManager manager, AgentRecord record, String error) {
-		failed(manager, record, null, error);
 	}
 
 	public static void failed(AgentManager manager, AgentRecord record, String reasonCode, String error) {

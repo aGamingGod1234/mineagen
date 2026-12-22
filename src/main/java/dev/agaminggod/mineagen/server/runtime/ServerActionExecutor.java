@@ -173,22 +173,6 @@ public final class ServerActionExecutor {
 	public ServerActionExecutor(
 			AgentManager manager,
 			Consumer<ServerActionResult> resultSink,
-			Consumer<ServerActionProgress> progressSink
-	) {
-		this(manager, resultSink, progressSink, ServerProtectionPolicy.TRUSTED_LOCAL_OPERATOR);
-	}
-
-	public ServerActionExecutor(
-			AgentManager manager,
-			Consumer<ServerActionResult> resultSink,
-			ServerProtectionPolicy protection
-	) {
-		this(manager, resultSink, progress -> { }, protection);
-	}
-
-	public ServerActionExecutor(
-			AgentManager manager,
-			Consumer<ServerActionResult> resultSink,
 			Consumer<ServerActionProgress> progressSink,
 			ServerProtectionPolicy protection
 	) {
@@ -1305,10 +1289,6 @@ public final class ServerActionExecutor {
 			return phase != Phase.DELIVERED;
 		}
 
-		boolean completesAction() {
-			return completesAction;
-		}
-
 		synchronized boolean publish(Runnable preparation, Consumer<T> sink) {
 			Objects.requireNonNull(preparation, "preparation must not be null");
 			Objects.requireNonNull(sink, "sink must not be null");
@@ -1389,19 +1369,6 @@ public final class ServerActionExecutor {
 
 	private void publish(ServerActionResult result) {
 		attemptPublication(null, retainPublication(result, null));
-	}
-
-	private static ServerActionResult result(
-			ServerActionRequest request,
-			ServerActionState state,
-			String reasonCode,
-			String message,
-			long elapsedMs,
-			boolean executionStarted,
-			boolean physicalAttempted
-	) {
-		return new ServerActionResult(request.agentId(), request.goalRevision(), request.actionId(), request.type(), request.traceId(), state,
-				reasonCode, message == null ? "" : message, Math.max(0L, elapsedMs), System.currentTimeMillis(), executionStarted, physicalAttempted);
 	}
 
 	@FunctionalInterface
@@ -2362,8 +2329,6 @@ public final class ServerActionExecutor {
 
 	/** One placement click: consumed, whether a refusal could still clear, and whether this click placed the block. */
 	record PlacementClick(boolean consumed, boolean mayClear, boolean placed, String selection) {
-		PlacementClick(boolean consumed, boolean mayClear, boolean placed) { this(consumed, mayClear, placed, ""); }
-		PlacementClick(boolean consumed, boolean mayClear) { this(consumed, mayClear, false, ""); }
 	}
 
 	/** The click itself changed the destination into the requested state; inventory totals cannot prove it (a pickup can cancel the drop). */
@@ -2616,11 +2581,6 @@ public final class ServerActionExecutor {
 		BlockState predicted = placementPredictionAtAim(player, blockItem, item, hit,
 				new DesiredBlockState(dev.agaminggod.mineagen.server.perception.RegistryIds.blockId(blockItem.getBlock()), java.util.Map.of()));
 		return predicted != null && placementBodyObstruction(player.level(), position, predicted, player.getBoundingBox()).isEmpty();
-	}
-
-	/** Whether vanilla's placement context for this exact click fills {@code position} (non-block items: always). */
-	private static boolean placementLandsAt(ServerPlayer player, BlockHitResult hit, BlockPos position) {
-		return placementLandsAt(player, hit, position, player.getMainHandItem());
 	}
 
 	private static boolean placementLandsAt(ServerPlayer player, BlockHitResult hit, BlockPos position, ItemStack held) {
@@ -3501,17 +3461,6 @@ public final class ServerActionExecutor {
 			action.controlDurationTicks = durationTicks;
 			action.instantLook = instantLook;
 			return action;
-		}
-
-		static ActiveAction move(
-				ServerActionRequest request,
-				ServerPlayer player,
-				Vec3 destination,
-				double tolerance,
-				boolean sprint,
-				long timeoutMs
-		) {
-			return new ActiveAction(request, player, Mode.MOVE, timeoutMs, null, destination, tolerance, sprint, null);
 		}
 
 		static ActiveAction controlSequence(ServerActionRequest request, ServerPlayer player, ControlSequence sequence) {

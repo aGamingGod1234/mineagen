@@ -26,7 +26,6 @@ export const COORDINATOR_RUNTIME_EXCLUDES = Object.freeze([
 	'config/headless-provider-matrix.json',
 	'src/benchmark/**',
 	'src/headless-matrix.mjs',
-	'src/headless-rcon.mjs',
 	'src/headless-world.mjs',
 	'src/headless-world-spawn.mjs',
 ]);
@@ -108,7 +107,6 @@ const JAVA_VERIFICATION_EXTERNAL_FILES = new Set([
 	'scripts/quality/ladder.json',
 	'scripts/quality/test-progress-live.mjs',
 	'scripts/run-headless-provider-matrix.mjs',
-	'scripts/run-headless-provider-matrix.ps1',
 ]);
 
 const WIN_COORD_SENSITIVE_PATTERNS = [

@@ -841,10 +841,6 @@ final class BundledCoordinatorInstaller {
 		}
 	}
 
-	private static void moveDirectoryWithRetry(Path source, Path target) throws IOException {
-		moveDirectoryWithRetry(source, target, BundledCoordinatorInstaller::atomicMove);
-	}
-
 	static void moveDirectoryWithRetry(Path source, Path target, MoveOperation operation) throws IOException {
 		IOException lastFailure = null;
 		for (int attempt = 1; attempt <= SWAP_ATTEMPTS; attempt += 1) {

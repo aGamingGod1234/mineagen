@@ -24,8 +24,6 @@ public final class AgentControlSnapshotCodec {
 			+ AgentControlProvider.MAX_PROVIDERS * (512 + 6 * (24 + 48 + 48 + 48 + 32 + 128 + 24 + 48))
 			// Provider rows name at most MAX_OPTIONS free models in total.
 			+ AgentControlModelOption.MAX_OPTIONS * (4 + 6 * 128);
-	@Deprecated(forRemoval = false)
-	public static final int MAX_ENCODED_LENGTH = MAX_ENCODED_BYTES;
 
 	private AgentControlSnapshotCodec() {
 	}
