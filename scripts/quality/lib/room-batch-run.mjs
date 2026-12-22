@@ -20,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { formatSummary, mergeArms, runQueue, topUp } from './room-batch-core.mjs';
 import { slimRoom } from './room-worlds.mjs';
+import { settleText, settleWatch } from './settle.mjs';
 
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
@@ -48,9 +49,10 @@ export async function roomMeta(out) {
 }
 
 export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeoutMs = 40 * 60_000, pollMs = 0, retryMs = 15_000, lostAfterMs = 5 * 60_000,
-	keepAliveMs = 15 * 60_000, prepareGraceMs = 120_000, replacements = vms, log = console.log, rewrite = (value) => value, signal = null, valid = null, keepWorlds = false, serverMods = [], card = null }) {
+	keepAliveMs = 15 * 60_000, prepareGraceMs = 120_000, replacements = vms, log = console.log, rewrite = (value) => value, signal = null, valid = null, keepWorlds = false, serverMods = [], card = null, settle = false }) {
 	// Top-ups under a card would be read in the order they settled (room-batch.mjs refuses --valid with --card).
 	if (card && valid) throw new Error('a batch under a test card makes no top-ups: --valid and --card do not go together');
+	if (settle && (card || valid)) throw new Error('a batch under a test card or topped up to N valid runs does not settle rooms one by one');
 	await mkdir(path.join(out, 'rooms'), { recursive: true });
 	if ((await readdir(path.join(out, 'rooms'))).length) throw new Error(`${out} already holds rooms: use a fresh output folder`);
 	const began = Date.now(), machines = [], layouts = new Map();
@@ -110,6 +112,7 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	// --valid N: an INVALID or lost copy is replayed (both arms together) until each arm has N valid runs, at most 2N.
 	const meta = await roomMeta(out);
 	const topUps = valid ? topUp({ rooms, arms: arms.map(arm => arm.name), valid, out, meta, code: batch.code }) : null;
+	const settler = settle ? settleWatch({ rooms, arms: arms.map(arm => arm.name), out, meta, code: batch.code, log }) : null;
 	// --card: card.watch (lib/room-card.mjs) judges the rooms in play order as they settle; once it stops, no room starts.
 	const settled = new Map();
 	const planned = () => [...rooms, ...(topUps?.added ?? [])];
@@ -184,8 +187,9 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 		};
 		outcomes = await runQueue({ rooms, workers: [], arrivals, attempt, replace, release: vm => retire(vm, 'no rooms left'), log,
 			// A stopped batch plays nothing more, so it makes no top-ups either.
-			more: topUps || card ? async (room, outcome) => {
+			more: topUps || card || settler ? async (room, outcome) => {
 				if (signal?.aborted) return [];
+				if (settler) await settler.update(room, outcome);
 				settled.set(room.room, outcome);
 				if (card) await card.watch.update(planned(), settled);
 				if (!topUps || card?.watch.reached()) return [];
@@ -193,7 +197,8 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 				for (const copy of extra) log(`top-up ${copy.room}: ${copy.topUpOf} is short of ${valid} valid runs`);
 				return extra;
 			} : null,
-			maxTopUps: topUps || card ? () => (signal?.aborted || card?.watch.reached() || !topUps ? 0 : topUps.maxPotentialMore()) : null,
+			skip: settler?.done ?? null,
+			maxTopUps: topUps || card || settler ? () => (signal?.aborted || card?.watch.reached() || !topUps ? 0 : topUps.maxPotentialMore()) : null,
 			stop: card ? Object.assign(() => card.watch.reached(), { reason: () => 'the test card reached its verdict' }) : null });
 		if (!layouts.size && !signal?.aborted) throw new Error('no machine came up');
 		// A stopped batch leaves its unfinished rooms lost for that reason, not for want of a machine. Under a card, a copy
@@ -216,6 +221,8 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	const capped = short.filter(group => group.planned + group.perCopy > 2 * valid), early = short.filter(group => !capped.includes(group));
 	if (topUps) text += `\n--valid ${valid}: ${topUps.added.length} top-up copies; ${short.length ? [capped.length ? `short at the ${2 * valid}-run cap: ${named(capped)}` : null,
 		early.length ? `short with copies left (batch stopped or out of machines): ${named(early)}` : null].filter(Boolean).join('; ') : 'every group reached it'}`;
+	const settledRooms = settler?.report() ?? null;
+	if (settledRooms) text += `\n${settleText(settledRooms, outcomes.filter(outcome => outcome?.skipped).length)}`;
 	const mods = serverModsLine(outcomes);
 	if (mods) text += `\n${mods}`;
 	let verdict = null;
@@ -229,7 +236,7 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 		verdict = card.watch.report({ skipped: outcomes.filter(outcome => outcome?.skipped).length, userStopped: Boolean(signal?.aborted) });
 		text += `\n${card.line(verdict)}`;
 	}
-	return { outcomes, verdict, topUps: topUps?.report() ?? null, merged, wallSeconds, text, machines: machines.map(vm => ({ id: vm.id, reused: !!vm.reused, returned: !!vm.returned, destroyed: !!vm.destroyed, destroyError: vm.destroyError ?? null, usage: vm.usage ?? null })) };
+	return { outcomes, verdict, settled: settledRooms, topUps: topUps?.report() ?? null, merged, wallSeconds, text, machines: machines.map(vm => ({ id: vm.id, reused: !!vm.reused, returned: !!vm.returned, destroyed: !!vm.destroyed, destroyError: vm.destroyError ?? null, usage: vm.usage ?? null })) };
 }
 
 /** Per added server mod (Lithium), in how many arms' server logs it was listed; arms short of it are named. */

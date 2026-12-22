@@ -89,12 +89,14 @@ export function plannedOf(env) {
  * workers still coming up (null for one that never did): each starts pulling rooms the moment it resolves, so no room
  * waits for the slowest machine.
  */
-export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAttempts = 2, replace = null, release = null, more = null, maxTopUps = null, stop = null, log = () => {} }) {
+export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAttempts = 2, replace = null, release = null, more = null, maxTopUps = null, stop = null, skip = null, log = () => {} }) {
 	const queue = rooms.map(room => ({ room, tries: 0, triedOn: new Set() }));
 	// stop(), when it turns true (a test card reached its verdict), empties the queue: those rooms are reported skipped,
 	// and the rooms already playing finish.
 	const skipped = [];
 	const stopNow = () => { if (stop && queue.length && stop()) for (const item of queue.splice(0)) { skipped.push(item); log(`room ${item.room.room} ${item.tries ? 'not played again' : 'not played'}: ${typeof stop.reason === 'function' ? stop.reason() : 'the batch stopped'}`); } };
+	// skip(room), when it turns true (the room's answer is clear, lib/settle.mjs), leaves that room out of the queue.
+	const skipSettled = () => { if (skip) for (let i = queue.length - 1; i >= 0; i--) if (skip(queue[i].room)) skipped.push(Object.assign(queue.splice(i, 1)[0], { why: 'its answer is clear' })); };
 	const all = [...rooms];
 	// more(room, outcome) -> rooms to add (top-ups): they join the queue before this worker looks for its next room.
 	let settling = 0;
@@ -105,6 +107,7 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 			const extra = await Promise.resolve().then(() => more(room, outcome)).catch(error => { log(`top-up after ${room.room} failed: ${error.message}`); return []; });
 			for (const added of extra ?? []) { all.push(added); queue.push({ room: added, tries: 0, triedOn: new Set() }); }
 			stopNow();
+			skipSettled();
 		} finally { settling--; wake(); }
 	};
 	// With top-ups on, keep at most maxTopUps() idle workers on standby while another worker is still playing or settling.
@@ -118,6 +121,7 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 	const wake = () => { const list = waiting; waiting = []; for (const done of list) done(); };
 	const take = worker => {
 		stopNow();
+		skipSettled();
 		const at = queue.findIndex(item => !item.triedOn.has(worker.id));
 		return at < 0 ? null : queue.splice(at, 1)[0];
 	};
@@ -151,6 +155,7 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 				live.delete(worker);
 				// A card that already stopped empties the queue first: a copy lost after the verdict brings up no machine.
 				stopNow();
+				skipSettled();
 				wake();
 				if (replace && queue.length) {
 					const fresh = await Promise.resolve().then(() => replace(worker, outcome)).catch(error => { log(`no replacement for ${worker.id}: ${error.message}`); return null; });
@@ -163,7 +168,7 @@ export async function runQueue({ rooms, workers, arrivals = [], attempt, maxAtte
 	for (const worker of workers) running.push(loop(worker));
 	for (const arrival of arrivals) running.push(Promise.resolve(arrival).then(worker => { if (worker) running.push(loop(worker)); }, () => {}));
 	for (let i = 0; i < running.length; i++) await running[i];
-	for (const item of skipped) results.set(item.room.room, { skipped: true, lost: false, reason: typeof stop?.reason === 'function' ? stop.reason() : 'the batch stopped', room: item.room.room, attempts: item.tries });
+	for (const item of skipped) results.set(item.room.room, { skipped: true, lost: false, reason: item.why ?? (typeof stop?.reason === 'function' ? stop.reason() : 'the batch stopped'), room: item.room.room, attempts: item.tries });
 	// Rooms no worker could take (every machine that could was lost) are reported lost, never silently dropped.
 	for (const item of queue) results.set(item.room.room, { lost: true, reason: item.tries ? 'no other machine left' : 'no machine left', room: item.room.room, attempts: item.tries });
 	return all.map(room => results.get(room.room));
@@ -267,7 +272,7 @@ export const exitCodeLine = (room, arm, code = null) => (room.plannedByArm?.[arm
 const exitOnly = (found, { linePlanned = 1, script = null, code = null } = {}) => !found.file && !found.problem && !found.orphanSummary && !found.rows.length
 	&& (linePlanned ?? 1) <= 1 && !writesRows(script, code);
 /** A room's benchmark definition (its bar) by room name, or by its repeat group (ROOM.c3 is ROOM). */
-const roomBar = (meta, name) => meta?.[name] ?? meta?.[repeatGroup(name)] ?? null;
+export const roomBar = (meta, name) => meta?.[name] ?? meta?.[repeatGroup(name)] ?? null;
 
 /**
  * Per arm, the rows of every room folder (OUT/rooms/ROOM/ARM/result.json) go through finishRun into OUT/ARM/result.json.
@@ -487,6 +492,21 @@ export async function armValidRuns(dir, run = {}, { linePlanned = 1, script = nu
 	if (exitOnly(found, { linePlanned, script, code })) return { valid: ['PASS', 'FAIL'].includes((await judgeExitRun(dir, { run, meta: bar })).verdict) ? 1 : 0, rows: 1 };
 	if (found.problem || planned === null) return { valid: 0, rows: null };
 	return { valid: found.rows.filter(row => row && typeof row === 'object' && ['PASS', 'FAIL'].includes(roomVerdict(row).verdict)).length, rows: found.summary.planned };
+}
+
+/**
+ * How one arm of a fetched room ended: { result, damage }, or null when any run it planned has no PASS or FAIL. result
+ * is 'pass', 'fail', 'pass, died' or 'fail, died', joined for a room with several runs; damage is null when unknown.
+ */
+export async function armResult(dir, run = {}, { linePlanned = 1, script = null, code = null, bar = null } = {}) {
+	if (run.timedOut || run.signal || run.error) return null;
+	const found = await armRows(dir);
+	const exit = exitOnly(found, { linePlanned, script, code });
+	if (!exit && (found.problem || !Number.isInteger(found.summary?.planned) || found.summary.planned < 1 || found.rows.length !== found.summary.planned)) return null;
+	const runs = exit ? [await judgeExitRun(dir, { run, meta: bar })] : found.rows.map(row => ({ verdict: row && typeof row === 'object' ? roomVerdict(row).verdict : 'INVALID', deaths: row?.deaths, damage: row?.damageTaken }));
+	if (runs.some(item => !['PASS', 'FAIL'].includes(item.verdict))) return null;
+	const damages = runs.map(item => item.damage);
+	return { result: runs.map(item => `${item.verdict.toLowerCase()}${item.deaths > 0 ? ', died' : ''}`).join(' | '), damage: damages.every(Number.isFinite) ? damages.reduce((total, value) => total + value, 0) : null };
 }
 
 /**
