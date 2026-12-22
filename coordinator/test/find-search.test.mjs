@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DESCENT_RESERVE, stepRow, UNREACHED, UNREACHED_SPOT, chooseHeading, pickaxeUses, stairBudget, findProfile, oreRockShare, rememberedPlaces, sameVein, seenAtOf, sightingOf } from '../src/find-search.mjs';
+import { DESCENT_RESERVE, stepRow, UNREACHED, UNREACHED_SPOT, chooseHeading, pickaxeUses, stairBudget, findProfile, oreRockShare, ownThrows, rememberedPlaces, sameVein, seenAtOf, sightingOf } from '../src/find-search.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { isNativeBodyTool } from '../src/codex-service.mjs';
 import { checkedSearchBody, searchFor } from './helpers/checked-body.mjs';
@@ -127,6 +127,20 @@ test('with body.junkRoom on a search leaves the full bag to the body and names w
 		assert.ok(off.every((args) => args.discard.includes('minecraft:cobblestone') && !('keep' in args)));
 		assert.ok(on.every((args) => !('discard' in args) && args.keep.join() === 'minecraft:andesite'));
 		assert.ok(plain.every((args) => !('discard' in args) && !('keep' in args)));
+	} finally { if (before === undefined) delete process.env.MINEAGEN_JUNK_ROOM; else process.env.MINEAGEN_JUNK_ROOM = before; }
+});
+
+test('stone the body may throw from a full bag is known as its own, except what the order keeps', () => {
+	const before = process.env.MINEAGEN_JUNK_ROOM;
+	try {
+		process.env.MINEAGEN_JUNK_ROOM = 'on';
+		assert.deepEqual(ownThrows({ actionType: 'dig_to', arguments: { discard: ['dirt'] } }), ['minecraft:dirt']);
+		const dig = ownThrows({ actionType: 'dig_to', arguments: { keep: ['andesite'] } });
+		assert.ok(dig.includes('minecraft:cobblestone') && !dig.includes('minecraft:andesite') && !dig.includes('minecraft:raw_iron'));
+		assert.deepEqual(ownThrows({ actionType: 'fight_until', arguments: {} }), []);
+		assert.deepEqual(ownThrows(null), []);
+		process.env.MINEAGEN_JUNK_ROOM = 'off';
+		assert.deepEqual(ownThrows({ actionType: 'dig_to', arguments: {} }), []);
 	} finally { if (before === undefined) delete process.env.MINEAGEN_JUNK_ROOM; else process.env.MINEAGEN_JUNK_ROOM = before; }
 });
 

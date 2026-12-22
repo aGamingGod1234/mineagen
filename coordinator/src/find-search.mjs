@@ -68,6 +68,16 @@ const roomFor = (actionType, args, keep) => {
 	const { discard, ...rest } = args;
 	return keep.length === 0 ? rest : { ...rest, keep };
 };
+const THROWERS = new Set(['dig_to', 'travel_to', 'mine_vein', 'pick_up_item']);
+/** The item ids an action may Q-drop from a full bag: its discard list, or with body.junkRoom on every plain stone its order does not keep. */
+export function ownThrows(action) {
+	const wire = (ids) => ids.map((id) => String(id).includes(':') ? String(id) : `minecraft:${id}`);
+	const { discard, keep } = action?.arguments ?? {};
+	if (Array.isArray(discard)) return wire(discard);
+	if (!ownRoom() || !THROWERS.has(action?.actionType)) return [];
+	const kept = new Set(Array.isArray(keep) ? wire(keep) : []);
+	return DISCARD.filter((id) => !kept.has(id));
+}
 // Damage stops, shared with obtain (one list).
 export const DAMAGE_STOPS = Object.freeze(new Set(['TRAVEL_DAMAGED', 'NAVIGATION_DAMAGED', 'DAMAGE_TAKEN', 'LOW_HEALTH', 'LOW_HEALTH_BAILOUT']));
 // A travel_to leg that fought a mob on the way ends with the fight's code: the mob, not the place.

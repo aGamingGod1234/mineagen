@@ -383,12 +383,40 @@ public final class ServerDigController implements ServerController {
 
 	@Override
 	public TickResult tick(ServerPlayer player, long nowEpochMs) {
-		if (heldEnd != null) return takePromised(player);
+		if (heldEnd != null) {
+			TickResult danger = heldDanger(player);
+			if (danger == null) return takePromised(player);
+			TickResult end = heldEnd;
+			heldEnd = null;
+			roomOwed.clear();
+			return cutShort(danger, end, heldThrows);
+		}
 		TickResult result = digTick(player, nowEpochMs);
-		if (result.state() == State.RUNNING || roomOwed.isEmpty() || !KillDropCollector.junkRoom() || !calmEnd(result) || !promisedNear(player)) return result;
+		if (result.state() == State.RUNNING || roomOwed.isEmpty() || !KillDropCollector.junkRoom() || !calmEnd(result) || !promisedNear(player)
+				|| player.isInLava() || player.isUnderWater() || threat(player, false) != null) return result;
 		heldEnd = result;
-		heldHealth = player.getHealth();
+		heldHealth = player.getHealth() + player.getAbsorptionAmount();
 		return TickResult.running(progress(player));
+	}
+
+	/** What ends the wait for a drop: the dig's own dangers, with the mob rule of a body that stands still, not one that climbs on. */
+	private TickResult heldDanger(ServerPlayer player) {
+		TickResult lava = douse(player);
+		if (lava != null) return lava;
+		if (player.isInLava()) return stop(player, "IN_LAVA", "Lava reached the body at " + cell(player.blockPosition()));
+		TickResult danger = danger(player);
+		if (danger != null) return danger;
+		float health = player.getHealth() + player.getAbsorptionAmount();
+		if (health < heldHealth - 0.01F) return stop(player, "DAMAGE_TAKEN", "Took " + fmt(heldHealth - health) + " damage; health " + fmt(player.getHealth()));
+		heldHealth = health;
+		return null;
+	}
+
+	/** The danger's own end, naming the end the dig had before it waited. */
+	static TickResult cutShort(TickResult danger, TickResult end, List<String> thrown) {
+		return danger.state() == State.RUNNING ? danger : new TickResult(danger.state(), danger.reasonCode(), danger.message()
+				+ "; the dig had ended with " + end.reasonCode() + " and waited for its last drop"
+				+ (thrown.isEmpty() ? "" : "; then Q-dropped " + String.join(", ", thrown)), danger.progress(), danger.nextWaypoint());
 	}
 
 	/** An end that leaves the body safe where it stands for the {@link #HOLD_TICKS} a drop needs. */
@@ -403,7 +431,7 @@ public final class ServerDigController implements ServerController {
 	/** Stands still until the promised drop is in the bag, then hands back the dig's own end. */
 	private TickResult takePromised(ServerPlayer player) {
 		throwForDropInReach(player);
-		if (player.getHealth() >= heldHealth && ++heldTicks < HOLD_TICKS && promisedNear(player)) return TickResult.running(progress(player));
+		if (++heldTicks < HOLD_TICKS && promisedNear(player)) return TickResult.running(progress(player));
 		TickResult end = heldEnd;
 		heldEnd = null;
 		roomOwed.clear();
@@ -644,16 +672,24 @@ public final class ServerDigController implements ServerController {
 			return stop(player, "LOW_FOOD", "Food " + player.getFoodData().getFoodLevel() + " is at or below " + LOW_FOOD + " (no sprinting or healing soon)");
 		// Mid-drop nothing can be done about a mob; the stop waits for the landing.
 		if (player.tickCount % 5 == 0 && (plannedFall <= 0.0F || player.onGround()) && phase != Phase.SHAFT_FALL) {
-			List<Mob> threats = player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(HOSTILE_RANGE),
-					mob -> player.distanceTo(mob) <= HOSTILE_RANGE && ThreatPerception.isSensedThreat(player, mob)
-							&& stopsDig(player, mob, hostileDistances, false, active == Pattern.STAIRS_UP));
-			if (!threats.isEmpty()) {
-				Mob nearest = threats.stream().min((a, b) -> Double.compare(player.distanceTo(a), player.distanceTo(b))).orElseThrow();
-				return stop(player, "HOSTILE_NEAR", BuiltInRegistries.ENTITY_TYPE.getKey(nearest.getType()) + " " + nearest.getUUID()
-						+ " at " + cell(nearest.blockPosition()) + ", " + fmt(player.distanceTo(nearest)) + " blocks away");
-			}
+			Mob nearest = threat(player, climbsPast(active, heldEnd != null));
+			if (nearest != null) return stop(player, "HOSTILE_NEAR", BuiltInRegistries.ENTITY_TYPE.getKey(nearest.getType()) + " " + nearest.getUUID()
+					+ " at " + cell(nearest.blockPosition()) + ", " + fmt(player.distanceTo(nearest)) + " blocks away");
 		}
 		return null;
+	}
+
+	/** A climb goes on past a mob behind it ({@link #stopsClimb}); one that stands waiting for a drop does not. */
+	static boolean climbsPast(Pattern active, boolean waiting) {
+		return active == Pattern.STAIRS_UP && !waiting;
+	}
+
+	/** The nearest mob that stops the dig, or null. */
+	private Mob threat(ServerPlayer player, boolean climbing) {
+		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(HOSTILE_RANGE),
+				mob -> player.distanceTo(mob) <= HOSTILE_RANGE && ThreatPerception.isSensedThreat(player, mob)
+						&& stopsDig(player, mob, hostileDistances, false, climbing))
+				.stream().min((a, b) -> Double.compare(player.distanceTo(a), player.distanceTo(b))).orElse(null);
 	}
 
 	/** How much nearer than when first sensed a hunting mob must be to count as closing in, however slowly. */
@@ -2335,13 +2371,18 @@ public final class ServerDigController implements ServerController {
 	private static final Set<String> PLAIN_GROUND = Set.of("minecraft:netherrack", "minecraft:basalt", "minecraft:calcite", "minecraft:end_stone",
 			"minecraft:sandstone", "minecraft:red_sandstone");
 
-	/** {@link #roomFor} for body.junkRoom: stone the order collects or the body still needs is taken, or stops the dig as a full bag does. */
+	/**
+	 * {@link #roomFor} for body.junkRoom: stone the order collects or the body still needs is taken when a stack may go for it.
+	 * With none to throw, only the order's own stone stops the dig; other stone stays on the ground and the dig goes on.
+	 */
 	static int ownRoomFor(String dropId, Set<String> keep, String[] ids, int[] counts, int thrown) {
 		boolean wanted = keep.contains(dropId) || KillDropCollector.needed(dropId, ids, counts);
-		if (!wanted && (KillDropCollector.JUNK.contains(dropId) || PLAIN_GROUND.contains(dropId))) return LEAVE_DROP;
-		if (thrown >= KillDropCollector.ROOM_STACKS) return STOP_FULL;
+		boolean plain = KillDropCollector.JUNK.contains(dropId) || PLAIN_GROUND.contains(dropId);
+		if (!wanted && plain) return LEAVE_DROP;
+		int noRoom = plain && !keep.contains(dropId) ? LEAVE_DROP : STOP_FULL;
+		if (thrown >= KillDropCollector.ROOM_STACKS) return noRoom;
 		int slot = KillDropCollector.junkSlot(ids, counts, dropId, KillDropCollector.junkBut(dropId, keep), KillDropCollector.JUNK, true);
-		return slot < 0 ? STOP_FULL : slot;
+		return slot < 0 ? noRoom : slot;
 	}
 
 	/**
