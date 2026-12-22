@@ -48,6 +48,7 @@ import { ReportingTransitionDeduper } from './reporting-transition-deduper.mjs';
 import { NativeToolRuntime } from './native-tool-runtime.mjs';
 import { classifyNativeGoalError } from './native-goal-error-policy.mjs';
 import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpecContext, localGoalSpecFeedback } from './goal-spec-translator.mjs';
+import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { ProgramRuntimeManager } from './program-runtime-manager.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
 import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor } from './provider-cli-health.mjs';
@@ -198,6 +199,14 @@ export class DynamicCoordinator extends EventEmitter {
 	#supervisedObservationRequests = new Map();
 	#conversationWakeTransactions = new Map();
 	#goalSpecRequests = new Map();
+	#goalStartsBeforePlan;
+	#beforePlans = new GoalsBeforePlans({
+		send: (entry) => void this.#sendForEpoch(entry.connectionEpoch, 'goal_spec_proposal', entry.agentId, entry.proposal).catch((error) => this.#emitRuntimeError(error)),
+		wanted: (entry) => { const record = this.#registry.get(entry.agentId); return record === null ? [] : requestsStillWanted(record); },
+		adopt: async (entry, plan) => { const record = this.#registry.get(entry.agentId); return record !== null && this.#taskViews.adoptPlan(record, entry.request.originalRequest, plan); },
+		forget: (entry) => this.#taskViews.forgetSuggestion(entry.agentId, entry.request.originalRequest), stored: (entry) => this.#taskViews.hasSuggestion(entry.agentId, entry.request.originalRequest),
+		cancel: (entry) => this.#cancelTranslation(entry), trace: (event, fields) => this.#writeTrace(event, fields),
+	});
 	#goalSpecRequestCap;
 	#setGoalSpecTimeout;
 	#clearGoalSpecTimeout;
@@ -252,11 +261,12 @@ export class DynamicCoordinator extends EventEmitter {
 	#lastRosterTraceAt = 0;
 	#dangerSteerIntervalMs;
 
-	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, codexControlProtocol = 'native_tools', memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, benchmarkRecorder = null, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, paceEmptyTurns = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
+	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, codexControlProtocol = 'native_tools', memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, benchmarkRecorder = null, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, paceEmptyTurns = false, goalStartsBeforePlan = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
 		super();
 		if (thinkFreezeFactory !== null && typeof thinkFreezeFactory !== 'function') throw new TypeError('thinkFreezeFactory must be a function or null');
 		this.#thinkFreezeFactory = thinkFreezeFactory;
 		this.#paceEmptyTurns = paceEmptyTurns;
+		this.#goalStartsBeforePlan = goalStartsBeforePlan;
 		this.#dangerSteerIntervalMs = dangerSteerIntervalMs;
 		this.#memoryDirectory = memoryDirectory;
 		this.#decisionLog = decisionLog;
@@ -847,7 +857,7 @@ export class DynamicCoordinator extends EventEmitter {
 			const entry = {
 				agentId: message.agentId, requestId: message.payload.requestId, request: this.#withGoalSpecContext(message.agentId, message.payload),
 				fingerprint, proposal: null, attempts: 0, rejectionAttempts: 0, correctiveFeedback: null, serverRejected: false,
-				translating: false, retryHandle: null, connectionEpoch, completion, resolveCompletion, releaseCapacity,
+				translation: null, retryHandle: null, connectionEpoch, completion, resolveCompletion, releaseCapacity,
 			};
 			this.#goalSpecRequests.set(key, entry);
 			const initialProcessing = this.#run(() => this.#processGoalSpecRequest(key, entry), connectionEpoch);
@@ -858,7 +868,7 @@ export class DynamicCoordinator extends EventEmitter {
 			const existing = this.#goalSpecRequests.get(key);
 			if (existing === undefined || existing.proposal === null) return;
 			if (message.payload.status === 'accepted' || TERMINAL_GOAL_SPEC_REJECTIONS.has(message.payload.reasonCode)) {
-				this.#forgetGoalSpecRequest(key, existing);
+				this.#forgetGoalSpecRequest(key, existing, { planStillComing: message.payload.status === 'accepted' && existing.translation !== null });
 				return;
 			}
 			if (existing.retryHandle !== null) {
@@ -873,7 +883,9 @@ export class DynamicCoordinator extends EventEmitter {
 				rejectedProposal: existing.proposal,
 			};
 			existing.proposal = null;
-			try { this.#planner.cancelGoalSpec?.(message.agentId, message.payload.requestId); } catch { /* completed translation cleanup is best effort */ }
+			// A goal refused while its plan is still being written: that translation's end no longer speaks for the entry.
+			existing.translation = null;
+			this.#cancelTranslation(existing);
 			if (existing.rejectionAttempts <= MAX_GOAL_SPEC_CORRECTION_ATTEMPTS) {
 				const delay = Math.min(GOAL_SPEC_RETRY_MAX_MS, GOAL_SPEC_RETRY_BASE_MS * (2 ** (existing.rejectionAttempts - 1)));
 				this.#scheduleGoalSpecRequest(key, existing, delay);
@@ -945,7 +957,7 @@ export class DynamicCoordinator extends EventEmitter {
 						&& (record.goalRevision > previous.goalRevision
 							|| (record.goalRevision === previous.goalRevision && ['dead', 'respawn'].includes(message.payload.operation)));
 					if (lifecycleChanged) {
-						this.#cancelGoalSpecRequests(message.agentId);
+						this.#cancelGoalSpecRequests(message.agentId, { wanted: requestsStillWanted(record, message.payload.operation) });
 						this.#retireGoalSupervision(previous, message.payload.operation);
 						this.#invalidateAcceptedLifecycle(message.agentId);
 						if (['dead', 'respawn'].includes(message.payload.operation)) {
@@ -4350,7 +4362,7 @@ export class DynamicCoordinator extends EventEmitter {
 
 	async #processGoalSpecRequest(key, entry) {
 		if (this.#goalSpecRequests.get(key) !== entry || this.#serverInstanceId === null
-				|| !this.#isConnectionEpochCurrent(entry.connectionEpoch) || entry.translating) return;
+				|| !this.#isConnectionEpochCurrent(entry.connectionEpoch) || entry.translation !== null) return;
 		if (entry.retryHandle !== null) {
 			this.#clearGoalSpecTimeout(entry.retryHandle);
 			entry.retryHandle = null;
@@ -4364,23 +4376,32 @@ export class DynamicCoordinator extends EventEmitter {
 			if (this.#goalSpecRequests.get(key) === entry) this.#scheduleGoalSpecRequest(key, entry, GOAL_SPEC_PROPOSAL_RETRY_MS);
 			return;
 		}
-		entry.translating = true;
+		const translation = {};
+		entry.translation = translation;
 		try {
 			await this.#reconciliation;
 			if (this.#goalSpecRequests.get(key) !== entry || this.#serverInstanceId === null
 					|| !this.#isConnectionEpochCurrent(entry.connectionEpoch)) return;
-			entry.proposal = await this.#planner.requestGoalSpec({
+			const { plan, ...proposal } = await this.#planner.requestGoalSpec({
 				agentId: entry.agentId,
 				request: entry.request,
 				...(entry.correctiveFeedback === null ? {} : { correctiveFeedback: entry.correctiveFeedback }),
+				...(this.#goalStartsBeforePlan ? { onGoal: this.#beforePlans.listener(entry, () => this.#goalSpecRequests.get(key) === entry) } : {}),
 			});
-			if (entry.proposal.plan !== undefined) {
-				this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, entry.proposal.plan);
-				const { plan, ...wireProposal } = entry.proposal;
-				entry.proposal = wireProposal;
-			}
+			if (entry.translation !== translation) return;
+			if (plan !== undefined && !await this.#beforePlans.arrived(entry, plan)) this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, plan);
+			// A goal already sent stays the one Minecraft judges.
+			entry.proposal ??= proposal;
 			entry.attempts = 0;
 		} catch (error) {
+			if (entry.translation !== translation) return;
+			if (entry.proposal !== null) {
+				// The goal was already sent, so only its optional plan is lost.
+				this.#beforePlans.lost(entry, error);
+				if (this.#goalSpecRequests.get(key) === entry) this.#scheduleGoalSpecRequest(key, entry, GOAL_SPEC_PROPOSAL_RETRY_MS);
+				else this.#cancelTranslation(entry);
+				return;
+			}
 			if (this.#goalSpecRequests.get(key) !== entry) return;
 			this.#emitRuntimeError(error);
 			// The translator runs on the same sign-in as the bot: a blocked account switches sign-ins here too.
@@ -4418,7 +4439,8 @@ export class DynamicCoordinator extends EventEmitter {
 				return;
 			}
 		} finally {
-			entry.translating = false;
+			if (entry.translation === translation) entry.translation = null;
+			this.#beforePlans.ended(entry);
 		}
 		if (this.#goalSpecRequests.get(key) === entry) await this.#processGoalSpecRequest(key, entry);
 	}
@@ -4431,24 +4453,27 @@ export class DynamicCoordinator extends EventEmitter {
 		}, delayMs);
 	}
 
-	#forgetGoalSpecRequest(key, entry) {
+	#forgetGoalSpecRequest(key, entry, { planStillComing = false } = {}) {
 		if (this.#goalSpecRequests.get(key) !== entry) return;
 		this.#goalSpecRequests.delete(key);
 		if (entry.retryHandle !== null) this.#clearGoalSpecTimeout(entry.retryHandle);
-		try { this.#planner.cancelGoalSpec?.(entry.agentId, entry.requestId); } catch { /* cancellation is best effort */ }
+		if (planStillComing) this.#beforePlans.expect(entry);
+		else this.#cancelTranslation(entry);
 		entry.releaseCapacity();
 		entry.resolveCompletion();
 	}
 
-	#cancelGoalSpecRequests(agentId = null) {
-		for (const [key, request] of this.#goalSpecRequests) {
-			if (agentId !== null && request.agentId !== agentId) continue;
-			this.#goalSpecRequests.delete(key);
-			if (request.retryHandle !== null) this.#clearGoalSpecTimeout(request.retryHandle);
-			try { this.#planner.cancelGoalSpec?.(request.agentId, request.requestId); } catch { /* cancellation is best effort */ }
-			request.releaseCapacity();
-			request.resolveCompletion();
+	#cancelTranslation(entry) {
+		try { this.#planner.cancelGoalSpec?.(entry.agentId, entry.requestId); } catch { /* cancellation is best effort */ }
+	}
+
+	/** A goal sent before its plan keeps the plan still being written while its request is `wanted`: played or queued. */
+	#cancelGoalSpecRequests(agentId = null, { wanted = [] } = {}) {
+		for (const [key, entry] of this.#goalSpecRequests) {
+			if (agentId !== null && entry.agentId !== agentId) continue;
+			this.#forgetGoalSpecRequest(key, entry, { planStillComing: entry.proposal !== null && entry.translation !== null && wanted.includes(entry.request.originalRequest) });
 		}
+		this.#beforePlans.drop(agentId, wanted);
 	}
 
 	#conversationMemory(agentId) {
@@ -4922,6 +4947,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		reflexInstincts: instinctsEnabled(coordinatorEnvironment),
 		kitHabit: kitHabitEnabled(coordinatorEnvironment),
 		paceEmptyTurns,
+		goalStartsBeforePlan: getSwitch('goal.startBeforePlan', coordinatorEnvironment).value,
 		thinkFreezeFactory: thinkFreezeEnabled(coordinatorEnvironment) ? (options) => createServerThinkFreeze({ ...options, environment: coordinatorEnvironment }) : null,
 		clearWakeHoldTimeout: dependencies.clearWakeHoldTimeout,
 		...(dependencies.dangerSteerIntervalMs === undefined ? {} : { dangerSteerIntervalMs: dependencies.dangerSteerIntervalMs }),
