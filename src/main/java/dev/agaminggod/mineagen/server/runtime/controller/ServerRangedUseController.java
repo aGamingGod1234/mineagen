@@ -570,10 +570,6 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 		private int ticks;
 		final String aimNote;
 
-		ArrowWatch(ServerPlayer player, AbstractArrow arrow, Entity target) {
-			this(player, arrow, target, "");
-		}
-
 		ArrowWatch(ServerPlayer player, AbstractArrow arrow, Entity target, String aimNote) {
 			this.aimNote = aimNote;
 			this.player = player;

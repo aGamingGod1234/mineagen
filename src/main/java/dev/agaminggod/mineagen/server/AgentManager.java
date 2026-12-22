@@ -13,7 +13,6 @@ import dev.agaminggod.mineagen.agent.AgentProfile;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.AgentRegistry;
 import dev.agaminggod.mineagen.agent.AgentTransition;
-import dev.agaminggod.mineagen.agent.AgentValidators;
 import dev.agaminggod.mineagen.agent.goal.GoalPredicate;
 import dev.agaminggod.mineagen.agent.goal.GoalSpec;
 import dev.agaminggod.mineagen.server.goal.PendingGoalDraft;
@@ -224,39 +223,6 @@ public final class AgentManager {
 	public AgentRecord summon(
 			ServerLevel level,
 			Vec3 position,
-			String model,
-			String reasoning,
-			Optional<String> userName
-	) {
-		return summon(level, position, "codex", model, reasoning, userName);
-	}
-
-	public AgentRecord summon(
-			ServerLevel level,
-			Vec3 position,
-			String provider,
-			String model,
-			String reasoning,
-			Optional<String> userName
-	) {
-		return summon(level, position, provider, model, reasoning, userName, AgentGameMode.SURVIVAL);
-	}
-
-	public AgentRecord summon(
-			ServerLevel level,
-			Vec3 position,
-			String provider,
-			String model,
-			String reasoning,
-			Optional<String> userName,
-			AgentGameMode gameMode
-	) {
-		return summon(level, position, provider, model, reasoning, AgentValidators.defaultServiceTier(provider), userName, gameMode);
-	}
-
-	public AgentRecord summon(
-			ServerLevel level,
-			Vec3 position,
 			String provider,
 			String model,
 			String reasoning,
@@ -359,27 +325,6 @@ public final class AgentManager {
 		}
 		throw new AgentDomainException("AGENT_NAME_ALLOCATION_EXHAUSTED",
 				"Could not allocate an unused player name after 64 candidates; choose another agent name");
-	}
-
-	public AgentTransition start(String selector, String prompt, ServerLevel sourceLevel) {
-		AgentRecord record = resolve(selector);
-		AgentControlReservations.requireUnreserved(server, record.agentId());
-		return savedData.registry().start(record.agentId(), compileGoal(prompt, sourceLevel), System.currentTimeMillis());
-	}
-
-	public AgentTransition startAtomically(
-			AgentId agentId,
-			String prompt,
-			ServerLevel sourceLevel,
-			BiConsumer<AgentTransition, Runnable> publicationBarrier
-	) {
-		AgentControlReservations.requireUnreserved(server, Objects.requireNonNull(agentId, "agentId must not be null"));
-		return savedData.registry().startAtomically(
-				agentId,
-				compileGoal(prompt, sourceLevel),
-				System.currentTimeMillis(),
-				Objects.requireNonNull(publicationBarrier, "publicationBarrier must not be null")
-		);
 	}
 
 	public AgentTransition startConversationWakeAtomically(
@@ -657,12 +602,6 @@ public final class AgentManager {
 		return savedData.registry().resume(record.agentId(), System.currentTimeMillis());
 	}
 
-	public AgentTransition queue(String selector, String prompt, ServerLevel sourceLevel) {
-		AgentRecord record = resolve(selector);
-		AgentControlReservations.requireUnreserved(server, record.agentId());
-		return savedData.registry().queue(record.agentId(), compileGoal(prompt, sourceLevel), System.currentTimeMillis());
-	}
-
 	public GoalSubmission submitGoal(
 			String selector,
 			String prompt,
@@ -775,14 +714,6 @@ public final class AgentManager {
 			);
 		}
 		return Map.copyOf(titles);
-	}
-
-	private GoalSpec compileGoal(String prompt, ServerLevel sourceLevel) {
-		GoalCompilation compilation = compileGoalResult(prompt, sourceLevel);
-		return compilation.acceptedSpec().orElseThrow(() -> new AgentDomainException(
-				"GOAL_REQUIRES_CLARIFICATION",
-				compilation.playerMessage()
-		));
 	}
 
 	private GoalCompilation compileGoalResult(String prompt, ServerLevel sourceLevel) {

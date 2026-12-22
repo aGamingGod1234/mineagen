@@ -180,10 +180,6 @@ public final class AgentInputStates {
 	}
 
 	public record MotorStep(MotorState state, float forward, float strafe, boolean jump, boolean sprint) {
-		public MotorStep(MotorState state, float forward, float strafe, boolean jump) {
-			this(state, forward, strafe, jump, false);
-		}
-
 		public MotorStep {
 			Objects.requireNonNull(state, "state must not be null");
 			if (!Float.isFinite(forward) || !Float.isFinite(strafe)

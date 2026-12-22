@@ -11,7 +11,6 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentIdentity;
 import dev.agaminggod.mineagen.agent.AgentProfile;
 import dev.agaminggod.mineagen.agent.AgentRecord;
-import dev.agaminggod.mineagen.mixin.ServerGamePacketListenerInvoker;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime;
 import java.io.IOException;
 import java.nio.file.AtomicMoveNotSupportedException;
@@ -157,15 +156,6 @@ public final class OfflineAgentPlayers {
 		return isManagedFakePlayer(byName, expectedUuid, expectedName) ? Optional.of(byName) : Optional.empty();
 	}
 
-	/** Finds either deployed technical username without mistaking an ordinary player for a managed fake. */
-	public static Optional<ServerPlayer> findLegacyPlayer(
-			MinecraftServer server,
-			AgentId agentId,
-			AgentProfile profile
-	) {
-		return findLegacyPlayer(server, agentId, profile, Optional.empty(), Set.of());
-	}
-
 	/**
 	 * Also accepts the body saved on the agent record (a collision rename changes the handle, so its UUID is the durable
 	 * link), but never a body another registered agent owns ({@code otherAgentUuids}).
@@ -263,16 +253,6 @@ public final class OfflineAgentPlayers {
 		Objects.requireNonNull(newUuid, "newUuid must not be null");
 		if (oldUuid.equals(newUuid)) return;
 		copyIdentityFile(playerDataDirectory, oldUuid, newUuid, ".dat");
-		copyIdentityFile(statsDirectory, oldUuid, newUuid);
-		copyIdentityFile(advancementsDirectory, oldUuid, newUuid);
-	}
-
-	static void copyLegacyIdentityFiles(Path statsDirectory, Path advancementsDirectory, UUID oldUuid, UUID newUuid) {
-		Objects.requireNonNull(statsDirectory, "statsDirectory must not be null");
-		Objects.requireNonNull(advancementsDirectory, "advancementsDirectory must not be null");
-		Objects.requireNonNull(oldUuid, "oldUuid must not be null");
-		Objects.requireNonNull(newUuid, "newUuid must not be null");
-		if (oldUuid.equals(newUuid)) return;
 		copyIdentityFile(statsDirectory, oldUuid, newUuid);
 		copyIdentityFile(advancementsDirectory, oldUuid, newUuid);
 	}

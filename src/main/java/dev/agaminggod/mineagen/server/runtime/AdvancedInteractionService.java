@@ -365,8 +365,6 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		return Result.failed(reasonCode, message + "; inventory was restored");
 	}
 
-	public Result respawn() { return unavailable("RESPAWN_REQUIRES_SERVER_TICK_DEATH_RECONCILER"); }
-
 	private abstract class Transaction implements ActiveTransaction {
 		final ServerPlayer player;
 		final ServerActionRequest request;
@@ -2224,10 +2222,6 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 	private static String safeMessage(Throwable throwable) {
 		String message = throwable.getMessage();
 		return message == null || message.isBlank() ? throwable.getClass().getSimpleName() : message;
-	}
-
-	private static Result unavailable(String code) {
-		return Result.failed(code, "Capability unavailable until its server adapter is validated");
 	}
 
 	public record Result(boolean succeeded, String reasonCode, String message) {

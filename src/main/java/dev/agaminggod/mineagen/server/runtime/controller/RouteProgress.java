@@ -144,8 +144,6 @@ final class RouteProgress {
 
 	double walked() { return walked; }
 
-	double best() { return best; }
-
 	enum Kind { STILL, NOT_CONVERGING, CIRCLING }
 
 	record Stop(Kind kind, String message) {

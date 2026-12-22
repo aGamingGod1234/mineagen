@@ -34,10 +34,6 @@ public final class ConsoleText {
 		return font.width(component(message));
 	}
 
-	public static int width(Font font, Component message) {
-		return font.width(component(message));
-	}
-
 	public static void text(
 			GuiGraphicsExtractor graphics,
 			Font font,

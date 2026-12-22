@@ -69,14 +69,6 @@ public final class AgentEntity extends PathfinderMob {
 				.add(Attributes.FOLLOW_RANGE, 32.0D);
 	}
 
-	public void initialize(AgentRecord record) {
-		if (record == null) {
-			throw new IllegalArgumentException("record must not be null");
-		}
-		entityData.set(AGENT_ID, record.agentId().toString());
-		setProfile(record.profile());
-	}
-
 	public Optional<AgentId> getAgentId() {
 		String value = entityData.get(AGENT_ID);
 		if (value.isBlank()) {
@@ -158,16 +150,6 @@ public final class AgentEntity extends PathfinderMob {
 			}
 			agentInventory.setItem(slot++, stack);
 		}
-		applyGameModeCapabilities();
-		refreshNameTag();
-	}
-
-	private void setProfile(AgentProfile profile) {
-		entityData.set(PROVIDER, profile.provider());
-		entityData.set(MODEL, profile.model());
-		entityData.set(REASONING, profile.reasoning());
-		entityData.set(GAME_MODE, profile.gameMode().wireName());
-		entityData.set(SKIN_VARIANT, AgentVisualIdentity.normalizedVariant(profile.skinVariant()));
 		applyGameModeCapabilities();
 		refreshNameTag();
 	}

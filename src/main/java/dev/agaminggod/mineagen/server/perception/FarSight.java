@@ -195,10 +195,6 @@ public final class FarSight {
 		public Row(Section section, String key, String label, List<String> blocks, int count, int size, Cell cell, double distance) {
 			this(section, key, label, blocks, count, size, cell, distance, false, false);
 		}
-
-		public Row(Section section, String key, String label, List<String> blocks, int count, int size, Cell cell, double distance, boolean flowing) {
-			this(section, key, label, blocks, count, size, cell, distance, flowing, false);
-		}
 	}
 
 	/** Rows nearest first per section, the visible ore that seeds veins, the sight range used, and (for measurement) the work done. */
@@ -410,10 +406,6 @@ public final class FarSight {
 		private int surveysThisTick;
 		int sectionResets;
 		int faceRereads;
-
-		synchronized int size() {
-			return chunks.size();
-		}
 
 		private void roll(long tick) {
 			if (budgetTick == tick) return;
@@ -712,10 +704,6 @@ public final class FarSight {
 			waterTick = gameTime;
 			waterVisionTime = (int) Mth.clamp(eyeInWater ? waterVisionTime + elapsed : waterVisionTime - 10L * elapsed, 0L, 600L);
 			return FarSight.waterVision(waterVisionTime);
-		}
-
-		int size() {
-			return ends.size();
 		}
 	}
 

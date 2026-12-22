@@ -65,7 +65,6 @@ public final class DangerLog {
 		final Command active;
 		long lastActiveTick;
 		long lastActiveMs;
-		boolean closed;
 		String response;
 		long responseTick = -1L;
 		String responseActionId;
@@ -297,7 +296,6 @@ public final class DangerLog {
 	}
 
 	private void close(Onset onset) {
-		onset.closed = true;
 		if (onset.lastActiveTick >= spanEndTick) {
 			spanEndTick = onset.lastActiveTick;
 			spanEndMs = onset.lastActiveMs;

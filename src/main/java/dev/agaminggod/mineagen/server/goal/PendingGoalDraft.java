@@ -56,16 +56,6 @@ public record PendingGoalDraft(
 
 	public PendingGoalDraft(
 			UUID draftId, AgentId agentId, UUID requestingPlayerId, String originalRequest,
-			String dimensionId, List<String> candidateIds, Optional<GoalPredicate> proposedPredicate,
-			DraftIntent intent, long createdAtTick, long expectedGoalRevision, Optional<UUID> expectedGoalId
-	) {
-		this(draftId, agentId, requestingPlayerId, originalRequest, dimensionId, candidateIds,
-				GoalTranslationConstraint.none(), proposedPredicate, intent,
-				createdAtTick, expectedGoalRevision, expectedGoalId);
-	}
-
-	public PendingGoalDraft(
-			UUID draftId, AgentId agentId, UUID requestingPlayerId, String originalRequest,
 			List<String> candidateIds, Optional<GoalPredicate> proposedPredicate, DraftIntent intent,
 			long createdAtTick, long expectedGoalRevision, Optional<UUID> expectedGoalId
 	) {

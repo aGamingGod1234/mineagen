@@ -105,21 +105,6 @@ final class SpeechCaptureEngine implements AutoCloseable {
 			int adaptiveAfterSamples,
 			int maxSamples,
 			Consumer<InputLatency> latencyObserver,
-			LongSupplier monotonicNanos
-	) {
-		this(transcriber, scheduler, minimumSilenceMilliseconds, maximumSilenceMilliseconds,
-				adaptiveAfterSamples, maxSamples, latencyObserver, ignored -> { }, monotonicNanos,
-				DEFAULT_TRANSCRIPTION_DEADLINE_MILLISECONDS);
-	}
-
-	SpeechCaptureEngine(
-			Transcriber transcriber,
-			ScheduledExecutorService scheduler,
-			long minimumSilenceMilliseconds,
-			long maximumSilenceMilliseconds,
-			int adaptiveAfterSamples,
-			int maxSamples,
-			Consumer<InputLatency> latencyObserver,
 			Consumer<InputActivity> activityObserver,
 			LongSupplier monotonicNanos,
 			long transcriptionDeadlineMilliseconds

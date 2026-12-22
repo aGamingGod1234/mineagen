@@ -8,7 +8,6 @@ import dev.agaminggod.mineagen.server.runtime.menu.MenuStackIdentity;
 import java.util.Locale;
 import java.nio.charset.StandardCharsets;
 import net.minecraft.core.BlockPos;
-import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;

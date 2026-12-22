@@ -65,7 +65,6 @@ public final class LiveAgentWindows {
 	}
 
 	private static volatile ParsedView parsedView;
-	private static volatile JsonObject liveDecision;
 	private static volatile String liveDecisionAgent = "";
 	/** For the control center's Now card (any thread). */
 	private static volatile JsonObject liveView;
@@ -74,10 +73,6 @@ public final class LiveAgentWindows {
 	private static volatile long watchedAt;
 	private static final long WATCH_GRACE_MS = 2_000L;
 	private static final long LIVE_VIEW_FRESH_MS = 10_000L;
-
-	public static JsonObject decision(AgentControlAgent agent) {
-		return agent != null && agent.agentId().equals(liveDecisionAgent) ? liveDecision : null;
-	}
 
 	/** Called each frame the control center is open. */
 	public static void watch() {
@@ -172,7 +167,7 @@ public final class LiveAgentWindows {
 	private static void clearView(String status) {
 		PlanItemIcons.clear();
 		waitingStatus = status;
-		liveDecision = null; liveDecisionAgent = ""; liveView = null;
+		liveDecisionAgent = ""; liveView = null;
 		receivedAt = 0;
 		SwingUtilities.invokeLater(() -> { latest = new JsonObject(); lastSnapshot = null; parsedView = null; lastTerminal = ""; refresh(); });
 	}
@@ -229,7 +224,6 @@ public final class LiveAgentWindows {
 			LOGGER.warn("Rejected invalid live task display data", e);
 			return;
 		}
-		liveDecision = parsed.has("decision") && parsed.get("decision").isJsonObject() ? parsed.getAsJsonObject("decision") : null;
 		// The server replays its cached view while the coordinator is away, so only a changed view from an online
 		// coordinator is fresh; the Now card never shows an old step as current.
 		boolean sameAgent = packet.agentId().toString().equals(liveDecisionAgent);
@@ -256,7 +250,7 @@ public final class LiveAgentWindows {
 	public static void disconnect() {
 		PlanItemIcons.clear();
 		wasConnected = false;
-		liveDecision = null; liveDecisionAgent = ""; liveView = null;
+		liveDecisionAgent = ""; liveView = null;
 		receivedAt = 0;
 		pollTicks = 0;
 		waitingStatus = "Disconnected from Minecraft";
