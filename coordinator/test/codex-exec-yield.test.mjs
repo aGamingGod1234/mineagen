@@ -8,7 +8,6 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { DEFAULT_NATIVE_TURN_BUDGET_MS } from '../src/agent-planner.mjs';
-import { MAX_PROGRAM_TIMEOUT_MS } from '../src/arena-script/limits.mjs';
 import { buildCodexArgs, CODE_MODE_EXEC_YIELD_MS, codexExecYieldArgs, CodexStdioTransport, resolveCodexLaunch } from '../src/codex-app-server.mjs';
 import { MAX_DURATION_MS } from '../src/constants.mjs';
 import { createDynamicCoordinator } from '../src/dynamic-main.mjs';
@@ -161,7 +160,7 @@ test('codex.longExecYield reaches the Codex launch from the coordinator environm
 });
 
 test('the long exec yield outlasts every step time limit', () => {
-	for (const limit of [OBTAIN_MAX_TIMEOUT_MS, DEFAULT_NATIVE_TURN_BUDGET_MS, MAX_DURATION_MS, MAX_PROGRAM_TIMEOUT_MS, MAX_FIND_TIMEOUT_MS]) {
+	for (const limit of [OBTAIN_MAX_TIMEOUT_MS, DEFAULT_NATIVE_TURN_BUDGET_MS, MAX_DURATION_MS, MAX_FIND_TIMEOUT_MS]) {
 		assert.ok(CODE_MODE_EXEC_YIELD_MS > limit, `${CODE_MODE_EXEC_YIELD_MS} <= ${limit}`);
 	}
 });

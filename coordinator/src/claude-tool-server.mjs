@@ -1,7 +1,7 @@
 import { randomBytes } from 'node:crypto';
 import http from 'node:http';
 
-import { offeredMinecraftTools } from './native-minecraft-tools.mjs';
+import { MINECRAFT_DYNAMIC_TOOLS } from './native-minecraft-tools.mjs';
 
 const MCP_PATH = '/mcp';
 const MAX_REQUEST_BYTES = 1_024 * 1_024;
@@ -24,7 +24,7 @@ export class ClaudeToolServer {
 	#port = null;
 	// Each stop starts a new generation so listens and registrations begun earlier cannot outlive it.
 	#generation = 0;
-	#tools = offeredMinecraftTools().map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
+	#tools = MINECRAFT_DYNAMIC_TOOLS.map(({ name, description, inputSchema }) => ({ name, description, inputSchema }));
 
 	/** Registers one agent route. `callTool(name, args, meta)` returns MCP tool-call content. */
 	async register({ callTool, onToolsListed = () => {}, onToolResponded = () => {} }) {
@@ -62,7 +62,7 @@ export class ClaudeToolServer {
 		const generation = this.#generation;
 		this.#starting ??= new Promise((resolve, reject) => {
 			const server = http.createServer((request, response) => { void this.#handle(request, response); });
-			// Tool calls such as runProgram legitimately hold a request open for minutes.
+			// Tool calls such as obtain legitimately hold a request open for minutes.
 			server.requestTimeout = 0;
 			server.headersTimeout = 30_000;
 			server.once('error', (error) => { this.#starting = null; reject(error); });

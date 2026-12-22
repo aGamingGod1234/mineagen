@@ -31,19 +31,12 @@ test('an inserted control paragraph adds exactly itself without renumbering exis
 	for (const old of reviewed.claims) assert.deepEqual(result.table.claims.find(entry => entry.id === old.id).checks, old.checks);
 });
 
-test('a top-of-file prompt comment updates locations without invalidating API claims', () => {
-	const prompts = readFileSync(new URL('src/prompts.mjs', root), 'utf8');
-	const moved = discoverContracts({ sources: { 'src/prompts.mjs': '// implementation comment\n' + prompts } });
-	assert.deepEqual(contractChanges(moved, reviewed.claims), []);
-	assert.notDeepEqual(moved.find(entry => entry.kind === 'program-reference').location, current.find(entry => entry.kind === 'program-reference').location);
-});
-
 test('the merged howto description differs from the knowledge text only in its own paragraph, independently of its enum', () => {
 	const compact = JSON.parse(readFileSync(new URL('src/tool-descriptions.json', root), 'utf8'));
 	const before = compact.toolDescriptions.capabilities[0].claim;
 	compact.toolDescriptions.capabilities[0].claim = before.replace('strategy: mechanics incl ores; no topic lists all. howto: topic <item>: sources vs what you have.', 'strategy: Minecraft mechanics (ores, tools, mobs, survival); no topic lists all.');
-	assert.equal(Buffer.byteLength(before), 368);
-	assert.equal(Buffer.byteLength(compact.toolDescriptions.capabilities[0].claim), 351);
+	assert.equal(Buffer.byteLength(before), 326);
+	assert.equal(Buffer.byteLength(compact.toolDescriptions.capabilities[0].claim), 309);
 	const changed = discoverContracts({ sources: { 'src/tool-descriptions.json': JSON.stringify(compact) } });
 	const changes = contractChanges(changed, reviewed.claims);
 	assert.equal(changes.length, 2);

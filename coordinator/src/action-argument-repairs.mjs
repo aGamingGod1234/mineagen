@@ -21,7 +21,7 @@ export function repairActionArguments(type, input) {
 	}
 	if (extraMoveTimeout) {
 		delete args.timeoutMs;
-		adjusted.timeoutMs = 'ignored (move_to has no timeoutMs; use navigate_to for an action timeout, or the program deadline)';
+		adjusted.timeoutMs = 'ignored (move_to has no timeoutMs; use navigate_to for an action timeout)';
 	}
 	if (staircaseName && EITHER_WAY.has(input.pattern.toLowerCase())) {
 		delete args.pattern;

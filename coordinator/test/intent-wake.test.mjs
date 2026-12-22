@@ -69,8 +69,6 @@ test('Doing and skill facts survive full and lean encoding on consecutive wakes,
     const without = encodeNativeEventInput(buildNativeEventInput(rec, { event: 'observation', observation: o, skillFits }), new ModelObservationViews());
     if (n === 0) assert.ok(Buffer.byteLength(encoded) - Buffer.byteLength(without) <= 360);
    }
-   const planning = parse(buildNativeEventInput(rec, { event: 'program_planning_due', observation: o, doing }));
-   assert.equal(planning.doing, doing);
   }
  } finally { if (previous === undefined) delete process.env.ARENA_LEAN_INPUT; else process.env.ARENA_LEAN_INPUT = previous; }
 });

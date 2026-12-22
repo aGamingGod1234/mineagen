@@ -133,10 +133,8 @@ for (const standIn of [false, true]) test(`wake events keep which item placeable
   const {response}=presentNativeToolResult({observation:facts},{kind:'observe'});
   const tool=decodeModelFacts(JSON.parse(response.contentItems[0].text)).observation;
   assert.deepEqual(tool.coverage,wire.coverage);
-  for(const event of ['observation','program_planning_due']) {
-    const input=buildNativeEventInput({currentGoal:'Build a bridge',goalRevision:4},{event,trigger:'observation',observation:facts});
-    const wake=JSON.parse(input.split('\n')[1]).observation;
-    assert.equal(wake.coverage.sections.blocks.placeableFacesFor,wire.coverage.sections.blocks.placeableFacesFor,`${event} keeps the item basis`);
-    assert.equal(wake.coverage.sections.blocks.placeableFacesStandIn,standIn?true:undefined,`${event} keeps the stand-in flag`);
-  }
+  const input=buildNativeEventInput({currentGoal:'Build a bridge',goalRevision:4},{event:'observation',trigger:'observation',observation:facts});
+  const wake=JSON.parse(input.split('\n')[1]).observation;
+  assert.equal(wake.coverage.sections.blocks.placeableFacesFor,wire.coverage.sections.blocks.placeableFacesFor,'keeps the item basis');
+  assert.equal(wake.coverage.sections.blocks.placeableFacesStandIn,standIn?true:undefined,'keeps the stand-in flag');
 });

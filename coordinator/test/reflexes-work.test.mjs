@@ -3,7 +3,6 @@ import test from 'node:test';
 
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
-import { NativeProgramExecutor } from '../src/native-program-executor.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
 import { ReflexBook, normalizeReflexEntries } from '../src/reflexes.mjs';
 
@@ -33,7 +32,7 @@ function harness() {
 			if (type === 'action_cancel') queueMicrotask(() => settle(payload.actionId, 'CANCELLED', 'CANCELLED'));
 		} },
 		requestObservation: async () => ({ observation: adaptObservation(current), eventSequence: ++sequence }),
-		onProgramEvent: (_record, event) => { events.push(event); },
+		onRuntimeEvent: (_record, event) => { events.push(event); },
 	});
 	const observe = (observation) => { current = observation; runtime.updateObservation(record(), adaptObservation(observation), { eventSequence: ++sequence }); };
 	return { runtime, sent, events, traces, observe };
@@ -77,7 +76,7 @@ test('a stop firing is reported once per firing', () => {
 test('stop: the coordinator cancels the running action while the mod holds the body, and the report wakes the model', async () => {
 	const { runtime, sent, events, observe } = harness();
 	observe(wire());
-	await runtime.execute(call(normalizeMinecraftToolCall('runProgram', { reflexes: [{ id: 'dusk', when: { type: 'night' }, do: { type: 'stop' } }] })), record());
+	await runtime.execute(call(normalizeMinecraftToolCall('reflexes', { reflexes: [{ id: 'dusk', when: { type: 'night' }, do: { type: 'stop' } }] })), record());
 	const waiting = runtime.execute(call({ kind: 'action', actionType: 'wait', arguments: { durationMs: 6000 } }, 'call-wait'), record());
 	await until(() => sent.some(({ type }) => type === 'action_command'), 'the wait');
 	observe(wire({}, { reflexes: status(['dusk'], { id: 'dusk', ms: 50, detail: 'holding still; stopping the running work' }) }));
@@ -90,72 +89,8 @@ test('stop: the coordinator cancels the running action while the mod holds the b
 	await runtime.dispose('agent-a', 'test_complete');
 });
 
-test('precedence: a standing order waits while a reflex fires and fires after it only if its condition still holds', async () => {
-	const { runtime, sent, observe } = harness();
-	observe(wire({ health: 12 }));
-	await runtime.execute(call(normalizeMinecraftToolCall('runProgram', { reflexes: [{ id: 'snack', when: { type: 'health_below', value: 10 }, do: { type: 'eat' } }] })), record());
-	await runtime.execute(call({ kind: 'standing_order', id: 'eat', when: 'player.state().health < 10', ttlS: 300,
-		source: 'program.onUnhandledAttention("continue_and_notify", { survival: "continue_and_notify" }); await player.selectItem({ itemId: "minecraft:cooked_beef" });', maxActions: 2, timeoutMs: 5000 }, 'call-order'), record());
-	const waiting = runtime.execute(call({ kind: 'action', actionType: 'wait', arguments: { durationMs: 6000 } }, 'call-wait'), record());
-	await until(() => sent.some(({ type }) => type === 'action_command'), 'the wait');
-	observe(wire({ health: 9 }, { reflexes: status(['snack'], { id: 'snack', ms: 50, detail: 'eating minecraft:cooked_beef' }) }));
-	await new Promise((done) => setTimeout(done, 30));
-	assert.equal(sent.filter(({ type }) => type === 'action_cancel').length, 0, 'the order does not double the reflex reaction');
-	// The reflex ended but health is still low: now the slower, larger reaction runs.
-	observe(wire({ health: 9 }, { reflexes: status(['snack'], undefined, [{ seq: 1, id: 'snack', outcome: 'done', ms: 1600, detail: 'ate minecraft:cooked_beef' }]) }));
-	const result = await waiting;
-	assert.equal(result.cancelledBy, 'standing:eat');
-	await runtime.dispose('agent-a', 'test_complete');
-});
-
-test('time a reflex held the body moves the program deadline out, bounded to the program timeout', async () => {
-	const timers = [];
-	let now = 0;
-	const executor = new NativeProgramExecutor({ now: () => now, setTimeoutFn: (fn, ms) => { const timer = { fn, ms, at: now, cleared: false }; timers.push(timer); return timer; }, clearTimeoutFn: (timer) => { if (timer) timer.cleared = true; } });
-	const done = executor.run(record(), { source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait({ durationMs: 60000 });', timeoutMs: 10_000, programId: 'p-1' },
-		{ executeAction: () => new Promise(() => {}), cancelAction: async () => ({ state: 'CANCELLED' }), eventSequence: 1, observation: adaptObservation(wire()) });
-	const deadline = () => timers.filter((timer) => !timer.cleared && timer.ms >= 1_000).at(-1);
-	assert.equal(deadline().ms, 10_000);
-	now = 4_000;
-	assert.equal(executor.extendDeadline('agent-a', 'p-1', 3_000), 3_000);
-	assert.equal(deadline().ms, 9_000, '4 s ran, 6 s were left, plus 3 s held by the reflex');
-	assert.equal(executor.extendDeadline('agent-a', 'other', 1_000), 0, 'only the running program is credited');
-	assert.equal(executor.extendDeadline('agent-a', 'p-1', 60_000), 7_000, 'credit stops at the program timeout');
-	void executor.cancel('agent-a', 'TEST_DONE').catch(() => {});
-	void done;
-});
-
 test('hot-floor contact can arm an exit without pretending the body is on fire', () => {
   const [rule] = normalizeReflexEntries([{ id: 'magma', priority: 9, when: { type: 'on_hot_floor' }, do: { type: 'leave_fire' } }]);
   assert.equal(rule.when[0].type, 'on_hot_floor');
   assert.equal(rule.do.type, 'leave_fire');
-});
-
-test('reflex holds and an urgent wait share one lease account: the lease moves out by at most the program timeout', async () => {
-	const extensions = [];
-	const sent = [];
-	let sequence = 1, runtime;
-	runtime = new NativeToolRuntime({
-		bridge: { send: async (type, agentId, payload) => {
-			sent.push({ type, payload });
-			if (type === 'action_cancel') queueMicrotask(() => runtime.onActionResult(record(), { actionId: payload.actionId, state: 'CANCELLED', reasonCode: 'CANCELLED', executionStarted: true }));
-		} },
-		requestObservation: async () => ({ observation: adaptObservation(wire()), eventSequence: ++sequence }),
-		onProgramEvent: () => {},
-		onWorkStarted: (_record, kind) => { const release = () => {}; release.extend = (ms) => { if (kind === 'program') extensions.push(ms); return true; }; return release; },
-	});
-	const observe = (observation, options = {}) => runtime.updateObservation(record(), adaptObservation(observation), { eventSequence: ++sequence, ...options });
-	observe(wire());
-	await runtime.execute(call(normalizeMinecraftToolCall('runProgram', { background: true, timeoutMs: 10_000,
-		reflexes: [{ id: 'snack', when: { type: 'health_below', value: 10 }, do: { type: 'eat' } }],
-		source: 'program.onUnhandledAttention("continue_and_notify", { survival: "continue_and_notify" }); await player.wait(60000);' })), record());
-	await until(() => sent.some(({ type }) => type === 'action_command'), 'the program action');
-	observe(wire({}, { reflexes: status(['snack'], undefined, [{ seq: 1, id: 'snack', outcome: 'done', ms: 1_600, detail: 'ate minecraft:cooked_beef' }]) }));
-	assert.deepEqual(extensions, [1_600], 'a reflex hold moves the lease by the time it held the body');
-	observe(wire({ health: 9 }), { attention: true, priority: 'urgent', trigger: 'health_changed', changedFacts: ['player.health'] });
-	await until(() => extensions.length === 2, 'the urgent hold');
-	assert.deepEqual(extensions, [1_600, 8_400], 'an urgent wait pays the rest of the program timeout at once');
-	observe(wire({ health: 9 }, { reflexes: status(['snack'], undefined, [{ seq: 2, id: 'snack', outcome: 'done', ms: 500, detail: 'ate minecraft:cooked_beef' }]) }));
-	assert.deepEqual(extensions, [1_600, 8_400], 'a later reflex hold is already covered: the lease is never paid past the timeout');
-	await runtime.dispose('agent-a', 'test_complete');
 });

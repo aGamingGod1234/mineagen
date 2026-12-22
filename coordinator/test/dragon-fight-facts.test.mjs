@@ -31,8 +31,8 @@ test('a fountain landing is one urgent wake with the head and the vanilla perch 
 	const lead = buildNativeEventInput(record, { event: 'observation', observation: o, trigger: 'dragon_perched', priority: 'urgent' }).split('\n')[0];
 	assert.match(lead, /dragon landed on the exit fountain, 9\.6 blocks away\. Head 0{8}-0{4}-0{4}-0{4}-0{10}a1 at 2\.2,68\.4,-3\.1, 7\.2 blocks from you\./);
 	assert.match(lead, /arrows bounce off.*head takes full melee damage.*within 20 blocks \(10 up or down\)/);
-	const decision = buildNativeEventInput(record, { event: 'observation', observation: end([dragon('flying')]), status: { decision: { priority: 'urgent', trigger: 'dragon_perched' } } }).split('\n')[0];
-	assert.match(decision, /landed on the exit fountain and is not seen perched now\..*Answer program decisions\.$/);
+	const left = buildNativeEventInput(record, { event: 'observation', observation: end([dragon('flying')]), trigger: 'dragon_perched', priority: 'urgent' }).split('\n')[0];
+	assert.match(left, /landed on the exit fountain and is not seen perched now\./);
 });
 
 test('the perch wake states the breath geometry and the kill arithmetic for the carried weapon', () => {

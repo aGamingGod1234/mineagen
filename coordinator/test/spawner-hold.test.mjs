@@ -2,7 +2,6 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
-import { NativeProgramExecutor } from '../src/native-program-executor.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { countSkillDurationMs } from '../src/plan-count.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
@@ -70,7 +69,6 @@ function harness(t) {
 	const runtime = new NativeToolRuntime({
 		bridge: { send: async (type, agentId, payload) => sent.push({ type, agentId, payload: validateProtocolV2Payload(type, payload) }) },
 		requestObservation: async (_record, { afterEventSequence }) => ({ observation: current, eventSequence: afterEventSequence + 1 }),
-		programExecutor: new NativeProgramExecutor(),
 		trace: (event, fields) => traces.push({ event, ...fields }),
 	});
 	t.after(() => runtime.disposeAll());

@@ -50,7 +50,7 @@ export function validateAction(value) {
 	}
 	switch (type) {
 		case 'move_to':
-			// One default for the native act path and ArenaScript: sprint is on unless the caller says otherwise.
+			// One default for every caller: sprint is on unless the caller says otherwise.
 			if (action.sprint === undefined) action.sprint = true;
 			requireCoordinates(action, false, 'action');
 			requireFiniteRange(action.tolerance, 'action.tolerance', MIN_MOVEMENT_TOLERANCE, MAX_MOVEMENT_TOLERANCE);
@@ -550,7 +550,7 @@ export function validateActionProvenance(value) {
 }
 
 /** Who issued a command, recorded for audits (never inferred from the programId prefix). */
-export const ACTION_ISSUERS = Object.freeze(['model', 'skill_leg', 'program', 'standing_order', 'guard']);
+export const ACTION_ISSUERS = Object.freeze(['model', 'skill_leg', 'guard']);
 
 function requireIssuer(value) {
 	if (!ACTION_ISSUERS.includes(value)) throw invalid('INVALID_FIELD', `provenance.issuer must be one of ${ACTION_ISSUERS.join(', ')}`);

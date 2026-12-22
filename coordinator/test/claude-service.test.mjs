@@ -1,26 +1,23 @@
 import assert from 'node:assert/strict';
-import { parseArenaScript } from '../src/arena-script/parser.mjs';
-import { decodeModelFacts } from '../src/model-fact-encoding.mjs';
 import { readFile, readdir, stat } from 'node:fs/promises';
 import path from 'node:path';
 import test, { describe } from 'node:test';
 
 import { CLAUDE_REASONING_EFFORTS, ClaudeProviderService, buildClaudeLaunch } from '../src/claude-service.mjs';
-import { MAX_PROGRAM_TIMEOUT_MS } from '../src/arena-script/limits.mjs';
 import { DEFAULT_NATIVE_TURN_BUDGET_MS } from '../src/agent-planner.mjs';
 import { MAX_DURATION_MS } from '../src/constants.mjs';
 import { MAX_FIND_TIMEOUT_MS } from '../src/find-search.mjs';
 import { OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS } from '../src/obtain-runner.mjs';
 import { ClaudeToolServer } from '../src/claude-tool-server.mjs';
-import { NATIVE_AGENT_INSTRUCTIONS, offeredMinecraftTools } from '../src/native-minecraft-tools.mjs';
+import { MINECRAFT_DYNAMIC_TOOLS, NATIVE_AGENT_INSTRUCTIONS } from '../src/native-minecraft-tools.mjs';
 import { coordinatorWithProviderAgent, emitLavaObservation, returnLavaResult } from './fixtures/hazard-provider-fixture.mjs';
 
 import { harness, profile, AGENTS_TEXT, SKILL_TEXT } from './fixtures/claude-service-fixture.mjs';
 import { buildNativeEventInput } from '../src/dynamic-main.mjs';
-import { representativeProgramWake, representativeRecord } from '../src/benchmark/token-budget.mjs';
+import { representativeWake, representativeRecord } from '../src/benchmark/token-budget.mjs';
 
 const nativeEvent = (sequence, change = (wake) => wake) => {
-	const wake = representativeProgramWake(sequence);
+	const wake = representativeWake(sequence);
 	wake.conversation = { mode: 'unread', baseSequence: 12, nextSequence: 13, entries: sequence === 1 ? [{ sequence: 13, kind: 'player_message', sourceId: '11111111-1111-4111-8111-111111111111', sourceName: 'ExamplePlayer', text: 'meet me at the village' }] : [] };
 	return buildNativeEventInput(representativeRecord(), change(wake));
 };
@@ -96,7 +93,7 @@ test('Claude launches in the shared Minecraft workspace with the same instructio
 		assert.ok(systemPrompt.includes(`Workspace instructions for this Minecraft body (authoritative):\n${AGENTS_TEXT}`));
 		assert.ok(systemPrompt.includes(`Bundled minecraft-control skill (already loaded; no filesystem read needed):\n${SKILL_TEXT}`));
 		assert.ok(systemPrompt.includes('mcp__minecraft__observe'));
-		assert.deepEqual(child.tools.map((tool) => tool.name), offeredMinecraftTools().map((tool) => tool.name));
+		assert.deepEqual(child.tools.map((tool) => tool.name), MINECRAFT_DYNAMIC_TOOLS.map((tool) => tool.name));
 		assert.equal(agent.executionSettings.effective.model, 'claude-sonnet-5-5');
 		assert.equal(agent.executionSettings.evidence.model, 'provider_reported');
 	} finally { await close(); }
@@ -288,7 +285,7 @@ test('an exact Claude cancellation runs while earlier tools are still pending, a
 		async onUser(child) {
 			const observe = child.rpc('tools/call', { name: 'observe', arguments: {}, _meta: { 'claudecode/toolUseId': 'toolu_slow' } });
 			await new Promise((resolve) => setTimeout(resolve, 20));
-			const cancel = child.rpc('tools/call', { name: 'cancelProgram', arguments: { programId: 'program-1', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_cancel' } });
+			const cancel = child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'action-1', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_cancel' } });
 			await new Promise((resolve) => setTimeout(resolve, 5));
 			const say = child.rpc('tools/call', { name: 'say', arguments: { message: 'after cancel' }, _meta: { 'claudecode/toolUseId': 'toolu_after' } });
 			// Without the bypass the cancel waits behind observe; release it after a bound so the order is reported.
@@ -301,14 +298,14 @@ test('an exact Claude cancellation runs while earlier tools are still pending, a
 	});
 	try {
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
-		const result = await agent.act('Cancel the program.', { goalRevision: 0, executeTool: async ({ tool }) => {
+		const result = await agent.act('Cancel the action.', { goalRevision: 0, executeTool: async ({ tool }) => {
 			started.push(tool.kind);
 			if (tool.kind === 'observe') { await observeGate; started.push('observe_done'); }
-			if (tool.kind === 'cancel_program') { cancelDone(); return { state: 'CANCELLED', programId: 'program-1' }; }
+			if (tool.kind === 'cancel_action') { cancelDone(); return { state: 'CANCELLED', actionId: 'action-1' }; }
 			return { state: 'OK' };
 		} });
 		assert.equal(result.status, 'completed');
-		assert.deepEqual(started, ['observe', 'cancel_program', 'observe_done', 'action'],
+		assert.deepEqual(started, ['observe', 'cancel_action', 'observe_done', 'action'],
 			'cancellation bypasses the pending observe; the later write still waits behind earlier work');
 	} finally { releaseObserve(); await close(); }
 });
@@ -332,30 +329,6 @@ test('Claude preserves the previous action outcome alongside a replacement error
 		assert.deepEqual(JSON.parse(response.content[0].text), {
 			state: 'FAILED', reasonCode: 'TEST_SEND_FAILED', failure: { blockedBy: 'replacement send failed' }, replacedAction, current,
 		});
-	} finally { await close(); }
-});
-
-test('Claude sends every static diagnostic through its MCP error response', async () => {
-	const source = 'program.onUnhandledAttention("pause_and_notify");' + Array.from({length:12}, (_,i) => `const v${i}=player["constructor"];`).join('');
-	let response; const verbose = [];
-	const {service,close} = await harness({async onUser(child) {
-		response = (await child.rpc('tools/call', {name:'runProgram',arguments:{source}})).result;
-		child.emitLine({type:'result',subtype:'success',is_error:false,result:'done',session_id:'session-1'});
-	}});
-	try {
-		const agent = await service.createAgent(profile(), {controlProtocol:'native_tools'});
-		await agent.act('Run authored source.', {goalRevision:0,onVerbose:(stage,message) => verbose.push([stage,message]),executeTool:async () => parseArenaScript(source)});
-		const result = decodeModelFacts(JSON.parse(response.content[0].text));
-		assert.equal(response.isError, true);
-		assert.ok(Array.isArray(result.diagnostics), JSON.stringify(result));
-		assert.equal(result.diagnostics.length, 12);
-		assert.equal(result.diagnosticsTruncated, false);
-		assert.ok(result.failure.blockedBy.length <= 512);
-		const rejected = providerEvents(verbose).find(row => row.event === 'native_tool_rejected');
-		assert.equal(rejected?.diagnosticCount, 12);
-		assert.equal(rejected.diagnosticCodes.length, 12);
-		assert.ok(rejected.diagnosticCodes.every(code => code === 'UNSAFE_MEMBER_ACCESS'));
-		assert.equal(rejected.diagnosticsTruncated, false);
 	} finally { await close(); }
 });
 
@@ -571,7 +544,7 @@ test('Claude Code never cuts a game call before the call\'s own timeout ends it'
 	});
 	const toolTimeoutMs = Number(launch.options.env.MCP_TOOL_TIMEOUT);
 	// The turn budget ends any call; the other ceilings are what one call may declare.
-	for (const [name, ceilingMs] of Object.entries({ DEFAULT_NATIVE_TURN_BUDGET_MS, OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS, MAX_DURATION_MS, MAX_PROGRAM_TIMEOUT_MS, MAX_FIND_TIMEOUT_MS })) {
+	for (const [name, ceilingMs] of Object.entries({ DEFAULT_NATIVE_TURN_BUDGET_MS, OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS, MAX_DURATION_MS, MAX_FIND_TIMEOUT_MS })) {
 		assert.ok(toolTimeoutMs >= ceilingMs + 30_000, `MCP_TOOL_TIMEOUT ${toolTimeoutMs} ms must clear ${name} ${ceilingMs} ms with a margin`);
 	}
 });
@@ -972,7 +945,7 @@ test('streamed token events renew liveness at most once a second', async () => {
 	} finally { await close(); }
 });
 
-test('rotation waits for hysteresis, happens after a finished turn with a prewarmed session, and carries recent calls, conversation and program state', async () => {
+test('rotation waits for hysteresis, happens after a finished turn with a prewarmed session, and carries recent calls and conversation', async () => {
 	const { service, children, close } = await harness({
 		async onUser(child) {
 			const userTurns = child.lines.filter((line) => line.type === 'user').length;
@@ -1002,8 +975,6 @@ test('rotation waits for hysteresis, happens after a finished turn with a prewar
 		assert.match(content, /^Session refreshed to keep context small/);
 		assert.match(content, /observe \{\} -> SUCCEEDED OBSERVED/);
 		assert.match(content, /ExamplePlayer: meet me at the village/);
-		assert.match(content, /"programId":"native-program-fixture-12"/);
-		assert.match(content, /"pendingDecisionId":"native-program-fixture-12:decision-3"/);
 		assert.equal(sentPayload(content).data.sameAsPreviousEvent, undefined, 'a fresh session gets the goal and task memory again');
 	} finally { await close(); }
 });
@@ -1045,7 +1016,7 @@ test('Claude rotates at a tool boundary and delivers the executed tool result on
 		await waitFor(() => children[0].exitCode !== null, 1_000);
 		assert.notEqual(children[0].exitCode, null, 'the old process retires after its final result drains in the background');
 		assert.match(resumedInput, /^Mid-turn continuation:/);
-		assert.match(resumedInput, /Current turn input to continue:[\s\S]*program_attention/);
+		assert.match(resumedInput, /Current turn input to continue:[\s\S]*"event":"observation"/);
 		assert.match(resumedInput, /Tool result for Minecraft tool "say"/);
 		assert.equal((resumedInput.match(/"reasonCode":"TOOL_RAN"/g) ?? []).length, 1, 'the encoded result reaches the replacement model exactly once');
 	} finally { await close(); }
@@ -1926,7 +1897,7 @@ for (const mode of ['warm', 'cold']) {
 					if (mode === 'warm') usageLine(child, `${mode}-cancel`, 85_000);
 					const observe = child.rpc('tools/call', { name: 'observe', arguments: {}, _meta: { 'claudecode/toolUseId': 'toolu_long_observe' } }).catch(() => null);
 					await new Promise((resolve) => setTimeout(resolve, 10));
-					const cancel = child.rpc('tools/call', { name: 'cancelProgram', arguments: { programId: 'program-1', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_late_cancel' } }).catch(() => null);
+					const cancel = child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'action-1', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_late_cancel' } }).catch(() => null);
 					await Promise.all([observe, cancel]);
 					if (child.exitCode === null) child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'old session', session_id: 'session-1' });
 					return;
@@ -1937,7 +1908,7 @@ for (const mode of ['warm', 'cold']) {
 		}, mode === 'warm' ? { contextRotationTokens: 80_000 } : {});
 		try {
 			const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
-			const turn = agent.act('Stop the program.', { goalRevision: 0, executeTool: async ({ tool, callId }) => {
+			const turn = agent.act('Stop the action.', { goalRevision: 0, executeTool: async ({ tool, callId }) => {
 				executed.push(callId);
 				if (tool.kind === 'observe') {
 					await observeGate;
@@ -1945,7 +1916,7 @@ for (const mode of ['warm', 'cold']) {
 					return { state: 'OK' };
 				}
 				await cancelGate;
-				return { state: 'CANCELLED', programId: 'program-1', reasonCode: 'PROGRAM_CANCELLED_MARKER' };
+				return { state: 'CANCELLED', actionId: 'action-1', reasonCode: 'ACTION_CANCELLED_MARKER' };
 			} });
 			await waitFor(() => executed.length === 2);
 			releaseObserve();
@@ -1956,7 +1927,7 @@ for (const mode of ['warm', 'cold']) {
 			assert.deepEqual(executed, ['toolu_long_observe', 'toolu_late_cancel'], 'each call runs exactly once');
 			assert.equal(children.length >= 2, true, 'the turn continued in a replacement session');
 			assert.match(continuation ?? '', /toolu_late_cancel/, 'the continuation carries the cancellation result');
-			assert.match(continuation, /PROGRAM_CANCELLED_MARKER/);
+			assert.match(continuation, /ACTION_CANCELLED_MARKER/);
 		} finally { releaseObserve(); releaseCancel(); await close(); }
 	});
 }
@@ -1971,7 +1942,7 @@ test('an interrupt while an exact cancellation is still running keeps its result
 		async onUser(child, content) {
 			if (nextInput === null && !content.includes('Next event.')) {
 				const observe = child.rpc('tools/call', { name: 'observe', arguments: {}, _meta: { 'claudecode/toolUseId': 'toolu_observe_int' } }).catch(() => null);
-				const cancel = child.rpc('tools/call', { name: 'cancelProgram', arguments: { programId: 'program-1', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_cancel_int' } }).catch(() => null);
+				const cancel = child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'action-1', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_cancel_int' } }).catch(() => null);
 				await Promise.all([observe, cancel]);
 				return;
 			}
@@ -1981,9 +1952,9 @@ test('an interrupt while an exact cancellation is still running keeps its result
 	});
 	try {
 		agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
-		const first = agent.act('Stop the program.', { goalRevision: 0, executeTool: async ({ tool, callId }) => {
+		const first = agent.act('Stop the action.', { goalRevision: 0, executeTool: async ({ tool, callId }) => {
 			executed.push(callId);
-			if (tool.kind === 'cancel_program') { await cancelGate; return { state: 'CANCELLED', reasonCode: 'INTERRUPT_CANCEL_MARKER' }; }
+			if (tool.kind === 'cancel_action') { await cancelGate; return { state: 'CANCELLED', reasonCode: 'INTERRUPT_CANCEL_MARKER' }; }
 			return { state: 'OK' };
 		} });
 		void first.catch(() => {});
@@ -2013,7 +1984,7 @@ for (const mode of ['warm', 'cold']) {
 			async onUser(child, content) {
 				if (children.indexOf(child) === 0) {
 					if (mode === 'warm') usageLine(child, `${mode}-sole`, 85_000);
-					await child.rpc('tools/call', { name: 'cancelProgram', arguments: { programId: 'program-sole', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_sole_cancel' } }).catch(() => null);
+					await child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'action-sole', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_sole_cancel' } }).catch(() => null);
 					if (child.exitCode === null) child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'old session', session_id: 'session-1' });
 					return;
 				}
@@ -2024,7 +1995,7 @@ for (const mode of ['warm', 'cold']) {
 		try {
 			const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 			const result = await withinMs(agent.act('Stop it.', { goalRevision: 0, executeTool: async ({ tool }) => {
-				if (mode === 'cold' && tool.kind === 'cancel_program') children[0].exit(1);
+				if (mode === 'cold' && tool.kind === 'cancel_action') children[0].exit(1);
 				return { state: 'CANCELLED', reasonCode: 'SOLE_CANCEL_MARKER' };
 			} }), 1_500, 'the turn');
 			assert.equal(result.status, 'completed');
@@ -2047,7 +2018,7 @@ for (const mode of ['warm', 'cold']) {
 				if (mode === 'warm') usageLine(child, `${mode}-stuck`, 85_000);
 				void child.rpc('tools/call', { name: 'observe', arguments: {}, _meta: { 'claudecode/toolUseId': 'toolu_stuck_observe' } }).catch(() => null);
 				await new Promise((resolve) => setTimeout(resolve, 10));
-				void child.rpc('tools/call', { name: 'cancelProgram', arguments: { programId: 'program-stuck', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_stuck_cancel' } }).catch(() => null);
+				void child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'action-stuck', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_stuck_cancel' } }).catch(() => null);
 			},
 		}, { ...(mode === 'warm' ? { contextRotationTokens: 80_000 } : {}), planningTimeoutMs: 400 });
 		try {
@@ -2088,9 +2059,9 @@ test('an exact cancellation refused during handoff collection carries its exact 
 				usageLine(child, 'refused-args', 85_000);
 				const observe = child.rpc('tools/call', { name: 'observe', arguments: {}, _meta: { 'claudecode/toolUseId': 'toolu_refused_observe' } }).catch(() => null);
 				await new Promise((resolve) => setTimeout(resolve, 10));
-				const cancel = child.rpc('tools/call', { name: 'cancelProgram', arguments: { programId: 'program-admitted', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_admitted' } }).catch(() => null);
+				const cancel = child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'action-admitted', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_admitted' } }).catch(() => null);
 				await fencedSeen;
-				const refused = await child.rpc('tools/call', { name: 'cancelProgram', arguments: { programId: 'program-distinct-refused-99', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_refused' } }).catch(() => null);
+				const refused = await child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'action-distinct-refused-99', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_refused' } }).catch(() => null);
 				assert.match(JSON.stringify(refused), /SESSION_ROTATED/);
 				releaseCancel();
 				await Promise.all([observe, cancel]);
@@ -2115,7 +2086,7 @@ test('an exact cancellation refused during handoff collection carries its exact 
 		const result = await withinMs(turn, 3_000, 'the turn');
 		assert.equal(result.status, 'completed');
 		assert.deepEqual(executed, ['toolu_refused_observe', 'toolu_admitted'], 'the refused cancellation never runs');
-		assert.match(continuation ?? '', /program-distinct-refused-99/, 'the continuation names the refused target so it can be reissued');
+		assert.match(continuation ?? '', /action-distinct-refused-99/, 'the continuation names the refused target so it can be reissued');
 	} finally { releaseObserve(); releaseCancel(); await close(); }
 });
 
@@ -2129,7 +2100,7 @@ test('a cold handoff whose control join times out still runs the replacement ses
 			if (children.indexOf(child) === 0) {
 				void child.rpc('tools/call', { name: 'observe', arguments: {}, _meta: { 'claudecode/toolUseId': 'original-observe' } }).catch(() => null);
 				await new Promise((resolve) => setTimeout(resolve, 10));
-				void child.rpc('tools/call', { name: 'cancelProgram', arguments: { programId: 'stuck-program', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'original-cancel' } }).catch(() => null);
+				void child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'stuck-action', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'original-cancel' } }).catch(() => null);
 				return;
 			}
 			continuation ??= content;
@@ -2175,11 +2146,11 @@ test('a late detached cancellation never retires the replacement session and onl
 			if (index === 0) {
 				void child.rpc('tools/call', { name: 'observe', arguments: {}, _meta: { 'claudecode/toolUseId': 'original-observe' } }).catch(() => null);
 				await waitFor(() => executed.length === 1);
-				cancelReply = child.rpc('tools/call', { name: 'cancelProgram', arguments: { programId: 'old-program', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'old-cancel' } }).catch(() => null);
+				cancelReply = child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'old-action', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'old-cancel' } }).catch(() => null);
 				return;
 			}
 			if (index === 1 && inputs.length === 2) {
-				await child.rpc('tools/call', { name: 'programStatus', arguments: { programId: 'new-program' }, _meta: { 'claudecode/toolUseId': 'new-status' } });
+				await child.rpc('tools/call', { name: 'actionStatus', arguments: { actionId: 'new-action' }, _meta: { 'claudecode/toolUseId': 'new-status' } });
 				usage(child, 'floor', 1_000);
 				usage(child, 'large', 85_000);
 				await new Promise((resolve) => setTimeout(resolve, 180));
@@ -2192,8 +2163,8 @@ test('a late detached cancellation never retires the replacement session and onl
 		const turn = agent.act('Stop.', { goalRevision: 0, executeTool: async ({ callId }) => {
 			executed.push(callId);
 			if (callId === 'original-observe') { await observeGate; children[0].exit(1); return { state: 'OK' }; }
-			if (callId === 'old-cancel') { await cancelGate; return { state: 'CANCELLED', programId: 'old-program', reasonCode: 'LATE_OLD_CANCEL_MARKER' }; }
-			return { state: 'RUNNING', programId: 'new-program' };
+			if (callId === 'old-cancel') { await cancelGate; return { state: 'CANCELLED', actionId: 'old-action', reasonCode: 'LATE_OLD_CANCEL_MARKER' }; }
+			return { state: 'RUNNING', actionId: 'new-action' };
 		} });
 		void turn.catch(() => {});
 		await waitFor(() => executed.length === 2);
@@ -2210,7 +2181,6 @@ test('a late detached cancellation never retires the replacement session and onl
 		const next = inputs.at(-1);
 		assert.match(next, /LATE_OLD_CANCEL_MARKER/, 'the late outcome reaches the next turn as carry-over');
 		assert.match(next, /retired session/);
-		assert.doesNotMatch(next, /Last known program[^\n]*old-program/, 'the late cancel does not replace the current program');
 	} finally { releaseObserve(); releaseCancel(); await close(); }
 });
 
@@ -2236,11 +2206,11 @@ test('a late detached outcome rides on the next mid-turn continuation exactly on
 			if (index === 0) {
 				void child.rpc('tools/call', { name: 'observe', arguments: {}, _meta: { 'claudecode/toolUseId': 'original-observe' } }).catch(() => null);
 				await waitFor(() => executed.length === 1);
-				void child.rpc('tools/call', { name: 'cancelProgram', arguments: { programId: 'old-program', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'old-cancel' } }).catch(() => null).then(cancelSettled);
+				void child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'old-action', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'old-cancel' } }).catch(() => null).then(cancelSettled);
 				return;
 			}
 			if (index === 1 && inputs.length === 2) {
-				await child.rpc('tools/call', { name: 'programStatus', arguments: { programId: 'new-program' }, _meta: { 'claudecode/toolUseId': 'new-status' } });
+				await child.rpc('tools/call', { name: 'actionStatus', arguments: { actionId: 'new-action' }, _meta: { 'claudecode/toolUseId': 'new-status' } });
 				lateUsage(child, 'floor', 1_000);
 				lateUsage(child, 'large', 85_000);
 				await waitFor(() => children.length >= 3);
@@ -2256,8 +2226,8 @@ test('a late detached outcome rides on the next mid-turn continuation exactly on
 		const turn = agent.act('Stop.', { goalRevision: 0, executeTool: async ({ callId }) => {
 			executed.push(callId);
 			if (callId === 'original-observe') { await observeGate; children[0].exit(1); return { state: 'OK' }; }
-			if (callId === 'old-cancel') { await cancelGate; return { state: 'CANCELLED', programId: 'old-program', reasonCode: 'MIDTURN_LATE_MARKER' }; }
-			return callId === 'new-status' ? { state: 'RUNNING', programId: 'new-program' } : { state: 'OK' };
+			if (callId === 'old-cancel') { await cancelGate; return { state: 'CANCELLED', actionId: 'old-action', reasonCode: 'MIDTURN_LATE_MARKER' }; }
+			return callId === 'new-status' ? { state: 'RUNNING', actionId: 'new-action' } : { state: 'OK' };
 		} });
 		void turn.catch(() => {});
 		await waitFor(() => executed.length === 2);
@@ -2287,11 +2257,11 @@ test('a late detached outcome survives an end-of-turn rotation and reaches the n
 			if (children.indexOf(child) === 0) {
 				void child.rpc('tools/call', { name: 'observe', arguments: {}, _meta: { 'claudecode/toolUseId': 'initial' } }).catch(() => null);
 				await waitFor(() => executed.length === 1);
-				cancelReply = child.rpc('tools/call', { name: 'cancelProgram', arguments: { programId: 'old-program', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'old-cancel' } }).catch(() => null);
+				cancelReply = child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'old-action', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'old-cancel' } }).catch(() => null);
 				return;
 			}
 			if (inputs.length === 2) {
-				await child.rpc('tools/call', { name: 'programStatus', arguments: { programId: 'new-program' }, _meta: { 'claudecode/toolUseId': 'new-status' } });
+				await child.rpc('tools/call', { name: 'actionStatus', arguments: { actionId: 'new-action' }, _meta: { 'claudecode/toolUseId': 'new-status' } });
 				lateUsage(child, 'floor', 1_000);
 			}
 			if (inputs.length === 4) { lateUsage(child, 'large', 85_000); await thirdGate; }
@@ -2303,8 +2273,8 @@ test('a late detached outcome survives an end-of-turn rotation and reaches the n
 		const turn = agent.act('Recover.', { goalRevision: 0, executeTool: async ({ callId }) => {
 			executed.push(callId);
 			if (callId === 'initial') { await observeGate; children[0].exit(1); return { state: 'OK' }; }
-			if (callId === 'old-cancel') { await cancelGate; return { state: 'CANCELLED', programId: 'old-program', reasonCode: 'ROTATION_LATE_MARKER' }; }
-			return { state: 'RUNNING', programId: 'new-program' };
+			if (callId === 'old-cancel') { await cancelGate; return { state: 'CANCELLED', actionId: 'old-action', reasonCode: 'ROTATION_LATE_MARKER' }; }
+			return { state: 'RUNNING', actionId: 'new-action' };
 		} });
 		void turn.catch(() => {});
 		await waitFor(() => executed.length === 2);
@@ -2321,7 +2291,6 @@ test('a late detached outcome survives an end-of-turn rotation and reaches the n
 		await waitFor(() => children[1].exitCode !== null);
 		await agent.act('Read historical outcome.', { goalRevision: 0, executeTool: async () => ({}) });
 		assert.match(inputs.at(-1), /ROTATION_LATE_MARKER/, 'end-of-turn rotation keeps the undelivered late outcome');
-		assert.match(inputs.at(-1), /Last known program[^\n]*new-program/);
 		assert.equal(inputs.filter((input) => input.includes('ROTATION_LATE_MARKER')).length, 1, 'delivered once');
 	} finally { releaseObserve(); releaseCancel(); releaseThird(); await close(); }
 });

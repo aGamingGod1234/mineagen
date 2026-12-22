@@ -1178,7 +1178,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 				// Lets the server add player.teleportTick and actionObservation onGround/teleportTick; an older coordinator rejects them.
 				bodyFacts: true,
 				breakExposureFacts: true,
-				// Lets the server add action_result.breakOutcome (held item, correct tool, drops seen) for programs and scripts.
+				// Lets the server add action_result.breakOutcome (held item, correct tool, drops seen).
 				breakOutcomeFacts: true,
 				placementFacts: true,
 				// Lets the server add player.dropAhead and its attention path; an older coordinator rejects both.

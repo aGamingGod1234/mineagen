@@ -4,11 +4,10 @@ import { rememberCredential } from './provider-key-redaction.mjs';
 import { visibleToolResult } from './player-visible-facts.mjs';
 import { CodexStdioTransport, CodexProtocolError, codexTurnError, isCodexAllowanceError, listCodexModels } from './codex-app-server.mjs';
 import { presentFailures, toolErrorResult } from './failure-schema.mjs';
-import { arenaScriptDiagnosticFields, arenaScriptDiagnosticSummary } from './arena-script/errors.mjs';
 import { DEFAULT_AGENT_CAP, DEFAULT_SERVICE_TIER } from './constants.mjs';
 import { ModelCatalogCache } from './model-catalog-cache.mjs';
 import { parseCodexAccount, parseCodexRateLimits } from './provider-discovery.mjs';
-import { MAX_TOOL_RESULT_BYTES, NATIVE_AGENT_INSTRUCTIONS, annotateAdjustments, normalizeMinecraftToolCall, offeredMinecraftTools, toolAdjustments, toolResultContent } from './native-minecraft-tools.mjs';
+import { MAX_TOOL_RESULT_BYTES, NATIVE_AGENT_INSTRUCTIONS, annotateAdjustments, normalizeMinecraftToolCall, MINECRAFT_DYNAMIC_TOOLS, toolAdjustments, toolResultContent } from './native-minecraft-tools.mjs';
 import { encodeModelFacts, encodeNativeEventInput, ModelObservationViews, presentHeardSounds, roundModelNumbers } from './model-fact-encoding.mjs';
 import { presentToolWear } from './resource-facts.mjs';
 import { createSessionMetadata, profileFingerprint } from './provider-session.mjs';
@@ -234,7 +233,7 @@ export class CodexService {
 			approvalPolicy: 'never',
 			...(permissionProfile === null ? { sandbox: 'read-only' } : { permissions: permissionProfile }),
 			// The coordinator's own environment holds the switch; an offline capture names it to stay independent of the shell.
-			dynamicTools: controlProtocol === 'native_tools' ? offeredMinecraftTools(this.#config.toolEnvironment ?? process.env) : [],
+			dynamicTools: controlProtocol === 'native_tools' ? MINECRAFT_DYNAMIC_TOOLS : [],
 			environments: [],
 			ephemeral: true,
 			baseInstructions: controlProtocol === 'native_tools'
@@ -1439,9 +1438,8 @@ function presentNativeToolResultText(value, tool, views, reserve) {
 export function nativeToolSchedulingClass(tool) {
 	// Only normalized exact handles bypass ordering. Runtime authority and
 	// cancellation fences still decide whether that handle can affect the body.
-	if (['cancel_action', 'cancel_program', 'cancel_queued_program'].includes(tool?.kind)
-		|| tool?.kind === 'respond_program' && ['continue', 'pause', 'finish'].includes(tool.directive)) return 'control';
-	if (['observe', 'inspect', 'capabilities', 'action_status', 'program_status', 'query_memory'].includes(tool?.kind)
+	if (tool?.kind === 'cancel_action') return 'control';
+	if (['observe', 'inspect', 'capabilities', 'action_status', 'query_memory'].includes(tool?.kind)
 		|| tool?.kind === 'task_memory' && tool.operation === 'query'
 		|| tool?.kind === 'task_plan' && tool.operation === 'read') return 'read';
 	// Unknown tools, body operations, finishing, replacements and memory writes
@@ -1450,7 +1448,7 @@ export function nativeToolSchedulingClass(tool) {
 }
 
 export function isNativeBodyTool(tool) {
-	return ['sequence', 'lookAround', 'gather', 'find', 'obtain', 'run_program', 'start_action', 'replace_action'].includes(tool?.kind)
+	return ['sequence', 'lookAround', 'gather', 'find', 'obtain', 'start_action', 'replace_action'].includes(tool?.kind)
 		|| tool?.kind === 'action' && tool.actionType !== 'chat';
 }
 
@@ -1603,7 +1601,7 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 		let tool;
 		let normalizationError;
 		try { tool = normalizeMinecraftToolCall(params.tool, params.arguments); }
-		catch (error) { normalizationError = error; providerEvent('native_tool_rejected', { toolName: params.tool, reason: String(error?.message ?? error).slice(0, 512), ...arenaScriptDiagnosticSummary(error) }); }
+		catch (error) { normalizationError = error; providerEvent('native_tool_rejected', { toolName: params.tool, reason: String(error?.message ?? error).slice(0, 512) }); }
 		const schedulingClass = nativeToolSchedulingClass(tool);
 		const bodyToken = {};
 		if (isNativeBodyTool(tool)) queuedBodyTools.add(bodyToken);
@@ -1677,8 +1675,7 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 				}
 			} catch (error) {
 				if (settled) return;
-				if (!normalizationError && error?.diagnostics !== undefined) providerEvent('native_tool_rejected', { toolName: params.tool, reason: String(error?.message ?? error).slice(0, 512), ...arenaScriptDiagnosticSummary(error) });
-				response = toolResultContent(toolErrorResult(error, arenaScriptDiagnosticFields(error)), false);
+				response = toolResultContent(toolErrorResult(error), false);
 				resultForMetadata = null;
 			}
 			try {

@@ -47,31 +47,17 @@ function observation(sequence, playerChanges = {}, changedFacts = []) {
 const occupancy = () => ({ ingest() {}, candidates() { return []; }, async load() {}, async flush() {}, clear() {} });
 
 const nextTurn = () => new Promise(setImmediate);
-async function runCase({ name, hazard = null, combined = true, reassessFalse = false, watcher = false, repeatedDelta = false }) {
+async function runCase({ name, hazard = null, combined = true, repeatedDelta = false }) {
   const f = fixture();
-  const events = [], received = [];
-  const runtime = new NativeToolRuntime({ bridge: f.bridge, registry: { get: () => record }, occupancy: occupancy(),
-    onProgramEvent: (_record, event) => events.push(structuredClone(event)) });
+  const received = [];
   let previousPlayer = adaptObservation(observation(1)).player;
   f.bridge.on('observation', event => {
     const payload = event.payload;
     const fresh = adaptObservation(payload);
-    const classified = classifyObservationTrigger(payload, payload, { previousPlayer });
+    received.push({ sequence: payload.eventSequence, player: fresh.player, ...classifyObservationTrigger(payload, payload, { previousPlayer }) });
     previousPlayer = fresh.player;
-    received.push({ sequence: payload.eventSequence, attention: payload.attention, changedFacts: payload.changedFacts, classified });
-    runtime.updateObservation(record, fresh, { eventSequence: payload.eventSequence, ...classified, changedFacts: payload.changedFacts });
   });
-  let callCount = 0;
-  const call = tool => runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 'offline-turn', callId: `offline-call-${++callCount}`, tool }, record);
   try {
-    runtime.updateObservation(record, adaptObservation(observation(1)), { eventSequence: 1 });
-    const condition = hazard?.condition;
-    const source = `program.onUnhandledAttention("continue_and_notify"${reassessFalse ? ', {reassessWhen:()=>false}' : ''});
-      ${watcher ? `program.watch(() => ${condition}, {mode:"interrupt"}, async () => { await player.wait(1); });` : ''}
-      await player.wait(1000);`;
-    const handle = await call({ kind: 'run_program', source, background: true, timeoutMs: 30000 });
-    for (let i = 0; i < 20 && !f.socket.writes.some(x => x.type === 'action_command'); i++) await nextTurn();
-    assert.equal(f.socket.writes.filter(x => x.type === 'action_command').length, 1, 'real native execute must dispatch the waiting action');
     const changes = hazard ? [hazard.path] : [];
     const first = observation(2, hazard?.player ?? {}, changes);
     const last = observation(3, hazard?.player ?? {}, repeatedDelta ? changes : []);
@@ -81,49 +67,28 @@ async function runCase({ name, hazard = null, combined = true, reassessFalse = f
     await nextTurn();
     await nextTurn();
     assert.deepEqual(f.errors, []);
-    const status = await call({ kind: 'program_status', programId: handle.programId });
-    const cancellations = f.socket.writes.filter(x => x.type === 'action_cancel').length;
-    const attentionEvents = events.filter(x => x.event === 'program_attention');
-    const latest = runtime.snapshotLive(record.agentId);
+    assert.equal(received.at(-1).sequence, 3);
     for (const [field, value] of Object.entries(hazard?.player ?? {})) {
       // Adapter names onFire as fire, but keeps all the target hazard fields.
-      if (field === 'onFire') assert.equal(latest.observation.player.fire, value);
-      else assert.equal(latest.observation.player[field], value);
+      assert.equal(received.at(-1).player[field === 'onFire' ? 'fire' : field], value);
     }
-    assert.equal(latest.eventSequence, 3);
-    // A default-continue interrupt containing only a wait is not an explicit
-    // defensive reconsideration handler. Its edge cannot hide survival attention.
-    const urgentExpected = !!hazard;
-    assert.equal(cancellations, watcher || urgentExpected ? 1 : 0, `${name}: cancellation result`);
-    assert.equal(attentionEvents.length, urgentExpected ? 1 : 0, `${name}: program attention notification`);
-    if (urgentExpected) {
-      assert.equal(status.decision?.priority, 'urgent');
-      assert.equal(status.decision?.trigger, hazard.trigger);
-    } else assert.equal(status.decision, undefined);
-    return { name, combined, reassessFalse, watcher, repeatedDelta, received, cancellations,
-      attentionNotifications: attentionEvents.length, decision: status.decision ?? null,
-      latestSequence: latest.eventSequence, engineState: status.engineState };
+    const urgent = received.filter(row => row.priority === 'urgent');
+    assert.equal(urgent.length > 0, hazard !== null, `${name}: urgent classification`);
+    if (hazard) assert.equal(urgent[0].trigger, hazard.trigger);
   } finally {
-    await runtime.disposeAll('f032_fixture_done');
-    await nextTurn();
     f.bridge.stop();
     assert.equal(f.socket.destroyed, true);
   }
 }
 const hazards = [
-  { path: 'player.air', player: { inWater: true, air: 50 }, condition: 'player.state().air <= 60', trigger: 'suffocation' },
-  { path: 'player.suffocating', player: { suffocating: true }, condition: 'player.state().suffocating === true', trigger: 'suffocation' },
-  { path: 'player.fallDistance', player: { onGround: false, fallDistance: 7 }, condition: 'player.state().fallDistance >= 6', trigger: 'fall' },
+  { path: 'player.air', player: { inWater: true, air: 50 }, trigger: 'suffocation' },
+  { path: 'player.suffocating', player: { suffocating: true }, trigger: 'suffocation' },
+  { path: 'player.fallDistance', player: { onGround: false, fallDistance: 7 }, trigger: 'fall' },
 ];
 
-for (const hazard of hazards) {
-  for (const reassessFalse of [false, true]) {
-    for (const combined of [false, true]) {
-      const name = `${hazard.path}-${reassessFalse ? 'false-reassess' : 'default'}-${combined ? 'combined' : 'separate'}`;
-      test(name, () => runCase({ name, hazard, reassessFalse, combined }));
-    }
-  }
-  test(`${hazard.path}-default-continue-watcher-keeps-survival-attention`, () => runCase({ name: hazard.path, hazard, watcher: true }));
+for (const hazard of hazards) for (const combined of [false, true]) {
+  const name = `${hazard.path}-${combined ? 'combined' : 'separate'}`;
+  test(name, () => runCase({ name, hazard, combined }));
 }
 test('air-latest-delta-preserved-control', () => runCase({ name: 'repeated air', hazard: hazards[0], repeatedDelta: true }));
 test('health-comparison-control', () => runCase({ name: 'health', hazard: { path: 'player.health', player: { health: 19 }, trigger: 'damage' } }));
@@ -147,11 +112,11 @@ async function receiptCase(spec) {
       runtime.updateObservation(record, adaptObservation(event.payload), { eventSequence: event.payload.eventSequence, attention: event.payload.attention, priority: 'ordinary', trigger: 'attention', changedFacts: [] });
     });
     f.bridge.on('action_result', event => { order.push('action_result'); assert.equal(runtime.onActionResult(record, event.payload), true); });
-    const tool = spec.directAction ? { kind: 'action', actionType: 'navigate_to', arguments: { x: 2, y: 64, z: 1, tolerance: 1, sprint: true, timeoutMs: 30000 } } : { kind: 'run_program', source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1);', timeoutMs: 30000, observationIntervalMs: 5000 };
+    const tool = { kind: 'action', actionType: 'navigate_to', arguments: { x: 2, y: 64, z: 1, tolerance: 1, sprint: true, timeoutMs: 30000 } };
     const running = runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 'turn', callId: 'call', tool }, record);
     for (let i = 0; i < 20 && !f.socket.writes.some(message => message.type === 'action_command'); i++) await new Promise(setImmediate);
     const command = f.socket.writes.find(message => message.type === 'action_command');
-    assert.ok(command, 'default native executor must dispatch the authored wait');
+    assert.ok(command, 'default native executor must dispatch the action');
     const terminal = { traceId: command.payload.traceId, goalRevision: 1, actionId: command.payload.actionId, commandId: command.payload.actionId, actionType: command.payload.actionType, state: 'SUCCEEDED', reasonCode: 'DONE', message: '', elapsedMs: 1, observedAtEpochMs: 125 };
     const frames = {
       before: envelope('observation', 'before', receiptObservation(2)),
@@ -162,12 +127,10 @@ async function receiptCase(spec) {
     for (const chunk of spec.chunks) f.emit(chunk.map(key => frames[key]));
     const outcome = await running;
     assert.deepEqual(f.errors, []);
-    if (spec.directAction) {
-      assert.equal(outcome.state, 'SUCCEEDED');
-      assert.equal(outcome.postAction.freshness.fresh, true);
-      assert.equal(outcome.postAction.eventSequence, spec.expectedSamples.length ? spec.expectedSamples[0] + 1 : 3);
-      assert.equal(outcome.postAction.observation.player.x, 2);
-    } else assert.equal(outcome.reasonCode, 'PROGRAM_EXHAUSTED');
+    assert.equal(outcome.state, 'SUCCEEDED');
+    assert.equal(outcome.postAction.freshness.fresh, true);
+    assert.equal(outcome.postAction.eventSequence, spec.expectedSamples.length ? spec.expectedSamples[0] + 1 : Number(spec.expectedOrder.at(-1).split(':')[1]));
+    assert.equal(outcome.postAction.observation.player.x, 2);
     assert.deepEqual(order, spec.expectedOrder);
     assert.deepEqual(samples, spec.expectedSamples);
     return { name: spec.name, chunks: spec.chunks, order, explicitSampleRequests: samples, outcome: outcome.reasonCode, protocolErrors: f.errors };
@@ -189,7 +152,6 @@ const specs = [
 ];
 
 for (const spec of specs) test(`receipt: ${spec.name}`, () => receiptCase(spec));
-for (const spec of [specs[1], specs[5]]) test(`postAction: ${spec.name}`, () => receiptCase({ ...spec, directAction: true }));
 
 function deliveredFrames(frames) {
   const f = fixture();

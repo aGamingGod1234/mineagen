@@ -55,8 +55,6 @@ test('contract: task memory Unicode entry and query boundaries agree through the
 });
 
 test('contract: Unicode character acceptance leaves source parameter and aggregate plan UTF8 byte caps intact', () => {
-	assert.throws(() => normalizeMinecraftToolCall('runProgram', { source: `//${emoji.repeat(16_384)}` }), invalid);
-	assert.throws(() => normalizeMinecraftToolCall('runProgram', { source: 'program.onUnhandledAttention("pause_and_notify");', parameters: { text: emoji.repeat(1024) } }), invalid);
 	const plan = { steps: Array.from({ length: 16 }, (_, index) => step({ id: `step${index}` })) };
 	assert.ok(Buffer.byteLength(JSON.stringify(plan), 'utf8') > 12_288);
 	assert.throws(() => validateTaskPlan(plan), /12 KiB/);

@@ -85,12 +85,11 @@ test('pick_up_item with a name says it needs a seen item stableId', () => {
 test('closed-set arguments name the accepted values and the rejected one', () => {
 	const cases = [
 		['observe', { view: 'diff' }, 'diff', ['full', 'changes']],
-		['capabilities', { section: 'everything' }, 'everything', ['all', 'program', 'control', 'strategy', 'howto']],
+		['capabilities', { section: 'everything' }, 'everything', ['all', 'control', 'strategy', 'howto']],
 		['inspect', { section: 'mobs' }, 'mobs', ['observation', 'entities', 'hud']],
 		['taskMemory', { operation: 'query', query: { kind: 'notes' } }, 'notes', ['place', 'route', 'trail']],
 		['queryMemory', { kind: 'places' }, 'places', ['notes', 'receipts', 'unresolved']],
 		['say', { message: 'hi', audience: 'team' }, 'team', ['public', 'direct', 'proximity']],
-		['respondProgram', { programId: 'p', goalRevision: 1, decisionId: 'd', directive: 'skip' }, 'skip', ['continue', 'pause', 'replace', 'finish']],
 	];
 	for (const [tool, args, asked, accepted] of cases) {
 		const { message } = rejection(tool, args);

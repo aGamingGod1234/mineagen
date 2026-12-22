@@ -316,30 +316,3 @@ class NativeLifecycleClock {
 }
 
 export { testPollTimeout, bodyTurn, createDynamicCoordinator, FakeBridge, DeferredCompletionBridge, GatedActionCancelBridge, GatedAgentReadyBridge, ThrowingPlanningRegistry, FakeProvider, FakePlanner, RecordingGoalSupervisor, record, factToWireObservation, DEATH, pickProfile, immutableGoalSpec, eventually, ManualTimerQueue, start, realPlannerProvider, NativeLifecycleClock, resolveNativeSteerInput };
-
-/** A real coordinator/provider turn held open after installing a guard, with no body program yet running. */
-export async function guardThinkingFixture(source) {
-	const registry = new AgentRegistry(), planner = new FakePlanner(registry), timers = new ManualTimerQueue();
-	let releaseModel, thinking = false, installed;
-	const gate = new Promise(resolve => { releaseModel = resolve; });
-	const steers = [];
-	planner.steerNativeTurn = async request => { await resolveNativeSteerInput(request); steers.push(request); };
-	planner.requestNativeTurn = async request => {
-		planner.requests.push(request);
-		if (planner.requests.length === 1) {
-			installed = await request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision, turnId: 'thinking', callId: 'install-guard',
-				tool: { kind: 'standing_order', id: 'defense', guard: true, when: 'player.state().threat !== null', source, maxActions: 8, timeoutMs: 15000 } });
-			thinking = true;
-			await gate;
-			thinking = false;
-		}
-		return { status: 'completed', toolCalls: 1 };
-	};
-	const run = await start({ registry, planner, goalSchedule: timers.schedule, cancelGoalSchedule: timers.cancel,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
-	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Travel safely.' } });
-	const raw = factToWireObservation({ player: { health: 20 } }, 1, 1, false, 1000);
-	run.bridge.emit('observation', { agentId: 'agent-a', payload: raw });
-	await eventually(() => thinking);
-	return { ...run, steers, installed, raw, releaseModel, isThinking: () => thinking };
-}

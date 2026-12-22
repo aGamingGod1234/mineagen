@@ -952,7 +952,7 @@ test('accepted completion interrupts the old turn and fences its subsequent call
  } finally { release(); await run.coordinator.stop(); }
 });
 
-test('a background native routine continues during delayed reconsideration and stops with the goal', async () => {
+test('a background action continues during delayed reconsideration and stops with the goal', async () => {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
 	let handle, returned = false, releaseDecision;
@@ -962,8 +962,7 @@ test('a background native routine continues during delayed reconsideration and s
 		if (planner.requests.length === 2) await delayedDecision;
 		if (!handle) {
 			handle = await request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision,
-				turnId: 'background-turn', callId: 'background-call', tool: { kind: 'run_program', background: true,
-					source: 'program.onUnhandledAttention("continue_and_notify", {survival:"continue_and_notify"}); await player.wait(1); await player.wait(2); await player.wait(3);' } });
+				turnId: 'background-turn', callId: 'background-call', tool: { kind: 'start_action', actionType: 'wait', arguments: { durationMs: 10000 } } });
 		}
 		returned = true;
 		return { status: 'completed', toolCalls: 1 };
@@ -972,174 +971,21 @@ test('a background native routine continues during delayed reconsideration and s
 		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	const commands = () => run.bridge.sent.filter(message => message.type === 'action_command');
 	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait in a routine.' } });
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
 		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1,
 			observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
 		await eventually(() => returned && commands().length === 1);
 		assert.equal(handle.state, 'RUNNING');
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { ...run.bridge.latestObservations.get('agent-a'), eventSequence: 2, attention: true, changedFacts: [] } });
-		run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: commands()[0].payload.actionId, state: 'SUCCEEDED', reasonCode: 'DONE', eventSequence: 2 } });
-		await eventually(() => commands().length === 2);
-		assert.equal(commands()[1].payload.arguments.durationMs, 2);
-		assert.equal(commands()[1].payload.provenance.programId, handle.programId);
 		const previous = run.bridge.latestObservations.get('agent-a');
 		run.bridge.emit('observation', { agentId: 'agent-a', payload: { ...previous, eventSequence: run.bridge.latestSequences.get('agent-a') + 1,
 			player: { ...previous.player, health: 18 }, attention: true, changedFacts: ['player.health'] } });
 		await eventually(() => planner.requests.length === 2);
-		assert.match(planner.requests[1].input, /program_attention/);
-		assert.match(planner.requests[1].input, /"decisionId":/);
-		run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: commands()[1].payload.actionId, state: 'SUCCEEDED', reasonCode: 'DONE', eventSequence: run.bridge.latestSequences.get('agent-a') + 1 } });
-		await eventually(() => commands().length === 3);
-		assert.equal(commands()[2].payload.arguments.durationMs, 3, 'body progresses while the second model turn is unresolved');
+		assert.equal(run.bridge.sent.some(message => message.type === 'action_cancel'), false, 'the body goes on while the second model turn is unresolved');
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'stop', goalRevision: 2 } });
-		await eventually(() => run.bridge.sent.some(message => message.type === 'action_cancel' && message.payload.actionId === commands()[2].payload.actionId));
-		run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: commands()[2].payload.actionId, state: 'SUCCEEDED', reasonCode: 'LATE_RESULT', eventSequence: run.bridge.latestSequences.get('agent-a') + 1 } });
+		await eventually(() => run.bridge.sent.some(message => message.type === 'action_cancel' && message.payload.actionId === commands()[0].payload.actionId));
+		run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: commands()[0].payload.actionId, state: 'SUCCEEDED', reasonCode: 'LATE_RESULT', eventSequence: run.bridge.latestSequences.get('agent-a') + 1 } });
 		releaseDecision();
 		await new Promise(resolve => setImmediate(resolve));
-		assert.equal(commands().length, 3, 'late model completion and receipts cannot restart the stopped routine');
+		assert.equal(commands().length, 1, 'late model completion and receipts cannot restart the stopped action');
 	} finally { releaseDecision(); await run.coordinator.stop(); }
-});
-
-test('native coordinator keeps chosen cave legs moving until authored missing-geometry reassessment', async () => {
-	const registry = new AgentRegistry(), planner = new FakePlanner(registry);
-	let handle, releaseDecision;
-	const decisionGate = new Promise(resolve => { releaseDecision = resolve; });
-	planner.requestNativeTurn = async request => {
-		planner.requests.push(request);
-		if (planner.requests.length > 1) await decisionGate;
-		else handle = await request.executeTool({ agentId:request.agentId, goalRevision:request.goalRevision, turnId:'cave-route', callId:'chosen-legs', tool:{kind:'run_program',background:true,
-			source:`program.onUnhandledAttention("pause_and_notify", {reassessWhen:() => world.blocks({x:6,y:63,z:2,blockId:"minecraft:stone"}).length !== 1 || world.entities().length > 0});
-				for (const leg of program.parameters().legs) {
-					const moved = await player.navigateTo({x:leg.x,y:leg.y,z:leg.z,tolerance:0.4,sprint:false,timeoutMs:5000});
-					if (!moved.succeeded) program.checkpoint(moved.reason);
-				}`,
-			parameters:{legs:[{x:3,y:64,z:0},{x:6,y:64,z:2},{x:8,y:65,z:2}]},timeoutMs:30000,
-		} });
-		return {status:'completed',toolCalls:1};
-	};
-	const run = await start({registry,planner,goalSupervisor:new RecordingGoalSupervisor(),config:{bridge:{port:25570,secret:'s'.repeat(32)},codex:{controlProtocol:'native_tools'}}});
-	const commands = () => run.bridge.sent.filter(message => message.type === 'action_command');
-	const push = (changes) => {
-		const previous = run.bridge.latestObservations.get('agent-a');
-		run.bridge.emit('observation',{agentId:'agent-a',payload:{...previous,eventSequence:run.bridge.latestSequences.get('agent-a')+1,attention:true,changedFacts:['position','blocks'],...changes}});
-	};
-	try {
-		run.bridge.emit('goal_control',{agentId:'agent-a',payload:{operation:'start',goalRevision:1,goal:'Traverse the observed cave route.'}});
-		run.bridge.emit('observation',{agentId:'agent-a',payload:{goalRevision:1,eventSequence:1,observation:{player:{x:0,y:64,z:0,health:20},items:[],entities:[],blocks:[{blockId:'minecraft:stone',x:6,y:63,z:2}],inventory:{items:[],tagCounts:{}}}}});
-		await eventually(() => handle && commands().length === 1);
-		for (const x of [1,2]) { push({position:{x,y:64,z:0}}); await new Promise(resolve => setImmediate(resolve)); }
-		assert.equal(planner.requests.length,1,'fresh known-route progress does not request another model turn');
-		assert.equal(run.bridge.sent.some(message => message.type === 'action_cancel'),false);
-		run.bridge.emit('action_result',{agentId:'agent-a',payload:{goalRevision:1,actionId:commands()[0].payload.actionId,state:'SUCCEEDED',reasonCode:'DESTINATION_REACHED',eventSequence:run.bridge.latestSequences.get('agent-a')+1}});
-		await eventually(() => commands().length === 2);
-		assert.deepEqual(commands().map(message => message.payload.arguments.x),[3,6]);
-		assert.equal(commands()[1].payload.provenance.programId,handle.programId);
-		assert.ok(run.bridge.sent.filter(message => message.type === 'inspection_request').every(message => message.payload.query.section === 'observation'),'continuation samples facts without reading broad block pages');
-		push({blocks:[]});
-		await eventually(() => planner.requests.length === 2 && run.bridge.sent.some(message => message.type === 'action_cancel' && message.payload.actionId === commands()[1].payload.actionId));
-		assert.match(planner.requests[1].input,/program_attention/);
-		run.bridge.emit('action_result',{agentId:'agent-a',payload:{goalRevision:1,actionId:commands()[1].payload.actionId,state:'CANCELLED',reasonCode:'INPUT_RELEASED',eventSequence:run.bridge.latestSequences.get('agent-a')+1}});
-		await new Promise(resolve => setImmediate(resolve));
-		assert.equal(commands().length,2,'the next leg waits for the sole main agent after missing geometry');
-	} finally {releaseDecision();await run.coordinator.stop();}
-});
-
-test('measured planning lead steers the same native turn once while its routine keeps executing', async () => {
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	const steers = [];
-	let handle, releaseTurn;
-	const thinking = new Promise(resolve => { releaseTurn = resolve; });
-	planner.getNativeDecisionTiming = () => ({ count: 4, p50Ms: 4000, p95Ms: 5000 });
-	planner.steerNativeTurn = async request => { await resolveNativeSteerInput(request); steers.push(request); };
-	planner.requestNativeTurn = async request => {
-		planner.requests.push(request);
-		handle = await request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision,
-			turnId: 'prepare-turn', callId: 'prepare-call', tool: { kind: 'run_program', background: true,
-				timeoutMs: 6000, expectedDurationMs: 5100, source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1); await player.wait(2);' } });
-		await thinking;
-		return { status: 'completed', toolCalls: 1 };
-	};
-	const run = await start({ registry, planner, goalSupervisor: new RecordingGoalSupervisor(),
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
-	const commands = () => run.bridge.sent.filter(message => message.type === 'action_command');
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Keep working while preparing.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1,
-			observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => handle && commands().length === 1);
-		// Allow the measured five-second response to fit before the expected end.
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		await eventually(() => steers.length === 1);
-		assert.match(steers[0].input, /program_planning_due/);
-		assert.match(steers[0].input, /"planningLeadMs":5000/);
-		assert.match(steers[0].input, /"deadlineEpochMs":/);
-		assert.equal(planner.requests.length, 1, 'preparation must use the existing selected-model turn');
-		assert.equal(run.bridge.sent.some(message => message.type === 'action_cancel'), false);
-		run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: commands()[0].payload.actionId,
-			state: 'SUCCEEDED', reasonCode: 'DONE', eventSequence: 2 } });
-		await eventually(() => commands().length === 2);
-		assert.equal(commands()[1].payload.arguments.durationMs, 2);
-		assert.equal(steers.length, 1, 'ordinary progress must not repeat the preparation reminder');
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'stop', goalRevision: 2 } });
-		await eventually(() => run.bridge.sent.some(message => message.type === 'action_cancel'));
-		releaseTurn();
-		await new Promise(resolve => setImmediate(resolve));
-		assert.equal(commands().length, 2);
-	} finally { releaseTurn(); await run.coordinator.stop(); }
-});
-
-test('a slow planning advisory does not block urgent steering or consume conversation', async () => {
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	const steers = [];
-	let releasePreparation;
-	const preparationGate = new Promise((resolve) => { releasePreparation = resolve; });
-	let handle, releaseTurn;
-	const turnGate = new Promise((resolve) => { releaseTurn = resolve; });
-	planner.getNativeDecisionTiming = () => ({ count: 4, p50Ms: 4000, p95Ms: 5000 });
-	planner.steerNativeTurn = async (request) => {
-		await resolveNativeSteerInput(request);
-		steers.push(request);
-		if (steers.length === 1) await preparationGate;
-	};
-	planner.requestNativeTurn = async (request) => {
-		planner.requests.push(request);
-		handle = await request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision,
-			turnId: 'prepare-turn', callId: 'prepare-call', tool: { kind: 'run_program', background: true,
-				timeoutMs: 6000, expectedDurationMs: 5100, source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1); await player.wait(2);' } });
-		await turnGate;
-		return { status: 'completed', toolCalls: 1 };
-	};
-	const run = await start({ registry, planner, goalSupervisor: new RecordingGoalSupervisor(),
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
-	const commands = () => run.bridge.sent.filter((message) => message.type === 'action_command');
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Keep working while preparing.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1,
-			observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => handle && commands().length === 1);
-		await new Promise((resolve) => setTimeout(resolve, 0));
-		await eventually(() => steers.length === 1 && typeof steers[0].input === 'string');
-		const advisory = JSON.parse(steers[0].input.split('\n').at(-1));
-		assert.deepEqual(advisory.conversation.entries, [], 'advisory must not consume unread conversation');
-
-		run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: {
-			sequence: 1, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
-			text: 'Please answer while the routine continues.', goalRevision: 1, observedAtEpochMs: 1_787_184_000_001,
-		} });
-		await eventually(() => steers.length === 2 && typeof steers[1].input === 'string');
-		const urgent = JSON.parse(steers[1].input.split('\n').at(-1));
-		assert.deepEqual(urgent.conversation.entries.map(({ sequence }) => sequence), [1]);
-		assert.equal(planner.requests.length, 1, 'urgent steering stays on the existing model turn');
-		assert.equal(run.bridge.sent.some((message) => message.type === 'action_cancel'), false, 'advisory must not cancel the body');
-
-		releasePreparation();
-		releaseTurn();
-		await new Promise((resolve) => setImmediate(resolve));
-	} finally {
-		releasePreparation();
-		releaseTurn();
-		await run.coordinator.stop();
-	}
 });

@@ -35,7 +35,7 @@ test('the Nether access options and recorded lava or portal leads reach the prod
 
 test('probe mode continues only through reads, setup and notes', async () => {
  const { probeCall, PROBE_RESULT } = await import('../src/decision-eval/runner.mjs');
- assert.equal(probeCall({ kind: 'capabilities', section: 'program' }), true);
+ assert.equal(probeCall({ kind: 'capabilities', section: 'control' }), true);
  assert.equal(probeCall({ kind: 'reflexes', reflexes: [] }), true);
  assert.equal(probeCall({ kind: 'action', actionType: 'select_tool' }), true);
  assert.equal(probeCall({ kind: 'sequence', actions: [{ actionType: 'select_tool' }, { actionType: 'look_at' }] }), true);

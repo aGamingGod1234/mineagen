@@ -109,7 +109,7 @@ The release gate (`scripts/verify-distribution-fabric-boot.ps1`) starts a tempor
 
 The selected model calls native Minecraft tools. The coordinator implements compound operations such as `obtain` and `find`; Java controllers execute movement, combat, crafting and other body actions. Reflexes run before the action executor and can hold the body for immediate responses. The route line suggests a next step without starting it.
 
-ArenaScript provides a validated interpreter for model-authored programs. Its action surface and limits are defined by the coordinator protocol. Read [the control reference](coordinator/config/minecraft-agent/.codex/skills/minecraft-control/references/control-reference.md) for the model-facing contract.
+The action surface and limits are defined by the coordinator protocol. Read [the control reference](coordinator/config/minecraft-agent/.codex/skills/minecraft-control/references/control-reference.md) for the model-facing contract.
 
 ## Detailed behaviour reference
 

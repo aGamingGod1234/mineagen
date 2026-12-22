@@ -1,4 +1,4 @@
-export const NEW_CONTEXT_EVENT_INSTRUCTION = 'Live Minecraft event. New task context: read now and situation first; done steps need no work. Start from a next step that fits your dimension and gear, using fresh facts; answer pending program decisions.';
+export const NEW_CONTEXT_EVENT_INSTRUCTION = 'Live Minecraft event. New task context: read now and situation first; done steps need no work. Start from a next step that fits your dimension and gear, using fresh facts.';
 
 export const ROUTINE_NEW_CONTEXT_EVENT_INSTRUCTION = NEW_CONTEXT_EVENT_INSTRUCTION.replace('Live Minecraft event. ', '');
 

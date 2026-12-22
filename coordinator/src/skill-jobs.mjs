@@ -28,7 +28,7 @@ export const JOB_NIGHT_EVENT = 'skill_job_night';
 export const JOB_STOPPED_CODE = 'JOB_STOPPED';
 const JOB_KINDS = new Set(['obtain', 'find']);
 // Calls that never move the body: they pass while a job runs.
-const READ_KINDS = new Set(['observe', 'inspect', 'capabilities', 'action_status', 'program_status', 'task_plan', 'notebook', 'query_memory', 'task_memory', 'reflexes']);
+const READ_KINDS = new Set(['observe', 'inspect', 'capabilities', 'action_status', 'task_plan', 'notebook', 'query_memory', 'task_memory', 'reflexes']);
 // Orders that take the body for themselves: the job is stopped first, then they run as asked.
 const STOP_ACTIONS = new Set(['fight_target', 'fight_until', 'use_ranged', 'flee_from', 'escape']);
 const STOP_KINDS = new Set(['action', 'start_action']);
@@ -66,7 +66,7 @@ export function mobSteer(request) {
 	const events = [top, ...(Array.isArray(top?.mergedEvents) ? top.mergedEvents : [])].filter((event) => event !== null && typeof event === 'object');
 	if (events.length === 0) return !PLACE_TRIGGERS.has(request?.trigger);
 	return events.every((event) => {
-		const trigger = event.event === 'program_attention' ? event.status?.decision?.trigger ?? event.trigger : event.trigger ?? (event === top ? request?.trigger : undefined);
+		const trigger = event.trigger ?? (event === top ? request?.trigger : undefined);
 		if (PLACE_TRIGGERS.has(trigger)) return false;
 		const player = (event.observation ?? (event === top ? request?.observation : null))?.player ?? {};
 		return trigger !== 'damage' || typeof player.lastAttacker?.type === 'string' && player.inLava !== true && player.onFire !== true && !placeHurt(player);
@@ -154,7 +154,7 @@ export class SkillJobs {
 		if (tool.kind === 'action_status' && tool.actionId === job.jobId) return { result: { state: 'RUNNING', jobId: job.jobId, verb: job.verb, target: job.target } };
 		if (tool.kind === 'cancel_action') {
 			const leg = this.#deps.action(record.agentId);
-			if (tool.actionId === job.jobId || (leg !== undefined && tool.actionId === leg.actionId && leg.engineActionId === undefined)) {
+			if (tool.actionId === job.jobId || (leg !== undefined && tool.actionId === leg.actionId)) {
 				return this.#stop(job, 'model').then((stopped) => ({ result: { state: 'CANCELLED', reasonCode: 'JOB_CANCELLED', jobId: job.jobId, job: stopped } }));
 			}
 		}
@@ -196,7 +196,7 @@ export class SkillJobs {
 		const leg = this.#deps.action(agentId);
 		this.#deps.interrupt(agentId, { forkStop: { reasonCode: JOB_STOPPED_CODE, message: `stopped by ${by}` } });
 		// The leg in flight is ended too: the order replaces it.
-		if (leg !== undefined && leg.engineActionId === undefined && leg.goalRevision === job.goalRevision) {
+		if (leg !== undefined && leg.goalRevision === job.goalRevision) {
 			try { await this.#deps.cancel(job.record, leg.actionId, by === 'model' ? 'model' : null); } catch { /* it ended on its own */ }
 		}
 		let timer = null;

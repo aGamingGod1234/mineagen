@@ -600,18 +600,8 @@ export class ReflexBook {
 	firing(agentId) { return this.#agents.get(agentId)?.status?.firing != null; }
 
 	/**
-	 * Whether the firing now is the default defend rule: it holds the body only until the model's command arrives,
-	 * so a standing order (a command the model wrote ahead) takes the body from it as a direct command does.
-	 */
-	firingStandsIn(agentId) {
-		const agent = this.#agents.get(agentId);
-		const id = agent?.status?.firing?.id;
-		return id != null && agent.defaults.has(id) && agent.rules.get(id)?.do.type === 'defend';
-	}
-
-	/**
 	 * The id of a firing `stop` rule not handled yet (returned once per firing), else null. The coordinator then cancels
-	 * the running program or action; the mod holds the body still meanwhile.
+	 * the running action; the mod holds the body still meanwhile.
 	 */
 	stopFiring(agentId) {
 		const agent = this.#agents.get(agentId);
@@ -711,7 +701,7 @@ export class ReflexBook {
 		return kept.filter(p => p.dimension === dimension).map(({ x, y, z }) => ({ x, y, z }));
 	}
 
-	/** The rules as programs and the model read them: installed definitions joined with the mod's live state. */
+	/** The rules as the model reads them: installed definitions joined with the mod's live state. */
 	list(agentId) {
 		const agent = this.#agents.get(agentId);
 		if (agent === undefined) return [];

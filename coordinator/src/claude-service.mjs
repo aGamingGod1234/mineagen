@@ -1,6 +1,5 @@
 import { redactCredentialText } from './provider-key-redaction.mjs';
 import { toolErrorResult } from './failure-schema.mjs';
-import { arenaScriptDiagnosticFields, arenaScriptDiagnosticSummary } from './arena-script/errors.mjs';
 import { createHash } from 'node:crypto';
 import { closeSync, existsSync, openSync, rmSync, writeFileSync } from 'node:fs';
 import { chmod, lstat, mkdir, rm, writeFile } from 'node:fs/promises';
@@ -14,14 +13,13 @@ import { HandoffBudget } from './handoff-budget.mjs';
 import { goalSpecInstructions, nativeInstructions, nativeRecoveryInstructions, nativeToolSchedulingClass, isNativeBodyTool, presentNativeToolResult } from './codex-service.mjs';
 import { NativeCallLog } from './native-call-log.mjs';
 import { ModelObservationViews, decodeModelFacts, encodeModelFacts, encodeNativeEventInput } from './model-fact-encoding.mjs';
-import { NATIVE_AGENT_INSTRUCTIONS, normalizeMinecraftToolCall, presentedTool, programToolsOffered, toolResultContent } from './native-minecraft-tools.mjs';
+import { NATIVE_AGENT_INSTRUCTIONS, normalizeMinecraftToolCall, presentedTool, toolResultContent } from './native-minecraft-tools.mjs';
 import { DIRECTLY_SPAWNABLE_WINDOWS_EXTENSIONS, createProviderChildEnvironment, environmentValue, findExecutableOnPath, findNpmEntrypointBesideShim } from './provider-environment.mjs';
 import { createExecutionSettings } from './provider-identity.mjs';
 import { createSessionMetadata, profileFingerprint } from './provider-session.mjs';
 import { preparePrivateArtifact } from './private-artifact-permissions.mjs';
 import { recordProviderTurn } from './provider-turn-recorder.mjs';
 import { estimateTokenCostUsd } from './call-cost.mjs';
-import { MAX_PROGRAM_TIMEOUT_MS } from './arena-script/limits.mjs';
 import { DEFAULT_NATIVE_TURN_BUDGET_MS } from './agent-planner.mjs';
 import { MAX_DURATION_MS } from './constants.mjs';
 import { MAX_FIND_TIMEOUT_MS } from './find-search.mjs';
@@ -48,7 +46,7 @@ const DEFAULT_STDERR_LIMIT_BYTES = 64 * 1_024;
 const MAX_PUBLIC_AGENT_MESSAGE_CHARS = 1_280;
 // Claude Code cuts any MCP call that runs past MCP_TOOL_TIMEOUT and tells the model it failed while the body is still working, so the CLI's limit sits a margin above every deadline one call can have.
 const MCP_TOOL_TIMEOUT_MARGIN_MS = 60_000;
-export const CLAUDE_MCP_TOOL_TIMEOUT_MS = Math.max(DEFAULT_NATIVE_TURN_BUDGET_MS, OBTAIN_MAX_TIMEOUT_MS, MAX_DURATION_MS, MAX_PROGRAM_TIMEOUT_MS,
+export const CLAUDE_MCP_TOOL_TIMEOUT_MS = Math.max(DEFAULT_NATIVE_TURN_BUDGET_MS, OBTAIN_MAX_TIMEOUT_MS, MAX_DURATION_MS,
 	MAX_FIND_TIMEOUT_MS) + MCP_TOOL_TIMEOUT_MARGIN_MS;
 // A replacement must earn its write cost through paid context reads.
 const MIN_TURNS_BETWEEN_ROTATIONS = 3;
@@ -413,7 +411,6 @@ class ClaudeAgent {
 	#recentTools = new ToolDigests(CARRY_OVER_TOOL_CALLS);
 	#failureCarryOver = new FailureCarryOver();
 	#recentConversation = [];
-	#lastProgram = null;
 	#lastAgentText = null;
 	#routeEpochSequence = 0;
 	#handoffPending = null;
@@ -1165,7 +1162,7 @@ ${encoded}`);
 		active.modelSawInput = true;
 		let schedulingClass = 'ordered', admittedTool;
 		try { admittedTool = normalizeMinecraftToolCall(name, args); schedulingClass = nativeToolSchedulingClass(admittedTool); } catch { /* rejected below, in order */ }
-		// Exact control handles (cancel, program responses) must not wait behind the work they interrupt.
+		// Exact control handles (cancel) must not wait behind the work they interrupt.
 		const bypass = schedulingClass === 'control';
 		// Identifies this control call so a handoff it starts never waits on itself.
 		const controlToken = bypass ? {} : null;
@@ -1203,11 +1200,10 @@ ${encoded}`);
 				}); } finally { active.toolExecutions -= 1; }
 				if (controlToken?.detached !== true) {
 					this.#rememberTool(name, args, result, active.toolDigests);
-					this.#noteProgram(result);
 				}
 			} catch (error) {
-				if (tool === undefined || error?.diagnostics !== undefined) providerEvent(active.onVerbose, 'native_tool_rejected', { toolName: name, reason: String(error?.message ?? error).slice(0, 512), ...arenaScriptDiagnosticSummary(error) });
-				result = toolErrorResult(error, arenaScriptDiagnosticFields(error));
+				if (tool === undefined) providerEvent(active.onVerbose, 'native_tool_rejected', { toolName: name, reason: String(error?.message ?? error).slice(0, 512) });
+				result = toolErrorResult(error);
 				if (controlToken?.detached !== true) this.#rememberTool(name, args, result, active.toolDigests);
 				toolFailed = true;
 			} finally { releaseSilence(); }
@@ -1473,11 +1469,10 @@ ${encoded}`);
 		return [
 			midTurn
 				? `${reason}: an active tool turn resumes below. Use the completed tool result once, then continue the current goal with the latest event facts.`
-				: `${reason}: earlier turns are not shown. The event restates goal, intent (now), task memory and facts; read taskPlan${programToolsOffered() ? ', programStatus' : ''} or memory for more.`,
+				: `${reason}: earlier turns are not shown. The event restates goal, intent (now), task memory and facts; read taskPlan or memory for more.`,
 			...(lines.length === 0 ? [] : ['Your most recent tool calls (oldest first):', ...lines]),
 			...(this.#recentConversation.length === 0 ? [] : ['Recent conversation already delivered to you (oldest first):', ...this.#recentConversation.map((entry) => `- ${entry}`)]),
 			...this.#failureCarryOver.lines(visible),
-			...(this.#lastProgram === null ? [] : [`Last known program (verify with programStatus): ${JSON.stringify(this.#lastProgram)}`]),
 			...(this.#lastAgentText === null ? [] : [`Your last note: ${JSON.stringify(this.#lastAgentText)}`]),
 		].join('\n');
 	}
@@ -1499,18 +1494,6 @@ ${encoded}`);
 			this.#recentConversation.push(`${truncate(String(speaker), 48)}: ${truncate(entry.text, 200)}`);
 		}
 		if (this.#recentConversation.length > CARRY_OVER_CONVERSATION) this.#recentConversation.splice(0, this.#recentConversation.length - CARRY_OVER_CONVERSATION);
-		if (value?.program !== null && typeof value?.program === 'object') this.#noteProgram(value.program);
-	}
-
-	#noteProgram(value) {
-		if (value === null || typeof value !== 'object' || typeof value.programId !== 'string') return;
-		const decision = value.decision ?? value.status?.decision;
-		this.#lastProgram = {
-			programId: value.programId,
-			...(typeof value.state === 'string' ? { state: value.state } : {}),
-			...(typeof value.engineState === 'string' ? { engineState: value.engineState } : {}),
-			...(typeof decision?.decisionId === 'string' ? { pendingDecisionId: decision.decisionId, trigger: decision.trigger } : {}),
-		};
 	}
 
 	#rememberTool(name, args, result, digests) {

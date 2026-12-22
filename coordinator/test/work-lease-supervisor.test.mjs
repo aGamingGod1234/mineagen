@@ -214,16 +214,16 @@ test('recovery lease identity fences stale session epochs and exact-profile muta
 });
 
 
-test('program handoff transfers the bounded lease before releasing predecessor ownership', async () => {
+test('an action that starts before the previous one ends transfers the bounded lease before releasing predecessor ownership', async () => {
  const { clock, observations, expirations, supervisor } = fixture();
  supervisor.activate(key);
- const predecessor = supervisor.acquire(key, 'program', { timeoutMs: 10000 });
+ const predecessor = supervisor.acquire(key, 'action', { timeoutMs: 10000 });
  clock.advance(5000);
  await clock.runDue();
  assert.equal(observations.length, 0);
- const successor = supervisor.acquire(key, 'program', { timeoutMs: 10000 });
+ const successor = supervisor.acquire(key, 'action', { timeoutMs: 10000 });
  supervisor.release(predecessor);
- assert.deepEqual(supervisor.snapshot(key).leases.map(lease => lease.kind), ['program']);
+ assert.deepEqual(supervisor.snapshot(key).leases.map(lease => lease.kind), ['action']);
  clock.advance(5001);
  supervisor.observed(key);
  await clock.runDue();
@@ -232,7 +232,7 @@ test('program handoff transfers the bounded lease before releasing predecessor o
  await clock.runDue();
  assert.equal(expirations.length, 1);
  assert.equal(expirations[0].lease.operationId, successor.operationId);
- assert.equal(observations[0].reason, 'program_lease_expired');
+ assert.equal(observations[0].reason, 'action_lease_expired');
 });
 
 test('a paused Minecraft server holds every work deadline and the stuck check, then shifts them by the pause', async () => {

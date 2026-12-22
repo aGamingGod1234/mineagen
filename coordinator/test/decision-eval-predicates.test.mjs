@@ -104,7 +104,7 @@ test('targetsEntity resolves targetId through observed entities; usesItem covers
 	assert.ok(holds({ waits: true }, [{ name: 'wait', args: { durationMs: 1000 } }]));
 	assert.ok(holds({ noBodyAction: true }, [{ name: 'observe', args: {} }]));
 	assert.ok(holds({ noBodyAction: true }, [{ name: 'say', args: { message: 'hi' } }]));
-	assert.ok(holds({ bodyAction: true }, [{ name: 'runProgram', args: { source: 'x' } }]));
+	assert.ok(holds({ bodyAction: true }, [{ name: 'startAction', args: { actionType: 'move_to', arguments: { x: 1, y: 64, z: 1, timeoutMs: 1000 } } }]));
 });
 
 test('targetsEntity resolves ids the model read in earlier observations or canned replies, and type selectors', () => {

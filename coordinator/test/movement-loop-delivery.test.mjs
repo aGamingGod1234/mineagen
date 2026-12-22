@@ -56,7 +56,7 @@ test('loop metadata preserves the underlying wake at every compaction boundary',
 	}
 });
 
-for (const route of ['advisory', 'rejected_advisory', 'genuine_advisory', 'genuine_rejected_advisory', 'conversation', 'stale_observation', 'genuine_stale_observation']) {
+for (const route of ['conversation', 'stale_observation', 'genuine_stale_observation']) {
 	test(`progress loops wait for observation validation through ${route}`, async t => {
 		t.mock.timers.enable({ apis: ['setTimeout'] });
 		const genuine = route.startsWith('genuine_');
@@ -68,22 +68,15 @@ for (const route of ['advisory', 'rejected_advisory', 'genuine_advisory', 'genui
 		let handle;
 		let release;
 		const gate = new Promise(resolve => { release = resolve; });
-		planner.getNativeDecisionTiming = () => ({ count: 4, p50Ms: 500, p95Ms: 999 });
 		planner.requestNativeTurn = async request => {
 			planner.requests.push(request);
-			handle = await request.executeTool({ agentId: 'agent-a', goalRevision: 1, turnId: 'walking', callId: 'program', tool: {
-				kind: 'run_program', background: true, timeoutMs: 30_000, expectedDurationMs: 1_100, maxActions: 2,
-				source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1); await player.wait(2);',
-			} });
+			handle = await request.executeTool({ agentId: 'agent-a', goalRevision: 1, turnId: 'walking', callId: 'walk', tool: { kind: 'start_action', actionType: 'wait', arguments: { durationMs: 10000 } } });
 			await gate;
 			return { status: 'completed', toolCalls: 1 };
 		};
 		planner.steerNativeTurn = async request => {
 			const payload = payloadOf(await resolveNativeSteerInput(request));
 			attempted.push(payload);
-			if (route.includes('rejected_advisory') && payload.event === 'program_planning_due') {
-				throw Object.assign(new Error('Rejected test advisory'), { code: 'TEST_ADVISORY_REJECTED' });
-			}
 			accepted.push(payload);
 			return { turnId: 'walking' };
 		};
@@ -115,10 +108,10 @@ for (const route of ['advisory', 'rejected_advisory', 'genuine_advisory', 'genui
 			await flush();
 			if (stale) {
 				await observe(6_970, 1.5);
-			} else if (route === 'conversation') {
+			} else {
 				run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: { sequence: 1, kind: 'player_message', sourceId: 'player-a',
 					recipientId: 'agent-a', scope: 'direct', text: 'Where are you?', goalRevision: 1, observedAtEpochMs: 6_990 } });
-			} else t.mock.timers.tick(101);
+			}
 			await flush();
 			if (!stale) await eventually(() => attempted.length > 0);
 			const beforeCorrection = structuredClone(attempted);
@@ -126,7 +119,7 @@ for (const route of ['advisory', 'rejected_advisory', 'genuine_advisory', 'genui
 			if (!stale) assert.ok(beforeCorrection.length > 0, 'the competing event actually reached the model boundary');
 			assert.equal(beforeCorrection.some(hasLoop), false, 'unvalidated progress cannot reach any competing delivery');
 			if (genuine) await eventually(() => accepted.some(hasLoop));
-			assert.equal(accepted.some(hasLoop), genuine, 'the correcting observation withdraws shoves and delivers genuine loops even after advisory rejection');
+			assert.equal(accepted.some(hasLoop), genuine, 'the correcting observation withdraws shoves and delivers genuine loops');
 			assert.equal(run.bridge.sent.filter(message => message.type === 'agent_error').length, 0);
 		} finally {
 			release();
