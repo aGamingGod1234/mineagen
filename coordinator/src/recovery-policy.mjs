@@ -71,13 +71,6 @@ const INFRASTRUCTURE_CODES = new Set([
 ]);
 
 const QUIET_CODES = new Set(['MISSING_AGENT_MESSAGE', 'MISSING_FINAL_MESSAGE', 'REQUEST_TIMEOUT']);
-const IMMEDIATE_RETRY_CODES = new Set([
-	'MISSING_AGENT_MESSAGE',
-	'MISSING_FINAL_MESSAGE',
-	'PLANNING_TIMEOUT',
-	'PROVIDER_UNAVAILABLE',
-	'SPAWN_FAILED',
-]);
 
 export function classifyRecoveryFailure(errorOrCode) {
 	const error = typeof errorOrCode === 'string' ? null : errorOrCode;
@@ -92,7 +85,6 @@ export function classifyRecoveryFailure(errorOrCode) {
 		retryable: kind !== 'not_recoverable',
 		blocked: kind === 'blocked_retryable',
 		quiet: QUIET_CODES.has(code),
-		immediateRetry: IMMEDIATE_RETRY_CODES.has(code),
 		...(nextProbeAtEpochMs === null ? {} : { nextProbeAtEpochMs }),
 	});
 }

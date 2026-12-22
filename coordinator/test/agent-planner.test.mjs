@@ -68,6 +68,21 @@ test('native planner renews healthy tool work without letting provider events sh
 	scheduler.close();
 });
 
+test('a turn reports its steps without raw provider errors, and a listener that fails cannot stop it', async () => {
+	const events = [];
+	const onVerbose = (stage, message) => { events.push({ stage, message }); throw new Error('listener unavailable'); };
+	const agent = { async setGoalRevision() {}, async act(_input, options) { options.onVerbose('output', 'Visible provider response\n'); return COMPLETED; } };
+	const planner = createPlannerForService(new FakeRegistry(), { async createAgent() { return agent; }, getAgent() { return null; } });
+	assert.equal((await planner.requestNativeTurn({ ...NATIVE_TURN, onVerbose })).status, 'completed');
+	assert.deepEqual(new Set(events.map(({ stage }) => stage)), new Set(['planner', 'provider', 'output', 'decision']));
+
+	events.length = 0;
+	agent.act = async () => { throw Object.assign(new Error('private response body'), { code: 'FATAL_PROVIDER_ERROR' }); };
+	await assert.rejects(planner.requestNativeTurn({ ...NATIVE_TURN, onVerbose }), { code: 'FATAL_PROVIDER_ERROR' });
+	assert.match(events.find(({ stage }) => stage === 'error').message, /FATAL_PROVIDER_ERROR/);
+	assert.doesNotMatch(JSON.stringify(events), /private response body/);
+});
+
 test('provider profile fingerprints include the exact agent identity', () => {
 	assert.notEqual(
 		profileFingerprint(RECORD),
