@@ -29,15 +29,13 @@ public final class ServerObservationWireBudgetVerification {
 
 		JsonObject source = observation();
 		AtomicInteger stagedFitChecks = new AtomicInteger();
+		JsonObject smallest = smallestStaged(source);
 		ServerObservationWireBudget.Fitted reduced = ServerObservationWireBudget.fit(source, candidate -> {
 			stagedFitChecks.incrementAndGet();
-			return !hasCandidateTags(candidate)
-						&& candidate.getAsJsonArray("blocks").size() == 1
-						&& candidate.getAsJsonArray("nearbyContainers").size() == 1
-						&& candidate.getAsJsonArray("entities").size() == 1
-						&& candidate.getAsJsonObject("player").getAsJsonArray("effects").size() == 1;
-		});
-		JsonObject fitted = reduced.observation();
+			return BridgeEnvelopeCodec.jsonElementUtf8Bytes(candidate);
+		}, BridgeEnvelopeCodec.jsonElementUtf8Bytes(smallest));
+		JsonObject fitted = reduced.takeObservation();
+		assertEquals(smallest, fitted, "nothing but candidate tags and tails is dropped");
 		assertEquals(List.of("candidateTags", "blocks", "nearbyContainers", "entities", "player.effects"),
 				reduced.reductions(), "deterministic reduction order");
 		assertTrue(hasCandidateTags(source), "fitting does not mutate the source observation");
@@ -57,19 +55,17 @@ public final class ServerObservationWireBudgetVerification {
 		assertTrue(fitted.getAsJsonObject("lastResult").get("present").getAsBoolean(), "last result is preserved");
 		assertThrows(UnsupportedOperationException.class, () -> reduced.reductions().add("mutation"),
 				"reduction report is immutable");
-		fitted.remove("player");
-		assertTrue(reduced.observation().has("player"), "fitted observation accessor is detached");
 		assertEquals(6, stagedFitChecks.get(),
 				"each staged reduction performs one complete-envelope check without duplicate fitting");
 
 		AtomicReference<JsonObject> exposedCandidate = new AtomicReference<>();
 		ServerObservationWireBudget.Fitted isolated = ServerObservationWireBudget.fit(source, candidate -> {
 			exposedCandidate.set(candidate);
-			return true;
-		});
+			return 0;
+		}, 0);
 		exposedCandidate.get().remove("player");
-		assertTrue(isolated.observation().has("player"),
-				"a fitting predicate cannot retain a mutable alias to the fitted observation");
+		assertTrue(isolated.takeObservation().has("player"),
+				"the size check cannot retain a mutable alias to the fitted observation");
 
 		JsonObject oversized = observation();
 		for (int index = 0; index < 64; index++) {
@@ -78,10 +74,10 @@ public final class ServerObservationWireBudgetVerification {
 			oversized.getAsJsonArray("entities").add(entity);
 		}
 		ServerObservationWireBudget.Fitted wireFitted = ServerObservationWireBudget.fit(oversized,
-				candidate -> codec.encodedLineBytes(envelope(candidate)) <= BridgeEnvelopeCodec.MAX_LINE_BYTES);
-		assertTrue(codec.encodedLineBytes(envelope(wireFitted.observation())) <= BridgeEnvelopeCodec.MAX_LINE_BYTES,
+				candidate -> codec.encodedLineBytes(envelope(candidate)), BridgeEnvelopeCodec.MAX_LINE_BYTES);
+		assertTrue(codec.encodedLineBytes(envelope(wireFitted.takeObservation())) <= BridgeEnvelopeCodec.MAX_LINE_BYTES,
 				"worst-case complete envelope with maximum message ID fits the wire limit");
-		assertEquals("nearest", wireFitted.observation().getAsJsonArray("entities").get(0).getAsJsonObject()
+		assertEquals("nearest", wireFitted.takeObservation().getAsJsonArray("entities").get(0).getAsJsonObject()
 				.get("name").getAsString(), "wire fitting retains the nearest original entity");
 
 		JsonObject singleton = new JsonObject();
@@ -89,8 +85,8 @@ public final class ServerObservationWireBudgetVerification {
 		singletonBlocks.add(new JsonObject());
 		singleton.add("blocks", singletonBlocks);
 		ServerObservationWireBudget.Fitted emptyOptional = ServerObservationWireBudget.fit(singleton,
-				candidate -> candidate.getAsJsonArray("blocks").isEmpty());
-		assertEquals(0, emptyOptional.observation().getAsJsonArray("blocks").size(),
+				BridgeEnvelopeCodec::jsonElementUtf8Bytes, "{\"blocks\":[]}".length());
+		assertEquals(0, emptyOptional.takeObservation().getAsJsonArray("blocks").size(),
 				"a lone optional candidate can be removed when protected facts require the space");
 		assertEquals(List.of("blocks"), emptyOptional.reductions(),
 				"dropping a lone optional candidate is reported once");
@@ -98,9 +94,21 @@ public final class ServerObservationWireBudgetVerification {
 		JsonObject impossible = observation();
 		impossible.getAsJsonObject("lastResult").addProperty("message", "x".repeat(BridgeEnvelopeCodec.MAX_LINE_BYTES));
 		assertThrowsCode(() -> ServerObservationWireBudget.fit(impossible,
-				candidate -> codec.encodedLineBytes(envelope(candidate)) <= BridgeEnvelopeCodec.MAX_LINE_BYTES),
+				candidate -> codec.encodedLineBytes(envelope(candidate)), BridgeEnvelopeCodec.MAX_LINE_BYTES),
 				"OBSERVATION_TOO_LARGE", "protected essentials fail closed when they cannot fit");
 		return 21;
+	}
+
+	/** The observation once every candidate tag is gone and each optional list is down to its nearest entry. */
+	private static JsonObject smallestStaged(JsonObject source) {
+		JsonObject smallest = source.deepCopy();
+		for (String section : List.of("blocks", "nearbyContainers", "entities")) smallest.getAsJsonArray(section).remove(1);
+		smallest.getAsJsonObject("player").getAsJsonArray("effects").remove(1);
+		for (JsonArray section : List.of(smallest.getAsJsonArray("blocks"), smallest.getAsJsonArray("nearbyContainers"),
+				smallest.getAsJsonArray("entities"), smallest.getAsJsonObject("inventory").getAsJsonArray("items"))) {
+			section.forEach(row -> row.getAsJsonObject().remove("tags"));
+		}
+		return smallest;
 	}
 
 	private static BridgeEnvelope envelope(JsonObject payload) {

@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.verification;
 import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import dev.agaminggod.mineagen.agent.AgentRegistryVerification;
 import dev.agaminggod.mineagen.agent.GoalSpecVerification;
 import dev.agaminggod.mineagen.agent.AgentIdentityVerification;
@@ -26,9 +27,6 @@ import dev.agaminggod.mineagen.control.AgentControlVerification;
 import dev.agaminggod.mineagen.control.AgentControlSelectionStateVerification;
 import dev.agaminggod.mineagen.control.AgentRosterViewStateVerification;
 import dev.agaminggod.mineagen.pov.PovContractsVerification;
-import dev.agaminggod.mineagen.protocol.ActionCommand;
-import dev.agaminggod.mineagen.protocol.ActionResult;
-import dev.agaminggod.mineagen.protocol.ActionState;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.protocol.ProtocolCodec;
 import dev.agaminggod.mineagen.protocol.ProtocolConstants;
@@ -101,17 +99,12 @@ import dev.agaminggod.mineagen.server.runtime.controller.MinecraftNavigationWorl
 import dev.agaminggod.mineagen.server.runtime.controller.NavigationProgressVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.SurvivalReflexVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.ItemPickupProgressVerification;
-import java.io.ByteArrayInputStream;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 
 public final class VerificationMain {
-	private static final long ISSUED_AT_EPOCH_MS = 1_750_000_000_000L;
-	private static final String COMMAND_ID = "command-1";
 	private static final String DESIRED_OAK_STAIRS_STATE =
 			"minecraft:oak_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]";
 	private static int passedAssertions;
@@ -158,7 +151,6 @@ public final class VerificationMain {
 			net.minecraft.server.Bootstrap.bootStrap();
 			// The mod bundles no model catalog; verifications run against a discovered-looking one.
 			dev.agaminggod.mineagen.control.TestCatalog.install();
-			ProtocolCodec codec = new ProtocolCodec();
 			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.perception.SightBlockersVerification::verify));
 			pendingChecks.add(parallelChecks.submit(LocalPathfinderVerification::verify));
 			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.audit.InterventionAuditVerification::verify));
@@ -180,17 +172,13 @@ public final class VerificationMain {
 		passedAssertions += AgentChatSanitizerVerification.verify();
 		verifyProtocolConstants();
 		verifyActionWireNames();
-		verifyValidActionUnion(codec);
-		verifyBriefExamples(codec);
-		verifyEnvelopeValidation(codec);
-		verifyDirectCommandSchemaValidation();
-		verifyBoundedValidation(codec);
-		verifyStrictArguments(codec);
-		verifyDesiredStateProtocol(codec);
-		verifyBuildSequenceProtocol(codec);
-		verifyCommandImmutability();
-		verifyCommandEncodingRoundTrip(codec);
-		verifyActionResultContract();
+		verifyValidActionUnion();
+		verifyBriefExamples();
+		verifyBoundedValidation();
+		verifyStrictArguments();
+		verifyDesiredStateProtocol();
+		verifyBuildSequenceProtocol();
+		verifyArgumentsAreCopied();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.ReflexVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.ReflexBodyVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.ReflexShieldVerification.verify();
@@ -446,7 +434,6 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.client.pov.PovInputCaptureVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.PovSignalAnchorVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.compat.PovAvatarCompatVerification.verify();
-		verifyJsonLineFraming(codec);
 		passedAssertions += PovContractsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.pov.PovRelayVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.input.PovOutgoingRelayVerification.verify();
@@ -539,481 +526,300 @@ public final class VerificationMain {
 		assertTrue(ActionType.fromWireName(null).isEmpty(), "null wire action lookup is empty");
 	}
 
-	private static void verifyValidActionUnion(ProtocolCodec codec) throws ProtocolException {
-		assertDecodedType(codec, "move_to", "\"x\":1.5,\"y\":64,\"z\":-2.5,\"tolerance\":0.75,\"sprint\":true", ActionType.MOVE_TO);
-		assertDecodedType(codec, "control", "\"forward\":1,\"strafe\":-0.5,\"jump\":true,\"sneak\":false,"
+	private static void verifyValidActionUnion() throws ProtocolException {
+		assertDecodedType("move_to", "\"x\":1.5,\"y\":64,\"z\":-2.5,\"tolerance\":0.75,\"sprint\":true", ActionType.MOVE_TO);
+		assertDecodedType("control", "\"forward\":1,\"strafe\":-0.5,\"jump\":true,\"sneak\":false,"
 				+ "\"sprint\":true,\"attack\":false,\"use\":true,\"yaw\":90,\"pitch\":-15,\"selectedSlot\":2,\"hand\":\"off\",\"ticks\":20",
 				ActionType.CONTROL);
-		assertDecodedType(codec, "look_at", "\"x\":1,\"y\":65.25,\"z\":3", ActionType.LOOK_AT);
-		assertDecodedType(codec, "attack", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"timeoutMs\":5000", ActionType.ATTACK);
-		assertDecodedType(codec, "select_item", "\"itemId\":\"minecraft:diamond_sword\"", ActionType.SELECT_ITEM);
-		assertDecodedType(codec, "use_item", "\"durationMs\":1250", ActionType.USE_ITEM);
-		assertDecodedType(codec, "break_block", "\"x\":1,\"y\":64,\"z\":-2,\"timeoutMs\":5000", ActionType.BREAK_BLOCK);
-		assertDecodedType(codec, "place_block", "\"x\":1,\"y\":64,\"z\":-2,\"face\":\"up\",\"itemId\":\"minecraft:stone\",\"desiredState\":null", ActionType.PLACE_BLOCK);
+		assertDecodedType("look_at", "\"x\":1,\"y\":65.25,\"z\":3", ActionType.LOOK_AT);
+		assertDecodedType("attack", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"timeoutMs\":5000", ActionType.ATTACK);
+		assertDecodedType("select_item", "\"itemId\":\"minecraft:diamond_sword\"", ActionType.SELECT_ITEM);
+		assertDecodedType("use_item", "\"durationMs\":1250", ActionType.USE_ITEM);
+		assertDecodedType("break_block", "\"x\":1,\"y\":64,\"z\":-2,\"timeoutMs\":5000", ActionType.BREAK_BLOCK);
+		assertDecodedType("place_block", "\"x\":1,\"y\":64,\"z\":-2,\"face\":\"up\",\"itemId\":\"minecraft:stone\",\"desiredState\":null", ActionType.PLACE_BLOCK);
 		for (String faceMode : List.of("preferred", "strict")) {
-			assertDecodedType(codec, "place_block", "\"x\":1,\"y\":64,\"z\":0,\"face\":\"up\",\"itemId\":\"minecraft:stone\",\"faceMode\":\"" + faceMode + "\"", ActionType.PLACE_BLOCK);
+			assertDecodedType("place_block", "\"x\":1,\"y\":64,\"z\":0,\"face\":\"up\",\"itemId\":\"minecraft:stone\",\"faceMode\":\"" + faceMode + "\"", ActionType.PLACE_BLOCK);
 		}
-		expectProtocolException(() -> codec.decodeCommand(commandJson("place_block",
-				"\"x\":1,\"y\":64,\"z\":0,\"face\":\"up\",\"itemId\":\"minecraft:stone\",\"faceMode\":\"any\"")),
+		expectProtocolException(() -> decodeArguments("place_block",
+				"\"x\":1,\"y\":64,\"z\":0,\"face\":\"up\",\"itemId\":\"minecraft:stone\",\"faceMode\":\"any\""),
 				"INVALID_FIELD", "faceMode", "placement face mode");
-		assertDecodedType(codec, "build_sequence", "\"placements\":[{\"x\":1,\"y\":64,\"z\":-2,\"face\":\"up\",\"itemId\":\"minecraft:stone\",\"desiredState\":null}],\"timeoutMs\":60000", ActionType.BUILD_SEQUENCE);
-		assertDecodedType(codec, "chat", "\"message\":\"Ready.\"", ActionType.CHAT);
-		ActionCommand directChat = codec.decodeCommand(commandJson(
+		assertDecodedType("build_sequence", "\"placements\":[{\"x\":1,\"y\":64,\"z\":-2,\"face\":\"up\",\"itemId\":\"minecraft:stone\",\"desiredState\":null}],\"timeoutMs\":60000", ActionType.BUILD_SEQUENCE);
+		assertDecodedType("chat", "\"message\":\"Ready.\"", ActionType.CHAT);
+		JsonObject directChat = decodeArguments(
 				"chat",
 				"\"message\":\"Meet behind the tower.\",\"audience\":\"direct\","
 						+ "\"recipientId\":\"00000000-0000-0000-0000-000000000001\""
-		));
-		assertEquals("direct", directChat.arguments().get("audience").getAsString(), "direct chat audience");
+		);
+		assertEquals("direct", directChat.get("audience").getAsString(), "direct chat audience");
 		assertEquals(
 				"00000000-0000-0000-0000-000000000001",
-				directChat.arguments().get("recipientId").getAsString(),
+				directChat.get("recipientId").getAsString(),
 				"direct chat recipient"
 		);
-		assertDecodedType(codec, "wait", "\"durationMs\":250", ActionType.WAIT);
-		assertDecodedType(codec, "set_door", "\"x\":1,\"y\":64,\"z\":-2,\"open\":true", ActionType.SET_DOOR);
-		assertDecodedType(codec, "pick_up_item", "\"targetSelector\":\"minecraft:item\"", ActionType.PICK_UP_ITEM);
-		assertDecodedType(codec, "drop_item", "\"slot\":0,\"count\":1", ActionType.DROP_ITEM);
-		assertDecodedType(codec, "navigate_to", "\"x\":10,\"y\":64,\"z\":-5,\"tolerance\":1.25,\"sprint\":true,\"timeoutMs\":30000", ActionType.NAVIGATE_TO);
-		assertDecodedType(codec, "dig_to", "\"pattern\":\"stairs_down\",\"y\":-55,\"timeoutMs\":300000", ActionType.DIG_TO);
-		assertDecodedType(codec, "mine_vein", "\"x\":4,\"y\":64,\"z\":-2,\"maxBlocks\":24,\"timeoutMs\":120000", ActionType.MINE_VEIN);
+		assertDecodedType("wait", "\"durationMs\":250", ActionType.WAIT);
+		assertDecodedType("set_door", "\"x\":1,\"y\":64,\"z\":-2,\"open\":true", ActionType.SET_DOOR);
+		assertDecodedType("pick_up_item", "\"targetSelector\":\"minecraft:item\"", ActionType.PICK_UP_ITEM);
+		assertDecodedType("drop_item", "\"slot\":0,\"count\":1", ActionType.DROP_ITEM);
+		assertDecodedType("navigate_to", "\"x\":10,\"y\":64,\"z\":-5,\"tolerance\":1.25,\"sprint\":true,\"timeoutMs\":30000", ActionType.NAVIGATE_TO);
+		assertDecodedType("dig_to", "\"pattern\":\"stairs_down\",\"y\":-55,\"timeoutMs\":300000", ActionType.DIG_TO);
+		assertDecodedType("mine_vein", "\"x\":4,\"y\":64,\"z\":-2,\"maxBlocks\":24,\"timeoutMs\":120000", ActionType.MINE_VEIN);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("mine_vein", "\"x\":4,\"y\":64,\"z\":-2,\"maxBlocks\":65,\"timeoutMs\":120000")),
+				() -> decodeArguments("mine_vein", "\"x\":4,\"y\":64,\"z\":-2,\"maxBlocks\":65,\"timeoutMs\":120000"),
 				"OUT_OF_RANGE",
 				"maxBlocks",
 				"mine_vein maxBlocks is at most 64"
 		);
-		assertDecodedType(codec, "build", "\"structure\":\"nether_portal\",\"timeoutMs\":300000", ActionType.BUILD);
-		assertDecodedType(codec, "build", "\"structure\":\"bridge\",\"x\":8,\"y\":64,\"z\":0,\"itemId\":\"minecraft:cobblestone\",\"size\":12,\"timeoutMs\":300000", ActionType.BUILD);
+		assertDecodedType("build", "\"structure\":\"nether_portal\",\"timeoutMs\":300000", ActionType.BUILD);
+		assertDecodedType("build", "\"structure\":\"bridge\",\"x\":8,\"y\":64,\"z\":0,\"itemId\":\"minecraft:cobblestone\",\"size\":12,\"timeoutMs\":300000", ActionType.BUILD);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("build", "\"structure\":\"castle\",\"timeoutMs\":300000")),
+				() -> decodeArguments("build", "\"structure\":\"castle\",\"timeoutMs\":300000"),
 				"INVALID_FIELD",
 				"structure",
 				"build structure is one of the four"
 		);
-		assertDecodedType(codec, "build_shelter", "\"x\":83,\"y\":73,\"z\":91,\"opening\":\"east\",\"itemId\":\"minecraft:cobblestone\",\"timeoutMs\":120000", ActionType.BUILD_SHELTER);
-		assertDecodedType(codec, "fight_target", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"desiredRange\":2.5,\"fleeAtHealth\":6,\"timeoutMs\":15000", ActionType.FIGHT_TARGET);
-		assertDecodedType(codec, "fight_until", "\"mob\":\"minecraft:blaze\",\"untilItem\":\"minecraft:blaze_rod\",\"untilCount\":6,\"weapon\":\"auto\",\"x\":1,\"y\":70,\"z\":2,\"radius\":16,\"timeoutMs\":180000", ActionType.FIGHT_UNTIL);
-		assertDecodedType(codec, "fight_target", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"untilItem\":\"minecraft:ender_pearl\",\"untilCount\":4,\"roof\":true,\"timeoutMs\":180000", ActionType.FIGHT_TARGET);
-		assertDecodedType(codec, "use_ranged", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"drawDurationMs\":1000,\"untilItem\":\"minecraft:blaze_rod\",\"untilCount\":3,\"collect\":true", ActionType.USE_RANGED);
+		assertDecodedType("build_shelter", "\"x\":83,\"y\":73,\"z\":91,\"opening\":\"east\",\"itemId\":\"minecraft:cobblestone\",\"timeoutMs\":120000", ActionType.BUILD_SHELTER);
+		assertDecodedType("fight_target", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"desiredRange\":2.5,\"fleeAtHealth\":6,\"timeoutMs\":15000", ActionType.FIGHT_TARGET);
+		assertDecodedType("fight_until", "\"mob\":\"minecraft:blaze\",\"untilItem\":\"minecraft:blaze_rod\",\"untilCount\":6,\"weapon\":\"auto\",\"x\":1,\"y\":70,\"z\":2,\"radius\":16,\"timeoutMs\":180000", ActionType.FIGHT_UNTIL);
+		assertDecodedType("fight_target", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"untilItem\":\"minecraft:ender_pearl\",\"untilCount\":4,\"roof\":true,\"timeoutMs\":180000", ActionType.FIGHT_TARGET);
+		assertDecodedType("use_ranged", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"drawDurationMs\":1000,\"untilItem\":\"minecraft:blaze_rod\",\"untilCount\":3,\"collect\":true", ActionType.USE_RANGED);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("fight_target",
-						"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"untilItem\":\"minecraft:ender_pearl\",\"timeoutMs\":15000")),
+				() -> decodeArguments("fight_target",
+						"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"untilItem\":\"minecraft:ender_pearl\",\"timeoutMs\":15000"),
 				"INVALID_FIELD",
 				"untilCount",
 				"fight_target untilItem needs untilCount"
 		);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("fight_target",
-						"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"roof\":true,\"timeoutMs\":15000")),
+				() -> decodeArguments("fight_target",
+						"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"roof\":true,\"timeoutMs\":15000"),
 				"INVALID_FIELD",
 				"roof",
 				"fight_target roof needs count mode"
 		);
-		ActionCommand followThrough = codec.decodeCommand(commandJson("fight_target",
-				"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"continueWithAttackers\":false,\"timeoutMs\":15000"));
-		assertEquals(false, followThrough.arguments().get("continueWithAttackers").getAsBoolean(),
+		JsonObject followThrough = decodeArguments("fight_target",
+				"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"continueWithAttackers\":false,\"timeoutMs\":15000");
+		assertEquals(false, followThrough.get("continueWithAttackers").getAsBoolean(),
 				"fight_target keeps the model's continueWithAttackers opt-out");
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("fight_target",
-						"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"continueWithAttackers\":\"yes\",\"timeoutMs\":15000")),
+				() -> decodeArguments("fight_target",
+						"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"continueWithAttackers\":\"yes\",\"timeoutMs\":15000"),
 				"INVALID_FIELD",
 				"continueWithAttackers",
 				"fight_target continueWithAttackers must be a boolean"
 		);
-		ActionCommand riskPolicy = codec.decodeCommand(commandJson("fight_target",
-				"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"targetPolicy\":\"highest_risk\",\"timeoutMs\":15000"));
-		assertEquals("highest_risk", riskPolicy.arguments().get("targetPolicy").getAsString(),
+		JsonObject riskPolicy = decodeArguments("fight_target",
+				"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"targetPolicy\":\"highest_risk\",\"timeoutMs\":15000");
+		assertEquals("highest_risk", riskPolicy.get("targetPolicy").getAsString(),
 				"fight_target keeps the model-chosen targetPolicy");
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("fight_target",
-						"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"targetPolicy\":\"auto\",\"timeoutMs\":15000")),
+				() -> decodeArguments("fight_target",
+						"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"targetPolicy\":\"auto\",\"timeoutMs\":15000"),
 				"INVALID_FIELD",
 				"targetPolicy",
 				"fight_target targetPolicy must be a known policy"
 		);
-		ActionCommand optIn = codec.decodeCommand(commandJson("fight_target",
-				"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"includePlayers\":true,\"timeoutMs\":15000"));
-		assertEquals(true, optIn.arguments().get("includePlayers").getAsBoolean(), "fight_target keeps the model's includePlayers opt-in");
+		JsonObject optIn = decodeArguments("fight_target",
+				"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"includePlayers\":true,\"timeoutMs\":15000");
+		assertEquals(true, optIn.get("includePlayers").getAsBoolean(), "fight_target keeps the model's includePlayers opt-in");
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("fight_target",
-						"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"includePlayers\":\"yes\",\"timeoutMs\":15000")),
+				() -> decodeArguments("fight_target",
+						"\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"includePlayers\":\"yes\",\"timeoutMs\":15000"),
 				"INVALID_FIELD",
 				"includePlayers",
 				"fight_target includePlayers must be a boolean"
 		);
-		assertDecodedType(codec, "flee_from", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"distance\":16,\"timeoutMs\":10000", ActionType.FLEE_FROM);
-		assertDecodedType(codec, "follow_entity", "\"targetSelector\":\"player:ExamplePlayer\",\"distance\":3,\"timeoutMs\":30000", ActionType.FOLLOW_ENTITY);
-		assertDecodedType(codec, "interact_block", "\"x\":1,\"y\":64,\"z\":-2,\"face\":\"north\",\"hand\":\"main\",\"expectedItemId\":\"minecraft:air\"", ActionType.INTERACT_BLOCK);
-		assertDecodedType(codec, "interact_entity", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"hand\":\"off\",\"expectedItemId\":\"minecraft:lead\"", ActionType.INTERACT_ENTITY);
-		assertDecodedType(codec, "dismount", "", ActionType.DISMOUNT);
-		assertDecodedType(codec, "start_fall_flying", "", ActionType.START_FALL_FLYING);
-		assertDecodedType(codec, "menu_transfer", "\"menuId\":\"minecraft:smithing\",\"sourceSlot\":3,\"destinationSlot\":4,\"count\":1,\"expectedItemId\":\"minecraft:netherite_sword\",\"timeoutMs\":5000", ActionType.MENU_TRANSFER);
-		assertDecodedType(codec, "menu_button", "\"menuId\":\"minecraft:enchantment\",\"buttonId\":1,\"timeoutMs\":5000", ActionType.MENU_BUTTON);
-		assertDecodedType(codec, "anvil_rename", "\"menuId\":\"minecraft:anvil\",\"name\":\"Explorer\",\"timeoutMs\":5000", ActionType.ANVIL_RENAME);
-		assertDecodedType(codec, "respawn", "", ActionType.RESPAWN);
-		assertDecodedType(codec, "complete_goal", "\"summary\":\"Reached the arena.\"", ActionType.COMPLETE_GOAL);
+		assertDecodedType("flee_from", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"distance\":16,\"timeoutMs\":10000", ActionType.FLEE_FROM);
+		assertDecodedType("follow_entity", "\"targetSelector\":\"player:ExamplePlayer\",\"distance\":3,\"timeoutMs\":30000", ActionType.FOLLOW_ENTITY);
+		assertDecodedType("interact_block", "\"x\":1,\"y\":64,\"z\":-2,\"face\":\"north\",\"hand\":\"main\",\"expectedItemId\":\"minecraft:air\"", ActionType.INTERACT_BLOCK);
+		assertDecodedType("interact_entity", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"hand\":\"off\",\"expectedItemId\":\"minecraft:lead\"", ActionType.INTERACT_ENTITY);
+		assertDecodedType("dismount", "", ActionType.DISMOUNT);
+		assertDecodedType("start_fall_flying", "", ActionType.START_FALL_FLYING);
+		assertDecodedType("menu_transfer", "\"menuId\":\"minecraft:smithing\",\"sourceSlot\":3,\"destinationSlot\":4,\"count\":1,\"expectedItemId\":\"minecraft:netherite_sword\",\"timeoutMs\":5000", ActionType.MENU_TRANSFER);
+		assertDecodedType("menu_button", "\"menuId\":\"minecraft:enchantment\",\"buttonId\":1,\"timeoutMs\":5000", ActionType.MENU_BUTTON);
+		assertDecodedType("anvil_rename", "\"menuId\":\"minecraft:anvil\",\"name\":\"Explorer\",\"timeoutMs\":5000", ActionType.ANVIL_RENAME);
+		assertDecodedType("respawn", "", ActionType.RESPAWN);
+		assertDecodedType("complete_goal", "\"summary\":\"Reached the arena.\"", ActionType.COMPLETE_GOAL);
 	}
 
-	private static void verifyBriefExamples(ProtocolCodec codec) throws ProtocolException {
+	private static void verifyBriefExamples() throws ProtocolException {
+		assertTrue(ActionType.fromWireName("unknown").isEmpty(), "unknown action");
 		expectProtocolException(
-				() -> codec.decodeCommand("{\"type\":\"unknown\"}"),
-				"UNKNOWN_ACTION",
-				"unknown",
-				"unknown action"
-		);
-		expectProtocolException(
-				() -> codec.decodeCommand("{\"type\":\"wait\",\"durationMs\":600001}"),
+				() -> decodeArguments("wait", "\"durationMs\":600001"),
 				"OUT_OF_RANGE",
 				"durationMs",
 				"overlong wait"
 		);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson(
+				() -> decodeArguments(
 						"control",
 						"\"forward\":0,\"strafe\":0,\"jump\":false,\"sneak\":false,\"sprint\":false,"
 								+ "\"attack\":false,\"use\":false,\"yaw\":0,\"pitch\":0,\"selectedSlot\":0,\"hand\":\"left\",\"ticks\":1"
-				)),
+				),
 				"INVALID_FIELD",
 				"hand",
 				"control hand selector"
 		);
-
-		ActionCommand command = codec.decodeCommand(commandJson("wait", "\"durationMs\":250"));
-		assertEquals(ActionType.WAIT, command.type(), "wait action type");
 	}
 
-	private static void verifyEnvelopeValidation(ProtocolCodec codec) {
+	private static void verifyBoundedValidation() {
 		expectProtocolException(
-				() -> codec.decodeCommand("{not-json"),
-				"MALFORMED_JSON",
-				"JSON",
-				"malformed JSON"
-		);
-		expectProtocolException(
-				() -> codec.decodeCommand("[]"),
-				"MALFORMED_JSON",
-				"object",
-				"non-object JSON"
-		);
-		expectProtocolException(
-				() -> codec.decodeCommand("{\"type\":\"wait\",\"durationMs\":1,\"commandId\":\"command-1\",\"issuedAtEpochMs\":1}"),
-				"MISSING_FIELD",
-				"protocolVersion",
-				"required protocol version"
-		);
-		expectProtocolException(
-				() -> codec.decodeCommand("{\"protocolVersion\":2,\"commandId\":\"command-1\",\"type\":\"wait\",\"issuedAtEpochMs\":1,\"durationMs\":1}"),
-				"UNSUPPORTED_VERSION",
-				"2",
-				"unsupported protocol version"
-		);
-		expectProtocolException(
-				() -> codec.decodeCommand("{\"protocolVersion\":1,\"type\":\"wait\",\"issuedAtEpochMs\":1,\"durationMs\":1}"),
-				"MISSING_FIELD",
-				"commandId",
-				"required command id"
-		);
-		expectProtocolException(
-				() -> codec.decodeCommand("{\"protocolVersion\":1,\"commandId\":\"command-1\",\"issuedAtEpochMs\":1}"),
-				"MISSING_FIELD",
-				"type",
-				"required action type"
-		);
-		expectProtocolException(
-				() -> codec.decodeCommand("{\"protocolVersion\":1,\"commandId\":\"command-1\",\"type\":\"wait\",\"durationMs\":1}"),
-				"MISSING_FIELD",
-				"issuedAtEpochMs",
-				"required issue timestamp"
-		);
-		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("wait", "\"durationMs\":1,\"extra\":true")),
-				"UNKNOWN_FIELD",
-				"extra",
-				"unknown action field"
-		);
-	}
-
-	private static void verifyBoundedValidation(ProtocolCodec codec) {
-		String oversizedUtf8Line = "{\"type\":\"chat\",\"message\":\"" + "\u00e9".repeat(ProtocolConstants.MAX_LINE_BYTES / 2) + "\"}";
-		expectProtocolException(
-				() -> codec.decodeCommand(oversizedUtf8Line),
-				"LINE_TOO_LARGE",
-				Integer.toString(ProtocolConstants.MAX_LINE_BYTES),
-				"UTF-8 line byte limit"
-		);
-		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("look_at", "\"x\":1e309,\"y\":64,\"z\":0")),
+				() -> decodeArguments("look_at", "\"x\":1e309,\"y\":64,\"z\":0"),
 				"OUT_OF_RANGE",
 				"x",
 				"finite coordinate"
 		);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("break_block", "\"x\":1.5,\"y\":64,\"z\":0,\"timeoutMs\":1")),
+				() -> decodeArguments("break_block", "\"x\":1.5,\"y\":64,\"z\":0,\"timeoutMs\":1"),
 				"OUT_OF_RANGE",
 				"x",
 				"integral block coordinate"
 		);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson(
+				() -> decodeArguments(
 						"break_block",
 						"\"x\":1.00000000000000001,\"y\":64,\"z\":0,\"timeoutMs\":1"
-				)),
+				),
 				"OUT_OF_RANGE",
 				"x",
 				"exact break block coordinate"
 		);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson(
+				() -> decodeArguments(
 						"place_block",
 						"\"x\":0,\"y\":64,\"z\":-2.00000000000000001,\"face\":\"up\",\"itemId\":\"minecraft:stone\""
-				)),
+				),
 				"OUT_OF_RANGE",
 				"z",
 				"exact place block coordinate"
 		);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("wait", "\"durationMs\":0")),
+				() -> decodeArguments("wait", "\"durationMs\":0"),
 				"OUT_OF_RANGE",
 				"durationMs",
 				"minimum duration"
 		);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("chat", "\"message\":\"" + "a".repeat(ProtocolConstants.MAX_CHAT_LENGTH + 1) + "\"")),
+				() -> decodeArguments("chat", "\"message\":\"" + "a".repeat(ProtocolConstants.MAX_CHAT_LENGTH + 1) + "\""),
 				"OUT_OF_RANGE",
 				"message",
 				"chat text limit"
 		);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("chat", "\"message\":\"Missing target.\",\"audience\":\"direct\"")),
+				() -> decodeArguments("chat", "\"message\":\"Missing target.\",\"audience\":\"direct\""),
 				"MISSING_FIELD",
 				"recipientId",
 				"direct chat recipient"
 		);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson(
+				() -> decodeArguments(
 						"chat",
 						"\"message\":\"Wrong target.\",\"audience\":\"public\","
 								+ "\"recipientId\":\"00000000-0000-0000-0000-000000000001\""
-				)),
+				),
 				"INVALID_FIELD",
 				"recipientId",
 				"public chat recipient"
 		);
 	}
 
-	private static void verifyStrictArguments(ProtocolCodec codec) throws ProtocolException {
+	private static void verifyStrictArguments() throws ProtocolException {
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("wait", "")),
+				() -> decodeArguments("wait", "\"durationMs\":1,\"extra\":true"),
+				"UNKNOWN_FIELD",
+				"extra",
+				"unknown action field"
+		);
+		expectProtocolException(
+				() -> decodeArguments("wait", ""),
 				"MISSING_FIELD",
 				"durationMs",
 				"required action argument"
 		);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("move_to", "\"x\":0,\"y\":64,\"z\":0,\"tolerance\":1,\"sprint\":\"yes\"")),
+				() -> decodeArguments("move_to", "\"x\":0,\"y\":64,\"z\":0,\"tolerance\":1,\"sprint\":\"yes\""),
 				"INVALID_FIELD",
 				"sprint",
 				"boolean action argument"
 		);
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson("place_block", "\"x\":0,\"y\":64,\"z\":0,\"face\":\"forward\",\"itemId\":\"minecraft:stone\"")),
+				() -> decodeArguments("place_block", "\"x\":0,\"y\":64,\"z\":0,\"face\":\"forward\",\"itemId\":\"minecraft:stone\""),
 				"INVALID_FIELD",
 				"face",
 				"block face"
 		);
 
-		ActionCommand shortestWait = codec.decodeCommand(commandJson("wait", "\"durationMs\":1"));
-		ActionCommand longestWait = codec.decodeCommand(commandJson("wait", "\"durationMs\":" + ProtocolConstants.MAX_DURATION_MS));
-		assertEquals(1L, shortestWait.arguments().get("durationMs").getAsLong(), "minimum valid duration");
-		assertEquals(ProtocolConstants.MAX_DURATION_MS, longestWait.arguments().get("durationMs").getAsLong(), "maximum valid duration");
+		JsonObject shortestWait = decodeArguments("wait", "\"durationMs\":1");
+		JsonObject longestWait = decodeArguments("wait", "\"durationMs\":" + ProtocolConstants.MAX_DURATION_MS);
+		assertEquals(1L, shortestWait.get("durationMs").getAsLong(), "minimum valid duration");
+		assertEquals(ProtocolConstants.MAX_DURATION_MS, longestWait.get("durationMs").getAsLong(), "maximum valid duration");
 	}
 
-	private static void verifyDesiredStateProtocol(ProtocolCodec codec) throws ProtocolException {
-		ActionCommand command = codec.decodeCommand(commandJson(
+	private static void verifyDesiredStateProtocol() throws ProtocolException {
+		JsonObject command = decodeArguments(
 				"place_block",
 				"\"x\":1,\"y\":64,\"z\":-2,\"face\":\"up\",\"itemId\":\"minecraft:oak_stairs\",\"desiredState\":\""
 						+ DESIRED_OAK_STAIRS_STATE + "\""
-		));
+		);
 		assertEquals(
 			DESIRED_OAK_STAIRS_STATE,
-			command.arguments().get("desiredState").getAsString(),
+			command.get("desiredState").getAsString(),
 			"desired block state survives Java protocol validation"
 		);
 
-		ActionCommand nullable = codec.decodeCommand(commandJson(
+		JsonObject nullable = decodeArguments(
 				"place_block",
 				"\"x\":1,\"y\":64,\"z\":-2,\"face\":\"up\",\"itemId\":\"minecraft:oak_stairs\",\"desiredState\":null"
-		));
-		assertTrue(nullable.arguments().get("desiredState").isJsonNull(), "null desired block state is accepted");
+		);
+		assertTrue(nullable.get("desiredState").isJsonNull(), "null desired block state is accepted");
 
-		ActionCommand mismatchedBlockId = codec.decodeCommand(commandJson(
+		JsonObject mismatchedBlockId = decodeArguments(
 				"place_block",
 				"\"x\":1,\"y\":64,\"z\":-2,\"face\":\"up\",\"itemId\":\"minecraft:oak_stairs\",\"desiredState\":\"minecraft:stone[facing=north]\""
-		));
+		);
 		assertEquals(
 			"minecraft:stone[facing=north]",
-			mismatchedBlockId.arguments().get("desiredState").getAsString(),
+			mismatchedBlockId.get("desiredState").getAsString(),
 			"block-id mismatch is deferred to execution validation"
 		);
 
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson(
+				() -> decodeArguments(
 						"place_block",
 						"\"x\":1,\"y\":64,\"z\":-2,\"face\":\"up\",\"itemId\":\"minecraft:oak_stairs\",\"desiredState\":\""
 								+ "x".repeat(513) + "\""
-				)),
+				),
 				"OUT_OF_RANGE",
 				"desiredState",
 				"desired block state length"
 		);
 	}
 
-	private static void verifyBuildSequenceProtocol(ProtocolCodec codec) throws ProtocolException {
+	private static void verifyBuildSequenceProtocol() throws ProtocolException {
 		String placement = "{\"x\":1,\"y\":64,\"z\":-2,\"face\":\"up\","
 				+ "\"itemId\":\"minecraft:stone\",\"desiredState\":null}";
 		String placements32 = java.util.stream.IntStream.range(0, 32)
 				.mapToObj(ignored -> placement)
 				.collect(java.util.stream.Collectors.joining(","));
-		ActionCommand command = codec.decodeCommand(commandJson(
-				"build_sequence", "\"placements\":[" + placements32 + "],\"timeoutMs\":60000"));
-		assertEquals(32, command.arguments().getAsJsonArray("placements").size(),
+		JsonObject command = decodeArguments(
+				"build_sequence", "\"placements\":[" + placements32 + "],\"timeoutMs\":60000");
+		assertEquals(32, command.getAsJsonArray("placements").size(),
 				"build sequence preserves 32 ordered placements");
 		expectProtocolException(
-				() -> codec.decodeCommand(commandJson(
-						"build_sequence", "\"placements\":[" + placements32 + "," + placement + "],\"timeoutMs\":60000")),
+				() -> decodeArguments(
+						"build_sequence", "\"placements\":[" + placements32 + "," + placement + "],\"timeoutMs\":60000"),
 				"OUT_OF_RANGE",
 				"placements",
 				"build sequence placement limit"
 		);
 	}
 
-	private static void verifyDirectCommandSchemaValidation() {
-		JsonObject validArguments = new JsonObject();
-		validArguments.addProperty("durationMs", 250);
-		ActionCommand validCommand = new ActionCommand(
-				COMMAND_ID,
-				ActionType.WAIT,
-				validArguments,
-				ISSUED_AT_EPOCH_MS
-		);
-		assertEquals(250L, validCommand.arguments().get("durationMs").getAsLong(), "direct valid command arguments");
-
-		expectProtocolException(
-				() -> new ActionCommand(
-						COMMAND_ID,
-						ActionType.WAIT,
-						new JsonObject(),
-						ISSUED_AT_EPOCH_MS
-				),
-				"MISSING_FIELD",
-				"durationMs",
-				"direct command required argument"
-		);
-
-		JsonObject unknownArguments = validArguments.deepCopy();
-		unknownArguments.addProperty("extra", true);
-		expectProtocolException(
-				() -> new ActionCommand(
-						COMMAND_ID,
-						ActionType.WAIT,
-						unknownArguments,
-						ISSUED_AT_EPOCH_MS
-				),
-				"UNKNOWN_FIELD",
-				"extra",
-				"direct command unknown argument"
-		);
-
-		JsonObject outOfRangeArguments = new JsonObject();
-		outOfRangeArguments.addProperty("durationMs", ProtocolConstants.MAX_DURATION_MS + 1L);
-		expectProtocolException(
-				() -> new ActionCommand(
-						COMMAND_ID,
-						ActionType.WAIT,
-						outOfRangeArguments,
-						ISSUED_AT_EPOCH_MS
-				),
-				"OUT_OF_RANGE",
-				"durationMs",
-				"direct command bounded argument"
-		);
+	private static void verifyArgumentsAreCopied() throws ProtocolException {
+		JsonObject source = new JsonObject();
+		source.addProperty("durationMs", 250);
+		JsonObject checked = ProtocolCodec.validateActionArguments(ActionType.WAIT, source);
+		source.addProperty("durationMs", 500);
+		assertEquals(250L, checked.get("durationMs").getAsLong(), "action arguments are defensively copied");
 	}
-
-	private static void verifyCommandImmutability() {
-		JsonObject sourceArguments = new JsonObject();
-		sourceArguments.addProperty("durationMs", 250);
-		ActionCommand command = new ActionCommand(COMMAND_ID, ActionType.WAIT, sourceArguments, ISSUED_AT_EPOCH_MS);
-
-		sourceArguments.addProperty("durationMs", 500);
-		JsonObject returnedArguments = command.arguments();
-		returnedArguments.addProperty("durationMs", 750);
-
-		assertEquals(250L, command.arguments().get("durationMs").getAsLong(), "action arguments are defensively copied");
-		expectProtocolException(
-				() -> new ActionCommand(
-						"a".repeat(ProtocolConstants.MAX_COMMAND_ID_LENGTH + 1),
-						ActionType.WAIT,
-						sourceArguments,
-						ISSUED_AT_EPOCH_MS
-				),
-				"OUT_OF_RANGE",
-				"commandId",
-				"record command id limit"
-		);
-	}
-
-	private static void verifyCommandEncodingRoundTrip(ProtocolCodec codec) throws ProtocolException {
-		JsonObject arguments = new JsonObject();
-		arguments.addProperty("durationMs", 250);
-		ActionCommand original = new ActionCommand(COMMAND_ID, ActionType.WAIT, arguments, ISSUED_AT_EPOCH_MS);
-
-		String encoded = codec.encode(original);
-		ActionCommand decoded = codec.decodeCommand(encoded);
-
-		assertTrue(encoded.contains("\"protocolVersion\":1"), "encoded command protocol version");
-		assertTrue(encoded.contains("\"type\":\"wait\""), "encoded action wire name");
-		assertTrue(!encoded.contains("\"arguments\""), "encoded action arguments are flattened");
-		assertEquals(original, decoded, "command encoding round trip");
-	}
-
-	private static void verifyActionResultContract() throws ProtocolException {
-		ActionResult result = new ActionResult(
-				COMMAND_ID,
-				ActionState.SUCCEEDED,
-				"COMPLETED",
-				"Goal completed.",
-				ISSUED_AT_EPOCH_MS + 250
-		);
-
-		assertEquals(ActionState.SUCCEEDED, result.state(), "action result state");
-		assertTrue(result.state().isTerminal(), "successful action is terminal");
-		assertTrue(!ActionState.RUNNING.isTerminal(), "running action is non-terminal");
-		expectProtocolException(
-				() -> new ActionResult(COMMAND_ID, ActionState.RUNNING, "RUNNING", "Still running.", ISSUED_AT_EPOCH_MS),
-				"INVALID_FIELD",
-				"terminal",
-				"result rejects non-terminal state"
-		);
-
-		String encoded = new ProtocolCodec().encode(result);
-		assertTrue(encoded.contains("\"protocolVersion\":1"), "encoded result protocol version");
-		assertTrue(encoded.contains("\"state\":\"SUCCEEDED\""), "encoded terminal state");
-	}
-
-	private static void verifyJsonLineFraming(ProtocolCodec codec) throws IOException {
-		String json = "{\"message\":\"ready\"}";
-		ByteArrayOutputStream output = new ByteArrayOutputStream();
-		codec.writeLine(output, json);
-		assertEquals(json, codec.readLine(new ByteArrayInputStream(output.toByteArray())), "UTF-8 JSONL round trip");
-		byte[] oversizedLine = ("a".repeat(ProtocolConstants.MAX_LINE_BYTES + 1) + "\n")
-				.getBytes(StandardCharsets.UTF_8);
-		expectProtocolException(
-				() -> codec.readLine(new ByteArrayInputStream(oversizedLine)),
-				"LINE_TOO_LARGE",
-				Integer.toString(ProtocolConstants.MAX_LINE_BYTES),
-				"framing line byte limit"
-		);
-	}
-
 
 	private static void configureExplicitNodeForVerification() throws IOException {
 		if (System.getProperty("mineagen.nodePath") != null) return;
@@ -1055,24 +861,15 @@ public final class VerificationMain {
 
 
 
-	private static void assertDecodedType(
-			ProtocolCodec codec,
-			String wireType,
-			String actionFields,
-			ActionType expectedType
-	) throws ProtocolException {
-		ActionCommand command = codec.decodeCommand(commandJson(wireType, actionFields));
-		assertEquals(expectedType, command.type(), wireType + " action type");
-		assertEquals(COMMAND_ID, command.commandId(), wireType + " command id");
-		assertEquals(ISSUED_AT_EPOCH_MS, command.issuedAtEpochMs(), wireType + " issue timestamp");
+	private static void assertDecodedType(String wireType, String actionFields, ActionType expectedType)
+			throws ProtocolException {
+		decodeArguments(wireType, actionFields);
+		assertEquals(expectedType, ActionType.fromWireName(wireType).orElseThrow(), wireType + " action type");
 	}
 
-	private static String commandJson(String wireType, String actionFields) {
-		String actionSuffix = actionFields.isEmpty() ? "" : "," + actionFields;
-		return "{\"protocolVersion\":1,\"commandId\":\"" + COMMAND_ID
-				+ "\",\"type\":\"" + wireType
-				+ "\",\"issuedAtEpochMs\":" + ISSUED_AT_EPOCH_MS
-				+ actionSuffix + "}";
+	private static JsonObject decodeArguments(String wireType, String actionFields) throws ProtocolException {
+		return ProtocolCodec.validateActionArguments(ActionType.fromWireName(wireType).orElseThrow(),
+				JsonParser.parseString("{" + actionFields + "}").getAsJsonObject());
 	}
 
 

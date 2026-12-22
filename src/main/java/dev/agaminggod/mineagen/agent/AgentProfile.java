@@ -32,10 +32,6 @@ public record AgentProfile(
 		this(provider, model, reasoning, AgentValidators.defaultServiceTier(provider), userName, skinVariant, AgentGameMode.SURVIVAL);
 	}
 
-	public String nameTag() {
-		return AgentIdentity.defaultDisplayName(this);
-	}
-
 	public AgentVisualIdentity.Resolved visualIdentity() {
 		return AgentVisualIdentity.resolve(
 				provider, model, Math.floorMod(skinVariant, AgentVisualIdentity.INDIVIDUAL_VARIANT_COUNT));

@@ -8,35 +8,20 @@ import dev.agaminggod.mineagen.server.bridge.BridgeProtocolException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
-import java.util.function.Predicate;
 import java.util.function.ToIntFunction;
 
 public final class ServerObservationWireBudget {
 	private ServerObservationWireBudget() {
 	}
 
-	/** Fits a copy of {@code source}; the source is left untouched. */
-	public static Fitted fit(JsonObject source, Predicate<JsonObject> fitsCompleteEnvelope) {
-		Objects.requireNonNull(source, "source must not be null");
-		Objects.requireNonNull(fitsCompleteEnvelope, "fitsCompleteEnvelope must not be null");
-		return fit(source.deepCopy(), sectionTotals(source), fitsCompleteEnvelope, true);
-	}
-
-	/** Fits {@code owned} in place without copying; the caller and predicate must not use or retain the tree afterwards. */
-	public static Fitted fitOwned(JsonObject owned, Predicate<JsonObject> fitsCompleteEnvelope) {
-		Objects.requireNonNull(owned, "owned must not be null");
-		Objects.requireNonNull(fitsCompleteEnvelope, "fitsCompleteEnvelope must not be null");
-		return fit(owned, sectionTotals(owned), fitsCompleteEnvelope, false);
-	}
-
-	/** O(N) byte-exact fitter with the same reduction order and retained prefixes as {@link #fitOwned(JsonObject, Predicate)}. */
+	/** Fits {@code owned} in place without copying; the caller and measure must not use or retain the tree afterwards. */
 	public static Fitted fitOwned(JsonObject owned, ToIntFunction<JsonObject> measureBytes, int maxBytes) {
 		Objects.requireNonNull(owned, "owned must not be null");
 		Objects.requireNonNull(measureBytes, "measureBytes must not be null");
 		return fitSized(owned, sectionTotals(owned), measureBytes, maxBytes, false);
 	}
 
-	/** O(N) byte-exact budget fitter leaving {@code source} untouched. */
+	/** Fits a copy of {@code source}; the source is left untouched. */
 	public static Fitted fit(JsonObject source, ToIntFunction<JsonObject> measureBytes, int maxBytes) {
 		Objects.requireNonNull(source, "source must not be null");
 		Objects.requireNonNull(measureBytes, "measureBytes must not be null");
@@ -191,56 +176,7 @@ public final class ServerObservationWireBudget {
 
 	private static Fitted fitted(JsonObject candidate, int[] totals, List<String> reductions, boolean copyResult) {
 		if (!reductions.isEmpty()) refreshCoverage(totals, candidate);
-		return Fitted.trusted(copyResult ? candidate.deepCopy() : candidate, reductions);
-	}
-
-	private static Fitted fit(JsonObject candidate, int[] totals, Predicate<JsonObject> fitsCompleteEnvelope, boolean copyResult) {
-		Predicate<JsonObject> fits = value -> {
-			refreshCoverage(totals, value);
-			return fitsCompleteEnvelope.test(value);
-		};
-		ArrayList<String> reductions = new ArrayList<>();
-		if (fits.test(candidate)) return fitted(candidate, reductions, copyResult);
-
-		if (removeCandidateTags(candidate)) reductions.add("candidateTags");
-		if (candidate.has("coverage") && !reductions.isEmpty()) candidate.getAsJsonObject("coverage").addProperty("tagsOmitted", true);
-		if (fits.test(candidate)) return fitted(candidate, reductions, copyResult);
-
-		if (trimTail(candidate, candidate.get("landmarks"), fits, "landmarks", reductions)) {
-			return fitted(candidate, reductions, copyResult);
-		}
-		if (trimTail(candidate, candidate.get("blocks"), fits, "blocks", reductions)) {
-			return fitted(candidate, reductions, copyResult);
-		}
-		if (trimTail(candidate, candidate.get("nearbyContainers"), fits,
-				"nearbyContainers", reductions)) {
-			return fitted(candidate, reductions, copyResult);
-		}
-		if (trimTail(candidate, candidate.get("entities"), fits, "entities", reductions)) {
-			return fitted(candidate, reductions, copyResult);
-		}
-
-		JsonObject player = object(candidate, "player");
-		if (trimTail(candidate, player == null ? null : player.get("effects"), fits,
-				"player.effects", reductions)) {
-			return fitted(candidate, reductions, copyResult);
-		}
-
-		if (dropSingleton(candidate.get("landmarks"), "landmarks", reductions)
-				&& fits.test(candidate)) return fitted(candidate, reductions, copyResult);
-		if (dropSingleton(candidate.get("blocks"), "blocks", reductions)
-				&& fits.test(candidate)) return fitted(candidate, reductions, copyResult);
-		if (dropSingleton(candidate.get("nearbyContainers"), "nearbyContainers", reductions)
-				&& fits.test(candidate)) return fitted(candidate, reductions, copyResult);
-		if (dropSingleton(candidate.get("entities"), "entities", reductions)
-				&& fits.test(candidate)) return fitted(candidate, reductions, copyResult);
-		if (dropSingleton(player == null ? null : player.get("effects"), "player.effects", reductions)
-				&& fits.test(candidate)) return fitted(candidate, reductions, copyResult);
-		if (!fits.test(candidate)) {
-			throw new BridgeProtocolException("OBSERVATION_TOO_LARGE",
-					"Protected observation facts exceed the complete bridge envelope limit");
-		}
-		return fitted(candidate, reductions, copyResult);
+		return new Fitted(copyResult ? candidate.deepCopy() : candidate, reductions);
 	}
 
 	private static final List<String> COVERED_SECTIONS = List.of("blocks", "landmarks", "entities", "nearbyContainers");
@@ -274,13 +210,6 @@ public final class ServerObservationWireBudget {
 		}
 	}
 
-	private static Fitted fitted(JsonObject candidate, List<String> reductions, boolean copyResult) {
-		// Binary search restores its winning prefix after the last predicate call; an untrimmed tree was just refreshed by it.
-		if (!reductions.isEmpty()) refreshCoverage(sectionTotals(candidate), candidate);
-		// A caller that kept the source gets a copy the predicate never saw; an owner takes the tree itself.
-		return Fitted.trusted(copyResult ? candidate.deepCopy() : candidate, reductions);
-	}
-
 	private static final String[] TAG_SECTIONS = {"blocks", "landmarks", "nearbyContainers", "entities"};
 
 	private static boolean removeCandidateTags(JsonObject observation) {
@@ -304,55 +233,11 @@ public final class ServerObservationWireBudget {
 		return changed;
 	}
 
-	private static boolean trimTail(
-			JsonObject root,
-			JsonElement value,
-			Predicate<JsonObject> fitsCompleteEnvelope,
-			String reduction,
-			List<String> reductions
-	) {
-		if (value == null || !value.isJsonArray()) return false;
-		JsonArray values = value.getAsJsonArray();
-		int originalSize = values.size();
-		if (originalSize <= 1) return false;
-		JsonElement[] original = new JsonElement[originalSize];
-		for (int i = 0; i < originalSize; i++) original[i] = values.get(i);
-		setPrefix(values, original, 1);
-		int retained = 1;
-		boolean fits = fitsCompleteEnvelope.test(root);
-		if (fits) {
-			int low = 2;
-			int high = originalSize - 1;
-			while (low <= high) {
-				int middle = (low + high) >>> 1;
-				setPrefix(values, original, middle);
-				if (fitsCompleteEnvelope.test(root)) {
-					retained = middle;
-					low = middle + 1;
-				} else {
-					high = middle - 1;
-				}
-			}
-		}
-		setPrefix(values, original, retained);
-		reductions.add(reduction);
-		return fits;
-	}
-
 	private static boolean dropSingleton(JsonElement value, String reduction, List<String> reductions) {
 		if (value == null || !value.isJsonArray() || value.getAsJsonArray().size() != 1) return false;
 		value.getAsJsonArray().remove(0);
 		if (!reductions.contains(reduction)) reductions.add(reduction);
 		return true;
-	}
-
-	private static void setPrefix(JsonArray target, JsonElement[] source, int size) {
-		int cur = target.size();
-		if (cur > size) {
-			for (int i = cur - 1; i >= size; i--) target.remove(i);
-		} else if (cur < size) {
-			for (int i = cur; i < size; i++) target.add(source[i]);
-		}
 	}
 
 	private static JsonArray array(JsonObject object, String field) {
@@ -369,14 +254,6 @@ public final class ServerObservationWireBudget {
 		private final JsonObject observation;
 		private final List<String> reductions;
 
-		public Fitted(JsonObject observation, List<String> reductions) {
-			this(observation, reductions, false);
-		}
-
-		public JsonObject observation() {
-			return observation.deepCopy();
-		}
-
 		/** The fitted tree itself, for a caller that owns this result and drops it; no copy is made. */
 		public JsonObject takeObservation() {
 			return observation;
@@ -386,14 +263,9 @@ public final class ServerObservationWireBudget {
 			return reductions;
 		}
 
-		private Fitted(JsonObject observation, List<String> reductions, boolean trusted) {
-			JsonObject value = Objects.requireNonNull(observation, "observation must not be null");
-			this.observation = trusted ? value : value.deepCopy();
+		public Fitted(JsonObject observation, List<String> reductions) {
+			this.observation = Objects.requireNonNull(observation, "observation must not be null");
 			this.reductions = List.copyOf(Objects.requireNonNull(reductions, "reductions must not be null"));
-		}
-
-		private static Fitted trusted(JsonObject observation, List<String> reductions) {
-			return new Fitted(observation, reductions, true);
 		}
 
 		@Override

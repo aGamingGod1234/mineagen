@@ -23,18 +23,6 @@ public final class AgentIdentity {
 	private AgentIdentity() {
 	}
 
-	public static String displayName(AgentProfile profile) {
-		Objects.requireNonNull(profile, "profile must not be null");
-		return profile.userName().map(AgentIdentity::canonicalPublicName)
-				.orElseGet(() -> defaultPublicName(profile.provider(), profile.model()));
-	}
-
-	public static String displayName(AgentId id, AgentProfile profile) {
-		Objects.requireNonNull(id, "id must not be null");
-		Objects.requireNonNull(profile, "profile must not be null");
-		return playerName(id, profile);
-	}
-
 	/** The readable tag shown above a spawned player; its technical name is unchanged. */
 	public static String displayNameTag(AgentProfile profile) {
 		Objects.requireNonNull(profile, "profile must not be null");
@@ -62,11 +50,6 @@ public final class AgentIdentity {
 
 	public static boolean sameIdentity(String first, String second) {
 		return canonicalIdentityKey(first).equals(canonicalIdentityKey(second));
-	}
-
-	public static Optional<String> worldTag(AgentProfile profile) {
-		Objects.requireNonNull(profile, "profile must not be null");
-		return Optional.of(displayName(profile));
 	}
 
 	public static String defaultPublicName(String provider, String model) {
@@ -130,20 +113,6 @@ public final class AgentIdentity {
 
 	public static boolean isPublicName(String value) {
 		return value != null && PUBLIC_NAME.matcher(value).matches();
-	}
-
-	public static String defaultDisplayName(AgentProfile profile) {
-		Objects.requireNonNull(profile, "profile must not be null");
-		return AgentModelNames.displayName(profile.provider(), profile.model()) + " " + title(profile.reasoning())
-				+ " | " + skinName(profile.provider(), profile.skinVariant());
-	}
-
-	public static String skinName(String provider, int variant) {
-		String[] names = switch (normalizedProvider(provider)) {
-			case "claude" -> new String[]{"Clay", "Ember", "Sand", "Ivory"};
-			default -> new String[]{"Cyan", "Violet", "Emerald", "Amber"};
-		};
-		return names[Math.floorMod(variant, names.length)];
 	}
 
 	public static String playerName(AgentId id, AgentProfile profile) {
@@ -243,11 +212,5 @@ public final class AgentIdentity {
 
 	private static boolean isAsciiLetter(char value) {
 		return value >= 'A' && value <= 'Z' || value >= 'a' && value <= 'z';
-	}
-
-	private static String title(String value) {
-		if (value == null || value.isBlank()) return "";
-		String lower = value.toLowerCase(Locale.ROOT);
-		return lower.substring(0, 1).toUpperCase(Locale.ROOT) + lower.substring(1);
 	}
 }

@@ -15,7 +15,7 @@ public final class FailureChatThrottleVerification {
 		check(!throttle.allow("agent-a", lower, 150L), "the other alternating repeat is suppressed too");
 		check(throttle.allow("agent-b", upper, 200L), "the same line from another agent is still shown");
 		check(throttle.allow("agent-a", upper, FailureChatThrottle.WINDOW_MILLIS), "the line returns once the window has passed");
-		check(!AgentActivityPresentation.shouldAnnounceFailure("TARGET_AIR"),
+		check(!AgentFeedPolicy.shouldAnnounceFailure("TARGET_AIR"),
 				"mining a block that is already air is routine replanning evidence, not a red error");
 		return 7;
 	}

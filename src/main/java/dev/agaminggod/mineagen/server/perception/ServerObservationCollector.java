@@ -1781,24 +1781,7 @@ public final class ServerObservationCollector {
 		return level.getGameTime();
 	}
 
-	/** Re-reads cached spatial candidates so mutation cannot leave stale block IDs or air entries. */
-	static List<BlockObservationOrdering.Candidate> refreshCurrentBlockCandidates(
-			List<BlockObservationOrdering.Candidate> candidates,
-			BlockPos center,
-			Function<BlockPos, BlockState> stateAt
-	) {
-		Objects.requireNonNull(candidates, "candidates must not be null");
-		Objects.requireNonNull(center, "center must not be null");
-		Objects.requireNonNull(stateAt, "stateAt must not be null");
-		ArrayList<BlockObservationOrdering.Candidate> current = new ArrayList<>(candidates.size());
-		for (BlockObservationOrdering.Candidate candidate : candidates) {
-			BlockObservationOrdering.Candidate refreshed = refreshCurrentBlockCandidate(candidate, center, stateAt);
-			if (refreshed != null) current.add(refreshed);
-		}
-		return List.copyOf(current);
-	}
-
-	private static BlockObservationOrdering.Candidate refreshCurrentBlockCandidate(
+	static BlockObservationOrdering.Candidate refreshCurrentBlockCandidate(
 			BlockObservationOrdering.Candidate candidate,
 			BlockPos center,
 			Function<BlockPos, BlockState> stateAt

@@ -18,11 +18,6 @@ final class BoundedServerTaskQueue {
 	private final ArrayDeque<Runnable> control = new ArrayDeque<>();
 	private final ArrayDeque<Runnable> inspection = new ArrayDeque<>();
 	private final ArrayDeque<Runnable> bulk = new ArrayDeque<>();
-	private long offeredUrgent;
-	private long offeredControl;
-	private long offeredBulk;
-	private long rejected;
-	private long drained;
 
 	BoundedServerTaskQueue(int capacity, int urgentReserve, int controlReserve) {
 		if (capacity <= 0) throw new IllegalArgumentException("capacity must be positive");
@@ -47,27 +42,12 @@ final class BoundedServerTaskQueue {
 		boolean full = pending >= capacity
 				|| ((lane == Lane.CONTROL || lane == Lane.INSPECTION) && nonUrgent >= capacity - urgentReserve)
 				|| (lane == Lane.BULK && (bulk.size() >= bulkCapacity || nonUrgent >= capacity - urgentReserve));
-		if (full) {
-			rejected++;
-			return false;
-		}
+		if (full) return false;
 		switch (lane) {
-			case URGENT -> {
-				urgent.addLast(task);
-				offeredUrgent++;
-			}
-			case CONTROL -> {
-				control.addLast(task);
-				offeredControl++;
-			}
-			case BULK -> {
-				bulk.addLast(task);
-				offeredBulk++;
-			}
-			case INSPECTION -> {
-				inspection.addLast(task);
-				offeredControl++;
-			}
+			case URGENT -> urgent.addLast(task);
+			case CONTROL -> control.addLast(task);
+			case BULK -> bulk.addLast(task);
+			case INSPECTION -> inspection.addLast(task);
 		}
 		return true;
 	}
@@ -103,7 +83,6 @@ final class BoundedServerTaskQueue {
 					case INSPECTION -> inspection.pollFirst();
 				};
 				if (task == null) break;
-				drained++;
 			}
 			consumer.accept(task);
 			count++;
@@ -124,26 +103,7 @@ final class BoundedServerTaskQueue {
 		return pendingCountUnsafe();
 	}
 
-	synchronized QueueMetrics metrics() {
-		// Inspections still count as control traffic in the existing public telemetry schema.
-		return new QueueMetrics(
-			offeredUrgent, offeredControl, offeredBulk, rejected, drained,
-			urgent.size(), control.size() + inspection.size(), bulk.size()
-		);
-	}
-
 	private int pendingCountUnsafe() {
 		return urgent.size() + control.size() + inspection.size() + bulk.size();
 	}
-
-	record QueueMetrics(
-			long offeredUrgent,
-			long offeredControl,
-			long offeredBulk,
-			long rejected,
-			long drained,
-			int pendingUrgent,
-			int pendingControl,
-			int pendingBulk
-	) { }
 }
