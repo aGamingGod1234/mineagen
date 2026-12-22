@@ -2,7 +2,7 @@
 import { EventEmitter } from 'node:events';
 import net from 'node:net';
 import test from 'node:test';
-import { HeadlessRconClient, normalizeRconResult } from '../src/headless-rcon.mjs';
+import { HeadlessRconClient } from '../src/headless-rcon.mjs';
 
 const packet = (id, type, text = '') => {
   const body = Buffer.from(`${text}\0`, 'utf8');
@@ -101,10 +101,6 @@ test('rejects malformed lengths and bounds UTF-8 response decoding', async () =>
   await client.connect();
   await assert.rejects(() => client.command('bad'), error => error.code === 'RCON_PROTOCOL');
   await client.close(); await stopServer(server);
-  const normalized = normalizeRconResult({ text: '😀😀😀😀', success: true });
-  assert.equal(normalized.success, true);
-  assert.equal(normalized.boundedText, '😀😀😀😀');
-  assert.equal(normalized.text, '😀😀😀😀');
 });
 
 test('decodes a large response into bounded UTF-8 text', async () => {

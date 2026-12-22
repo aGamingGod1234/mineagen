@@ -160,8 +160,6 @@ function portalBed(o, known, { lit, frame = null }) {
 		`${source.held} held, no wool search; skip if they leave`] };
 }
 
-// Hunger at or under this (of 20) makes food part of the step (health stops regenerating under 18).
-const HUNGRY = 14;
 const FOOD = /^minecraft:(cooked_(beef|porkchop|mutton|chicken|rabbit|cod|salmon)|bread|baked_potato|golden_carrot|pumpkin_pie|rabbit_stew|mushroom_stew|beetroot_soup)$/;
 // Raw meat and fish count as carried food for the spawn food step (any of it eaten restores hunger).
 const RAW_FOOD = /^minecraft:(beef|porkchop|mutton|chicken|rabbit|cod|salmon)$/;

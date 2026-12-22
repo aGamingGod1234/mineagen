@@ -11,12 +11,6 @@
  */
 import { createHash } from 'node:crypto';
 
-export const CAPTURE_TRIGGERS = Object.freeze([
-	'damage', 'low_health', 'low_food', 'failed_action', 'hazard_lava', 'hazard_fire', 'hazard_drowning', 'hazard_fall',
-	'hostile_near', 'night_falling', 'no_progress', 'plan_step_change', 'plan_step_stalled', 'inventory_full', 'respawn', 'threat_after_escape',
-	'milestone_gained', 'dimension_change', 'structure_seen', 'progression_mob_seen', 'dragon_perched', 'pinned',
-]);
-
 // Progression moments ("have X, what next"): the first carried item of each stage of the vanilla route to the dragon,
 // the first sight of a structure block that marks a stage (fortress, portal, stronghold), and a dimension change.
 // The key is the milestone, so each one fires once per cooldown window, not once per stack change.

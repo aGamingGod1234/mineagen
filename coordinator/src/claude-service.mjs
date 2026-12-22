@@ -10,7 +10,7 @@ import { terminateChildProcess, spawnOwnedProcess as nodeSpawn } from './child-p
 import { ClaudeToolServer } from './claude-tool-server.mjs';
 import { DEFAULT_CONTEXT_ROTATION_TOKENS, ToolDigests } from './context-carry-over.mjs';
 import { FailureCarryOver, correlateFailureEvent, shareVisibleFailureFields } from './failure-carry-over.mjs';
-import { HandoffBudget, CONTEXT_PRICE_USD } from './handoff-budget.mjs';
+import { HandoffBudget } from './handoff-budget.mjs';
 import { goalSpecInstructions, nativeInstructions, nativeRecoveryInstructions, nativeToolSchedulingClass, isNativeBodyTool, presentNativeToolResult, recoveryInstructions } from './codex-service.mjs';
 import { NativeCallLog } from './native-call-log.mjs';
 import { parseDecision } from './decision-parser.mjs';
@@ -67,8 +67,6 @@ const DEFAULT_STANDBY_IDLE_TIMEOUT_MS = 3_000;
 const CARRY_OVER_TOOL_CALLS = 6;
 const MAX_TRACED_TOOLS = 8;
 const CARRY_OVER_CONVERSATION = 6;
-// USD per token implied by Claude Code's own costUsd; used only for calls whose process ends before it reports a result line.
-export const CALL_PRICE_USD = CONTEXT_PRICE_USD;
 const STREAM_PROGRESS_INTERVAL_MS = 1_000;
 // Claude Code builds without --include-partial-messages; recorded when one rejects the flag.
 const PARTIAL_MESSAGES_UNSUPPORTED = new Set();

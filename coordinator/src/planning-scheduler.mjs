@@ -27,14 +27,6 @@ const PRESSURE_REASONS = new Map([
 	['PLANNING_TIMEOUT', 'provider_timeout'],
 ]);
 
-export const ADAPTIVE_CONCURRENCY = Object.freeze({
-	min: MIN_ADAPTIVE_CONCURRENCY,
-	max: MAX_ADAPTIVE_CONCURRENCY,
-	urgentReserve: DEFAULT_URGENT_RESERVE,
-	healthyWindow: HEALTHY_WINDOW,
-	tickPressureWindow: TICK_PRESSURE_WINDOW,
-});
-
 /** Changes only future scheduler admission; it has no provider or agent-selection responsibilities. */
 export class AdaptiveAdmissionController {
 	#mode;

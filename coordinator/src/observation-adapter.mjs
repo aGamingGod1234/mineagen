@@ -119,9 +119,6 @@ export function adaptObservation(value) {
 	};
 }
 
-/** Alias kept explicit for callers that want to document the protocol boundary. */
-export const adaptWireObservation = adaptObservation;
-
 function emptyFacts(dead = false) {
 	return { player: { dead }, items: [], entities: [], blocks: [], inventory: { items: [] } };
 }
