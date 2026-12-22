@@ -1218,6 +1218,24 @@ const LEAST_NEEDED = [
 	(c) => { for (const key of ['sighted', 'leftBehind', 'descent']) delete c.observation[key]; },
 ];
 
+// Drops parts until the rest fits, then puts back each part that turns out not to be the big one, the most needed first.
+function dropLeastNeeded(whole, room) {
+	const fits = (value) => Buffer.byteLength(JSON.stringify(value), 'utf8') <= room;
+	const without = (dropped) => {
+		const copy = structuredClone(whole);
+		LEAST_NEEDED.forEach((drop, index) => { if (dropped.includes(index)) drop(copy); });
+		return copy;
+	};
+	let dropped = [], best = whole;
+	while (!fits(best) && dropped.length < LEAST_NEEDED.length) { dropped = [...dropped, dropped.length]; best = without(dropped); }
+	if (!fits(best)) return best;
+	for (const index of dropped.toReversed()) {
+		const fewer = dropped.filter((other) => other !== index), fuller = without(fewer);
+		if (fits(fuller)) { dropped = fewer; best = fuller; }
+	}
+	return best;
+}
+
 function compactToolResult(value, budget = MAX_TOOL_RESULT_BYTES) {
 	if (value === null || typeof value !== 'object' || Array.isArray(value)) {
 		return { state: 'TRUNCATED', detail: 'Tool result exceeded the coordinator limit. Call observe for fresh compact facts.' };
@@ -1233,7 +1251,7 @@ function compactToolResult(value, budget = MAX_TOOL_RESULT_BYTES) {
 	if (!hasMinecraftFacts) {
 		return { state: 'TRUNCATED', detail: 'Tool result exceeded the coordinator limit. Call observe for fresh compact facts.' };
 	}
-	const compact = {
+	let compact = {
 		...resultMetadata(value),
 		truncated: true,
 		detail: 'Observation details were omitted by the result limit. Use inspect for focused pages.',
@@ -1275,10 +1293,7 @@ function compactToolResult(value, budget = MAX_TOOL_RESULT_BYTES) {
 	if (hostiles.length > 0) sources.entities = [...hostiles, ...sources.entities.filter((row) => !isDangerous(row))];
 	// Compared row by row below, so the original needs the same order.
 	const ordered = hostiles.length > 0 ? { ...observation, entities: sources.entities } : observation;
-	if (keep) for (const drop of LEAST_NEEDED) {
-		if (Buffer.byteLength(JSON.stringify(compact), 'utf8') <= budget - NEARBY_BYTES) break;
-		drop(compact);
-	}
+	if (keep) compact = dropLeastNeeded(compact, budget - NEARBY_BYTES);
 	for (const section of sections) {
 		compact.observation[section] = [];
 		compact.observation.resultCoverage[section] = { retained: 0, availableInSnapshot: sources[section].length, detailsOmitted: true };

@@ -81,3 +81,11 @@ for (const room of [6_000, 3_000, 1_800, 1_000]) test('with ' + room + ' bytes l
 test('an empty bag slot does not break a full result', () => {
 	body(read({ state: 'SUCCEEDED', reasonCode: 'OK', postAction: { eventSequence: 7, observation: { ...crowded, inventory: { ...observation.inventory, items: [null, ...stacks] } } } }).postAction.observation);
 });
+test('one huge part goes alone: the item tags beside it stay', () => {
+	const goalSpec = { predicate: { type: 'inventory_contains_any', count: 1, itemIds: Array.from({ length: 64 }, (_, i) => 'minecraft:item_' + i + 'x'.repeat(238)) } };
+	const result = read({ state: 'SUCCEEDED', reasonCode: 'OK', postAction: { eventSequence: 7, goalSpec, observation: { player: observation.player, position: place, inventory: { selectedSlot: 0, tagCounts: { [tags[0]]: 1 }, items: [stack(0)] } } } });
+	assert.equal(result.postAction.goalSpec, undefined);
+	assert.deepEqual(result.postAction.observation.inventory.items[0].tags, tags);
+	assert.deepEqual(result.postAction.observation.inventory.tagCounts, { [tags[0]]: 1 });
+	body({ ...result.postAction.observation, currentAction: running });
+});
