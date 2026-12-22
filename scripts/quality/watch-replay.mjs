@@ -32,6 +32,7 @@ import { acquireFixtureHost } from './fixture-host.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { deathCounter } from './lib/damage-counter.mjs';
 import { keepDangerFiles } from './lib/danger-rows.mjs';
+import { refuseRetiredSwitches } from './lib/retired-switches.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const sleep = (ms, signal = null) => {
@@ -398,6 +399,7 @@ export function liveRecord(s, extra = {}) {
  * coordinator does; a caller that runs the production coordinator on the bridge (run-incident.mjs) turns it off.
  */
 export async function boot(dir, { jar, template, port, world, seed, goalTicks = 24000, spawnMonsters = false, readyTimeoutMs = 30000, bridgeReadyMs = readyTimeoutMs, extraProperties = '', worldCache = false, onBridge = null, onSpawn = null, handleGoalSpec = true, followRevision = true, tickRate, noHost = false, discardOnStop = process.env.ARENA_FIXTURE_KEEP !== '1', enableRcon = false }) {
+	refuseRetiredSwitches();
 	tickRate = bootTickRate(tickRate);
 	const server = path.join(dir, 'server');
 	const extraJvm = (process.env.REPLAY_JAVA_OPTS ?? '').split(' ').filter(Boolean);
