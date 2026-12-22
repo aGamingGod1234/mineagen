@@ -706,6 +706,7 @@ public final class BrinkGuard {
 		return unsupportedAt(player, player.getBoundingBox().move(dx, 0.0D, dz));
 	}
 
+	/** The body's box shoved a little any way (over open footing) would hang over a lethal column. */
 	private static boolean nearLethal(ServerPlayer player, WalkabilityView world, boolean keepLevel, boolean brace) {
 		AABB box = player.getBoundingBox();
 		Memory memory = MEMORY.get(player);

@@ -247,8 +247,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private long catalogDiscoveryRetryAtNanos;
 	private long catalogDiscoveryGeneration;
 	private String catalogDiscoveryFailureCode;
-	private volatile long admissionTicks;
-	private volatile long publicationTicks;
 
 	public MultiplexedServerBridge(AgentManager manager) {
 		this(manager, configuredPort(), configuredSecretPath());
@@ -422,13 +420,11 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	/** Admits coordinator work and applies action input at tick start; server thread only. */
 	public void startTick() {
 		lastTickNanos = System.nanoTime();
-		admissionTicks++;
 		flushPublicChat();
 		drainServerTasks();
 	}
 
 	public void endTick() {
-		publicationTicks++;
 		flushPublicChat();
 		// Physics run after startTick returns, so urgent input is applied before these expensive world reads.
 		serverTasks.drainInspections(SERVER_INSPECTION_TASKS_PER_TICK, this::runServerTask);
@@ -567,6 +563,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				allowUnchanged, fitter, false, null);
 	}
 
+	/** For a freshly collected tree the caller never touches again; see {@link ObservationPublication#publishOwned}. */
 	private static ObservationPublication.Result publishOwnedObservationWithInputGuard(
 			ObservationPublication publication, Optional<LeasedServerInputController> inputController,
 			AgentId agentId, Object sourceSession, JsonObject observation,
