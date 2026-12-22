@@ -182,6 +182,35 @@ test('a blaze fight counting rods for us is not restarted when the AI repeats it
 	assert.equal(h.cancels.length, 0);
 });
 
+const steps = (...actions) => tool('sequence', { actions: actions.map(([actionType, args]) => ({ actionType, arguments: args })) });
+const RUN = ['travel_to', walk], BLOCK = ['block_with_shield', shield], AWAY = ['move_to', { ...walk, tolerance: 1 }];
+for (const [name, order, takesOver] of [
+	['the same list again', steps(RUN, BLOCK), false],
+	['the same list with another time limit', steps(['travel_to', { ...walk, timeoutMs: 90_000 }], BLOCK), false],
+	['the step that runs, alone', act(...RUN), false],
+	['its later step, alone', act(...BLOCK), true],
+	['a list with another later step', steps(RUN, AWAY), true],
+]) test(`while the first step of a list runs, ${name} ${takesOver ? 'takes over' : 'leaves it alone'}`, async t => {
+	const h = setup(t), first = h.call(steps(RUN, BLOCK));
+	await tick();
+	h.rt.interruptBlockingTool(record.agentId);
+	const told = await first;
+	assert.equal(told.state, 'RUNNING');
+	h.pass(3_800);
+	const next = h.call(order);
+	if (!takesOver) {
+		await assert.rejects(next, { code: 'NATIVE_ACTION_IN_PROGRESS' });
+		assert.equal(h.cancels.length, 0);
+		return;
+	}
+	next.catch(() => {});
+	await tick();
+	assert.deepEqual(h.cancels.map(p => p.actionId), [told.actionId]);
+	h.finish(h.commands[0]);
+	await tick();
+	assert.equal(h.commands[1].actionType, order.kind === 'sequence' ? 'travel_to' : 'block_with_shield');
+});
+
 test('with the switch off the new order is thrown back and the walk goes on', async t => {
 	process.env[SWITCH] = 'off';
 	t.after(() => { process.env[SWITCH] = 'on'; });

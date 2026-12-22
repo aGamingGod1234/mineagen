@@ -15,16 +15,21 @@ const BESIDE_ORDERS = new Set(['chat', 'wait', 'look_at', 'select_tool', 'select
 const NEWER_ORDER_KINDS = new Set(['action', 'start_action', 'sequence']);
 
 // An order as the AI wrote it, whatever the order of its fields. A new time limit alone is the same order.
-function orderText(value) {
+function orderText({ actionType, arguments: args, actions }) {
+	if (actions !== undefined) return JSON.stringify(actions.map(orderText));
 	const sorted = (entry) => Array.isArray(entry) ? entry.map(sorted) : entry === null || typeof entry !== 'object' ? entry
 		: Object.fromEntries(Object.keys(entry).sort().map((key) => [key, sorted(entry[key])]));
-	return JSON.stringify(sorted({ ...value, timeoutMs: undefined }));
+	return JSON.stringify([actionType, sorted({ ...args, timeoutMs: undefined })]);
 }
 
-/** An answer has just told the AI that this order still runs. asked: the order as the AI wrote it, when this call started it. */
+/**
+ * An answer has just told the AI that this order still runs. asked: the order as the AI wrote it, when this call
+ * started it. For a list of steps that is the whole list, and the step that runs now.
+ */
 export function noteTold(running, { started, tool, blocking, now }) {
 	if (running === undefined) return;
-	if (started && tool.actionType === running.actionType) running.asked ??= orderText(tool.arguments);
+	const step = tool.kind === 'sequence' ? tool.actions[running.inSequence - 1] : tool;
+	if (started && step?.actionType === running.actionType) running.asked ??= [orderText(tool), orderText(step)];
 	if (!blocking) running.toldAt ??= now;
 }
 
@@ -38,7 +43,7 @@ export function takesOver(active, { tool, requestArrivedAt }, now) {
 	if (!NEWER_ORDER_KINDS.has(tool.kind) || BESIDE_ORDERS.has(tool.actionType)) return false;
 	if (tool.kind === 'sequence' && tool.actions.every((step) => BESIDE_ORDERS.has(step.actionType))) return false;
 	// The same order again is not a change of mind. The one sent may have gained details of ours.
-	return tool.actionType !== active.actionType || orderText(tool.arguments) !== (active.asked ?? orderText(active.arguments));
+	return !(active.asked ?? [orderText(active)]).includes(orderText(tool));
 }
 
 /** Danger that comes up while an order takes over waits for that order's first real step, then calls the AI back. */
