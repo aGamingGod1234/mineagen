@@ -622,7 +622,11 @@ public final class ServerBuildController implements ServerController {
 
 	private TickResult childTick(ServerPlayer player, long now) {
 		TickResult result = child.tick(player, now);
-		if (result.state() == State.RUNNING) return running();
+		if (result.state() == State.RUNNING) {
+			// Lava poured on this tick: open at once, as for the build's own pour, so no reflex pauses it before the water.
+			if (childKind == Child.CAST_INSTEAD && lavaStanding(player)) OPEN_CELLS.add(player.getUUID());
+			return running();
+		}
 		child.cancel(player);
 		Child kind = childKind;
 		child = null;
@@ -654,7 +658,7 @@ public final class ServerBuildController implements ServerController {
 					return plug != null ? plug : running();
 				}
 				if (carving) { TickResult plug = plugInlets(player, result.reasonCode() + " " + result.message()); if (plug != null) return plug; }
-				if (casting && index == 0 && castIndex == 0 && rejectedSites.size() < 3) return chooseAgain(player, now, result.reasonCode() + " " + result.message());
+				if (casting && !frameWhole && index == 0 && castIndex == 0 && rejectedSites.size() < 3) return chooseAgain(player, now, result.reasonCode() + " " + result.message());
 				return fail(player, result.reasonCode(), "Clearing the site: " + result.message());
 			}
 			default -> { return running(); }
@@ -958,7 +962,7 @@ public final class ServerBuildController implements ServerController {
 		BlockState state = known(player, cell);
 		if (state == null) return observe(player, cell, now);
 		if (state.isAir()) { BlockPos open = clears.remove(0); if (carving) carveOpened.add(open); return running(); }
-		if (!state.getFluidState().isEmpty() && carving && rejectedSites.size() < 3) return chooseAgain(player, now, "water or lava at " + xyz(cell));
+		if (!state.getFluidState().isEmpty() && carving && !frameWhole && rejectedSites.size() < 3) return chooseAgain(player, now, "water or lava at " + xyz(cell));
 		if (!state.getFluidState().isEmpty()) return fail(player, "BUILD_BLOCKED", "Water or lava flowed into the site at " + xyz(cell));
 		Vec3 eye = player.getEyePosition();
 		if (TargetSightline.block(player.level(), CollisionContext.of(player), eye, cell, player.blockInteractionRange(), null) == null) {
@@ -972,7 +976,7 @@ public final class ServerBuildController implements ServerController {
 		} catch (AgentDomainException refused) {
 			if ("TARGET_NOT_VISIBLE".equals(refused.code()) && cellTicks++ < 20) return running();
 			if (carving) { TickResult plug = plugInlets(player, refused.code() + " at " + xyz(cell)); if (plug != null) return plug; }
-			if (casting && index == 0 && castIndex == 0 && rejectedSites.size() < 3) return chooseAgain(player, now, refused.code() + " at " + xyz(cell));
+			if (casting && !frameWhole && index == 0 && castIndex == 0 && rejectedSites.size() < 3) return chooseAgain(player, now, refused.code() + " at " + xyz(cell));
 			return fail(player, refused.code(), "Clearing " + describe(state) + " at " + xyz(cell) + ": " + refused.getMessage());
 		}
 	}
@@ -3426,6 +3430,8 @@ public final class ServerBuildController implements ServerController {
 		boolean goesOn = List.of("NO_STAND_SPOT", "FRAME_CELL_UNSEEN", "FRAME_CELL_BLOCKED", "FRAME_SITE_INVALID", "NO_LAVA_IN_REACH", "DIG_STUCK", "TARGET_OBSTRUCTED").contains(result.reasonCode());
 		boolean grew = cast.frameCellsDone() > castFrameAt;
 		castFrameAt = cast.frameCellsDone();
+		// Lava it poured still runs: no cast elsewhere knows of it, so the order ends here and says where it is.
+		if (!grew && cast.leavesLava(player)) goesOn = false;
 		TickResult next = !goesOn ? null : nextCast(player, grew ? cast : null);
 		if (next != null) return next;
 		return goesOn ? fail(player, castInsteadCode, castInsteadWhy + castInsteadNote) : fail(player, result.reasonCode(), result.message() + castInsteadNote);

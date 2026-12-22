@@ -289,8 +289,13 @@ public final class ServerCastObsidianController implements ServerController {
 		return placedWater != null && !knownGone(player, placedWater) ? "; water source left at " + xyz(placedWater) : "";
 	}
 
+	/** A lava source it poured still stands with no water beside it, as far as the body knows. */
+	public boolean leavesLava(ServerPlayer player) {
+		return pendingLava != null && knownLava(player, pendingLava);
+	}
+
 	private String lavaLeft(ServerPlayer player) {
-		if (pendingLava == null || !knownLava(player, pendingLava)) return "";
+		if (!leavesLava(player)) return "";
 		double reach = BucketUse.lavaReachSeconds(dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player)::known, player.getBoundingBox(), pendingLava,
 				Fluids.LAVA.getTickDelay((ServerLevel) player.level()));
 		return "; LAVA FLOWING: a lava source was poured at " + xyz(pendingLava) + " and stopped before its water"
