@@ -2279,12 +2279,7 @@ public final class ServerDigController implements ServerController {
 									: " (" + KillDropCollector.KEEP_BLOCKS + " discard-listed blocks are kept for building)") + junkOptions(player));
 				}
 				// Thrown now, the stack lies in the tunnel ahead and is back in the bag before the drop is mined.
-				if (KillDropCollector.junkRoom()) {
-					roomOwed.add(dropId);
-					ids[slot] = null;
-					counts[slot] = 0;
-					break;
-				}
+				if (KillDropCollector.junkRoom()) { roomOwed.add(dropId); ids[slot] = null; counts[slot] = 0; break; }
 				String refused = throwFor(player, slot, dropId);
 				if (refused != null) return stop(player, "INVENTORY_FULL", "Discard refused: " + refused + junkOptions(player));
 				roomStacks++;
