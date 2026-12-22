@@ -223,7 +223,6 @@ export class DynamicCoordinator extends EventEmitter {
 	#setWakeHoldTimeout;
 	#clearWakeHoldTimeout;
 	#clearSteerTimeout;
-	#disconnectedAt = null;
 	#supportedAgentIds = new Set();
 	#reconciledStatus = false;
 	#setStatusInterval;
@@ -1324,7 +1323,6 @@ export class DynamicCoordinator extends EventEmitter {
 			}
 			this.#run(async () => {
 			if (this.#connectionEpoch !== connectionEpoch) return;
-			this.#disconnectedAt ??= safeClockRead(this.#controlNow);
 			this.#reconciledStatus = false;
 			this.#supportedAgentIds.clear();
 			this.#nativeRuntimeEpochs.clear();
@@ -1437,7 +1435,6 @@ export class DynamicCoordinator extends EventEmitter {
 			}
 			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
 			this.#reconciledStatus = !this.#hasUnsupportedAgents();
-			if (this.#disconnectedAt !== null) this.#disconnectedAt = null;
 			await this.#publishStatus(connectionEpoch);
 			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
 			// The catalogs above only cover providers with saved agents. The bridge treats any
@@ -4303,7 +4300,6 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		registry,
 		scheduler,
 		codexService,
-		invalidDecisionRetries: config.limits.invalidDecisionRetries,
 		healthRegistry,
 		latencyRegistry,
 		now: dependencies.plannerNow ?? dependencies.now,

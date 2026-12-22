@@ -5,7 +5,6 @@ import { CodexService } from '../src/codex-service.mjs';
 
 import { AgentPlanner, goalSpecTranslatorProfile } from '../src/agent-planner.mjs';
 import { DynamicAgentState } from '../src/agent-registry.mjs';
-import { ControlLatencyRegistry } from '../src/control-latency-registry.mjs';
 import { PlanningScheduler } from '../src/planning-scheduler.mjs';
 import { profileFingerprint } from '../src/provider-session.mjs';
 import { createExecutionSettings } from '../src/provider-identity.mjs';
@@ -14,17 +13,14 @@ const AGENT_ID = 'agent-1';
 const GOAL_REVISION = 7;
 const RECORD = Object.freeze({
 	agentId: AGENT_ID,
-	provider: 'kimi',
-	model: 'kimi-code/k3',
+	provider: 'codex',
+	model: 'gpt-5.6-sol',
 	reasoningEffort: 'high',
 	serviceTier: 'fast',
 	goalRevision: GOAL_REVISION,
 });
-const VALID_DECISION = Object.freeze({
-	summary: 'Wait safely',
-	directive: 'replace',
-	source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(100);',
-});
+const NATIVE_TURN = Object.freeze({ agentId: AGENT_ID, input: 'event: goal started', goalRevision: GOAL_REVISION, executeTool: async () => ({ state: 'SUCCEEDED' }) });
+const COMPLETED = Object.freeze({ status: 'completed', toolCalls: 0 });
 
 test('native planner renews healthy tool work without letting provider events shorten its body budget', async () => {
 	let now = 0;
@@ -72,6 +68,21 @@ test('native planner renews healthy tool work without letting provider events sh
 	scheduler.close();
 });
 
+test('a turn reports its steps without raw provider errors, and a listener that fails cannot stop it', async () => {
+	const events = [];
+	const onVerbose = (stage, message) => { events.push({ stage, message }); throw new Error('listener unavailable'); };
+	const agent = { async setGoalRevision() {}, async act(_input, options) { options.onVerbose('output', 'Visible provider response\n'); return COMPLETED; } };
+	const planner = createPlannerForService(new FakeRegistry(), { async createAgent() { return agent; }, getAgent() { return null; } });
+	assert.equal((await planner.requestNativeTurn({ ...NATIVE_TURN, onVerbose })).status, 'completed');
+	assert.deepEqual(new Set(events.map(({ stage }) => stage)), new Set(['planner', 'provider', 'output', 'decision']));
+
+	events.length = 0;
+	agent.act = async () => { throw Object.assign(new Error('private response body'), { code: 'FATAL_PROVIDER_ERROR' }); };
+	await assert.rejects(planner.requestNativeTurn({ ...NATIVE_TURN, onVerbose }), { code: 'FATAL_PROVIDER_ERROR' });
+	assert.match(events.find(({ stage }) => stage === 'error').message, /FATAL_PROVIDER_ERROR/);
+	assert.doesNotMatch(JSON.stringify(events), /private response body/);
+});
+
 test('provider profile fingerprints include the exact agent identity', () => {
 	assert.notEqual(
 		profileFingerprint(RECORD),
@@ -96,7 +107,7 @@ for (const shape of ['combined', 'codex']) test(`goal translation falls back to 
 		getAgent() { return null; },
 		async removeAgent() { return true; },
 	};
-	const planner = createPlannerForService(registry, service, 1, { turnRecorder: { record() {} } });
+	const planner = createPlannerForService(registry, service, { turnRecorder: { record() {} } });
 	await planner.requestGoalSpec({ agentId: AGENT_ID, request: { requestId: '00000000-0000-4000-8000-000000000071', originalRequest: 'Get a good pickaxe', candidateIds: ['minecraft:iron_pickaxe'] } });
 	assert.deepEqual([created[0].model, created[0].reasoningEffort, created[0].serviceTier], ['gpt-6-sol', 'low', 'default']);
 });
@@ -116,7 +127,7 @@ test('a goal listener gets the goal from the streamed answer before the turn end
 		getAgent() { return null; },
 		async removeAgent() { return true; },
 	};
-	const planner = createPlannerForService(new FakeRegistry(), service, 1);
+	const planner = createPlannerForService(new FakeRegistry(), service);
 	const request = { requestId, originalRequest: 'Get a good pickaxe', candidateIds: ['minecraft:iron_pickaxe'] };
 	const whole = await planner.requestGoalSpec({ agentId: AGENT_ID, request, onGoal: (goal) => order.push(goal) });
 	const { plan, ...goal } = whole;
@@ -146,7 +157,7 @@ test('goal spec translation uses an isolated structured provider session without
 		getAgent() { return null; },
 		async removeAgent(agentId) { calls.push({ type: 'remove', agentId }); return true; },
 	};
-	const planner = createPlannerForService(registry, service, 1, { turnRecorder });
+	const planner = createPlannerForService(registry, service, { turnRecorder });
 	const proposal = await planner.requestGoalSpec({
 		agentId: AGENT_ID,
 		request: {
@@ -159,7 +170,7 @@ test('goal spec translation uses an isolated structured provider session without
 	const translatorProfile = calls.find(call => call.type === 'create').profile;
 	assert.notEqual(translatorProfile.agentId, AGENT_ID);
 	assert.equal(translatorProfile.provider, 'codex');
-	assert.equal(translatorProfile.model, 'gpt-6-sol');
+	assert.equal(translatorProfile.model, RECORD.model);
 	assert.equal(translatorProfile.reasoningEffort, 'low');
 	assert.equal(translatorProfile.serviceTier, 'default');
 	assert.equal(typeof calls.find(call => call.type === 'decide').decisionOptions.parseOutput, 'function');
@@ -186,521 +197,34 @@ test('goal translation runs a Codex agent\'s own model at low effort, Sonnet 5.5
 	assert.equal(goalSpecTranslatorProfile({ ...RECORD, provider: 'codex', model: 'not-in-catalog' }, 'translator', supports).model, 'not-in-catalog');
 });
 
-test('ArenaScript planning explicitly creates an ArenaScript provider session', async () => {
-	const registry = new FakeRegistry();
-	const optionsSeen = [];
-	const planner = createPlannerForService(registry, {
-		async createAgent(_record, options) {
-			optionsSeen.push(options);
-			return { async setGoalRevision() {}, async decide() { return VALID_DECISION; } };
-		},
-		getAgent() { return null; },
-		async removeAgent() { return false; },
-	});
-	await planner.requestPlan({ agentId: AGENT_ID, input: 'authoritative state', goalRevision: GOAL_REVISION });
-	assert.deepEqual(optionsSeen, [{ recoverySummary: null, controlProtocol: 'arena_script' }]);
-});
-
-test('retries one malformed planner decision with bounded corrective feedback', async () => {
-	const registry = new FakeRegistry();
-	const inputs = [];
-	const invalid = Object.assign(new Error('planner output was not JSON'), { code: 'MALFORMED_DECISION' });
-	const agent = {
-		async setGoalRevision(revision) { assert.equal(revision, GOAL_REVISION); },
-		async decide(input) {
-			inputs.push(input);
-			if (inputs.length === 1) throw invalid;
-			return VALID_DECISION;
-		},
-	};
-	const planner = createPlanner(registry, agent, 1);
-
-	const result = await planner.requestPlan({
-		agentId: AGENT_ID,
-		input: 'authoritative state',
-		goalRevision: GOAL_REVISION,
-	});
-
-	assert.deepEqual(result, { ...VALID_DECISION, goalRevision: GOAL_REVISION });
-	assert.equal(inputs.length, 2);
-	assert.equal(inputs[0], 'authoritative state');
-	assert.match(inputs[1], /corrective retry 1/);
-	assert.match(inputs[1], /MALFORMED_DECISION/);
-	assert.equal(registry.states.at(-1).state, DynamicAgentState.PLANNING);
-});
-
-test('streams safe planner, provider, output, retry, and decision events without letting callback failures affect planning', async () => {
-	const registry = new FakeRegistry();
-	const events = [];
-	let calls = 0;
-	const invalid = Object.assign(new Error('planner output was not JSON'), { code: 'MALFORMED_DECISION' });
-	const agent = {
-		async setGoalRevision() {},
-		async decide(_input, options) {
-			options.onVerbose('output', 'Visible provider response');
-			calls += 1;
-			if (calls === 1) throw invalid;
-			return VALID_DECISION;
-		},
-	};
-	const planner = createPlanner(registry, agent, 1);
-
-	const result = await planner.requestPlan({
-		agentId: AGENT_ID,
-		input: 'authoritative state',
-		goalRevision: GOAL_REVISION,
-		onVerbose(stage, message) {
-			events.push({ stage, message });
-			throw new Error('verbose consumer unavailable');
-		},
-	});
-
-	assert.deepEqual(result, { ...VALID_DECISION, goalRevision: GOAL_REVISION });
-	assert.deepEqual(new Set(events.map(({ stage }) => stage)), new Set(['planner', 'provider', 'output', 'retry', 'decision']));
-	assert.equal(events.every(({ message }) => message.length <= 256), true);
-
-	agent.decide = async () => { throw Object.assign(new Error('authorization: Bearer provider-secret; stderr contained a private response body'), { code: 'FATAL_PROVIDER_ERROR' }); };
-	const failureEvents = [];
-	await assert.rejects(planner.requestPlan({
-		agentId: AGENT_ID,
-		input: 'authoritative state',
-		goalRevision: GOAL_REVISION,
-		onVerbose(stage, message) { failureEvents.push({ stage, message }); },
-	}), (error) => error?.code === 'FATAL_PROVIDER_ERROR');
-	assert.equal(failureEvents.some(({ stage }) => stage === 'error'), true, 'terminal planning errors are observable');
-	const errorMessages = failureEvents.filter(({ stage }) => stage === 'error').map(({ message }) => message).join(' ');
-	assert.match(errorMessages, /FATAL_PROVIDER_ERROR/);
-	assert.doesNotMatch(errorMessages, /provider-secret|private response body|authorization|stderr/i);
-});
-
-test('keeps one trace across a malformed decision retry and records queue/provider/parse boundaries once', async () => {
-	const registry = new FakeRegistry();
-	const rows = [];
-	const times = [100, 104, 110, 118, 121, 130, 136, 140, 141];
-	let attempt = 0;
-	const invalid = Object.assign(new Error('invalid output'), { code: 'MALFORMED_DECISION' });
-	const agent = {
-		async setGoalRevision() {},
-		async decide() {
-			attempt += 1;
-			if (attempt === 1) throw invalid;
-			return VALID_DECISION;
-		},
-	};
-	const planner = new AgentPlanner({
-		registry,
-		invalidDecisionRetries: 1,
-		now: () => times.shift(),
-		benchmarkRecorder: { record(stage, context, fields) { rows.push({ stage, context, fields }); } },
-		scheduler: {
-			schedule(_agentId, operation) { return operation({ signal: new AbortController().signal }); },
-			cancel() { return false; },
-		},
-		codexService: {
-			async createAgent() { return agent; },
-			getAgent() { return null; },
-			async removeAgent() { return false; },
-		},
-	});
-
-	const result = await planner.requestPlan({
-		agentId: AGENT_ID,
-		input: 'authoritative state',
-		goalRevision: GOAL_REVISION,
-		traceId: 'trace-planner-retry',
-	});
-
-	assert.equal(result.traceId, 'trace-planner-retry');
-	assert.equal(new Set(rows.map((row) => row.context.traceId)).size, 1);
-	assert.equal(rows.every((row) => row.context.traceId === 'trace-planner-retry'), true);
-	assert.equal(rows.filter((row) => row.stage === 'queue_wait').length, 1);
-	const phases = new Set(['queue_wait', 'provider_first_byte', 'provider_final_byte', 'parse']);
-	assert.deepEqual(rows.filter((row) => phases.has(row.stage)).map((row) => row.stage), [
-		'queue_wait', 'provider_first_byte', 'provider_final_byte', 'parse',
-	]);
-	assert.equal(rows.find((row) => row.stage === 'parse').fields.retryReason, 'MALFORMED_DECISION');
-});
-
-test('clock regression never emits a regressing raw phase and poisons the trace', async () => {
-	const registry = new FakeRegistry();
-	const latencyRegistry = new ControlLatencyRegistry();
-	const rows = [];
-	const times = [100, 90, 91, 92, 93, 94];
-	const planner = new AgentPlanner({
-		registry,
-		latencyRegistry,
-		now: () => times.shift(),
-		benchmarkRecorder: { record(stage, context, fields) { rows.push({ stage, context, fields }); } },
-		scheduler: {
-			schedule(_agentId, operation) { return operation({ signal: new AbortController().signal }); },
-			cancel() { return false; },
-		},
-		codexService: {
-			async createAgent() { return { async setGoalRevision() {}, async decide() { return VALID_DECISION; } }; },
-			getAgent() { return null; },
-			async removeAgent() { return false; },
-		},
-	});
-
-	await planner.requestPlan({ agentId: AGENT_ID, input: 'authoritative state', goalRevision: GOAL_REVISION, traceId: 'trace-clock-regression' });
-	assert.equal(rows.some((row) => row.stage === 'queue_wait' && row.fields.startMonotonicMs > row.fields.endMonotonicMs), false);
-	const summary = latencyRegistry.completeTrace('trace-clock-regression');
-	assert.equal(summary.complete, false);
-	assert.equal(summary.totalMs, null);
-});
-
-test('retries compact envelope validation mismatches with corrective feedback', async () => {
-	for (const invalid of [
-		{ code: 'DECISION_FIELD_MISMATCH', message: 'replace directive requires nonblank source' },
-		{ code: 'DECISION_FIELD_MISMATCH', message: 'finish directive requires status completed or impossible' },
-	]) {
-		const registry = new FakeRegistry();
-		const inputs = [];
-		const error = Object.assign(new Error(invalid.message), { code: invalid.code });
-		const agent = {
-			async setGoalRevision(revision) { assert.equal(revision, GOAL_REVISION); },
-			async decide(input) {
-				inputs.push(input);
-				if (inputs.length === 1) throw error;
-				return VALID_DECISION;
-			},
-		};
-		const planner = createPlanner(registry, agent, 1);
-
-		const result = await planner.requestPlan({
-			agentId: AGENT_ID,
-			input: 'authoritative state',
-			goalRevision: GOAL_REVISION,
-		});
-
-		assert.deepEqual(result, { ...VALID_DECISION, goalRevision: GOAL_REVISION });
-		assert.equal(inputs.length, 2);
-		assert.match(inputs[1], new RegExp(`corrective retry 1[\\s\\S]*${invalid.code}`));
-		assert.equal(registry.states.at(-1).state, DynamicAgentState.PLANNING);
-	}
-});
-
-test('retries a duplicate decision envelope through the same provider agent', async () => {
-	const registry = new FakeRegistry();
-	const inputs = [];
-	let creates = 0;
-	const duplicate = Object.assign(new Error("Duplicate decision field 'source'"), { code: 'DUPLICATE_DECISION_FIELD' });
-	const agent = {
-		async setGoalRevision(revision) { assert.equal(revision, GOAL_REVISION); },
-		async decide(input) {
-			inputs.push(input);
-			if (inputs.length === 1) throw duplicate;
-			return VALID_DECISION;
-		},
-	};
-	const planner = createPlannerForService(registry, {
-		async createAgent() { creates += 1; return agent; },
-		getAgent() { return null; }, async removeAgent() { return false; },
-	}, 1);
-	const result = await planner.requestPlan({
-		agentId: AGENT_ID, input: 'authoritative state', goalRevision: GOAL_REVISION,
-	});
-	assert.deepEqual(result, { ...VALID_DECISION, goalRevision: GOAL_REVISION });
-	assert.equal(creates, 1, 'corrective retry must retain the selected provider agent session');
-	assert.equal(inputs.length, 2);
-	assert.match(inputs[1], /DUPLICATE_DECISION_FIELD/);
-});
-
-test('returns a legacy action-array rejection to the same selected model as correction feedback', async () => {
-	const registry = new FakeRegistry();
-	const inputs = [];
-	let creates = 0;
-	const legacy = Object.assign(new Error('Legacy action-array decisions are not supported'), { code: 'INVALID_DECISION' });
-	const agent = {
-		async setGoalRevision(revision) { assert.equal(revision, GOAL_REVISION); },
-		async decide(input) {
-			inputs.push(input);
-			if (inputs.length === 1) throw legacy;
-			return VALID_DECISION;
-		},
-	};
-	const planner = createPlannerForService(registry, {
-		async createAgent() { creates += 1; return agent; },
-		getAgent() { return null; }, async removeAgent() { return false; },
-	}, 1);
-
-	const result = await planner.requestPlan({
-		agentId: AGENT_ID, input: '{"summary":"old","actions":[]}', goalRevision: GOAL_REVISION,
-	});
-
-	assert.deepEqual(result, { ...VALID_DECISION, goalRevision: GOAL_REVISION });
-	assert.equal(creates, 1);
-	assert.equal(inputs.length, 2);
-	assert.match(inputs[1], /INVALID_DECISION/);
-});
-
-test('retries one transient provider failure without changing authoritative input', async () => {
-	const registry = new FakeRegistry();
-	const inputs = [];
-	const transient = Object.assign(new Error('provider timed out'), { code: 'PLANNING_TIMEOUT' });
-	const agent = {
-		async setGoalRevision(revision) { assert.equal(revision, GOAL_REVISION); },
-		async decide(input) {
-			inputs.push(input);
-			if (inputs.length === 1) throw transient;
-			return VALID_DECISION;
-		},
-	};
-	const planner = createPlanner(registry, agent, 1);
-
-	const result = await planner.requestPlan({
-		agentId: AGENT_ID,
-		input: 'authoritative state',
-		goalRevision: GOAL_REVISION,
-	});
-
-	assert.deepEqual(result, { ...VALID_DECISION, goalRevision: GOAL_REVISION });
-	assert.deepEqual(inputs, ['authoritative state', 'authoritative state']);
-	assert.equal(registry.states.at(-1).state, DynamicAgentState.PLANNING);
-});
-
-test('routes planning through the provider lane and preserves priority and provider identity across retries', async () => {
-	const registry = new FakeRegistry();
-	const scheduleCalls = [];
-	const createdRecords = [];
-	const transient = Object.assign(new Error('provider timed out'), { code: 'PLANNING_TIMEOUT' });
+test('an expired lease fails closed instead of replacing a session on another profile', async () => {
+	let onLeaseExpired;
 	let replacements = 0;
-	const replacementAgent = {
-		sessionGeneration: 2,
+	const session = (model, sessionGeneration) => ({
+		sessionGeneration,
+		sessionMetadata: () => ({ profileFingerprint: profileFingerprint({ ...RECORD, model }), sessionGeneration }),
 		async setGoalRevision() {},
-		async decide() { return VALID_DECISION; },
-	};
-	const staleAgent = {
-		sessionGeneration: 1,
-		async setGoalRevision() {},
-		async decide() { throw transient; },
-	};
+		async act() { return COMPLETED; },
+	});
+	const sol = session(RECORD.model, 1), terra = session('terra', 2);
+	let current = sol;
 	const planner = new AgentPlanner({
-		registry,
+		registry: new FakeRegistry(),
 		scheduler: {
-			schedule(agentId, operation, options) {
-				scheduleCalls.push({ agentId, options });
-				return operation({ signal: new AbortController().signal });
-			},
+			schedule(_agentId, operation, options) { onLeaseExpired = options.onLeaseExpired; return operation({ signal: new AbortController().signal }); },
 			cancel() { return false; },
 		},
 		codexService: {
-			async createAgent(record) {
-				createdRecords.push(record);
-				return staleAgent;
-			},
-			async replaceAgent(record, options) {
-				replacements += 1;
-				assert.deepEqual(record, RECORD);
-				assert.equal(options.expectedSessionGeneration, 1);
-				return replacementAgent;
-			},
-			getAgent() { return null; },
+			async createAgent() { return sol; },
+			getAgent() { return current; },
+			async replaceAgent() { replacements += 1; return terra; },
 			async removeAgent() { return false; },
 		},
 	});
-
-	const result = await planner.requestPlan({
-		agentId: AGENT_ID,
-		input: 'authoritative state',
-		goalRevision: GOAL_REVISION,
-		priority: 'urgent',
-	});
-
-	assert.deepEqual(result, { ...VALID_DECISION, goalRevision: GOAL_REVISION });
-	assert.equal(scheduleCalls.length, 1);
-	assert.equal(scheduleCalls[0].agentId, AGENT_ID);
-	assert.equal(scheduleCalls[0].options.lane, RECORD.provider);
-	assert.equal(scheduleCalls[0].options.priority, 'urgent');
-	assert.equal(scheduleCalls[0].options.leaseTimeoutMs, 125_000);
-	assert.equal(typeof scheduleCalls[0].options.onLeaseExpired, 'function');
-	assert.equal(createdRecords.length, 1);
-	assert.deepEqual(createdRecords[0], RECORD, 'urgent provider retry retains the exact selected profile');
-	assert.equal(replacements, 1, 'provider retry replaces the failed exact session once');
-});
-
-test('provider recovery fails closed instead of reusing a mismatched Sol-to-Terra session', async () => {
-	const registry = new FakeRegistry();
-	const timeout = Object.assign(new Error('Sol transport timed out'), { code: 'PLANNING_TIMEOUT' });
-	const selectedFingerprint = profileFingerprint(RECORD);
-	const terraFingerprint = profileFingerprint({ ...RECORD, model: 'terra' });
-	const staleSol = {
-		sessionGeneration: 1,
-		sessionMetadata: () => ({ profileFingerprint: selectedFingerprint, sessionGeneration: 1 }),
-		async setGoalRevision() {},
-		async decide() { throw timeout; },
-	};
-	let mismatchedTurns = 0;
-	const currentTerra = {
-		sessionGeneration: 2,
-		sessionMetadata: () => ({ profileFingerprint: terraFingerprint, sessionGeneration: 2 }),
-		async setGoalRevision() {},
-		async decide() { mismatchedTurns += 1; return VALID_DECISION; },
-	};
-	let replacements = 0;
-	const planner = createPlannerForService(registry, {
-		async createAgent() { return staleSol; },
-		getAgent() { return currentTerra; },
-		async replaceAgent() { replacements += 1; return currentTerra; },
-		async removeAgent() { return false; },
-	}, 1);
-	await assert.rejects(
-		planner.requestPlan({ agentId: AGENT_ID, input: 'authoritative state', goalRevision: GOAL_REVISION }),
-		(error) => error?.code === 'SESSION_PROFILE_MISMATCH',
-	);
-	assert.equal(mismatchedTurns, 0, 'Terra must never execute work captured for Sol');
+	await planner.requestNativeTurn(NATIVE_TURN);
+	current = terra;
+	await assert.rejects(onLeaseExpired(), (error) => error?.code === 'SESSION_PROFILE_MISMATCH');
 	assert.equal(replacements, 0, 'a mismatched current owner is not replaced by a stale callback');
-});
-
-test('retries one empty Codex turn without changing authoritative input', async () => {
-	const registry = new FakeRegistry();
-	const inputs = [];
-	const emptyTurn = Object.assign(new Error('Codex turn completed without an agent message'), {
-		code: 'MISSING_AGENT_MESSAGE',
-	});
-	const agent = {
-		async setGoalRevision(revision) { assert.equal(revision, GOAL_REVISION); },
-		async decide(input) {
-			inputs.push(input);
-			if (inputs.length === 1) throw emptyTurn;
-			return VALID_DECISION;
-		},
-	};
-	const planner = createPlanner(registry, agent, 1);
-
-	const result = await planner.requestPlan({
-		agentId: AGENT_ID,
-		input: 'authoritative state',
-		goalRevision: GOAL_REVISION,
-	});
-
-	assert.deepEqual(result, { ...VALID_DECISION, goalRevision: GOAL_REVISION });
-	assert.deepEqual(inputs, ['authoritative state', 'authoritative state']);
-});
-
-test('exhausted empty Codex turns remain planning for quiet observation retry', async () => {
-	const registry = new FakeRegistry();
-	const emptyTurn = Object.assign(new Error('Codex turn completed without an agent message'), {
-		code: 'MISSING_AGENT_MESSAGE',
-	});
-	const agent = {
-		async setGoalRevision() {},
-		async decide() { throw emptyTurn; },
-	};
-	const planner = createPlanner(registry, agent, 1);
-	await assert.rejects(planner.requestPlan({
-		agentId: AGENT_ID,
-		input: 'authoritative state',
-		goalRevision: GOAL_REVISION,
-	}), (error) => error === emptyTurn);
-	assert.equal(registry.states.at(-1).state, DynamicAgentState.PLANNING);
-});
-
-test('exhausted recovery-policy failures remain active for observation-driven recovery', async () => {
-	for (const code of [
-		'PROVIDER_TIMEOUT', 'REQUEST_TIMEOUT', 'PLANNING_TIMEOUT', 'PROCESS_TERMINATION_FAILED',
-		'PROVIDER_UNAVAILABLE', 'PROVIDER_STOPPED', 'SESSION_INVALIDATED', 'TRANSPORT_STOPPED',
-		'PROVIDER_CIRCUIT_OPEN', 'SCHEDULER_CAPACITY', 'AUTHENTICATION_REQUIRED', 'MISSING_CREDENTIALS',
-		'AGENT_NOT_STARTED', 'AGENT_PROFILE_CONFLICT', 'INCOMPLETE_TURN', 'INVALID_CATALOG',
-		'INVALID_PROVIDER_OUTPUT', 'MODEL_PROFILE_UNAVAILABLE', 'PROCESS_EXITED', 'PROVIDER_DOWN',
-		'PROVIDER_OVERLOADED', 'REQUEST_ID_EXHAUSTED', 'SESSION_GENERATION_MISMATCH',
-		'SESSION_PROFILE_MISMATCH', 'STALE_PROVIDER_START', 'STALE_RECONCILIATION',
-		'STALE_SESSION_GENERATION', 'TURN_IN_PROGRESS', 'TURN_INTERRUPTED', 'TURN_NOT_ACTIVE',
-		'UNKNOWN_RESPONSE_ID', 'CONTROL_PROTOCOL_MISMATCH', 'INVALID_CONFIG_OPTIONS', 'MODEL_UNAVAILABLE',
-		'NATIVE_TOOLS_UNAVAILABLE', 'PROVIDER_MISMATCH', 'REASONING_EFFORT_UNAVAILABLE',
-		'SERVICE_TIER_UNAVAILABLE', 'UNSUPPORTED_MODEL', 'UNSUPPORTED_SERVICE_TIER', 'UNSUPPORTED_THINKING',
-	]) {
-		const registry = new FakeRegistry();
-		const failure = Object.assign(new Error(`provider failure ${code}`), { code });
-		const agent = {
-			async setGoalRevision() {},
-			async decide() { throw failure; },
-		};
-		const planner = createPlanner(registry, agent, 1);
-		await assert.rejects(planner.requestPlan({
-			agentId: AGENT_ID, input: 'authoritative state', goalRevision: GOAL_REVISION,
-		}), (error) => error === failure, code);
-		assert.equal(registry.states.at(-1).state, DynamicAgentState.PLANNING, code);
-		assert.equal(registry.states.some(({ state }) => state === DynamicAgentState.ERROR), false, code);
-	}
-});
-
-test('retries one transient provider initialization failure', async () => {
-	const registry = new FakeRegistry();
-	let createAttempts = 0;
-	const transient = Object.assign(new Error('CLI did not start'), { code: 'SPAWN_FAILED' });
-	const agent = {
-		async setGoalRevision() {},
-		async decide() { return VALID_DECISION; },
-	};
-	const planner = createPlannerForService(registry, {
-		async createAgent() {
-			createAttempts += 1;
-			if (createAttempts === 1) throw transient;
-			return agent;
-		},
-		getAgent() { return null; },
-		async removeAgent() { return false; },
-	});
-
-	const result = await planner.requestPlan({
-		agentId: AGENT_ID,
-		input: 'authoritative state',
-		goalRevision: GOAL_REVISION,
-	});
-
-	assert.deepEqual(result, { ...VALID_DECISION, goalRevision: GOAL_REVISION });
-	assert.equal(createAttempts, 2);
-});
-
-test('keeps blocked authentication initialization active for credential recovery', async () => {
-	const registry = new FakeRegistry();
-	const failure = Object.assign(new Error('login required'), { code: 'AUTHENTICATION_REQUIRED' });
-	const planner = createPlannerForService(registry, {
-		async createAgent() { throw failure; },
-		getAgent() { return null; },
-		async removeAgent() { return false; },
-	});
-
-	await assert.rejects(() => planner.requestPlan({
-		agentId: AGENT_ID,
-		input: 'authoritative state',
-		goalRevision: GOAL_REVISION,
-	}), failure);
-
-	assert.deepEqual(registry.states.at(-1), {
-		state: DynamicAgentState.PLANNING,
-		options: { goalRevision: GOAL_REVISION },
-	});
-});
-
-test('enters error only after malformed decision retries are exhausted', async () => {
-	const registry = new FakeRegistry();
-	let attempts = 0;
-	const invalid = Object.assign(new Error('invalid output'), { code: 'MALFORMED_DECISION' });
-	const agent = {
-		async setGoalRevision() {},
-		async decide() {
-			attempts += 1;
-			throw invalid;
-		},
-	};
-	const planner = createPlanner(registry, agent, 1);
-
-	await assert.rejects(() => planner.requestPlan({
-		agentId: AGENT_ID,
-		input: 'authoritative state',
-		goalRevision: GOAL_REVISION,
-	}), invalid);
-
-	assert.equal(attempts, 2);
-	assert.deepEqual(registry.states.at(-1), {
-		state: DynamicAgentState.ERROR,
-		options: {
-			goalRevision: GOAL_REVISION,
-			error: { code: 'MALFORMED_DECISION', message: 'invalid output' },
-		},
-	});
 });
 
 test('records strict provider-attempt telemetry without planner input or output', async () => {
@@ -709,7 +233,6 @@ test('records strict provider-attempt telemetry without planner input or output'
 	let time = 100;
 	const planner = new AgentPlanner({
 		registry,
-		invalidDecisionRetries: 1,
 		now: () => (time += 10),
 		telemetrySink: (row) => telemetry.push(row),
 		healthRegistry: { canAttempt: () => true, record: () => {} },
@@ -721,7 +244,7 @@ test('records strict provider-attempt telemetry without planner input or output'
 			async createAgent() {
 				return {
 					async setGoalRevision() {},
-					async decide() { return VALID_DECISION; },
+					async act() { return COMPLETED; },
 						sessionMetadata() {
 						return { profileFingerprint: `sha256:${'a'.repeat(64)}`, sessionGeneration: 3, sessionState: 'warm', sessionReuse: true, resetReason: null };
 					},
@@ -732,13 +255,13 @@ test('records strict provider-attempt telemetry without planner input or output'
 		},
 	});
 
-	await planner.requestPlan({ agentId: AGENT_ID, input: 'private prompt value', goalRevision: GOAL_REVISION });
-	assert.deepEqual(telemetry.map((row) => row.operation), ['create_agent', 'decide']);
-	assert.ok(telemetry.every((row) => row.provider === 'kimi' && row.model === 'kimi-code/k3'));
+	await planner.requestNativeTurn({ ...NATIVE_TURN, input: 'private prompt value' });
+	assert.deepEqual(telemetry.map((row) => row.operation), ['create_agent', 'native_turn']);
+	assert.ok(telemetry.every((row) => row.provider === RECORD.provider && row.model === RECORD.model));
 	assert.equal(JSON.stringify(telemetry).includes('private prompt value'), false);
 	assert.ok(telemetry.every((row) => row.durationMs >= 0 && row.queueWaitMs >= 0));
 	assert.ok(telemetry.every((row) => row.profileFingerprint === `sha256:${'a'.repeat(64)}` && row.sessionGeneration === 3));
-	assert.equal(telemetry.find((row) => row.operation === 'decide').sessionReuse, true);
+	assert.equal(telemetry.find((row) => row.operation === 'native_turn').sessionReuse, true);
 });
 
 test('feeds redacted provider telemetry to the scheduler after health recording', async () => {
@@ -765,15 +288,15 @@ test('feeds redacted provider telemetry to the scheduler after health recording'
 		scheduler,
 		telemetrySink: (row) => { order.push(`sink:${row.operation}`); telemetry.push(row); },
 		codexService: {
-			async createAgent() { return { async setGoalRevision() {}, async decide() { return VALID_DECISION; } }; },
+			async createAgent() { return { async setGoalRevision() {}, async act() { return COMPLETED; } }; },
 			getAgent() { return null; },
 			async removeAgent() { return false; },
 		},
 	});
 
-	await planner.requestPlan({ agentId: AGENT_ID, input: 'state', goalRevision: GOAL_REVISION });
-	assert.deepEqual(order, ['health:create_agent', 'scheduler:create_agent', 'sink:create_agent', 'health:decide', 'scheduler:decide', 'sink:decide']);
-	assert.equal(observed.row.operation, 'decide');
+	await planner.requestNativeTurn(NATIVE_TURN);
+	assert.deepEqual(order, ['health:create_agent', 'scheduler:create_agent', 'sink:create_agent', 'health:native_turn', 'scheduler:native_turn', 'sink:native_turn']);
+	assert.equal(observed.row.operation, 'native_turn');
 	assert.deepEqual(observed.snapshot, { pendingOrdinary: 1 });
 	assert.equal(telemetry.at(-1).errorCode, null);
 });
@@ -801,7 +324,7 @@ test('provider circuit rejects work before allocating a provider session', async
 	});
 
 	await assert.rejects(
-		planner.requestPlan({ agentId: AGENT_ID, input: 'state', goalRevision: GOAL_REVISION }),
+		planner.requestNativeTurn(NATIVE_TURN),
 		(error) => error?.code === 'PROVIDER_CIRCUIT_OPEN',
 	);
 	assert.equal(creates, 0);
@@ -837,7 +360,7 @@ test('failed provider creation records the exact fingerprint admitted by the cir
 	});
 
 	await assert.rejects(
-		planner.requestPlan({ agentId: AGENT_ID, input: 'state', goalRevision: GOAL_REVISION }),
+		planner.requestNativeTurn(NATIVE_TURN),
 		failure,
 	);
 	assert.equal(admitted.length, 1);
@@ -888,7 +411,7 @@ test('planning lease expiry tears down only the matching exact provider generati
 	const agent = {
 		sessionGeneration: 4,
 		async setGoalRevision() {},
-		async decide() { return VALID_DECISION; },
+		async act() { return COMPLETED; },
 	};
 	const replacements = [];
 	const planner = new AgentPlanner({
@@ -909,12 +432,12 @@ test('planning lease expiry tears down only the matching exact provider generati
 		},
 	});
 
-	await planner.requestPlan({ agentId: AGENT_ID, input: 'state', goalRevision: GOAL_REVISION });
+	await planner.requestNativeTurn(NATIVE_TURN);
 	assert.equal(scheduleOptions.leaseTimeoutMs, 25);
 	await scheduleOptions.onLeaseExpired();
 	assert.deepEqual(replacements, [{
 		record: RECORD,
-		options: { recoverySummary: null, resetReason: 'planning_lease_expired', controlProtocol: 'arena_script', expectedSessionGeneration: 4 },
+		options: { recoverySummary: null, resetReason: 'planning_lease_expired', controlProtocol: 'native_tools', expectedSessionGeneration: 4 },
 	}]);
 });
 
@@ -1139,19 +662,10 @@ test('urgent native steering reuses the active selected-model turn without sched
 	}]);
 });
 
-function createPlanner(registry, agent, invalidDecisionRetries) {
-	return createPlannerForService(registry, {
-		async createAgent() { return agent; },
-		getAgent() { return null; },
-		async removeAgent() { return false; },
-	}, invalidDecisionRetries);
-}
-
-function createPlannerForService(registry, codexService, invalidDecisionRetries = 1, options = {}) {
+function createPlannerForService(registry, codexService, options = {}) {
 	return new AgentPlanner({
 		...options,
 		registry,
-		invalidDecisionRetries,
 		scheduler: {
 			schedule(_agentId, operation) {
 				return operation({ signal: new AbortController().signal });
@@ -1180,65 +694,6 @@ class FakeRegistry {
 	}
 }
 
-
-test('passes the exact optional turn recorder to the selected provider without changing the decision attempt', async () => {
-	const registry = new FakeRegistry();
-	const recorder = { record: async () => { throw new Error('recorder unavailable'); } };
-	const optionsSeen = [];
-	let clock = 100;
-	let attempts = 0;
-	const agent = {
-		async setGoalRevision() {},
-		async decide(input, options) {
-			attempts += 1;
-			optionsSeen.push({ input, options });
-			try { await options.turnRecorder.record({ input }); } catch { /* provider hooks are observational */ }
-			return VALID_DECISION;
-		},
-	};
-	const planner = new AgentPlanner({
-		registry,
-		turnRecorder: recorder,
-		now: () => clock,
-		scheduler: { schedule(_id, operation) { clock = 137; return operation({ signal: new AbortController().signal }); }, cancel() { return false; } },
-		codexService: { async createAgent() { return agent; }, getAgent() { return null; }, async removeAgent() { return false; } },
-	});
-
-	const result = await planner.requestPlan({ agentId: AGENT_ID, input: 'state', goalRevision: GOAL_REVISION });
-	assert.deepEqual(result, { ...VALID_DECISION, goalRevision: GOAL_REVISION });
-	assert.equal(attempts, 1);
-	assert.equal(optionsSeen[0].options.turnRecorder, recorder);
-	assert.equal(optionsSeen[0].options.queueWaitMs, 37);
-});
-
-test('preserves attempt and retry metadata through corrective provider retries', async () => {
-	const registry = new FakeRegistry();
-	const records = [];
-	const recorder = { async record(row) { records.push(row); } };
-	let calls = 0;
-	const invalid = Object.assign(new Error('bad decision'), { code: 'MALFORMED_DECISION' });
-	const agent = {
-		async setGoalRevision() {},
-		async decide(input, options) {
-			await options.turnRecorder.record({ attempt: options.attempt, retry: options.retry, input });
-			calls += 1;
-			if (calls === 1) throw invalid;
-			return VALID_DECISION;
-		},
-	};
-	const planner = new AgentPlanner({
-		registry,
-		turnRecorder: recorder,
-		scheduler: { schedule(_id, operation) { return operation({ signal: new AbortController().signal }); }, cancel() { return false; } },
-		codexService: { async createAgent() { return agent; }, getAgent() { return null; }, async removeAgent() { return false; } },
-	});
-
-	await planner.requestPlan({ agentId: AGENT_ID, input: 'state', goalRevision: GOAL_REVISION });
-	assert.deepEqual(records.map(({ attempt, retry }) => ({ attempt, retry })), [
-		{ attempt: 1, retry: false },
-		{ attempt: 2, retry: true },
-	]);
-});
 
 
 test('native planner records the encoded wire input and scoped usage through real service success and failure', async (t) => {

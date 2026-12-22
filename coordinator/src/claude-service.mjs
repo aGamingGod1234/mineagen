@@ -11,12 +11,10 @@ import { ClaudeToolServer } from './claude-tool-server.mjs';
 import { DEFAULT_CONTEXT_ROTATION_TOKENS, ToolDigests } from './context-carry-over.mjs';
 import { FailureCarryOver, correlateFailureEvent, shareVisibleFailureFields } from './failure-carry-over.mjs';
 import { HandoffBudget } from './handoff-budget.mjs';
-import { goalSpecInstructions, nativeInstructions, nativeRecoveryInstructions, nativeToolSchedulingClass, isNativeBodyTool, presentNativeToolResult, recoveryInstructions } from './codex-service.mjs';
+import { goalSpecInstructions, nativeInstructions, nativeRecoveryInstructions, nativeToolSchedulingClass, isNativeBodyTool, presentNativeToolResult } from './codex-service.mjs';
 import { NativeCallLog } from './native-call-log.mjs';
-import { parseDecision } from './decision-parser.mjs';
 import { ModelObservationViews, decodeModelFacts, encodeModelFacts, encodeNativeEventInput } from './model-fact-encoding.mjs';
 import { NATIVE_AGENT_INSTRUCTIONS, normalizeMinecraftToolCall, presentedTool, programToolsOffered, toolResultContent } from './native-minecraft-tools.mjs';
-import { PLANNER_OUTPUT_SCHEMA, PLANNER_SYSTEM_PROMPT } from './prompts.mjs';
 import { DIRECTLY_SPAWNABLE_WINDOWS_EXTENSIONS, createProviderChildEnvironment, environmentValue, findExecutableOnPath, findNpmEntrypointBesideShim } from './provider-environment.mjs';
 import { createExecutionSettings } from './provider-identity.mjs';
 import { createSessionMetadata, profileFingerprint } from './provider-session.mjs';
@@ -633,7 +631,7 @@ ${encoded}`);
 
 	async decide(input, {
 		goalRevision, signal, turnRecorder = null, attempt = 1, retry = false, queueWaitMs, onVerbose = null,
-		outputSchema = PLANNER_OUTPUT_SCHEMA, parseOutput = parseDecision, systemPrompt,
+		outputSchema, parseOutput, systemPrompt,
 	} = {}) {
 		if (this.#controlProtocol === 'native_tools') throw new ClaudeProviderError('CONTROL_PROTOCOL_MISMATCH', 'Native tool agents must use act()');
 		this.#assertUsable();
@@ -1903,8 +1901,7 @@ function systemPromptFor(controlProtocol, recoverySummary, minecraftInstructions
 		const base = minecraftInstructions === '' ? NATIVE_AGENT_INSTRUCTIONS : nativeInstructions(minecraftInstructions, skillInstructions);
 		return `${base}\n\n${CLAUDE_TOOL_NOTE}\n\n${nativeRecoveryInstructions(recoverySummary)}\n`;
 	}
-	if (controlProtocol === 'goal_spec') return `${goalSpecInstructions()}\n\nReturn only one JSON value matching the supplied output schema. Never call tools.\n`;
-	return `${PLANNER_SYSTEM_PROMPT}\n\n${recoveryInstructions(recoverySummary)}\n`;
+	return `${goalSpecInstructions()}\n\nReturn only one JSON value matching the supplied output schema. Never call tools.\n`;
 }
 
 function parseClaudeJsonResult(output) {
