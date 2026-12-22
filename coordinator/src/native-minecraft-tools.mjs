@@ -449,7 +449,10 @@ function repairToolArguments(name, value) {
 			break;
 		case 'mine':
 			// As on a mine step: a vein mine takes the log or ore at x,y,z and aims itself, so naming either changes nothing.
-			if (args.vein === true) for (const key of ['expectedBlockId', 'autoAim']) if (args[key] !== undefined) { delete args[key]; adjusted[key] = 'ignored: a vein mine takes the log or ore at x,y,z and aims itself'; }
+			if (args.vein === true) for (const key of ['expectedBlockId', 'autoAim']) {
+				if (args[key] === undefined || (key === 'expectedBlockId' && veinFamily(args[key]) === null)) continue;
+				delete args[key]; adjusted[key] = 'ignored: a vein mine takes the log or ore at x,y,z and aims itself';
+			}
 			return args.vein === true ? done(args) : done(repairAction('break_block', args));
 		case 'sequence':
 			if (Array.isArray(args.actions)) {
@@ -881,6 +884,14 @@ export function keepGoingEligible(actionType, args = {}) {
 	return false;
 }
 
+/** The tree or ore a block id belongs to, as the server's VeinPlan.family reads it; null when a vein mine cannot take it. */
+function veinFamily(blockId) {
+	const [, namespace = 'minecraft', path] = /^(?:([^:]*):)?([^:]*)$/.exec(typeof blockId === 'string' ? blockId : '') ?? [];
+	if (path === undefined || path.startsWith('stripped_')) return null;
+	if (path.endsWith('_ore')) return `${namespace}:${path.replace(/^deepslate_/, '')}`;
+	return path.endsWith('_log') || ['crimson_stem', 'warped_stem', 'ancient_debris'].includes(path) ? `${namespace}:${path}` : null;
+}
+
 /**
  * One step: the call its verb runs, carrying { step: { verb, why, until? } }. Normalized through the same tools the
  * model could call itself, so a step's target meets exactly that call's contract and repairs.
@@ -898,17 +909,15 @@ function normalizeStep(args) {
 		target = { timeoutMs: extra.includes('timeoutMs') || target.timeoutMs === undefined ? 60_000 : target.timeoutMs };
 	}
 	// A vein mine takes whatever log or ore it starts on; naming that block (or vein:true) is the natural way to ask for it,
-	// so it is dropped and reported instead of costing a call.
-	if (args.verb === 'mine' && (target.expectedBlockId !== undefined || target.blockId !== undefined || target.vein === true)) {
+	// so it is dropped and reported instead of costing a call. A blockId that is no log or ore, or names another one than
+	// expectedBlockId, is left in: the order is refused before it runs.
+	const namedVein = args.verb === 'mine' && target.blockId !== undefined && veinFamily(target.blockId) !== null
+		&& (target.expectedBlockId === undefined || veinFamily(target.expectedBlockId) === veinFamily(target.blockId));
+	if (args.verb === 'mine' && (namedVein || (target.blockId === undefined && (target.expectedBlockId !== undefined || target.vein === true)))) {
 		dropped = {
 			...Object.fromEntries(['expectedBlockId', 'blockId'].filter(key => target[key] !== undefined).map(key => [`target.${key}`, 'ignored: a vein mine takes the log or ore at x,y,z'])),
 			...(target.vein === true ? { 'target.vein': 'ignored: a mine step is always a vein mine' } : {}) };
 		const { expectedBlockId: _expected, blockId: _block, ...rest } = target; if (rest.vein === true) delete rest.vein; target = rest;
-	}
-	// find by blockId is a find by block, when the target names nothing else to look for.
-	if (args.verb === 'find' && target.blockId !== undefined && FIND_KINDS.every(kind => target[kind] === undefined)) {
-		const { blockId, ...rest } = target; target = { ...rest, block: blockId };
-		dropped = { 'target.blockId': 'read as block' };
 	}
 	// obtain has its own time limits; a time outside them asks for the nearest one. Zero and below mean nothing and stay refused.
 	if (args.verb === 'obtain' && target.timeoutMs > 0) {
