@@ -98,7 +98,7 @@ async function held({ on = true, ask = true, ...dependencies } = {}) {
 	const registry = new AgentRegistry(), planner = new FakePlanner(registry), timers = new ManualTimerQueue(), calls = [];
 	planner.requestGoalSpec = (request) => new Promise((resolve, reject) => {
 		const goal = { ...GOAL, requestId: request.request.requestId };
-		calls.push({ request, resolve: (plan = PLAN) => resolve({ ...goal, plan }), reject });
+		calls.push({ request, resolve: (plan = PLAN) => resolve({ ...goal, ...(plan === null ? {} : { plan }) }), reject });
 		request.onGoal?.(structuredClone(goal));
 	});
 	planner.cancelGoalSpec = (agentId, requestId) => {
@@ -441,6 +441,31 @@ test('on, a plan lost to a restart of the coordinator is asked for again by the 
 	try { assert.equal(third.calls.length, 0, 'the plan came, so nothing is owed'); } finally { await third.coordinator.stop(); }
 });
 
+test('on, a queued goal whose plan was cut off gets it once it is played', async () => {
+	const words = 'Get wool', wool = { currentGoal: words, currentGoalSpec: immutableGoalSpec(words) };
+	const queue = [{ goal: REQUEST.originalRequest, goalRevision: 1, goalSpec: immutableGoalSpec(REQUEST.originalRequest, GOAL.predicate) }];
+	const run = await held({ ask: false, initialRegistry: [{ ...playing(1), ...wool }] });
+	try {
+		run.bridge.emit('goal_spec_request', { agentId: 'agent-a', payload: { ...REQUEST } });
+		await eventually(() => run.proposals().length === 1);
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'queue', goalRevision: 1, goal: REQUEST.originalRequest, goalSpec: queue[0].goalSpec } });
+		run.answer('accepted', 'PROPOSAL_ACTIVATED');
+		await settle();
+		run.bridge.emit('disconnected');
+		await eventually(() => run.registry.get('agent-a').state === 'DISCONNECTED');
+		run.bridge.emit('ready', { serverInstanceId: 'test', registry: [{ ...playing(1), ...wool, queue }] });
+		await eventually(() => run.registry.get('agent-a').state === 'STARTING');
+		observe(run, 1);
+		await settle();
+		assert.equal(run.calls.length, 1, 'not while the goal before it is played');
+		await endAndPlayNext(run);
+		assert.equal(run.calls.length, 2);
+		run.calls[1].resolve();
+		await settle();
+		assert.equal(await plan(run, 3), 2);
+	} finally { await run.coordinator.stop(); }
+});
+
 test('after a crash nothing is asked with the switch off, or when the bot had written its own plan', async (t) => {
 	for (const how of ['owed', 'off', 'own plan']) {
 		const memoryDirectory = await memory(t), crashed = await memory(t), first = await started({ memoryDirectory });
@@ -462,13 +487,17 @@ test('after a crash nothing is asked with the switch off, or when the bot had wr
 });
 
 test('on, nothing is asked again when the plan came, failed, or the switch is off', async () => {
-	for (const [how, on] of [['came', true], ['failed', true], ['off', false]]) {
+	for (const [how, on] of [['came', true], ['no usable plan', true], ['failed', true], ['off', false]]) {
 		const run = await started({ on });
 		try {
 			if (how === 'came') run.calls[0].resolve();
+			if (how === 'no usable plan') run.calls[0].resolve(null);
 			if (how === 'failed') run.calls[0].reject(Object.assign(new Error('no'), { code: 'PROVIDER_FAILED' }));
 			await settle();
+			observe(run, 1);
+			await settle();
 			const asked = run.calls.length;
+			assert.equal(asked, 1, how);
 			await control(run, 'stop', 2);
 			await control(run, 'resume', 3);
 			assert.equal(run.calls.length, asked, how);

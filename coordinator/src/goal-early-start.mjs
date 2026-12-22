@@ -103,10 +103,11 @@ export class GoalsBeforePlans {
 	/** The goal is accepted or already played while its plan is still being written. */
 	expect(entry) { this.#coming.add(entry); }
 
-	/** The whole answer brought a plan. True when nothing is left to store: the goal being played took it, or a newer one waits for these words. */
+	/** The whole answer is in; plan is undefined when it had no usable one. True when nothing is left to store: the goal being played took it, or a newer one waits for these words. */
 	async arrived(entry, plan) {
-		if (!this.#early.has(entry)) return false;
+		if (!this.#early.has(entry)) return plan === undefined;
 		this.#owe(entry.agentId, entry.request.originalRequest, null);
+		if (plan === undefined) { this.#record('goal_late_plan_lost', entry, { reason: 'NO_USABLE_PLAN' }); return true; }
 		if (this.#coming.has(entry)) {
 			const adopted = await this.#adopt(entry, plan);
 			this.#record('goal_late_plan', entry, { adopted });
