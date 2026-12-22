@@ -456,6 +456,16 @@ test('find.unseenHeading: a flight back with no heading walks on along the last 
 		await search(b);
 		assert.equal(eyesThrown(b), 2);
 	});
+	// One hides, the later ones are never seen in flight: they count toward the four as well.
+	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
+		const b = bearingBody(headless);
+		const inner = b.act;
+		b.act = async (type, args, options) => type === 'wait' && eyesThrown(b) > 1 ? (b.calls.push({ type, args }), { state: 'SUCCEEDED', reasonCode: 'WAITED' }) : inner(type, args, options);
+		let last;
+		for (let i = 0; i < 8; i++) last = await search(b);
+		assert.equal(eyesThrown(b), 4);
+		assert.match(last.message, /not observed 4 times/);
+	});
 	// Walled in on every side: one throw, four short walks tried once, no second eye.
 	await withEnv('MINEAGEN_FIND_UNSEEN_HEADING', 'on', async () => {
 		const b = bearingBody(headless);

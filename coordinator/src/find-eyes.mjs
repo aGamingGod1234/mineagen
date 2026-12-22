@@ -504,6 +504,9 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		// The walk to open sky just above can end on a spot that hid an eye, or the AI walked off into water: no throw there.
 		if (unseenHeading() && !state.throws.some(t => Number.isFinite(t.yaw)) && (hidEyeHere() || hiddenThrows().length > 0 && wet()))
 			return finish('FIND_BLOCKED', 'An eye showed no heading here or in water; walk to other open dry ground before the next find');
+		// Once one hid, the ones never seen in flight count toward the limit too.
+		if (unseenHeading() && hiddenThrows().length > 0 && state.throws.length >= HEADLESS_THROWS && !state.throws.some(t => Number.isFinite(t.yaw)))
+			return finish('FIND_BLOCKED', `Eye heading not observed ${state.throws.length} times; no more eyes are spent on this`);
 		if (eyesHeld(o) < 1 || (target.allowEyeReserveUse !== true && eyesHeld(o) - 1 < reserve())) return finish('FIND_BLOCKED', 'Eye reserve reached');
 		const eye = (o.inventory?.items ?? []).find(r => r.itemId === EYE && r.count > 0);
 		const end = await act(Number.isInteger(eye.slot) && eye.slot >= 9 ? 'select_tool' : 'select_item', Number.isInteger(eye.slot) && eye.slot >= 9
