@@ -870,11 +870,15 @@ public final class ServerActionExecutor {
 					dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.Structure.parse(string(arguments, "structure")),
 					arguments.has("x") ? blockPosition(arguments) : null, nullableString(arguments, "itemId"),
 					arguments.has("size") ? integer(arguments, "size") : null, integer(arguments, "timeoutMs"), GameClock.nowMs(), buildEnvironment(request)));
-			case CAST_OBSIDIAN -> ActiveAction.controller(request, player, new ServerCastObsidianController(
+			case CAST_OBSIDIAN -> {
+				ServerCastObsidianController cast = new ServerCastObsidianController(
 					BlockPos.containing(number(arguments, "x"), number(arguments, "y"), number(arguments, "z")),
 					nullableString(arguments, "axis"), arguments.has("frame") && bool(arguments, "frame"), arguments.has("resume") && bool(arguments, "resume"),
 					arguments.has("count") ? integer(arguments, "count") : 4, integer(arguments, "timeoutMs"), GameClock.nowMs(),
-					(body, cell) -> protection.mayModifyBlock(body, body.level(), cell)).opensWith(buildEnvironment(request)::uncover));
+					(body, cell) -> protection.mayModifyBlock(body, body.level(), cell)).opensWith(buildEnvironment(request)::uncover);
+				yield ActiveAction.controller(request, player, arguments.has("frame") && bool(arguments, "frame") && dev.agaminggod.mineagen.server.Switches.get("build.castInstead")
+						? new CastThenLight(cast, integer(arguments, "timeoutMs"), GameClock.nowMs(), buildEnvironment(request)) : cast);
+			}
 			// Model-chosen rest: a bed when one can be had, else walls or a roofed hole, until morning.
 			case REST -> ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerRestController(
 					integer(arguments, "timeoutMs"), GameClock.nowMs(), restEnvironment(request)));
@@ -2091,6 +2095,10 @@ public final class ServerActionExecutor {
 			public ServerController uncover(ServerPlayer body, BlockPos at, long timeoutMs) {
 				selectBreakTool(body, body.level().getBlockState(at));
 				return gatedBreak(parent, body, at, false, timeoutMs, true);
+			}
+			public ServerCastObsidianController castFrame(BlockPos at, Direction.Axis axis, boolean resume, long timeoutMs) {
+				return new ServerCastObsidianController(at, axis == null ? null : axis.getSerializedName(), true, resume, 4, timeoutMs, GameClock.nowMs(),
+						(body, cell) -> protection.mayModifyBlock(body, body.level(), cell)).opensWith(this::uncover);
 			}
 			public boolean lavaHeardBehind(ServerPlayer body, BlockPos at) {
 				return dev.agaminggod.mineagen.server.perception.HearingPerception.lavaHeardPoint(body, at, LAVA_HEARD_REACH) != null;

@@ -262,6 +262,8 @@ const READS = [
 	['memory.frameCells', 'coordinator/src/plan-checks.mjs', "getSwitch('memory.frameCells', environment).value"],
 	['memory.frameCells', 'coordinator/src/need-sources.mjs', "getSwitch('memory.frameCells', environment).value"],
 	['travel.digNearBelow', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.digNearBelow")'],
+	['build.castInstead', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerBuildController.java', 'Switches.get("build.castInstead")'],
+	['build.castInstead', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("build.castInstead")'],
 	['travel.toolBeforeOre', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.toolBeforeOre")'],
 	['goal.startBeforePlan', 'coordinator/src/dynamic-main.mjs', "getSwitch('goal.startBeforePlan', coordinatorEnvironment).value"],
 ];
@@ -328,6 +330,8 @@ test('every reader reads its switch through the registry, and no switch variable
 		'reflex.defaultRearm': { env: 'MINEAGEN_REFLEX_DEFAULT_REARM', property: 'mineagen.reflex.defaultRearm', table: [[undefined, true], [' FALSE ', false], ['off', true]],
 			properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'travel.digNearBelow': { env: 'MINEAGEN_TRAVEL_DIG_NEAR_BELOW', property: 'mineagen.travel.digNearBelow', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['TRUE', true], ['on', false]] },
+		'build.castInstead': { env: 'MINEAGEN_BUILD_CAST_INSTEAD', property: 'mineagen.build.castInstead', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], ['on', false]] },
 		'travel.toolBeforeOre': { env: 'MINEAGEN_TRAVEL_TOOL_BEFORE_ORE', property: 'mineagen.travel.toolBeforeOre', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], ['on', false]] },
@@ -505,10 +509,12 @@ public class SwitchesParity {
 				cutStep,
 				// travel.digNearBelow is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.travel.digNearBelow")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_DIG_NEAR_BELOW")).trim()),
+				// build.castInstead is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.build.castInstead")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_BUILD_CAST_INSTEAD")).trim()),
 				// travel.toolBeforeOre is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.travel.toolBeforeOre")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_TOOL_BEFORE_ORE")).trim()) };
 		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "travel.digNearBelow", "travel.toolBeforeOre" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "travel.digNearBelow", "build.castInstead", "travel.toolBeforeOre" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

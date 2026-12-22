@@ -213,6 +213,20 @@ public final class ServerCastObsidianController implements ServerController {
 		return perform(player, level);
 	}
 
+	/** The frame's low corner and axis as chosen for this call, for a caller that goes on with the frame. */
+	public BlockPos frameSite() {
+		return site;
+	}
+
+	public Direction.Axis frameAxis() {
+		return axis;
+	}
+
+	/** Frame cells seen as obsidian at the last look. */
+	public int frameCellsDone() {
+		return lastRead == null ? 0 : lastRead.done();
+	}
+
 	@Override
 	public void cancel(ServerPlayer player) {
 		release(player);
