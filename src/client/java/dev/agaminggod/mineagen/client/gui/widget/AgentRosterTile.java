@@ -1,7 +1,6 @@
 package dev.agaminggod.mineagen.client.gui.widget;
 
 import dev.agaminggod.mineagen.agent.AgentVisualIdentity;
-import dev.agaminggod.mineagen.client.gui.AgentRosterGrid;
 import dev.agaminggod.mineagen.client.gui.AgentRosterGridLayout.Bounds;
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleFocusTarget;
@@ -31,15 +30,11 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 	private static final int FACE_MAXIMUM = 32;
 	private static final int TEXT_GAP = 7;
 	private static final int MINIMUM_TILE_SIZE = 24;
-	private static final int CHECK_WIDTH = 7;
-	private static final int CHECK_HEIGHT = 6;
 
 	private final Font font;
 	private final AgentRosterEntry entry;
 	private final int position;
 	private final int total;
-	private final boolean selected;
-	private final AgentRosterGrid.Mode mode;
 	private final BooleanSupplier contextFocused;
 	private final Consumer<Intent> onIntent;
 
@@ -53,12 +48,10 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 			int height,
 			int position,
 			int total,
-			boolean selected,
-			AgentRosterGrid.Mode mode,
 			BooleanSupplier contextFocused,
 			Consumer<Intent> onIntent
 	) {
-		super(x, y, width, height, Component.literal(narrationText(entry, position, total, selected)));
+		super(x, y, width, height, Component.literal(narrationText(entry, position, total)));
 		this.font = Objects.requireNonNull(font, "font must not be null");
 		this.entry = Objects.requireNonNull(entry, "entry must not be null");
 		Objects.requireNonNull(visual, "visual identity must not be null");
@@ -67,8 +60,6 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 		}
 		this.position = position;
 		this.total = total;
-		this.selected = selected;
-		this.mode = Objects.requireNonNull(mode, "mode must not be null");
 		this.contextFocused = Objects.requireNonNull(contextFocused, "context focus must not be null");
 		this.onIntent = Objects.requireNonNull(onIntent, "intent consumer must not be null");
 	}
@@ -80,17 +71,15 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 			int mouseY,
 			float partialTick
 	) {
-		ContentMetrics metrics = contentMetrics(getX(), getY(), getWidth(), getHeight(), selected);
-		int surface = surfaceColor(selected, entry.selectable(), isHovered());
+		ContentMetrics metrics = contentMetrics(getX(), getY(), getWidth(), getHeight());
+		int surface = surfaceColor(entry.selectable(), isHovered());
 		dev.agaminggod.mineagen.client.gui.ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(),
 				dev.agaminggod.mineagen.client.gui.ConsoleDraw.RADIUS_CARD, surface);
 		boolean focus = focusVisible(isFocused(), contextFocused.getAsBoolean());
 		// Focus lifts the tile and shows the accent bar; an outline would read as a box.
-		if (focus && !selected) {
+		if (focus) {
 			dev.agaminggod.mineagen.client.gui.ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(),
 					dev.agaminggod.mineagen.client.gui.ConsoleDraw.RADIUS_CARD, ConsoleTheme.BUTTON_HOVER);
-		}
-		if (selected || focus) {
 			graphics.fill(getX(), getY() + 6, getX() + 2, getBottom() - 6, ConsoleTheme.ACCENT);
 		}
 
@@ -117,14 +106,10 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 			Bounds cue = metrics.stateCueBounds();
 			ConsoleDraw.stateMark(graphics, stateMark(entry), cue.left(), cue.top(), cue.width());
 		}
-		if (metrics.showCheck()) {
-			drawSelectionCheck(graphics, metrics.checkBounds());
-		}
 	}
 
-	public static int surfaceColor(boolean selected, boolean selectable, boolean hovered) {
+	public static int surfaceColor(boolean selectable, boolean hovered) {
 		if (!selectable) return ConsoleTheme.ROSTER_UNAVAILABLE_SURFACE;
-		if (selected) return ConsoleTheme.ROSTER_SELECTED_SURFACE;
 		// Flat at rest: rows of names on the panel, not a wall of cards.
 		return hovered ? ConsoleTheme.BUTTON_HOVER : 0x00000000;
 	}
@@ -134,16 +119,10 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 		return ConsoleDraw.stateMark(dev.agaminggod.mineagen.control.AgentControlPresentation.stateCue(entry.lifecycleState()));
 	}
 
-	private static void drawSelectionCheck(GuiGraphicsExtractor graphics, Bounds bounds) {
-		graphics.fill(bounds.left(), bounds.top() + 3, bounds.left() + 2, bounds.top() + 5, ConsoleTheme.ACCENT);
-		graphics.fill(bounds.left() + 2, bounds.top() + 4, bounds.left() + 4, bounds.bottom(), ConsoleTheme.ACCENT);
-		graphics.fill(bounds.left() + 4, bounds.top() + 1, bounds.right(), bounds.top() + 5, ConsoleTheme.ACCENT);
-	}
-
 	@Override
 	public void onClick(MouseButtonEvent event, boolean doubled) {
 		if (!active) return;
-		for (IntentType type : clickIntentTypes(mode, event.hasShiftDown(), doubled)) {
+		for (IntentType type : clickIntentTypes(doubled)) {
 			emit(type);
 		}
 	}
@@ -151,7 +130,7 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 	@Override
 	public boolean keyPressed(KeyEvent event) {
 		if (!active) return super.keyPressed(event);
-		Optional<IntentType> intent = keyIntent(event.key(), event.isSelectAll(), mode);
+		Optional<IntentType> intent = keyIntent(event.key());
 		if (intent.isEmpty()) return super.keyPressed(event);
 		emit(intent.orElseThrow());
 		return true;
@@ -178,7 +157,7 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 		return keyboardFocused || contextFocused;
 	}
 
-	public static ContentMetrics contentMetrics(int x, int y, int width, int height, boolean selected) {
+	public static ContentMetrics contentMetrics(int x, int y, int width, int height) {
 		if (width < MINIMUM_TILE_SIZE || height < MINIMUM_TILE_SIZE) {
 			throw new IllegalArgumentException("Roster tile must meet the 24-pixel interaction minimum");
 		}
@@ -190,14 +169,9 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 				portraitX, portraitY, portraitX + portraitSize, portraitY + portraitSize);
 
 		Bounds hidden = new Bounds(x, y, x, y);
-		Bounds check = hidden;
-		if (selected) {
-			int checkLeft = x + width - padding - CHECK_WIDTH;
-			check = new Bounds(checkLeft, y + padding, checkLeft + CHECK_WIDTH, y + padding + CHECK_HEIGHT);
-		}
 
 		int textLeft = portrait.right() + TEXT_GAP;
-		int textRight = selected ? check.left() - 3 : x + width - padding;
+		int textRight = x + width - padding;
 		int textWidth = Math.max(0, textRight - textLeft);
 		int primaryY = y + Math.max(padding, (height - 22) / 2);
 		boolean showPrimary = textWidth >= 12 && primaryY + 9 <= y + height - padding;
@@ -224,8 +198,7 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 			painted.add(secondary);
 			painted.add(state);
 		}
-		if (selected) painted.add(check);
-		return new ContentMetrics(portrait, primary, secondary, state, check, List.copyOf(painted));
+		return new ContentMetrics(portrait, primary, secondary, state, List.copyOf(painted));
 	}
 
 	private void emit(IntentType type) {
@@ -235,7 +208,7 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 
 	@Override
 	protected void updateWidgetNarration(NarrationElementOutput output) {
-		output.add(NarratedElementType.TITLE, narrationText(entry, position, total, selected));
+		output.add(NarratedElementType.TITLE, narrationText(entry, position, total));
 	}
 
 	@Override
@@ -250,8 +223,7 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 	public static String narrationText(
 			AgentRosterEntry entry,
 			int position,
-			int total,
-			boolean selected
+			int total
 	) {
 		Objects.requireNonNull(entry, "entry must not be null");
 		if (position < 1 || total < position) {
@@ -262,7 +234,7 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 				.append(entry.name()).append(". ")
 				.append(entry.modelLabel()).append(". ")
 				.append(entry.state()).append(". ")
-				.append(selected ? "Selected." : "Not selected.");
+				.append("Not selected.");
 		if (!entry.selectable() && !entry.unavailableReason().isEmpty()) {
 			narration.append(" Unavailable: ").append(entry.unavailableReason()).append('.');
 		}
@@ -283,31 +255,13 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 		return value.substring(0, end) + ELLIPSIS;
 	}
 
-	public static List<IntentType> clickIntentTypes(
-			AgentRosterGrid.Mode mode,
-			boolean shiftDown,
-			boolean doubled
-	) {
-		Objects.requireNonNull(mode, "mode must not be null");
-		if (doubled) return List.of(IntentType.FOCUS, IntentType.OPEN);
-		if (mode == AgentRosterGrid.Mode.FOCUS_ONLY) return List.of(IntentType.FOCUS);
-		return List.of(IntentType.FOCUS, shiftDown ? IntentType.SELECT_RANGE : IntentType.TOGGLE);
+	public static List<IntentType> clickIntentTypes(boolean doubled) {
+		return doubled ? List.of(IntentType.FOCUS, IntentType.OPEN) : List.of(IntentType.FOCUS);
 	}
 
-	public static Optional<IntentType> keyIntent(
-			int key,
-			boolean platformSelectAll,
-			AgentRosterGrid.Mode mode
-	) {
-		Objects.requireNonNull(mode, "mode must not be null");
-		if (platformSelectAll) {
-			return mode == AgentRosterGrid.Mode.MULTI_SELECT
-					? Optional.of(IntentType.SELECT_ALL) : Optional.empty();
-		}
+	public static Optional<IntentType> keyIntent(int key) {
 		return switch (key) {
 			case InputConstants.KEY_RETURN, InputConstants.KEY_NUMPADENTER -> Optional.of(IntentType.OPEN);
-			case InputConstants.KEY_SPACE -> mode == AgentRosterGrid.Mode.MULTI_SELECT
-					? Optional.of(IntentType.TOGGLE) : Optional.empty();
 			case InputConstants.KEY_LEFT -> Optional.of(IntentType.MOVE_LEFT);
 			case InputConstants.KEY_RIGHT -> Optional.of(IntentType.MOVE_RIGHT);
 			case InputConstants.KEY_UP -> Optional.of(IntentType.MOVE_UP);
@@ -319,9 +273,6 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 	public enum IntentType {
 		FOCUS,
 		OPEN,
-		TOGGLE,
-		SELECT_RANGE,
-		SELECT_ALL,
 		MOVE_LEFT,
 		MOVE_RIGHT,
 		MOVE_UP,
@@ -340,7 +291,6 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 			Bounds primaryTextBounds,
 			Bounds secondaryTextBounds,
 			Bounds stateCueBounds,
-			Bounds checkBounds,
 			List<Bounds> paintedBounds
 	) {
 		public ContentMetrics {
@@ -348,7 +298,6 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 			Objects.requireNonNull(primaryTextBounds, "primary text bounds must not be null");
 			Objects.requireNonNull(secondaryTextBounds, "secondary text bounds must not be null");
 			Objects.requireNonNull(stateCueBounds, "state cue bounds must not be null");
-			Objects.requireNonNull(checkBounds, "check bounds must not be null");
 			paintedBounds = List.copyOf(Objects.requireNonNull(paintedBounds, "painted bounds must not be null"));
 		}
 
@@ -362,10 +311,6 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 
 		public boolean showStateCue() {
 			return !stateCueBounds.isEmpty();
-		}
-
-		public boolean showCheck() {
-			return !checkBounds.isEmpty();
 		}
 	}
 }
