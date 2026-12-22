@@ -108,6 +108,28 @@ test('find stops at a sighting in the first look around without moving', async (
 	assert.equal(body.calls.filter((call) => call.actionType).length, 0);
 });
 
+test('with body.junkRoom on a search leaves the full bag to the body and names what the order keeps', async () => {
+	const before = process.env.MINEAGEN_JUNK_ROOM;
+	const digs = async (junkRoom, options) => {
+		if (junkRoom === undefined) delete process.env.MINEAGEN_JUNK_ROOM; else process.env.MINEAGEN_JUNK_ROOM = junkRoom;
+		const body = fakeBody({ frontier: { candidates: [], coverage: { headings: { N: [50, 50], E: [0, 0] } } },
+			acts: { dig_to: [
+				{ move: (player, args) => ({ y: args.y }), result: { state: 'SUCCEEDED', reasonCode: 'DIG_GOAL_REACHED' } },
+				{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:iron_ore seen at -40,15,6, 7 blocks away' } },
+			] } });
+		await searchFor({ block: 'minecraft:iron_ore' }, body, options);
+		return body.calls.filter((call) => call.actionType === 'dig_to').map((call) => call.args);
+	};
+	try {
+		const kept = { keep: ['minecraft:andesite'] };
+		const off = await digs('off', kept), on = await digs('on', kept), plain = await digs('on');
+		assert.ok(off.length === 2 && on.length === 2 && plain.length === 2);
+		assert.ok(off.every((args) => args.discard.includes('minecraft:cobblestone') && !('keep' in args)));
+		assert.ok(on.every((args) => !('discard' in args) && args.keep.join() === 'minecraft:andesite'));
+		assert.ok(plain.every((args) => !('discard' in args) && !('keep' in args)));
+	} finally { if (before === undefined) delete process.env.MINEAGEN_JUNK_ROOM; else process.env.MINEAGEN_JUNK_ROOM = before; }
+});
+
 test('an underground target digs to its depth, then tunnels straight legs until the dig sees it', async () => {
 	const body = fakeBody({
 		frontier: { candidates: [], coverage: { headings: { N: [50, 50], E: [0, 0] } } },

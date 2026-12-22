@@ -92,6 +92,7 @@ public final class KillDropRoomVerification {
 		checks += check(1, own(cobble, none, new String[] { "minecraft:granite", dirt }, new int[] { 64, 40 }), "no cobblestone held: a dirt stack goes for the first one");
 		checks += check(ServerDigController.LEAVE_DROP, own("minecraft:netherrack", none, ids, counts), "no stack is thrown for netherrack");
 		checks += check(ServerDigController.STOP_FULL, ServerDigController.ownRoomFor(iron, none, ids, counts, 2), "two stacks a call at most");
+		checks += promises(iron, dirt);
 		var order = new com.google.gson.JsonObject();
 		checks += check(0, KillDropCollector.kept(order).size(), "an order without keep keeps nothing extra");
 		var list = new com.google.gson.JsonArray();
@@ -99,6 +100,34 @@ public final class KillDropRoomVerification {
 		list.add(cobble);
 		order.add("keep", list);
 		checks += check(1, KillDropCollector.kept(order).equals(java.util.Set.of("minecraft:andesite", cobble)) ? 1 : 0, "keep takes ids with or without minecraft:");
+		return checks;
+	}
+
+	/** One spare stack serves one drop: coal's promise takes it out of the bag, so the iron after it stops the dig. */
+	private static int promises(String iron, String dirt) {
+		int checks = 0;
+		java.util.Set<String> none = java.util.Set.of();
+		String coal = "minecraft:coal", diamond = "minecraft:diamond";
+		ServerDigController.SlotPick pick = (drop, ids, counts, thrown) -> ServerDigController.ownRoomFor(drop, none, ids, counts, thrown);
+		var owed = new java.util.LinkedHashSet<>(java.util.List.of(coal));
+		String[] one = { diamond, dirt, "minecraft:granite" };
+		int[] oneCounts = { 1, 16, 5 };
+		ServerDigController.setAsidePromised(owed, one, oneCounts, 0, pick);
+		checks += check(1, owed.size(), "a promise the bag can keep stands");
+		checks += check(0, oneCounts[2], "the promised stack is out of the count");
+		checks += check(ServerDigController.STOP_FULL, ServerDigController.ownRoomFor(iron, none, one, oneCounts, 1), "one spare stack is not promised to a second kind");
+		String[] two = { diamond, dirt, "minecraft:granite", "minecraft:tuff" };
+		int[] twoCounts = { 1, 16, 5, 9 };
+		ServerDigController.setAsidePromised(owed, two, twoCounts, 0, pick);
+		checks += check(3, ServerDigController.ownRoomFor(iron, none, two, twoCounts, 1), "with two spare stacks the second kind gets the next one");
+		owed.add(iron);
+		String[] stale = { diamond, dirt, "minecraft:granite" };
+		int[] staleCounts = { 1, 16, 5 };
+		ServerDigController.setAsidePromised(owed, stale, staleCounts, 0, pick);
+		checks += check(1, owed.contains(iron) ? 0 : 1, "a promise with no stack left is dropped");
+		checks += check(1, ServerDigController.calmEnd(ServerController.TickResult.failed("INVENTORY_FULL", "", 0.0D)) ? 1 : 0, "a full bag waits for the drop it promised a slot");
+		checks += check(1, ServerDigController.calmEnd(ServerController.TickResult.failed("LAVA_AHEAD", "", 0.0D)) ? 0 : 1, "lava ends the dig at once");
+		checks += check(1, ServerDigController.calmEnd(ServerController.TickResult.failed("HOSTILE_NEAR", "", 0.0D)) ? 0 : 1, "a mob ends the dig at once");
 		return checks;
 	}
 

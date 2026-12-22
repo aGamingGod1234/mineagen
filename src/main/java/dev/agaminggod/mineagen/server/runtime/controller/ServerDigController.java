@@ -211,9 +211,14 @@ public final class ServerDigController implements ServerController {
 	private final Map<String, Integer> leftOnGround = new LinkedHashMap<>();
 	private int roomStacks;
 	/** With body.junkRoom: kinds a stack is promised to until one lies in reach and it is thrown, and the drops it was thrown for. */
-	private final Set<String> roomOwed = new java.util.HashSet<>();
+	private final Set<String> roomOwed = new java.util.LinkedHashSet<>();
 	private final Set<java.util.UUID> roomMadeFor = new java.util.HashSet<>();
 	private int roomAgain;
+	/** The dig's own end, held back while a drop it promised a slot lies beside the body. */
+	private TickResult heldEnd;
+	private int heldTicks;
+	private float heldHealth;
+	private final List<String> heldThrows = new ArrayList<>();
 	static final int SMALL_CAVE_CELLS = 24;
 	private String sealingCode = "WATER_AHEAD";
 
@@ -378,6 +383,40 @@ public final class ServerDigController implements ServerController {
 
 	@Override
 	public TickResult tick(ServerPlayer player, long nowEpochMs) {
+		if (heldEnd != null) return takePromised(player);
+		TickResult result = digTick(player, nowEpochMs);
+		if (result.state() == State.RUNNING || roomOwed.isEmpty() || !KillDropCollector.junkRoom() || !calmEnd(result) || !promisedNear(player)) return result;
+		heldEnd = result;
+		heldHealth = player.getHealth();
+		return TickResult.running(progress(player));
+	}
+
+	/** An end that leaves the body safe where it stands for the {@link #HOLD_TICKS} a drop needs. */
+	static boolean calmEnd(TickResult result) {
+		return result.state() == State.SUCCEEDED || CALM_STOPS.contains(result.reasonCode());
+	}
+
+	private static final Set<String> CALM_STOPS = Set.of("INVENTORY_FULL", "NO_TOOL", "TOOL_WORN", "ORE_TOOL_REQUIRED", "UNBREAKABLE");
+	/** A mined drop can be taken after 10 ticks; the rest is for it to fall and roll. */
+	private static final int HOLD_TICKS = 40;
+
+	/** Stands still until the promised drop is in the bag, then hands back the dig's own end. */
+	private TickResult takePromised(ServerPlayer player) {
+		throwForDropInReach(player);
+		if (player.getHealth() >= heldHealth && ++heldTicks < HOLD_TICKS && promisedNear(player)) return TickResult.running(progress(player));
+		TickResult end = heldEnd;
+		heldEnd = null;
+		roomOwed.clear();
+		return heldThrows.isEmpty() ? end
+				: new TickResult(end.state(), end.reasonCode(), end.message() + "; then Q-dropped " + String.join(", ", heldThrows), end.progress(), end.nextWaypoint());
+	}
+
+	private boolean promisedNear(ServerPlayer player) {
+		return !player.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, player.getBoundingBox().inflate(1.5D, 1.0D, 1.5D),
+				item -> item.isAlive() && (roomOwed.contains(itemId(item.getItem())) || roomMadeFor.contains(item.getUUID()))).isEmpty();
+	}
+
+	private TickResult digTick(ServerPlayer player, long nowEpochMs) {
 		if (!started) {
 			started = true;
 			startY = player.blockPosition().getY();
@@ -2222,6 +2261,9 @@ public final class ServerDigController implements ServerController {
 		if (player.isCreative()) return null;
 		int free = player.getInventory().getFreeSlot();
 		if (free >= 0) return null;
+		String[] ids = inventoryIds(player);
+		int[] counts = inventoryCounts(player);
+		setAsidePromised(roomOwed, ids, counts, roomStacks, this::slotFor);
 		ItemStack tool = player.getMainHandItem();
 		for (ItemStack drop : Block.getDrops(state, player.level(), cell, null, player, tool)) {
 			if (InventoryRoom.canTake(player, drop)) continue;
@@ -2229,8 +2271,7 @@ public final class ServerDigController implements ServerController {
 			// One slot takes the whole kind: a stack is already promised for it. Once thrown, a kind that fills up again is asked anew.
 			if (roomOwed.contains(dropId)) continue;
 			while (!InventoryRoom.canTake(player, drop)) {
-				int slot = ownRoomRule ? ownRoomFor(dropId, keep, inventoryIds(player), inventoryCounts(player), roomStacks + roomOwed.size())
-						: roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), roomStacks + roomOwed.size());
+				int slot = slotFor(dropId, ids, counts, roomStacks + roomOwed.size());
 				if (slot == LEAVE_DROP) { leftOnGround.merge(dropId, drop.getCount(), Integer::sum); break; }
 				if (slot == STOP_FULL) {
 					return stop(player, "INVENTORY_FULL", "Inventory is full; " + dropId + " from " + blockId(state) + " at " + cell(cell) + " would stay on the ground"
@@ -2238,7 +2279,12 @@ public final class ServerDigController implements ServerController {
 									: " (" + KillDropCollector.KEEP_BLOCKS + " discard-listed blocks are kept for building)") + junkOptions(player));
 				}
 				// Thrown now, the stack lies in the tunnel ahead and is back in the bag before the drop is mined.
-				if (KillDropCollector.junkRoom()) { roomOwed.add(dropId); break; }
+				if (KillDropCollector.junkRoom()) {
+					roomOwed.add(dropId);
+					ids[slot] = null;
+					counts[slot] = 0;
+					break;
+				}
 				String refused = throwFor(player, slot, dropId);
 				if (refused != null) return stop(player, "INVENTORY_FULL", "Discard refused: " + refused + junkOptions(player));
 				roomStacks++;
@@ -2252,7 +2298,8 @@ public final class ServerDigController implements ServerController {
 		ItemStack junk = player.getInventory().getItem(slot);
 		String label = shortId(itemId(junk)) + "*" + junk.getCount();
 		String refused = environment.discard(player, slot, junk.getCount());
-		if (refused == null && notes.size() < 8) notes.add("Q-dropped " + label + " for " + shortId(dropId));
+		if (refused == null && heldEnd != null) heldThrows.add(label + " for " + shortId(dropId));
+		else if (refused == null && notes.size() < 8) notes.add("Q-dropped " + label + " for " + shortId(dropId));
 		return refused;
 	}
 
@@ -2270,8 +2317,7 @@ public final class ServerDigController implements ServerController {
 			boolean again = roomMadeFor.contains(item.getUUID());
 			if (again && ++roomAgain > ROOM_AGAIN) return;
 			int thrown = again ? 0 : roomStacks;
-			int slot = ownRoomRule ? ownRoomFor(dropId, keep, inventoryIds(player), inventoryCounts(player), thrown)
-					: roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), thrown);
+			int slot = slotFor(dropId, inventoryIds(player), inventoryCounts(player), thrown);
 			if (slot < 0 || throwFor(player, slot, dropId) != null) continue;
 			if (roomMadeFor.add(item.getUUID())) roomStacks++;
 			roomOwed.remove(dropId);
@@ -2301,6 +2347,27 @@ public final class ServerDigController implements ServerController {
 		if (thrown >= KillDropCollector.ROOM_STACKS) return STOP_FULL;
 		int slot = KillDropCollector.junkSlot(ids, counts, dropId, KillDropCollector.junkBut(dropId, keep), KillDropCollector.JUNK, true);
 		return slot < 0 ? STOP_FULL : slot;
+	}
+
+	/**
+	 * Takes the stacks already promised to drops still on the ground out of {@code ids} and {@code counts}, so no stack is
+	 * promised twice; a promise the bag can no longer keep is dropped from {@code owed} and asked anew.
+	 */
+	static void setAsidePromised(Set<String> owed, String[] ids, int[] counts, int thrown, SlotPick pick) {
+		int promised = 0;
+		for (var kinds = owed.iterator(); kinds.hasNext();) {
+			int slot = pick.slotFor(kinds.next(), ids, counts, thrown + promised);
+			if (slot < 0) { kinds.remove(); continue; }
+			ids[slot] = null;
+			counts[slot] = 0;
+			promised++;
+		}
+	}
+
+	interface SlotPick { int slotFor(String dropId, String[] ids, int[] counts, int thrown); }
+
+	private int slotFor(String dropId, String[] ids, int[] counts, int thrown) {
+		return ownRoomRule ? ownRoomFor(dropId, keep, ids, counts, thrown) : roomFor(dropId, discard, ids, counts, thrown);
 	}
 
 	private static String[] inventoryIds(ServerPlayer player) {
