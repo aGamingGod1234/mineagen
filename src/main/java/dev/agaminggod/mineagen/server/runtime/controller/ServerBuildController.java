@@ -3269,12 +3269,12 @@ public final class ServerBuildController implements ServerController {
 		return result;
 	}
 
-	/** Kept once a build: its end writes it, and with pool.sharedMemory on a cancel too. */
+	/** Kept once a build: its end writes it, and with pool.sharedMemory on a cancel too. A build stopped before it cast a cell passes on the frame an earlier one had begun. */
 	private void noteCast(ServerPlayer player, boolean done) {
 		if (noted || !casting || poolMemory.isEmpty()) return;
 		noted = true;
-		LAST_POOL.put(player.getUUID(), new PoolNote(player.level().dimension(), player.level().getGameTime(), Set.copyOf(poolMemory),
-				portal != null && back != null && castIndex > 0 && !done ? new FrameNote(portal.origin(), back) : null));
+		FrameNote begun = portal != null && back != null && castIndex > 0 ? new FrameNote(portal.origin(), back) : lastFrame;
+		LAST_POOL.put(player.getUUID(), new PoolNote(player.level().dimension(), player.level().getGameTime(), Set.copyOf(poolMemory), done ? null : begun));
 	}
 
 	/** The lava sources a body's last cast build saw, for the next build call (one per body; 10 min). */
