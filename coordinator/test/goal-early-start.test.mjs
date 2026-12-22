@@ -419,6 +419,10 @@ async function memory(t) {
 async function restarted(memoryDirectory, on = true) {
 	const run = await held({ on, memoryDirectory, ask: false, initialRegistry: [playing(1)] });
 	await settle();
+	// Minecraft's first samples come before the body is in the world.
+	run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, observedAtEpochMs: Date.now(), ready: false, status: 'PLAYER_UNAVAILABLE', eventSequence: 1, attention: false, changedFacts: [] } });
+	await settle();
+	assert.equal(run.calls.length, 0, 'not before the body is there');
 	observe(run, 1);
 	await settle();
 	return run;

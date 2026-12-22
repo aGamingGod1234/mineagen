@@ -1007,7 +1007,8 @@ export class DynamicCoordinator extends EventEmitter {
 				if (worldSignals?.endCrystals != null) observation.endCrystals = worldSignals.endCrystals;
 				// After the world signals, so the plan's stage checks read the same End crystal tally the wake shows.
 				await this.#taskViews.observe(record, observation, wireObservation).catch((error) => this.#writeTrace('task_view_observation_error', { code: error?.code ?? 'PLAN_VIEW_ERROR' }));
-				if (!noTask) this.#askLostPlanAgain(record);
+				// A sample without a body loads no saved plan, so it cannot tell whether the goal has one.
+				if (!noTask && observation.ready === true) this.#askLostPlanAgain(record);
 				this.#stepStatus.update(record, connectionEpoch);
 				const heard = this.#withoutSoundOnlyAttention(record.agentId, message.payload, wireObservation);
 				const dipped = withoutOrderDip(heard, { record, observation, player: wireObservation?.player, runtime: this.#nativeRuntime, wakeFilter: this.#wakeFilter, trace: (row) => this.#writeTrace('native_wake_filtered', row) });
