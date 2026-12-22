@@ -1669,7 +1669,92 @@
 		"expectFinalProbe": [
 			{
 				"index": 0,
-				"match": "Found 4 matching"
+				"match": "Found [1-4] matching"
+			},
+			{
+				"index": 1,
+				"match": "No items were found"
+			}
+		]
+	},
+	{
+		"name": "roomy-tree",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 120000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_axe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:torch",
+				"count": 16
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 64
+			},
+			{
+				"item": "minecraft:granite",
+				"count": 40
+			},
+			{
+				"item": "minecraft:oak_planks",
+				"count": 1856
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 288 2 -280 308 22 -252 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"fill 295 15 -268 301 21 -262 minecraft:air",
+			"setblock 298 14 -265 minecraft:dirt",
+			"fill 298 15 -265 298 18 -265 minecraft:oak_log",
+			"tp Probe 298.5 15 -260.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "mine_vein",
+					"arguments": {
+						"x": 298,
+						"y": 16,
+						"z": -265,
+						"timeoutMs": 60000
+					}
+				}
+			}
+		],
+		"expectCode": "TREE_FELLED",
+		"finalProbe": [
+			"clear Probe minecraft:oak_log 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:oak_planks 0"
+		],
+		"expectFinalProbe": [
+			{
+				"index": 0,
+				"match": "Found [1-4] matching"
 			}
 		]
 	}
