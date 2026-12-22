@@ -32,10 +32,6 @@ export class ConversationMemory {
 		return this.#entries.map((entry) => structuredClone(entry));
 	}
 
-	toPlannerContext() {
-		return `${PREFIX}${JSON.stringify(this.#entries)}`;
-	}
-
 	/** Return only retained messages after a sequence cursor, or a full baseline when it is stale. */
 	delta(afterSequence = null) {
 		const nextSequence = this.#lastSequence;
@@ -52,8 +48,6 @@ export class ConversationMemory {
 			entries: this.#entries.filter((entry) => entry.sequence > afterSequence).map((entry) => structuredClone(entry)),
 		};
 	}
-
-	toPlannerDelta(afterSequence = null) { return this.delta(afterSequence); }
 
 	/** Native turns consume this projection once, advancing their own sequence cursor. */
 	unread(afterSequence = -1) {

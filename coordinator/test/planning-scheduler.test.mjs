@@ -464,13 +464,11 @@ test('scheduler warns at 75 percent and rejects beyond its hard capacity', async
 });
 
 test('adaptive target grows one slot per four demand-backed successful decisions', () => {
-	const events = [];
 	const scheduler = new PlanningScheduler({
 		planningMode: 'adaptive',
 		maxConcurrent: 4,
 		maxPending: 12,
 		urgentReserve: 1,
-		recorder: { record: (stage, context, fields) => events.push({ stage, context, fields }) },
 	});
 
 	assert.equal(scheduler.planningMode, 'adaptive');
@@ -481,13 +479,7 @@ test('adaptive target grows one slot per four demand-backed successful decisions
 	}
 	scheduler.observeProviderTelemetry({ operation: 'decide', errorCode: null }, { pendingOrdinary: 1 });
 	assert.equal(scheduler.target, 5);
-	assert.equal(events.filter((event) => event.stage === 'scheduler_target_changed').length, 1);
-	assert.equal(events.at(-1).fields.reason, 'healthy_growth');
-	assert.deepEqual(Object.keys(events.at(-1).fields).sort(), [
-		'active', 'activeOrdinary', 'activeUrgent', 'maxConcurrency', 'minConcurrency', 'mode',
-		'ordinaryActiveLimit', 'pending', 'pendingOrdinary', 'pendingUrgent', 'previousTarget',
-		'reason', 'target', 'urgentReserve',
-	].sort());
+	assert.equal(scheduler.pressureSnapshot.lastChangeReason, 'healthy_growth');
 
 	for (let index = 0; index < 4; index += 1) {
 		scheduler.observeProviderTelemetry({ operation: 'decide', errorCode: null }, { pendingOrdinary: 0 });

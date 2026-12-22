@@ -22,7 +22,6 @@ import { ControlLatencyRegistry } from './control-latency-registry.mjs';
 import { buildCoordinatorStatus, providerRecoveryComponents } from './coordinator-status.mjs';
 import { ConversationMemory, conversationWakes } from './conversation-memory.mjs';
 import { PendingConversationInbox } from './pending-conversation-inbox.mjs';
-import { FactLedger } from './fact-ledger.mjs';
 import { InspectionClient } from './inspection-client.mjs';
 import { ModelNotebook } from './model-notebook.mjs';
 import { RuntimeMemoryContext } from './runtime-memory-context.mjs';
@@ -150,7 +149,6 @@ export class DynamicCoordinator extends EventEmitter {
 	#nativeRuntimeEpochs = new Map();
 	#nativeProgramLeases = new Map();
 	#traceUsageSamples = new Map();
-	#factLedgers = new Map();
 	#conversationMemories = new Map();
 	#pendingConversationInboxes = new Map();
 	#memoryDirectory;
@@ -642,7 +640,6 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#providerProbeDeadlines.clear();
 		this.#deferredProviderRecovery.clear();
 		this.#nativeRuntimeEpochs.clear();
-		this.#factLedgers.clear();
 		this.#conversationMemories.clear();
 		this.#nativeConversationRecoveries.clear();
 		this.#nativeObservationSignatures.clear();
@@ -749,7 +746,6 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#lifecycleGenerations.delete(message.agentId);
 			this.#providerProbeDeadlines.delete(message.agentId);
 			this.#deferredProviderRecovery.delete(message.agentId);
-			this.#factLedgers.delete(message.agentId);
 			this.#memorySummaries.delete(message.agentId);
 			this.#playerMemory.forget(message.agentId);
 			this.#conversationMemories.delete(message.agentId);
@@ -1060,8 +1056,6 @@ export class DynamicCoordinator extends EventEmitter {
 					this.#observeWithoutTask(record, observation, message.payload, attention, lifecycleGeneration, connectionEpoch);
 					return;
 				}
-				const ledger = this.#ledger(record.agentId);
-				ledger.ingest('observation', wireObservation);
 				const observationSignature = nativeObservationSignature(observation, this.#paceEmptyTurns);
 				const previousSignature = this.#nativeObservationSignatures.get(record.agentId);
 				const supervisedRequest = this.#supervisedObservationRequests.get(record.agentId);
@@ -1259,7 +1253,6 @@ export class DynamicCoordinator extends EventEmitter {
 						return;
 					}
 					const record = this.#registry.assertCurrentRevision(message.agentId, message.payload.goalRevision);
-					this.#ledger(record.agentId).ingest('action_result', message.payload);
 					this.#trackOwnBreak(record, lifecycleGeneration, connectionEpoch, (state) => {
 						settleOwnBreak(state, message.payload.actionId, message.payload.state === 'SUCCEEDED', message.payload.observedAtEpochMs, message.payload.actionObservation);
 						settleCombatResult(state, message.payload);
@@ -3721,20 +3714,10 @@ export class DynamicCoordinator extends EventEmitter {
 		}));
 	}
 
-	#ledger(agentId) {
-		let ledger = this.#factLedgers.get(agentId);
-		if (ledger === undefined) {
-			ledger = new FactLedger();
-			this.#factLedgers.set(agentId, ledger);
-		}
-		return ledger;
-	}
-
 	#invalidateServerInstance(connectionEpoch) {
 		this.#cancelGoalSpecRequests();
 		this.#settleTaskRequests(undefined, 'BRIDGE_DISCONNECTED', 'Minecraft restarted before answering.');
 		this.#healthRegistry.reset();
-		this.#factLedgers.clear();
 		this.#conversationMemories.clear();
 		for (const inbox of this.#pendingConversationInboxes.values()) inbox.fence();
 		this.#nativeConversationRecoveries.clear();
@@ -4263,7 +4246,6 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		maxConcurrency: config.limits.agentCap,
 		urgentReserve: config.limits.urgentReserve,
 		onPressure: (snapshot) => dependencies.onSchedulerPressure?.(snapshot),
-		benchmarkRecorder: dependencies.benchmarkRecorder,
 	});
 	const workspaceManager = dependencies.workspaceManager ?? new AgentWorkspaceManager(config.workspaceRoot);
 	const minecraftWorkspace = dependencies.minecraftWorkspace
@@ -4305,7 +4287,6 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		now: dependencies.plannerNow ?? dependencies.now,
 		telemetrySink: dependencies.telemetrySink,
 		nativeTimingSink: (event, fields) => { bodyPace.note(event, fields); return dependencies.traceWriter?.write(event, fields); },
-		benchmarkRecorder: dependencies.benchmarkRecorder,
 		turnRecorder: providerTurnRecorder,
 		decisionLog,
 	});
