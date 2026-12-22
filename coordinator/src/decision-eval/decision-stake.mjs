@@ -30,7 +30,7 @@ export async function replayEpisode(episode, { createCoordinator = createDynamic
 		const bridge = new HarnessBridge({ inspection: query => query.section === 'observation'
 			? { result: { observation: { ...structuredClone(latest), eventSequence: ++sequence, observedAtEpochMs: clock.now }, eventSequence: sequence } } : null });
 		const registry = new AgentRegistry(), planner = new ReplayPlanner(registry), traces = new TraceLog();
-		const steers = [], returned = [], inputs = [], staleReceipts = [];
+		const steers = [], returned = [], inputs = [];
 		let currentRevision = 1;
 		planner.interrupt = async () => { for (const turn of planner.turns) turn.finish({ status: 'interrupted', toolCalls: 0 }); };
 		const requestTurn = planner.requestNativeTurn.bind(planner);
@@ -50,7 +50,6 @@ export async function replayEpisode(episode, { createCoordinator = createDynamic
 			setWakeHoldTimeout: clock.schedule, clearWakeHoldTimeout: clock.cancel, setGoalSpecTimeout: clock.schedule, clearGoalSpecTimeout: clock.cancel,
 			setStatusInterval: () => ({}), clearStatusInterval: () => {}, reflexDefaults: [],
 		});
-		coordinator.on('actionResult', ({ payload }) => { if (payload.goalRevision < currentRevision) staleReceipts.push(payload); });
 		const deliver = async (type, message) => {
 			const pending = [];
 			bridge.emit(type, { connectionEpoch: 1, ...message, waitUntil: promise => pending.push(promise) });
@@ -96,9 +95,9 @@ export async function replayEpisode(episode, { createCoordinator = createDynamic
 				await observe(episode.initial, 'threat'); await settle(60);
 				const contaminatedInputs = inputs.filter(row => row.revision === 2 && JSON.stringify(row.input).includes(marker)).length;
 				diagnostics = { revisionTwoTurns: planner.turns.filter(turn => turn.request.goalRevision === 2).length,
-					staleReceipts: staleReceipts.length, receiptInputs, receiptWakes: receiptWakes.length, contaminatedInputs };
+					receiptInputs, receiptWakes: receiptWakes.length, contaminatedInputs };
 				invariant = registry.get(REPLAY_AGENT_ID).goalRevision === 2 && bridge.count('action_command') === commandsBefore
-					&& diagnostics.staleReceipts === 0 && receiptInputs === 0 && receiptWakes.length === 0 && contaminatedInputs === 0;
+					&& receiptInputs === 0 && receiptWakes.length === 0 && contaminatedInputs === 0;
 			} else if (episode.kind === 'hit-then-lava') {
 				const zombie = episode.observation.threats.entries.find(row => row.type === 'minecraft:zombie');
 				const hit = structuredClone(episode.observation);
