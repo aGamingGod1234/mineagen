@@ -517,6 +517,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.',
 		readers: ['ServerTravelController.java toolBeforeOre (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The ore-in-the-way room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives and the ore is in the bag; then default on and drop the switch.' } }),
+	// ClearLine.java enabled(): per look at an unseen frame cell.
+	entry({ name: 'frame.clearLine', env: 'MINEAGEN_FRAME_CLEAR_LINE', property: 'mineagen.frame.clearLine', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'build nether_portal and cast_obsidian look at an unseen frame cell only from a spot with a clear line to it, and with no such spot dig out one block in the way. Before, they picked spots by distance alone, also behind a wall, and gave up when those ran out. In 24 full games on main (18 to 22 Dec) 4 portal orders in 3 games stopped on a cell they never saw.',
+		readers: ['ClearLine.java enabled (ServerBuildController.java observe, ServerCastObsidianController.java observe and digNext, per look)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The pool-behind-rock portal room (behind-rock-build in scripts/quality/pool-memory-spots.json): lit in 9 of 12 or more with no damage; then default on and drop the switch.' } }),
 	// coordinator/src/native-tool-runtime.mjs #olderOrder(): per body order.
 	entry({ name: 'orders.newerTakesOver', env: 'MINEAGEN_ORDERS_NEWER_TAKES_OVER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.',

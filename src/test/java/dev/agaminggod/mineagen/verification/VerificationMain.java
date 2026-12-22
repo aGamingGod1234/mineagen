@@ -343,6 +343,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.RestSpotVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.PoolMemoryVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.PoolRevisitVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.ClearLineVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.BuildPlanVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.DigPlanVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification.verify();
