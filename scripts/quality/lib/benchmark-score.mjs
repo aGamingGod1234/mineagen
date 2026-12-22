@@ -81,29 +81,35 @@ const meetsBar = (passWhen, fields) => Number.isFinite(fields?.[passWhen.field])
  * A field nobody wrote stays null (unknown), never 0.
  */
 export async function otherEvidence(dir) {
-	let failed = null, failedPass = false, deathsUnread = false;
+	let failed = null, failedPass = false, failedInPlay = false, lostServer = null, deathsUnread = false;
 	const fields = {}, corrupt = [], integrity = [], notExercised = [];
 	// The deepest object that names a death or a hurt counts it; a parent (a variant, a summary, a deathCounter) that
 	// repeats its children's total adds nothing. A bare "damage" counts only beside died/deaths, since elsewhere it is
 	// often an item's wear, not health.
 	const visit = (value, depth) => {
-		if (depth > 6 || value === null || typeof value !== 'object') return { deaths: null, damage: null };
-		const children = { deaths: null, damage: null };
+		if (depth > 6 || value === null || typeof value !== 'object') return { deaths: null, damage: null, gone: false };
+		const children = { deaths: null, damage: null, gone: false };
 		const entries = Array.isArray(value) ? value.map(item => [null, item]) : Object.entries(value);
 		for (const [key, child] of entries) {
 			if (child === null || typeof child !== 'object' || key === 'summary') continue;
 			const below = visit(child, depth + 1);
 			if (below.deaths !== null) children.deaths = (children.deaths ?? 0) + below.deaths;
 			if (below.damage !== null) children.damage = (children.damage ?? 0) + below.damage;
+			children.gone ||= below.gone;
 		}
 		if (Array.isArray(value)) return children;
 		if (depth === 0) for (const [key, child] of Object.entries(value)) if (Number.isFinite(child)) fields[key] = child;
 		// The default-reflex room's rule-less body (mode "none") is its control and dies on purpose: it never counts.
-		if (value.mode === 'none' && typeof value.alive === 'boolean') return { deaths: null, damage: null };
+		if (value.mode === 'none' && typeof value.alive === 'boolean') return { deaths: null, damage: null, gone: children.gone };
+		const why = [value.error, value.failReason, value.reason, value.message].filter(Boolean).map(text => typeof text === 'string' ? text : JSON.stringify(text)).find(text => SERVER_GONE.test(text));
+		if (why) lostServer ??= why;
+		const gone = Boolean(why) || children.gone;
 		if (value.pass === false || value.ok === false) failed ??= value.pass === false ? 'pass' : 'ok';
 		if (value.pass === false) failedPass = true;
+		// A fail recorded for any reason but a lost server (its own, or the one a case inside it recorded) is the body's own.
+		if ((value.pass === false || value.ok === false) && !gone) failedInPlay = true;
 		// The default-reflex edge room's bar is staying on the bridge (its own tally); resistance keeps both bodies alive.
-		if (value.offBridge === true) failed ??= 'offBridge';
+		if (value.offBridge === true) { failed ??= 'offBridge'; failedInPlay = true; }
 		if (Array.isArray(value.integrity)) integrity.push(...value.integrity);
 		// A row the fixture marked as never exercising its mechanic is no evidence either way, as roomVerdict reads it.
 		if (value.notExercised) notExercised.push(String(value.notExercised));
@@ -116,7 +122,7 @@ export async function otherEvidence(dir) {
 		// A parent that repeats its children's total adds nothing, but one that counted a death after them (the blaze room
 		// samples its counter before the last health check) keeps it: the larger count stands.
 		const deaths = children.deaths === null ? own : own === null ? children.deaths : Math.max(children.deaths, own);
-		return { deaths, damage: children.damage ?? hurt };
+		return { deaths, damage: children.damage ?? hurt, gone };
 	};
 	let deaths = null, damage = null;
 	const names = await readdir(dir).catch(() => []);
@@ -130,18 +136,20 @@ export async function otherEvidence(dir) {
 	}
 	// A crowd, defend or rest room that caught an error writes error.txt and still exits 0.
 	const error = names.includes('error.txt') ? (await readFile(path.join(dir, 'error.txt'), 'utf8').catch(() => '')).split('\n')[0] || 'error.txt' : null;
-	return { deaths, damage: damage === null ? null : +damage.toFixed(1), failed, failedPass, deathsUnread, fields, corrupt, integrity, error, notExercised };
+	return { deaths, damage: damage === null ? null : +damage.toFixed(1), failed, failedPass, failedInPlay, lostServer, deathsUnread, fields, corrupt, integrity, error, notExercised };
 }
-/** The thrown error of a fixture that failed by exception, from its log, folded to count. */
-async function failureLine(log) {
-	const text = await readFile(log, 'utf8').catch(() => '');
-	const line = text.split('\n').reverse().find(item => /^\s*(\w*Error|AssertionError)\b/.test(item) || /^Error:/.test(item));
+/** The errors a fixture's log prints, each on its own line, last one last. */
+const errorLines = async log => (await readFile(log, 'utf8').catch(() => '')).split('\n').map(line => line.trim()).filter(line => /^(<ref \*\d+> )?\[?(\w*Error|AssertionError)\b/.test(line));
+/** The error a fixture failed by, folded to count. */
+function failureLine(line) {
 	if (!line) return null;
 	// A thrown action result carries its own code; that is the reason to count, not the JSON around it.
 	const code = /"reasonCode":"([A-Z_]+)"/.exec(line)?.[1];
-	return code ? `Error: ${code}` : foldReason(line.trim());
+	return code ? `Error: ${code}` : foldReason(line);
 }
 
+/** The errors a fixture dies on when its server went away under it (killed by the system, or crashed). */
+const SERVER_GONE = /ECONNRESET|bridge handshake is incomplete|ECONNREFUSED|EPIPE|Fixture host socket closed|server exit unconfirmed|RCON (socket|client) (is )?closed|no active fixture server/;
 /**
  * One arm of a fixture that writes no finishRun rows, judged by its exit code (0 pass, 1 fail, anything else invalid)
  * and its own JSON files: deaths and damage where they name them, and a room with no pass bar (meta bar "none") or a
@@ -150,9 +158,9 @@ async function failureLine(log) {
  * finishRun: there a crashed finishRun fixture with no rows reads INVALID, where this scorer still reads its exit code.
  */
 export async function judgeExitRun(dir, { run = {}, killed = null, log = null, meta = null } = {}) {
-	const evidence = await otherEvidence(dir);
+	const evidence = await otherEvidence(dir), errors = killed ? [] : await errorLines(log ?? `${dir}.log`), thrown = errors.at(-1);
 	let verdict = killed ? 'INVALID' : run.exit === 0 ? 'PASS' : run.exit === 1 ? 'FAIL' : 'INVALID';
-	let reason = verdict === 'PASS' ? null : killed ?? (log ? await failureLine(log) : null) ?? `exit ${run.exit ?? '?'}`;
+	let reason = verdict === 'PASS' ? null : killed ?? (log ? failureLine(thrown) : null) ?? `exit ${run.exit ?? '?'}`;
 	const passWhen = meta?.passWhen;
 	const survivalBar = meta?.bar === 'none' || passWhen;
 	// What the fixture wrote outranks its exit code: an error it caught, a file cut short, or a pass: false it recorded.
@@ -167,6 +175,10 @@ export async function judgeExitRun(dir, { run = {}, killed = null, log = null, m
 	// A room judged on survival must record a death count.
 	if (verdict === 'PASS' && survivalBar && evidence.deaths === null) { verdict = 'INVALID'; reason = 'no death record'; }
 	if (verdict === 'PASS' && passWhen && !meetsBar(passWhen, evidence.fields)) { verdict = 'FAIL'; reason = `${passWhen.field} below ${passWhen.min}`; }
+	// A room that lost its server fails like one the body failed, whether its fixture died on the error or caught and recorded
+	// it. A death, a fail or a broken assertion noted before that stands.
+	const lost = evidence.lostServer ?? (SERVER_GONE.test(thrown ?? '') ? thrown : null);
+	if (verdict === 'FAIL' && lost && !(evidence.deaths > 0) && !evidence.failedInPlay && !errors.some(line => line.startsWith('AssertionError'))) { verdict = 'INVALID'; reason = `lost its server: ${foldReason(lost)}`; }
 	return { verdict, reason, deaths: evidence.deaths, damage: evidence.damage };
 }
 
@@ -350,13 +362,15 @@ const pct = rate => rate === null || rate === undefined ? '-' : `${Math.round(ra
 const secs = value => value === null || value === undefined ? '-' : value >= 120 ? `${(value / 60).toFixed(1)}m` : `${Math.round(value)}s`;
 const pooledLine = (label, test) => `${label}: ${test.before.pass}/${test.before.valid} -> ${test.after.pass}/${test.after.valid} over ${test.rooms.length} rooms; `
 	+ (test.rooms.length ? `pooled exact test p(better) ${showP(test.pBetter)}, p(worse) ${showP(test.pWorse)}` : 'no test (no room with valid runs on both sides)');
+/** Passes over valid runs, and the runs that gave no result, so a build that loses its servers does not look better for it. */
+const rate = side => { const without = (side.invalid ?? 0) + (side.lost ?? 0); return `${side.pass}/${side.pass + side.fail} (${pct(side.passRate)})${without ? `, ${without} without a result` : ''}`; };
 export function formatComparison(rows, { targets = [] } = {}) {
 	const lines = ['room | before | after | change | deaths before -> after'];
 	const order = { worse: 0, better: 1, 'within noise': 2, 'no valid runs': 3, 'new room': 4, 'not run': 5, same: 6 };
 	for (const row of [...rows].sort((a, b) => (order[a.change] ?? 9) - (order[b.change] ?? 9) || a.room.localeCompare(b.room))) {
 		if (!row.before || !row.after) { lines.push(`${row.room} | ${row.before ? `${row.before.pass}/${row.before.pass + row.before.fail}` : '-'} | ${row.after ? `${row.after.pass}/${row.after.pass + row.after.fail}` : '-'} | ${row.change} |`); continue; }
 		const p = row.pAdjusted === undefined ? '' : row.change === 'better' || row.change === 'worse' || row.p < 0.05 ? ` (p=${showP(row.p)}, Holm ${showP(row.pAdjusted)})` : '';
-		lines.push(`${row.room} | ${row.before.pass}/${row.before.pass + row.before.fail} (${pct(row.before.passRate)}) | ${row.after.pass}/${row.after.pass + row.after.fail} (${pct(row.after.passRate)}) | ${row.change}${p} | ${row.before.deaths ?? '?'} -> ${row.after.deaths ?? '?'}`);
+		lines.push(`${row.room} | ${rate(row.before)} | ${rate(row.after)} | ${row.change}${p} | ${row.before.deaths ?? '?'} -> ${row.after.deaths ?? '?'}`);
 	}
 	const count = change => rows.filter(row => row.change === change).length;
 	lines.push(`${count('better')} better, ${count('worse')} worse (Fisher p, Holm-adjusted over ${rows.filter(row => row.pAdjusted !== undefined).length} rooms, < 0.05), ${count('within noise') + count('same')} unchanged within noise, ${count('no valid runs')} without valid runs, ${count('new room')} new, ${count('not run')} not run`);
