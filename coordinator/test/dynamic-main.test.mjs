@@ -718,24 +718,16 @@ async function failedPlanTaskView(code, done) {
 	}
 }
 
-test('task views keep authentication and planning recovery out of Error', async () => {
-	for (const [code, expected] of [
-		['AUTHENTICATION_REQUIRED', 'Provider access is unavailable; retrying automatically from fresh state.'],
-		['PLANNING_TIMEOUT', 'Provider work failed; recovering automatically from fresh state.'],
-	]) {
+test('task views show a provider failure the agent recovers from as one Problem and no Error', async () => {
+	for (const code of ['AUTHENTICATION_REQUIRED', 'PLANNING_TIMEOUT', 'REQUEST_TIMEOUT']) {
 		const failures = await failedPlanTaskView(code, (events) => events.some(({ stage }) => stage === 'retry'));
-		assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), [`retry:${expected}`]);
+		assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), ['retry:scheduled work timed out; recovering automatically.'], code);
 	}
 });
 
-test('task views show retryable provider failures as one canonical Problem and no Error', async () => {
-	const failures = await failedPlanTaskView('REQUEST_TIMEOUT', (events) => events.some(({ stage }) => stage === 'retry'));
-	assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), ['retry:Provider output was incomplete; retrying from the next fresh observation.']);
-});
-
-test('task views show non-retryable domain failures as one scoped Error and no Problem', async () => {
-	const failures = await failedPlanTaskView('INVALID_GOAL_SPEC', (events) => events.some(({ stage }) => stage === 'error'));
-	assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), ['error:Coordinator error (INVALID_GOAL_SPEC).']);
+test('task views show a failure that ends the goal as one scoped Error and no Problem', async () => {
+	const failures = await failedPlanTaskView('MODEL_UNAVAILABLE', (events) => events.some(({ stage }) => stage === 'error'));
+	assert.deepEqual(failures.map(({ stage, message }) => `${stage}:${message}`), ['error:Coordinator error (MODEL_UNAVAILABLE).']);
 });
 
 test('task views show quiet lifecycle failures as neither Problem nor Error', async () => {
