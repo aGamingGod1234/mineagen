@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.perception.PoolMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.runtime.controller.PoolRevisit;
@@ -205,6 +206,8 @@ public final class ServerCastObsidianController implements ServerController {
 			else { revisitNote += " could not be seen again: " + looked.message(); revisits = MAX_REVISITS; lookSteps = 7; }
 		}
 		if (pause > 0) { pause--; return TickResult.running(progress(level)); }
+		if (System.getenv("DEV_CAST_TRACE") != null && player.tickCount % 100 == 0)
+			com.mojang.logging.LogUtils.getLogger().info("[casttrace] site {} {} digs {} read {} water {} for {} lookSteps {} looks {} walks {} skips {} clicks {}/{}/{}/{}/{} step {} refusals {}", xyz(site), axis, digs, lastRead, placedWater, waterFor, lookSteps, looks, walks, skips, waterPours, lavaPours, scoops, fills, moulds, step, refusals);
 		if (step == null) {
 			TickResult planned = frame ? planFrame(player, level, nowEpochMs) : planCount(player, level, nowEpochMs);
 			if (planned != null) return planned;
@@ -554,6 +557,13 @@ public final class ServerCastObsidianController implements ServerController {
 	private TickResult digNext(ServerPlayer player, ServerLevel level, long now) {
 		BlockPos cell = digs.get(0);
 		BlockState state = known(player, cell);
+		// Rock seen comes out first: it is what hides the cells behind it.
+		if (state == null && lookTicks == 0 && Switches.get("build.castInstead")) for (int i = 1; i < digs.size(); i++) {
+			BlockState other = known(player, digs.get(i));
+			if (other == null || clearance(player, level, digs.get(i), other) != 1) continue;
+			java.util.Collections.swap(digs, 0, i);
+			return TickResult.running(progress(level));
+		}
 		if (state == null) return observe(player, level, cell, now);
 		int clear = clearance(player, level, cell, state);
 		if (clear < 0 && !(frameCells().contains(cell) && state.is(Blocks.OBSIDIAN)))
@@ -690,7 +700,8 @@ public final class ServerCastObsidianController implements ServerController {
 
 	private List<BlockPos> seenLava(ServerPlayer player, ServerLevel level) {
 		List<BlockPos> lava = seenLavaSources(player, level, LAVA_SEARCH);
-		if (!lava.isEmpty()) {
+		// Lava in the frame itself fills no bucket: counting it would start the look around over for ever.
+		if (lava.stream().anyMatch(at -> !frame || !frameCells().contains(at) && !interior(at))) {
 			lookSteps = 0;
 			if (poolMemory.size() < 64) poolMemory.addAll(lava.subList(0, Math.min(lava.size(), 16)));
 		}
