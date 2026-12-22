@@ -1157,6 +1157,7 @@ ${encoded}`);
 	}
 
 	async #callTool(name, args, { toolUseId }, routeEpoch) {
+		const requestArrivedAt = performance.now();
 		const active = this.#active;
 		if (this.#disposed || active === null || active.settled) {
 			return mcpContent(toolResultContent({ state: 'FAILED', reasonCode: 'TURN_NOT_ACTIVE', message: 'No Minecraft turn is active for this body.' }, false));
@@ -1200,6 +1201,7 @@ ${encoded}`);
 					threadId: this.#sessionId,
 					turnId: active.turnId,
 					callId: toolUseId,
+					requestArrivedAt,
 					hasQueuedBodyAction: () => active.queuedBodyTools.size > 0,
 					tool,
 				}); } finally { active.toolExecutions -= 1; }
