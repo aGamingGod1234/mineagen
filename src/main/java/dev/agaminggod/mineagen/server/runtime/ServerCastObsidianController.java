@@ -152,6 +152,8 @@ public final class ServerCastObsidianController implements ServerController {
 	private ServerController lineDig;
 	private BlockPos lineCell;
 	private int lineDigs;
+	/** Cells the view did not settle on: not put ahead of an unseen one again. */
+	private final Set<BlockPos> unsettled = new HashSet<>();
 
 	public ServerCastObsidianController(BlockPos site, String axis, boolean frame, int count, long timeoutMs, long startedAt,
 			BiPredicate<ServerPlayer, BlockPos> mayModify) {
@@ -564,7 +566,7 @@ public final class ServerCastObsidianController implements ServerController {
 		BlockPos cell = digs.get(0);
 		BlockState state = known(player, cell);
 		// Inside rock a cell shows only once its neighbours are out: the ones it can mine from here go first.
-		if (state == null && ClearLine.enabled() && !minable(player, level, cell)) for (int i = 1; i < digs.size(); i++) if (known(player, digs.get(i)) != null && minable(player, level, digs.get(i))) {
+		if (state == null && ClearLine.enabled() && !minable(player, level, cell)) for (int i = 1; i < digs.size(); i++) if (!unsettled.contains(digs.get(i)) && known(player, digs.get(i)) != null && minable(player, level, digs.get(i))) {
 			digs.add(0, digs.remove(i));
 			return TickResult.running(progress(level));
 		}
@@ -618,6 +620,7 @@ public final class ServerCastObsidianController implements ServerController {
 		boolean onTarget = crosshair instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(cell);
 		if (!onTarget && ++aimTicks > MAX_TURN_TICKS * 2) {
 			releaseInput();
+			unsettled.add(cell);
 			digs.add(digs.remove(0));
 			mining = null;
 			if (++skips > 16) return stop(player, "DIG_STUCK", "The view did not settle on " + xyz(cell));
@@ -959,11 +962,10 @@ public final class ServerCastObsidianController implements ServerController {
 		return best;
 	}
 
-	/** Never a frame cell (its own digs aside) or cast obsidian, nor a block that holds back water, lava or gravel. */
+	/** Never a frame cell or a block beside one (its own digs aside), nor a block that holds back water, lava or gravel. */
 	private boolean opensLine(ServerPlayer player, ServerLevel level, BlockPos at) {
 		BlockState state = known(player, at);
-		return state != null && !state.is(Blocks.OBSIDIAN) && !lineRefused.contains(at) && (digs.contains(at) || !frameCells().contains(at))
-				&& toolSlot(player, state) >= 0
+		return clearance(player, level, at, state) == 1 && !lineRefused.contains(at) && (digs.contains(at) || !keepsClosed(at))
 				&& PoolRevisit.refusal(at, player.blockPosition(), knownView(player), new HashSet<>(PoolMemory.near(player, at, 1, 1, 1)), c -> false) == null
 				&& TargetSightline.block(level, CollisionContext.of(player), player.getEyePosition(), at, player.blockInteractionRange(), null) != null;
 	}

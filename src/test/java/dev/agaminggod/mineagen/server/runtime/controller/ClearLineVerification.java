@@ -38,6 +38,10 @@ public final class ClearLineVerification {
 		check(ClearLine.open(level, known::get, eye, cell) == 0.0D, "lava hides what is behind it");
 		known.put(way, Blocks.TORCH.defaultBlockState());
 		check(ClearLine.open(level, known::get, eye, cell) > 0.0D, "a torch does not");
-		return 11;
+		known.put(way, Blocks.OAK_LEAVES.defaultBlockState());
+		check(ClearLine.open(level, known::get, eye, cell) == 0.0D, "leaves hide what is behind them");
+		known.put(way, Blocks.GLASS.defaultBlockState());
+		check(ClearLine.open(level, known::get, eye, cell) > 0.0D, "glass does not");
+		return 13;
 	}
 }

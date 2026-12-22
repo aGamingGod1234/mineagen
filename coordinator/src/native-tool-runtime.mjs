@@ -3025,11 +3025,11 @@ export class NativeToolRuntime {
 			},
 			mine: (args) => run('mine', args),
 			moveTo: (args) => run('moveTo', args),
-			gather: async ({ itemIds, ...args }) => {
+			gather: async ({ itemIds, keep, ...args }) => {
 				if (!current()) throw codedError('NATIVE_ACTION_CANCELLED', 'obtain cancelled before its next step');
 				if (interrupted()) return halted();
 				const normalized = normalizeMinecraftToolCall('gather', { itemId: itemIds[0], ...args });
-				try { return await this.#executeGather(request, record, { ...normalized, arguments: { ...normalized.arguments, itemIds } }, executionEpoch, blockingRun); }
+				try { return await this.#executeGather(request, record, { ...normalized, arguments: { ...normalized.arguments, itemIds, ...(keep === undefined ? {} : { keep }) } }, executionEpoch, blockingRun); }
 				catch (error) {
 					if (!current()) throw error;
 					return { state: 'FAILED', reasonCode: error?.code ?? 'ACTION_ERROR', message: String(error?.message ?? error).slice(0, 300) };
@@ -3236,7 +3236,7 @@ export class NativeToolRuntime {
 				.sort((a, b) => Math.hypot(a.x - body.x, a.z - body.z) - Math.hypot(b.x - body.x, b.z - body.z))[0];
 			if (drop !== undefined) {
 				triedItems.add(drop.stableId);
-				const result = await step({ name: 'act', arguments: { actionType: 'pick_up_item', arguments: { targetSelector: drop.stableId, timeoutMs: gatherStepTimeout(30_000, startedAt + timeoutMs, now()) } } }, 'pick up');
+				const result = await step({ name: 'act', arguments: { actionType: 'pick_up_item', arguments: { targetSelector: drop.stableId, ...(tool.arguments.keep === undefined ? {} : { keep: tool.arguments.keep }), timeoutMs: gatherStepTimeout(30_000, startedAt + timeoutMs, now()) } } }, 'pick up');
 				if (result?.state === 'SUCCEEDED') picked += 1;
 				continue;
 			}

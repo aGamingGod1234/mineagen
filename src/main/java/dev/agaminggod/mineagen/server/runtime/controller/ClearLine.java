@@ -8,8 +8,10 @@ import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.BlockGetter;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
  * Whether an eye would have a line to a cell not in sight, judged only from the blocks the body knows: a known full block
@@ -60,8 +62,9 @@ public final class ClearLine {
 		return null;
 	}
 
+	/** As the body's own sight: leaves hide what is behind them, glass does not. */
 	private static boolean hides(BlockState state, BlockGetter level, BlockPos at) {
-		return state.canOcclude() && state.isCollisionShapeFullBlock(level, at) || TravelBuilder.lava(state);
+		return Block.isShapeFullBlock(state.getVisualShape(level, at, CollisionContext.empty())) || TravelBuilder.lava(state);
 	}
 
 	/** The middle of the cell, then a point near each of its faces. */
