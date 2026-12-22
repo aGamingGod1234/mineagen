@@ -909,7 +909,7 @@ public final class ServerActionExecutor {
 					BlockPos.containing(number(arguments, "x"), number(arguments, "y"), number(arguments, "z")),
 					nullableString(arguments, "axis"), arguments.has("frame") && bool(arguments, "frame"), arguments.has("resume") && bool(arguments, "resume"),
 					arguments.has("count") ? integer(arguments, "count") : 4, integer(arguments, "timeoutMs"), GameClock.nowMs(),
-					(body, cell) -> protection.mayModifyBlock(body, body.level(), cell)));
+					(body, cell) -> protection.mayModifyBlock(body, body.level(), cell)).opensWith(buildEnvironment(request)::uncover));
 			// Model-chosen rest: a bed when one can be had, else walls or a roofed hole, until morning.
 			case REST -> ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerRestController(
 					integer(arguments, "timeoutMs"), GameClock.nowMs(), restEnvironment(request)));
