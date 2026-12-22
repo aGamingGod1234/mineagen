@@ -161,7 +161,7 @@ test('pending-query capacity is recovered after lifecycle cancellation', async (
 });
 
 test('a fresh-sample request sent just before a pause does not time out while paused, and keeps its remaining time', async (t) => {
-	// The test moves the clock: on wall time a busy machine used up the 60 ms that are left after the resume.
+	// The test moves the clock: on wall time a slow 20 ms wait before the pause used up nearly all of the 80 ms.
 	t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 	const { client } = fixture(t);
 	let settled = null;
