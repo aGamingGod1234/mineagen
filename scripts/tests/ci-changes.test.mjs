@@ -282,6 +282,15 @@ test('Java changes run all three targets on ready PRs, core-only on drafts, and 
 	assert.equal(ready.win_coord, false);
 	assert.equal(ready.win_pkg, true);
 	assert.equal(ready.win_all_targets, true);
+
+	// Gameplay Java on a pull request leaves the Windows package job to main; one packaging file among it brings it back.
+	const base = 'src/main/java/dev/agaminggod/mineagen/server/';
+	const play = [base + 'runtime/controller/NavigationMotion.java', base + 'Switches.java', 'src/test/java/A.java'];
+	assert.equal(classifyChanges(play, { event: 'pull_request', draft: false }).win_pkg, false);
+	assert.equal(classifyChanges(play, { event: 'push' }).win_pkg, true);
+	for (const file of ['BundledCoordinatorInstaller.java', 'CoordinatorProcessSupervisor.java', 'bridge/BridgeSession.java']) {
+		assert.equal(classifyChanges([...play, base + file], { event: 'pull_request', draft: false }).win_pkg, true, file);
+	}
 });
 
 test('empty diffs, workflow edits, unknown events, and unrecognized paths fail open', () => {

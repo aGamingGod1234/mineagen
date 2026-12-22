@@ -134,6 +134,13 @@ const WIN_COORD_SENSITIVE_PATTERNS = [
 	/^coordinator\/.*\.ps1$/,
 ];
 
+// Java that decides how the body plays or what the screen shows, and Java tests. None of it installs, packages or starts
+// anything on Windows, so a pull request leaves the Windows package job to main. Any other Java path keeps it.
+const JAVA_WITHOUT_WINDOWS_PACKAGING = [
+	/^src\/(?:main|client)\/java\/dev\/agaminggod\/mineagen\/(?:(?:server\/(?:runtime|perception|watch)|client|control|pov|risk|world|agent)\/|server\/Switches\.java$)/,
+	/^(?:src|voice-addon\/src)\/test\//,
+];
+
 const STRATEGY_GUIDE =
 	'coordinator/config/minecraft-agent/.codex/skills/minecraft-control/references/strategy-guide.md';
 
@@ -222,7 +229,7 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 			pythonScriptTests = true;
 			// coordinator/test inspects Java sources, Switches.java, wire schemas, and gradle.properties.
 			nodeTests = true;
-			packaging = true;
+			if (!isPr || !JAVA_WITHOUT_WINDOWS_PACKAGING.some((pattern) => pattern.test(file))) packaging = true;
 			continue;
 		}
 		if (file.startsWith('docs/distribution/')) {
