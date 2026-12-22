@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -58,19 +58,45 @@ test('the slow-test report reads each top-level test once, not its subtests', ()
 	assert.deepEqual(topLevelTestTimes(report), [{ title: 'outer', ms: 12.5 }, { title: 'failed', ms: 7 }]);
 });
 
-test('a test process that stays open after its last test is killed and reported, not waited for', async () => {
-	const dir = mkdtempSync(path.join(os.tmpdir(), 'stuck-suite-'));
+// One worker over a single test file. The body may write the pid of a process it leaves behind to $dir/pid; that one is
+// killed afterwards.
+async function workerRun(body, limitMs) {
+	const dir = mkdtempSync(path.join(os.tmpdir(), 'suite-worker-'));
 	try {
-		const file = path.join(dir, 'left-open.test.mjs');
-		// It passes, but leaves a timer running, and a child process that holds the output pipe.
-		writeFileSync(file, `import test from 'node:test'; import { spawn } from 'node:child_process';
-			test('passes', () => { setInterval(() => {}, 1000); spawn(process.execPath, ['-e', 'setTimeout(() => {}, 20000)'], { stdio: 'inherit', cwd: ${JSON.stringify(os.tmpdir())} }); });`);
+		const file = path.join(dir, 'one.test.mjs');
+		writeFileSync(file, `import test from 'node:test'; import { spawn } from 'node:child_process'; import { writeFileSync } from 'node:fs';
+			const leave = (options) => { const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 60000)'], { cwd: ${JSON.stringify(os.tmpdir())}, ...options }); writeFileSync(${JSON.stringify(path.join(dir, 'pid'))}, String(child.pid)); return child; };
+			test('passes', () => { ${body} });`);
 		const env = { ...process.env };
 		delete env.NODE_TEST_CONTEXT;
 		const startedAt = Date.now();
-		const result = await runWorker(['--test', '--test-reporter=tap', '--experimental-test-isolation=none', file], { cwd: dir, env, limitMs: 2_500 });
-		assert.ok(Date.now() - startedAt < 15_000);
-		assert.equal(result.signal, 'SIGKILL');
-		assert.match(result.stderr, /still running after 3 s, killed/);
-	} finally { rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }); }
+		const result = await runWorker(['--test', '--test-reporter=tap', '--experimental-test-isolation=none', file], { cwd: dir, env, limitMs });
+		return { ...result, ms: Date.now() - startedAt };
+	} finally {
+		if (existsSync(path.join(dir, 'pid'))) try { process.kill(Number(readFileSync(path.join(dir, 'pid'), 'utf8')), 'SIGKILL'); } catch { /* already gone */ }
+		rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+	}
+}
+
+test('a test process that ends by itself keeps its own result', async () => {
+	const result = await workerRun('', 60_000);
+	assert.deepEqual([result.code, result.signal, result.stderr], [0, null, '']);
+	assert.match(result.stdout, /^# pass 1$/m);
+	assert.equal((await workerRun('throw new Error("no");', 60_000)).code, 1);
+});
+
+test('a test process that stays open after its last test is killed and reported, not waited for', async () => {
+	// It passes, but leaves a timer running, and a child process that holds the output pipe.
+	const result = await workerRun(`setInterval(() => {}, 1000); leave({ stdio: 'inherit' });`, 2_500);
+	assert.ok(result.ms < 15_000, `${result.ms} ms`);
+	assert.equal(result.signal, 'SIGKILL');
+	assert.match(result.stderr, /still running after 3 s, killed/);
+});
+
+test('a test process that has exited while its child holds the output pipe is reported at the limit, not waited for', async () => {
+	const result = await workerRun(`leave({ stdio: 'inherit', detached: true }).unref();`, 2_500);
+	assert.ok(result.ms < 15_000, `${result.ms} ms`);
+	assert.match(result.stdout, /^# pass 1$/m);
+	assert.deepEqual([result.code, result.signal], [1, null], 'its own exit code was 0, and the job still fails');
+	assert.match(result.stderr, /output still open after 3 s, though the test process has exited/);
 });

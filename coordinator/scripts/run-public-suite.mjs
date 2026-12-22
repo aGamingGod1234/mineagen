@@ -80,6 +80,8 @@ export const WINDOWS_HEAVY_TEST_WEIGHTS = Object.freeze({
 	'test/coordinator-codex-route.test.mjs': 2,
 });
 
+// How long a job over its limit has to deliver its last output.
+const PIPE_GRACE_MS = 500;
 // The longest job takes under 100 s on CI's slowest machine. A stuck one must end well inside CI's 30-minute job limit.
 const JOB_LIMIT_MS = Number(process.env.ARENA_TEST_JOB_LIMIT_MS) || 10 * 60_000;
 
@@ -165,26 +167,34 @@ function hasFlag(args, name) {
 
 /**
  * One Node test process. A test that leaves a timer or socket behind keeps the process open after its last test, and
- * `--test-timeout` only limits tests. After `limitMs` the process is killed and its output says so, so the report names
- * the files instead of the whole CI job running out of time without a word.
+ * `--test-timeout` only limits tests. A process a test started can also hold the output pipes open after Node itself has
+ * exited, and then 'close' never comes. After `limitMs` the run fails and its output says so, so the report names the
+ * files instead of the whole CI job running out of time without a word.
  */
 export function runWorker(args, { cwd, env, limitMs = JOB_LIMIT_MS }) {
 	return new Promise((resolve) => {
 		const child = spawn(process.execPath, args, { cwd, env, stdio: ['ignore', 'pipe', 'pipe'] });
 		let stdout = '';
 		let stderr = '';
+		let overdue = false;
 		child.stdout.setEncoding('utf8');
 		child.stderr.setEncoding('utf8');
 		child.stdout.on('data', chunk => { stdout += chunk; });
 		child.stderr.on('data', chunk => { stderr += chunk; });
+		// A process over its limit failed, whatever its exit code.
+		const finish = (code, signal) => { clearTimeout(limit); resolve({ code: overdue ? code || 1 : code, signal, stdout, stderr }); };
 		const limit = setTimeout(() => {
-			stderr += `\nstill running after ${Math.round(limitMs / 1000)} s, killed: a test hangs, or left something open after it ended\n`;
-			child.kill('SIGKILL');
-			// A process the test started can hold the pipes open, and then 'close' never comes.
-			child.once('exit', (code, signal) => setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); resolve({ code, signal, stdout, stderr }); }, 500));
+			overdue = true;
+			const seconds = Math.round(limitMs / 1000);
+			if (child.exitCode === null && child.signalCode === null) {
+				stderr += `\nstill running after ${seconds} s, killed: a test hangs, or left something open after it ended\n`;
+				child.kill('SIGKILL');
+			} else stderr += `\noutput still open after ${seconds} s, though the test process has exited: a process a test started is still running\n`;
+			// The grace alone ends the wait: 'exit' may already have fired, and 'close' may never come.
+			setTimeout(() => { child.stdout.destroy(); child.stderr.destroy(); finish(child.exitCode, child.signalCode); }, PIPE_GRACE_MS);
 		}, limitMs);
-		child.on('error', error => { clearTimeout(limit); resolve({ code: 1, signal: null, stdout, stderr: `${stderr}\n${error.stack ?? error.message}` }); });
-		child.on('close', (code, signal) => { clearTimeout(limit); resolve({ code, signal, stdout, stderr }); });
+		child.on('error', error => { stderr += `\n${error.stack ?? error.message}`; finish(1, null); });
+		child.on('close', finish);
 	});
 }
 
