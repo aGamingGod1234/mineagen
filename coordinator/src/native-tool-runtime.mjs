@@ -3716,8 +3716,7 @@ export class NativeToolRuntime {
 			} else outcome = settled.value;
 		}
 		if (planCount !== null && outcome !== null && typeof outcome === 'object') outcome = { ...outcome, countMode: planCount };
-		if (tool.actionType === 'break_block' && blockingRun && programCommand === null && active.dimension === 'minecraft:the_nether'
-			&& getSwitch('nether.tableRecovery').value) {
+		if (tool.actionType === 'break_block' && blockingRun && programCommand === null && active.dimension === 'minecraft:the_nether') {
 			const uuid = manualTableDrop(request.tool, sequenceIndex, outcome);
 			if (uuid) {
 				const reset = () => this.#executionEpoch(record.agentId) !== executionEpoch;

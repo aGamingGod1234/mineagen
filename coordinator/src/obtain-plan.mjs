@@ -2,7 +2,6 @@
 // (config/howto-index.json); re-made from a fresh inventory before every move.
 import { howtoIndex, resolveHowtoTopic } from './howto.mjs';
 import { chestYield, lootYields } from './loot-sources.mjs';
-import { getSwitch } from './switches.mjs';
 
 // Blast furnaces, smokers and campfires smelt the same things slower or need more; stonecutters and smithing are out of scope.
 const STATIONS = new Set(['inventory', 'crafting_table', 'furnace']);
@@ -121,12 +120,12 @@ export function heldCounts(observation) {
 	return counts;
 }
 
-export function keepPickaxeMakings(held, ids = [], index = howtoIndex(), environment = process.env) {
+export function keepPickaxeMakings(held, ids = [], index = howtoIndex()) {
 	const pickaxe = (id) => /_pickaxe$/.test(short(id));
 	if (ids.length > 0 && ids.every(pickaxe)) return held;
 	if (![...held].some(([id, n]) => pickaxe(id) && n > 0)) return held;
-	// kit.shieldPlanks: a shield keeps back one pickaxe's sticks, and none while a spare pickaxe that mines iron is held.
-	const shield = ids.length > 0 && ids.every((id) => short(id) === 'shield') && getSwitch('kit.shieldPlanks', environment).value;
+	// A shield keeps back one pickaxe's sticks, and none while a spare pickaxe that mines iron is held.
+	const shield = ids.length > 0 && ids.every((id) => short(id) === 'shield');
 	if (shield && [...held].reduce((sum, [id, n]) => sum + (/^(stone|copper|iron|golden|diamond|netherite)_pickaxe$/.test(id) ? n : 0), 0) >= 2) return held;
 	const spare = shield ? 2 : SPARE_STICKS;
 	const kept = new Map();
