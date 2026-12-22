@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from 'node:fs/promise
 import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { FixtureHostConnection, endStuckHosts, makeRoomForHost } from '../../scripts/quality/fixture-host.mjs';
+import { FixtureHostConnection, endStuckHosts, hostHeapMb, makeRoomForHost } from '../../scripts/quality/fixture-host.mjs';
 
 // A stand-in for a warm server JVM: its own process, answering ping and leaving on shutdown.
 const HOST = `const net = require('node:net');
@@ -77,4 +77,9 @@ test('a warm server still holding its last game port is shut down before its slo
 	assert.equal(existsSync(path.join(dir, 'host-stuck.json')), false);
 	for (const key of ['healthy', 'playing', 'other-arm']) assert.ok(existsSync(path.join(dir, `host-${key}.json`)), key);
 	assert.deepEqual(await endStuckHosts({ sharedDir: dir, slot: 'new' }), []);
+});
+
+test('two arms\' servers fit the machine: half the heap under 6 GB', () => {
+	assert.equal(hostHeapMb(3900), 1024);
+	assert.equal(hostHeapMb(7900), 2048);
 });

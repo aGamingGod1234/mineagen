@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { memoryKillsLine } from '../../scripts/quality/lib/room-batch-run.mjs';
 import { batchCost, billedShare, costText } from '../../scripts/quality/lib/batch-cost.mjs';
 
 const at = seconds => new Date(1_790_000_000_000 + seconds * 1000).toISOString();
@@ -32,4 +33,9 @@ test('a bill with one machine unread is unknown, and a pool that bills nothing h
 	assert.deepEqual([partial.seconds, partial.dollars], [null, null]);
 	assert.match(costText(partial), /billed unknown/);
 	assert.equal(batchCost({ machines: [{ usage: { host: 'pc', slot: 1 }, billed: null }], outcomes, merged }), null);
+});
+
+test('the summary names the rooms during which the system killed a program for memory', () => {
+	assert.equal(memoryKillsLine([{ room: 'a.c1', machine: { memoryKills: 0 } }, { room: 'a.c2', machine: { memoryKills: null } }, { room: 'a.c3', skipped: true }]), null);
+	assert.equal(memoryKillsLine([{ room: 'a.c1', machine: { memoryKills: 2 } }, { room: 'b.c1', machine: { memoryKills: 1 } }]), 'out of memory: the system killed 3 programs, during a.c1, b.c1');
 });

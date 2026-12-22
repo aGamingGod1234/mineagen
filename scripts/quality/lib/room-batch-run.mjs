@@ -230,6 +230,8 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	if (settledRooms) text += `\n${settleText(settledRooms)}`;
 	const mods = serverModsLine(outcomes);
 	if (mods) text += `\n${mods}`;
+	const killed = memoryKillsLine(outcomes);
+	if (killed) text += `\n${killed}`;
 	const cost = batchCost({ machines, outcomes, merged });
 	if (cost) text += `\n${costText(cost)}`;
 	let verdict = null;
@@ -244,6 +246,12 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 		text += `\n${card.line(verdict)}`;
 	}
 	return { outcomes, verdict, settled: settledRooms, topUps: topUps?.report() ?? null, cost, merged, wallSeconds, text, machines: machines.map(vm => ({ id: vm.id, reused: !!vm.reused, returned: !!vm.returned, destroyed: !!vm.destroyed, destroyError: vm.destroyError ?? null, usage: vm.usage ?? null, billed: vm.billed ?? null })) };
+}
+
+/** The rooms during which the system killed a program for lack of memory: such a room may have lost its server. */
+export function memoryKillsLine(outcomes) {
+	const rooms = (outcomes ?? []).filter(outcome => outcome?.machine?.memoryKills > 0);
+	return rooms.length ? `out of memory: the system killed ${rooms.reduce((sum, outcome) => sum + outcome.machine.memoryKills, 0)} programs, during ${rooms.map(outcome => outcome.room).join(', ')}` : null;
 }
 
 /** Per added server mod (Lithium), in how many arms' server logs it was listed; arms short of it are named. */

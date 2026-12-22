@@ -293,6 +293,12 @@ async function tryAttachDescriptor(descriptorPath, busyPids = null) {
 	return null;
 }
 
+/**
+ * A warm JVM's largest heap. Two arms play side by side, so on a machine under 6 GB two full 2 GB heaps do not fit: the
+ * system killed servers in the middle of a room there. A room plays in well under 1 GB.
+ */
+export const hostHeapMb = (totalMb = os.totalmem() / 2 ** 20) => totalMb < 6144 ? 1024 : 2048;
+
 /** Free memory to have before a new warm JVM starts: two of them, since a room's arms start theirs side by side and do not see each other's. */
 const HOST_ROOM_MB = 4096;
 
@@ -471,7 +477,7 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 		`-Dmineagen.fixtureHostIdleMs=${sharedDir && !overflow ? idleMs : 300_000}`,
 		'-Dmineagen.coordinatorAutoStart=false',
 		'-Xms512M',
-		'-Xmx2G',
+		`-Xmx${hostHeapMb()}M`,
 		...filteredJvm,
 		'-jar', 'fabric-server-launch.jar', 'nogui',
 	];
