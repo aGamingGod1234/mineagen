@@ -260,7 +260,22 @@ function rememberFrameCells(known, f, dimension, row) {
   || same(other) && String(other.interior) === String(interior)
   || !(frameInteriorKeys(other).some(key => read.evidence.get(key) === true) || opening && frameCellKeys(other).some(key => opening.has(key))));
  if (kept.length !== known.frames.length) { known.frames = kept; changed = true; }
- return { row: { ...row, obsidian: cells.length, interior, cells }, changed };
+ // The other way round, after this look's evidence: a fit that memory contradicts is a misread, not a frame. A frame's
+ // opening never holds obsidian, so a fit (lit or not: a fit read across a lit portal reads lit) with remembered obsidian
+ // inside its opening is wrong. Then an unlit fit with a block inside the opening of a lit fit still standing is wrong.
+ // This covers the fit seen now and every fit remembered before, so a misread stored while the portal was unlit goes
+ // when it is lit.
+ const fresh = { ...row, obsidian: cells.length, interior, cells };
+ const rows = [...known.frames.filter(v => !(same(v) && Array.isArray(v.cells) && String(v.interior) === String(interior))), fresh]
+  .filter(v => v.dimension === dimension && Array.isArray(v.cells) && validInterior(v.interior));
+ const obsidian = v => { const opening = new Set(frameInteriorKeys(v)); return rows.some(other => other !== v && other.cells.some(key => opening.has(key))); };
+ const wrong = new Set(rows.filter(obsidian));
+ const litOpenings = rows.filter(v => v.lit === true && !wrong.has(v)).map(v => new Set(frameInteriorKeys(v)));
+ for (const v of rows) if (v.lit !== true && !wrong.has(v) && frameCellKeys(v).some(key => litOpenings.some(opening => opening.has(key)))) wrong.add(v);
+ const rest = known.frames.filter(v => !wrong.has(v) && !(wrong.has(fresh) && same(v) && Array.isArray(v.cells) && String(v.interior) === String(interior)));
+ if (rest.length !== known.frames.length) { known.frames = rest; changed = true; }
+ if (wrong.has(fresh)) return { row: null, changed };
+ return { row: fresh, changed };
 }
 
 function rememberStageFacts(known, o, dimension, environment) {
@@ -294,13 +309,16 @@ function rememberStageFacts(known, o, dimension, environment) {
   if (litHere && !row.lit && unseenFromHere(f)) continue;
   const kept = cellsOn ? rememberFrameCells(known, f, dimension, row) : null;
   if (kept) {
+   changed = kept.changed || changed;
+   if (!kept.row) continue;
    // One remembered row per frame: the same corner with another opening size is another frame, unless that row predates cells.
-   row = kept.row; changed = kept.changed || changed;
+   row = kept.row;
    index = known.frames.findIndex(v => corner(v) && (!Array.isArray(v.cells) || String(v.interior) === String(row.interior)));
   }
   if (index >= 0 && JSON.stringify(known.frames[index]) === JSON.stringify(row)) {
    // A frame in view stays among the newest rows, so fits seen elsewhere never push a frame still looked at out of memory.
-   if (kept && index < known.frames.length - 1) { known.frames.push(...known.frames.splice(index, 1)); changed = true; }
+   // The order alone needs no save: it matters only when a new row pushes one out, and that push is saved.
+   if (kept && index < known.frames.length - 1) known.frames.push(...known.frames.splice(index, 1));
    continue;
   }
   if (index >= 0) known.frames.splice(index, 1);
