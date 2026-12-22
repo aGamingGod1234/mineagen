@@ -1116,38 +1116,6 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		return state;
 	}
 
-	@FunctionalInterface
-	interface RevisionReader {
-		long read(BlockPos center, int radius);
-	}
-
-	static final class SampledRevisions {
-		private final RevisionReader reader;
-		private final Map<Long, Long> revisions = new HashMap<>();
-
-		SampledRevisions(RevisionReader reader) {
-			this.reader = Objects.requireNonNull(reader);
-		}
-
-		void sample(int x, int z) {
-			long key = ((long) (x >> 4) << 32) | ((z >> 4) & 0xffffffffL);
-			revisions.computeIfAbsent(key, ignored -> read(key));
-		}
-
-		boolean isCurrent() {
-			for (Map.Entry<Long, Long> entry : revisions.entrySet()) {
-				if (read(entry.getKey()) != entry.getValue()) return false;
-			}
-			return true;
-		}
-
-		private long read(long key) {
-			BlockPos center = new BlockPos(((int) (key >> 32) << 4) + 8, 0, ((int) key << 4) + 8);
-			// Include neighboring blocks whose moving collision can enter a sampled chunk.
-			return reader.read(center, 9);
-		}
-	}
-
 	@Override
 	public TraversalType traversalAt(GridPosition position) {
 		return traversalAt(position.x(), position.y(), position.z());

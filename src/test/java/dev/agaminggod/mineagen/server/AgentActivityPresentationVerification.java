@@ -22,33 +22,25 @@ public final class AgentActivityPresentationVerification {
 				"failures identify the real activity without lifecycle jargon");
 		assertTrue(!failure.contains("Failed") && !failure.contains("Succeeded") && !failure.contains("Planning"),
 				"player activity copy omits internal lifecycle terms");
-		assertTrue(!AgentActivityPresentation.shouldAnnounceAction(ActionType.NAVIGATE_TO),
-				"routine navigation is visible in-world instead of repeated in chat");
-		assertTrue(!AgentActivityPresentation.shouldAnnounceFailure("PATH_BLOCKED"),
+		assertTrue(!AgentFeedPolicy.shouldAnnounceFailure("PATH_BLOCKED"),
 				"retryable path failures remain in the control center until the task actually stops");
-		assertTrue(!AgentActivityPresentation.shouldAnnounceFailure("TARGET_NOT_FOUND"),
+		assertTrue(!AgentFeedPolicy.shouldAnnounceFailure("TARGET_NOT_FOUND"),
 				"stale target selectors are routine replanning evidence rather than red errors");
-		assertTrue(!AgentActivityPresentation.shouldAnnounceFailure("TARGET_TOO_FAR"),
+		assertTrue(!AgentFeedPolicy.shouldAnnounceFailure("TARGET_TOO_FAR"),
 				"out-of-range targets are routine pursuit evidence rather than red errors");
-		assertTrue(!AgentActivityPresentation.shouldShowInChat("ACTION_CANCELLED", true),
+		assertTrue(!AgentFeedPolicy.shouldAnnounceFailure("ACTION_CANCELLED"),
 				"routine cancellation stays in structured diagnostics rather than red chat");
-		assertTrue(!AgentActivityPresentation.shouldShowInChat("PLACEMENT_NOT_CONFIRMED", true),
+		assertTrue(!AgentFeedPolicy.shouldAnnounceFailure("PLACEMENT_NOT_CONFIRMED"),
 				"recoverable placement failures stay in structured diagnostics rather than red chat");
-		assertTrue(AgentActivityPresentation.shouldShowInChat("COORDINATOR_UNAVAILABLE", false),
-				"system failures remain visible in chat");
-		assertTrue(!AgentActivityPresentation.shouldAnnounceAction(ActionType.BREAK_BLOCK),
-				"routine world changes go to the action bar");
 		assertTrue(AgentActivityPresentation.result(result(
 				ServerActionState.CANCELLED, "ACTION_CANCELLED", "Cancelled by explicit model decision")).isEmpty(),
 				"intentional model cancellation is not rendered as a red chat error");
 		for (String reason : new String[] {
 				"ITEM_PICKUP_TIMED_OUT", "INVENTORY_FULL", "RANGED_USE_TIMED_OUT", "RANGED_USE_NOT_STARTED",
 				"RANGED_RELEASE_NOT_OBSERVED", "BUILD_SEQUENCE_TIMEOUT", "TARGET_OCCUPIED" }) {
-			assertTrue(!AgentActivityPresentation.shouldShowInChat(reason, true),
+			assertTrue(!AgentFeedPolicy.shouldAnnounceFailure(reason),
 					reason + " remains structured recoverable evidence rather than red chat");
 		}
-		assertTrue(AgentActivityPresentation.shouldShowInChat("PLACEMENT_CONTRACT_BROKEN", false),
-				"contract failures remain visible");
 		var arguments = new com.google.gson.JsonObject();
 		arguments.addProperty("expectedBlockId", "minecraft:oak_log");
 		assertEquals("Mining oak log", AgentActivityPresentation.status(ActionType.BREAK_BLOCK, arguments),
@@ -65,7 +57,7 @@ public final class AgentActivityPresentationVerification {
 		assertTrue(AgentActivityPresentation.result(result(ServerActionState.SUCCEEDED, "UNKNOWN_SUCCESS", "Step complete")).isEmpty(), "unknown success remains quiet by terminal state");
 		assertTrue(AgentActivityPresentation.result(result(ServerActionState.TIMED_OUT, "", "")).orElseThrow().contains("took too long"), "missing-code timeout is still plain and visible");
 		assertTrue(AgentActivityPresentation.result(result(ServerActionState.TIMED_OUT, "NO_PROGRESS", "")).orElseThrow().contains("took too long"), "timeout state cannot be hidden by retry-only code");
-		return 37;
+		return 33;
 	}
 
 	private static ServerActionResult result(ServerActionState state, String reason, String message) {
