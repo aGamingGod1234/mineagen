@@ -468,11 +468,11 @@ export const SWITCHES = Object.freeze([
 		readers: ['ReflexActions.java LeaveFire.cutStepEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The one-mob portal-pool rooms (a magma cube or ghast beside the pool): no more deaths with it on than off; then make it permanent.' } }),
 	// KillDropCollector.java junkRoom(): per call.
-	entry({ name: 'body.junkRoom', env: 'MINEAGEN_JUNK_ROOM', property: 'mineagen.body.junkRoom', side: 'both', default: false, parser: ON_WORD,
-		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'With a full bag, dig_to and travel_to without a discard list leave dug stone, dirt and gravel on the ground, and dig_to, travel_to, mine_vein and pick_up_item throw up to two stacks of those for a drop worth having, as loot pickup already does; an ore vein throws them on its walk to the drops. 16 building blocks, 64 cobblestone or cobbled deepslate, and 16 gravel until there is flint always stay, and so does the stone an obtain order is collecting (its keep list). In 24 full games on main (18 to 22 Dec) 180 orders ended on a full bag, about 7 a game, while the bag held stacks of plain stone.',
-		readers: ['KillDropCollector.java junkRoom (per call)', 'coordinator/src/obtain-runner.mjs (per obtain: names the stone its order collects)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'The full-bag rooms (scripts/quality/bag-full-spots.json), on against off on one build: more rooms finished and no new deaths; then default on and drop the switch.' } }),
+	entry({ name: 'body.junkRoom', env: 'MINEAGEN_JUNK_ROOM', property: 'mineagen.body.junkRoom', side: 'both', default: true,
+		parser: Object.freeze({ ...ON_WORD, unset: true }), propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
+		reason: 'With a full bag, dig_to and travel_to without a discard list leave dug stone, dirt and gravel on the ground, and dig_to, travel_to, mine_vein and pick_up_item throw up to two stacks of those for a drop worth having, as loot pickup already does; an ore vein throws them on its walk to the drops. 16 building blocks, 64 cobblestone or cobbled deepslate, and 16 gravel until there is flint always stay, and so does the stone an obtain order is collecting (its keep list), also on the searches inside the order. One spare stack is promised to one drop only, and a dig that ends beside a promised drop waits up to 2 s for it. In 24 full games on main (18 to 22 Dec) 180 orders ended on a full bag, about 7 a game, while the bag held stacks of plain stone.',
+		readers: ['KillDropCollector.java junkRoom (per call)', 'coordinator/src/obtain-runner.mjs (per obtain: names the stone its order collects)', 'coordinator/src/find-search.mjs (per dig or walk of a search: leaves the choice to the body)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec. Keep it if full games end fewer orders on a full bag than the 7 a game before, with none short of stone it threw; then drop the switch.' } }),
 	// coordinator/src/observation-facts.mjs mergePlannerRequest: per merge.
 	entry({ name: 'wake.respawnLead', env: 'MINEAGEN_WAKE_RESPAWN_LEAD', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'A queued respawn wake keeps its name over a later routine wake of the same priority, as a dimension change does, so the next turn opens with the respawn lead (where the drops lie, their compass heading and the ground round them out of sight). The model presses respawn inside its own turn, so the respawn wake waits for that turn to end; in the 20 Dec games a routine wake replaced it after 8 of 8 such respawns and 0 of 17 respawns showed the lead. The death spot, distance and lost items still arrived through the pending re-read.',
@@ -524,11 +524,11 @@ export const SWITCHES = Object.freeze([
 		readers: ['ServerBuildController.java castsInstead (per call)', 'ServerActionExecutor.java CAST_OBSIDIAN (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec. Keep it if the refused-pool rooms (scripts/quality/refused-pool-spots.json) still light at least half and a paired fresh-game check shows no more lava deaths or burns; then drop this label.' } }),
 	// ServerTravelController.java toolBeforeOre(): per call.
-	entry({ name: 'travel.toolBeforeOre', env: 'MINEAGEN_TRAVEL_TOOL_BEFORE_ORE', property: 'mineagen.travel.toolBeforeOre', side: 'server', default: false, parser: ON_WORD,
-		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+	entry({ name: 'travel.toolBeforeOre', env: 'MINEAGEN_TRAVEL_TOOL_BEFORE_ORE', property: 'mineagen.travel.toolBeforeOre', side: 'server', default: true,
+		parser: Object.freeze({ ...ON_WORD, unset: true }), propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
 		reason: 'A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.',
 		readers: ['ServerTravelController.java toolBeforeOre (per call)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'The ore-in-the-way room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives and the ore is in the bag; then default on and drop the switch.' } }),
+		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec. Keep it if no trip in the full games stops at an ore with the right pickaxe in the bag (5 trips in 24 games before) and no trip gets worse; then drop the switch.' } }),
 	// ClearLine.java enabled(): per look at an unseen frame cell.
 	entry({ name: 'frame.clearLine', env: 'MINEAGEN_FRAME_CLEAR_LINE', property: 'mineagen.frame.clearLine', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',

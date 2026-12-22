@@ -81,6 +81,7 @@ import { createServerThinkFreeze, thinkFreezeEnabled } from './think-freeze.mjs'
 // Namespace import: situationStrategyTopic is optional, so the changed line works with or without it.
 import * as strategyReference from './minecraft-strategy-reference.mjs';
 import { BodyPace } from './body-pace.mjs';
+import { ownThrows } from './find-search.mjs';
 import { killTraceFields } from './kill-trace.mjs';
 import { DeathRecorder } from './death-record.mjs';
 import { codedRuntimeError, loadDynamicConfig, normalizeDynamicConfig, parseDynamicCliArguments, positiveInteger, resolveDynamicCliRuntime } from './dynamic-config.mjs';
@@ -1559,11 +1560,11 @@ export class DynamicCoordinator extends EventEmitter {
 			&& state.movementLoopDelivery?.version !== state.movementLoopVersion;
 		if (sampledAt !== null) state.observedAt = sampledAt;
 		const lavaFlowDue = lavaFlowWakeDue(state, observation?.player, sampledAt ?? Date.now());
-		// Stacks the agent's own dig or trip Q-drops (its discard list) are not new resources: the recorded Oct 29 game woke Sol
+		// Stacks the agent's own dig or trip Q-drops are not new resources: the recorded Oct 29 game woke Sol
 		// 13 times in a minute for its own cobblestone. Held for 30 s after the action, for drops still settling.
 		const running = this.#nativeRuntime.runningAction?.(record);
-		const discard = Array.isArray(running?.arguments?.discard) ? running.arguments.discard : [];
-		if (discard.length > 0) state.ownDiscard = { ids: new Set(discard.map((id) => String(id).includes(':') ? String(id) : `minecraft:${id}`)), until: (sampledAt ?? Date.now()) + 30_000 };
+		const thrown = ownThrows(running);
+		if (thrown.length > 0) state.ownDiscard = { ids: new Set(thrown), until: (sampledAt ?? Date.now()) + 30_000 };
 		const ownDiscard = state.ownDiscard !== undefined && (sampledAt ?? Date.now()) <= state.ownDiscard.until ? state.ownDiscard.ids : null;
 		const resourceDiscovery = rememberResources(state, observation, record, ownDiscard);
 		const previousPlayer = state.player;

@@ -61,6 +61,23 @@ const NETHER_DEPTHS = Object.freeze({ ancient_debris: 15 });
 const CLIMB_HOTBAR_KEEP = /_pickaxe$|_sword$|_axe$|_shovel$|shield$|bucket$|flint_and_steel$|obsidian$|crafting_table$|furnace$/;
 // A dig that gets in the way of these stones may drop them for room; nothing else is ever dropped.
 export const DISCARD = Object.freeze(['minecraft:cobblestone', 'minecraft:cobbled_deepslate', 'minecraft:diorite', 'minecraft:andesite', 'minecraft:granite', 'minecraft:tuff', 'minecraft:dirt', 'minecraft:gravel']);
+/** With body.junkRoom on, the body's own rule picks what goes from a full bag: it knows what the order collects (keep). */
+const ownRoom = () => getSwitch('body.junkRoom').value === true;
+const roomFor = (actionType, args, keep) => {
+	if (!ownRoom() || !['dig_to', 'travel_to'].includes(actionType)) return args;
+	const { discard, ...rest } = args;
+	return keep.length === 0 ? rest : { ...rest, keep };
+};
+const THROWERS = new Set(['dig_to', 'travel_to', 'mine_vein', 'pick_up_item']);
+/** The item ids an action may Q-drop from a full bag: its discard list, or with body.junkRoom on every plain stone its order does not keep. */
+export function ownThrows(action) {
+	const wire = (ids) => ids.map((id) => String(id).includes(':') ? String(id) : `minecraft:${id}`);
+	const { discard, keep } = action?.arguments ?? {};
+	if (Array.isArray(discard)) return wire(discard);
+	if (!ownRoom() || !THROWERS.has(action?.actionType)) return [];
+	const kept = new Set(Array.isArray(keep) ? wire(keep) : []);
+	return DISCARD.filter((id) => !kept.has(id));
+}
 // Damage stops, shared with obtain (one list).
 export const DAMAGE_STOPS = Object.freeze(new Set(['TRAVEL_DAMAGED', 'NAVIGATION_DAMAGED', 'DAMAGE_TAKEN', 'LOW_HEALTH', 'LOW_HEALTH_BAILOUT']));
 // A travel_to leg that fought a mob on the way ends with the fight's code: the mob, not the place.
@@ -421,7 +438,7 @@ export async function searchFor(target, body, options = {}) {
 	return night.ended !== null && result?.state !== 'SUCCEEDED' ? night.ended : result;
 }
 
-async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, within = DEFAULT_FIND_WITHIN } = {}, night) {
+async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, within = DEFAULT_FIND_WITHIN, keep = [] } = {}, night) {
 	const startedAt = body.now();
 	const deadline = startedAt + timeoutMs;
 	let observation = await body.observe();
@@ -434,7 +451,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 	}
 	if (eyeTarget(target) && observation.world?.dimension === 'minecraft:overworld'
 		&& (eyesHeld(observation) > 0 || body.eyeSearchState?.throws?.length)) {
-		return followEyes(target, body, { observation, deadline, within, dangerCodes: DANGER, discard: DISCARD, seenAtOf,
+		return followEyes(target, body, { observation, deadline, within, dangerCodes: DANGER, ...(ownRoom() ? {} : { discard: DISCARD }), seenAtOf,
 			dangerNow: o => hostileIsDanger(o) && ((o.player?.threats?.length ?? o.threats?.entries?.length ?? 0) > 0 || (o.entities ?? []).some(e => e.hostile)) ? 'HOSTILE_NEAR' : null });
 	}
 	const profile = findProfile(target, observation?.world?.dimension);
@@ -673,6 +690,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const timeout = Math.min(left(), 600_000, args.timeoutMs ?? Infinity);
 		// Controllers enforce the original circle on every tick, including retrace detours.
 		if (profile.ids.has('minecraft:water') && ['travel_to', 'dig_to'].includes(actionType)) args = { ...args, boundaryX: origin.x, boundaryZ: origin.z, boundaryRadius: within };
+		args = roomFor(actionType, args, keep);
 		const result = await body.act(actionType, TIMED.has(actionType) ? { ...args, timeoutMs: Math.max(MIN_LEG_MS, Math.floor(timeout)) } : args, { watch: sight ?? ((sample) => sightingOf(profile, sample, null, excluded) ?? (until?.(sample) ? { until: true } : null)) });
 		const entry = { how, actionType, state: result?.state, reasonCode: result?.reasonCode, underWater: /body is under water/i.test(String(result?.message ?? '')),
 			waterAt: result?.reasonCode === 'WATER_AHEAD' ? waterOf(result?.message) : null };
