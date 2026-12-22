@@ -38,21 +38,6 @@ final class CoordinatorProcessOwnership {
 		return normalizeRoot(runtimeRoot).resolve(OWNERSHIP_PATH).normalize();
 	}
 
-	static void record(Path runtimeRoot, Process process, Path main) throws IOException {
-		Path root = normalizeRoot(runtimeRoot);
-		ProcessHandle owner = ProcessHandle.current();
-		record(root, process, main, BundledCoordinatorInstaller.validate(root).generationId(),
-				UUID.randomUUID().toString(), SupervisorIdentity.create(), owner.pid(), ownerStartEpochMs(owner));
-	}
-
-	static void record(Path runtimeRoot, Process process, Path main, long ownerPid) throws IOException {
-		Path root = normalizeRoot(runtimeRoot);
-		ProcessHandle owner = ProcessHandle.of(ownerPid)
-				.orElseThrow(() -> new IOException("coordinator owner process is unavailable"));
-		record(root, process, main, BundledCoordinatorInstaller.validate(root).generationId(),
-				UUID.randomUUID().toString(), SupervisorIdentity.create(), ownerPid, ownerStartEpochMs(owner));
-	}
-
 	static void record(
 			Path runtimeRoot,
 			Process process,
@@ -360,37 +345,11 @@ final class CoordinatorProcessOwnership {
 		return reaped;
 	}
 
-	static void clear(Path runtimeRoot, long processPid) throws IOException {
-		Optional<ProcessHandle> process = ProcessHandle.of(processPid);
-		long startedAtEpochMs = process.flatMap(handle -> handle.info().startInstant())
-				.map(start -> start.toEpochMilli())
-				.orElse(-1L);
-		clear(runtimeRoot, processPid, startedAtEpochMs);
-	}
-
-	static void clear(Path runtimeRoot, Process process) throws IOException {
-		long startedAtEpochMs = process.info().startInstant()
-				.map(start -> start.toEpochMilli())
-				.orElse(-1L);
-		clear(runtimeRoot, process.pid(), startedAtEpochMs);
-	}
-
 	static void clear(Path runtimeRoot, Process process, String generationId, String launchId) throws IOException {
 		long startedAtEpochMs = process.info().startInstant()
 				.map(start -> start.toEpochMilli())
 				.orElse(-1L);
 		clear(runtimeRoot, process.pid(), startedAtEpochMs, normalizeGeneration(generationId), normalizeLaunchId(launchId));
-	}
-
-	private static synchronized void clear(Path runtimeRoot, long processPid, long startedAtEpochMs) throws IOException {
-		Path root = normalizeRoot(runtimeRoot);
-		underOwnershipLock(root, () -> {
-			Ownership ownership = read(root);
-			if (ownership == null || (ownership.pid() == processPid && ownership.startedAtEpochMs() == startedAtEpochMs)) {
-				Files.deleteIfExists(ownershipFile(root));
-			}
-			return null;
-		});
 	}
 
 	/** Removes an unreadable record only if it is still unreadable under the lock, never a record published since. */

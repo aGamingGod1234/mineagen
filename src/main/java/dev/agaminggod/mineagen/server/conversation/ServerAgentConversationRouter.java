@@ -30,7 +30,7 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 
-public final class ServerAgentConversationRouter implements AgentConversationRouter {
+public final class ServerAgentConversationRouter {
 	public static final double DEFAULT_PROXIMITY_RANGE = 48.0D;
 
 	private final AgentManager manager;
@@ -165,10 +165,6 @@ public final class ServerAgentConversationRouter implements AgentConversationRou
 		return receipt;
 	}
 
-	public DeliveryReceipt deliverPlayerProximitySpeech(ServerPlayer source, String text, double range) {
-		return deliverPlayerProximitySpeech(capturePlayerProximitySpeechAudience(source, range), text);
-	}
-
 	public ProximitySpeechAudience capturePlayerProximitySpeechAudience(ServerPlayer source, double range) {
 		Objects.requireNonNull(source, "source must not be null");
 		if (!Double.isFinite(range) || range <= 0.0D || range > 128.0D) {
@@ -229,16 +225,6 @@ public final class ServerAgentConversationRouter implements AgentConversationRou
 
 	public void removeAgent(AgentId agentId) {
 		sequences.remove(Objects.requireNonNull(agentId, "agentId must not be null"));
-	}
-
-	@Override
-	public DeliveryReceipt deliver(ConversationEvent event) {
-		Objects.requireNonNull(event, "event must not be null");
-		AgentId sourceAgentId = AgentId.parse(event.sourceId());
-		ServerPlayer source = manager.findAgentPlayer(sourceAgentId).orElseThrow(
-				() -> new AgentDomainException("AGENT_PLAYER_MISSING", "Agent player is not loaded")
-		);
-		return deliverFrom(source, manager.displayName(manager.registry().require(sourceAgentId)), event, true, true);
 	}
 
 	private DeliveryReceipt deliverFrom(

@@ -232,7 +232,6 @@ test('Java-referenced coordinator and quality fixtures trigger the owning Java v
 		'scripts/quality/ladder.json',
 		'scripts/quality/test-progress-live.mjs',
 		'scripts/run-headless-provider-matrix.mjs',
-		'scripts/run-headless-provider-matrix.ps1',
 	]) {
 		for (const event of ['pull_request', 'push']) {
 			const res = classifyChanges([file], { event, draft: false });
@@ -243,10 +242,6 @@ test('Java-referenced coordinator and quality fixtures trigger the owning Java v
 		const draft = classifyChanges([file], { event: 'pull_request', draft: true });
 		assert.equal(draft.run_java_core, true, `${file} (draft) must run java-core`);
 	}
-
-	const psMatrix = classifyChanges(['scripts/run-headless-provider-matrix.ps1'], { event: 'pull_request', draft: false });
-	assert.equal(psMatrix.win_coord, true);
-	assert.equal(psMatrix.win_pkg, true);
 
 	const ownedJobPs1 = classifyChanges(['coordinator/src/owned-windows-job.ps1'], { event: 'pull_request', draft: false });
 	assert.equal(ownedJobPs1.run_java_targets, true);

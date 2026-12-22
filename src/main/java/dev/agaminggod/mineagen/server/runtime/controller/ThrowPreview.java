@@ -176,15 +176,6 @@ public final class ThrowPreview {
 		return result;
 	}
 
-	static boolean footing(Terrain terrain, Vec3 feet) {
-		BlockPos support = BlockPos.containing(feet.add(0, -0.01D, 0));
-		VoxelShape shape = terrain.shape(support);
-		if (shape == null || shape.isEmpty()) return false;
-		return shape.toAabbs().stream().anyMatch(box -> Math.abs(support.getY() + box.maxY - feet.y) < 0.02D
-				&& feet.x >= support.getX() + box.minX && feet.x < support.getX() + box.maxX
-				&& feet.z >= support.getZ() + box.minZ && feet.z < support.getZ() + box.maxZ);
-	}
-
 	static String headroom(Terrain terrain, Vec3 feet) {
 		AABB body = new AABB(feet.x - 0.3D, feet.y + 0.01D, feet.z - 0.3D, feet.x + 0.3D, feet.y + 1.8D, feet.z + 0.3D);
 		boolean unknown = false;

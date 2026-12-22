@@ -124,10 +124,6 @@ public final class SafeStep {
 	/** How close to a face over a damaging drop the body's centre may end a move (blocks); a hit's knockback is about this. */
 	public static final double BRINK_MARGIN = 0.4D;
 
-	public static net.minecraft.world.phys.Vec3 brinkRetreat(ServerPlayer player) {
-		return brinkRetreat(player, cell -> false);
-	}
-
 	/** As above, never stepping into a cell {@code avoid} refuses (a harmful cloud) when going farther in. */
 	public static net.minecraft.world.phys.Vec3 brinkRetreat(ServerPlayer player, java.util.function.Predicate<GridPosition> avoid) {
 		if (!player.onGround() || player.isInWater() || player.onClimbable()) return null;

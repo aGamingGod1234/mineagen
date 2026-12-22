@@ -387,7 +387,7 @@ node scripts/quality/run-ladder.mjs --report runtime/ladder-subset/results.json 
 
 ### Linux live ladder
 
-Build with `JAVA_HOME=/usr/lib/jvm/temurin-25-jdk-amd64 ./gradlew build`, then run `npm ci` in `coordinator/`. The single-arm quality runner selects the Node POSIX launcher on Linux and keeps the existing PowerShell launcher on Windows. The POSIX launcher supports fresh natural worlds with one repetition per matrix scenario (the ladder expands `--runs` into independent attempts); it uses the same scenario runner, spawn validation, observer, evaluator and capture closeout. Paired acceptance runs still require the Windows launcher.
+Build with `JAVA_HOME=/usr/lib/jvm/temurin-25-jdk-amd64 ./gradlew build`, then run `npm ci` in `coordinator/`. Scored games run on Linux and on Boat machines; practice rooms can also run on Windows PCs ([Room batches](#room-batches-on-boat-and-windows-pcs)). The launcher supports fresh natural worlds with one repetition per matrix scenario (the ladder expands `--runs` into independent attempts); it uses the same scenario runner, spawn validation, observer, evaluator and capture closeout.
 
 Use a clean prepared template at `runtime/server-template`: `fabric-server-launch.jar`, `server.jar`, its `libraries/`, `mods/fabric-api-*.jar`, `mods/fabric-carpet-*.jar`, `eula.txt` and `server.properties`. A template prepared on Windows is reusable on Linux; copy it without saved worlds, symlinks, logs or its old `mineagen-*.jar`. Check its `template-manifest.json` against this checkout's `gradle.properties`. The launcher installs the `--jar` candidate into each isolated copy and binds the offline game and bridge to loopback.
 
@@ -415,8 +415,6 @@ powershell -File scripts/quality/validate-ladder.ps1 -Java JDK/bin/java.exe -Ser
 ```
 
 The setup-only check verifies locate receipts, dimension, inventory, each armour slot, natural/structure footing after two physics ticks, declared mobs, and the End's natural dragon and ten crystals. It records commands and NBT in `fixture-validation.json`. It reuses one disposable world, so it checks setup, not fresh-world goal completion. `validate-ladder-fixtures.mjs` can also connect to an already owned disposable RCON server with `--rcon-port`, `--password-file`, `--out` and optional `--scenarios`. Do not point it at a shared trial. Setup fields `airBlock` (air variant), `standingOn` (block/tag), `loadChunks` (up to eight dimension/position pairs) and `settleTicks` (1..100) support structure interiors, cross-dimension construction and natural boss initialization. Extra chunk tickets are removed even if setup fails.
-
-For unattended measured runs, `launch-scenarios.ps1 -Runner run-ladder.mjs` supports the same arguments-file and on-disk status/log contract as other quality runners.
 
 ```powershell
 node scripts/quality/run-scenarios.mjs --scenarios S1,S5 --provider claude --model claude-opus-5-5 --effort low --runs 2 --jar build/libs/mineagen-0.3.0-test.4.jar --out runtime/quality-baseline
@@ -467,12 +465,6 @@ Observer-metered Codex play stops when its spend plus its largest call so far re
 
 ```powershell
 node scripts/quality/run-long.mjs --arms arms.json --arm B --provider claude --model claude-opus-5-5 --effort low --service-tier priority --budget-minutes 180 --max-total-cost-usd 85 --ledger LEDGER.json --port-base 26900 --java JDK/bin/java.exe --server-template TEMPLATE --out runtime/long-run-1
-```
-
-For a multi-hour run, start it through the detached launcher so it survives an SSH disconnect. ARGS.json is the same argument list as a JSON array of strings. Status and logs go to `JOB/status.json` and `JOB/worker.log`:
-
-```powershell
-powershell -File scripts/quality/launch-scenarios.ps1 -ProjectRoot PROJECT -ArgumentsFile ARGS.json -Runner run-long.mjs -JobDirectory NEW_JOB_DIR
 ```
 
 `long-run.json` and `long-run.md` hold the seed, the stop reason and the milestone timeline. The chain is wood, planks, crafting table, wooden pickaxe, cobblestone, stone pickaxe, furnace, cooked food, iron ingot, iron pickaxe, iron armour, bucket, diamond, obsidian, flint and steel, Nether, fortress, blaze rod, ender pearl, blaze powder, eye of ender, stronghold, End and dragon. Each milestone records its first time from sampled inventory and dimension, bridge observations or advancements. It also records the model calls, tokens and cost of the segment that led to it and the cumulative totals. Deaths list their time, cause and cumulative cost. Milestone cost estimates come from trace comparison rates; the top-level run/ledger charge uses the strict gateway accounting. Dragon success in strict mode requires server completion of the locally compiled attributed-kill predicate; an advancement or client claim alone is insufficient. Raw artifacts stay in `run/` as for other scenarios.
@@ -587,20 +579,6 @@ Every run stores `modelCallDetails` (preparation and play, input, cache write, o
 The comparison has one explicit pooled `verdict`. Primary metrics are steady-state charged tokens per play call and per minute, excluding preparation and the first play call. The minute window starts at the end of the first play call. Preparation cost, first-call cache warmth, full-window token rates and cost proxies remain separate secondary results. Calls are checked per category against coordinator thread totals; a discrepancy above 2%, missing accounting evidence or rejected Claude partial messages makes measurement incomplete. Only gameplay calls are checked against the gameplay model profile.
 
 The cost gates use per-pair log(B/A) ratios with 95% Student t intervals, pooling all scenarios with equal weight per pair. The per-call interval upper bound must be below zero, the tokens/min upper bound must be at most +5%, and a one-sided sign-flip permutation check must agree. Per-scenario intervals are descriptive. Healthy termination, attestation and rate-limit checks determine eligibility. Missing, incomplete or nonadjacent pairs yield `INCONCLUSIVE`. Quality guards cover completion, deaths, calls/min and progress; a passing cost gate with a regression yields `COST_PASS_QUALITY_REGRESSION`. The calls/min guard counts a stall only when a noncompleted B run has more than 20% fewer calls and also more than 20% fewer actions/min or loses observed progress, because fewer model calls alone can reflect useful programs or watchers. Quality guards use one-sided exact paired sign tests at p < .05, except the conservative first-attempt excess-B failure guard. No-progress runs are censored at the measured window length, and death causes are summarized per arm. A single smoke run cannot establish the gates. A call still in flight at the stop may be billed while absent from the steady-state numerator; its time remains in the denominator for both arms.
-
-### Unattended launch
-
-`launch-scenarios.ps1` starts the runner as a hidden process that survives the launching SSH session. Save the runner arguments as a JSON array, including an explicit `--java` path because the worker does not inherit the session's environment:
-
-```json
-["--arms", "runtime/quality/arms.json", "--scenarios", "S1,S1-deltas,S5", "--provider", "claude", "--model", "claude-opus-5-5", "--effort", "low", "--runs", "8", "--budget-ms", "240000", "--out", "runtime/quality-paired", "--java", "PATH_TO_JDK_25/bin/java.exe", "--harness-commit", "HARNESS_COMMIT"]
-```
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/quality/launch-scenarios.ps1 -ProjectRoot $PWD -ArgumentsFile $PWD/runtime/quality/paired-arguments.json -JobDirectory $PWD/runtime/quality-paired-job
-```
-
-Pass absolute paths, as above, because the launcher resolves them outside the PowerShell location. `worker.log` combines stdout/stderr, `status.json` records the final exit code, and `pid.txt` records the worker's PID. New jobs require new directories. The argument file is copied into the job folder before launch. No scheduled tasks or services are installed. Benchmark checkpoints remain under the `--out` directory, and a fresh job directory may point to an existing benchmark output for `--retry-failed`.
 
 ## Reflex room gate
 

@@ -23,7 +23,6 @@ import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
-import net.minecraft.resources.Identifier;
 import com.mojang.blaze3d.platform.InputConstants;
 
 /** One agent portrait that emits roster intents without owning roster state. */
@@ -37,7 +36,6 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 
 	private final Font font;
 	private final AgentRosterEntry entry;
-	private final Identifier texture;
 	private final int position;
 	private final int total;
 	private final boolean selected;
@@ -63,9 +61,7 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 		super(x, y, width, height, Component.literal(narrationText(entry, position, total, selected)));
 		this.font = Objects.requireNonNull(font, "font must not be null");
 		this.entry = Objects.requireNonNull(entry, "entry must not be null");
-		AgentVisualIdentity.Resolved checkedVisual = Objects.requireNonNull(
-				visual, "visual identity must not be null");
-		this.texture = Identifier.parse(AgentVisualIdentity.renderTexturePath(checkedVisual));
+		Objects.requireNonNull(visual, "visual identity must not be null");
 		if (position < 1 || total < position) {
 			throw new IllegalArgumentException("Roster tile position must be within the filtered total");
 		}

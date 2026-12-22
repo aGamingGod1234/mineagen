@@ -51,12 +51,7 @@ import com.mojang.blaze3d.platform.InputConstants;
 
 public final class AgentControlScreen extends Screen {
 	private static final int PANEL = ConsoleTheme.PANEL;
-	private static final int PANEL_EDGE = ConsoleTheme.BORDER;
 	private static final int BACKDROP = ConsoleTheme.BACKDROP;
-	private static final int NAV_SURFACE = ConsoleTheme.NAVIGATION;
-	private static final int TRACK = ConsoleTheme.TRACK;
-	private static final int SURFACE = ConsoleTheme.SURFACE;
-	private static final int SURFACE_SELECTED = ConsoleTheme.SURFACE_SELECTED;
 	private static final int TEXT = ConsoleTheme.TEXT;
 	private static final int MUTED = ConsoleTheme.MUTED;
 	private static final int ACCENT = ConsoleTheme.ACCENT;
@@ -149,10 +144,6 @@ public final class AgentControlScreen extends Screen {
 		reasoning = normalized.reasoning();
 		serviceTier = normalized.serviceTier();
 		AgentControlClient.snapshot().ifPresent(this::replaceSnapshot);
-	}
-
-	public void acceptSnapshot(AgentControlSnapshot nextSnapshot) {
-		acceptSnapshot(nextSnapshot, 0L, true);
 	}
 
 	public void acceptSnapshot(
@@ -555,11 +546,8 @@ public final class AgentControlScreen extends Screen {
 	private static final long RUNS_ON_PENDING_MS = 8_000L;
 	static final int LIST_ROW = 26;
 	static final int LIST_ROW_GAP = 3;
-	private static final int BOARD_GLASS = 0xD80B0F15;
-	static final int LIVE_BUTTON = 20;
 	/** Folded height at the narrowest side-by-side width: hero, Mission and Activity, buttons. */
 	static final int LIVE_NATURAL = BoardLiveView.naturalHeight(BoardLiveView.SIDE_BY_SIDE);
-	static final int STACK_GAP = 10;
 
 	private record Board(MissionBoardLayout layout, AgentControlLayout.Bounds view, AgentControlLayout.Bounds railView,
 			AgentControlLayout.Bounds live, Rail rail, int listRowsTop, int listRowsBottom, boolean listMoreAbove,
@@ -2710,24 +2698,12 @@ public final class AgentControlScreen extends Screen {
 		return canControl() && snapshot.automationAvailable();
 	}
 
-	private int panelWidth() {
-		return layout().panelWidth();
-	}
-
-	private int panelLeft() {
-		return layout().panelLeft();
-	}
-
 	private int contentLeft() {
 		return layout().contentLeft();
 	}
 
 	private int contentRight() {
 		return layout().contentRight();
-	}
-
-	private int contentWidth() {
-		return contentRight() - contentLeft();
 	}
 
 	private AgentControlLayout layout() {

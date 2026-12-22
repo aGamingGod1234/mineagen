@@ -115,9 +115,4 @@ public final class EndCrystalWatch {
 		}
 		return rows;
 	}
-
-	/** Test hook: forget every level's state. */
-	static synchronized void reset() {
-		STATES.clear();
-	}
 }

@@ -69,25 +69,11 @@ try {
 
 	$developmentOnly = @(
 		'src/benchmark/',
-		'src/simulator/',
 		'src/headless-matrix.mjs',
 		'src/headless-rcon.mjs',
 		'src/headless-world.mjs',
 		'src/headless-world-spawn.mjs',
-		'src/headless-config.mjs',
-		'src/headless-capabilities.mjs',
-		'src/player-capability-probe.mjs',
-		'src/native-tool-ab-runner.mjs',
-		'src/native-tool-ab-trial.mjs',
-		'src/native-tool-cli-boundary.mjs',
-		'src/native-tool-load-probe.mjs',
-		'src/native-tool-probe.mjs',
-		'config/headless-provider-matrix.json',
-		'config/latency-acceptance.json',
-		'config/latency-experiment-matrix.json',
-		'config/latency-headless-matrix.json',
-		'config/latency-matrix.json',
-		'config/task9-performance-matrix.json'
+		'config/headless-provider-matrix.json'
 	)
 	$embeddedDevelopment = @($expected | Where-Object {
 		$entry = $_

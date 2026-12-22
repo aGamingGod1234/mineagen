@@ -118,10 +118,6 @@ public final class ConsoleSegmented<T> extends AbstractWidget implements Console
 		changed.accept(values.get(index));
 	}
 
-	public T value() {
-		return values.get(index);
-	}
-
 	private void updateMessage() {
 		setMessage(Component.literal(label + ": " + formatter.apply(values.get(index))));
 	}

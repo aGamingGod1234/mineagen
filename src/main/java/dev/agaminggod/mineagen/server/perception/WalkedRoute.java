@@ -588,13 +588,6 @@ public final class WalkedRoute {
 		return up || down;
 	}
 
-	static boolean stairCorner(Point a, Point b, Point p) {
-		if (!a.dimension.equals(b.dimension) || !b.dimension.equals(p.dimension)) return false;
-		boolean up = a.x == b.x && a.z == b.z && b.y == a.y + 1 && p.y == b.y && Math.abs(p.x - b.x) + Math.abs(p.z - b.z) == 1;
-		boolean down = a.y == b.y && Math.abs(a.x - b.x) + Math.abs(a.z - b.z) == 1 && p.x == b.x && p.z == b.z && p.y == b.y - 1;
-		return up || down;
-	}
-
 	private static double joinCost(int fx, int fy, int fz, int ex, int ey, int ez, boolean join) {
 		if (!join) {
 			if (ey != fy) return Double.POSITIVE_INFINITY;
@@ -605,12 +598,6 @@ public final class WalkedRoute {
 		int floors = Math.abs(ey - fy);
 		if (across > JOIN_REACH || floors > JOIN_FLOORS) return Double.POSITIVE_INFINITY;
 		return JOIN_WEIGHT * across + JOIN_FLOOR_COST * floors;
-	}
-
-	/** The cost of starting the route at entry: on it (within 2, same floor) or, for a join, a weighted short leg to it. */
-	static double joinCost(Point from, Point entry, boolean join) {
-		if (!from.dimension.equals(entry.dimension)) return Double.POSITIVE_INFINITY;
-		return joinCost(from.x, from.y, from.z, entry.x, entry.y, entry.z, join);
 	}
 
 	/** The route as saved: the newest maxFootsteps footsteps as flat [dimension, x, y, z] rows, links as index pairs, and hazards. */
