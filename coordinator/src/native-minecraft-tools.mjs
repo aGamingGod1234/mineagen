@@ -1155,21 +1155,26 @@ function compactActionFeedback(value, limit) {
 	return result;
 }
 
-function compactPostAction(value, budget) {
+function compactPostAction(value, budget, besideSteps = false) {
 	if (Buffer.byteLength(JSON.stringify(value), 'utf8') <= budget) return value;
 	const compact = compactToolResult(value, budget);
 	if (Buffer.byteLength(JSON.stringify(compact), 'utf8') <= budget) return compact;
-	const items = asToolArray(value.observation?.inventory?.items), keep = keepsBody(), body = keep ? bodyFacts(value) : {};
-	const fallback = {
+	const items = asToolArray(value.observation?.inventory?.items);
+	const smallest = (body) => ({
 		truncated: true,
 		detail: 'Goal and observation details exceeded the result limit. Inventory entries below are partial; inspect omitted facts.',
 		eventSequence: safeResultInteger(value.eventSequence),
 		freshness: { fresh: value.freshness?.fresh === true, ...(value.freshness?.reasonCode === undefined ? {} : { reasonCode: boundedResultField(value.freshness.reasonCode, 128) }) },
-		observation: { ...body, ...(keep ? hostilesNear(value) : {}), inventory: { items: [] }, resultCoverage: { ...value.observation?.resultCoverage, inventory: { retained: 0, availableInSnapshot: items.length }, omittedSections: [...new Set([
+		observation: { ...body, inventory: { items: [] }, resultCoverage: { ...value.observation?.resultCoverage, inventory: { retained: 0, availableInSnapshot: items.length }, omittedSections: [...new Set([
 			...(value.observation?.resultCoverage?.omittedSections ?? []),
 			...Object.keys(value.observation ?? {}).filter(key => key !== 'inventory' && key !== 'resultCoverage' && !Object.hasOwn(body, key)),
 		])] } },
-	};
+	});
+	// The body and the mobs near it. Beside a sequence's steps they shrink to the health before the steps have to go;
+	// a single order's answer has a smaller form of its own that keeps them (toolResultContent).
+	const facts = keepsBody() ? [4, 1, 0].map((mobs) => ({ ...bodyFacts(value), ...hostilesNear(value, mobs) })) : [{}];
+	if (keepsBody() && besideSteps) facts.push({ player: selectResultFields(pictureOf(value)?.player, ['health', 'airSecondsLeft']) }, {});
+	const forms = facts.map(smallest), fallback = forms.find((form) => Buffer.byteLength(JSON.stringify(form), 'utf8') <= budget - 64) ?? forms.at(-1);
 	// Metadata is optional too: large tag maps must not displace authoritative
 	// receipts. Keep whole fields when they fit and explicitly mark rejected ones.
 	for (const [key, field] of Object.entries(selectResultFields(value.observation?.inventory, INVENTORY_FACT_FIELDS))) {
@@ -1193,7 +1198,7 @@ function compactPostAction(value, budget) {
 const keepsBody = () => getSwitch('results.keepBody').value;
 
 // What the AI must be told however full the picture is: how its body is, where, and what it is doing.
-const BODY_FIELDS = ['health', 'maxHealth', 'foodLevel', 'air', 'armor', 'dead', 'onFire', 'inLava', 'inWater', 'underWater', 'suffocating', 'onGround'];
+const BODY_FIELDS = ['health', 'maxHealth', 'foodLevel', 'air', 'airBubbles', 'airSecondsLeft', 'armor', 'dead', 'onFire', 'inLava', 'inWater', 'underWater', 'suffocating', 'onGround'];
 
 // An order's result carries its picture in postAction.
 function pictureOf(value) {
@@ -1210,12 +1215,13 @@ function bodyFacts(value) {
 }
 
 const isDangerous = (row) => row?.hostile === true || row?.targetingAgent === true;
+const dangerous = (rows) => asToolArray(rows).filter(isDangerous).sort((a, b) => (a.distance ?? Infinity) - (b.distance ?? Infinity));
 
 // The nearest hostile mobs, in the few words a nearly full result still has room for.
-function hostilesNear(value) {
-	const rows = asToolArray(pictureOf(value)?.entities).filter(isDangerous);
-	return rows.length === 0 ? {} : { entities: rows.slice(0, 4).map((row) => selectResultFields(row, ['uuid', 'type', 'distance', 'hostile', 'targetingAgent'])),
-		...(rows.length > 4 ? { omittedHostiles: rows.length - 4 } : {}) };
+function hostilesNear(value, most = 4) {
+	const rows = dangerous(pictureOf(value)?.entities);
+	return rows.length === 0 || most === 0 ? {} : { entities: rows.slice(0, most).map((row) => selectResultFields(row, ['uuid', 'type', 'distance', 'hostile', 'targetingAgent'])),
+		...(rows.length > most ? { omittedHostiles: rows.length - most } : {}) };
 }
 
 // A result cut to the bone still says how the order ended.
@@ -1227,6 +1233,8 @@ function truncatedOutcome(value) {
 
 // Room kept for the creatures and blocks around the body.
 const NEARBY_BYTES = 3_072;
+// Hostile mobs shown before the first block, item or landmark; the rest take turns with those.
+const HOSTILES_FIRST = 8;
 // Each step drops what the AI can best do without or can ask for again, the least needed first.
 const LEAST_NEEDED = [
 	(c) => { for (const part of [c, c.observation]) { delete part.executionSettings; if (part.unresolvedActions?.total === 0) delete part.unresolvedActions; } },
@@ -1251,7 +1259,12 @@ function dropLeastNeeded(whole, room) {
 	};
 	let dropped = [], best = whole;
 	while (!fits(best) && dropped.length < LEAST_NEEDED.length) { dropped = [...dropped, dropped.length]; best = without(dropped); }
-	if (!fits(best)) return best;
+	if (!fits(best)) {
+		// The bag's last rows go before the mobs do.
+		const { inventory, resultCoverage } = best.observation;
+		while (!fits(best) && inventory.items.length > 0) { inventory.items.pop(); resultCoverage.inventory.retained = inventory.items.length; }
+		return best;
+	}
 	for (const index of dropped.toReversed()) {
 		const fewer = dropped.filter((other) => other !== index), fuller = without(fewer);
 		if (fits(fuller)) { dropped = fewer; best = fuller; }
@@ -1312,19 +1325,18 @@ function compactToolResult(value, budget = MAX_TOOL_RESULT_BYTES) {
 	};
 	const sections = ['entities', 'items', 'blocks', 'landmarks', 'nearbyContainers'].filter(section => section !== 'items' || Array.isArray(observation.items));
 	const sources = Object.fromEntries(sections.map((section) => [section, asToolArray(observation[section])]));
-	const hostiles = keep ? sources.entities.filter(isDangerous) : [];
+	const hostiles = keep ? dangerous(sources.entities) : [];
 	if (hostiles.length > 0) sources.entities = [...hostiles, ...sources.entities.filter((row) => !isDangerous(row))];
 	// Compared row by row below, so the original needs the same order.
 	const ordered = hostiles.length > 0 ? { ...observation, entities: sources.entities } : observation;
-	if (keep) compact = dropLeastNeeded(compact, budget - NEARBY_BYTES);
+	if (keep) compact = dropLeastNeeded(compact, budget - Math.min(NEARBY_BYTES, Math.floor(budget / 3)));
 	for (const section of sections) {
 		compact.observation[section] = [];
 		compact.observation.resultCoverage[section] = { retained: 0, availableInSnapshot: sources[section].length, detailsOmitted: true };
 	}
 	updateObservationOmissions(ordered, compact.observation);
 	// Share the remaining budget across kinds of visible facts before adding more of any one kind.
-	// Every hostile mob comes before the first plain block.
-	const order = [...hostiles.slice(0, 32).map((_, index) => ['entities', index]), ...Array.from({ length: 32 }, (_, index) => sections.map((section) => [section, index])).flat()];
+	const order = [...hostiles.slice(0, HOSTILES_FIRST).map((_, index) => ['entities', index]), ...Array.from({ length: 32 }, (_, index) => sections.map((section) => [section, index])).flat()];
 	for (const [section, index] of order) {
 		if (index >= sources[section].length || compact.observation[section].length !== index) continue;
 		const entry = sources[section][index];
@@ -1558,7 +1570,7 @@ function compactSequenceResult(value, limit = MAX_TOOL_RESULT_BYTES) {
 		else result.omittedSamples = value.samples.length;
 	}
 	if (value.postAction !== undefined) {
-		result.postAction = compactPostAction(value.postAction, limit - Buffer.byteLength(JSON.stringify(result), 'utf8') - 512);
+		result.postAction = compactPostAction(value.postAction, limit - Buffer.byteLength(JSON.stringify(result), 'utf8') - 512, true);
 	}
 	let omittedObservations = sourceResults.length !== value.results.length;
 	for (let index = 0; index < sourceResults.length; index += 1) {
