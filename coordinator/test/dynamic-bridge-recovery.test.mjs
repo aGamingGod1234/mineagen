@@ -426,6 +426,52 @@ test('per-agent transaction intake is bounded and an unadmitted goal control rem
 	}
 });
 
+test('a reconnect check that ends after the link dropped again does not report the agents ready', async () => {
+	const bridge = new FakeBridge();
+	const registry = new AgentRegistry();
+	const planner = new FakePlanner(registry);
+	const oldReady = Promise.withResolvers();
+	const releaseOld = Promise.withResolvers();
+	const releaseNew = Promise.withResolvers();
+	const send = bridge.send.bind(bridge);
+	bridge.send = async (type, agentId, payload, options = {}) => {
+		await send(type, agentId, payload, options);
+		if (type === 'agent_ready' && options.connectionEpoch === 1) { oldReady.resolve(); await releaseOld.promise; }
+	};
+	const begin = planner.beginReconcile.bind(planner);
+	let reconnects = 0;
+	planner.beginReconcile = (records, options) => {
+		const started = begin(records, options);
+		return ++reconnects === 2 ? { ...started, complete: releaseNew.promise.then(() => started.complete) } : started;
+	};
+	let publishStatus;
+	const coordinator = createDynamicCoordinator(
+		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
+		{ bridge, registry, planner, codexService: new FakeProvider(), setStatusInterval: (callback) => { publishStatus = callback; return 1; }, clearStatusInterval: () => {} },
+	);
+	const settle = () => new Promise((resolve) => setTimeout(resolve, 20));
+	await coordinator.start();
+	try {
+		bridge.emit('ready', { connectionEpoch: 1, serverInstanceId: 'first', registry: [record()] });
+		await oldReady.promise;
+		bridge.emit('disconnected');
+		await settle();
+		bridge.emit('ready', { connectionEpoch: 2, serverInstanceId: 'first', registry: [record()] });
+		await eventually(() => reconnects === 2);
+		releaseOld.resolve();
+		await settle();
+		const statuses = () => bridge.sent.filter((message) => message.type === 'coordinator_status').map((message) => message.payload.reconciled);
+		bridge.sent.length = 0;
+		publishStatus();
+		await eventually(() => statuses().length > 0);
+		assert.deepEqual(statuses(), [false]);
+	} finally {
+		releaseOld.resolve();
+		releaseNew.resolve();
+		await coordinator.stop();
+	}
+});
+
 test('dead-agent recovery does not delay readiness for later reconciled agents', async () => {
 	const bridge = new FakeBridge();
 	const registry = new AgentRegistry();
