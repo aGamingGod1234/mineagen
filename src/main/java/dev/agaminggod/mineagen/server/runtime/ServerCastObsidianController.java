@@ -553,12 +553,18 @@ public final class ServerCastObsidianController implements ServerController {
 		return perTick <= 0.0D ? Double.POSITIVE_INFINITY : Math.ceil(1.0D / perTick);
 	}
 
+	/** Whether a face of the cell is in reach from here (never the ground underfoot). */
+	private static boolean minable(ServerPlayer player, ServerLevel level, BlockPos cell) {
+		return !cell.equals(player.blockPosition().below())
+				&& TargetSightline.block(level, CollisionContext.of(player), player.getEyePosition(), cell, player.blockInteractionRange(), null) != null;
+	}
+
 	/** Mines the next blocking cell: walk into reach, turn onto it, hold attack until it breaks. */
 	private TickResult digNext(ServerPlayer player, ServerLevel level, long now) {
 		BlockPos cell = digs.get(0);
 		BlockState state = known(player, cell);
-		// Inside rock a cell shows only once its neighbours are out: the ones in sight go first.
-		if (state == null && ClearLine.enabled()) for (int i = 1; i < digs.size(); i++) if (known(player, digs.get(i)) != null) {
+		// Inside rock a cell shows only once its neighbours are out: the ones it can mine from here go first.
+		if (state == null && ClearLine.enabled() && !minable(player, level, cell)) for (int i = 1; i < digs.size(); i++) if (known(player, digs.get(i)) != null && minable(player, level, digs.get(i))) {
 			digs.add(0, digs.remove(i));
 			return TickResult.running(progress(level));
 		}
