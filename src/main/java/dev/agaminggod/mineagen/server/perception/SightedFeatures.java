@@ -140,10 +140,6 @@ public final class SightedFeatures {
 			caves = List.copyOf(caves);
 			veins = List.copyOf(veins);
 		}
-
-		boolean isEmpty() {
-			return far.isEmpty() && caves.isEmpty() && veins.isEmpty();
-		}
 	}
 
 	static String oreFamily(String blockId) {

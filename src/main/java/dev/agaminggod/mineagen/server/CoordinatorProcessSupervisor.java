@@ -566,10 +566,6 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 		return runtime == null ? null : runtime.secret();
 	}
 
-	synchronized Path voiceSecretPath() {
-		return runtime == null ? null : runtime.voiceSecretPath();
-	}
-
 	synchronized String bridgeSecret() {
 		return runtime == null ? null : runtime.bridgeSecret();
 	}
@@ -580,10 +576,6 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 
 	synchronized String failureCode() {
 		return failureCode;
-	}
-
-	synchronized String failureMessage() {
-		return failureMessage;
 	}
 
 	synchronized long bridgeRevision() {

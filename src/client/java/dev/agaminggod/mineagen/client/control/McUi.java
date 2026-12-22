@@ -11,7 +11,6 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 import javax.imageio.ImageIO;
-import net.minecraft.client.Minecraft;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -22,7 +21,7 @@ final class McUi {
 			GREEN = new Color(0x55FF55), YELLOW = new Color(0xFFFF55), GOLD = new Color(0xFFAA00), AQUA = new Color(0x55FFFF),
 			RED = new Color(0xFF5555), LIGHT_PURPLE = new Color(0xFF55FF), BLUE = new Color(0x5555FF);
 	private static final int GLYPH = 8;
-	private static BufferedImage font, dirt, button;
+	private static BufferedImage font, dirt;
 	private static final int[] widths = new int[256];
 	private static List<Image> icons;
 	private static boolean loaded;
@@ -35,7 +34,6 @@ final class McUi {
 		loaded = true;
 		font = read("assets/minecraft/textures/font/ascii.png");
 		dirt = read("assets/minecraft/textures/block/dirt.png");
-		button = read("assets/minecraft/textures/gui/sprites/widget/button.png");
 		for (int code = 0; code < 256; code++) widths[code] = code == ' ' ? 4 : glyphWidth(code);
 	}
 
@@ -199,23 +197,6 @@ final class McUi {
 			g.setColor(border);
 			g.drawRect(x, y, width - 1, height - 1);
 			g.drawRect(x + 1, y + 1, width - 3, height - 3);
-		}
-	}
-
-	/** Nine-sliced with a 3 px border at the given scale. */
-	static void button(Graphics2D g, int x, int y, int width, int height, int scale) {
-		load();
-		g.setRenderingHint(RenderingHints.KEY_INTERPOLATION, RenderingHints.VALUE_INTERPOLATION_NEAREST_NEIGHBOR);
-		if (button == null) {
-			panel(g, x, y, width, height, new Color(0x6f6f6f), Color.BLACK);
-			return;
-		}
-		int b = 3, sw = button.getWidth(), sh = button.getHeight(), d = b * scale;
-		int[][] cols = {{0, b, x, d}, {b, sw - b, x + d, width - 2 * d}, {sw - b, sw, x + width - d, d}};
-		int[][] rows = {{0, b, y, d}, {b, sh - b, y + d, height - 2 * d}, {sh - b, sh, y + height - d, d}};
-		for (int[] c : cols) for (int[] r : rows) {
-			if (c[3] <= 0 || r[3] <= 0) continue;
-			g.drawImage(button, c[2], r[2], c[2] + c[3], r[2] + r[3], c[0], r[0], c[1], r[1], null);
 		}
 	}
 }

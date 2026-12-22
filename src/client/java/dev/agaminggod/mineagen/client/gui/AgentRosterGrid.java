@@ -92,10 +92,6 @@ public final class AgentRosterGrid {
 		return widgets;
 	}
 
-	public Set<String> selectedIds() {
-		return selectedIds;
-	}
-
 	public void extractRenderState(GuiGraphicsExtractor graphics) {
 		Objects.requireNonNull(graphics, "graphics must not be null");
 		if (!hasPager(layout, page)) return;

@@ -133,24 +133,8 @@ public final class ServerPathPlanner {
 			this.monotonicClock = monotonicClock;
 		}
 
-		public TickBudget(int maximumExpandedNodes, long timeBudgetNanos) {
-			this(maximumExpandedNodes, timeBudgetNanos, System::nanoTime);
-		}
-
 		public int expandedNodes() {
 			return searchBudget.expandedNodes();
-		}
-
-		public int maximumExpandedNodes() {
-			return searchBudget.maximumExpandedNodes();
-		}
-
-		public long timeBudgetNanos() {
-			return searchBudget.timeBudgetNanos();
-		}
-
-		public boolean exhausted() {
-			return searchBudget.exhausted();
 		}
 
 		public boolean tryPrepare() { return searchBudget.tryPrepare(); }

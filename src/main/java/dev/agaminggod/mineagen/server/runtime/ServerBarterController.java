@@ -88,7 +88,7 @@ public final class ServerBarterController implements ServerController {
 	private final Set<net.minecraft.world.entity.EquipmentSlot> refusedSlots = java.util.EnumSet.noneOf(net.minecraft.world.entity.EquipmentSlot.class);
 	static final int WALK_FAILURES_TO_SKIP = 2;
 	private ServerController craft;
-	private int craftYield, ingotsBeforeCraft, pearlsLeft;
+	private int ingotsBeforeCraft, pearlsLeft;
 	private String wornNow;
 	private ServerItemPickupController pickup;
 	private UUID pickupId;
@@ -143,7 +143,6 @@ public final class ServerBarterController implements ServerController {
 			int made = Math.max(0, carried(player, Items.GOLD_INGOT) - ingotsBeforeCraft);
 			crafted += made;
 			if (r.state() != State.SUCCEEDED || made == 0) craftFailures++;
-			craftYield = 0;
 		}
 		if (pickup != null) {
 			TickResult r = pickup.tick(player, nowEpochMs);
@@ -362,7 +361,6 @@ public final class ServerBarterController implements ServerController {
 		if (player.getInventory().getFreeSlot() < 0) dropJunk(player);
 		if (plan.table() && table == null) table = placeTable(player);
 		if (plan.table() && table == null) return false;
-		craftYield = plan.ingots();
 		ingotsBeforeCraft = carried(player, Items.GOLD_INGOT);
 		craft = environment.craft(player, plan.recipeId(), plan.ingots(), plan.table() ? table : null, CRAFT_TIMEOUT_MS);
 		return true;

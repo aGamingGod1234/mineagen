@@ -144,11 +144,6 @@ public final class MeleeReach {
 		}
 	}
 
-	/** A clear hit on any exposed part of the current hitbox, measured from the standing cell's eyes. */
-	static boolean clearHit(GridPosition cell, AABB box, double reach, BiPredicate<Vec3, Vec3> clear) {
-		return clearHit(cell, box, 0D, reach, clear);
-	}
-
 	static boolean clearHit(GridPosition cell, AABB box, double minimum, double reach, BiPredicate<Vec3, Vec3> clear) {
 		Vec3 eye = new Vec3(cell.x() + .5D, cell.y() + EYE_HEIGHT, cell.z() + .5D);
 		if (box.distanceToSqr(eye) < minimum * minimum) return false;

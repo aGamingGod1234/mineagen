@@ -6,9 +6,6 @@ import dev.agaminggod.mineagen.agent.AgentLifecycleState;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.AgentRegistry;
 import dev.agaminggod.mineagen.agent.AgentTransition;
-import dev.agaminggod.mineagen.agent.goal.GoalEvidence;
-import java.util.ArrayList;
-import java.util.List;
 import java.util.Objects;
 
 /** Revision-gated ingress for the multiplexed loopback bridge; networking, authentication and framing stay outside. */
@@ -31,14 +28,6 @@ public final class AgentRuntimeRouter {
 		return registry.actionFinished(agentId, goalRevision, System.currentTimeMillis());
 	}
 
-	public AgentTransition goalCompleted(AgentId agentId, long goalRevision) {
-		return registry.completeGoal(agentId, goalRevision, System.currentTimeMillis());
-	}
-
-	public AgentRecord coordinatorCompleted(AgentId agentId, long goalRevision) {
-		return registry.coordinatorCompleted(agentId, goalRevision, System.currentTimeMillis());
-	}
-
 	public AgentTransition plannerFailed(AgentId agentId, long goalRevision, String error) {
 		requireCurrentRevision(agentId, goalRevision);
 		return registry.fail(agentId, error, System.currentTimeMillis());
@@ -46,17 +35,6 @@ public final class AgentRuntimeRouter {
 
 	public boolean isCurrentActiveRevision(AgentId agentId, long goalRevision) {
 		return registry.isCurrentActiveRevision(agentId, goalRevision);
-	}
-
-	public List<AgentTransition> coordinatorDisconnected() {
-		long now = System.currentTimeMillis();
-		ArrayList<AgentTransition> transitions = new ArrayList<>();
-		for (AgentRecord record : registry.records()) {
-			if (record.state().isActive()) {
-				transitions.add(registry.disconnect(record.agentId(), now));
-			}
-		}
-		return List.copyOf(transitions);
 	}
 
 	private void requireCurrentRevision(AgentId agentId, long goalRevision) {

@@ -10,11 +10,9 @@ import dev.agaminggod.mineagen.control.AgentControlSnapshot;
 import dev.agaminggod.mineagen.control.AgentControlSnapshotPayload;
 import dev.agaminggod.mineagen.control.AgentControlSnapshotStore;
 import java.util.ArrayDeque;
-import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.OptionalLong;
-import java.util.Set;
 import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
 import net.fabricmc.fabric.api.client.keymapping.v1.KeyMappingHelper;
 import net.fabricmc.fabric.api.client.networking.v1.ClientPlayConnectionEvents;
@@ -42,9 +40,6 @@ public final class AgentControlClient {
 	private static Preferences preferences = Preferences.defaults();
 	private static boolean catalogAuthoritative;
 	private static boolean registered;
-	private static final Set<String> HIDDEN_AGENT_IDS = new LinkedHashSet<>();
-	private static final Set<String> AUTOMATIC_AGENT_IDS = new LinkedHashSet<>();
-	private static final Set<String> KNOWN_AGENT_IDS = new LinkedHashSet<>();
 	private static int refreshCountdown;
 	private static int snapshotContentHash;
 	private static String snapshotError = "";
@@ -89,10 +84,6 @@ public final class AgentControlClient {
 
 	public static boolean catalogAuthoritative() {
 		return catalogAuthoritative;
-	}
-
-	public static Set<String> knownAgentIds() {
-		return KNOWN_AGENT_IDS;
 	}
 
 	public static Optional<String> snapshotError() {
@@ -167,10 +158,6 @@ public final class AgentControlClient {
 			snapshotError = "The control center is disconnected";
 			LOGGER.debug("Mineagen control snapshot request skipped while disconnected");
 		}
-	}
-
-	public static boolean sendCommand(String command) {
-		return sendCommandWithReceipt(command).isPresent();
 	}
 
 	public static OptionalLong sendCommandWithReceipt(String command) {

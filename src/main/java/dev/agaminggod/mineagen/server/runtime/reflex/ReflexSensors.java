@@ -92,7 +92,6 @@ public final class ReflexSensors {
 		private String brokeKind;
 		private String brokeItem;
 		private Item stackItem;
-		private int stackCount;
 		private long usedUpTick = Long.MIN_VALUE;
 		private String usedUpItem;
 		/** The uses-left threshold of a tool_low reading that holds this tick: a swap skips tools at or below it. */
@@ -162,7 +161,6 @@ public final class ReflexSensors {
 				usedUpItem = BuiltInRegistries.ITEM.getKey(stackItem).toString();
 			}
 			stackItem = !stack.isEmpty() && !stack.isDamageableItem() ? stack.getItem() : null;
-			stackCount = stackItem == null ? 0 : stack.getCount();
 			// The stat counts every break of that item: an increase while it was the held tool is the break a player hears.
 			if (held != null && slot == selected) {
 				int broken = player.getStats().getValue(Stats.ITEM_BROKEN, held);

@@ -180,9 +180,6 @@ public final class PlayerObservationEvents {
 	public static void advancementToast(ServerPlayer player, String title) {
 		stream(player).text("advancement_toast", "Advancement: " + title, player.level().getGameTime(), player.level().dimension().identifier().toString());
 	}
-	public static void eyeFlight(ServerPlayer player, JsonObject event) {
-		eyeFlight(player, event, player.level().dimension().identifier().toString());
-	}
 	public static void eyeFlight(ServerPlayer player, JsonObject event, String dimension) {
 		stream(player).record(event, player.level().getGameTime(), dimension);
 	}
@@ -190,12 +187,6 @@ public final class PlayerObservationEvents {
 		Stream stream = stream(player);
 		stream.expireFlights(player.level().getGameTime(), player.level().dimension().identifier().toString());
 		return stream.page(afterSequence, offset, limit);
-	}
-	public static long sequence(ServerPlayer player) {
-		synchronized (PLAYERS) {
-			Stream current = PLAYERS.get(player);
-			return current == null ? 0 : current.sequence;
-		}
 	}
 
 	/** Sequence of the newest attention event; other sounds wait for the next heartbeat via the heard section. */

@@ -30,10 +30,6 @@ public final class AgentNowCard {
 			decision = decision == null ? "" : decision.trim();
 		}
 
-		public Live(String doing, String decision, double allowanceUsedPercent) {
-			this(doing, decision, allowanceUsedPercent, false);
-		}
-
 		/** Any shape it does not expect reads as absent. */
 		public static Live from(JsonObject view) {
 			if (view == null || view.size() == 0) return NONE;

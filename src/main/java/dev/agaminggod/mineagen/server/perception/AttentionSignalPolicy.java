@@ -13,7 +13,6 @@ public final class AttentionSignalPolicy {
 	private static final int CRITICAL_AIR = 60;
 	static final int WARNING_AIR = 150;
 	private static final int CRITICAL_FOOD = 6;
-	private static final double HAZARDOUS_FALL_DISTANCE = 4.0D;
 
 	private AttentionSignalPolicy() {
 	}

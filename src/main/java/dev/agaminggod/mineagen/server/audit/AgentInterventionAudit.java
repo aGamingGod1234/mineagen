@@ -61,10 +61,6 @@ public final class AgentInterventionAudit {
 		baselineGaps = List.copyOf(gaps);
 	}
 
-	public synchronized boolean goalStarted() {
-		return goalStarted;
-	}
-
 	public synchronized boolean permits(InterventionAllowlist.Verdict verdict, List<String> path) {
 		return switch (verdict) {
 			case ALLOWED -> true;

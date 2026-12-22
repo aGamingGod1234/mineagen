@@ -279,10 +279,6 @@ public final class AgentKillLedger {
 
 	/** {@code creditedTypes}: kill types a pre-fence save had already credited to this goal (migration only). */
 	public record ActivationFence(UUID goalId, AgentId agentId, long afterSequenceExclusive, List<String> creditedTypes) {
-		public ActivationFence(UUID goalId, AgentId agentId, long afterSequenceExclusive) {
-			this(goalId, agentId, afterSequenceExclusive, List.of());
-		}
-
 		public ActivationFence {
 			Objects.requireNonNull(goalId, "goalId must not be null");
 			Objects.requireNonNull(agentId, "agentId must not be null");

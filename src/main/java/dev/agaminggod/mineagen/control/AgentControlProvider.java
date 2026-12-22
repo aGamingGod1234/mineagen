@@ -51,10 +51,6 @@ public record AgentControlProvider(
 		if (checkedAt < 0) throw new IllegalArgumentException("checkedAt must not be negative");
 	}
 
-	public boolean usable() {
-		return !Boolean.FALSE.equals(installed) && !Boolean.FALSE.equals(signedIn);
-	}
-
 	private static String bounded(String value, String field, int maximum) {
 		String checked = Objects.requireNonNull(value, field + " must not be null").strip();
 		if (checked.isEmpty() || checked.length() > maximum || checked.codePoints().anyMatch(Character::isISOControl)) {
