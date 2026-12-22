@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { join } from 'node:path';
+import { AtomicAgentStore } from '../src/observed-memory-store.mjs';
 import { PendingConversationInbox } from '../src/pending-conversation-inbox.mjs';
 import { fixture, event, until, flush } from './fixtures/runtime-inbox-fixture.mjs';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
@@ -9,7 +10,8 @@ const publicEvent = sequence => ({ ...event(sequence, false), kind: 'agent_messa
 async function persisted(t, messages) {
   const directory = await mkdtemp(join(bulkTempRoot, 'public-recovery-'));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const inbox = new PendingConversationInbox({ directory, agentId: 'agent-a' });
+  // The messages are the test's starting point, so they are laid down without a disk sync for each of their pages.
+  const inbox = new PendingConversationInbox({ directory, agentId: 'agent-a', storeFactory: options => new AtomicAgentStore({ ...options, sync: false }) });
   for (const message of messages) await inbox.append('r17-server', message);
   await inbox.close();
   return directory;
