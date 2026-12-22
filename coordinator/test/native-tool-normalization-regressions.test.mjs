@@ -115,7 +115,9 @@ test('mine vein:true runs mine_vein with only its own fields', () => {
 	assert.deepEqual(normalizeMinecraftToolCall('mine', { ...at, vein: true, maxBlocks: 64, timeoutMs: 5_000 }).arguments, { ...at, maxBlocks: 64, timeoutMs: 5_000 });
 	assert.deepEqual(normalizeMinecraftToolCall('act', { actionType: 'mine_vein', arguments: at }), tree);
 	assert.equal(normalizeMinecraftToolCall('mine', { ...at, vein: false }).actionType, 'break_block');
-	for (const extra of [{ autoAim: true }, { expectedBlockId: 'minecraft:oak_log' }, { acceptLavaRisk: true }, { maxBlocks: 0 }, { maxBlocks: 65 }]) {
+	// Naming the block, or asking it to aim, changes nothing a vein mine does: the same call, with a note.
+	assert.deepEqual(normalizeMinecraftToolCall('mine', { ...at, vein: true, autoAim: true, expectedBlockId: 'minecraft:oak_log' }), tree);
+	for (const extra of [{ acceptLavaRisk: true }, { expectedBlockId: 'minecraft:stone' }, { maxBlocks: 0 }, { maxBlocks: 65 }]) {
 		assert.throws(() => normalizeMinecraftToolCall('mine', { ...at, vein: true, ...extra }), invalid);
 	}
 	assert.throws(() => normalizeMinecraftToolCall('mine', { ...at, maxBlocks: 8 }), invalid);
