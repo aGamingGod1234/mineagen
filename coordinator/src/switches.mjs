@@ -239,9 +239,9 @@ export const SWITCHES = Object.freeze([
 		readers: ['coordinator/src/kit-habit.mjs ironTripArmourEnabled (per call)'] }),
 	// coordinator/src/kit-habit.mjs tripOverruleEnabled(environment) and native-minecraft-tools.mjs normalizeObtain: per call.
 	entry({ name: 'kit.tripOverrule', env: 'MINEAGEN_KIT_TRIP_OVERRULE', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'The iron trip the kit habit runs after an iron kit obtain is named with its price on the route line, and the model can skip it with ironTrip:false on that obtain. In 31 games of 6 and 7 Dec the trip ran after 86 calls (160 min no result reported); 49 of them mined no iron.',
+		reason: 'The iron trip the kit habit runs after an iron kit obtain is named with its price on the route line, and the model can skip it with ironTrip:false on that obtain. In 31 games of 6 and 7 Dec the trip ran after 86 calls (160 min no result reported); 49 of them mined no iron. Off: skipping saves time and costs the chestplate. Practice room (19 Dec, scripted player that always skips when it can, 10 runs a side): the bucket call took 6 s against 31 s, a chestplate was worn at the end in 0 of 10 against 10 of 10, deaths 0 on both sides.',
 		readers: ['coordinator/src/kit-habit.mjs tripOverruleEnabled (per call)', 'coordinator/src/native-minecraft-tools.mjs normalizeObtain (per call)'],
-		temporary: { retireBy: '2026-12-31', retireTest: 'Decision test on iron-kit obtain wakes down a mine (b2 line C1): the branch skips the trip in at most 10% of answers and abandons the iron work no more often than main plus 6 points; then a paired game batch counts skips and trip minutes per game.' } }),
+		temporary: { retireBy: '2027-01-31', retireTest: 'Decision test on iron-kit obtain wakes down a mine (b2 line C1): the branch skips the trip in at most 10% of answers and abandons the iron work no more often than main plus 6 points; then a paired game batch counts skips and trip minutes per game. The decision test passed in #413 (1 skip in 41 answers, iron work dropped 8 v 8); moved from 31 Dec because the paired games have not been played.' } }),
 	// coordinator/src/reflexes.mjs materializeDefault: per call.
 	entry({ name: 'reflex.unarmouredFloor', env: 'MINEAGEN_UNARMOURED_FLOOR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A fight with under 6 armour keeps the steady retreat (7) and cover (6) floors instead of the fight 4; in 8 fresh games on main 069e471, 40 of 42 deaths had no armour on. off is the A/B off arm.',
@@ -255,10 +255,9 @@ export const SWITCHES = Object.freeze([
 		reason: 'A night respawn with no armour on open ground rests before its first errand; in 8 fresh games on main 069e471, 5 of 42 deaths came from going straight back out after a night respawn. off is the A/B off arm.',
 		readers: ['coordinator/src/night-cover.mjs restsFirst (per call)'] }),
 	// coordinator/src/think-freeze.mjs thinkFreezeEnabled(environment): once at coordinator start.
-	entry({ name: 'clock.thinkFreeze', env: 'MINEAGEN_THINK_FREEZE', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'Measurement arm: freezes the world (/tick freeze over RCON) while the model thinks and the body stands idle, to see how much play the model\'s thinking costs. In 31 audited games the body waited on the model for 12.5% of play (180 min) and 17.6% (55 min).',
-		readers: ['coordinator/src/think-freeze.mjs thinkFreezeEnabled (once at start)'],
-		temporary: { retireBy: '2026-12-23', retireTest: 'Checkpoint batch from a lit-portal save point with MINEAGEN_THINK_FREEZE=on, 4 games of 30 min: kept only if body-idle game time is 2% or less, no freeze lasts over 180 s and no game ends frozen; then a freeze-versus-main paired batch shows whether the model\'s thinking time changes Nether progress.' } }),
+	entry({ name: 'clock.thinkFreeze', env: 'MINEAGEN_THINK_FREEZE', side: 'coordinator', default: false, parser: ON_WORD, status: 'diagnostic',
+		reason: 'Measurement arm: freezes the world (/tick freeze over RCON) while the model thinks and the body stands idle, to see how much play the model\'s thinking costs. In 31 audited games the body waited on the model for 12.5% of play (180 min) and 17.6% (55 min). Kept as a measuring tool. Its test ran on 10 Dec from a lit-portal save: in 4 games and 5 matched pairs the body stood idle for 0.4 to 1.4% of game time with it on, no freeze lasted over 8.5 s and no game ended frozen. The Nether was reached in 1 of 5 with it and 2 of 5 without, too few to show a difference.',
+		readers: ['coordinator/src/think-freeze.mjs thinkFreezeEnabled (once at start)'] }),
 	// coordinator/src/native-minecraft-tools.mjs programToolsOffered(environment): per call.
 	entry({ name: 'tools.program', env: 'MINEAGEN_PROGRAM_TOOLS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
 		reason: 'Rounds 4-6 called runProgram 21 times in 7,653 calls and the 22 Nov checkpoint round made 27 program-tool calls in 25,038, so the six program tools leave the tool list unless on (#145).',
@@ -364,34 +363,28 @@ export const SWITCHES = Object.freeze([
 		readers: ['WarpedForestHunt.java enabled (class load)'] }),
 	// ServerFightUntilController.java SHELTER_STARE: static, class load (tests reassign it).
 	entry({ name: 'fight.shelterStare', property: 'mineagen.fight.shelterStare', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'A roofed enderman hunt provokes calm endermen up to 64 blocks off, one at a time, from just outside its shelter and kills them at the doorway, instead of waiting 30 s for one to wander within 24 blocks. On the five warped-forest save points main built the shelter and handed back NO_TARGET_SEEN with 0 kills in 5 (9 Dec smoke).',
-		readers: ['ServerFightUntilController.java SHELTER_STARE (class load)'],
-		temporary: { retireBy: '2026-12-23', retireTest: 'paired warped-forest save-point batch (8 starts, on against off, 65 min): more games holding 12 pearls on than off at Fisher p < 0.05, with deaths on no more than off + 2' } }),
+		reason: 'A roofed enderman hunt provokes calm endermen up to 64 blocks off, one at a time, from just outside its shelter and kills them at the doorway, instead of waiting 30 s for one to wander within 24 blocks. On the five warped-forest save points main built the shelter and handed back NO_TARGET_SEEN with 0 kills in 5 (9 Dec smoke). Stays off with the five hop switches below. Tested with them as one set in warped-forest pearl rooms with a scripted player (#427, five batches, 250 games a side): an enderman killed without dying in 111 of 250 on against 27 of 250 off, pearls held 127 against 18, deaths 10 against 11. The one long game with the AI playing (17 Dec, no off side) gave 22 roofed hunts, 4 endermen killed, 1 pearl and 1 death to an enderman. Turn the set on only after paired games with the AI playing show more pearls and no more deaths.',
+		readers: ['ServerFightUntilController.java SHELTER_STARE (class load)'] }),
 	// ServerFightUntilController.java HUNT_HOP: static, class load (tests reassign it).
 	entry({ name: 'fight.huntHop', property: 'mineagen.fight.huntHop', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'A roof-asked enderman hunt with no enderman seen for 30 s hops up to 6 times to ground it already walked or saw standable, toward the last enderman seen or heard, and hunts from there, instead of handing back NO_TARGET_SEEN. On the warped-forest save points 55% of hunting time was standing with no enderman seen or heard (10 Dec cause look).',
-		readers: ['ServerFightUntilController.java HUNT_HOP (class load)'],
-		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms (5 save points x 10 salts, on against off, 10 game min): an enderman killed within 10 min in 9+ of 10 on where off fails 8+ of 10, deaths on no more than off + 1' } }),
+		reason: 'A roof-asked enderman hunt with no enderman seen for 30 s hops up to 6 times to ground it already walked or saw standable, toward the last enderman seen or heard, and hunts from there, instead of handing back NO_TARGET_SEEN. On the warped-forest save points 55% of hunting time was standing with no enderman seen or heard (10 Dec cause look). Stays off: see fight.shelterStare for the numbers of the whole set.',
+		readers: ['ServerFightUntilController.java HUNT_HOP (class load)'] }),
 	// ServerFightUntilController.java HUNT_HOP_WIDE: static, class load (tests reassign it).
 	entry({ name: 'fight.huntHopWide', property: 'mineagen.fight.huntHopWide', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'With fight.huntHop: hops that moved under 2 blocks do not count against the 6-hop cap (12 tries in all), and with no new ground left the spots already hunted from are fair again. In the first hop rooms 91 of 157 hop calls ended with no known ground to hop to.',
-		readers: ['ServerFightUntilController.java HUNT_HOP_WIDE (class load)'],
-		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms (5 save points x 10 salts, 10 game min): more rooms with an enderman killed than fight.huntHop alone, deaths no more than off + 1 per room' } }),
+		reason: 'With fight.huntHop: hops that moved under 2 blocks do not count against the 6-hop cap (12 tries in all), and with no new ground left the spots already hunted from are fair again. In the first hop rooms 91 of 157 hop calls ended with no known ground to hop to. Stays off: see fight.shelterStare for the numbers of the whole set.',
+		readers: ['ServerFightUntilController.java HUNT_HOP_WIDE (class load)'] }),
 	// ServerFightUntilController.java HUNT_HOP_SOUND: static, class load (tests reassign it).
 	entry({ name: 'fight.huntHopSound', property: 'mineagen.fight.huntHopSound', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'With fight.huntHop: sound hops read enderman sounds by their sound id (minecraft:entity.enderman.*, not hurt or death, not within 6 blocks). Mob sounds mostly arrive with no entity attached, so the first hop rooms made 0 sound hops of 405.',
-		readers: ['ServerFightUntilController.java HUNT_HOP_SOUND (class load)'],
-		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms: sound hops made and arrived, kills no lower than fight.huntHop alone' } }),
+		reason: 'With fight.huntHop: sound hops read enderman sounds by their sound id (minecraft:entity.enderman.*, not hurt or death, not within 6 blocks). Mob sounds mostly arrive with no entity attached, so the first hop rooms made 0 sound hops of 405. Stays off: see fight.shelterStare for the numbers of the whole set.',
+		readers: ['ServerFightUntilController.java HUNT_HOP_SOUND (class load)'] }),
 	// ServerFightUntilController.java HOP_SHELTER_RETURN: static, class load (tests reassign it).
 	entry({ name: 'fight.hopShelterReturn', property: 'mineagen.fight.hopShelterReturn', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'With fight.huntHop: a hop cut short by an enderman goes back into the standing shelter it left (within 16 blocks) or builds one where it stands, and a shelter that fails to build hops on instead of the open-ground fight. In the first hop rooms 3 of 5 enderman deaths fought on open ground after a roof failed or a hop was cut short.',
-		readers: ['ServerFightUntilController.java HOP_SHELTER_RETURN (class load)'],
-		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms: deaths with it no more than without it, kills no lower' } }),
+		reason: 'With fight.huntHop: a hop cut short by an enderman goes back into the standing shelter it left (within 16 blocks) or builds one where it stands, and a shelter that fails to build hops on instead of the open-ground fight. In the first hop rooms 3 of 5 enderman deaths fought on open ground after a roof failed or a hop was cut short. Stays off: see fight.shelterStare for the numbers of the whole set.',
+		readers: ['ServerFightUntilController.java HOP_SHELTER_RETURN (class load)'] }),
 	// ServerFightUntilController.java HOP_FIRM_SITE: static, class load (tests reassign it).
 	entry({ name: 'fight.hopFirmSite', property: 'mineagen.fight.hopFirmSite', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'With fight.huntHop: a hop-hunt with no firm shelter site near (walls on seen ground, doorway and the cell past it walkable) hops to new ground before building instead of walling itself in where it stands. In the fifth hop rooms 85 of 92 hops that never left their cell started inside a half-built shelter whose walls covered the way in and whose doorway faced a drop.',
-		readers: ['ServerFightUntilController.java HOP_FIRM_SITE (class load)'],
-		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms: more rooms with an enderman killed than without it, deaths no more than without it + 1 per room' } }),
+		reason: 'With fight.huntHop: a hop-hunt with no firm shelter site near (walls on seen ground, doorway and the cell past it walkable) hops to new ground before building instead of walling itself in where it stands. In the fifth hop rooms 85 of 92 hops that never left their cell started inside a half-built shelter whose walls covered the way in and whose doorway faced a drop. Stays off: see fight.shelterStare for the numbers of the whole set.',
+		readers: ['ServerFightUntilController.java HOP_FIRM_SITE (class load)'] }),
 	// ServerFightUntilController.java fullIds(): per fight call.
 	entry({ name: 'fight.fullIds', property: 'mineagen.fight.fullIds', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'fight_until keeps the mob and item ids it was given in full ("ender_pearl" -> "minecraft:ender_pearl"), so forest mode and drop pickup match bare ids from the model.',
@@ -462,15 +455,15 @@ export const SWITCHES = Object.freeze([
 	// retrace: per call; property or env.
 	entry({ name: 'travel.retraceFightThrough', env: 'MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH', property: 'mineagen.travel.retraceFightThrough', side: 'both', default: false,
 		parser: ON_WORD, propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'The walking legs of a retrace take fightThrough as a plain trip does (and fight beatable mobs when it is unset and instincts are on); off keeps the schema and codec refusal and legs that stop for any hostile. Retrace room with a zombie on the trail, 10 runs a side (10 Dec): arrived 10/10 on against 0/10 off, deaths 0 v 0, mean damage 0.24 HP.',
-		readers: ['coordinator/src/schema.mjs validateAction (per call; env only)', 'ProtocolCodec.java validate travel_to (per call; property or env)', 'ServerActionExecutor.java retrace (per call; property or env)'],
-		temporary: { retireBy: '2026-12-31', retireTest: 'The B2 game test: a paired fresh-game batch, on against off, shows no drop in progress or rise in deaths (Nether and mob packs included) before the switch turns on.' } }),
+		reason: 'The walking legs of a retrace take fightThrough as a plain trip does (and fight beatable mobs when it is unset and instincts are on); off keeps the schema and codec refusal and legs that stop for any hostile. Stays off: nothing yet shows it helps with the AI playing. Scripted walk rooms with a zombie on the trail (19 Dec, two courses, 10 runs a side each): arrived 10 of 10 on against 0 of 10 off in both, deaths 0 of 20 on both sides, with damage resistance on. The AI has only played a narrower version (one ordinary zombie, Overworld only), in 10 matched pairs: home in 5 of 10 on and 5 of 10 off, deaths 0 on both sides. The Nether and groups of mobs were never tested.',
+		readers: ['coordinator/src/schema.mjs validateAction (per call; env only)', 'ProtocolCodec.java validate travel_to (per call; property or env)', 'ServerActionExecutor.java retrace (per call; property or env)'] }),
 	// ServerTravelController.java cutBambooEnabled(): per call; property or env.
-	entry({ name: 'travel.cutBamboo', env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', side: 'server', default: false, parser: ON_WORD,
-		propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'A walk that has stalled (feet moved under a block in 10 s, nothing placed or mined) with bamboo stalks on its path breaks those stalks at their base one at a time, aiming at the stalk itself, then plans again, as a player cuts through a bamboo jungle; nothing else about the walk changes. A stalk stands off the middle of its block, and the tunnel step aimed at the block middle and never swung. Bamboo crossing room (10 Dec, 10 runs each): main stood still in 9 of 10, on crossed 10 of 10, deaths 0 v 0.',
+	entry({ name: 'travel.cutBamboo', env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', side: 'server', default: true,
+		parser: Object.freeze({ ...ON_WORD, unset: true }),
+		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
+		reason: 'A walk that has stalled (feet moved under a block in 10 s, nothing placed or mined) with bamboo stalks on its path breaks those stalks at their base one at a time, aiming at the stalk itself, then plans again, as a player cuts through a bamboo jungle; nothing else about the walk changes. A stalk stands off the middle of its block, and the tunnel step aimed at the block middle and never swung. Bamboo crossing room (10 Dec, 10 runs each): main stood still in 9 of 10, on crossed 10 of 10, deaths 0 v 0. Again on 22 Dec against that day\'s main: 10 of 10 stood still, 10 of 10 crossed, deaths 0 v 0.',
 		readers: ['ServerTravelController.java cutBambooEnabled (per call)'],
-		temporary: { retireBy: '2027-01-10', retireTest: 'A save-point check with this on against off shows no drop in progress or rise in deaths; then default on and remove the switch.' } }),
+		temporary: { retireBy: '2027-01-10', retireTest: 'On by default since 22 Dec on the crossing room alone. Keep it if paired fresh games show no drop in progress or rise in deaths, then remove the switch.' } }),
 	// ServerTravelController.java handPassageEnabled() reads the property or environment on each call.
 	entry({ name: 'travel.handPassage', env: 'MINEAGEN_TRAVEL_HAND_PASSAGE', property: 'mineagen.travel.handPassage', side: 'server', default: true,
 		// Keep the tested interpretation of every explicit value. Only an absent setting changes.
@@ -491,6 +484,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A level dig_to tunnel that is not a lava search, carrying a block to plug with, breaks a block whose only lava is heard beside it (not above it, not below the feet) instead of ending LAVA_AHEAD; the lava the opening shows is plugged as before, and the dig then goes on; a level tunnel that plugs lava it sees goes on the same way. Lava seen on three or more sides of the plug is a lake and still ends the leg. Lava heard above, stairs and shafts down (they plug and stop) and lava searches are unchanged; until 18 Dec stairs and shafts also dug on after a plug, wider than this text said. Stronghold wall room (18 Dec, twice 10 a side): reached 0 of 10 off v 10 of 10 on both times, deaths 0 v 0, lava contact 0 v 0; level-tunnel dig rooms plug and dig on with 0 deaths, 0 lava contact, 0 damage, and the shaft and stairs rooms stop as before. Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. false is the A/B off arm.',
 		readers: ['ServerDigController.java heardLavaOpenEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 19 Dec. Keep it if a paired fresh-game check shows no rise in lava deaths or burns; then drop this label.' } }),
+	// PoolMemory.java enabled(): per call.
+	entry({ name: 'pool.sharedMemory', env: 'MINEAGEN_POOL_SHARED_MEMORY', property: 'mineagen.pool.sharedMemory', side: 'server', default: false,
+		parser: ON_WORD, propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'build, cast_obsidian and dig_to write the lava sources they see to one memory (60 min), and build nether_portal and cast_obsidian look at the nearest again (turn, walk nearer, open the blocks in the way) before they end with no lava. Lava is taken only once it is in view; a spot seen without lava is dropped. A cancelled build keeps its note, and the next build prefers the frame it had begun. In 24 recorded games (22 Dec) 15 orders in 8 games ended with no lava while lava seen earlier was still there; it may have cost the portal in 1 of them.',
+		readers: ['PoolMemory.java enabled (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The remembered-pool rooms (pool-memory-spots.json) with it on against off: more frames cast, no more lava contact, burns or deaths; then a paired fresh-game check of lava deaths.' } }),
 	// ReflexActions.java LeaveFire.cutStepEnabled(): per call.
 	entry({ name: 'reflex.lavaCutStep', env: 'MINEAGEN_REFLEX_LAVA_CUT_STEP', property: 'mineagen.reflex.lavaCutStep', side: 'server', default: true,
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
@@ -535,6 +534,18 @@ export const SWITCHES = Object.freeze([
 		reason: 'Remembered portal frames keep each frame block: a block out of sight keeps what was last seen there, and only a block seen as air or another block lowers the count. Off, each sighting replaces the remembered frame, and a sighting counts only the obsidian in view. In 24 recorded full games 16 completed a frame, 8 of them unlit at the time; 6 of those 8 later read short (3 to 8 of 10) after a partial look, and in 1 the bot spent its last 40 minutes fetching obsidian for a frame it had finished, and never lit it.',
 		readers: ['coordinator/src/plan-checks.mjs rememberPlanFacts (per observation)', 'coordinator/src/need-sources.mjs framesInView (portalAtHand, netherReadiness, the obsidian options and the wake frame line, per view)', 'coordinator/src/need-sources.mjs rememberedFrames (the obsidian options, per view)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec, after the recorded replay card (a finished frame stayed whole on 9 of 9 later looks, 0 of 60 sightings disagreed) and replay of every recorded game with a finished unlit frame. Make permanent once nightly games with it on show no frame read short while the bot held flint and steel by it, and no broken frame read whole.' } }),
+	// ServerTravelController.java digNearBelow(): per call.
+	entry({ name: 'travel.digNearBelow', env: 'MINEAGEN_TRAVEL_DIG_NEAR_BELOW', property: 'mineagen.travel.digNearBelow', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A trip with a loose arrival band (3 blocks or more) digs a staircase as soon as the target is below that band. Before, 3 to 4 blocks above it the trip had not arrived and did not dig either, so it circled until the stall. In 24 full games on main (18 to 22 Dec) 7 trips in 4 games stalled 3 to 5 blocks above the target, 10 minutes in all; how many had this cause is not known.',
+		readers: ['ServerTravelController.java digNearBelow (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The near-below room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives; then default on and drop the switch.' } }),
+	// ServerTravelController.java toolBeforeOre(): per call.
+	entry({ name: 'travel.toolBeforeOre', env: 'MINEAGEN_TRAVEL_TOOL_BEFORE_ORE', property: 'mineagen.travel.toolBeforeOre', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.',
+		readers: ['ServerTravelController.java toolBeforeOre (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The ore-in-the-way room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives and the ore is in the bag; then default on and drop the switch.' } }),
 	// coordinator/src/goal-spec-translator.mjs onGoal: read once when the coordinator starts.
 	entry({ name: 'goal.startBeforePlan', env: 'MINEAGEN_GOAL_START_BEFORE_PLAN', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
 		reason: 'A new request starts as soon as its goal is written, and the route plan written behind it joins the game when it is done. Off, the bot stands still until the whole answer is there: 47 to 48 seconds in 4 of 4 recorded full games, of which the goal itself is the first twentieth of the text (24 of 24 recorded answers). A plan the bot writes for itself in the meantime stays.',

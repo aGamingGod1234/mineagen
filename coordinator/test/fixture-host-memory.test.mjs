@@ -32,11 +32,14 @@ test('short of memory, a slot\'s idle servers for other switches are shut down, 
 	await host('other-arm', 'old', 200);
 	await host('wanted', 'new', 300);
 	const alive = child => child.exitCode === null && child.signalCode === null;
+	const ended = child => alive(child) ? new Promise(done => child.once('exit', done)) : undefined;
 	const freed = () => 1000 + ['oldest', 'older', 'recent'].filter(key => !existsSync(path.join(dir, `host-${key}.json`))).length * 1100;
 
 	assert.deepEqual(await makeRoomForHost({ sharedDir: dir, slot: 'new', key: 'wanted', wantedMb: 3000, freeMb: () => 3000 }), [], 'enough memory: every server stays warm');
 	assert.deepEqual(await makeRoomForHost({ sharedDir: dir, slot: 'new', key: 'wanted', wantedMb: 3000, freeMb: freed }), ['oldest', 'older']);
-	assert.deepEqual([oldest, older, recent].map(alive), [false, false, true]);
+	// The two processes are gone by now, but Node may not have told this test yet.
+	await Promise.all([oldest, older].map(ended));
+	assert.ok(alive(recent), 'the server used last stays warm');
 	assert.deepEqual(await makeRoomForHost({ sharedDir: dir, slot: 'new', key: 'wanted', wantedMb: 3000, freeMb: () => 0 }), ['recent'], 'a playing server, the other arm\'s and the wanted one stay');
 	for (const key of ['playing', 'other-arm', 'wanted']) {
 		const { pid } = JSON.parse(await readFile(path.join(dir, `host-${key}.json`), 'utf8'));
