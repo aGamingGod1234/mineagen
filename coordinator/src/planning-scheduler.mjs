@@ -502,7 +502,7 @@ export class PlanningScheduler {
 	/**
 	 * Minecraft still names the body order this agent runs: the turn's budget leaves at least {@code ms} more, and so does
 	 * the clock of a tool call it waits on, up to ORDER_ALIVE_MAX_MS after the turn began (time paused not counted). A silent
-	 * provider still ends at its own time.
+	 * provider still ends at its own time, which it also gets in full after an order that outlived the budget.
 	 */
 	keep(agentId, ms) {
 		const entry = this.#active.get(agentId);
@@ -533,6 +533,7 @@ export class PlanningScheduler {
 		if (entry.leaseDeadline === null || this.#active.get(entry.agentId) !== entry || entry.controller.signal.aborted) return false;
 		// Paused, the budget stands still at the moment the pause began, or at admission for a turn admitted while paused.
 		const now = this.#pausedAt === null ? this.#now() : Math.max(this.#pausedAt, entry.admittedAt ?? this.#pausedAt);
+		if (phase === 'provider' && entry.aliveUntil > now) entry.leaseDeadline = Math.max(entry.leaseDeadline, Math.min(now + timeoutMs, entry.aliveCap));
 		const remainingMs = entry.leaseDeadline - now;
 		if (remainingMs <= 0) {
 			this.#expire(entry.agentId, entry.controller);

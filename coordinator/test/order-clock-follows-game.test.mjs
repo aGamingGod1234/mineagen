@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { start, FakeBridge, FakeProvider, AgentRegistry, eventually, factToWireObservation } from './fixtures/runtime-coordinator-fixture.mjs';
+import { start, FakeBridge, FakeProvider, AgentRegistry, eventually, factToWireObservation, record } from './fixtures/runtime-coordinator-fixture.mjs';
 import { ActiveGoalSupervisor } from '../src/active-goal-supervisor.mjs';
 import { AgentPlanner } from '../src/agent-planner.mjs';
 import { PlanningScheduler } from '../src/planning-scheduler.mjs';
@@ -15,9 +15,9 @@ const TURN_BUDGET_MS = 900_000, AI_SILENCE_MS = 125_000, CALL_GRACE_MS = 5_000, 
 const walk = (timeoutMs) => ({ actionType: 'travel_to', arguments: { x: 40, y: 64, z: 0, timeoutMs } });
 
 /** One hand-turned clock under the real planner, scheduler, work leases, runtime and coordinator. The AI is a script. */
-async function play(t, script, { on = true } = {}) {
+async function play(t, script, { on = true, bots = ['agent-a'] } = {}) {
 	const directory = await mkdtemp(join(tmpdir(), 'order-clock-'));
-	let time = 0, ids = 0, sequence = 0, run, calls, turns = 0;
+	let time = 0, ids = 0, sequence = 0, run, calls;
 	const timers = new Map(), now = () => time;
 	const schedule = (callback, delay) => { const handle = ++ids; timers.set(handle, { callback, due: time + delay }); return handle; };
 	const unschedule = (handle) => timers.delete(handle);
@@ -26,39 +26,43 @@ async function play(t, script, { on = true } = {}) {
 	const goalSupervisor = new ActiveGoalSupervisor({ clock: now, schedule, cancelSchedule: unschedule, stuckSchedule: () => null, cancelStuckSchedule: () => {},
 		requestObservation: (key, reason) => run.coordinator.requestSupervisedObservation(key, reason), onExpire: (event) => run.coordinator.handleLeaseExpired(event) });
 	const failed = [];
-	const agent = {
-		sessionGeneration: 1, sessionMetadata: () => createSessionMetadata(registry.get('agent-a'), { sessionGeneration: 1 }), setGoalRevision() {}, async interrupt() {}, async steer() {},
+	const provider = (agentId, turns = 0) => ({
+		sessionGeneration: 1, sessionMetadata: () => createSessionMetadata(registry.get(agentId), { sessionGeneration: 1 }), setGoalRevision() {}, async interrupt() {}, async steer() {},
 		act: (input, { signal, executeTool }) => new Promise((resolve, reject) => {
 			const first = ++turns === 1;
 			signal.addEventListener('abort', () => { if (first) failed.push({ code: signal.reason?.code, at: time }); reject(signal.reason); }, { once: true });
 			if (!first) return;
-			const call = (callId, tool) => executeTool({ agentId: 'agent-a', goalRevision: 1, turnId: 'turn', callId, tool });
+			const call = (callId, tool) => executeTool({ agentId, goalRevision: 1, turnId: 'turn', callId, tool });
 			calls = call;
 			void Promise.resolve(script(call)).then((ended) => { if (ended === 'turn over') resolve({ status: 'completed', toolCalls: 1 }); });
 		}),
-	};
-	const codexService = Object.assign(new FakeProvider(), { getAgent: () => agent, createAgent: async () => agent, replaceAgent: async () => agent, removeAgent: async () => {},
+	});
+	const agents = new Map(bots.map((agentId) => [agentId, provider(agentId)]));
+	const codexService = Object.assign(new FakeProvider(), { getAgent: (agentId) => agents.get(agentId), createAgent: async ({ agentId }) => agents.get(agentId), replaceAgent: async ({ agentId }) => agents.get(agentId), removeAgent: async () => {},
 		reconcile: async () => ({ valid: registry.list(), invalid: [], catalog: { models: [] } }) });
 	const planner = new AgentPlanner({ registry, scheduler, codexService, now, planningLeaseTimeoutMs: AI_SILENCE_MS, nativeTurnBudgetMs: TURN_BUDGET_MS });
-	run = await start({ registry, bridge, planner, scheduler, codexService, goalSupervisor, memoryDirectory: directory, setStatusInterval: () => null, clearStatusInterval: () => {},
+	run = await start({ registry, bridge, planner, scheduler, codexService, goalSupervisor, memoryDirectory: directory, setStatusInterval: () => null, clearStatusInterval: () => {}, initialRegistry: bots.map((agentId) => record(agentId)),
 		env: on ? { MINEAGEN_ORDERS_CLOCK_FOLLOWS_GAME: 'on' } : {}, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
 	t.after(async () => { await run.coordinator.stop(); await rm(directory, { recursive: true, force: true, maxRetries: 5 }); });
 	const commands = () => bridge.sent.filter(({ type }) => type === 'action_command').map(({ payload }) => payload);
-	const look = (currentAction) => bridge.emit('observation', { agentId: 'agent-a', payload: { ...factToWireObservation({}, 1, ++sequence, false, 1), currentAction } });
-	bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Walk to the portal site.' } });
-	look({ active: false });
-	await eventually(() => commands().length > 0);
+	const look = (currentAction, agentId = 'agent-a') => bridge.emit('observation', { agentId, payload: { ...factToWireObservation({}, 1, ++sequence, false, 1), currentAction } });
+	for (const agentId of bots) {
+		bridge.emit('goal_control', { agentId, payload: { operation: 'start', goalRevision: 1, goal: 'Walk to the portal site.' } });
+		look({ active: false }, agentId);
+	}
+	await eventually(() => commands().length >= bots.length);
 	await flush();
 	const naming = ({ actionId, actionType }) => ({ active: true, actionId, actionType });
 	return {
 		failed, commands, bridge, call: (...args) => calls(...args),
 		cancels: () => bridge.sent.filter(({ type }) => type === 'action_cancel').length,
+		cancelled: () => bridge.sent.filter(({ type }) => type === 'action_cancel').map(({ agentId }) => agentId),
 		/** Lets time pass; Minecraft's looks name `order` (null: they name no order; undefined: no look comes). */
-		async pass(ms, order, step = STEP_MS) {
+		async pass(ms, order, step = STEP_MS, agentId = 'agent-a') {
 			for (const end = time + ms; time < end;) {
 				time = Math.min(end, time + step);
 				for (const [handle, timer] of [...timers]) if (timer.due <= time && timers.delete(handle)) { timer.callback(); await flush(); }
-				if (order !== undefined) { look(order === null ? { active: false } : naming(order)); await flush(); }
+				if (order !== undefined) { look(order === null ? { active: false } : naming(order), agentId); await flush(); }
 			}
 		},
 		async finish(command) {
@@ -138,6 +142,22 @@ test('an order left running after the AI turn ended is kept too', async (t) => {
 	}
 });
 
+test("one bot's looks do not keep another bot's silent order alive", async (t) => {
+	const game = await play(t, async (call) => { await call('walk', { kind: 'start_action', ...walk(3_000) }); return 'turn over'; }, { bots: ['agent-a', 'agent-b'] });
+	const second = game.bridge.sent.find(({ type, agentId }) => type === 'action_command' && agentId === 'agent-b').payload;
+	await game.pass(LEASE_TIMEOUTS_MS.action + 60_000, second, STEP_MS, 'agent-b');
+	assert.deepEqual(game.cancelled(), ['agent-a']);
+});
+
+test('after an order that outlived the 15 minutes the AI still gets its whole time to think', async (t) => {
+	const game = await waitedWalk(t), end = TURN_BUDGET_MS + 300_000;
+	await game.pass(end, game.commands()[0], 5_000);
+	await game.finish(game.commands()[0]);
+	await eventually(() => game.answers.length === 1);
+	await game.pass(AI_SILENCE_MS + STEP_MS, null);
+	assert.deepEqual(game.failed, [{ code: 'PLANNING_LEASE_EXPIRED', at: end + AI_SILENCE_MS }]);
+});
+
 test('the 15 minutes of an AI turn do not cut an order Minecraft names, and 30 minutes always do', async (t) => {
 	const game = await waitedWalk(t);
 	await game.pass(TURN_BUDGET_MS + 60_000, game.commands()[0], 5_000);
@@ -188,6 +208,16 @@ test('the lease of an order left running follows the looks for 30 minutes, and t
 	assert.deepEqual(expired, []);
 	clock.pass(ORDER_ALIVE_MAX_MS, named);
 	assert.deepEqual(expired, [ORDER_ALIVE_MAX_MS + pausedMs]);
+	// A look during a pause adds nothing: this one was last named 5 s before the pause, so 10 s are left after it.
+	const silent = leases.acquire(key, 'action', { timeoutMs: 1_000 });
+	leases.keep(silent, ORDER_ALIVE_MS);
+	clock.pass(5_000);
+	leases.serverPaused(true);
+	clock.pass(20_000, () => leases.keep(silent, ORDER_ALIVE_MS));
+	leases.serverPaused(false);
+	const from = clock.now();
+	clock.pass(ORDER_ALIVE_MS);
+	assert.equal(expired[1], from + ORDER_ALIVE_MS - 5_000);
 	leases.close();
 });
 
@@ -197,14 +227,16 @@ test('the clocks of an AI turn keep the time they had through a pause', async ()
 		let renew, ended = null;
 		scheduler.schedule('agent-a', ({ renewLease, signal }) => { renew = renewLease; signal.addEventListener('abort', () => { ended = clock.now(); }); return new Promise(() => {}); }, { leaseTimeoutMs: 50_000, maxLeaseDurationMs: 60_000 }).catch(() => {});
 		await flush();
-		steps({ clock, scheduler, renew, named: () => scheduler.keep('agent-a', ORDER_ALIVE_MS), pause: (ms) => { scheduler.serverPaused(true); clock.pass(ms); scheduler.serverPaused(false); } });
+		steps({ clock, scheduler, renew, named: () => scheduler.keep('agent-a', ORDER_ALIVE_MS), pause: (ms, each) => { scheduler.serverPaused(true); clock.pass(ms, each); scheduler.serverPaused(false); } });
 		scheduler.close();
 		return ended;
 	};
 	// The AI last spoke at 30 s and may be silent for 50 s; the turn's own 60 s grow with the looks. 100 s are paused.
 	assert.equal(await turn(({ clock, renew, named, pause }) => { clock.pass(30_000, named); renew({ phase: 'provider' }); clock.pass(10_000, named); pause(100_000); clock.pass(100_000, named); }), 180_000);
-	// The last look came at 40 s, just before the pause: 15 s are left after it, also when another call starts.
-	assert.equal(await turn(({ clock, renew, named, pause }) => { renew({ phase: 'tool', timeoutMs: 5_000 }); named(); clock.pass(40_000, named); pause(100_000); clock.pass(1_000); renew({ phase: 'tool', timeoutMs: 1 }); clock.pass(60_000); }), 155_000);
+	// The last look came at 40 s, just before the pause (one during it does not count): 15 s are left after it, also when another call starts.
+	assert.equal(await turn(({ clock, renew, named, pause }) => { renew({ phase: 'tool', timeoutMs: 5_000 }); named(); clock.pass(40_000, named); pause(100_000, named); clock.pass(1_000); renew({ phase: 'tool', timeoutMs: 1 }); clock.pass(60_000); }), 155_000);
+	// An order ended 20 s before the 30 minutes: the AI's 50 s to think stop at the 30 minutes.
+	assert.equal(await turn(({ clock, renew, named }) => { renew({ phase: 'tool', timeoutMs: 5_000 }); named(); clock.pass(ORDER_ALIVE_MAX_MS - 20_000, named); renew({ phase: 'provider' }); clock.pass(60_000); }), ORDER_ALIVE_MAX_MS);
 	// Named without end: 30 minutes and the pause.
 	assert.equal(await turn(({ clock, renew, named, pause }) => { renew({ phase: 'tool', timeoutMs: 5_000 }); clock.pass(40_000, named); pause(100_000); clock.pass(2 * ORDER_ALIVE_MAX_MS, named); }), ORDER_ALIVE_MAX_MS + 100_000);
 });

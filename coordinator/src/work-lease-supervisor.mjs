@@ -17,7 +17,7 @@ const MIN_ACTION_LEASE_GRACE_MS = 30_000;
  * the clocks on that order get at least this much longer, so only silence or an order that ended lets them run out ...
  */
 export const ORDER_ALIVE_MS = 15_000;
-/** ... up to this long after the lease or the AI turn began, however long Minecraft goes on naming the order. */
+/** ... up to this long after the AI turn began, or after the lease of an order left running began, however long Minecraft goes on naming it. */
 export const ORDER_ALIVE_MAX_MS = 1_800_000;
 
 /**
