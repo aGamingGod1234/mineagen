@@ -143,6 +143,7 @@ public final class KillDropCollector {
 				ServerController.TickResult result = current.tick(player, nowEpochMs);
 				if (result.state() == ServerController.State.RUNNING) return null;
 				current.cancel(player);
+				roomStacks += current.thrownForRoom().size();
 				var lastSeen = ObservedDrops.recall(player, currentId);
 				if (mayModify != null && lastSeen != null && LedgeFetch.NO_WAY.contains(result.reasonCode())
 						&& deadline - nowEpochMs > 1000L && built.add(currentId)) {
@@ -165,6 +166,7 @@ public final class KillDropCollector {
 					continue;
 				}
 				notes.add(result.state() == ServerController.State.SUCCEEDED ? "picked up " + currentLabel
+								+ (current.thrownForRoom().isEmpty() ? "" : " (made room: dropped " + String.join(", ", current.thrownForRoom()) + ")")
 						: "left " + currentLabel + ": " + result.reasonCode() + " (" + result.message() + ")");
 				current = null;
 			}
@@ -187,13 +189,16 @@ public final class KillDropCollector {
 			if (mayTake != null && !mayTake.test(player, item)) { notes.add("left " + label + ": PROTECTION_DENIED"); continue; }
 			long left = deadline - nowEpochMs;
 			if (left <= 0L) { notes.add("left " + label + ": the " + budgetMs / 1000 + " s collect time ran out"); continue; }
-			if (!InventoryRoom.canTake(player, item.getItem())) {
+			// Its own mined blocks: the walk throws the junk once it stands at the drop. Thrown here, it can be back in the bag by then.
+			boolean roomAtDrop = ownBreaks && mayDrop != null && roomStacks < ROOM_STACKS && hasJunkFor(player, item.getItem(), keep);
+			if (!roomAtDrop && !InventoryRoom.canTake(player, item.getItem())) {
 				String room = makeRoom(player, item.getItem());
 				if (room != null) notes.add(room);
 				if (!InventoryRoom.canTake(player, item.getItem())) { notes.add("left " + label + ": INVENTORY_FULL"); continue; }
 			}
 			current = new ServerItemPickupController(player, item, nowEpochMs, left).crouched(crouched);
 			if (refuseLavaGaps) current.refusesLavaGapJumps();
+			if (ownBreaks) current.makingRoom(mayDrop, keep).roomStacks(ROOM_STACKS - roomStacks);
 			currentLabel = label;
 			currentId = id;
 		}
@@ -307,12 +312,12 @@ public final class KillDropCollector {
 
 	/** Throws junk stacks until the drop fits, at most {@link #ROOM_STACKS} a run; the note says what went, or null. */
 	private String makeRoom(ServerPlayer player, net.minecraft.world.item.ItemStack wanted) {
-		if (mayDrop == null || !mayDrop.test(player)) return null;
+		if (ownBreaks || mayDrop == null || !mayDrop.test(player)) return null;
 		var cause = dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.KILL_DROP;
-		List<String> dropped = !ownBreaks && !junkRoom() ? List.of()
+		List<String> dropped = !junkRoom() ? List.of()
 				: throwJunk(player, wanted, ROOM_STACKS - roomStacks, junkBut("", keep), true, cause);
 		// Loot a fight won is worth the smallest junk stack even when every stack is one the rule above would keep.
-		if (!ownBreaks && dropped.isEmpty()) dropped = throwJunk(player, wanted, ROOM_STACKS - roomStacks, JUNK, false, cause);
+		if (dropped.isEmpty()) dropped = throwJunk(player, wanted, ROOM_STACKS - roomStacks, JUNK, false, cause);
 		roomStacks += dropped.size();
 		return dropped.isEmpty() ? null : "made room: dropped " + String.join(", ", dropped);
 	}

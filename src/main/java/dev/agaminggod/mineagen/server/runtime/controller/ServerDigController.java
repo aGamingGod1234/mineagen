@@ -210,7 +210,7 @@ public final class ServerDigController implements ServerController {
 	/** Discard-listed drops left on the ground because the inventory was full, by kind. */
 	private final Map<String, Integer> leftOnGround = new LinkedHashMap<>();
 	private int roomStacks;
-	/** With body.junkRoom: drops a stack will be thrown for once they lie in reach, and the ones it was thrown for. */
+	/** With body.junkRoom: kinds a stack is promised to until one lies in reach and it is thrown, and the drops it was thrown for. */
 	private final Set<String> roomOwed = new java.util.HashSet<>();
 	private final Set<java.util.UUID> roomMadeFor = new java.util.HashSet<>();
 	private int roomAgain;
@@ -2222,11 +2222,11 @@ public final class ServerDigController implements ServerController {
 		for (ItemStack drop : Block.getDrops(state, player.level(), cell, null, player, tool)) {
 			if (InventoryRoom.canTake(player, drop)) continue;
 			String dropId = itemId(drop);
-			// One slot takes the whole kind: a stack is already promised for it.
+			// One slot takes the whole kind: a stack is already promised for it. Once thrown, a kind that fills up again is asked anew.
 			if (roomOwed.contains(dropId)) continue;
 			while (!InventoryRoom.canTake(player, drop)) {
-				int slot = ownRoomRule ? ownRoomFor(dropId, keep, inventoryIds(player), inventoryCounts(player), Math.max(roomStacks, roomOwed.size()))
-						: roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), Math.max(roomStacks, roomOwed.size()));
+				int slot = ownRoomRule ? ownRoomFor(dropId, keep, inventoryIds(player), inventoryCounts(player), roomStacks + roomOwed.size())
+						: roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), roomStacks + roomOwed.size());
 				if (slot == LEAVE_DROP) { leftOnGround.merge(dropId, drop.getCount(), Integer::sum); break; }
 				if (slot == STOP_FULL) {
 					return stop(player, "INVENTORY_FULL", "Inventory is full; " + dropId + " from " + blockId(state) + " at " + cell(cell) + " would stay on the ground"
@@ -2257,9 +2257,10 @@ public final class ServerDigController implements ServerController {
 
 	/** As a player does: throws the junk when standing at the drop, which comes in at once while a thrown stack cannot for 2 s. */
 	private void throwForDropInReach(ServerPlayer player) {
-		if (roomOwed.isEmpty() || player.getInventory().getFreeSlot() >= 0) return;
+		if ((roomOwed.isEmpty() && roomMadeFor.isEmpty()) || player.getInventory().getFreeSlot() >= 0) return;
 		for (var item : player.level().getEntitiesOfClass(net.minecraft.world.entity.item.ItemEntity.class, player.getBoundingBox().inflate(1.0D, 0.5D, 1.0D),
-				item -> item.isAlive() && !item.hasPickUpDelay() && roomOwed.contains(itemId(item.getItem())))) {
+				item -> item.isAlive() && !item.hasPickUpDelay()
+						&& (roomOwed.contains(itemId(item.getItem())) || roomMadeFor.contains(item.getUUID())))) {
 			if (InventoryRoom.canTake(player, item.getItem())) continue;
 			String dropId = itemId(item.getItem());
 			boolean again = roomMadeFor.contains(item.getUUID());
@@ -2269,6 +2270,7 @@ public final class ServerDigController implements ServerController {
 					: roomFor(dropId, discard, inventoryIds(player), inventoryCounts(player), thrown);
 			if (slot < 0 || throwFor(player, slot, dropId) != null) continue;
 			if (roomMadeFor.add(item.getUUID())) roomStacks++;
+			roomOwed.remove(dropId);
 			return;
 		}
 	}

@@ -43,6 +43,7 @@ public final class ServerItemPickupController implements ServerController {
 	private KnockbackHolds knockbackHolds;
 	private java.util.function.Predicate<ServerPlayer> mayDrop;
 	private java.util.Set<String> keep = java.util.Set.of();
+	private int roomStacks = KillDropCollector.ROOM_STACKS;
 	private final java.util.List<String> thrownForRoom = new java.util.ArrayList<>();
 	/** The drop-collecting pickup (mine_vein, {@link KillDropCollector}) refuses to jump a gap floored by lava for a drop. */
 	private boolean refuseLavaGapJumps;
@@ -78,6 +79,17 @@ public final class ServerItemPickupController implements ServerController {
 		this.mayDrop = mayDrop;
 		this.keep = keep;
 		return this;
+	}
+
+	/** At most this many stacks may still go: one of several pickups that share {@link KillDropCollector#ROOM_STACKS}. */
+	ServerItemPickupController roomStacks(int stacks) {
+		this.roomStacks = stacks;
+		return this;
+	}
+
+	/** The stacks this pickup threw away for its drop. */
+	java.util.List<String> thrownForRoom() {
+		return java.util.List.copyOf(thrownForRoom);
 	}
 
 	public ServerItemPickupController crouched(boolean crouched) {
@@ -208,7 +220,7 @@ public final class ServerItemPickupController implements ServerController {
 		stopNavigation(player);
 		if (!InventoryRoom.canTake(player, item.getItem()) && mayDrop != null && mayDrop.test(player)) {
 			ItemStack wanted = item.getItem();
-			thrownForRoom.addAll(KillDropCollector.throwJunk(player, wanted, KillDropCollector.ROOM_STACKS - thrownForRoom.size(),
+			thrownForRoom.addAll(KillDropCollector.throwJunk(player, wanted, roomStacks - thrownForRoom.size(),
 					KillDropCollector.junkBut(net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(wanted.getItem()).toString(), keep), true,
 					dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.DIG));
 		}

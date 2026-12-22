@@ -453,7 +453,7 @@ public final class ServerVeinController implements ServerController {
 		for (ItemStack drop : Block.getDrops(state, player.level(), at, null, player, player.getMainHandItem())) {
 			if (InventoryRoom.canTake(player, drop)) continue;
 			boolean mayThrow = mayDrop != null && mayDrop.test(player);
-			// The walk to the drops throws the junk as it sets out; thrown here, it is back in the bag before the walk starts.
+			// The walk to the drops throws the junk once it stands at one; thrown here, it is back in the bag before the walk starts.
 			if (mayThrow && kind == VeinPlan.Kind.VEIN && mayTake != null && KillDropCollector.hasJunkFor(player, drop, keep)) continue;
 			if (mayThrow) thrownForRoom.addAll(KillDropCollector.throwJunk(player, drop, KillDropCollector.ROOM_STACKS - thrownForRoom.size(),
 					KillDropCollector.junkBut(BuiltInRegistries.ITEM.getKey(drop.getItem()).toString(), keep), true, dev.agaminggod.mineagen.server.runtime.ItemDropLedger.Cause.DIG));
