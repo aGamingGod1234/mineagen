@@ -111,7 +111,6 @@ const ISOLATE_PATTERN = /\b(?:process\.chdir|syncBuiltinESMExports|setBoatRunner
 const ISOLATED_TEST_FILES = new Set([
 	'test/trace-writer.test.mjs',
 	'test/recovery-real-process.test.mjs',
-	'test/program-runtime-manager.test.mjs',
 ]);
 
 function parseConcurrencyFlag(args) {
