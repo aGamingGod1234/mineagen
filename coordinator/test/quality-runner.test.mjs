@@ -109,8 +109,8 @@ test('Git builds require a matching HEAD and clean index/worktree', async () => 
 		await assert.rejects(validateArmBuild({ ...f.arms.A, commit: head }, 'A'), /dirty Git tree/);
 	} finally { await rm(f.dir, { recursive: true, force: true }); }
 });
-test('instrumentation includes RCON, recorder and sourced PowerShell helpers', async () => {
-	for (const file of ['coordinator/src/headless-rcon.mjs', 'coordinator/src/provider-turn-recorder.mjs', 'scripts/offline-server-policy.ps1', 'scripts/project-metadata.ps1', 'scripts/quality/launch-scenarios.ps1']) assert.ok(INSTRUMENTATION_FILES.includes(file));
+test('instrumentation includes RCON and the recorder', async () => {
+	for (const file of ['coordinator/src/headless-rcon.mjs', 'coordinator/src/provider-turn-recorder.mjs']) assert.ok(INSTRUMENTATION_FILES.includes(file));
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'quality-instrumentation-'));
 	try {
 		for (const file of INSTRUMENTATION_FILES) { const target = path.join(dir, file); await mkdir(path.dirname(target), { recursive: true }); await writeFile(target, 'original'); }

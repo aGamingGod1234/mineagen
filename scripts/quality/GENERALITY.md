@@ -24,8 +24,8 @@ Setup validation uses no model calls. Start a disposable evaluator-owned server 
 
 ```powershell
 node scripts/quality/validate-generality-fixtures.mjs --fixtures scripts/quality/scenarios-train.json --rcon-port 26901 --password-file PRIVATE_PASSWORD_FILE --out TRAIN_SETUP.json
-powershell -File scripts/quality/launch-scenarios.ps1 -ProjectRoot PROJECT -ArgumentsFile ARGUMENTS.json -Runner run-generality.mjs -JobDirectory NEW_JOB_DIR
+node scripts/quality/run-generality.mjs RUNNER_ARGUMENTS
 node scripts/quality/reextract-generality.mjs RESULTS/results.json NEW_EXTRACTED_DIR
 ```
 
-The hidden launcher survives SSH disconnect and writes status/logs to disk. Re-extraction calls no provider and preserves historical judgments; those judgments must not be interpreted as having used a newer rubric. `complete` means attempts were collected, not that every scenario or measurement succeeded. Inspect measurement status, leakage errors, objective coverage and judge errors.
+Re-extraction calls no provider and preserves historical judgments; those judgments must not be interpreted as having used a newer rubric. `complete` means attempts were collected, not that every scenario or measurement succeeded. Inspect measurement status, leakage errors, objective coverage and judge errors.
