@@ -312,10 +312,18 @@ test('history eviction, retention migration and note clearing cannot discard rec
 	assert.equal(await memory.recordResult(record, terminal('unmapped')), false);
 });
 
+/** A saved notebook that already holds `count` unresolved actions, written once: recording them one by one costs a disk sync each. */
+async function savedUnresolved(directory, count) {
+	await new AtomicAgentStore({ directory, namespace: 'notebook' }).write('a', { version: 1, revision: count, notes: [], receipts: [], evictedReceipts: count, evictedNotes: 0,
+		recovery: Array.from({ length: count }, (_, i) => ({ kind: 'receipt', ...identity(`pending-${i}`), revision: i + 1,
+			...(i % 2 === 0 ? { source: 'coordinator_dispatch', state: 'DISPATCHED', reasonCode: 'AWAITING_AUTHORITATIVE_RESULT' } : { source: 'coordinator_uncertain', state: 'UNKNOWN', reasonCode: 'RUNTIME_DISCONNECTED' }) })) });
+}
+
 test('a full recovery list forgets its oldest stale entry instead of refusing every later action', async t => {
 	const directory = await fixture(t, bulkTempRoot);
+	await savedUnresolved(directory, 1020);
 	const notebook = new ModelNotebook({ directory, maximumReceipts: 1 });
-	for (let i = 0; i < 1024; i++) await (i % 2 === 0 ? notebook.recordDispatch('a', identity(`pending-${i}`)) : notebook.recordUnknown('a', { ...identity(`pending-${i}`), reasonCode: 'RUNTIME_DISCONNECTED' }));
+	for (let i = 1020; i < 1024; i++) await (i % 2 === 0 ? notebook.recordDispatch('a', identity(`pending-${i}`)) : notebook.recordUnknown('a', { ...identity(`pending-${i}`), reasonCode: 'RUNTIME_DISCONNECTED' }));
 	const full = await notebook.listUnresolved('a', query);
 	assert.equal(full.total, 1024);
 	assert.equal(full.evictedUnresolved, undefined, 'nothing is forgotten until the bound is passed');
@@ -323,20 +331,22 @@ test('a full recovery list forgets its oldest stale entry instead of refusing ev
 	assert.equal((await notebook.findReceipt('a', { actionId: 'overflow' })).state, 'DISPATCHED');
 	assert.equal(await notebook.findReceipt('a', { actionId: 'pending-0' }), null, 'the oldest unresolved entry is the one forgotten');
 	assert.equal((await notebook.findReceipt('a', { actionId: 'pending-1' })).state, 'UNKNOWN', 'it is forgotten, never settled as not having happened');
-	for (let i = 0; i < 100; i++) await notebook.recordDispatch('a', identity(`later-${i}`));
+	for (let i = 0; i < 10; i++) await notebook.recordDispatch('a', identity(`later-${i}`));
 	const bounded = await notebook.listUnresolved('a', query);
 	assert.equal(bounded.total, 1024);
-	assert.equal(bounded.evictedUnresolved, 101);
+	assert.equal(bounded.evictedUnresolved, 11);
 	const restored = new ModelNotebook({ directory, maximumReceipts: 1 });
 	const replayed = await restored.listUnresolved('a', query);
 	assert.equal(replayed.total, 1024);
-	assert.equal(replayed.evictedUnresolved, 101, 'the forgotten count survives journal replay');
+	assert.equal(replayed.evictedUnresolved, 11, 'the forgotten count survives journal replay');
 	await restored.recordReceipt('a', terminal('pending-500'));
 	assert.equal((await restored.listUnresolved('a', query)).total, 1023, 'terminal reconciliation still frees capacity');
 });
 
 test('actions that never reached the bridge are settled history, not unknown outcomes', async t => {
 	const directory = await fixture(t, bulkTempRoot);
+	// One place is left in the recovery list, for the action in flight: a never-sent action kept there would push out a real unknown.
+	await savedUnresolved(directory, 1023);
 	const notebook = new ModelNotebook({ directory, maximumReceipts: 1 });
 	await notebook.recordDispatch('a', identity('cancelled'));
 	const cancelled = await notebook.recordNotSent('a', { ...identity('cancelled'), reasonCode: 'CANCELLED_BEFORE_DISPATCH' });
@@ -346,19 +356,20 @@ test('actions that never reached the bridge are settled history, not unknown out
 	const unsent = await notebook.recordNotSent('a', { ...identity('unsent'), reasonCode: 'DISPATCH_NOT_SENT' });
 	assert.deepEqual([unsent.state, unsent.reasonCode], ['FAILED', 'DISPATCH_NOT_SENT']);
 	assert.throws(() => notebook.recordNotSent('a', { ...identity('maybe-sent'), reasonCode: 'DISPATCH_RESULT_UNKNOWN' }), /reasonCode must be one of/);
-	for (let i = 0; i < 1500; i++) {
+	for (let i = 0; i < 4; i++) {
 		await notebook.recordDispatch('a', identity(`cancel-${i}`));
 		await notebook.recordNotSent('a', { ...identity(`cancel-${i}`), reasonCode: i % 2 === 0 ? 'CANCELLED_BEFORE_DISPATCH' : 'DISPATCH_NOT_SENT' });
 	}
 	const page = await notebook.listUnresolved('a', query);
-	assert.equal(page.total, 0);
+	assert.equal(page.total, 1023);
 	assert.equal(page.evictedUnresolved, undefined, 'no real unknown was forgotten to make room');
+	await notebook.writeNote('a', { worldId: 'world-one', key: 'plan', text: 'Writes the whole notebook to disk.' });
 	const saved = await new AtomicAgentStore({ directory, namespace: 'notebook' }).read('a');
 	const restored = new ModelNotebook({ directory, maximumReceipts: 1 });
-	assert.equal((await restored.listUnresolved('a', query)).total, 0);
-	assert.equal((await restored.findReceipt('a', { actionId: 'cancel-1499' })).state, 'FAILED');
-	assert.equal(saved?.recovery?.length ?? 0, 0, 'nothing reaches the recovery list');
-	assert.equal((await restored.recordReceipt('a', terminal('cancel-1499'))).source, 'server_action_result');
+	assert.equal((await restored.listUnresolved('a', query)).total, 1023);
+	assert.equal((await restored.findReceipt('a', { actionId: 'cancel-3' })).state, 'FAILED');
+	assert.equal(saved.recovery.length, 1023, 'nothing reaches the recovery list');
+	assert.equal((await restored.recordReceipt('a', terminal('cancel-3'))).source, 'server_action_result');
 });
 
 test('legacy not-sent unknowns are settled on load while real unknowns stay unresolved', async t => {

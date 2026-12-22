@@ -275,7 +275,7 @@ for (const spec of cases) results.push(await run(spec));
 
 test("g01 f039 native push ingestion has one owner and preserves heartbeat stale classic sample and death controls", { timeout: 120000 }, async () => {
 const { EventEmitter, once } = await import('node:events');
-const { createDynamicCoordinator, normalizeDynamicConfig } = await import('../src/dynamic-main.mjs');
+const { createDynamicCoordinator } = await import('../src/dynamic-main.mjs');
 const { AgentRegistry } = await import('../src/agent-registry.mjs');
 const { PlanningScheduler } = await import('../src/planning-scheduler.mjs');
 const { RuntimeMemoryContext } = await import('../src/runtime-memory-context.mjs');
@@ -336,9 +336,8 @@ function observation(eventSequence, persistent = true) {
     world: { ...(persistent ? { worldId: 'f039-world' } : {}), dimension: 'minecraft:overworld', gameTime: eventSequence, dayTime: eventSequence, raining: false, thundering: false },
     currentAction: { active: false }, lastResult: { present: false } };
 }
-async function coordinatorCase(protocol, persistent = true) {
+async function coordinatorCase(persistent = true) {
   const bridge = new Bridge(), registry = new AgentRegistry(), scheduler = new PlanningScheduler();
-  if (protocol === 'arena_script') scheduler.hasScheduled = () => true; // classic downstream planning is outside this ingestion control
   const gate = Promise.withResolvers(), requested = Promise.withResolvers(), requests = [], errors = [];
   const planner = {
     beginReconcile(records, options) {
@@ -346,13 +345,11 @@ async function coordinatorCase(protocol, persistent = true) {
       return { registry: result, complete: Promise.resolve({ registry: result, providers: { valid: result.records, invalid: [], catalog: { models: [] } } }) };
     },
     requestNativeTurn(request) { requests.push(request); requested.resolve(); return gate.promise; },
-    async requestPlan() { throw new Error('Fixture must not enter classic planning'); },
     async interrupt() {},
   };
   const supervisor = Object.fromEntries(['activate','terminate','end','progress','observed','recover','ensure','factualProgress','suspend','close'].map(name => [name, () => {}]));
   supervisor.begin = (key, kind) => ({ ...key, kind, operationId: 'fixture' });
-  const config = { bridge: { secret: 'f039-isolated-fixture-secret-value' }, codex: protocol === 'native_tools' ? {} : { controlProtocol: protocol } };
-  assert.equal(normalizeDynamicConfig({ bridge: config.bridge, codex: {} }).codex.controlProtocol, 'native_tools');
+  const config = { bridge: { secret: 'f039-isolated-fixture-secret-value' }, codex: {} };
   const coordinator = createDynamicCoordinator(config, { bridge, registry, scheduler, planner,
     codexService: { catalog: { stale: false }, async stop() {} }, goalSupervisor: supervisor,
     memoryDirectory: null, setStatusInterval: () => null, clearStatusInterval: () => {} });
@@ -364,16 +361,14 @@ async function coordinatorCase(protocol, persistent = true) {
     await ready;
     calls.length = 0;
     await bridge.deliver('observation', observation(1, persistent));
-    if (protocol === 'native_tools') {
-      let timeout;
-      try { await Promise.race([requested.promise, new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('Fixture native request did not settle')), 60000); })]); }
-      finally { clearTimeout(timeout); }
-      await settle();
-    }
+    let timeout;
+    try { await Promise.race([requested.promise, new Promise((_, reject) => { timeout = setTimeout(() => reject(new Error('Fixture native request did not settle')), 60000); })]); }
+    finally { clearTimeout(timeout); }
+    await settle();
     const first = counts();
     assert.equal(first.context, 1);
     assert.equal(first.task, persistent ? first.context : 0);
-    if (protocol === 'native_tools' && persistent) {
+    if (persistent) {
       const snapshots = calls.filter(c => c.kind === 'task').map(c => c.observation);
       assert.equal(snapshots.length, 1);
       assert.equal(first.summary, 2, 'one ingestion summary plus native turn input summary');
@@ -393,7 +388,7 @@ async function coordinatorCase(protocol, persistent = true) {
       assert.ok(calls.filter(c => ['refreshObservation','updateObservation'].includes(c.kind)).every(c => c.accepted === false));
       results.push({ check: 'same event sequence negative control', counts: stale, nativeStoreRejected: true });
     }
-    results.push({ check: `real coordinator ${protocol} persistent=${persistent}`, counts: first, nativeTurns: requests.length });
+    results.push({ check: `real coordinator persistent=${persistent}`, counts: first, nativeTurns: requests.length });
     assert.deepEqual(errors, []);
   } finally {
     gate.resolve({ status: 'completed', toolCalls: 1 });
@@ -433,9 +428,8 @@ async function callbackOwnershipControls() {
   } finally { await runtime.dispose(record.agentId); await memory.flush(); }
 }
 try {
-  await coordinatorCase('native_tools');
-  await coordinatorCase('native_tools', false);
-  await coordinatorCase('arena_script');
+  await coordinatorCase();
+  await coordinatorCase(false);
   await callbackOwnershipControls();
 
 } finally { for (const restore of originals.reverse()) restore(); }

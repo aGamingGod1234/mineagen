@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { harness, profile } from './fixtures/claude-service-fixture.mjs';
+import { manualClock } from './fixtures/manual-clock.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { ToolDigests } from '../src/context-carry-over.mjs';
 import { buildNativeEventInput } from '../src/dynamic-main.mjs';
@@ -29,14 +30,18 @@ for (const count of [20, 60]) test(`${count} asynchronous completions delivered 
         ids.push(actionId);
         assert.equal(runtime.onActionResult(record, { actionId, state: 'SUCCEEDED', reasonCode: 'DESTINATION_REACHED' }), true);
         const terminal = await runtime.execute({ agentId: record.agentId, goalRevision: 0, turnId: 'verify', callId: 'status', tool: { kind: 'action_status', actionId } }, record);
-        steers.push(agent.steer(event(terminal), { goalRevision: 0 }));
+        const steer = agent.steer(event(terminal), { goalRevision: 0 });
+        // Awaited after the turn. A turn that fails first rejects its open steers, and must be reported by its own error.
+        steer.catch(() => {});
+        steers.push(steer);
         usage(child, `read-${generation}-${i}`, i === count - 1 ? 800_000 : 30_000);
         const reply = await child.rpc('tools/call', { name: 'capabilities', arguments: { section: 'control' } });
         if (JSON.stringify(reply).includes('SESSION_ROTATED')) return;
       }
       done(child);
     } catch (error) { scriptError = error; done(child); }
-  } }, { contextRotationTokens: 80_000 });
+  // No deadline is under test, so the service's timers stand still: 2 s without a line from the fake CLI is a slow machine, not silence.
+  } }, { contextRotationTokens: 80_000 }, { clock: manualClock() });
   try {
     agent = await h.service.createAgent(profile(), { controlProtocol: 'native_tools' });
     await agent.act(event(null), { goalRevision: 0, executeTool: request => request.tool.kind === 'start_action' ? runtime.execute(request, record) : { section: 'control', tools: [] } });

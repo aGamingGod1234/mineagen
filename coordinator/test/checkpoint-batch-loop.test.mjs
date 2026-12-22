@@ -263,10 +263,11 @@ test('checkpoint batch gives created machines a boat deadline and deletes them a
 
 test('checkpoint batch puts a game back in the queue when its launch never ran, without dropping the machine', posixOnly, async () => {
 	const root = setup();
-	writeFileSync(path.join(root, 'NODONE'), '');
+	// Each look waits until both machines' launches have ended (WAVE): if one is seen dead while the other still runs, the
+	// first takes a second game that dies too, and two in a row drop the machine.
+	writeFileSync(path.join(root, 'NODONE'), ''); writeFileSync(path.join(root, 'WAVE'), '');
 	try {
-		// Give both machines' first-attempt NODONE launches time to exit before the first poll, or under CI load one machine polls early.
-		await runAsync(root, { CHECKPOINT_POLL_MS: '200' });
+		await runAsync(root);
 		const state = JSON.parse(readFileSync(path.join(root, 'out/state.json'), 'utf8'));
 		assert.deepEqual(state.games.map(g => g.state), ['done', 'done', 'done', 'done']);
 		assert.ok(state.games.every(g => g.attempts === 2));

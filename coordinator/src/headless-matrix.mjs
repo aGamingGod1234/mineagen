@@ -1,7 +1,6 @@
 import path from 'node:path';
 import { writeArtifactReport } from './benchmark/report-artifacts.mjs';
 import { normalizeQualitySetup, applyQualitySetup, activateQualitySetup, runAfterStart } from './benchmark/quality-scenarios.mjs';
-import { runnerPhaseChannel } from './benchmark/paired-runner-channel.mjs';
 import { mkdir as defaultMkdir, open as defaultOpen, readFile as defaultReadFile, writeFile as defaultWriteFile, readdir, stat } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { HeadlessRconClient } from './headless-rcon.mjs';
@@ -238,7 +237,6 @@ export async function runHeadlessScenario({
 	providerTurnsPath = null,
 	providerTurnRecorder = null,
 	worldManifest = null,
-	trialDeadlineMs = null, onCleanup = null, cleanupRconFactory = null,
 	poll = defaultPoll,
 } = {}) {
 	if (!scenario || typeof scenario !== 'object') throw new TypeError('scenario must be an object');
@@ -247,7 +245,6 @@ export async function runHeadlessScenario({
 	const directory = normalizeRunDirectory(runDirectory);
 	const assertions = scenario.assertions ?? scenario.assert ?? [];
 	validateRunnerScenario(scenario, assertions);
-	if (onCleanup !== null && (scenario.world?.mode !== 'natural' || (scenario.rosterSize ?? 1) !== 1)) throw new Error('Paired phases require one natural-world agent');
 	if ((scenario.rosterSize ?? 1) > 1) {
 		return runConcurrentHeadlessScenario({
 			scenario, directory, rcon, now, readFile, readTail, fileSize, writeFile, protocolAudit,
@@ -271,18 +268,9 @@ export async function runHeadlessScenario({
 	if (!Number.isFinite(startedAt)) throw new TypeError('now must return a finite number');
 	const generatedName = generatedAgentName(scenario, startedAt);
 	const timeoutMs = Math.min(scenario.timeoutMs, scenario.scenarioTimeoutMs ?? scenario.timeoutMs);
-	if (scenario.playWindowMs !== undefined && trialDeadlineMs !== null) throw new TypeError('Goal-start play windows cannot override a paired trial deadline');
 	let goalStartedAt = null;
-	let deadline = trialDeadlineMs ?? startedAt + (scenario.playWindowMs === undefined ? timeoutMs : scenario.preparationTimeoutMs);
-	if (!Number.isFinite(deadline)) throw new TypeError('invalid trial deadline');
-	let cleanupBoundary = null;
-	const enterCleanup = async value => {
-		if (onCleanup !== null && cleanupBoundary === null) {
-			cleanupBoundary = await onCleanup(value);
-			if (!Number.isFinite(cleanupBoundary)) throw new TypeError('invalid cleanup deadline');
-		}
-	};
-	const cleanupDeadline = () => onCleanup === null ? Math.max(deadline, Number(now()) + 10_000) : cleanupBoundary ?? deadline;
+	let deadline = startedAt + (scenario.playWindowMs === undefined ? timeoutMs : scenario.preparationTimeoutMs);
+	const cleanupDeadline = () => Math.max(deadline, Number(now()) + 10_000);
 	const tailReader = readTail ?? (readFile === defaultReadFile
 		? defaultReadTail
 		: async (file, limit, offset = 0) => boundedTailText(Buffer.from(await readFile(file, 'utf8')).subarray(offset), limit));
@@ -301,34 +289,13 @@ export async function runHeadlessScenario({
 	let naturalWorld = null;
 	let spawnPosition = null;
 	let spawnTicket = null;
-	let trialTransportRetired = false;
-	let cleanupRcon = null;
-	let cleanupConnectionAttempted = false;
-	let cleanupConnectionError = null;
-	const withinDeadline = onCleanup === null ? withDeadline : settledOperation;
 	// The live evaluator (run-scenarios) writes quality-stop.json once it froze a pass.
 	const evaluatorStopped = () => readFile(path.join(directory, 'quality-stop.json'), 'utf8').then(() => true, error => { if (error.code === 'ENOENT') return false; throw error; });
 	const command = async (value, { readOnly = false, deadlineMs = deadline, attempt = 0, recordEvidence = true } = {}) => {
 		const commandText = String(value);
 		if (readOnly && !isReadOnlyRcon(commandText)) throw new Error(`RCON assertion command is not read-only: ${commandText}`);
 		commands.push(commandText);
-		if (cleanupBoundary !== null && trialTransportRetired && !cleanupConnectionAttempted) {
-			cleanupConnectionAttempted = true;
-			try {
-				if (now() >= cleanupBoundary) throw headlessTimeout();
-				if (typeof cleanupRconFactory !== 'function') throw new Error('Cleanup requires a fresh RCON connection');
-				// Never reuse the expired stream: late status packets have no safe command boundary.
-				cleanupRcon = cleanupRconFactory();
-				if (!cleanupRcon || cleanupRcon === rcon || typeof cleanupRcon.connect !== 'function' || typeof cleanupRcon.command !== 'function' || typeof cleanupRcon.close !== 'function') throw new TypeError('cleanupRconFactory must return a fresh RCON client');
-				await settledRconOperation(cleanupRcon, () => cleanupRcon.connect(), cleanupBoundary, now);
-			} catch (error) { cleanupConnectionError = error; }
-		}
-		if (cleanupConnectionError !== null) throw cleanupConnectionError;
-		const result = onCleanup === null
-			? await withDeadline(() => rcon.command(commandText), deadlineMs, () => logicalNow(now, startedAt, attempt), 'HEADLESS_TIMEOUT')
-			: await settledRconOperation(cleanupRcon ?? rcon, () => (cleanupRcon ?? rcon).command(commandText), deadlineMs, now, () => {
-				if (cleanupBoundary === null) trialTransportRetired = true;
-			});
+		const result = await withDeadline(() => rcon.command(commandText), deadlineMs, () => logicalNow(now, startedAt, attempt), 'HEADLESS_TIMEOUT');
 		const rawText = String(result?.text ?? result);
 		// A complete lifecycle poll is input, not retained assertion evidence; long task text can exceed the report bound.
 		const statusPoll = !readOnly && commandText === `mineagen status ${generatedName}`;
@@ -473,7 +440,7 @@ export async function runHeadlessScenario({
 				terminalState = parsedState === 'DEAD' && scenario.continueAfterDeath === true ? null : LIFECYCLE_STATES.has(parsedState) ? parsedState : null;
 				if (terminalState !== null) break;
 				try {
-					await withinDeadline(() => poll({ phase: 'status', attempt: attempts, deadline, status: status.text, readStatus: () => command(`mineagen status ${generatedName}`, { attempt: attempts }), now }), deadline, () => logicalNow(now, startedAt, attempts), 'HEADLESS_TIMEOUT');
+					await withDeadline(() => poll({ phase: 'status', attempt: attempts, deadline, status: status.text, readStatus: () => command(`mineagen status ${generatedName}`, { attempt: attempts }), now }), deadline, () => logicalNow(now, startedAt, attempts), 'HEADLESS_TIMEOUT');
 				} catch (error) {
 					if (error?.code === 'HEADLESS_TIMEOUT') { classification = 'TIMEOUT'; break; }
 					throw error;
@@ -490,27 +457,24 @@ export async function runHeadlessScenario({
 		if (classification === null && terminalState === null) classification = 'TIMEOUT';
 		try { minecraftMspt = parseMinecraftMspt((await command('tick query', { attempt: 0 })).text); } catch {}
 		const taskElapsedMs = Math.max(0, Number(now()) - startedAt);
-		await enterCleanup({ classification: classification ?? 'PENDING_EVIDENCE', taskElapsedMs });
 		const postRunStartedAt = Number(now());
-		const postRunDeadline = onCleanup !== null ? cleanupBoundary : classification === 'TIMEOUT' ? Math.max(deadline, postRunStartedAt + POST_RUN_EVIDENCE_TIMEOUT_MS) : deadline;
+		const postRunDeadline = classification === 'TIMEOUT' ? Math.max(deadline, postRunStartedAt + POST_RUN_EVIDENCE_TIMEOUT_MS) : deadline;
 		let postRunEvidence = null;
-		let cleanupStopError = null;
 		if (classification === 'TIMEOUT' && summoned) {
 			try {
 				const stop = await command(`mineagen stop ${generatedName}`, { deadlineMs: postRunDeadline });
 				if (!isStopAcknowledged(stop.text, generatedName)) throw new Error('Could not confirm stop of the timed-out headless scenario agent');
 				postRunEvidence = { snapshot: 'post_stop', status: 'STOPPED', delayMs: Math.max(0, Number(now()) - deadline) };
-			} catch (error) {
-				if (onCleanup !== null) cleanupStopError = error;
+			} catch {
 				postRunEvidence = { snapshot: 'post_stop', status: 'UNAVAILABLE', delayMs: Math.max(0, Number(now()) - deadline) };
 			}
 		}
 		const evidenceResult = await collectHeadlessEvidence({
 			directory, readFile, tailReader, protocolAudit, providerTurnsPath, evidenceOffsets, protocolAuditOffset, assertions, terminalState, rconEvidence,
 			readOnlyCommand: (value, readDeadline = deadline) => command(value, { readOnly: true, deadlineMs: readDeadline, attempt: 0 }),
-			deadline: onCleanup !== null ? cleanupBoundary : deadline, postRunDeadline: onCleanup !== null || postRunEvidence?.status === 'STOPPED' ? postRunDeadline : deadline,
+			deadline, postRunDeadline: postRunEvidence?.status === 'STOPPED' ? postRunDeadline : deadline,
 			allowRconReads: classification !== 'TIMEOUT' || postRunEvidence?.status === 'STOPPED',
-			now, startedAt, poll, scenario, generatedName, spawnPosition, withinDeadline, waitForEvidence: classification === null,
+			now, startedAt, poll, scenario, generatedName, spawnPosition, waitForEvidence: classification === null,
 		});
 		const { scopedEvidence, scopedAudit, identity, assertionResult } = evidenceResult;
 		const attestation = summarizeProviderAttestation([...(scopedEvidence.usage ?? []).flatMap((row) => row.attestations), ...(scopedEvidence.providerTurnSummaries ?? []), ...(scopedEvidence.traceRows ?? [])].map((row) => ({ executionSettings: safeExecutionSettings(row.executionSettings) })), profile);
@@ -546,7 +510,7 @@ export async function runHeadlessScenario({
 			diagnostics,
 			cleanup: { status: 'PENDING' },
 		});
-		let cleanupError = cleanupStopError;
+		let cleanupError = null;
 		try {
 			await releaseSpawnTicket();
 			if (summoned) {
@@ -556,13 +520,12 @@ export async function runHeadlessScenario({
 				summoned = false;
 			}
 		} catch (error) { cleanupError = error; }
-		try { await closeResources(rcon, providerTurnRecorder, cleanupRcon); closed = true; }
+		try { await closeResources(rcon, providerTurnRecorder); closed = true; }
 		catch (error) { cleanupError ??= error; }
 		if (cleanupError !== null) return await finishReport(scenario, report, directory, writeFile, 'CLEANUP_FAILURE', cleanupError);
 		const finished = scenarioReport(report.status, scenario, { ...report, cleanup: { status: closed ? 'CLEAN' : 'FAILED' } });
 		return await persistReportOrFailure(scenario, finished, directory, writeFile);
 	} catch (error) {
-		await enterCleanup({ classification: classification ?? (error?.code === 'HEADLESS_TIMEOUT' ? 'TIMEOUT' : 'ERROR') });
 		diagnostics = boundedText(error?.message ?? error, MAX_DIAGNOSTICS);
 		let cleanupError = null;
 		try { await releaseSpawnTicket(); } catch (errorDuringRelease) { cleanupError = errorDuringRelease; }
@@ -574,7 +537,7 @@ export async function runHeadlessScenario({
 				summoned = false;
 			} catch (errorDuringRemoval) { cleanupError = errorDuringRemoval; }
 		}
-		try { await closeResources(rcon, providerTurnRecorder, cleanupRcon); }
+		try { await closeResources(rcon, providerTurnRecorder); }
 		catch (errorDuringCleanup) { if (cleanupError === null) cleanupError = errorDuringCleanup; }
 		const failureClassification = cleanupError !== null ? 'CLEANUP_FAILURE' : classification ?? (error?.code === 'HEADLESS_TIMEOUT' ? 'TIMEOUT' : 'ERROR');
 		const status = failureClassification === 'SKIPPED_PROFILE' ? 'SKIPPED' : 'FAILED';
@@ -823,7 +786,7 @@ export async function writeHeadlessReport(runDirectory, report, writeFile = defa
 	await writeArtifactReport(path.join(directory, 'report.json'), boundReportValue(report), { write: writeFile, makeDirectory: writeFile === defaultWriteFile ? defaultMkdir : async () => {} });
 }
 
-const HEADLESS_CLI_USAGE = 'Usage: node src/headless-matrix.mjs --config <absolute-path> --run-directory <absolute-path> --rcon-host <host> --rcon-port <port> --rcon-password-file <absolute-path> [--scenario <id>] [--protocol-audit <absolute-path>] [--provider-turns <absolute-path>] [--world-manifest <absolute-path>] [--paired-channel <absolute-path>] [--require-all]';
+const HEADLESS_CLI_USAGE = 'Usage: node src/headless-matrix.mjs --config <absolute-path> --run-directory <absolute-path> --rcon-host <host> --rcon-port <port> --rcon-password-file <absolute-path> [--scenario <id>] [--protocol-audit <absolute-path>] [--provider-turns <absolute-path>] [--world-manifest <absolute-path>] [--require-all]';
 
 export function parseHeadlessCliArguments(args) {
 	if (!Array.isArray(args)) throw new TypeError('CLI arguments must be an array');
@@ -832,7 +795,7 @@ export function parseHeadlessCliArguments(args) {
 		['--config', 'configPath'], ['--scenario', 'scenarioId'], ['--run-directory', 'runDirectory'],
 		['--rcon-host', 'rconHost'], ['--rcon-port', 'rconPort'], ['--rcon-password-file', 'rconPasswordFile'],
 		['--protocol-audit', 'protocolAuditPath'], ['--provider-turns', 'providerTurnsPath'],
-		['--world-manifest', 'worldManifestPath'], ['--paired-channel', 'pairedChannelPath'],
+		['--world-manifest', 'worldManifestPath'],
 	]);
 	for (let index = 0; index < args.length; index += 1) {
 		const flag = args[index];
@@ -846,7 +809,6 @@ export function parseHeadlessCliArguments(args) {
 	for (const key of ['configPath', 'runDirectory', 'rconPasswordFile']) {
 		if (typeof result[key] !== 'string' || !path.isAbsolute(result[key])) throw new Error(`${key} must be an absolute path\n${HEADLESS_CLI_USAGE}`);
 	}
-	if (result.pairedChannelPath !== undefined && !path.isAbsolute(result.pairedChannelPath)) throw new Error('pairedChannelPath must be absolute');
 	for (const key of ['protocolAuditPath', 'providerTurnsPath', 'worldManifestPath']) {
 		if (result[key] !== null && !path.isAbsolute(result[key])) throw new Error(`${key} must be an absolute path`);
 	}
@@ -868,7 +830,6 @@ export function formatHeadlessCliOutput(report) {
 export async function runHeadlessMatrix({
 	configPath, scenarioId = null, runDirectory, rconHost = '127.0.0.1', rconPort, rconPasswordFile,
 	protocolAuditPath = null, providerTurnsPath = null, worldManifestPath = null, requireAll = false,
-	pairedChannelPath = null, phaseChannel = pairedChannelPath === null ? null : runnerPhaseChannel(pairedChannelPath),
 	readFile = defaultReadFile, writeFile = defaultWriteFile, mkdir = defaultMkdir,
 	readTail = null, fileSize = defaultFileSize,
 	rconFactory = (options) => new HeadlessRconClient(options),
@@ -877,7 +838,6 @@ export async function runHeadlessMatrix({
 	const matrix = normalizeHeadlessMatrix(JSON.parse(await readFile(configPath, 'utf8')));
 	const scenarios = selectHeadlessScenarios(matrix, scenarioId);
 	if (scenarios.length > MAX_SCENARIOS) throw new RangeError(`selected scenario count exceeds bounded maximum of ${MAX_SCENARIOS}`);
-	if (phaseChannel !== null && (scenarios.length !== 1 || scenarios[0].repetitions !== 1 || scenarios[0].rosterSize !== 1 || scenarios[0].world.mode !== 'natural')) throw new Error('Paired phases require one natural scenario, one agent, one repetition');
 	let worldManifest = null;
 	if (scenarios.some((scenario) => scenario.world.mode === 'natural')) {
 		if (scenarios.length !== 1 || worldManifestPath === null) throw new Error('Natural evaluations require one scenario per isolated server and --world-manifest from the launcher');
@@ -900,7 +860,6 @@ export async function runHeadlessMatrix({
 			rcon = rconFactory({ host: rconHost, port: rconPort, password, commandLock: path.join(scenarioDirectory, 'rcon-command.lock'), ...(scenario.qualitySetup ? { commandTimeoutMs: 120000 } : {}) });
 			if (!rcon || typeof rcon.connect !== 'function' || typeof rcon.command !== 'function') throw new TypeError('rconFactory must return a HeadlessRconClient-compatible object');
 			await rcon.connect();
-			const trialDeadlineMs = phaseChannel === null ? null : await phaseChannel.ready();
 			const report = await runHeadlessScenario({
 				scenario,
 				runDirectory: scenarioDirectory,
@@ -911,11 +870,7 @@ export async function runHeadlessMatrix({
 				writeFile,
 				protocolAudit: protocolAuditPath,
 				providerTurnsPath,
-				worldManifest, trialDeadlineMs,
-				...(phaseChannel === null ? {} : {
-					now: phaseChannel.now, onCleanup: value => phaseChannel.cleanup(value),
-					cleanupRconFactory: () => rconFactory({ host: rconHost, port: rconPort, password, commandLock: path.join(scenarioDirectory, 'rcon-command.lock') }),
-				}),
+				worldManifest,
 			});
 			scenarioReports.push(scenario.repetitions === 1 ? report : { ...report, repetition });
 		} catch (error) {
@@ -960,9 +915,9 @@ async function persistReportOrFailure(scenario, report, directory, writeFile) {
 	}
 }
 
-async function closeResources(rcon, providerTurnRecorder, cleanupRcon = null) {
+async function closeResources(rcon, providerTurnRecorder) {
 	let failure = null;
-	for (const resource of [rcon, cleanupRcon, providerTurnRecorder]) {
+	for (const resource of [rcon, providerTurnRecorder]) {
 		if (!resource || typeof resource.close !== 'function') continue;
 		try { await resource.close(); } catch (error) { failure ??= error; }
 	}
@@ -1033,12 +988,12 @@ function makeEvidence({ terminalState, protocolAudit, protocolRows = [], traceRo
 	return { lifecycle: terminalState, terminalState, chats, actions, program, rcon };
 }
 
-async function collectHeadlessEvidence({ directory, readFile, tailReader, protocolAudit, providerTurnsPath, evidenceOffsets, protocolAuditOffset, assertions, terminalState, rconEvidence, readOnlyCommand, deadline, postRunDeadline = deadline, allowRconReads = true, now, startedAt, poll, scenario, generatedName, spawnPosition = null, waitForEvidence = true, withinDeadline = withDeadline }) {
+async function collectHeadlessEvidence({ directory, readFile, tailReader, protocolAudit, providerTurnsPath, evidenceOffsets, protocolAuditOffset, assertions, terminalState, rconEvidence, readOnlyCommand, deadline, postRunDeadline = deadline, allowRconReads = true, now, startedAt, poll, scenario, generatedName, spawnPosition = null, waitForEvidence = true }) {
 	const resolvedAssertions = resolveAgentAssertions(assertions, generatedName, spawnPosition);
 	const finalReadDeadline = Math.max(deadline, postRunDeadline);
 	for (const assertion of resolvedAssertions) {
 		if (!allowRconReads || (assertion.type !== 'rcon' && assertion.type !== 'audit') || logicalNow(now, startedAt, 0) >= finalReadDeadline) continue;
-		try { await withinDeadline(() => readOnlyCommand(assertion.command, finalReadDeadline), finalReadDeadline, () => logicalNow(now, startedAt, 0), 'HEADLESS_TIMEOUT'); }
+		try { await withDeadline(() => readOnlyCommand(assertion.command, finalReadDeadline), finalReadDeadline, () => logicalNow(now, startedAt, 0), 'HEADLESS_TIMEOUT'); }
 		catch (error) {
 			// A post-run fact that cannot be read is unknown; the gameplay deadline has already decided the run.
 			if (error?.code !== 'HEADLESS_TIMEOUT' && finalReadDeadline === deadline) throw error;
@@ -1072,7 +1027,7 @@ async function collectHeadlessEvidence({ directory, readFile, tailReader, protoc
 	const waitsForFiles = assertions.some((assertion) => !['lifecycle', 'rcon', 'audit'].includes(assertion.type));
 	while (waitForEvidence && !assertionResult.passed && waitsForFiles && logicalNow(now, startedAt, attempt) < deadline) {
 		try {
-			await withinDeadline(() => poll({ phase: 'evidence', attempt, deadline, evidence, now }), deadline, () => logicalNow(now, startedAt, attempt), 'HEADLESS_TIMEOUT');
+			await withDeadline(() => poll({ phase: 'evidence', attempt, deadline, evidence, now }), deadline, () => logicalNow(now, startedAt, attempt), 'HEADLESS_TIMEOUT');
 		} catch (error) { if (error?.code === 'HEADLESS_TIMEOUT') break; throw error; }
 		attempt += 1;
 		await evaluate();
@@ -2108,21 +2063,4 @@ if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLTo
 		writeHeadlessCliFailure(error);
 		process.exitCode = 1;
 	});
-}
-
-// Closing RCON cancels its pending transport work, so await the operation itself before returning.
-async function settledRconOperation(rcon, operation, deadline, now, onExpiry = () => {}) {
- if (now() >= deadline) throw Object.assign(new Error('Phase deadline expired'), { code: 'HEADLESS_TIMEOUT' });
- let expired = false;
- const timer = setTimeout(() => { expired = true; onExpiry(); void Promise.resolve(rcon.close()).catch(() => {}); }, Math.max(0, deadline - now()));
- try { const result = await operation(); if (expired) throw Object.assign(new Error('Phase deadline expired'), { code: 'HEADLESS_TIMEOUT' }); return result; }
- catch (error) { if (expired) throw Object.assign(new Error('Phase deadline expired'), { code: 'HEADLESS_TIMEOUT' }); throw error; }
- finally { clearTimeout(timer); }
-}
-
-async function settledOperation(operation, deadline, now, code = 'HEADLESS_TIMEOUT') {
- if (now() >= deadline) throw Object.assign(new Error('Phase deadline expired'), { code });
- const value = await operation();
- if (now() > deadline) throw Object.assign(new Error('Phase deadline expired'), { code });
- return value;
 }
