@@ -6,7 +6,7 @@ export const longLegs = (environment = process.env) => getSwitch('find.eyeLongLe
 export const unseenHeading = (environment = process.env) => getSwitch('find.unseenHeading', environment).value;
 export const swimDrop = (environment = process.env) => getSwitch('find.swimDrop', environment).value;
 // After a throw whose heading was not seen and with none seen before, the next throw is made at least this far away.
-const HEADLESS_SPOT_BLOCKS = 4, HEADLESS_STEP_BLOCKS = 8;
+const HEADLESS_SPOT_BLOCKS = 4, HEADLESS_STEP_BLOCKS = 8, HEADLESS_THROWS = 4;
 export const STRONGHOLD_BLOCKS = ['stone_bricks', 'mossy_stone_bricks', 'cracked_stone_bricks', 'iron_bars', 'end_portal_frame'].map(id => `minecraft:${id}`);
 export const eyesHeld = o => (o.inventory?.items ?? []).filter(r => r.itemId === EYE).reduce((n, r) => n + r.count, 0);
 export const eyeTarget = target => /^(minecraft:)?stronghold$/.test(target.structure ?? '');
@@ -102,6 +102,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 	const left = () => deadline - body.now();
 	const long = longLegs();
 	let blocked = 0, steppedFor = 0;
+	const hidEyeHere = () => state.throws.some(t => !Number.isFinite(t.yaw) && Math.hypot(t.from.x - o.player.x, t.from.z - o.player.z) <= HEADLESS_SPOT_BLOCKS);
 	const refresh = async () => {
 		o = await body.observe();
 		const last = state.throws.at(-1);
@@ -393,8 +394,8 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			if (!sea && !Number.isFinite(last.yaw) && unseenHeading() && !shown) {
 				// One more eye at most, and never from the spot that just hid one.
 				const wet = () => o.player.inWater === true || o.player.underWater === true;
-				const hidden = state.throws.filter(t => !Number.isFinite(t.yaw)).length;
-				const moved = () => Math.hypot(last.from.x - o.player.x, last.from.z - o.player.z) > HEADLESS_SPOT_BLOCKS;
+				const hidden = state.throws.length, moved = () => !hidEyeHere();
+				if (hidden >= HEADLESS_THROWS) return finish('FIND_BLOCKED', `Eye heading not observed ${hidden} times; no more eyes are spent on this`);
 				// Twice hidden: this find is over, and the next one throws once the body stands on other dry ground, as the refusal asks.
 				if (hidden >= 2 && (!moved() || wet())) return finish('FIND_BLOCKED', 'Eye heading not observed twice; walk to open dry ground before the next find');
 				if (wet() && !state.leftWater) {
@@ -498,6 +499,9 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			body.progress?.({ label: `Over the sea: walking on ${SEA_LEG_BLOCKS} blocks before the next eye` });
 			continue;
 		}
+		// The walk to open sky just above can end on a spot that hid an eye: no throw there.
+		if (unseenHeading() && !state.throws.some(t => Number.isFinite(t.yaw)) && hidEyeHere())
+			return finish('FIND_BLOCKED', 'An eye thrown here showed no heading; walk to other open dry ground before the next find');
 		if (eyesHeld(o) < 1 || (target.allowEyeReserveUse !== true && eyesHeld(o) - 1 < reserve())) return finish('FIND_BLOCKED', 'Eye reserve reached');
 		const eye = (o.inventory?.items ?? []).find(r => r.itemId === EYE && r.count > 0);
 		const end = await act(Number.isInteger(eye.slot) && eye.slot >= 9 ? 'select_tool' : 'select_item', Number.isInteger(eye.slot) && eye.slot >= 9
