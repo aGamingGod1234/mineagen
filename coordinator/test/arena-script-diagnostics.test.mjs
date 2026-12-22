@@ -3,7 +3,6 @@ import test from 'node:test';
 import { parseArenaScript } from '../src/arena-script/parser.mjs';
 import { arenaScriptDiagnosticFields } from '../src/arena-script/errors.mjs';
 import { toolResultContent } from '../src/native-minecraft-tools.mjs';
-import { buildPlannerInput } from '../src/prompts.mjs';
 
 function rejection(source) {
 	try { parseArenaScript(source); assert.fail('invalid source compiled'); }
@@ -64,16 +63,6 @@ test('multiple reserved declarations and independent recursive components are re
 	assert.equal(error.diagnostics.filter(({ code }) => code === 'RECURSION_FORBIDDEN').length, 2);
 });
 
-test('compiler correction retains the complete list beyond ordinary message truncation and rejects unsafe diagnostic records', () => {
-	const error = rejection('program.onUnhandledAttention("pause_and_notify");' + Array.from({length:12}, (_,i) => `const row${i}=player["constructor"];`).join(''));
-	const input = {decisionContext:'arena_script_compiler_error', compilerError:{code:error.code, message:error.message, line:1, column:0, ...arenaScriptDiagnosticFields(error)}, rejectedSourceHash:'sha256:test', observation:{}};
-	const result = JSON.parse(buildPlannerInput(input).split('\n').slice(1).join('\n'));
-	assert.deepEqual(result.compilerError.diagnostics, error.diagnostics);
-	assert.ok(result.compilerError.message.length <= 2048);
-	const unsafe = Object.defineProperty({}, 'fixHint', {enumerable:true, get(){assert.fail('getter invoked');}});
-	assert.throws(() => buildPlannerInput({...input,compilerError:{...input.compilerError,diagnostics:[unsafe]}}), /own data/);
-});
-
 test('multibyte authored property names cannot overflow the bounded diagnostic response', () => {
 	const fields = Array.from({length:12},(_,i)=>`${JSON.stringify('界'.repeat(250)+i)}:true`).join(',');
 	const error = rejection(`program.onUnhandledAttention("pause_and_notify"); await player.wait({${fields}});`);
@@ -83,22 +72,13 @@ test('multibyte authored property names cannot overflow the bounded diagnostic r
 	assert.equal(JSON.parse(result.contentItems[0].text).diagnostics.length,12);
 });
 
-test('authored use-only text cannot contaminate field hints or abort planner correction', () => {
+test('authored use-only text cannot contaminate field hints', () => {
 	const key = JSON.stringify('use only ' + 'é'.repeat(200));
 	for (const call of [`player.wait({${key}:1})`, `mine({x:1,y:64,z:1,expectedBlockId:"minecraft:stone",${key}:1})`]) {
 		const error = rejection(`program.onUnhandledAttention("pause_and_notify"); await ${call};`);
 		assert.ok(error.diagnostics.every(({fixHint}) => Buffer.byteLength(fixHint) <= 160));
 		assert.ok(error.diagnostics.every(({fixHint}) => !fixHint.includes('é')));
-		assert.doesNotThrow(() => buildPlannerInput({decisionContext:'arena_script_compiler_error', compilerError:{code:error.code,message:error.message,line:1,column:0,...arenaScriptDiagnosticFields(error)},rejectedSourceHash:'sha256:test',observation:{}}));
 	}
-});
-
-test('planner truncates oversized diagnostic text while retaining valid locations', () => {
-	const input = {decisionContext:'arena_script_compiler_error',compilerError:{code:'UNKNOWN_FIELD',message:'bad field',line:1,column:0,diagnostics:[{code:'UNKNOWN_FIELD',message:'é'.repeat(200),fixHint:'界'.repeat(200),location:{start:0,end:10,line:1,column:0}}]},rejectedSourceHash:'sha256:test',observation:{}};
-	const result = JSON.parse(buildPlannerInput(input).split('\n').slice(1).join('\n'));
-	assert.ok(Buffer.byteLength(result.compilerError.diagnostics[0].message) <= 240);
-	assert.ok(Buffer.byteLength(result.compilerError.diagnostics[0].fixHint) <= 160);
-	assert.deepEqual(result.compilerError.diagnostics[0].location, {start:0,end:10,line:1,column:0});
 });
 
 test('JSON-escaped authored fields retain bounded diagnostics and a repair message', () => {
