@@ -4396,8 +4396,10 @@ export class DynamicCoordinator extends EventEmitter {
 			entry.attempts = 0;
 		} catch (error) {
 			if (entry.translation !== translation) return;
-			if (this.#latePlans.get(key) === entry) {
+			if (entry.proposal !== null) {
+				// The goal was already sent, so only its optional plan is lost.
 				this.#writeTrace('goal_late_plan_lost', { agentId: entry.agentId, requestId: entry.requestId, code: error?.code ?? 'GOAL_PLAN_UNAVAILABLE' });
+				if (this.#goalSpecRequests.get(key) === entry) this.#scheduleGoalSpecRequest(key, entry, GOAL_SPEC_PROPOSAL_RETRY_MS);
 				return;
 			}
 			if (this.#goalSpecRequests.get(key) !== entry) return;

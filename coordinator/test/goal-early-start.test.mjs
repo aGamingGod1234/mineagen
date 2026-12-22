@@ -192,6 +192,22 @@ test('on, a goal Minecraft refuses stops that answer and is asked again once, wi
 	} finally { await run.coordinator.stop(); }
 });
 
+test('on, a plan that fails before Minecraft answers leaves the sent goal standing and asks no second one', async () => {
+	const run = await held();
+	try {
+		await eventually(() => run.proposals().length === 1);
+		run.calls[0].reject(Object.assign(new Error('provider went away'), { code: 'PROVIDER_UNAVAILABLE' }));
+		await eventually(() => run.timers.pendingCount === 1);
+		void run.timers.runNext();
+		await eventually(() => run.proposals().length === 2);
+		assert.deepEqual(run.proposals()[1].payload, GOAL);
+		assert.equal(run.calls.length, 1);
+		run.answer('accepted', 'PROPOSAL_ACTIVATED');
+		await settle();
+		assert.equal(run.timers.pendingCount, 0);
+	} finally { await run.coordinator.stop(); }
+});
+
 test('on, a plan that fails after the goal started costs only the plan', async () => {
 	const run = await held();
 	try {
