@@ -45,6 +45,11 @@ case $cmd in
       if [ -f "$F/WAVE" ] && [[ "$dec" == *'then echo RUNNING; elif test -f'* ]]; then
         for i in $(seq 1 3000); do pgrep -f "$F/bx_[^/]*/[c]k/game.sh " >/dev/null || break; sleep 0.02; done
       fi
+      # A BROKEN machine's game check waits for its game to end: on a real machine the next look comes a minute after the
+      # launch, and one look that finds a dying game still running would clear the batch's count of launches that died in a row.
+      if [ -f "$F/$id/BROKEN" ] && [[ "$dec" == *'then echo RUNNING; elif test -f'* ]]; then
+        while pgrep -f "$F/$id/[c]k/game.sh " >/dev/null; do sleep 0.02; done
+      fi
       o=$(cd "$F/$id" && HOME="$F/$id" bash /dev/fd/3 3<<< "$dec"); rc=$?
     else
       o=$(cd "$F/$id" && HOME="$F/$id" bash -c "$c"); rc=$?
@@ -69,7 +74,10 @@ case $cmd in
     case $2 in *:ck/game.sh) cp "$F/fake-game.sh" "$d";; *) cp "$s" "$d";; esac;;
   info) if [ -f "$F/$1.deleted" ]; then echo '{"sandbox":{"state":"deleted"}}'; else nm=; [ -f "$F/$1.name" ] && nm=$(<"$F/$1.name"); printf '{"sandbox":{"state":"running","name":"%s"}}\\n' "$nm"; fi;;
   delete) : > "$F/$1.deleted"; echo "$1" >> "$F/deleted.log"; echo '{}';;
-  new) echo "new $*" >> "$F/new.log"; [ -f "$F/NEWFAIL" ] && { rm -f "$F/NEWFAIL"; echo "no capacity" >&2; exit 1; }; n=0; while ! mkdir "$F/bx_new$n" 2>/dev/null; do n=$((n+1)); done; id=bx_new$n; seed "$F/$id"; printf '{"event":"ready","id":"%s"}\\n' "$id";;
+  new) echo "new $*" >> "$F/new.log"; [ -f "$F/NEWFAIL" ] && { rm -f "$F/NEWFAIL"; echo "no capacity" >&2; exit 1; }
+    # The shell's own exclusive create picks the id. Ubuntu 26.04's mkdir says "made" to both of two calls at once, so two
+    # machines got one id.
+    n=0; set -C; until { : > "$F/bx_new$n.taken"; } 2>/dev/null; do n=$((n+1)); done; set +C; id=bx_new$n; seed "$F/$id"; printf '{"event":"ready","id":"%s"}\\n' "$id";;
   extend) echo "extend $*" >> "$F/extend.log"; echo '{}';;
   list) echo '{"sandboxes":[]}';;
   *) echo "fake boat: $cmd not handled" >&2; exit 2;;
@@ -147,7 +155,8 @@ function armTemplate(record) {
 	// A recording arm carries a launcher that records the agent; the batch checks for it.
 	if (key) { mkdirSync(path.join(arm, 'scripts')); writeFileSync(path.join(arm, 'scripts/run-headless-provider-matrix.mjs'), "export const REPLAY_STOP_COMMAND = 'replay stop players @a';\n"); }
 	execFileSync('git', ['init', '-q', arm]); execFileSync('git', ['-C', arm, 'add', 'README', ...(key ? ['scripts'] : [])]);
-	execFileSync('git', ['-C', arm, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', 'commit', '-qm', 'arm']);
+	// No background upkeep: git makes and drops a lock file in .git/objects after the commit returns, while setup copies the folder.
+	execFileSync('git', ['-C', arm, '-c', 'user.email=t@example.invalid', '-c', 'user.name=t', '-c', 'maintenance.auto=false', 'commit', '-qm', 'arm']);
 	armTemplateCache.set(key, arm);
 	process.once('exit', () => { try { rmSync(arm, { recursive: true, force: true }); } catch {} });
 	return arm;

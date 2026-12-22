@@ -689,15 +689,24 @@ test('Windows PCs: the host list, one port range per arm from the slot base, slo
 	assert.notEqual(dir1, dir2, 'two concurrent batches with the same name get separate directories');
 });
 
-test('the room launch returns at once and leaves only the helper running, so ssh never waits out a room', { skip: process.platform === 'win32' }, async () => {
+test('the room launch returns at once and leaves only the helper running, so ssh never waits out a room', { skip: process.platform === 'win32', timeout: 60_000 }, async () => {
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'room-batch-launch-'));
 	try {
 		const helper = path.join(dir, 'helper.mjs');
-		await writeFile(helper, `import { writeFileSync } from 'node:fs'; setTimeout(() => writeFileSync(process.argv[2] + '.ran', 'yes'), 350);\n`);
+		// The helper plays its room until the test, back from the launch, says go. A launch that waited for the helper would
+		// never get to say it, so the helper gives up after 20 s and leaves that answer.
+		await writeFile(helper, `import { existsSync, renameSync, writeFileSync } from 'node:fs';
+const job = process.argv[2], began = Date.now();
+const timer = setInterval(() => {
+	const go = existsSync(job + '.go');
+	if (!go && Date.now() - began < 20_000) return;
+	clearInterval(timer);
+	writeFileSync(job + '.tmp', go ? 'yes' : 'the launch waited for the helper');
+	renameSync(job + '.tmp', job + '.ran');
+}, 20);\n`);
 		await mkdir(path.join(dir, 'out', 'r'), { recursive: true });
 		const script = launchScript({ outDir: path.join(dir, 'out', 'r'), code: dir, helper, jobFile: path.join(dir, 'job.json'), log: path.join(dir, 'job.log'), node: process.execPath });
 		const { spawn } = await import('node:child_process');
-		const began = Date.now();
 		// Like boat ssh: the call ends only when every holder of the output pipe has closed it.
 		const output = await new Promise((resolve, reject) => {
 			const child = spawn('bash', ['-c', script], { stdio: ['ignore', 'pipe', 'pipe'] });
@@ -707,10 +716,12 @@ test('the room launch returns at once and leaves only the helper running, so ssh
 			child.stdout.on('end', () => resolve(text));
 		});
 		assert.equal(output.trim(), 'started');
-		assert.ok(Date.now() - began < 300, `the launch held the output open for ${Date.now() - began} ms`);
-		const deadline = Date.now() + 10_000;
-		while (Date.now() < deadline) { try { await readFile(path.join(dir, 'job.json.ran')); break; } catch { await new Promise(done => setTimeout(done, 25)); } }
-		assert.equal(await readFile(path.join(dir, 'job.json.ran'), 'utf8'), 'yes', 'the helper kept running after the launch returned');
+		await writeFile(path.join(dir, 'job.json.go'), '');
+		// The helper answers within 20 s even when it is never told to go; past that it is not running at all.
+		let ran = null;
+		const until = Date.now() + 30_000;
+		while (ran === null && Date.now() < until) { ran = await readFile(path.join(dir, 'job.json.ran'), 'utf8').catch(() => null); if (ran === null) await new Promise(done => setTimeout(done, 25)); }
+		assert.equal(ran, 'yes', 'the launch returned while the helper was still running');
 	} finally { await rm(dir, { recursive: true, force: true }); }
 });
 
@@ -1466,9 +1477,20 @@ test('leases are exclusive across processes, the lease of a batch that died is b
 	try {
 		const lib = new URL('../../scripts/quality/lib/pool-leases.mjs', import.meta.url).href;
 		const racer = `const { leaseStore } = await import(${JSON.stringify(lib)}); const store = leaseStore({ dir: ${JSON.stringify(dir)} });
-console.log(JSON.stringify(await store.take(['m1', 'm2'], { batch: String(process.pid) }))); setTimeout(() => process.exit(0), 300);`;
-		const children = Array.from({ length: 6 }, () => spawn(process.execPath, ['--input-type=module', '-e', racer], { stdio: ['ignore', 'pipe', 'inherit'] }));
-		const taken = await Promise.all(children.map(child => new Promise(resolve => { let text = ''; child.stdout.on('data', chunk => { text += chunk; }); child.on('exit', () => resolve(JSON.parse(text.trim()))); })));
+process.stdout.write(JSON.stringify(await store.take(['m1', 'm2'], { batch: String(process.pid) })) + '\\n'); process.stdin.resume(); process.stdin.on('end', () => process.exit(0));`;
+		const children = Array.from({ length: 6 }, () => spawn(process.execPath, ['--input-type=module', '-e', racer], { stdio: ['pipe', 'pipe', 'inherit'] }));
+		// Every racer lives, holding what it took, until all six have answered: a racer that starts late must find a live
+		// holder's lease, not one its holder left behind.
+		const closed = children.map(child => new Promise(resolve => child.on('close', resolve)));
+		let taken;
+		try {
+			taken = await Promise.all(children.map((child, index) => new Promise((resolve, reject) => {
+				let text = '';
+				child.stdout.on('data', chunk => { text += chunk; if (text.endsWith('\n')) resolve(JSON.parse(text)); });
+				closed[index].then(code => reject(new Error(`a racer exited ${code} before it answered`)));
+			})));
+		} finally { for (const child of children) child.stdin.end(); }
+		await Promise.all(closed);
 		assert.deepEqual(taken.filter(Boolean).sort(), ['m1', 'm2'], 'each machine went to exactly one of six racing batches');
 		const store = leaseStore({ dir });
 		// Every racer has exited: their leases are stale and the next batch breaks them.
