@@ -44,36 +44,40 @@ export const HEAVY_TEST_WEIGHTS = Object.freeze({
 });
 
 // On Windows, bash-based fake-boat suites skip in 0 ms while filesystem-heavy suites dominate.
+// Seconds: each file's median over ten Windows CI runs on 22 December 2026, rounded. minecraft-auth-cancellation is an
+// estimate, because its tests start PowerShell 10 times now instead of 82.
 export const WINDOWS_HEAVY_TEST_WEIGHTS = Object.freeze({
-	'test/notebook-action-journal.test.mjs': 60,
-	'test/pending-conversation-inbox.test.mjs': 55,
-	'test/public-conversation-recovery.test.mjs': 54,
-	'test/claude-service.test.mjs': 43,
-	'test/minecraft-auth-cancellation.test.mjs': 34,
-	'test/decision-log.test.mjs': 31,
-	'test/pending-inbox-backlog.test.mjs': 30,
-	'test/provider-process-cleanup.test.mjs': 25,
-	'test/codex-app-server.test.mjs': 23,
-	'test/agent-workspace.test.mjs': 22,
-	'test/claude-handoff-continuity.test.mjs': 20,
-	'test/experience-store.test.mjs': 15,
-	'test/coordinator-codex-route.test.mjs': 15,
-	'test/decision-stake.test.mjs': 15,
-	'test/quality-room-card.test.mjs': 15,
-	'test/decision-eval-verdict-cli.test.mjs': 13,
-	'test/notebook-capacity.test.mjs': 12,
-	'test/portal-stock-gate.test.mjs': 12,
-	'test/native-agent-fault-matrix.test.mjs': 10,
-	'test/descent-stock-gate.test.mjs': 8,
-	'test/fixture-run.test.mjs': 8,
-	'test/owned-process-job.test.mjs': 7,
-	'test/local-speech-provider.test.mjs': 7,
-	'test/room-batch.test.mjs': 6,
-	'test/g04-finding-regressions.test.mjs': 6,
-	'test/fixture-servers.test.mjs': 5,
-	'test/switches.test.mjs': 5,
+	'test/public-conversation-recovery.test.mjs': 45,
+	'test/claude-service.test.mjs': 36,
+	'test/pending-conversation-inbox.test.mjs': 33,
+	'test/pending-inbox-backlog.test.mjs': 31,
+	'test/decision-log.test.mjs': 29,
+	'test/codex-app-server.test.mjs': 26,
+	'test/provider-process-cleanup.test.mjs': 26,
+	'test/agent-workspace.test.mjs': 24,
+	'test/claude-handoff-continuity.test.mjs': 18,
+	'test/notebook-action-journal.test.mjs': 15,
+	'test/portal-stock-gate.test.mjs': 14,
+	'test/notebook-capacity.test.mjs': 13,
+	'test/descent-stock-gate.test.mjs': 11,
+	'test/minecraft-auth-cancellation.test.mjs': 10,
+	'test/g04-finding-regressions.test.mjs': 9,
+	'test/cut-result-keeps-body.test.mjs': 9,
+	'test/decision-eval-verdict-cli.test.mjs': 6,
+	'test/decision-eval-codex-route.test.mjs': 6,
+	'test/quality-room-card.test.mjs': 6,
+	'test/owned-process-job.test.mjs': 5,
 	'test/skill-jobs.test.mjs': 5,
-	'test/voice-edge-cases.test.mjs': 4,
+	'test/newer-order-takes-over.test.mjs': 5,
+	'test/room-batch.test.mjs': 4,
+	'test/portal-door.test.mjs': 4,
+	'test/g01-finding-regressions.test.mjs': 4,
+	'test/local-speech-provider.test.mjs': 3,
+	'test/private-artifact-permissions.test.mjs': 3,
+	'test/fixture-servers.test.mjs': 3,
+	'test/native-agent-fault-matrix.test.mjs': 3,
+	'test/decision-stake.test.mjs': 3,
+	'test/coordinator-codex-route.test.mjs': 2,
 });
 
 export function defaultShardWeights(platform = process.platform) {
@@ -187,6 +191,19 @@ function parseTapSummary(stdout) {
 	return { counts, sawTests, durationMs };
 }
 
+/** Each top-level test of a TAP report with its time. A batch hides its files, so this is how a slow one in it is found. */
+export function topLevelTestTimes(stdout) {
+	const times = [];
+	let title = null;
+	for (const line of stdout.split(/\r?\n/)) {
+		const result = /^(?:not )?ok \d+ - (.*)$/.exec(line);
+		if (result) { title = result[1]; continue; }
+		const duration = /^  duration_ms: ([0-9.]+)$/.exec(line);
+		if (duration && title !== null) { times.push({ title, ms: Number(duration[1]) }); title = null; }
+	}
+	return times;
+}
+
 async function runSuite() {
 	const root = fileURLToPath(new URL('../', import.meta.url));
 	const manifestPath = 'test/private-inputs.json';
@@ -289,6 +306,7 @@ async function runSuite() {
 	const totals = { tests: 0, suites: 0, pass: 0, fail: 0, cancelled: 0, skipped: 0, todo: 0 };
 	const failures = [];
 	const timings = [];
+	const batchedTests = [];
 	let nextIndex = 0;
 	const workerCount = Math.min(concurrency, jobs.length);
 	const runNext = async () => {
@@ -301,7 +319,10 @@ async function runSuite() {
 			const args = [...commonArgs, isolationNoneFlag, ...extraArgs, ...job.files];
 			const result = await runWorker(args, { cwd: root, env });
 			const { counts, sawTests, durationMs: tapMs } = parseTapSummary(result.stdout);
-			if (env.ARENA_TEST_PROFILE) timings.push({ label: job.label, ms: performance.now() - jobStart, tapMs });
+			if (env.ARENA_TEST_PROFILE) {
+				timings.push({ label: job.label, ms: performance.now() - jobStart, tapMs });
+				if (job.files.length > 1) batchedTests.push(...topLevelTestTimes(result.stdout).map(item => ({ ...item, label: job.label })));
+			}
 			for (const key of Object.keys(totals)) totals[key] += counts[key];
 			const ok = result.code === 0 && !result.signal && counts.fail === 0 && sawTests;
 			if (!ok) failures.push({ job, result });
@@ -318,6 +339,8 @@ async function runSuite() {
 	if (env.ARENA_TEST_PROFILE) {
 		timings.sort((a, b) => b.ms - a.ms);
 		for (const item of timings.slice(0, 15)) console.log(`# slow wall=${item.ms.toFixed(0)}ms tap=${item.tapMs == null ? '?' : item.tapMs.toFixed(0) + 'ms'} ${item.label}`);
+		batchedTests.sort((a, b) => b.ms - a.ms);
+		for (const item of batchedTests.slice(0, 15)) console.log(`# slow batched test=${item.ms.toFixed(0)}ms ${item.label}: ${item.title}`);
 	}
 	console.log(`# jobs ${jobs.length} (isolated ${isolated.length}, batched ${batchable.length}, workers ${workerCount})`);
 	console.log(`# tests ${totals.tests}`);

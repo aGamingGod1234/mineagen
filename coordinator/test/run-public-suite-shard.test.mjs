@@ -3,7 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { HEAVY_TEST_WEIGHTS, WINDOWS_HEAVY_TEST_WEIGHTS, defaultShardWeights, parseShardFlag, partitionShard } from '../scripts/run-public-suite.mjs';
+import { HEAVY_TEST_WEIGHTS, WINDOWS_HEAVY_TEST_WEIGHTS, defaultShardWeights, parseShardFlag, partitionShard, topLevelTestTimes } from '../scripts/run-public-suite.mjs';
 
 test('parseShardFlag parses both = and space forms and strips --test-shard from remaining args', () => {
 	assert.deepEqual(parseShardFlag(['--test-timeout=120000', '--test-shard=2/3', 'test/a.test.mjs']), {
@@ -49,4 +49,9 @@ test('a shard with nothing to test fails, and every heavy file it balances still
 	assert.match(run.stderr, /shard 99999\/99999 selected no test files/);
 	const stale = [...Object.keys(HEAVY_TEST_WEIGHTS), ...Object.keys(WINDOWS_HEAVY_TEST_WEIGHTS)].filter((file) => !existsSync(root + file));
 	assert.deepEqual(stale, []);
+});
+
+test('the slow-test report reads each top-level test once, not its subtests', () => {
+	const report = ['TAP version 13', '# Subtest: outer', '    # Subtest: inner', '    ok 1 - inner', '      ---', '      duration_ms: 5', '      ...', '    1..1', 'ok 1 - outer', '  ---', '  duration_ms: 12.5', '  ...', 'not ok 2 - failed', '  ---', '  duration_ms: 7', '  ...', '# duration_ms 20'].join('\r\n');
+	assert.deepEqual(topLevelTestTimes(report), [{ title: 'outer', ms: 12.5 }, { title: 'failed', ms: 7 }]);
 });
