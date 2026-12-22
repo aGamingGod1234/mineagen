@@ -14,6 +14,15 @@ import { SWITCHES } from '../src/switches.mjs';
 const quality = fileURLToPath(new URL('../../scripts/quality/', import.meta.url));
 const notWindows = process.platform === 'win32' ? 'the stand-in java is a shell script' : false;
 
+test('paired arms refuse obsolete environment controls and keep the real air switch', () => {
+	for (const key of ['MINEAGEN_NETHER_TABLE_RECOVERY', 'MINEAGEN_REFLEX_AIR_UNDER_LEDGE']) {
+		assert.ok(!SWITCHES.some(item => item.env === key), `${key} is live again`);
+		for (const value of ['on', 'off']) assert.throws(() => armFlags({ env: { [key]: value } }, 'B'), new RegExp(`Arm B: ${key}.*does nothing`));
+	}
+	const env = { MINEAGEN_REFLEX_AIR_CEILING: 'off' };
+	assert.deepEqual(armFlags({ env }, 'B').env, env);
+});
+
 test('a flag that asks for a retired switch\'s old behaviour is refused, one that names today\'s is not', () => {
 	for (const flag of ['fight.skipUnreachable=false', 'fight.spawnerHoldOpen=false', 'fight.spawnerHoldOpen=0', 'frame.clearLine=true', 'frame.clearLine=TRUE']) {
 		assert.throws(() => refuseRetiredSwitches({ env: {}, jvmArgs: [`-Dmineagen.${flag}`] }), /switch is retired/, flag);

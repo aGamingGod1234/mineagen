@@ -12,7 +12,7 @@ import path from 'node:path';
 import { requireRunBudgetPolicy, isStrictBudget, requireStrictGoal } from '../../coordinator/src/benchmark/auxiliary-budget-policy.mjs';
 import { fileURLToPath } from 'node:url';
 import { HeadlessRconClient } from '../../coordinator/src/headless-rcon.mjs';
-import { refuseRetiredSwitches } from './lib/retired-switches.mjs';
+import { refuseRetiredArmSwitches } from './lib/retired-switches.mjs';
 import { extractQualityMetrics, parseJsonlDiagnostics, parseEntitySample, epoch, resolveGoalWindow, isVerifiedGoalCompletion, isEligibleQualityRun, firstAttemptQualityRuns } from '../../coordinator/src/benchmark/quality-metrics.mjs';
 import { SPEED_TOKEN_PRICES_PER_MILLION } from '../../coordinator/src/benchmark/live-speed-benchmark.mjs';
 import { readArtifactReport, writeArtifactReport } from '../../coordinator/src/benchmark/report-artifacts.mjs';
@@ -145,7 +145,7 @@ export function armFlags(build, arm) {
 	const jvmArgs = build?.jvmArgs ?? [], env = build?.env ?? {};
 	if (!Array.isArray(jvmArgs) || jvmArgs.some(a => typeof a !== 'string' || !/^-\S+$/.test(a)) || jvmArgs.length > 32) throw new Error(`Arm ${arm} jvmArgs must be up to 32 single-token flags starting with -`);
 	if (!env || typeof env !== 'object' || Array.isArray(env) || Object.entries(env).some(([k, v]) => !/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) || typeof v !== 'string')) throw new Error(`Arm ${arm} env must map variable names to strings`);
-	try { refuseRetiredSwitches({ env, jvmArgs }); } catch (error) { throw new Error(`Arm ${arm}: ${error.message}`); }
+	try { refuseRetiredArmSwitches({ env, jvmArgs }); } catch (error) { throw new Error(`Arm ${arm}: ${error.message}`); }
 	return { jvmArgs: [...jvmArgs], env: Object.fromEntries(Object.entries(env).sort(([a], [b]) => a.localeCompare(b))) };
 }
 

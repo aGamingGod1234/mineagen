@@ -16,6 +16,7 @@ import { randomBytes } from 'node:crypto';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
 
+const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const LINE = 'node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive';
 const room = name => ({ room: name, lines: [{ arm: 'new', env: {}, args: [] }, { arm: 'old', env: {}, args: [] }], planned: 1 });
 async function writeRoom(out, roomName, arm, rows, planned = rows.length) {
@@ -40,6 +41,47 @@ const fakeWindows = ({ claim = async () => JSON.stringify({ node: 'C:\\node.exe'
 });
 
 describe('room-batch unit', { concurrency: 8 }, () => {
+
+async function runRoomCli(t, commands, options = ['--dry-run']) {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'practice-cli-'));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const file = path.join(dir, 'commands.txt'), out = path.join(dir, 'out');
+	await writeFile(file, commands);
+	const result = spawnSync(process.execPath, [path.join(repoRoot, 'scripts/quality/room-batch.mjs'),
+		'--commands', file, '--out', out, '--arm', `new=${file}`, '--arm', `old=${file}`, ...options],
+		{ encoding: 'utf8', env: { ...process.env, TMPDIR: dir, TMP: dir, TEMP: dir, ROOM_BATCH_MACHINES: '' } });
+	return { ...result, dir, out, file };
+}
+
+for (const key of ['MINEAGEN_NETHER_TABLE_RECOVERY', 'MINEAGEN_REFLEX_AIR_UNDER_LEDGE']) {
+	test(`room launch rejects ${key} comparisons but historical commands still parse`, async t => {
+		const commands = `@escape ${key}=on ${LINE}\n@escape:old ${key}=off ${LINE}`;
+		assert.deepEqual(parseCommands(commands, ['new', 'old'])[0].lines.map(line => line.env[key]), ['on', 'off']);
+		const result = await runRoomCli(t, commands);
+		assert.equal(result.status, 2, result.stderr);
+		assert.match(result.stderr, new RegExp(`escape.*new.*${key}.*does nothing`));
+		assert.equal(existsSync(result.out), false);
+	});
+}
+
+test('room launch keeps a real air comparison and ignores a superseded shared line', { skip: !existsSync(path.join(repoRoot, '.git')) }, async t => {
+	const result = await runRoomCli(t, `@escape MINEAGEN_REFLEX_AIR_UNDER_LEDGE=on ${LINE}
+@escape:new MINEAGEN_REFLEX_AIR_CEILING=on ${LINE}
+@escape:old MINEAGEN_REFLEX_AIR_CEILING=off ${LINE}`);
+	assert.equal(result.status, 0, result.stderr);
+	assert.match(result.stdout, /MINEAGEN_REFLEX_AIR_CEILING=on/);
+	assert.match(result.stdout, /MINEAGEN_REFLEX_AIR_CEILING=off/);
+});
+
+test('failed room bundle releases its own scratch and leaves commands and output intact', { skip: !existsSync(path.join(repoRoot, '.git')) }, async t => {
+	// A blob resolves as a revision but cannot supply a tree for the bundle.
+	const result = await runRoomCli(t, LINE, ['--no-lithium', '--snapshot', 'unused', '--code', 'HEAD:AGENTS.md']);
+	assert.equal(result.status, 1);
+	assert.match(result.stderr, /buildBundle/);
+	assert.equal(await readFile(result.file, 'utf8'), LINE);
+	assert.equal(await readFile(path.join(result.out, 'commands.txt'), 'utf8'), LINE);
+	assert.deepEqual((await readdir(result.dir)).filter(name => name.startsWith('room-batch-')), []);
+});
 
 test('a room line runs once per arm, an arm line overrides it, and bad lines are refused', () => {
 	const rooms = parseCommands(`# comment\n\n@lava BUILD_ONLY=a,b ${LINE}\n@water BUILD_ONLY=w ${LINE}\n@water:old BUILD_ONLY=w EXTRA="x y" ${LINE}\n`, ['new', 'old']);
@@ -747,7 +789,6 @@ test('a worker that finds the queue empty is released at once; a room lost after
 	assert.deepEqual(played, ['w1:a', 'w2:b', 'r1:b']);
 });
 
-const repoRoot = fileURLToPath(new URL('../..', import.meta.url));
 const covered = relative => relative === '' || BUNDLE_PATHS.some(entry => relative === entry || relative.startsWith(`${entry}/`));
 
 test('the batch bundle holds every file the live fixtures import and every repository file they name', () => {

@@ -25,5 +25,14 @@ export function refuseRetiredSwitches({ env = process.env, jvmArgs = [] } = {}) 
 	}
 }
 
+// Neither setting selects a behaviour. Reject both values in explicit arms, without changing how old records
+// are parsed or treating an unrelated variable inherited from the parent shell as an arm setting.
+export function refuseRetiredArmSwitches({ env, jvmArgs }) {
+	for (const key of ['MINEAGEN_NETHER_TABLE_RECOVERY', 'MINEAGEN_REFLEX_AIR_UNDER_LEDGE']) {
+		if (Object.hasOwn(env, key)) throw new Error(`${key} does nothing in this build. Drop it from the comparison.`);
+	}
+	refuseRetiredSwitches({ env, jvmArgs });
+}
+
 // The Python and PowerShell room validators inherit JVM options from their environment.
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) refuseRetiredSwitches();
