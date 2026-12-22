@@ -239,7 +239,7 @@ test('a comparison stops playing a room once its answer is clear, and a mixed ro
 		assert.deepEqual(result.settled.map(group => [group.group, group.settled, group.copies, group.planned]), [['steady', 'same', 3, 9], ['split', 'different', 7, 9], ['mixed', null, 9, 9]]);
 		assert.equal(result.merged.new.summary.planned, 19, 'copies not played are no runs at all');
 		assert.match(result.text, /rooms that stopped early: 1 the same .* 1 different .* Played on: 1\. 8 copies not played/);
-		assert.match(result.text, /different: split \(new 7\/7 passed; old 0\/7 passed\)/);
+		assert.match(result.text, /different: split \(new 7\/7 passed, 0 deaths; old 0\/7 passed, 0 deaths\)/);
 		await assert.rejects(runBatch({ batch: {}, rooms, arms: [], pool, vms: 1, out, valid: 3, settle: true }), /does not settle/);
 	} finally { await rm(out, { recursive: true, force: true }); }
 });

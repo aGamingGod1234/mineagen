@@ -2,26 +2,27 @@
 //
 // Most practice rooms give the same result every time they are played, so the tenth copy rarely says more than the third.
 // Copies of a room (ROOM.c1, ROOM.c2, ... or ROOM-r1, ...) are read in their planned order. A room settles as
-//   same: in its first 3 valid copies every arm ended the same way, with as many deaths, and damage does not set them apart;
+//   same: in its first 3 valid copies every arm ended the same way, with as many deaths, and no arm took more damage
+//     than another in all of them;
 //   different: its first 7 valid copies split cleanly: every arm repeats itself, and at least one arm differs. An arm
 //     that passes more but dies more is no clean split. 7 against 0 of 7 stays significant after the many-room (Holm)
 //     correction of up to 85 rooms.
 // Every other room plays all its copies: one that ends both ways, one with a copy that is valid on one arm only (a build
-// that hangs now and then would lose exactly those copies), one whose deaths or damage are recorded on one arm only, and
-// one that plays several cases a run (its rows come in the order its cases finished, so copies cannot be matched).
+// that hangs now and then would lose exactly those copies), one whose deaths or damage are recorded in some places and
+// missing in others, one that plays several cases a run (its rows come in the order its cases finished, so copies cannot
+// be matched), and one with more than 10 copies, which are there to find a small effect that an early stop would miss.
 //
 // What that does to a 10-a-side comparison judged by Fisher's test at p < 0.05 (exact, coordinator/test/settle.test.mjs):
 // the chance of calling two equal arms different stays under 1.3%, and the chance of seeing a room that always passed
 // drop to half its passes goes from 62% to 59%.
 //
 // A copy still playing holds the reading back, so which copies finish first cannot choose the answer. A copy that is
-// lost or invalid on every arm counts as no copy. Copies already playing when a room settles still finish: the summary
-// names a room settled as the same whose later copies set its arms apart.
+// lost or invalid on every arm counts as no copy. Copies already playing when a room settles still finish: one that ends
+// otherwise reopens the room, which then counts as neither and plays whatever copies it still has.
 import path from 'node:path';
-import { fisher } from './benchmark-score.mjs';
 import { armResult, copyNumber, copyOrder, lineScript, repeatGroup, roomBar } from './room-batch-core.mjs';
 
-export const SAME_AFTER = 3, DIFFERENT_AFTER = 7;
+export const SAME_AFTER = 3, DIFFERENT_AFTER = 7, MOST_COPIES = 10;
 
 const sameEnd = (a, b) => a.pass === b.pass && a.deaths === b.deaths;
 /** Recorded in some places and missing in others: unknown evidence, which never settles a room. */
@@ -29,11 +30,12 @@ const patchy = values => values.some(Number.isFinite) && !values.every(Number.is
 
 /**
  * The state of one room from its copies in order. copies: [{ ARM: { pass, deaths, damage } | null }], null being an arm
- * without a valid result, deaths and damage null when unrecorded. Returns { settled: null | 'same' | 'different', copies }.
+ * without a valid result (or { several: true }, several cases), deaths and damage null when unrecorded. Returns { settled: null | 'same' | 'different', copies }.
  */
 export function judgeCopies(copies, arms) {
 	const valid = [];
 	for (const copy of copies) {
+		if (arms.some(arm => copy?.[arm]?.several)) break;
 		const missing = arms.filter(arm => !copy?.[arm]).length;
 		if (missing === arms.length) continue;
 		if (missing) break;
@@ -51,11 +53,11 @@ export function judgeCopies(copies, arms) {
 
 const passesButDies = (copy, arms) => arms.some(a => arms.some(b => copy[a].pass && !copy[b].pass && copy[a].deaths > copy[b].deaths));
 
-/** Whether one arm took more damage in every copy than another took in any. */
-function hurtMore(copies, arms) {
-	const lists = arms.map(arm => copies.map(copy => copy[arm].damage));
-	return Number.isFinite(lists[0][0]) && lists.some(a => lists.some(b => Math.min(...a) > Math.max(...b)));
-}
+/** Whether one arm took more damage than another in every copy. */
+const hurtMore = (copies, arms) => arms.some(a => arms.some(b => copies.every(copy => copy[a].damage > copy[b].damage)));
+
+/** Whether a copy goes against a settled room: valid on one arm only, or an arm ends otherwise than in its first valid copy. */
+const goesAgainst = (copy, first, arms) => arms.some(arm => copy[arm]) && arms.some(arm => !copy[arm] || !sameEnd(copy[arm], first[arm]));
 
 /**
  * Whether a batch settles its rooms one by one: a comparison (its arms play another jar, or some room gives them another
@@ -83,31 +85,41 @@ export function settleWatch({ rooms, arms, out, meta = {}, code = null, read = a
 		const found = outcome?.lost ? arms.map(() => null) : await Promise.all(arms.map(arm => read(path.join(out, 'rooms', room.room, arm), outcome.arms?.[arm] ?? {},
 			{ linePlanned: room.plannedByArm?.[arm] ?? room.planned, script: lineScript(room, arm), code, bar: roomBar(meta, room.room) })));
 		results.set(room.room, Object.fromEntries(arms.map((arm, i) => [arm, found[i]])));
-		if (group.settled) return;
-		const copies = [];
-		for (const copy of group.rooms) { if (!results.has(copy.room)) break; copies.push(results.get(copy.room)); }
-		const state = judgeCopies(copies, arms);
-		Object.assign(group, state);
-		if (state.settled) log(`room ${repeatGroup(room.room)}: ${state.settled} in its first ${state.copies} valid copies; its copies not yet started are not played`);
+		if (group.rooms.length > MOST_COPIES) return;
+		if (!group.settled) {
+			const copies = [];
+			for (const copy of group.rooms) { if (!results.has(copy.room)) break; copies.push(results.get(copy.room)); }
+			Object.assign(group, judgeCopies(copies, arms));
+			if (group.settled) log(`room ${repeatGroup(room.room)}: ${group.settled} in its first ${group.copies} valid copies; its copies not yet started are not played`);
+		}
+		if (!group.settled || group.reopened) return;
+		const home = group.rooms.map(copy => results.get(copy.room)).filter(Boolean), first = home.find(copy => arms.every(arm => copy[arm]));
+		if (!home.some(copy => goesAgainst(copy, first, arms))) return;
+		group.reopened = true;
+		log(`room ${repeatGroup(room.room)}: open again, a copy that was already playing ended otherwise`);
 	};
 	const report = outcomes => {
-		const skipped = new Set(outcomes.filter(outcome => outcome?.skipped).map(outcome => outcome.room)), lost = new Set(outcomes.filter(outcome => outcome?.lost).map(outcome => outcome.room));
-		return [...groups].map(([group, { settled, copies, rooms: all }]) => {
-			const home = all.map(room => results.get(room.room)).filter(Boolean);
-			const counts = Object.fromEntries(arms.map(arm => { const valid = home.map(copy => copy[arm]).filter(Boolean); return [arm, { pass: valid.filter(run => run.pass).length, valid: valid.length, died: valid.filter(run => run.deaths > 0).length }]; }));
-			const apart = field => arms.some(a => arms.some(b => fisher(counts[a][field], counts[a].valid - counts[a][field], counts[b][field], counts[b].valid - counts[b][field]) < 0.05));
-			return { group, settled, copies, planned: all.length, notPlayed: all.filter(room => skipped.has(room.room)).length, lost: all.filter(room => lost.has(room.room)).length,
-				counts, laterApart: settled === 'same' && (apart('pass') || apart('died')) };
+		const by = new Map(outcomes.filter(Boolean).map(outcome => [outcome.room, outcome]));
+		// A copy lost once and then not played again is lost evidence, not a copy left out.
+		const lost = room => { const outcome = by.get(room.room); return Boolean(outcome?.lost || (outcome?.skipped && outcome.attempts > 0)); };
+		return [...groups].map(([group, { settled, reopened = false, copies, rooms: all }]) => {
+			const home = all.map(room => results.get(room.room)).filter(Boolean), several = home.some(copy => arms.some(arm => copy[arm]?.several));
+			const counts = several ? null : Object.fromEntries(arms.map(arm => {
+				const valid = home.map(copy => copy[arm]).filter(Boolean);
+				return [arm, { pass: valid.filter(run => run.pass).length, valid: valid.length, deaths: valid.length && valid.every(run => run.deaths !== null) ? valid.reduce((total, run) => total + run.deaths, 0) : null }];
+			}));
+			return { group, settled: reopened ? null : settled, reopened, copies, planned: all.length, notPlayed: all.filter(room => by.get(room.room)?.skipped && !lost(room)).length, lost: all.filter(lost).length, counts };
 		});
 	};
-	return { update, done: room => Boolean(groups.get(repeatGroup(room.room))?.settled), report };
+	return { update, done: room => { const group = groups.get(repeatGroup(room.room)); return Boolean(group?.settled && !group.reopened); }, report };
 }
 
-/** The summary lines: how many rooms settled, the rooms that differ by name, and the copies not played. */
+/** The summary lines: how many rooms settled, the rooms that differ or opened again by name, and the copies not played. */
 export function settleText(report) {
-	const is = settled => report.filter(group => group.settled === settled), open = is(null), short = open.filter(group => group.lost), apart = report.filter(group => group.laterApart);
-	const counts = group => Object.entries(group.counts).map(([arm, { pass, valid, died }]) => `${arm} ${pass}/${valid} passed${died ? `, died in ${died}` : ''}`).join('; ');
-	return [`rooms that stopped early: ${is('same').length} the same on every arm after ${SAME_AFTER} valid copies or more, ${is('different').length} different after ${DIFFERENT_AFTER} or more. Played on: ${open.length}${short.length ? `, ${short.length} of them with copies lost` : ''}. ${report.reduce((total, group) => total + group.notPlayed, 0)} copies not played (--play-all plays them)`,
+	const is = settled => report.filter(group => group.settled === settled), open = is(null), short = open.filter(group => group.lost).length;
+	const unread = is('same').filter(group => Object.values(group.counts).some(({ deaths }) => deaths === null)).length;
+	const counts = group => Object.entries(group.counts).map(([arm, { pass, valid, deaths }]) => `${arm} ${pass}/${valid} passed, ${deaths ?? 'unknown'} deaths`).join('; ');
+	return [`rooms that stopped early: ${is('same').length} the same on every arm after ${SAME_AFTER} valid copies or more${unread ? ` (${unread} of them record no deaths)` : ''}, ${is('different').length} different after ${DIFFERENT_AFTER} or more. Played on: ${open.length}${short ? `, ${short} of them with copies lost` : ''}. ${report.reduce((total, group) => total + group.notPlayed, 0)} copies not played (--play-all plays them)`,
 		...is('different').map(group => `  different: ${group.group} (${counts(group)})`),
-		...apart.map(group => `  NOT THE SAME AFTER ALL: ${group.group} (${counts(group)}): its first ${group.copies} valid copies agreed, and copies already playing set its arms apart`)].join('\n');
+		...report.filter(group => group.reopened).map(group => `  NOT SETTLED AFTER ALL: ${group.group} (${counts(group)}${group.notPlayed ? `; ${group.notPlayed} copies not played` : ''}): its first ${group.copies} valid copies agreed, and a copy already playing ended otherwise`)].join('\n');
 }

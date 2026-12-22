@@ -1,12 +1,16 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
 import { armResult, runQueue } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { judgeCopies, settlesRooms, settleText, settleWatch } from '../../scripts/quality/lib/settle.mjs';
 import { fisher } from '../../scripts/quality/lib/benchmark-score.mjs';
 
+const repo = fileURLToPath(new URL('../..', import.meta.url));
 const ARMS = ['new', 'old'];
 const end = (pass, { deaths = 0, damage = 0 } = {}) => ({ pass, deaths, damage });
 const copy = (a, b, damageA = 0, damageB = 0) => ({ new: end(a, { damage: damageA }), old: end(b, { damage: damageB }) });
@@ -36,6 +40,7 @@ test('a room never settles as the same or as better while one arm dies more', ()
 
 test('rooms that end the same way play on while one arm takes more damage in every copy', () => {
 	assert.equal(judgeCopies([copy(true, true, 9, 0), copy(true, true, 8, 2), copy(true, true, 7, 1)], ARMS).settled, null);
+	assert.equal(judgeCopies([copy(true, true, 9, 8), copy(true, true, 5, 4), copy(true, true, 2, 1)], ARMS).settled, null, 'read copy by copy');
 	assert.deepEqual(judgeCopies([copy(true, true, 9, 0), copy(true, true, 8, 2), copy(true, true, 7, 1), copy(true, true, 0, 3)], ARMS), { settled: 'same', copies: 4 });
 	assert.equal(judgeCopies(times(9, copy(true, true, null, 4)), ARMS).settled, null, 'damage lost on one arm is unknown, not equal');
 	assert.equal(judgeCopies([copy(true, true, null, null), ...times(8, copy(true, true, 1, 1))], ARMS).settled, null, 'damage lost in one copy');
@@ -49,6 +54,8 @@ test('a copy invalid on every arm counts as none, and one valid on a single arm 
 	assert.deepEqual(judgeCopies([copy(true, true), none, copy(true, true), copy(true, true)], ARMS), { settled: 'same', copies: 3 });
 	assert.equal(judgeCopies([copy(true, true), oneSided, ...times(8, copy(true, true))], ARMS).settled, null);
 	assert.equal(judgeCopies([...times(3, copy(true, true)), oneSided], ARMS).settled, 'same', 'already settled before it');
+	const several = { new: { several: true }, old: { several: true } };
+	assert.equal(judgeCopies(times(10, several), ARMS).settled, null, 'several cases a run cannot be matched');
 });
 
 test('the rule keeps a 10-a-side Fisher comparison\'s chance of a wrong or missed difference', () => {
@@ -88,22 +95,49 @@ test('copies are read in planned order, an invalid copy counts as none, and a se
 	await watch.update(all[0], { arms: {} });
 	assert.equal(watch.done(all[4]), true);
 	assert.equal(watch.done(all[5]), false);
-	const [a] = watch.report([{ room: 'a.c5', skipped: true }]), four = { pass: 3, valid: 3, died: 0 };
-	assert.deepEqual(a, { group: 'a', settled: 'same', copies: 3, planned: 5, notPlayed: 1, lost: 0, counts: { new: four, old: four }, laterApart: false });
+	const [a] = watch.report([{ room: 'a.c5', skipped: true }]), three = { pass: 3, valid: 3, deaths: 0 };
+	assert.deepEqual(a, { group: 'a', settled: 'same', reopened: false, copies: 3, planned: 5, notPlayed: 1, lost: 0, counts: { new: three, old: three } });
 });
 
-test('the summary names the rooms that differ, the copies lost, and a room its later copies set apart', async () => {
-	const names = ['split', 'turned', 'gone'].flatMap(name => [1, 2, 3, 4, 5, 6, 7, 8].map(n => `${name}.c${n}`)), all = rooms(names);
-	const ends = { split: (n, arm) => end(arm === 'new', { deaths: arm === 'new' ? 0 : 1 }), turned: (n, arm) => end(n <= 3 || arm === 'new'), gone: () => end(true) };
+/** Plays ends[room name](copy number, arm) for `copies` copies of each room, in order; outcomes come from `outcome`. */
+async function watched(ends, copies, outcome = room => ({ room, arms: {} })) {
+	const all = rooms(Object.keys(ends).flatMap(name => Array.from({ length: copies }, (_, i) => `${name}.c${i + 1}`))), outcomes = all.map(room => outcome(room.room));
 	const watch = settleWatch({ rooms: all, arms: ARMS, out: 'x', read: async dir => { const [name, n] = path.basename(path.dirname(dir)).split('.c'); return ends[name](Number(n), path.basename(dir)); } });
-	const outcomes = names.map(room => room === 'split.c8' ? { room, skipped: true } : room.startsWith('gone.') && room !== 'gone.c1' ? { room, lost: true } : { room, arms: {} });
-	for (const [i, outcome] of outcomes.entries()) if (!outcome.skipped) await watch.update(all[i], outcome);
-	const report = watch.report(outcomes);
-	assert.deepEqual(report.map(group => [group.group, group.settled, group.lost, group.laterApart]), [['split', 'different', 0, false], ['turned', 'same', 0, true], ['gone', null, 7, false]]);
+	for (const [i, item] of outcomes.entries()) if (!item.skipped) await watch.update(all[i], item);
+	return { watch, all, report: watch.report(outcomes) };
+}
+
+test('a copy already playing that ends otherwise opens a settled room again, whichever way it settled', async () => {
+	const isNew = arm => arm === 'new';
+	const { watch, all, report } = await watched({
+		dies: (n, arm) => end(true, { deaths: n > 9 && isNew(arm) ? 1 : 0 }),
+		fails: (n, arm) => end(n < 10 || !isNew(arm)),
+		hangs: (n, arm) => n > 3 && isNew(arm) ? null : end(true),
+		reversed: (n, arm) => end(isNew(arm) === n < 8),
+		steady: () => end(true),
+	}, 10);
+	assert.deepEqual(report.map(group => [group.group, group.settled, group.reopened]), [['dies', null, true], ['fails', null, true], ['hangs', null, true], ['reversed', null, true], ['steady', 'same', false]]);
+	assert.equal(watch.done(all[0]), false, 'copies it still has are played');
 	const text = settleText(report);
-	assert.match(text, /1 the same on every arm after 3 .* 1 different after 7 .* Played on: 1, 1 of them with copies lost\. 1 copies not played/);
-	assert.match(text, /different: split \(new 7\/7 passed; old 0\/7 passed, died in 7\)/);
-	assert.match(text, /NOT THE SAME AFTER ALL: turned \(new 8\/8 passed; old 3\/8 passed\)/);
+	assert.match(text, /1 the same on every arm after 3 .* 0 different after 7 .* Played on: 4\./);
+	assert.match(text, /NOT SETTLED AFTER ALL: dies \(new 10\/10 passed, 1 deaths; old 10\/10 passed, 0 deaths\)/);
+	assert.match(text, /NOT SETTLED AFTER ALL: hangs \(new 3\/3 passed, 0 deaths; old 10\/10 passed, 0 deaths\)/);
+});
+
+test('the summary names the rooms that differ, and counts lost copies and deaths nobody recorded', async () => {
+	const { report } = await watched({ split: (n, arm) => end(arm === 'new', { deaths: arm === 'new' ? 0 : 1 }), gone: () => end(true), unread: () => end(true, { deaths: null }), cases: () => ({ several: true }) }, 8,
+		room => room === 'split.c8' ? { room, skipped: true, attempts: 0 } : room === 'unread.c8' ? { room, skipped: true, attempts: 1 } : room.startsWith('gone.') && room !== 'gone.c1' ? { room, lost: true } : { room, arms: {} });
+	assert.deepEqual(report.map(group => [group.group, group.settled, group.notPlayed, group.lost]), [['split', 'different', 1, 0], ['gone', null, 0, 7], ['unread', 'same', 0, 1], ['cases', null, 0, 0]]);
+	assert.equal(report[2].counts.new.deaths, null, 'unknown, never 0');
+	assert.equal(report[3].counts, null, 'its cases are counted in its rows');
+	const text = settleText(report);
+	assert.match(text, /1 the same on every arm after 3 .* \(1 of them record no deaths\), 1 different after 7 .* Played on: 2, 1 of them with copies lost\. 1 copies not played/);
+	assert.match(text, /different: split \(new 7\/7 passed, 0 deaths; old 0\/7 passed, 7 deaths\)/);
+});
+
+test('a room with more than ten copies looks for a small effect and plays them all', async () => {
+	assert.equal((await watched({ a: () => end(true) }, 10)).report[0].settled, 'same');
+	assert.equal((await watched({ a: () => end(true) }, 11)).report[0].settled, null);
 });
 
 test('the queue skips a settled room\'s other copies and still plays the rest', async () => {
@@ -125,8 +159,8 @@ test('an arm\'s result is read from its rows, and an incomplete or unjudged arm 
 		};
 		assert.deepEqual(await arm('ok', [{ pass: true, deaths: 0, damageTaken: 3 }]), { pass: true, deaths: 0, damage: 3 });
 		assert.deepEqual(await arm('unrecorded', [{ pass: false }]), { pass: false, deaths: null, damage: null });
-		assert.equal(await arm('several', [{ pass: true }, { pass: true }]), null, 'the rows of several cases come in the order they finished');
-		assert.equal(await arm('short', [{ pass: true }], 2), null);
+		assert.deepEqual(await arm('several', [{ pass: true }, { pass: true }]), { several: true }, 'the rows of several cases come in the order they finished');
+		assert.deepEqual(await arm('short', [{ pass: true }], 2), { several: true });
 		assert.equal(await arm('unset', [{}]), null);
 		assert.equal(await armResult(path.join(dir, 'ok'), { timedOut: true }), null);
 	} finally { await rm(dir, { recursive: true, force: true }); }
@@ -141,4 +175,23 @@ test('only a comparison that nothing else governs settles its rooms', () => {
 	assert.equal(settlesRooms({ ...batch, jars: ['j', 'j'] }), false, 'equal arms are repeats');
 	assert.equal(settlesRooms({ ...batch, jars: ['j'] }), false, 'one arm');
 	for (const governed of [{ card: {} }, { valid: 10 }, { playAll: true }, { player: 'model' }]) assert.equal(settlesRooms({ ...batch, ...governed }), false, JSON.stringify(governed));
+});
+
+test('room-batch.mjs stops clear rooms early in a comparison by default, and the benchmark never does', async t => {
+	const dir = await mkdtemp(path.join(os.tmpdir(), 'settle-dry-'));
+	t.after(() => rm(dir, { recursive: true, force: true }));
+	const file = async (name, text) => { await writeFile(path.join(dir, name), text); return path.join(dir, name); };
+	const one = await file('one.jar', '1'), two = await file('two.jar', '2');
+	const commands = await file('rooms.txt', ['a', 'b'].flatMap(name => [1, 2].map(n => `@${name}.c${n} BUILD_ONLY=${name} node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive`)).join('\n'));
+	const run = async (script, args) => (await promisify(execFile)(process.execPath, [path.join(repo, 'scripts/quality', script), ...args, '--dry-run'], { cwd: repo })).stdout;
+	const batch = (jar, ...more) => run('room-batch.mjs', ['--commands', commands, '--arm', `new=${one}`, '--arm', `old=${jar}`, '--out', path.join(dir, 'out'), '--snapshot', 's', ...more]);
+	const order = text => [...text.matchAll(/^ {2}(\S+) \[new\]/gm)].map(match => match[1]);
+	const early = await batch(two);
+	assert.match(early, /a room stops once its answer is clear/);
+	assert.deepEqual(order(early), ['a.c1', 'b.c1', 'a.c2', 'b.c2']);
+	for (const text of [await batch(two, '--play-all'), await batch(one)]) {
+		assert.doesNotMatch(text, /stops once its answer is clear/);
+		assert.deepEqual(order(text), ['a.c1', 'a.c2', 'b.c1', 'b.c2']);
+	}
+	assert.match(await readFile(path.join(repo, 'scripts/quality/benchmark.mjs'), 'utf8'), /'--play-all'/);
 });

@@ -495,8 +495,8 @@ export async function armValidRuns(dir, run = {}, { linePlanned = 1, script = nu
 }
 
 /**
- * How one arm of a fetched room ended: { pass, deaths, damage }, or null when it has no PASS or FAIL or plays several
- * cases (their rows come in the order they finished). deaths and damage are null when unrecorded.
+ * How one arm of a fetched room ended: { pass, deaths, damage }, or null when it has no PASS or FAIL. An arm that plays
+ * several cases gives { several: true }: their rows come in the order they finished. deaths and damage are null when unrecorded.
  */
 export async function armResult(dir, run = {}, { linePlanned = 1, script = null, code = null, bar = null } = {}) {
 	if (run.timedOut || run.signal || run.error) return null;
@@ -505,6 +505,7 @@ export async function armResult(dir, run = {}, { linePlanned = 1, script = null,
 		const { verdict, deaths, damage } = await judgeExitRun(dir, { run, meta: bar });
 		return ['PASS', 'FAIL'].includes(verdict) ? { pass: verdict === 'PASS', deaths: known(deaths), damage: known(damage) } : null;
 	}
+	if (found.summary?.planned > 1) return { several: true };
 	const row = found.rows[0];
 	if (found.problem || found.summary?.planned !== 1 || found.rows.length !== 1 || !row || typeof row !== 'object') return null;
 	const { verdict } = roomVerdict(row);

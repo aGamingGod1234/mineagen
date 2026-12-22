@@ -2,4 +2,4 @@
 
 - **Problem:** Every comparison of two versions of the bot replayed each practice room ten times, although most rooms end the same way every time.
 - **Solution:** The batch stops a room after three identical results on both sides or seven clean opposite ones, and keeps playing the rooms that go both ways or where one side dies more.
-- **Result:** Half the plays (2,605 to 1,318) and 37% less machine time for the same answers (measured by replaying 326 past rooms; not yet timed on a new batch). The worst-case chance of a false alarm stays at 1.3% (calculated exactly).
+- **Result:** About half the plays (2,566 to 1,340) and 36% less machine time for the same answers (measured by replaying 324 past rooms, one copy at a time; not yet timed on a new batch). The worst-case chance of a false alarm stays at 1.3% (calculated exactly).
