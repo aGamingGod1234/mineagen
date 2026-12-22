@@ -70,7 +70,6 @@ try {
 	$developmentOnly = @(
 		'src/benchmark/',
 		'src/headless-matrix.mjs',
-		'src/headless-rcon.mjs',
 		'src/headless-world.mjs',
 		'src/headless-world-spawn.mjs',
 		'config/headless-provider-matrix.json'
