@@ -102,7 +102,6 @@ export class ReplayPlanner {
 		return { registry, complete: Promise.resolve({ registry, providers: { valid: registry.records, invalid: [], catalog: { models: [] } } }) };
 	}
 	async reconcile(records) { return this.beginReconcile(records).complete; }
-	async requestPlan() { throw new DecisionEvalRenderError('RENDER_UNSUPPORTED', 'decision-eval renders native tool agents only'); }
 	requestGoalSpec() { return new Promise(() => {}); }
 	cancelGoalSpec() { return true; }
 	async interrupt() {}

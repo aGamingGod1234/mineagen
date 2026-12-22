@@ -5,11 +5,8 @@ import { AgentRegistry, DynamicAgentState } from '../../src/agent-registry.mjs';
 import { createDynamicCoordinator as createProductionCoordinator } from '../../src/dynamic-main.mjs';
 import { PlanningScheduler } from '../../src/planning-scheduler.mjs';
 import { goalSpecFingerprint } from '../../src/goal-spec.mjs';
-import { withCompletionContract } from './completion-contract.mjs';
 
 const testPollTimeout = globalThis.setTimeout;
-
-const SOURCE = 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1); await player.wait(2);';
 
 function createDynamicCoordinator(config, dependencies = {}) {
 	return createProductionCoordinator(config, { memoryDirectory: null, ...dependencies });
@@ -169,6 +166,13 @@ async function resolveNativeSteerInput(request) {
 	return input;
 }
 
+/** A native turn that calls one body tool and stays open until its result, like a model playing. */
+async function bodyTurn(request, actionType = 'wait', args = { durationMs: 1 }) {
+	await request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision, turnId: 'body-turn', callId: `call-${request.goalRevision}-${actionType}`,
+		tool: { kind: 'action', actionType, arguments: args } });
+	return { status: 'completed', toolCalls: 1 };
+}
+
 class RecordingGoalSupervisor {
 	activations = [];
 	terminations = [];
@@ -284,12 +288,12 @@ async function start(dependencies = {}) {
 	return { bridge, registry, planner, scheduler, coordinator };
 }
 
-function realPlannerProvider(decide) {
+function realPlannerProvider(act) {
 	const provider = new FakeProvider();
 	provider.reconcile = async (records) => ({ valid: records, invalid: [], catalog: { models: [] } });
 	provider.createAgent = async (record) => ({
 		setGoalRevision: async () => {},
-		decide: async (input, options) => withCompletionContract(await decide(input, options, record), options?.goalRevision ?? record.goalRevision),
+		act: (input, options) => act(input, options, record),
 	});
 	provider.removeAgent = async () => {};
 	return provider;
@@ -309,7 +313,7 @@ class NativeLifecycleClock {
 	dependencies() { return { goalClock: () => this.now, goalSchedule: this.schedule, cancelGoalSchedule: this.cancel, goalStuckSchedule: this.schedule, cancelGoalStuckSchedule: this.cancel }; }
 }
 
-export { testPollTimeout, SOURCE, createDynamicCoordinator, FakeBridge, DeferredCompletionBridge, GatedActionCancelBridge, GatedAgentReadyBridge, ThrowingPlanningRegistry, FakeProvider, FakePlanner, RecordingGoalSupervisor, record, factToWireObservation, DEATH, pickProfile, immutableGoalSpec, eventually, ManualTimerQueue, start, realPlannerProvider, NativeLifecycleClock, resolveNativeSteerInput };
+export { testPollTimeout, bodyTurn, createDynamicCoordinator, FakeBridge, DeferredCompletionBridge, GatedActionCancelBridge, GatedAgentReadyBridge, ThrowingPlanningRegistry, FakeProvider, FakePlanner, RecordingGoalSupervisor, record, factToWireObservation, DEATH, pickProfile, immutableGoalSpec, eventually, ManualTimerQueue, start, realPlannerProvider, NativeLifecycleClock, resolveNativeSteerInput };
 
 /** A real coordinator/provider turn held open after installing a guard, with no body program yet running. */
 export async function guardThinkingFixture(source) {
@@ -330,7 +334,7 @@ export async function guardThinkingFixture(source) {
 		return { status: 'completed', toolCalls: 1 };
 	};
 	const run = await start({ registry, planner, goalSchedule: timers.schedule, cancelGoalSchedule: timers.cancel,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Travel safely.' } });
 	const raw = factToWireObservation({ player: { health: 20 } }, 1, 1, false, 1000);
 	run.bridge.emit('observation', { agentId: 'agent-a', payload: raw });

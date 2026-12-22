@@ -5,14 +5,11 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { AgentRegistry, DynamicAgentState } from '../src/agent-registry.mjs';
-import { AgentPlanner } from '../src/agent-planner.mjs';
-import { ControlLatencyRegistry } from '../src/control-latency-registry.mjs';
 import { normalizeDynamicConfig, resolveDynamicCliRuntime, startVoiceWorker } from '../src/dynamic-main.mjs';
 import { PlanningScheduler } from '../src/planning-scheduler.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 import { ModelNotebook } from '../src/model-notebook.mjs';
-import { completionContract, withCompletionContract } from './fixtures/completion-contract.mjs';
-import { SOURCE, createDynamicCoordinator, FakeBridge, FakeProvider, FakePlanner, RecordingGoalSupervisor, record, DEATH, immutableGoalSpec, eventually, start, realPlannerProvider, resolveNativeSteerInput } from './fixtures/dynamic-main-fixture.mjs';
+import { createDynamicCoordinator, FakeBridge, FakeProvider, FakePlanner, RecordingGoalSupervisor, record, DEATH, immutableGoalSpec, eventually, start, resolveNativeSteerInput } from './fixtures/dynamic-main-fixture.mjs';
 
 test('acknowledges and idempotently replays one composite conversation wake', async () => {
 	const run = await start();
@@ -67,7 +64,7 @@ test('a direct new task wakes the native agent from an active goal and retires t
 		return { status: 'completed', toolCalls: 1 };
 	};
 	const run = await start({ registry, planner, config: {
-		bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' },
+		bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {},
 	} });
 	const errors = [];
 	run.coordinator.on('runtimeError', error => errors.push(error));
@@ -149,106 +146,6 @@ test('ignores a stale conversation wake without emitting a runtime error', async
 	} finally { await run.coordinator.stop(); }
 });
 
-test('real protocol-v2 observations adapt before ArenaScript facts normalization', async () => {
-	const run = await start();
-	const runtimeErrors = [];
-	run.coordinator.on('runtimeError', (error) => runtimeErrors.push(error));
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Inspect the nearby drop.' } });
-		const wireObservation = validateProtocolV2Payload('observation', {
-			goalRevision: 1,
-			observedAtEpochMs: 10,
-			ready: true,
-			status: 'ready',
-			eventSequence: 1,
-			attention: false,
-			changedFacts: [],
-			position: { x: 0, y: 64, z: 0 },
-			velocity: { x: 0, y: 0, z: 0 },
-			view: { yaw: 0, pitch: 0 },
-			player: {
-				health: 20, maxHealth: 20, armor: 0, foodLevel: 20, saturation: 5,
-				gameMode: 'survival', onGround: true, inWater: false, onFire: false,
-				air: 300, maxAir: 300, suffocating: false, fallDistance: 0, effects: [],
-			},
-			inventory: { items: [], selectedItem: 'minecraft:air' },
-			entities: [{
-				uuid: '00000000-0000-0000-0000-000000000001', type: 'minecraft:item', name: 'Oak Log',
-				distance: 2, position: { x: 2, y: 64, z: 0 }, itemId: 'minecraft:oak_log', count: 1,
-			}],
-			blocks: [{ x: 4, y: 64, z: 0, blockId: 'minecraft:oak_log', placeableFaces: ['up'] }],
-			nearbyContainers: [],
-			world: { dimension: 'minecraft:overworld', gameTime: 1, dayTime: 1, raining: false, thundering: false },
-			currentAction: { active: false },
-			lastResult: { present: false },
-		});
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: wireObservation });
-		await eventually(() => runtimeErrors.length > 0 || run.bridge.sent.some((message) => message.type === 'action_command'));
-		assert.deepEqual(runtimeErrors, [], `wire observation must be adapted before facts normalization: ${runtimeErrors[0]?.message ?? 'unknown error'}`);
-		assert.equal(run.bridge.sent.some((message) => message.type === 'action_command'), true);
-	} finally { await run.coordinator.stop(); }
-});
-
-test('records program authority and typed command diagnostics for the selected model', async () => {
-	const rows = [];
-	const diagnostics = [];
-	const run = await start({ traceWriter: {
-		write: async (event, fields) => rows.push({ event, ...fields }),
-		writeDiagnostic: async (event, fields) => diagnostics.push({ event, ...fields }),
-	} });
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => rows.some((row) => row.event === 'program_compiled'));
-		await eventually(() => run.bridge.sent.some((message) => message.type === 'action_command'));
-		const command = run.bridge.sent.find((message) => message.type === 'action_command');
-		assert.ok(command);
-		const step = rows.find((row) => row.event === 'program_step');
-		assert.equal(step.provider, 'codex');
-		assert.equal(step.model, 'gpt-5.6-sol');
-		assert.equal(step.reasoningEffort, 'high');
-		assert.equal(step.serviceTier, 'priority');
-		assert.equal(step.goalRevision, 1);
-		assert.equal(step.programId, command.payload.provenance.programId);
-		assert.equal(step.sourceStepId, command.payload.provenance.sourceStepId);
-		assert.equal(step.result, null);
-		run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: command.payload.actionId, state: 'FAILED', reasonCode: 'PATH_BLOCKED', eventSequence: 2 } });
-		await eventually(() => rows.some((row) => row.event === 'program_step' && row.result?.reasonCode === 'PATH_BLOCKED'));
-		assert.equal(diagnostics.some((row) => row.event === 'program_compiled'), true);
-	} finally { await run.coordinator.stop(); }
-});
-
-test('injects coordinator latency telemetry into program reaction timing', async () => {
-	let now = 10;
-	let publishStatus = null;
-	const latencyRegistry = new ControlLatencyRegistry();
-	const run = await start({
-		latencyRegistry, controlNow: () => now++, epochNow: () => 100,
-		setStatusInterval: (callback) => { publishStatus = callback; return 1; }, clearStatusInterval: () => {},
-	});
-	try {
-		run.planner.requestPlan = async (request) => {
-			run.planner.requests.push(request);
-			// Damage independently wakes the model even when the health watcher
-			// rises. Preserve the authored reaction while acknowledging that wake.
-			if (run.planner.requests.length > 1) return { summary: 'Continue the health reaction.', directive: 'continue' };
-			return withCompletionContract({ summary: 'Watch health.', directive: 'replace', source: 'program.onUnhandledAttention("continue_and_notify"); program.watch(() => player.state().health < 20, { mode: "boundary" }, async () => { await player.wait(9); }); await player.wait(1);' }, request.goalRevision);
-		};
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, observedAtEpochMs: 10, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.bridge.sent.some((message) => message.type === 'action_command'));
-		const first = run.bridge.sent.find((message) => message.type === 'action_command');
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, observedAtEpochMs: 11, eventSequence: 2, attention: false, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		assert.equal(latencyRegistry.snapshot().some((entry) => entry.operation === 'event_receipt_to_branch'), false, 'heartbeats never create reaction timing');
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, observedAtEpochMs: 12, eventSequence: 3, attention: true, observation: { player: { x: 0, y: 64, z: 0, health: 19 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: first.payload.actionId, state: 'SUCCEEDED', reasonCode: 'DONE', eventSequence: 4 } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, observedAtEpochMs: 13, eventSequence: 4, attention: false, observation: { player: { x: 0, y: 64, z: 0, health: 19 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => latencyRegistry.snapshot().some((entry) => entry.operation === 'event_receipt_to_branch'));
-		publishStatus();
-		await eventually(() => run.bridge.sent.some((message) => message.type === 'coordinator_status' && message.payload.latencies.some((entry) => entry.operation === 'event_receipt_to_branch')));
-	} finally { await run.coordinator.stop(); }
-});
-
 test('publishes exact profile and recovery identity in extended coordinator status', async () => {
 	let publishStatus = null;
 	const provider = new FakeProvider();
@@ -301,8 +198,9 @@ test('runtime generation environment is optional and never a startup validation 
 	assert.equal(resolveDynamicCliRuntime({ ARENA_AGENT_COORDINATOR_RUNTIME_GENERATION: 'invalid' }).runtimeGeneration, null);
 });
 
-test('steering and death dispose programs so stale action results are rejected', async () => {
+test('steering cancels the running action, and death interrupts the turn', async () => {
 	const run = await start();
+	run.planner.requestNativeTurn = bodyTurn;
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
 		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
@@ -335,33 +233,6 @@ test('reconciliation skips death planning when the dead agent has no current goa
 		await reconciled;
 		assert.equal(planner.requests.length, 0, 'there is no goal for a selected-model death turn to resume');
 	} finally { await coordinator.stop(); }
-});
-
-test('urgent observation preempts an active ordinary provider turn and installs only the replacement', async () => {
-	let attempts = 0;
-	const provider = realPlannerProvider(async (input, options) => {
-		attempts += 1;
-		if (attempts === 1) {
-			return new Promise((_resolve, reject) => options.signal.addEventListener('abort', () => reject(options.signal.reason), { once: true }));
-		}
-		assert.match(input, /damage|health/i);
-		return { summary: 'Respond to damage.', directive: 'replace', source: SOURCE };
-	});
-	const registry = new AgentRegistry();
-	const scheduler = new PlanningScheduler({ maxConcurrent: 1, maxPending: 1 });
-	const planner = new AgentPlanner({ registry, scheduler, codexService: provider });
-	const run = await start({ registry, scheduler, planner, codexService: provider });
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Respond.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: [] } } } });
-		await eventually(() => attempts === 1 && scheduler.activeAgentIds.includes('agent-a'));
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 2, attention: true, changedFacts: ['player.health'], observation: { player: { x: 0, y: 64, z: 0, health: 18 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: [] } } } });
-		await eventually(() => attempts === 2 && run.bridge.sent.some((message) => message.type === 'action_command'));
-		assert.equal(run.bridge.sent.filter((message) => message.type === 'action_command').length, 1);
-		assert.equal(run.bridge.sent.some((message) => message.type === 'agent_error'), false);
-	} finally {
-		await run.coordinator.stop();
-	}
 });
 
 test('terminal replay preserves three distinct durable receipts and shares exact duplicate reconciliation', async (t) => {
@@ -573,10 +444,10 @@ test('dead-agent recovery does not delay readiness for later reconciled agents',
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
 	let releaseDeathPlan;
-	planner.requestPlan = async (request) => {
+	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		await new Promise((resolve) => { releaseDeathPlan = resolve; });
-		return withCompletionContract({ summary: 'Respawn.', directive: 'replace', source: 'program.onUnhandledAttention("continue_and_notify"); await player.respawn();' }, request.goalRevision);
+		return bodyTurn(request, 'respawn', {});
 	};
 	const coordinator = createDynamicCoordinator(
 		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
@@ -604,10 +475,7 @@ test('reconciliation reissues one dead-state turn to the selected session and pr
 	const bridge = new FakeBridge();
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
-	planner.requestPlan = async (request) => {
-		planner.requests.push(request);
-		return withCompletionContract({ summary: 'Respawn.', directive: 'replace', source: 'program.onUnhandledAttention("continue_and_notify"); await player.respawn();' }, request.goalRevision);
-	};
+	planner.requestNativeTurn = (request) => { planner.requests.push(request); return bodyTurn(request, 'respawn', {}); };
 	const coordinator = createDynamicCoordinator(
 		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
 		{ bridge, registry, planner, codexService: new FakeProvider() },
@@ -634,14 +502,11 @@ test('reconciliation reissues one dead-state turn to the selected session and pr
 	} finally { await coordinator.stop(); }
 });
 
-test('disconnect fences the old dead respawn result before reconnect installs a new program', async () => {
+test('disconnect fences the old dead respawn result before reconnect sends a new one', async () => {
 	const bridge = new FakeBridge();
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
-	planner.requestPlan = async (request) => {
-		planner.requests.push(request);
-		return withCompletionContract({ summary: 'Respawn.', directive: 'replace', source: 'program.onUnhandledAttention("continue_and_notify"); await player.respawn();' }, request.goalRevision);
-	};
+	planner.requestNativeTurn = (request) => { planner.requests.push(request); return bodyTurn(request, 'respawn', {}); };
 	const errors = [];
 	const coordinator = createDynamicCoordinator(
 		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
@@ -669,14 +534,12 @@ test('disconnect fences the old dead respawn result before reconnect installs a 
 	} finally { await coordinator.stop(); }
 });
 
-test('death suspends the active program and asks the same selected model for a coordinate-free respawn program', async () => {
+test('death ends the active turn and asks the same selected model for a coordinate-free respawn', async () => {
 	const run = await start();
 	try {
-		run.planner.requestPlan = async (request) => {
+		run.planner.requestNativeTurn = (request) => {
 			run.planner.requests.push(request);
-			return request.input.includes('fell from a high place')
-				? withCompletionContract({ summary: 'Respawn.', directive: 'replace', source: 'program.onUnhandledAttention("continue_and_notify"); await player.respawn();' }, request.goalRevision)
-				: withCompletionContract({ summary: 'Wait.', directive: 'replace', source: SOURCE }, request.goalRevision);
+			return request.input.includes('fell from a high place') ? bodyTurn(request, 'respawn', {}) : bodyTurn(request);
 		};
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: {
 			operation: 'start', goalRevision: 1, goal: 'Wait.', updatedAtEpochMs: 1,
@@ -705,7 +568,7 @@ test('death suspends the active program and asks the same selected model for a c
 			goalRevision: 1, actionId: stale.payload.actionId, state: 'SUCCEEDED', reasonCode: 'DONE', eventSequence: 2,
 		} });
 		await new Promise((resolve) => setImmediate(resolve));
-		assert.equal(run.registry.get('agent-a')?.state, DynamicAgentState.DEAD, 'stale pre-death action cannot resume the suspended program');
+		assert.equal(run.registry.get('agent-a')?.state, DynamicAgentState.DEAD, 'stale pre-death action cannot resume the ended turn');
 	} finally { await run.coordinator.stop(); }
 });
 
@@ -714,11 +577,9 @@ test('respawn success is consumed before lifecycle control without a stale-resul
 	const errors = [];
 	run.coordinator.on('runtimeError', (error) => errors.push(error));
 	try {
-		run.planner.requestPlan = async (request) => {
+		run.planner.requestNativeTurn = (request) => {
 			run.planner.requests.push(request);
-			return request.input.includes('player_death')
-				? withCompletionContract({ summary: 'Respawn.', directive: 'replace', source: 'program.onUnhandledAttention("continue_and_notify"); await player.respawn();' }, request.goalRevision)
-				: withCompletionContract({ summary: 'Wait.', directive: 'replace', source: SOURCE }, request.goalRevision);
+			return request.input.includes('player_death') ? bodyTurn(request, 'respawn', {}) : bodyTurn(request);
 		};
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.', updatedAtEpochMs: 1 } });
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'dead', goalRevision: 1, updatedAtEpochMs: 2, death: DEATH } });
@@ -740,11 +601,9 @@ test('resumeGoal respawn re-arms the fenced goal and plans from the next fresh o
 	const errors = [];
 	run.coordinator.on('runtimeError', (error) => errors.push(error));
 	try {
-		run.planner.requestPlan = async (request) => {
+		run.planner.requestNativeTurn = (request) => {
 			run.planner.requests.push(request);
-			return request.input.includes('player_death')
-				? withCompletionContract({ summary: 'Respawn.', directive: 'replace', source: 'program.onUnhandledAttention("continue_and_notify"); await player.respawn();' }, request.goalRevision)
-				: withCompletionContract({ summary: 'Continue.', directive: 'replace', source: SOURCE }, request.goalRevision);
+			return request.input.includes('player_death') ? bodyTurn(request, 'respawn', {}) : bodyTurn(request);
 		};
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.', updatedAtEpochMs: 1 } });
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'dead', goalRevision: 1, updatedAtEpochMs: 2, death: DEATH } });
@@ -773,6 +632,7 @@ test('resumeGoal respawn re-arms the fenced goal and plans from the next fresh o
 
 test('throwing telemetry clocks cannot block action results or disconnect cleanup', async () => {
 	const run = await start({ controlNow: () => { throw new Error('clock unavailable'); } });
+	run.planner.requestNativeTurn = bodyTurn;
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
 		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
@@ -792,7 +652,7 @@ test('throwing quiet-provider retry clocks leave the next observation eligible',
 	const runtimeErrors = [];
 	run.coordinator.on('runtimeError', (error) => runtimeErrors.push(error));
 	try {
-		run.planner.requestPlan = async (request) => {
+		run.planner.requestNativeTurn = async (request) => {
 			run.planner.requests.push(request);
 			throw Object.assign(new Error('provider emitted no final message'), { code: 'MISSING_FINAL_MESSAGE' });
 		};
@@ -811,7 +671,7 @@ test('provider request timeouts are contained instead of flooding runtime and ag
 	const runtimeErrors = [];
 	run.coordinator.on('runtimeError', (error) => runtimeErrors.push(error));
 	try {
-		run.planner.requestPlan = async (request) => {
+		run.planner.requestNativeTurn = async (request) => {
 			run.planner.requests.push(request);
 			throw Object.assign(new Error("Codex request 'model/list' timed out"), { code: 'REQUEST_TIMEOUT' });
 		};
@@ -860,13 +720,10 @@ test('new server instance fences old planning, clears facts, and waits for fresh
 	const run = await start();
 	let releaseOldPlan;
 	const oldPlanGate = new Promise((resolve) => { releaseOldPlan = resolve; });
-	run.planner.requestPlan = async (request) => {
+	run.planner.requestNativeTurn = async (request) => {
 		run.planner.requests.push(request);
 		if (request.goalRevision === 1) await oldPlanGate;
-		return {
-			summary: 'Wait.', directive: 'replace', source: SOURCE,
-			completionContract: { goalRevision: request.goalRevision, predicates: [{ type: 'position_within', x: 0, y: 64, z: 0, radius: 1 }] },
-		};
+		return bodyTurn(request);
 	};
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
@@ -936,41 +793,25 @@ test('same server reconnect preserves deduplicated facts and conversation memory
 	} finally { await run.coordinator.stop(); }
 });
 
-test('includes a DM in the active agent reactive turn without changing its goal revision', async () => {
-	const run = await start();
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.bridge.sent.some((message) => message.type === 'action_command'));
-		run.bridge.emit('conversation_event', {
-			agentId: 'agent-a',
-			payload: {
-				sequence: 1, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
-				text: 'Can you meet me at spawn?', goalRevision: 1, observedAtEpochMs: 1_787_184_000_000,
-			},
-		});
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 2, attention: true, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.planner.requests.length === 2);
-		assert.equal(run.registry.get('agent-a').goalRevision, 1);
-		assert.match(run.planner.requests[1].input, /Can you meet me at spawn\?/);
-		assert.match(run.planner.requests[1].input, /decisionContext":"program_attention/);
-	} finally {
-		await run.coordinator.stop();
-	}
-});
-
 test('defaults agent workspaces to the persistent project runtime directory', () => {
 	const base = { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} };
 	const projectDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 	assert.equal(normalizeDynamicConfig(base).workspaceRoot, path.join(projectDirectory, 'runtime', 'agent-workspaces'));
 });
 
-test('legacy preserved Codex config defaults to native tools and the shared Minecraft workspace', () => {
+test('a config without a control protocol, or naming the removed script one, starts with tools', (t) => {
 	const base = { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} };
 	const projectDirectory = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
+	const messages = [];
+	t.mock.method(console, 'error', (message) => messages.push(message));
 	const config = normalizeDynamicConfig(base);
-	assert.equal(config.codex.controlProtocol, 'native_tools');
 	assert.equal(config.minecraftAgentRoot, path.join(projectDirectory, 'runtime', 'minecraft-agent'));
+	assert.deepEqual(normalizeDynamicConfig({ ...base, codex: {} }), config);
+	assert.deepEqual(messages, []);
+	assert.deepEqual(normalizeDynamicConfig({ ...base, codex: { controlProtocol: 'arena_script' } }), config);
+	assert.equal(messages.length, 1);
+	assert.match(messages[0], /arena_script.*removed.*Delete that line/);
+	assert.throws(() => normalizeDynamicConfig({ ...base, codex: { controlProtocol: 'other' } }), /must be native_tools/);
 });
 
 test('dynamic config gives Claude the shared Minecraft agent root and Claude-only settings', () => {
@@ -1077,47 +918,6 @@ test('bridge protocol shutdown is re-emitted for owned worker cleanup', async ()
 	assert.equal(shutdowns, 1);
 });
 
-test('coalesces a burst of two hundred quiet wire observations without losing the newest facts', async () => {
-	const run = await start();
-	try {
-		run.planner.requestPlan = async (request) => {
-			run.planner.requests.push(request);
-			return withCompletionContract({
-				summary: 'Watch movement and health.', directive: 'replace',
-				source: 'program.onUnhandledAttention("continue_and_notify"); program.watch(() => player.state().x >= 200 && player.state().health === 20, { mode: "boundary" }, async () => { await player.wait(7); }); await player.wait(1);',
-			}, request.goalRevision);
-		};
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Watch movement.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-			goalRevision: 1, eventSequence: 1, attention: false,
-			observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-		} });
-		await eventually(() => run.bridge.sent.some((message) => message.type === 'action_command'));
-		const first = run.bridge.sent.find((message) => message.type === 'action_command');
-		for (let index = 1; index <= 200; index += 1) {
-			run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-				goalRevision: 1, eventSequence: index + 1, attention: false,
-				observation: { player: { x: index, y: 64, z: index / 2, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-			} });
-		}
-		await new Promise((resolve) => setImmediate(resolve));
-		assert.equal(run.planner.requests.length, 1, 'only the initial planning turn reaches the selected provider');
-		run.bridge.emit('action_result', { agentId: 'agent-a', payload: {
-			goalRevision: 1, actionId: first.payload.actionId, state: 'SUCCEEDED', reasonCode: 'DONE', eventSequence: 202,
-		} });
-		await new Promise((resolve) => setImmediate(resolve));
-		assert.equal(run.bridge.sent.filter((message) => message.type === 'action_command').length, 1, 'result waits for one more authoritative wire observation');
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: {
-			goalRevision: 1, eventSequence: 202, attention: false,
-			observation: { player: { x: 200, y: 64, z: 100, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-		} });
-		await eventually(() => run.bridge.sent.filter((message) => message.type === 'action_command').length === 2);
-		const watcher = run.bridge.sent.filter((message) => message.type === 'action_command').at(-1);
-		assert.equal(watcher.payload.arguments.durationMs, 7, 'wire updates reach the authored watcher in order');
-		assert.equal(watcher.payload.provenance.eventSequence, 201, 'the watcher uses the final accepted quiet fact sequence');
-	} finally { await run.coordinator.stop(); }
-});
-
 
 test('accepted completion interrupts the old turn and fences its subsequent calls', async () => {
  let release;
@@ -1127,7 +927,7 @@ test('accepted completion interrupts the old turn and fences its subsequent call
  planner.requestNativeTurn = async request => { planner.requests.push(request); await gate; return { status: 'completed', toolCalls: 0 }; };
  const run = await start({ registry, planner, config: {
   bridge: { port: 25570, secret: 's'.repeat(32) },
-  codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+  codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
  } });
  try {
   run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Collect logs.' } });
@@ -1162,7 +962,7 @@ test('a background native routine continues during delayed reconsideration and s
 		return { status: 'completed', toolCalls: 1 };
 	};
 	const run = await start({ registry, planner, goalSupervisor: new RecordingGoalSupervisor(),
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	const commands = () => run.bridge.sent.filter(message => message.type === 'action_command');
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait in a routine.' } });
@@ -1254,7 +1054,7 @@ test('measured planning lead steers the same native turn once while its routine 
 		return { status: 'completed', toolCalls: 1 };
 	};
 	const run = await start({ registry, planner, goalSupervisor: new RecordingGoalSupervisor(),
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	const commands = () => run.bridge.sent.filter(message => message.type === 'action_command');
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Keep working while preparing.' } });
@@ -1305,7 +1105,7 @@ test('a slow planning advisory does not block urgent steering or consume convers
 		return { status: 'completed', toolCalls: 1 };
 	};
 	const run = await start({ registry, planner, goalSupervisor: new RecordingGoalSupervisor(),
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	const commands = () => run.bridge.sent.filter((message) => message.type === 'action_command');
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Keep working while preparing.' } });

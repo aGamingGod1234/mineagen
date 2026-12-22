@@ -5,8 +5,7 @@ import { AgentRegistry, DynamicAgentState } from '../src/agent-registry.mjs';
 import { AgentPlanner } from '../src/agent-planner.mjs';
 import { PlanningScheduler } from '../src/planning-scheduler.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
-import { withCompletionContract } from './fixtures/completion-contract.mjs';
-import { SOURCE, createDynamicCoordinator, FakeBridge, GatedActionCancelBridge, FakeProvider, FakePlanner, record, factToWireObservation, DEATH, immutableGoalSpec, eventually, start, realPlannerProvider, resolveNativeSteerInput } from './fixtures/dynamic-main-fixture.mjs';
+import { bodyTurn, createDynamicCoordinator, FakeBridge, GatedActionCancelBridge, FakeProvider, FakePlanner, record, factToWireObservation, DEATH, eventually, start, realPlannerProvider, resolveNativeSteerInput } from './fixtures/dynamic-main-fixture.mjs';
 
 for (const steerOutcome of ['resolved', 'rejected']) {
 test(`queued native steering cannot cross a same-revision death lifecycle (${steerOutcome})`, async () => {
@@ -37,7 +36,7 @@ test(`queued native steering cannot cross a same-revision death lifecycle (${ste
 	};
 	const run = await start({ registry, planner, traceWriter: { write(event) { traceEvents.push(event); } }, config: {
 		bridge: { port: 25570, secret: 's'.repeat(32) },
-		codex: { controlProtocol: 'native_tools' },
+		codex: {},
 	} });
 	const say = sequence => run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: {
 		sequence, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
@@ -95,7 +94,7 @@ test('reconnect replays unacknowledged steering before replacement delivery and 
 		steers.push(request);
 	};
 	const run = await start({ registry, planner, config: {
-		bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' },
+		bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {},
 	} });
 	const observe = () => run.bridge.emit('observation', { agentId: 'agent-a', payload: {
 		goalRevision: 1, eventSequence: 1,
@@ -153,7 +152,7 @@ test('failed urgent native steering retains one pending turn with the newest eve
 		planner,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -190,7 +189,7 @@ test('native Codex control reissues the newest goal after an obsolete turn settl
 		planner,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -226,7 +225,7 @@ test('native Codex control reissues a resumed goal after the interrupted turn fa
 		planner,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -262,7 +261,7 @@ test('native Codex control resumes a paused goal steered with new text on the st
 		planner,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -327,69 +326,10 @@ test('old agent removal awaiting reconciliation cannot remove replacement-sessio
 	}
 });
 
-test('old compiler correction cannot delete replacement provider work after reconnect', async () => {
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	let releaseOldCorrection;
-	let releaseReplacementPlan;
-	const oldCorrection = new Promise((resolve) => { releaseOldCorrection = resolve; });
-	const replacementPlan = new Promise((resolve) => { releaseReplacementPlan = resolve; });
-	planner.requestPlan = async (request) => {
-		planner.requests.push(request);
-		if (planner.requests.length === 1) {
-			return withCompletionContract({ summary: 'Compile invalid source.', directive: 'replace', source: 'not valid ArenaScript {' }, request.goalRevision);
-		}
-		if (planner.requests.length === 2) {
-			await oldCorrection;
-			return withCompletionContract({ summary: 'Old corrected source.', directive: 'replace', source: SOURCE }, request.goalRevision);
-		}
-		if (planner.requests.length === 3) {
-			await replacementPlan;
-			return withCompletionContract({ summary: 'Replacement source.', directive: 'replace', source: SOURCE }, request.goalRevision);
-		}
-		throw new Error('unexpected provider request');
-	};
-	const run = await start({ registry, planner });
-	try {
-		run.bridge.emit('goal_control', { connectionEpoch: 1, agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait safely.' } });
-		run.bridge.emit('observation', { connectionEpoch: 1, agentId: 'agent-a', payload: {
-			goalRevision: 1, eventSequence: 1,
-			observation: { player: { x: 0, y: 64, z: 0 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-		} });
-		await eventually(() => planner.requests.length === 2);
-
-		run.bridge.emit('disconnected', { connectionEpoch: 1 });
-		await eventually(() => registry.get('agent-a')?.state === DynamicAgentState.DISCONNECTED);
-		run.bridge.emit('ready', {
-			connectionEpoch: 2,
-			serverInstanceId: 'test',
-			registry: [{ ...record(), state: DynamicAgentState.STARTING, currentGoal: 'Wait safely.', goalRevision: 1 }],
-		});
-		await eventually(() => run.bridge.sent.some((message) => message.type === 'agent_ready' && message.connectionEpoch === 2));
-		run.bridge.emit('observation', { connectionEpoch: 2, agentId: 'agent-a', payload: {
-			goalRevision: 1, eventSequence: 2,
-			observation: { player: { x: 1, y: 64, z: 0 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } },
-		} });
-		await eventually(() => planner.requests.length === 3);
-
-		releaseOldCorrection();
-		for (let index = 0; index < 5; index += 1) await new Promise((resolve) => setImmediate(resolve));
-		assert.equal(run.bridge.sent.some((message) => message.type === 'action_command'), false, 'old correction cannot install into epoch 2');
-
-		releaseReplacementPlan();
-		await eventually(() => run.bridge.sent.some((message) => message.type === 'action_command' && message.connectionEpoch === 2));
-	} finally {
-		releaseOldCorrection?.();
-		releaseReplacementPlan?.();
-		await run.coordinator.stop();
-	}
-});
-
 test('old conversation wake awaiting native disposal cannot repopulate replacement state', async () => {
 	const bridge = new GatedActionCancelBridge();
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
-	planner.requestPlan = async () => assert.fail('native control must not use ArenaScript planning');
 	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		if (planner.requests.length !== 1) return { status: 'completed', toolCalls: 1 };
@@ -405,7 +345,7 @@ test('old conversation wake awaiting native disposal cannot repopulate replaceme
 		bridge,
 		registry,
 		planner,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 	});
 	const wake = {
 		transactionId: 'wake-obsolete-epoch',
@@ -459,7 +399,6 @@ test('zero-tool native conversation retries visibly under the replacement work e
 	const recoveredTurn = new Promise((resolve) => { recoveredTurnStarted = resolve; });
 	const deferredSteering = new Promise((resolve) => { steeringDeferred = resolve; });
 	let chatResult;
-	planner.requestPlan = async () => assert.fail('native control must not use ArenaScript planning');
 	planner.steerNativeTurn = async (request) => {
 		steers.push(request);
 		throw Object.assign(new Error('replacement turn no longer accepts steering'), { code: 'TURN_NOT_ACTIVE' });
@@ -494,7 +433,7 @@ test('zero-tool native conversation retries visibly under the replacement work e
 			traces.push({ event, ...fields });
 			if (event === 'native_turn_steer_deferred') steeringDeferred();
 		} },
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 	});
 	run.coordinator.on('runtimeError', (error) => errors.push(error));
 	try {
@@ -577,7 +516,7 @@ test('live task view start and replacement clear prior plans and output while re
 		}
 		await turnGate;return { status: 'completed', toolCalls: 1 };
 	};
-	const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	const poll = async () => {
 		const current = registry.get('agent-a'), before = run.bridge.sent.filter(message => message.type === 'task_view').length;
 		run.bridge.emit('task_view_request', { agentId: 'agent-a', payload: { goalRevision: current.goalRevision } });
@@ -650,7 +589,6 @@ test('publishes a bootstrap catalog before slower full reconciliation completes'
 			},
 		});
 		await eventually(() => bridge.sent.some((message) => message.type === 'conversation_wake_ack'));
-		assert.equal(registry.get('agent-a').state, DynamicAgentState.STARTING);
 		assert.equal(bridge.sent.filter((message) => message.type === 'catalog_snapshot').length, 1,
 			'wake acknowledgement does not wait for or release full provider reconciliation');
 		releaseReconciliation();
@@ -898,10 +836,10 @@ test('late provider completion from an older connection cannot install an action
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
 	let releasePlan;
-	planner.requestPlan = async (request) => {
+	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		await new Promise((resolve) => { releasePlan = resolve; });
-		return withCompletionContract({ summary: 'Wait.', directive: 'replace', source: SOURCE }, request.goalRevision);
+		return bodyTurn(request);
 	};
 	const coordinator = createDynamicCoordinator(
 		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
@@ -932,8 +870,9 @@ test('late provider completion from an older connection cannot install an action
 	}
 });
 
-test('late action completion from an older connection cannot advance the live program', async () => {
+test('late action completion from an older connection cannot advance the live turn', async () => {
 	const run = await start();
+	run.planner.requestNativeTurn = bodyTurn;
 	try {
 		run.bridge.emit('goal_control', { connectionEpoch: 1, agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
 		run.bridge.emit('observation', { connectionEpoch: 1, agentId: 'agent-a', payload: {
@@ -976,45 +915,9 @@ test('does not submit a duplicate initial plan while the agent already has a sch
 	}
 });
 
-test('retains an urgent observation while an ordinary provider turn is queued behind scheduler capacity', async () => {
-	let releaseBlocker;
-	const blocker = new Promise((resolve) => { releaseBlocker = resolve; });
-	let attempts = 0;
-	const inputs = [];
-	const provider = realPlannerProvider(async (input) => {
-		attempts += 1;
-		inputs.push(input);
-		return { summary: 'Respond.', directive: 'replace', source: SOURCE };
-	});
-	const registry = new AgentRegistry();
-	const scheduler = new PlanningScheduler({ maxConcurrent: 1, maxPending: 4 });
-	const planner = new AgentPlanner({ registry, scheduler, codexService: provider });
-	const run = await start({ registry, scheduler, planner, codexService: provider });
-	try {
-		scheduler.schedule('blocking-agent', async () => blocker);
-		await eventually(() => scheduler.activeAgentIds.includes('blocking-agent'));
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Respond.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: [] } } } });
-		await eventually(() => scheduler.pendingAgentIds.includes('agent-a'));
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 2, attention: true, changedFacts: ['player.health'], observation: { player: { x: 0, y: 64, z: 0, health: 18 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: [] } } } });
-		await new Promise((resolve) => setImmediate(resolve));
-		releaseBlocker();
-		await eventually(() => attempts === 1 && run.bridge.sent.some((message) => message.type === 'action_command'));
-		// The queued turn must carry the later urgent facts, not the healthy observation it was queued with.
-		const state = JSON.parse(inputs[0].split('\n')[1]);
-		assert.equal(state.observation.player.health, 18);
-		assert.equal(state.attentionTrigger, 'damage');
-		assert.equal(state.attentionPriority, 'urgent');
-		assert.equal(run.bridge.sent.some((message) => message.type === 'agent_error'), false);
-		assert.equal(run.bridge.sent.find((message) => message.type === 'action_command').payload.goalRevision, 1);
-	} finally {
-		releaseBlocker();
-		await run.coordinator.stop();
-	}
-});
-
-test('binds the provider work trace to runtime dispatch when the planner omits a decision echo', async () => {
+test('binds the provider work trace to the action a turn sends', async () => {
 	const run = await start();
+	run.planner.requestNativeTurn = (request) => { run.planner.requests.push(request); return bodyTurn(request); };
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
 		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
@@ -1033,10 +936,10 @@ test('keeps lifecycle intake responsive while an initial provider turn is pendin
 	let release;
 	const gate = new Promise((resolve) => { release = resolve; });
 	const run = await start();
-	run.planner.requestPlan = async (request) => {
+	run.planner.requestNativeTurn = async (request) => {
 		run.planner.requests.push(request);
 		await gate;
-		return withCompletionContract({ summary: 'Wait.', directive: 'replace', source: SOURCE }, request.goalRevision);
+		return bodyTurn(request);
 	};
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
@@ -1053,108 +956,11 @@ test('keeps lifecycle intake responsive while an initial provider turn is pendin
 	}
 });
 
-test('reissues the newest lifecycle plan after an older provider turn settles', async () => {
-	let release;
-	const gate = new Promise((resolve) => { release = resolve; });
-	const run = await start();
-	run.planner.requestPlan = async (request) => {
-		run.planner.requests.push(request);
-		if (request.goalRevision === 1) await gate;
-		return withCompletionContract({ summary: 'Wait.', directive: 'replace', source: SOURCE }, request.goalRevision);
-	};
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.planner.requests.length === 1);
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'steer', goalRevision: 2, goal: 'Stop waiting.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 2, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.registry.get('agent-a')?.goalRevision === 2);
-		release();
-		await eventually(() => run.planner.requests.length === 2);
-		assert.equal(run.planner.requests[1].goalRevision, 2);
-	} finally {
-		release();
-		await run.coordinator.stop();
-	}
-});
-
-test('retries a queued urgent trigger after a failed initial provider turn', async () => {
-	let release;
-	const gate = new Promise((resolve) => { release = resolve; });
-	const run = await start();
-	const runtimeErrors = [];
-	run.coordinator.on('runtimeError', (error) => runtimeErrors.push(error));
-	let attempts = 0;
-	run.planner.requestPlan = async (request) => {
-		run.planner.requests.push(request);
-		attempts += 1;
-		if (attempts === 1) {
-			await gate;
-			run.registry.setState('agent-a', DynamicAgentState.ERROR, { goalRevision: 1, error: { code: 'PROVIDER_DOWN', message: 'Provider unavailable' } });
-			throw Object.assign(new Error('Provider unavailable'), { code: 'PROVIDER_DOWN' });
-		}
-		return withCompletionContract({ summary: 'Recovered.', directive: 'replace', source: SOURCE }, request.goalRevision);
-	};
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Respond.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.planner.requests.length === 1);
-		run.bridge.emit('conversation_event', {
-			agentId: 'agent-a',
-			payload: { sequence: 1, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct', text: 'Urgent: respond.', goalRevision: 1, observedAtEpochMs: 1_787_184_000_000 },
-		});
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 2, attention: true, observation: { player: { x: 0, y: 64, z: 0, health: 19 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await new Promise((resolve) => setImmediate(resolve));
-		release();
-		await eventually(() => run.planner.requests.length === 2);
-		await eventually(() => run.bridge.sent.some((message) => message.type === 'action_command'));
-		assert.equal(run.planner.requests[1].planningPriority, 'urgent');
-		assert.equal(run.bridge.sent.find((message) => message.type === 'action_command').payload.goalRevision, 1);
-		assert.equal(run.registry.get('agent-a').state, DynamicAgentState.ACTING);
-		assert.equal(run.bridge.sent.some((message) => message.type === 'agent_error'), false, 'urgent recovery must not advance the authoritative server revision');
-		assert.equal(runtimeErrors.some((error) => error.code === 'ILLEGAL_STATE_TRANSITION'), false);
-	} finally {
-		release();
-		await run.coordinator.stop();
-	}
-});
-
-test('flushes conversation attention that arrived during initial planning after install', async () => {
-	let release;
-	const gate = new Promise((resolve) => { release = resolve; });
-	const run = await start();
-	let attempts = 0;
-	run.planner.requestPlan = async (request) => {
-		run.planner.requests.push(request);
-		attempts += 1;
-		if (attempts === 1) await gate;
-		return attempts === 1
-			? withCompletionContract({ summary: 'Installed.', directive: 'replace', source: SOURCE }, request.goalRevision)
-			: { summary: 'Continue.', directive: 'continue' };
-	};
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Respond.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.planner.requests.length === 1);
-		run.bridge.emit('conversation_event', {
-			agentId: 'agent-a',
-			payload: { sequence: 1, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct', text: 'Please answer now.', goalRevision: 1, observedAtEpochMs: 1_787_184_000_000 },
-		});
-		release();
-		await eventually(() => run.planner.requests.length === 2);
-		assert.equal(run.planner.requests[1].planningPriority, 'urgent');
-		assert.match(run.planner.requests[1].input, /Please answer now\./);
-	} finally {
-		release();
-		await run.coordinator.stop();
-	}
-});
-
 test('keeps a non-quiet initial provider failure active when no urgent recovery is pending', async () => {
 	const run = await start();
 	const runtimeErrors = [];
 	run.coordinator.on('runtimeError', (error) => runtimeErrors.push(error));
-	run.planner.requestPlan = async (request) => {
+	run.planner.requestNativeTurn = async (request) => {
 		run.planner.requests.push(request);
 		throw Object.assign(new Error('Provider unavailable'), { code: 'PROVIDER_DOWN' });
 	};
@@ -1186,7 +992,7 @@ test('recovers a conversation captured during a real planner failure without adv
 			throw Object.assign(new Error('Provider unavailable'), { code: 'PROVIDER_DOWN' });
 		}
 		assert.match(input, /Urgent: respond/);
-		return { summary: 'Recovered.', directive: 'replace', source: SOURCE };
+		return { status: 'completed', toolCalls: 1 };
 	});
 	const registry = new AgentRegistry();
 	const scheduler = new PlanningScheduler();
@@ -1198,9 +1004,9 @@ test('recovers a conversation captured during a real planner failure without adv
 		await firstStartedPromise;
 		run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: { sequence: 1, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct', text: 'Urgent: respond', goalRevision: 1, observedAtEpochMs: 1_787_184_000_000 } });
 		release();
-		await eventually(() => attempts === 2 && run.bridge.sent.some((message) => message.type === 'action_command'));
+		await eventually(() => attempts === 2);
 		assert.equal(run.bridge.sent.some((message) => message.type === 'agent_error'), false);
-		assert.equal(run.bridge.sent.find((message) => message.type === 'action_command').payload.goalRevision, 1);
+		assert.equal(run.registry.get('agent-a').goalRevision, 1);
 	} finally {
 		release();
 		await run.coordinator.stop();
@@ -1230,65 +1036,6 @@ test('keeps REQUEST_TIMEOUT retryable with a real planner and retries after back
 	} finally { await run.coordinator.stop(); }
 });
 
-test('installs a selected-model program and continues its next primitive without another provider turn', async () => {
-	const run = await start();
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Wait.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.bridge.sent.filter((message) => message.type === 'action_command').length === 1);
-		const first = run.bridge.sent.find((message) => message.type === 'action_command');
-		assert.equal(run.planner.requests[0].agentId, 'agent-a');
-		assert.equal(first.payload.provenance.programId, 'program-1-1');
-		run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: first.payload.actionId, state: 'SUCCEEDED', reasonCode: 'DONE' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 2, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.bridge.sent.filter((message) => message.type === 'action_command').length === 2);
-		assert.equal(run.planner.requests.length, 1);
-	} finally { await run.coordinator.stop(); }
-});
-
-test('publishes completed program state back to the server registry', async () => {
-	const run = await start();
-	run.planner.requestPlan = async (request) => {
-		run.planner.requests.push(request);
-		return withCompletionContract({
-			summary: 'Wait, then finish.',
-			directive: 'replace',
-			source: 'program.onUnhandledAttention("continue_and_notify"); await player.wait(1); program.finish("done");',
-		}, request.goalRevision);
-	};
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: {
-			operation: 'start', goalRevision: 1, goal: 'Wait, then finish.', goalSpec: immutableGoalSpec('Wait, then finish.'),
-		} });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.bridge.sent.some((message) => message.type === 'action_command'));
-		const command = run.bridge.sent.find((message) => message.type === 'action_command');
-		run.bridge.emit('action_result', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: command.payload.actionId, state: 'SUCCEEDED', reasonCode: 'DONE' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 2, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => run.bridge.sent.some((message) => message.type === 'goal_completed'));
-		const stateMessages = run.bridge.sent.filter((message) => message.type === 'goal_completed');
-		const completion = stateMessages.at(-1);
-		assert.equal(completion.type, 'goal_completed');
-		assert.equal(completion.agentId, 'agent-a');
-		assert.equal(completion.payload.goalRevision, 1);
-		assert.equal(completion.payload.goalFingerprint, immutableGoalSpec('Wait, then finish.').fingerprint);
-		assert.deepEqual(completion.payload.profile, {
-			provider: 'codex', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'priority',
-		});
-		assert.equal(completion.payload.traceId, 'trace-agent-a-1-1-initial');
-		assert.match(completion.payload.goalFingerprint, /^[0-9a-f]{64}$/);
-		run.bridge.emit('conversation_event', {
-			agentId: 'agent-a',
-			payload: {
-				sequence: 1, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
-				text: 'Are you still there?', goalRevision: 1, observedAtEpochMs: 1_787_184_000_000,
-			},
-		});
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 2, goal: 'Respond to the player.' } });
-		await eventually(() => run.registry.get('agent-a').goalRevision === 2);
-	} finally { await run.coordinator.stop(); }
-});
-
 test('account usage warnings stay out of game chat: yellow, red and recovery reach the trace and the Usage view only', async () => {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
@@ -1304,7 +1051,7 @@ test('account usage warnings stay out of game chat: yellow, red and recovery rea
 	};
 	const traces = [];
 	const run = await start({ registry, planner, traceWriter: { write: (event, fields) => { traces.push({ event, ...fields }); } },
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Collect wood.' } });
 		run.bridge.emit('observation', { agentId: 'agent-a', payload: factToWireObservation({ player: { x: 0, y: 64, z: 0, health: 20 } }, 1, 1, false, 1) });
@@ -1357,7 +1104,7 @@ async function blockedTurnRun(code, { allowance = null } = {}) {
 	const traces = [];
 	const run = await start({ registry, planner, goalClock: () => nowMs, goalSchedule, cancelGoalSchedule,
 		traceWriter: { write: (event, fields) => { traces.push({ event, ...fields }); } },
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	const failedAt = Date.now();
 	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Collect wood.' } });
 	run.bridge.emit('observation', { agentId: 'agent-a', payload: factToWireObservation({ player: { x: 0, y: 64, z: 0, health: 20 } }, 1, 1, false, 1) });
@@ -1416,7 +1163,7 @@ test('task views carry every agent usage and account limits, and totals survive 
 		}
 		return { status: 'completed', toolCalls: 0 };
 	};
-	const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	const poll = async () => {
 		const current = registry.get('agent-a'), before = run.bridge.sent.filter(message => message.type === 'task_view').length;
 		run.bridge.emit('task_view_request', { agentId: 'agent-a', payload: { goalRevision: current.goalRevision } });

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { start, FakeBridge, FakePlanner, FakeProvider, AgentRegistry, record, DEATH, eventually, withCompletionContract, createDynamicCoordinator } from './fixtures/runtime-coordinator-fixture.mjs';
+import { start, FakeBridge, FakePlanner, FakeProvider, AgentRegistry, eventually } from './fixtures/runtime-coordinator-fixture.mjs';
 import { ActiveGoalSupervisor } from '../src/active-goal-supervisor.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 const sleep = ms => new Promise(r => setTimeout(r, ms));

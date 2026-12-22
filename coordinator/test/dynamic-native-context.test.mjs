@@ -4,8 +4,7 @@ import { AgentRegistry, DynamicAgentState } from '../src/agent-registry.mjs';
 import { goalSpecFingerprint } from '../src/goal-spec.mjs';
 import { RuntimeMemoryContext } from '../src/runtime-memory-context.mjs';
 import { encodeNativeEventInput, decodeModelFacts } from '../src/model-fact-encoding.mjs';
-import { withCompletionContract } from './fixtures/completion-contract.mjs';
-import { SOURCE, FakeBridge, DeferredCompletionBridge, GatedAgentReadyBridge, ThrowingPlanningRegistry, FakeProvider, FakePlanner, RecordingGoalSupervisor, record, factToWireObservation, pickProfile, immutableGoalSpec, eventually, ManualTimerQueue, start, resolveNativeSteerInput } from './fixtures/dynamic-main-fixture.mjs';
+import { FakeBridge, DeferredCompletionBridge, GatedAgentReadyBridge, ThrowingPlanningRegistry, FakeProvider, FakePlanner, RecordingGoalSupervisor, record, factToWireObservation, pickProfile, immutableGoalSpec, eventually, ManualTimerQueue, start, resolveNativeSteerInput } from './fixtures/dynamic-main-fixture.mjs';
 
 for (const boundary of ['goal revision', 'disconnect', 'connection replacement']) {
 	test(`native inspection cancellation fences delayed replies across ${boundary}`, async () => {
@@ -22,7 +21,7 @@ for (const boundary of ['goal revision', 'disconnect', 'connection replacement']
 			outcomes.push(outcome);
 			return { status: 'completed', toolCalls: 1 };
 		};
-		const run = await start({ bridge, registry, planner, goalSchedule: timers.schedule, cancelGoalSchedule: timers.cancel, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+		const run = await start({ bridge, registry, planner, goalSchedule: timers.schedule, cancelGoalSchedule: timers.cancel, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 		try {
 			bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Read current surroundings.' } });
 			bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 1, y: 64, z: 0 } } } });
@@ -76,7 +75,7 @@ test('an unfinished native turn with no tools requests a fresh observation inste
 		cancelGoalSchedule: timers.cancel,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -101,7 +100,7 @@ test('a rejected native planning transition releases its supervisor token', asyn
 		cancelGoalSchedule: timers.cancel,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -136,7 +135,7 @@ test('recovery-policy failures stay active and schedule bounded fresh-fact recov
 			cancelGoalSchedule: timers.cancel,
 			config: {
 				bridge: { port: 25570, secret: 's'.repeat(32) },
-				codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+				codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 			},
 		});
 		try {
@@ -154,16 +153,16 @@ test('recovery-policy failures stay active and schedule bounded fresh-fact recov
 	}
 });
 
-test('ArenaScript infrastructure failure replaces the exact session and retries once from fresh facts', async () => {
+test('a model timeout replaces the exact session and retries once from fresh facts', async () => {
 	const timers = new ManualTimerQueue();
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
 	let attempts = 0;
-	planner.requestPlan = async (request) => {
+	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		attempts += 1;
 		if (attempts === 1) throw Object.assign(new Error('provider planning timed out'), { code: 'PLANNING_TIMEOUT' });
-		return withCompletionContract({ summary: 'Recovered.', directive: 'replace', source: SOURCE }, request.goalRevision);
+		return bodyTurn(request);
 	};
 	const provider = new FakeProvider();
 	const session = { sessionGeneration: 3 };
@@ -202,51 +201,6 @@ test('ArenaScript infrastructure failure replaces the exact session and retries 
 	}
 });
 
-test('circuit recovery defers observations until the absolute probe deadline and uses the latest facts once', async () => {
-	let epochNow = 1_000;
-	const timers = new ManualTimerQueue();
-	const registry = new AgentRegistry();
-	const planner = new FakePlanner(registry);
-	let attempts = 0;
-	planner.requestPlan = async (request) => {
-		planner.requests.push(request);
-		attempts += 1;
-		if (attempts === 1) {
-			throw Object.assign(new Error('circuit is cooling down'), { code: 'PROVIDER_CIRCUIT_OPEN', nextProbeAtEpochMs: 5_000 });
-		}
-		assert.match(request.input, /"x":3/);
-		return withCompletionContract({ summary: 'Probe recovered.', directive: 'replace', source: SOURCE }, request.goalRevision);
-	};
-	const run = await start({
-		registry,
-		planner,
-		epochNow: () => epochNow,
-		goalClock: () => epochNow,
-		goalSchedule: timers.schedule,
-		cancelGoalSchedule: timers.cancel,
-	});
-	try {
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Keep working.' } });
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => attempts === 1 && timers.pendingCount === 1);
-		assert.equal(timers.history.at(-1).delay, 4_000);
-		for (const [eventSequence, x] of [[2, 1], [3, 2]]) {
-			run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence, observation: { player: { x, y: 64, z: 0 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		}
-		await new Promise((resolve) => setImmediate(resolve));
-		assert.equal(attempts, 1, 'fresh observations are coalesced while the circuit owns its deadline');
-		epochNow = 5_000;
-		await timers.runNext();
-		assert.equal(run.bridge.sent.filter(({ type }) => type === 'request_observation').length, 1);
-		run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 4, observation: { player: { x: 3, y: 64, z: 0 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
-		await eventually(() => attempts === 2 && run.bridge.sent.some(({ type }) => type === 'action_command'));
-		assert.equal(attempts, 2);
-		assert.equal(run.bridge.sent.some(({ type }) => type === 'agent_error'), false);
-	} finally {
-		await run.coordinator.stop();
-	}
-});
-
 test('an observation pending behind a circuit failure cannot bypass its probe deadline', async () => {
 	let epochNow = 1_000;
 	const timers = new ManualTimerQueue();
@@ -255,12 +209,12 @@ test('an observation pending behind a circuit failure cannot bypass its probe de
 	let attempts = 0;
 	let rejectFirst;
 	const first = new Promise((_resolve, reject) => { rejectFirst = reject; });
-	planner.requestPlan = (request) => {
+	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		attempts += 1;
 		if (attempts === 1) return first;
 		assert.match(request.input, /"x":2/);
-		return Promise.resolve(withCompletionContract({ summary: 'Probe recovered.', directive: 'replace', source: SOURCE }, request.goalRevision));
+		return { status: 'completed', toolCalls: 1 };
 	};
 	const run = await start({
 		registry,
@@ -316,7 +270,7 @@ test('native circuit recovery also defers observations until its absolute probe 
 		cancelGoalSchedule: timers.cancel,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -352,7 +306,7 @@ test('a replaced native goal fences an already queued recovery callback', async 
 		cancelGoalSchedule: timers.cancel,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -376,7 +330,7 @@ test('an invalid higher-revision control cannot retire the live native goal', as
 		cancelGoalSchedule: timers.cancel,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -502,7 +456,7 @@ test('an invalid higher-revision conversation wake cannot retire the live native
 		cancelGoalSchedule: timers.cancel,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -525,7 +479,7 @@ test('an invalid higher-revision conversation wake cannot retire the live native
 	}
 });
 
-test('agent removal terminates ArenaScript supervision for the removed goal', async () => {
+test('agent removal terminates supervision for the removed goal', async () => {
 	const goalSupervisor = new RecordingGoalSupervisor();
 	const removedProfiles = [];
 	const run = await start({ goalSupervisor, runtimeHooks: { onRemoved: (agentId) => removedProfiles.push(agentId) } });
@@ -545,59 +499,6 @@ test('agent removal terminates ArenaScript supervision for the removed goal', as
 		assert.equal(goalSupervisor.terminations.length, 1);
 		assert.equal(goalSupervisor.terminations[0].goalRevision, 1);
 		assert.deepEqual(removedProfiles, ['agent-a']);
-	} finally {
-		await run.coordinator.stop();
-	}
-});
-
-test('direct conversation and composite wake activate bounded ArenaScript supervision', async () => {
-	const goalSupervisor = new RecordingGoalSupervisor();
-	const run = await start({ goalSupervisor });
-	try {
-		run.bridge.emit('conversation_event', {
-			agentId: 'agent-a',
-			payload: {
-				sequence: 1, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
-				text: 'Hello?', goalRevision: 0, observedAtEpochMs: 1,
-			},
-		});
-		await new Promise((resolve) => setImmediate(resolve));
-		assert.equal(goalSupervisor.activations.length, 0, 'conversation without a goal does not create supervision work');
-		run.bridge.emit('goal_control', {
-			agentId: 'agent-a',
-			payload: { operation: 'start', goalRevision: 1, goal: 'Gather wood.' },
-		});
-		await eventually(() => run.bridge.sent.some(({ type, payload }) => type === 'agent_ready' && payload.goalRevision === 1));
-		goalSupervisor.activations.length = 0;
-
-		run.bridge.emit('conversation_event', {
-			agentId: 'agent-a',
-			payload: {
-				sequence: 2, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
-				text: 'Keep going.', goalRevision: 1, observedAtEpochMs: 2,
-			},
-		});
-		await eventually(() => goalSupervisor.activations.length === 1);
-		assert.equal(goalSupervisor.activations[0].goalRevision, 1);
-		run.bridge.emit('goal_control', {
-			agentId: 'agent-a', payload: { operation: 'stop', goalRevision: 2 },
-		});
-		await eventually(() => run.registry.get('agent-a')?.state === DynamicAgentState.PAUSED);
-
-		run.bridge.emit('conversation_wake', {
-			agentId: 'agent-a',
-			payload: {
-				transactionId: 'arena-wake-0001',
-				event: {
-					sequence: 3, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
-					text: 'Resume now.', goalRevision: 2, observedAtEpochMs: 3,
-				},
-				control: { operation: 'start', goalRevision: 2, updatedAtEpochMs: 4, goal: 'Gather wood.' },
-			},
-		});
-		await eventually(() => run.bridge.sent.some(({ type, payload }) => type === 'conversation_wake_ack' && payload.goalRevision === 2));
-		assert.equal(goalSupervisor.activations.length, 2);
-		assert.equal(goalSupervisor.activations[1].goalRevision, 2);
 	} finally {
 		await run.coordinator.stop();
 	}
@@ -629,7 +530,7 @@ test('native model-authored sequence keeps lifecycle acting until its final body
 		planner,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -675,7 +576,7 @@ test('native lookAround holds an action lease and acting state across its camera
 	};
 	const run = await start({
 		registry, planner, goalSupervisor,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 	});
 	const commands = () => run.bridge.sent.filter(({ type }) => type === 'action_command');
 	try {
@@ -749,7 +650,7 @@ test('native programs and asynchronous action tools acquire body leases while fr
 		done = true;
 		return { status: 'completed', toolCalls: call };
 	};
-	const run = await start({ bridge, registry, planner, goalSupervisor, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	const run = await start({ bridge, registry, planner, goalSupervisor, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	const errors = [];
 	run.coordinator.on('runtimeError', (error) => errors.push(error));
 	try {
@@ -789,7 +690,7 @@ test('a pre-disconnect native completion cannot complete the replacement lifecyc
 		planner,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -850,7 +751,7 @@ test('operator confirmation wait drops ordinary continuation but admits urgent i
 		cancelGoalSchedule: timers.cancel,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	const observation = (eventSequence, x = 0) => ({
@@ -914,10 +815,10 @@ test('coordinator reconnect preserves player pause and schedules one plan for du
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
 	let releasePlan;
-	planner.requestPlan = async (request) => {
+	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		await new Promise((resolve) => { releasePlan = resolve; });
-		return withCompletionContract({ summary: 'Wait.', directive: 'replace', source: SOURCE }, request.goalRevision);
+		return { status: 'completed', toolCalls: 1 };
 	};
 	const active = {
 		...record('agent-a'), state: DynamicAgentState.ACTING, currentGoal: 'Keep working.', goalRevision: 4,
@@ -956,7 +857,6 @@ test('coordinator reconnect preserves player pause and schedules one plan for du
 test('idle native agents answer direct conversation without creating a physical goal', async () => {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
-	planner.requestPlan = async () => assert.fail('native control must not use ArenaScript planning');
 	planner.requestNativeTurn = async (request) => {
 		planner.requests.push(request);
 		const result = await request.executeTool({
@@ -972,7 +872,7 @@ test('idle native agents answer direct conversation without creating a physical 
 	const run = await start({
 		registry,
 		planner,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } } },
 	});
 	try {
 		run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: {
@@ -1011,7 +911,7 @@ test('an expired native provider turn is evicted so a fresh observation can star
 		cancelGoalSchedule: timers.cancel,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -1043,7 +943,7 @@ test('native scheduling drops unchanged quiet heartbeats but accepts the supervi
 		goalClock: () => 0,
 		goalSchedule: timers.schedule,
 		cancelGoalSchedule: timers.cancel,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 	});
 	const observation = { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } };
 	try {
@@ -1079,7 +979,7 @@ test('native supervision resets only when an observation starts actionable work'
 		registry,
 		planner,
 		goalSupervisor,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 	});
 	const observation = { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } };
 	try {
@@ -1109,7 +1009,7 @@ test('native scheduling ignores clock-only heartbeats but replans for actionable
 	const run = await start({
 		registry,
 		planner,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 	});
 	const heartbeat = factToWireObservation({
 		player: { x: 0, y: 64, z: 0, health: 20 },
@@ -1158,7 +1058,7 @@ for (const failFirstChunk of [false, true]) {
 			delivered.push(...event.conversation.entries.map(entry => entry.sequence));
 			return { toolCalls: 1 };
 		};
-		const run = await start({ registry, planner, epochNow: () => now, goalSupervisor: new RecordingGoalSupervisor(), config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+		const run = await start({ registry, planner, epochNow: () => now, goalSupervisor: new RecordingGoalSupervisor(), config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 		const observation = sequence => run.bridge.emit('observation', { agentId: 'agent-a', payload: factToWireObservation({ player: { health: 20 }, inventory: { items: [] } }, 1, sequence, true, now) });
 		const message = sequence => { const pending = []; run.bridge.emit('conversation_event', { waitUntil: operation => pending.push(operation), agentId: 'agent-a', payload: { sequence, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct', text: `Instruction ${sequence}: ${'y'.repeat(250)}`, goalRevision: 1, observedAtEpochMs: sequence } }); return Promise.all(pending); };
 		try {
@@ -1208,7 +1108,7 @@ for (const failTail of [false, true]) for (const toolCalls of [0, 1]) {
 			collect(input);
 			return {};
 		};
-		const run = await start({ registry, planner, goalSupervisor: new RecordingGoalSupervisor(), config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+		const run = await start({ registry, planner, goalSupervisor: new RecordingGoalSupervisor(), config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 		const message = sequence => { const pending = []; run.bridge.emit('conversation_event', { waitUntil: operation => pending.push(operation), agentId: 'agent-a', payload: { sequence, kind: 'player_message', sourceId: 'player', recipientId: 'agent-a', scope: 'direct', text: `Instruction ${sequence}: ${'y'.repeat(250)}`, goalRevision: 0, observedAtEpochMs: sequence } }); return Promise.all(pending); };
 		try {
 			await message(1); await eventually(() => planner.requests.length === 1);
@@ -1234,7 +1134,7 @@ test('oversized task memory is trimmed so unread conversation still reaches the 
 	t.mock.method(RuntimeMemoryContext.prototype, 'taskContext', async () => ({ summary: 'x'.repeat(contextSize) }));
 	const registry = new AgentRegistry(), planner = new FakePlanner(registry);
 	planner.requestNativeTurn = async request => { planner.requests.push(request); return { toolCalls: 1 }; };
-	const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	const message = sequence => run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: { sequence, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct', text: `Important ${sequence}`, goalRevision: 0, observedAtEpochMs: sequence } });
 	const entries = request => JSON.parse(request.input.split('\n')[1]).conversation.entries.map(entry => entry.sequence);
 	try {
@@ -1262,7 +1162,7 @@ test('native turns receive each conversation entry exactly once', async () => {
 	const run = await start({
 		registry,
 		planner,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 	});
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Listen and keep working.' } });
@@ -1304,7 +1204,7 @@ test('failed idle native conversation keeps the direct message unread for its re
 		planner,
 		goalSchedule: timers.schedule,
 		cancelGoalSchedule: timers.cancel,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 	});
 	try {
 		run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: {
@@ -1341,7 +1241,7 @@ test('expired idle native conversation keeps the proximity message unread for it
 		planner,
 		goalSchedule: timers.schedule,
 		cancelGoalSchedule: timers.cancel,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 	});
 	try {
 		run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: {
@@ -1376,7 +1276,7 @@ test('failed active native conversation remains unread through fresh-fact recove
 		planner,
 		goalSchedule: timers.schedule,
 		cancelGoalSchedule: timers.cancel,
-		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } },
+		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
 	});
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Keep working.' } });
@@ -1429,7 +1329,7 @@ test('a native conversation waits for the normal body-tool boundary instead of i
 		planner,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -1483,7 +1383,7 @@ test('a distant mild threat reaches the normal body-tool boundary without interr
 		planner,
 		config: {
 			bridge: { port: 25570, secret: 's'.repeat(32) },
-			codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+			codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 		},
 	});
 	try {
@@ -1522,7 +1422,7 @@ test('a detected movement loop steers once until movement escapes and a new loop
 	planner.steerNativeTurn = async request => { await resolveNativeSteerInput(request); steers.push(request); return { turnId: 'thinking' }; };
 	const run = await start({ registry, planner, config: {
 		bridge: { port: 25570, secret: 's'.repeat(32) },
-		codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+		codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 	} });
 	let sequence = 0;
 	const observe = async x => {
@@ -1552,7 +1452,7 @@ test('a movement loop seen only in action progress positions steers once and ask
 	planner.steerNativeTurn = async request => { await resolveNativeSteerInput(request); steers.push(request); return { turnId: 'thinking' }; };
 	const run = await start({ registry, planner, config: {
 		bridge: { port: 25570, secret: 's'.repeat(32) },
-		codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+		codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 	} });
 	const progress = async x => {
 		run.bridge.emit('action_progress', { agentId: 'agent-a', payload: { goalRevision: 1, actionId: 'walk-1', state: 'RUNNING', progress: 0.5, elapsedMs: 100, observedAtEpochMs: 1,
@@ -1592,7 +1492,7 @@ test('new resource observations coalesce behind an active model turn without int
 	planner.steerNativeTurn = async request => { await resolveNativeSteerInput(request); steers.push(request); };
 	const run = await start({ registry, planner, config: {
 		bridge: { port: 25570, secret: 's'.repeat(32) },
-		codex: { controlProtocol: 'native_tools', launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
+		codex: { launchProfile: { agentId: 'coordinator', model: 'gpt-5.6-sol', reasoningEffort: 'high', serviceTier: 'fast' } },
 	} });
 	try {
 		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Find a tree.' } });

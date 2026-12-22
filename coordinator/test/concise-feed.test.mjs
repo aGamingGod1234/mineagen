@@ -1,8 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { AgentRegistry } from '../src/agent-registry.mjs';
-import { withCompletionContract } from './fixtures/completion-contract.mjs';
-import { FakePlanner, SOURCE, eventually, factToWireObservation, start } from './fixtures/dynamic-main-fixture.mjs';
+import { FakePlanner, eventually, factToWireObservation, start } from './fixtures/dynamic-main-fixture.mjs';
 
 const feed = run => run.bridge.sent.filter(message => message.type === 'verbose_event' && message.payload.stage === 'decision').map(message => message.payload.message);
 function wake(run) {
@@ -11,21 +10,6 @@ function wake(run) {
 	observation.world.worldId = 'concise-feed-world';
 	run.bridge.emit('observation', { agentId: 'agent-a', payload: observation });
 }
-
-test('concise feed sends accepted model summaries and ignores provider fragments', async () => {
-	const registry = new AgentRegistry(), planner = new FakePlanner(registry);
-	planner.requestPlan = async request => {
-		request.onVerbose('output', 'raw provider output');
-		return withCompletionContract({ summary: 'Heading south for exposed iron.', directive: 'replace', source: SOURCE }, request.goalRevision);
-	};
-	const run = await start({ registry, planner });
-	try {
-		wake(run);
-		await eventually(() => feed(run).length === 1);
-		assert.deepEqual(feed(run), ['Heading south for exposed iron.']);
-		assert.equal(run.bridge.sent.some(message => message.type === 'verbose_event' && message.payload.stage !== 'decision'), false);
-	} finally { await run.coordinator.stop(); }
-});
 
 test('native concise feed publishes authored intent and reason once per change, using the model plan label', async () => {
 	const registry = new AgentRegistry(), planner = new FakePlanner(registry);
@@ -45,7 +29,7 @@ test('native concise feed publishes authored intent and reason once per change, 
 		finished = true;
 		return { status: 'completed', toolCalls: 4 };
 	};
-	const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	try {
 		wake(run);
 		await eventually(() => finished);
@@ -66,7 +50,7 @@ test('native concise feed keeps private tool JSON out of chat', async () => {
 		finished = true;
 		return { status: 'completed', toolCalls: 0 };
 	};
-	const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+	const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} } });
 	try {
 		wake(run);
 		await eventually(() => finished);
