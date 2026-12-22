@@ -105,7 +105,8 @@ export function normalizeDynamicConfig(value, environment = process.env) {
 	if (!Number.isSafeInteger(urgentReserve) || urgentReserve < 0 || urgentReserve > agentCap) throw new TypeError('limits.urgentReserve must be a non-negative safe integer within limits.agentCap');
 	if (urgentReserve >= (planningMode === 'adaptive' ? 4 : planningConcurrency)) throw new TypeError('limits.urgentReserve must leave at least one ordinary planning slot at every target');
 	const voice = normalizeVoiceConfig(value.voice, environment);
-	const { controlProtocol = 'native_tools', ...codex } = value.codex;
+	const { controlProtocol: configuredProtocol, ...codex } = value.codex;
+	const controlProtocol = configuredProtocol ?? 'native_tools';
 	if (controlProtocol === 'arena_script') console.error("[config] codex.controlProtocol 'arena_script' was removed; agents now play with tools. Delete that line from the config to stop this message.");
 	else if (controlProtocol !== 'native_tools') throw new TypeError('codex.controlProtocol must be native_tools');
 	return {

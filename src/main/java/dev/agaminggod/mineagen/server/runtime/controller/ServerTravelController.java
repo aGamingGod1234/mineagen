@@ -218,7 +218,7 @@ public final class ServerTravelController implements ServerController {
 	private final Set<GridPosition> refusedShores = new HashSet<>();
 	private long nearShoreSince;
 	static final int MAX_CROSSINGS = 2;
-	/** Off by default: a walk stalled by bamboo breaks the stalks in the way one swing at a time and walks on. */
+	/** On by default: a walk stalled by bamboo breaks the stalks in the way one swing at a time and walks on. */
 	static boolean cutBambooEnabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.cutBamboo");
 	}
