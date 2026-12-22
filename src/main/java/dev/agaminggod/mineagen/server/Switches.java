@@ -97,7 +97,7 @@ public final class Switches {
 		new Switch("travel.digNearBelow", "MINEAGEN_TRAVEL_DIG_NEAR_BELOW", "mineagen.travel.digNearBelow", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("build.castInstead", "MINEAGEN_BUILD_CAST_INSTEAD", "mineagen.build.castInstead", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		new Switch("travel.toolBeforeOre", "MINEAGEN_TRAVEL_TOOL_BEFORE_ORE", "mineagen.travel.toolBeforeOre", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
-		new Switch("frame.clearLine", "MINEAGEN_FRAME_CLEAR_LINE", "mineagen.frame.clearLine", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on")
+		new Switch("frame.clearLine", "MINEAGEN_FRAME_CLEAR_LINE", "mineagen.frame.clearLine", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);
 
 	private static final Map<String, Switch> BY_NAME = byName();
