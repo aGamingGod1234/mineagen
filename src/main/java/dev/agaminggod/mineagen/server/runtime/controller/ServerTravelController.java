@@ -228,7 +228,7 @@ public final class ServerTravelController implements ServerController {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.walkAround");
 	}
 	static final double WALK_AROUND_MIN_LEFT = 8.0D;
-	/** Off by default: a walk stalled by bamboo breaks the stalks in the way one swing at a time and walks on. */
+	/** On by default: a walk stalled by bamboo breaks the stalks in the way one swing at a time and walks on. */
 	static boolean cutBambooEnabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("travel.cutBamboo");
 	}

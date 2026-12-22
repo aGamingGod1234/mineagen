@@ -369,34 +369,28 @@ export const SWITCHES = Object.freeze([
 		readers: ['WarpedForestHunt.java enabled (class load)'] }),
 	// ServerFightUntilController.java SHELTER_STARE: static, class load (tests reassign it).
 	entry({ name: 'fight.shelterStare', property: 'mineagen.fight.shelterStare', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'A roofed enderman hunt provokes calm endermen up to 64 blocks off, one at a time, from just outside its shelter and kills them at the doorway, instead of waiting 30 s for one to wander within 24 blocks. On the five warped-forest save points main built the shelter and handed back NO_TARGET_SEEN with 0 kills in 5 (9 Dec smoke).',
-		readers: ['ServerFightUntilController.java SHELTER_STARE (class load)'],
-		temporary: { retireBy: '2026-12-23', retireTest: 'paired warped-forest save-point batch (8 starts, on against off, 65 min): more games holding 12 pearls on than off at Fisher p < 0.05, with deaths on no more than off + 2' } }),
+		reason: 'A roofed enderman hunt provokes calm endermen up to 64 blocks off, one at a time, from just outside its shelter and kills them at the doorway, instead of waiting 30 s for one to wander within 24 blocks. On the five warped-forest save points main built the shelter and handed back NO_TARGET_SEEN with 0 kills in 5 (9 Dec smoke). Stays off with the five hop switches below. Tested with them as one set in warped-forest pearl rooms with a scripted player (#427, five batches, 250 games a side): an enderman killed without dying in 111 of 250 on against 27 of 250 off, pearls held 127 against 18, deaths 10 against 11. The one long game with the AI playing (17 Dec, no off side) gave 22 roofed hunts, 4 endermen killed, 1 pearl and 1 death to an enderman, about the same pearls per hour as without. Turn the set on only after paired games with the AI playing show more pearls and no more deaths.',
+		readers: ['ServerFightUntilController.java SHELTER_STARE (class load)'] }),
 	// ServerFightUntilController.java HUNT_HOP: static, class load (tests reassign it).
 	entry({ name: 'fight.huntHop', property: 'mineagen.fight.huntHop', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'A roof-asked enderman hunt with no enderman seen for 30 s hops up to 6 times to ground it already walked or saw standable, toward the last enderman seen or heard, and hunts from there, instead of handing back NO_TARGET_SEEN. On the warped-forest save points 55% of hunting time was standing with no enderman seen or heard (10 Dec cause look).',
-		readers: ['ServerFightUntilController.java HUNT_HOP (class load)'],
-		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms (5 save points x 10 salts, on against off, 10 game min): an enderman killed within 10 min in 9+ of 10 on where off fails 8+ of 10, deaths on no more than off + 1' } }),
+		reason: 'A roof-asked enderman hunt with no enderman seen for 30 s hops up to 6 times to ground it already walked or saw standable, toward the last enderman seen or heard, and hunts from there, instead of handing back NO_TARGET_SEEN. On the warped-forest save points 55% of hunting time was standing with no enderman seen or heard (10 Dec cause look). Stays off: see fight.shelterStare for the numbers of the whole set.',
+		readers: ['ServerFightUntilController.java HUNT_HOP (class load)'] }),
 	// ServerFightUntilController.java HUNT_HOP_WIDE: static, class load (tests reassign it).
 	entry({ name: 'fight.huntHopWide', property: 'mineagen.fight.huntHopWide', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'With fight.huntHop: hops that moved under 2 blocks do not count against the 6-hop cap (12 tries in all), and with no new ground left the spots already hunted from are fair again. In the first hop rooms 91 of 157 hop calls ended with no known ground to hop to.',
-		readers: ['ServerFightUntilController.java HUNT_HOP_WIDE (class load)'],
-		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms (5 save points x 10 salts, 10 game min): more rooms with an enderman killed than fight.huntHop alone, deaths no more than off + 1 per room' } }),
+		reason: 'With fight.huntHop: hops that moved under 2 blocks do not count against the 6-hop cap (12 tries in all), and with no new ground left the spots already hunted from are fair again. In the first hop rooms 91 of 157 hop calls ended with no known ground to hop to. Stays off: see fight.shelterStare for the numbers of the whole set.',
+		readers: ['ServerFightUntilController.java HUNT_HOP_WIDE (class load)'] }),
 	// ServerFightUntilController.java HUNT_HOP_SOUND: static, class load (tests reassign it).
 	entry({ name: 'fight.huntHopSound', property: 'mineagen.fight.huntHopSound', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'With fight.huntHop: sound hops read enderman sounds by their sound id (minecraft:entity.enderman.*, not hurt or death, not within 6 blocks). Mob sounds mostly arrive with no entity attached, so the first hop rooms made 0 sound hops of 405.',
-		readers: ['ServerFightUntilController.java HUNT_HOP_SOUND (class load)'],
-		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms: sound hops made and arrived, kills no lower than fight.huntHop alone' } }),
+		reason: 'With fight.huntHop: sound hops read enderman sounds by their sound id (minecraft:entity.enderman.*, not hurt or death, not within 6 blocks). Mob sounds mostly arrive with no entity attached, so the first hop rooms made 0 sound hops of 405. Stays off: see fight.shelterStare for the numbers of the whole set.',
+		readers: ['ServerFightUntilController.java HUNT_HOP_SOUND (class load)'] }),
 	// ServerFightUntilController.java HOP_SHELTER_RETURN: static, class load (tests reassign it).
 	entry({ name: 'fight.hopShelterReturn', property: 'mineagen.fight.hopShelterReturn', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'With fight.huntHop: a hop cut short by an enderman goes back into the standing shelter it left (within 16 blocks) or builds one where it stands, and a shelter that fails to build hops on instead of the open-ground fight. In the first hop rooms 3 of 5 enderman deaths fought on open ground after a roof failed or a hop was cut short.',
-		readers: ['ServerFightUntilController.java HOP_SHELTER_RETURN (class load)'],
-		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms: deaths with it no more than without it, kills no lower' } }),
+		reason: 'With fight.huntHop: a hop cut short by an enderman goes back into the standing shelter it left (within 16 blocks) or builds one where it stands, and a shelter that fails to build hops on instead of the open-ground fight. In the first hop rooms 3 of 5 enderman deaths fought on open ground after a roof failed or a hop was cut short. Stays off: see fight.shelterStare for the numbers of the whole set.',
+		readers: ['ServerFightUntilController.java HOP_SHELTER_RETURN (class load)'] }),
 	// ServerFightUntilController.java HOP_FIRM_SITE: static, class load (tests reassign it).
 	entry({ name: 'fight.hopFirmSite', property: 'mineagen.fight.hopFirmSite', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'With fight.huntHop: a hop-hunt with no firm shelter site near (walls on seen ground, doorway and the cell past it walkable) hops to new ground before building instead of walling itself in where it stands. In the fifth hop rooms 85 of 92 hops that never left their cell started inside a half-built shelter whose walls covered the way in and whose doorway faced a drop.',
-		readers: ['ServerFightUntilController.java HOP_FIRM_SITE (class load)'],
-		temporary: { retireBy: '2026-12-24', retireTest: 'paired warped-forest pearl rooms: more rooms with an enderman killed than without it, deaths no more than without it + 1 per room' } }),
+		reason: 'With fight.huntHop: a hop-hunt with no firm shelter site near (walls on seen ground, doorway and the cell past it walkable) hops to new ground before building instead of walling itself in where it stands. In the fifth hop rooms 85 of 92 hops that never left their cell started inside a half-built shelter whose walls covered the way in and whose doorway faced a drop. Stays off: see fight.shelterStare for the numbers of the whole set.',
+		readers: ['ServerFightUntilController.java HOP_FIRM_SITE (class load)'] }),
 	// ServerFightUntilController.java fullIds(): per fight call.
 	entry({ name: 'fight.fullIds', property: 'mineagen.fight.fullIds', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'fight_until keeps the mob and item ids it was given in full ("ender_pearl" -> "minecraft:ender_pearl"), so forest mode and drop pickup match bare ids from the model.',
@@ -467,15 +461,15 @@ export const SWITCHES = Object.freeze([
 	// retrace: per call; property or env.
 	entry({ name: 'travel.retraceFightThrough', env: 'MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH', property: 'mineagen.travel.retraceFightThrough', side: 'both', default: false,
 		parser: ON_WORD, propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'The walking legs of a retrace take fightThrough as a plain trip does (and fight beatable mobs when it is unset and instincts are on); off keeps the schema and codec refusal and legs that stop for any hostile. Retrace room with a zombie on the trail, 10 runs a side (10 Dec): arrived 10/10 on against 0/10 off, deaths 0 v 0, mean damage 0.24 HP.',
-		readers: ['coordinator/src/schema.mjs validateAction (per call; env only)', 'ProtocolCodec.java validate travel_to (per call; property or env)', 'ServerActionExecutor.java retrace (per call; property or env)'],
-		temporary: { retireBy: '2026-12-31', retireTest: 'The B2 game test: a paired fresh-game batch, on against off, shows no drop in progress or rise in deaths (Nether and mob packs included) before the switch turns on.' } }),
+		reason: 'The walking legs of a retrace take fightThrough as a plain trip does (and fight beatable mobs when it is unset and instincts are on); off keeps the schema and codec refusal and legs that stop for any hostile. Stays off: with the AI playing it did not help. Scripted walk rooms with a zombie on the trail (10 Dec, two courses, 10 runs a side each): arrived 10 of 10 on against 0 of 10 off in both, deaths 0 of 20 on both sides, with damage resistance on. A narrower version (one ordinary zombie, Overworld only) in 10 matched pairs with the AI playing: home in 5 of 10 on and 5 of 10 off, deaths 0 on both sides. The Nether and groups of mobs were never tested.',
+		readers: ['coordinator/src/schema.mjs validateAction (per call; env only)', 'ProtocolCodec.java validate travel_to (per call; property or env)', 'ServerActionExecutor.java retrace (per call; property or env)'] }),
 	// ServerTravelController.java cutBambooEnabled(): per call; property or env.
-	entry({ name: 'travel.cutBamboo', env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', side: 'server', default: false, parser: ON_WORD,
-		propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
+	entry({ name: 'travel.cutBamboo', env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', side: 'server', default: true,
+		parser: Object.freeze({ ...ON_WORD, unset: true }),
+		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
 		reason: 'A walk that has stalled (feet moved under a block in 10 s, nothing placed or mined) with bamboo stalks on its path breaks those stalks at their base one at a time, aiming at the stalk itself, then plans again, as a player cuts through a bamboo jungle; nothing else about the walk changes. A stalk stands off the middle of its block, and the tunnel step aimed at the block middle and never swung. Bamboo crossing room (10 Dec, 10 runs each): main stood still in 9 of 10, on crossed 10 of 10, deaths 0 v 0.',
 		readers: ['ServerTravelController.java cutBambooEnabled (per call)'],
-		temporary: { retireBy: '2027-01-10', retireTest: 'A save-point check with this on against off shows no drop in progress or rise in deaths; then default on and remove the switch.' } }),
+		temporary: { retireBy: '2027-01-10', retireTest: 'On by default since 22 Dec on the crossing room alone. Keep it if paired fresh games show no drop in progress or rise in deaths, then remove the switch.' } }),
 	// ServerTravelController.java handPassageEnabled() reads the property or environment on each call.
 	entry({ name: 'travel.handPassage', env: 'MINEAGEN_TRAVEL_HAND_PASSAGE', property: 'mineagen.travel.handPassage', side: 'server', default: true,
 		// Keep the tested interpretation of every explicit value. Only an absent setting changes.
