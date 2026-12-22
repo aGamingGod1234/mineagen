@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.reflex;
 
 import dev.agaminggod.mineagen.compat.McCompat;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.runtime.ArmSwing;
 import carpet.script.utils.Tracer;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
@@ -1171,9 +1172,9 @@ final class ReflexActions {
 		/** Ticks a firing holds after its condition clears: a second skeleton's draw or the next shot falls inside it. */
 		static final long GRACE_TICKS = 30L;
 		/** Per body, shared by every dodge, so one draw gets one side however many firings start during it. */
-		private static final Map<java.util.UUID, Answer> ANSWERED = new java.util.concurrent.ConcurrentHashMap<>();
+		private static final Map<java.util.UUID, Answer> ANSWERED = WorldMemory.perWorld(new java.util.concurrent.ConcurrentHashMap<>());
 		/** Per body, the game tick any dodge last saw a shot coming or in flight: a loaded crossbow's hold has no draw start. */
-		private static final Map<java.util.UUID, Long> SEEN = new java.util.concurrent.ConcurrentHashMap<>();
+		private static final Map<java.util.UUID, Long> SEEN = WorldMemory.perWorld(new java.util.concurrent.ConcurrentHashMap<>());
 		record Answer(int shooterId, long drawStart, int side) { }
 		private int side;
 		private int lastThreatTick = Integer.MIN_VALUE;
@@ -3512,7 +3513,7 @@ final class ReflexActions {
 		}
 
 		/** Per body, its last wall-in's cell and shooter. */
-		private static final Map<java.util.UUID, Shelter> SHELTERS = new java.util.concurrent.ConcurrentHashMap<>();
+		private static final Map<java.util.UUID, Shelter> SHELTERS = WorldMemory.perWorld(new java.util.concurrent.ConcurrentHashMap<>());
 		/** {@code roofGaveUp}: the wall-in ended with the sides up and no roof. */
 		record Shelter(BlockPos center, int shooterId, boolean roofGaveUp) { }
 
@@ -4029,7 +4030,7 @@ final class ReflexActions {
 		private record CutInProgress(BlockPos placeTarget, int placeTicks, BlockPos cutLanding, BlockPos cutTarget, int cutTicks,
 				int cutLimit, int cutBroken, long gameTime) {
 		}
-		private static final Map<java.util.UUID, CutInProgress> CUTS = new java.util.HashMap<>();
+		private static final Map<java.util.UUID, CutInProgress> CUTS = WorldMemory.perWorld(new java.util.HashMap<>());
 		private GridPosition stallCell;
 		private double closest;
 		private int stalled;
@@ -4666,12 +4667,6 @@ final class ReflexActions {
 
 	private static String id(BlockState state) {
 		return BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
-	}
-
-	static void clearStaticState() {
-		Dodge.ANSWERED.clear();
-		Dodge.SEEN.clear();
-		WallIn.SHELTERS.clear();
 	}
 
 	private static String type(Entity entity) {

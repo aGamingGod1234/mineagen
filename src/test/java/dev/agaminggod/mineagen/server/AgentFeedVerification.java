@@ -159,7 +159,7 @@ public final class AgentFeedVerification {
 			manager.registry().start(record.agentId(), "New goal", 2_000L);
 			queue.remove().run();
 			check(players.lines.size() == 4, "queued intent from an obsolete goal revision is discarded");
-			AgentChatReporter.release(server);
+			WorldMemory.forgetAll();
 			return 9;
 		} catch (ReflectiveOperationException | InterruptedException exception) {
 			throw new AssertionError("could not exercise reporter server-thread dispatch", exception);

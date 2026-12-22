@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.BucketReach;
 import dev.agaminggod.mineagen.server.perception.CastLava;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
@@ -2197,7 +2198,7 @@ public final class ServerBuildController implements ServerController {
 	}
 
 	/** Bodies whose cast has a cell half done: the defend reflex stands aside, since a pause would leave the lava to flow. */
-	private static final Set<java.util.UUID> OPEN_CELLS = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	private static final Set<java.util.UUID> OPEN_CELLS = WorldMemory.perWorld(java.util.concurrent.ConcurrentHashMap.newKeySet());
 
 	public static boolean castCellOpen(ServerPlayer player) {
 		return player != null && OPEN_CELLS.contains(player.getUUID());
@@ -3256,7 +3257,7 @@ public final class ServerBuildController implements ServerController {
 	private record FrameNote(BlockPos origin, Direction back) { }
 	/** The part-cast frame of this body's last build (from {@link #LAST_POOL}), preferred as the site when it still fits. */
 	private FrameNote lastFrame;
-	private static final java.util.Map<java.util.UUID, PoolNote> LAST_POOL = new java.util.concurrent.ConcurrentHashMap<>();
+	private static final java.util.Map<java.util.UUID, PoolNote> LAST_POOL = WorldMemory.perWorld(new java.util.concurrent.ConcurrentHashMap<>());
 	static final long POOL_NOTE_TICKS = 12_000L;
 
 	/** Sources the last build saw within range of {@code around}, not since seen as anything but a lava source, nearest first. */

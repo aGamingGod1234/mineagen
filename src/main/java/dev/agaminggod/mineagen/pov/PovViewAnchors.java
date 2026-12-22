@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.pov;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
@@ -12,7 +13,7 @@ import net.minecraft.server.level.ServerPlayer;
  * it for every player every tick, so a lookup is one map read and allocates nothing.
  */
 public final class PovViewAnchors {
-	private static final ConcurrentHashMap<UUID, UUID> ANCHORS = new ConcurrentHashMap<>();
+	private static final ConcurrentHashMap<UUID, UUID> ANCHORS = WorldMemory.perWorld(new ConcurrentHashMap<>());
 
 	private PovViewAnchors() {
 	}

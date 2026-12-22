@@ -6,6 +6,7 @@ import de.maxhenkel.voicechat.api.audiosender.AudioSender;
 import de.maxhenkel.voicechat.api.events.VoiceDistanceEvent;
 import de.maxhenkel.voicechat.api.opus.OpusEncoder;
 import dev.agaminggod.mineagen.agent.AgentId;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -24,8 +25,8 @@ final class SyntheticPlayerVoiceTransport implements VoicePlaybackCoordinator.Tr
 	private static final Logger LOGGER = LoggerFactory.getLogger(SyntheticPlayerVoiceTransport.class);
 	private static final int SAMPLES_PER_FRAME = 960;
 	private static final long FRAME_NANOS = 20_000_000L;
-	private static final Map<UUID, Integer> PLAYBACK_DISTANCES = new ConcurrentHashMap<>();
-	private static final Map<UUID, Object> PLAYBACK_OWNERS = new ConcurrentHashMap<>();
+	private static final Map<UUID, Integer> PLAYBACK_DISTANCES = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final Map<UUID, Object> PLAYBACK_OWNERS = WorldMemory.perWorld(new ConcurrentHashMap<>());
 
 	private final Supplier<VoicechatServerApi> apiSupplier;
 	private final java.util.function.BiPredicate<UUID, Integer> audience;

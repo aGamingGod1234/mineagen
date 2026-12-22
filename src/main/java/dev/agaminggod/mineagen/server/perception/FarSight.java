@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.perception;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.SightedFeatures.Cell;
 import dev.agaminggod.mineagen.world.ChunkDemotionHook;
 import dev.agaminggod.mineagen.world.ChunkMutationRevisionAccess;
@@ -499,7 +500,7 @@ public final class FarSight {
 
 	/** Whether this server's chunk holders report drops below full status (false for verification doubles). */
 	private static final boolean DEMOTIONS_REPORTED = ChunkDemotionHook.class.isAssignableFrom(net.minecraft.server.level.ChunkHolder.class);
-	private static final Map<ServerLevel, List<java.lang.ref.WeakReference<LevelIndex>>> LISTENING = new java.util.WeakHashMap<>();
+	private static final Map<ServerLevel, List<java.lang.ref.WeakReference<LevelIndex>>> LISTENING = WorldMemory.perWorld(new java.util.WeakHashMap<>());
 
 	// Called with the index's lock held, before its first scan, so no demotion of a scanned chunk is missed.
 	private static void listen(ServerLevel level, LevelIndex index) {

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.world.WorldMutationRevisionAccess;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2IntOpenHashMap;
@@ -7,7 +8,6 @@ import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
 import java.util.Arrays;
 import java.util.Map;
-import java.util.WeakHashMap;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -459,7 +459,7 @@ public final class LavaSpread {
 		Prediction wide;
 	}
 
-	private static final Map<ServerPlayer, CachedPlayer> CACHE = new WeakHashMap<>();
+	private static final Map<ServerPlayer, CachedPlayer> CACHE = WorldMemory.perBody();
 
 	/**
 	 * The prediction for this player's known lava around the body, cached per tick. Lava counts only when the player knows

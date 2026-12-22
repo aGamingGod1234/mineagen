@@ -1,11 +1,11 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
 import net.fabricmc.fabric.api.entity.event.v1.ServerLivingEntityEvents;
-import net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents;
 import net.fabricmc.fabric.api.networking.v1.ServerPlayConnectionEvents;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
@@ -34,7 +34,7 @@ public final class AggressionLedger {
 			}
 		});
 		// Nothing outlives the server, and a departed player is forgotten as victim and as attacker.
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> SERVER.clear());
+		WorldMemory.atStop(SERVER::clear);
 		ServerPlayConnectionEvents.DISCONNECT.register((handler, server) -> SERVER.forgetEverywhere(handler.getPlayer().getUUID()));
 		registered = true;
 	}

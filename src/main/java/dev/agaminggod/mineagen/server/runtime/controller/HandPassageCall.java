@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -9,7 +10,7 @@ import net.minecraft.core.BlockPos;
 /** Every travel controller one action call ticks shares one hand-dug column; outside a call each keeps its own. */
 public final class HandPassageCall {
 	private static final ThreadLocal<Object> CURRENT = new ThreadLocal<>();
-	private static final Map<Object, BlockPos> COLUMNS = Collections.synchronizedMap(new WeakHashMap<>());
+	private static final Map<Object, BlockPos> COLUMNS = WorldMemory.perWorld(Collections.synchronizedMap(new WeakHashMap<>()));
 
 	private HandPassageCall() {
 	}

@@ -7,7 +7,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** Scopes the remote-profile bypass to Mineagen currently entering Carpet's fake-player factory. */
 public final class OfflineAgentProfileLookup {
-	private static final Map<String, UUID> PENDING = new ConcurrentHashMap<>();
+	private static final Map<String, UUID> PENDING = WorldMemory.perWorld(new ConcurrentHashMap<>());
 
 	private OfflineAgentProfileLookup() {
 	}

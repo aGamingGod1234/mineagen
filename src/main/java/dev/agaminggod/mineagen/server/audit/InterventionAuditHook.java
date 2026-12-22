@@ -9,6 +9,7 @@ import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.goal.GoalStatus;
 import dev.agaminggod.mineagen.control.AgentControlCommandBuilder;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,7 +27,7 @@ import org.slf4j.LoggerFactory;
 /** Server side of the audit. It only observes: no command, function or takeover behaves differently. */
 public final class InterventionAuditHook {
 	private static final Logger LOGGER = LoggerFactory.getLogger(InterventionAuditHook.class);
-	private static final Map<MinecraftServer, AgentInterventionAudit> AUDITS = new WeakHashMap<>();
+	private static final Map<MinecraftServer, AgentInterventionAudit> AUDITS = WorldMemory.perWorld(new WeakHashMap<>());
 
 	private InterventionAuditHook() {
 	}

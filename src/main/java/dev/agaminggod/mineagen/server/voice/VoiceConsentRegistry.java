@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.voice;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.LinkedHashSet;
 import java.util.Map;
 import java.util.Set;
@@ -8,7 +9,7 @@ import java.util.WeakHashMap;
 import net.minecraft.server.MinecraftServer;
 
 public final class VoiceConsentRegistry {
-	private static final Map<MinecraftServer, Set<UUID>> ENABLED = new WeakHashMap<>();
+	private static final Map<MinecraftServer, Set<UUID>> ENABLED = WorldMemory.perWorld(new WeakHashMap<>());
 
 	private VoiceConsentRegistry() {
 	}

@@ -1,16 +1,16 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.WeakHashMap;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.ItemStack;
 
 /** Remembers only this body's actual vanilla inventory gains, without emitting wakes or observations. */
 public final class PickupReceipts {
-	private static final Map<ServerPlayer, History> PLAYERS = new WeakHashMap<>();
+	private static final Map<ServerPlayer, History> PLAYERS = WorldMemory.perBody();
 
 	private PickupReceipts() {
 	}
