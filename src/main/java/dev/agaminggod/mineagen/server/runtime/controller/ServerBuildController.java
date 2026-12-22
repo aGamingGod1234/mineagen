@@ -295,7 +295,7 @@ public final class ServerBuildController implements ServerController {
 	private Direction back;
 	private BlockPos poolAt;
 	/** One look again at remembered lava a build, and what came of it. */
-	private boolean revisited, noted;
+	private boolean revisited;
 	private String revisitNote = "";
 	/** Why the last survey found no site, kept for the hand-back after a walk to level ground. */
 	private String siteRejects = "";
@@ -483,7 +483,6 @@ public final class ServerBuildController implements ServerController {
 	@Override
 	public void cancel(ServerPlayer player) {
 		if (player != null) OPEN_CELLS.remove(player.getUUID());
-		if (player != null && PoolMemory.enabled()) noteCast(player, false);
 		if (child != null) child.cancel(player);
 		child = null;
 		if (walk != null) walk.cancel(player);
@@ -538,10 +537,6 @@ public final class ServerBuildController implements ServerController {
 				if (casting && clearTicks(player, (ServerLevel) player.level(), BlockPos.ZERO, Blocks.STONE.defaultBlockState()) > MAX_CLEAR_TICKS)
 					return fail(player, "NO_TOOL", "Casting the frame digs (opening the pool, carving a site, clearing the frame) and no carried pickaxe mines stone in time; make one, then build again");
 				if (casting) {
-					if (looks == 0 && lookAim == null) {
-						PoolNote note = LAST_POOL.get(player.getUUID());
-						lastFrame = note != null && note.dimension().equals(player.level().dimension()) && player.level().getGameTime() - note.tick() <= POOL_NOTE_TICKS ? note.frame() : null;
-					}
 					List<BlockPos> pool = lavaSources(player, center, CAST_LAVA_RANGE);
 					if (pool.isEmpty() && looks < 16) {
 						if (lookAim == null) {
@@ -684,7 +679,6 @@ public final class ServerBuildController implements ServerController {
 				cost += 0.3D * Math.sqrt(origin.distSqr(center));
 				// The site carved for this cast comes first: another plane by it leaves dug air for the mould and a low roof.
 				if (candidate.equals(carved) && side == carvedBack) cost -= 100.0D;
-				if (PoolMemory.enabled() && lastFrame != null && candidate.origin().equals(lastFrame.origin()) && side == lastFrame.back()) cost -= 80.0D;
 				// A site whose clearing clear's lava gate would refuse (lava heard just behind a block) is no site.
 				if (cost < bestCost && digRefusedByLava(player, siteClears(player, candidate, side)) != null) { lavaRefused++; continue; }
 				if (cost < bestCost) { bestCost = cost; best = candidate; bestBack = side; bestSure = sure; }
@@ -3264,24 +3258,13 @@ public final class ServerBuildController implements ServerController {
 
 	private TickResult end(ServerPlayer player, TickResult result) {
 		OPEN_CELLS.remove(player.getUUID());
-		noteCast(player, result.state() == State.SUCCEEDED);
+		if (casting && !poolMemory.isEmpty()) LAST_POOL.put(player.getUUID(), new PoolNote(player.level().dimension(), player.level().getGameTime(), Set.copyOf(poolMemory)));
 		cancel(player);
 		return result;
 	}
 
-	/** Kept once a build: its end writes it, and with pool.sharedMemory on a cancel too. A build stopped before it cast a cell passes on the frame an earlier one had begun. */
-	private void noteCast(ServerPlayer player, boolean done) {
-		if (noted || !casting || poolMemory.isEmpty()) return;
-		noted = true;
-		FrameNote begun = portal != null && back != null && castIndex > 0 ? new FrameNote(portal.origin(), back) : lastFrame;
-		LAST_POOL.put(player.getUUID(), new PoolNote(player.level().dimension(), player.level().getGameTime(), Set.copyOf(poolMemory), done ? null : begun));
-	}
-
 	/** The lava sources a body's last cast build saw, for the next build call (one per body; 10 min). */
-	private record PoolNote(ResourceKey<Level> dimension, long tick, Set<BlockPos> sources, FrameNote frame) { }
-	private record FrameNote(BlockPos origin, Direction back) { }
-	/** The part-cast frame of this body's last build (from {@link #LAST_POOL}), preferred as the site when it still fits. */
-	private FrameNote lastFrame;
+	private record PoolNote(ResourceKey<Level> dimension, long tick, Set<BlockPos> sources) { }
 	private static final java.util.Map<java.util.UUID, PoolNote> LAST_POOL = new java.util.concurrent.ConcurrentHashMap<>();
 	static final long POOL_NOTE_TICKS = 12_000L;
 
