@@ -18,6 +18,7 @@ import { DugStairs, PlacedWorkstations } from './resource-facts.mjs';
 import { howto, howtoHoldings } from './howto.mjs';
 import { manualTableDrop, recoveredBreak, recoverTable } from './table-recovery.mjs';
 import { getSwitch } from './switches.mjs';
+import { firstStepWake, noteTold, takesOver } from './newer-order.mjs';
 import { Habits } from './system1/habits.mjs';
 import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolAdjustments, toolResultContent, UNSEARCHABLE_BLOCKS, withAdjustments } from './native-minecraft-tools.mjs';
@@ -79,20 +80,6 @@ const EXPIRED = Symbol('expired');
 // settling the program decision; the paused program keeps its decision for a later respondProgram.
 // escape is the emergency step: like fight and flee it may borrow the body from a program paused for a danger decision.
 const PAUSED_PROGRAM_DANGER_ACTIONS = new Set(['fight_target', 'flee_from', 'escape']);
-// An order the AI wrote this long after it was told the last one still runs was written knowing that.
-// Calls written together, or by one script, follow each other within milliseconds.
-const NEWER_ORDER_MS = 1_000;
-// Longest that danger waits for the first step of an order that is taking over.
-const FIRST_STEP_MS = 1_500;
-// These go with a running order instead of ending it: the hands, the eyes, and waiting for it.
-const BESIDE_ORDERS = new Set(['chat', 'wait', 'look_at', 'select_tool', 'select_item', 'equip_item', 'drop_item', 'menu_click', 'menu_close', 'respawn']);
-// An order as the AI wrote it, whatever the order of its fields. A new time limit alone is the same order.
-function orderText(value) {
-	const sorted = (entry) => Array.isArray(entry) ? entry.map(sorted) : entry === null || typeof entry !== 'object' ? entry
-		: Object.fromEntries(Object.keys(entry).sort().map((key) => [key, sorted(entry[key])]));
-	return JSON.stringify(sorted({ ...value, timeoutMs: undefined }));
-}
-const NEWER_ORDER_KINDS = new Set(['action', 'start_action', 'sequence', 'gather', 'find', 'obtain']);
 const GUARD_DEFENSIVE_ACTIONS = new Set(['fight_target', 'flee_from', 'block_with_shield', 'use_item', 'respawn']);
 const GUARD_OVERRIDE_KINDS = new Set(['action', 'start_action', 'run_program', 'sequence', 'lookAround', 'gather', 'find', 'obtain', 'repair_inventory', 'finish']);
 // A direct model body command takes the body from a firing reflex. Starting a program does not: the program pauses under it.
@@ -892,7 +879,7 @@ export class NativeToolRuntime {
 			if (armNext && forkStop === null) this.#armedDangerInterrupts.set(agentId, (this.#armedDangerInterrupts.get(agentId) ?? true) && mob);
 			return false;
 		}
-		if (forkStop === null && run.unsent) { run.wakeOnceSent(mob); return true; }
+		if (forkStop === null && run.firstStep !== null) { run.firstStep.wake(mob); return true; }
 		// Danger outranks a fork: it replaces an earlier fork stop, and a later fork stop leaves it standing.
 		if (forkStop === null) { run.interruptedBy = 'danger'; run.forkStop = null; }
 		else if (run.interruptedBy !== 'danger') { run.interruptedBy = 'fork'; run.forkStop = { reasonCode: forkStop.reasonCode, message: forkStop.message ?? null }; }
@@ -1110,8 +1097,7 @@ export class NativeToolRuntime {
 		} finally {
 			// This answer tells the AI that its order still runs (see #olderOrder).
 			const running = this.#actions.get(record.agentId);
-			if (running !== undefined && running !== ranBefore && written.actionType === running.actionType) running.asked ??= orderText(written.arguments);
-			if (running !== undefined && !this.#blockingToolRuns.has(record.agentId)) running.toldAt ??= this.#clock.now();
+			noteTold(running, { started: running !== ranBefore, tool: written, blocking: this.#blockingToolRuns.has(record.agentId), now: this.#clock.now() });
 		}
 	}
 
@@ -1597,20 +1583,12 @@ export class NativeToolRuntime {
 		return active !== undefined && chain !== undefined && active.legChain === chain && !chain.replied && active.goalRevision === record.goalRevision;
 	}
 
-	// The AI's newest order is its decision. It takes over from an order the AI already knew was running.
+	// The running order that the AI's new one takes over from, or null (newer-order.mjs).
 	#olderOrder(record, request) {
-		if (!getSwitch('orders.newerTakesOver').value) return null;
-		const { tool } = request, active = this.#actions.get(record.agentId);
-		if (active === undefined || active.goalRevision !== record.goalRevision || active.toldAt === undefined) return null;
-		// Measured from when the AI wrote the call: a slow read in the same message may have held it up.
-		const heldUp = Number.isFinite(request.requestArrivedAt) ? Math.max(0, performance.now() - request.requestArrivedAt) : 0;
-		if (this.#clock.now() - heldUp - active.toldAt < NEWER_ORDER_MS) return null;
-		if (active.cancelling || active.cancellationUncertain || active.dispatchUncertain || active.engineActionId !== undefined) return null;
-		if (!NEWER_ORDER_KINDS.has(tool.kind) || BESIDE_ORDERS.has(tool.actionType)) return null;
-		if (tool.kind === 'sequence' && tool.actions.every((step) => BESIDE_ORDERS.has(step.actionType))) return null;
-		if (this.#blockingToolRuns.has(record.agentId) || this.#programRuns.has(record.agentId) || this.#sweeps.has(record.agentId) || this.#sequenceFinishReservations.has(record.agentId)) return null;
-		// The same order again is not a change of mind. The one sent may have gained details of ours.
-		return tool.actionType === active.actionType && orderText(tool.arguments) === (active.asked ?? orderText(active.arguments)) ? null : active;
+		const { agentId } = record, active = this.#actions.get(agentId);
+		if (active === undefined || active.goalRevision !== record.goalRevision || !getSwitch('orders.newerTakesOver').value) return null;
+		if (this.#blockingToolRuns.has(agentId) || this.#programRuns.has(agentId) || this.#sweeps.has(agentId) || this.#sequenceFinishReservations.has(agentId)) return null;
+		return takesOver(active, request, this.#clock.now()) ? active : null;
 	}
 
 	async #endLegChainForReply(record, tool) {
@@ -1812,32 +1790,16 @@ export class NativeToolRuntime {
 		if (this.#blockingToolRuns.has(record.agentId)) throw codedError('NATIVE_ACTION_IN_PROGRESS', 'A blocking native body tool is already running');
 		let resolveInterruption;
 		const interruption = new Promise((resolve) => { resolveInterruption = resolve; });
-		let releaseWork = null, owed = null, owedTimer = null;
-		const giveWake = () => {
-			if (owedTimer !== null) this.#clock.clearTimeout(owedTimer);
-			if (owed === null || run.finished) return;
-			const { mob } = owed;
-			run.unsent = false;
-			owed = null;
-			if (mob && run.ownStop !== undefined) return;
-			run.interruptedBy = 'danger';
-			run.forkStop = null;
-			run.resolveInterruption();
-		};
+		let releaseWork = null;
 		const run = {
 			interruption, resolveInterruption, interruptedBy: null, forkStop: null, sequence: null, lookAround: null, searching: false, recovering: null,
-			settleBudgetMs: this.#sequenceStepSettleMs, activeActions: 0, finished: false, released: false, unsent: false,
-			// The first real step of an order that took over goes out before danger calls the AI back.
-			wakeOnceSent: (mob) => {
-				owed = { mob: (owed?.mob ?? true) && mob };
-				owedTimer ??= this.#clock.setTimeout(giveWake, FIRST_STEP_MS);
-			},
+			settleBudgetMs: this.#sequenceStepSettleMs, activeActions: 0, finished: false, released: false, firstStep: null,
 			retainAction: (timeoutMs) => {
 				if (releaseWork === null) releaseWork = this.#onWorkStarted(record, 'action', { timeoutMs });
 			},
 			trackAction: (result, actionType) => {
 				run.activeActions += 1;
-				if (run.unsent && actionType !== 'control' && !BESIDE_ORDERS.has(actionType)) { run.unsent = false; giveWake(); }
+				run.firstStep?.sent(actionType);
 				const settle = () => {
 					run.activeActions -= 1;
 					if (releaseWork !== null && run.finished && run.activeActions === 0 && !run.released) { run.released = true; releaseWork(); }
@@ -1846,7 +1808,7 @@ export class NativeToolRuntime {
 			},
 			finish: () => {
 				run.finished = true;
-				if (owedTimer !== null) this.#clock.clearTimeout(owedTimer);
+				run.firstStep?.stop();
 				if (releaseWork !== null && run.activeActions === 0 && !run.released) { run.released = true; releaseWork(); }
 			},
 		};
@@ -1854,8 +1816,8 @@ export class NativeToolRuntime {
 		const swap = this.#takeovers.get(record.agentId);
 		if (swap !== undefined) {
 			this.#takeovers.delete(record.agentId);
-			run.unsent = true;
-			if (swap.wake !== null) run.wakeOnceSent(swap.wake.mob);
+			run.firstStep = firstStepWake(this.#clock, run, () => this.interruptBlockingTool(record.agentId));
+			if (swap.wake !== null) run.firstStep.wake(swap.wake.mob);
 		}
 		if (this.#armedDangerInterrupts.delete(record.agentId)) {
 			run.interruptedBy = 'danger';
