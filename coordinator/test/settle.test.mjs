@@ -39,7 +39,9 @@ test('rooms that end the same way play on while one arm takes more damage in eve
 	assert.deepEqual(judgeCopies([copy(true, true, 9, 0), copy(true, true, 8, 2), copy(true, true, 7, 1), copy(true, true, 0, 3)], ARMS), { settled: 'same', copies: 4 });
 	assert.equal(judgeCopies(times(9, copy(true, true, null, 4)), ARMS).settled, null, 'damage lost on one arm is unknown, not equal');
 	assert.equal(judgeCopies([copy(true, true, null, null), ...times(8, copy(true, true, 1, 1))], ARMS).settled, null, 'damage lost in one copy');
+	assert.equal(judgeCopies(times(9, copy(true, false, null, 4)), ARMS).settled, null, 'nor does it leave a clean split');
 	assert.equal(judgeCopies(times(3, copy(true, true, null, null)), ARMS).settled, 'same', 'a room that never records damage');
+	assert.equal(judgeCopies(times(7, copy(true, false, null, null)), ARMS).settled, 'different');
 });
 
 test('a copy invalid on every arm counts as none, and one valid on a single arm holds the room open', () => {

@@ -41,19 +41,20 @@ export function judgeCopies(copies, arms) {
 		const n = valid.length, first = valid[0];
 		if (!arms.every(arm => sameEnd(copy[arm], first[arm]))) break;
 		if (n < SAME_AFTER) continue;
+		if (['deaths', 'damage'].some(field => patchy(valid.flatMap(item => arms.map(arm => item[arm][field]))))) continue;
 		const same = arms.every(arm => sameEnd(first[arm], first[arms[0]]));
-		if (same && !damageOpen(valid, arms)) return { settled: 'same', copies: n };
-		if (!same && n >= DIFFERENT_AFTER && !patchy(arms.map(arm => first[arm].deaths)) && !passesButDies(first, arms)) return { settled: 'different', copies: n };
+		if (same && !hurtMore(valid, arms)) return { settled: 'same', copies: n };
+		if (!same && n >= DIFFERENT_AFTER && !passesButDies(first, arms)) return { settled: 'different', copies: n };
 	}
 	return { settled: null, copies: copies.filter(copy => copy && arms.every(arm => copy[arm])).length };
 }
 
 const passesButDies = (copy, arms) => arms.some(a => arms.some(b => copy[a].pass && !copy[b].pass && copy[a].deaths > copy[b].deaths));
 
-/** Whether damage leaves the arms' likeness open: recorded in part, or one arm took more in every copy than another took in any. */
-function damageOpen(copies, arms) {
+/** Whether one arm took more damage in every copy than another took in any. */
+function hurtMore(copies, arms) {
 	const lists = arms.map(arm => copies.map(copy => copy[arm].damage));
-	return patchy(lists.flat()) || (Number.isFinite(lists[0][0]) && lists.some(a => lists.some(b => Math.min(...a) > Math.max(...b))));
+	return Number.isFinite(lists[0][0]) && lists.some(a => lists.some(b => Math.min(...a) > Math.max(...b)));
 }
 
 /**
