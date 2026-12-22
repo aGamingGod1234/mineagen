@@ -91,6 +91,8 @@ export function validateTaskStep(v) {
  return { id: v.id, label: text(v.label, 100, false), kind: v.kind, status: v.status, dependsOn: [...v.dependsOn], detail: text(v.detail, 200, true), evidence, check: v.check };
 }
 
+function pendingPlan(plan) { const checked = validateTaskPlan(plan); for (const step of checked.steps) step.status = 'pending'; return checked; }
+
 /** A factual, persistent view of agent-authored plans; never chooses game actions. */
 export class LiveTaskViews {
  #directory; #states = new Map(); #advice = new Map(); #writes = Promise.resolve(); #now; #sources; #progressTiming; #instincts;
@@ -102,19 +104,18 @@ export class LiveTaskViews {
   if (sources !== null && typeof sources !== 'function') throw new TypeError('Live task view sources must be a function');
   this.#directory = directory; this.#now = now; this.#sources = sources; this.#progressTiming = progressTiming; this.#instincts = instincts === true;
  }
- suggest(agentId, goal, plan) { const checked=validateTaskPlan(plan); for(const step of checked.steps) step.status='pending'; this.#advice.set(`${agentId}:${goal}`, checked); }
+ suggest(agentId, goal, plan) { this.#advice.set(`${agentId}:${goal}`, pendingPlan(plan)); }
  forgetSuggestion(agentId, goal) { this.#advice.delete(`${agentId}:${goal}`); }
- /** A suggestion that arrives while its goal is already played fills an empty plan; a plan the agent has stays. */
- async adoptSuggestion(record, goal) {
-  const state = this.#states.get(record.agentId), key = `${record.agentId}:${goal}`;
-  // Not started, or not loaded yet: loading takes the suggestion itself.
+ hasSuggestion(agentId, goal) { return this.#advice.has(`${agentId}:${goal}`); }
+ /** The late plan of a goal already being played fills an empty plan; a plan the agent has stays. False: not taken. */
+ async adoptPlan(record, goal, plan) {
+  const state = this.#states.get(record.agentId);
+  // Not started, or not loaded yet: loading takes a stored suggestion itself.
   if (!state?.scope || state.goal !== goal || taskIdentity(record) !== state.taskIdentity) return false;
+  const checked = pendingPlan(plan);
   await state.loading;
-  const advice = this.#advice.get(key);
-  // Not taken: it stays for the same words queued behind this goal.
-  if (!advice || this.#states.get(record.agentId) !== state || state.plan) return false;
-  this.#advice.delete(key);
-  state.plan = advice; state.revision++; state.planFocus = null; resetProgress(state);
+  if (this.#states.get(record.agentId) !== state || state.plan) return false;
+  state.plan = checked; state.revision++; state.planFocus = null; resetProgress(state);
   prunePlacements(state.known, state.plan);
   this.#reconcile(state); this.#save(state);
   return true;

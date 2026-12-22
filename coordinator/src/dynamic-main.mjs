@@ -202,8 +202,9 @@ export class DynamicCoordinator extends EventEmitter {
 	#goalStartsBeforePlan;
 	#beforePlans = new GoalsBeforePlans({
 		send: (entry) => void this.#sendForEpoch(entry.connectionEpoch, 'goal_spec_proposal', entry.agentId, entry.proposal).catch((error) => this.#emitRuntimeError(error)),
-		adopt: async (entry) => { const record = this.#registry.get(entry.agentId); return record !== null && this.#taskViews.adoptSuggestion(record, entry.request.originalRequest); },
-		forget: (entry) => this.#taskViews.forgetSuggestion(entry.agentId, entry.request.originalRequest),
+		wanted: (entry) => { const record = this.#registry.get(entry.agentId); return record === null ? [] : requestsStillWanted(record); },
+		adopt: async (entry, plan) => { const record = this.#registry.get(entry.agentId); return record !== null && this.#taskViews.adoptPlan(record, entry.request.originalRequest, plan); },
+		forget: (entry) => this.#taskViews.forgetSuggestion(entry.agentId, entry.request.originalRequest), stored: (entry) => this.#taskViews.hasSuggestion(entry.agentId, entry.request.originalRequest),
 		cancel: (entry) => this.#cancelTranslation(entry), trace: (event, fields) => this.#writeTrace(event, fields),
 	});
 	#goalSpecRequestCap;
@@ -4395,8 +4396,7 @@ export class DynamicCoordinator extends EventEmitter {
 				...(this.#goalStartsBeforePlan ? { onGoal: this.#beforePlans.listener(entry, () => this.#goalSpecRequests.get(key) === entry) } : {}),
 			});
 			if (entry.translation !== translation) return;
-			if (plan !== undefined) this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, plan);
-			await this.#beforePlans.arrived(entry, plan !== undefined);
+			if (plan !== undefined && !await this.#beforePlans.arrived(entry, plan)) this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, plan);
 			// A goal already sent stays the one Minecraft judges.
 			entry.proposal ??= proposal;
 			entry.attempts = 0;

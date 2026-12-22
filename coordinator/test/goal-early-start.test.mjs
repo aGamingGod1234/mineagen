@@ -69,40 +69,34 @@ test('a plan that arrives during play fills an empty plan with progress read fro
 	const views = new LiveTaskViews(), record = active();
 	await views.observe(record, seen());
 	assert.equal(views.snapshot(record).plan, null);
-	views.suggest('agent-a', REQUEST.originalRequest, PLAN);
-	assert.equal(await views.adoptSuggestion(record, REQUEST.originalRequest), true);
+	assert.equal(await views.adoptPlan(record, REQUEST.originalRequest, PLAN), true);
 	assert.deepEqual(views.snapshot(record).plan.steps.map(({ id, status }) => [id, status]), [['oak_log', 'complete'], ['stone_pickaxe', 'pending']]);
 
 	const own = new LiveTaskViews();
 	await own.observe(record, seen());
 	await own.operate(record, { operation: 'replace', plan: { steps: [step('oak_log')] } });
-	own.suggest('agent-a', REQUEST.originalRequest, PLAN);
-	assert.equal(await own.adoptSuggestion(record, REQUEST.originalRequest), false);
+	assert.equal(await own.adoptPlan(record, REQUEST.originalRequest, PLAN), false);
 	assert.equal(own.snapshot(record).plan.steps.length, 1);
-	// The same words queued behind this goal still find the plan that was not taken.
-	const next = { ...record, goalRevision: 3, currentGoalSpec: { ...immutableGoalSpec(REQUEST.originalRequest), requestId: '00000000-0000-4000-8000-000000000504' } };
-	await own.observe(next, seen());
-	assert.equal(own.snapshot(next).plan.steps.length, 2);
 });
 
 test('a plan for a goal that is not being played yet waits for it, and another goal does not take it', async () => {
 	const views = new LiveTaskViews(), record = active();
 	views.suggest('agent-a', REQUEST.originalRequest, PLAN);
-	assert.equal(await views.adoptSuggestion(record, REQUEST.originalRequest), false);
+	assert.equal(await views.adoptPlan(record, REQUEST.originalRequest, PLAN), false);
 	await views.observe({ ...record, currentGoal: 'Get wool' }, seen());
-	assert.equal(await views.adoptSuggestion({ ...record, currentGoal: 'Get wool' }, REQUEST.originalRequest), false);
+	assert.equal(await views.adoptPlan({ ...record, currentGoal: 'Get wool' }, REQUEST.originalRequest, PLAN), false);
 	assert.equal(views.snapshot({ ...record, currentGoal: 'Get wool' }).plan, null);
 	await views.observe(record, seen());
 	assert.equal(views.snapshot(record).plan.steps.length, 2);
 });
 
 /** A coordinator whose translator gives the goal, then holds the plan until `finish` is called. */
-async function held({ on = true, early = () => true } = {}) {
+async function held({ on = true } = {}) {
 	const registry = new AgentRegistry(), planner = new FakePlanner(registry), timers = new ManualTimerQueue(), calls = [];
 	planner.requestGoalSpec = (request) => new Promise((resolve, reject) => {
 		const goal = { ...GOAL, requestId: request.request.requestId };
 		calls.push({ request, resolve: (plan = PLAN) => resolve({ ...goal, plan }), reject });
-		if (early(calls.length)) request.onGoal?.(structuredClone(goal));
+		request.onGoal?.(structuredClone(goal));
 	});
 	planner.cancelGoalSpec = (agentId, requestId) => {
 		planner.goalSpecCancellations.push({ agentId, requestId });
@@ -160,8 +154,8 @@ for (const startFirst of [true, false]) {
 	});
 }
 
-test('on, a death keeps the plan coming; a stop and another goal drop it quietly', async () => {
-	for (const [operation, kept] of [['dead', true], ['stop', false], ['replace', false]]) {
+test('on, a death keeps the plan coming; a stop, its own end and another goal drop it quietly', async () => {
+	for (const [operation, kept] of [['dead', true], ['stop', false], ['complete', false], ['replace', false]]) {
 		const run = await held();
 		try {
 			await run.play();
@@ -236,45 +230,83 @@ const plan = async (run, goalRevision) => {
 	return run.views().at(-1).payload.plan?.steps.length ?? null;
 };
 
-test('on, the same words asked again take only their own plan', async () => {
-	const again = { ...REQUEST, requestId: '00000000-0000-4000-8000-000000000502' };
-	// The first request was started, or only drafted with its plan already stored.
-	for (const started of [true, false]) {
+const AGAIN = { ...REQUEST, requestId: '00000000-0000-4000-8000-000000000502' };
+const queueAgain = (run) => run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'queue', goalRevision: 1, goal: REQUEST.originalRequest, goalSpec: immutableGoalSpec(REQUEST.originalRequest, GOAL.predicate, 2) } });
+const endAndPlayNext = async (run) => {
+	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'complete', goalRevision: 2 } });
+	await eventually(() => run.registry.get('agent-a').goalRevision === 2);
+	run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 3, goal: REQUEST.originalRequest, goalSpec: immutableGoalSpec(REQUEST.originalRequest, GOAL.predicate, 2) } });
+	await eventually(() => run.registry.get('agent-a').goalRevision === 3);
+	observe(run, 3);
+	await settle();
+};
+
+test('the same words asked again and queued: each goal gets its own plan, whichever is written first, as with the switch off', async () => {
+	for (const order of ['off', 'first plan first', 'second plan first', 'first plan stored before the repeat', 'second fails']) {
+		const run = await held({ on: order !== 'off' });
+		try {
+			if (order === 'off') { run.calls[0].resolve(ONE_STEP); await eventually(() => run.proposals().length === 1); }
+			await run.play();
+			run.answer('accepted', 'PROPOSAL_ACTIVATED');
+			observe(run, 1);
+			await settle();
+			if (order === 'first plan stored before the repeat') { run.calls[0].resolve(ONE_STEP); await settle(); }
+			run.bridge.emit('goal_spec_request', { agentId: 'agent-a', payload: AGAIN });
+			await eventually(() => run.calls.length === 2);
+			await settle();
+			assert.equal(run.proposals().length, 1, 'words already played wait for the whole answer');
+			if (order === 'first plan first') { run.calls[0].resolve(ONE_STEP); await settle(); }
+			if (order === 'second fails') run.calls[1].reject(Object.assign(new Error('provider went away'), { code: 'PROVIDER_UNAVAILABLE' }));
+			else {
+				run.calls[1].resolve();
+				await eventually(() => run.proposals().length === 2);
+				queueAgain(run);
+				run.bridge.emit('goal_spec_result', { agentId: 'agent-a', payload: { requestId: AGAIN.requestId, status: 'accepted', reasonCode: 'PROPOSAL_ACTIVATED' } });
+			}
+			await settle();
+			if (['second plan first', 'second fails'].includes(order)) { run.calls[0].resolve(ONE_STEP); await settle(); }
+			assert.equal(await plan(run, 1), 1, `${order}: the first goal`);
+			if (order === 'second fails') continue;
+			await endAndPlayNext(run);
+			assert.equal(await plan(run, 3), 2, `${order}: the queued goal`);
+			assert.deepEqual(run.errors, [], order);
+		} finally { await run.coordinator.stop(); }
+	}
+});
+
+test('on, a drafted request asked again: the older plan never replaces the newer one', async () => {
+	for (const olderFirst of [true, false]) {
 		const run = await held();
 		try {
-			if (started) await run.play();
-			run.answer('accepted', started ? 'PROPOSAL_ACTIVATED' : 'PROPOSAL_STAGED');
-			if (!started) { run.calls[0].resolve(ONE_STEP); await settle(); }
-			run.bridge.emit('goal_spec_request', { agentId: 'agent-a', payload: again });
-			await eventually(() => run.proposals().length === 2);
-			await run.play(started ? 'replace' : 'start', started ? 2 : 1);
-			if (started) run.calls[0].resolve(ONE_STEP);
-			observe(run, started ? 2 : 1);
+			run.answer('accepted', 'PROPOSAL_STAGED');
+			if (olderFirst) { run.calls[0].resolve(ONE_STEP); await settle(); }
+			run.bridge.emit('goal_spec_request', { agentId: 'agent-a', payload: AGAIN });
+			await eventually(() => run.calls.length === 2);
 			await settle();
-			assert.equal(await plan(run, started ? 2 : 1), null, 'the older plan stays away');
+			assert.equal(run.proposals().length, olderFirst ? 2 : 1);
+			if (olderFirst) await run.play();
 			run.calls[1].resolve();
+			await eventually(() => run.proposals().length === 2);
 			await settle();
-			assert.equal(await plan(run, started ? 2 : 1), 2);
+			if (!olderFirst) { run.calls[0].resolve(ONE_STEP); await settle(); await run.play(); }
+			observe(run, 1);
+			await settle();
+			assert.equal(await plan(run, 1), 2);
 			assert.deepEqual(run.errors, []);
 		} finally { await run.coordinator.stop(); }
 	}
 });
 
-test('on, an answer that gives no early goal also stops the older plan for the same words', async () => {
-	const run = await held({ early: (call) => call === 1 });
+test('on, words of a stopped goal asked again start early again', async () => {
+	const run = await held();
 	try {
 		await run.play();
 		run.answer('accepted', 'PROPOSAL_ACTIVATED');
-		run.bridge.emit('goal_spec_request', { agentId: 'agent-a', payload: { ...REQUEST, requestId: '00000000-0000-4000-8000-000000000505' } });
-		await eventually(() => run.calls.length === 2);
-		run.calls[1].resolve();
-		await eventually(() => run.proposals().length === 2);
-		run.calls[0].resolve(ONE_STEP);
-		await run.play('replace', 2);
-		observe(run, 2);
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'stop', goalRevision: 2 } });
 		await settle();
-		assert.equal(await plan(run, 2), 2);
-		assert.deepEqual(run.errors, []);
+		run.bridge.emit('goal_spec_request', { agentId: 'agent-a', payload: AGAIN });
+		await eventually(() => run.proposals().length === 2);
+		assert.equal(run.calls.length, 2);
 	} finally { await run.coordinator.stop(); }
 });
 

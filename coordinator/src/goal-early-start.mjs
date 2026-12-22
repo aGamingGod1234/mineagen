@@ -53,22 +53,27 @@ export class EarlyGoalReader {
 	}
 }
 
-/** The requests of an agent that are played or queued after a goal control; a stopped or ended one is no longer wanted. */
-export function requestsStillWanted(record, operation) {
-	const current = ['stop', 'complete', 'fail', 'disconnect'].includes(operation) ? [] : [{ goal: record.currentGoal, goalSpec: record.currentGoalSpec }];
+/** The goal control after which an agent in this state no longer plays its current goal. */
+const ENDED_BY = { PAUSED: 'stop', COMPLETED: 'complete', ERROR: 'fail', DISCONNECTED: 'disconnect' };
+
+/** The requests of an agent that are played or queued, now or after a goal control; a stopped or ended one is no longer wanted. */
+export function requestsStillWanted(record, operation = ENDED_BY[record.state]) {
+	const current = Object.values(ENDED_BY).includes(operation) ? [] : [{ goal: record.currentGoal, goalSpec: record.currentGoalSpec }];
 	return [...current, ...record.queue].map(({ goal, goalSpec }) => goalSpec?.originalRequest ?? goal).filter((goal) => typeof goal === 'string');
 }
 
 /** goal.startBeforePlan: goals sent ahead of their plan, and the plans still being written for goals already accepted. */
 export class GoalsBeforePlans {
+	#early = new Set();
 	#coming = new Set();
-	#send; #adopt; #forget; #cancel; #trace;
+	#send; #wanted; #adopt; #forget; #stored; #cancel; #trace;
 
 	/**
-	 * send(entry) sends entry.proposal; adopt(entry) resolves to whether the suggested plan was taken; forget(entry)
-	 * drops a plan suggested earlier for the same words; cancel(entry) stops the translation. */
-	constructor({ send, adopt, forget, cancel, trace }) {
-		this.#send = send; this.#adopt = adopt; this.#forget = forget; this.#cancel = cancel; this.#trace = trace;
+	 * send(entry) sends entry.proposal; wanted(entry) lists the agent's played and queued requests; adopt(entry, plan)
+	 * resolves to whether the goal being played took the plan; forget(entry) drops a plan stored earlier for the same
+	 * words; stored(entry) tells whether one is; cancel(entry) stops the translation. */
+	constructor({ send, wanted, adopt, forget, stored, cancel, trace }) {
+		this.#send = send; this.#wanted = wanted; this.#adopt = adopt; this.#forget = forget; this.#stored = stored; this.#cancel = cancel; this.#trace = trace;
 	}
 
 	/** Takes the goal of one translation of an entry, once, while `waiting()` says the entry still waits for it. */
@@ -76,9 +81,10 @@ export class GoalsBeforePlans {
 		const translation = entry.translation;
 		return (goal) => {
 			if (!waiting() || entry.translation !== translation || entry.proposal !== null) return;
-			// The same words asked again: only this request's plan may join it.
-			this.#stopOlder(entry);
+			// Plans are kept by the words of the request, so words already played, queued or on their way wait for the whole answer.
+			if (this.#wanted(entry).includes(entry.request.originalRequest) || [...this.#early].some((other) => sameWords(other, entry))) return;
 			this.#forget(entry);
+			this.#early.add(entry);
 			entry.proposal = goal;
 			this.#record('goal_sent_before_plan', entry);
 			this.#send(entry);
@@ -88,28 +94,26 @@ export class GoalsBeforePlans {
 	/** The goal is accepted or already played while its plan is still being written. */
 	expect(entry) { this.#coming.add(entry); }
 
-	/** The whole answer is in. A suggested plan: a goal being played takes it now, any other takes it when it starts. */
-	async arrived(entry, planned) {
-		this.#stopOlder(entry);
-		if (planned && this.#coming.has(entry)) this.#record('goal_late_plan', entry, { adopted: await this.#adopt(entry) });
+	/** The whole answer brought a plan. True when nothing is left to store: the goal being played took it, or a newer one waits for these words. */
+	async arrived(entry, plan) {
+		if (!this.#early.has(entry)) return false;
+		if (this.#coming.has(entry)) {
+			const adopted = await this.#adopt(entry, plan);
+			this.#record('goal_late_plan', entry, { adopted });
+			if (adopted) return true;
+		}
+		return this.#stored(entry);
 	}
 
 	lost(entry, error) { this.#record('goal_late_plan_lost', entry, { reason: error?.code ?? null }); }
 
-	ended(entry) { this.#coming.delete(entry); }
+	ended(entry) { this.#coming.delete(entry); this.#early.delete(entry); }
 
 	/** Stops the plans of one agent, or of all, except for the `wanted` requests. */
 	drop(agentId, wanted) {
-		this.#stop((entry) => (agentId === null || entry.agentId === agentId) && !wanted.includes(entry.request.originalRequest));
-	}
-
-	#stopOlder(entry) {
-		this.#stop((other) => other !== entry && other.agentId === entry.agentId && other.request.originalRequest === entry.request.originalRequest);
-	}
-
-	#stop(unwanted) {
-		for (const entry of [...this.#coming].filter(unwanted)) {
-			this.#coming.delete(entry);
+		for (const entry of [...this.#coming]) {
+			if (agentId !== null && entry.agentId !== agentId || wanted.includes(entry.request.originalRequest)) continue;
+			this.ended(entry);
 			entry.translation = null;
 			this.#cancel(entry);
 		}
@@ -117,3 +121,5 @@ export class GoalsBeforePlans {
 
 	#record(event, entry, fields = {}) { this.#trace(event, { agentId: entry.agentId, requestId: entry.requestId, ...fields }); }
 }
+
+function sameWords(left, right) { return left.agentId === right.agentId && left.request.originalRequest === right.request.originalRequest; }
