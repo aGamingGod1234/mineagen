@@ -10,42 +10,6 @@ public final class BlockPlacementPostcondition {
 
 	public static Decision evaluate(
 			String initialBlockId,
-			String currentBlockId,
-			String expectedBlockId,
-			boolean placementOwned,
-			boolean timedOut
-	) {
-		Objects.requireNonNull(initialBlockId, "initialBlockId must not be null");
-		Objects.requireNonNull(currentBlockId, "currentBlockId must not be null");
-		Objects.requireNonNull(expectedBlockId, "expectedBlockId must not be null");
-		if (initialBlockId.equals(expectedBlockId)) {
-			return currentBlockId.equals(expectedBlockId) ? Decision.ALREADY_SATISFIED : Decision.CONFLICT;
-		}
-		if (currentBlockId.equals(expectedBlockId)) {
-			return placementOwned ? Decision.SUCCEEDED : Decision.CONFLICT;
-		}
-		if (!currentBlockId.equals(initialBlockId)) return Decision.CONFLICT;
-		return timedOut ? Decision.TIMED_OUT : Decision.WAITING;
-	}
-
-	/** Block id only, for callers without ownership tracking. */
-	public static Decision evaluate(
-			String initialBlockId,
-			String currentBlockId,
-			String expectedBlockId,
-			boolean timedOut
-	) {
-		Objects.requireNonNull(initialBlockId, "initialBlockId must not be null");
-		Objects.requireNonNull(currentBlockId, "currentBlockId must not be null");
-		Objects.requireNonNull(expectedBlockId, "expectedBlockId must not be null");
-		if (initialBlockId.equals(expectedBlockId)) return Decision.CONFLICT;
-		if (currentBlockId.equals(expectedBlockId)) return Decision.SUCCEEDED;
-		if (!currentBlockId.equals(initialBlockId)) return Decision.CONFLICT;
-		return timedOut ? Decision.TIMED_OUT : Decision.WAITING;
-	}
-
-	public static Decision evaluate(
-			String initialBlockId,
 			BlockState currentState,
 			DesiredBlockState expectedState,
 			boolean placementOwned,

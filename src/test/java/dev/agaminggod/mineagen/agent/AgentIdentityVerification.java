@@ -41,10 +41,8 @@ public final class AgentIdentityVerification {
 				"company brand skin variant stays within the four persisted variants");
 		AgentProfile sol = new AgentProfile("codex", "gpt-5.6-sol", "high", "fast", Optional.empty(), 2,
 				AgentGameMode.SURVIVAL);
-		assertEquals("GPT_5_6_Sol", AgentIdentity.displayName(id, sol),
-				"unnamed agents use a readable Minecraft-safe public name");
 		AgentId samePrefixId = new AgentId(UUID.fromString("193a9add-2222-2222-9abc-123456789abc"));
-		assertEquals(AgentIdentity.displayName(id, sol), AgentIdentity.displayName(samePrefixId, sol),
+		assertEquals(AgentIdentity.playerName(id, sol), AgentIdentity.playerName(samePrefixId, sol),
 				"the registry, not a UUID hash, owns same-model collision suffixes");
 		assertEquals("GPT_5_6_Sol", AgentIdentity.playerName(id, sol),
 				"fake-player username is the same public name shown everywhere else");
@@ -142,7 +140,6 @@ public final class AgentIdentityVerification {
 				"negative legacy entity variants normalize through the manifest-owned variant count");
 		AgentProfile named = new AgentProfile("codex", "gpt-5.6-sol", "low", "priority", Optional.of("Rook"), 0,
 				AgentGameMode.SURVIVAL);
-		assertEquals("Rook", AgentIdentity.displayName(id, named), "explicit names remain authoritative");
 		assertEquals("Rook", AgentIdentity.displayNameTag(named), "explicit names remain authoritative in visible tags");
 		assertEquals("GPT-6.1 Sol", AgentIdentity.displayNameTag(new AgentProfile(
 				"codex", "gpt-6.1-sol", "medium", Optional.of("GPT_6_1_Sol"), 0)),
@@ -156,9 +153,6 @@ public final class AgentIdentityVerification {
 		assertEquals("Rook", AgentIdentity.playerName(id, named), "explicit names are exact /msg targets");
 		assertEquals("Rook0_C7CA442D", AgentIdentity.legacyReadablePlayerName(id, named),
 				"the immediately preceding readable/hash handle remains deterministic after canonicalization");
-		assertEquals(Optional.of("Rook"), AgentIdentity.worldTag(named), "explicit world tag has no provider decoration");
-		assertEquals(Optional.of("GPT_5_6_Sol"), AgentIdentity.worldTag(sol),
-				"unnamed agents expose the same public name in the world");
 		assertEquals("Builder_One", AgentIdentity.canonicalPublicName(" Builder One "),
 				"spaces become Minecraft-safe separators");
 		assertEquals("Agent_42", AgentIdentity.canonicalPublicName("42"),

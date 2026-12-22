@@ -17,7 +17,7 @@ import java.util.Random;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiFunction;
-import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 
 /** The owned observation pipeline must put exactly the bytes on the wire that copying and {@code String.getBytes(UTF_8)} do. */
 public final class ObservationWirePipelineVerification {
@@ -76,9 +76,9 @@ public final class ObservationWirePipelineVerification {
 		List<String> copyingNotes = new ArrayList<>();
 		List<String> ownedNotes = new ArrayList<>();
 		BiFunction<AgentId, JsonObject, ServerObservationWireBudget.Fitted> copying =
-				(agent, payload) -> record(copyingNotes, ServerObservationWireBudget.fit(payload, fits(codec)));
+				(agent, payload) -> record(copyingNotes, ServerObservationWireBudget.fit(payload, bytes(codec), BridgeEnvelopeCodec.MAX_LINE_BYTES));
 		BiFunction<AgentId, JsonObject, ServerObservationWireBudget.Fitted> owned =
-				(agent, payload) -> record(ownedNotes, ServerObservationWireBudget.fitOwned(payload, fits(codec)));
+				(agent, payload) -> record(ownedNotes, ServerObservationWireBudget.fitOwned(payload, bytes(codec), BridgeEnvelopeCodec.MAX_LINE_BYTES));
 
 		Object session = new Object();
 		MultiplexedServerBridge.ObservationPublication reference = new MultiplexedServerBridge.ObservationPublication(16, 16, copying);
@@ -132,21 +132,21 @@ public final class ObservationWirePipelineVerification {
 		AtomicInteger ownedChecks = new AtomicInteger();
 		ServerObservationWireBudget.Fitted copying = ServerObservationWireBudget.fit(source, candidate -> {
 			copyingChecks.incrementAndGet();
-			return fits(codec).test(candidate);
-		});
+			return bytes(codec).applyAsInt(candidate);
+		}, BridgeEnvelopeCodec.MAX_LINE_BYTES);
 		JsonObject owned = source.deepCopy();
 		ServerObservationWireBudget.Fitted trimmed = ServerObservationWireBudget.fitOwned(owned, candidate -> {
 			ownedChecks.incrementAndGet();
-			return fits(codec).test(candidate);
-		});
-		assertEquals(copying.observation(), trimmed.observation(), "in-place fit yields the tree the copying fit yields");
+			return bytes(codec).applyAsInt(candidate);
+		}, BridgeEnvelopeCodec.MAX_LINE_BYTES);
+		assertEquals(copying.takeObservation(), trimmed.takeObservation(), "in-place fit yields the tree the copying fit yields");
 		assertEquals(copying.reductions(), trimmed.reductions(), "in-place fit reports the same reductions");
 		assertEquals(copyingChecks.get(), ownedChecks.get(), "in-place fit asks the same questions");
 		assertTrue(trimmed.takeObservation() == owned, "an owner gets its own tree back, trimmed in place");
 
 		JsonObject small = observation(4, 2, 0);
 		JsonObject smallOwned = small.deepCopy();
-		ServerObservationWireBudget.Fitted untrimmed = ServerObservationWireBudget.fitOwned(smallOwned, fits(codec));
+		ServerObservationWireBudget.Fitted untrimmed = ServerObservationWireBudget.fitOwned(smallOwned, bytes(codec), BridgeEnvelopeCodec.MAX_LINE_BYTES);
 		assertTrue(untrimmed.reductions().isEmpty() && untrimmed.takeObservation() == smallOwned,
 				"an observation that fits is returned as is, without a copy");
 		assertEquals(small, smallOwned, "and unchanged");
@@ -177,9 +177,8 @@ public final class ObservationWirePipelineVerification {
 		return fitted;
 	}
 
-	private static Predicate<JsonObject> fits(BridgeEnvelopeCodec codec) {
-		return candidate -> codec.encodedLineBytesForPayload(2, "srv", AGENT.toString(), "observation", MAX_MESSAGE_ID, candidate)
-				<= BridgeEnvelopeCodec.MAX_LINE_BYTES;
+	private static ToIntFunction<JsonObject> bytes(BridgeEnvelopeCodec codec) {
+		return candidate -> codec.encodedLineBytesForPayload(2, "srv", AGENT.toString(), "observation", MAX_MESSAGE_ID, candidate);
 	}
 
 	private static byte[] referenceFrame(String messageId, JsonObject payload) {

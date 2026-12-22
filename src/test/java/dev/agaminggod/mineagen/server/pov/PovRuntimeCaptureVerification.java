@@ -153,7 +153,6 @@ public final class PovRuntimeCaptureVerification {
 	private static void verifyTrackingMetrics() throws ReflectiveOperationException {
 		try (var fixture = new Fixture()) {
 			for (var viewer : fixture.viewers) PovViewAnchors.set(viewer.getUUID(), fixture.agent.getUUID());
-			var before = PovViewRedirect.trackingWork();
 			for (int tick = 0; tick < 20; tick++) {
 				set(fixture.agent, Entity.class, "position", new Vec3(tick < 10 ? 100 : 117, 64, 100));
 				var rechecks = new ArrayList<ServerPlayer>();
@@ -162,10 +161,6 @@ public final class PovRuntimeCaptureVerification {
 				for (var viewer : rechecks) check(PovViewRedirect.positionAnchor(viewer, Vec3.ZERO) == fixture.agent.position(),
 						"entity tracking still measures from the current agent position");
 			}
-			var after = PovViewRedirect.trackingWork();
-			check(after.anchoredViewerAdds() - before.anchoredViewerAdds() == 40, "tracking instrumentation counts anchored viewer additions");
-			check(after.entityRangeChecks() - before.entityRangeChecks() == 40, "tracking instrumentation counts entity range hook reads");
-			System.out.println("POV tracking fixture: anchoredViewerAdds=40 entityRangeChecks=40; hook invocations, not server timing");
 		}
 	}
 

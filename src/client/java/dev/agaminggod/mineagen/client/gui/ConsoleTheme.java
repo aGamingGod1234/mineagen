@@ -54,7 +54,6 @@ public final class ConsoleTheme {
 	/** Boat is where agents run, not a model: its pill, machine block and sign-in row share this blue. */
 	public static final int BOAT = 0xFF8EC5FF;
 	// Slightly lighter Claude orange so roster text clears 4.5:1 on the selected surface.
-	public static final int ROSTER_CLAUDE = 0xFFE08A6D;
 
 	private ConsoleTheme() {
 	}
@@ -71,14 +70,6 @@ public final class ConsoleTheme {
 			case "codex" -> CODEX;
 			case "claude" -> CLAUDE;
 			default -> TEXT;
-		};
-	}
-
-	public static int rosterProviderColor(String provider) {
-		if (provider == null) return TEXT;
-		return switch (provider.toLowerCase(Locale.ROOT)) {
-			case "claude" -> ROSTER_CLAUDE;
-			default -> providerColor(provider);
 		};
 	}
 
