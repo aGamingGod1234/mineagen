@@ -193,9 +193,9 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-mc26.3-${{ steps.cache-key.outputs.hash263 }}
-      # The two installer checks and the server boot each wait mostly on one process, so they run side by side. Each
-      # writes its own log, printed when it ends.
-      - name: Verify package contents, Windows installers and server boot
+      # The two installer checks run side by side, each with its own temp directory and its own log, printed at the end.
+      # The server boot below waits for them: both installers refuse to run while a Minecraft server is up.
+      - name: Verify package contents and Windows installers
         shell: powershell
         run: |
           $ProgressPreference = 'SilentlyContinue'
@@ -215,7 +215,6 @@ jobs:
           }
           $failed = @()
           try {
-            # Uses an isolated temp directory.
             Start-Check 'normal-profile-updater' './scripts/test-install-normal-profile-update.ps1 -ProjectRoot .'
             .\scripts\verify-coordinator-packaging.ps1 -JarPath $builtMod
             .\scripts\verify-distribution-runtime.ps1
@@ -225,7 +224,6 @@ jobs:
             if ((Get-FileHash -LiteralPath $packagedMod).Hash -ne (Get-FileHash -LiteralPath $builtMod).Hash) {
               throw 'The standalone archive does not contain the built Mineagen mod.'
             }
-            Start-Check 'server-boot' "./scripts/prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula; ./scripts/verify-distribution-fabric-boot.ps1 -PackageRoot '$unpacked' -ServerTemplate ./runtime/server-template -JavaPath '$env:JAVA_HOME/bin/java.exe'"
             Start-Check 'installer' "./scripts/test-install-distribution.ps1 -PackageRoot '$unpacked' -JavaPath '$env:JAVA_HOME/bin/javaw.exe'"
             # SHA-256 equality guarantees identical contents to $builtMod, already checked above.
             .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
@@ -242,6 +240,15 @@ jobs:
             }
           }
           if ($failed.Count -ne 0) { throw "Failed: $($failed -join ', ')." }
+      - name: Boot exact staged Fabric mod set
+        shell: powershell
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          .\scripts\prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula
+          .\scripts\verify-distribution-fabric-boot.ps1 `
+            -PackageRoot (Join-Path $env:RUNNER_TEMP 'mineagen-standalone') `
+            -ServerTemplate .\runtime\server-template `
+            -JavaPath (Join-Path $env:JAVA_HOME 'bin\java.exe')
       - name: Package and verify the 26.1 and 26.2 Windows ZIPs
         if: github.event_name == 'push' && needs.detect.outputs.win_all_targets == 'true'
         shell: powershell
