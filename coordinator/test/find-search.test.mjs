@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DESCENT_RESERVE, stepRow, UNREACHED, UNREACHED_SPOT, chooseHeading, pickaxeUses, stairBudget, findProfile, oreRockShare, rememberedPlaces, sameVein, seenAtOf, sightingOf } from '../src/find-search.mjs';
+import { DESCENT_RESERVE, stepRow, UNREACHED, UNREACHED_SPOT, chooseHeading, pickaxeUses, stairBudget, findProfile, oreRockShare, ownThrows, rememberedPlaces, sameVein, seenAtOf, sightingOf } from '../src/find-search.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { isNativeBodyTool } from '../src/codex-service.mjs';
 import { checkedSearchBody, searchFor } from './helpers/checked-body.mjs';
@@ -106,6 +106,42 @@ test('find stops at a sighting in the first look around without moving', async (
 	assert.equal(result.reasonCode, 'FIND_SEEN');
 	assert.deepEqual([result.find.seen.x, result.find.seen.y, result.find.seen.z], [40, 64, 3]);
 	assert.equal(body.calls.filter((call) => call.actionType).length, 0);
+});
+
+test('with body.junkRoom on a search leaves the full bag to the body and names what the order keeps', async () => {
+	const before = process.env.MINEAGEN_JUNK_ROOM;
+	const digs = async (junkRoom, options) => {
+		if (junkRoom === undefined) delete process.env.MINEAGEN_JUNK_ROOM; else process.env.MINEAGEN_JUNK_ROOM = junkRoom;
+		const body = fakeBody({ frontier: { candidates: [], coverage: { headings: { N: [50, 50], E: [0, 0] } } },
+			acts: { dig_to: [
+				{ move: (player, args) => ({ y: args.y }), result: { state: 'SUCCEEDED', reasonCode: 'DIG_GOAL_REACHED' } },
+				{ result: { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: 'minecraft:iron_ore seen at -40,15,6, 7 blocks away' } },
+			] } });
+		await searchFor({ block: 'minecraft:iron_ore' }, body, options);
+		return body.calls.filter((call) => call.actionType === 'dig_to').map((call) => call.args);
+	};
+	try {
+		const kept = { keep: ['minecraft:andesite'] };
+		const off = await digs('off', kept), on = await digs('on', kept), plain = await digs('on');
+		assert.ok(off.length === 2 && on.length === 2 && plain.length === 2);
+		assert.ok(off.every((args) => args.discard.includes('minecraft:cobblestone') && !('keep' in args)));
+		assert.ok(on.every((args) => !('discard' in args) && args.keep.join() === 'minecraft:andesite'));
+		assert.ok(plain.every((args) => !('discard' in args) && !('keep' in args)));
+	} finally { if (before === undefined) delete process.env.MINEAGEN_JUNK_ROOM; else process.env.MINEAGEN_JUNK_ROOM = before; }
+});
+
+test('stone the body may throw from a full bag is known as its own, except what the order keeps', () => {
+	const before = process.env.MINEAGEN_JUNK_ROOM;
+	try {
+		process.env.MINEAGEN_JUNK_ROOM = 'on';
+		assert.deepEqual(ownThrows({ actionType: 'dig_to', arguments: { discard: ['dirt'] } }), ['minecraft:dirt']);
+		const dig = ownThrows({ actionType: 'dig_to', arguments: { keep: ['andesite'] } });
+		assert.ok(dig.includes('minecraft:cobblestone') && !dig.includes('minecraft:andesite') && !dig.includes('minecraft:raw_iron'));
+		assert.deepEqual(ownThrows({ actionType: 'fight_until', arguments: {} }), []);
+		assert.deepEqual(ownThrows(null), []);
+		process.env.MINEAGEN_JUNK_ROOM = 'off';
+		assert.deepEqual(ownThrows({ actionType: 'dig_to', arguments: {} }), []);
+	} finally { if (before === undefined) delete process.env.MINEAGEN_JUNK_ROOM; else process.env.MINEAGEN_JUNK_ROOM = before; }
 });
 
 test('an underground target digs to its depth, then tunnels straight legs until the dig sees it', async () => {

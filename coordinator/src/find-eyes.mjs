@@ -459,7 +459,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			if (state.digWest === undefined && Number.isFinite(state.digCentre?.x)) state.digWest = o.player.x > state.digCentre.x;
 			// steep_down drops two levels a step: a third fewer blocks a level, so one iron pickaxe reaches stronghold depth.
 			const end = await act('dig_to', bounded({ pattern: 'steep_down', heading: state.digWest ? 'west' : 'east', y: Math.max(-54, Math.floor(before) - 8), maxBlocks: 32,
-				throughCaves: 'small', stopWhenSeen: 'minecraft:stone_bricks', discard }));
+				throughCaves: 'small', stopWhenSeen: 'minecraft:stone_bricks', ...(discard && { discard }) }));
 			// A flight slowed by gravel that ran out of time on the way down is still progress: dig the next one.
 			if (end && !(['ACTION_TIMED_OUT', 'DIG_LIMIT_REACHED'].includes(end.find?.eyes?.stoppedBy) && o.player.y < before - 1)) return end;
 			state.digWest = !state.digWest;
@@ -484,7 +484,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			const before = o.player.y;
 			const end = sky && Math.hypot(sky.x - o.player.x, sky.z - o.player.z) > 3
 				? await act('travel_to', bounded({ ...sky, retrace: true, build: true, tolerance: 2 }))
-				: await act('dig_to', bounded({ pattern: 'stairs_up', y: Math.floor(before) + 16, maxBlocks: 64, throughCaves: 'small', discard }));
+				: await act('dig_to', bounded({ pattern: 'stairs_up', y: Math.floor(before) + 16, maxBlocks: 64, throughCaves: 'small', ...(discard && { discard }) }));
 			if (end) return end;
 			if (o.player.skyOpen !== true && o.player.y <= before) return finish('FIND_BLOCKED', 'Open sky not reached');
 			continue;

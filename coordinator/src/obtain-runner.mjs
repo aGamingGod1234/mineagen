@@ -627,7 +627,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			if (cleanupObservationFailed) return unavailable;
 			if (left() <= 0) return expired;
 			{ const stopped = await errandStop(); if (stopped !== null) return stopped; }
-			const result = await rawBody.search(target, { ...options, timeoutMs: Math.max(5_000, Math.min(options.timeoutMs, left())) });
+			const result = await rawBody.search(target, { ...keeping(options), timeoutMs: Math.max(5_000, Math.min(options.timeoutMs, left())) });
 			dryBeforeSearch = lastDry !== null;
 			if (result?.reasonCode === 'FIND_NIGHT' && nightStop === null) nightStop = String(result.message ?? 'night').replace(/\. Covered in .*$/, '');
 			// A search a fork stopped ends with the fork's code (the loop top), not as danger.
