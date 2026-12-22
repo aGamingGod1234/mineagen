@@ -70,13 +70,6 @@ public final class BoatPanelPresentation {
 		};
 	}
 
-	/** True while a machine is active, or when runs-on is Boat and signed in. */
-	public static boolean pillShowsBoat(BoatAccount.Status status, BoatAccount.Settings settings) {
-		if (status == null) return false;
-		boolean active = "starting".equals(status.phase()) || "running".equals(status.phase()) || "stopping".equals(status.phase());
-		return active || settings != null && settings.runsOnBoat() && status.signedIn();
-	}
-
 	/** Where agents run, the live cost while a machine runs, and a dot when a tool needs sign-in. */
 	public record Pill(String key, String arg, Tone tone, boolean attention) {
 	}

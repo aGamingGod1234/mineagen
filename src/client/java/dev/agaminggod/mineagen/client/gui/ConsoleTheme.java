@@ -12,7 +12,6 @@ public final class ConsoleTheme {
 	public static final int BUTTON = 0x12FFFFFF;
 	public static final int BUTTON_HOVER = 0x1FFFFFFF;
 	public static final int BUTTON_INACTIVE = 0x0AFFFFFF;
-	public static final int NAVIGATION = 0xFF17181B;
 	public static final int TRACK = 0xFF0D0E10;
 	public static final int SURFACE = 0xFF1D1F22;
 	public static final int SURFACE_HOVER = 0xFF25272B;
@@ -27,8 +26,6 @@ public final class ConsoleTheme {
 	public static final int MUTED = 0xFF9C9EA3;
 	public static final int SUBTLE = 0xFF6C6F75;
 	public static final int ACCENT = 0xFF7FD69A;
-	public static final int ACCENT_HOVER = 0xFF9BE3B1;
-	public static final int ACCENT_INK = 0xFF0C1A11;
 	/** The one filled action per page (Start, Create agent). */
 	public static final int PRIMARY = 0xFFE9E9E5;
 	public static final int PRIMARY_HOVER = 0xFFFFFFFF;
@@ -55,12 +52,6 @@ public final class ConsoleTheme {
 	public static final int BOAT = 0xFF8EC5FF;
 
 	private ConsoleTheme() {
-	}
-
-	public static int controlOutline(boolean selected, boolean focused, boolean hovered) {
-		if (focused) return FOCUS;
-		if (selected) return ACCENT;
-		return BORDER;
 	}
 
 	public static int providerColor(String provider) {

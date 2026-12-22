@@ -62,11 +62,6 @@ public final class SpawnerHold {
 		return nether && blaze && spawnerNear && !Boolean.FALSE.equals(roofArgument);
 	}
 
-	/** True when a mob of this height cannot pass a gap of that many blocks (a block over a two-high doorway). */
-	public static boolean keptOut(float mobHeight, int gapBlocks) {
-		return mobHeight > gapBlocks;
-	}
-
 	/** A candidate cell's place: horizontal distance from the spawner and feet height relative to the spawner block. */
 	static boolean siteInRange(double horizontal, int feetDy) {
 		return horizontal >= SITE_MIN && horizontal <= SITE_MAX && feetDy >= -SITE_BELOW && feetDy <= SITE_ABOVE;
@@ -223,11 +218,6 @@ public final class SpawnerHold {
 
 	static boolean sealedHeal(float health, long sinceMs, long elapsedMs) {
 		return sinceMs >= 0L && health < TURTLE_DONE && elapsedMs - sinceMs < SEALED_MS;
-	}
-
-	/** A rod trip (or any step out of the cell) turns back to the cell below this health: the cell is where it heals. */
-	static boolean backToCell(float health) {
-		return health < TURTLE_HEALTH;
 	}
 
 	/** Walking pace back to the cell (blocks a second, a walk, not a sprint), and the seconds to wall the doorway up once there. */

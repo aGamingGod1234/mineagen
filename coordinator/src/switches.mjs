@@ -97,9 +97,8 @@ export function list({ fallback = [] } = {}) {
 	} });
 }
 
-// Java readers' shapes, named once: Boolean.getBoolean (any case, no trim), "true".equals, !"false".equals.
+// Java readers' shapes, named once: Boolean.getBoolean (any case, no trim), !"false".equals.
 const JAVA_GET_BOOLEAN = flag({ token: 'true', means: 'on', anyCase: true });
-const JAVA_TRUE_EXACT = flag({ token: 'true', means: 'on' });
 const JAVA_NOT_FALSE_EXACT = flag({ token: 'false', means: 'off' });
 const ON_WORD = flag({ token: 'on', means: 'on', trim: true, anyCase: true });
 const ON_EXACT = flag({ token: 'on', means: 'on' });

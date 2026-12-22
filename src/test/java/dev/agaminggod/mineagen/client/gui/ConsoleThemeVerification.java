@@ -8,22 +8,12 @@ public final class ConsoleThemeVerification {
 	}
 
 	public static int verify() {
-		assertTrue(ConsoleTheme.controlOutline(false, false, true) == ConsoleTheme.BORDER,
-				"pointer hover does not impersonate keyboard focus");
-		assertTrue(ConsoleTheme.controlOutline(false, true, false) == ConsoleTheme.FOCUS,
-				"keyboard focus has a dedicated high-contrast outline");
-		assertTrue(ConsoleTheme.controlOutline(true, false, false) == ConsoleTheme.ACCENT,
-				"selected controls keep the product accent");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.TEXT, ConsoleTheme.SURFACE) >= 4.5D,
 				"body text meets normal-text contrast");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.MUTED, ConsoleTheme.PANEL) >= 4.5D,
 				"secondary text remains readable");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.ACCENT, ConsoleTheme.TRACK) >= 4.5D,
 				"accent text stays readable on inset fields");
-		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.ACCENT_INK, ConsoleTheme.ACCENT) >= 4.5D,
-				"primary button text clears normal-text contrast on the accent fill");
-		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.ACCENT_INK, ConsoleTheme.ACCENT_HOVER) >= 4.5D,
-				"primary button text stays readable while hovered");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.MUTED, ConsoleTheme.SURFACE) >= 4.5D,
 				"labels and status lines stay readable on cards");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.ACCENT, ConsoleTheme.SURFACE_SELECTED) >= 4.5D,

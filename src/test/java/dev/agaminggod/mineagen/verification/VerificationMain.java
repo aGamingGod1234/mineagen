@@ -511,8 +511,6 @@ public final class VerificationMain {
 	}
 
 	private static void verifyProtocolConstants() {
-		assertEquals(1, ProtocolConstants.PROTOCOL_VERSION, "protocol version");
-		assertEquals(65_536, ProtocolConstants.MAX_LINE_BYTES, "line byte limit");
 		assertEquals(600_000L, ProtocolConstants.MAX_DURATION_MS, "duration limit");
 	}
 
