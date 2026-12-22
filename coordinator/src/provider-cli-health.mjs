@@ -23,7 +23,6 @@ const EXCERPT_BYTES = 200;
 const DEFAULT_TTL_MS = 20_000;
 const DEFAULT_OK_TTL_MS = 60_000;
 const CLOSING_LINE = ' This agent cannot think until that is fixed.';
-const UNKNOWN_SUBCOMMAND = /unknown (?:command|option|argument)|unrecognized|too many arguments|invalid (?:command|subcommand)|not a (?:valid )?command/i;
 const ANSI_ESCAPES = /\u001b\[[0-?]*[ -/]*[@-~]/g;
 // npm shims; Node spawns them only through a shell, which the agent launch never uses.
 const SCRIPT_SHIM_EXTENSIONS = Object.freeze(['.cmd', '.bat']);

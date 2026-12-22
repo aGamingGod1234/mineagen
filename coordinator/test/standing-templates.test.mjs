@@ -12,7 +12,6 @@ import { adaptObservation } from '../src/observation-adapter.mjs';
 import { ARENA_SCRIPT_API_REFERENCE } from '../src/prompts.mjs';
 import { validateAction } from '../src/schema.mjs';
 import { StandingOrderBook, MAX_STANDING_SOURCE_BYTES, MAX_STANDING_WHEN_BYTES } from '../src/standing-orders.mjs';
-import { standingGuardCoverage } from '../src/standing-templates.mjs';
 
 const install = (parameters = {}, standing = {}) => normalizeMinecraftToolCall('runProgram', { standing: { template: 'survival', ...standing }, parameters });
 const target = { x: -2.5, y: 68, z: 4.5 };
@@ -219,14 +218,9 @@ test('survival engagement is strictly above its own bailout threshold, including
 	}
 });
 
-test('coverage checks both trigger and response plus disabled branches, and follows edits and deletion', () => {
-	const tool = install();
+test('guard coverage follows edits and deletion', () => {
 	const full = 'survival covers air,fire,lava,projectile,cloud,fall,threat';
-	assert.equal(standingGuardCoverage(tool), full);
-	assert.equal(standingGuardCoverage({ ...tool, id: 'g1', when: 'player.state().threat !== null' }), 'g1 missing: air,fire,lava,projectile,cloud,fall');
-	assert.equal(standingGuardCoverage({ ...tool, source: 'await player.fleeFrom({targetId:player.state().threat.uuid});' }), 'survival missing: air,fire,lava,projectile,cloud,fall');
-	assert.equal(standingGuardCoverage(install({ air: false, fall: false })), 'survival missing: air,fall');
-	const book = new StandingOrderBook(); book.set('a', tool);
+	const book = new StandingOrderBook(); book.set('a', install());
 	assert.equal(book.guardCoverage('a'), 'survival: installed, condition unchecked, fired 0x');
 	book.set('a', install({ fall: false }));
 	assert.equal(book.guardCoverage('a'), 'survival: installed, condition unchecked, fired 0x');

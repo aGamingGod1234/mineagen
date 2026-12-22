@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { observationHash, redact, TraceWriter } from '../src/trace-writer.mjs';
+import { TraceWriter } from '../src/trace-writer.mjs';
 import { RotatingJsonlSink } from '../src/rotating-jsonl-sink.mjs';
 
 test('rotating JSONL sinks bound active size, age, and retained generations', async () => {
@@ -59,11 +59,6 @@ test('appends redacted JSONL rows in order', async () => {
 	assert.equal(rows[1].message, 'Bearer [REDACTED]');
 });
 
-test('hashes identical observations deterministically', () => {
-	assert.equal(observationHash({ ready: true, x: 1 }), observationHash({ ready: true, x: 1 }));
-	assert.notEqual(observationHash({ ready: true, x: 1 }), observationHash({ ready: true, x: 2 }));
-});
-
 test('writes typed program events without leaking tokens or unbounded source', async () => {
 	const chunks = [];
 	const writer = new TraceWriter('C:\\runtime\\trace.jsonl', {
@@ -110,20 +105,18 @@ test('does not invoke accessors or proxy traps and emits canonical bounded recor
 	});
 	const custom = Object.create({ inherited: 'must not copy' });
 	custom.own = 'kept';
+	custom.circular = custom;
 	const input = { accessor, proxy, custom };
-	input.circular = input;
-	const result = redact(input);
+	const rows = [];
+	const writer = new TraceWriter('C:\\runtime\\trace.jsonl', { mkdir: async () => {}, appendFile: async (_path, value) => { rows.push(JSON.parse(value)); } });
+	await writer.write('safe', input);
+	await writer.close();
+	const [result] = rows;
 	assert.equal(getterCalled, false);
-	assert.equal(Object.getPrototypeOf(result), null);
-	assert.equal(Object.getPrototypeOf(result.custom), null);
 	assert.equal(result.accessor.secret, undefined);
 	assert.equal(result.proxy, '[UNSAFE_OBJECT]');
 	assert.equal(result.custom.inherited, undefined);
-	assert.equal(result.circular, '[CIRCULAR]');
-
-	const writer = new TraceWriter('C:\\runtime\\trace.jsonl', { mkdir: async () => {}, appendFile: async () => {} });
-	await assert.doesNotReject(writer.write('safe', { accessor, proxy }));
-	await writer.close();
+	assert.equal(result.custom.circular, '[CIRCULAR]');
 });
 
 test('redacts textual credential patterns from public and private strings', async () => {

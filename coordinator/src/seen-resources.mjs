@@ -16,7 +16,6 @@ const STRUCTURE_REACH = 48;
 const LOCAL_KEPT = /_ore$|^minecraft:ancient_debris$|_(log|wood|stem|hyphae)$|^minecraft:(chest|trapped_chest|barrel|vault)$/;
 
 const id = (value) => { const text = String(value ?? '').trim(); return text.includes(':') ? text : `minecraft:${text}`; };
-const bare = (value) => String(value ?? '').replace(/^minecraft:/, '');
 const finite = (...values) => values.every(Number.isFinite);
 
 /** Plain row objects from an array or the compact { columns, rows } table form. */
@@ -214,9 +213,4 @@ export function knownResources(memory, observation, { ids = null, kinds = null, 
 		out.push({ ...row, distance });
 	}
 	return out.sort((a, b) => a.distance - b.distance);
-}
-
-/** Bare ids of every known row, for the planner's `seen` set. */
-export function knownResourceIds(memory, observation) {
-	return new Set(knownResources(memory, observation).map((row) => bare(row.id)));
 }

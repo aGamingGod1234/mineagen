@@ -8,8 +8,7 @@ public record AgentRosterPage(
 		int lastIndex,
 		int totalFiltered,
 		int page,
-		int pageCount,
-		int hiddenSelectedCount
+		int pageCount
 ) {
 	public AgentRosterPage {
 		entries = List.copyOf(entries);

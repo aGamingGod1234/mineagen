@@ -273,9 +273,4 @@ export class HeadlessRconClient {
   }
 }
 
-export function normalizeRconResult(result, maxBytes = DEFAULT_MAX_RESPONSE_BYTES) {
-  const text = String(result?.text ?? '');
-  return { text, success: result?.success !== false, boundedText: boundedUtf8(text, maxBytes) };
-}
-
 export { RconError };

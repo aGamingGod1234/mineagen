@@ -17,8 +17,6 @@ export function validateProgramParameters(value = EMPTY_PARAMETERS) {
 	return output;
 }
 
-export const normalizeProgramParameters = validateProgramParameters;
-
 function cloneJson(value, state, depth) {
 	if (depth > PROGRAM_PARAMETER_LIMITS.depth) throw invalid(`parameters exceed depth ${PROGRAM_PARAMETER_LIMITS.depth}`);
 	if (value === null || typeof value === 'boolean' || typeof value === 'string' || typeof value === 'number') {

@@ -66,7 +66,17 @@
 				}
 			}
 		],
-		"expectCode": "DIG_LIMIT_REACHED"
+		"expectCode": "DIG_LIMIT_REACHED",
+		"finalProbe": [
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		]
 	},
 	{
 		"name": "bag-full-trip",
@@ -136,7 +146,17 @@
 				}
 			}
 		],
-		"expectCode": "ARRIVED"
+		"expectCode": "ARRIVED",
+		"finalProbe": [
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
+		]
 	},
 	{
 		"name": "bag-full-vein",
@@ -211,7 +231,15 @@
 		],
 		"expectCode": "VEIN_MINED",
 		"finalProbe": [
-			"clear Probe minecraft:raw_iron 0"
+			"clear Probe minecraft:raw_iron 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
 		],
 		"expectFinalProbe": [
 			{
@@ -291,7 +319,15 @@
 		],
 		"expectCode": "VEIN_MINED",
 		"finalProbe": [
-			"clear Probe minecraft:raw_iron 0"
+			"clear Probe minecraft:raw_iron 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
 		],
 		"expectFinalProbe": [
 			{
@@ -658,7 +694,15 @@
 		"expectCode": "OBTAINED",
 		"finalProbe": [
 			"clear Probe minecraft:crafting_table 0",
-			"clear Probe minecraft:furnace 0"
+			"clear Probe minecraft:furnace 0",
+			"clear Probe minecraft:stone_pickaxe 0",
+			"clear Probe minecraft:torch 0",
+			"clear Probe minecraft:bread 0",
+			"clear Probe minecraft:cobblestone 0",
+			"clear Probe minecraft:andesite 0",
+			"clear Probe minecraft:diorite 0",
+			"clear Probe minecraft:granite 0",
+			"clear Probe minecraft:dirt 0"
 		],
 		"expectFinalProbe": [
 			{

@@ -472,27 +472,6 @@ function validateOptionalMenuSession(action) {
 	for (const field of ['containerId', 'stateId']) requireIntRange(action[field], field, 0, INTEGER_MAX);
 }
 
-function validateArray(value, path, maximum, validator) {
-	if (!isExactArray(value)) throw invalid('INVALID_FIELD', `${path} must be a dense native array without custom properties`);
-	if (value.length > maximum) throw invalid('OUT_OF_RANGE', `${path} must contain at most ${maximum} entries`);
-	for (let index = 0; index < value.length; index += 1) validator(value[index], `${path}[${index}]`);
-}
-
-function isExactArray(value) {
-	if (!Array.isArray(value) || Object.getPrototypeOf(value) !== Array.prototype) return false;
-	const ownKeys = Reflect.ownKeys(value);
-	if (ownKeys.some((key) => typeof key !== 'string')) return false;
-	const expected = new Set(['length', ...Array.from({ length: value.length }, (_, index) => String(index))]);
-	if (ownKeys.length !== expected.size || ownKeys.some((key) => !expected.has(key))) return false;
-	const length = Object.getOwnPropertyDescriptor(value, 'length');
-	if (!length || !Object.hasOwn(length, 'value') || length.enumerable || length.configurable || !length.writable) return false;
-	for (let index = 0; index < value.length; index += 1) {
-		const entry = Object.getOwnPropertyDescriptor(value, String(index));
-		if (!entry || !Object.hasOwn(entry, 'value') || !entry.enumerable || !entry.configurable || !entry.writable) return false;
-	}
-	return true;
-}
-
 function requireCoordinates(value, integral, path) {
 	for (const field of ['x', 'y', 'z']) {
 		if (integral) requireInt32(value[field], `${path}.${field}`);
@@ -648,11 +627,6 @@ function requireBoolean(value, path) {
 
 function requireFinite(value, path) {
 	if (typeof value !== 'number' || !Number.isFinite(value)) throw invalid('OUT_OF_RANGE', `${path} must be a finite number`);
-}
-
-function requireNonNegativeFinite(value, path) {
-	requireFinite(value, path);
-	if (value < 0) throw invalid('OUT_OF_RANGE', `${path} must not be negative`);
 }
 
 function requireFiniteRange(value, path, minimum, maximum) {

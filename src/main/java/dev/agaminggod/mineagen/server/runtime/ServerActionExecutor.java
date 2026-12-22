@@ -5,7 +5,6 @@ import carpet.script.utils.Tracer;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentId;
-import dev.agaminggod.mineagen.agent.AgentTransition;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.runtime.BlockPlacementGeometry.Cause;
 import dev.agaminggod.mineagen.server.AgentChatReporter;
@@ -132,7 +131,6 @@ public final class ServerActionExecutor {
 	public static long stuckPauseSpan(long spanMs, long sinceLastLoopMs, boolean holdsOnPurpose) {
 		return holdsOnPurpose ? 0L : spanMs + Math.max(0L, sinceLastLoopMs);
 	}
-	private static final long MOVEMENT_STALL_TIMEOUT_MS = 4_000L;
 	private static final long PLACE_TIMEOUT_MS = 5_000L;
 	/** A 180 degree turn takes about 6 ticks; past this something is fighting the view and the frame starts anyway. */
 	static final int MAX_CONTROL_TURN_TICKS = 20;
@@ -143,7 +141,6 @@ public final class ServerActionExecutor {
 	private final AgentManager manager;
 	private final AgentRuntimeRouter router;
 	private final Consumer<ServerActionResult> resultSink;
-	private final RespawnResultSink respawnResultSink;
 	private final Consumer<ServerActionProgress> progressSink;
 	private final ServerProtectionPolicy protection;
 	private final ResourceLeaseManager resourceLeases;
@@ -167,19 +164,8 @@ public final class ServerActionExecutor {
 	private long pathfindingRoundRobinCursor;
 
 	public ServerActionExecutor(AgentManager manager, Consumer<ServerActionResult> resultSink) {
-		this(manager, resultSink, progress -> { }, ServerProtectionPolicy.TRUSTED_LOCAL_OPERATOR);
-	}
-
-	public ServerActionExecutor(
-			AgentManager manager,
-			Consumer<ServerActionResult> resultSink,
-			Consumer<ServerActionProgress> progressSink,
-			ServerProtectionPolicy protection
-	) {
-		this(manager, resultSink, progressSink, protection, (result, transition, commit) -> {
-			resultSink.accept(result);
-			commit.run();
-		});
+		this(manager, resultSink, progress -> { }, ServerProtectionPolicy.TRUSTED_LOCAL_OPERATOR,
+				new ServerAgentConversationRouter(manager, (event, wakeGoal) -> { }));
 	}
 
 	public ServerActionExecutor(
@@ -187,30 +173,11 @@ public final class ServerActionExecutor {
 			Consumer<ServerActionResult> resultSink,
 			Consumer<ServerActionProgress> progressSink,
 			ServerProtectionPolicy protection,
-			RespawnResultSink respawnResultSink
-	) {
-		this(
-				manager,
-				resultSink,
-				progressSink,
-				protection,
-				respawnResultSink,
-				new ServerAgentConversationRouter(manager, (event, wakeGoal) -> { })
-		);
-	}
-
-	public ServerActionExecutor(
-			AgentManager manager,
-			Consumer<ServerActionResult> resultSink,
-			Consumer<ServerActionProgress> progressSink,
-			ServerProtectionPolicy protection,
-			RespawnResultSink respawnResultSink,
 			ServerAgentConversationRouter conversationRouter
 	) {
 		this.manager = Objects.requireNonNull(manager, "manager must not be null");
 		this.router = new AgentRuntimeRouter(manager);
 		this.resultSink = Objects.requireNonNull(resultSink, "resultSink must not be null");
-		this.respawnResultSink = Objects.requireNonNull(respawnResultSink, "respawnResultSink must not be null");
 		this.progressSink = Objects.requireNonNull(progressSink, "progressSink must not be null");
 		this.protection = Objects.requireNonNull(protection, "protection must not be null");
 		this.resourceLeases = new ResourceLeaseManager();
@@ -775,12 +742,10 @@ public final class ServerActionExecutor {
 		return action != null && action.controller instanceof ServerNavigationController navigation ? navigation.plannedRoute() : java.util.List.of();
 	}
 
-	/** The running action's block target or destination block, or null. Read-only, for audits. */
+	/** The running action's block target, or null. Read-only, for audits. */
 	public synchronized BlockPos activeTarget(AgentId agentId) {
 		ActiveAction action = active.get(agentId);
-		if (action == null) return null;
-		if (action.block != null) return action.block;
-		return action.destination == null ? null : BlockPos.containing(action.destination);
+		return action == null ? null : action.block;
 	}
 
 	public com.google.gson.JsonArray furnaceFacts(ServerPlayer player) {
@@ -1165,7 +1130,7 @@ public final class ServerActionExecutor {
 		PublicationKey key = PublicationKey.of(result);
 		TerminalPublication<ServerActionResult> existing = pendingPublications.get(key);
 		if (existing != null) return existing;
-		TerminalPublication<ServerActionResult> publication = new TerminalPublication<>(result, completedAction != null);
+		TerminalPublication<ServerActionResult> publication = new TerminalPublication<>(result);
 		pendingPublications.put(key, publication);
 		if (completedAction != null) publicationOwners.put(key, completedAction);
 		return publication;
@@ -1269,16 +1234,10 @@ public final class ServerActionExecutor {
 		private enum Phase { NEW, PREPARING, READY, DELIVERING, DELIVERED }
 
 		private final T value;
-		private final boolean completesAction;
 		private Phase phase = Phase.NEW;
 
 		TerminalPublication(T value) {
-			this(value, false);
-		}
-
-		TerminalPublication(T value, boolean completesAction) {
 			this.value = Objects.requireNonNull(value, "value must not be null");
-			this.completesAction = completesAction;
 		}
 
 		synchronized T value() {
@@ -1369,11 +1328,6 @@ public final class ServerActionExecutor {
 
 	private void publish(ServerActionResult result) {
 		attemptPublication(null, retainPublication(result, null));
-	}
-
-	@FunctionalInterface
-	public interface RespawnResultSink {
-		void publish(ServerActionResult result, AgentTransition transition, Runnable commit);
 	}
 
 	private record PublicationKey(AgentId agentId, long goalRevision, String actionId) {
@@ -3264,7 +3218,7 @@ public final class ServerActionExecutor {
 	}
 
 	private static final class ActiveAction {
-		private enum Mode { IMMEDIATE, AIMED, CONTROL, CONTROL_SEQUENCE, MOVE, USE, BREAK, PLACE, WAIT, CONTROLLER, TRANSACTION }
+		private enum Mode { IMMEDIATE, AIMED, CONTROL, CONTROL_SEQUENCE, USE, BREAK, PLACE, WAIT, CONTROLLER, TRANSACTION }
 
 		private final ServerActionRequest request;
 		private final ServerPlayer player;
@@ -3275,11 +3229,7 @@ public final class ServerActionExecutor {
 		private final net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> startingDimension;
 		private final long timeoutMs;
 		private final Runnable immediate;
-		private final Vec3 destination;
-		private final double tolerance;
-		private final boolean sprint;
 		private final BlockPos block;
-		private final ActionProgressTracker progress;
 		private final ActionProgressEmissionPolicy progressEmission =
 				new ActionProgressEmissionPolicy(PROGRESS_EMISSION_DELTA, PROGRESS_HEARTBEAT_MS);
 		private ServerController controller;
@@ -3401,36 +3351,26 @@ public final class ServerActionExecutor {
 				Mode mode,
 				long timeoutMs,
 				Runnable immediate,
-				Vec3 destination,
-				double tolerance,
-				boolean sprint,
 				BlockPos block
 		) {
 			this.request = request;
 			this.player = player;
 			this.mode = mode;
 			this.startingDimension = player == null ? null : player.level().dimension();
-			long startedAt = GameClock.nowMs();
-			this.elapsedTime = new ElapsedTimeAccumulator(startedAt);
+			this.elapsedTime = new ElapsedTimeAccumulator(GameClock.nowMs());
 			this.timeoutMs = Math.max(1L, timeoutMs);
 			this.immediate = immediate;
-			this.destination = destination;
-			this.tolerance = tolerance;
-			this.sprint = sprint;
 			this.block = block;
-			this.progress = mode == Mode.MOVE
-					? new ActionProgressTracker(player.position().distanceTo(destination), startedAt, MOVEMENT_STALL_TIMEOUT_MS)
-					: null;
 		}
 
 		static ActiveAction immediate(ServerActionRequest request, ServerPlayer player, Runnable operation) {
-			return new ActiveAction(request, player, Mode.IMMEDIATE, DEFAULT_TIMEOUT_MS, operation, null, 0.0D, false, null);
+			return new ActiveAction(request, player, Mode.IMMEDIATE, DEFAULT_TIMEOUT_MS, operation, null);
 		}
 
 		/** A one-tick vanilla interaction that waits for the view to turn onto {@code aimTarget} and settle first. */
 		static ActiveAction aimed(ServerActionRequest request, ServerPlayer player, java.util.function.Supplier<Vec3> aimTarget,
 				Runnable operation) {
-			ActiveAction action = new ActiveAction(request, player, Mode.AIMED, DEFAULT_TIMEOUT_MS, operation, null, 0.0D, false, null);
+			ActiveAction action = new ActiveAction(request, player, Mode.AIMED, DEFAULT_TIMEOUT_MS, operation, null);
 			action.immediateAimTarget = Objects.requireNonNull(aimTarget, "aimTarget must not be null");
 			return action;
 		}
@@ -3452,7 +3392,7 @@ public final class ServerActionExecutor {
 				boolean instantLook
 		) {
 			ActiveAction action = new ActiveAction(
-					request, player, Mode.CONTROL, DEFAULT_TIMEOUT_MS, null, null, 0.0D, false, null
+					request, player, Mode.CONTROL, DEFAULT_TIMEOUT_MS, null, null
 			);
 			action.controlState = Objects.requireNonNull(state, "control state must not be null");
 			if (durationTicks < 1 || durationTicks > 200) {
@@ -3465,7 +3405,7 @@ public final class ServerActionExecutor {
 
 		static ActiveAction controlSequence(ServerActionRequest request, ServerPlayer player, ControlSequence sequence) {
 			ActiveAction action = new ActiveAction(request, player, Mode.CONTROL_SEQUENCE,
-					DEFAULT_TIMEOUT_MS, null, null, 0.0D, false, null);
+					DEFAULT_TIMEOUT_MS, null, null);
 			action.controlSequence = Objects.requireNonNull(sequence, "sequence must not be null");
 			return action;
 		}
@@ -3473,7 +3413,7 @@ public final class ServerActionExecutor {
 		static ActiveAction use(ServerActionRequest request, ServerPlayer player, long durationMs,
 				InteractionHand hand, String expectedItemId, boolean once) {
 			if (expectedItemId != null) requireHeldItem(player.getItemInHand(hand), expectedItemId);
-			ActiveAction action = new ActiveAction(request, player, Mode.USE, durationMs, null, null, 0.0D, false, null);
+			ActiveAction action = new ActiveAction(request, player, Mode.USE, durationMs, null, null);
 			action.useOnce = once;
 			action.useHand = hand;
 			action.useDurationTicks = Math.toIntExact(Math.max(1L, (durationMs + 49L) / 50L));
@@ -3489,7 +3429,7 @@ public final class ServerActionExecutor {
 				String expectedBlockId,
 				Vec3 aim
 		) {
-			ActiveAction action = new ActiveAction(request, player, Mode.BREAK, timeoutMs, null, null, 0.0D, false, block);
+			ActiveAction action = new ActiveAction(request, player, Mode.BREAK, timeoutMs, null, block);
 			action.initialBlockId = Objects.requireNonNull(initialBlockId, "initialBlockId must not be null");
 			action.expectedBlockId = Objects.requireNonNull(expectedBlockId, "expectedBlockId must not be null");
 			action.breakAim = Objects.requireNonNull(aim, "aim must not be null");
@@ -3514,9 +3454,6 @@ public final class ServerActionExecutor {
 					Mode.PLACE,
 					PLACE_TIMEOUT_MS,
 					null,
-					null,
-					0.0D,
-					false,
 					block
 			);
 			action.placementClick = Objects.requireNonNull(click, "click must not be null");
@@ -3530,7 +3467,7 @@ public final class ServerActionExecutor {
 		}
 
 		static ActiveAction waitFor(ServerActionRequest request, ServerPlayer player, long durationMs) {
-			return new ActiveAction(request, player, Mode.WAIT, durationMs, null, null, 0.0D, false, null);
+			return new ActiveAction(request, player, Mode.WAIT, durationMs, null, null);
 		}
 
 		static ActiveAction controller(
@@ -3544,9 +3481,6 @@ public final class ServerActionExecutor {
 					Mode.CONTROLLER,
 					DEFAULT_TIMEOUT_MS,
 					null,
-					null,
-					0.0D,
-					false,
 					null
 			);
 			action.controller = Objects.requireNonNull(controller, "controller must not be null");
@@ -3564,9 +3498,6 @@ public final class ServerActionExecutor {
 					Mode.TRANSACTION,
 					DEFAULT_TIMEOUT_MS,
 					null,
-					null,
-					0.0D,
-					false,
 					null
 			);
 			action.transaction = Objects.requireNonNull(transaction, "transaction must not be null");
@@ -3590,7 +3521,7 @@ public final class ServerActionExecutor {
 			}
 			falls.observe(player);
 			// A model-commanded move, use, placement or controller is a stance the brink guard may walk back.
-			if (mode == Mode.MOVE || mode == Mode.USE || mode == Mode.PLACE || mode == Mode.CONTROLLER)
+			if (mode == Mode.USE || mode == Mode.PLACE || mode == Mode.CONTROLLER)
 				dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.commandedAction(player);
 			if (brinkSince < 0L) brinkSince = player.level().getGameTime();
 			if (isControl()) collectControlBreaks();
@@ -3629,10 +3560,6 @@ public final class ServerActionExecutor {
 						return null;
 					}
 					case CONTROL_SEQUENCE -> { }
-					case MOVE -> {
-						physicalAttempted = true;
-						applyLookingInput(InputOwner.NAVIGATION, 100, destination, 1.0F, true, false, false);
-					}
 					case USE -> {
 						useAcceptedBaseline = AgentInputRuntime.controller(player).acceptedUses(request.agentId());
 					}
@@ -3742,22 +3669,6 @@ public final class ServerActionExecutor {
 					return settleControl() ? null : controlCompleted(now);
 				}
 				return null;
-			} else if (mode == Mode.MOVE) {
-				double distance = player.position().distanceTo(destination);
-				lastProgress = progress.progress(distance);
-				physicalAttempted = true;
-				applyLookingInput(InputOwner.NAVIGATION, 100, destination, 1.0F, true, false, false);
-				if (distance <= tolerance) {
-					return result(ServerActionState.SUCCEEDED, "DESTINATION_REACHED", "Destination reached", now);
-				}
-				if (progress.stalled(distance, now)) {
-					return result(
-							ServerActionState.FAILED,
-							"PATH_BLOCKED",
-							"Agent made no progress for 4 seconds; replanning around the obstacle",
-							now
-					);
-				}
 			} else if (mode == Mode.BREAK) {
 				physicalAttempted = true;
 				if (clearingPlant != null) {
@@ -4039,7 +3950,7 @@ public final class ServerActionExecutor {
 			if (elapsed >= timeoutMs) {
 				return result(ServerActionState.TIMED_OUT, "ACTION_TIMED_OUT", "Action timed out", now);
 			}
-			if (mode != Mode.MOVE && mode != Mode.CONTROLLER && mode != Mode.TRANSACTION && mode != Mode.BREAK) {
+			if (mode != Mode.CONTROLLER && mode != Mode.TRANSACTION && mode != Mode.BREAK) {
 				lastProgress = timedProgress(elapsed);
 			}
 			return null;
@@ -4233,24 +4144,6 @@ public final class ServerActionExecutor {
 					() -> { if (controller != null) controller.cancel(player); },
 					this::releaseInput
 			);
-		}
-
-		private void applyLookingInput(
-				InputOwner owner,
-				int priority,
-				Vec3 target,
-				float forward,
-				boolean jump,
-				boolean attack,
-				boolean use
-		) {
-			LeasedServerInputController input = AgentInputRuntime.controller(player);
-			if (inputLease == null) inputLease = input.acquire(request.agentId(), owner, priority);
-			input.apply(inputLease, AgentInputStates.lookingAt(
-					player, target, forward, 0.0F, jump, false,
-					sprint && player.getFoodData().getFoodLevel() > 6,
-					attack, use, InteractionHand.MAIN_HAND
-			));
 		}
 
 		private boolean crosshairOn(BlockPos target) {
@@ -4473,7 +4366,7 @@ public final class ServerActionExecutor {
 
 		static boolean stopsOnHazard(Mode mode, ServerController controller) {
 			return switch (mode) {
-				case MOVE, CONTROL, CONTROL_SEQUENCE, BREAK, PLACE, WAIT -> true;
+				case CONTROL, CONTROL_SEQUENCE, BREAK, PLACE, WAIT -> true;
 				case CONTROLLER -> !(controller instanceof dev.agaminggod.mineagen.server.runtime.controller.ServerShelterController)
 						&& !(controller instanceof ServerFightController) && !(controller instanceof ServerFleeController)
 						&& !(controller instanceof dev.agaminggod.mineagen.server.runtime.controller.ServerFightUntilController)
