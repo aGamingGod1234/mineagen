@@ -44,6 +44,73 @@ function failureOnlyKey(event) {
 	return `failure:${last.actionId}`;
 }
 
+// Ordinary news is told by the newest observation. Only a result and a broken tool ride on their own sample alone.
+const ORDINARY_NEWS = new Set(['observation', 'attention', 'structure_sighted', 'tool_broke', 'resource_discovery', 'lava_heard', 'furnace_ready', 'heal_opportunity',
+	'context_entry', 'no_progress', 'repeated_result']);
+
+/**
+ * What a wake that waited still owes beside the newest observation: its dangers with their own facts, and one short entry,
+ * without the old surroundings, for the end of an order the body has since moved on from or a tool that broke.
+ */
+export function waitedWakeEvents(request, newestResult) {
+	const own = request.nativeEvent;
+	const movedOn = (last) => typeof last?.actionId === 'string' && last.actionId !== newestResult?.actionId;
+	const short = ({ event, trigger, eventSequence, observation }) => {
+		const last = observation?.lastResult;
+		const ended = movedOn(last) && (last.state === 'SUCCEEDED' || FAILURES.has(last.state));
+		if (!ended && observation?.toolBroke === undefined) return [];
+		return [{ event: 'observation', trigger: event === 'observation' && trigger ? trigger : 'observation', ...(eventSequence === undefined ? {} : { eventSequence }), observation: {
+			...(observation.observedAtEpochMs === undefined ? {} : { observedAtEpochMs: observation.observedAtEpochMs }),
+			...(ended ? { lastResult: last } : {}), ...(observation.toolBroke === undefined ? {} : { toolBroke: observation.toolBroke }) } }];
+	};
+	const trigger = own.trigger ?? own.status?.decision?.trigger ?? request.trigger;
+	// A finished program or job is told by the wake itself, so only its sample is history. A queue's events stand for themselves.
+	const ownOnly = own.mergedEvents === undefined;
+	const plain = (event) => event.dangerSummary === undefined && (event.event === 'observation'
+		// Ordinary news is owed only for a failure it carries; without one it was urgent, and keeps its own facts.
+		? ORDINARY_NEWS.has(event.trigger) && FAILURES.has(event.observation?.lastResult?.state)
+		: ownOnly && !PROTECTED_TRIGGERS.has(event.trigger) && request.priority !== 'urgent');
+	const events = eventsOf(request).flatMap((event) => plain(event) ? short(event) : [event]);
+	const told = (key, value) => events.some((event) => JSON.stringify(event.observation?.[key]) === JSON.stringify(value));
+	// The wake's own sample is not among the events when nothing in it was protected, or when a later wake replaced it.
+	for (const entry of short({ ...own, trigger })) {
+		const { lastResult, toolBroke } = entry.observation;
+		if (lastResult !== undefined && !events.some((event) => event.observation?.lastResult?.actionId === lastResult.actionId)
+			|| toolBroke !== undefined && !told('toolBroke', toolBroke)) events.push(entry);
+	}
+	return events;
+}
+
+const SIGHTED_KINDS = ['structures', 'built', 'poi'];
+const sightedName = (row) => row.structure ?? row.blockId ?? row.blocks?.join('+');
+// One building's rows move as more of it comes into view.
+const SAME_PLACE_BLOCKS = 48;
+
+/**
+ * The newest observation, plus the places a waited wake was made for when they have left view since: they still stand.
+ * Their distance and bearing are taken anew from where the body is now.
+ */
+export function withWaitedSightings(newest, wake) {
+	const player = newest.player;
+	if (!Number.isFinite(player?.x) || !Number.isFinite(player.z)
+		|| newest.world?.dimension !== wake.observation.world?.dimension) return newest;
+	const kept = {};
+	for (const kind of SIGHTED_KINDS) {
+		const seen = newest.sighted?.[kind] ?? [];
+		const gone = (wake.observation.sighted?.[kind] ?? []).filter((row) => (wake.trigger === 'structure_sighted' || row?.new === true)
+			&& Number.isFinite(row?.x) && Number.isFinite(row.z)
+			&& !seen.some((other) => sightedName(other) === sightedName(row) && Math.hypot(other.x - row.x, other.z - row.z) <= SAME_PLACE_BLOCKS));
+		if (gone.length === 0) continue;
+		kept[kind] = [...seen, ...gone.map(({ new: _, bearing, distance, ...row }) => {
+			const dx = row.x + 0.5 - player.x, dz = row.z + 0.5 - player.z;
+			const turn = Math.atan2(-dx, dz) * 180 / Math.PI - player.yaw;
+			return { ...row, distance: Math.round(Math.hypot(dx, (row.y ?? player.y) - player.y, dz)),
+				...(Number.isFinite(turn) ? { bearing: Math.round(turn - 360 * Math.round(turn / 360)) } : {}) };
+		})];
+	}
+	return Object.keys(kept).length === 0 ? newest : { ...newest, sighted: { ...newest.sighted, ...kept } };
+}
+
 export function carryNativeWakeEvents(previous, next, merged) {
 	if (previous?.nativeEvent === undefined || next?.nativeEvent === undefined
 		|| previous.goalRevision !== next.goalRevision) return merged;
