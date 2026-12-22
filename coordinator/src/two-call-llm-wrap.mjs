@@ -1,13 +1,10 @@
-
-import { ExplorationOccupancy } from './explore-frontier.mjs';
-import { RecoveryProgressStore, doNotRedoFor } from './recovery-progress-wrap.mjs';
+import { doNotRedoFor } from './recovery-progress-wrap.mjs';
 import { dropLoss, recoveryRoute, recoveryPreparation } from './respawn-recovery.mjs';
 
 const PATH_FAILURE_CODES = new Set([
 	'DESTINATION_NEAR_UNVERIFIED',
 	'PATH_BLOCKED',
 	'NO_PROGRESS',
-	'DESTINATION_BLOCKED',
 	'TARGET_NOT_LOADED',
 	'NO_PATH',
 	'NO_STANDABLE_PATH',
@@ -50,44 +47,8 @@ const LIFECYCLE_FAILURE_CODES = new Set([
 const CAPABILITY_FAILURE_CODES = new Set([
 	'RECIPE_NOT_FOUND',
 	'UNSUPPORTED_ACTION',
-	'SIMULATOR_UNSUPPORTED_ACTION',
 ]);
 
-
-export { doNotRedoFor };
-
-export class TwoCallLlmWrap {
-	#recovery = new RecoveryProgressStore();
-	#occupancy = new ExplorationOccupancy();
-
-	ingest(agentId, observation = {}, { goalRevision = 0 } = {}) {
-		this.#recovery.remember(agentId, goalRevision, observation);
-		this.#occupancy.ingest(agentId, observation, { snapshot: false });
-		return this.#recovery.snapshot(agentId, observation);
-	}
-
-	decorate(agentId, observation = {}) {
-		const snapshot = this.#recovery.snapshot(agentId, observation);
-		return composeTwoCallView(observation, snapshot, {
-			occupancy: this.#occupancy,
-			agentId,
-		});
-	}
-
-	ingestAndDecorate(agentId, observation = {}, options = {}) {
-		this.ingest(agentId, observation, options);
-		return this.decorate(agentId, observation, options);
-	}
-}
-
-export function wrapTwoCallObservation(observation = {}, recoveryState = {}, { goal = null } = {}) {
-	const recovery = recoveryFromState(observation, recoveryState);
-	return composeTwoCallView(observation, recovery, {
-		occupancy: null,
-		agentId: 'wrap',
-		goal,
-	});
-}
 
 export function classifyBodyFailure(reasonCode, state = undefined) {
 	const code = typeof reasonCode === 'string' ? reasonCode : '';

@@ -132,16 +132,6 @@ export class TraceWriter {
 	}
 }
 
-export function observationHash(observation) {
-	if (observation === null || observation === undefined) return null;
-	return createHash('sha256').update(JSON.stringify(sanitizeValue(observation, context(false, false))), 'utf8').digest('hex');
-}
-
-/** Returns a safe, null-prototype, own-data-only redacted copy. */
-export function redact(value) {
-	return sanitizeValue(value, context(false, false));
-}
-
 function normalizeRow(eventOrRow, fields) {
 	if (typeof eventOrRow === 'string') {
 		if (eventOrRow.trim().length === 0) throw new TypeError('trace event must be nonblank');

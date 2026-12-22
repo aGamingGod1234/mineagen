@@ -62,22 +62,6 @@ export const STANDING_TEMPLATES = Object.freeze({
 	}),
 });
 
-const COVERAGE = [
-	['air', /\b(?:air|airSecondsLeft|airBubbles|underWater|drown)\b/, 'air'],
-	['fire', /\b(?:fire|onFire)\b/, 'fire'],
-	['lava', /\b(?:inLava|lava)\b/, 'lava'],
-	['projectile', /\b(?:incomingProjectiles|projectile)\b/, 'projectiles'],
-	['cloud', /\b(?:clouds|cloudExit|cloudDanger|dragon_breath)\b/, 'clouds'],
-	['fall', /\b(?:dropAhead|fallDistance|fallDamage|void)\b/, 'fall'],
-	['threat', /\b(?:threat|threats|highestRiskThreat)\b/, 'threats'],
-];
-
-/** A lexical coverage hint, not proof: both trigger and response must name the hazard. */
-export function standingGuardCoverage({ id, when, source, parameters }) {
-	const missing = COVERAGE.filter(([, pattern, toggle]) => !pattern.test(when) || !pattern.test(source) || parameters?.[toggle] === false).map(([name]) => name);
-	return missing.length ? `${id} missing: ${missing.join(',')}` : `${id} covers ${COVERAGE.map(([name]) => name).join(',')}`;
-}
-
 /** Explain the opt-in template's threat eligibility, including skipped threats, without installing or firing it. */
 export function survivalThreatFeedback(player, parameters = {}) {
 	return (player.threats ?? []).map(t => {
