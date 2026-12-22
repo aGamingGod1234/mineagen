@@ -1435,6 +1435,7 @@ export class DynamicCoordinator extends EventEmitter {
 					message: sanitizeDiagnosticText(invalid.message ?? 'Provider profile is unavailable.', { maxBytes: 2_048 }),
 				});
 			}
+			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
 			this.#reconciledStatus = !this.#hasUnsupportedAgents();
 			if (this.#disconnectedAt !== null) this.#disconnectedAt = null;
 			await this.#publishStatus(connectionEpoch);
