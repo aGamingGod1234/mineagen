@@ -139,10 +139,9 @@ export const SWITCHES = Object.freeze([
 		reason: 'The eye search walks up to 300 blocks between throws while the eye keeps its bearing or the throw\'s crossing puts the stronghold far ahead, counts its search circle from the last throw, and walks on instead of throwing over the sea: a 27 Nov twelve-eyes game threw 8 eyes 60 blocks apart on one bearing over an ocean, lost 7 and never reached a stronghold about 1,000 blocks off; off is the A/B off arm.',
 		readers: ['coordinator/src/find-eyes.mjs longLegs (per call)'] }),
 	// coordinator/src/find-eyes.mjs unseenHeading(): per call.
-	entry({ name: 'find.unseenHeading', env: 'MINEAGEN_FIND_UNSEEN_HEADING', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'An eye whose flight came back with no heading (thrown from water, lost from view at once) no longer ends every later find at "Eye heading not observed": the walk goes on along the last heading an eye did show; when none did, the body leaves the water, walks 8 blocks off the spot that hid the eye and throws once more, and a second headless throw ends throwing. Eye rooms g4, g5 and g6 of 10-11 Dec: 7 runs repeated that refusal 347-583 times until the room ended.',
-		readers: ['coordinator/src/find-eyes.mjs unseenHeading (per call)'],
-		temporary: { retireBy: '2027-01-15', retireTest: 'Decision test plus eye rooms g5 and g6: no run repeats "Eye heading not observed" on the branch, eyes spent and room passes no worse than main; then default on.' } }),
+	entry({ name: 'find.unseenHeading', env: 'MINEAGEN_FIND_UNSEEN_HEADING', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'An eye whose flight came back with no heading (thrown from a walled nook or from water, lost from view at once) no longer ends every later find at "Eye heading not observed": the walk goes on along the last heading an eye did show; when none did, the body leaves the water, walks 8 blocks off the spot that hid the eye and throws once more. A second hidden eye ends that find; the next one throws again only from dry ground 4 blocks off every spot that hid one, and after four hidden eyes no more are thrown. Room thrown from a walled nook, 22 Dec: stuck on that refusal 11 of 11 runs off (95 to 218 times, never moved), 0 of 13 on (walked 98 to 318 blocks); eyes spent 2 against 1. off is the A/B off arm.',
+		readers: ['coordinator/src/find-eyes.mjs unseenHeading (per call)'] }),
 	// coordinator/src/find-eyes.mjs swimDrop(): per call.
 	entry({ name: 'find.swimDrop', env: 'MINEAGEN_FIND_SWIM_DROP', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'The eye search\'s swim hops from a bank aim up to 8 blocks below the feet, not 2, so a body stopped on its own bridge high over a lake with no blocks drops into the water and swims on. In eye room g6 main stalled at that gap in 6 of 10 runs (about 650 refusals in 15 min).',
@@ -519,6 +518,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.',
 		readers: ['ServerTravelController.java toolBeforeOre (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The ore-in-the-way room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives and the ore is in the bag; then default on and drop the switch.' } }),
+	// ClearLine.java enabled(): per look at an unseen frame cell.
+	entry({ name: 'frame.clearLine', env: 'MINEAGEN_FRAME_CLEAR_LINE', property: 'mineagen.frame.clearLine', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'build nether_portal and cast_obsidian look at an unseen frame cell only from a spot with a clear line to it, and with no such spot dig out one block in the way. Before, they picked spots by distance alone, also behind a wall, and gave up when those ran out. In 24 full games on main (18 to 22 Dec) 4 portal orders in 3 games stopped on a cell they never saw.',
+		readers: ['ClearLine.java enabled (ServerBuildController.java observe, ServerCastObsidianController.java observe and digNext, per look)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The pool-behind-rock portal room (behind-rock-build in scripts/quality/pool-memory-spots.json): lit in 9 of 12 or more with no damage; then default on and drop the switch.' } }),
 	// coordinator/src/native-tool-runtime.mjs #olderOrder(): per body order.
 	entry({ name: 'orders.newerTakesOver', env: 'MINEAGEN_ORDERS_NEWER_TAKES_OVER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.',

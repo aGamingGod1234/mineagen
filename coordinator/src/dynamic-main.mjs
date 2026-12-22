@@ -34,7 +34,7 @@ import { ExplorationOccupancy } from './explore-frontier.mjs';
 import { ProviderService } from './provider-service.mjs';
 import { ProviderTurnRecorder } from './provider-turn-recorder.mjs';
 import { DangerSteerCoalescer } from './danger-steer-coalescer.mjs';
-import { owedWakeEvents, protectedNativeWake } from './native-wake-events.mjs';
+import { owedWakeEvents, protectedNativeWake, waitedWakeEvents, withWaitedSightings } from './native-wake-events.mjs';
 import { defaultServiceTier } from './constants.mjs';
 import { PlanningScheduler } from './planning-scheduler.mjs';
 import { MAX_VERBOSE_MESSAGE_LENGTH, MultiplexedServerBridge, ProtocolV2Error, VERBOSE_STAGES } from './protocol-v2.mjs';
@@ -3793,14 +3793,20 @@ export class DynamicCoordinator extends EventEmitter {
 		if (reservation) request.nativeConversationDelivery = { inbox, token: reservation.token, omittedEntries: 0 };
 		try {
 			if (!isCurrent()) throw Object.assign(new Error('Native input belongs to an obsolete lifecycle'), { code: 'STALE_PLAN' });
-			const latest = freshObservation ? this.#nativeRuntime.latestObservation(record) : null;
 			// Observation wakes carry their sequence on the request, not the envelope.
 			const triggeringSequence = request.nativeEvent.eventSequence ?? request.eventSequence;
+			const newest = this.#nativeRuntime.latestObservation(record);
+			// A wake can wait for minutes behind a long turn: the model must decide on how things are now, not on how they were
+			// when the wake was made. A death keeps its own facts: they are what it reports.
+			const waited = !freshObservation && request.nativeEvent.event !== 'player_death'
+				&& request.nativeEvent.observation !== undefined && newest?.eventSequence > triggeringSequence;
+			const latest = freshObservation || waited ? newest : null;
 			const refreshed = latest !== null && latest.eventSequence !== triggeringSequence;
-			const owed = refreshed ? owedWakeEvents(request) : [];
+			const owed = waited ? waitedWakeEvents(request, latest.observation.lastResult) : refreshed ? owedWakeEvents(request) : [];
 			// The fresh observation is the current snapshot; a protected trigger's own facts travel as history.
 			const nativeEvent = latest === null ? request.nativeEvent : {
-				...request.nativeEvent, eventSequence: latest.eventSequence, observation: latest.observation,
+				...request.nativeEvent, eventSequence: latest.eventSequence,
+				observation: waited ? withWaitedSightings(latest.observation, request.nativeEvent) : latest.observation,
 				...(owed.length === 0 ? {} : { mergedEvents: owed }),
 			};
 			// A failed last result is owed until the provider accepts this input, like the conversation reserved above.
