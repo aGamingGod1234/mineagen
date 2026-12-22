@@ -1432,9 +1432,16 @@ test('leases are exclusive across processes, the lease of a batch that died is b
 	try {
 		const lib = new URL('../../scripts/quality/lib/pool-leases.mjs', import.meta.url).href;
 		const racer = `const { leaseStore } = await import(${JSON.stringify(lib)}); const store = leaseStore({ dir: ${JSON.stringify(dir)} });
-console.log(JSON.stringify(await store.take(['m1', 'm2'], { batch: String(process.pid) }))); setTimeout(() => process.exit(0), 300);`;
-		const children = Array.from({ length: 6 }, () => spawn(process.execPath, ['--input-type=module', '-e', racer], { stdio: ['ignore', 'pipe', 'inherit'] }));
-		const taken = await Promise.all(children.map(child => new Promise(resolve => { let text = ''; child.stdout.on('data', chunk => { text += chunk; }); child.on('exit', () => resolve(JSON.parse(text.trim()))); })));
+process.stdout.write(JSON.stringify(await store.take(['m1', 'm2'], { batch: String(process.pid) })) + '\\n'); process.stdin.resume(); process.stdin.on('end', () => process.exit(0));`;
+		const children = Array.from({ length: 6 }, () => spawn(process.execPath, ['--input-type=module', '-e', racer], { stdio: ['pipe', 'pipe', 'inherit'] }));
+		// Every racer lives, holding what it took, until all six have answered: a racer that starts late must find a live
+		// holder's lease, not one its holder left behind.
+		const taken = await Promise.all(children.map(child => new Promise((resolve, reject) => {
+			let text = '';
+			child.stdout.on('data', chunk => { text += chunk; if (text.endsWith('\n')) resolve(JSON.parse(text)); });
+			child.on('close', code => reject(new Error(`a racer exited ${code} before it answered`)));
+		})));
+		await Promise.all(children.map(child => new Promise(resolve => { child.on('close', resolve); child.stdin.end(); })));
 		assert.deepEqual(taken.filter(Boolean).sort(), ['m1', 'm2'], 'each machine went to exactly one of six racing batches');
 		const store = leaseStore({ dir });
 		// Every racer has exited: their leases are stale and the next batch breaks them.
