@@ -1,4 +1,5 @@
 import { getSwitch } from './switches.mjs';
+import { harvestable } from './need-sources.mjs';
 import { sameVein } from './wake-filter.mjs';
 
 /**
@@ -24,18 +25,23 @@ export function keepOre(run, lead, neededNames) {
 
 /**
  * The obtain's result with the useful ore it passed: what is still remembered there (a mined vein is forgotten) and
- * still needed now that the order is over, nearest first. known: seen-resources.mjs rows from the body.
+ * still needed now that the order is over, nearest first, each spot once. Whether a carried tool mines it is judged from
+ * the items held now: the pickaxe it was seen with may have broken since. known: seen-resources.mjs rows from the body.
  */
-export function withOreSeen(result, run, { known = [], needed = () => true } = {}) {
+export function withOreSeen(result, run, { known = [], needed = () => true, items = [] } = {}) {
+	const told = new Set();
 	const left = (run.oreSeen ?? []).flatMap(({ row, resource }) => {
-		const there = known.find((other) => sameVein({ ...other, blockId: other.id }, row));
-		return there === undefined || !needed(row.blockId) ? [] : [{ row, resource, there }];
+		const there = known.map((entry) => ({ entry, off: Math.hypot(entry.x - row.x, entry.y - row.y, entry.z - row.z) }))
+			.filter(({ entry }) => sameVein({ ...entry, blockId: entry.id }, row)).sort((a, b) => a.off - b.off)[0]?.entry;
+		if (there === undefined || told.has(there) || !needed(row.blockId)) return [];
+		told.add(there);
+		return [{ row, resource, there, mines: harvestable(row.blockId, items) }];
 	}).sort((a, b) => a.there.distance - b.there.distance).slice(0, ORE_LINES);
 	if (left.length === 0 || result === null || typeof result !== 'object') return result;
-	const line = left.map(({ row, resource, there }) => `${row.blockId.replace(/^minecraft:/, '')} x${Number.isFinite(row.visible) ? row.visible : 1} @${there.x},${there.y},${there.z}, `
-		+ `${Math.round(there.distance)} from you, ${resource} still needed`).join('; ');
+	const line = left.map(({ row, resource, there, mines }) => `${row.blockId.replace(/^minecraft:/, '')} x${Number.isFinite(row.visible) ? row.visible : 1} @${there.x},${there.y},${there.z}, `
+		+ `${Math.round(there.distance)} from you, ${resource} still needed, ${mines ? 'your pickaxe mines it' : 'no pickaxe you carry mines it'}`).join('; ');
 	return { ...result,
-		message: `${result.message ?? result.reasonCode ?? 'obtain ended'}. Useful ore passed on the way and left there: ${line}; your pickaxe mines it (travel_to @x,y,z then do_step mine @x,y,z)` };
+		message: `${result.message ?? result.reasonCode ?? 'obtain ended'}. Useful ore passed on the way and left there: ${line}${left.some(({ mines }) => mines) ? ' (travel_to @x,y,z then do_step mine @x,y,z)' : ''}` };
 }
 
 /**
@@ -59,24 +65,24 @@ export function dipCallAir(player) {
  * The sample as an obtain takes it (skills.orderKeepsDip): { payload, held }. The server raises the air fact as the head
  * goes under, whatever the air, and again at 7.5 and 3 s. Above dipCallAir the fact is taken out (the attention with it
  * when nothing else changed), so a mob, lava or fire in the same sample is still judged. A sample at or below it, or one
- * whose air is unknown, keeps its fact, and after a held one the first such sample raises it.
+ * whose air is unknown, keeps its fact. After a held one the call is owed: every such sample raises the fact until the
+ * obtain is really stopped or the head is out, because a mob in the same sample outranks it and a search may hold that
+ * wake. A held dip that lasts into the kit trip is called at once, as a dip that starts there is.
  */
 export function orderDip(payload, player, run) {
 	const same = { payload, held: false };
-	if (run?.ownOrder !== true || payload == null || !getSwitch('skills.orderKeepsDip').value) return same;
-	if (player?.underWater !== true) { run.dipHeld = false; return same; }
+	if (run === undefined || run === null || payload == null || player == null || !getSwitch('skills.orderKeepsDip').value) return same;
+	if (player.underWater !== true || run.interruptedBy != null) { run.dipHeld = false; return same; }
 	const facts = Array.isArray(payload.changedFacts) ? payload.changedFacts : [];
 	const raised = facts.includes(AIR_FACT);
-	if (Number.isFinite(player.airSecondsLeft) && player.airSecondsLeft > dipCallAir(player)) {
+	if (run.ownOrder === true && Number.isFinite(player.airSecondsLeft) && player.airSecondsLeft > dipCallAir(player)) {
 		if (!raised) return same;
 		run.dipHeld = true;
 		const changedFacts = facts.filter((fact) => fact !== AIR_FACT);
 		const named = typeof payload.trigger === 'string' && payload.trigger.trim().length > 0;
 		return { payload: { ...payload, changedFacts, ...(changedFacts.length === 0 && !named ? { attention: false } : {}) }, held: true };
 	}
-	const owed = run.dipHeld === true && !raised;
-	run.dipHeld = false;
-	if (!owed) return same;
+	if (run.dipHeld !== true || raised) return same;
 	const { sampleOnly: _sampleOnly, ...rest } = payload;
 	return { payload: { ...rest, attention: true, changedFacts: [...facts, AIR_FACT] }, held: false };
 }

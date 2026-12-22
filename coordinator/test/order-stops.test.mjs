@@ -47,7 +47,7 @@ test('off, for the kit trip and for a call that is no order, the sample is left 
 	});
 });
 
-test('a held dip raises its air fact once at the call point, on a sample that carries none', () => withSwitch(DIP, () => {
+test('a held dip raises its air fact from the call point until the order is stopped, on samples that carry none', () => withSwitch(DIP, () => {
 	const run = order();
 	const held = orderDip(raised(), dip(14.9), run);
 	assert.deepEqual(held, { payload: { attention: false, changedFacts: [] }, held: true });
@@ -55,10 +55,25 @@ test('a held dip raises its air fact once at the call point, on a sample that ca
 	const called = orderDip(quiet, dip(11.4), run);
 	assert.deepEqual(called, { payload: { attention: true, changedFacts: ['player.air'] }, held: false });
 	assert.equal(classifyObservationTrigger(called.payload, { player: dip(11.4) }).trigger, 'drowning');
-	assert.equal(orderDip(quiet, dip(11), run).payload, quiet, 'once');
+	assert.deepEqual(orderDip(quiet, dip(11), run).payload.changedFacts, ['player.air'], 'owed until the order is really stopped');
+	const mob = { attention: true, changedFacts: ['threats.x.targeting'] };
+	assert.deepEqual(orderDip(mob, dip(10.5), run).payload.changedFacts, ['threats.x.targeting', 'player.air']);
 	const warning = raised();
 	assert.equal(orderDip(warning, dip(7.5), run).payload, warning, "the server's own later warnings pass");
 	assert.equal(orderDip(warning, dip(3), run).payload, warning);
+	run.interruptedBy = 'danger';
+	assert.equal(orderDip(quiet, dip(2.5), run).payload, quiet, 'stopped: nothing is owed');
+}));
+
+test('a held dip still under water in the kit trip is called at once; a sample without the player changes nothing', () => withSwitch(DIP, () => {
+	const run = order();
+	orderDip(raised(), dip(14.9), run);
+	assert.equal(orderDip(quiet, undefined, run).payload, quiet);
+	assert.equal(run.dipHeld, true, 'the call is still owed');
+	run.ownOrder = false;
+	assert.deepEqual(orderDip(quiet, dip(13), run).payload.changedFacts, ['player.air']);
+	orderDip(quiet, { underWater: false, air: 300 }, run);
+	assert.equal(orderDip(quiet, dip(13), run).payload, quiet, 'out and under again: the server raises that dip itself');
 }));
 
 test('a breath ends the held dip: the next one is judged afresh', () => withSwitch(DIP, () => {
@@ -94,11 +109,17 @@ test('ore is kept for an order of the AI only, once per vein, and told if it is 
 	});
 	assert.equal(run.oreSeen.length, 3, 'iron at 9 and 10 is one vein');
 	const known = [{ id: 'minecraft:iron_ore', x: 9, y: 64, z: 0, distance: 4 }, { id: 'minecraft:coal_ore', x: 9, y: 64, z: 0, distance: 4 }];
-	const result = withOreSeen({ state: 'SUCCEEDED', message: 'Obtained x' }, run, { known, needed: (blockId) => blockId.includes('iron') });
-	assert.equal(result.message, 'Obtained x. Useful ore passed on the way and left there: iron_ore x2 @9,64,0, 4 from you, iron still needed; '
+	const items = [{ itemId: 'minecraft:stone_pickaxe', count: 1 }];
+	const result = withOreSeen({ state: 'SUCCEEDED', message: 'Obtained x' }, run, { known, items, needed: (blockId) => blockId.includes('iron') });
+	assert.equal(result.message, 'Obtained x. Useful ore passed on the way and left there: iron_ore x2 @9,64,0, 4 from you, iron still needed, '
 		+ 'your pickaxe mines it (travel_to @x,y,z then do_step mine @x,y,z)', 'the far vein is gone (mined or forgotten), coal is not needed now');
 	const plain = { state: 'SUCCEEDED', message: 'Obtained x' };
 	assert.equal(withOreSeen(plain, run, { known: [], needed: () => true }), plain);
+	const broke = withOreSeen(plain, run, { known, items: [{ itemId: 'minecraft:wooden_pickaxe', count: 1 }], needed: (blockId) => blockId.includes('iron') }).message;
+	assert.match(broke, /iron still needed, no pickaxe you carry mines it$/, 'the stone pickaxe broke since');
+	// Two veins within 8 blocks of one remembered block: that spot is told once.
+	const pair = { oreSeen: [lead(IRON), lead({ ...IRON, x: 18 })] };
+	assert.equal(withOreSeen(plain, pair, { known: [{ id: 'minecraft:iron_ore', x: 13, y: 64, z: 0, distance: 4 }], items }).message.match(/@13,64,0/g).length, 1);
 });
 
 // --- Through the coordinator: an obtain runs inside the AI's open call.
@@ -128,8 +149,8 @@ async function launch(goal = 'Get iron.', call = { verb: 'obtain', target: { ite
 	};
 	// Ahead of the bridge's own sample replies, which number on from the last sample.
 	let sequence = 0;
-	const observe = ({ player = {}, facts = null, items = [], veins, threats, blocks = LOGS, health = 20 } = {}) => {
-		const wire = factToWireObservation({ player: { x: 0, y: 64, z: 0, health }, inventory: { selectedSlot: 0, items: [{ itemId: 'minecraft:stone_pickaxe', count: 1, slot: 0 }, ...items] },
+	const observe = ({ player = {}, facts = null, items = [], veins, threats, blocks = LOGS, health = 20, pickaxe = true } = {}) => {
+		const wire = factToWireObservation({ player: { x: 0, y: 64, z: 0, health }, inventory: { selectedSlot: 0, items: [...(pickaxe ? [{ itemId: 'minecraft:stone_pickaxe', count: 1, slot: 0 }] : []), ...items] },
 			blocks: [...blocks, { blockId: 'minecraft:grass_block', x: 0, y: 63, z: 0 }],
 			...(veins ? { sighted: { veins } } : {}) }, 1, sequence += 50, facts !== null, sequence, facts ?? undefined);
 		Object.assign(wire.player, player);
@@ -184,6 +205,25 @@ test('on: air really running low calls the AI and ends the order with its answer
 	} finally { await world.stop(); }
 }));
 
+test('on: the air call that shares its sample with a mob the search handles itself comes with the next sample', () => withSwitch(DIP, async () => {
+	const world = await launch(undefined, undefined, { blocks: [] });
+	const zombie = [{ uuid: ZOMBIE, type: 'minecraft:zombie', distance: 6, bearing: 0, targeting: true, swelling: false, lineOfSight: true, signals: ['targeting'], risk: 40 }];
+	const items = [{ itemId: 'minecraft:stone_sword', count: 1, slot: 1 }];
+	try {
+		world.observe({ blocks: [], items, player: dip(14.9), facts: ['player.air'] });
+		world.observe({ blocks: [], items, player: dip(11.9) });
+		await settle();
+		world.observe({ blocks: [], items, player: dip(11.4), facts: [`threats.${ZOMBIE}.targeting`], threats: zombie });
+		await settle();
+		assert.ok(world.traces.some((row) => /^search handles/.test(row.reason ?? '')), 'the search holds the zombie wake, the air fact with it');
+		assert.equal(world.planner.steers.length, 0);
+		world.observe({ blocks: [], items, player: dip(10.9), threats: zombie });
+		await eventually(() => world.state.result !== null && world.planner.steers.length > 0);
+		assert.equal(world.state.result.reasonCode, 'DANGER');
+		assert.ok(world.traces.some((row) => row.event === 'native_turn_steered' && row.trigger === 'drowning'));
+	} finally { await world.stop(); }
+}));
+
 test('on: back under water with 9 s of air ends the order at once', () => withSwitch(DIP, async () => {
 	const world = await launch();
 	try {
@@ -233,6 +273,17 @@ test('on: needed ore in reach leaves the order running, and its result names the
 		await eventually(() => world.state.result !== null);
 		assert.equal(world.state.result.reasonCode, 'DANGER');
 		assert.match(world.state.result.message, /Useful ore passed on the way and left there: iron_ore x2 @9,64,0, \d+ from you, iron still needed/);
+	} finally { await world.stop(); }
+}));
+
+test('on: ore passed with a pickaxe that is gone by the end is not told as one it can mine', () => withSwitch(ORE, async () => {
+	const world = await launch();
+	try {
+		world.observe({ veins: [IRON] });
+		await eventually(() => heldRow(world.traces, 'observation').length > 0);
+		world.observe({ pickaxe: false, facts: ['player.inLava'], player: { inLava: true } });
+		await eventually(() => world.state.result !== null);
+		assert.match(world.state.result.message, /iron_ore x2 @9,64,0, \d+ from you, iron still needed, no pickaxe you carry mines it/);
 	} finally { await world.stop(); }
 }));
 
