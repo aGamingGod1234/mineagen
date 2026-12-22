@@ -176,7 +176,8 @@ public final class ServerCastObsidianController implements ServerController {
 	/** Gets the body to a spot no walk reaches, placing steps; {@code keep}: cells it leaves as they are. */
 	interface Climber { dev.agaminggod.mineagen.server.runtime.controller.ServerController climb(ServerPlayer body, BlockPos to, java.util.function.Predicate<BlockPos> keep, long timeoutMs); }
 
-	private static final int MAX_CLIMBS = 10, MAX_UNCOVERS = 6;
+	private static final int MAX_CLIMBS = 10, MAX_UNCOVERS = 12, MAX_BUILT = 8;
+	private final Set<BlockPos> built = new HashSet<>(), laid = new HashSet<>();
 	private Climber climber;
 	private BlockPos walkSpot;
 	private boolean climbing;
@@ -211,7 +212,7 @@ public final class ServerCastObsidianController implements ServerController {
 				// The spot was seen but no walk gets there: go again placing steps, as travel_to does.
 				climbs++;
 				climbing = true;
-				walk = climber.climb(player, walkSpot, at -> frame && (frameCells().contains(at) || interior(at) || waterRoom.contains(at)), Math.min(30_000L, timeoutMs - elapsed.elapsedMs()));
+				walk = climber.climb(player, walkSpot, this::frameRoom, Math.min(30_000L, timeoutMs - elapsed.elapsedMs()));
 				return TickResult.running(progress(level));
 			}
 			climbing = false;
@@ -948,18 +949,8 @@ public final class ServerCastObsidianController implements ServerController {
 		lookTicks = 0;
 		BlockPos spot = walks < MAX_WALKS ? standSpot(player, level, cell) : null;
 		if (spot != null) return walkTo(player, level, spot, now);
-		if (climber != null && uncovers < MAX_UNCOVERS) {
-			// Rock between the eye and the cell comes out, by the rule a look again at a remembered pool opens blocks with.
-			BlockHitResult hit = level.clip(new ClipContext(player.getEyePosition(), Vec3.atCenterOf(cell), ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, player));
-			BlockPos block = hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos().immutable() : null;
-			BlockState state = block == null ? null : known(player, block);
-			if (state != null && !digs.contains(block) && clearance(player, level, block, state) == 1
-					&& PoolRevisit.refusal(block, player.blockPosition(), knownView(player), new HashSet<>(PoolMemory.near(player, block, 1, 1, 1)), at -> false) == null) {
-				uncovers++;
-				digs.add(0, block);
-				return TickResult.running(progress(level));
-			}
-		}
+		TickResult way = makeWay(player, level, cell);
+		if (way != null) return way;
 		return stop(player, "FRAME_CELL_UNSEEN", "Frame cell " + xyz(cell) + " is not in view (unknown: looked at it and found no seen spot to see it from); move where you can see it, then call again");
 	}
 
@@ -1269,7 +1260,7 @@ public final class ServerCastObsidianController implements ServerController {
 			case SCOOP_WATER -> { scoops++; if (now.cell().equals(placedWater)) placedWater = null; }
 			case POUR_LAVA -> { lavaPours++; if (lavaFirst.contains(now.cell()) && !BucketUse.cooled(level, now.cell())) pendingLava = now.cell(); }
 			case FILL_LAVA -> { fills++; PoolMemory.forget(player, now.clicked()); }
-			case PLACE_MOULD -> moulds++;
+			case PLACE_MOULD -> { moulds++; laid.add(now.cell().immutable()); }
 		}
 		return TickResult.running(progress(level));
 	}
@@ -1281,11 +1272,63 @@ public final class ServerCastObsidianController implements ServerController {
 			if (scoop != null) { step = scoop; return TickResult.running(progress(level)); }
 			return walkNear(player, level, placedWater, now, "recover the owned cooling water before moving on");
 		}
+		BlockPos best = walks >= MAX_WALKS ? null : standSpot(player, level, target);
+		if (best == null) {
+			TickResult way = makeWay(player, level, target);
+			if (way != null) return way;
+		}
 		if (walks >= MAX_WALKS) return stop(player, "NO_STAND_SPOT", why + "; " + MAX_WALKS + " walks did not bring it into reach");
-		BlockPos best = standSpot(player, level, target);
 		if (best == null) return stop(player, "NO_STAND_SPOT", why + "; no standing spot within reach of " + xyz(target)
 				+ (lastWalkFailure == null ? "" : "; last walk: " + lastWalkFailure));
 		return walkTo(player, level, best, now);
+	}
+
+	/** No seen spot serves {@code target}: take out the rock in the line of sight, else build the way to a spot that should. Null when neither is left. */
+	private TickResult makeWay(ServerPlayer player, ServerLevel level, BlockPos target) {
+		if (climber == null || pendingLava != null) return null;
+		Vec3 eye = player.getEyePosition();
+		if (uncovers < MAX_UNCOVERS && eye.distanceTo(Vec3.atCenterOf(target)) <= player.blockInteractionRange() + 1.0D) {
+			// The rule a look again at a remembered pool opens blocks with; blocks this call laid stay.
+			BlockHitResult hit = level.clip(new ClipContext(eye, Vec3.atCenterOf(target), ClipContext.Block.OUTLINE, ClipContext.Fluid.ANY, player));
+			BlockPos block = hit.getType() == HitResult.Type.BLOCK ? hit.getBlockPos().immutable() : null;
+			BlockState state = block == null || block.equals(target) || laid.contains(block) ? null : known(player, block);
+			if (state != null && !digs.contains(block) && clearance(player, level, block, state) == 1
+					&& PoolRevisit.refusal(block, player.blockPosition(), knownView(player), new HashSet<>(PoolMemory.near(player, block, 1, 1, 1)), at -> false) == null) {
+				uncovers++;
+				digs.add(0, block);
+				return TickResult.running(progress(level));
+			}
+		}
+		if (built.size() >= MAX_BUILT) return null;
+		for (BlockPos spot : builtSpots(player, target)) {
+			if (!built.add(spot)) continue;
+			walks = 0;
+			triedSpots.clear();
+			walkSpot = spot;
+			climbing = true;
+			walk = climber.climb(player, spot, this::frameRoom, Math.min(40_000L, timeoutMs - elapsed.elapsedMs()));
+			if (System.getenv("DEV_CAST_TRACE") != null) com.mojang.logging.LogUtils.getLogger().info("[castbuilt] {} to {} for {}", xyz(player.blockPosition()), xyz(spot), xyz(target));
+			return TickResult.running(progress(level));
+		}
+		return null;
+	}
+
+	/** Before a frame cell, two out from the plane on the body's side, then on the other; beside lava, two short of it. */
+	private List<BlockPos> builtSpots(ServerPlayer player, BlockPos target) {
+		if (frame && frameRoom(target)) {
+			Direction normal = axis == Direction.Axis.Z ? Direction.EAST : Direction.SOUTH;
+			double side = axis == Direction.Axis.Z ? player.getX() - site.getX() - 0.5D : player.getZ() - site.getZ() - 0.5D;
+			int near = side >= 0.0D ? 2 : -2;
+			BlockPos base = new BlockPos(target.getX(), Math.min(target.getY(), site.getY() + 1), target.getZ());
+			return List.of(base.relative(normal, near), base.relative(normal, -near));
+		}
+		double dx = player.getX() - target.getX() - 0.5D, dz = player.getZ() - target.getZ() - 0.5D, length = Math.max(1.0D, Math.sqrt(dx * dx + dz * dz));
+		return List.of(target.offset((int) Math.round(dx / length * 2.0D), 1, (int) Math.round(dz / length * 2.0D)));
+	}
+
+	/** The frame, its opening and the cells kept open for the water. */
+	private boolean frameRoom(BlockPos at) {
+		return frame && (frameCells().contains(at) || interior(at) || waterRoom.contains(at));
 	}
 
 	private TickResult walkTo(ServerPlayer player, ServerLevel level, BlockPos best, long now) {
