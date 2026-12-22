@@ -47,7 +47,7 @@ public final class SeenTerrain {
 		ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
 			if (entity instanceof ServerPlayer player) forget(player);
 		});
-		ServerLifecycleEvents.SERVER_STOPPING.register(server -> { PLAYERS.clear(); CloudDanger.clear(); });
+		ServerLifecycleEvents.SERVER_STOPPING.register(server -> { PLAYERS.clear(); CloudDanger.clear(); PoolMemory.clear(); });
 		registered = true;
 	}
 
