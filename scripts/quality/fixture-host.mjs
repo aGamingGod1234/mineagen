@@ -193,7 +193,23 @@ export class FixtureHostConnection {
 	}
 
 	ping(timeoutMs = 2000) { return this.request({ op: 'ping' }, timeoutMs); }
-	startServer(opts, timeoutMs = 90_000) { return this.request({ op: 'start', ...opts }, timeoutMs); }
+	async startServer(opts, timeoutMs = 90_000) {
+		await this._noteGamePort(opts.serverDir);
+		return this.request({ op: 'start', ...opts }, timeoutMs);
+	}
+	/** Remembers the game port the next server binds, here and in the shared descriptor, so a later lease can tell a JVM that never let go of it (stuckOnPort). */
+	async _noteGamePort(serverDir) {
+		const properties = await readFile(path.join(serverDir ?? '', 'server.properties'), 'utf8').catch(() => '');
+		this.gamePort = Number(/^server-port=(\d+)/m.exec(properties)?.[1]) || null;
+		if (!this.gamePort || !this.descriptorPath) return;
+		try {
+			const info = JSON.parse(await readFile(this.descriptorPath, 'utf8'));
+			if (info.pid !== this.pid) return;
+			const temp = `${this.descriptorPath}.port-${process.pid}`;
+			await writeFile(temp, JSON.stringify({ ...info, gamePort: this.gamePort }) + '\n', { mode: 0o600 });
+			await rename(temp, this.descriptorPath);
+		} catch {}
+	}
 	stopServer({ discard = true } = {}, timeoutMs = 30_000) { return this.request({ op: 'stop', discard }, timeoutMs); }
 	waitStop(timeoutMs = 15_000) { return this.request({ op: 'waitStop', timeoutMs }, timeoutMs + 5_000); }
 	waitCatalog(timeoutMs = 5_000) { return this.request({ op: 'waitCatalog', timeoutMs }, timeoutMs + 2_000); }
@@ -268,7 +284,7 @@ async function tryAttachDescriptor(descriptorPath, busyPids = null) {
 		const conn = new FixtureHostConnection({ port: info.port, secret: info.secret, pid: info.pid });
 		for (let attempt = 0; attempt < 8; attempt++) {
 			const pong = await conn.ping(1500);
-			if (pong?.ok && !pong.active) return { conn, pid: info.pid, reused: true, descriptorPath };
+			if (pong?.ok && !pong.active) { conn.descriptorPath = descriptorPath; return { conn, pid: info.pid, reused: true, descriptorPath }; }
 			if (!pong?.ok) break;
 			await new Promise(done => setTimeout(done, 250));
 		}
@@ -304,14 +320,57 @@ export async function makeRoomForHost({ sharedDir, slot, key, wantedMb = HOST_RO
 		const conn = new FixtureHostConnection({ port: info.port, secret: info.secret, pid: info.pid });
 		const pong = await conn.ping(1500).catch(() => null);
 		if (!pong?.ok || pong.active) { conn.close(); continue; }
-		await conn.shutdown(2000);
-		conn.close();
-		for (let waited = 0; waited < 3000 && isPidAlive(info.pid); waited += 50) await new Promise(done => setTimeout(done, 50));
-		if (isPidAlive(info.pid)) { try { process.kill(info.pid, 'SIGKILL'); } catch {} }
+		await endHost(conn, info.pid);
 		await rm(file, { force: true }).catch(() => {});
 		closed.push(info.key);
 	}
 	return closed;
+}
+
+/** Shuts a warm JVM down and waits until its process, and so every port it held, is gone. */
+async function endHost(conn, pid) {
+	const gone = async ms => { for (let waited = 0; waited < ms && isPidAlive(pid); waited += 50) await new Promise(done => setTimeout(done, 50)); };
+	await conn.shutdown(2000);
+	conn.close();
+	await gone(3000);
+	if (!isPidAlive(pid)) return;
+	try { process.kill(pid, 'SIGKILL'); } catch {}
+	await gone(3000);
+}
+
+/** Whether something still listens on a game port, looked at twice: a server that has just ended may be closing it. */
+async function stuckOnPort(port) {
+	const listens = () => new Promise(resolve => {
+		const socket = net.createConnection({ host: '127.0.0.1', port });
+		const answer = value => { socket.destroy(); resolve(value); };
+		socket.setTimeout(1000, () => answer(true));
+		socket.once('connect', () => answer(true));
+		socket.once('error', () => answer(false));
+	});
+	if (!port || !await listens()) return false;
+	await new Promise(done => setTimeout(done, 500));
+	return listens();
+}
+
+/**
+ * Shuts down a slot's idle JVMs that still hold the game port of their last server. A server whose shutdown threw (the
+ * mod's "Exception stopping the server") ends without closing its port, and every later server of the slot, whatever its
+ * switches, then failed to start: "Failed to bind to port", room after room, on that arm only.
+ */
+export async function endStuckHosts({ sharedDir, slot }) {
+	const ended = [];
+	for (const name of await readdir(sharedDir).catch(() => [])) {
+		if (!/^host-.+\.json$/.test(name)) continue;
+		const file = path.join(sharedDir, name), info = await descriptorInfo(file);
+		if (info?.slot !== slot || leasedHere(info.pid) || !await stuckOnPort(info.gamePort)) continue;
+		const conn = new FixtureHostConnection({ port: info.port, secret: info.secret, pid: info.pid });
+		const pong = await conn.ping(1500).catch(() => null);
+		if (!pong?.ok || pong.active) { conn.close(); continue; }
+		await endHost(conn, info.pid);
+		await rm(file, { force: true }).catch(() => {});
+		ended.push(info.key);
+	}
+	return ended;
 }
 
 /**
@@ -343,7 +402,12 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 		existing.busy = true;
 		try {
 			const pong = await existing.conn.ping(1500);
-			if (pong?.ok && !pong.active) return leaseHandle(pool, existing, true);
+			if (pong?.ok && !pong.active) {
+				if (!await stuckOnPort(existing.conn.gamePort)) return leaseHandle(pool, existing, true);
+				pool.delete(existing);
+				await endHost(existing.conn, existing.pid);
+				continue;
+			}
 			existing.busy = false;
 			if (!pong?.ok) {
 				existing.conn.close();
@@ -363,6 +427,7 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 	const descriptorPath = path.join(baseDir, `host-${key}.json`);
 	let primaryAlive = false;
 	if (sharedDir) {
+		await endStuckHosts({ sharedDir, slot });
 		const liveDesc = await descriptorInfo(descriptorPath);
 		primaryAlive = Boolean(liveDesc);
 		const attached = await tryAttachDescriptor(descriptorPath, busyPids);
@@ -454,6 +519,7 @@ export async function acquireFixtureHost({ template, jar, jvmArgs = [], env = pr
 		await rename(tmpDesc, descriptorPath).catch(() => {});
 	}
 	const conn = new FixtureHostConnection({ port: ready.port, secret, pid: child.pid });
+	if (sharedDir && !overflow) conn.descriptorPath = descriptorPath;
 	const entry = { key, conn, pid: child.pid, reused: false, local: !sharedDir || overflow, busy: true, descriptorPath: sharedDir && !overflow ? descriptorPath : null };
 	pool.add(entry);
 	return leaseHandle(pool, entry, false);

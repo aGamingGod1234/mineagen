@@ -34,7 +34,8 @@ test('an exit-code room that lost its server is invalid, not a fail of the body'
 	t.after(() => rm(dir, { recursive: true, force: true }));
 	const judge = async (log, exit = 1) => { await writeFile(path.join(dir, 'new.log'), log); return judgeExitRun(path.join(dir, 'new'), { run: { exit } }); };
 	for (const line of ['Error: read ECONNRESET', 'Error: connect ECONNREFUSED 127.0.0.1:38883', 'Error: Replay server exit unconfirmed; preserve its world', 'Error: Fixture host socket closed',
-		'<ref *1> Error: Replay server exit unconfirmed', 'RconError: RCON socket closed', 'RconError: RCON client is closed', 'Error: no active fixture server', 'ProtocolV2Error: Multiplexed bridge handshake is incomplete']) {
+		'<ref *1> Error: Replay server exit unconfirmed', 'RconError: RCON socket closed', 'RconError: RCON client is closed', 'Error: no active fixture server', 'ProtocolV2Error: Multiplexed bridge handshake is incomplete',
+		'Error: IllegalStateException: DedicatedServer stopped before becoming ready']) {
 		const { verdict, reason } = await judge(`room\n${line}\n`);
 		assert.equal(verdict, 'INVALID', line);
 		assert.match(reason, /^lost its server: /);

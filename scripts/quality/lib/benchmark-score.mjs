@@ -148,8 +148,8 @@ function failureLine(line) {
 	return code ? `Error: ${code}` : foldReason(line);
 }
 
-/** The errors a fixture dies on when its server went away under it (killed by the system, or crashed). */
-const SERVER_GONE = /ECONNRESET|bridge handshake is incomplete|ECONNREFUSED|EPIPE|Fixture host socket closed|server exit unconfirmed|RCON (socket|client) (is )?closed|no active fixture server/;
+/** The errors a fixture dies on when its server went away under it (killed by the system, or crashed), or never came up. */
+const SERVER_GONE = /stopped before becoming ready|ECONNRESET|bridge handshake is incomplete|ECONNREFUSED|EPIPE|Fixture host socket closed|server exit unconfirmed|RCON (socket|client) (is )?closed|no active fixture server/;
 /**
  * One arm of a fixture that writes no finishRun rows, judged by its exit code (0 pass, 1 fail, anything else invalid)
  * and its own JSON files: deaths and damage where they name them, and a room with no pass bar (meta bar "none") or a
