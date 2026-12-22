@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cp, mkdtemp, rm } from 'node:fs/promises';
+import { readdirSync } from 'node:fs';
+import { copyFile, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -436,7 +437,7 @@ test('on, a plan lost to a restart of the coordinator is asked for again by the 
 	await first.coordinator.stop();
 	const next = await restarted(memoryDirectory);
 	try {
-		assert.equal(next.calls.length, 1);
+		await eventually(() => next.calls.length === 1);
 		next.calls[0].resolve();
 		await settle();
 		assert.equal(await plan(next, 1), 2);
@@ -474,7 +475,10 @@ test('after a crash nothing is asked with the switch off, or when the bot had wr
 	for (const how of ['owed', 'off', 'own plan']) {
 		const memoryDirectory = await memory(t), crashed = await memory(t), first = await started({ memoryDirectory });
 		try {
-			await cp(memoryDirectory, crashed, { recursive: true });
+			// Only the finished file: others are still being written while the coordinator runs.
+			let owed;
+			await eventually(() => (owed = readdirSync(memoryDirectory).find((name) => name.startsWith('plan-owed') && name.endsWith('.json'))) !== undefined);
+			await copyFile(join(memoryDirectory, owed), join(crashed, owed));
 		} finally { await first.coordinator.stop(); }
 		if (how === 'own plan') {
 			const views = new LiveTaskViews({ directory: join(crashed, 'plans') });
@@ -484,6 +488,7 @@ test('after a crash nothing is asked with the switch off, or when the bot had wr
 		}
 		const next = await restarted(crashed, how !== 'off');
 		try {
+			if (how === 'owed') await eventually(() => next.calls.length === 1);
 			assert.equal(next.calls.length, how === 'owed' ? 1 : 0, how);
 			if (how === 'own plan') assert.equal(await plan(next, 1), 1);
 		} finally { await next.coordinator.stop(); }
