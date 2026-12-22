@@ -49,7 +49,6 @@ async function runEvidenceFixtureInDirectory(directory, { turns = [evidenceTurn(
 	let started = false, time = 100;
 	return runHeadlessScenario({ scenario, worldManifest, runDirectory: directory,
 		providerTurnsPath: providerPath, protocolAudit: protocolPath, now: () => time, poll: async () => {},
-		...(gameplay === 'TIMEOUT' ? { onCleanup: async () => 11100 } : {}),
 		rcon: { close: async () => {}, command: async (command) => {
 			if (command === 'seed') return { text: 'Seed: [1]' };
 			if (command === 'difficulty') return { text: 'The difficulty is normal' };
