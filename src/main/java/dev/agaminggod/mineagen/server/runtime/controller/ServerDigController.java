@@ -429,7 +429,11 @@ public final class ServerDigController implements ServerController {
 		if ("minecraft:lava".equals(stopWhenSeen) && heardLavaEnabled()) steerTowardHeard(player);
 		if (lavaFirst == null || PoolMemory.enabled() || "minecraft:lava".equals(stopWhenSeen)) {
 			BlockPos lava = ServerTravelController.sees(player, "minecraft:lava");
-			if (lava != null) { PoolMemory.saw(player, lava); noteLava(player, lava, nowEpochMs - startedAt); }
+			if (lava != null) {
+				// Flow in front of a pool does not hide it from the memory.
+				PoolMemory.saw(player, player.level().getFluidState(lava).isSource() ? lava : ServerTravelController.seesLavaSource(player));
+				noteLava(player, lava, nowEpochMs - startedAt);
+			}
 			if (lava != null && "minecraft:lava".equals(stopWhenSeen)) {
 				// A lava search stops at a source a bucket can take, not at flowing lava.
 				BlockPos source = ServerTravelController.sees(player, "minecraft:lava", true);
