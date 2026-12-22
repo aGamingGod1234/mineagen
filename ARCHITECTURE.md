@@ -319,7 +319,6 @@ Memory is its own layer, kept per agent under the coordinator's workspace. It le
 | Strict spend | `strict-spend-runtime.mjs` | **Flag-gated: `ARENA_STRICT_SPEND_GATE=1`**, off by default. Sends every Claude call through a local spend gateway, for benchmarks |
 | Control protocol | `dynamic-config.mjs`, `dynamic-main.mjs` | Config `codex.controlProtocol`: `native_tools` by default, or `arena_script` |
 | Voice | `voice/`, `voice-worker.mjs` | Optional speech: text to speech and transcription providers in `voice/`, and the voice supervisor and speech worker in `voice-worker.mjs` |
-| Simulator | `simulator/` | A small fake world that speaks the bridge protocol, for benchmarks |
 | Decision eval | `decision-eval/` | Replays recorded moments through the real model without running the tool calls |
 
 ## In-game agent instructions

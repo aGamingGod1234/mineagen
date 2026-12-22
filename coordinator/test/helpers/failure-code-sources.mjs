@@ -19,7 +19,7 @@ function walk(directory, extension, files = []) {
 	return files;
 }
 
-// Files that only read finished codes: presentation of results and expected simulator outcomes.
+// Files that only read finished codes: presentation of results.
 const CONSUMERS = ['AgentActivityPresentation.java', 'AgentFeedPolicy.java'];
 
 function scan(files, producer, literal, end, root, codes) {
