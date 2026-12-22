@@ -664,7 +664,16 @@ public final class ServerTravelController implements ServerController {
 		return "minecraft:lava".equals(blockId) || "minecraft:water".equals(blockId);
 	}
 
+	/** The first lava source the eye meets, however small its pool. */
+	static BlockPos seesLavaSource(ServerPlayer player) {
+		return sees(player, "minecraft:lava", true, true);
+	}
+
 	static BlockPos sees(ServerPlayer player, String blockId, boolean sourceOnly) {
+		return sees(player, blockId, sourceOnly, false);
+	}
+
+	private static BlockPos sees(ServerPlayer player, String blockId, boolean sourceOnly, boolean anySize) {
 		Vec3 eye = player.getEyePosition();
 		net.minecraft.world.level.material.Fluid spill = null;
 		for (int yawStep = 0; yawStep < SIGHT_YAWS; yawStep++) {
@@ -678,10 +687,11 @@ public final class ServerTravelController implements ServerController {
 				BlockState state = player.level().getBlockState(hit.getBlockPos());
 				if (!BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().equals(blockId)) continue;
 				// A lava search stops only at a pool that feeds a cast: a pocket too small for the frame is passed.
-				if (!sourceOnly || state.getFluidState().isSource()) { if (!sourceOnly || CastLava.usable(player, hit.getBlockPos())) return hit.getBlockPos(); continue; }
+				if (!sourceOnly || state.getFluidState().isSource()) { if (!sourceOnly || anySize || CastLava.usable(player, hit.getBlockPos())) return hit.getBlockPos(); continue; }
 				if (!state.getFluidState().isEmpty()) spill = state.getFluidState().getType();
 			}
 		}
+		if (anySize) return null;
 		// Only its flow in sight: a source an empty bucket reaches through that flow counts.
 		BlockPos reached = spill == null ? null : dev.agaminggod.mineagen.server.perception.BucketReach.nearest(player.level(),
 				net.minecraft.world.phys.shapes.CollisionContext.of(player), eye, player.blockInteractionRange(), spill);
