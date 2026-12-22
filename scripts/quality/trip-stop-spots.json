@@ -1,0 +1,263 @@
+[
+	{
+		"name": "near-below-3",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 90000,
+		"inventory": [
+			{
+				"item": "minecraft:iron_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 64
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 284 2 -284 312 30 -250 minecraft:stone",
+			"fill 292 15 -270 304 18 -258 minecraft:air",
+			"tp Probe 298.5 15 -263.5 180 0"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 298,
+						"y": 12,
+						"z": -264,
+						"tolerance": 3,
+						"build": true,
+						"timeoutMs": 80000
+					}
+				}
+			}
+		],
+		"expectCode": "ARRIVED"
+	},
+	{
+		"name": "near-below-4",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 90000,
+		"inventory": [
+			{
+				"item": "minecraft:iron_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 64
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 284 2 -284 312 30 -250 minecraft:stone",
+			"fill 292 15 -270 304 18 -258 minecraft:air",
+			"tp Probe 298.5 15 -263.5 180 0"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 298,
+						"y": 11,
+						"z": -264,
+						"tolerance": 3,
+						"build": true,
+						"timeoutMs": 80000
+					}
+				}
+			}
+		],
+		"expectCode": "ARRIVED"
+	},
+	{
+		"name": "near-below-5",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 90000,
+		"inventory": [
+			{
+				"item": "minecraft:iron_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 64
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 284 2 -284 312 30 -250 minecraft:stone",
+			"fill 292 15 -270 304 18 -258 minecraft:air",
+			"tp Probe 298.5 15 -263.5 180 0"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 298,
+						"y": 10,
+						"z": -264,
+						"tolerance": 3,
+						"build": true,
+						"timeoutMs": 80000
+					}
+				}
+			}
+		],
+		"expectCode": "ARRIVED"
+	},
+	{
+		"name": "ore-right-pickaxe-in-bag",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 90000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 64
+			},
+			{
+				"item": "minecraft:iron_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 284 2 -284 312 30 -250 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"fill 298 15 -264 298 16 -263 minecraft:redstone_ore",
+			"tp Probe 298.5 15 -261.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 298,
+						"y": 15,
+						"z": -270,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 80000
+					}
+				}
+			}
+		],
+		"expectCode": "ARRIVED"
+	},
+	{
+		"name": "ore-no-right-pickaxe",
+		"seed": "5596758903284113703",
+		"time": 1000,
+		"monsters": false,
+		"budgetMs": 90000,
+		"inventory": [
+			{
+				"item": "minecraft:stone_pickaxe",
+				"count": 1
+			},
+			{
+				"item": "minecraft:cobblestone",
+				"count": 64
+			},
+			{
+				"item": "minecraft:bread",
+				"count": 8
+			}
+		],
+		"setup": [
+			"forceload add 280 -290 316 -240",
+			"kill @e[type=minecraft:item,distance=..40]",
+			"fill 284 2 -284 312 30 -250 minecraft:stone",
+			"fill 298 15 -262 298 16 -256 minecraft:air",
+			"fill 298 15 -264 298 16 -263 minecraft:redstone_ore",
+			"tp Probe 298.5 15 -261.5 180 10"
+		],
+		"after": {
+			"ms": 1500
+		},
+		"probe": [
+			"data get entity Probe Pos"
+		],
+		"calls": [
+			{
+				"name": "act",
+				"arguments": {
+					"actionType": "travel_to",
+					"arguments": {
+						"x": 298,
+						"y": 15,
+						"z": -270,
+						"tolerance": 1,
+						"build": true,
+						"timeoutMs": 80000
+					}
+				}
+			}
+		],
+		"expectCode": "ARRIVED"
+	}
+]
