@@ -456,11 +456,11 @@ export const SWITCHES = Object.freeze([
 		readers: ['ServerDigController.java heardLavaOpenEnabled (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 19 Dec. Keep it if a paired fresh-game check shows no rise in lava deaths or burns; then drop this label.' } }),
 	// PoolMemory.java enabled(): per call.
-	entry({ name: 'pool.sharedMemory', env: 'MINEAGEN_POOL_SHARED_MEMORY', property: 'mineagen.pool.sharedMemory', side: 'server', default: false,
-		parser: ON_WORD, propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
-		reason: 'build, cast_obsidian and dig_to write the lava sources they see to one memory (60 min), and build nether_portal and cast_obsidian look at the nearest again (turn, walk nearer, open the blocks in the way) before they end with no lava. Lava is taken only once it is in view; a spot seen without lava is dropped. A cancelled build keeps its note, and the next build prefers the frame it had begun. In 24 recorded games (22 Dec) 15 orders in 8 games ended with no lava while lava seen earlier was still there; it may have cost the portal in 1 of them.',
+	entry({ name: 'pool.sharedMemory', env: 'MINEAGEN_POOL_SHARED_MEMORY', property: 'mineagen.pool.sharedMemory', side: 'server', default: true,
+		parser: Object.freeze({ ...ON_WORD, unset: true }), propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
+		reason: 'build, cast_obsidian and dig_to write the lava sources they see to one memory (60 min), and build nether_portal and cast_obsidian look at the nearest again (turn, walk nearer, open the blocks in the way) before they end with no lava. Lava is taken only once it is in view; a spot seen without lava is dropped. In 24 recorded games (22 Dec) 15 orders in 8 games ended with no lava while lava seen earlier was still there; it may have cost the portal in 1 of them. Practice rooms with the pool shut behind rock (22 Dec, no AI calls): frame or portal made in 17 of 24 with it on, 0 of 24 off, no damage in either. off is the A/B off arm.',
 		readers: ['PoolMemory.java enabled (per call)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'The remembered-pool rooms (pool-memory-spots.json) with it on against off: more frames cast, no more lava contact, burns or deaths; then a paired fresh-game check of lava deaths.' } }),
+		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec. Keep it if a paired fresh-game check shows no rise in lava deaths or burns; then drop this label.' } }),
 	// ReflexActions.java LeaveFire.cutStepEnabled(): per call.
 	entry({ name: 'reflex.lavaCutStep', env: 'MINEAGEN_REFLEX_LAVA_CUT_STEP', property: 'mineagen.reflex.lavaCutStep', side: 'server', default: true,
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
@@ -523,6 +523,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.',
 		readers: ['ServerTravelController.java toolBeforeOre (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The ore-in-the-way room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives and the ore is in the bag; then default on and drop the switch.' } }),
+	// coordinator/src/native-tool-runtime.mjs #olderOrder(): per body order.
+	entry({ name: 'orders.newerTakesOver', env: 'MINEAGEN_ORDERS_NEWER_TAKES_OVER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.',
+		readers: ['coordinator/src/native-tool-runtime.mjs #olderOrder (per body order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Full games with it on: no body order thrown back a second or more after the AI was told the last one runs, and no order cut that the AI goes back to (read 30 swaps); then default on and drop the switch.' } }),
 	// coordinator/src/native-minecraft-tools.mjs keepsBody(): per result that is too big.
 	entry({ name: 'results.keepBody', env: 'MINEAGEN_RESULTS_KEEP_BODY', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'An answer too big for the AI drops the least needed parts first and always keeps how the order ended, the health, the place, the running order and the nearest hostile mobs. Before, a full bag could push all of those out. In 24 full games on main (18 to 22 Dec) 341 answers with a picture were cut and at least 257 of them held no health; 5 came at health 10 or less.',

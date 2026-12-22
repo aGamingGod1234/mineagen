@@ -1,9 +1,9 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.WeakHashMap;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.phys.Vec3;
@@ -12,7 +12,7 @@ import net.minecraft.world.phys.Vec3;
 public final class ObservedDrops {
 	private static final long KEEP_TICKS = 1200L;
 	static final int CAPACITY = 32;
-	private static final Map<ServerPlayer, Map<UUID, Drop>> MEMORY = new WeakHashMap<>();
+	private static final Map<ServerPlayer, Map<UUID, Drop>> MEMORY = WorldMemory.perBody();
 	/** Where a drop came from: a mob the body killed, a block it broke, or a drop it only saw (a pickup's own target). */
 	public enum Source { KILL, BREAK, OTHER }
 	public record Drop(Vec3 position, String dimension, long tick, String item, int count, boolean landed, Source source) { }
@@ -77,7 +77,7 @@ public final class ObservedDrops {
 	}
 
 	/** Kill drops the owed pass already went for, per player: each is tried once, whatever came of it. */
-	private static final Map<ServerPlayer, java.util.Set<UUID>> TRIED = new WeakHashMap<>();
+	private static final Map<ServerPlayer, java.util.Set<UUID>> TRIED = WorldMemory.perBody();
 
 	/** The owed-drops rule: a kill's drop, not tried yet, remembered in this dimension, last seen within reach. */
 	public static boolean owed(Drop drop, boolean tried, String dimension, double distance, double within) {

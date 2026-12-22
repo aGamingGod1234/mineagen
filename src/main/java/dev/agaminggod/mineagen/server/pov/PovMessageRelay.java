@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.pov;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -21,9 +22,9 @@ import net.minecraft.server.level.ServerPlayer;
  * broadcast and is dropped; the rest is relayed at tick end.
  */
 public final class PovMessageRelay {
-	private static final Map<UUID, Target> TARGETS = new ConcurrentHashMap<>();
-	private static final List<Pending> PENDING = new ArrayList<>();
-	private static final Map<UUID, List<Component>> RECEIVED = new HashMap<>();
+	private static final Map<UUID, Target> TARGETS = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final List<Pending> PENDING = WorldMemory.perWorld(new ArrayList<>());
+	private static final Map<UUID, List<Component>> RECEIVED = WorldMemory.perWorld(new HashMap<>());
 
 	private record Target(UUID operatorId, String agentName) {
 	}
@@ -46,12 +47,6 @@ public final class PovMessageRelay {
 	static void stop(UUID agentPlayerUuid, UUID operatorId) {
 		if (agentPlayerUuid == null) return;
 		TARGETS.computeIfPresent(agentPlayerUuid, (ignored, target) -> target.operatorId().equals(operatorId) ? null : target);
-	}
-
-	public static void clear() {
-		TARGETS.clear();
-		synchronized (PENDING) { PENDING.clear(); }
-		synchronized (RECEIVED) { RECEIVED.clear(); }
 	}
 
 	/** True when the operator drives one of these bodies, so a separate copy for it would show twice. */
@@ -108,12 +103,6 @@ public final class PovMessageRelay {
 					message.overlay());
 		}
 		// The relayed sends above were recorded as received by the operator; they belong to no tick.
-		RECEIVED.clear();
-	}
-
-	static void clearAll() {
-		TARGETS.clear();
-		PENDING.clear();
 		RECEIVED.clear();
 	}
 

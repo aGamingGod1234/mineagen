@@ -1,4 +1,3 @@
-import { doNotRedoFor } from './recovery-progress-wrap.mjs';
 import { dropLoss, recoveryRoute, recoveryPreparation } from './respawn-recovery.mjs';
 
 const PATH_FAILURE_CODES = new Set([
@@ -71,7 +70,7 @@ export function composeTwoCallView(observation = {}, recovery = null, {
 	const failureClass = inferFailureClass(observation);
 	const sourceRecovery = normalizeRecovery(observation, recovery);
 	// The drop clock is presented only as prose in facts.
-	const normalized = sourceRecovery === null ? null : Object.fromEntries(Object.entries(sourceRecovery).filter(([key]) => key !== 'doNotRedo' && key !== 'dropTicking'));
+	const normalized = sourceRecovery === null ? null : Object.fromEntries(Object.entries(sourceRecovery).filter(([key]) => key !== 'dropTicking'));
 	const lastDeath = normalized?.lastDeath ?? observation.death ?? null;
 	const facts = recoveryFacts({ recovery: normalized, lastDeath, observation, dropTicking: sourceRecovery?.dropTicking ?? null });
 	const recoveryView = normalized === null
@@ -165,7 +164,7 @@ function dropClockFact(clock) {
 
 function normalizeRecovery(observation, recovery) {
 	if (recovery === null && observation?.recovery === undefined) {
-		return recoveryFromState(observation, {});
+		return recoveryFromState(observation);
 	}
 	const source = recovery ?? observation.recovery ?? null;
 	if (source === null) return null;
@@ -178,38 +177,20 @@ function normalizeRecovery(observation, recovery) {
 	const alreadyHave = itemIds(source);
 	const lastDeath = source.lastDeath ?? observation.death ?? null;
 	const lastLostInventory = Array.isArray(source.lastLostInventory) ? source.lastLostInventory : [];
-	const doNotRedo = Array.isArray(source.doNotRedo) && source.doNotRedo.length > 0
-		? source.doNotRedo
-		: doNotRedoFor(alreadyHave);
-	if (lastDeath === null && alreadyHave.length === 0 && lastLostInventory.length === 0 && !(Array.isArray(doNotRedo) && doNotRedo.length > 0)) {
-		return null;
-	}
+	if (lastDeath === null && alreadyHave.length === 0 && lastLostInventory.length === 0) return null;
 	return {
 		...source,
 		...(lastDeath === null ? {} : { lastDeath }),
 		alreadyHave,
-		doNotRedo,
 		...(lastLostInventory.length === 0 ? {} : { lastLostInventory }),
 	};
 }
 
-function recoveryFromState(observation, recoveryState = {}) {
-	const inventoryIds = inventoryItemIds(observation);
-	const alreadyHave = unique([
-		...inventoryIds,
-		...(Array.isArray(recoveryState.alreadyHave) ? itemIds({ alreadyHave: recoveryState.alreadyHave }) : []),
-	]);
-	const lastDeath = recoveryState.lastDeath ?? observation.death ?? null;
-	const lastLostInventory = Array.isArray(recoveryState.lastLostInventory) ? recoveryState.lastLostInventory : [];
-	const doNotRedo = doNotRedoFor(alreadyHave);
-	if (lastDeath === null && alreadyHave.length === 0 && lastLostInventory.length === 0) return null;
-	return {
-		...(lastDeath === null ? {} : { lastDeath }),
-		alreadyHave,
-		...(Array.isArray(recoveryState.alreadyHaveFacts) ? { alreadyHaveFacts: recoveryState.alreadyHaveFacts } : {}),
-		doNotRedo,
-		...(lastLostInventory.length === 0 ? {} : { lastLostInventory }),
-	};
+function recoveryFromState(observation) {
+	const alreadyHave = unique(inventoryItemIds(observation));
+	const lastDeath = observation.death ?? null;
+	if (lastDeath === null && alreadyHave.length === 0) return null;
+	return { ...(lastDeath === null ? {} : { lastDeath }), alreadyHave };
 }
 
 function itemIds(recovery) {

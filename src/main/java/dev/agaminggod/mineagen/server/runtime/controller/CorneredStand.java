@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
@@ -23,7 +24,7 @@ import net.minecraft.world.phys.Vec3;
 
 public final class CorneredStand {
 	/** Bodies standing their ground this moment; the reflex engine reads it. */
-	private static final Set<UUID> STANDING = java.util.concurrent.ConcurrentHashMap.newKeySet();
+	private static final Set<UUID> STANDING = WorldMemory.perWorld(java.util.concurrent.ConcurrentHashMap.newKeySet());
 	static final float LOW_HEALTH = ThreatPerception.CORNERED_LOW_HEALTH;
 	static float lowFor(long near) {
 		return Math.max(LOW_HEALTH, HEALTH_PER_THREAT * near);

@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.bridge;
 
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentId;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.runtime.ServerActionExecutor;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -23,7 +24,7 @@ public final class BridgeTap {
 	}
 
 	private static volatile Listener listener;
-	private static final Map<net.minecraft.server.MinecraftServer, ServerActionExecutor> EXECUTORS = new WeakHashMap<>();
+	private static final Map<net.minecraft.server.MinecraftServer, ServerActionExecutor> EXECUTORS = WorldMemory.perWorld(new WeakHashMap<>());
 
 	private BridgeTap() {
 	}
@@ -38,10 +39,6 @@ public final class BridgeTap {
 
 	public static synchronized ServerActionExecutor executor(net.minecraft.server.MinecraftServer server) {
 		return server == null ? null : EXECUTORS.get(server);
-	}
-
-	public static synchronized void release(net.minecraft.server.MinecraftServer server) {
-		if (server != null) EXECUTORS.remove(server);
 	}
 
 	static void delivered(AgentId agentId, JsonObject delivery) {

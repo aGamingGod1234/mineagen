@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.reflex;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -14,7 +15,7 @@ import net.minecraft.world.entity.projectile.Projectile;
  * speed, so the flight estimate still reads it as incoming; turning the shield to it faces away from the archer.
  */
 public final class StruckShots {
-	private static final Map<Object, Set<UUID>> STRUCK = new WeakHashMap<>();
+	private static final Map<Object, Set<UUID>> STRUCK = WorldMemory.perWorld(new WeakHashMap<>());
 	private static boolean registered;
 
 	private StruckShots() {

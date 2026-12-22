@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.runtime.controller.SwimPlanning;
 import java.util.ArrayDeque;
 import java.util.HashSet;
@@ -14,7 +15,7 @@ import net.minecraft.util.Mth;
 public final class WaterAirFacts {
 	private WaterAirFacts() { }
 
-	private static final java.util.Map<ServerPlayer, SurfaceCache> SURFACES = new java.util.WeakHashMap<>();
+	private static final java.util.Map<ServerPlayer, SurfaceCache> SURFACES = WorldMemory.perBody();
 	public record SurfaceLookup(SwimPlanning.Surface surface, boolean searching) { }
 
 	/** One search per eye cell and air second; a pending slice survives one-cell drift to avoid starvation. */

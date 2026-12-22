@@ -119,3 +119,28 @@ test('a stopped look-around keeps its steps and why it stopped beside four mobs'
 		assert.equal(result.finish.reasonCode, 'NOT_MET', bytes + ' bytes of samples');
 	}
 });
+
+// As the game sends it: the place is in player, a mob goes by its stableId, and every part it has must be named when left out.
+const { position: _place, ...unplaced } = crowded;
+const real = { ...unplaced, ...Object.fromEntries(['attention', 'changedFacts', 'coverage', 'furnaces', 'heard', 'interaction', 'landmarks', 'nearbyContainers', 'observedAtEpochMs', 'perception', 'reflexes', 'routeMemory', 'sighted', 'survival', 'velocity', 'view'].map((part) => [part, { of: part }])),
+	entities: crowded.entities.map(({ uuid, ...row }) => ({ ...row, stableId: uuid })) };
+const longList = { ...real, ...Object.fromEntries(Array.from({ length: 16 }, (_, i) => ['part_with_a_long_name_' + i, { a: i }])) };
+for (const [name, picture] of [['the health and the place', real], ['why it stopped, even with a long list of what was left out', longList]]) test('a sequence keeps its steps and ' + name + ' at every size of its notes', () => {
+	const steps = Array.from({ length: 8 }, (_, i) => ({ actionType: 'control', actionId: 'native:' + 'a'.repeat(70) + i, state: i === 7 ? 'INTERRUPTED' : 'SUCCEEDED', reasonCode: i === 7 ? 'DANGER' : 'ACTION_COMPLETED' }));
+	const lost = { steps: 0, finish: 0, health: 0, place: 0 };
+	for (let size = 8_000; size <= 16_000; size += 25) {
+		const result = read({ state: 'FAILED', completed: 7, failedAt: 7, results: steps, samples: [{ note: 'n'.repeat(size) }], finish: { state: 'SUCCEEDED', reasonCode: 'DONE' }, postAction: { eventSequence: 7, executionSettings, observation: picture } });
+		const player = result.postAction?.observation?.player;
+		if (result.results?.[7]?.reasonCode !== 'DANGER') lost.steps += 1;
+		if (!result.finish) lost.finish += 1;
+		if (picture === real && player?.health !== 4) lost.health += 1;
+		if (picture === real && player?.x !== place.x) lost.place += 1;
+	}
+	assert.deepEqual(lost, { steps: 0, finish: 0, health: 0, place: 0 });
+});
+for (const room of [6_000, 3_000, 1_800]) test('with ' + room + ' bytes left a real picture says where the bot is and which zombie is next to it', () => {
+	const result = read({ state: 'FAILED', reasonCode: 'NO_ROUTE', postAction: { eventSequence: 7, executionSettings, observation: real } }, MAX_TOOL_RESULT_BYTES - room);
+	const seen = result.postAction?.observation ?? result;
+	assert.equal(seen.player.x, place.x);
+	assert.equal(seen.entities[0].stableId, 'zombie-0');
+});

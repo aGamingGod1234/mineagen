@@ -4,6 +4,7 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.pov.AgentControlReservations;
@@ -42,16 +43,8 @@ public final class ReflexEngine {
 	/** Health a firing may lose before it counts as not making progress. */
 	static final float HARM_HEALTH = 2.0F;
 	/** Agents whose shield stance is held by their own fight this tick (the fight shields between its swings). */
-	private static final Set<UUID> FIGHT_SHIELDS = ConcurrentHashMap.newKeySet();
+	private static final Set<UUID> FIGHT_SHIELDS = WorldMemory.perWorld(ConcurrentHashMap.newKeySet());
 
-	public static void clearStaticState() {
-		FIGHT_SHIELDS.clear();
-		ReflexActions.clearStaticState();
-	}
-
-	public static synchronized void release(MinecraftServer server) {
-		ENGINES.remove(server);
-	}
 	private static final Logger LOGGER = LoggerFactory.getLogger(ReflexEngine.class);
 	/** Reflex actions that move the body away from danger (see the cornered rule in tickAgent). */
 	static final Set<String> MOVES_AWAY = Set.of("sprint_away", "take_cover", "step_back");
@@ -341,7 +334,7 @@ public final class ReflexEngine {
 	static boolean deferFlowDuringCast(ReflexSpec.Rule rule, ActionType activeType) {
 		return activeType == ActionType.CAST_OBSIDIAN && rule.coordinatorDefault() && "default-lava-flow".equals(rule.id());
 	}
-	private static final Map<MinecraftServer, ReflexEngine> ENGINES = new WeakHashMap<>();
+	private static final Map<MinecraftServer, ReflexEngine> ENGINES = WorldMemory.perWorld(new WeakHashMap<>());
 
 	private final AgentManager manager;
 	private final Map<AgentId, AgentReflexes> agents = new LinkedHashMap<>();

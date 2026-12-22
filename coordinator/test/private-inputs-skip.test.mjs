@@ -20,8 +20,7 @@ test('every manifest selection goes through privateTest or privateModule in its 
 			if (!/^await privateModule\(import\.meta\.url(?:, \{[^}]*\})?\);$/m.test(text)) unwired.push(`${entry.file}: add await privateModule(import.meta.url) after its imports`);
 		} else {
 			const literal = [`privateTest('${entry.test}'`, `privateTest("${entry.test}"`, `privateTest(\`${entry.test}\``].some((call) => text.includes(call));
-			// A title built from a template (context-cost-replay's per-recording tests) is checked when it registers.
-			if (!literal && !/privateTest\(`[^`]*\$\{/.test(text)) unwired.push(`${entry.file}: ${entry.test}`);
+			if (!literal) unwired.push(`${entry.file}: ${entry.test}`);
 		}
 	}
 	assert.deepEqual(unwired, []);

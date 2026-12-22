@@ -177,7 +177,7 @@ public final class VoiceCommandVerification {
 		} finally {
 			VoiceSubsystemRuntime.close(server);
 			managers.remove(server);
-			OfflineAgentPlayers.clearIdentityCache();
+			WorldMemory.forgetAll();
 		}
 		System.out.println("PASS: " + assertions + " command tree and voice command assertions");
 		return assertions;

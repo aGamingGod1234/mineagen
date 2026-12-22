@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.compat.McCompat;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.runtime.ArmSwing;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.LocalPathfinder;
@@ -80,14 +81,13 @@ public final class ServerFightController implements ServerController {
 	private record Handoff(int weaponSlot, int backoffTicks, long gameTime) {
 	}
 
-	private static final Map<UUID, Handoff> HANDOFFS = new HashMap<>();
+	private static final Map<UUID, Handoff> HANDOFFS = WorldMemory.perWorld(new HashMap<>());
 	static final long REPEAT_WINDOW_TICKS = 100L;
-	private static final Map<UUID, FailedApproach> FAILED_APPROACHES = new HashMap<>();
+	private static final Map<UUID, FailedApproach> FAILED_APPROACHES = WorldMemory.perWorld(new HashMap<>());
 	static {
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
 			if (entity instanceof ServerPlayer) FAILED_APPROACHES.remove(entity.getUUID());
 		});
-		net.fabricmc.fabric.api.event.lifecycle.v1.ServerLifecycleEvents.SERVER_STOPPING.register(server -> FAILED_APPROACHES.clear());
 	}
 
 	/** Exact target hitbox: even a change in hover height needs new reach facts. */
