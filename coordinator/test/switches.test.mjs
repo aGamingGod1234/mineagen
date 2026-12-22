@@ -9,7 +9,6 @@ import {
 	SIDES, STATUSES, SWITCHES, SwitchValueError, describeSwitches, flag, getSwitch, integer, list, listHas, number, oneOf,
 	checkTemporary, overdueTemporarySwitches, resolveSwitches, sgtDate, switchEntry,
 } from '../src/switches.mjs';
-import { caveFirst, lavaStairs } from '../src/find-search.mjs';
 import { nightMoveStop } from '../src/night-cover.mjs';
 import { kitHabitEnabled } from '../src/kit-habit.mjs';
 import { instinctsEnabled } from '../src/reflexes.mjs';
@@ -97,9 +96,6 @@ test('enum, integer, number and list parsers validate', () => {
 // The coordinator readers as they read before they moved onto the registry, copied here so the move is checked against
 // them: each reader now calls getSwitch and must answer exactly as its old expression did.
 const OLD_READERS = {
-	'find.caveFirst': (env) => String(env?.MINEAGEN_CAVE_FIRST ?? '').trim().toLowerCase() === 'on',
-	// The old reader also had MINEAGEN_LAVA_SHAFT=on force the shaft; that rollback arm is gone (stairs are off by default).
-	'find.lavaStairs': (env) => env.MINEAGEN_LAVA_STAIRS === 'on',
 	'obtain.costs': (env) => env.MINEAGEN_OBTAIN_COSTS !== 'off',
 	'kit.habit': (env) => String(env?.MINEAGEN_KIT_HABIT ?? '').trim().toLowerCase() !== 'off',
 	'night.cover': (env) => String(env?.MINEAGEN_NIGHT_COVER ?? '').trim().toLowerCase() !== 'off',
@@ -109,13 +105,6 @@ const OLD_READERS = {
 	'experience.frozen': (env) => env.MINEAGEN_EXPERIENCE_FROZEN === '1',
 };
 const ENV_OF = Object.fromEntries(SWITCHES.filter((item) => item.env).map((item) => [item.name, item.env]));
-
-function withProcessEnv(values, run) {
-	const saved = Object.fromEntries(Object.keys(values).map((key) => [key, process.env[key]]));
-	const put = (entries) => { for (const [key, value] of Object.entries(entries)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } };
-	put(values);
-	try { return run(); } finally { put(saved); }
-}
 
 // Night cover off returns null before anything else; the probe is an unarmoured climb out from under cover at dusk, which
 // cover refuses (night-cover.test.mjs) and off lets through.
@@ -127,12 +116,10 @@ test('every coordinator reader answers as its old expression did, through the re
 			const env = value === undefined ? {} : { [ENV_OF[name]]: value };
 			assert.equal(getSwitch(name, env).value, old(env), `${name} ${JSON.stringify(value)}`);
 		}
-		const env = value === undefined ? {} : { MINEAGEN_CAVE_FIRST: value, MINEAGEN_PROGRAM_TOOLS: value, MINEAGEN_KIT_HABIT: value, MINEAGEN_INSTINCTS: value };
-		assert.equal(caveFirst(env), OLD_READERS['find.caveFirst'](env), `cave first ${JSON.stringify(value)}`);
+		const env = value === undefined ? {} : { MINEAGEN_PROGRAM_TOOLS: value, MINEAGEN_KIT_HABIT: value, MINEAGEN_INSTINCTS: value };
 		assert.equal(programToolsOffered(env), OLD_READERS['tools.program'](env), `program tools ${JSON.stringify(value)}`);
 		assert.equal(kitHabitEnabled(env), OLD_READERS['kit.habit'](env), `kit habit ${JSON.stringify(value)}`);
 		assert.equal(instinctsEnabled(env), OLD_READERS.instincts(env), `instincts ${JSON.stringify(value)}`);
-		withProcessEnv({ MINEAGEN_LAVA_STAIRS: value }, () => assert.equal(lavaStairs(), OLD_READERS['find.lavaStairs'](process.env), `lava stairs ${JSON.stringify(value)}`));
 		const cover = value === undefined ? {} : { MINEAGEN_NIGHT_COVER: value };
 		const offStops = OLD_READERS['night.cover'](cover) ? 'not null' : null;
 		assert.equal(nightMoveStop(NIGHT, 'dig_to', { pattern: 'stairs_up', y: 54 }, { environment: cover }) === null ? null : 'not null', offStops, `night cover ${JSON.stringify(value)}`);
@@ -140,7 +127,7 @@ test('every coordinator reader answers as its old expression did, through the re
 		assert.equal(experienceSettings(frozen).frozen, OLD_READERS['experience.frozen'](frozen), `frozen ${JSON.stringify(value)}`);
 	}
 	// A null value is unset, as the old `?? ''` read it.
-	for (const name of ['find.caveFirst', 'kit.habit', 'night.cover', 'tools.program', 'instincts']) {
+	for (const name of ['kit.habit', 'night.cover', 'tools.program', 'instincts']) {
 		assert.equal(getSwitch(name, { [ENV_OF[name]]: null }).value, OLD_READERS[name]({ [ENV_OF[name]]: null }), `${name} null`);
 	}
 	// experienceSettings: off is null, lessons needs a folder outside the checkout, an unknown mode refuses to start with
@@ -160,12 +147,9 @@ test('every coordinator reader answers as its old expression did, through the re
 // Each reader reads through the registry (no file parses its switch itself any more), at the time it read before.
 const READS = [
 	['turns.paceEmpty', 'coordinator/src/dynamic-main.mjs', "getSwitch('turns.paceEmpty', coordinatorEnvironment)"],
-	['find.caveFirst', 'coordinator/src/find-search.mjs', "getSwitch('find.caveFirst', environment)"],
-	['find.lavaStairs', 'coordinator/src/find-search.mjs', "getSwitch('find.lavaStairs')"],
 	['find.dryStart', 'coordinator/src/find-search.mjs', "getSwitch('find.dryStart', environment)"],
 	['find.dryFlood', 'coordinator/src/find-search.mjs', "getSwitch('find.dryFlood', environment)"],
 	['find.portalSkipFailed', 'coordinator/src/find-portal-room.mjs', "getSwitch('find.portalSkipFailed', environment)"],
-	['find.heardLava', 'coordinator/src/find-portal-room.mjs', "getSwitch('find.heardLava', environment)"],
 	['find.eyeLongLegs', 'coordinator/src/find-eyes.mjs', "getSwitch('find.eyeLongLegs', environment)"],
 	['route.eyesHold', 'coordinator/src/skill-fits.mjs', "getSwitch('route.eyesHold')"],
 	['route.eyesHold', 'coordinator/src/live-task-view.mjs', "getSwitch('route.eyesHold')"],
@@ -182,13 +166,11 @@ const READS = [
 	['experience', 'coordinator/src/experience-store.mjs', "getSwitch('experience', environment)"],
 	['experience.frozen', 'coordinator/src/experience-store.mjs', "getSwitch('experience.frozen', environment)"],
 	['instincts', 'coordinator/src/reflexes.mjs', "getSwitch('instincts', environment)"],
-	['end.fallCatch', 'coordinator/src/reflexes.mjs', "getSwitch('end.fallCatch', environment)"],
 	['end.highDescent', 'coordinator/src/dragon-fight-facts.mjs', "getSwitch('end.highDescent', environment)"],
 	['stock.foodFloor', 'coordinator/src/skill-fits.mjs', "getSwitch('stock.foodFloor', environment)"],
 	['stock.foodFloor', 'coordinator/src/obtain-runner.mjs', "getSwitch('stock.foodFloor').value"],
 	['stock.portalGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.portalGate').value"],
 	['stock.descentGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentGate').value"],
-	['nether.tableRecovery', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('nether.tableRecovery').value"],
 	['end.bucketHotbar', 'coordinator/src/system1/habits.mjs', "getSwitch('end.bucketHotbar').value"],
 	['end.crystalGone', 'coordinator/src/dragon-fight-facts.mjs', "getSwitch('end.crystalGone', environment)"],
 	['end.closeWait', 'coordinator/src/dragon-fight-facts.mjs', "getSwitch('end.closeWait', environment)"],
@@ -248,9 +230,8 @@ const READS = [
 	['reflex.respawnRearm', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('reflex.respawnRearm')"],
 	['reflex.airLastBreath', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.airLastBreath')"],
 	['reflex.airCeiling', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.airCeiling")'],
+	['results.keepBody', 'coordinator/src/native-minecraft-tools.mjs', "getSwitch('results.keepBody')"],
 	['find.swimDrop', 'coordinator/src/find-eyes.mjs', "getSwitch('find.swimDrop', environment)"],
-	['kit.shieldPlanks', 'coordinator/src/obtain-plan.mjs', "getSwitch('kit.shieldPlanks', environment)"],
-	['eyes.pickup', 'coordinator/src/eye-pickup.mjs', "getSwitch('eyes.pickup', environment)"],
 	['find.unseenHeading', 'coordinator/src/find-eyes.mjs', "getSwitch('find.unseenHeading', environment)"],
 	['wake.respawnLead', 'coordinator/src/observation-facts.mjs', "getSwitch('wake.respawnLead', process.env)"],
 	['codex.longExecYield', 'coordinator/src/dynamic-main.mjs', "getSwitch('codex.longExecYield', coordinatorEnvironment)"],
@@ -341,13 +322,13 @@ test('every reader reads its switch through the registry, and no switch variable
 		}
 	}
 	// The dropped switches stay gone.
-	assert.equal(switchEntry('find.lavaShaft'), null);
+	for (const name of ['find.lavaShaft', 'find.lavaStairs', 'find.caveFirst', 'find.heardLava', 'nether.tableRecovery', 'eyes.pickup', 'kit.shieldPlanks', 'end.fallCatch']) assert.equal(switchEntry(name), null);
 	assert.equal(switchEntry('fight.cover'), null);
 });
 
 test('sources: default, env, property, and unseen when the property cannot be read', () => {
-	assert.deepEqual({ ...getSwitch('find.caveFirst', {}) }, { value: false, source: 'default' });
-	assert.deepEqual({ ...getSwitch('find.caveFirst', { MINEAGEN_CAVE_FIRST: 'off' }) }, { value: false, source: 'env' });
+	assert.deepEqual({ ...getSwitch('find.dryStart', {}) }, { value: true, source: 'default' });
+	assert.deepEqual({ ...getSwitch('find.dryStart', { MINEAGEN_FIND_DRY_START: 'off' }) }, { value: false, source: 'env' });
 	assert.deepEqual({ ...getSwitch('fight.forestHunt', {}) }, { value: false, source: 'unseen' });
 	assert.deepEqual({ ...getSwitch('fight.forestHunt', {}, { properties: {} }) }, { value: false, source: 'default' });
 	assert.deepEqual({ ...getSwitch('fight.forestHunt', {}, { properties: { 'mineagen.fight.forestHunt': 'true' } }) }, { value: true, source: 'property' });
@@ -368,16 +349,16 @@ test('sources: default, env, property, and unseen when the property cannot be re
 });
 
 test('describeSwitches gives one log line and a JSON-safe record', () => {
-	const resolved = resolveSwitches({ MINEAGEN_CAVE_FIRST: 'on', MINEAGEN_KIT_HABIT: 'off' });
+	const resolved = resolveSwitches({ MINEAGEN_FIND_DRY_START: 'off', MINEAGEN_KIT_HABIT: 'off' });
 	assert.equal(resolved.size, SWITCHES.length);
 	const { line, record } = describeSwitches(resolved);
-	assert.match(line, /^switches find\.caveFirst=on@env /);
+	assert.match(line, /^switches find\.dryStart=off@env /);
 	assert.match(line, / kit\.habit=off@env /);
 	assert.match(line, / obtain\.costs=on /);
 	assert.match(line, / experience=off /);
 	assert.match(line, / fight\.forestHunt=off\? /);
 	assert.equal(line.includes('\n'), false);
-	assert.deepEqual(record['find.caveFirst'], { value: true, source: 'env' });
+	assert.deepEqual(record['find.dryStart'], { value: false, source: 'env' });
 	assert.deepEqual(JSON.parse(JSON.stringify(record)), record);
 	// The coordinator side alone has no property switch, so nothing is unseen.
 	const coordinator = describeSwitches(resolveSwitches({}, { sides: ['coordinator'] }));

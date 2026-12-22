@@ -1,7 +1,10 @@
-import { typedError } from './voice-errors.mjs';
+import { abortHelpers, abortError, timeoutError, typedError } from './voice-errors.mjs';
 import { spawn } from 'node:child_process';
 import { access } from 'node:fs/promises';
 import { createInterface } from 'node:readline';
+
+const CANCELLED = 'Local speech request was cancelled';
+const { abortReason, awaitAbortable } = abortHelpers(CANCELLED);
 
 const MAX_TTS_TEXT_CODE_POINTS = 280;
 const MAX_TTS_PCM_BYTES = 24_000 * 2 * 20;
@@ -128,7 +131,7 @@ export class LocalSpeechProvider {
 
 	#request(payload, signal) {
 		if (this.#closed) return Promise.reject(typedError('LOCAL_SPEECH_CLOSED', 'Local speech provider is closed'));
-		if (signal?.aborted) return Promise.reject(abortError());
+		if (signal?.aborted) return Promise.reject(abortError(CANCELLED));
 		const child = this.#ensureProcess();
 		const generation = this.#generation;
 		const id = this.#nextId++;
@@ -144,14 +147,14 @@ export class LocalSpeechProvider {
 			const onAbort = () => {
 				const pending = this.#pending.get(id);
 				if (pending === undefined) return;
-				const error = abortError();
+				const error = abortError(CANCELLED);
 				finish(() => reject(error));
 				this.#failProcess(error, pending.child, pending.generation, true);
 			};
 			const timer = setTimeout(() => {
 				const pending = this.#pending.get(id);
 				if (pending === undefined) return;
-				const error = timeoutError();
+				const error = timeoutError('LOCAL_SPEECH_TIMEOUT', 'Local speech inference timed out');
 				finish(() => reject(error));
 				this.#failProcess(error, pending.child, pending.generation, true);
 			}, this.#timeoutMs);
@@ -245,7 +248,7 @@ export class LocalSpeechProvider {
 		for (const request of pending) {
 			if (!this.#pending.has(request.id)) continue;
 			if (request.signal?.aborted) {
-				this.#rejectPending(request, abortError());
+				this.#rejectPending(request, abortError(CANCELLED));
 				continue;
 			}
 			request.generation = this.#generation;
@@ -315,44 +318,6 @@ function workerErrorMessage(value) {
 	return typeof value === 'string' && value.trim() !== '' ? [...value].slice(0, 256).join('') : 'Local speech inference failed';
 }
 
-function abortError() {
-	const error = new Error('Local speech request was cancelled');
-	error.name = 'AbortError';
-	return error;
-}
-
-function abortReason(signal) {
-	if (signal?.reason instanceof Error) return signal.reason;
-	return abortError();
-}
-
-function awaitAbortable(value, signal) {
-	if (signal === undefined) return value;
-	if (signal.aborted) return Promise.reject(abortReason(signal));
-	return new Promise((resolve, reject) => {
-		let settled = false;
-		const finish = (operation, result) => {
-			if (settled) return;
-			settled = true;
-			signal.removeEventListener('abort', onAbort);
-			operation(result);
-		};
-		const onAbort = () => finish(reject, abortReason(signal));
-		signal.addEventListener('abort', onAbort, { once: true });
-		Promise.resolve(value).then(
-			(result) => signal.aborted ? onAbort() : finish(resolve, result),
-			(error) => finish(reject, error),
-		);
-	});
-}
-
 function defaultAccess(filePath) {
 	return access(filePath);
 }
-
-function timeoutError() {
-	const error = typedError('LOCAL_SPEECH_TIMEOUT', 'Local speech inference timed out');
-	error.name = 'TimeoutError';
-	return error;
-}
-

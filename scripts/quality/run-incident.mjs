@@ -5,17 +5,7 @@ import { createHash } from 'node:crypto';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { createDynamicCoordinator } from '../../coordinator/src/dynamic-main.mjs';
-import { AgentRegistry } from '../../coordinator/src/agent-registry.mjs';
-import { PlanningScheduler } from '../../coordinator/src/planning-scheduler.mjs';
-import { idleProvider } from '../../coordinator/src/decision-eval/replay-harness.mjs';
-import { parseSavedWorldSpawn } from '../../coordinator/src/headless-world-spawn.mjs';
-import { applyQualitySetup, activateQualitySetup } from '../../coordinator/src/benchmark/quality-scenarios.mjs';
-import { ScriptedPlanner } from './lib/scripted-planner.mjs';
 import { finishRun, terminalCounter, EDIT_LOOP_HELP } from './lib/fixture-run.mjs';
-import { damageCounter, damageEvidence, deathCounter, deathEvidence } from './lib/damage-counter.mjs';
-import { boot } from './watch-replay.mjs';
-import { defaultModel } from '../../coordinator/src/default-models.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const sleep = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -32,6 +22,17 @@ async function main() {
 	} else {
 		if (!values.out || !values.jar || !process.env.JAVA_HOME || !process.env.ARENA_HEADLESS_SERVER_TEMPLATE || !process.env.SLOT_PORT_BASE) throw new Error('Use --help; output, jar, Java, template and live slot are required');
 		if (!/^[a-z0-9-]+$/.test(values.incident)) throw new Error('Invalid incident ID');
+		// Loaded only for a run that can start: the coordinator is over 200 files, which --help and a refused setup never need.
+		const { createDynamicCoordinator } = await import('../../coordinator/src/dynamic-main.mjs');
+		const { AgentRegistry } = await import('../../coordinator/src/agent-registry.mjs');
+		const { PlanningScheduler } = await import('../../coordinator/src/planning-scheduler.mjs');
+		const { idleProvider } = await import('../../coordinator/src/decision-eval/replay-harness.mjs');
+		const { parseSavedWorldSpawn } = await import('../../coordinator/src/headless-world-spawn.mjs');
+		const { applyQualitySetup, activateQualitySetup } = await import('../../coordinator/src/benchmark/quality-scenarios.mjs');
+		const { ScriptedPlanner } = await import('./lib/scripted-planner.mjs');
+		const { damageCounter, damageEvidence, deathCounter, deathEvidence } = await import('./lib/damage-counter.mjs');
+		const { boot } = await import('./watch-replay.mjs');
+		const { defaultModel } = await import('../../coordinator/src/default-models.mjs');
 		const incident = JSON.parse(await readFile(path.join(root, 'scripts/quality/incidents', values.incident + '.json')));
 		const out = path.resolve(values.out), jar = path.resolve(values.jar);
 		await mkdir(out, { recursive: true }); if ((await readdir(out)).length) throw new Error('Use a fresh output directory');
