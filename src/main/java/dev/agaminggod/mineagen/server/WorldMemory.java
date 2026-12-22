@@ -18,7 +18,7 @@ import net.minecraft.server.level.ServerPlayer;
  * The one place that forgets what the mod keeps in static fields about players and worlds. Weak keys are not enough: a
  * value that reaches its own key (a cached prediction holding the player's level) keeps the entry, and with it the closed
  * world, for good. Every static map, set or list about a player, mob, level, server or id is made through this class;
- * WorldMemoryVerification fails on one that is not.
+ * WorldMemoryVerification finds the ones whose types name one of these.
  */
 public final class WorldMemory {
 	private static final List<Runnable> AT_STOP = new CopyOnWriteArrayList<>();
@@ -60,7 +60,8 @@ public final class WorldMemory {
 		// The last event of a server: its players are gone and its world is saved. One server runs at a time in a game.
 		// A single-player world sends its bots away after its last tick; a dedicated server leaves them on its list.
 		ServerLifecycleEvents.SERVER_STOPPED.register(server -> {
-			server.getPlayerList().getPlayers().forEach(WorldMemory::endNetworking);
+			// No list yet when the server failed to start, on a taken port for one.
+			if (server.getPlayerList() != null) server.getPlayerList().getPlayers().forEach(WorldMemory::endNetworking);
 			forgetAll();
 		});
 		registered = true;
