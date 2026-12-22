@@ -53,7 +53,6 @@ public final class Switches {
 	/** Server and both-side switches; the reason, numbers and readers for each are in coordinator/src/switches.mjs. */
 	public static final List<Switch> ALL = List.of(
 		new Switch("instincts", "MINEAGEN_INSTINCTS", "mineagen.instincts", "both", true, LIST_HAS_INSTINCTS, JAVA_GET_BOOLEAN, "default-on"),
-		new Switch("travel.walkAround", "MINEAGEN_TRAVEL_WALK_AROUND", "mineagen.travel.walkAround", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
 		new Switch("travel.shallowShore", "MINEAGEN_TRAVEL_SHALLOW_SHORE", "mineagen.travel.shallowShore", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
 		new Switch("travel.skipBuried", null, "mineagen.travel.skipBuried", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		new Switch("travel.gazeGuard", null, "mineagen.travel.gazeGuard", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
