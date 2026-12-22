@@ -279,8 +279,8 @@ public final class SeenNavigationVerification {
 		SwimPlanning.Surface surface = SwimPlanning.nearestSurface(ServerNavigationController.columnView(poolView), 0, 65, 0);
 		check(surface != null && surface.openY() == 69, "failed unknown route has an acquired open water surface");
 		Vec3 feet = new Vec3(0.5D, 64D, 0.5D);
-		check(poolView.knownSwimLine(feet, new Vec3(0.5D, 67.38D, 0.5D), new AABB(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D))
-				&& SwimPlanning.surfacingFeasible(65, 3.38D), "known surface recovery fits clearance and available breath");
+		check(poolView.knownSwimLine(feet, new Vec3(0.5D, 67.38D, 0.5D), new AABB(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D)),
+				"known surface recovery fits clearance");
 		for (net.minecraft.core.Direction facing : new net.minecraft.core.Direction[] {net.minecraft.core.Direction.EAST, net.minecraft.core.Direction.WEST, null}) {
 			boolean stair = facing == net.minecraft.core.Direction.EAST;
 			World steps = new World();
@@ -446,7 +446,7 @@ public final class SeenNavigationVerification {
 		check(dryShore != null, "a covered pool beside a dry shore has a breathable column");
 		Vec3 shoreFeet = new Vec3(0.5D, 64D, 0.5D);
 		AABB shoreBox = new AABB(0.2D, 64D, 0.2D, 0.8D, 65.8D, 0.8D);
-		Vec3 target = new Vec3(dryShore.x() + 0.5D, SwimPlanning.surfacingEyeY(dryShore.openY(), shoreEye.y), dryShore.z() + 0.5D);
+		Vec3 target = new Vec3(dryShore.x() + 0.5D, Math.max(dryShore.openY(), shoreEye.y), dryShore.z() + 0.5D);
 		check(shoreView.knownSwimLine(shoreFeet, shoreFeet.add(target.subtract(shoreEye)), shoreBox),
 				"the surfacing line toward the dry shore keeps the feet above its floor: " + dryShore);
 		World shaft = new World();

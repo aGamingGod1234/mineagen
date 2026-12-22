@@ -1,7 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
-import java.util.Map;
 import java.util.Objects;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
@@ -477,21 +476,5 @@ public final class ObservationVisibility {
 				&& (state.getRenderShape() != RenderShape.INVISIBLE || !state.getFluidState().isEmpty()
 						// End portal surfaces are drawn by block-entity renderers, despite an invisible block model.
 						|| state.is(Blocks.END_PORTAL) || state.is(Blocks.END_GATEWAY));
-	}
-
-	static boolean memoizedBlockVisibility(
-			Map<Long, Boolean> visibleBlocks,
-			BlockPos position,
-			Predicate<BlockPos> trace
-	) {
-		Objects.requireNonNull(visibleBlocks, "visibleBlocks must not be null");
-		Objects.requireNonNull(position, "position must not be null");
-		Objects.requireNonNull(trace, "trace must not be null");
-		long key = position.asLong();
-		Boolean cached = visibleBlocks.get(key);
-		if (cached != null || visibleBlocks.containsKey(key)) return Boolean.TRUE.equals(cached);
-		boolean visible = trace.test(position);
-		visibleBlocks.put(key, visible);
-		return visible;
 	}
 }

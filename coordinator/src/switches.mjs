@@ -513,6 +513,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.',
 		readers: ['ServerTravelController.java toolBeforeOre (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The ore-in-the-way room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives and the ore is in the bag; then default on and drop the switch.' } }),
+	// coordinator/src/native-tool-runtime.mjs #olderOrder(): per body order.
+	entry({ name: 'orders.newerTakesOver', env: 'MINEAGEN_ORDERS_NEWER_TAKES_OVER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.',
+		readers: ['coordinator/src/native-tool-runtime.mjs #olderOrder (per body order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Full games with it on: no body order thrown back a second or more after the AI was told the last one runs, and no order cut that the AI goes back to (read 30 swaps); then default on and drop the switch.' } }),
 	// coordinator/src/native-minecraft-tools.mjs keepsBody(): per result that is too big.
 	entry({ name: 'results.keepBody', env: 'MINEAGEN_RESULTS_KEEP_BODY', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'An answer too big for the AI drops the least needed parts first and always keeps how the order ended, the health, the place, the running order and the nearest hostile mobs. Before, a full bag could push all of those out. In 24 full games on main (18 to 22 Dec) 341 answers with a picture were cut and at least 257 of them held no health; 5 came at health 10 or less.',

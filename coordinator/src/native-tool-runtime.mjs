@@ -18,6 +18,7 @@ import { DugStairs, PlacedWorkstations } from './resource-facts.mjs';
 import { howto, howtoHoldings } from './howto.mjs';
 import { manualTableDrop, recoveredBreak, recoverTable } from './table-recovery.mjs';
 import { getSwitch } from './switches.mjs';
+import { firstStepWake, noteTold, takesOver } from './newer-order.mjs';
 import { Habits } from './system1/habits.mjs';
 import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
@@ -216,6 +217,7 @@ export class NativeToolRuntime {
 	// Agents whose next blocking body tool starts already interrupted: a danger steer is waiting for a tool boundary the
 	// model has not reached, so the tool it issues next was chosen without the danger (see interruptBlockingTool).
 	#armedDangerInterrupts = new Map();
+	#takeovers = new Map();
 	#communications = new Map();
 	#reflexes;
 	#sequence = 0;
@@ -676,9 +678,16 @@ export class NativeToolRuntime {
 		if (mob && run?.ownStop !== undefined) return false;
 		if (run === undefined) {
 			// A non-mob arming (lava, fire) is never turned into a mob's by a later steer: the job must still be cut.
+			const swap = forkStop === null ? this.#takeovers.get(agentId) : undefined;
+			if (swap !== undefined) {
+				swap.wake = { mob: (swap.wake?.mob ?? true) && mob };
+				swap.arm ||= armNext;
+				return true;
+			}
 			if (armNext && forkStop === null) this.#armedDangerInterrupts.set(agentId, (this.#armedDangerInterrupts.get(agentId) ?? true) && mob);
 			return false;
 		}
+		if (forkStop === null && run.firstStep !== null) { run.firstStep.wake(mob); return true; }
 		// Danger outranks a fork: it replaces an earlier fork stop, and a later fork stop leaves it standing.
 		if (forkStop === null) { run.interruptedBy = 'danger'; run.forkStop = null; }
 		else if (run.interruptedBy !== 'danger') { run.interruptedBy = 'fork'; run.forkStop = { reasonCode: forkStop.reasonCode, message: forkStop.message ?? null }; }
@@ -689,6 +698,7 @@ export class NativeToolRuntime {
 	/** The danger steer that armed the next blocking tool reached the model (or its turn ended). */
 	disarmBlockingInterrupt(agentId) {
 		this.#armedDangerInterrupts.delete(agentId);
+		Object.assign(this.#takeovers.get(agentId) ?? {}, { wake: null, arm: false });
 	}
 
 	/**
@@ -857,6 +867,7 @@ export class NativeToolRuntime {
 		const idleSince = STOOD_STILL_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat'
 			&& !this.#actions.has(record.agentId) ? this.#bodyIdleSince.get(record.agentId) : undefined;
 		const arrivedAt = Date.now();
+		const ranBefore = this.#actions.get(record.agentId), written = request.tool;
 		try {
 			// No await unless a habit moves the body: an extra tick here let a disposed lifecycle's successor slip past its fence.
 			// A background job (skill-jobs.mjs) owns the body: reads and chat pass, a stop order stops it first, the rest are refused.
@@ -889,6 +900,10 @@ export class NativeToolRuntime {
 				error.failure = failureFacts({ code: error.code, changed: error.actionId === undefined ? 'nothing' : 'unknown', blockedBy: String(error.message ?? '').slice(0, 512), repeat: repeat ?? undefined });
 			}
 			throw error;
+		} finally {
+			// This answer tells the AI that its order still runs (see #olderOrder).
+			const running = this.#actions.get(record.agentId);
+			noteTold(running, { started: running !== ranBefore, tool: written, blocking: this.#blockingToolRuns.has(record.agentId), now: this.#clock.now() });
 		}
 	}
 
@@ -1017,6 +1032,33 @@ export class NativeToolRuntime {
 		if (endedLeg !== null) {
 			const result = await this.#executeTool(request, record, lifecycleGeneration);
 			return result !== null && typeof result === 'object' ? { ...result, replacedAction: endedLeg } : result;
+		}
+		const older = this.#olderOrder(record, request);
+		if (older !== null) {
+			this.#holdCancelGate(record, { ...request.tool, kind: 'replace_action', actionId: older.actionId });
+			const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
+			// Danger that comes up while the old order stops must not cost the AI its new one: it is called back once that has been sent.
+			const armed = this.#armedDangerInterrupts.get(record.agentId);
+			const swap = { wake: armed === undefined ? null : { mob: armed }, arm: armed !== undefined };
+			this.#armedDangerInterrupts.delete(record.agentId);
+			this.#takeovers.set(record.agentId, swap);
+			try {
+				const stopped = await this.#cancelAction(record, { actionId: older.actionId, goalRevision: record.goalRevision }, { by: 'model' });
+				if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while the newer order took over');
+				if (!TERMINAL_ACTION_STATES.has(stopped.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'The running order must stop before the newer one starts');
+				this.#trace('native_newer_order', { agentId: record.agentId, goalRevision: record.goalRevision, actionId: older.actionId, replaced: older.actionType, by: request.tool.actionType ?? request.tool.kind });
+				const replacedAction = replacementReceipt(stopped, older.actionId);
+				try {
+					const result = await this.#executeTool(request, record, lifecycleGeneration);
+					return result !== null && typeof result === 'object' ? { ...result, replacedAction } : result;
+				} catch (error) { throw Object.assign(error, { replacedAction }); }
+			} finally {
+				// Nothing waited on the new order, so the wake is still owed to the next one that does.
+				if (this.#takeovers.get(record.agentId) === swap) {
+					this.#takeovers.delete(record.agentId);
+					if (swap.wake !== null && swap.arm) this.#armedDangerInterrupts.set(record.agentId, swap.wake.mob);
+				}
+			}
 		}
 		if (request.tool.keepGoing === true) return this.#executeKeepGoing(request, record, lifecycleGeneration);
 		if (this.#sequenceFinishReservations.has(record.agentId)) throw codedError('NATIVE_ACTION_IN_PROGRESS', 'A finishing native sequence owns the player until its fresh sample and goal verification settle');
@@ -1263,6 +1305,14 @@ export class NativeToolRuntime {
 		return active !== undefined && chain !== undefined && active.legChain === chain && !chain.replied && active.goalRevision === record.goalRevision;
 	}
 
+	// The running order that the AI's new one takes over from, or null (newer-order.mjs).
+	#olderOrder(record, request) {
+		const { agentId } = record, active = this.#actions.get(agentId);
+		if (active === undefined || active.goalRevision !== record.goalRevision || !getSwitch('orders.newerTakesOver').value) return null;
+		if (this.#blockingToolRuns.has(agentId) || this.#sweeps.has(agentId) || this.#sequenceFinishReservations.has(agentId)) return null;
+		return takesOver(active, request, this.#clock.now()) ? active : null;
+	}
+
 	async #endLegChainForReply(record, tool) {
 		if (!this.#legChainOwnsBody(record, tool)) return null;
 		const active = this.#actions.get(record.agentId);
@@ -1464,12 +1514,13 @@ export class NativeToolRuntime {
 		let releaseWork = null;
 		const run = {
 			interruption, resolveInterruption, interruptedBy: null, forkStop: null, sequence: null, lookAround: null, searching: false, recovering: null,
-			settleBudgetMs: this.#sequenceStepSettleMs, activeActions: 0, finished: false, released: false,
+			settleBudgetMs: this.#sequenceStepSettleMs, activeActions: 0, finished: false, released: false, firstStep: null,
 			retainAction: (timeoutMs) => {
 				if (releaseWork === null) releaseWork = this.#onWorkStarted(record, 'action', { timeoutMs });
 			},
-			trackAction: (result) => {
+			trackAction: (result, actionType) => {
 				run.activeActions += 1;
+				run.firstStep?.sent(actionType);
 				const settle = () => {
 					run.activeActions -= 1;
 					if (releaseWork !== null && run.finished && run.activeActions === 0 && !run.released) { run.released = true; releaseWork(); }
@@ -1478,10 +1529,17 @@ export class NativeToolRuntime {
 			},
 			finish: () => {
 				run.finished = true;
+				run.firstStep?.stop();
 				if (releaseWork !== null && run.activeActions === 0 && !run.released) { run.released = true; releaseWork(); }
 			},
 		};
 		this.#blockingToolRuns.set(record.agentId, run);
+		const swap = this.#takeovers.get(record.agentId);
+		if (swap !== undefined) {
+			this.#takeovers.delete(record.agentId);
+			run.firstStep = firstStepWake(this.#clock, run, () => this.interruptBlockingTool(record.agentId));
+			if (swap.wake !== null) run.firstStep.wake(swap.wake.mob);
+		}
 		if (this.#armedDangerInterrupts.delete(record.agentId)) {
 			run.interruptedBy = 'danger';
 			run.resolveInterruption();
@@ -2555,9 +2613,9 @@ export class NativeToolRuntime {
 		result.catch(() => {});
 		const blockingRun = waitForCompletion ? this.#blockingToolRuns.get(record.agentId) ?? null : null;
 		const startedFrom = record.goalRevision === this.#observations.get(record.agentId)?.goalRevision ? observationPosition(this.#observations.get(record.agentId)?.observation) : null;
-		const active = { actionId, goalRevision: record.goalRevision, actionType: tool.actionType, arguments: structuredClone(tool.arguments), from: startedFrom, worldId: this.#worldId(record), dimension: this.#dimension(record), result, resolve: resolveAction, reject: rejectAction, dispatched: false, dispatchPending: true, startPosition: this.#startSample(record, latest), ...(ORE_LEAD_STEPS.has(tool.actionType) && latest?.goalRevision === record.goalRevision ? { startVeins: oreLeadRows(latest.observation) } : {}), ...(sequenceIndex === null ? {} : { inSequence: true }), ...(waitForCompletion ? { awaited: true } : {}) };
+		const active = { actionId, goalRevision: record.goalRevision, actionType: tool.actionType, arguments: structuredClone(tool.arguments), from: startedFrom, worldId: this.#worldId(record), dimension: this.#dimension(record), result, resolve: resolveAction, reject: rejectAction, dispatched: false, dispatchPending: true, startPosition: this.#startSample(record, latest), ...(ORE_LEAD_STEPS.has(tool.actionType) && latest?.goalRevision === record.goalRevision ? { startVeins: oreLeadRows(latest.observation) } : {}), ...(sequenceIndex === null ? {} : { inSequence: sequenceIndex + 1 }), ...(waitForCompletion ? { awaited: true } : {}) };
 		if (blockingRun !== null) {
-			blockingRun.trackAction(result);
+			blockingRun.trackAction(result, tool.actionType);
 		}
 		if (!waitForCompletion) {
 			// The action's own timeout ends it; the lease only catches a result that never comes (a fixed 125 s lease
@@ -2910,6 +2968,7 @@ export class NativeToolRuntime {
 		this.#stepRuns.delete(agentId);
 		this.#oreLeads.delete(agentId);
 		this.#armedDangerInterrupts.delete(agentId);
+		this.#takeovers.delete(agentId);
 		this.#sequenceFinishReservations.delete(agentId);
 		const chain = this.#legChains.get(agentId);
 		if (chain !== undefined) chain.stopped = true;

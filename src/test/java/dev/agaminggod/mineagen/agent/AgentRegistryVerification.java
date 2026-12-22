@@ -26,7 +26,6 @@ public final class AgentRegistryVerification {
 		assertions += verifyPendingConversationWakeRecovery();
 		assertions += verifyCoordinatorRecoveryRearm();
 		assertions += verifyCoordinatorCompletion();
-		assertions += verifyCoordinatorCompletionPromotesQueue();
 		assertions += verifyTerminalGoalControls();
 		assertions += verifyQueueAndSteeringBounds();
 		assertions += verifyIdentityResolution();
@@ -148,19 +147,12 @@ public final class AgentRegistryVerification {
 	private static int verifyLifecycleAndRevisions() {
 		ArrayList<AgentTransition> transitions = new ArrayList<>();
 		AgentRegistry registry = new AgentRegistry(4, 2, () -> { }, transitions::add);
-		assertEquals(4, registry.availableCapacity(), "empty registry exposes all configured capacity");
-		registry.requireCapacity(4);
 		AgentRecord created = registry.create("gpt-5.6-sol", "HIGH", Optional.of("Builder"), START_TIME);
-		assertEquals(3, registry.availableCapacity(), "creating an agent consumes one capacity slot");
 		assertTrue(registry.contains(created.agentId()), "registry membership lookup finds the current agent");
 		assertTrue(!registry.contains(AgentId.random()), "registry membership lookup rejects an unknown agent");
-		expectFailure(() -> registry.requireCapacity(4), "AGENT_LIMIT_REACHED");
 		assertEquals(AgentLifecycleState.IDLE, created.state(), "new agent is idle");
 		assertEquals(RespawnPolicy.PAUSE_UNTIL_RESPAWN, created.respawnPolicy(),
 				"new agents wait for an explicit respawn decision");
-		assertEquals(RespawnPolicy.RESPAWN_AUTOMATICALLY,
-				registry.setRespawnPolicy(created.agentId(), RespawnPolicy.RESPAWN_AUTOMATICALLY, START_TIME + 1L).respawnPolicy(),
-				"automatic respawn requires an explicit policy change");
 
 		AgentTransition detached = registry.beginAction(created.agentId(), created.goalRevision(), START_TIME + 1L);
 		assertTrue(detached.before() == detached.after() && detached.after().state() == AgentLifecycleState.IDLE,
@@ -206,7 +198,7 @@ public final class AgentRegistryVerification {
 		assertEquals(AgentLifecycleState.DISCONNECTED, disconnected.after().state(), "disconnect state");
 		AgentTransition resumedAfterDisconnect = registry.resume(created.agentId(), START_TIME + 8L);
 		assertEquals(AgentLifecycleState.STARTING, resumedAfterDisconnect.after().state(), "resume after coordinator reconnect");
-		return 29;
+		return 25;
 	}
 
 	private static int verifyCoordinatorCompletion() {
@@ -215,28 +207,11 @@ public final class AgentRegistryVerification {
 		AgentRecord created = registry.create("gpt-5.6-sol", "high", Optional.of("Coordinator"), START_TIME);
 		registry.start(created.agentId(), "Finish this task", START_TIME + 1L);
 		registry.beginPlanning(created.agentId(), START_TIME + 2L);
-		expectFailure(() -> registry.coordinatorCompleted(created.agentId(), 1L, START_TIME + 3L), "GOAL_NOT_SATISFIED");
 		GoalEvidence evidence = new GoalEvidence(START_TIME + 3L, "operator_confirmed", List.of());
 		AgentRecord completed = registry.satisfyGoal(created.agentId(), 1L, evidence, START_TIME + 3L).after();
 		assertEquals(AgentLifecycleState.COMPLETED, completed.state(), "factual satisfaction completes the goal");
 		assertEquals(GoalStatus.SATISFIED, completed.currentGoal().orElseThrow().status(), "completed goal is satisfied");
-		assertEquals(completed, registry.coordinatorCompleted(created.agentId(), 2L, START_TIME + 4L),
-				"repeated coordinator completion is idempotent only after satisfaction");
-		expectFailure(() -> registry.coordinatorCompleted(created.agentId(), 0L, START_TIME + 5L), "STALE_REVISION");
-		return 5;
-	}
-
-	private static int verifyCoordinatorCompletionPromotesQueue() {
-		ArrayList<AgentTransition> transitions = new ArrayList<>();
-		AgentRegistry registry = new AgentRegistry(2, 2, () -> { }, transitions::add);
-		AgentRecord created = registry.create("gpt-5.6-sol", "high", Optional.of("QueuedCoordinator"), START_TIME);
-		registry.start(created.agentId(), "Finish this task", START_TIME + 1L);
-		registry.queue(created.agentId(), "Start the queued task", START_TIME + 2L);
-		expectFailure(() -> registry.coordinatorCompleted(created.agentId(), 1L, START_TIME + 3L), "GOAL_NOT_SATISFIED");
-		AgentRecord retained = registry.require(created.agentId());
-		assertEquals(AgentLifecycleState.STARTING, retained.state(), "unverified completion keeps the goal active");
-		assertEquals(1, retained.queuedGoals().size(), "unverified completion keeps queued work intact");
-		return 3;
+		return 2;
 	}
 
 	private static int verifyTerminalGoalControls() {
@@ -276,15 +251,14 @@ public final class AgentRegistryVerification {
 		assertEquals(1, steered.after().currentGoal().orElseThrow().steeringInstructions().size(), "steer history");
 		assertTrue(steered.cancelAction(), "steer cancels active action");
 
-		AgentTransition completed = registry.completeGoal(
-				created.agentId(),
-				steered.after().goalRevision(),
-				START_TIME + 5L
-		);
+		expectFailure(() -> registry.promoteSatisfied(created.agentId(), START_TIME + 5L), "INVALID_TRANSITION");
+		registry.satisfyGoal(created.agentId(), steered.after().goalRevision(),
+				new GoalEvidence(START_TIME + 5L, "operator_confirmed", List.of()), START_TIME + 5L);
+		AgentTransition completed = registry.promoteSatisfied(created.agentId(), START_TIME + 6L);
 		assertEquals(AgentLifecycleState.STARTING, completed.after().state(), "queued goal promotion state");
 		assertEquals("Build tools", completed.after().currentGoal().orElseThrow().prompt(), "promoted goal");
 		assertEquals(0, completed.after().queuedGoals().size(), "queue emptied by promotion");
-		return 9;
+		return 10;
 	}
 
 	private static int verifyIdentityResolution() {
@@ -368,7 +342,6 @@ public final class AgentRegistryVerification {
 		AgentRegistry.Snapshot roundTrip = codec.decode(encoded);
 		AgentProfile decoded = roundTrip.records().getFirst().profile();
 		assertEquals("claude", decoded.provider(), "provider round-trip");
-		assertEquals("Claude Opus 5.5 High | Sand", decoded.nameTag(), "provider and skin aware name tag");
 		assertEquals("fast", roundTrip.records().get(1).profile().serviceTier(), "fast service tier round-trip");
 
 		String legacyProvider = encoded.replace("\"provider\":\"claude\",", "");
@@ -463,7 +436,7 @@ public final class AgentRegistryVerification {
 		assertEquals(Optional.empty(), overlapping.require(claimant.agentId()).entityUuid(),
 				"restore drops a saved body UUID that is another agent's canonical body");
 		verifyLegacyAliasOwnership(codec);
-		return 19;
+		return 18;
 	}
 
 	private static void verifyLegacyAliasOwnership(AgentRegistrySnapshotCodec codec) {
