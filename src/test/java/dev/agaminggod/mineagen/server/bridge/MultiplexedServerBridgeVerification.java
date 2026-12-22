@@ -103,7 +103,7 @@ public final class MultiplexedServerBridgeVerification {
 			System.out.println("MultiplexedServerBridgeVerification preauth-overflow assertions=13");
 			return;
 		}
-		System.out.println("MultiplexedServerBridgeVerification assertions=" + verify());
+		System.out.println("MultiplexedServerBridgeVerification assertions=" + (verify() + verifyHandshakeSnapshotDeadline()));
 	}
 
 	public static int verify() {
@@ -187,12 +187,11 @@ public final class MultiplexedServerBridgeVerification {
 		verifyReplacementHandshakeDrainsPreviousDisconnect();
 		verifyHandshakeSnapshotAvoidsRegistryLockInversion();
 		verifyHandshakeResnapshotsLifecycleRaces();
-		verifyHandshakeSnapshotDeadline();
 		verifyImmediateHandshakeClosePreservesDisconnect();
 		verifyPendingRegistrationMarkerIsFenced();
 		verifyAtomicPublicationRacesSessionClose();
 		verifyObservationWriterRacesSessionClose();
-		return 383 + dropSampleAssertions;
+		return 380 + dropSampleAssertions;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -2942,7 +2941,8 @@ public final class MultiplexedServerBridgeVerification {
 		verifyTransitionDuringHandshakePublishesOnce();
 	}
 
-	private static void verifyHandshakeSnapshotDeadline() {
+	/** Waits out the bridge's real five-second handshake limit, so VerificationMain runs it beside the other checks. */
+	public static int verifyHandshakeSnapshotDeadline() {
 		MultiplexedServerBridge bridge = null;
 		Path secretFile = null;
 		try {
@@ -2974,6 +2974,7 @@ public final class MultiplexedServerBridgeVerification {
 			if (bridge != null) bridge.close();
 			deleteIfExists(secretFile);
 		}
+		return 3;
 	}
 
 	private static void verifyRemovalDuringHandshakeResnapshots() {
