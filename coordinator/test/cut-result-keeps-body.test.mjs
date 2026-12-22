@@ -119,3 +119,28 @@ test('a stopped look-around keeps its steps and why it stopped beside four mobs'
 		assert.equal(result.finish.reasonCode, 'NOT_MET', bytes + ' bytes of samples');
 	}
 });
+
+// As the game sends it: the place is in player, a mob goes by its stableId, and every part it has must be named when left out.
+const { position: _place, ...unplaced } = crowded;
+const real = { ...unplaced, ...Object.fromEntries(['attention', 'changedFacts', 'coverage', 'furnaces', 'heard', 'interaction', 'landmarks', 'nearbyContainers', 'observedAtEpochMs', 'perception', 'reflexes', 'routeMemory', 'sighted', 'survival', 'velocity', 'view'].map((part) => [part, { of: part }])),
+	entities: crowded.entities.map(({ uuid, ...row }) => ({ ...row, stableId: uuid })) };
+test('a sequence keeps its steps, the health and the place at every size of its notes', () => {
+	const steps = Array.from({ length: 8 }, (_, i) => ({ actionType: 'control', actionId: 'native:' + 'a'.repeat(70) + i, state: i === 7 ? 'INTERRUPTED' : 'SUCCEEDED', reasonCode: i === 7 ? 'DANGER' : 'ACTION_COMPLETED' }));
+	let least = Infinity, unplacedSteps = 0;
+	for (let size = 8_000; size <= 16_000; size += 25) {
+		const result = read({ state: 'FAILED', completed: 7, failedAt: 7, results: steps, samples: [{ note: 'n'.repeat(size) }], finish: { state: 'SUCCEEDED', reasonCode: 'DONE' }, postAction: { eventSequence: 7, executionSettings, observation: real } });
+		assert.equal(result.results?.[7]?.reasonCode, 'DANGER', 'steps gone at ' + size);
+		assert.ok(result.finish, 'finish gone at ' + size);
+		const player = result.postAction?.observation?.player;
+		if (player?.health !== 4) least = Math.min(least, size);
+		if (player?.x !== place.x) unplacedSteps += 1;
+	}
+	assert.equal(least, Infinity, 'health gone from ' + least);
+	assert.equal(unplacedSteps, 0);
+});
+for (const room of [6_000, 3_000, 1_800]) test('with ' + room + ' bytes left a real picture says where the bot is and which zombie is next to it', () => {
+	const result = read({ state: 'FAILED', reasonCode: 'NO_ROUTE', postAction: { eventSequence: 7, executionSettings, observation: real } }, MAX_TOOL_RESULT_BYTES - room);
+	const seen = result.postAction?.observation ?? result;
+	assert.equal(seen.player.x, place.x);
+	assert.equal(seen.entities[0].stableId, 'zombie-0');
+});
