@@ -188,6 +188,7 @@ const READS = [
 	['stock.foodFloor', 'coordinator/src/obtain-runner.mjs', "getSwitch('stock.foodFloor').value"],
 	['stock.portalGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.portalGate').value"],
 	['stock.descentGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentGate').value"],
+	['stock.descentDayOnly', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentDayOnly').value"],
 	['nether.tableRecovery', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('nether.tableRecovery').value"],
 	['end.bucketHotbar', 'coordinator/src/system1/habits.mjs', "getSwitch('end.bucketHotbar').value"],
 	['end.crystalGone', 'coordinator/src/dragon-fight-facts.mjs', "getSwitch('end.crystalGone', environment)"],

@@ -380,7 +380,7 @@ export class Habits {
 	 * nothing with no animal in view), each obtain is capped at PORTAL_STOCK_MS, and at most DESCENT_STOCK_TURNS calls
 	 * are turned per life in a world, so a seed with no animals never keeps the bot on the surface.
 	 *
-	 * Not from dusk to dawn while night.cover keeps a lightly armoured body off open ground: the hunt it would run is
+	 * stock.descentDayOnly: not from dusk to dawn while night.cover keeps a lightly armoured body off open ground: the hunt it would run is
 	 * refused as soon as it walks (22 night turns in 24 fresh games: 19 ended within 8 s, none brought food), and going
 	 * down is cover. The turn is not used up, so the next daylight descent still stocks.
 	 */
@@ -401,7 +401,7 @@ export class Habits {
 		const mines = tool?.kind === 'obtain' && DESCENT_ITEMS.test(String(tool.arguments?.item ?? ''));
 		const seeks = tool?.kind === 'find' && DESCENT_FINDS.test(String(tool.arguments?.block ?? ''));
 		if (!down && !mines && !seeks) return null;
-		if (getSwitch('night.cover').value && nightFor(latest) !== null) return null;
+		if (getSwitch('stock.descentDayOnly').value && getSwitch('night.cover').value && nightFor(latest) !== null) return null;
 		let stock = null;
 		try { stock = this.#descentStock(record); } catch { return null; }
 		if (stock === null || typeof stock?.item !== 'string' || !Number.isSafeInteger(stock.count)) return null;

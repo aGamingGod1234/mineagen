@@ -120,14 +120,18 @@ test('at night the bot digs down as asked and keeps its food turns for daylight'
 	assert.equal(armoured.turned().length, 1);
 });
 
-test('with night.cover off a night dig is turned as before', async t => {
-	const before = process.env.MINEAGEN_NIGHT_COVER;
-	process.env.MINEAGEN_NIGHT_COVER = 'off';
-	t.after(() => { if (before === undefined) delete process.env.MINEAGEN_NIGHT_COVER; else process.env.MINEAGEN_NIGHT_COVER = before; });
-	const o = sample();
-	const h = await harness(t, { observation: { ...o, world: { ...o.world, dayTime: 14_000 } } });
-	await h.run(step('dig_to', { y: -55 }));
-	assert.equal(h.turned().length, 1);
+test('with the day-only switch or night.cover off, a night dig is turned as before', async t => {
+	for (const name of ['MINEAGEN_DESCENT_STOCK_DAY_ONLY', 'MINEAGEN_NIGHT_COVER']) {
+		const before = process.env[name];
+		process.env[name] = 'off';
+		try {
+			const o = sample();
+			const h = await harness(t, { observation: { ...o, world: { ...o.world, dayTime: 14_000 } } });
+			await h.run(step('dig_to', { y: -55 }));
+			assert.equal(h.turned().length, 1, name);
+			assert.equal(h.digsDown(), 0, name);
+		} finally { if (before === undefined) delete process.env[name]; else process.env[name] = before; }
+	}
 });
 
 test('the view asks only for the food row on the surface with a stone pickaxe, and lets go below ground or after a short hunt', async () => {
