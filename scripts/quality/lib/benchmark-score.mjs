@@ -105,7 +105,7 @@ export async function otherEvidence(dir) {
 		// A pass: false for any reason but a lost server is the body's own fail.
 		if (value.pass === false && !SERVER_GONE.test(JSON.stringify([value.error, value.failReason, value.reason, value.message]))) failedInPlay = true;
 		// The default-reflex edge room's bar is staying on the bridge (its own tally); resistance keeps both bodies alive.
-		if (value.offBridge === true) failed ??= 'offBridge';
+		if (value.offBridge === true) { failed ??= 'offBridge'; failedInPlay = true; }
 		if (Array.isArray(value.integrity)) integrity.push(...value.integrity);
 		// A row the fixture marked as never exercising its mechanic is no evidence either way, as roomVerdict reads it.
 		if (value.notExercised) notExercised.push(String(value.notExercised));

@@ -46,6 +46,7 @@ test('an exit-code room that lost its server is invalid, not a fail of the body'
 	assert.equal((await judge(`AssertionError [ERR_ASSERTION]: fell 12 blocks\n${lost}`)).verdict, 'FAIL', 'the assertion came first');
 	const wrote = async rows => { await mkdir(path.join(dir, 'new'), { recursive: true }); await writeFile(path.join(dir, 'new', 'results.json'), JSON.stringify(rows)); return (await judge(lost)).verdict; };
 	assert.equal(await wrote({ a: { pass: true, deaths: 1 } }), 'FAIL', 'a death it recorded stands');
+	assert.equal(await wrote({ a: { alive: true, offBridge: true } }), 'FAIL', 'a fall off the bridge it recorded stands');
 	assert.equal(await wrote({ a: { pass: true }, b: { pass: false } }), 'FAIL', 'a fail it recorded stands');
 	assert.equal(await wrote({ a: { pass: false, error: 'Error: fell 12 blocks' } }), 'FAIL', 'a fail with its own error stands');
 	assert.equal(await wrote({ a: { pass: true }, b: { pass: false, error: 'RconError: read ECONNRESET\n    at Socket' } }), 'INVALID', 'the pass: false is the lost server');
