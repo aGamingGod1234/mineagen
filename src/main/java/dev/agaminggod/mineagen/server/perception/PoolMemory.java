@@ -5,6 +5,7 @@ import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.UUID;
@@ -32,6 +33,7 @@ public final class PoolMemory {
 	// Server thread only. By player id: it survives a death, a portal trip and leaving, and goes when the world closes.
 	private static final Map<UUID, PoolMemory> BODIES = WorldMemory.perWorld(new HashMap<>());
 
+	// Each dimension's cells in the order they were last seen, oldest first.
 	private final Map<ResourceKey<Level>, Map<BlockPos, Long>> seen = new HashMap<>();
 
 	PoolMemory() {
@@ -82,12 +84,10 @@ public final class PoolMemory {
 	}
 
 	void add(ResourceKey<Level> dimension, Iterable<BlockPos> sources, long tick) {
-		Map<BlockPos, Long> cells = seen.computeIfAbsent(dimension, key -> new HashMap<>());
+		Map<BlockPos, Long> cells = seen.computeIfAbsent(dimension, key -> new LinkedHashMap<>());
 		for (BlockPos at : sources) {
-			if (cells.size() >= MAX_CELLS && !cells.containsKey(at)) {
-				cells.values().removeIf(last -> expired(last, tick));
-				if (cells.size() >= MAX_CELLS) cells.remove(cells.entrySet().stream().min(Map.Entry.comparingByValue()).orElseThrow().getKey());
-			}
+			cells.remove(at);
+			if (cells.size() >= MAX_CELLS) cells.remove(cells.keySet().iterator().next());
 			cells.put(at.immutable(), tick);
 		}
 	}
