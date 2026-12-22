@@ -50,7 +50,7 @@ jobs:
             --github-output "$GITHUB_OUTPUT"
 
   coordinator-windows:
-    name: Coordinator (Windows, shard ${{ matrix.shard }}/2)
+    name: Coordinator (Windows, shard ${{ matrix.shard }}/4)
     needs: detect
     if: needs.detect.outputs.win_coord == 'true'
     runs-on: windows-latest
@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v5
         with:
@@ -81,10 +81,12 @@ jobs:
       - name: Prepare the owned job helper
         working-directory: coordinator
         run: node scripts/prepare-owned-job.mjs
-      - name: Test coordinator (shard ${{ matrix.shard }}/2)
+      - name: Test coordinator (shard ${{ matrix.shard }}/4)
         working-directory: coordinator
         # Model-facing contract tests run in coordinator.yml on Linux and are OS-independent.
-        run: node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/2
+        env:
+          ARENA_TEST_PROFILE: 1
+        run: node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/4
 
   java-and-package:
     name: Java and package (Windows)
@@ -191,49 +193,55 @@ jobs:
             ~/.gradle/caches
             ~/.gradle/wrapper
           key: gradle-${{ runner.os }}-mc26.3-${{ steps.cache-key.outputs.hash263 }}
-      - name: Verify package contents and Windows installers
+      # The two installer checks and the server boot each wait mostly on one process, so they run side by side. Each
+      # writes its own log, printed when it ends.
+      - name: Verify package contents, Windows installers and server boot
         shell: powershell
         run: |
           $ProgressPreference = 'SilentlyContinue'
           $builtMod = ".\build\libs\mineagen-$env:MOD_VERSION.jar"
           $archive = ".\build\distributions\$env:DISTRIBUTION_NAME.zip"
-          .\scripts\verify-coordinator-packaging.ps1 -JarPath $builtMod
-          .\scripts\verify-distribution-runtime.ps1
-          # Run the slow normal-profile updater test (uses an isolated temp directory) alongside ZIP inspection.
-          $start = [Diagnostics.ProcessStartInfo]::new()
-          $start.FileName = (Get-Process -Id $PID).Path
-          $start.Arguments = '-NoProfile -NonInteractive -File ./scripts/test-install-normal-profile-update.ps1 -ProjectRoot .'
-          $start.UseShellExecute = $false
-          $start.WorkingDirectory = (Get-Location).ProviderPath
-          $updater = [Diagnostics.Process]::Start($start)
+          $unpacked = Join-Path $env:RUNNER_TEMP 'mineagen-standalone'
+          $checks = [ordered]@{}
+          function Start-Check([string] $Name, [string] $Command) {
+            $log = Join-Path $env:RUNNER_TEMP "$Name.log"
+            $start = [Diagnostics.ProcessStartInfo]::new()
+            $start.FileName = (Get-Process -Id $PID).Path
+            $body = "`$ErrorActionPreference = 'Stop'; `$ProgressPreference = 'SilentlyContinue'; try { & { $Command } *> '$log'; exit 0 } catch { `$_ | Out-String | Add-Content -LiteralPath '$log'; exit 1 }"
+            $start.Arguments = '-NoProfile -NonInteractive -EncodedCommand ' + [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($body))
+            $start.UseShellExecute = $false
+            $start.WorkingDirectory = (Get-Location).ProviderPath
+            $checks[$Name] = @{ Process = [Diagnostics.Process]::Start($start); Log = $log; Started = Get-Date }
+          }
+          $failed = @()
           try {
-            $unpacked = Join-Path $env:RUNNER_TEMP 'mineagen-standalone'
+            # Uses an isolated temp directory.
+            Start-Check 'normal-profile-updater' './scripts/test-install-normal-profile-update.ps1 -ProjectRoot .'
+            .\scripts\verify-coordinator-packaging.ps1 -JarPath $builtMod
+            .\scripts\verify-distribution-runtime.ps1
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $archive).Path, $unpacked)
             $packagedMod = Join-Path $unpacked "mods\mineagen-$env:MOD_VERSION.jar"
             if ((Get-FileHash -LiteralPath $packagedMod).Hash -ne (Get-FileHash -LiteralPath $builtMod).Hash) {
               throw 'The standalone archive does not contain the built Mineagen mod.'
             }
+            Start-Check 'server-boot' "./scripts/prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula; ./scripts/verify-distribution-fabric-boot.ps1 -PackageRoot '$unpacked' -ServerTemplate ./runtime/server-template -JavaPath '$env:JAVA_HOME/bin/java.exe'"
+            Start-Check 'installer' "./scripts/test-install-distribution.ps1 -PackageRoot '$unpacked' -JavaPath '$env:JAVA_HOME/bin/javaw.exe'"
             # SHA-256 equality guarantees identical contents to $builtMod, already checked above.
             .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
             .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
           } finally {
-            $updater.WaitForExit()
-            $status = $updater.ExitCode
-            $updater.Dispose()
-            Write-Host "Normal-profile updater test exited with $status"
+            foreach ($name in @($checks.Keys)) {
+              $check = $checks[$name]
+              $check.Process.WaitForExit()
+              $status = $check.Process.ExitCode
+              $seconds = [int]($check.Process.ExitTime - $check.Started).TotalSeconds
+              Write-Host "=== $name exited with $status after $seconds s"
+              Get-Content -LiteralPath $check.Log | Write-Host
+              if ($status -ne 0) { $failed += $name }
+            }
           }
-          if ($status -ne 0) { throw "Normal-profile updater test failed with exit code $status." }
-          .\scripts\test-install-distribution.ps1 -PackageRoot $unpacked -JavaPath (Join-Path $env:JAVA_HOME 'bin\javaw.exe')
-      - name: Boot exact staged Fabric mod set
-        shell: powershell
-        run: |
-          $ProgressPreference = 'SilentlyContinue'
-          .\scripts\prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula
-          .\scripts\verify-distribution-fabric-boot.ps1 `
-            -PackageRoot (Join-Path $env:RUNNER_TEMP 'mineagen-standalone') `
-            -ServerTemplate .\runtime\server-template `
-            -JavaPath (Join-Path $env:JAVA_HOME 'bin\java.exe')
+          if ($failed.Count -ne 0) { throw "Failed: $($failed -join ', ')." }
       - name: Package and verify the 26.1 and 26.2 Windows ZIPs
         if: github.event_name == 'push' && needs.detect.outputs.win_all_targets == 'true'
         shell: powershell
