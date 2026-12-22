@@ -76,10 +76,6 @@ public final class GoalSpecCodec {
 		return decoded;
 	}
 
-	public static String fingerprint(GoalSpec spec) {
-		return fingerprint(spec.originalRequest(), spec.completion(), spec.createdAtTick());
-	}
-
 	static String fingerprint(String request, GoalPredicate predicate, long createdAtTick) {
 		validatePredicate(predicate);
 		return digest(canonicalFields(request, predicate, createdAtTick, true));
@@ -218,10 +214,6 @@ public final class GoalSpecCodec {
 			}
 		}
 		return json;
-	}
-
-	private static JsonArray encodeChildren(List<GoalPredicate> predicates) {
-		return encodeChildren(predicates, true);
 	}
 
 	private static JsonArray encodeChildren(List<GoalPredicate> predicates, boolean includeDimensions) {

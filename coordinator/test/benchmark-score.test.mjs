@@ -23,7 +23,7 @@ test('a benchmark plays each room as copies x side-by-side arms, longest first, 
 	assert.equal(rooms.length, 4);
 	assert.equal(rooms[0].lines[0].env.FIXTURE_TICK_RATE, '60');
 	assert.equal(rooms[1].lines[0].env.FIXTURE_TICK_RATE, '60');
-	assert.equal(rooms[2].lines[4].env.FIXTURE_TICK_RATE, undefined);
+	assert.equal(rooms[2].lines[4].env.FIXTURE_TICK_RATE, '20', 'a room scored at 20 says so, or room-batch would play it at 60');
 	assert.throws(() => planBenchmark([{ room: 'a', line: LINE }, { room: 'a', line: LINE }]), /twice/);
 	assert.throws(() => planBenchmark([{ room: 'a', line: 'node x.mjs' }]), /\$OUT/);
 	assert.throws(() => planBenchmark([{ room: 'a', line: LINE }], { repeats: 2, slots: 3 }), /slots/);

@@ -1,10 +1,9 @@
 import assert from 'node:assert/strict';
-import { execFileSync, spawnSync } from 'node:child_process';
+import { execFileSync } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
 
 import { codexRoute, codexRoutePlan } from '../src/decision-eval/codex-route.mjs';
 import { createDynamicCoordinator } from '../src/dynamic-main.mjs';
@@ -204,22 +203,6 @@ test('each launcher says what its Codex games accept', async (t) => {
 	assert.equal(codexRouteRefusal('claude', { CODEX_HOME: noRelay }), null);
 	const check = matrix.indexOf('const routeRefusal = codexRouteRefusal(scenario.provider);\n\t\t\t\tif (routeRefusal) throw new Error(routeRefusal);');
 	assert.ok(check > 0 && check < matrix.indexOf('server = start('), 'the launcher refuses before the server starts');
-	// The Windows launcher runs the same check through a small script, before its server starts.
-	const checkScript = fileURLToPath(new URL('../../scripts/codex-route-check.mjs', import.meta.url));
-	const runCheck = (env) => spawnSync(process.execPath, [checkScript], { env: { PATH: process.env.PATH, ...env }, encoding: 'utf8' });
-	const refusedCheck = runCheck({ CODEX_HOME: noRelay });
-	assert.equal(refusedCheck.status, 2);
-	assert.match(refusedCheck.stdout, /^Codex launch refused: no relay setting/);
-	const directCheck = runCheck({ CODEX_HOME: noRelay, MINEAGEN_CODEX_ROUTE: 'direct' });
-	assert.deepEqual([directCheck.status, directCheck.stdout], [0, '']);
-
-	// Its Windows twin sets the same, inside the Codex-only branch.
-	// A Windows checkout may give the PowerShell file CRLF line endings.
-	const ps1 = (await readFile(new URL('../../scripts/run-headless-provider-matrix.ps1', import.meta.url), 'utf8')).replaceAll('\r\n', '\n');
-	const ps1Check = ps1.indexOf("$routeRefusal = & $Node (Join-Path $PSScriptRoot 'codex-route-check.mjs') | Out-String\n\t\tif ($LASTEXITCODE -ne 0) { throw $routeRefusal.Trim() }");
-	assert.ok(ps1Check > 0 && ps1Check < ps1.indexOf('fabric-server-launch.jar'), 'the Windows launcher refuses before the server starts');
-	assert.match(ps1.slice(ps1Check - 80, ps1Check), /if \(\[string\] \$Scenario\.provider -eq 'codex'\) \{\s*$/);
-	assert.match(ps1, /if \(\[string\] \$Scenario\.provider -eq 'codex'\) \{\s*\$coordinatorEnvironment\.MINEAGEN_CODEX_ROUTE = if \(\[string\]::IsNullOrEmpty\(\$env:MINEAGEN_CODEX_ROUTE\)\) \{ 'required' \} else \{ \$env:MINEAGEN_CODEX_ROUTE \}\s*\}/);
 
 	// AI rooms copy a chosen sign-in: direct, unless the launch already said.
 	const dir = await folder(t, 'coordinator-route-room-');

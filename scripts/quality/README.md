@@ -76,7 +76,7 @@ Without a card, comparisons of many rooms at once use the Fisher noise rule and 
 ### A practice-room batch
 
 1. Build one jar per arm, such as your branch and main.
-2. Write a commands file ([Room batches](#room-batches-on-boat-and-windows-pcs) gives the format). A room name may appear only once, so give each repeat its own line and name it `ROOM.c1`, `ROOM.c2`, and so on (`@lava-gate.c1`, `@lava-gate.c2`). A card groups copies only by that `.cN` suffix (or `-rN`); other names play as separate rooms in file order. Put `FIXTURE_TICK_RATE=60` right after the room name (`@lava-gate.c1 FIXTURE_TICK_RATE=60 BUILD_ONLY=... node ...`) to play it at 3x where [Speed](#speed-which-rooms-play-at-3x) allows.
+2. Write a commands file ([Room batches](#room-batches-on-boat-and-windows-pcs) gives the format). A room name may appear only once, so give each repeat its own line and name it `ROOM.c1`, `ROOM.c2`, and so on (`@lava-gate.c1`, `@lava-gate.c2`). A card groups copies only by that `.cN` suffix (or `-rN`); other names play as separate rooms in file order. A line that names no speed plays at 3x where its fixture is known to play the same game ([Speed](#speed-which-rooms-play-at-3x)); put `FIXTURE_TICK_RATE=20` right after the room name (`@lava-gate.c1 FIXTURE_TICK_RATE=20 BUILD_ONLY=... node ...`) to keep it at normal speed.
 3. Check the plan with `--dry-run`, then run it: `node scripts/quality/room-batch.mjs --commands ROOMS.txt --arm new=NEW.jar --arm old=OLD.jar --pool boat --vms N --out FRESH_DIR`. `--snapshot` (or `ROOM_BATCH_SNAPSHOT`) names the room image. `--pool windows` with `ROOM_BATCH_WINDOWS` plays on the Windows PCs instead. Add `--card CARD.json --new new --old old` to play under a card ([How to test a change](#how-to-test-a-change)): the batch then plays copy 1 of every room first, stops starting rooms at the verdict and writes it to `verdict.json` and the end of `summary.txt`. List a few more copies than the card's `maxPairs`, so a lost or invalid copy does not leave the verdict RUNNING; a batch under a card refuses `--valid`, whose replays would land out of order.
 4. Read `OUT/summary.txt`: per arm, pass, fail, invalid and lost rooms, deaths and damage, then one line per room.
 
@@ -89,14 +89,15 @@ Boat machines:
 
 ### Speed: which rooms play at 3x
 
-`FIXTURE_TICK_RATE=60` plays a room at three times the game speed in the same game time. A fixture plays faster only if it opts in; the rest stay at 20 TPS and warn ([Faster provider-free fixtures](#faster-provider-free-fixtures-test-only) has the rules and measurements).
+`FIXTURE_TICK_RATE=60` plays a room at three times the game speed in the same game time. `room-batch.mjs` sets it on its own for the fixtures shown to play the same game at 60 (`lib/play-rate.mjs`), and says how many rooms it did that for; a rate in the line always wins, and a room with a rate on any arm is left as written (the batch warns when its arms would play at different speeds). `batch.json` lists the sped-up rooms under `playRate`; a `--valid` replay plays like its room. The A/B covered 96 rooms, so a new spot of a listed fixture is taken to behave like those: name 20 if one looks odd. A room run by hand still needs the variable. A fixture plays faster only if it opts in; the rest stay at 20 TPS and warn ([Faster provider-free fixtures](#faster-provider-free-fixtures-test-only) has the rules and measurements).
 
-| Fixture | At `FIXTURE_TICK_RATE=60` |
+| Fixture | Speed |
 |---|---|
-| `test-build-live.mjs` | Measured: 31 of 60 passes at 60 against 32 of 60 at 20, same deaths. Keep `cast-obi-3`, `lava-gate-2`, `lava-gate-4`, `lava-gate-5` and `lava-gate-8` at 20 until more repeats settle them. |
-| `test-cornered-live.mjs`, `test-dig-live.mjs` | Opt in; check a room at both rates before relying on it. |
-| `test-rest-live.mjs` | 20 only: at 80 some nights took damage that no run at 20 did. |
+| The 35 fixtures under [Which fixtures run at 60 TPS](#which-fixtures-run-at-60-tps), such as `test-find-live.mjs`, `test-build-live.mjs` and `test-travel-resume-live.mjs` | 60 by default in a batch |
+| The build spots `cast-obi-3`, `lava-gate-5` and `lava-gate-8`, and a `test-build-live.mjs` line without `BUILD_ONLY` (it plays every spot of its file) | 20: those spots missed the bar at 60 |
 | Every other fixture, and every model run | 20 only. Provider timeouts are wall time. |
+
+Some reported numbers still read wall time, such as `seconds`, `actionSeconds` and `blocksPerMinute` in `test-dig-live.mjs`: compare them only between arms or batches played at the same speed.
 
 A fixture that relies on the runtime's 60 s repeated-failure window, or on the age of its start sample, body ends or dug stairs, is not yet rate-safe: those still read wall time.
 
@@ -387,7 +388,7 @@ node scripts/quality/run-ladder.mjs --report runtime/ladder-subset/results.json 
 
 ### Linux live ladder
 
-Build with `JAVA_HOME=/usr/lib/jvm/temurin-25-jdk-amd64 ./gradlew build`, then run `npm ci` in `coordinator/`. The single-arm quality runner selects the Node POSIX launcher on Linux and keeps the existing PowerShell launcher on Windows. The POSIX launcher supports fresh natural worlds with one repetition per matrix scenario (the ladder expands `--runs` into independent attempts); it uses the same scenario runner, spawn validation, observer, evaluator and capture closeout. Paired acceptance runs still require the Windows launcher.
+Build with `JAVA_HOME=/usr/lib/jvm/temurin-25-jdk-amd64 ./gradlew build`, then run `npm ci` in `coordinator/`. Scored games run on Linux and on Boat machines; practice rooms can also run on Windows PCs ([Room batches](#room-batches-on-boat-and-windows-pcs)). The launcher supports fresh natural worlds with one repetition per matrix scenario (the ladder expands `--runs` into independent attempts); it uses the same scenario runner, spawn validation, observer, evaluator and capture closeout.
 
 Use a clean prepared template at `runtime/server-template`: `fabric-server-launch.jar`, `server.jar`, its `libraries/`, `mods/fabric-api-*.jar`, `mods/fabric-carpet-*.jar`, `eula.txt` and `server.properties`. A template prepared on Windows is reusable on Linux; copy it without saved worlds, symlinks, logs or its old `mineagen-*.jar`. Check its `template-manifest.json` against this checkout's `gradle.properties`. The launcher installs the `--jar` candidate into each isolated copy and binds the offline game and bridge to loopback.
 
@@ -415,8 +416,6 @@ powershell -File scripts/quality/validate-ladder.ps1 -Java JDK/bin/java.exe -Ser
 ```
 
 The setup-only check verifies locate receipts, dimension, inventory, each armour slot, natural/structure footing after two physics ticks, declared mobs, and the End's natural dragon and ten crystals. It records commands and NBT in `fixture-validation.json`. It reuses one disposable world, so it checks setup, not fresh-world goal completion. `validate-ladder-fixtures.mjs` can also connect to an already owned disposable RCON server with `--rcon-port`, `--password-file`, `--out` and optional `--scenarios`. Do not point it at a shared trial. Setup fields `airBlock` (air variant), `standingOn` (block/tag), `loadChunks` (up to eight dimension/position pairs) and `settleTicks` (1..100) support structure interiors, cross-dimension construction and natural boss initialization. Extra chunk tickets are removed even if setup fails.
-
-For unattended measured runs, `launch-scenarios.ps1 -Runner run-ladder.mjs` supports the same arguments-file and on-disk status/log contract as other quality runners.
 
 ```powershell
 node scripts/quality/run-scenarios.mjs --scenarios S1,S5 --provider claude --model claude-opus-5-5 --effort low --runs 2 --jar build/libs/mineagen-0.3.0-test.4.jar --out runtime/quality-baseline
@@ -467,12 +466,6 @@ Observer-metered Codex play stops when its spend plus its largest call so far re
 
 ```powershell
 node scripts/quality/run-long.mjs --arms arms.json --arm B --provider claude --model claude-opus-5-5 --effort low --service-tier priority --budget-minutes 180 --max-total-cost-usd 85 --ledger LEDGER.json --port-base 26900 --java JDK/bin/java.exe --server-template TEMPLATE --out runtime/long-run-1
-```
-
-For a multi-hour run, start it through the detached launcher so it survives an SSH disconnect. ARGS.json is the same argument list as a JSON array of strings. Status and logs go to `JOB/status.json` and `JOB/worker.log`:
-
-```powershell
-powershell -File scripts/quality/launch-scenarios.ps1 -ProjectRoot PROJECT -ArgumentsFile ARGS.json -Runner run-long.mjs -JobDirectory NEW_JOB_DIR
 ```
 
 `long-run.json` and `long-run.md` hold the seed, the stop reason and the milestone timeline. The chain is wood, planks, crafting table, wooden pickaxe, cobblestone, stone pickaxe, furnace, cooked food, iron ingot, iron pickaxe, iron armour, bucket, diamond, obsidian, flint and steel, Nether, fortress, blaze rod, ender pearl, blaze powder, eye of ender, stronghold, End and dragon. Each milestone records its first time from sampled inventory and dimension, bridge observations or advancements. It also records the model calls, tokens and cost of the segment that led to it and the cumulative totals. Deaths list their time, cause and cumulative cost. Milestone cost estimates come from trace comparison rates; the top-level run/ledger charge uses the strict gateway accounting. Dragon success in strict mode requires server completion of the locally compiled attributed-kill predicate; an advancement or client claim alone is insufficient. Raw artifacts stay in `run/` as for other scenarios.
@@ -587,20 +580,6 @@ Every run stores `modelCallDetails` (preparation and play, input, cache write, o
 The comparison has one explicit pooled `verdict`. Primary metrics are steady-state charged tokens per play call and per minute, excluding preparation and the first play call. The minute window starts at the end of the first play call. Preparation cost, first-call cache warmth, full-window token rates and cost proxies remain separate secondary results. Calls are checked per category against coordinator thread totals; a discrepancy above 2%, missing accounting evidence or rejected Claude partial messages makes measurement incomplete. Only gameplay calls are checked against the gameplay model profile.
 
 The cost gates use per-pair log(B/A) ratios with 95% Student t intervals, pooling all scenarios with equal weight per pair. The per-call interval upper bound must be below zero, the tokens/min upper bound must be at most +5%, and a one-sided sign-flip permutation check must agree. Per-scenario intervals are descriptive. Healthy termination, attestation and rate-limit checks determine eligibility. Missing, incomplete or nonadjacent pairs yield `INCONCLUSIVE`. Quality guards cover completion, deaths, calls/min and progress; a passing cost gate with a regression yields `COST_PASS_QUALITY_REGRESSION`. The calls/min guard counts a stall only when a noncompleted B run has more than 20% fewer calls and also more than 20% fewer actions/min or loses observed progress, because fewer model calls alone can reflect useful programs or watchers. Quality guards use one-sided exact paired sign tests at p < .05, except the conservative first-attempt excess-B failure guard. No-progress runs are censored at the measured window length, and death causes are summarized per arm. A single smoke run cannot establish the gates. A call still in flight at the stop may be billed while absent from the steady-state numerator; its time remains in the denominator for both arms.
-
-### Unattended launch
-
-`launch-scenarios.ps1` starts the runner as a hidden process that survives the launching SSH session. Save the runner arguments as a JSON array, including an explicit `--java` path because the worker does not inherit the session's environment:
-
-```json
-["--arms", "runtime/quality/arms.json", "--scenarios", "S1,S1-deltas,S5", "--provider", "claude", "--model", "claude-opus-5-5", "--effort", "low", "--runs", "8", "--budget-ms", "240000", "--out", "runtime/quality-paired", "--java", "PATH_TO_JDK_25/bin/java.exe", "--harness-commit", "HARNESS_COMMIT"]
-```
-
-```powershell
-powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/quality/launch-scenarios.ps1 -ProjectRoot $PWD -ArgumentsFile $PWD/runtime/quality/paired-arguments.json -JobDirectory $PWD/runtime/quality-paired-job
-```
-
-Pass absolute paths, as above, because the launcher resolves them outside the PowerShell location. `worker.log` combines stdout/stderr, `status.json` records the final exit code, and `pid.txt` records the worker's PID. New jobs require new directories. The argument file is copied into the job folder before launch. No scheduled tasks or services are installed. Benchmark checkpoints remain under the `--out` directory, and a fresh job directory may point to an existing benchmark output for `--retry-failed`.
 
 ## Reflex room gate
 

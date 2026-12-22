@@ -24,10 +24,6 @@ final class BoundedServerTaskQueue {
 	private long rejected;
 	private long drained;
 
-	BoundedServerTaskQueue(int capacity) {
-		this(capacity, defaultReserve(capacity), defaultReserve(capacity));
-	}
-
 	BoundedServerTaskQueue(int capacity, int urgentReserve, int controlReserve) {
 		if (capacity <= 0) throw new IllegalArgumentException("capacity must be positive");
 		if (urgentReserve < 0 || controlReserve < 0 || urgentReserve + controlReserve >= capacity) {
@@ -36,10 +32,6 @@ final class BoundedServerTaskQueue {
 		this.capacity = capacity;
 		this.urgentReserve = urgentReserve;
 		this.controlReserve = controlReserve;
-	}
-
-	private static int defaultReserve(int capacity) {
-		return capacity < 3 ? 0 : Math.max(1, capacity / 8);
 	}
 
 	synchronized boolean offer(Runnable task) {

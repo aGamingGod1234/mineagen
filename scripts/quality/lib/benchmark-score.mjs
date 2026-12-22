@@ -38,8 +38,8 @@ export function planBenchmark(rooms, { repeats = 10, slots = 5 } = {}) {
 	for (const room of sorted) for (let copy = 1; copy <= copies; copy++) {
 		const name = `${room.room}.c${copy}`;
 		instances.push({ name, room: room.room, copy });
-		const rate = room.tickRate === 'sprint' || Number(room.tickRate ?? 20) > 20 ? `FIXTURE_TICK_RATE=${room.tickRate} ` : '';
-		lines.push(`@${name} ${rate}${room.line}`);
+		// Always written out, so room-batch's own default (lib/play-rate.mjs) never changes the rate a room was scored at.
+		lines.push(`@${name} FIXTURE_TICK_RATE=${room.tickRate ?? 20} ${room.line}`);
 	}
 	return { repeats, slots, copies, arms, instances, commands: lines.join('\n') + '\n' };
 }

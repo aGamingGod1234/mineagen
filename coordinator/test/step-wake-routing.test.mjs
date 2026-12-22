@@ -24,6 +24,7 @@ function route(world, input = {}) {
 		stepOreLead: (agent, seen, needed) => { calls.push(['stepOreLead', needed()]); return world.oreLead ?? null; },
 		oreLeadLine: note('oreLeadLine', world.oreLine ?? null),
 		interruptBlockingTool: (agentId, request) => { calls.push(['interrupt', request.forkStop.reasonCode, request.forkStop.message]); return world.stopped ?? true; },
+		...(world.kept === undefined ? {} : { keepOreForOrder: (agent, needed) => { calls.push(['keepOreForOrder', needed()]); return world.kept; } }),
 		searching: note('searching', world.searching ?? false),
 		reflexEvents: () => { calls.push(['reflexEvents']); return REFLEXES; },
 	};
@@ -70,6 +71,17 @@ test('a needed ore vein in reach of a blocking walk stops the walk with the ore 
 	assert.deepEqual(calls, [['runningStep'], ['stepSighting'], ['blockingWalk'], ['stepOreLead', ['minecraft:raw_iron']], ['oreLeadLine'],
 		['interrupt', ORE_LEAD_STOP_CODE, 'Iron ore in reach: 4 blocks east.'], ['trace', 'stop', 'blocking walk: iron ore 4 blocks east'],
 		['discovery'], ['reflexEvents'], ['fold', 'observation', 'reflexes'], ['reflexEvents'], ['stalled', null, 'reflexes'], ['trace', 'fold', 'step travel_to running']]);
+});
+
+test('a needed ore vein kept for an obtain does not stop it; one it does not keep stops it as before', () => {
+	const world = { step: 'obtain', blockingWalk: true, oreLead: 'iron ore 4 blocks east', oreLine: 'Iron ore in reach: 4 blocks east.' };
+	const kept = route({ ...world, kept: true }, { modelCallOpen: true });
+	assert.deepEqual(kept.outcome, { hold: true });
+	assert.ok(!kept.calls.some(([name]) => name === 'interrupt'));
+	assert.deepEqual(kept.calls.find(([name, verdict]) => name === 'trace' && verdict === 'fold'), ['trace', 'fold', 'obtain runs on: iron ore 4 blocks east']);
+	assert.ok(kept.calls.some(([name]) => name === 'oreLeadLine'), 'the line is taken out, so no later wake shows it');
+	const stopped = route({ ...world, kept: false }, { modelCallOpen: true });
+	assert.deepEqual(stopped.calls.find(([name]) => name === 'interrupt'), ['interrupt', ORE_LEAD_STOP_CODE, 'Iron ore in reach: 4 blocks east.']);
 });
 
 test('with no ore line ready, the blocking walk is stopped with the lead itself', () => {
