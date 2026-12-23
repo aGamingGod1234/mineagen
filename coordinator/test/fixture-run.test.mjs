@@ -188,3 +188,18 @@ test('a drawn-only room (RULE_ARMS=drawn) answers to the floor alone, and still 
 	const idle = shieldShareVerdict([{ ...drawn, blocked1: 0, taken1: 0 }], 0.8, ['drawn']);
 	assert.deepEqual([idle.pass, idle.integrity.map(row => row.arm)], [false, ['drawn']]);
 });
+
+test('a lost shelter action or broken volley invalidates even an open exit', async () => {
+	const { shelterOrderError } = await import('../../scripts/quality/lib/shelter-order.mjs');
+	const done = { reasonCode: 'ACTION_CANCELLED', message: 'phase hold' };
+	for (const result of [null, {}, { reasonCode: 'FIXTURE_ERROR' }, { state: 'ERROR', reasonCode: 'UNKNOWN' }]) {
+		for (const order of ['first', 'second']) {
+			const error = shelterOrderError(result, order);
+			assert.equal(roomVerdict({ error, wayOpen: true, pass: true }).verdict, 'INVALID');
+		}
+	}
+	assert.match(shelterOrderError(done, 'second', { shots: [1, 2] }), /incomplete volley/);
+	assert.match(shelterOrderError(done, 'second', { error: 'lost' }), /lost/);
+	assert.equal(shelterOrderError(done, 'second', { shots: [1, 2, 3] }), null);
+	assert.equal(shelterOrderError({ reasonCode: 'SPAWNER_QUIET' }, 'second'), null);
+});

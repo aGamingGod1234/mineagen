@@ -371,13 +371,14 @@ public final class ForestHuntTickVerification {
 	}
 
 	@SuppressWarnings("unchecked")
-	private static Map<ServerPlayer, Object> seenTerrainPlayers() throws Exception {
+	static Map<ServerPlayer, Object> seenTerrainPlayers() throws Exception {
 		Field field = dev.agaminggod.mineagen.server.perception.SeenTerrain.class.getDeclaredField("PLAYERS");
 		field.setAccessible(true);
 		return (Map<ServerPlayer, Object>) field.get(null);
 	}
 
-	private static final class Fixture implements AutoCloseable {
+	/** Also the level and body of {@link SpawnerHoldTickVerification}, which sets blocks and health on them. */
+	static final class Fixture implements AutoCloseable {
 		final sun.misc.Unsafe unsafe;
 		final MinecraftServer server;
 		final ForestLevel level;
@@ -405,6 +406,7 @@ public final class ForestHuntTickVerification {
 			ForestLevel level = (ForestLevel) unsafe.allocateInstance(ForestLevel.class);
 			level.server = server;
 			level.entities = new ArrayList<>();
+			level.blocks = new HashMap<>();
 			var registries = new net.minecraft.core.MappedRegistry<net.minecraft.core.Registry<?>>(
 					net.minecraft.resources.ResourceKey.createRegistryKey(net.minecraft.core.registries.BuiltInRegistries.REGISTRY.key().identifier()),
 					com.mojang.serialization.Lifecycle.stable());
@@ -573,13 +575,15 @@ public final class ForestHuntTickVerification {
 		assertions++;
 	}
 
-	private static final class ForestLevel extends ServerLevel {
+	static final class ForestLevel extends ServerLevel {
 		private int fixtureEntityIds = 200_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }
 		private MinecraftServer server;
 		private net.minecraft.core.RegistryAccess registries;
 		private List<Entity> entities;
-		private long time = 1_000L;
+		/** Blocks other than the forest floor. */
+		Map<BlockPos, BlockState> blocks;
+		long time = 1_000L;
 
 		private ForestLevel() {
 			super(null, Runnable::run, null, null, Level.NETHER, null, false, 0L, List.of(), false);
@@ -591,16 +595,21 @@ public final class ForestHuntTickVerification {
 		@Override public int getHeight() { return 384; }
 		@Override public net.minecraft.core.RegistryAccess registryAccess() { return registries; }
 		@Override public boolean hasChunk(int x, int z) { return true; }
+		@Override public net.minecraft.world.level.BlockGetter getChunkForCollisions(int x, int z) { return this; }
+		@Override public List<net.minecraft.world.phys.shapes.VoxelShape> getEntityCollisions(Entity entity, AABB bounds) { return List.of(); }
+		@Override public Entity getEntity(UUID id) { return null; }
+		@Override public net.minecraft.world.level.border.WorldBorder getWorldBorder() { return new net.minecraft.world.level.border.WorldBorder(); }
 		@Override public <T extends Entity> List<T> getEntitiesOfClass(Class<T> type, AABB bounds, java.util.function.Predicate<? super T> predicate) {
 			return entities.stream().filter(type::isInstance).map(type::cast).filter(entity -> entity.getBoundingBox().intersects(bounds)).filter(predicate).toList();
 		}
 		@Override public int getMinY() { return -64; }
 		@Override public int getMaxY() { return 320; }
 		@Override public net.minecraft.world.level.material.FluidState getFluidState(BlockPos position) {
-			return net.minecraft.world.level.material.Fluids.EMPTY.defaultFluidState();
+			return getBlockState(position).getFluidState();
 		}
 		@Override public BlockState getBlockState(BlockPos position) {
-			return position.getY() < 64 ? Blocks.WARPED_NYLIUM.defaultBlockState() : Blocks.AIR.defaultBlockState();
+			BlockState set = blocks.get(position);
+			return set != null ? set : position.getY() < 64 ? Blocks.WARPED_NYLIUM.defaultBlockState() : Blocks.AIR.defaultBlockState();
 		}
 	}
 
@@ -609,6 +618,7 @@ public final class ForestHuntTickVerification {
 		void setup(ForestLevel level, EntityPlayerActionPack pack);
 		void health(float health);
 		void lava(boolean lava);
+		void airborne(boolean airborne);
 	}
 
 	private static Class<?> fakeType() throws IOException, IllegalAccessException {
@@ -632,6 +642,7 @@ public final class ForestHuntTickVerification {
 		private EntityPlayerActionPack pack;
 		private float health;
 		private boolean lava;
+		private boolean airborne;
 
 		private ForestPlayer() {
 			super(null, null, null, null);
@@ -640,15 +651,18 @@ public final class ForestHuntTickVerification {
 		@Override public void setup(ForestLevel level, EntityPlayerActionPack pack) { this.fixtureLevel = level; this.pack = pack; }
 		@Override public void health(float health) { this.health = health; }
 		@Override public void lava(boolean lava) { this.lava = lava; }
+		@Override public void airborne(boolean airborne) { this.airborne = airborne; }
 		@Override public EntityPlayerActionPack getActionPack() { return pack; }
 		@Override public void invalidateEntityObjectReference() { }
 		@Override public boolean isInvalidEntityObject() { return false; }
 		@Override public ServerLevel level() { return fixtureLevel; }
-		@Override public boolean isAlive() { return true; }
+		@Override public boolean isAlive() { return health > 0.0F; }
 		@Override public boolean isUsingItem() { return false; }
+		@Override public boolean isInWall() { return false; }
+		@Override public boolean isSleeping() { return false; }
 		@Override public boolean isSpectator() { return false; }
 		@Override public boolean isCreative() { return false; }
-		@Override public boolean onGround() { return true; }
+		@Override public boolean onGround() { return !airborne; }
 		@Override public boolean isInWater() { return false; }
 		@Override public boolean isUnderWater() { return false; }
 		@Override public boolean isInLava() { return lava; }
