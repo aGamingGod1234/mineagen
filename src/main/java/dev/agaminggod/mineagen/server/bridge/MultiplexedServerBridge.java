@@ -856,9 +856,13 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			try {
 				closing.send("shutdown", "server", payload);
 			} catch (BridgeProtocolException exception) {
-				// The coordinator can hang up while the server stops. Throwing here would make Minecraft skip the rest of its shutdown.
-				if (!"COORDINATOR_DISCONNECTED".equals(exception.code())) throw exception;
-				LOGGER.debug("Coordinator disconnected before the shutdown notice");
+				// A missed notice must not interrupt Minecraft before it saves the world.
+				switch (exception.code()) {
+					case "COORDINATOR_DISCONNECTED" -> LOGGER.debug("Coordinator disconnected before the shutdown notice");
+					case "AGENT_BACKPRESSURE", "CONNECTION_BACKPRESSURE" ->
+							LOGGER.warn("Could not queue the coordinator shutdown notice ({})", exception.code());
+					default -> throw exception;
+				}
 			}
 		}
 	}

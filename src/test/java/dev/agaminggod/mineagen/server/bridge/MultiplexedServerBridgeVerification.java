@@ -43,6 +43,7 @@ import dev.agaminggod.mineagen.protocol.ActionType;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.StringWriter;
 import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.lang.reflect.Method;
@@ -76,6 +77,10 @@ import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.debugchart.SampleLogger;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.WriterAppender;
+import org.apache.logging.log4j.core.layout.PatternLayout;
 
 public final class MultiplexedServerBridgeVerification {
 	private static final int BACKPRESSURE_HANDSHAKE_TIMEOUT_MS = 10_000;
@@ -105,7 +110,8 @@ public final class MultiplexedServerBridgeVerification {
 		}
 		if (args.length == 1 && "server-stop".equals(args[0])) {
 			verifyServerStopSurvivesCoordinatorDisconnect();
-			verifyServerStopReportsOtherFailuresAfterCleanup();
+			verifyServerStopSurvivesBackpressure("AGENT_BACKPRESSURE");
+			verifyServerStopSurvivesBackpressure("CONNECTION_BACKPRESSURE");
 			System.out.println("MultiplexedServerBridgeVerification server-stop passed");
 			return;
 		}
@@ -190,7 +196,8 @@ public final class MultiplexedServerBridgeVerification {
 		verifyFailedBindClosesEverySocket();
 		verifyShutdownRejectsAcceptedSocketBeforePublication();
 		verifyServerStopSurvivesCoordinatorDisconnect();
-		verifyServerStopReportsOtherFailuresAfterCleanup();
+		verifyServerStopSurvivesBackpressure("AGENT_BACKPRESSURE");
+		verifyServerStopSurvivesBackpressure("CONNECTION_BACKPRESSURE");
 		verifyLaunchIdentityAndReconnectGeneration();
 		verifyReplacementHandshakeDrainsPreviousDisconnect();
 		verifyHandshakeSnapshotAvoidsRegistryLockInversion();
@@ -200,7 +207,7 @@ public final class MultiplexedServerBridgeVerification {
 		verifyPendingRegistrationMarkerIsFenced();
 		verifyAtomicPublicationRacesSessionClose();
 		verifyObservationWriterRacesSessionClose();
-		return 401 + dropSampleAssertions;
+		return 409 + dropSampleAssertions;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -2801,20 +2808,41 @@ public final class MultiplexedServerBridgeVerification {
 		}
 	}
 
-	private static void verifyServerStopReportsOtherFailuresAfterCleanup() {
-		try (ServerStopFixture fixture = new ServerStopFixture("server-stop-failure")) {
-			setQueuedCount(fixture.bridge, "server", MultiplexedServerBridge.AGENT_QUEUE_CAP);
-			BridgeProtocolException reported = null;
+	private static void verifyServerStopSurvivesBackpressure(String code) {
+		try (ServerStopFixture fixture = new ServerStopFixture("server-stop-backpressure")) {
+			Object session = readPrivateField(fixture.bridge, "session");
+			Map<?, ?> queued = (Map<?, ?>) readPrivateField(session, "queuedByAgent");
+			awaitCondition(() -> {
+				synchronized (session) {
+					return queued.isEmpty();
+				}
+			}, "handshake messages drain before saturating the queue");
+			if ("AGENT_BACKPRESSURE".equals(code)) {
+				setQueuedCount(fixture.bridge, "server", MultiplexedServerBridge.AGENT_QUEUE_CAP);
+			} else {
+				Field bytes = session.getClass().getDeclaredField("queuedBytes");
+				bytes.setAccessible(true);
+				synchronized (session) {
+					bytes.setLong(session, (long) readPrivateField(session, "MAX_QUEUED_BYTES"));
+				}
+			}
+			StringWriter log = new StringWriter();
+			Logger logger = (Logger) LogManager.getLogger(MultiplexedServerBridge.class);
+			WriterAppender capture = WriterAppender.newBuilder().setName("shutdown-warning").setTarget(log)
+					.setLayout(PatternLayout.newBuilder().withPattern("%level %msg%n").build()).build();
+			capture.start();
+			logger.addAppender(capture);
 			try {
 				fixture.bridge.onServerStopping();
-			} catch (BridgeProtocolException exception) {
-				reported = exception;
+			} finally {
+				logger.removeAppender(capture);
+				capture.stop();
 			}
-			assertTrue(reported != null && "AGENT_BACKPRESSURE".equals(reported.code()),
-					"a shutdown notice that fails for another reason is still reported");
-			fixture.assertReleased("server stop after another failure");
+			fixture.assertReleased("server stop after " + code);
+			assertTrue(log.toString().lines().anyMatch(line -> line.startsWith("WARN ") && line.contains(code)),
+					"the failed shutdown notice warns with " + code);
 		} catch (Exception exception) {
-			throw new AssertionError("server stop failure verification failed", exception);
+			throw new AssertionError("server stop failed with " + code, exception);
 		}
 	}
 
