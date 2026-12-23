@@ -1,3 +1,7 @@
+import { completeInventory } from './order-evidence.mjs';
+import { crossingEnabled, portalReadiness } from './portal-readiness.mjs';
+import { approachAdvice, fortressDanger } from './fortress-focus.mjs';
+import { blazeCages } from './spawner-evidence.mjs';
 import { EYE_PLAN } from './eye-plan.mjs';
 import { getSwitch } from './switches.mjs';
 import { endKit } from './end-readiness.mjs';
@@ -18,17 +22,17 @@ const MELEE = /^minecraft:(wooden|golden|stone|copper|iron|diamond|netherite)_(s
 const GOLD_ARMOUR = /^minecraft:golden_(helmet|chestplate|leggings|boots)$/;
 const WORN = new Set(['head', 'chest', 'legs', 'feet']);
 
-function blazeSpawnerDistance(o, sightings) {
+export function blazeSpawnerDistance(o, sightings, fortress) {
+	if (!live(o)) return null;
 	const at = o.position ?? o.player?.position ?? o.player;
-	if (![at?.x, at?.y, at?.z].every(Number.isFinite)) return null;
-	const blocks = remembered(o, 'blocks') ? [] : [...(o.blocks ?? []), ...(o.landmarks ?? [])];
-	const rows = [...blocks.filter(b => b?.blockId === 'minecraft:spawner'),
-		...sightings.filter(r => r?.kind === 'spawner' && (r.mob === 'minecraft:blaze' || r.mob === undefined && r.nether === true))];
+	if (o.world?.dimension !== 'minecraft:the_nether' || ![at?.x, at?.y, at?.z].every(Number.isFinite)
+		|| ['world', 'position', 'player'].some(key => remembered(o, key))) return null;
+	const rows = blazeCages(o, sightings, fortress);
 	const nearest = Math.min(...rows.map(row => Math.hypot(row.x - at.x, row.y - at.y, row.z - at.z)).filter(Number.isFinite));
 	return nearest <= FIGHT_RANGE ? nearest : null;
 }
 
-export function skillFitsLine({ observation: o = null, needs = [], sightings = [], lavaPools = [] } = {}) {
+export function skillFitsLine({ observation: o = null, needs = [], sightings = [], lavaPools = [], fortress = null, structures = [] } = {}) {
 	if (!live(o) || !Array.isArray(o.inventory?.items) || remembered(o, 'inventory') || !needs.length) return null;
 	const at = o.position ?? o.player?.position ?? o.player;
 	if (![at?.x, at?.y, at?.z].every(Number.isFinite)) return null;
@@ -38,7 +42,8 @@ export function skillFitsLine({ observation: o = null, needs = [], sightings = [
 	const nearest = (type, range, ok = () => true) => entities.filter(e => e.type === type && e.distance <= range && ok(e)).sort((a, b) => a.distance - b.distance)[0] ?? null;
 	const away = row => Math.hypot(row.x - at.x, row.y - at.y, row.z - at.z);
 	const dimension = o.world?.dimension;
-	const spawner = dimension === 'minecraft:the_nether' ? blazeSpawnerDistance(o, sightings) : null;
+	const spawner = blazeSpawnerDistance(o, [...sightings, ...structures], fortress);
+	if (dimension === 'minecraft:the_nether' && fortressDanger(o) && needs.some(n => n?.id === 'minecraft:blaze_rod' && n.have < n.need)) return null;
 	const running = o.currentAction?.active === true ? o.currentAction.actionType : null;
 	const melee = items.filter(i => MELEE.test(i.itemId)).sort((a, b) => tier(b.itemId) - tier(a.itemId))[0]?.itemId.slice(10) ?? null;
 	const bow = count(/^minecraft:(bow|crossbow)$/) > 0 ? count(/^minecraft:(arrow|spectral_arrow|tipped_arrow)$/) : 0;
@@ -126,7 +131,10 @@ const ENTRY_DOOR_FOOD = 'cross with the food carried, no quota, no hunt';
 const entryText = (environment = process.env) => doorOn(environment) ? (netherKitEnabled(environment) ? ENTRY_DOOR : ENTRY_DOOR_FOOD)
 	: netherKitEnabled(environment) ? ENTRY_KIT : ENTRY_FOOD;
 // Also the PORTAL_LIT result's hint, which cannot see the inventory, so it names the bed step's condition.
-export const portalEntryPrep = () => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${entryText()}`;
+export const portalEntryPrep = (environment = process.env) => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${entryText(environment)}`;
+export const portalNextStage = (environment = process.env) => crossingEnabled(environment)
+	? 'Check the approach and now.route. If ready, cross and secure the exit. Avoid supply detours.'
+	: `${PORTAL_ENTRY_NEXT}; ${portalEntryPrep(environment)}.`;
 // A respawn set this close to the portal already brings a Nether death back to it.
 const BED_NEAR = 24;
 // Height counts: a surface bed above an underground portal is still a long way back from a Nether death.
@@ -199,6 +207,13 @@ export function netherFoodNeed(o, tried = 0) {
 	const short = Math.min(NETHER_FOOD_COUNT - portions, Math.ceil((NETHER_FOOD_POINTS - points) / FOOD_POINTS[item]));
 	return { item, count: count(item) + short, portions, points };
 }
+// Use the same prepared-food accounting for advice and the fresh check before dispatch.
+export function crossingPlan(o, environment = process.env) {
+	if (!crossingEnabled(environment) || !completeInventory(o)) return null;
+	const need = netherFoodNeed(o);
+	return portalReadiness(o, need);
+}
+
 // Adult meat animals in view within 32 blocks, per meat: each drops at least one.
 function meatInView(o) {
 	if (remembered(o, 'entities')) return {};
@@ -426,7 +441,7 @@ export function forestFit(o, items, count) {
 }
 
 /** diedSincePortal: the body died after it last stood in the Nether, or after the portal stage was first seen, so the kit comes back first. */
-export function routeLine({ observation: o = null, known = null, memory = null, foodHandedBack = false, woodHandedBack = false, kitHandedBack = new Set(), diedSincePortal = false, evaluate, instincts = false, environment = process.env } = {}) {
+export function routeLine({ observation: o = null, approach = null, fortress = null, known = null, memory = null, foodHandedBack = false, woodHandedBack = false, kitHandedBack = new Set(), diedSincePortal = false, evaluate, instincts = false, environment = process.env } = {}) {
 	if (!live(o) || !Array.isArray(o.inventory?.items) || remembered(o, 'inventory') || known === null || typeof evaluate !== 'function') return null;
 	const items = o.inventory.items.filter(i => i?.count > 0);
 	const count = re => items.filter(i => re.test(i.itemId ?? '')).reduce((n, i) => n + i.count, 0);
@@ -568,10 +583,14 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		return line('kill the ender_dragon: break the end crystals first', 'in the End');
 	}
 	if (dimension === 'minecraft:the_nether') {
-		// Standing in a warped forest with pearls short, the hunt here comes first; the fortress follows.
+		// A recently seen fortress is a local opportunity even while its spawner is still hidden.
+		if (rodsShort > 0 && approach) return line(approachAdvice(approach, o), planFacts);
+		// Away from a fortress, a warped forest can make pearls the next local opportunity.
 		// Only when fit to fight (forestFit).
-		if (rodsShort > 0 && blazeSpawnerDistance(o, memory?.known?.sightings ?? []) !== null)
+		if (rodsShort > 0 && blazeSpawnerDistance(o, [...(memory?.known?.sightings ?? []), ...(known.structuresSeen ?? [])], fortress) !== null) {
+			if (fortressDanger(o)) return line('take cover, retreat or heal first. Return to the blaze spawner once safe', planFacts);
 			return line(`hold the spawner with fight_until for ${rodsPlanned} blaze_rods before switching to pearls`, planFacts);
+		}
 		if (pearlsShort > 0 && o.world?.biome === 'minecraft:warped_forest' && o.world?.reducedDebugInfo !== true && getSwitch('route.forestPearls').value && forestFit(o, items, count))
 			return line(`hunt here first: fight_until minecraft:enderman untilItem minecraft:ender_pearl untilCount ${eyesPlanned}; call it again after a hand-back${rodsShort > 0 ? `; then find a fortress for ${rodsPlanned} blaze_rods` : ''}`, planFacts);
 		if (rodsShort > 0) {
@@ -590,6 +609,14 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 			?? ownPortal(o, 'minecraft:the_nether');
 		return line(home ? `return home through the portal at ${home.x},${home.y},${home.z}` : 'return home through the portal', planFacts);
 	}
+	const crossing = crossingPlan(o, environment);
+	const atPortal = () => {
+		if (!crossing) return null;
+		if (!crossing.ready) return line(crossing.next, crossing.reason);
+		const bed = portalBed(o, known, { lit: true, frame: crossing.frame });
+		if (bed.step) return line(...bed.step);
+		return line(PORTAL_ENTRY_NEXT, 'kit ready. Secure the approach, cross, step clear and protect the exit. Skip extra supplies');
+	};
 	const visitedNether = ok('visited:minecraft:the_nether') || [...(known.advancements ?? []), ...(o.advancements ?? [])]
 		.some(id => /^(minecraft:)?story\/enter_the_nether$/.test(id));
 	if (visitedNether) {
@@ -623,6 +650,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 			const far = hold && [at?.x, at?.z].every(Number.isFinite) && Math.hypot(at.x - hold.x, at.z - hold.z) > 48;
 			return line(`${far ? `go to the stronghold seen at ${Math.round(hold.x)},${Math.round(hold.z)}, then ` : ''}find block end_portal_frame walks its passages to the portal room; set the eyes held, then count the set frames before going back${first}`, short);
 		}
+		if (crossing && (rodsMissing > 0 || pearlsMissing > 0)) return atPortal();
 		const portal = overworldPortal(o, memory);
 		if ((rodsMissing > 0 || pearlsMissing > 0) && portal) {
 			const stock = facts.door ? doorStock() : portalStock(true);
@@ -647,6 +675,7 @@ export function routeLine({ observation: o = null, known = null, memory = null, 
 		return line(`find structure stronghold follows thrown eyes and digs down; then find block end_portal_frame walks passages; resume after danger${first}`, eyeFacts);
 	}
 	// After a lit portal, the portal bed is the one surface preparation step allowed, and only from what is in reach.
+	if (crossing && (!diedSincePortal || crossing.ready)) return atPortal();
 	if (ok('frame:lit')) {
 		const again = rekit();
 		if (again !== null) return again;

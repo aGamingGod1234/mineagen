@@ -326,7 +326,9 @@ public final class ThreatAttentionVerification {
 		check(ServerObservationCollector.hearsThreat(true, false, false), "a hostile targeting the agent from behind is heard");
 		check(ServerObservationCollector.hearsThreat(false, true, false), "a hidden mob that just hurt the agent (an arrow in the back) is heard");
 		check(!ServerObservationCollector.hearsThreat(false, false, false), "an unaware hidden mob stays unobserved");
-		check(!ServerObservationCollector.hearsThreat(true, true, true), "a visible hunter is reported by sight, not twice");
+		check(!ServerObservationCollector.hearsThreat(true, false, true), "a silent hunter does not generate sound evidence");
+		check(!ServerObservationCollector.hearsThreat(false, true, true), "damage from a silent mob is not a sound");
+		check(!ServerObservationCollector.hearsThreat(true, true, true), "hunting and recent damage cannot override silence");
 	}
 
 	private static void verifySignalRules() {

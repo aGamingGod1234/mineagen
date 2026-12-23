@@ -19,11 +19,12 @@ const tick = () => new Promise((resolve) => setImmediate(resolve));
 function harness({ position = { x: 0, y: 64, z: 0 } } = {}) {
 	const sent = [];
 	const runtime = new NativeToolRuntime({ bridge: { send: async (...args) => sent.push(args) } });
-	runtime.updateObservation(record(), { player: { ...position, health: 20 }, observedAtEpochMs: Date.now() }, { eventSequence: 1 });
+	runtime.updateObservation(record(), { ready: true, world: { worldId: 'w', dimension: 'minecraft:overworld' },
+		player: { ...position, health: 20, onGround: true }, observedAtEpochMs: 1_000 }, { eventSequence: 1 });
 	const commands = () => sent.filter(([type]) => type === 'action_command').map(([, , payload]) => payload);
 	const cancels = () => sent.filter(([type]) => type === 'action_cancel').map(([, , payload]) => payload);
 	const finish = (actionId, state = 'SUCCEEDED', { reasonCode = 'ACTION_COMPLETED', at = null } = {}) => runtime.onActionResult(record(), {
-		actionId, state, reasonCode, ...(at === null ? {} : { actionObservation: { position: at } }) });
+		actionId, state, reasonCode, ...(at === null ? {} : { actionObservation: { position: at }, executionStarted: true, physicalAttempted: true }) });
 	return { runtime, sent, commands, cancels, finish };
 }
 

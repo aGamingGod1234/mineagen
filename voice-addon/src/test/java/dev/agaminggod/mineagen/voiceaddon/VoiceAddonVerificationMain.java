@@ -77,7 +77,7 @@ public final class VoiceAddonVerificationMain {
 			assertions += await(readinessAssertions);
 			activeFixture = await(nodeFixture);
 			assertions += activeFixture.finishAfterBootstrap();
-			System.out.println("PASS: " + assertions + " voice-addon assertions");
+			System.out.printf("PASS: %d voice-addon assertions%n", assertions);
 		} finally {
 			cleanupRequested.set(true);
 			if (activeFixture != null) {

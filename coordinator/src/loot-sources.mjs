@@ -63,6 +63,19 @@ const finite = (row) => [row?.x, row?.y, row?.z].every(Number.isFinite);
 // Ledger keys carry the dimension (obtain-runner lootKey): the same coordinates in another dimension are another place.
 const keyIn = (dimension) => (row) => `${dimension ?? 'minecraft:overworld'}|${Math.floor(row.x)},${Math.floor(row.y)},${Math.floor(row.z)}`;
 
+// The loot table has rolled, but only an inspection can tell whether anything remains.
+// The server lists a transfer target only when visible. Never walk to inspect an unknown remainder.
+export function canInspectRolledChest(o, cell) {
+	const remembered = o.continuity?.rememberedSections ?? [];
+	if (remembered.includes('nearbyContainers')) return false;
+	const here = (row) => row.x === cell.x && row.y === cell.y && row.z === cell.z;
+	const ray = o.interaction?.rayTarget;
+	if (!remembered.includes('interaction') && ray?.type === 'block' && here(ray) && bare(ray.blockId) !== 'chest') return false;
+	if (!remembered.includes('blocks') && o.blocks?.some((row) => here(row) && bare(row.blockId) !== 'chest')) return false;
+	return o.nearbyContainers?.some((row) => here(row) && bare(row.blockId) === 'chest' && row.withinInteractionRange === true
+		&& row.visible !== false && row.stale !== true && row.perceivedBy !== 'sound' && row.capabilities?.includes('transfer_container')) === true;
+}
+
 /**
  * structures: earlier sightings kept by the caller, since a structure leaves the sighted rows once the body walks off.
  * A container outside any known structure is someone's storage, not loot.
@@ -85,15 +98,17 @@ export function lootSources(o, { opened = new Set(), searched = new Set(), struc
 	// Containers: the shared seen-resource rows (they carry opened) and the blocks in view now, which a row may not hold yet.
 	const shared = Array.isArray(o.seenResources) ? o.seenResources.filter((row) => row?.kind === 'container' && (!row.dimension || row.dimension === dimension)) : [];
 	// A chest whose taking a stop cut short (partial) stays a source although its loot is rolled.
-	const openedShared = new Set(shared.filter((row) => row.opened === true).map(key).filter((cell) => !partial.has(cell)));
-	const rows = [...shared.filter((row) => row.opened !== true || partial.has(key(row))), ...[...(o.blocks ?? []), ...(o.nearbyContainers ?? [])].map((row) => ({ ...row, id: row.blockId }))]
-		.filter((row) => finite(row) && !openedShared.has(key(row)));
+	const rolled = new Set(shared.filter((row) => row.opened === true).map(key).filter((cell) => !partial.has(cell)));
+	const rows = [...shared, ...[...(o.blocks ?? []), ...(o.nearbyContainers ?? [])].map((row) => ({ ...row, id: row.blockId }))];
 	const chests = new Map();
 	for (const row of rows) {
 		if (!finite(row) || !CONTAINERS.test(row.id ?? row.blockId ?? '') || opened.has(key(row))) continue;
+		const inspect = rolled.has(key(row));
+		if (inspect && !canInspectRolledChest(o, row)) continue;
 		const home = owner(row);
 		if (home === null) continue;
-		chests.set(key(row), { kind: 'chest', x: row.x, y: row.y, z: row.z, distance: distance(row), tables: home.tables, structure: home.name });
+		chests.set(key(row), { kind: 'chest', x: row.x, y: row.y, z: row.z, distance: distance(row), tables: home.tables, structure: home.name,
+			...(inspect ? { inspectRolled: true, dimension, worldId: o.world?.worldId } : {}) });
 	}
 	const places = all.filter((row) => !searched.has(key(row)))
 		.map((row) => ({ kind: 'structure', name: row.name, x: row.x, y: row.y, z: row.z, distance: distance(row), tables: row.tables }));

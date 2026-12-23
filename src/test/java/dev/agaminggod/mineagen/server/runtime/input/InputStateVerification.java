@@ -602,7 +602,25 @@ public final class InputStateVerification {
 		driver.stop(AGENT, restartedAfterClear);
 		driver.discard(AGENT);
 		assertEquals(0L, driver.acceptedUses(AGENT), "cleanup clears accepted-use evidence before the next lease");
-		return 44;
+		RecordingUseAccess raised = RecordingUseAccess.item();
+		raised.usingItem = raised.heldShield = true;
+		raised.usedHand = InteractionHand.OFF_HAND;
+		driver.tick(AGENT, InteractionHand.OFF_HAND, raised, 101L);
+		assertEquals(0, raised.releaseCalls, "taking over an active offhand shield keeps its vanilla blocking age");
+		assertTrue(raised.itemHands.isEmpty(), "the handoff does not reuse the shield");
+		assertEquals(0L, driver.acceptedUses(AGENT), "inheriting a held shield is not a new click");
+		driver.stop(AGENT, raised);
+		assertEquals(1, raised.releaseCalls, "the new owner still releases the shield on stop");
+		raised.usingItem = true;
+		driver.start(AGENT, InteractionHand.MAIN_HAND, raised);
+		assertEquals(2, raised.releaseCalls, "a different hand cannot inherit the shield");
+		driver.stop(AGENT, raised);
+		raised.usingItem = true;
+		raised.heldShield = false;
+		driver.start(AGENT, InteractionHand.OFF_HAND, raised);
+		assertEquals(3, raised.releaseCalls, "an unrelated use in the same hand still ends");
+		driver.stop(AGENT, raised);
+		return 50;
 	}
 
 	private static int verifyBoundedMotor() {
@@ -741,6 +759,7 @@ public final class InputStateVerification {
 		private final List<InteractionHand> swingHands = new ArrayList<>();
 		private final List<String> events = new ArrayList<>();
 		private boolean usingItem;
+		private boolean heldShield;
 		private InteractionHand usedHand = InteractionHand.MAIN_HAND;
 		private int releaseCalls;
 		private int remainingTargetFailures;
@@ -788,6 +807,11 @@ public final class InputStateVerification {
 		@Override
 		public InteractionHand usedHand() {
 			return usedHand;
+		}
+
+		@Override
+		public boolean usingHeldShield() {
+			return heldShield;
 		}
 
 		@Override

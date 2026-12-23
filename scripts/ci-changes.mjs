@@ -1,5 +1,6 @@
 #!/usr/bin/env node
-// Classifies changed files for CI so unchanged layers skip redundant jobs without dropping coverage.
+// Only product builds and full suites are path-scoped. Architecture and default-target
+// Java core verification run on every selected revision independently of this classifier.
 // Fails open (runs everything) on empty/unreadable diffs, unknown events, or unrecognized paths.
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, readFileSync } from 'node:fs';
@@ -76,8 +77,11 @@ const WORKFLOW_FULL_FILES = new Set([
 	'.github/workflows/reliability.yml',
 	'.github/workflows/release.yml',
 	'scripts/ci-changes.mjs',
+	'scripts/ci-architecture-revisions.mjs',
+	'scripts/check-architecture.mjs',
 	'scripts/gradle-cache-key.mjs',
 	'scripts/tests/ci-changes.test.mjs',
+	'scripts/tests/ci-architecture-revisions.test.mjs',
 	'scripts/tests/public-export.test.mjs',
 ]);
 
@@ -129,13 +133,13 @@ const STRATEGY_GUIDE =
 	'coordinator/config/minecraft-agent/.codex/skills/minecraft-control/references/strategy-guide.md';
 
 export function classifyChanges(files, { event = 'push', draft = false } = {}) {
-	const isPr = event === 'pull_request';
+	const isPr = event === 'pull_request' || event === 'merge_group';
+	if (event === 'merge_group') draft = false;
 	const isPush = event === 'push';
 
 	const fullResult = (reason) => ({
 		code: true,
 		run_node_tests: true,
-		run_java_core: isPr && draft,
 		run_java_targets: !(isPr && draft),
 		mc_matrix: JSON.stringify(ALL_TARGETS),
 		run_python_script_tests: true,
@@ -154,7 +158,6 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 		return {
 			code: false,
 			run_node_tests: false,
-			run_java_core: false,
 			run_java_targets: false,
 			// Keep mc_matrix non-empty so Actions matrix validation never rejects a skipped job.
 			mc_matrix: JSON.stringify(['26.3']),
@@ -168,7 +171,6 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 
 	let javaAll = false;
 	let java263 = false;
-	let javaCore = false;
 	let coordRuntime = false;
 	let coordFiles = false;
 	let coordWinSensitive = false;
@@ -188,7 +190,6 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 		if (file === STRATEGY_GUIDE) {
 			javaAll = true;
 			java263 = true;
-			javaCore = true;
 			coordRuntime = true;
 			coordFiles = true;
 			nodeTests = true;
@@ -209,7 +210,6 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 		) {
 			javaAll = true;
 			java263 = true;
-			javaCore = true;
 			pythonScriptTests = true;
 			// coordinator/test inspects Java sources, Switches.java, wire schemas, and gradle.properties.
 			nodeTests = true;
@@ -226,7 +226,6 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 			continue;
 		}
 		if (JAVA_VERIFICATION_EXTERNAL_FILES.has(file)) {
-			javaCore = true;
 			java263 = true;
 			nodeTests = true;
 			coordFiles = true;
@@ -254,7 +253,6 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 		if (isCoordinatorRuntimeFile(file)) {
 			coordRuntime = true;
 			coordFiles = true;
-			javaCore = true;
 			nodeTests = true;
 			if (PACKAGING_SENSITIVE_COORD.has(file)) {
 				packaging = true;
@@ -308,9 +306,6 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 	const runJavaTargets = isPr && draft
 		? false
 		: (javaAll || java263 || (!isPr && coordRuntime));
-	const runJavaCore = isPr && draft
-		? (javaCore || java263 || javaAll || coordRuntime)
-		: (!runJavaTargets && (javaCore || coordRuntime));
 	const targets = javaAll ? ALL_TARGETS : ['26.3'];
 
 	const winCoord = isPr ? coordWinSensitive : coordFiles;
@@ -328,7 +323,6 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 	return {
 		code: true,
 		run_node_tests: nodeTests,
-		run_java_core: runJavaCore,
 		run_java_targets: runJavaTargets,
 		mc_matrix: JSON.stringify(targets),
 		run_python_script_tests: pythonScriptTests,
@@ -367,7 +361,7 @@ export function detectChangedFiles({ event, base, cwd = process.cwd() } = {}) {
 			}
 			return null;
 		}
-		if (event === 'push') {
+		if (event === 'push' || event === 'merge_group') {
 			// Never fall back to HEAD^1 when the pre-push base SHA is missing from a shallow checkout
 			// (multi-commit push or force-push) or all-zeros (new branch): fail open instead.
 			if (!base || ZERO_SHA.test(base) || !commitExists(base, cwd)) return null;

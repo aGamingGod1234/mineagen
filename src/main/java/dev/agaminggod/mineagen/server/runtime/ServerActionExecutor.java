@@ -50,6 +50,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Consumer;
+import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -239,7 +240,8 @@ public final class ServerActionExecutor {
 			return;
 		}
 		pendingRespawns.put(request.agentId(), new PendingRespawn(
-				request, null, new ElapsedTimeAccumulator(GameClock.nowMs()), coordinatorGeneration
+				request, null, new ElapsedTimeAccumulator(GameClock.nowMs()), coordinatorGeneration,
+				System.currentTimeMillis(), 0L, 0L
 		));
 	}
 
@@ -250,9 +252,12 @@ public final class ServerActionExecutor {
 				pendingRespawns.remove(agentId, pending);
 				return;
 			}
+			long startedAt = System.currentTimeMillis();
+			long startedTick = currentServerTick();
 			AgentManager.VanillaRespawnAttempt attempt = manager.requestVerifiedRespawn(agentId);
 			pendingRespawns.replace(agentId, pending, new PendingRespawn(
-					pending.request(), attempt, pending.elapsedTime(), pending.coordinatorGeneration()));
+					pending.request(), attempt, pending.elapsedTime(), pending.coordinatorGeneration(),
+					pending.acceptedAtEpochMs(), startedAt, startedTick));
 			AgentChatReporter.acting(manager, attempt.deadRecord(), pending.request());
 		} catch (RuntimeException exception) {
 			pendingRespawns.remove(agentId, pending);
@@ -377,7 +382,7 @@ public final class ServerActionExecutor {
 				if (pending != null) finish(action, pending.pending());
 			}
 			if (actions.isEmpty()) return;
-			long serverTick = manager.server() == null ? 0L : manager.server().getTickCount();
+			long serverTick = currentServerTick();
 			int start = roundRobinStart(pathfindingRoundRobinCursor, actions.size());
 			pathfindingRoundRobinCursor++;
 			for (int offset = 0; offset < actions.size(); offset++) {
@@ -532,9 +537,7 @@ public final class ServerActionExecutor {
 			if (state == AgentManager.VerifiedRespawnState.PENDING) return;
 			pendingRespawns.remove(pending.request().agentId(), pending);
 			if (state == AgentManager.VerifiedRespawnState.SUCCEEDED) {
-				quarantinedAgents.remove(pending.request().agentId());
-				emit(pending.request(), ServerActionState.SUCCEEDED, "VANILLA_RESPAWNED",
-						"Respawned at the vanilla target", pending.elapsedTime().advance(now), true, true);
+				completeRespawn(pending, pending.elapsedTime().advance(now));
 			} else {
 				emit(pending.request(), ServerActionState.FAILED, "RESPAWN_REJECTED",
 						"The server-owned respawn did not complete", pending.elapsedTime().advance(now), false, false);
@@ -546,6 +549,21 @@ public final class ServerActionExecutor {
 			String reason = exception instanceof AgentDomainException domain ? domain.code() : "RESPAWN_REJECTED";
 			emit(pending.request(), ServerActionState.FAILED, reason, safeMessage(exception), pending.elapsedTime().advance(now), false, false);
 		}
+	}
+
+	private long currentServerTick() {
+		return manager.server() == null ? 0L : manager.server().getTickCount();
+	}
+
+	// Respawn bypasses ActiveAction. Both a normal tick and a cancellation that
+	// finds the new body already committed must publish the same timing evidence.
+	private void completeRespawn(PendingRespawn pending, long elapsedMs) {
+		ServerActionRequest request = pending.request();
+		quarantinedAgents.remove(request.agentId());
+		ActionTimelines.remember(request.agentId(), request.actionId(), new ActionTimelines.Timeline(
+				pending.acceptedAtEpochMs(), pending.startedAtEpochMs(), pending.startedTick(), currentServerTick()));
+		emit(request, ServerActionState.SUCCEEDED, "VANILLA_RESPAWNED",
+				"Respawned at the vanilla target", elapsedMs, true, true);
 	}
 
 	private static boolean isCoordinatorDisconnected(RuntimeException exception) {
@@ -598,15 +616,11 @@ public final class ServerActionExecutor {
 			if (outcome == ServerActionState.CANCELLED) {
 				emit(respawn.request(), ServerActionState.CANCELLED, "ACTION_CANCELLED",
 						reason == null ? "Action cancelled" : reason, elapsedMs, false, false);
+			} else if (outcome == ServerActionState.SUCCEEDED) {
+				completeRespawn(respawn, elapsedMs);
 			} else {
-				if (outcome == ServerActionState.SUCCEEDED) {
-					quarantinedAgents.remove(agentId);
-					emit(respawn.request(), ServerActionState.SUCCEEDED, "VANILLA_RESPAWNED",
-							"Respawned at the vanilla target", elapsedMs, true, true);
-				} else {
-					emit(respawn.request(), ServerActionState.FAILED, "RESPAWN_REJECTED",
-							"The server-owned respawn did not complete", elapsedMs, false, false);
-				}
+				emit(respawn.request(), ServerActionState.FAILED, "RESPAWN_REJECTED",
+						"The server-owned respawn did not complete", elapsedMs, false, false);
 			}
 			return true;
 		}
@@ -972,7 +986,7 @@ public final class ServerActionExecutor {
 				}
 				String unseen = acceptLava && !floor ? null : unseenDropUnderFeet(player, position);
 				if (unseen != null && acceptLava && unseen.contains("ends in lava")) throw new AgentDomainException("UNSEEN_BELOW", unseen + FLOOR_LAVA_ADVICE);
-				if (unseen != null && !acceptLava) throw new AgentDomainException("UNSEEN_BELOW", unseen + " Not swung; acceptLavaRisk:true breaks it anyway");
+				if (unseen != null && !acceptLava) throw new AgentDomainException("UNSEEN_BELOW", unseen + " Not swung. Stand on another block and mine from the side.");
 				String wasted = wastedOre(player, position);
 				if (wasted != null) throw new AgentDomainException("NO_TOOL", wasted);
 				ActiveAction action = ActiveAction.breakBlock(
@@ -1060,9 +1074,8 @@ public final class ServerActionExecutor {
 								: new ServerItemPickupController(player, item, GameClock.nowMs())).keepsKnockbackMargin()
 								.makingRoom(KillDropCollector.junkRoom() ? protection::mayDropItem : null, KillDropCollector.kept(arguments)));
 			}
-			case DROP_ITEM -> ActiveAction.immediate(request, player, () -> requireResult(
-					advancedInteractions.drop(player, integer(arguments, "slot"), integer(arguments, "count"))
-			));
+			case DROP_ITEM -> ActiveAction.immediateResult(request, player, () ->
+					advancedInteractions.drop(player, integer(arguments, "slot"), integer(arguments, "count")));
 			case TRANSFER_CONTAINER, CRAFT_INVENTORY, CRAFT_TABLE, FURNACE_TRANSACTION,
 					EQUIP_ITEM, SELECT_TOOL, BLOCK_WITH_SHIELD, USE_RANGED,
 					MENU_TRANSFER, MENU_BUTTON, ANVIL_RENAME, MENU_CLICK, MENU_CLOSE, BEACON_EFFECTS -> {
@@ -1344,7 +1357,10 @@ public final class ServerActionExecutor {
 			ServerActionRequest request,
 			AgentManager.VanillaRespawnAttempt attempt,
 			ElapsedTimeAccumulator elapsedTime,
-			long coordinatorGeneration
+			long coordinatorGeneration,
+			long acceptedAtEpochMs,
+			long startedAtEpochMs,
+			long startedTick
 	) { }
 
 	private void attack(ServerPlayer player, String targetId) {
@@ -1926,6 +1942,7 @@ public final class ServerActionExecutor {
 			}
 			public Vec3 aim(ServerPlayer body, BlockPos at, Direction face, String itemId) { return shelterEnvironment(parent, itemId).aim(body, at, face); }
 			public String place(ServerPlayer body, BlockPos at, Direction face, String itemId) { return shelterEnvironment(parent, itemId).place(body, at, face); }
+			public boolean mayDouse(ServerPlayer body, BlockPos at) { return protection.mayModifyBlock(body, body.level(), at); }
 		};
 	}
 
@@ -2768,26 +2785,26 @@ public final class ServerActionExecutor {
 	}
 
 	/**
-	 * Where water evaporates (no water clutch), breaking the only block the body stands on may drop it onto unseen lava.
-	 * Null when another block carries the body, water would not evaporate, or a safe landing is seen.
+	 * A break does not place water to catch a fall. Check the landing under the only support in every dimension.
+	 * Null when another block carries the body or a survivable landing is known.
 	 */
 	static String unseenDropUnderFeet(ServerPlayer player, BlockPos target) {
-		if (!player.onGround() || target.getY() != net.minecraft.util.Mth.floor(player.getY() + 1.0E-4D) - 1) return null;
-		net.minecraft.world.phys.AABB box = player.getBoundingBox();
-		boolean under = false;
-		for (int x = net.minecraft.util.Mth.floor(box.minX + 1.0E-7D); x <= net.minecraft.util.Mth.floor(box.maxX - 1.0E-7D); x++) {
-			for (int z = net.minecraft.util.Mth.floor(box.minZ + 1.0E-7D); z <= net.minecraft.util.Mth.floor(box.maxZ - 1.0E-7D); z++) {
-				BlockPos support = new BlockPos(x, target.getY(), z);
-				if (support.equals(target)) { under = true; continue; }
-				if (!player.level().getBlockState(support).getCollisionShape(player.level(), support).isEmpty()) return null;
+		if (!player.onGround() || !underFeet(player, target)) return null;
+		var box = player.getBoundingBox();
+		int top = net.minecraft.util.Mth.floor(box.minY - FOOT_EPSILON);
+		// A fence may carry the feet from the row below a slab. A nearby shape only helps if it actually touches them.
+		for (int x = net.minecraft.util.Mth.floor(box.minX + FOOT_EPSILON); x <= net.minecraft.util.Mth.floor(box.maxX - FOOT_EPSILON); x++) {
+			for (int z = net.minecraft.util.Mth.floor(box.minZ + FOOT_EPSILON); z <= net.minecraft.util.Mth.floor(box.maxZ - FOOT_EPSILON); z++) {
+				for (int y = top; y >= top - 1; y--) {
+					BlockPos support = new BlockPos(x, y, z);
+					if (!support.equals(target) && underFeet(player, support)) return null;
+				}
 			}
 		}
-		if (!under) return null;
-		if (!player.level().environmentAttributes().getValue(net.minecraft.world.attribute.EnvironmentAttributes.WATER_EVAPORATES, target)) return null;
-		dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.Fall drop = dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.dropThroughFloor(player);
+		var drop = dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.dropThroughFloor(player, target);
 		if (drop == null) return null;
-		if (drop.unknown()) return "It is the block you stand on and the bottom of the drop under it is not seen; water evaporates here, so the drop may end in lava.";
-		return "It is the block you stand on and the drop under it ends in " + drop.below() + " " + (drop.drop() + 1) + " block(s) down"
+		if (drop.unknown()) return "It is the block you stand on and the bottom of the drop under it is not seen.";
+		return "It is the block you stand on and the drop under it ends in " + drop.below() + " " + drop.drop() + " block(s) down"
 				+ ("drop".equals(drop.below()) ? ", a fall that kills at your health." : ".");
 	}
 
@@ -2795,12 +2812,22 @@ public final class ServerActionExecutor {
 	static final String FLOOR_LAVA_ADVICE = " It is the block you stand on, so acceptLavaRisk does not apply: not swung. Dig the block"
 			+ " beside you first and look into the hole, or stand on a block you place.";
 
-	/** Whether {@code target} is a block the body stands on (its feet's floor row, under its box). */
+	private static final double FOOT_EPSILON = 1.0E-7D;
+
+	/** Only a collision surface at the sole can support the body. No terrain below the contact area is inspected. */
 	static boolean underFeet(ServerPlayer player, BlockPos target) {
-		if (target.getY() != net.minecraft.util.Mth.floor(player.getY() + 1.0E-4D) - 1) return false;
-		net.minecraft.world.phys.AABB box = player.getBoundingBox();
-		return target.getX() >= net.minecraft.util.Mth.floor(box.minX + 1.0E-7D) && target.getX() <= net.minecraft.util.Mth.floor(box.maxX - 1.0E-7D)
-				&& target.getZ() >= net.minecraft.util.Mth.floor(box.minZ + 1.0E-7D) && target.getZ() <= net.minecraft.util.Mth.floor(box.maxZ - 1.0E-7D);
+		var box = player.getBoundingBox();
+		int x = target.getX(), y = target.getY(), z = target.getZ();
+		if (x + 1 <= box.minX + FOOT_EPSILON || x >= box.maxX - FOOT_EPSILON
+				|| z + 1 <= box.minZ + FOOT_EPSILON || z >= box.maxZ - FOOT_EPSILON
+				|| y >= box.minY - FOOT_EPSILON || y + 1.5D < box.minY - FOOT_EPSILON) return false;
+		VoxelShape shape = player.level().getBlockState(target).getCollisionShape(player.level(), target, CollisionContext.of(player));
+		for (var part : shape.toAabbs()) {
+			if (Math.abs(y + part.maxY - box.minY) <= FOOT_EPSILON
+					&& x + part.maxX > box.minX + FOOT_EPSILON && x + part.minX < box.maxX - FOOT_EPSILON
+					&& z + part.maxZ > box.minZ + FOOT_EPSILON && z + part.minZ < box.maxZ - FOOT_EPSILON) return true;
+		}
+		return false;
 	}
 
 	/** How close to a block heard lava must be for a break to be refused as letting it flow in. */
@@ -3238,7 +3265,7 @@ public final class ServerActionExecutor {
 		private long brinkSince = -1L;
 		private final net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> startingDimension;
 		private final long timeoutMs;
-		private final Runnable immediate;
+		private final Supplier<String> immediate;
 		private final BlockPos block;
 		private final ActionProgressEmissionPolicy progressEmission =
 				new ActionProgressEmissionPolicy(PROGRESS_EMISSION_DELTA, PROGRESS_HEARTBEAT_MS);
@@ -3360,7 +3387,7 @@ public final class ServerActionExecutor {
 				ServerPlayer player,
 				Mode mode,
 				long timeoutMs,
-				Runnable immediate,
+				Supplier<String> immediate,
 				BlockPos block
 		) {
 			this.request = request;
@@ -3374,13 +3401,28 @@ public final class ServerActionExecutor {
 		}
 
 		static ActiveAction immediate(ServerActionRequest request, ServerPlayer player, Runnable operation) {
-			return new ActiveAction(request, player, Mode.IMMEDIATE, DEFAULT_TIMEOUT_MS, operation, null);
+			return new ActiveAction(request, player, Mode.IMMEDIATE, DEFAULT_TIMEOUT_MS, completion(operation), null);
+		}
+
+		static ActiveAction immediateResult(ServerActionRequest request, ServerPlayer player, Supplier<AdvancedInteractionService.Result> operation) {
+			return new ActiveAction(request, player, Mode.IMMEDIATE, DEFAULT_TIMEOUT_MS, () -> {
+				var result = operation.get();
+				requireResult(result);
+				return result.message();
+			}, null);
+		}
+
+		private static Supplier<String> completion(Runnable operation) {
+			return () -> {
+				operation.run();
+				return "Action completed";
+			};
 		}
 
 		/** A one-tick vanilla interaction that waits for the view to turn onto {@code aimTarget} and settle first. */
 		static ActiveAction aimed(ServerActionRequest request, ServerPlayer player, java.util.function.Supplier<Vec3> aimTarget,
 				Runnable operation) {
-			ActiveAction action = new ActiveAction(request, player, Mode.AIMED, DEFAULT_TIMEOUT_MS, operation, null);
+			ActiveAction action = new ActiveAction(request, player, Mode.AIMED, DEFAULT_TIMEOUT_MS, completion(operation), null);
 			action.immediateAimTarget = Objects.requireNonNull(aimTarget, "aimTarget must not be null");
 			return action;
 		}
@@ -3562,7 +3604,10 @@ public final class ServerActionExecutor {
 				switch (mode) {
 					case IMMEDIATE -> {
 						physicalAttempted = true;
-						immediate.run();
+						String message = immediate.get();
+						if (request.type() == ActionType.ATTACK) return result(ServerActionState.SUCCEEDED,
+								"ATTACK_APPLIED", "Vanilla attack applied to the requested target; damage or death is not confirmed", now);
+						return result(ServerActionState.SUCCEEDED, "ACTION_COMPLETED", message, now);
 					}
 					case CONTROL -> {
 						physicalAttempted = true;
@@ -3587,11 +3632,6 @@ public final class ServerActionExecutor {
 					}
 					case TRANSACTION -> {
 					}
-				}
-				if (mode == Mode.IMMEDIATE) {
-					if (request.type() == ActionType.ATTACK) return result(ServerActionState.SUCCEEDED,
-							"ATTACK_APPLIED", "Vanilla attack applied to the requested target; damage or death is not confirmed", now);
-					return result(ServerActionState.SUCCEEDED, "ACTION_COMPLETED", "Action completed", now);
 				}
 			}
 
@@ -3881,10 +3921,10 @@ public final class ServerActionExecutor {
 				if (aim == AimGate.State.READY) {
 					physicalAttempted = true;
 					releaseInput();
-					immediate.run();
+					String message = immediate.get();
 					if (request.type() == ActionType.ATTACK) return result(ServerActionState.SUCCEEDED,
 							"ATTACK_APPLIED", "Vanilla attack applied to the requested target; damage or death is not confirmed", now);
-					return result(ServerActionState.SUCCEEDED, "ACTION_COMPLETED", "Action completed", now);
+					return result(ServerActionState.SUCCEEDED, "ACTION_COMPLETED", message, now);
 				}
 			} else if (mode == Mode.WAIT && elapsed >= timeoutMs) {
 				return result(ServerActionState.SUCCEEDED, "ACTION_COMPLETED", "Action completed", now);

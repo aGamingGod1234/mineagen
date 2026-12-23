@@ -174,3 +174,68 @@ test('with nothing new in reach it looks round once from the spot before handing
 	assert.equal(b.calls.length, 0);
 	assert.ok(looks >= 1);
 });
+
+function fork(heard, yaw = 0) {
+	const observation = sample();
+	observation.blocks = [
+		{ ...observation.blocks[0], z: 131 },
+		{ ...observation.blocks[0], x: 15, z: 119 },
+	];
+	observation.player.heard = heard;
+	observation.player.yaw = yaw;
+	return observation;
+}
+const sound = { sound: 'entity.blaze.ambient', direction: 'left', elevation: 'level', distance: 12, secondsAgo: 1 };
+
+for (const [direction, yaw] of [['left', 0], ['front', -90], ['right', 180], ['back', 90], ['front_left', -45]]) {
+	test('a blaze heard to the ' + direction + ' at yaw ' + yaw + ' favors the matching visible walkway', async () => {
+		const observation = fork([{ ...sound, direction }], yaw);
+		const b = body({ observation, discover: true });
+		await searchFor(target, b, options);
+		assert.deepEqual([b.calls[0].args.x, b.calls[0].args.z], [15.5, 119.5]);
+		assert.equal(b.calls[0].args.build, false);
+		assert.equal(b.calls[0].args.fightThrough, undefined);
+	});
+}
+
+for (const [name, change] of [
+	['old sound', { secondsAgo: 6 }], ['unrelated sound', { sound: 'block.fire.ambient' }],
+	['death sound', { sound: 'entity.blaze.death' }], ['no bearing', { direction: 'here' }],
+	['invalid bearing', { direction: 'constructor' }], ['no range', { distance: undefined }],
+]) {
+	test(name + ' gives no spawner direction', async () => {
+		const b = body({ observation: fork([{ ...sound, ...change }]), discover: true });
+		await searchFor(target, b, options);
+		assert.deepEqual([b.calls[0].args.x, b.calls[0].args.z], [5.5, 131.5]);
+	});
+}
+
+test('dead, hidden and remembered entities cannot supply a sighted blaze position', async () => {
+	for (const row of [{ alive: false }, { visible: false }, { perceivedBy: 'sound' }, { remembered: true }, { stale: true }]) {
+		const observation = fork([]);
+		observation.entities = [{ type: 'minecraft:blaze', x: 18, y: 66, z: 119, ...row }];
+		const b = body({ observation, discover: true });
+		await searchFor(target, b, options);
+		assert.deepEqual([b.calls[0].args.x, b.calls[0].args.z], [5.5, 131.5], JSON.stringify(row));
+	}
+});
+
+test('direct sight overrides a sound, and the wither guard overrides both', async () => {
+	for (const wither of [false, true]) {
+		const observation = fork([sound]);
+		observation.entities = wither
+			? [{ type: 'minecraft:wither_skeleton', x: 20.5, y: 65, z: 119.5 }]
+			: [{ type: 'minecraft:blaze', x: 5, y: 68, z: 135, perceivedBy: 'sight' }];
+		const b = body({ observation, discover: true });
+		await searchFor(target, b, options);
+		assert.deepEqual([b.calls[0].args.x, b.calls[0].args.z], [5.5, 131.5]);
+	}
+});
+
+test('a blaze sound without a visible walking surface cannot start a trip', async () => {
+	const observation = fork([sound]);
+	for (const block of observation.blocks) block.placeableFaces = ['down'];
+	const b = body({ observation });
+	await searchFor(target, b, options);
+	assert.equal(b.calls.length, 0);
+});

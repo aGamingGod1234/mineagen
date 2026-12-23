@@ -237,6 +237,19 @@ final class DurableActionJournal implements AutoCloseable {
 		return true;
 	}
 
+	/** Removal must not erase an action whose acknowledgement has not been forced yet. */
+	synchronized boolean hasPendingReceipts(AgentId agentId) {
+		Set<ActionKey> keys = keysByAgent.get(agentId);
+		if (keys != null && !acknowledgedKeys.containsAll(keys)) return true;
+		if (stagedOverrides != null) {
+			for (var change : stagedOverrides.entrySet()) {
+				if (change.getKey().agentId().equals(agentId) && change.getValue() instanceof Entry entry
+						&& entry.phase() != Phase.ACKNOWLEDGED) return true;
+			}
+		}
+		return false;
+	}
+
 	/** No durable or replay state changes yet. */
 	synchronized boolean queueAcknowledgement(AgentId agentId, long goalRevision, String actionId) {
 		ActionKey key = new ActionKey(agentId, goalRevision, actionId);

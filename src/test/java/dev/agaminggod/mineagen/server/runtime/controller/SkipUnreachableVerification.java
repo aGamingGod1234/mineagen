@@ -630,6 +630,7 @@ public final class SkipUnreachableVerification {
 		@Override public Level level() { return fixtureLevel; }
 		@Override public boolean isAlive() { return !dead; }
 		@Override public float getHealth() { return dead ? 0.0F : 40.0F; }
+		@Override public boolean isSilent() { return false; }
 		@Override public boolean isInvisibleTo(Player observer) { return false; }
 		@Override public LivingEntity getTarget() { return dead ? null : fixtureTarget; }
 	}

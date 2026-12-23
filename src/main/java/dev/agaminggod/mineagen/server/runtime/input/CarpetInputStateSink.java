@@ -196,7 +196,10 @@ public final class CarpetInputStateSink implements InputStateSink {
 	public void revoke(AgentId agentId) {
 		manager.records().stream().filter(record -> record.agentId().equals(agentId)).findFirst()
 				.flatMap(record -> manager.findAgentPlayer(agentId))
-				.ifPresent(dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard::inputChanged);
+				.ifPresent(player -> {
+					AgentInputRuntime.revokeShield(player);
+					dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.inputChanged(player);
+				});
 	}
 
 	@Override
@@ -210,7 +213,9 @@ public final class CarpetInputStateSink implements InputStateSink {
 		} else {
 			OfflineAgentPlayers.actions(player).stopAll();
 			player.setLastClientInput(Input.EMPTY);
-			useDriver.stop(agentId, new MinecraftPlayerUseAccess(player));
+			// A defense ending its lease gives an uninterrupted shield back to its explicit owner.
+			// A lifecycle clear has already revoked that owner, even if the last lease ended earlier.
+			if (!AgentInputRuntime.shieldHeld(player)) useDriver.stop(agentId, new MinecraftPlayerUseAccess(player));
 			useDriver.discard(agentId);
 		}
 	}
@@ -231,6 +236,12 @@ public final class CarpetInputStateSink implements InputStateSink {
 		@Override
 		public InteractionHand usedHand() {
 			return player.getUsedItemHand();
+		}
+
+		@Override
+		public boolean usingHeldShield() {
+			return player.getUseItem().is(net.minecraft.world.item.Items.SHIELD)
+					&& player.getUseItem() == player.getItemInHand(player.getUsedItemHand());
 		}
 
 		@Override

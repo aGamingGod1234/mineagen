@@ -165,8 +165,8 @@ const READS = [
 	['end.highDescent', 'coordinator/src/dragon-fight-facts.mjs', "getSwitch('end.highDescent', environment)"],
 	['stock.foodFloor', 'coordinator/src/skill-fits.mjs', "getSwitch('stock.foodFloor', environment)"],
 	['stock.foodFloor', 'coordinator/src/obtain-runner.mjs', "getSwitch('stock.foodFloor').value"],
-	['stock.portalGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.portalGate').value"],
-	['stock.descentGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentGate').value"],
+	['stock.portalGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.portalGate', this.#environment).value"],
+	['stock.descentGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentGate', this.#environment).value"],
 	['stock.descentDayOnly', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentDayOnly').value"],
 	['end.bucketHotbar', 'coordinator/src/system1/habits.mjs', "getSwitch('end.bucketHotbar').value"],
 	['end.crystalGone', 'coordinator/src/dragon-fight-facts.mjs', "getSwitch('end.crystalGone', environment)"],
@@ -205,6 +205,7 @@ const READS = [
 	['kit.rekit', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.rekit', environment)"],
 	['kit.ironTripArmour', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.ironTripArmour', environment)"],
 	['kit.tripOverrule', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.tripOverrule', environment)"],
+	['portal.readyCrossing', 'coordinator/src/portal-readiness.mjs', "getSwitch('portal.readyCrossing', environment)"],
 	['portal.door', 'coordinator/src/skill-fits.mjs', "getSwitch('portal.door', environment)"],
 	['prep.rulesOff', 'coordinator/src/minecraft-agent-workspace.mjs', "getSwitch('prep.rulesOff', environment)"],
 	['reflex.unarmouredFloor', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.unarmouredFloor')"],
@@ -226,6 +227,7 @@ const READS = [
 	['reflex.lavaCutStep', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.lavaCutStep")'],
 	['body.junkRoom', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/KillDropCollector.java', 'Switches.get("body.junkRoom")'],
 	['orders.clockFollowsGame', 'coordinator/src/dynamic-main.mjs', "getSwitch('orders.clockFollowsGame', coordinatorEnvironment)"],
+	['orders.concurrentPlan', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.concurrentPlan', this.#environment)"],
 	['orders.newerTakesOver', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.newerTakesOver')"],
 	['reflex.respawnRearm', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('reflex.respawnRearm')"],
 	['reflex.airLastBreath', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.airLastBreath')"],
@@ -235,6 +237,7 @@ const READS = [
 	['find.unseenHeading', 'coordinator/src/find-eyes.mjs', "getSwitch('find.unseenHeading', environment)"],
 	['wake.respawnLead', 'coordinator/src/observation-facts.mjs', "getSwitch('wake.respawnLead', process.env)"],
 	['codex.longExecYield', 'coordinator/src/dynamic-main.mjs', "getSwitch('codex.longExecYield', coordinatorEnvironment)"],
+	['orders.recovery', 'coordinator/src/dynamic-main.mjs', "getSwitch('orders.recovery', environment)"],
 	['orders.ledger', 'coordinator/src/order-ledger.mjs', "getSwitch('orders.ledger').value"],
 	['skills.backgroundJobs', 'coordinator/src/skill-jobs.mjs', "getSwitch('skills.backgroundJobs').value"],
 	['skills.modelOwnsJobStops', 'coordinator/src/skill-jobs.mjs', "getSwitch('skills.modelOwnsJobStops').value"],
@@ -589,5 +592,20 @@ test('the Java Switches mirror resolves and describes the same values as the coo
 		});
 	} finally {
 		rmSync(work, { recursive: true, force: true });
+	}
+});
+
+test('normal play enables feedback, planning and portal readiness with independent rollback', () => {
+	const settings = {
+		'orders.recovery': 'MINEAGEN_ORDERS_RECOVERY',
+		'orders.concurrentPlan': 'MINEAGEN_CONCURRENT_PLAN',
+		'portal.readyCrossing': 'MINEAGEN_READY_CROSSING',
+	};
+	const defaults = resolveSwitches({});
+	for (const [name, variable] of Object.entries(settings)) {
+		assert.deepEqual(defaults.get(name), { value: true, source: 'default' });
+		const restored = resolveSwitches({ [variable]: 'off' });
+		assert.deepEqual(restored.get(name), { value: false, source: 'env' });
+		for (const other of Object.keys(settings)) if (other !== name) assert.deepEqual(restored.get(other), defaults.get(other));
 	}
 });

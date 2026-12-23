@@ -1,32 +1,112 @@
 name: Coordinator
 
-# Coordinator (Linux) is the check main requires, so it runs on every pull request with no path filter: a workflow
-# skipped by a path filter leaves a required check waiting forever. Drafts publish under Coordinator (Linux, draft) so
-# a cheap draft pass on the same commit can never satisfy the required check when marked ready.
-#
-# The privacy gate runs first, then scripts/ci-changes.mjs selects only the layers affected by the diff (failing open
-# to all checks on empty/unreadable diffs or workflow edits). Ready pull requests and main pushes run the Linux
-# Minecraft builds directly (whose check task already runs verifyCore), avoiding a duplicate java-core run.
+# Every branch and tag push gets architecture checks, even for docs. Only main pushes,
+# pull requests and merge groups run the privacy gate and affected product jobs.
+# Only ready PRs and the merge queue may publish the required Coordinator (Linux) name.
 on:
   pull_request:
-    types: [opened, synchronize, reopened, ready_for_review]
+    # Retargeting a PR to a different base is an edit that changes the proposed merge.
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft, edited]
+  merge_group:
+    types: [checks_requested]
   push:
-    branches: [main]
-    # docs/distribution/ ships inside the Windows release ZIP and must stay checked.
-    paths: ['**', '!docs/**', '!evals/**', '!ops/**', '!README.md', 'docs/distribution/**']
 
 permissions:
   contents: read
 
-# Include the draft state so an out-of-order draft event cannot cancel a ready run; main pushes always finish.
+# Never coalesce two pushes, even when two refs point to the same revision. A draft
+# can't cancel a ready check, and a merge queue run can't cancel either.
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.sha }}-${{ github.event.pull_request.draft }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}-${{ github.event.pull_request.draft }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  revisions:
+    name: Select architecture revisions
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      commits: ${{ steps.select.outputs.commits }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - id: select
+        run: node scripts/ci-architecture-revisions.mjs
+
+  architecture:
+    name: Architecture (${{ matrix.revision }})
+    needs: revisions
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        revision: ${{ fromJSON(needs.revisions.outputs.commits) }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          ref: ${{ matrix.revision }}
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          package-manager-cache: false
+      - name: Install locked coordinator dependencies
+        working-directory: coordinator
+        run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund
+      - name: Verify the architecture checks and revision selection
+        run: node --test scripts/architecture/index.test.mjs scripts/tests/architecture-*.test.mjs scripts/tests/ci-architecture-revisions.test.mjs
+      - name: Check the selected revision
+        env:
+          REVISION: ${{ matrix.revision }}
+        run: |
+          set -eo pipefail
+          test "$(git rev-parse HEAD)" = "$REVISION"
+          node scripts/check-architecture.mjs | tee "$RUNNER_TEMP/architecture.log"
+          test "$(tail -n 1 "$RUNNER_TEMP/architecture.log")" = 'PASS: architecture checks'
+      - name: Compute Gradle cache key
+        id: cache-key
+        run: echo "hash=$(node scripts/gradle-cache-key.mjs 26.3)" >> "$GITHUB_OUTPUT"
+      # Reuse the default-target cache saved by java-targets on main instead of keeping a duplicate core cache.
+      - name: Restore the Gradle cache
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-mc26.3-${{ steps.cache-key.outputs.hash }}
+          restore-keys: gradle-${{ runner.os }}-mc26.3-
+      - name: Fetch third-party mod JARs
+        run: ./scripts/fetch-libs.sh
+      # A skipped JavaExec task can exit zero. Check each suite after it returns.
+      - name: Verify core gameplay, voice and JAR packaging on Minecraft 26.3
+        run: |
+          set -eo pipefail
+          ./gradlew verifyCore --rerun :voice-addon:verifyVoiceAddon --rerun jar :voice-addon:jar --no-daemon --console=plain -x sourcesJar | tee "$RUNNER_TEMP/core.log"
+          node scripts/architecture/java-results.mjs "$RUNNER_TEMP/core.log" | tee "$RUNNER_TEMP/java-results.log"
+          test "$(tail -n 1 "$RUNNER_TEMP/java-results.log")" = 'PASS: Java architecture checks'
+          grep -Eq '^PASS: [1-9][0-9]* voice-addon assertions$' "$RUNNER_TEMP/core.log"
+      - name: Check safe gathering, ore visibility and respawn through the live Survival coordinator
+        timeout-minutes: 8
+        run: |
+          set -eo pipefail
+          python3 -B scripts/live-server.py --target 26.3 --skip-build --architecture | tee "$RUNNER_TEMP/survival.log"
+          test "$(tail -n 1 "$RUNNER_TEMP/survival.log")" = 'PASS: live Survival architecture'
+
   # Runs on drafts too.
   gate:
     name: Privacy gate (Linux)
+    if: github.event_name != 'push' || (github.event.ref == 'refs/heads/main' && !github.event.deleted)
     # GitHub's runner is free for a public repository.
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -37,27 +117,26 @@ jobs:
     outputs:
       code: ${{ steps.changes.outputs.code }}
       run_node_tests: ${{ steps.changes.outputs.run_node_tests }}
-      run_java_core: ${{ steps.changes.outputs.run_java_core }}
       run_java_targets: ${{ steps.changes.outputs.run_java_targets }}
       mc_matrix: ${{ steps.changes.outputs.mc_matrix }}
       run_python_script_tests: ${{ steps.changes.outputs.run_python_script_tests }}
     steps:
       - uses: actions/checkout@v5
         with:
-          # The merge commit and its base parent, so change detection can diff what changed.
-          fetch-depth: 2
+          # The pre-push or merge group base can be more than one commit back.
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      # The public repository scans every pull request for private details before anything else, docs-only ones
-      # included: the checked-out tree, then the title, description, branch name and every commit message. The
-      # private repository holds private files, so it skips these steps.
+      # Every public PR, including docs-only changes, must pass the tree and metadata
+      # scans before the affected product jobs start. The private copy skips these scans.
       - name: Scan the tree for private details
         if: ${{ !github.event.repository.private }}
         run: node scripts/check-public-tree.mjs .
+      # Merge groups have no PR text payload. Each PR still gets its own mandatory scan.
       - name: Scan the pull request text and commit messages for private details
-        if: ${{ !github.event.repository.private }}
+        if: ${{ !github.event.repository.private && github.event_name != 'merge_group' }}
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: |
@@ -68,24 +147,47 @@ jobs:
         id: changes
         env:
           IS_DRAFT: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft }}
-          PUSH_BEFORE: ${{ github.event.before || '' }}
+          BASE: ${{ github.event.merge_group.base_sha || github.event.before || '' }}
         run: |
           node scripts/ci-changes.mjs \
             --event "$GITHUB_EVENT_NAME" \
             --draft "$IS_DRAFT" \
-            --base "$PUSH_BEFORE" \
+            --base "$BASE" \
             --github-output "$GITHUB_OUTPUT"
+
+  # Only this same-repository PR job can write the sticky comment and stake status.
+  gameplay-stake:
+    name: Gameplay stake
+    needs: gate
+    if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository && needs.gate.outputs.run_node_tests == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    continue-on-error: true
+    permissions:
+      contents: read
+      pull-requests: write
+      statuses: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+      - working-directory: coordinator
+        run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund
+      - name: Gameplay stake headlines and sticky PR comment
+        timeout-minutes: 5
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/quality/stake-ci.mjs --post-status
 
   node-tests:
     name: Coordinator tests (shard ${{ matrix.shard }}/2)
     needs: gate
     if: needs.gate.outputs.run_node_tests == 'true'
     runs-on: ubuntu-latest
-    # The gameplay stake writes one sticky PR comment and a gameplay-stake commit status.
-    permissions:
-      contents: read
-      pull-requests: write
-      statuses: write
     # A hung test must not hold the runner for the 6 hour default.
     timeout-minutes: 30
     strategy:
@@ -96,7 +198,6 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          # The gameplay stake reads the merge commit's base parent.
           fetch-depth: 2
           persist-credentials: false
       - uses: actions/setup-node@v5
@@ -111,16 +212,6 @@ jobs:
       - name: Install locked coordinator dependencies
         working-directory: coordinator
         run: npm ci --ignore-scripts --omit=dev --no-audit --no-fund --prefer-offline
-      # Evaluates the checked-out merge and publishes to the PR head SHA from the event. continue-on-error keeps a
-      # stake failure or crash from skipping the tests below; the gameplay-stake status carries its result. The stake
-      # takes under 2 s, so a 5-minute limit stops a hang from using up the job's 30 minutes before the tests run.
-      - name: Gameplay stake headlines and sticky PR comment
-        if: matrix.shard == 1 && github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository
-        continue-on-error: true
-        timeout-minutes: 5
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/quality/stake-ci.mjs --post-status
       # Publication gate, test-scope, private-input, and CI change-detection unit tests.
       - name: Test publication gate and CI scripts
         if: matrix.shard == 2
@@ -140,45 +231,6 @@ jobs:
         run: |
           node scripts/prepare-owned-job.mjs
           node scripts/run-public-suite.mjs --test-timeout=120000 --test-shard=${{ matrix.shard }}/2
-
-  # Draft PRs and ready PRs that touch only bundled coordinator runtime files (no Java/build changes).
-  # Ready Java PRs and main pushes run java-targets below, whose build task already runs verifyCore.
-  java-core:
-    name: Java core (Linux)
-    needs: gate
-    if: needs.gate.outputs.run_java_core == 'true'
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    steps:
-      - uses: actions/checkout@v5
-        with:
-          persist-credentials: false
-      - uses: actions/setup-java@v5
-        with:
-          distribution: temurin
-          java-version: '25'
-      - uses: actions/setup-node@v5
-        with:
-          node-version: '22'
-          cache: npm
-          cache-dependency-path: coordinator/package-lock.json
-      - name: Compute Gradle cache key
-        id: cache-key
-        run: echo "hash=$(node scripts/gradle-cache-key.mjs 26.3)" >> "$GITHUB_OUTPUT"
-      # Reuse the default-target cache saved by java-targets on main instead of keeping a duplicate core cache.
-      - name: Restore the Gradle cache
-        uses: actions/cache/restore@v5
-        with:
-          path: |
-            ~/.gradle/caches
-            ~/.gradle/wrapper
-          key: gradle-${{ runner.os }}-mc26.3-${{ steps.cache-key.outputs.hash }}
-          restore-keys: gradle-${{ runner.os }}-mc26.3-
-      - name: Fetch third-party mod JARs
-        run: ./scripts/fetch-libs.sh
-      # verifyCore depends on installCoordinatorProductionDependencies; jar also checks manifest generation.
-      - name: Verify core Java checks and JAR packaging
-        run: ./gradlew verifyCore jar --no-daemon --console=plain -x sourcesJar
 
   java-targets:
     name: Mod on Minecraft ${{ matrix.mc }}
@@ -265,25 +317,45 @@ jobs:
 
   # The check main requires. Fails unless every upstream job ended in the exact state expected for this event.
   coordinator-linux:
-    # A draft and the ready run can share a commit; a cheap draft result must never satisfy the ready check.
-    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Coordinator (Linux, draft)' || 'Coordinator (Linux)' }}
-    needs: [gate, node-tests, java-core, java-targets]
+    name: ${{ github.event_name == 'pull_request' && github.event.pull_request.draft && 'Coordinator (Linux, draft)' || (github.event_name == 'pull_request' || github.event_name == 'merge_group') && 'Coordinator (Linux)' || 'Coordinator (Linux, push)' }}
+    needs: [revisions, architecture, gate, node-tests, java-targets]
     # always(): a cancelled run must report failure here, because GitHub counts a skipped required check as passing.
-    if: always()
+    if: always() && (github.event_name != 'push' || !github.event.deleted)
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - name: Reject an interrupted run
+        if: cancelled()
+        run: exit 1
       - name: Require every expected Linux job to pass
+        if: always()
         env:
+          REVISIONS: ${{ needs.revisions.result }}
+          COMMITS: ${{ needs.revisions.outputs.commits }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+          ARCHITECTURE: ${{ needs.architecture.result }}
           GATE: ${{ needs.gate.result }}
           RUN_NODE: ${{ needs.gate.outputs.run_node_tests }}
-          RUN_CORE: ${{ needs.gate.outputs.run_java_core }}
           RUN_TARGETS: ${{ needs.gate.outputs.run_java_targets }}
           NODE_TESTS: ${{ needs.node-tests.result }}
-          JAVA_CORE: ${{ needs.java-core.result }}
           JAVA_TARGETS: ${{ needs.java-targets.result }}
         run: |
-          echo "Privacy gate: $GATE | node=$NODE_TESTS (want $RUN_NODE), core=$JAVA_CORE (want $RUN_CORE), targets=$JAVA_TARGETS (want $RUN_TARGETS)"
+          echo "Architecture revisions: $REVISIONS | checks: $ARCHITECTURE"
+          [ "$REVISIONS" = success ] && [ "$ARCHITECTURE" = success ] || exit 1
+          # The tested merge result and the PR head must both appear in the matrix.
+          # A tag event may name a tag object, which the selector peels to a commit.
+          [ -n "$COMMITS" ] || exit 1
+          jq -e 'type == "array" and length > 0 and all(.[]; test("^[0-9a-f]{40}$"))' <<< "$COMMITS" >/dev/null
+          if [[ "$GITHUB_EVENT_NAME" != push || "$GITHUB_REF" != refs/tags/* ]]; then
+            jq -e --arg sha "$GITHUB_SHA" 'index($sha) != null' <<< "$COMMITS" >/dev/null
+          fi
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            jq -e --arg sha "$PR_HEAD" 'index($sha) != null' <<< "$COMMITS" >/dev/null
+          fi
+          if [ "$GITHUB_EVENT_NAME" = push ] && [ "$GITHUB_REF" != refs/heads/main ]; then
+            exit 0
+          fi
+          echo "Privacy gate: $GATE | node=$NODE_TESTS (want $RUN_NODE), targets=$JAVA_TARGETS (want $RUN_TARGETS)"
           [ "$GATE" = success ] || { echo "Privacy gate did not succeed"; exit 1; }
           check_job() {
             local label=$1 want=$2 got=$3 expected
@@ -299,6 +371,5 @@ jobs:
           }
           status=0
           check_job "Coordinator tests" "$RUN_NODE" "$NODE_TESTS" || status=1
-          check_job "Java core" "$RUN_CORE" "$JAVA_CORE" || status=1
           check_job "Mod builds" "$RUN_TARGETS" "$JAVA_TARGETS" || status=1
           exit "$status"

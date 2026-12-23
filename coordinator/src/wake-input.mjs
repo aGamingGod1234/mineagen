@@ -148,7 +148,7 @@ function historicalObservation(observation) {
 	return kept;
 }
 
-export function buildNativeEventInput(record, { event, trigger, job = null, mergedEvents, eventSequence, taskMemory = null, progress = null, goalNow = null, doing = null, skillFits = null, continuity = null, dangerSummary = null, movementLoop = false, observation = {}, conversation = { mode: 'unread', baseSequence: -1, nextSequence: -1, entries: [] }, conversationOnly = false, awaitingConfirmation = false, confirmationFacts = null, dangerWake = false, selfCareWake = false, healing = null, newContext = false, changed = null, strategy = null, contexts = null, uncovered = null, runningActionStart = null, runningAction = null, actionReceipt = observation.lastResult, ownPours = [] } = {}) {
+export function buildNativeEventInput(record, { event, trigger, job = null, mergedEvents, eventSequence, taskMemory = null, progress = null, goalNow = null, doing = null, skillFits = null, continuity = null, dangerSummary = null, movementLoop = false, orderRecovery = null, observation = {}, conversation = { mode: 'unread', baseSequence: -1, nextSequence: -1, entries: [] }, conversationOnly = false, awaitingConfirmation = false, confirmationFacts = null, dangerWake = false, selfCareWake = false, healing = null, newContext = false, changed = null, strategy = null, contexts = null, uncovered = null, runningActionStart = null, runningAction = null, actionReceipt = observation.lastResult, ownPours = [] } = {}) {
 	const eventName = typeof event === 'string' && event.length > 0 ? event : event?.event;
 	const normalizedEvent = typeof eventName === 'string' && eventName.length > 0 ? eventName : 'observation';
 	const notice = conversationOnly === true ? [] : workNotices(observation, actionReceipt);
@@ -484,6 +484,8 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 	// Coverage must keep one shape when HUD or running-action facts appear and disappear.
 	const presented = JSON.parse(json);
 	compactRoutineCoverage(presented.observation);
+	// At most four compact endings, outside the optional context budget like owed events.
+	if (orderRecovery) presented.orderRecovery = orderRecovery;
 	return `${compactEventInstruction(instruction)}\n${JSON.stringify(presented)}`;
 }
 
@@ -556,6 +558,7 @@ function failureRecoveryInstruction(observation, unresolvedFailure) {
 		return `Your ${current.actionType} is running; lastResult describes an earlier action. End this turn to let it continue unless fresh facts require a changed action. No status lookup is needed.`;
 	}
 	const reason = isFailureResult(failed) ? `${failed.actionType ?? 'action'} ${failed.reasonCode}` : unresolvedFailure;
+	if (observation.reflexes?.firing != null) return `Action failed: ${reason}. A reflex is still active. Reassess after it ends unless you need to intervene now.`;
 	const repair = FAILURE_REPAIR_HINTS[failed?.reasonCode] ?? 'Read the reported blocker and current facts; repair that cause or choose a feasible alternative.';
 	return `Action failed: ${reason}. Keep the existing goal; choose its next unmet step from these fresh facts. Skip gathering resources already sufficient for that step. Repair this attempt only if still useful: ${repair} Mining needs room for drops and the right harvest tier (stone: wooden+, iron ore: stone+, diamond/gold/redstone: iron+). Use drop_item only on expendable stacks if room is needed; batch known setup with the useful action in sequence. Make progress now; no status lookup or unchanged retry.`;
 }

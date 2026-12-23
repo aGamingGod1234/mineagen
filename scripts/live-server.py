@@ -7,6 +7,7 @@ directory's mods folder, as a player's install would have them. It runs offline,
 localhost. Nothing here talks to a model provider.
 
     python3 scripts/live-server.py [--target 26.2]          # boot, check the mods and commands, stop cleanly
+    python3 scripts/live-server.py --architecture           # drive the Survival coordinator through the real bridge
 
 Other scripts import LiveServer to run commands against a live world (see scripts/live-body-benchmark.py).
 """
@@ -21,6 +22,7 @@ import socket
 import struct
 import subprocess
 import sys
+import tempfile
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
@@ -289,35 +291,61 @@ OFFLINE_NOISE = [r'Failed to request yggdrasil public key', r'error with a html 
                  r'Couldn.t look up profile', r'connecting to https://(api|sessionserver)\.mojang\.com/']
 
 
-def hold(target):
-    """Boot a server whose Mineagen bridge waits for a coordinator on a local port, print how to reach it as one JSON
-    line, and stop the server when stdin closes. The coordinator is not started: the caller connects as it."""
+def bridge_session(target, *, architecture=False, skip_build=False):
+    """Connect a caller or a fixed local planner to a fresh server. Only --hold exposes the connection on stdout."""
     bridge_port = free_port()
     secret = secrets.token_hex(32)
-    server = LiveServer(target)
-    secret_file = os.path.join(server.run_dir + '-bridge-secret.txt')
-    os.makedirs(os.path.dirname(secret_file), exist_ok=True)
-    with open(os.open(secret_file, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), 'w') as handle:
+    server = LiveServer(target, skip_build=skip_build)
+    os.makedirs(os.path.dirname(server.run_dir), exist_ok=True)
+    with tempfile.NamedTemporaryFile('w', dir=os.path.dirname(server.run_dir), delete=False) as handle:
+        secret_file = handle.name
         handle.write(secret)
     server.jvm_args = [f'-Dmineagen.bridgePort={bridge_port}', '-Dmineagen.coordinatorAutoStart=false',
                        f'-Dmineagen.bridgeSecretFile={secret_file}']
     try:
         server.start()
-        print(json.dumps({'target': server.target, 'minecraftVersion': server.props['minecraft_version'], 'rconPort': server.rcon_port,
-                          'rconPassword': server.password, 'bridgePort': bridge_port, 'bridgeSecret': secret, 'log': server.log_path}), flush=True)
-        sys.stdin.read()
+        details = json.dumps({'target': server.target, 'minecraftVersion': server.props['minecraft_version'],
+                              'rconPort': server.rcon_port, 'rconPassword': server.password,
+                              'bridgePort': bridge_port, 'bridgeSecret': secret, 'log': server.log_path})
+        if architecture:
+            # No account, CLI configuration, inherited model routing or provider keys.
+            with tempfile.TemporaryDirectory() as home:
+                env = {k: os.environ[k] for k in ('PATH', 'SystemRoot', 'TMP', 'TEMP') if k in os.environ}
+                env.update(HOME=home, USERPROFILE=home, CODEX_HOME=home)
+                result = subprocess.run(['node', 'scripts/architecture/live.mjs'], cwd=ROOT, input=details, env=env,
+                                        text=True, stdout=subprocess.PIPE, timeout=120, check=True)
+            if result.stdout.splitlines()[-1:] != ['PASS: safe gathering, ore visibility and respawn']:
+                raise RuntimeError('Missing Survival coordinator result')
+        else:
+            print(details, flush=True)
+            sys.stdin.read()
     finally:
-        server.stop()
+        try:
+            code = server.stop()
+        finally:
+            os.remove(secret_file)
+    if architecture:
+        log = server.read_log()
+        if code != 0 or 'Stopping server' not in log or server_failures(log):
+            raise RuntimeError('Unclean Survival server run')
+        print('PASS: live Survival architecture')
+
+
+def server_failures(text):
+    return [line for line in text.splitlines() if any(re.search(pattern, line) for pattern in FAILURE_PATTERNS)
+            and not any(re.search(pattern, line) for pattern in OFFLINE_NOISE)]
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     parser.add_argument('--target', help='26.1, 26.2 or 26.3 (default: gradle.properties)')
-    parser.add_argument('--hold', action='store_true', help='keep the server up for a coordinator-side client until stdin closes')
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--hold', action='store_true', help='keep the server up for a coordinator-side client until stdin closes')
+    modes.add_argument('--architecture', action='store_true', help='verify gathering, ore visibility and respawn through the coordinator without a provider')
     parser.add_argument('--skip-build', action='store_true', help='reuse the already-built voice-addon JAR instead of invoking Gradle')
     args = parser.parse_args()
-    if args.hold:
-        hold(args.target)
+    if args.hold or args.architecture:
+        bridge_session(args.target, architecture=args.architecture, skip_build=args.skip_build)
         return
     server = LiveServer(args.target, skip_build=args.skip_build)
     started = time.time()
@@ -369,8 +397,7 @@ def main():
     finally:
         code = server.stop()
     text = server.read_log()
-    failures = [line for line in text.splitlines() if any(re.search(pattern, line) for pattern in FAILURE_PATTERNS)
-                and not any(re.search(pattern, line) for pattern in OFFLINE_NOISE)]
+    failures = server_failures(text)
     checks.append(('server stopped cleanly', code == 0 and 'Stopping server' in text))
     checks.append(('no mixin, linkage or tick-loop errors in the log', not failures))
     print(f"Minecraft {server.props['minecraft_version']} (target {server.target}): ready in {boot:.1f} s, {loaded.group(1) if loaded else '?'} mods")

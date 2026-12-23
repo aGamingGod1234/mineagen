@@ -1,0 +1,602 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { ConcurrentPlans } from '../src/concurrent-plan.mjs';
+import { AgentRegistry } from '../src/agent-registry.mjs';
+import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
+import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
+import { FakePlanner, eventually, start } from './fixtures/dynamic-main-fixture.mjs';
+
+const agentId = 'agent-a', goalRevision = 1;
+const dig = { verb: 'dig_to', target: { y: 16 }, why: 'reach iron level' };
+const walk = { verb: 'travel_to', target: { x: 0, z: 300 }, why: 'reach the tunnel end' };
+const call = (args, callId, turnId = 'turn-1') => ({ agentId, goalRevision, turnId, callId, tool: normalizeMinecraftToolCall('do_step', args) });
+const observation = { player: { x: 0, y: 64, z: 0, health: 20 }, entities: [], blocks: [], inventory: { items: [] } };
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+function enable(t, enabled) {
+	const old = process.env.MINEAGEN_CONCURRENT_PLAN;
+	if (enabled) delete process.env.MINEAGEN_CONCURRENT_PLAN;
+	else process.env.MINEAGEN_CONCURRENT_PLAN = 'off';
+	t.after(() => {
+		if (old === undefined) delete process.env.MINEAGEN_CONCURRENT_PLAN;
+		else process.env.MINEAGEN_CONCURRENT_PLAN = old;
+	});
+}
+
+async function harness(t, notebook = null) {
+	enable(t, true);
+	const sent = [], record = { agentId, goalRevision, currentGoal: 'Get iron.', provider: 'codex', model: 'test-model', reasoningEffort: 'low' };
+	const runtime = new NativeToolRuntime({ notebook, bridge: { send: async (type, id, payload) => sent.push({ type, payload }) } });
+	t.after(() => runtime.dispose(agentId));
+	const sample = notebook ? { ...observation, world: { worldId: 'world-a' } } : observation;
+	runtime.updateObservation(record, sample, { eventSequence: 1 });
+	const first = await runtime.execute(call(dig, 'a'), record);
+	assert.match(first.step.next, /Plan one/);
+	const next = (id = 'b') => runtime.execute(call(walk, id), record);
+	const end = (state = 'SUCCEEDED', actionObservation) => {
+		runtime.onActionResult(record, { actionId: first.actionId, goalRevision, state, actionObservation, reasonCode: state === 'SUCCEEDED' ? 'DIG_DONE' : 'PATH_BLOCKED' });
+		runtime.updateObservation(record, sample, { eventSequence: 4 });
+	};
+	return { runtime, first, next, end, sent, record };
+}
+
+test('a same-turn step reserves one slot without touching the digging body or its intent', async t => {
+	const { runtime, next, end, sent, record, first } = await harness(t);
+	const pending = next();
+	assert.equal((await next('duplicate')).state, 'NOT_STARTED');
+	assert.equal(runtime.runningStep(record), 'dig_to');
+	assert.deepEqual(sent.map(x => x.type), ['action_command']);
+	end();
+	const result = await pending;
+	assert.equal(result.predecessor.actionId, first.actionId);
+	assert.equal(result.state, 'RUNNING');
+	assert.match(result.step.next, /End your turn/);
+	assert.equal((await next('late')).state, 'NOT_STARTED');
+	assert.deepEqual(sent.map(x => x.payload.actionType), ['dig_to', 'travel_to']);
+});
+
+test('danger while recording the next dispatch still prevents the bridge send', async t => {
+	const writing = Promise.withResolvers(), release = Promise.withResolvers();
+	let writes = 0;
+	const { runtime, next, end, sent } = await harness(t, {
+		writeNote: async () => {}, query: async () => ({}), recordReceipt: async () => {},
+		recordDispatch: async () => {
+			if (++writes === 2) { writing.resolve(); await release.promise; }
+		},
+	});
+	const pending = next();
+	end();
+	await writing.promise;
+	runtime.interruptBlockingTool(agentId);
+	release.resolve();
+	await assert.rejects(pending, { code: 'STALE_PLAN' });
+	assert.deepEqual(sent.map(x => x.type), ['action_command']);
+});
+
+test('a late explicit answer can use the last confirmed receipt only once', async t => {
+	const { runtime, first, record, end, sent } = await harness(t);
+	end();
+	const answer = call({ ...walk, after: first.actionId }, 'b');
+	assert.equal((await runtime.execute(answer, record)).state, 'RUNNING');
+	assert.equal((await runtime.execute(answer, record)).state, 'NOT_STARTED');
+	assert.deepEqual(sent.map(x => x.payload.actionType), ['dig_to', 'travel_to']);
+});
+
+for (const scenario of ['failure', 'danger', 'damage', 'goal', 'dimension', 'late danger', 'unsafe receipt']) {
+	test('no successor after ' + scenario, async t => {
+		const { runtime, next, end, sent, record } = await harness(t);
+		if (scenario === 'late danger') runtime.interruptBlockingTool(agentId);
+		const pending = next();
+		if (scenario === 'danger') runtime.interruptBlockingTool(agentId);
+		if (scenario === 'goal') record.goalRevision++;
+		if (scenario === 'damage' || scenario === 'dimension') {
+			runtime.updateObservation(record, { ...observation, ...(scenario === 'damage' ? { player: { ...observation.player, health: 19 } } : { world: { dimension: 'minecraft:the_nether' } }) }, { eventSequence: 2 });
+			runtime.updateObservation(record, observation, { eventSequence: 3 });
+		}
+		if (scenario === 'goal') runtime.updateObservation(record, observation, { eventSequence: 2 });
+		record.goalRevision = goalRevision;
+		end(scenario === 'failure' ? 'FAILED' : 'SUCCEEDED', scenario === 'unsafe receipt' ? { player: { health: 20, inLava: true } } : undefined);
+		assert.equal((await pending).state, 'NOT_STARTED');
+		assert.deepEqual(sent.map(x => x.type), ['action_command']);
+	});
+}
+
+// A scripted planner spends the same 400 ms deciding to walk in each arm.
+// Record the logical gap and the wall time from receipt emission to the bridge send.
+// Only the logical gap is asserted so a busy test machine cannot change the verdict.
+for (const enabled of [false, true]) {
+	test('coordinator idle gap with concurrent planning ' + (enabled ? 'on' : 'off'), async t => {
+		enable(t, enabled);
+		const registry = new AgentRegistry(), planner = new FakePlanner(registry);
+		let endAt, sentAt, now = 0, decisions = 0, nextResult, prepared = false;
+		planner.getExecutionSettings = () => ({ provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low' });
+		planner.requestNativeTurn = async request => {
+			planner.requests.push(request);
+			const n = planner.requests.length;
+			if (n === 1) {
+				const first = await request.executeTool(call(dig, 'a'));
+				if (!first.step.next.includes('Plan one')) return { toolCalls: 1 };
+			}
+			if (!decisions) {
+				decisions++;
+				await new Promise(resolve => setTimeout(resolve, 400));
+				now += 400;
+				prepared = true;
+				nextResult = await request.executeTool(call(walk, 'b', 'turn-' + n));
+			}
+			return { toolCalls: n === 1 ? 2 : 1 };
+		};
+		const run = await start({ registry, planner, config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
+		t.after(() => run.coordinator.stop());
+		const send = run.bridge.send.bind(run.bridge);
+		run.bridge.send = (type, id, payload, options) => {
+			if (type === 'action_command' && payload.actionType === 'travel_to') sentAt = { now, wall: performance.now() };
+			return send(type, id, payload, options);
+		};
+		const observe = eventSequence => run.bridge.emit('observation', { agentId, payload: { goalRevision, eventSequence, attention: true, changedFacts: ['blocks'], observation } });
+		run.bridge.emit('goal_control', { agentId, payload: { operation: 'start', goalRevision, goal: 'Get iron.' } });
+		observe(1);
+		const commands = () => run.bridge.sent.filter(x => x.type === 'action_command');
+		await eventually(() => commands().length === 1 && (!enabled || prepared));
+		for (let i = 0; i < 8; i++) await tick();
+		assert.equal(prepared, enabled);
+		assert.equal(commands().length, 1);
+		now = 2000;
+		endAt = performance.now();
+		run.bridge.emit('action_result', { agentId, payload: { goalRevision, actionId: commands()[0].payload.actionId, actionType: 'dig_to', state: 'SUCCEEDED', reasonCode: 'DIG_DONE', eventSequence: 2 } });
+		observe(3);
+		await eventually(() => nextResult !== undefined);
+		for (let i = 0; i < 8; i++) await tick();
+		assert.equal(nextResult.state, 'RUNNING');
+		assert.deepEqual(commands().map(x => x.payload.actionType), ['dig_to', 'travel_to']);
+		assert.equal(planner.requests.length, enabled ? 1 : 2);
+		assert.equal(decisions, 1);
+		assert.equal(sentAt.now - 2000, enabled ? 0 : 400);
+		t.diagnostic(JSON.stringify({ enabled, idleMs: sentAt.now - 2000, wallMs: Math.round(sentAt.wall - endAt), turns: planner.requests.length, decisions, starts: commands().length }));
+	});
+}
+
+for (const scenario of ['short', 'met', 'unknown', 'late sample', 'old sample', 'threat', 'no sample', 'forced only', 'count fell before dispatch']) {
+	test('a queued step waits for a fresh, safe and satisfied count after arrival: ' + scenario, async t => {
+		enable(t, true);
+		const record = { agentId, goalRevision, currentGoal: 'Get rods.', provider: 'codex', model: 'test-model', reasoningEffort: 'low' };
+		const sent = [];
+		const runtime = new NativeToolRuntime({ orderRecovery: true, bridge: { send: async (type, id, payload) => sent.push(payload) } });
+		t.after(() => runtime.disposeAll());
+		const sample = (sequence, held, extra = {}) => runtime.updateObservation(record, {
+			...observation, observedAtEpochMs: sequence * 100, inventory: { items: [{ slot: 0, count: held, itemId: 'minecraft:blaze_rod' }] }, ...extra,
+		}, { eventSequence: sequence });
+		sample(1, 7);
+		await runtime.ordersReady(record);
+		const first = await runtime.execute(call({ ...walk, until: 'has:minecraft:blaze_rod*7' }, 'a'), record);
+		assert.match(first.step.next, /Plan one/);
+		const queued = runtime.execute(call(dig, 'b'), record);
+		runtime.onActionResult(record, { actionId: first.actionId, goalRevision, eventSequence: 3, observedAtEpochMs: 300, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+		await tick();
+		assert.equal(sent.length, 1, 'arrival alone does not prove a pickup');
+		if (scenario === 'forced only' || scenario === 'count fell before dispatch') {
+			if (scenario === 'count fell before dispatch') sample(4, 7);
+			runtime.updateObservation(record, { ...observation, observedAtEpochMs: 500,
+				inventory: { items: [{ slot: 0, count: scenario === 'forced only' ? 7 : 3, itemId: 'minecraft:blaze_rod' }] },
+			}, { eventSequence: 5, force: true });
+		} else if (scenario === 'old sample') sample(2, 7);
+		else if (scenario !== 'no sample') sample(4, scenario === 'short' ? 3 : 7, {
+			...(scenario === 'unknown' ? { partial: true } : {}),
+			...(scenario === 'late sample' ? { observedAtEpochMs: 200 } : {}),
+			...(scenario === 'threat' ? { player: { ...observation.player, threats: [{ signals: ['imminent'] }] } } : {}),
+		});
+		assert.equal((await queued).state, scenario === 'met' ? 'RUNNING' : 'NOT_STARTED');
+		assert.equal(sent.length, scenario === 'met' ? 2 : 1);
+		if (scenario === 'short') assert.equal(runtime.reserveOrders(record).payload.outcomes[0].inventory.held, 3);
+	});
+}
+
+const ore = { x: 10, y: 64, z: 0, blockId: 'minecraft:iron_ore' };
+const pick = { itemId: 'minecraft:stone_pickaxe', count: 1, slot: 0, usesLeft: 10 };
+const approach = { verb: 'travel_to', target: { x: 10, y: 64, z: 0, tolerance: 3 }, why: 'Approach iron.' };
+
+function dependentCall(step, after, api, turnId) {
+	const request = call({ ...step, after }, 'next', turnId);
+	if (api !== 'do_step') {
+		const { actionType, arguments: target } = request.tool;
+		request.tool = normalizeMinecraftToolCall(api, { actionType, arguments: target, after });
+	}
+	return request;
+}
+
+function queueHarness(t, api) {
+	const sent = [], record = { agentId, goalRevision, currentGoal: 'Gather supplies.', provider: 'codex', model: 'fixture', reasoningEffort: 'low' };
+	const runtime = new NativeToolRuntime({ environment: {}, orderRecovery: true, bridge: { send: async (type, id, payload) => {
+		if (type !== 'action_command') return;
+		sent.push(payload.actionType);
+		if (api === 'act' && sent.length === 2) setImmediate(() => runtime.onActionResult(record, {
+			goalRevision, actionId: payload.actionId, actionType: payload.actionType, state: 'SUCCEEDED', reasonCode: 'DONE',
+		}));
+	} } });
+	t.after(() => runtime.disposeAll());
+	return { sent, record, runtime };
+}
+
+for (const api of ['do_step', 'startAction', 'act']) for (const turn of ['turn-1', 'turn-2']) {
+	for (const scenario of ['met', 'short', 'partial bag', 'failed', 'goal changed', 'world changed', 'death', 'mine', 'changed ore']) {
+		test(`explicit after a walk via ${api} in ${turn} - ${scenario}`, async t => {
+			const { sent, record, runtime } = queueHarness(t, api);
+			const mining = scenario === 'mine' || scenario === 'changed ore';
+			const sample = (seq, count) => runtime.updateObservation(record, {
+				...observation, observedAtEpochMs: seq * 100, player: { ...observation.player, x: seq === 1 ? 0 : 8, onGround: true },
+				world: { worldId: seq > 3 && scenario === 'world changed' ? 'other' : 'world', dimension: 'minecraft:overworld' },
+				blocks: mining ? [seq > 3 && scenario === 'changed ore' ? { ...ore, blockId: 'minecraft:coal_ore' } : ore] : [],
+				inventory: { items: mining ? [pick] : [{ itemId: 'minecraft:blaze_rod', slot: 0, count }], partial: seq > 3 && scenario === 'partial bag' },
+				...(seq > 3 && scenario === 'death' ? { status: 'PLAYER_DEAD' } : {}),
+			}, { eventSequence: seq });
+			sample(1, 4);
+			await runtime.ordersReady(record);
+			const first = await runtime.execute(call(mining ? approach : { ...approach, why: 'Collect rods.', until: 'has:minecraft:blaze_rod*7' }, 'walk'), record);
+			assert.match(first.step.next, /Plan one/);
+			const next = dependentCall(mining ? first.step.suggestedStep : walk, first.actionId, api, turn);
+			const pending = runtime.execute(next, record);
+			const receipt = { goalRevision, actionId: first.actionId, actionType: 'travel_to', eventSequence: 3, observedAtEpochMs: 300,
+				state: 'SUCCEEDED', reasonCode: 'ARRIVED', executionStarted: true };
+			assert.equal(runtime.onActionResult(record, { ...receipt, actionType: 'dig_to' }), false);
+			sample(2, 7);
+			await tick();
+			assert.deepEqual(sent, ['travel_to']);
+			if (scenario === 'failed') Object.assign(receipt, { state: 'FAILED', reasonCode: 'NO_ROUTE' });
+			assert.equal(runtime.onActionResult(record, receipt), true);
+			assert.equal(runtime.onActionResult(record, receipt), false);
+			await tick();
+			const beforePush = sent.length;
+			if (scenario === 'goal changed') record.currentGoal = 'Return home.';
+			sample(4, scenario === 'short' ? 4 : 7);
+			const result = await pending;
+			assert.equal(beforePush, 1, 'the walk result alone cannot release the next action');
+			const allowed = scenario === 'met' || scenario === 'mine';
+			assert.equal(result.state, allowed ? (api === 'act' ? 'SUCCEEDED' : 'RUNNING') : 'NOT_STARTED');
+			assert.deepEqual(sent, allowed ? ['travel_to', next.tool.actionType] : ['travel_to']);
+			if (scenario === 'failed') assert.equal(result.reasonCode, 'PREDECESSOR_NOT_SUCCEEDED');
+			if (scenario === 'short') {
+				const row = runtime.reserveOrders(record).payload.outcomes.find(r => r.actionId === first.actionId);
+				assert.equal(row.inventory.held, 4);
+				assert.equal(row.reconsider, true);
+				assert.ok(!row.takenUp);
+			}
+		});
+	}
+}
+
+test('a timed out dependency stays spent across turns while an independent later choice can start', async t => {
+	const { sent, record, runtime } = queueHarness(t);
+	runtime.updateObservation(record, observation, { eventSequence: 1 });
+	const first = await runtime.execute(call(approach, 'walk'), record);
+	runtime.onActionResult(record, { goalRevision, actionId: first.actionId, actionType: 'travel_to', eventSequence: 2, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+	const late = await runtime.execute(dependentCall(dig, first.actionId, 'startAction', 'turn-2'), record);
+	assert.equal(late.reasonCode, 'PLAN_INVALIDATED');
+	runtime.updateObservation(record, observation, { eventSequence: 3 });
+	assert.equal((await runtime.execute(dependentCall(dig, first.actionId, 'do_step', 'turn-3'), record)).state, 'NOT_STARTED');
+	assert.equal((await runtime.execute(call(dig, 'fresh', 'turn-3'), record)).state, 'RUNNING');
+	assert.deepEqual(sent, ['travel_to', 'dig_to']);
+});
+
+test('a retained arrival receipt cannot authorize a trip after its count evidence expires', async t => {
+	const { sent, record, runtime } = queueHarness(t);
+	runtime.updateObservation(record, observation, { eventSequence: 1 });
+	const first = await runtime.execute(call({ ...walk, until: 'has:minecraft:blaze_rod*7' }, 'walk'), record);
+	runtime.onActionResult(record, { goalRevision, actionId: first.actionId, actionType: 'travel_to', eventSequence: 2, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+	await runtime.dispose(agentId, 'disposed');
+	runtime.updateObservation(record, observation, { eventSequence: 3 });
+	const answer = await runtime.execute(dependentCall(dig, first.actionId, 'startAction', 'turn-2'), record);
+	assert.equal(answer.state, 'NOT_STARTED');
+	assert.deepEqual(sent, ['travel_to']);
+});
+
+for (const mode of ['chained', 'chained late', 'hurt', 'healed']) for (const held of [4, 7]) {
+	test(`an uninvited walk still needs its pickup - ${mode}, ${held} rods`, async t => {
+		const { sent, record, runtime } = queueHarness(t);
+		const sample = (eventSequence, count, health) => runtime.updateObservation(record, {
+			...observation, player: { ...observation.player, health },
+			inventory: { items: [{ itemId: 'minecraft:blaze_rod', slot: 0, count }] },
+		}, { eventSequence });
+		const arrived = (actionId, eventSequence) => runtime.onActionResult(record, {
+			actionId, goalRevision, eventSequence, state: 'SUCCEEDED', actionType: 'travel_to', reasonCode: 'ARRIVED',
+		});
+		const chained = mode.startsWith('chained');
+		sample(1, 4, chained ? 20 : 8);
+		await runtime.ordersReady(record);
+		const collect = { ...walk, until: 'has:minecraft:blaze_rod*7' };
+		const first = chained ? await runtime.execute(call(approach, 'approach'), record) : null;
+		const collecting = runtime.execute(call(first ? { ...collect, after: first.actionId } : collect, 'collect'), record);
+		if (first) {
+			arrived(first.actionId, 2);
+			sample(3, 4, 20);
+		}
+		const trip = await collecting;
+		assert.doesNotMatch(trip.step.next, /Plan one/);
+		if (mode === 'healed') sample(4, 4, 12);
+		const next = () => runtime.execute(dependentCall(dig, trip.actionId, 'do_step', 'turn-2'), record);
+		const pending = mode === 'chained late' ? null : next();
+		arrived(trip.actionId, 5);
+		await tick();
+		const early = sent.includes('dig_to');
+		sample(6, held, mode === 'hurt' ? 8 : 20);
+		const allowed = held === 7 && mode !== 'hurt';
+		assert.equal((await (pending ?? next())).state, allowed ? 'RUNNING' : 'NOT_STARTED');
+		assert.equal(early, false);
+		assert.equal(sent.includes('dig_to'), allowed);
+		if (held < 7) {
+			const row = runtime.reserveOrders(record).payload.outcomes.find(r => r.actionId === trip.actionId);
+			assert.equal(row.reconsider, true);
+			assert.equal(row.inventory.held, held);
+			if (chained) assert.equal((await runtime.execute(call(dig, 'independent', 'turn-3'), record)).state, 'RUNNING');
+		}
+	});
+}
+
+for (const [target, reasonCode, allowed] of [
+	[{ y: 16 }, 'DIG_GOAL_REACHED', true],
+	[{ y: 16 }, 'DIG_LIMIT_REACHED', false],
+	[{ pattern: 'tunnel', x: 20 }, 'DIG_LIMIT_REACHED', false],
+	[{ pattern: 'tunnel', heading: 'east' }, 'DIG_LIMIT_REACHED', true],
+]) {
+	test(`queued work after ${reasonCode} for ${JSON.stringify(target)}`, async t => {
+		const { sent, runtime, record } = queueHarness(t);
+		runtime.updateObservation(record, observation, { eventSequence: 1 });
+		const first = await runtime.execute(call({ ...dig, target }, 'dig'), record);
+		const pending = runtime.execute(dependentCall(walk, first.actionId, 'do_step', 'turn-2'), record);
+		runtime.onActionResult(record, { goalRevision, actionId: first.actionId, actionType: 'dig_to', eventSequence: 2, state: 'SUCCEEDED', reasonCode });
+		runtime.updateObservation(record, { ...observation, player: { ...observation.player, y: reasonCode === 'DIG_GOAL_REACHED' ? 16 : 20 } }, { eventSequence: 3 });
+		assert.equal((await pending).state, allowed ? 'RUNNING' : 'NOT_STARTED');
+		assert.deepEqual(sent, allowed ? ['dig_to', 'travel_to'] : ['dig_to']);
+	});
+}
+
+for (const verb of ['move_to', 'navigate_to']) for (const mode of ['visible', 'lost sight', 'retired']) {
+	test(`explicit mine after ${verb} - ${mode}`, async t => {
+		const { sent, runtime, record } = queueHarness(t);
+		const sample = (eventSequence, x, blocks) => runtime.updateObservation(record, {
+			...observation, player: { ...observation.player, x, onGround: true }, inventory: { items: [pick] }, blocks,
+		}, { eventSequence });
+		sample(1, 0, []);
+		const tool = normalizeMinecraftToolCall('startAction', { actionType: verb, arguments: { x: 8, y: 64, z: 0, tolerance: 1 } });
+		const first = await runtime.execute({ agentId, goalRevision, turnId: 'turn-1', callId: 'move', tool }, record);
+		runtime.onActionResult(record, { goalRevision, actionId: first.actionId, actionType: verb, eventSequence: 2, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+		sample(3, 8, [ore]);
+		if (mode === 'retired') await runtime.dispose(agentId, 'disposed');
+		sample(4, 8, mode === 'lost sight' ? [] : [ore]);
+		const mine = { verb: 'mine', target: { x: 10, y: 64, z: 0 }, why: 'Mine nearby iron.' };
+		const result = await runtime.execute(dependentCall(mine, first.actionId, 'startAction', 'turn-2'), record);
+		assert.equal(result.state, mode === 'visible' ? 'RUNNING' : 'NOT_STARTED');
+		assert.deepEqual(sent, mode === 'visible' ? [verb, 'mine_vein'] : [verb]);
+	});
+}
+
+for (const mode of ['visible', 'lost sight', 'changed block', 'no pick', 'too far', 'other world']) {
+	test('an explicit mine after a replacement walk uses the new view - ' + mode, async t => {
+		const { sent, record, runtime } = queueHarness(t);
+		const sample = (eventSequence, x, blocks, items = [pick], worldId = 'world') => runtime.updateObservation(record, {
+			...observation, blocks, player: { ...observation.player, x, onGround: true }, inventory: { items }, world: { worldId },
+		}, { eventSequence });
+		const end = (actionId, eventSequence) => runtime.onActionResult(record, {
+			goalRevision, actionId, actionType: 'travel_to', state: 'SUCCEEDED', reasonCode: 'ARRIVED', eventSequence,
+		});
+		sample(1, 0, []);
+		const first = await runtime.execute(call(walk, 'first'), record);
+		end(first.actionId, 2);
+		sample(3, 5, []);
+		const tool = normalizeMinecraftToolCall('replaceAction', { actionId: first.actionId, goalRevision,
+			actionType: 'travel_to', arguments: { x: 8, y: 64, z: 0, tolerance: 1 } });
+		const replacement = await runtime.execute({ agentId, goalRevision, turnId: 'turn-2', callId: 'replace', tool }, record);
+		end(replacement.actionId, 4);
+		sample(5, 8, [ore]);
+		const block = mode === 'changed block' ? { ...ore, blockId: 'minecraft:oak_log' } : ore;
+		sample(6, mode === 'too far' ? 2 : 8, mode === 'lost sight' ? [] : [block], mode === 'no pick' ? [] : [pick], mode === 'other world' ? 'other' : 'world');
+		const mine = { verb: 'mine', target: { x: 10, y: 64, z: 0 }, why: 'Mine nearby iron.' };
+		const result = await runtime.execute(dependentCall(mine, replacement.actionId, 'do_step', 'turn-3'), record);
+		assert.equal(result.state, mode === 'visible' ? 'RUNNING' : 'NOT_STARTED');
+		assert.deepEqual(sent, mode === 'visible' ? ['travel_to', 'travel_to', 'mine_vein'] : ['travel_to', 'travel_to']);
+	});
+}
+
+test('a queued announcement waits for evidence and can use the chat channel once confirmed', async t => {
+	const { sent, record, runtime } = queueHarness(t, 'act');
+	runtime.updateObservation(record, observation, { eventSequence: 1 });
+	const first = await runtime.execute(call(approach, 'walk'), record);
+	const tool = normalizeMinecraftToolCall('act', { actionType: 'chat', arguments: { message: 'Arrived.' }, after: first.actionId });
+	const pending = runtime.execute({ agentId, goalRevision, turnId: 'turn-2', callId: 'report', tool }, record);
+	runtime.onActionResult(record, { goalRevision, actionId: first.actionId, actionType: 'travel_to', eventSequence: 2, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+	await tick();
+	assert.deepEqual(sent, ['travel_to']);
+	runtime.updateObservation(record, observation, { eventSequence: 3 });
+	assert.equal((await pending).state, 'SUCCEEDED');
+	assert.deepEqual(sent, ['travel_to', 'chat']);
+});
+
+for (const verb of ['dig_to', 'travel_to']) for (const api of ['do_step', 'startAction']) {
+	for (const mode of ['old', 'visible', 'lost pick', 'no sighting']) {
+		test(`mine after ${api} ${verb} with stopWhenSeen - ${mode}`, async t => {
+			const { sent, runtime, record } = queueHarness(t);
+			const sample = (eventSequence, x, blocks, items) => runtime.updateObservation(record, {
+				...observation, blocks, player: { ...observation.player, x, onGround: true }, inventory: { items },
+			}, { eventSequence });
+			sample(1, 0, [], [pick]);
+			const target = { ...(verb === 'dig_to' ? { pattern: 'tunnel', heading: 'east', maxBlocks: 16 } : { x: 16, y: 64, z: 0, tolerance: 1 }), stopWhenSeen: ore.blockId };
+			const tool = normalizeMinecraftToolCall(api, api === 'do_step' ? { verb, target, why: 'Find iron.' } : { actionType: verb, arguments: target });
+			const first = await runtime.execute({ agentId, goalRevision, turnId: 'turn-1', callId: 'search', tool }, record);
+			const mine = { verb: 'mine', target: { x: mode === 'old' ? 1 : 10, y: 64, z: 0 }, why: 'Collect iron.' };
+			const pending = runtime.execute(dependentCall(mine, first.actionId, 'do_step', 'turn-2'), record);
+			runtime.onActionResult(record, { goalRevision, actionId: first.actionId, actionType: verb, eventSequence: 2, state: 'SUCCEEDED',
+				reasonCode: mode === 'no sighting' ? (verb === 'dig_to' ? 'DIG_LIMIT_REACHED' : 'ARRIVED') : 'TARGET_SEEN' });
+			await tick();
+			const beforePush = sent.length;
+			sample(3, 8, [ore], mode === 'lost pick' ? [] : [pick]);
+			assert.equal((await pending).state, mode === 'visible' ? 'RUNNING' : 'NOT_STARTED');
+			assert.equal(beforePush, 1);
+			assert.deepEqual(sent, mode === 'visible' ? [verb, 'mine_vein'] : [verb]);
+		});
+	}
+}
+
+for (const api of ['do_step', 'startAction', 'act']) {
+	for (const scenario of ['visible', 'old cell', 'late visible', 'late old cell', 'wrong ore', 'too far', 'lost tool', 'lost sight', 'limit reached', 'hurt']) {
+		test(`mine after a sighting dig via ${api} - ${scenario}`, async t => {
+			const { sent, record, runtime } = queueHarness(t, api);
+			const old = { ...ore, x: 1 };
+			const sample = (seq, blocks, x, health = 20) => runtime.updateObservation(record, {
+				...observation, blocks, player: { ...observation.player, x, health, onGround: true },
+				inventory: { items: seq > 3 && scenario === 'lost tool' ? [] : [pick] },
+			}, { eventSequence: seq });
+			sample(1, [old], 0);
+			const tunnel = { pattern: 'tunnel', heading: 'east', maxBlocks: 16 };
+			const sight = api === 'startAction' ? { target: { ...tunnel, stopWhenSeen: 'minecraft:iron_ore' } } : { target: tunnel, until: 'seen:iron_ore' };
+			const first = await runtime.execute(call({ ...dig, ...sight }, 'dig'), record);
+			assert.doesNotMatch(first.step.next, /Plan one/);
+			const { x, y, z } = scenario.endsWith('old cell') ? old : ore;
+			const next = dependentCall({ verb: 'mine', target: { x, y, z }, why: 'Mine iron.' }, first.actionId, api, 'turn-2');
+			const pending = scenario.startsWith('late') ? null : runtime.execute(next, record);
+			if (scenario === 'hurt') sample(2, [], 6, 12);
+			runtime.onActionResult(record, { goalRevision, actionId: first.actionId, actionType: 'dig_to', eventSequence: 3,
+				state: 'SUCCEEDED', reasonCode: scenario === 'limit reached' ? 'DIG_LIMIT_REACHED' : 'TARGET_SEEN' });
+			await tick();
+			const beforePush = sent.length;
+			sample(4, [scenario === 'wrong ore' ? { ...ore, blockId: 'minecraft:coal_ore' } : ore], scenario === 'too far' ? 2 : 8);
+			if (scenario === 'lost sight') sample(5, [], 8);
+			const result = await (pending ?? runtime.execute(next, record));
+			assert.equal(beforePush, 1, 'a sighting alone cannot release the mine');
+			const allowed = scenario.endsWith('visible');
+			assert.equal(result.state, allowed ? (api === 'act' ? 'SUCCEEDED' : 'RUNNING') : 'NOT_STARTED');
+			assert.deepEqual(sent, allowed ? ['dig_to', 'mine_vein'] : ['dig_to']);
+		});
+	}
+}
+
+for (const scenario of ['ready', 'jump', 'drop', 'airborne', 'wrong block', 'gone', 'too far', 'broken pick', 'late loss', 'no pick', 'old sighting', 'log']) {
+	test('planning a mine while approaching a block: ' + scenario, async t => {
+		enable(t, true);
+		const sent = [], record = { agentId, goalRevision, currentGoal: 'Gather supplies.', provider: 'codex', model: 'test-model', reasoningEffort: 'low' };
+		const runtime = new NativeToolRuntime({ bridge: { send: async (type, id, payload) => sent.push(payload.actionType) } });
+		t.after(() => runtime.disposeAll());
+		const block = scenario === 'log' ? { ...ore, blockId: 'minecraft:oak_log' } : ore;
+		const sample = { ...observation, blocks: [block], inventory: { items: ['no pick', 'log'].includes(scenario) ? [] : [pick] } };
+		if (scenario === 'old sighting') sample.continuity = { rememberedSections: ['blocks'] };
+		runtime.updateObservation(record, sample, { eventSequence: 1 });
+		const first = await runtime.execute(call(approach, 'a'), record);
+		assert.deepEqual(sent, ['travel_to']);
+		if (['no pick', 'old sighting'].includes(scenario)) return assert.equal(first.step.suggestedStep, undefined);
+		assert.equal(first.step.suggestedStep?.verb, 'mine');
+		assert.deepEqual(first.step.suggestedStep.target, { x: 10, y: 64, z: 0 });
+		if (['jump', 'drop'].includes(scenario)) runtime.updateObservation(record, {
+			...sample, player: { ...sample.player, onGround: false, fallDistance: scenario === 'jump' ? 0.75 : 4 },
+		}, { eventSequence: 2 });
+		const pending = runtime.execute(call(first.step.suggestedStep, 'b'), record);
+		await tick();
+		assert.deepEqual(sent, ['travel_to']);
+		runtime.onActionResult(record, { actionId: first.actionId, goalRevision, eventSequence: 3, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+		const arrived = { ...sample, player: { ...sample.player, x: scenario === 'too far' ? 3 : 8, onGround: scenario !== 'airborne' } };
+		if (scenario === 'gone') arrived.blocks = [];
+		if (scenario === 'wrong block') arrived.blocks = [{ ...ore, blockId: 'minecraft:coal_ore' }];
+		if (scenario === 'broken pick') arrived.inventory = { items: [{ ...pick, usesLeft: 0 }] };
+		runtime.updateObservation(record, arrived, { eventSequence: 4 });
+		if (scenario === 'late loss') runtime.updateObservation(record, { ...arrived, blocks: [] }, { eventSequence: 5 });
+		const ok = ['ready', 'jump', 'log'].includes(scenario);
+		assert.equal((await pending).state, ok ? 'RUNNING' : 'NOT_STARTED');
+		assert.deepEqual(sent, ok ? ['travel_to', 'mine_vein'] : ['travel_to']);
+	});
+}
+
+test('a mine suggestion belongs to the originally sighted block, walk and unspent turn', () => {
+	const plans = new ConcurrentPlans(), request = call(approach, 'a');
+	const latest = { goalRevision, observation: { ...observation, blocks: [ore], inventory: { items: [pick] } } };
+	for (const original of [null, 'minecraft:coal_ore', ore.blockId]) {
+		plans.offer(request, { actionId: 'walk' }, latest, 0, original);
+		assert.equal(plans.suggestedStep(agentId, 'other'), null);
+		const suggested = plans.suggestedStep(agentId, 'walk');
+		if (original !== ore.blockId) assert.equal(suggested, null);
+		else {
+			assert.equal(suggested.verb, 'mine');
+			assert.ok(plans.claim(call(suggested, 'b')));
+			assert.equal(plans.suggestedStep(agentId, 'walk'), null);
+			assert.equal(plans.claim(call(suggested, 'c')), false);
+		}
+	}
+});
+
+test('a body receipt that explicitly says execution never started cannot release a prepared move', async t => {
+	const { runtime, first, record, next, sent } = await harness(t);
+	const pending = next();
+	runtime.onActionResult(record, { actionId: first.actionId, goalRevision, state: 'SUCCEEDED', reasonCode: 'DIG_DONE',
+		executionStarted: false, physicalAttempted: false, eventSequence: 2 });
+	runtime.updateObservation(record, observation, { eventSequence: 3 });
+	assert.equal((await pending).state, 'NOT_STARTED');
+	assert.deepEqual(sent.map(x => x.payload.actionType), ['dig_to']);
+});
+
+for (const variant of ['unseen', 'different cell', 'missing tool', 'partial bag', 'spent pick', 'missing footing', 'remembered player']) {
+	test('a manually queued mine still needs a verified destination and usable tool - ' + variant, async t => {
+		enable(t, true);
+		const sent = [], record = { agentId, goalRevision, currentGoal: 'Collect iron.', provider: 'codex', model: 'test-model', reasoningEffort: 'low' };
+		const runtime = new NativeToolRuntime({ bridge: { send: async (type, id, payload) => { if (type === 'action_command') sent.push(payload.actionType); } } });
+		t.after(() => runtime.disposeAll());
+		const sample = { ...observation, player: { ...observation.player, onGround: true }, blocks: variant === 'unseen' ? [] : [ore],
+			inventory: { items: variant === 'missing tool' ? [] : [pick] } };
+		runtime.updateObservation(record, sample, { eventSequence: 1 });
+		const first = await runtime.execute(call(approach, 'a'), record);
+		const target = { x: variant === 'different cell' ? 11 : 10, y: 64, z: 0 };
+		const pending = runtime.execute(call({ verb: 'mine', target, why: 'Gather iron.' }, 'b'), record);
+		await tick();
+		runtime.onActionResult(record, { actionId: first.actionId, actionType: 'travel_to', goalRevision, eventSequence: 2, state: 'SUCCEEDED', reasonCode: 'ARRIVED', executionStarted: true });
+		const arrived = { ...sample, player: { ...sample.player, x: 8 }, blocks: [ore] };
+		if (variant === 'partial bag') arrived.inventory = { items: [pick], partial: true };
+		if (variant === 'spent pick') arrived.inventory = { items: [{ ...pick, usesLeft: 2, damage: 129, maxDamage: 131 }] };
+		if (variant === 'missing footing') delete arrived.player.onGround;
+		if (variant === 'remembered player') arrived.continuity = { rememberedSections: ['player'] };
+		runtime.updateObservation(record, arrived, { eventSequence: 3 });
+		assert.equal((await pending).state, 'NOT_STARTED');
+		assert.deepEqual(sent, ['travel_to']);
+	});
+}
+
+for (const mode of ['mineOnArrival', 'suggested', 'ordinary open turn', 'danger']) {
+	test('stall time follows the walk when the next choice is already waiting - ' + mode, async t => {
+		const { routeStepWake } = await import('../src/step-wake-routing.mjs');
+		const { WakeFilter } = await import('../src/wake-filter.mjs');
+		const filter = new WakeFilter(), sent = [];
+		const record = { agentId, goalRevision, currentGoal: 'Find iron.', provider: 'codex', model: 'fixture', reasoningEffort: 'low' };
+		const runtime = new NativeToolRuntime({ bridge: { send: async (type, id, payload) => { if (type === 'action_command') sent.push(payload); } } });
+		t.after(() => runtime.disposeAll());
+		const sample = sec => ({ ...observation, ready: true, observedAtEpochMs: sec * 1000 + 1,
+			player: { ...observation.player, onGround: true }, world: { gameTime: sec * 20, dimension: 'minecraft:overworld', worldId: 'w' },
+			blocks: [ore], inventory: { items: [pick] } });
+		runtime.updateObservation(record, sample(0), { eventSequence: 1 });
+		const first = runtime.execute(call({ ...approach, mineOnArrival: mode === 'mineOnArrival' }, 'walk'), record);
+		const queued = mode === 'suggested' || mode === 'danger' ? runtime.execute(call((await first).step.suggestedStep, 'mine'), record) : first;
+		await tick();
+		let wake;
+		for (let sec = 0; sec <= 180; sec += 30) {
+			const o = sample(sec);
+			if (mode === 'danger' && sec === 60) o.player.inLava = true;
+			runtime.updateObservation(record, o, { eventSequence: sec + 2 });
+			const answer = routeStepWake({ record, attention: { trigger: o.player.inLava ? 'lava' : 'movement_loop', priority: 'ordinary' },
+				observation: o, modelCallOpen: true, runtime, wakeFilter: filter, neededResources: () => [], trace: () => {} });
+			if (o.player.inLava) {
+				assert.equal(answer, null);
+				runtime.interruptBlockingTool(agentId);
+				break;
+			}
+			if (answer?.wake) wake = { sec, trigger: answer.wake };
+		}
+		const stalled = !['danger', 'ordinary open turn'].includes(mode);
+		assert.deepEqual(wake, stalled ? { sec: 180, trigger: 'step_stalled' } : undefined);
+		await tick();
+		const answer = await queued;
+		if (stalled) {
+			assert.equal(answer.state, 'NOT_STARTED');
+			assert.equal(answer.reasonCode, 'SEARCH_STALLED');
+			assert.equal(answer.predecessor.actionId, sent[0].actionId);
+			assert.equal(answer.predecessor.state, 'RUNNING');
+		} else if (mode === 'danger') assert.equal(answer.interruptedBy, 'danger');
+		else assert.equal(answer.state, 'RUNNING');
+		runtime.onActionResult(record, { actionId: sent[0].actionId, goalRevision, eventSequence: 200, state: 'SUCCEEDED', reasonCode: 'ARRIVED', executionStarted: true });
+		runtime.updateObservation(record, { ...sample(182), player: { ...sample(182).player, x: 8 } }, { eventSequence: 201 });
+		await tick();
+		assert.deepEqual(sent.map(row => row.actionType), ['travel_to']);
+	});
+}

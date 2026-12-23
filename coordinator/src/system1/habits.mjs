@@ -1,3 +1,4 @@
+import { sampleRetreat, retreatInterruption } from '../retreat-recovery.mjs';
 import { observationWorldId } from '../explore-frontier.mjs';
 import { getSwitch } from '../switches.mjs';
 import { usesItem, flightKeys, pickUpThrownEye, eyePickupLine, EYE_PICKUP_MS } from '../eye-pickup.mjs';
@@ -6,7 +7,9 @@ import { bucketHotbarMove } from '../end-readiness.mjs';
 import { normalizeMinecraftToolCall } from '../native-minecraft-tools.mjs';
 import { missingNetherEquipment, netherKitEnabled } from '../kit-habit.mjs';
 import { nightFor, restsFirst } from '../night-cover.mjs';
-import { doorOn, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
+import { leavingPortal } from '../portal-readiness.mjs';
+import { completeInventory } from '../order-evidence.mjs';
+import { crossingPlan, doorOn, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
 
 /**
  * Habits: the steps System 1 adds before the model's order runs, as a player checks the kit before a portal or rests
@@ -35,6 +38,7 @@ const EYE_PICKUP_AFTER = new Set(['SUCCEEDED', 'FAILED', 'TIMED_OUT', 'INTERRUPT
 // #prepareNetherKit's answer for a portal walk whose kit check passed (or let a shortage go after its tries): the walk goes
 // on, and stock.portalGate does not turn it again for food (#336: the kit passed at 128 points, then the stock gate sent
 // the bot out for 256).
+const KEEP_WALK = Symbol('ready crossing');
 const KIT_READY = Object.freeze({ kitReady: true });
 // The kit check let the walk go after its food hunts failed, still short: the walk goes on, but the portal stock gate
 // still checks food (a later animal in view re-arms it), unlike a met check.
@@ -57,10 +61,40 @@ const END_BUCKET_TRIES = 3;
 const TRAVEL_ACTIONS = new Set(['navigate_to', 'move_to', 'travel_to']);
 const BODY_PORTS = ['latest', 'acting', 'blocking', 'reflexFiring', 'epoch', 'observe', 'inspect', 'executeAction', 'withBlockingToolRun', 'searchBody', 'knownSources', 'trace'];
 
+function nearPortal(p, target) {
+	return [target.x, target.z].every(Number.isFinite) && Math.abs(p.x - target.x) <= 3 && Math.abs(p.z - target.z) <= 3
+		&& (!Number.isFinite(target.y) || !Number.isFinite(p.y) || Math.abs(p.y - target.y) <= 4);
+}
+
+// Keep the requested landing when both ends of a single walk stay on the same side
+// of every nearby portal. Portal memory never supplies a destination or proves readiness.
+function sameSideApproach(tool, o, portals) {
+	const target = tool.arguments;
+	if (tool.actionType !== 'travel_to' || !Number.isFinite(target?.y) || (target.dimension && target.dimension !== 'minecraft:overworld')
+		|| o?.ready !== true || o.world?.dimension !== 'minecraft:overworld' || ![o.position?.x, o.position?.z].every(Number.isFinite)
+		|| o.continuity?.rememberedSections?.some(key => ['position', 'world', 'blocks', 'landmarks', 'sighted'].includes(key))) return false;
+	const nearby = portals.filter(p => nearPortal(p, target));
+	return nearby.length > 0 && nearby.every(p => {
+		if (p.stale || p.remembered || p.visible === false || (p.dimension && p.dimension !== o.world.dimension)) return false;
+		// A point of interest can repeat the same observed block without its axis.
+		if (p.what) return nearby.some(b => !b.what && b.blockId === 'minecraft:nether_portal' && b.x === p.x && b.y === p.y && b.z === p.z);
+		let axis = p.axis ?? p.state?.axis;
+		// Spatial memory stores the observed block properties as sorted JSON.
+		if (!axis && p.blockState) {
+			try { axis = JSON.parse(p.blockState)?.axis; } catch { return false; }
+		}
+		if ((axis !== 'x' && axis !== 'z') || ![p.x, p.y, p.z].every(Number.isSafeInteger)) return false;
+		const side = axis === 'x' ? 'z' : 'x';
+		const direction = Math.sign(Math.floor(target[side]) - p[side]);
+		return direction !== 0 && direction === Math.sign(Math.floor(o.position[side]) - p[side]);
+	});
+}
+
 function codedError(code, message) { return Object.assign(new Error(message), { code }); }
 
 export class Habits {
 	#body;
+	#environment;
 	#portalStock;
 	#descentStock;
 	#portalStockTurns = new Map();
@@ -69,10 +103,12 @@ export class Habits {
 	#descentStockTurns = new Map();
 	/** Agents that respawned and have not rested or seen day since (night-cover.mjs restsFirst). */
 	#nightRespawns = new Set();
+	#retreats = new Map();
 
-	constructor({ body, portalStock = null, descentStock = null }) {
+	constructor({ body, environment = process.env, portalStock = null, descentStock = null }) {
 		for (const port of BODY_PORTS) if (typeof body?.[port] !== 'function') throw new TypeError(`habits body.${port} must be a function`);
 		this.#body = body;
+		this.#environment = environment;
 		this.#portalStock = typeof portalStock === 'function' ? portalStock : null;
 		this.#descentStock = typeof descentStock === 'function' ? descentStock : null;
 	}
@@ -96,8 +132,26 @@ export class Habits {
 	}
 
 	/** A sample: a death or the Nether ends the kit check's tries for this life. */
-	onSample(agentId, { dead, nether }) {
+	onSample(agentId, { dead, nether, observation, goalRevision, retreatHealth }) {
+		if (dead) this.#retreats.delete(agentId);
+		else if (observation && this.#body.now) {
+			const next = sampleRetreat(this.#retreats.get(agentId), observation, goalRevision, this.#body.now(), retreatHealth);
+			if (next) this.#retreats.set(agentId, next);
+			else this.#retreats.delete(agentId);
+		}
 		if (dead || nether) this.#netherKitAttempts.delete(agentId);
+	}
+
+	/** Before a new order can make the mod yield its ongoing sprint, cover or meal. */
+	protectRetreat(request, record) {
+		const { agentId, goalRevision } = record;
+		const episode = this.#retreats.get(agentId);
+		if (!episode || episode.goalRevision !== goalRevision || !this.#body.instincts?.(agentId)) return null;
+		const latest = this.#body.latest(agentId);
+		if (latest?.goalRevision !== goalRevision) return null;
+		const result = retreatInterruption(episode, latest.observation, request.tool, this.#body.now());
+		if (result) this.#body.trace('native_retreat_recovery', { agentId, goalRevision, pressured: episode.pressured, kind: request.tool.kind });
+		return result;
 	}
 
 	/** The runtime disposed the agent's lifecycle for reason. */
@@ -105,11 +159,12 @@ export class Habits {
 		// Other disposals (a conversation wake, a failed turn) keep the flag: the body is still the fresh one.
 		if (reason === 'goal_respawn') this.#nightRespawns.add(agentId);
 		else if (reason === 'agent_removed') this.#nightRespawns.delete(agentId);
-		if (['goal_dead', 'goal_respawn', 'dead_registration_replaced'].includes(reason)) this.#netherKitAttempts.delete(agentId);
+		if (['goal_dead', 'goal_respawn', 'dead_registration_replaced', 'agent_removed'].includes(reason)) this.forget(agentId);
 	}
 
 	/** The agent's body and its spatial memory are forgotten. */
 	forget(agentId) {
+		this.#retreats.delete(agentId);
 		this.#netherKitAttempts.delete(agentId);
 	}
 
@@ -121,6 +176,8 @@ export class Habits {
 	}
 
 	#settleOrder(stage, request, record, netherKit) {
+		// A crossing or a step out of the portal must not become a second supply trip at the stock or descent gate.
+		if (netherKit === KEEP_WALK) return { request, turned: null, eyeThrow: null };
 		const kitReady = netherKit === KIT_READY;
 		const gated = stage === 'after' || request.tool.after === undefined;
 		const turned = gated ? (kitReady || netherKit === KIT_RELEASED_SHORT ? null : netherKit) ?? this.#portalStockGate(record, request, { kitReady }) ?? this.#descentStockGate(record, request) : null;
@@ -215,7 +272,7 @@ export class Habits {
 	}
 
 	#netherKitGate(record, request) {
-		if (!netherKitEnabled() || request.tool.after !== undefined) return null;
+		if (!netherKitEnabled(this.#environment) || request.tool.after !== undefined) return null;
 		const latest = this.#body.latest(record.agentId);
 		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
 		const dimension = o?.world?.dimension;
@@ -227,15 +284,17 @@ export class Habits {
 		const explicit = moves.find(action => action.arguments?.dimension === 'minecraft:the_nether');
 		if (explicit) return this.#prepareNetherKit(record, request, explicit);
 		if (!o) return null;
-		const known = this.#body.knownSources(record.agentId, o, /^minecraft:nether_portal$/);
-		const portals = [...(o.sighted?.portalFrames ?? []).filter(frame => frame.lit === true),
-			...[...(o.blocks ?? []), ...(o.landmarks ?? []), ...(known?.blocks ?? [])].filter(row => row.blockId === 'minecraft:nether_portal'),
-			...(known?.sightings ?? []).filter(row => /^(minecraft:)?nether_portal$/.test(row.what))];
-		const crossing = moves.find(({ arguments: target = {} }) => [target.x, target.z].every(Number.isFinite)
-			&& portals.some(p => Math.abs(p.x - target.x) <= 3 && Math.abs(p.z - target.z) <= 3
-				&& (!Number.isFinite(target.y) || !Number.isFinite(p.y) || Math.abs(p.y - target.y) <= 4)));
+		const portals = this.#knownPortals(record, o);
+		const crossing = moves.find(({ arguments: target = {} }) => portals.some(p => nearPortal(p, target)));
 		if (!crossing) return null;
 		return this.#prepareNetherKit(record, request, crossing);
+	}
+
+	#knownPortals(record, o) {
+		const known = this.#body.knownSources(record.agentId, o, /^minecraft:nether_portal$/);
+		return [...(o.sighted?.portalFrames ?? []).filter(frame => frame.lit === true),
+			...[...(o.blocks ?? []), ...(o.landmarks ?? []), ...(known?.blocks ?? [])].filter(row => row.blockId === 'minecraft:nether_portal'),
+			...(known?.sightings ?? []).filter(row => /^(minecraft:)?nether_portal$/.test(row.what))];
 	}
 
 	async #prepareNetherKit(record, request, crossing) {
@@ -245,10 +304,17 @@ export class Habits {
 		if (this.#body.epoch(record.agentId) !== epoch) throw codedError('STALE_NATIVE_TOOL', 'Nether kit check outlived its lifecycle');
 		const sample = facts.observation;
 		const blocked = (reasonCode, note) => ({ request, note, result: { state: 'FAILED', reasonCode, message: note } });
-		if (sample?.ready !== true || facts.freshness?.fresh !== true || !Array.isArray(sample.inventory?.items)
-			|| sample.continuity?.rememberedSections?.includes('inventory'))
+		if (sample?.ready !== true || facts.freshness?.fresh !== true || !completeInventory(sample))
 			return blocked('NETHER_KIT_UNVERIFIED', 'Observe the live inventory before crossing into the Nether.');
 		if (sample.world?.dimension !== 'minecraft:overworld') return null;
+		const moves = tool.kind === 'sequence' ? tool.actions : [tool];
+		if (leavingPortal(sample, moves, this.#environment)) return KEEP_WALK;
+		if (tool.actionType === 'travel_to' && sameSideApproach(tool, sample, this.#knownPortals(record, sample))) return null;
+		const plan = crossingPlan(sample, this.#environment);
+		if (plan?.ready && plan.targets(crossing.arguments)) {
+			this.#body.trace('native_portal_ready', { agentId: record.agentId, goalRevision: record.goalRevision, reason: plan.reason });
+			return KEEP_WALK;
+		}
 		const scope = `${record.goalRevision}|${observationWorldId(sample)}`;
 		let life = this.#netherKitAttempts.get(record.agentId);
 		if (life?.scope !== scope) this.#netherKitAttempts.set(record.agentId, life = { scope, failures: new Map() });
@@ -256,7 +322,7 @@ export class Habits {
 		const iron = sample.inventory.items.filter(item => /^minecraft:(raw_iron|iron_ingot)$/.test(item.itemId)).reduce((sum, item) => sum + item.count, 0);
 		// portal.door: the food at the frame is the route's (stock.portalGate turns one walk for it), never this check's,
 		// and each errand here counts as it starts: the first one that does not succeed lets the crossing through.
-		const door = doorOn();
+		const door = doorOn(this.#environment);
 		const attempts = door ? 1 : NETHER_KIT_ATTEMPTS;
 		const food = door ? null : netherFoodNeed(sample);
 		const equip = missing.find(piece => piece.carried);
@@ -336,7 +402,7 @@ export class Habits {
 	 * per life in a world, so an obtain that cannot finish never keeps the bot out of the portal.
 	 */
 	#portalStockGate(record, request, { kitReady = false } = {}) {
-		if (this.#portalStock === null || !getSwitch('stock.portalGate').value) return null;
+		if (this.#portalStock === null || !getSwitch('stock.portalGate', this.#environment).value) return null;
 		const tool = request.tool;
 		const walks = tool?.kind === 'sequence' && Array.isArray(tool.actions) ? tool.actions
 			: ['action', 'start_action', 'replace_action'].includes(tool?.kind) ? [tool] : [];
@@ -350,14 +416,16 @@ export class Habits {
 		if (kitReady && stock.floor !== undefined && stock.floor !== null && stock.floor <= NETHER_FOOD_POINTS
 			&& !/^(?:minecraft:)?(?:[a-z_]+_)?(?:log|logs|planks|stem)$/.test(stock.item)) return null;
 		const intoPortal = ({ actionType, arguments: target = {} }) => (actionType === 'travel_to' && target.dimension === 'minecraft:the_nether')
-			|| ([target.x, target.z].every(Number.isFinite) && stock.portals.some(p => Math.abs(p.x - target.x) <= 3 && Math.abs(p.z - target.z) <= 3
-				&& (!Number.isFinite(target.y) || !Number.isFinite(p.y) || Math.abs(p.y - target.y) <= 4)));
+			|| stock.portals.some(p => nearPortal(p, target));
 		const move = moves.find(intoPortal);
 		if (!move) return null;
+		const latest = this.#body.latest(record.agentId);
+		if (latest?.goalRevision === record.goalRevision && stock.worldId === observationWorldId(latest.observation)
+			&& sameSideApproach(tool, latest.observation, stock.portals)) return null;
 		const life = `${record.agentId}|${stock.worldId}|${stock.deaths}`;
 		const turns = this.#portalStockTurns.get(life) ?? 0;
 		// portal.door: one turned walk per life, then the crossing.
-		if (turns >= (doorOn() ? 1 : PORTAL_STOCK_TURNS)) return null;
+		if (turns >= (doorOn(this.#environment) ? 1 : PORTAL_STOCK_TURNS)) return null;
 		let obtain;
 		try { obtain = normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item: stock.item, count: stock.count }, why: 'surface stock before the portal' }); } catch { return null; }
 		// A hunt and a cook take about 3 minutes for a herd at hand; the cap keeps a slow one from holding the portal.
@@ -385,7 +453,7 @@ export class Habits {
 	 * down is cover. The turn is not used up, so the next daylight descent still stocks.
 	 */
 	#descentStockGate(record, request) {
-		if (this.#descentStock === null || !getSwitch('stock.descentGate').value) return null;
+		if (this.#descentStock === null || !getSwitch('stock.descentGate', this.#environment).value) return null;
 		const tool = request.tool;
 		const latest = this.#body.latest(record.agentId)?.observation;
 		// Not while something is attacking: a turned call would send the bot hunting under fire.

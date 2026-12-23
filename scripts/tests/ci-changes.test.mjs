@@ -52,7 +52,7 @@ test('every file the shipped coordinator imports ships with it', () => {
 	assert.deepEqual(missing, []);
 });
 
-test('docs-only changes skip all test jobs except docs/distribution', () => {
+test('docs-only changes skip product jobs except docs/distribution, independently of architecture', () => {
 	assert.equal(isDocOnly('docs/goal-progress.md'), true);
 	assert.equal(isDocOnly('README.md'), true);
 	assert.equal(isDocOnly('evals/run.json'), true);
@@ -63,7 +63,6 @@ test('docs-only changes skip all test jobs except docs/distribution', () => {
 	const docs = classifyChanges(['docs/goal-progress.md', 'README.md'], { event: 'pull_request', draft: false });
 	assert.equal(docs.code, false);
 	assert.equal(docs.run_node_tests, false);
-	assert.equal(docs.run_java_core, false);
 	assert.equal(docs.run_java_targets, false);
 	assert.equal(docs.win_coord, false);
 	assert.equal(docs.win_pkg, false);
@@ -72,13 +71,19 @@ test('docs-only changes skip all test jobs except docs/distribution', () => {
 	const dist = classifyChanges(['docs/distribution/README.md'], { event: 'pull_request', draft: false });
 	assert.equal(dist.code, true);
 	assert.equal(dist.run_node_tests, false);
-	assert.equal(dist.run_java_core, false);
 	assert.equal(dist.run_java_targets, false);
 	assert.equal(dist.win_pkg, true);
 	assert.equal(dist.win_all_targets, true);
 });
 
-test('pure gameplay coordinator runtime PR runs node tests and java-core only; push to main runs 26.3 and Windows', () => {
+test('merge groups use the affected layers of a ready PR, including workflow changes', () => {
+	for (const file of ['README.md', 'src/test/java/A.java', 'coordinator/src/test.mjs', 'scripts/check-architecture.mjs']) {
+		assert.deepEqual(classifyChanges([file], { event: 'merge_group', draft: true }),
+			classifyChanges([file], { event: 'pull_request' }));
+	}
+});
+
+test('gameplay coordinator PR adds Node tests, and main also runs 26.3 and Windows', () => {
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/eye-pickup.mjs'), true);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/nested/deep/helper.mjs'), true);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/voice/tts-cache.mjs'), true);
@@ -95,19 +100,16 @@ test('pure gameplay coordinator runtime PR runs node tests and java-core only; p
 	const pr = classifyChanges(files, { event: 'pull_request', draft: false });
 	assert.equal(pr.code, true);
 	assert.equal(pr.run_node_tests, true);
-	assert.equal(pr.run_java_core, true);
 	assert.equal(pr.run_java_targets, false);
 	assert.equal(pr.win_coord, false);
 	assert.equal(pr.win_pkg, false);
 
 	const nestedConfigPr = classifyChanges(['coordinator/config/minecraft-agent/AGENTS.md'], { event: 'pull_request', draft: false });
 	assert.equal(nestedConfigPr.run_node_tests, true);
-	assert.equal(nestedConfigPr.run_java_core, true);
 	assert.equal(nestedConfigPr.run_java_targets, false);
 
 	const nestedVoicePr = classifyChanges(['coordinator/src/voice/tts-cache.mjs'], { event: 'pull_request', draft: false });
 	assert.equal(nestedVoicePr.run_node_tests, true);
-	assert.equal(nestedVoicePr.run_java_core, false);
 	assert.equal(nestedVoicePr.run_java_targets, true);
 	assert.deepEqual(JSON.parse(nestedVoicePr.mc_matrix), ['26.3']);
 	assert.equal(nestedVoicePr.win_coord, true);
@@ -120,7 +122,6 @@ test('pure gameplay coordinator runtime PR runs node tests and java-core only; p
 
 	const push = classifyChanges(files, { event: 'push' });
 	assert.equal(push.run_node_tests, true);
-	assert.equal(push.run_java_core, false);
 	assert.equal(push.run_java_targets, true);
 	assert.deepEqual(JSON.parse(push.mc_matrix), ['26.3']);
 	assert.equal(push.win_coord, true);
@@ -200,29 +201,29 @@ test('detectChangedFiles fails open when a push base or PR merge parent is missi
 		git(dir, 'clone', '-q', '--depth=2', `file://${origin}`, shallowPr);
 		const prFiles = detectChangedFiles({ event: 'pull_request', cwd: shallowPr });
 		assert.deepEqual(prFiles.sort(), ['coordinator/src/voice/tts.mjs', 'docs-note.txt']);
+		const queueBase = git(shallowPr, 'rev-parse', 'HEAD^1');
+		assert.deepEqual(detectChangedFiles({ event: 'merge_group', base: queueBase, cwd: shallowPr }).sort(), prFiles);
+		assert.equal(detectChangedFiles({ event: 'merge_group', base: '', cwd: shallowPr }), null);
 	} finally {
 		await rm(dir, { recursive: true, force: true });
 	}
 });
 
-test('non-runtime coordinator test or benchmark changes skip Java and Windows packaging', () => {
+test('non-runtime coordinator test or benchmark changes skip additional target builds and Windows packaging', () => {
 	const testOnly = classifyChanges(['coordinator/test/eye-pickup.test.mjs'], { event: 'pull_request', draft: false });
 	assert.equal(testOnly.run_node_tests, true);
-	assert.equal(testOnly.run_java_core, false);
 	assert.equal(testOnly.run_java_targets, false);
 	assert.equal(testOnly.win_coord, false);
 	assert.equal(testOnly.win_pkg, false);
 
 	const bench = classifyChanges(['coordinator/src/benchmark/jsonl-stream.mjs'], { event: 'push' });
 	assert.equal(bench.run_node_tests, true);
-	assert.equal(bench.run_java_core, false);
 	assert.equal(bench.run_java_targets, false);
 	assert.equal(bench.win_coord, true);
 	assert.equal(bench.win_pkg, false);
 
 	const liveRoom = classifyChanges(['scripts/quality/test-dig-live.mjs', 'scripts/quality/benchmark-rooms.json'], { event: 'pull_request', draft: false });
 	assert.equal(liveRoom.run_node_tests, true);
-	assert.equal(liveRoom.run_java_core, false);
 	assert.equal(liveRoom.run_java_targets, false);
 	assert.equal(liveRoom.win_coord, false);
 	assert.equal(liveRoom.win_pkg, false);
@@ -231,7 +232,6 @@ test('non-runtime coordinator test or benchmark changes skip Java and Windows pa
 test('Windows-sensitive coordinator or script changes trigger Windows coordinator on PR', () => {
 	const lifecycle = classifyChanges(['coordinator/src/child-process-lifecycle.mjs'], { event: 'pull_request', draft: false });
 	assert.equal(lifecycle.win_coord, true);
-	assert.equal(lifecycle.run_java_core, true);
 
 	const entry = classifyChanges(['coordinator/src/dynamic-main.mjs'], { event: 'pull_request', draft: false });
 	assert.equal(entry.win_coord, true);
@@ -258,7 +258,7 @@ test('Java-referenced coordinator and quality fixtures trigger the owning Java v
 			assert.equal(res.run_node_tests, true);
 		}
 		const draft = classifyChanges([file], { event: 'pull_request', draft: true });
-		assert.equal(draft.run_java_core, true, `${file} (draft) must run java-core`);
+		assert.equal(draft.run_java_targets, false, `${file} (draft) already runs core verification`);
 	}
 
 	const ownedJobPs1 = classifyChanges(['coordinator/src/owned-windows-job.ps1'], { event: 'pull_request', draft: false });
@@ -280,15 +280,13 @@ test('Java-referenced coordinator and quality fixtures trigger the owning Java v
 	assert.deepEqual(JSON.parse(strategy.mc_matrix), ['26.1', '26.2', '26.3']);
 });
 
-test('Java changes run all three targets on ready PRs, core-only on drafts, and never both', () => {
+test('Java changes add all three target builds only when the PR is ready', () => {
 	const draft = classifyChanges(['src/main/java/dev/agaminggod/mineagen/Mineagen.java'], { event: 'pull_request', draft: true });
 	assert.equal(draft.run_node_tests, true);
-	assert.equal(draft.run_java_core, true);
 	assert.equal(draft.run_java_targets, false);
 
 	const ready = classifyChanges(['src/main/java/dev/agaminggod/mineagen/Mineagen.java'], { event: 'pull_request', draft: false });
 	assert.equal(ready.run_node_tests, true);
-	assert.equal(ready.run_java_core, false);
 	assert.equal(ready.run_java_targets, true);
 	assert.deepEqual(JSON.parse(ready.mc_matrix), ['26.1', '26.2', '26.3']);
 	assert.equal(ready.run_python_script_tests, true);
@@ -312,6 +310,8 @@ test('empty diffs, workflow edits, unknown events, and unrecognized paths fail o
 		classifyChanges(null, { event: 'push' }),
 		classifyChanges(['coordinator/test/a.test.mjs'], { event: 'workflow_dispatch' }),
 		classifyChanges(['.github/workflows/coordinator.yml'], { event: 'pull_request', draft: false }),
+		classifyChanges(['scripts/ci-architecture-revisions.mjs'], { event: 'merge_group' }),
+		classifyChanges(['scripts/check-architecture.mjs'], { event: 'pull_request' }),
 		classifyChanges(['brand-new-top-level-file.txt'], { event: 'pull_request', draft: false }),
 	]) {
 		assert.equal(result.run_node_tests, true);
@@ -388,9 +388,10 @@ test('workflow files enforce core invariants', () => {
 		}
 	}
 
-	assert.match(coord, /group: \$\{\{ github\.workflow \}\}-\$\{\{ github\.event\.pull_request\.number \|\| github\.sha \}\}-\$\{\{ github\.event\.pull_request\.draft \}\}/);
+	assert.match(coord, /group: .*github\.event_name.*github\.event\.pull_request\.number \|\| github\.run_id.*github\.event\.pull_request\.draft/);
+	assert.match(coord, /cancel-in-progress: \$\{\{ github\.event_name == 'pull_request' \}\}/);
 	assert.match(coord, /'Coordinator \(Linux, draft\)'/);
-	assert.match(coord, /'docs\/distribution\/\*\*'/);
+	assert.doesNotMatch(coord, /^\s+(paths|branches|tags)(-ignore)?:/m);
 	assert.match(rel, /'docs\/distribution\/\*\*'/);
 	assert.match(release, /--prerelease/);
 	assert.match(release, /default_mc/);

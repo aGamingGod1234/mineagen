@@ -37,14 +37,15 @@ test('a lit portal names entry even when casting supplies are no longer held', (
 });
 
 for (const scenario of [
+	{ state: 'SUCCEEDED', reasonCode: 'PORTAL_LIT', structure: 'nether_portal', readiness: true },
 	{ state: 'SUCCEEDED', reasonCode: 'PORTAL_LIT', structure: 'nether_portal', guided: true },
 	{ state: 'SUCCEEDED', reasonCode: 'PORTAL_LIT', structure: 'nether_portal', dimension: 'minecraft:the_nether', guided: false },
 	{ state: 'FAILED', reasonCode: 'BUILD_NO_SITE', structure: 'nether_portal', guided: false },
 	{ state: 'FAILED', reasonCode: 'PORTAL_LIT', structure: 'nether_portal', guided: false },
 	{ state: 'SUCCEEDED', reasonCode: 'BUILT', structure: 'pillar', guided: false },
-]) test(`portal result presentation only: ${scenario.structure}/${scenario.state}/${scenario.reasonCode}/${scenario.dimension ?? 'minecraft:overworld'}`, async () => {
+]) test(`portal result presentation only: ${scenario.readiness ? 'default' : 'strict'}/${scenario.structure}/${scenario.state}/${scenario.reasonCode}/${scenario.dimension ?? 'minecraft:overworld'}`, async () => {
 	const commands = [], completed = [];
-	const runtime = new NativeToolRuntime({ registry: { get: () => record }, bridge: { send: async (type, agentId, payload) => { commands.push({ type, payload }); } },
+	const runtime = new NativeToolRuntime({ environment: scenario.readiness ? {} : { MINEAGEN_READY_CROSSING: 'off' }, registry: { get: () => record }, bridge: { send: async (type, agentId, payload) => { commands.push({ type, payload }); } },
 		trace: (event, fields) => { if (event === 'native_tool_action_completed') completed.push(fields); },
 	});
 	const observation = sample();
@@ -65,7 +66,14 @@ for (const scenario of [
 		assert.equal(result.actionId, handle.actionId);
 		assert.equal(result.physicalAttempted, true);
 		assert.equal(result.executionStarted, true);
-		if (scenario.guided) {
+		if (scenario.readiness) {
+			const shown = decodeModelFacts(JSON.parse(presentNativeToolResult(result, { kind: 'action_status' }).response.contentItems[0].text));
+			for (const message of [result.message, completed[0].message, shown.message]) {
+				assert.match(message, /If ready, cross and secure the exit/);
+				assert.doesNotMatch(message, /128 food points/);
+			}
+			assert.ok(result.message.endsWith(original));
+		} else if (scenario.guided) {
 			assertEntry(result.message); assert.ok(result.message.endsWith(original)); assertEntry(completed[0].message);
 			// The result cannot see the inventory, so it names the portal bed's condition instead of calling the bed optional.
 			assert.match(result.message, /place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach/);

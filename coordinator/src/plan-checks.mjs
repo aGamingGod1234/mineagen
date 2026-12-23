@@ -1,6 +1,7 @@
 import { codePointLength } from './text-length.mjs';
 export { blockContradictionEvidence, observedBlocks } from './seen-resource-facts.mjs';
 import { deadSample } from './fact-provenance.mjs';
+import { currentLandmark, rememberSpawner, visibleCages } from './spawner-evidence.mjs';
 import { getSwitch } from './switches.mjs';
 import { boundPlacements, functionalPlacement, placementsForItems, relevantPlacement } from './plan-placement-memory.mjs';
 
@@ -64,7 +65,14 @@ export function emptyKnown() { return { visitedDimensions: [], advancements: [],
 export function restoreKnown(value, plan = null) {
  const known = emptyKnown(), id = v => typeof v === 'string' && new RegExp(`^${ID}$`).test(v);
  for (const key of ['visitedDimensions', 'advancements', 'kills']) known[key] = [...new Set((Array.isArray(value?.[key]) ? value[key] : []).filter(id))];
- known.structuresSeen = (Array.isArray(value?.structuresSeen) ? value.structuresSeen : []).filter(v => id(v?.id) && id(v.dimension) && Number.isFinite(v.x) && Number.isFinite(v.z)).map(({ id, x, z, dimension }) => ({ id, x, z, dimension }));
+ for (const row of Array.isArray(value?.structuresSeen) ? value.structuresSeen : []) {
+  if (!id(row?.id) || !id(row.dimension) || !Number.isFinite(row.x) || !Number.isFinite(row.z)) continue;
+  const { id: type, x, y, z, dimension, mob } = row;
+  // Old two-dimensional records still prove a generic sighting, never a blaze cage.
+  if (SEEN_BLOCKS.has(type) && [x, y, z].every(Number.isSafeInteger))
+   rememberSpawner(known, dimension, { x, y, z, ...(id(mob) ? { mob } : {}) });
+  else known.structuresSeen.push({ id: type, x, z, dimension });
+ }
  const cell = v => id(v?.dimension) && [v.x, v.y, v.z].every(Number.isSafeInteger);
  known.lavaPools = (Array.isArray(value?.lavaPools) ? value.lavaPools : []).filter(v => cell(v) && Number.isSafeInteger(v.sources) && v.sources > 0 && v.sources <= MAX_POOL_CELLS).slice(-MAX_REMEMBERED)
   .map(({ dimension, x, y, z, sources, cells }) => ({ dimension, x, y, z, sources, cells: (Array.isArray(cells) ? cells : []).filter(c => typeof c === 'string' && /^-?\d+,-?\d+,-?\d+$/.test(c)).slice(0, MAX_POOL_CELLS) }));
@@ -98,12 +106,17 @@ export function rememberPlanFacts(known, observation, environment = process.env)
  if (observation.ready === true && !deadSample(observation)) add('visitedDimensions', dimension);
  for (const id of observation.advancements ?? []) add('advancements', id);
  for (const id of observation.verifiedKills ?? []) add('kills', id);
- if (dimension) for (const row of [...(observation.sighted?.structures ?? []), ...(observation.survey?.structures ?? []), ...(observation.landmarks ?? [])]) {
-  if (typeof row.structure !== 'string' || !Number.isFinite(row.x) || !Number.isFinite(row.z)) continue;
+ const carried = observation.continuity?.rememberedSections ?? [];
+ if (dimension && observation.ready === true && !deadSample(observation) && !carried.includes('world')) for (const row of [
+  ...(carried.includes('sighted') ? [] : observation.sighted?.structures ?? []),
+  ...(carried.includes('survey') ? [] : observation.survey?.structures ?? []),
+  ...(carried.includes('landmarks') ? [] : observation.landmarks ?? []),
+ ]) {
+  if (!currentLandmark(observation, row) || typeof row.structure !== 'string' || !Number.isFinite(row.x) || !Number.isFinite(row.z)) continue;
   if (row.structure === 'ocean ruins') continue;
   const id = row.structure.includes(':') ? row.structure : `minecraft:${STRUCTURES[row.structure] ?? row.structure.replaceAll(' ', '_')}`;
   // Existential seen checks need one historical sighting per type and dimension, not every moving nearest surface.
-  if (SEEN_IDS.has(id) && !known.structuresSeen.some(v => v.id === id && v.dimension === dimension)) { known.structuresSeen.push({ id, x: row.x, z: row.z, dimension }); changed = true; }
+  if (SEEN_IDS.has(id) && !SEEN_BLOCKS.has(id) && !known.structuresSeen.some(v => v.id === id && v.dimension === dimension)) { known.structuresSeen.push({ id, x: row.x, z: row.z, dimension }); changed = true; }
  }
  if (dimension && observation.ready === true && !deadSample(observation)) changed = rememberStageFacts(known, observation, dimension, environment) || changed;
  changed = rememberSpawn(known, observation) || changed;
@@ -114,9 +127,8 @@ export function rememberPlanFacts(known, observation, environment = process.env)
 export function rememberSeenResult(known, receipt, dimension) {
  if (receipt?.state !== 'SUCCEEDED' || receipt.reasonCode !== 'TARGET_SEEN' || typeof receipt.message !== 'string' || typeof dimension !== 'string') return false;
  const m = /^(minecraft:[a-z0-9_]+) seen at (-?\d+),(-?\d+),(-?\d+)/.exec(receipt.message);
- if (!m || !SEEN_BLOCKS.has(m[1]) || known.structuresSeen.some(v => v.id === m[1] && v.dimension === dimension)) return false;
- known.structuresSeen.push({ id: m[1], x: Number(m[2]), z: Number(m[4]), dimension });
- return true;
+ if (!m || !SEEN_BLOCKS.has(m[1]) || receipt.executionStarted === false || receipt.physicalAttempted === false) return false;
+ return rememberSpawner(known, dimension, { x: Number(m[2]), y: Number(m[3]), z: Number(m[4]) });
 }
 
 /**
@@ -290,10 +302,7 @@ function rememberStageFacts(known, o, dimension, environment) {
  const cellsOn = getSwitch('memory.frameCells', environment).value === true;
  const remembered = section => o.continuity?.rememberedSections?.includes(section);
  const blocks = remembered('blocks') ? [] : (Array.isArray(o.blocks) ? o.blocks : []).filter(b => b?.visible !== false && [b.x, b.y, b.z].every(Number.isSafeInteger));
- for (const b of [...blocks, ...(remembered('sighted') ? [] : Array.isArray(o.sighted?.blocks) ? o.sighted.blocks : [])]) {
-  if (!SEEN_BLOCKS.has(b?.blockId) || !Number.isFinite(b.x) || !Number.isFinite(b.z) || known.structuresSeen.some(v => v.id === b.blockId && v.dimension === dimension)) continue;
-  known.structuresSeen.push({ id: b.blockId, x: b.x, z: b.z, dimension }); changed = true;
- }
+ for (const b of visibleCages(o)) changed = rememberSpawner(known, dimension, b) || changed;
  for (const b of blocks) {
   if (b.blockId !== 'minecraft:lava' || String(b.state?.level ?? '') !== '0') continue;
   let pool = known.lavaPools.find(p => p.dimension === dimension && Math.abs(p.x - b.x) <= 12 && Math.abs(p.y - b.y) <= 8 && Math.abs(p.z - b.z) <= 12);

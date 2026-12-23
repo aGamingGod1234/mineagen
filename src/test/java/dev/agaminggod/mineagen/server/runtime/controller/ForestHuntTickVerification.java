@@ -693,6 +693,7 @@ public final class ForestHuntTickVerification {
 		@Override public Level level() { return fixtureLevel; }
 		@Override public boolean isAlive() { return true; }
 		@Override public float getHealth() { return 40.0F; }
+		@Override public boolean isSilent() { return false; }
 		@Override public boolean isInvisibleTo(Player observer) { return false; }
 		@Override public LivingEntity getTarget() { return fixtureTarget; }
 	}

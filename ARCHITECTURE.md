@@ -82,7 +82,7 @@ flowchart TB
 | System 2 | The model, through the provider CLI | The plan. Starting, replacing, resuming and ending orders | Call any tool | (It is the only layer that may end its own order for good) |
 | Memory and plan | `task-memory-store.mjs`, `live-task-view.mjs`, `model-notebook.mjs` | What must survive a turn, a session refresh and a death: the goal, the plan, and any order that was stopped before it finished | Be read by the coordinator when it builds a wake | Decide anything |
 
-**The rule for orders.** Only System 2 ends its own order for good. When the body or a reflex stops an order, the order is kept, and the model is told and offered it back.
+**Order ownership.** The model chooses whether to resume an interrupted goal. The coordinator keeps bounded evidence of completed actions and unfinished work. It can offer a reminder after a detour and release one follow-up the model already chose, once the previous result and current world agree. A recovery reminder alone never moves the player. See [How a goal survives a turn](docs/architecture.md#how-a-goal-survives-a-turn) for limits, examples and rollback.
 
 **Where new code goes:**
 - A mob range, health level or food level belongs in the danger sense. Do not add one to a controller.
@@ -90,9 +90,9 @@ flowchart TB
 - A new reason to wake the model is a wake-filter or observation-fact rule. Wire it from `dynamic-main.mjs`, but keep the decision itself in its own module.
 - `dynamic-main.mjs` (about 5,300 lines) and `native-tool-runtime.mjs` (about 4,900) are already too big. New behaviour goes in its own module.
 
-### Where the code still goes round a layer
+### Baseline gaps on 20 Dec 2026
 
-Counted on the ten from-scratch games of 20 Dec 2026. Each fix lands behind a switch that is off by default, until rooms show it helps.
+These observations describe ten earlier games. The current coordinator handles interrupted work and portal preparation as described above. The counts below predate those changes.
 
 | Gap | What it costs in play |
 |---|---|
@@ -398,9 +398,39 @@ flowchart LR
 
 | Workflow | What it runs |
 |---|---|
-| `.github/workflows/coordinator.yml` | The gate, then (unless only docs changed) the offline stake, the contract tests and `npm test` in two shards beside `./gradlew verifyCore`. The required `Coordinator (Linux)` job passes only when all of them pass |
-| `.github/workflows/reliability.yml` | For each of 26.1, 26.2 and 26.3: `./gradlew -Pmc=<target> check build verifyMixinTargets` and a live server boot. Windows jobs run only when the `WINDOWS_CI` repository variable is `on` |
+| `.github/workflows/coordinator.yml` | Runs the Survival checks on every selected commit. Pull requests, merge groups and pushes to main also run the privacy gate and any affected coordinator tests, mod builds, mixin checks and live server boots. The gameplay summary on same-repository pull requests is advisory. |
+| `.github/workflows/pr-metadata-gate.yml` | Checks edited pull request text independently of the build. |
+| `.github/workflows/reliability.yml` | Runs advisory Windows checks when the `WINDOWS_CI` repository variable is `on`. |
 | `.github/workflows/release.yml` | On a version tag: builds the mod JARs for every target, checksums them, and adds the Windows package |
+
+### Checking the Survival architecture
+
+The [player comparison](docs/architecture.md#comparing-a-players-decisions-with-the-bots) groups 55 systems by thirteen questions about play. For example, could the bot hear an approaching threat, interrupt mining and still remember how much iron to collect?
+
+1. [Select commits](scripts/ci-architecture-revisions.mjs). Branch and tag pushes include intermediate commits, even when a later commit undoes a change. A new ref includes its history outside the default branch and the commits in the push event. Pull requests include their commits and the proposed merge. Merge groups include the queued changes and their combined revision. Deleted refs have no new revision to check. Missing history, inconsistent event data or more than 256 selected revisions fail the job.
+2. [Check the connections](scripts/check-architecture.mjs). Match the [source inventory](docs/architecture/systems.json) to the runtime, check module reachability from the coordinator, verify the [message paths](scripts/architecture/messages.json) in both directions and check key calls between components. These checks parse Java and JavaScript. A matching call site alone cannot establish that the game takes that path.
+3. [Exercise each system](scripts/architecture/coverage.mjs). Required Node test files must run without failures, skips or pending cases. The check also rejects empty files and common placeholder callbacks. Each registered Java suite must finish and report a positive count in the completed core run. Some suites count scenarios and others count assertions, so the total is useful for checking execution only. CI also runs the voice checks and builds the default mod JAR. These checks use local fixtures and need no model account or recordings.
+4. [Collect one log in Survival](scripts/architecture/live.mjs). A fixed planner issues one gather order on an offline Minecraft 26.3 server after spawn protection expires. The player must refuse to dig through its footing before swinging, move aside, break the log and pick it up without injury. Check every command against the matching result and acknowledgement, then check the block, inventory, damage and death counters.
+5. **Turn back to iron.** Confirm the coordinator saw the exposed ore. Face away for 220 ticks so the short-term memory expires. A mine order behind a wall must leave the stone and ore intact. A second order must collect both exposed pieces without injury. Verify the blocks, inventory and mining and pickup counters. After scoring both tasks, a controlled hit must register on health and the damage counter.
+6. **Check respawn separately.** The test now kills the player. The coordinator must tell the planner about the death, accept one respawn and confirm the new body at the assigned spawn point with full health. A request from the previous life must be rejected. Every action that starts, including respawn, must report ordered start and end times and server ticks. A crash, missing evidence or failed shutdown fails the job.
+7. Require the architecture matrix and the other selected jobs to succeed. Only ready pull requests and the merge queue publish the `Coordinator (Linux)` check. Drafts and pushes use distinct names. Repository branch protection determines whether the check blocks a merge.
+
+Run the same checks from the repository root with Node 22, Python 3, JDK 25 and the [build prerequisites](DEVELOPMENT.md) installed. Use a shell with pipeline failure reporting so a failed build cannot be hidden by the log writer.
+
+```bash
+set -euo pipefail
+npm --prefix coordinator ci --ignore-scripts --omit=dev --no-audit --no-fund
+node --test scripts/architecture/index.test.mjs scripts/tests/architecture-*.test.mjs scripts/tests/ci-architecture-revisions.test.mjs
+node scripts/check-architecture.mjs
+./scripts/fetch-libs.sh
+log=$(mktemp)
+./gradlew verifyCore --rerun :voice-addon:verifyVoiceAddon --rerun jar :voice-addon:jar --no-daemon --console=plain -x sourcesJar | tee "$log"
+node scripts/architecture/java-results.mjs "$log"
+grep -Eq '^PASS: [1-9][0-9]* voice-addon assertions$' "$log"
+python3 -B scripts/live-server.py --target 26.3 --skip-build --architecture
+```
+
+When adding a source file, assign it to one system in the inventory. Use a function override for a responsibility that lives in another system's file. Register a new system's test files or Java suites in the coverage list, and update the message paths when changing the wire protocol. Test a failure at the receiving end as well as a successful send. A passing build still needs [in-game comparisons](scripts/quality/README.md#which-test-to-run) to show whether play improved.
 
 ## Tests
 

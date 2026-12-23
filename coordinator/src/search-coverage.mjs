@@ -203,7 +203,8 @@ export function recordSightings(search, sighted, tick, blockAt = () => undefined
 		// A cell where the body stood in the biome keeps that verified point over a far survey row of the same cell.
 		if (kind === 'biome' && extra.standing !== true && search.sightings.get(key)?.standing === true) return;
 		// A far row does not show the spawner's mob; a closer look that did stays known.
-		const mob = extra.mob ?? search.sightings.get(key)?.mob;
+		const previous = search.sightings.get(key);
+		const mob = extra.mob ?? (previous?.x === row.x && previous.y === row.y && previous.z === row.z ? previous.mob : undefined);
 		touchSighting(search.sightings, key,
 			{ what, x: row.x, y: row.y, z: row.z, ...(Number.isFinite(row.size) ? { size: row.size } : {}), kind, ...extra, ...(mob ? { mob } : {}), tick });
 	};

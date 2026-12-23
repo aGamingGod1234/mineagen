@@ -194,6 +194,9 @@ export const SWITCHES = Object.freeze([
 		reason: 'From dusk to dawn, while night.cover keeps a lightly armoured body off open ground, stock.descentGate lets the descent go ahead and keeps its turns for daylight: the night hunt is refused as soon as it walks (22 night turns in 24 fresh games of 20-22 Dec: 19 ended within 8 s, none brought food). Off, descents are turned into the food obtain at night too.',
 		readers: ['coordinator/src/system1/habits.mjs #descentStockGate (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Off after the scripted night room of 22 Dec (bare bot, food bar 16, no food in the bag, 20 runs each way at 2 places): on, the dig began after 3 to 6 s in 20 of 20 against 21 to 29 s, but 3 of 20 runs were hurt (4 to 8 health, no deaths) against 0 of 20, all three by a skeleton at the same block of one cave the stairs cut into. With a food bar of 5 both ways are the same: the dig itself refuses. Default on once a night room at 5 or more other places shows no more hurt runs than off; else drop it.' } }),
+	entry({ name: 'portal.readyCrossing', env: 'MINEAGEN_READY_CROSSING', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'At a nearby lit portal keep a healthy, protected player on the route when food or outer armour is short. Require extra food with partial armour.',
+		readers: ['coordinator/src/skill-fits.mjs routeLine and portalNextStage (per call)', 'coordinator/src/system1/habits.mjs #prepareNetherKit (per walk)', 'coordinator/src/minecraft-agent-workspace.mjs agentInstructions (per workspace)'] }),
 	// coordinator/src/skill-fits.mjs doorOn(environment): per call (routeLine, the PORTAL_LIT hint).
 	// coordinator/src/system1/habits.mjs #netherKitGate, #portalStockGate: per call.
 	// coordinator/src/minecraft-agent-workspace.mjs and goal-spec-translator.mjs: per workspace and per goal.
@@ -483,6 +486,10 @@ export const SWITCHES = Object.freeze([
 		reason: 'Sol reaches our tools through a Codex exec script, which hands back "Script running" after 30 s and then the model pays a wait call every 10 s until the step ends. On, Codex launches with a yield longer than the longest step limit, so a step result comes back in one reply; a steer still interrupts the script at once. 10 full games of 20 Dec: 826 such hand-backs, after which the model waited 486 times, ended its turn 244 times (about 223 step results were then dropped) and made some other reply 96 times (2 of them a tool call the coordinator saw); up to 14% of model calls.',
 		readers: ['coordinator/src/dynamic-main.mjs codexLaunchSwitches (once per coordinator start)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Paired full games, on against off: model calls per game-minute fall and progress and deaths do not get worse; then default on.' } }),
+	entry({ name: 'orders.recovery', env: 'MINEAGEN_ORDERS_RECOVERY', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'Keep interrupted steps until the provider accepts their outcomes. Compare counted goals with fresh inventory before suggesting reconsideration. Supersedes the stoppedOrder reminder.',
+		readers: ['coordinator/src/dynamic-main.mjs createDynamicCoordinator (once per start)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Paired interruption rooms and full games show fewer forgotten steps without more deaths or duplicate actions.' } }),
 	entry({ name: 'orders.ledger', env: 'MINEAGEN_ORDERS_LEDGER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'The order ledger keeps each do_step the model began and files every one something else stopped (danger, night, an ore lead, a stall stop, an escape, a death or a failed turn) with who stopped it, why and how far it got; it outlives a failed turn, a session refresh and a death. The view then carries stoppedOrder, the oldest one the model has not named again, once it has begun 2 other steps without it (at most 5 minutes old, before a third; a walk refused at water or lava is a plain failure). In the 20 Dec games 387 plan orders were cut and 80 never picked up again, about 21 really dropped by a hand read of 15; a stopped order was echoed once and forgotten.',
 		readers: ['coordinator/src/order-ledger.mjs beginStep (per step), view (per view)'],
@@ -536,6 +543,10 @@ export const SWITCHES = Object.freeze([
 		readers: ['ClearLine.java enabled (ServerBuildController.java observe, ServerCastObsidianController.java observe and digNext, per look)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The pool-behind-rock portal room (behind-rock-build in scripts/quality/pool-memory-spots.json): lit in 9 of 12 or more with no damage; then default on and drop the switch.' } }),
 	// coordinator/src/native-tool-runtime.mjs #olderOrder(): per body order.
+	entry({ name: 'orders.concurrentPlan', env: 'MINEAGEN_CONCURRENT_PLAN', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'Use the current turn during a long step to prepare one conditional successor and reduce time standing still.',
+		readers: ['coordinator/src/native-tool-runtime.mjs #executeStep'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'In paired games reduce median idle time after long steps without more deaths or duplicate starts.' } }),
 	entry({ name: 'orders.newerTakesOver', env: 'MINEAGEN_ORDERS_NEWER_TAKES_OVER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.',
 		readers: ['coordinator/src/native-tool-runtime.mjs #olderOrder (per body order)'],

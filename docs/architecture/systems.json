@@ -1,0 +1,2043 @@
+[
+	{
+		"id": "goals.order",
+		"label": "The order",
+		"purpose": "Holds what the player asked for",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentGoal.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentGoalCodec.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/goal/GoalEvidence.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/goal/GoalPredicate.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/goal/GoalSpec.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/goal/GoalSpecCodec.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/goal/GoalStatus.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/goal/MinecraftCoordinateBounds.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/DraftIntent.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalCompilation.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalCompiler.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalDraftCandidates.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalDraftChoice.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalDraftResolution.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalInventoryCapacity.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalPredicateWorldValidator.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalSpecRequestSink.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalSpecWireCodec.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalStartFacts.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalSubmission.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalSubmissionFlow.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalTranslationConstraint.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/PendingGoalDraft.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/PendingGoalDraftCodec.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/AgentManager.java": [
+				"activateTranslatedManagerDraft",
+				"adoptModelTask",
+				"automaticProgress",
+				"compileGoalResult",
+				"contains",
+				"currentGoalAuthority",
+				"draftCandidateIds",
+				"goalDraft",
+				"goalDrafts",
+				"normalizeGoalDraftTranslation",
+				"removeGoalDraft",
+				"requireLiveIdentifier",
+				"resolveGoalDraft",
+				"resume",
+				"stageGoalDraft",
+				"steer",
+				"stop",
+				"submitGoal",
+				"toggleAutomaticProgress",
+				"translatedSubmissionDraft",
+				"updateGoalDraftProposal",
+				"validateGoalDraftPredicate",
+				"validateGoalDraftTranslation",
+				"validateGoalForActivation",
+				"validateLiveGoalIdentifiers"
+			]
+		}
+	},
+	{
+		"id": "goals.translate",
+		"label": "Working out the goal",
+		"purpose": "Turns the player's words into a goal that can be checked",
+		"files": [
+			"coordinator/src/goal-early-start.mjs",
+			"coordinator/src/goal-spec-translator.mjs",
+			"coordinator/src/goal-spec.mjs",
+			"coordinator/src/task-requests.mjs"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#askLostPlanAgain",
+				"#cancelGoalSpecRequests",
+				"#cancelTranslation",
+				"#forgetGoalSpecRequest",
+				"#goalSpecRequestKey",
+				"#processGoalSpecRequest",
+				"#scheduleGoalSpecRequest",
+				"#withGoalSpecContext",
+				"defaultGoalSpecTimeout"
+			]
+		}
+	},
+	{
+		"id": "goals.keep",
+		"label": "Keeping at it",
+		"purpose": "Supervises the active goal and checks for stalled progress",
+		"files": [
+			"coordinator/src/active-goal-supervisor.mjs",
+			"coordinator/src/goal-bound-navigation.mjs",
+			"coordinator/src/native-goal-error-policy.mjs",
+			"coordinator/src/work-lease-supervisor.mjs",
+			"src/main/java/dev/agaminggod/mineagen/server/GoalControl.java"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#beginGoalControlInterruption",
+				"#isActiveNativeGoal",
+				"#keepRunningOrder",
+				"#recoveryDetails",
+				"#retireGoalSupervision",
+				"#supervisionKey",
+				"handleGoalStuck",
+				"handleLeaseExpired",
+				"requestSupervisedObservation",
+				"sameSupervisionKey"
+			]
+		}
+	},
+	{
+		"id": "planning.think",
+		"label": "Thinking",
+		"purpose": "The AI model reads what is in mind and picks the next order",
+		"files": [
+			"coordinator/src/agent-planner.mjs",
+			"coordinator/src/claude-service.mjs",
+			"coordinator/src/claude-tool-server.mjs",
+			"coordinator/src/codex-app-server.mjs",
+			"coordinator/src/codex-service.mjs",
+			"coordinator/src/planning-scheduler.mjs",
+			"coordinator/src/provider-common.mjs",
+			"coordinator/src/provider-registry.mjs",
+			"coordinator/src/provider-service.mjs",
+			"coordinator/src/provider-session.mjs",
+			"coordinator/src/provider-turn-telemetry.mjs",
+			"coordinator/src/think-freeze.mjs"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#awaitingNativeConfirmation",
+				"#completeNativeTurn",
+				"#confirmationBlocksRequest",
+				"#containTurnFailure",
+				"#failNativeTurn",
+				"#failedTurnIsStale",
+				"#modelThinksWhileBodyWaits",
+				"#prewarmNativeAgent",
+				"#reschedulePendingNativeTurn",
+				"#scheduleNativeTurn",
+				"#startThinkFreeze"
+			]
+		}
+	},
+	{
+		"id": "planning.menu",
+		"label": "The list of orders",
+		"purpose": "The orders the model may give, and what each needs",
+		"files": [
+			"coordinator/src/action-argument-repairs.mjs",
+			"coordinator/src/native-minecraft-tools.mjs",
+			"coordinator/src/native-operation-contract.mjs",
+			"coordinator/src/schema.mjs",
+			"coordinator/src/tool-descriptions.json",
+			"coordinator/src/tool-schema-contract.mjs"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#operationRejection",
+				"validateRecord",
+				"validateRequest"
+			]
+		}
+	},
+	{
+		"id": "planning.plan",
+		"label": "The plan",
+		"purpose": "Tracks open steps and can keep a nearby spawner search in focus",
+		"files": [
+			"coordinator/src/fortress-focus.mjs",
+			"coordinator/src/live-task-view.mjs",
+			"coordinator/src/plan-checks.mjs",
+			"coordinator/src/plan-count.mjs",
+			"src/main/java/dev/agaminggod/mineagen/control/LiveTaskViewData.java",
+			"src/main/java/dev/agaminggod/mineagen/control/LiveTaskViewPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/server/LiveTaskViewSync.java"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#installDeadStatePlan",
+				"#taskViewWithRoster"
+			],
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#planCounted",
+				"effectiveTool"
+			]
+		}
+	},
+	{
+		"id": "planning.knowhow",
+		"label": "Know-how",
+		"purpose": "Facts and recipes looked up while deciding",
+		"files": [
+			"coordinator/config/howto-index.json",
+			"coordinator/config/loot-yield.json",
+			"coordinator/config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md",
+			"coordinator/config/minecraft-agent/.codex/skills/minecraft-control/references/control-reference.md",
+			"coordinator/config/minecraft-agent/.codex/skills/minecraft-control/references/cookable-foods.json",
+			"coordinator/config/minecraft-agent/.codex/skills/minecraft-control/references/routine-examples.md",
+			"coordinator/config/minecraft-agent/.codex/skills/minecraft-control/references/strategy-guide.md",
+			"coordinator/src/combat-facts.mjs",
+			"coordinator/src/dragon-fight-facts.mjs",
+			"coordinator/src/end-readiness.mjs",
+			"coordinator/src/gold-source-facts.mjs",
+			"coordinator/src/howto.mjs",
+			"coordinator/src/loot-sources.mjs",
+			"coordinator/src/minecraft-control-reference.mjs",
+			"coordinator/src/minecraft-strategy-reference.mjs",
+			"coordinator/src/need-sources.mjs",
+			"coordinator/src/nether-regions.mjs",
+			"coordinator/src/skill-fits.mjs",
+			"coordinator/src/survival-advice.mjs"
+		]
+	},
+	{
+		"id": "planning.followup",
+		"label": "The next move",
+		"purpose": "Checks a prepared follow-up against the move that just ended and the latest view",
+		"files": [
+			"coordinator/src/concurrent-plan.mjs"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#awaitPredecessor",
+				"#executeAfter",
+				"#executeAfterSuccess",
+				"#planReady",
+				"waitingForStep"
+			]
+		}
+	},
+	{
+		"id": "focus.message",
+		"label": "What the model reads",
+		"purpose": "The one page written for the model each time it wakes",
+		"files": [
+			"coordinator/config/minecraft-agent/AGENTS.md",
+			"coordinator/src/appearance-wake-presentation.mjs",
+			"coordinator/src/arrival-facts.mjs",
+			"coordinator/src/danger-glance.mjs",
+			"coordinator/src/event-observation-presentation.mjs",
+			"coordinator/src/eye-flight-presentation.mjs",
+			"coordinator/src/lean-input.mjs",
+			"coordinator/src/model-fact-encoding.mjs",
+			"coordinator/src/native-event-instructions.mjs",
+			"coordinator/src/observation-facts.mjs",
+			"coordinator/src/player-visible-facts.mjs",
+			"coordinator/src/situation-facts.mjs",
+			"coordinator/src/text-length.mjs",
+			"coordinator/src/tool-response-summary.mjs",
+			"coordinator/src/wake-body-facts.mjs",
+			"coordinator/src/wake-input.mjs",
+			"coordinator/src/work-notices.mjs"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#assessmentContext",
+				"#contextEntryLine",
+				"#nativeTurnInput",
+				"#pendingAssessment",
+				"#situationChangeLine",
+				"#withHealNudge"
+			],
+			"coordinator/src/fortress-focus.mjs": [
+				"approachAdvice"
+			],
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#decorate",
+				"decorateObservation",
+				"resolveDecorateSource"
+			]
+		}
+	},
+	{
+		"id": "focus.talk",
+		"label": "The running conversation",
+		"purpose": "Carries selected conversation and failure context into later turns",
+		"files": [
+			"coordinator/src/context-carry-over.mjs",
+			"coordinator/src/continuity-header.mjs",
+			"coordinator/src/failure-carry-over.mjs",
+			"coordinator/src/handoff-budget.mjs",
+			"coordinator/src/runtime-memory-context.mjs",
+			"coordinator/src/situation-changes.mjs"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#commitNativeConversation",
+				"#contextTracker",
+				"#conversationMemory",
+				"#forgetConversationWakes",
+				"#forgetNativeConversationRecovery",
+				"#noteAssessmentBuilt",
+				"#rememberConversationWake",
+				"#restoreNativeConversation",
+				"#settleAssessmentDelivery",
+				"#settleFailureDelivery",
+				"#settleMovementLoopDelivery",
+				"#settleSituationChange",
+				"#trackRunningAction"
+			]
+		}
+	},
+	{
+		"id": "memory.places",
+		"label": "Places and ores seen",
+		"purpose": "Remembers routes, ore, chests, lava pools and recent fortress sightings",
+		"files": [
+			"coordinator/src/fact-provenance.mjs",
+			"coordinator/src/file-turns.mjs",
+			"coordinator/src/observed-memory-store.mjs",
+			"coordinator/src/plan-placement-memory.mjs",
+			"coordinator/src/resource-facts.mjs",
+			"coordinator/src/resource-sightings.mjs",
+			"coordinator/src/seen-resource-facts.mjs",
+			"coordinator/src/seen-resources.mjs",
+			"coordinator/src/spawner-evidence.mjs",
+			"src/main/java/dev/agaminggod/mineagen/server/RouteMemoryCommands.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/FurnaceMemory.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/PoolMemory.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/RouteMemory.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/WalkedRoute.java"
+		],
+		"functions": {
+			"coordinator/src/fortress-focus.mjs": [
+				"rememberFortress"
+			],
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#dimension",
+				"#flushSpatial",
+				"#obtainMemory",
+				"#rememberResources",
+				"#rememberSpatial",
+				"#withResources",
+				"#worldId",
+				"initializeMemory",
+				"resourcesFor"
+			],
+			"coordinator/src/observation-facts.mjs": [
+				"rememberResources"
+			]
+		}
+	},
+	{
+		"id": "memory.progress",
+		"label": "What is already done",
+		"purpose": "Stores progress, interrupted orders and results for later turns",
+		"files": [
+			"coordinator/src/notebook-action-journal.mjs",
+			"coordinator/src/order-ledger.mjs",
+			"coordinator/src/order-recovery.mjs",
+			"coordinator/src/recovery-progress-wrap.mjs",
+			"coordinator/src/task-memory-store.mjs",
+			"coordinator/src/two-call-llm-wrap.mjs"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#queueReceiptReconciliation",
+				"#reconcileReceipt",
+				"#retireReceiptReconciliations"
+			],
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#actionStatus",
+				"#journal",
+				"#journalUnsent",
+				"#memorySummary",
+				"#rememberStaleAction",
+				"#retainReceipt",
+				"#terminalActionReceipt",
+				"actionResultKey",
+				"needsContinuation",
+				"ordersReady",
+				"reserveOrders"
+			]
+		}
+	},
+	{
+		"id": "memory.notes",
+		"label": "The notebook",
+		"purpose": "Notes the model writes to itself",
+		"files": [
+			"coordinator/src/minecraft-agent-route.mjs",
+			"coordinator/src/minecraft-agent-workspace.mjs",
+			"coordinator/src/model-notebook.mjs"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#memory",
+				"nativeMemoryProvenance"
+			]
+		}
+	},
+	{
+		"id": "memory.lessons",
+		"label": "Lessons",
+		"purpose": "Can retrieve lessons from an optional experience store",
+		"files": [
+			"coordinator/src/death-record.mjs",
+			"coordinator/src/experience-lessons.mjs",
+			"coordinator/src/experience-runtime.mjs",
+			"coordinator/src/experience-store.mjs"
+		]
+	},
+	{
+		"id": "checking.step",
+		"label": "Did the step work?",
+		"purpose": "Checks a step against what is really in the bag and the world",
+		"files": [
+			"coordinator/src/order-evidence.mjs",
+			"coordinator/src/step-progress.mjs",
+			"coordinator/src/step-status.mjs",
+			"coordinator/src/travel-continuation.mjs",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/PlanProgressFacts.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/SurvivalProgressLedger.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/SurvivalProgressLedgerCodec.java"
+		],
+		"functions": {
+			"coordinator/src/fortress-focus.mjs": [
+				"stepCheck"
+			],
+			"coordinator/src/observation-facts.mjs": [
+				"factualProgressDetails",
+				"factualProgressSignature"
+			],
+			"coordinator/src/spawner-evidence.mjs": [
+				"blazeCages",
+				"currentLandmark",
+				"visibleCages"
+			],
+			"src/main/java/dev/agaminggod/mineagen/server/AgentManager.java": [
+				"liveAdvancementTitles"
+			]
+		}
+	},
+	{
+		"id": "checking.trouble",
+		"label": "What went wrong",
+		"purpose": "Classifies failures and can suggest a recovery",
+		"files": [
+			"coordinator/src/failure-codes.mjs",
+			"coordinator/src/failure-schema.mjs",
+			"coordinator/src/inventory-repair.mjs",
+			"coordinator/src/recovery-policy.mjs",
+			"coordinator/src/repeated-failure.mjs",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/FailureBlocker.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/FallReport.java"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#failureStamp",
+				"#markFailureDelivered",
+				"#noteFailureReturned",
+				"#travelFacts",
+				"#withLastFailure",
+				"failureSteerOwed",
+				"failureSteerSettled",
+				"noteFailureSteerAttempt",
+				"settleFailureDelivery",
+				"settleFailureSteer"
+			]
+		}
+	},
+	{
+		"id": "checking.goal",
+		"label": "Is the goal done?",
+		"purpose": "Verifies goal conditions and can wait for an operator’s confirmation",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/GoalVerificationDedupe.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/AgentKillLedger.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/AgentKillLedgerCodec.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/GoalVerificationRuntime.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/OperatorConfirmationLedger.java",
+			"src/main/java/dev/agaminggod/mineagen/server/goal/OperatorConfirmationLedgerCodec.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/GoalCompletionVerifier.java"
+		]
+	},
+	{
+		"id": "checking.action",
+		"label": "Did the move work?",
+		"purpose": "Matches action receipts and stores evidence of attempts and outcomes",
+		"files": [
+			"coordinator/src/action-feedback.mjs",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ActionResultFacts.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ActionSuccessLedger.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/BlockPlacementPostcondition.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/BreakOutcomeEvidence.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ItemDropLedger.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/OreHarvestFacts.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionResult.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/transaction/ServerTransactionAdapter.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/transaction/TransactionPostcondition.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/transaction/TransactionSnapshot.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/transaction/UseConfirmation.java"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#expireRespawn",
+				"#needsPostActionFacts",
+				"#settleActionResult",
+				"#withPostAction",
+				"admitRespawnResult",
+				"conflictingRespawnReceipt",
+				"hasAuthoritativeActionObservation"
+			],
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java": [
+				"actionSuccessLedger",
+				"failureReason",
+				"fullHungerRefusal",
+				"useFeedback"
+			]
+		}
+	},
+	{
+		"id": "attention.change",
+		"label": "Noticing a change",
+		"purpose": "Spots that something in view has changed",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/perception/AttentionFactDelta.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/AttentionSignalPolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ObservationDispatchQueue.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ObservationPage.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/PerceptionTiming.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ServerObservationWireBudget.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ThreatSignalLatch.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ServerObservationCollector.java": [
+				"acknowledgeThreatSignals",
+				"changedActiveAgentSamples",
+				"collectedThreatSignalKeys"
+			]
+		}
+	},
+	{
+		"id": "attention.filter",
+		"label": "Worth thinking about?",
+		"purpose": "Lets a change through to the model, or holds it back",
+		"files": [
+			"coordinator/src/native-wake-events.mjs",
+			"coordinator/src/order-stops.mjs",
+			"coordinator/src/projectile-attention.mjs",
+			"coordinator/src/step-wake-routing.mjs",
+			"coordinator/src/wake-filter.mjs"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#clearHeldWakeTimer",
+				"#considerHealWake",
+				"#dropAllDeferredWakes",
+				"#dropDeferredWake",
+				"#endHeldWakeForFinishedAction",
+				"#holdWakeForModelAction",
+				"#namedWakeTrigger",
+				"#nativeWorldState",
+				"#observeWithoutTask",
+				"#releaseHeldWake",
+				"#releaseHeldWakeForCancelledAction",
+				"#rememberNativeWorldSignals",
+				"#rememberPendingAttention",
+				"#resumeDeferredWake",
+				"#sampleProgressMovement",
+				"#settleProvisionalLoopAttention",
+				"#trackOwnBreak",
+				"#withoutOwnSightings",
+				"#withoutSoundOnlyAttention"
+			],
+			"coordinator/src/observation-facts.mjs": [
+				"classifyObservationTrigger",
+				"detectMovementLoop",
+				"lavaFlowWakeDue",
+				"mergeAttentionTrigger",
+				"mergePlannerRequest",
+				"movementEvidence",
+				"routinePerceptionChange",
+				"sampleMovement",
+				"settleOwnBreak",
+				"startOwnBreak",
+				"withdrawShovedSteps",
+				"withoutOwnSightings"
+			]
+		}
+	},
+	{
+		"id": "attention.interrupt",
+		"label": "Breaking in",
+		"purpose": "Can steer a thought, interrupt a wait or request a change of action",
+		"files": [
+			"coordinator/src/danger-lines.mjs",
+			"coordinator/src/danger-steer-coalescer.mjs",
+			"coordinator/src/newer-order.mjs",
+			"coordinator/src/ore-lead-geometry.mjs"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#cancelDangerSteerTimer",
+				"#deliverNativeSteer",
+				"#drainNativeSteering",
+				"#interruptForSteer",
+				"#noteHazardDelivered",
+				"#noteSurvivalAware",
+				"#noteSurvivalDelivered",
+				"#pendingWithFoldedSteer",
+				"#queueNativeSteer",
+				"#recheckYoungSurvivalCall",
+				"#reissueMidCallTurnForHazard",
+				"#reissueUnawareSurvivalTurn",
+				"#settleNativeSteering",
+				"#steerInterruptionFor",
+				"#trackHazardContact",
+				"#trackSurvivalQuiet"
+			],
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#cancelWithYield",
+				"#holdCancelGate",
+				"#replaceAction",
+				"#replaceInterruptedDangerAction",
+				"#replacementCause",
+				"#startReplacementAsNewAction",
+				"blockingWalk",
+				"disarmBlockingInterrupt",
+				"interruptBlockingTool",
+				"oreLeadLine",
+				"replacementReceipt",
+				"stepOreLead",
+				"stepSighting"
+			],
+			"coordinator/src/observation-facts.mjs": [
+				"dangerWakeRank",
+				"dangerWakeTrigger",
+				"isHazardContactRequest",
+				"isSelfPreservationTool",
+				"isSurvivalReissueTool"
+			]
+		}
+	},
+	{
+		"id": "alarm.fear",
+		"label": "How dangerous is this?",
+		"purpose": "Scores the danger nearby",
+		"files": [
+			"coordinator/src/danger-contexts.mjs",
+			"coordinator/src/search-danger.mjs",
+			"src/main/java/dev/agaminggod/mineagen/risk/RiskOverlayPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/risk/RiskOverlayPublisher.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/AggressionLedger.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/CloudDanger.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/DropAhead.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/EdgeExposure.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/FallDanger.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/GroundAhead.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/HazardFacts.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/LastBreath.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/LavaSpread.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/PerceivedHarm.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/RiskAssessment.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/RiskModel.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ThreatDamage.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ThreatPerception.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/VoidColumn.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/VoidEdge.java"
+		],
+		"functions": {
+			"coordinator/src/fortress-focus.mjs": [
+				"fortressDanger"
+			],
+			"coordinator/src/observation-facts.mjs": [
+				"imminentLavaFlow",
+				"inHazardContact",
+				"knockbackHurt",
+				"placeHurt",
+				"survivalDangerShown"
+			],
+			"coordinator/src/retreat-recovery.mjs": [
+				"urgentRetreat"
+			],
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ServerObservationCollector.java": [
+				"addDangerFooting",
+				"huntingThreats",
+				"lavaFlowFact"
+			]
+		}
+	},
+	{
+		"id": "alarm.rules",
+		"label": "Which reflexes are on",
+		"purpose": "Chooses which reflexes the body should use",
+		"files": [
+			"coordinator/src/reflexes.mjs"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#considerReflexes",
+				"#sendReflexes",
+				"#setReflexes",
+				"#stopForReflex",
+				"reflexEvents",
+				"reflexList",
+				"reflexPours",
+				"reflexReport",
+				"reflexRules"
+			]
+		}
+	},
+	{
+		"id": "alarm.reflex",
+		"label": "Reflexes",
+		"purpose": "Responds to danger between model decisions",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/CommandFollower.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/EscapeMoves.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/Instincts.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexEngine.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexScheduler.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexSensors.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexSpec.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ShelterHold.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/StruckShots.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/SwimAirProgress.java"
+		]
+	},
+	{
+		"id": "habits.obtain",
+		"label": "Getting an item",
+		"purpose": "Tries to get an item by gathering, crafting or smelting",
+		"files": [
+			"coordinator/src/eye-plan.mjs",
+			"coordinator/src/fork-rule.mjs",
+			"coordinator/src/gather-targets.mjs",
+			"coordinator/src/loot-step.mjs",
+			"coordinator/src/obtain-plan.mjs",
+			"coordinator/src/obtain-runner.mjs",
+			"coordinator/src/table-recovery.mjs"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#executeGather",
+				"#executeObtain",
+				"#runObtain",
+				"keepOreForOrder"
+			],
+			"coordinator/src/order-stops.mjs": [
+				"keepOre",
+				"withOreSeen"
+			]
+		}
+	},
+	{
+		"id": "habits.search",
+		"label": "Searching",
+		"purpose": "Looks for a target within a search budget",
+		"files": [
+			"coordinator/src/camera-sweep.mjs",
+			"coordinator/src/explore-frontier.mjs",
+			"coordinator/src/eye-pickup.mjs",
+			"coordinator/src/find-eyes.mjs",
+			"coordinator/src/find-fortress.mjs",
+			"coordinator/src/find-portal-room.mjs",
+			"coordinator/src/find-search.mjs",
+			"coordinator/src/fortress-approach.mjs",
+			"coordinator/src/search-coverage.mjs"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#executeFind",
+				"#exploreFrontier",
+				"#recentSweep",
+				"#rememberSurvey",
+				"#searchBody",
+				"searching"
+			]
+		}
+	},
+	{
+		"id": "habits.care",
+		"label": "Staying ready",
+		"purpose": "Checks food, equipment, retreat, portal entry and recovery after death",
+		"files": [
+			"coordinator/src/body-pace.mjs",
+			"coordinator/src/held-tool-break.mjs",
+			"coordinator/src/kit-habit.mjs",
+			"coordinator/src/night-cover.mjs",
+			"coordinator/src/portal-readiness.mjs",
+			"coordinator/src/respawn-recovery.mjs",
+			"coordinator/src/retreat-recovery.mjs",
+			"coordinator/src/spawner-hold.mjs",
+			"coordinator/src/system1/habits.mjs"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"recovering"
+			]
+		}
+	},
+	{
+		"id": "habits.steps",
+		"label": "Running the step",
+		"purpose": "Dispatches an order, follows its progress and handles interruptions",
+		"files": [
+			"coordinator/src/native-tool-runtime.mjs",
+			"coordinator/src/skill-jobs.mjs"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#cancelStalledLeg",
+				"#executeNativeTool",
+				"#executeNativeToolCall",
+				"#executeNativeToolTraced"
+			]
+		}
+	},
+	{
+		"id": "eyes.view",
+		"label": "What is in view",
+		"purpose": "Collects a bounded view of nearby blocks, mobs and drops",
+		"files": [
+			"coordinator/src/observation-adapter.mjs",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/BlockObservationOrdering.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/BreakExposureEvidence.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/CrystalCage.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/DeathSiteSight.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/EndCrystalWatch.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/EntityHitboxSight.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/EyeFlightObservation.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/FarSight.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/KillSighting.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ObservationBlockTags.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ObservationSectionCache.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ObservationVisibility.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ObservedDrops.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/PlayerObservationEvents.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/PlayerTeleports.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/PortalFrameSight.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ProjectilePerception.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/RawSpatialObservation.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/RegistryIds.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/SeenTerrain.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ServerObservationCollector.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/SightedFeatures.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/SpawnerAppearance.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/VisibleAppearance.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/VisibleSurfaceCandidate.java"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#notePublishedSample",
+				"#startSample",
+				"#storeObservation",
+				"isSparseDeathObservation",
+				"latestObservation",
+				"mergeDeathObservation",
+				"snapshotLive",
+				"updateObservation"
+			]
+		}
+	},
+	{
+		"id": "eyes.look",
+		"label": "Looking something up",
+		"purpose": "Reads one more detail out of the game",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ObservationDetails.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/PlayerHudInspection.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/PlayerKnowledgeInspection.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/menu/MenuInspection.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ServerObservationCollector.java": [
+				"blockDetails",
+				"collectInspection",
+				"entityDetails",
+				"inspectionSection",
+				"inspectionStrings",
+				"survey",
+				"withInspectionMetadata"
+			]
+		}
+	},
+	{
+		"id": "eyes.ask",
+		"label": "Asking for a closer look",
+		"purpose": "Asks the game for one more detail, and waits for it",
+		"files": [
+			"coordinator/src/inspection-client.mjs"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"#awaitPostResultSample",
+				"#executeLookAround",
+				"#inspect",
+				"#observe",
+				"#requestSample",
+				"refreshObservation"
+			]
+		}
+	},
+	{
+		"id": "eyes.self",
+		"label": "Its own body",
+		"purpose": "Health, food, air and what is in the bag",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/perception/FoodObservation.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/InventoryObservationSlots.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/PickupReceipts.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/SurvivalPerception.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/WaterAirFacts.java"
+		],
+		"functions": {
+			"coordinator/src/native-tool-runtime.mjs": [
+				"inventoryKey"
+			],
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ServerObservationCollector.java": [
+				"addTagCounts",
+				"clearTagCache",
+				"compactItem",
+				"crosshair",
+				"effects",
+				"interaction",
+				"inventory",
+				"item",
+				"itemId",
+				"menuIdentity",
+				"menuSlot",
+				"rawPlayerState",
+				"tagValues",
+				"tags",
+				"updateInventory"
+			]
+		}
+	},
+	{
+		"id": "ears.sound",
+		"label": "Sounds",
+		"purpose": "Mobs and dangers near enough to hear, also when they are in view",
+		"files": [
+			"coordinator/src/sound-direction.mjs",
+			"src/main/java/dev/agaminggod/mineagen/mixin/EnderDragonHearingMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/HearingPerception.java"
+		],
+		"functions": {
+			"coordinator/src/observation-facts.mjs": [
+				"heardLavaNear"
+			],
+			"src/main/java/dev/agaminggod/mineagen/server/perception/ServerObservationCollector.java": [
+				"hearsThreat"
+			]
+		}
+	},
+	{
+		"id": "ears.chat",
+		"label": "What players say",
+		"purpose": "Chat and whispers from people and other bots",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/ConversationAudience.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/ConversationDeliveryPolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/ConversationEvent.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/ConversationEventSink.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/ConversationKind.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/ConversationParticipant.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/ConversationWakePolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/DeliveryReceipt.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/MinecraftWhisperDelivery.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/ModelTaskAdoption.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/NativeAgentWhisperTargets.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/PendingConversationWake.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/PendingConversationWakeCodec.java",
+			"src/main/java/dev/agaminggod/mineagen/server/conversation/ServerAgentConversationRouter.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/AgentManager.java": [
+				"acknowledgeConversationWake",
+				"modelTaskRequesters",
+				"pendingConversationWake",
+				"pendingConversationWakes",
+				"rearmConversationWake",
+				"spokenRequests",
+				"startConversationWakeAtomically"
+			],
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java": [
+				"sendConversation",
+				"submitConcurrentChat",
+				"submitConversationReply"
+			]
+		}
+	},
+	{
+		"id": "ears.inbox",
+		"label": "Messages waiting",
+		"purpose": "Holds unread messages across decision attempts",
+		"files": [
+			"coordinator/src/conversation-memory.mjs",
+			"coordinator/src/pending-conversation-inbox.mjs"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#admitConversation",
+				"#pendingConversationInbox",
+				"#resumeUnreadNativeConversation",
+				"#scheduleNativeConversation"
+			]
+		}
+	},
+	{
+		"id": "hands.order",
+		"label": "Taking an order",
+		"purpose": "Starts one order for the body, watches it, and stops it",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/protocol/ActionType.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ActionProgressEmissionPolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ActionProvenance.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ActionTimelines.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ElapsedTimeAccumulator.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/GameClock.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ResourceLeaseManager.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionObservation.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionProgress.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionRequest.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionState.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerProtectionPolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerController.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/AgentManager.java": [
+				"cancelDetachedAction"
+			]
+		}
+	},
+	{
+		"id": "hands.walk",
+		"label": "Walking",
+		"purpose": "Plans routes and attempts to walk, swim or climb them",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/client/navigation/GridPosition.java",
+			"src/main/java/dev/agaminggod/mineagen/client/navigation/LocalPathfinder.java",
+			"src/main/java/dev/agaminggod/mineagen/client/navigation/MovementCosts.java",
+			"src/main/java/dev/agaminggod/mineagen/client/navigation/PathNode.java",
+			"src/main/java/dev/agaminggod/mineagen/client/navigation/PathOutcome.java",
+			"src/main/java/dev/agaminggod/mineagen/client/navigation/PathPlan.java",
+			"src/main/java/dev/agaminggod/mineagen/client/navigation/PathPlanner.java",
+			"src/main/java/dev/agaminggod/mineagen/client/navigation/TraversalType.java",
+			"src/main/java/dev/agaminggod/mineagen/client/navigation/WalkabilityView.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/AcquiredGeometry.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/AcquiredResultTerrain.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/BlockedMoveDetector.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/HandPassageCall.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/MinecraftNavigationWorld.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/NavigationBreathing.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/NavigationContinuation.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ObservedTerrain.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/RouteProgress.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerNavigationController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerPathPlanner.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerRetraceController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SwimPlanning.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TravelCheckpoints.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TravelStallWatch.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TravelStops.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/UnreachableTargets.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/WaypointProgress.java"
+		]
+	},
+	{
+		"id": "hands.dig",
+		"label": "Digging",
+		"purpose": "Breaks blocks and follows ore",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/BreakSightline.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/BreakSpeedAdvisor.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/AreaCleared.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ClearLine.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/DigSlot.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ForestRoof.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/MiningTools.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerDigController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerVeinController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/VeinPlan.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java": [
+				"blockResourceKey",
+				"breakRayTarget",
+				"digController",
+				"fallsNote",
+				"gatedBreak",
+				"hiddenBreakTargetMessage",
+				"inTheWay",
+				"lavaBehind",
+				"lavaNotBelow",
+				"lavaOpened",
+				"lavaSide",
+				"rejectedBreakObservation",
+				"requireBreakIdentity",
+				"seenBlocker",
+				"selectBreakTool",
+				"underFeet",
+				"unseenDropUnderFeet",
+				"validateBreakTarget",
+				"veinBreak",
+				"wastedOre",
+				"wildcardRefusal"
+			]
+		}
+	},
+	{
+		"id": "hands.fight",
+		"label": "Fighting",
+		"purpose": "Hits, blocks and shoots",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/EntityTargetSelector.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ObservedEntityTarget.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ArrowImpactReceipt.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/BlazeApproach.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/BowBallistics.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/CombatBailout.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/CombatInputLease.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/CombatMoveText.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/CombatPlanning.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/CombatStallDetector.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/CorneredStand.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/CountFightChoices.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/DragonPerchSafety.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/EndermanGaze.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/EndermanHuntLeads.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/FightFacts.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/FightMotion.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/FightingPosition.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/HotbarWeapons.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/HuntHop.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/KnockbackHolds.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/MeleeReach.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/RangedShotCheck.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerRangedUseController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerRangedVolleyController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerSpawnerHoldController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SpawnerKillBox.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ThrowPreview.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/WarpedForestHunt.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java": [
+				"attack",
+				"attackAimPoint",
+				"blazeTargetHold",
+				"combatTarget",
+				"continueWithAttackers",
+				"countFight",
+				"entityInteractionAimPoint",
+				"fightUntil",
+				"fleeCapped",
+				"openFightTarget",
+				"resolveCombatTarget",
+				"resolveExactObservedTarget",
+				"strikePart"
+			]
+		}
+	},
+	{
+		"id": "hands.flee",
+		"label": "Getting away",
+		"purpose": "Runs, or climbs out of danger",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/BrinkGuard.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/HazardEntry.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/HazardExits.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/LavaStep.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SafeStep.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SeenHazardTerrain.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerEscapeController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFleeController.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java": [
+				"escapeEnvironment"
+			]
+		}
+	},
+	{
+		"id": "hands.pickup",
+		"label": "Picking up",
+		"purpose": "Approaches dropped items and checks for space to collect them",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/InventoryRoom.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ItemPickupProgress.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/KillDropCollector.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/LedgeFetch.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/PickupBudget.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/RodPickupStep.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerItemPickupController.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java": [
+				"collectedPickup"
+			]
+		}
+	},
+	{
+		"id": "hands.build",
+		"label": "Building and resting",
+		"purpose": "Places blocks, builds shelter and portals, waits and sleeps",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/perception/BucketReach.java",
+			"src/main/java/dev/agaminggod/mineagen/server/perception/CastLava.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/BlockPlacementAttemptPolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/BlockPlacementGeometry.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/BucketUse.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/CastThenLight.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/DesiredBlockState.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerCastObsidianController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/PoolRevisit.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerBuildController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerRestController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerShelterController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SpawnerHold.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TravelBuilder.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java": [
+				"bodySpan",
+				"buildEnvironment",
+				"directionalPlacementYaw",
+				"expectedBlockId",
+				"interactiveSupport",
+				"inventoryItemCount",
+				"isValidPlacementHit",
+				"missingPlacementSupport",
+				"notInHotbarMessage",
+				"occupiedPlacementMessage",
+				"optionalExpectedBlockId",
+				"perceivedPlacementState",
+				"placeBlock",
+				"placedByClick",
+				"placementBodyObstruction",
+				"placementCause",
+				"placementFace",
+				"placementFailure",
+				"placementFailureContext",
+				"placementHit",
+				"placementHotbarSlot",
+				"placementLandsAt",
+				"placementLookTarget",
+				"placementMatchesAt",
+				"placementPredictionAtAim",
+				"placementRefusalMayClear",
+				"placementRepair",
+				"placementStack",
+				"placementStateFact",
+				"placementSupport",
+				"placementSupportFailure",
+				"placementSupportMessage",
+				"placesAgainst",
+				"predictedPlacementState",
+				"requirePlacementGates",
+				"requirePlacementProtection",
+				"restEnvironment",
+				"roofing",
+				"selectPlacementItem",
+				"shelterBlock",
+				"shelterController",
+				"shelterEnvironment",
+				"validatePlaceBlock",
+				"withSecondaryUse"
+			]
+		}
+	},
+	{
+		"id": "hands.menus",
+		"label": "Crafting and chests",
+		"purpose": "Opens tables, furnaces and chests and moves items",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/AdvancedInteractionService.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/DetachedFoodTargets.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/HotbarSwapTarget.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerBarterController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/menu/AgentInventoryView.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/menu/MenuCapabilityRegistry.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/menu/MenuStackIdentity.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java": [
+				"barterEnvironment",
+				"furnaceFacts"
+			]
+		}
+	},
+	{
+		"id": "hands.keys",
+		"label": "Keys and mouse",
+		"purpose": "Controls movement, aiming and direct interactions with the world",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/AimGate.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ArmSwing.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/BlockUseAttribution.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/PlayerTextInteraction.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/TargetSightline.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/VanillaItemRay.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFlightController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerLookController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/AgentInputRuntime.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/AgentInputState.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/AgentInputStates.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/CarpetActionArbitration.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/CarpetInputStateSink.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/ControlSequence.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/ExactHandUseDriver.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/InputLease.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/InputOwner.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/InputStateSink.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/LeasedServerInputController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/ModelPlayerInputBridge.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/RidingJumpInput.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/ServerInputController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/SneakSettling.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/VanillaMoveInput.java",
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/input/VanillaSprint.java"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java": [
+				"controlTick",
+				"crosshairBlock",
+				"crosshairNow",
+				"crosshairOnBox",
+				"dismount",
+				"easedControlLook",
+				"hand",
+				"interactBlock",
+				"interactEntity",
+				"lookDistance",
+				"releaseShiftHold",
+				"requireHeldItem",
+				"requiredPlacementLook",
+				"selectItem",
+				"selectionSlot",
+				"startFallFlying",
+				"tickShiftHolds"
+			]
+		}
+	},
+	{
+		"id": "world.game",
+		"label": "Minecraft",
+		"purpose": "Connects to Minecraft blocks, mobs, damage and time",
+		"files": [
+			"src/compat/26.1/java/dev/agaminggod/mineagen/compat/McBlocks.java",
+			"src/compat/26.1/java/dev/agaminggod/mineagen/compat/McCompat.java",
+			"src/compat/26.1/java/dev/agaminggod/mineagen/compat/McEntityTypes.java",
+			"src/compat/26.1/java/dev/agaminggod/mineagen/compat/mixin/FakePlayerFallDamageMixin.java",
+			"src/compat/26.1/java/dev/agaminggod/mineagen/compat/mixin/FurnaceBurnDurationInvoker.java",
+			"src/compat/26.1/resources/mineagen.compat.mixins.json",
+			"src/compat/26.2/java/dev/agaminggod/mineagen/compat/McBlocks.java",
+			"src/compat/26.2/java/dev/agaminggod/mineagen/compat/McCompat.java",
+			"src/compat/26.2/java/dev/agaminggod/mineagen/compat/McEntityTypes.java",
+			"src/compat/26.2/java/dev/agaminggod/mineagen/compat/mixin/FurnaceBurnDurationInvoker.java",
+			"src/compat/26.2/resources/mineagen.compat.mixins.json",
+			"src/compat/26.3/java/dev/agaminggod/mineagen/compat/McBlocks.java",
+			"src/compat/26.3/java/dev/agaminggod/mineagen/compat/McCompat.java",
+			"src/compat/26.3/java/dev/agaminggod/mineagen/compat/McEntityTypes.java",
+			"src/compat/26.3/java/dev/agaminggod/mineagen/compat/mixin/FurnaceBurnDurationInvoker.java",
+			"src/compat/26.3/java/dev/agaminggod/mineagen/compat/mixin/LivingEntitySwingStateAccessor.java",
+			"src/compat/26.3/java/dev/agaminggod/mineagen/compat/mixin/SwingStateAccessor.java",
+			"src/compat/26.3/resources/mineagen.compat.mixins.json",
+			"src/main/java/dev/agaminggod/mineagen/mixin/AbstractArrowInvoker.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/AbstractContainerMenuAccessor.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/AbstractFurnaceBlockEntityAccessor.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ArrowImpactReceiptMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/CachedProfileInfoAccessor.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/CachedUserNameToIdResolverAccessor.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/CarpetBoatInputMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ChunkHolderDemotionMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ChunkMapPovViewMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ChunkMapTrackedEntityPovMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/CommandBlockInterventionAuditMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/CommandsInterventionAuditMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/EnderEyeThrowMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/EntityPlayerActionInvoker.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/EntityPlayerActionPackAccessor.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/EntityPlayerActionPackMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/EntityPlayerMPFakeMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/EyeOfEnderFlightMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/FakePlayerEndCreditsMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/FakePlayerFallAuthorityMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/FakePlayerFlightLandingMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/FunctionInterventionAuditMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ItemPickupReceiptMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/LevelChunkMutationRevisionMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/LevelMutationRevisionMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/MerchantMenuAccessor.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/MsgCommandMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/PistonShapeRevisionMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/PlayerAdvancementsMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/PlayerChunkSenderPovMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/PlayerDisplayNameMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/PlayerListBroadcastPovMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/PlayerObservationEventsMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/PlayerTeleportMarkerMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ServerCommonPacketListenerImplAccessor.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ServerGamePacketListenerImplAccessor.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ServerGamePacketListenerInvoker.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ServerLevelParticlesPovMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ServerPlayerGameModeBreakAccessor.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ServerPlayerGameModeMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ServerPlayerOpenBookMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/ShulkerShapeRevisionMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/world/ChunkDemotionHook.java",
+			"src/main/java/dev/agaminggod/mineagen/world/ChunkMutationRevisionAccess.java",
+			"src/main/java/dev/agaminggod/mineagen/world/WorldMutationRevisionAccess.java",
+			"src/main/java/dev/agaminggod/mineagen/world/WorldMutationRevisions.java",
+			"src/main/resources/mineagen.mixins.json"
+		]
+	},
+	{
+		"id": "plumbing.link",
+		"label": "The line, mind end",
+		"purpose": "The mind's end of the message line",
+		"files": [
+			"coordinator/src/headless-rcon.mjs",
+			"coordinator/src/jsonl.mjs",
+			"coordinator/src/message-id.mjs",
+			"coordinator/src/protocol-v2.mjs",
+			"coordinator/src/registered-agent-contract.mjs"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#acknowledgeActionResult",
+				"#sendForEpoch",
+				"#sendRuntimeMessage"
+			]
+		}
+	},
+	{
+		"id": "plumbing.bodyline",
+		"label": "The line, body end",
+		"purpose": "The body's end of the message line",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/protocol/ProtocolCodec.java",
+			"src/main/java/dev/agaminggod/mineagen/protocol/ProtocolConstants.java",
+			"src/main/java/dev/agaminggod/mineagen/protocol/ProtocolException.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/BoundedServerTaskQueue.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/BridgeEnvelope.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/BridgeEnvelopeCodec.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/BridgeProtocolException.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/BridgeTap.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/CoordinatorStatusSnapshot.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/CoordinatorStatusStore.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/DurableActionJournal.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/ModelTaskRequestHandler.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/MultiplexedServerBridge.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/ObservationInventoryMarker.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/ProgramActionLedger.java",
+			"src/main/java/dev/agaminggod/mineagen/server/bridge/TerminalResultLedger.java"
+		]
+	},
+	{
+		"id": "plumbing.desk",
+		"label": "The front desk",
+		"purpose": "Routes game events and queues work by bot",
+		"files": [
+			"coordinator/src/agent-registry.mjs",
+			"coordinator/src/constants.mjs",
+			"coordinator/src/dynamic-main.mjs",
+			"coordinator/src/reporting-transition-deduper.mjs",
+			"coordinator/src/switches.mjs",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentRuntimeHooks.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentRuntimeRouter.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentServerRuntime.java",
+			"src/main/java/dev/agaminggod/mineagen/server/Switches.java"
+		]
+	},
+	{
+		"id": "plumbing.body",
+		"label": "The bot in the world",
+		"purpose": "Makes, saves, revives and removes the bot",
+		"files": [
+			"src/main/java/dev/agaminggod/mineagen/Mineagen.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentConstants.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentDeathSnapshot.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentDomainException.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentEntities.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentEntity.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentEntityLocation.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentEntityRecoveryTarget.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentGameMode.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentId.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentIdentity.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentLifecycleReducer.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentLifecycleState.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentModelNames.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentProfile.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentRecord.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentRegistry.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentRegistrySnapshotCodec.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentTransition.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentValidators.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/AgentVisualIdentity.java",
+			"src/main/java/dev/agaminggod/mineagen/agent/RespawnPolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentActivityPresentation.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentChatReporter.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentChatSanitizer.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentDeathCapture.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentFeedPolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentManager.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentPlayerNameReservations.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentRecoverySpawnPolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentRemovalCoordinator.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentRespawnSpawnPolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentSavedData.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentSpawnPlacement.java",
+			"src/main/java/dev/agaminggod/mineagen/server/ChunkedSavedPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/server/ObservedWorldIdentity.java",
+			"src/main/java/dev/agaminggod/mineagen/server/OfflineAgentPlayers.java",
+			"src/main/java/dev/agaminggod/mineagen/server/OfflineAgentProfileLookup.java",
+			"src/main/java/dev/agaminggod/mineagen/server/PendingSpawnCancellationLedger.java",
+			"src/main/java/dev/agaminggod/mineagen/server/WorldMemory.java",
+			"src/main/java/dev/agaminggod/mineagen/server/WorldPlayerNames.java",
+			"src/main/resources/fabric.mod.json"
+		],
+		"functions": {
+			"src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java": [
+				"finishDisconnectedRespawn",
+				"settleRespawnCancellation",
+				"startRespawn",
+				"submitVanillaRespawn",
+				"tickRespawn"
+			]
+		}
+	},
+	{
+		"id": "plumbing.start",
+		"label": "Starting up",
+		"purpose": "Starts the mind program and keeps it alive",
+		"files": [
+			"coordinator/config/dynamic-agents.json",
+			"coordinator/package-lock.json",
+			"coordinator/package.json",
+			"coordinator/src/agent-workspace.mjs",
+			"coordinator/src/capture-shutdown.mjs",
+			"coordinator/src/child-process-lifecycle.mjs",
+			"coordinator/src/default-models.mjs",
+			"coordinator/src/dynamic-config.mjs",
+			"coordinator/src/job-gate.mjs",
+			"coordinator/src/owned-windows-job.ps1",
+			"coordinator/src/posix-process-group.mjs",
+			"coordinator/src/posix-process-wrapper.mjs",
+			"src/main/java/dev/agaminggod/mineagen/server/BundledCoordinatorInstaller.java",
+			"src/main/java/dev/agaminggod/mineagen/server/CoordinatorLaunchPolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/server/CoordinatorLogRotation.java",
+			"src/main/java/dev/agaminggod/mineagen/server/CoordinatorProcessOwnership.java",
+			"src/main/java/dev/agaminggod/mineagen/server/CoordinatorProcessSupervisor.java",
+			"src/main/java/dev/agaminggod/mineagen/server/CoordinatorRecoverySnapshot.java",
+			"src/main/java/dev/agaminggod/mineagen/server/CoordinatorRecoveryState.java",
+			"src/main/java/dev/agaminggod/mineagen/server/CoordinatorVoiceEndpoint.java",
+			"src/main/java/dev/agaminggod/mineagen/server/FailureChatThrottle.java",
+			"src/main/java/dev/agaminggod/mineagen/server/NodeRuntimeLocator.java",
+			"src/main/java/dev/agaminggod/mineagen/server/OwnedJobHelperPreparation.java",
+			"src/main/java/dev/agaminggod/mineagen/server/PosixCoordinatorSession.java",
+			"src/main/java/dev/agaminggod/mineagen/server/WindowsCoordinatorJob.java",
+			"src/main/java/dev/agaminggod/mineagen/server/WindowsDpapiKeyProtector.java"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"codexLaunchSwitches",
+				"createDynamicCoordinator",
+				"logSwitches",
+				"requireDependency",
+				"runCli",
+				"startCoordinatorControl"
+			]
+		}
+	},
+	{
+		"id": "plumbing.accounts",
+		"label": "AI accounts",
+		"purpose": "Discovers model providers and accounts for reported usage",
+		"files": [
+			"coordinator/src/boat-relay.mjs",
+			"coordinator/src/boat-runner.mjs",
+			"coordinator/src/call-cost.mjs",
+			"coordinator/src/codex-usage-mirror.mjs",
+			"coordinator/src/decision-eval/codex-route.mjs",
+			"coordinator/src/model-catalog-cache.mjs",
+			"coordinator/src/provider-cli-health.mjs",
+			"coordinator/src/provider-discovery.mjs",
+			"coordinator/src/provider-environment.mjs",
+			"coordinator/src/provider-health-registry.mjs",
+			"coordinator/src/provider-identity.mjs",
+			"coordinator/src/provider-key-auth.mjs",
+			"coordinator/src/provider-key-redaction.mjs",
+			"coordinator/src/strict-spend-runtime.mjs",
+			"coordinator/src/usage-ledger.mjs",
+			"src/main/java/dev/agaminggod/mineagen/server/BoatAccount.java",
+			"src/main/java/dev/agaminggod/mineagen/server/BoatControl.java",
+			"src/main/java/dev/agaminggod/mineagen/server/ProviderApiKeyStore.java",
+			"src/main/java/dev/agaminggod/mineagen/server/ProviderKeyProtector.java"
+		],
+		"functions": {
+			"coordinator/src/dynamic-main.mjs": [
+				"#acceptDiscovery",
+				"#acceptProviderCliNotice",
+				"#afterProviderProbeDeadline",
+				"#bindProviderRecovery",
+				"#checkProviderCli",
+				"#forgetProviderCliNotice",
+				"#hasUnsupportedAgents",
+				"#logProviderCliHealthAtStartup",
+				"#noteProviderBlocked",
+				"#providerProbeDue",
+				"#publishCatalog",
+				"#publishFullCatalog",
+				"#publishUsageWarning",
+				"#requestProviderRecovery",
+				"logCatalogGap",
+				"usageRoster"
+			]
+		}
+	},
+	{
+		"id": "plumbing.records",
+		"label": "Records",
+		"purpose": "Writes down what happened",
+		"files": [
+			"coordinator/scripts/read-decisions.mjs",
+			"coordinator/src/best-effort-diagnostic-queue.mjs",
+			"coordinator/src/control-latency-registry.mjs",
+			"coordinator/src/coordinator-health.mjs",
+			"coordinator/src/coordinator-status.mjs",
+			"coordinator/src/decision-log.mjs",
+			"coordinator/src/diagnostic-sanitizer.mjs",
+			"coordinator/src/game-clock.mjs",
+			"coordinator/src/intervention-audit.mjs",
+			"coordinator/src/kill-trace.mjs",
+			"coordinator/src/native-call-log.mjs",
+			"coordinator/src/native-decision-timing.mjs",
+			"coordinator/src/private-artifact-permissions.mjs",
+			"coordinator/src/provider-turn-recorder.mjs",
+			"coordinator/src/rotating-jsonl-sink.mjs",
+			"coordinator/src/runtime-diagnostics.mjs",
+			"coordinator/src/runtime-error-reporter.mjs",
+			"coordinator/src/trace-writer.mjs",
+			"coordinator/src/verbose-output.mjs",
+			"src/main/java/dev/agaminggod/mineagen/server/audit/AgentInterventionAudit.java",
+			"src/main/java/dev/agaminggod/mineagen/server/audit/ContentBaseline.java",
+			"src/main/java/dev/agaminggod/mineagen/server/audit/InterventionAllowlist.java",
+			"src/main/java/dev/agaminggod/mineagen/server/audit/InterventionAuditHook.java",
+			"src/main/java/dev/agaminggod/mineagen/server/audit/StartupWorldProvenance.java",
+			"src/main/java/dev/agaminggod/mineagen/server/watch/Danger.java",
+			"src/main/java/dev/agaminggod/mineagen/server/watch/DangerLog.java",
+			"src/main/java/dev/agaminggod/mineagen/server/watch/Diagnosis.java",
+			"src/main/java/dev/agaminggod/mineagen/server/watch/Episode.java",
+			"src/main/java/dev/agaminggod/mineagen/server/watch/EpisodeTracker.java",
+			"src/main/java/dev/agaminggod/mineagen/server/watch/EventCursor.java",
+			"src/main/java/dev/agaminggod/mineagen/server/watch/Forecasts.java",
+			"src/main/java/dev/agaminggod/mineagen/server/watch/ProgressWatch.java",
+			"src/main/java/dev/agaminggod/mineagen/server/watch/TruthScan.java",
+			"src/main/java/dev/agaminggod/mineagen/server/watch/WatchJson.java",
+			"src/main/java/dev/agaminggod/mineagen/server/watch/Watcher.java"
+		],
+		"functions": {
+			"coordinator/src/action-feedback.mjs": [
+				"serverTimingTraceFields"
+			],
+			"coordinator/src/dynamic-main.mjs": [
+				"#emitRuntimeError",
+				"#publishStatus",
+				"#publishVerbose",
+				"#reportAgentError",
+				"#sendVerbose",
+				"#traceDeath",
+				"#traceEventReady",
+				"#traceProviderEvent",
+				"#verboseReporter",
+				"#writeTrace",
+				"completePublicSentences",
+				"createJsonlAudit",
+				"defaultStatusInterval",
+				"finiteCount",
+				"modelCallTraceFields",
+				"nativeUsageTraceFields",
+				"planningTraceId",
+				"publicNarrativeBoundary",
+				"safeClockRead",
+				"sanitizePublicAgentMessage",
+				"sanitizePublicNarrative",
+				"sanitizeVerboseMessage",
+				"sanitizeVerboseOutput",
+				"stringList",
+				"turnUsageTraceFields",
+				"verboseErrorMessage",
+				"verboseErrorScope",
+				"verboseTransitionIdentity"
+			]
+		}
+	},
+	{
+		"id": "plumbing.voice",
+		"label": "Voice",
+		"purpose": "Connects optional speech playback and transcription",
+		"files": [
+			"coordinator/src/voice-worker.mjs",
+			"coordinator/src/voice/bounded-response-body.mjs",
+			"coordinator/src/voice/deepgram-stt-provider.mjs",
+			"coordinator/src/voice/fish-tts-provider.mjs",
+			"coordinator/src/voice/local-speech-provider.mjs",
+			"coordinator/src/voice/local-speech-requirements.txt",
+			"coordinator/src/voice/local-speech-worker.py",
+			"coordinator/src/voice/openai-speech-provider.mjs",
+			"coordinator/src/voice/openai-voice-catalog.mjs",
+			"coordinator/src/voice/pcm-audio.mjs",
+			"coordinator/src/voice/tts-admission-queue.mjs",
+			"coordinator/src/voice/tts-cache-identity.mjs",
+			"coordinator/src/voice/tts-cache.mjs",
+			"coordinator/src/voice/voice-errors.mjs",
+			"coordinator/src/voice/voice-http-server.mjs",
+			"coordinator/src/voice/voice-profile-store.mjs",
+			"coordinator/src/voice/voice-supervisor.mjs",
+			"coordinator/src/voice/windows-tts-provider.mjs",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/NoVoiceSubsystem.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceAudienceDelivery.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceCatalog.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceConsentRegistry.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceDirector.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceDirectorSavedData.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceProfile.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceReceipt.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceRegistrationTracker.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceRequest.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceSubsystem.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceSubsystemConfiguration.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceSubsystemProvider.java",
+			"src/main/java/dev/agaminggod/mineagen/server/voice/VoiceSubsystemRuntime.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/DecodedPcmSpeechDetector.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/HumanSpeechCapture.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/MicrophonePacketSnapshot.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/MineagenVoiceChatPlugin.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/MineagenVoiceProvider.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/ServerSpeechCaptureRegistry.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/SimpleVoiceChatSubsystem.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/SpeechCaptureEngine.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/SpeechWorkerClient.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/SyntheticPlayerVoiceTransport.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/VoiceHttpAuthentication.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/VoicePlaybackCoordinator.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/VoiceWorkerClient.java",
+			"voice-addon/src/main/java/dev/agaminggod/mineagen/voiceaddon/VoicechatServerBindings.java",
+			"voice-addon/src/main/resources/fabric.mod.json"
+		]
+	},
+	{
+		"id": "plumbing.screens",
+		"label": "Player screens",
+		"purpose": "The control board and the see-through-its-eyes view",
+		"files": [
+			"src/client/java/dev/agaminggod/mineagen/client/MineagenClient.java",
+			"src/client/java/dev/agaminggod/mineagen/client/control/AgentClientRoster.java",
+			"src/client/java/dev/agaminggod/mineagen/client/control/AgentControlClient.java",
+			"src/client/java/dev/agaminggod/mineagen/client/control/AgentPlayerIdentity.java",
+			"src/client/java/dev/agaminggod/mineagen/client/control/DesktopAwtInitialization.java",
+			"src/client/java/dev/agaminggod/mineagen/client/control/LiveAgentWindows.java",
+			"src/client/java/dev/agaminggod/mineagen/client/control/McUi.java",
+			"src/client/java/dev/agaminggod/mineagen/client/control/PlanItemIcons.java",
+			"src/client/java/dev/agaminggod/mineagen/client/control/SnapshotRefreshPolicy.java",
+			"src/client/java/dev/agaminggod/mineagen/client/control/SnapshotRevisionPolicy.java",
+			"src/client/java/dev/agaminggod/mineagen/client/control/UsageCards.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/ActivityText.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/AgentBody.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/AgentControlLayout.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/AgentControlScreen.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/AgentRosterGrid.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/AgentRosterGridLayout.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/BoardLiveView.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/BoatPanelPresentation.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/BrandMarks.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/ConsoleDraw.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/ConsoleFocusIdentity.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/ConsoleFocusTarget.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/ConsoleFont.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/ConsoleMotion.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/ConsoleMutationState.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/ConsoleText.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/ConsoleTheme.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/DeferredRebuild.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/MissionBoardLayout.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/widget/AgentListRow.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/widget/AgentRosterTile.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/widget/ComputePill.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/widget/ConsoleButton.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/widget/ConsoleChoiceCard.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/widget/ConsoleCycleButton.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/widget/ConsoleDropdown.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/widget/ConsoleEditBox.java",
+			"src/client/java/dev/agaminggod/mineagen/client/gui/widget/ConsoleSegmented.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/AbstractClientPlayerMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/AbstractContainerScreenPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/AvatarRendererMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/CameraEyeHeightAccessor.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/ClientCommonPacketListenerPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/ClientPacketListenerPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/ClientPlayerDisplayNameMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/EntityPovRotationMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/EntityRendererRiskMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/FontManagerAccessor.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/GameModeSwitcherScreenPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/InBedChatScreenPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/InventoryScreenPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/KeyboardInputPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/LivingEntityPovRotationMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/LocalPlayerPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/MenuScreensInvoker.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/MinecraftFontManagerAccessor.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/MinecraftPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/MouseHandlerPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/MultiPlayerGameModeAccessor.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/MultiPlayerGameModePovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/PlanItemIconsRenderMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/PlayerInfiniteMaterialsPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/PlayerInfoMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/RecipeBookComponentPovMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/mixin/SkinManagerMixin.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovBodyMonitor.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovBodyPosition.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovClient.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovClientSession.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovCornerLabel.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovFreeLook.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovHands.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovHudProxy.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovLatencyProbe.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovLook.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovSessionTracker.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovSignalAnchor.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/PovView.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/input/OperatorInputSender.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/input/PovInputCapture.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/input/PovOutgoingRelay.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/screen/AgentPovDeathScreen.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/screen/PovContainerScreens.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/screen/PovPauseMenu.java",
+			"src/client/java/dev/agaminggod/mineagen/client/pov/screen/PovScreens.java",
+			"src/client/java/dev/agaminggod/mineagen/client/presentation/RiskOverlayClient.java",
+			"src/client/java/dev/agaminggod/mineagen/client/render/AgentPlayerSkins.java",
+			"src/client/java/dev/agaminggod/mineagen/client/render/AgentRenderState.java",
+			"src/client/java/dev/agaminggod/mineagen/client/render/AgentRenderer.java",
+			"src/client/java/dev/agaminggod/mineagen/client/render/AgentRenderers.java",
+			"src/client/resources/mineagen.client.mixins.json",
+			"src/compat/26.1/clientJava/dev/agaminggod/mineagen/client/compat/McClientCompat.java",
+			"src/compat/26.1/clientJava/dev/agaminggod/mineagen/client/compat/mixin/ExperienceBarRendererPovMixin.java",
+			"src/compat/26.1/clientJava/dev/agaminggod/mineagen/client/compat/mixin/GuiInBedPovMixin.java",
+			"src/compat/26.1/clientJava/dev/agaminggod/mineagen/client/compat/mixin/GuiItemAtlasPlanIconsMixin.java",
+			"src/compat/26.1/clientJava/dev/agaminggod/mineagen/client/compat/mixin/GuiPovMixin.java",
+			"src/compat/26.1/clientJava/dev/agaminggod/mineagen/client/compat/mixin/ItemInHandRendererPovMixin.java",
+			"src/compat/26.1/clientJava/dev/agaminggod/mineagen/client/compat/mixin/LevelRendererPovMixin.java",
+			"src/compat/26.1/clientJava/dev/agaminggod/mineagen/client/compat/mixin/ScreenEffectRendererPovMixin.java",
+			"src/compat/26.1/clientResources/mineagen.client.compat.mixins.json",
+			"src/compat/26.2/clientJava/dev/agaminggod/mineagen/client/compat/McClientCompat.java",
+			"src/compat/26.2/clientJava/dev/agaminggod/mineagen/client/compat/mixin/ExperienceBarRendererPovMixin.java",
+			"src/compat/26.2/clientJava/dev/agaminggod/mineagen/client/compat/mixin/GuiInBedPovMixin.java",
+			"src/compat/26.2/clientJava/dev/agaminggod/mineagen/client/compat/mixin/GuiItemAtlasPlanIconsMixin.java",
+			"src/compat/26.2/clientJava/dev/agaminggod/mineagen/client/compat/mixin/GuiPovMixin.java",
+			"src/compat/26.2/clientJava/dev/agaminggod/mineagen/client/compat/mixin/ItemInHandRendererPovMixin.java",
+			"src/compat/26.2/clientJava/dev/agaminggod/mineagen/client/compat/mixin/LevelRendererPovMixin.java",
+			"src/compat/26.2/clientJava/dev/agaminggod/mineagen/client/compat/mixin/ScreenEffectRendererPovMixin.java",
+			"src/compat/26.2/clientResources/mineagen.client.compat.mixins.json",
+			"src/compat/26.3/clientJava/dev/agaminggod/mineagen/client/compat/McClientCompat.java",
+			"src/compat/26.3/clientJava/dev/agaminggod/mineagen/client/compat/PovAvatarState.java",
+			"src/compat/26.3/clientJava/dev/agaminggod/mineagen/client/compat/mixin/ExperienceBarRendererPovMixin.java",
+			"src/compat/26.3/clientJava/dev/agaminggod/mineagen/client/compat/mixin/FirstPersonHandsRendererPovMixin.java",
+			"src/compat/26.3/clientJava/dev/agaminggod/mineagen/client/compat/mixin/GuiInBedPovMixin.java",
+			"src/compat/26.3/clientJava/dev/agaminggod/mineagen/client/compat/mixin/GuiItemAtlasPlanIconsMixin.java",
+			"src/compat/26.3/clientJava/dev/agaminggod/mineagen/client/compat/mixin/GuiPovMixin.java",
+			"src/compat/26.3/clientJava/dev/agaminggod/mineagen/client/compat/mixin/ItemInHandRendererPovMixin.java",
+			"src/compat/26.3/clientJava/dev/agaminggod/mineagen/client/compat/mixin/LevelRendererPovMixin.java",
+			"src/compat/26.3/clientJava/dev/agaminggod/mineagen/client/compat/mixin/ScreenEffectRendererPovMixin.java",
+			"src/compat/26.3/clientResources/mineagen.client.compat.mixins.json",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlActions.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlAgent.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlCatalog.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlCommandBuilder.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlModelOption.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlPresentation.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlProvider.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlRedaction.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlRequestPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlResult.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlSelection.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlSelectionState.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlSnapshot.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlSnapshotCodec.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlSnapshotPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentControlSnapshotStore.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentNowCard.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentRosterEntry.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentRosterFilter.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentRosterPage.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentRosterViewState.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentStateClock.java",
+			"src/main/java/dev/agaminggod/mineagen/control/AgentWorldNamePolicy.java",
+			"src/main/java/dev/agaminggod/mineagen/control/BoatControlPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/control/ProviderApiKeyPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/control/ProviderRescanPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/AgentPovBookPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/AgentPovMenuPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/AgentPovPosePayload.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/AgentPovStatePayload.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/OperatorAction.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/OperatorActionPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/OperatorBodyController.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/OperatorBodyControllers.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/OperatorCreativeSlotPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/OperatorInputPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/OperatorTextPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/PovBundleSelection.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/PovDeath.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/PovIdentity.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/PovInventory.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/PovMenu.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/PovMode.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/PovPayloads.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/PovStopPayload.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/PovViewAnchors.java",
+			"src/main/java/dev/agaminggod/mineagen/pov/PovVitals.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentCommands.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentControlSync.java",
+			"src/main/java/dev/agaminggod/mineagen/server/AgentModelArgumentType.java",
+			"src/main/java/dev/agaminggod/mineagen/server/SnapshotRequestLimiter.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/AgentControlReservations.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/CarpetOperatorBodyController.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/OperatorActionDispatcher.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovAgentSnapshot.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovCommands.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovExitReason.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovMessageRelay.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovParkedHomes.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovReportOutbox.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovSession.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovSessionRuntime.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovStatePublisher.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovTakeoverSummary.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovUiForwarder.java",
+			"src/main/java/dev/agaminggod/mineagen/server/pov/PovViewRedirect.java"
+		]
+	},
+	{
+		"id": "plumbing.lab",
+		"label": "Test tools",
+		"purpose": "Practice worlds, measurement tools and compatibility tests",
+		"files": [
+			"coordinator/config/headless-provider-matrix.json",
+			"coordinator/config/speed-headless-matrix.json",
+			"coordinator/src/benchmark/auxiliary-budget-policy.mjs",
+			"coordinator/src/benchmark/checkpoint.mjs",
+			"coordinator/src/benchmark/fixtures/nether-observed-memory.json",
+			"coordinator/src/benchmark/frontier-bytes.mjs",
+			"coordinator/src/benchmark/generality-judge.mjs",
+			"coordinator/src/benchmark/generality-suite.mjs",
+			"coordinator/src/benchmark/jsonl-stream.mjs",
+			"coordinator/src/benchmark/live-speed-benchmark.mjs",
+			"coordinator/src/benchmark/long-run-artifacts.mjs",
+			"coordinator/src/benchmark/long-run.mjs",
+			"coordinator/src/benchmark/quality-metrics-v2.mjs",
+			"coordinator/src/benchmark/quality-metrics.mjs",
+			"coordinator/src/benchmark/quality-progress.mjs",
+			"coordinator/src/benchmark/quality-scenarios.mjs",
+			"coordinator/src/benchmark/report-artifacts.mjs",
+			"coordinator/src/benchmark/spend-gate.mjs",
+			"coordinator/src/benchmark/spend-ledger.mjs",
+			"coordinator/src/benchmark/token-budget.mjs",
+			"coordinator/src/benchmark/windows-powershell-env.mjs",
+			"coordinator/src/decision-eval/capture.mjs",
+			"coordinator/src/decision-eval/choices.mjs",
+			"coordinator/src/decision-eval/decision-stake.mjs",
+			"coordinator/src/decision-eval/evidence.mjs",
+			"coordinator/src/decision-eval/grade.mjs",
+			"coordinator/src/decision-eval/judge.mjs",
+			"coordinator/src/decision-eval/match.mjs",
+			"coordinator/src/decision-eval/predicates.mjs",
+			"coordinator/src/decision-eval/pricing.mjs",
+			"coordinator/src/decision-eval/render.mjs",
+			"coordinator/src/decision-eval/replay-harness.mjs",
+			"coordinator/src/decision-eval/report.mjs",
+			"coordinator/src/decision-eval/runner.mjs",
+			"coordinator/src/decision-eval/schema.mjs",
+			"coordinator/src/decision-eval/sources.mjs",
+			"coordinator/src/decision-eval/stake-summary.mjs",
+			"coordinator/src/decision-eval/stats.mjs",
+			"coordinator/src/decision-eval/view-diff.mjs",
+			"coordinator/src/decision-eval/view-probe.mjs",
+			"coordinator/src/decision-eval/wording.mjs",
+			"coordinator/src/headless-matrix.mjs",
+			"coordinator/src/headless-world-spawn.mjs",
+			"coordinator/src/headless-world.mjs",
+			"src/compat/26.1/testJava/dev/agaminggod/mineagen/compat/FurnaceFuelDurationVerification.java",
+			"src/compat/26.1/testJava/dev/agaminggod/mineagen/compat/PovAvatarCompatVerification.java",
+			"src/compat/26.1/testJava/dev/agaminggod/mineagen/compat/TestChunkCacheBase.java",
+			"src/compat/26.1/testJava/dev/agaminggod/mineagen/compat/TestCompat.java",
+			"src/compat/26.1/testJava/dev/agaminggod/mineagen/compat/TestDedicatedServerBase.java",
+			"src/compat/26.1/testJava/dev/agaminggod/mineagen/compat/TestEndermanBase.java",
+			"src/compat/26.1/testJava/dev/agaminggod/mineagen/compat/TestFurnaceBase.java",
+			"src/compat/26.1/testJava/dev/agaminggod/mineagen/compat/TestMinecraftServerBase.java",
+			"src/compat/26.1/testJava/dev/agaminggod/mineagen/compat/TestRecipeManagerBase.java",
+			"src/compat/26.1/testJava/dev/agaminggod/mineagen/compat/TestServerLevelBase.java",
+			"src/compat/26.1/testJava/dev/agaminggod/mineagen/compat/TestServerPlayerBase.java",
+			"src/compat/26.1/testResources/pov-mixin-targets-compat.txt",
+			"src/compat/26.2/testJava/dev/agaminggod/mineagen/compat/FurnaceFuelDurationVerification.java",
+			"src/compat/26.2/testJava/dev/agaminggod/mineagen/compat/PovAvatarCompatVerification.java",
+			"src/compat/26.2/testJava/dev/agaminggod/mineagen/compat/TestChunkCacheBase.java",
+			"src/compat/26.2/testJava/dev/agaminggod/mineagen/compat/TestCompat.java",
+			"src/compat/26.2/testJava/dev/agaminggod/mineagen/compat/TestDedicatedServerBase.java",
+			"src/compat/26.2/testJava/dev/agaminggod/mineagen/compat/TestEndermanBase.java",
+			"src/compat/26.2/testJava/dev/agaminggod/mineagen/compat/TestFurnaceBase.java",
+			"src/compat/26.2/testJava/dev/agaminggod/mineagen/compat/TestMinecraftServerBase.java",
+			"src/compat/26.2/testJava/dev/agaminggod/mineagen/compat/TestRecipeManagerBase.java",
+			"src/compat/26.2/testJava/dev/agaminggod/mineagen/compat/TestServerLevelBase.java",
+			"src/compat/26.2/testJava/dev/agaminggod/mineagen/compat/TestServerPlayerBase.java",
+			"src/compat/26.2/testResources/pov-mixin-targets-compat.txt",
+			"src/compat/26.3/testJava/dev/agaminggod/mineagen/compat/PovAvatarCompatVerification.java",
+			"src/compat/26.3/testJava/dev/agaminggod/mineagen/compat/TestChunkCacheBase.java",
+			"src/compat/26.3/testJava/dev/agaminggod/mineagen/compat/TestCompat.java",
+			"src/compat/26.3/testJava/dev/agaminggod/mineagen/compat/TestDedicatedServerBase.java",
+			"src/compat/26.3/testJava/dev/agaminggod/mineagen/compat/TestEndermanBase.java",
+			"src/compat/26.3/testJava/dev/agaminggod/mineagen/compat/TestFurnaceBase.java",
+			"src/compat/26.3/testJava/dev/agaminggod/mineagen/compat/TestMinecraftServerBase.java",
+			"src/compat/26.3/testJava/dev/agaminggod/mineagen/compat/TestRecipeManagerBase.java",
+			"src/compat/26.3/testJava/dev/agaminggod/mineagen/compat/TestServerLevelBase.java",
+			"src/compat/26.3/testJava/dev/agaminggod/mineagen/compat/TestServerPlayerBase.java",
+			"src/compat/26.3/testResources/pov-mixin-targets-compat.txt",
+			"src/main/java/dev/agaminggod/mineagen/mixin/FixtureHostDedicatedServerMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/FixtureHostMainMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/mixin/FixtureHostMinecraftServerMixin.java",
+			"src/main/java/dev/agaminggod/mineagen/server/fixture/FixtureHostState.java",
+			"src/main/java/dev/agaminggod/mineagen/server/fixture/FixtureServerHost.java"
+		],
+		"functions": {
+			"coordinator/src/decision-eval/codex-route.mjs": [
+				"codexExecRoute",
+				"configCarriesRoute",
+				"judgeCodexRoute"
+			]
+		}
+	}
+]

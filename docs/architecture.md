@@ -4,22 +4,39 @@ Mineagen connects an ordinary model to a real Minecraft player body. It works in
 
 The Ender Dragon kill from a fresh spawn is the end-to-end test. It has not been achieved in a fresh game yet. A prepared-save result does not establish a fresh-game win. Historical run records and recordings live outside this tree under `ARENA_PRIVATE_INPUTS`; the current implementation is mapped below, followed by the dated run results.
 
-## System
+## What the player can do in one turn
+
+The model chooses the goal and each new order. The coordinator can hold one conditional next step while the body works. Both planning and order recovery are enabled by default.
+
+- **Walk and mine.** A single `do_step` can request `travel_to` with `mineOnArrival: true` for a visible ore or log at exact block coordinates. The walk must succeed. A fresh observation must still show the same block in reach and an adequate pick for ore. An unsafe arrival drops the follow-up. The walk and the mine have separate server results.
+- **Look back after an interruption.** A separate mine order can name a nearby block after the miner has turned away. The body can spend up to eight ticks turning back. It must see the target from where it stands. Stone hiding the ore stays intact.
+- **Return to unfinished work.** If a fight interrupts a supply trip, the coordinator checks the current inventory before reminding the model. If it still needs items, the model can accept a proposed walk or choose another route. A quiet world can trigger up to two follow-ups for a counted goal, normally after 15 and then 45 seconds. Completing the count retires it even if the items are later spent.
+- **Recover before re-engaging.** Below ten health points with a pursuer, the bot can switch immediately to cautious retreat. For up to eight seconds the coordinator blocks a new fight or a walk directly back into the threat while recovery needs protection. Escape remains available. A fresh safety check can release the hold earlier. This guard applies to incoming orders. The body controls any action already paused by a reflex.
+- **Remember water in the End.** A reflex can place water to deter an Enderman. When an empty bucket becomes a full one within reach, the coordinator drops the nearest remembered pour unless the source is still visible there. Picking up an extra water bucket alone leaves that memory intact.
+
+## What passes between the model and the body
 
 ```mermaid
 flowchart LR
   P["Provider CLI"] <--> C["Coordinator: dynamic-main.mjs<br/>AgentPlanner and turn scheduler"]
   W["Instructions and minecraft-control skill"] --> P
   M["Facts, conversation and task memory"] --> C
-  R["Route suggestion: routeLine"] --> C
-  C <--> T["Native tool runtime<br/>compound helpers"]
+  R["Route and portal readiness"] --> C
+  C -->|"interrupted work"| M
+  C -->|"orders"| T
+  T -->|"one conditional next step"| N["Wait for success and fresh evidence"]
+  N -->|"safe to start"| T
+  T["Native tool runtime<br/>compound helpers"] -->|"tool response"| C
   T <-->|"TCP JSON lines, loopback, HMAC"| B["MultiplexedServerBridge"]
   B --> E["ServerActionExecutor and controllers"]
   X["ReflexEngine"] -->|"can pause actions"| E
   E --> BODY["ServerPlayer body"]
   BODY --> O["ServerObservationCollector"]
   O --> B
-  B -->|"observations and action receipts"| C
+  B -->|"observations"| C
+  B -->|"action receipts"| F["Match results and verify the goal"]
+  F -->|"delivery until accepted"| C
+  F --> N
 ```
 
 Paths below are relative to the repository root. Java paths beginning with `server/` are relative to `src/main/java/dev/agaminggod/mineagen/`.
@@ -40,20 +57,69 @@ Paths below are relative to the repository root. Java paths beginning with `serv
 
 In the coordinator rows, subsequent bare filenames share the `coordinator/src/` prefix. In the Java rows, `server/` is the package directory below the Java root above.
 
-## The five layers in play
+## Comparing a player's decisions with the bot's
 
-Three moments show who should decide what. Each says what happens today and what the layers are meant to do. The counts come from the ten from-scratch games of 20 Dec 2026.
+Imagine a creeper appearing while someone mines iron. A player might notice movement, turn away, sprint out of reach and check whether the ore survived. In a recording we can measure when the player moved or picked up iron. A recording alone cannot tell us exactly what they noticed or why they acted.
+
+For Mineagen we can follow the same incident through the [system map](architecture/systems.json). The five layers describe where work runs. The thirteen rows below describe what can go wrong across those layers. Each row has [required tests](../scripts/architecture/coverage.mjs).
+
+| During play | What to check in Mineagen |
+|---|---|
+| Goal | Keep the requested iron count and the identity of the player who owns the order. Only the server can confirm the goal. |
+| Sight and inventory | Distinguish ore in sight, ore remembered behind a wall and raw iron already in the bag. |
+| Hearing and chat | A sound gives a direction. A chat message goes to its intended recipient. Neither proves a clear path. |
+| Attention | Let a new threat interrupt an ordinary update. Avoid sending the same warning every tick. |
+| Planning | Choose a legal next action. A follow-up waits for the exact preceding action to finish. |
+| Working context | Show the current danger and the unfinished order together when the model next acts. |
+| Memory | Retain a useful location across a detour. Check the world, dimension and life before acting on it. |
+| Practised actions | Find supplies and prepare the right tool. Check the target again after travelling. |
+| Checking results | Distinguish reaching the ore, breaking it and collecting the requested quantity. |
+| Movement and interaction | Keep one owner of the controls. Release the pick when a higher-priority action takes over. |
+| Reflexes | Escape a lit fuse immediately. A raised shield must still yield to a more urgent escape. |
+| World | Apply the game's collision, damage, inventory and time rules even while the model is thinking. |
+| Communication | Match each command to its own result. Preserve an unconfirmed result across a reconnect. |
+
+Escaping the creeper and finishing the mining order are separate outcomes. To measure both, keep the planner active after the escape, record damage and verify the final inventory. A script that stops issuing orders after the first swing can test the escape alone. See [how the checks run](../ARCHITECTURE.md#checking-the-survival-architecture) and [how complete games are scored](goal-progress.md).
+
+## How a goal survives a turn
+
+A player wants seven blaze rods. Reaching the spawner with three rods completes a walk. It leaves four rods to collect. The coordinator tracks both facts.
+
+1. **Choose work.** The model gives a step and can attach a concrete completion condition. During a safe long walk, dig, mining or building step, it may choose one follow-up in the same turn. The first action keeps control of the body.
+2. **Check the result.** `concurrent-plan.mjs` waits for success from that exact action and a fresh server update. It allows up to 500 ms after success for confirmation. A forced snapshot cannot release the follow-up. Danger, changed ownership or an unmet count prevents dispatch. `order-evidence.mjs` checks the held total.
+3. **Remember a detour.** If a fight or meal interrupts work, `order-recovery.mjs` can offer the unfinished purpose after danger passes and inventory updates. It retains up to 32 pending entries and offers up to four per input. With a memory directory, the purpose can survive restart. An explicit replacement goal discards old work. A missing result requires inspection. The model decides whether to resume.
+4. **Report what happened.** `action-feedback.mjs` queues up to 64 results in memory, reports overflow and offers up to four at a time. Matching order evidence and action details travel together. Rejected input leaves evidence pending. Acceptance records delivery, with no guarantee the model follows it.
+
+### Crossing a lit portal
+
+The route and the walk check share `portal-readiness.mjs`. The model is asked to stock food early. A nearby, visible lit frame within eight blocks can qualify for a direct crossing. The check needs live observations, safe footing, health and hunger of at least 18 each, an offhand shield, iron or better chest and legs, a pickaxe, a weapon and 32 cover blocks. Full armour allows 60 prepared food points. Without a helmet or boots the normal food target applies. A reachable bed still matters. The route advises recovery in danger. The usual preparation checks apply when the exception does not qualify. The model still has to request the crossing.
+
+### Defaults and rollback
+
+The coordinator enables all three features in normal play. Set any of these variables to `off` before launch to restore the corresponding earlier behaviour.
+
+| Variable | What it disables |
+|---|---|
+| `MINEAGEN_ORDERS_RECOVERY` | Queued action feedback and interrupted order reminders |
+| `MINEAGEN_CONCURRENT_PLAN` | The invitation to choose a conditional follow-up |
+| `MINEAGEN_READY_CROSSING` | The nearby portal exception and its readiness guidance |
+
+The portal exception also requires the Nether kit check and yields to the separate portal door experiment. Check the resolved settings at startup. See `coordinator/test/portal-door.test.mjs`, `action-feedback.test.mjs`, `order-recovery.test.mjs` and `concurrent-plan.test.mjs` for executable examples.
+
+## Earlier five-layer observations
+
+These three comparisons describe the ten games of 20 Dec 2026. They predate the changes above.
 
 **A mob comes near during a walk.**
-- Today: the walk's own controller judges the mob, with its own range (travel stops at 6 blocks, build at 10, dig at 12), and ends the walk with `HOSTILE_NEAR`. The reflexes then answer the mob, and the model has to notice the walk ended and order it again. This happened to 143 body actions in 10 games.
+- In those games, the walk's own controller judges the mob, with its own range (travel stops at 6 blocks, build at 10, dig at 12), and ends the walk with `HOSTILE_NEAR`. The reflexes then answer the mob, and the model has to notice the walk ended and order it again. This happened to 143 body actions in 10 games.
 - Meant to: the body holds the walk. The one danger sense decides the mob matters, a reflex fights or retreats, and the walk carries on. The model is woken only if the reflexes cannot handle it.
 
 **The bot dies and respawns.**
-- Today: the model is woken within seconds and given the death spot, the distance, the lost items and the walked route back. But the opening line that says where the drops lie and which way was missing (0 of 17 respawns showed it). The model presses respawn inside its own turn, so the respawn wake waits in the queue, and a later routine wake replaces it there. Walk-backs to the drops arrived 3 of 9 times.
+- In those games, the model is woken within seconds and given the death spot, the distance, the lost items and the walked route back. But the opening line that says where the drops lie and which way was missing (0 of 17 respawns showed it). The model presses respawn inside its own turn, so the respawn wake waits in the queue, and a later routine wake replaces it there. Walk-backs to the drops arrived 3 of 9 times.
 - Meant to: the respawn wake leads with the drops and the heading. The order the bot was on when it died is kept in memory and offered back once the drops are safe.
 
 **The model's call fails, or a turn is cut short.**
-- Today: a failed call disposes the session, and that cancels the body's running walk or dig. Not seen in these games, but during a model outage the body would stand still. An order stopped by danger is mentioned once and then forgotten: of 387 orders cut short, 80 were never picked up again, and about 21 were truly lost.
+- On that build a failed call disposes the session, and that cancels the body's running walk or dig. Not seen in these games, but during a model outage the body would stand still. An order stopped by danger is mentioned once and then forgotten: of 387 orders cut short, 80 were never picked up again, and about 21 were truly lost.
 - Meant to: a failed call resets the session, not the body. A stopped order stays in memory until the model takes it up again or drops it on purpose.
 
 ## A body action through the server

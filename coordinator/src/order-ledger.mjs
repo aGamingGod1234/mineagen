@@ -88,6 +88,7 @@ function compactTarget(target) {
 }
 
 export class OrderLedger {
+	recovery = null;
 	#now;
 	#agents = new Map();
 	#sequence = 0;
@@ -103,13 +104,26 @@ export class OrderLedger {
 		return book;
 	}
 
+	// A direct attack may inherit a held count from the plan after normalization.
+	// Bind the purpose to the final body action, including its eventual failure.
+	trackCountedFight({ agentId, goalRevision }, active, result, status) {
+		if (!this.recovery) return;
+		const { actionId, actionType, arguments: target } = active;
+		const id = this.begin(agentId, { goalRevision, verb: actionType, target, why: `Collect ${target.untilCount} ${target.untilItem}` });
+		active.orderId = id;
+		this.admit(agentId, id, actionId);
+		result.then(ended => this.end(agentId, id, { actionId, result: ended }),
+			error => this.end(agentId, id, { actionId, error, result: status() }));
+	}
+
 	/** A step the model called. Returns the order's id, or null when unrecorded. It counts once admitted. */
-	begin(agentId, { goalRevision, verb, target = null, why = null }) {
+	begin(agentId, { goalRevision, verb, target = null, why = null, until }) {
 		if (UNRECORDED_VERBS.has(verb)) return null;
 		const book = this.#book(agentId);
 		// The whole target is kept for matching; only the view gets the compacted copy.
-		const order = { id: ++this.#sequence, goalRevision, verb, target: target !== null && typeof target === 'object' ? structuredClone(target) : null, why, startedAt: this.#now(), status: 'running', by: null, cancelBy: null, admitted: false };
+		const order = { id: ++this.#sequence, goalRevision, verb, target: target !== null && typeof target === 'object' ? structuredClone(target) : null, why, ...(until === undefined ? {} : { until }), startedAt: this.#now(), status: 'running', by: null, cancelBy: null, admitted: false };
 		book.current.set(order.id, order);
+		this.recovery?.begin(agentId, order);
 		return order.id;
 	}
 
@@ -117,11 +131,12 @@ export class OrderLedger {
 	 * The step went to the body (not refused, not NOT_STARTED): a stopped step it names again is taken up, and every other
 	 * stopped step of its goal counts one more step begun since.
 	 */
-	admit(agentId, id) {
+	admit(agentId, id, actionId) {
 		const book = this.#agents.get(agentId);
 		const order = book?.current.get(id);
 		if (order === undefined || order.admitted) return;
 		order.admitted = true;
+		this.recovery?.admit(agentId, id, actionId);
 		for (const entry of book.entries) {
 			if (entry.status !== 'stopped' || entry.goalRevision !== order.goalRevision) continue;
 			if (sameOrder(entry, order)) entry.status = 'taken_up';
@@ -136,7 +151,7 @@ export class OrderLedger {
 	}
 
 	/** The order ended with result (a terminal receipt), or with error when its call threw. Returns how it was filed. */
-	end(agentId, id, { result = null, error = null } = {}) {
+	end(agentId, id, { result = null, error = null, actionId } = {}) {
 		const book = this.#agents.get(agentId);
 		const order = book?.current.get(id);
 		if (order === undefined) return null;
@@ -149,8 +164,9 @@ export class OrderLedger {
 		const stopper = order.by ?? (named ? null : result === null || result.state === 'CANCELLED' ? order.cancelBy : null);
 		let by;
 		if (result?.state === 'SUCCEEDED' || Number.isFinite(result?.held) && Number.isFinite(result?.asked) && result.held >= result.asked) by = null;
-		else if (stopper === 'model') return 'changed';
+		else if (stopper === 'model') { this.recovery?.end(agentId, id); return 'changed'; }
 		else by = stopper ?? (error !== null && LIFECYCLE_CODES.has(error?.code) ? 'lifecycle' : stoppedBy(result));
+		this.recovery?.end(agentId, id, { result, by: result?.state === 'SUCCEEDED' ? null : by ?? stoppedBy(result), reasonCode, actionId });
 		if (by === null) return result?.state === 'SUCCEEDED' || result?.held >= result?.asked ? 'finished' : 'failed';
 		const { admitted: _admitted, cancelBy: _cancelBy, byCode: _byCode, ...kept } = order;
 		book.entries.push({ ...kept, status: 'stopped', by, reasonCode, stoppedAt: this.#now(), laterOrders: 0,
@@ -185,7 +201,7 @@ export class OrderLedger {
 
 	/** A step the model called, when orders.ledger is on (read once per step: it is filed when it ends either way). */
 	beginStep(agentId, order) {
-		return getSwitch('orders.ledger').value ? this.begin(agentId, order) : null;
+		return this.recovery || getSwitch('orders.ledger').value ? this.begin(agentId, order) : null;
 	}
 
 	/**
@@ -199,8 +215,13 @@ export class OrderLedger {
 	called(agentId, id, result, admitted, active = null) {
 		if (id === null) return admitted;
 		const answered = result !== null && typeof result === 'object';
-		if (answered && result.state === 'NOT_STARTED') { this.#agents.get(agentId)?.current.delete(id); return admitted; }
-		if (admitted || answered) this.admit(agentId, id);
+		// A local retreat refusal is an interruption to the caller, but never became a new body order.
+		if (answered && (result.state === 'NOT_STARTED' || result.reasonCode === 'RETREAT_RECOVERY' && result.executionStarted === false && !result.actionId)) {
+			this.#agents.get(agentId)?.current.delete(id);
+			this.recovery?.end(agentId, id);
+			return false;
+		}
+		if (admitted || answered) this.admit(agentId, id, result?.actionId);
 		if (admitted) return admitted;
 		const by = answered ? stoppedBy(result) : null;
 		if (by !== null && RUNNING_STATES.has(result.state) && typeof result.actionId === 'string' && active?.actionId === result.actionId && typeof active.result?.then === 'function') {
@@ -229,7 +250,7 @@ export class OrderLedger {
 
 	/** The view's stoppedOrder field when orders.ledger is on and an order is worth offering, else nothing. */
 	view(agentId, goalRevision) {
-		const stoppedOrder = getSwitch('orders.ledger').value ? this.stoppedOrder(agentId, goalRevision) : null;
+		const stoppedOrder = !this.recovery && getSwitch('orders.ledger').value ? this.stoppedOrder(agentId, goalRevision) : null;
 		return stoppedOrder === null ? {} : { stoppedOrder };
 	}
 }
