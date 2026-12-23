@@ -46,7 +46,9 @@ const USAGE = `Usage: node scripts/decision-eval/run.mjs --cases <file|dir> [opt
   --cache-report                render, look up the cache, print { cached, missing } as JSON and exit
   --wording <name>              wake wording variant (coordinator/src/decision-eval/wording.mjs): production (default),
                                 fresh-question, fresh or choose; an experiment, not production behaviour
-  --dry-run                     render only; no model calls`;
+  --dry-run                     render only; no model calls
+  --recorded-calls <file>       with --dry-run: recorded call sequences per case (view-diff.mjs writes it), replayed
+                                through this build's provider service by a scripted stand-in for the model`;
 
 const { values: args } = parseArgs({
 	options: {
@@ -57,6 +59,7 @@ const { values: args } = parseArgs({
 		root: { type: 'string' }, 'dry-run': { type: 'boolean', default: false }, help: { type: 'boolean', default: false },
 		'sample-offset': { type: 'string', default: '0' }, 'cache-dir': { type: 'string' }, 'import-cache': { type: 'string' }, 'import-runtime': { type: 'string' }, 'random-view-id': { type: 'boolean', default: false }, 'cache-report': { type: 'boolean', default: false },
 		wording: { type: 'string', default: 'production' }, 'direct-sign-in': { type: 'boolean', default: false },
+		'recorded-calls': { type: 'string' },
 	},
 });
 if (args.help || !args.cases?.length) { console.log(USAGE); process.exit(args.help ? 0 : 2); }
@@ -421,6 +424,11 @@ const run = {
 		...(codexRouteTaken === null ? {} : { codexRoute: { kind: codexRouteTaken.kind, description: describeCodexRoute(codexRouteTaken), checked: codexRouteCheck } }) },
 	renders: Object.fromEntries([...renders].map(([id, value]) => [id, { inputSha256: value.inputSha256, encodedSha256: value.encodedSha256, inputBytes: value.inputBytes, encodedBytes: value.encodedBytes, trigger: value.trigger, replay: value.replay, ...(value.triggerMismatch ? { triggerMismatch: value.triggerMismatch } : {}) }])),
 	results, summary,
+	// What the build shows the model at the wire when recorded calls are replayed through it, for view-diff.mjs.
+	...(args['dry-run'] && args['recorded-calls'] !== undefined ? { viewProbe: await (await source('view-probe.mjs')).probeViews(cases, renders, {
+		provider, model, effort, runner, render: await source('render.mjs'), root: args.root === undefined ? null : path.resolve(args.root, 'view-probe'),
+		recorded: JSON.parse(await readFile(path.resolve(args['recorded-calls']), 'utf8')),
+	}) } : {}),
 };
 if (outFile !== null) await writeFile(outFile, `${JSON.stringify(run, null, 1)}\n`);
 console.error(JSON.stringify(summary));

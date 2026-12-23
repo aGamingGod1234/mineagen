@@ -33,13 +33,13 @@ export async function harnessDigest(root) {
  * Resolves a build spec (a checkout path or a commit) to { spec, root, commit, temporary }. Temporary worktrees are
  * pushed onto `temporary` for the caller to remove with removeWorktrees.
  */
-export async function resolveBuild(spec, name, { harnessRoot = HARNESS_ROOT, temporary = [] } = {}) {
+export async function resolveBuild(spec, name, { harnessRoot = HARNESS_ROOT, temporary = [], captureHarness = false } = {}) {
 	if (existsSync(spec)) {
 		const root = path.resolve(await git(path.resolve(spec), 'rev-parse', '--show-toplevel'));
 		if (root !== harnessRoot && await harnessDigest(root) !== await harnessDigest(harnessRoot)) {
 			throw new Error(`${name} checkout ${root} carries a different decision-eval harness; pass a commit instead (it is checked out into a temporary worktree with this harness)`);
 		}
-		return { spec, root, commit: await git(root, 'rev-parse', 'HEAD'), temporary: false };
+		return { spec, root, ...(captureHarness && { originalHarness: await harnessDigest(root) }), commit: await git(root, 'rev-parse', 'HEAD'), temporary: false };
 	}
 	let commit;
 	try { commit = await git(harnessRoot, 'rev-parse', '--verify', `${spec}^{commit}`); } catch { throw new Error(`${name}: ${spec} is neither a checkout nor a commit`); }
@@ -47,6 +47,8 @@ export async function resolveBuild(spec, name, { harnessRoot = HARNESS_ROOT, tem
 	await mkdir(path.dirname(root), { recursive: true });
 	await git(harnessRoot, 'worktree', 'add', '--detach', root, commit);
 	temporary.push(root);
+	// Compare the harness as it was in the requested build, before the shared runner is copied over it.
+	const originalHarness = captureHarness ? await harnessDigest(root) : null;
 	for (const file of await harnessFiles(harnessRoot)) {
 		await mkdir(path.dirname(path.join(root, file)), { recursive: true });
 		await copyFile(path.join(harnessRoot, file), path.join(root, file));
@@ -73,7 +75,7 @@ export async function resolveBuild(spec, name, { harnessRoot = HARNESS_ROOT, tem
 			child.on('close', (code) => code === 0 ? resolve() : reject(new Error(`npm ci failed in ${root}: ${errorText.slice(-2000)}`)));
 		});
 	}
-	return { spec, root, commit, temporary: true };
+	return { spec, root, commit, temporary: true, ...(captureHarness && { originalHarness }) };
 }
 
 export async function removeWorktrees(temporary, { harnessRoot = HARNESS_ROOT, say = (line) => process.stderr.write(`${line}\n`) } = {}) {

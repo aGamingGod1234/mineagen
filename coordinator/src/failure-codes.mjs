@@ -388,6 +388,9 @@ export const FAILURE_CODES = Object.freeze({
 	NO_WAKE: ['internal', 'evaluation fixture produced no model wake'],
 	RENDER_BUSY: ['internal', 'evaluation renders share the process clock'],
 	RENDER_FAILED: ['internal', 'evaluation replay or prefix capture fault'],
+	// view-diff.mjs: a build rendered no prefix hash, or the two builds rendered under different settings.
+	NO_PREFIX: ['internal', 'view diff build rendered no prefix hash'],
+	CONFIG_DIFFERS: ['internal', 'view diff builds used different settings'],
 	RENDER_UNSUPPORTED: ['internal', 'evaluation replay does not support this case'],
 	ACTION_CLEANUP_FAILED: ['internal', 'server action teardown fault, not the request'],
 	PROVIDER_CIRCUIT_OPEN: ['internal', 'provider paused after repeated failures'],

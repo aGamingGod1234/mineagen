@@ -36,6 +36,18 @@ query. With no relay, or one that is refused, the scripts that make a Codex judg
 `tier1.mjs`, `choices.mjs`) stop before any model call and say why. Pass `--direct-sign-in` to judge on Codex's own
 sign-in instead, or `--judge off` where the script offers it.
 
+## First: does the change show the model anything new? (0 calls)
+
+```sh
+node scripts/decision-eval/view-diff.mjs --base origin/main --provider codex --model gpt-6.1-sol
+```
+
+This renders every recorded decision on both builds. Then, for each one, a scripted stand-in for the model replays the calls models really made at that moment through the build's own provider service: the 6 most frequent recorded call sequences, plus the calls that reach each canned reply. Everything the stand-in reads is compared byte for byte: the instructions and tools, what the model's process is started with (Claude Code's arguments and added environment, and the tool server's first reply; the Codex app-server's arguments), the wake message as the service writes it, every tool result as the service returns it, and what the runner records of each call. Every distinct call recorded at that moment also goes through the build's normaliser. The recorded calls come from the decision-eval sample cache (`~/.cache/arena-decision-eval`, or `--recorded <folder>`), and only those of the provider, model and effort compared: another model's moves say nothing about what this one reads. The report gives every recorded profile's coverage of the compared moments, so pick the profile the change will be played on. It uses the train set under `ARENA_PRIVATE_INPUTS` unless you pass `--cases`. On the 275 recorded moments it takes about 40 seconds.
+- **Exit 0** means nothing compared changed, so the recorded answers stand and the decision tier needs no calls for this change. That holds for one provider, model and effort only: the one named, by default the eval's own default (Claude at low effort, with that build's default Claude model). Run it once per profile you rely on. Not compared: what the body does (test that with practice rooms), calls no recorded answer made, and situations none of the recorded moments has. A new wake field that only appears in a moment the set lacks lands here too. That is a gap in the recorded set, not a pass; add a moment that shows it. Both builds render with this checkout's decision-eval harness, so a change to the harness itself does not show; when the change touches it, an otherwise clean run exits 1 and says to run the whole set.
+- **Exit 1** lists the decisions that changed and why, and the ones it could not compare (no recorded call at that moment on this profile, or a canned reply no replayed call reached). Both kinds need samples. With today's cache every profile has a few moments with no recorded call, so expect exit 1 with a short `--ids` list rather than exit 0. When the instructions, tools and rejections are unchanged, pass the printed `--ids` line to the eval so it asks only those; otherwise it says to run the whole set.
+- **Exit 2** means no answer: a render or the probe failed, or a decision rendered on one build only. Nothing counts as unchanged, so run the decision evals in full.
+- **Exit 3** means no answer: bad arguments (such as `--provider codex` without `--model`), no `--cases` and no train set, or no recorded calls for the profile (the message lists the profiles that have some).
+
 ## Run it
 
 From `coordinator/`:
