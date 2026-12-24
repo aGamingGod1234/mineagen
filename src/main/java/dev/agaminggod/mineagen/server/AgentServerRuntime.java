@@ -156,8 +156,8 @@ public final class AgentServerRuntime {
 			dev.agaminggod.mineagen.server.audit.InterventionAuditHook.playerJoined(server, handler.getPlayer());
 			WorldPlayerNames.get(server).remember(handler.getPlayer().getGameProfile().name(), handler.getPlayer().getUUID());
 			AgentPlayerNameReservations.joined(server, handler.getPlayer().getUUID());
-			AgentSavedData.get(server).joined(handler.getPlayer().getUUID());
 			if (!(handler.getPlayer() instanceof carpet.patches.EntityPlayerMPFake)) {
+				AgentSavedData.get(server).playerJoined(handler.getPlayer().getUUID());
 				applyMicrophoneChoice(server, handler.getPlayer());
 			}
 			MultiplexedServerBridge bridge = bridge(server);

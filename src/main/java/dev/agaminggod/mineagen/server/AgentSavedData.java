@@ -93,7 +93,8 @@ public final class AgentSavedData extends SavedData {
 			ChunkedSavedPayload.chunksCodec().optionalFieldOf(OPERATOR_CONFIRMATION_CHUNKS_FIELD, List.of()).forGetter(AgentSavedData::encodeOperatorConfirmations),
 			PendingDragonKill.CODEC.listOf(0, 4096).optionalFieldOf("pending_dragon_kills", List.of()).forGetter(data -> List.copyOf(data.pendingDragonKills.values())),
 			Codec.STRING.xmap(UUID::fromString, UUID::toString).listOf().optionalFieldOf("removed_bodies", List.of()).forGetter(data -> List.copyOf(data.removedBodies)),
-			Codec.BOOL.optionalFieldOf("gone_for_good", false).forGetter(data -> data.goneForGood)
+			Codec.BOOL.optionalFieldOf("gone_for_good", false).forGetter(data -> data.goneForGood),
+			Codec.STRING.xmap(UUID::fromString, UUID::toString).listOf().optionalFieldOf("player_bodies", List.of()).forGetter(data -> List.copyOf(data.playerBodies))
 	).apply(instance, AgentSavedData::decodePayload));
 	public static final SavedDataType<AgentSavedData> TYPE = new SavedDataType<>(
 			Identifier.fromNamespaceAndPath("mineagen", "codex_agents"),
@@ -113,6 +114,8 @@ public final class AgentSavedData extends SavedData {
 	/** The bodies of agents that were removed: their player files still lie in the world. */
 	private final Set<UUID> removedBodies = new LinkedHashSet<>();
 	private boolean goneForGood;
+	/** Bodies of agents, here or gone, that a real player came in with too: their files are that player's. */
+	private final Set<UUID> playerBodies = new LinkedHashSet<>();
 	/** What this version could not read of the saved file. */
 	private List<String> leftOut = List.of();
 
@@ -232,16 +235,19 @@ public final class AgentSavedData extends SavedData {
 	}
 
 	synchronized void bodiesRemoved(Collection<UUID> bodies) {
-		removedBodies.addAll(bodies);
+		bodies.stream().filter(body -> !playerBodies.contains(body)).forEach(removedBodies::add);
 		goneForGood = false;
 		setDirty();
 	}
 
-	/** A player who comes in with the body of an agent long gone owns its files from now on. */
-	synchronized void joined(UUID body) {
-		if (!removedBodies.contains(body) || bodiesInUse().contains(body)) return;
+	/**
+	 * A real player can come in with an agent's body, for example under its name on a server that does not check accounts.
+	 * Its files hold that player's things from then on, whether the agent is still here or long gone.
+	 */
+	synchronized void playerJoined(UUID body) {
+		if (!removedBodies.contains(body) && !bodiesInUse().contains(body)) return;
 		removedBodies.remove(body);
-		setDirty();
+		if (playerBodies.add(body)) setDirty();
 	}
 
 	/** Nothing of Mineagen is to stay in this world once the server has stopped, unless an agent is here again by then. */
@@ -348,7 +354,8 @@ public final class AgentSavedData extends SavedData {
 			List<String> operatorConfirmationChunks,
 			List<PendingDragonKill> persistedDragonKills,
 			List<UUID> removedBodies,
-			boolean goneForGood
+			boolean goneForGood,
+			List<UUID> playerBodies
 	) {
 		List<String> leftOut = new ArrayList<>();
 		AgentSavedData saved = new AgentSavedData(
@@ -364,6 +371,7 @@ public final class AgentSavedData extends SavedData {
 		);
 		saved.removedBodies.addAll(removedBodies);
 		saved.goneForGood = goneForGood;
+		saved.playerBodies.addAll(playerBodies);
 		saved.leftOut = List.copyOf(leftOut);
 		return saved;
 	}

@@ -103,14 +103,36 @@ public final class OwnersWorldFilesVerification {
 		AgentSavedData read = read(saved(data));
 		assertTrue(read.leavesForGood(), "a crash before the stop does not forget it");
 		assertEquals(3, read.removedBodies().size(), "the three bodies are known after a restart");
-		read.joined(body.iterator().next());
+		read.playerJoined(body.iterator().next());
 		assertEquals(2, read.removedBodies().size(), "a player who comes in under that name keeps the files");
+		read.playerJoined(UUID.randomUUID());
+		assertEquals(2, read.removedBodies().size(), "any other player changes nothing");
 		read.registry().create("gpt-5.6-luna", "low", Optional.of("Back"), 2_000L);
 		assertTrue(!read.leavesForGood(), "a new agent keeps Mineagen in the world");
+		playerWithTheBodyOfAnAgentStillHere();
 		JsonObject older = saved(threeAgents());
+		older.remove("player_bodies");
 		older.remove("removed_bodies");
 		older.remove("gone_for_good");
 		assertEquals(3, names(read(older)).size(), "a file of an older version has neither field");
+	}
+
+	private static void playerWithTheBodyOfAnAgentStillHere() {
+		AgentSavedData data = threeAgents();
+		AgentRecord shared = data.registry().records().getFirst();
+		UUID player = AgentSavedData.bodies(shared).iterator().next();
+		data.playerJoined(player);
+		assertTrue(data.removedBodies().isEmpty(), "the agent is still here");
+		AgentSavedData read = read(saved(data));
+		for (AgentRecord record : read.registry().records()) {
+			Set<UUID> bodies = AgentSavedData.bodies(record);
+			read.registry().remove(record.agentId());
+			read.bodiesRemoved(bodies);
+		}
+		read.leaveForGood();
+		assertTrue(read.leavesForGood(), "Mineagen's own files still go");
+		assertTrue(!read.removedBodies().contains(player), "the player who shared an agent's body keeps their things");
+		assertEquals(2, read.removedBodies().size(), "the other two bodies go");
 	}
 
 	private static void verifyOnlyMineagensFilesGo() throws Exception {

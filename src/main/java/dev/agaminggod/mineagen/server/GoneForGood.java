@@ -111,7 +111,7 @@ final class GoneForGood {
 	static int clear(Path world, Set<UUID> bodies) {
 		int files = 0;
 		for (UUID body : bodies) {
-			for (String directory : List.of(LevelResource.PLAYER_DATA_DIR.id(), "playerdata")) {
+			for (String directory : List.of(LevelResource.PLAYER_DATA_DIR.id(), LevelResource.PLAYER_OLD_DATA_DIR.id(), "playerdata")) {
 				files += delete(world.resolve(directory).resolve(body + ".dat")) + delete(world.resolve(directory).resolve(body + ".dat_old"));
 			}
 			for (String directory : List.of(LevelResource.PLAYER_STATS_DIR.id(), LevelResource.PLAYER_ADVANCEMENTS_DIR.id(), "stats", "advancements")) {
