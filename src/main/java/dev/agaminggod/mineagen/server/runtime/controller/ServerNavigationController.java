@@ -925,6 +925,9 @@ public final class ServerNavigationController implements ServerController {
 		return Math.max(0.0D, Math.min(1.0D, currentProgress));
 	}
 
+	/** A swimmer bobs: this far up or down from a swim waypoint still counts as there. */
+	static final double SWIM_REACH = 0.7D;
+
 	private boolean reachedTarget(
 			MinecraftNavigationWorld world,
 			Vec3 playerPosition,
@@ -938,7 +941,7 @@ public final class ServerNavigationController implements ServerController {
 			double dx = playerPosition.x - target.x;
 			double dz = playerPosition.z - target.z;
 			return dx * dx + dz * dz <= INTERMEDIATE_WAYPOINT_HORIZONTAL_TOLERANCE_SQUARED
-					&& Math.abs(playerPosition.y - target.y) <= (waypoint.traversal() == TraversalType.SWIM ? 0.7D : 0.25D);
+					&& Math.abs(playerPosition.y - target.y) <= (waypoint.traversal() == TraversalType.SWIM ? SWIM_REACH : 0.25D);
 		}
 		return reachedTarget(
 				playerPosition,
@@ -1602,6 +1605,8 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	private boolean jumpPending(ServerPlayer player, MinecraftNavigationWorld world, PathNode waypoint, Vec3 target) {
+		if (LowRoofSwim.enabled() && LowRoofSwim.sinksUnder(world, waypoint, player.getY(), player.isInWater(), player.onGround(),
+				player.isUnderWater() && !world.isSubmerged(waypoint.position()))) return false;
 		boolean shallowWater = world.isShallowWater(waypoint.position());
 		boolean swimming = waypoint.traversal() == TraversalType.SWIM || player.isInWater();
 		boolean settleOnFloor = waypoint.position().equals(resolvedEndpointPosition) && submergedFloor(world, waypoint.position());

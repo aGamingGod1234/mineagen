@@ -112,7 +112,23 @@ public final class Switches {
 		new Switch("dig.swimAshore", "MINEAGEN_DIG_SWIM_ASHORE", "mineagen.dig.swimAshore", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.outOfWater", "MINEAGEN_BODY_OUT_OF_WATER", "mineagen.body.outOfWater", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.carryOnTool", "MINEAGEN_CARRY_ON_TOOL", "mineagen.body.carryOnTool", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
-		new Switch("body.carryOnMob", "MINEAGEN_CARRY_ON_MOB", "mineagen.body.carryOnMob", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
+		new Switch("body.carryOnMob", "MINEAGEN_CARRY_ON_MOB", "mineagen.body.carryOnMob", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("body.fasterHands", "MINEAGEN_BODY_FASTER_HANDS", "mineagen.body.fasterHands", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("travel.tunnelPace", "MINEAGEN_TRAVEL_TUNNEL_PACE", "mineagen.travel.tunnelPace", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("body.digPauseKept", "MINEAGEN_BODY_DIG_PAUSE_KEPT", "mineagen.body.digPauseKept", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("dig.stepPace", "MINEAGEN_DIG_STEP_PACE", "mineagen.dig.stepPace", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("dig.longTime", "MINEAGEN_DIG_LONG_TIME", "mineagen.dig.longTime", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("body.passMob", "MINEAGEN_PASS_MOB", "mineagen.body.passMob", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("body.loneMob", "MINEAGEN_LONE_MOB", "mineagen.body.loneMob", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("body.timeBack", "MINEAGEN_TIME_BACK", "mineagen.body.timeBack", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("reflex.airFirst", "MINEAGEN_AIR_FIRST", "mineagen.reflex.airFirst", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("fight.bagSword", "MINEAGEN_BAG_SWORD", "mineagen.fight.bagSword", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("players.spareMates", "MINEAGEN_PLAYERS_SPARE_MATES", "mineagen.players.spareMates", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("travel.lowRoofSwim", "MINEAGEN_TRAVEL_LOW_ROOF_SWIM", "mineagen.travel.lowRoofSwim", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("chat.hearsName", "MINEAGEN_CHAT_HEARS_NAME", "mineagen.chat.hearsName", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("chat.sideJobs", "MINEAGEN_CHAT_SIDE_JOBS", "mineagen.chat.sideJobs", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("travel.boat", "MINEAGEN_TRAVEL_BOAT", "mineagen.travel.boat", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("dig.throughWater", "MINEAGEN_DIG_THROUGH_WATER", "mineagen.dig.throughWater", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);
 
 	private static final Map<String, Switch> BY_NAME = byName();
