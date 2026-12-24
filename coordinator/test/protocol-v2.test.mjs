@@ -2828,6 +2828,31 @@ test('a refused message costs only itself', async (t) => {
 	}
 });
 
+test('messages that pile up leave room for everything else on the link', async (t) => {
+	const fixture = await readyBridgeFixture(t);
+	const handled = [];
+	const release = [];
+	fixture.bridge.on('conversation_event', (envelope) => {
+		handled.push(envelope.payload.sequence);
+		envelope.waitUntil(new Promise((resolve) => release.push(resolve)));
+	});
+	const say = (sequence) => fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence })))}\n`);
+	for (let sequence = 1; sequence <= 40; sequence++) say(sequence);
+	fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('observation', 'agent-a', 'look-while-busy', readyServerObservation(4)))}\n`);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(fixture.socket.destroyed, false);
+	assert.deepEqual(fixture.protocolErrors, []);
+	assert.deepEqual(handled, [1, 2, 3, 4, 5, 6, 7, 8], 'the first ones are kept, in order');
+	assert.deepEqual(fixture.observations.map((envelope) => envelope.messageId), ['look-while-busy']);
+	assert.deepEqual(fixture.rejections.map((rejection) => rejection.count), [1, 2, 4, 8, 16, 32]);
+	assert.equal(fixture.rejections[0].error.cause.code, 'CONVERSATION_BACKPRESSURE');
+	for (const resolve of release) resolve();
+	await new Promise((resolve) => setImmediate(resolve));
+	say(41);
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.deepEqual(handled.slice(8), [41], 'there is room again once the waiting ones are handled');
+});
+
 test('a refused goal costs only itself, also when it is sent again after a reconnect', async (t) => {
 	const goal = { requestId: '00000000-0000-4000-8000-000000000123', originalRequest: 'collect wood', candidateIds: ['minecraft:oak_log'] };
 	const refused = [

@@ -108,6 +108,9 @@ const MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS = 8;
 // in Minecraft, so dropping one would leave the two sides on different goals. A goal_spec_request moves nothing: it only asks
 // for a goal to be worked out.
 const COSTS_ONLY_ITSELF = new Set(['conversation_event', 'goal_spec_request']);
+// Messages waiting for one agent, half of what its lane takes (DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS). Without a share of
+// their own, enough people talking at once would fill the queue that results and observations need, and a full queue closes the link.
+const MAX_WAITING_CONVERSATIONS_PER_AGENT = 8;
 // The same blank characters as ConversationEvent.isBlank in Java, so neither side accepts what the other refuses.
 const BLANK_CONVERSATION_TEXT = /^[\s\u001c-\u001f]*$/u;
 // Only these errors supply a repair that removes schema drift from a private validation copy.
@@ -704,6 +707,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 	#writeBlocked = false;
 	#blockedWriteEntry = null;
 	#inboundQueue = [];
+	#waitingConversations = new Map();
 	#inboundEntries = new Set();
 	#inboundQueuedByAgent = new Map();
 	#inboundDispatchScheduled = false;
@@ -1273,6 +1277,14 @@ export class MultiplexedServerBridge extends EventEmitter {
 				return;
 			}
 		}
+		if (event.type === 'conversation_event' && this.#conversationsFull(event.agentId)) {
+			this.#drainInbound();
+			if (!this.#isCurrentConnection(socket, connectionEpoch)) return;
+			if (this.#conversationsFull(event.agentId)) {
+				this.#reportRejectedPayload(event, event, new ProtocolV2Error('CONVERSATION_BACKPRESSURE', 'Too many messages are already waiting'), connectionEpoch);
+				return;
+			}
+		}
 		if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap
 				|| (this.#inboundQueuedByAgent.get(event.agentId) ?? 0) >= this.#inboundAgentQueueCap) {
 			this.#drainInbound();
@@ -1289,11 +1301,20 @@ export class MultiplexedServerBridge extends EventEmitter {
 		this.#inboundQueue.push(entry);
 		this.#inboundEntries.add(entry);
 		this.#inboundQueuedByAgent.set(event.agentId, agentCount + 1);
+		if (event.type === 'conversation_event') this.#waitingConversations.set(event.agentId, (this.#waitingConversations.get(event.agentId) ?? 0) + 1);
 		if (!this.#inboundReadPaused && this.#inboundEntries.size >= Math.max(1, Math.floor(this.#inboundConnectionQueueCap * 0.75))) {
 			socket.pause?.();
 			this.#inboundReadPaused = true;
 		}
 		if (!this.#receivingData) this.#scheduleInboundDrain();
+	}
+
+	/** Conversation may use half of the room, for one agent and for all of them together. */
+	#conversationsFull(agentId) {
+		if ((this.#waitingConversations.get(agentId) ?? 0) >= Math.min(MAX_WAITING_CONVERSATIONS_PER_AGENT, Math.ceil(this.#inboundAgentQueueCap / 2))) return true;
+		let waiting = 0;
+		for (const count of this.#waitingConversations.values()) waiting += count;
+		return waiting >= Math.ceil(this.#inboundConnectionQueueCap / 2);
 	}
 
 	#scheduleInboundDrain() {
@@ -1334,6 +1355,11 @@ export class MultiplexedServerBridge extends EventEmitter {
 		const count = this.#inboundQueuedByAgent.get(entry.event.agentId) ?? 0;
 		if (count <= 1) this.#inboundQueuedByAgent.delete(entry.event.agentId);
 		else this.#inboundQueuedByAgent.set(entry.event.agentId, count - 1);
+		if (entry.event.type === 'conversation_event') {
+			const waiting = this.#waitingConversations.get(entry.event.agentId) ?? 0;
+			if (waiting <= 1) this.#waitingConversations.delete(entry.event.agentId);
+			else this.#waitingConversations.set(entry.event.agentId, waiting - 1);
+		}
 		this.#resumeInboundReads(entry.socket, entry.connectionEpoch);
 	}
 
@@ -1353,6 +1379,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		this.#inboundQueue = [];
 		this.#inboundEntries.clear();
 		this.#inboundQueuedByAgent.clear();
+		this.#waitingConversations.clear();
 		this.#inboundDispatchScheduled = false;
 		this.#inboundReadPaused = false;
 	}
