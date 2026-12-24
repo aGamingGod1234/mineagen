@@ -509,12 +509,12 @@ export function judgeSide(names, main, side, { combined = false, mainDiedOf = []
 
 /**
  * The asked switches that did not take: some server that came home does not report exactly the value asked for, or a server of main reports that
- * value too. asked: name to value; servers: what each of the side's servers reported, a Set of name=value; main: the same of all main's servers together.
+ * value too, unless main was asked for it (mainAsked: a round measured against another build than main). asked: name to value; servers: what each of the side's servers reported, a Set of name=value; main: the same of all main's servers together.
  */
-export function switchesNotTaken(asked, servers, main) {
+export function switchesNotTaken(asked, servers, main, mainAsked = {}) {
 	return Object.entries(asked).filter(([name, value]) => {
 		const wanted = word => word.startsWith(`${name}=`) && (word === `${name}=${value}` || Number(word.slice(name.length + 1)) === Number(value));
-		return !servers.length || [...main].some(wanted) || servers.some(words => { const said = [...words].filter(word => word.startsWith(`${name}=`)); return said.length !== 1 || !wanted(said[0]); });
+		return !servers.length || (mainAsked[name] !== value && [...main].some(wanted)) || servers.some(words => { const said = [...words].filter(word => word.startsWith(`${name}=`)); return said.length !== 1 || !wanted(said[0]); });
 	}).map(([name]) => name);
 }
 

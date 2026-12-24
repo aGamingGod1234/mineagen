@@ -20,6 +20,7 @@
 // death is called new only when main never showed it. `builtOn` is a places file a side was made on; the report also gives
 // its count without those, and a round's verdict leaves them out. `jar` beside `ref` names a jar; otherwise it is the one CI built, which it keeps
 // for three days and only for commits on main.
+// `"base": "version-3am"` measures against another build than the bot on main: it stands under `main`, may have switches, and is printed by that name.
 // Each side runs its own commit's coordinator code, because the body's default reflexes come from there; the test itself
 // and every script it uses are this checkout's on every side. Main surveys the places, then every side plays each world close together in time.
 // When not to use it: README.md "Random places".
@@ -53,7 +54,8 @@ for (const [name, side] of Object.entries(builds)) {
 	const wrong = orderRuleProblem(side.orders ?? []);
 	if (wrong) fail(`${name}: ${wrong}`);
 }
-if (builds.main.asWritten || builds.main.orders?.length || Object.keys(builds.main.switches ?? {}).length) fail('main plays as it is: no order rule, no orders of its own and no switches');
+if (round.base !== undefined && !/^[a-z][a-z0-9-]*$/.test(round.base) || round.base === 'main' || names.includes(round.base)) fail('base is a name of its own in small letters, digits and dashes');
+if (builds.main.asWritten || builds.main.orders?.length || (!round.base && Object.keys(builds.main.switches ?? {}).length)) fail('main plays as it is: no order rule, no orders of its own and no switches (a build with switches needs a `base` name)');
 const out = scoring ?? path.resolve(flag('--out')), builtOnCopy = name => path.join(out, 'inputs', `${name}-built-on.json`), builtOn = {};
 // Scoring again reads the round's own copies: the files it was started with may be gone.
 for (const name of names) if (round.sides[name].builtOn) builtOn[name] = new Set((await json(scoring && existsSync(builtOnCopy(name)) ? builtOnCopy(name) : round.sides[name].builtOn)).worlds.flatMap(world => world.places.map(place => place.id)));
@@ -160,11 +162,13 @@ for (const one of plays) {
 const ownWord = word => HERE.some(entry => entry.side === 'coordinator' && word.startsWith(`${entry.name}=`));
 const switchesOf = (name, of = records[name]) => { const { coordinator, server } = mergeSwitchRecords(of); return new Set([...coordinator.flatMap(line => line.split(/\s+/)).filter(ownWord), ...server.flatMap(line => line.split(/\s+/))].filter(word => word.includes('=')).map(word => word.replace(/(@env|@property|\?)$/, ''))); };
 const places = (await json(frozen)).worlds.flatMap(world => world.places.map(place => place.id)), report = {}, mainSwitches = switchesOf('main');
+const baseUnset = switchesNotTaken(sides.main.switches ?? {}, records.main.map(record => switchesOf('main', [record])), new Set());
 for (const name of names) {
 	const differs = [...switchesOf(name)].filter(word => !mainSwitches.has(word)), unseen = places.filter(id => !builtOn[name]?.has(id)), judged = judgeSide(look ? places : unseen, rows.main, rows[name], { combined: round.combined === true, mainDiedOf: round.mainDiedOf ?? [] });
 	// A side whose switch never took is another bot than the one asked about.
 	// Asked of every server that came home, each by its own record.
-	const unset = switchesNotTaken(sides[name].switches, records[name].map(record => switchesOf(name, [record])), mainSwitches);
+	const unset = switchesNotTaken(sides[name].switches, records[name].map(record => switchesOf(name, [record])), mainSwitches, sides.main.switches);
+	if (baseUnset.length) Object.assign(judged, { invalid: `not every server of ${round.base} played with ${baseUnset.join(', ')}`, verdict: 'INVALID' });
 	if (unset.length) Object.assign(judged, { invalid: `not every server played with ${unset.join(', ')} changed`, verdict: 'INVALID' });
 	// "Unlike main's" means nothing when main's own servers do not say how theirs stood; a switch main's build does not have yet is not reported.
 	const silent = records.main.filter(record => ![...switchesOf('main', [record])].some(word => !ownWord(word))).length;
@@ -181,6 +185,8 @@ if (!scoring) await writeFile(path.join(out, 'rows.json'), JSON.stringify(Object
 if (!scoring) await writeFile(path.join(out, 'compare.json'), JSON.stringify(report, null, 2));
 const asDrawn = existsSync(draw) ? (await json(draw)).worlds.flatMap(world => world.places).length : null, unsurveyed = asDrawn ? asDrawn - (await json(path.join(out, 'survey.json')).catch(() => [])).filter(row => !row.error).length : 0;
 console.log(`${places.length} places in ${worlds.length} worlds${asDrawn ? `; ${asDrawn} were drawn, ${unsurveyed} of them could not be looked at, the rest had no fitting start` : ''}`);
+if (round.base) console.log(`MEASURED AGAINST ${round.base}. The bot on main was not played on these places.`);
 for (const name of names) for (const other of ['main', ...names.slice(0, names.indexOf(name))]) if (sides[name].sha256 === sides[other].sha256 && sides[name].commit !== sides[other].commit) console.log(`CHECK THE JARS: ${name} and ${other} are different commits with the same jar`);
-console.log(names.flatMap(name => [...sideLines(name, report[name], { look, quick }), ...(report[name].unseen ? [`  without the places it was built on: main ${report[name].unseen.finishedA}%, ${name} ${report[name].unseen.finishedB}% (p ${report[name].unseen.p}) over ${report[name].unseen.places}`] : []), `  servers lost at the first try and played again: ${report[name].lostFirst.join(' to ')} of ${worlds.length}`, `  switches unlike main's: ${report[name].switches.join(' ') || 'none'}`, ...(sides[name].orders?.length || sides[name].asWritten ? [`  orders its rule changed: ${report[name].ordersChanged}`] : [])]).join('\n'));
+const said = names.flatMap(name => [...sideLines(name, report[name], { look, quick }), ...(report[name].unseen ? [`  without the places it was built on: main ${report[name].unseen.finishedA}%, ${name} ${report[name].unseen.finishedB}% (p ${report[name].unseen.p}) over ${report[name].unseen.places}`] : []), `  servers lost at the first try and played again: ${report[name].lostFirst.join(' to ')} of ${worlds.length}`, `  switches unlike main's: ${report[name].switches.join(' ') || 'none'}`, ...(sides[name].orders?.length || sides[name].asWritten ? [`  orders its rule changed: ${report[name].ordersChanged}`] : [])]).join('\n');
+console.log(round.base ? said.replace(/\bmain\b/g, round.base) : said);
 process.exit(names.some(name => report[name].invalid) ? 3 : 0);

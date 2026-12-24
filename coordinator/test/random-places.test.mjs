@@ -192,6 +192,8 @@ test('a switch counts as taken only when every server of the side reports the va
 	assert.deepEqual(missed([right, new Set()]), ['travel.wayOn', 'travel.tries'], 'a server that says nothing');
 	assert.deepEqual(missed([]), ['travel.wayOn', 'travel.tries']);
 	assert.deepEqual(missed([right], new Set(['travel.wayOn=on'])), ['travel.wayOn'], 'main had it on as well');
+	assert.deepEqual(switchesNotTaken(asked, [right], new Set(['travel.wayOn=on']), { 'travel.wayOn': 'on' }), [], 'the build it is measured against was asked for it too');
+	assert.deepEqual(switchesNotTaken(asked, [new Set(['travel.wayOn=off', 'travel.tries=80'])], new Set(['travel.wayOn=on']), { 'travel.wayOn': 'on' }), ['travel.wayOn'], 'and still every server must have it');
 });
 
 test('time lost in unfinished orders may grow by half a minute for each extra order finished, or by luck', () => {
