@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import test from 'node:test';
 import { AgentRegistry } from '../src/agent-registry.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
-import { DEATH, eventually, factToWireObservation, FakePlanner, record, start } from './fixtures/dynamic-main-fixture.mjs';
+import { DEATH, eventually, factToWireObservation, FakePlanner, record, resolveNativeSteerInput, start } from './fixtures/dynamic-main-fixture.mjs';
 
 const step = (id) => ({ id, label: `Get ${id}`, kind: 'inventory', status: 'pending', dependsOn: [], detail: '', evidence: null, check: `has:minecraft:${id}*1` });
 const OLD = { steps: [step('diamond'), step('obsidian')] }, NEW = { steps: [step('oak_log')] };
@@ -50,7 +50,7 @@ test('a plan read back after a restart is shown before it can be replaced', asyn
 	assert.deepEqual(await saved(plans), ['oak_log']);
 });
 
-test('a saved plan that was read, or delivered in an input, can be replaced at once', async (t) => {
+test('a saved plan can be replaced at once only by a turn that began with it', async (t) => {
 	for (const how of ['read', 'delivered', 'built but not delivered']) {
 		const plans = await directory(t);
 		await save(plans);
@@ -62,7 +62,7 @@ test('a saved plan that was read, or delivered in an input, can be replaced at o
 			assert.notEqual(token, null);
 			if (how === 'delivered') views.planShown(token);
 		}
-		assert.deepEqual(ids((await views.operate(playing(), replace(NEW))).plan), how === 'built but not delivered' ? ['diamond', 'obsidian'] : ['oak_log'], how);
+		assert.deepEqual(ids((await views.operate(playing(), replace(NEW))).plan), how === 'delivered' ? ['oak_log'] : ['diamond', 'obsidian'], how);
 		await views.flush();
 	}
 });
@@ -84,12 +84,12 @@ test('nothing is said or refused without a saved plan, for a new task, or once t
 });
 
 test('a turn that began before the first look after a restart cannot write over the saved plan', async (t) => {
-	for (const how of ['chat', 'dead']) {
+	for (const how of ['chat', 'steered', 'dead']) {
 		const memoryDirectory = await directory(t), plans = join(memoryDirectory, 'plans');
 		await save(plans);
 		const registry = new AgentRegistry(), planner = new FakePlanner(registry), turn = Promise.withResolvers(), results = [];
-		let input;
-		planner.steerNativeTurn = async () => false;
+		let input, steered = '';
+		planner.steerNativeTurn = async (request) => { if (how !== 'steered') return false; steered += await resolveNativeSteerInput(request); return {}; };
 		planner.requestNativeTurn = async (request) => {
 			planner.requests.push(request);
 			if (planner.requests.length > 1) return { status: 'completed', toolCalls: 0 };
@@ -103,7 +103,7 @@ test('a turn that began before the first look after a restart cannot write over 
 		LiveTaskViews.prototype.observe = function (...args) { const done = original.apply(this, args); if (args[1].ready === true) looks.push(done); return done; };
 		const run = await start({ registry, planner, memoryDirectory, initialRegistry: [playing(how === 'dead' ? { state: 'DEAD', death: DEATH } : {})] });
 		try {
-			if (how === 'chat') run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: { sequence: 1, kind: 'player_message', sourceId: 'player-a',
+			if (how !== 'dead') run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: { sequence: 1, kind: 'player_message', sourceId: 'player-a',
 				recipientId: 'agent-a', scope: 'direct', text: 'Hello.', goalRevision: 1, observedAtEpochMs: Date.now() } });
 			await eventually(() => input !== undefined);
 			assert.match(input, /not read yet: any saved plan loads/, how);
@@ -112,6 +112,13 @@ test('a turn that began before the first look after a restart cannot write over 
 			run.bridge.emit('observation', { agentId: 'agent-a', payload: factToWireObservation({ world: { worldId: 'w', dimension: 'minecraft:overworld', gameTime: 1, dayTime: 1, raining: false, thundering: false } }, 1, 1, false, Date.now()) });
 			await eventually(() => looks.length > 0);
 			await Promise.all(looks);
+			// The reply below was written before this update, which shows the saved plan, reached the running turn.
+			if (how === 'steered') {
+				run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: { sequence: 2, kind: 'player_message', sourceId: 'player-a',
+					recipientId: 'agent-a', scope: 'direct', text: 'Still there?', goalRevision: 1, observedAtEpochMs: Date.now() } });
+				await eventually(() => /diamond/.test(steered));
+				await new Promise((resolve) => setTimeout(resolve, 50));
+			}
 			turn.resolve();
 			await eventually(() => results.length === 1);
 			assert.equal(results[0].reasonCode, 'SAVED_PLAN_UNSEEN', how);

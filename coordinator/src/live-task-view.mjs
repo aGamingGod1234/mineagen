@@ -156,6 +156,7 @@ export class LiveTaskViews {
     try {
      state.plan = validateTaskPlan(saved.plan);
      // A turn begun before this read knows nothing of the plan, so it must see it before it may replace it.
+     // A plan read does not count: the same reply may already carry the replacement.
      state.unseen = state.plan.steps.length > 0;
      state.revision = Number.isSafeInteger(saved.revision) ? Math.max(0, saved.revision) : 0;
      state.lastObserved = Object.fromEntries(Object.entries(saved.lastObserved ?? {}).filter(([id, at]) => state.plan.steps.some(s => s.id === id) && Number.isSafeInteger(at) && at >= 0));
@@ -472,7 +473,7 @@ export class LiveTaskViews {
    if (!state.worldId) throw new Error('A fresh world observation is required before saving a plan');
    if (state.unseen) {
     state.unseen = false;
-    return { state: 'FAILED', reasonCode: 'SAVED_PLAN_UNSEEN', message: 'Nothing was replaced. Your saved plan loaded after this turn began; it is in plan. Keep it, or send taskPlan replace again.',
+    return { state: 'FAILED', reasonCode: 'SAVED_PLAN_UNSEEN', executionStarted: false, message: 'Nothing was replaced. No turn has begun with your saved plan since the restart; it is in plan. Keep it, or send taskPlan replace again.',
      goal: state.goal, revision: state.revision, plan: structuredClone(state.plan) };
    }
    const plan = validateTaskPlan(tool.plan);
@@ -520,7 +521,6 @@ export class LiveTaskViews {
   // Points at on-demand strategy topics relevant to unfinished steps; reading them stays the model's choice.
   const strategy = strategyHints({ goal: state.goal, plan: state.plan, dimension: state.observation?.world?.dimension });
   const options = this.#options(record, state);
-  state.unseen = false;
   return { goal: state.goal, ...(this.#unread(state) ? { note: PLAN_UNREAD } : {}), revision: state.revision, plan: structuredClone(state.plan), advisory: true, ...(prerequisites === null ? {} : { prerequisites }), ...(options === null ? {} : { options }), ...(checked === null ? {} : { checked }), ...(strategy === null ? {} : { strategy }) };
  }
  async receipt(record, { advancementId, entityType, advancements = [], verifiedKills = [] } = {}) {
@@ -751,7 +751,7 @@ export class LiveTaskViews {
  }
  /** After a restart, until the first full look names the world, a saved plan may exist that no one has read yet. */
  #unread(state) { return this.#directory !== null && !state.fresh && !state.read && state.plan === null; }
- /** The saved plan an input being built now shows for the first time, as a token for planShown once it is delivered; else null. */
+ /** The saved plan an input being built now shows for the first time, as a token for planShown once a turn began with it; else null. */
  planToShow(record) {
   const state = record.currentGoal ? this.#state(record) : null;
   return state?.unseen && this.#progressLine(state) !== null ? state : null;
