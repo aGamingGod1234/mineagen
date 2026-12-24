@@ -23,6 +23,7 @@ public final class BoatCourseVerification {
 		endsOnTheWater();
 		landsForATargetOnTheBank();
 		leavesASteepCoast();
+		keepsToOneSideOfASteepCoast();
 		takesUnseenAirForUnknown();
 		goesOnPastSightOnlyWhenCloser();
 		resumesWhereItPaused();
@@ -75,10 +76,37 @@ public final class BoatCourseVerification {
 	private static void leavesASteepCoast() {
 		String[] rows = new String[30];
 		for (int z = 0; z < 30; z++) rows[z] = "##" + "~".repeat(12) + "#".repeat(6);
-		check(search(new Map(List.of(rows), ' '), 6, 15, 300, 15, 1.0D) == null, "a coast two blocks high is no landing, and going along it gets no closer");
+		check(search(new Map(List.of(rows), '#'), 6, 15, 300, 15, 1.0D) == null, "a coast two blocks high is no landing");
 		rows[20] = "##" + "~".repeat(12) + ".".repeat(6);
-		BoatCourse.Course beach = search(new Map(List.of(rows), ' '), 6, 15, 300, 15, 1.0D);
+		BoatCourse.Course beach = search(new Map(List.of(rows), '#'), 6, 15, 300, 15, 1.0D);
 		check(beach != null && beach.shore() != null && beach.shore().z() == 20, "the one low place in it is: " + beach);
+	}
+
+	/** Both ways along the coast look alike, and the boat looks again each second. */
+	private static void keepsToOneSideOfASteepCoast() {
+		Map map = new Map(List.of("##" + "~".repeat(50) + "#".repeat(80)));
+		int x = 4, z = 0, cursor = 0, turns = 0, side = 0, rounds = 0;
+		double nearest = Math.hypot(296, 0);
+		BoatCourse.Course now = null;
+		for (; rounds < 60; rounds++) {
+			nearest = Math.min(nearest, Math.hypot(300 - x, z));
+			BoatCourse search = new BoatCourse(x, WATER, z, 300.5D, 0.5D, 1.0D, nearest);
+			search.advance(map, () -> false);
+			if (now == null || !search.keeps(map, now, cursor)) {
+				now = search.course();
+				cursor = 0;
+			}
+			if (now == null) break;
+			cursor = Math.min(cursor + 8, now.cells().size() - 1);
+			GridPosition at = now.cells().get(cursor);
+			int went = Integer.signum(at.z() - z);
+			if (went != 0 && side != 0 && went != side) turns++;
+			if (went != 0) side = went;
+			x = at.x();
+			z = at.z();
+		}
+		check(turns <= 1, "the boat keeps to one side: " + turns + " turns");
+		check(rounds < 60, "and stops looking once the coast leads away: at " + x + "," + z);
 	}
 
 	private static void takesUnseenAirForUnknown() {

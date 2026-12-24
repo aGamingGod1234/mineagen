@@ -43,7 +43,7 @@ final class BoatTrip {
 	}
 	/** ARRIVED: at the target, still seated. DONE: out of the boat. GAVE_UP: no use of a boat here; the trip goes on without. */
 	enum Result { RUNNING, ARRIVED, DONE, GAVE_UP }
-	private enum Step { LAUNCH, BOARD, ROW, LAND, BREAK, COLLECT }
+	private enum Step { LAUNCH, BOARD, ROW, LAND, BREAK, FETCH, COLLECT }
 
 	/** Seconds a block takes: swum, walked, rowed; and putting the boat down and taking it up again. */
 	static final double SWIM = 0.5D, WALK = 0.2D, ROW = 0.125D, HANDLING = 8.0D;
@@ -54,11 +54,13 @@ final class BoatTrip {
 	private static final double CLOSER = 8.0D;
 	/** Near a landing the mobs on it count again. */
 	private static final double OFF_SHORE = 12.0D;
+	/** The bot goes back this far for its own boat. */
+	private static final double FETCH = 16.0D;
 	/** The boat each bot put down and has not taken up again, by the bot's id: the only one it breaks up, in whichever order it lands. */
 	private static final Map<UUID, UUID> OWN = WorldMemory.perWorld(new java.util.concurrent.ConcurrentHashMap<>());
 	private static final int REPLAN_TICKS = 20, AIM_TICKS = 4, REMEMBER_TICKS = 60, MAX_LAUNCH_TICKS = 60, MAX_BOARD_TICKS = 80, MAX_LAND_TICKS = 80,
-			MAX_BREAK_TICKS = 80, MAX_NO_COURSE = 3;
-	private static final long COLLECT_MS = 6_000L, SLICE_NANOS = 1_500_000L;
+			MAX_BREAK_TICKS = 80, MAX_NO_COURSE = 3, MAX_FETCHES = 3;
+	private static final long COLLECT_MS = 6_000L, FETCH_MS = 12_000L, SLICE_NANOS = 1_500_000L;
 	// All bots' courses share one slice of a server tick.
 	private static int slicedTick;
 	private static long slicedNanos;
@@ -78,6 +80,9 @@ final class BoatTrip {
 	private boolean launched, quits;
 	private float lastBoatYaw;
 	private ServerItemPickupController pickup;
+	/** Back on foot to the boat, after a fight or a dodge led away from it. */
+	private ServerTravelController fetch;
+	private int fetches;
 	private String why = "";
 	private double rowed;
 	private Vec3 rowedFrom;
@@ -118,6 +123,8 @@ final class BoatTrip {
 	void cancel(ServerPlayer player) {
 		if (pickup != null) pickup.cancel(player);
 		pickup = null;
+		if (fetch != null) fetch.cancel(player);
+		fetch = null;
 		search = null;
 		if (step == Step.LAUNCH) step = null;
 		else if (step == Step.LAND) go(Step.ROW);
@@ -149,6 +156,15 @@ final class BoatTrip {
 			nearest = left(player.position());
 			course = null;
 			go(Step.ROW);
+			return true;
+		}
+		AbstractBoat own = player.isPassenger() ? null : own(player);
+		if (own != null) {
+			// An earlier order was stopped before it had taken its boat up.
+			boat = own;
+			bagged = boats(player) + 1;
+			launched = true;
+			go(Step.BREAK);
 			return true;
 		}
 		if (player.isPassenger() || player.isUnderWater() || !player.onGround() && !player.isInWater() || slot(player) < 0) { search = null; return false; }
@@ -195,7 +211,8 @@ final class BoatTrip {
 			case BOARD -> board(player, body);
 			case ROW -> row(player, body);
 			case LAND -> land(player, body);
-			case BREAK -> breakUp(player, body);
+			case BREAK -> breakUp(player, body, nowEpochMs);
+			case FETCH -> fetch(player, body, nowEpochMs);
 			case COLLECT -> collect(player, nowEpochMs);
 		};
 	}
@@ -247,7 +264,8 @@ final class BoatTrip {
 				go(Step.BOARD);
 				return Result.RUNNING;
 			}
-			return gaveUp(body, "out of the boat");
+			body.stop();
+			return leaves(player);
 		}
 		boat = (AbstractBoat) player.getControlledVehicle();
 		Vec3 at = boat.position();
@@ -267,11 +285,13 @@ final class BoatTrip {
 		}
 		if (search == null && stepTicks >= replanAt) search(x, water, z, nearest, new MinecraftNavigationWorld(player.level(), player).withWalkedGround(ground));
 		if (search != null && advances(player)) {
-			BoatCourse.Course found = search.course();
+			BoatCourse finished = search;
+			BoatCourse.Course found = finished.course();
 			search = null;
 			replanAt = stepTicks + REPLAN_TICKS;
-			noCourse = found == null ? noCourse + 1 : 0;
-			if (found != null) {
+			boolean keeps = course != null && finished.keeps(searchWorld, course, cursor);
+			noCourse = found == null && !keeps ? noCourse + 1 : 0;
+			if (found != null && !keeps) {
 				course = found;
 				cursor = aim = 0;
 			}
@@ -348,7 +368,31 @@ final class BoatTrip {
 		return Result.RUNNING;
 	}
 
-	private Result breakUp(ServerPlayer player, Body body) {
+	/** The boat this bot put down and has not taken up, when it stands empty near by. */
+	private AbstractBoat own(ServerPlayer player) {
+		UUID id = OWN.get(player.getUUID());
+		return id != null && fetches < MAX_FETCHES && player.level().getEntity(id) instanceof AbstractBoat left && left.isAlive() && left.getPassengers().isEmpty()
+				&& left.distanceTo(player) <= FETCH && mayModify.test(player, left.blockPosition()) ? left : null;
+	}
+
+	private Result fetch(ServerPlayer player, Body body, long nowEpochMs) {
+		boolean there = !boat.isAlive() || player.isWithinEntityInteractionRange(boat, 0.0D);
+		if (!there && fetch.tick(player, nowEpochMs).state() == ServerController.State.RUNNING) return Result.RUNNING;
+		fetch.cancel(player);
+		fetch = null;
+		if (!there && !player.isWithinEntityInteractionRange(boat, 0.0D)) return leftBehind(player, body);
+		go(Step.BREAK);
+		return Result.RUNNING;
+	}
+
+	private Result leftBehind(ServerPlayer player, Body body) {
+		OWN.remove(player.getUUID(), boat.getUUID());
+		body.stop();
+		why = "the boat was left at " + boat.blockPosition().toShortString();
+		return Result.DONE;
+	}
+
+	private Result breakUp(ServerPlayer player, Body body, long nowEpochMs) {
 		if (rows(player)) {
 			go(Step.ROW);
 			return Result.RUNNING;
@@ -365,9 +409,14 @@ final class BoatTrip {
 			go(Step.COLLECT);
 			return Result.RUNNING;
 		}
-		if (stepTicks > MAX_BREAK_TICKS || !player.isWithinEntityInteractionRange(boat, 0.0D)) {
-			why = "the boat was left at " + boat.blockPosition().toShortString();
-			return Result.DONE;
+		if (stepTicks > MAX_BREAK_TICKS) return leftBehind(player, body);
+		if (!player.isWithinEntityInteractionRange(boat, 0.0D)) {
+			if (own(player) != boat) return leftBehind(player, body);
+			fetches++;
+			body.stop();
+			fetch = new ServerTravelController(boat.getX(), Double.NaN, boat.getZ(), 1.5D, FETCH_MS, false, null, null, mayModify, nowEpochMs);
+			go(Step.FETCH);
+			return Result.RUNNING;
 		}
 		if (stepTicks == 1) {
 			int weapon = weapon(player);

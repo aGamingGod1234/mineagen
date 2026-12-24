@@ -729,6 +729,8 @@ public final class ServerTravelController implements ServerController {
 					continue;
 				}
 				if (fightThrough || fightsBeatable && beatableNow(player, mob, seen) || fightsEndermanNow(player, mob)) {
+					// Fought on land: in the seat the keys of a fight are the paddles.
+					if (boat != null && BoatTrip.rows(player)) continue;
 					// Fought once it closes in or hits. One only beatable is judged again each sample, so a pack still stops the trip.
 					if (distance > HOSTILE_CLOSE) { if (fightThrough) knownHostiles.add(mob.getUUID()); continue; }
 					return engage(player, mob, String.format(Locale.ROOT, "%.1f blocks away%s", distance, targeting ? ", targeting you" : ""), nowEpochMs);
@@ -2629,6 +2631,10 @@ public final class ServerTravelController implements ServerController {
 		leg = null;
 		move = null;
 		releaseInput(player);
+		if (boat != null) {
+			boat.cancel(player);
+			if (BoatTrip.rows(player)) player.stopRiding();
+		}
 		long remaining = timeoutMs + (inOvertime ? extraMs() : 0L) - (nowEpochMs - startedAt);
 		fight = new ServerFightController(mob, null, minHealth,
 				CombatPlanning.followThrough(null, CombatPlanning.TargetPolicy.NAMED), CombatPlanning.TargetPolicy.NAMED,

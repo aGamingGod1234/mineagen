@@ -24,6 +24,10 @@ final class BoatCourse {
 	static final int MAX_CELLS = 6_000;
 	/** Water this far from the boat is planned when it gets there. */
 	static final double HORIZON = 64.0D;
+	/** Another course past sight has to be this many blocks shorter before the boat turns to it. */
+	private static final double TURN = 16.0D;
+	/** A landing this much further from the target than the boat has been is a way back. */
+	private static final double BACK = 8.0D;
 	private static final int[] DX = {1, 0, -1, 0, 1, 1, -1, -1}, DZ = {0, 1, 0, -1, 1, -1, 1, -1};
 	private static final double DIAGONAL = Math.sqrt(2.0D);
 
@@ -101,6 +105,23 @@ final class BoatCourse {
 			else if (Math.max(Math.abs(x - startX), Math.abs(z - startZ)) <= 2 && cell == WalkabilityView.Cell.WATER && world.isBodyClear(x, water + 1, z)
 					&& world.isBodyClear(x, water + 2, z)) reach(x, z, cost + step + 4.0D, from);
 		}
+	}
+
+	/**
+	 * Whether the boat, {@code cursor} cells along {@code now}, stays on it although this finished search from where it is
+	 * found another. Two ways past sight can look equally good, and a boat that takes the better one each second turns between them.
+	 */
+	boolean keeps(WalkabilityView world, Course now, int cursor) {
+		if (!now.goesOn() || now.cells.size() - cursor <= 4) return false;
+		double rest = 0.0D;
+		for (int next = cursor + 1; next < now.cells.size(); next++) {
+			GridPosition from = now.cells.get(next - 1), to = now.cells.get(next);
+			if (!floats(world, to.x(), water, to.z())) return false;
+			rest += Math.hypot(to.x() - from.x(), to.z() - from.z());
+		}
+		if (course == null) return true;
+		if (!course.goesOn()) return course.shore != null && course.left > nearer + BACK;
+		return course.sailed + UNSEEN_PRICE * course.left > rest + UNSEEN_PRICE * now.left - TURN;
 	}
 
 	/** Whether the target lies on the water rather than on a bank within its tolerance. */
