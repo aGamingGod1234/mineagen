@@ -2301,7 +2301,7 @@ public final class ServerActionExecutor {
 				integer(arguments, "timeoutMs"), GameClock.nowMs(), new dev.agaminggod.mineagen.server.runtime.controller.ServerGuardController.Hands() {
 					@Override public ServerController follow(long timeoutMs) {
 						return new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController(ward.getUUID(), ward.getGameProfile().name(), 3.0D, null,
-								timeoutMs, GameClock.nowMs(), followHands(request, player));
+								timeoutMs, GameClock.nowMs(), followHands(request, player)).mobsLeftToCaller();
 					}
 
 					@Override public ServerController walk(double x, double y, double z, double tolerance, long timeoutMs) {

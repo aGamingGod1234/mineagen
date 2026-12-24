@@ -563,11 +563,12 @@ public final class ServerClearController implements ServerController {
 		return Vec3.atBottomCenterOf(spot).add(0.0D, player.getEyeHeight(), 0.0D);
 	}
 
-	/** Whether the body has seen ground at most {@link #SAFE_DROP} under the block it would drop through. */
+	/** Whether the body has seen ground at most {@link #SAFE_DROP} under the block it would drop through, and no lava on the way there or beside it. */
 	private boolean landing(BlockPos under) {
 		for (int down = 1; down <= SAFE_DROP; down++) {
 			BlockState state = known(under.below(down));
 			if (state == null || TravelBuilder.lava(state) || TravelBuilder.fire(state)) return false;
+			for (Direction side : Direction.Plane.HORIZONTAL) if (TravelBuilder.lava(known(under.below(down - 1).relative(side)))) return false;
 			if (state.isSolid()) return true;
 		}
 		return false;

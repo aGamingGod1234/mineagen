@@ -25,8 +25,9 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * guard: "guard me" and "guard this place". Stays beside a player, or at a post, and fights what comes for them, then goes
- * back. It knows only mobs it sees or that are in clear line near it, fights what {@link CarryOnRules} says a body with a
- * sword or axe beats, and hands back with the reason when it is outmatched or hurt: the model may warn the player.
+ * back. A mob that goes for the body itself is met too, wherever the guarded one is by then. It knows only mobs it sees or
+ * that are in clear line near it, fights what {@link CarryOnRules} says a body with a sword or axe beats, and hands back
+ * with the reason when it is outmatched or hurt: the model may warn the player.
  */
 public final class ServerGuardController implements ServerController {
 	/** What the controller needs from the action executor. */
@@ -53,6 +54,8 @@ public final class ServerGuardController implements ServerController {
 	/** A mob it could not get at is left alone this long. */
 	static final long LEFT_MS = 10_000L;
 	static final int MAX_FAILURES = 3;
+	/** A walk stopped by a mob it cannot make out is tried again after this. */
+	static final long RETRY_MS = 2_000L;
 
 	private final UUID wardId;
 	private final String wardName;
@@ -70,6 +73,8 @@ public final class ServerGuardController implements ServerController {
 	private final Map<String, Integer> beaten = new TreeMap<>();
 	private int ticks;
 	private int failures;
+	private long lastFailure;
+	private long retryAt;
 	private float healthAtStart = -1.0F;
 
 	/** Guards the player {@code wardId}, or the place {@code post} when that is given instead. */
@@ -101,10 +106,14 @@ public final class ServerGuardController implements ServerController {
 			TickResult over = fightTick(player, here ? centre(ward) : null, now, elapsed);
 			return over != null ? over : TickResult.running(progress(elapsed));
 		}
-		if (here && ++ticks % LOOK_EVERY == 0) {
-			TickResult met = meet(player, ward, now, elapsed);
+		if (++ticks % LOOK_EVERY == 0 && ServerFollowController.settled(player)) {
+			TickResult met = meet(player, here ? ward : null, here, elapsed);
 			if (met != null) return met;
 			if (fight != null) return TickResult.running(progress(elapsed));
+		}
+		if (elapsed < retryAt) {
+			stand(player);
+			return TickResult.running(progress(elapsed));
 		}
 		return wardId != null ? beside(player, ward, now, elapsed) : atPost(player, now, elapsed);
 	}
@@ -115,15 +124,17 @@ public final class ServerGuardController implements ServerController {
 
 	// What comes for them
 
-	private TickResult meet(ServerPlayer player, ServerPlayer ward, long now, long elapsed) {
-		List<Mob> pack = threats(player, ward);
+	/** {@code here} false: the guarded player is dead or gone for now, and only what goes for the body counts. */
+	private TickResult meet(ServerPlayer player, ServerPlayer ward, boolean here, long elapsed) {
+		Vec3 middle = here ? centre(ward) : null;
+		List<Mob> pack = threats(player, ward, middle);
 		Mob next = pack.stream().filter(mob -> left.getOrDefault(mob.getUUID(), 0L) <= elapsed)
-				.min(Comparator.comparingDouble(mob -> urgency(player, ward, mob))).orElse(null);
+				.min(Comparator.comparingDouble(mob -> urgency(player, middle, mob))).orElse(null);
 		if (next == null) return null;
 		String refusal = refusal(player, pack);
 		if (refusal != null) {
-			return end(player, TickResult.failed("GUARD_OUTMATCHED", String.format(Locale.ROOT, "%s %s goes for %s, %.0f blocks from them, and you do not fight it: %s; %s",
-					type(next), next.getUUID(), who(), next.position().distanceTo(centre(ward)), refusal, facts(player)), progress(elapsed)));
+			return end(player, TickResult.failed("GUARD_OUTMATCHED", String.format(Locale.ROOT, "%s %s goes for %s, %.0f blocks away, and you do not fight it: %s; %s",
+					type(next), next.getUUID(), next.getTarget() == player ? "you" : who(), player.distanceTo(next), refusal, facts(player)), progress(elapsed)));
 		}
 		drop(player);
 		foe = next;
@@ -144,30 +155,36 @@ public final class ServerGuardController implements ServerController {
 	}
 
 	/** Hostiles the body knows of that go for the guarded one or for itself, or stand close by with a clear line to them. */
-	private List<Mob> threats(ServerPlayer player, ServerPlayer ward) {
-		Vec3 middle = centre(ward);
+	private static List<Mob> threats(ServerPlayer player, ServerPlayer ward, Vec3 middle) {
 		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(WATCH + LEASH),
-				mob -> mob.isAlive() && mob.position().distanceTo(middle) <= WATCH && hostile(mob, player, ward) && known(player, mob));
+				mob -> mob.isAlive() && (onBody(player, mob) || middle != null && mob.position().distanceTo(middle) <= WATCH) && hostile(mob, player, ward) && known(player, mob));
+	}
+
+	/** Goes for the body itself, from near: met wherever the guarded one is, since a guard who is beaten guards nobody. */
+	private static boolean onBody(ServerPlayer player, Mob mob) {
+		return mob.getTarget() == player && player.distanceTo(mob) <= WATCH;
 	}
 
 	private static boolean hostile(Mob mob, ServerPlayer player, ServerPlayer ward) {
 		if (!(mob instanceof Enemy)) return false;
 		if (mob.getTarget() == player || ward != null && mob.getTarget() == ward) return true;
-		// A calm enderman or piglin is nobody's enemy; anything else that sees them soon goes for them.
-		return !ThreatPerception.isNeutral(mob) && (ward == null || mob.hasLineOfSight(ward));
+		// A calm enderman or piglin is nobody's enemy, and one with a name tag is somebody's; anything else that sees them soon goes for them.
+		return !ThreatPerception.isNeutral(mob) && !mob.hasCustomName() && (ward == null || mob.hasLineOfSight(ward));
 	}
 
 	private static boolean known(ServerPlayer player, Mob mob) {
 		return ObservationVisibility.canSeeEntity(player, mob) || player.distanceTo(mob) <= WATCH && !mob.isSilent() && player.hasLineOfSight(mob);
 	}
 
-	/** The one nearest to them first; a mob already after them before one that is not yet. */
-	private double urgency(ServerPlayer player, ServerPlayer ward, Mob mob) {
-		return mob.position().distanceTo(centre(ward)) + (mob.getTarget() == null ? WATCH : 0.0D) + 0.1D * player.distanceTo(mob);
+	/** The one nearest to them, or to the body it goes for, first; a mob already after somebody before one that is not yet. */
+	private static double urgency(ServerPlayer player, Vec3 middle, Mob mob) {
+		double toThem = middle == null ? Double.MAX_VALUE : mob.position().distanceTo(middle);
+		return Math.min(toThem, onBody(player, mob) ? player.distanceTo(mob) : Double.MAX_VALUE) + (mob.getTarget() == null ? WATCH : 0.0D) + 0.1D * player.distanceTo(mob);
 	}
 
 	private TickResult fightTick(ServerPlayer player, Vec3 middle, long now, long elapsed) {
-		boolean strayed = middle == null || foe.position().distanceTo(middle) > LEASH || player.position().distanceTo(middle) > LEASH;
+		// The body never turns its back on a mob that is on it: not when the guarded player walks on, not when they die.
+		boolean strayed = foe.isAlive() && !onBody(player, foe) && (middle == null || foe.position().distanceTo(middle) > LEASH);
 		TickResult result = strayed ? null : fight.tick(player, now);
 		if (result != null && result.state() == State.RUNNING) return null;
 		fight.cancel(player);
@@ -190,7 +207,7 @@ public final class ServerGuardController implements ServerController {
 	private TickResult beside(ServerPlayer player, ServerPlayer ward, long now, long elapsed) {
 		if (stay == null) stay = hands.follow(timeoutMs - elapsed);
 		TickResult result = stay.tick(player, now);
-		return result.state() == State.RUNNING ? TickResult.running(progress(elapsed)) : stayEnded(player, ward, result, now, elapsed);
+		return result.state() == State.RUNNING ? TickResult.running(progress(elapsed)) : stayEnded(player, ward, result, elapsed);
 	}
 
 	private TickResult atPost(ServerPlayer player, long now, long elapsed) {
@@ -209,16 +226,21 @@ public final class ServerGuardController implements ServerController {
 			drop(player);
 			return TickResult.running(progress(elapsed));
 		}
-		return stayEnded(player, null, result, now, elapsed);
+		return stayEnded(player, null, result, elapsed);
 	}
 
 	/** The walk stopped: for a mob it is met, else the way is tried again a few times before the model hears of it. */
-	private TickResult stayEnded(ServerPlayer player, ServerPlayer ward, TickResult result, long now, long elapsed) {
+	private TickResult stayEnded(ServerPlayer player, ServerPlayer ward, TickResult result, long elapsed) {
 		drop(player);
-		if (CarryOnRules.kind(result.reasonCode()) == CarryOnRules.Kind.MOB && ++failures <= MAX_FAILURES) {
-			if (wardId != null && (ward == null || !ward.isAlive() || ward.level() != player.level())) return TickResult.running(progress(elapsed));
-			TickResult met = meet(player, ward, now, elapsed);
-			return met != null ? met : TickResult.running(progress(elapsed));
+		if (CarryOnRules.kind(result.reasonCode()) == CarryOnRules.Kind.MOB) {
+			boolean here = wardId == null || ward != null && ward.isAlive() && ward.level() == player.level();
+			TickResult met = meet(player, here ? ward : null, here, elapsed);
+			if (met != null) return met;
+			if (fight != null) return TickResult.running(progress(elapsed));
+			if (elapsed - lastFailure > LEFT_MS) failures = 0;
+			lastFailure = elapsed;
+			retryAt = elapsed + RETRY_MS;
+			if (++failures <= MAX_FAILURES) return TickResult.running(progress(elapsed));
 		}
 		if (result.state() == State.SUCCEEDED) {
 			if (wardId != null) return end(player, TickResult.succeeded("GUARDED", facts(player)));
