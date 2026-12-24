@@ -302,14 +302,16 @@ export class MultiplexedServerBridge extends EventEmitter {
 		try {
 			messages = this.#decoder.push(chunk);
 		} catch (error) {
+			const readable = this.#linesAround(error);
 			this.#fail(error, socket, connectionEpoch);
+			this.#dropConversations(readable, connectionEpoch);
 			return;
 		}
 		this.#receivingData = connectionEpoch;
 		try {
-			for (const value of messages) {
+			for (const [at, value] of messages.entries()) {
 				try {
-					if (!this.#isCurrentConnection(socket, connectionEpoch)) return;
+					if (!this.#isCurrentConnection(socket, connectionEpoch)) { this.#dropConversations(messages.slice(at), connectionEpoch); return; }
 					if (this.#inboundFull(value)) {
 						this.#drainInbound();
 						if (this.#inboundFull(value)) {
@@ -317,12 +319,13 @@ export class MultiplexedServerBridge extends EventEmitter {
 							socket.pause?.();
 							this.#inboundReadPaused = true;
 							await new Promise((resolve) => setImmediate(resolve));
-							if (!this.#isCurrentConnection(socket, connectionEpoch)) return;
+							if (!this.#isCurrentConnection(socket, connectionEpoch)) { this.#dropConversations(messages.slice(at), connectionEpoch); return; }
 						}
 					}
 					if (this.#expandInventoryMarker(value, connectionEpoch)) this.#accept(value, socket, connectionEpoch);
 				} catch (error) {
 					this.#fail(withInboundEnvelopeContext(error, value), socket, connectionEpoch);
+					this.#dropConversations(messages.slice(at), connectionEpoch);
 					return;
 				}
 			}
@@ -484,6 +487,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 
 	/** Report drift only after the normal delivery, identity and revision guards have passed. */
 	#reportRejectedPayload(header, value, error, connectionEpoch, what = 'Dropped') {
+		// Each one, unlike the report below: the players are told of every message that is lost.
+		if (header.type === 'conversation_event') this.#emitSafely('conversationDropped', { agentId: header.agentId, payload: value.payload, error, connectionEpoch });
 		const key = `${header.type}\0${error.message}`;
 		const count = (this.#payloadRejections.get(key) ?? 0) + 1;
 		this.#payloadRejections.delete(key);
@@ -716,7 +721,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap
 				|| (this.#inboundQueuedByAgent.get(event.agentId) ?? 0) >= this.#inboundAgentQueueCap) {
 			this.#drainInbound();
-			if (!this.#isCurrentConnection(socket, connectionEpoch)) return;
+			if (!this.#isCurrentConnection(socket, connectionEpoch)) { this.#dropConversations([event], connectionEpoch); return; }
 		}
 		if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap) {
 			throw new ProtocolV2Error('CONNECTION_INBOUND_BACKPRESSURE', 'Connection inbound work queue is full');
@@ -813,10 +818,31 @@ export class MultiplexedServerBridge extends EventEmitter {
 		}
 	}
 
+	/** Messages read but not handed on go with their link: the game does not say them again. */
+	#dropConversations(messages, connectionEpoch) {
+		for (const message of messages) if (message?.type === 'conversation_event') this.#emitSafely('conversationDropped', { agentId: message.agentId, payload: message.payload, error: null, connectionEpoch });
+	}
+
+	/** Everything readable that arrived together with a line that is not, before and behind it. */
+	#linesAround(error) {
+		const messages = [...(error.decoded ?? [])];
+		// Each try starts behind the line that failed the one before.
+		while (true) {
+			try { return [...messages, ...this.#decoder.push('')]; }
+			catch (next) {
+				if (next.decoded === undefined) return messages;
+				messages.push(...next.decoded);
+			}
+		}
+	}
+
 	#clearInboundQueue() {
 		this.#registryTransfer = null;
 		this.#registryFragment = null;
-		for (const entry of this.#inboundEntries) entry.released = true;
+		for (const entry of this.#inboundEntries) {
+			entry.released = true;
+			if (!entry.dispatched) this.#dropConversations([entry.event], entry.connectionEpoch);
+		}
 		this.#inboundQueue = [];
 		this.#inboundEntries.clear();
 		this.#inboundQueuedByAgent.clear();
