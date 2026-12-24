@@ -187,7 +187,10 @@ const FOOD_POINTS = Object.freeze({ cooked_beef: 15.8, cooked_porkchop: 15.8, go
 	cooked_chicken: 10.2, mushroom_stew: 10.2, beetroot_soup: 10.2, pumpkin_pie: 7.8, bread: 9, baked_potato: 9, cooked_cod: 9, cooked_rabbit: 9,
 	carrot: 6.6, apple: 5.4, beef: 4.8, porkchop: 4.8, rabbit: 4.8, mutton: 3.2, chicken: 3.2, melon_slice: 3.2, sweet_berries: 2.4, glow_berries: 2.4,
 	cod: 2.4, salmon: 2.4, cookie: 2.4, beetroot: 2.2, potato: 1.6, dried_kelp: 1.6 });
-export const foodPoints = items => Math.round(items.reduce((sum, i) => sum + (FOOD_POINTS[String(i.itemId ?? '').replace(/^minecraft:/, '')] ?? 0) * i.count, 0));
+const foodWorth = items => items.reduce((sum, i) => sum + (FOOD_POINTS[String(i.itemId ?? '').replace(/^minecraft:/, '')] ?? 0) * i.count, 0);
+export const foodPoints = items => Math.round(foodWorth(items));
+// Pieces still short of a limit that foodPoints is held to: from the exact worth, for three steaks (47.4) are one short of 63, not two.
+const piecesShort = (limit, worth, each) => Math.ceil((limit - 0.5 - worth) / each - 1e-6);
 const NETHER_FOOD_COUNT = 16;
 export const NETHER_FOOD_POINTS = 128;
 // The food carried back through the portal after a death past the portal stage or on a return trip (back): with
@@ -215,7 +218,7 @@ export function netherFoodNeed(o, tried = 0, environment = process.env) {
 	const options = [...MEATS].sort((a, b) => count(b) - count(a) || (seen[b] ?? 0) - (seen[a] ?? 0)
 		|| count(`cooked_${b}`) - count(`cooked_${a}`));
 	const item = `cooked_${options[tried % options.length]}`;
-	const short = Math.min(NETHER_FOOD_COUNT - portions, Math.ceil((enough - points) / FOOD_POINTS[item]));
+	const short = Math.min(NETHER_FOOD_COUNT - portions, bagReady ? piecesShort(enough, foodWorth(cooked), FOOD_POINTS[item]) : Math.ceil((enough - points) / FOOD_POINTS[item]));
 	return { item, count: count(item) + short, portions, points };
 }
 // Use the same prepared-food accounting for advice and the fresh check before dispatch.
@@ -282,8 +285,9 @@ function stockFloorNext(f, floor, where) {
 	const cooked = exact('cooked_' + meat);
 	// Held raw meat counts at its cooked value: it is cooked first, so the count asks for what is still short after that.
 	const rawHeld = raw ? exact(raw) : 0, each = FOOD_POINTS['cooked_' + meat];
-	const afterCooking = f.foodPoints + rawHeld * (each - (FOOD_POINTS[meat] ?? 0));
-	const total = cooked + Math.max(1, rawHeld + Math.max(0, Math.ceil((floor - afterCooking) / each)), f.meatInView[meat] ?? 0);
+	const cooking = rawHeld * (each - (FOOD_POINTS[meat] ?? 0));
+	const short = f.anyMeat || f.bagReady ? piecesShort(floor, f.foodWorth + cooking, each) : Math.ceil((floor - f.foodPoints - cooking) / each);
+	const total = cooked + Math.max(1, rawHeld + Math.max(0, short), f.meatInView[meat] ?? 0);
 	return [`obtain cooked_${meat} count ${total} using a furnace, taking every ${meat === 'porkchop' ? 'pig' : meat === 'beef' ? 'cow' : meat === 'mutton' ? 'sheep' : meat} in view, ${where}`,
 		`${why}; ${raw ? 'raw meat held' : `${f.meatInView[meat] ?? 1} in view`}`];
 }
@@ -499,7 +503,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 	const facts = { count, foodNeeded: foodAdviceNeeded(o), foodHandedBack: foodHandedBack === true, food: count(EDIBLE), cookedMeat: count(COOKED_MEAT), rawMeat: count(RAW_FOOD), nearbyMeat: nearbyMeat(o), blocks: count(MOULD), wood: count(/^minecraft:([a-z_]+_(log|planks|stem))$/), iron: count(/^minecraft:(iron_ingot|raw_iron)$/),
 		buckets: count(/^minecraft:(bucket|water_bucket|lava_bucket)$/), pools: (known.lavaPools ?? []).filter(p => p?.dimension === dimension).length,
 		below: belowGround(o), woodHandedBack: woodHandedBack === true, logs: count(/^minecraft:[a-z_]+_log$/), ingots: count(/^minecraft:iron_ingot$/),
-		floorOn: foodFloorOn(environment), anyMeat: anyMeatOn(environment), bagReady: bagReadyOn(environment), door: doorOn(environment), foodPoints: foodPoints(items), meatInView: meatInView(o),
+		floorOn: foodFloorOn(environment), anyMeat: anyMeatOn(environment), bagReady: bagReadyOn(environment), door: doorOn(environment), foodPoints: foodPoints(items), foodWorth: foodWorth(items), meatInView: meatInView(o),
 		woodLogs: count(/^minecraft:[a-z_]+_(log|stem)$/) + count(/^minecraft:[a-z_]+_planks$/) / 4 };
 	const worn = new Set(items.filter(i => ['head', 'chest', 'legs', 'feet'].includes(i.slot)).map(i => i.slot));
 	const carriedId = re => items.find(i => !['head', 'chest', 'legs', 'feet'].includes(i.slot) && re.test(i.itemId ?? ''))?.itemId?.replace(/^minecraft:/, '') ?? null;
