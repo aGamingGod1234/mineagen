@@ -27,8 +27,10 @@ export function refuseRetiredSwitches({ env = process.env, jvmArgs = [] } = {}) 
 
 // Neither setting selects a behaviour. Reject both values in explicit arms, without changing how old records
 // are parsed or treating an unrelated variable inherited from the parent shell as an arm setting.
+export const RETIRED_ARM_VARIABLES = ['MINEAGEN_NETHER_TABLE_RECOVERY', 'MINEAGEN_REFLEX_AIR_UNDER_LEDGE', 'MINEAGEN_CAVE_FIRST',
+	'MINEAGEN_LAVA_STAIRS', 'MINEAGEN_FIND_HEARD_LAVA', 'MINEAGEN_EYES_PICKUP', 'MINEAGEN_KIT_SHIELD_PLANKS', 'MINEAGEN_END_FALL_CATCH'];
 export function refuseRetiredArmSwitches({ env, jvmArgs }) {
-	for (const key of ['MINEAGEN_NETHER_TABLE_RECOVERY', 'MINEAGEN_REFLEX_AIR_UNDER_LEDGE']) {
+	for (const key of RETIRED_ARM_VARIABLES) {
 		if (Object.hasOwn(env, key)) throw new Error(`${key} does nothing in this build. Drop it from the comparison.`);
 	}
 	refuseRetiredSwitches({ env, jvmArgs });

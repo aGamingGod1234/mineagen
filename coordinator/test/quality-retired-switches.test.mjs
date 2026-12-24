@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { fileURLToPath } from 'node:url';
-import { refuseRetiredSwitches } from '../../scripts/quality/lib/retired-switches.mjs';
+import { refuseRetiredSwitches, RETIRED_ARM_VARIABLES } from '../../scripts/quality/lib/retired-switches.mjs';
 import { acquireFixtureHost } from '../../scripts/quality/fixture-host.mjs';
 import { armFlags } from '../../scripts/quality/run-scenarios.mjs';
 import { runMatrix } from '../../scripts/run-headless-provider-matrix.mjs';
@@ -15,7 +15,7 @@ const quality = fileURLToPath(new URL('../../scripts/quality/', import.meta.url)
 const notWindows = process.platform === 'win32' ? 'the stand-in java is a shell script' : false;
 
 test('paired arms refuse obsolete environment controls and keep the real air switch', () => {
-	for (const key of ['MINEAGEN_NETHER_TABLE_RECOVERY', 'MINEAGEN_REFLEX_AIR_UNDER_LEDGE']) {
+	for (const key of RETIRED_ARM_VARIABLES) {
 		assert.ok(!SWITCHES.some(item => item.env === key), `${key} is live again`);
 		for (const value of ['on', 'off']) assert.throws(() => armFlags({ env: { [key]: value } }, 'B'), new RegExp(`Arm B: ${key}.*does nothing`));
 	}

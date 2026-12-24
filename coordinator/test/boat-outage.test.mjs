@@ -46,6 +46,9 @@ test('one start asked for twice begins its room once', { skip: process.platform 
 	assert.equal(start('one'), 'started');
 	assert.equal(start('two'), 'started');
 	assert.equal(await ran(2), 2, 'the repeated start began nothing');
+	// A start that could not leave its mark, on a full disk say, is an error, never "started".
+	const unmarked = spawnSync('bash', ['-c', launchScript({ outDir: path.join(dir, 'out'), code: dir, helper, jobFile, log: path.join(dir, 'log'), once: 'missing/three' })], { encoding: 'utf8' });
+	assert.deepEqual([unmarked.status, unmarked.stdout], [1, '']);
 });
 
 test('a machine whose create failed after it was made is deleted once boat answers, or named', async () => {

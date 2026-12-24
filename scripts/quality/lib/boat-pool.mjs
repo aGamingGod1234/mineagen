@@ -105,7 +105,7 @@ export const quote = text => `'${String(text).replace(/'/g, `'\\''`)}'`;
  * longer than 10 minutes. `once` names this start: the same start asked for again (its first answer was lost) starts nothing.
  */
 export const launchScript = ({ outDir, code, helper, jobFile, log, node = 'node', job = null, once = null }) =>
-	`${once ? `mkdir -p ${quote(path.posix.dirname(jobFile))} && { mkdir ${quote(`${jobFile}.${once}`)} 2>/dev/null || { echo started; exit 0; }; }\n` : ''}${job ? `mkdir -p ${quote(path.posix.dirname(jobFile))} && echo ${Buffer.from(JSON.stringify(job)).toString('base64')} | base64 -d > ${quote(jobFile)} && ` : ''}rm -rf ${quote(outDir)} && cd ${quote(code)} || exit 1\nsetsid nohup ${node} ${quote(helper)} ${quote(jobFile)} > ${quote(log)} 2>&1 < /dev/null &\necho started`;
+	`${once ? `mkdir -p ${quote(path.posix.dirname(jobFile))} && { mkdir ${quote(`${jobFile}.${once}`)} 2>/dev/null || { [ -d ${quote(`${jobFile}.${once}`)} ] && echo started && exit 0; echo 'could not mark the start' >&2; exit 1; }; }\n` : ''}${job ? `mkdir -p ${quote(path.posix.dirname(jobFile))} && echo ${Buffer.from(JSON.stringify(job)).toString('base64')} | base64 -d > ${quote(jobFile)} && ` : ''}rm -rf ${quote(outDir)} && cd ${quote(code)} || exit 1\nsetsid nohup ${node} ${quote(helper)} ${quote(jobFile)} > ${quote(log)} 2>&1 < /dev/null &\necho started`;
 
 /**
  * Waits up to `seconds` for ROOM/done.json under outDir; once it is there, writes ROOM as a tar.gz on stdout, else
