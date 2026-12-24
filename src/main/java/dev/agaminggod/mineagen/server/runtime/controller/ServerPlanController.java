@@ -95,6 +95,8 @@ public final class ServerPlanController implements ServerController {
 		boolean cover;
 		/** A block of its own set beside a drawn one that has nothing to be clicked on, and taken away after. */
 		boolean prop;
+		/** Walled in on the side it must be laid from: goes in with the walls, before that side is closed. */
+		boolean early;
 		/** The trunk of a tree in the way. */
 		boolean tree;
 		int tries;
@@ -202,6 +204,8 @@ public final class ServerPlanController implements ServerController {
 	/** Its own props, each with the cell it was set for, and the cells a prop was tried for. */
 	private final Map<BlockPos, Work> props = new HashMap<>();
 	private final Set<BlockPos> propped = new HashSet<>();
+	/** Cells left open until the block that is laid from there stands. */
+	private final Map<BlockPos, Work> held = new HashMap<>();
 	private final Set<BlockPos> cutRound = new HashSet<>();
 	/** Holes under doors and carpets, filled so that they stand. */
 	private final Set<BlockPos> footed = new HashSet<>();
@@ -528,6 +532,16 @@ public final class ServerPlanController implements ServerController {
 		}
 		// On a building begun before, a cell out of sight may well stand: what it lacks is said when it is looked at.
 		if (standing == 0) unseen.forEach((item, count) -> need.merge(item, count, Integer::sum));
+		// A fire in its hearth, a chest in a niche: with a wall behind and on both sides, it can only be turned as drawn while the back is open.
+		held.clear();
+		for (Work work : left) {
+			if (work.kind == null || work.kind.look() == null || work.kind.partner() != null) continue;
+			BlockPos back = work.at.relative(work.kind.look().getOpposite());
+			if (!solidPlan.contains(back) || !solidPlan.contains(work.at.relative(work.kind.look().getClockWise())) || !solidPlan.contains(work.at.relative(work.kind.look().getCounterClockWise()))) continue;
+			work.early = true;
+			held.put(back, work);
+			held.put(back.above(), work);
+		}
 		int up = Math.min(MAX_PILLAR, plan.high.getY() - 3);
 		TickResult missing = missing(player, need, up > 0 && need.isEmpty() ? 0 : up);
 		if (missing != null) return missing;
@@ -800,10 +814,10 @@ public final class ServerPlanController implements ServerController {
 		return out;
 	}
 
-	private boolean waits(Work work) { return !towers.isEmpty() && wayDown(work.at) || !work.prop && !props.isEmpty() && props.containsKey(work.at); }
+	private boolean waits(Work work) { return work.kind != null && held.containsKey(work.at) && left.contains(held.get(work.at)) || !towers.isEmpty() && wayDown(work.at) || !work.prop && !props.isEmpty() && props.containsKey(work.at); }
 
 	/** What stands in the way above the ground row goes first too, whatever comes there: a trunk or leaves hide the floor. */
-	private int stage(Work work) { return work.kind == null || inTheWay(work) ? 0 : 1 + work.kind.late(); }
+	private int stage(Work work) { return work.kind == null || inTheWay(work) ? 0 : work.early ? 1 : 1 + work.kind.late(); }
 
 	private boolean inTheWay(Work work) {
 		if (work.kind == null || work.prop || work.at.getY() <= origin.getY() && (!buried.contains(work.at.below()) || note.done.contains(work.at.below()))) return false;
@@ -1317,7 +1331,7 @@ public final class ServerPlanController implements ServerController {
 				leaned.add(work.at);
 				childFor = work;
 				leaning = true;
-				child = new EdgeLean(spot, work.kind.look().getOpposite(), -EdgeLean.CLOSE_BY * (side.getStepX() + side.getStepZ()), work.at, work.kind.item(), work.kind.desired(), EdgeLean.STEP_BACK, hands);
+				child = new EdgeLean(spot, work.kind.look().getOpposite(), -EdgeLean.BED_SIDE * (side.getStepX() + side.getStepZ()), work.at, work.kind.item(), work.kind.desired(), EdgeLean.STEP_BACK, hands);
 				trace(player, "steps back for " + xyz(work.at));
 				search = null;
 				phase = Phase.WORK;
