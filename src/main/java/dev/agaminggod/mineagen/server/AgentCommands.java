@@ -127,6 +127,7 @@ public final class AgentCommands {
 						.then(Commands.literal("remove")
 								.requires(GoalControl::mayControl)
 								.then(agentArgument().executes(AgentCommands::remove)))
+						.then(GoneForGood.command())
 						.then(Commands.literal("auto")
 								.requires(GoalControl::mayControl)
 								.then(agentArgument().executes(AgentCommands::toggleAutomatic)))

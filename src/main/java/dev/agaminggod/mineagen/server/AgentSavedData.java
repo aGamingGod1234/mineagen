@@ -20,19 +20,31 @@ import dev.agaminggod.mineagen.server.goal.OperatorConfirmationLedger;
 import dev.agaminggod.mineagen.server.goal.OperatorConfirmationLedgerCodec;
 import dev.agaminggod.mineagen.server.goal.SurvivalProgressLedger;
 import dev.agaminggod.mineagen.server.goal.SurvivalProgressLedgerCodec;
+import java.io.IOException;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.util.ArrayList;
+import java.util.Collection;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
+import java.util.function.Function;
+import java.util.stream.Collectors;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.util.datafix.DataFixTypes;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.saveddata.SavedData;
 import net.minecraft.world.level.saveddata.SavedDataType;
 import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.level.storage.SavedDataStorage;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -79,7 +91,9 @@ public final class AgentSavedData extends SavedData {
 			ChunkedSavedPayload.chunksCodec().optionalFieldOf(KILL_LEDGER_CHUNKS_FIELD, List.of()).forGetter(AgentSavedData::encodeKillLedger),
 			ChunkedSavedPayload.chunksCodec().optionalFieldOf(SURVIVAL_PROGRESS_CHUNKS_FIELD, List.of()).forGetter(AgentSavedData::encodeSurvivalProgress),
 			ChunkedSavedPayload.chunksCodec().optionalFieldOf(OPERATOR_CONFIRMATION_CHUNKS_FIELD, List.of()).forGetter(AgentSavedData::encodeOperatorConfirmations),
-			PendingDragonKill.CODEC.listOf(0, 4096).optionalFieldOf("pending_dragon_kills", List.of()).forGetter(data -> List.copyOf(data.pendingDragonKills.values()))
+			PendingDragonKill.CODEC.listOf(0, 4096).optionalFieldOf("pending_dragon_kills", List.of()).forGetter(data -> List.copyOf(data.pendingDragonKills.values())),
+			Codec.STRING.xmap(UUID::fromString, UUID::toString).listOf().optionalFieldOf("removed_bodies", List.of()).forGetter(data -> List.copyOf(data.removedBodies)),
+			Codec.BOOL.optionalFieldOf("gone_for_good", false).forGetter(data -> data.goneForGood)
 	).apply(instance, AgentSavedData::decodePayload));
 	public static final SavedDataType<AgentSavedData> TYPE = new SavedDataType<>(
 			Identifier.fromNamespaceAndPath("mineagen", "codex_agents"),
@@ -96,6 +110,11 @@ public final class AgentSavedData extends SavedData {
 	private final SurvivalProgressLedger survivalProgress;
 	private final OperatorConfirmationLedger operatorConfirmations;
 	private AgentRuntimeHooks runtimeHooks = AgentRuntimeHooks.NO_OP;
+	/** The bodies of agents that were removed: their player files still lie in the world. */
+	private final Set<UUID> removedBodies = new LinkedHashSet<>();
+	private boolean goneForGood;
+	/** What this version could not read of the saved file. */
+	private List<String> leftOut = List.of();
 
 	public AgentSavedData() {
 		this(new AgentRegistry.Snapshot(
@@ -168,7 +187,86 @@ public final class AgentSavedData extends SavedData {
 
 	public static AgentSavedData get(MinecraftServer server) {
 		Objects.requireNonNull(server, "server must not be null");
-		return server.overworld().getDataStorage().computeIfAbsent(TYPE);
+		SavedDataStorage storage = server.overworld().getDataStorage();
+		AgentSavedData saved = storage.get(TYPE);
+		if (saved == null) {
+			// Minecraft reads a file it can't understand as nothing, and the next save would write an empty list over it.
+			keepUnread(server, "any agent of this world, so it starts with none");
+			return storage.computeIfAbsent(TYPE);
+		}
+		if (!saved.leftOut.isEmpty()) {
+			keepUnread(server, String.join(", ", saved.leftOut));
+			saved.leftOut = List.of();
+		}
+		return saved;
+	}
+
+	private static void keepUnread(MinecraftServer server, String what) {
+		try {
+			Path kept = keepUnread(savedFile(server.getWorldPath(LevelResource.ROOT)));
+			if (kept == null) return;
+			LOGGER.error("Mineagen could not read {}. The saved file is kept as {}. To get back what is missing, stop the server, put back the "
+					+ "Mineagen version you had before, rename that file to codex_agents.dat and start.", what, kept);
+		} catch (IOException | RuntimeException exception) {
+			LOGGER.error("Mineagen could not read {}, and could not keep a copy of the saved file either", what, exception);
+		}
+	}
+
+	/** Named after the time the file was written, so the same file is kept once. Null when there is no file: a new world. */
+	static Path keepUnread(Path file) throws IOException {
+		if (!Files.isRegularFile(file)) return null;
+		String written = java.time.format.DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss").withZone(java.time.ZoneId.systemDefault())
+				.format(Files.getLastModifiedTime(file).toInstant());
+		Path kept = file.resolveSibling("codex_agents-unread-" + written + ".dat");
+		if (!Files.exists(kept)) Files.copy(file, kept, StandardCopyOption.COPY_ATTRIBUTES);
+		return kept;
+	}
+
+	/** Where Minecraft keeps what {@link #TYPE} and the mod's other saved data hold. */
+	static Path savedFolder(Path world) {
+		return DimensionType.getStorageFolder(Level.OVERWORLD, world).resolve(LevelResource.DATA.id()).resolve(TYPE.id().getNamespace());
+	}
+
+	static Path savedFile(Path world) {
+		return savedFolder(world).resolve(TYPE.id().getPath() + ".dat");
+	}
+
+	synchronized void bodiesRemoved(Collection<UUID> bodies) {
+		removedBodies.addAll(bodies);
+		goneForGood = false;
+		setDirty();
+	}
+
+	/** A player who comes in with the body of an agent long gone owns its files from now on. */
+	synchronized void joined(UUID body) {
+		if (!removedBodies.contains(body) || bodiesInUse().contains(body)) return;
+		removedBodies.remove(body);
+		setDirty();
+	}
+
+	/** Nothing of Mineagen is to stay in this world once the server has stopped, unless an agent is here again by then. */
+	synchronized void leaveForGood() {
+		goneForGood = true;
+		setDirty();
+	}
+
+	synchronized boolean leavesForGood() {
+		return goneForGood && registry.records().isEmpty();
+	}
+
+	synchronized Set<UUID> removedBodies() {
+		return Set.copyOf(removedBodies);
+	}
+
+	private Set<UUID> bodiesInUse() {
+		return registry.records().stream().flatMap(record -> bodies(record).stream()).collect(Collectors.toSet());
+	}
+
+	static Set<UUID> bodies(AgentRecord record) {
+		Set<UUID> bodies = new LinkedHashSet<>();
+		bodies.add(OfflineAgentPlayers.offlineUuid(record.agentId(), record.profile()));
+		record.entityUuid().ifPresent(bodies::add);
+		return bodies;
 	}
 
 	public static Path actionJournalPath(MinecraftServer server) {
@@ -248,23 +346,57 @@ public final class AgentSavedData extends SavedData {
 			List<String> killLedgerChunks,
 			List<String> survivalProgressChunks,
 			List<String> operatorConfirmationChunks,
-			List<PendingDragonKill> persistedDragonKills
+			List<PendingDragonKill> persistedDragonKills,
+			List<UUID> removedBodies,
+			boolean goneForGood
 	) {
-		return new AgentSavedData(
-				SNAPSHOT_CODEC.decode(ChunkedSavedPayload.join(legacyPayload, chunks)),
-				encodedWakes.stream().map(WAKE_CODEC::decode).toList(),
-				encodedDrafts.stream().map(DRAFT_CODEC::decode).toList(),
-				killLedgerChunks.isEmpty()
-						? AgentKillLedger.emptySnapshot()
-						: KILL_LEDGER_CODEC.decode(ChunkedSavedPayload.join("", killLedgerChunks)),
-				survivalProgressChunks.isEmpty()
-						? SurvivalProgressLedger.emptySnapshot()
-						: SURVIVAL_PROGRESS_CODEC.decode(ChunkedSavedPayload.join("", survivalProgressChunks)),
-				operatorConfirmationChunks.isEmpty()
-						? OperatorConfirmationLedger.emptySnapshot()
-						: OPERATOR_CONFIRMATION_CODEC.decode(ChunkedSavedPayload.join("", operatorConfirmationChunks)),
+		List<String> leftOut = new ArrayList<>();
+		AgentSavedData saved = new AgentSavedData(
+				SNAPSHOT_CODEC.decode(ChunkedSavedPayload.join(legacyPayload, chunks), leftOut::add),
+				readEach(encodedWakes, WAKE_CODEC::decode, "a message to an agent", leftOut),
+				readEach(encodedDrafts, DRAFT_CODEC::decode, "an unconfirmed task", leftOut),
+				readLedger(killLedgerChunks, KILL_LEDGER_CODEC::decode, AgentKillLedger.emptySnapshot(), "the count of kills", leftOut),
+				readLedger(survivalProgressChunks, SURVIVAL_PROGRESS_CODEC::decode, SurvivalProgressLedger.emptySnapshot(),
+						"the count of nights survived", leftOut),
+				readLedger(operatorConfirmationChunks, OPERATOR_CONFIRMATION_CODEC::decode, OperatorConfirmationLedger.emptySnapshot(),
+						"the tasks a player confirmed", leftOut),
 				persistedDragonKills
 		);
+		saved.removedBodies.addAll(removedBodies);
+		saved.goneForGood = goneForGood;
+		saved.leftOut = List.copyOf(leftOut);
+		return saved;
+	}
+
+	private static <T> List<T> readEach(List<String> encoded, Function<String, T> read, String what, List<String> leftOut) {
+		List<T> values = new ArrayList<>(encoded.size());
+		for (String one : encoded) {
+			try {
+				values.add(read.apply(one));
+			} catch (RuntimeException unreadable) {
+				leftOut.add(what + " (" + unreadable.getMessage() + ")");
+			}
+		}
+		return values;
+	}
+
+	private static <T> T readLedger(List<String> chunks, Function<String, T> read, T empty, String what, List<String> leftOut) {
+		if (chunks.isEmpty()) return empty;
+		try {
+			return read.apply(ChunkedSavedPayload.join("", chunks));
+		} catch (RuntimeException unreadable) {
+			leftOut.add(what + " (" + unreadable.getMessage() + ")");
+			return empty;
+		}
+	}
+
+	/** For checks: what {@link #get} would find in a file that holds this. */
+	static Codec<AgentSavedData> codec() {
+		return CODEC;
+	}
+
+	List<String> leftOut() {
+		return leftOut;
 	}
 
 	public synchronized void stageGoalDraft(PendingGoalDraft draft) {

@@ -66,10 +66,17 @@ Your settings file is never changed by an update, so new defaults, such as newer
 
 If a new version's AI side fails three times at the start, Mineagen goes back to the one that worked before.
 
+If a version can't read one of your saved agents, for example after you went back to an older Mineagen, the others stay. The console names the missing one, and the saved file is kept beside the new one as `codex_agents-unread-<date>.dat`, in `dimensions/minecraft/overworld/data/mineagen` in the world folder.
+
+## Put a backup back
+
+Stop the server and put back the world and `mineagen-runtime` from the same backup. With only the world put back, the agents still remember places and notes from the time that is now undone, until they see for themselves.
+
 ## Remove it
 
-1. Type `/mineagen remove <agent>` for each agent.
-2. Stop the server and delete the Mineagen JARs from `mods`. Carpet can go too if nothing else needs it.
-3. Delete `mineagen-runtime`. It holds the agents' notes, the settings and any saved keys. The sign-in of Codex or Claude Code is not in there; use `codex logout` or `claude auth logout` for that.
+1. Type `/mineagen removeall`, read what goes, then type `/mineagen removeall confirm`. All agents leave at once, with everything they carry.
+2. Stop the server. Mineagen then deletes its files and the agents' player files from the world folder, and says so in the console.
+3. Delete the Mineagen JARs from `mods`. Carpet can go too if nothing else needs it.
+4. Delete `mineagen-runtime`. It holds the agents' notes, the settings and any saved keys. The sign-in of Codex or Claude Code is not in there; use `codex logout` or `claude auth logout` for that.
 
-The mod adds no blocks or items, so the world stays as it is, with everything the agents built. A few small files whose names start with `mineagen` stay in the world's `data` folder; you can delete them.
+The mod adds no blocks or items, so the world stays as it is, with everything the agents built.
