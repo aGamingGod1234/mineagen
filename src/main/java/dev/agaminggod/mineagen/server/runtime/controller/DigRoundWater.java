@@ -1,6 +1,10 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 import java.util.ArrayDeque;
+import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.Map;
+import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 
@@ -19,6 +23,7 @@ final class DigRoundWater {
 	record Step(BlockPos from, Direction heading) { }
 
 	private final ArrayDeque<Step> trail = new ArrayDeque<>();
+	private final Map<BlockPos, Set<Direction>> tried = new HashMap<>();
 	private int backs;
 	private int level;
 
@@ -46,9 +51,17 @@ final class DigRoundWater {
 		return level > 0;
 	}
 
-	/** The step to undo, or null when there is none or the dig went back often enough. */
-	Step back() {
-		if (backs >= MAX_BACKS || trail.isEmpty()) return null;
+	/** The headings already found wet from a cell, for the whole dig: coming back to it tries another. */
+	Set<Direction> tried(BlockPos at) {
+		return tried.computeIfAbsent(at.immutable(), cell -> EnumSet.noneOf(Direction.class));
+	}
+
+	/**
+	 * The step to undo from feet at {@code y}, or null when there is none, the dig went back often enough, or the step
+	 * dropped further than a jump gets back up.
+	 */
+	Step back(int y) {
+		if (backs >= MAX_BACKS || trail.isEmpty() || trail.peek().from().getY() - y > 1) return null;
 		backs++;
 		return trail.pop();
 	}

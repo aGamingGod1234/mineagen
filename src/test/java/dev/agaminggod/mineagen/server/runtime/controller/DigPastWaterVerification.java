@@ -28,8 +28,11 @@ public final class DigPastWaterVerification {
 		check(DigWaterExit.sides(Direction.NORTH, Direction.EAST).equals(List.of(Direction.WEST, Direction.SOUTH)), "never back up the cut");
 		check(DigWaterExit.sides(Direction.NORTH, null).size() == 3, "every other way from the first step");
 
+		check(DigWaterExit.ways(wet, dry, Direction.NORTH, null).equals(List.of(Direction.WEST, Direction.SOUTH, Direction.EAST)), "the other ways on from a wet shore, never back at the water");
+		check(DigWaterExit.ways(wet, wet.above(4), Direction.NORTH, null).size() == 4, "straight up out of the water, any way may be dry");
+
 		DigRoundWater round = new DigRoundWater();
-		check(round.back() == null && round.arrivedBy() == null, "no steps dug, none to go back");
+		check(round.back(40) == null && round.arrivedBy() == null, "no steps dug, none to go back");
 		round.levelOff();
 		for (int step = 0; step < DigRoundWater.LEVEL_STEPS; step++) {
 			check(round.level(), "level while under the water");
@@ -37,12 +40,19 @@ public final class DigPastWaterVerification {
 		}
 		check(!round.level(), "then up again");
 		for (int step = 0; step < DigRoundWater.LEVEL_STEPS; step++)
-			check(round.back().from().getX() == DigRoundWater.LEVEL_STEPS - 1 - step, "back along the steps, last first");
-		check(round.back() == null, "not past the start of the dig");
+			check(round.back(40).from().getX() == DigRoundWater.LEVEL_STEPS - 1 - step, "back along the steps, last first");
+		check(round.back(40) == null, "not past the start of the dig");
 		for (int step = 0; step < 9; step++) round.stepped(new BlockPos(step, 40, 0), Direction.EAST);
 		int backs = 0;
-		while (round.back() != null) backs++;
+		while (round.back(40) != null) backs++;
 		check(backs == DigRoundWater.MAX_BACKS - DigRoundWater.LEVEL_STEPS, "a bounded number of steps back in one dig");
+
+		round.tried(wet).add(Direction.NORTH);
+		round.forget();
+		check(round.tried(new BlockPos(0, 40, 0)).equals(java.util.Set.of(Direction.NORTH)), "a heading found wet stays tried for the whole dig");
+		DigRoundWater steep = new DigRoundWater();
+		steep.stepped(new BlockPos(0, 42, 0), Direction.EAST);
+		check(steep.back(40) == null && steep.back(41) != null, "no way back up a two-block step");
 
 		var air = Blocks.AIR.defaultBlockState();
 		var stone = Blocks.STONE.defaultBlockState();

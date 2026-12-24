@@ -344,6 +344,13 @@ public final class ServerDigController implements ServerController {
 	private Pattern heardStep;
 	/** dig.roundWater: this step of a climb is a level one, out from under water. */
 	private boolean levelStep;
+	/** The direction of a tunnel ordered without a place to reach, and whether water turned the dig off it. */
+	private Direction ordered;
+	private boolean offCourse;
+	/** The height of the cut the water came into. */
+	private int floodedAt;
+	/** Breath (300 is full) above which a block on its way into a leak still goes in before the body gets out. */
+	private static final int SEAL_AIR = 200;
 	private String lastTool;
 	private boolean started;
 	/** dig.leaveWater: gets the body out when its eyes go under; null when off or when escape itself digs. */
@@ -513,6 +520,7 @@ public final class ServerDigController implements ServerController {
 			startHealth = lastHealth;
 			// A same-column x/z goal has no bearing; plan() still steers toward any horizontal displacement.
 			if (heading == null) heading = player.getDirection();
+			if (pattern == Pattern.TUNNEL && targetX == null && targetZ == null) ordered = heading;
 			// Already falling when the call starts: the landing is not this call's surprise.
 			if (!player.onGround() && player.fallDistance > 0.0F) plannedFall = player.getHealth();
 			// A 1x1 shaft drops through unseen floors, so a player digs one only with water in hand. Without a bucket it goes
@@ -533,7 +541,7 @@ public final class ServerDigController implements ServerController {
 		if (elapsed >= timeoutMs) return TickResult.timedOut("ACTION_TIMED_OUT", summary(player, "Dig timed out"), progress(player));
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
-		if (waterExit != null && waterExit.handles(player)) return leaveWater(player, nowEpochMs);
+		if (waterExit != null && waterExit.handles(player) && !finishesSeal(player)) return leaveWater(player, nowEpochMs);
 		if (backWalk != null) return walkBack(player, nowEpochMs);
 		TickResult sight = sight(player, nowEpochMs);
 		if (sight != null) return sight;
@@ -607,7 +615,7 @@ public final class ServerDigController implements ServerController {
 	}
 
 	private boolean plugsAndGoesOn() {
-		return digsOnAfterPlug(heardLavaOpenEnabled(), stopWhenSeen, stepShape());
+		return !levelStep && digsOnAfterPlug(heardLavaOpenEnabled(), stopWhenSeen, stepShape());
 	}
 
 	/**
@@ -715,9 +723,21 @@ public final class ServerDigController implements ServerController {
 		backWalk = null;
 	}
 
+	@Override
+	public void resumed(ServerPlayer player) {
+		if (waterExit != null) waterExit.resumed(player);
+		if (backWalk != null) backWalk.resumed(player);
+	}
+
+	/** Eyes just under with a block on its way into the leak: with breath to spare it goes in first, or the leak stays open. */
+	private boolean finishesSeal(ServerPlayer player) {
+		return !waterExit.running() && sealing && phase == Phase.PLACE && player.getAirSupply() > SEAL_AIR;
+	}
+
 	/** dig.leaveWater: out onto dry footing first, then on to the same goal from there. */
 	private TickResult leaveWater(ServerPlayer player, long nowEpochMs) {
 		if (!waterExit.running()) {
+			floodedAt = feet == null ? startY : feet.getY();
 			if (backWalk != null) backWalk.cancel(player);
 			backWalk = null;
 			releaseInput();
@@ -727,12 +747,28 @@ public final class ServerDigController implements ServerController {
 		if (state == DigWaterExit.State.FAILED) return stop(player, "WATER_AHEAD", "The body went under water at " + cell(waterExit.wentUnder())
 				+ " and found no way out (" + waterExit.how() + ")");
 		BlockPos dry = player.blockPosition();
+		// A tunnel has one height, and its goal does not look at it: from another height it would be another tunnel.
+		if (pattern == Pattern.TUNNEL && dry.getY() != floodedAt) return stop(player, "WATER_AHEAD", "The tunnel flooded at " + cell(waterExit.wentUnder())
+				+ "; the body got out at y" + dry.getY() + ", not the tunnel's y" + floodedAt);
 		if (notes.size() < 8) notes.add("got out of water at " + cell(waterExit.wentUnder()) + " and dug on from " + cell(dry));
 		if (active == Pattern.SHAFT) { twoColumn = true; active = Pattern.STAIRS_DOWN; }
-		heading = DigWaterExit.onward(waterExit.wentUnder(), dry, heading, towardTarget(targetX, targetZ, dry));
+		List<Direction> ways = DigWaterExit.ways(waterExit.wentUnder(), dry, heading, towardTarget(targetX, targetZ, dry));
+		heading = ways.stream().filter(way -> !wetStep(player, dry, way)).findFirst().orElse(ways.getFirst());
+		offCourse = true;
 		detourSteps = DETOUR_STEPS;
 		restartHere();
 		return TickResult.running(progress(player));
+	}
+
+	/** Whether the first step that way opens onto water the eye has seen. */
+	private boolean wetStep(ServerPlayer player, BlockPos from, Direction way) {
+		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
+		for (BlockPos cell : stepCells(active, from, way)) for (Direction side : Direction.values()) {
+			BlockPos beside = cell.relative(side);
+			BlockState known = seen.known(beside.getX(), beside.getY(), beside.getZ());
+			if (known != null && known.getFluidState().is(FluidTags.WATER)) return true;
+		}
+		return false;
 	}
 
 	/** Forgets the step in progress: the next plan starts from where the body stands. */
@@ -750,18 +786,21 @@ public final class ServerDigController implements ServerController {
 
 	private TickResult danger(ServerPlayer player) {
 		float health = player.getHealth();
+		boolean gettingOut = waterExit != null && waterExit.running();
 		if (health < lastHealth - 0.01F) {
 			String source = player.getLastDamageSource() == null ? "unknown" : player.getLastDamageSource().getMsgId();
 			// The fall the dig chose to take (a drop into a cave onto seen ground) is the expected damage, not a surprise.
 			if (plannedFall > 0.0F && "fall".equals(source) && lastHealth - health <= plannedFall + 1.0F) {
 				plannedFall = 0.0F;
-			} else {
+			} else if (!gettingOut || !"drown".equals(source)) {
 				return stop(player, "DAMAGE_TAKEN", "Took " + fmt(lastHealth - health) + " damage (" + source + "); health " + fmt(health));
 			}
 		}
 		lastHealth = health;
+		// Stopping now would leave the body under water: mobs are the way out's own to judge, the rest waits for dry ground.
+		if (gettingOut) return null;
 		// Eyes under water: the breath is running out, so the model decides.
-		if (player.isUnderWater() && (waterExit == null || !waterExit.handles(player))) return stop(player, "WATER_AHEAD", "The body is under water at " + cell(player.blockPosition())
+		if (player.isUnderWater() && (heldEnd != null || waterExit == null || !waterExit.handles(player))) return stop(player, "WATER_AHEAD", "The body is under water at " + cell(player.blockPosition())
 				+ " (air " + player.getAirSupply() + "/" + player.getMaxAirSupply() + "); not digging on");
 		if (health <= LOW_HEALTH && !(startHealth <= LOW_HEALTH)) return stop(player, "LOW_HEALTH", "Health " + fmt(health) + " is at or below " + fmt(LOW_HEALTH));
 		if (player.getFoodData().getFoodLevel() <= LOW_FOOD)
@@ -855,6 +894,13 @@ public final class ServerDigController implements ServerController {
 		Direction toward = towardTarget(targetX, targetZ, feet);
 		if ((targetX != null || targetZ != null) && detourSteps <= 0 && turnsAtColumn(active)) heading = stairHeading(toward, heading, lastStepHeading);
 		else if (toward != null && detourSteps <= 0) heading = toward;
+		// A tunnel ordered by direction alone goes back to it once round the water, never over its own cut.
+		if (offCourse && ordered != null && detourSteps <= 0) {
+			boolean behind = heading == ordered.getOpposite();
+			heading = behind ? ordered.getClockWise() : ordered;
+			if (behind) detourSteps = DETOUR_STEPS;
+			offCourse = behind;
+		}
 		if (twoColumn && lastStepHeading != null && detourSteps <= 0 && !crossNext) heading = lastStepHeading.getOpposite();
 		// A detour along a cave keeps the stairs' shape (and their turn-or-drop at the next opening); only the aim waits.
 		Pattern heardShape = heardShape(feet);
@@ -1391,6 +1437,9 @@ public final class ServerDigController implements ServerController {
 			if (!standable(player.level(), step, state)) {
 				String filler = filler(player);
 				Direction face = filler == null || !state.canBeReplaced() || !state.getFluidState().isEmpty() ? null : supportFace(player, step);
+				// A level step's floor goes against the side of the block underfoot.
+				if (levelStep && face == null && filler != null && state.canBeReplaced() && state.getFluidState().isEmpty()
+						&& sturdy(player.level(), feet.below(), player.level().getBlockState(feet.below()))) face = heading;
 				// Open under the step too: build that block first, then the step on top, as a player stacks two.
 				BlockPos under = step.below();
 				BlockState underState = player.level().getBlockState(under);
@@ -2293,8 +2342,8 @@ public final class ServerDigController implements ServerController {
 	private TickResult sealWater(ServerPlayer player, BlockPos opening, BlockPos fluid, String what) {
 		if (!sealFluids) return null;
 		if (round != null && sealsThisStep >= MAX_SEALS_PER_STEP && seals < MAX_SEALS) {
-			afterPlace = what + "; water keeps coming after " + sealsThisStep + " blocks placed into it";
-			return turnFromWater(player);
+			TickResult past = roundWater(player, opening, fluid, what + "; water keeps coming after " + sealsThisStep + " blocks placed into it");
+			if (past != null) return past;
 		}
 		if (sealsThisStep >= MAX_SEALS_PER_STEP || seals >= MAX_SEALS)
 			return stop(player, "WATER_AHEAD", what + "; water keeps coming after " + seals + " blocks placed into it (a lake or aquifer); not going further");
@@ -2350,6 +2399,8 @@ public final class ServerDigController implements ServerController {
 
 	/** dig.roundWater: closes the cell that opened onto a body of water and turns; null when no block goes in. */
 	private TickResult roundWater(ServerPlayer player, BlockPos opening, BlockPos water, String what) {
+		// A shaft has no other heading, and its landing looks at every wall before it goes on.
+		if (active == Pattern.SHAFT) return null;
 		BlockState inOpening = opening == null ? null : player.level().getBlockState(opening);
 		// Not mined yet, or water that stood there before the dig: nothing was opened, so nothing needs a block. A cell that
 		// flooded as it broke is still the one being mined.
@@ -2377,13 +2428,14 @@ public final class ServerDigController implements ServerController {
 
 	/** dig.roundWater: every side here is wet, so back along the last step and round from there; null when it cannot. */
 	private TickResult stepBack(ServerPlayer player) {
-		DigRoundWater.Step step = round == null || !player.onGround() ? null : round.back();
+		DigRoundWater.Step step = round == null || !player.onGround() ? null : round.back(player.blockPosition().getY());
 		if (step == null) return null;
 		releaseInput();
 		heading = step.heading();
 		feet = step.from();
 		triedAt = feet;
 		triedHere.clear();
+		triedHere.addAll(round.tried(feet));
 		lastStepHeading = round.arrivedBy();
 		backAt = lastStepHeading == null ? null : lastStepHeading.getOpposite();
 		blockedAt = heading;
@@ -2408,10 +2460,12 @@ public final class ServerDigController implements ServerController {
 		if (!feet.equals(triedAt)) {
 			triedAt = feet;
 			triedHere.clear();
+			if (round != null) triedHere.addAll(round.tried(feet));
 			backAt = (lastStepHeading != null ? lastStepHeading : heading).getOpposite();
 			blockedAt = heading;
 		}
 		triedHere.add(heading);
+		if (round != null) round.tried(feet).add(heading);
 		// Nothing is dug behind the first step, so straight back is a way round too.
 		if (round != null && lastStepHeading == null) backAt = null;
 		List<Direction> sides = round != null ? DigWaterExit.sides(heading, backAt) : List.of(heading.getClockWise(), heading.getCounterClockWise());
@@ -2421,6 +2475,7 @@ public final class ServerDigController implements ServerController {
 			if (round != null && active == Pattern.STAIRS_UP) round.levelOff();
 			if (notes.size() < 8) notes.add("walled off water and turned " + side.getName() + " at y" + feet.getY());
 			heading = side;
+			offCourse = round != null;
 			detourSteps = DETOUR_STEPS;
 			phase = Phase.START;
 			phaseTicks = 0;

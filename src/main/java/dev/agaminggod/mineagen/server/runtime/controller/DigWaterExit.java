@@ -76,14 +76,30 @@ final class DigWaterExit {
 		child = null;
 	}
 
+	void resumed(ServerPlayer player) {
+		if (child != null) child.resumed(player);
+	}
+
+	/** The headings to dig on in, best first: {@link #onward}, straight away from the water, the other side; never back at it. */
+	static List<Direction> ways(BlockPos wentUnder, BlockPos dry, Direction heading, Direction toward) {
+		Direction first = onward(wentUnder, dry, heading, toward), away = away(wentUnder, dry);
+		return away == null ? List.of(first, first.getClockWise(), first.getCounterClockWise(), first.getOpposite())
+				: java.util.stream.Stream.of(first, away, away.getClockWise(), away.getCounterClockWise()).distinct().toList();
+	}
+
+	private static Direction away(BlockPos wentUnder, BlockPos dry) {
+		int dx = dry.getX() - wentUnder.getX(), dz = dry.getZ() - wentUnder.getZ();
+		if (dx == 0 && dz == 0) return null;
+		return Math.abs(dx) >= Math.abs(dz) ? dx > 0 ? Direction.EAST : Direction.WEST : dz > 0 ? Direction.SOUTH : Direction.NORTH;
+	}
+
 	/**
 	 * The heading to dig on in from {@code dry}: to one side of the way out, so the new cut neither runs back at the water
 	 * nor under the way out; the side nearer the target when there is one. Water left straight up or down keeps the heading.
 	 */
 	static Direction onward(BlockPos wentUnder, BlockPos dry, Direction heading, Direction toward) {
-		int dx = dry.getX() - wentUnder.getX(), dz = dry.getZ() - wentUnder.getZ();
-		if (dx == 0 && dz == 0) return heading;
-		Direction away = Math.abs(dx) >= Math.abs(dz) ? dx > 0 ? Direction.EAST : Direction.WEST : dz > 0 ? Direction.SOUTH : Direction.NORTH;
+		Direction away = away(wentUnder, dry);
+		if (away == null) return heading;
 		if (toward == away) return away;
 		return toward == away.getCounterClockWise() ? toward : away.getClockWise();
 	}
