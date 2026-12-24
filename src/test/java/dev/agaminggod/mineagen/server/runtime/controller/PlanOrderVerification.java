@@ -36,6 +36,11 @@ public final class PlanOrderVerification {
 		check(bed.partner() == Direction.WEST, "a bed's head lies the way it faces");
 		BlockState east = Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.EAST);
 		check(stair.stands(east) && !stair.stands(east.setValue(StairBlock.HALF, Half.TOP)) && !stair.stands(east.setValue(StairBlock.FACING, Direction.WEST)), "a stair without a half is the usual one, turned as drawn");
+		check(stair.top() == Boolean.FALSE && torch.top() == null && door.top() == null, "stairs and slabs take the lower half unless drawn otherwise");
+		List<BuildPlan.Cell> halves = BuildPlan.parse(order("['minecraft:oak_slab[type=top]','minecraft:dirt','minecraft:grass_block','minecraft:stone']", "[['ABCD']]", 0, "[0,0]")).cells;
+		check(halves.get(0).kind().top() == Boolean.TRUE, "an upper slab is clicked high");
+		check(halves.get(1).kind().stands(Blocks.GRASS_BLOCK.defaultBlockState()) && halves.get(2).kind().stands(Blocks.DIRT.defaultBlockState())
+				&& !halves.get(3).kind().stands(Blocks.DIRT.defaultBlockState()), "grass grows on drawn dirt and goes under a wall");
 		check(torch.stands(Blocks.TORCH.defaultBlockState()) && torch.stands(Blocks.WALL_TORCH.defaultBlockState()), "a torch stands on the floor or on a wall");
 
 		check(plan.hash == BuildPlan.parse(order("['minecraft:cobblestone','minecraft:oak_door[facing=north]','minecraft:oak_stairs[facing=east]','minecraft:torch','minecraft:red_bed[facing=west]']",
