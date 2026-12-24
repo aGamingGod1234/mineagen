@@ -55,7 +55,7 @@ async function fakeCodex(root) {
 	await writeFile(executable, `#!/usr/bin/env node
 const fs = require('node:fs');
 const args = process.argv.slice(2);
-// Like codex exec 0.177: a -c key it does not know stops it before any call.
+// Like codex exec 0.177 and the 0.179 app-server: a -c key it does not know stops it before any call.
 if (args.includes('model_supports_reasoning_summaries=true')) process.exit(5);
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => key.startsWith('MINEAGEN_CODEX_RELAY_')));
 fs.writeFileSync(${JSON.stringify(record)}, JSON.stringify({ args, env }));
@@ -216,6 +216,8 @@ test('the judges start codex exec from the CLI alone, whatever app-server settin
 	assert.ok(keyed.args.length > buildCodexArgs(config).length);
 	assert.deepEqual(codexCommandPrefix(keyed.args), []);
 	assert.deepEqual(codexCommandPrefix(['codex.js', ...buildCodexArgs(config)]), ['codex.js']);
+	// Codex 0.179 refuses to start on this key, in the app-server too.
+	assert.ok(!keyed.args.includes('model_supports_reasoning_summaries=true'));
 	assert.ok(!buildCodexExecConfigArgs(config).includes('model_supports_reasoning_summaries=true'));
 	assert.ok(!buildCodexExecConfigArgs(config).includes('app-server'));
 });
