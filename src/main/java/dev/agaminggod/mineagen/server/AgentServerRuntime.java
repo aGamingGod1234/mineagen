@@ -138,6 +138,7 @@ public final class AgentServerRuntime {
 				ServerObservationCollector.clearTagCache());
 		// Whatever hurts a player counts as an active threat until 30 s pass without another hit.
 		dev.agaminggod.mineagen.server.perception.AggressionLedger.register();
+		dev.agaminggod.mineagen.server.runtime.controller.WeakHits.register();
 		dev.agaminggod.mineagen.server.perception.SeenTerrain.register();
 		dev.agaminggod.mineagen.server.perception.RouteMemory.register();
 		dev.agaminggod.mineagen.server.perception.LastBreath.register();
@@ -420,6 +421,7 @@ public final class AgentServerRuntime {
 		// Admission renews/releases leases first. Use-only input must then run before player physics;
 		// combined use/attack still arbitrates in Carpet's player-tick hook, once per server tick.
 		AgentInputRuntime.tick(server);
+		dev.agaminggod.mineagen.server.runtime.input.SpareMates.part(AgentManager.get(server));
 	}
 
 	private static void endTick(MinecraftServer server) {

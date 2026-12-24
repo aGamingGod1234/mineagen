@@ -34,6 +34,7 @@ import dev.agaminggod.mineagen.server.runtime.input.ControlSequence;
 import dev.agaminggod.mineagen.server.runtime.input.SneakSettling;
 import dev.agaminggod.mineagen.server.runtime.controller.ThrowPreview;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerRangedUseController;
+import dev.agaminggod.mineagen.server.runtime.input.DigPause;
 import dev.agaminggod.mineagen.server.runtime.input.InputLease;
 import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
 import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
@@ -116,7 +117,7 @@ public final class ServerActionExecutor {
 			ActionType.FURNACE_TRANSACTION, ActionType.EQUIP_ITEM, ActionType.SELECT_TOOL,
 			ActionType.BLOCK_WITH_SHIELD, ActionType.USE_RANGED, ActionType.RESPAWN,
 			ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL, ActionType.FLEE_FROM
-			, ActionType.INTERACT_BLOCK, ActionType.INTERACT_ENTITY, ActionType.DISMOUNT,
+			, ActionType.FOLLOW_ENTITY, ActionType.GIVE_ITEM, ActionType.INTERACT_BLOCK, ActionType.INTERACT_ENTITY, ActionType.DISMOUNT,
 			ActionType.START_FALL_FLYING, ActionType.MENU_TRANSFER, ActionType.MENU_BUTTON,
 			ActionType.ANVIL_RENAME, ActionType.MENU_CLICK, ActionType.MENU_CLOSE,
 			ActionType.WAKE_UP, ActionType.SET_FLIGHT, ActionType.WRITE_SIGN, ActionType.EDIT_BOOK, ActionType.BEACON_EFFECTS
@@ -854,7 +855,7 @@ public final class ServerActionExecutor {
 			}
 			case DIG_TO -> {
 				JsonObject dig = arguments.deepCopy();
-				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order)));
+				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order).mayTakeLonger()));
 			}
 			case MINE_VEIN -> {
 				BlockPos at = blockPosition(arguments);
@@ -901,6 +902,8 @@ public final class ServerActionExecutor {
 			case FLEE_FROM -> ActiveAction.controller(request, player, new ServerFleeController(
 					resolveCombatTarget(player, string(arguments, "targetId")),
 					number(arguments, "distance"), integer(arguments, "timeoutMs"), GameClock.nowMs()).cornered(roofing(request)));
+			// "Follow me" and "bring me that": one walk to a player who may move, with or without something to hand over.
+			case FOLLOW_ENTITY, GIVE_ITEM -> ActiveAction.controller(request, player, followController(request, player, arguments));
 			case SELECT_ITEM -> ActiveAction.immediate(request, player,
 					() -> selectItem(player, string(arguments, "itemId")));
 			case USE_ITEM -> {
@@ -2219,6 +2222,39 @@ public final class ServerActionExecutor {
         arguments.has("fightThrough") && !bool(arguments,"fightThrough"));
 	}
 
+	private ServerController followController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
+		if (!dev.agaminggod.mineagen.server.Switches.get("players.followGive")) throw new AgentDomainException("UNSUPPORTED_ACTION", "Following and giving are switched off");
+		String named = string(arguments, "targetSelector");
+		ServerPlayer mate = null;
+		for (ServerPlayer one : player.level().getServer().getPlayerList().getPlayers()) {
+			if (one.getUUID().toString().equalsIgnoreCase(named) || one.getGameProfile().name().equalsIgnoreCase(named)) { mate = one; break; }
+		}
+		if (mate == null) throw new AgentDomainException("PLAYER_LEFT", "No player called " + named + " is on the server");
+		if (mate == player) throw new AgentDomainException("TARGET_NOT_FOUND", "That is you");
+		boolean gives = request.type() == ActionType.GIVE_ITEM;
+		return new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController(mate.getUUID(), mate.getGameProfile().name(),
+				gives ? 2.0D : number(arguments, "distance"),
+				gives ? new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController.Gift(string(arguments, "itemId"), arguments.has("count") ? integer(arguments, "count") : 0) : null,
+				integer(arguments, "timeoutMs"), GameClock.nowMs(), new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController.Hands() {
+					@Override public ServerController walk(double x, double y, double z, double tolerance, long timeoutMs) {
+						JsonObject trip = new JsonObject();
+						trip.addProperty("x", x);
+						if (!Double.isNaN(y)) trip.addProperty("y", y);
+						trip.addProperty("z", z);
+						trip.addProperty("tolerance", tolerance);
+						trip.addProperty("build", false);
+						trip.addProperty("timeoutMs", timeoutMs);
+						// No stairs either: the way may lead through the player's own house.
+						return carriesOn(request, trip, false, timeoutMs, order -> travelController(request, player, order).descend(null));
+					}
+
+					@Override public String drop(ServerPlayer body, int slot, int count) {
+						AdvancedInteractionService.Result thrown = advancedInteractions.drop(body, slot, count);
+						return thrown.succeeded() ? null : thrown.reasonCode() + " " + thrown.message();
+					}
+				});
+	}
+
 	private dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController travelController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
 		return new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(
 				number(arguments, "x"), arguments.has("y") ? number(arguments, "y") : Double.NaN, number(arguments, "z"),
@@ -2233,19 +2269,23 @@ public final class ServerActionExecutor {
 				.fightsBeatable(!arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled())
 				.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
 				.keepsKnockbackMargin()
+				.mayTakeLonger()
+				.mayRow()
 				.descend((y, x, z, digTimeoutMs) -> digController(request, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
 						arguments, y, x, z, digTimeoutMs, player.blockPosition().getY())));
 	}
 
-	/** The walk or dig itself, or with body.carryOnTool or body.carryOnMob the same one that deals with those stops and goes on. */
+	/** The walk or dig itself, or with body.carryOnTool, body.carryOnMob or body.loneMob the same one that deals with those stops and goes on. */
 	private ServerController carriesOn(ServerActionRequest request, JsonObject order, boolean dig, long defaultTimeoutMs, java.util.function.Function<JsonObject, ServerController> maker) {
 		boolean tools = dev.agaminggod.mineagen.server.Switches.get("body.carryOnTool");
 		// An explicit fightThrough:false keeps every mob stop, as on a plain walk.
-		boolean mobs = dev.agaminggod.mineagen.server.Switches.get("body.carryOnMob") && !(order.has("fightThrough") && !bool(order, "fightThrough"));
-		if (!tools && !mobs) return maker.apply(order);
+		boolean mayFight = !(order.has("fightThrough") && !bool(order, "fightThrough"));
+		boolean mobs = mayFight && dev.agaminggod.mineagen.server.Switches.get("body.carryOnMob");
+		boolean lone = mayFight && dev.agaminggod.mineagen.server.Switches.get("body.loneMob");
+		if (!tools && !mobs && !lone) return maker.apply(order);
 		long timeoutMs = order.has("timeoutMs") ? integer(order, "timeoutMs") : defaultTimeoutMs;
 		float minHealth = order.has("minHealth") ? (float) number(order, "minHealth") : dev.agaminggod.mineagen.server.perception.ThreatPerception.DIG_LOW_HEALTH;
-		return new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController(order, dig, timeoutMs, minHealth, GameClock.nowMs(), tools, mobs, maker,
+		return new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController(order, dig, timeoutMs, minHealth, GameClock.nowMs(), tools, mobs, lone, maker,
 				new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController.Hands() {
 					public dev.agaminggod.mineagen.server.runtime.controller.ServerRestController.Environment environment() {
 						return restEnvironment(request);
@@ -4257,11 +4297,11 @@ public final class ServerActionExecutor {
 		}
 
 		/**
-		 * Carpet's 5-tick blockHitDelay after a break is vanilla's destroyDelay, which only throttles a held attack key; a
-		 * freshly pressed key starts at once, as every break action presses anew.
+		 * Carpet's 5-tick blockHitDelay after a break is vanilla's destroyDelay. Without body.digPauseKept every break
+		 * action drops it; with it only a block that breaks at the first touch does, as on a client.
 		 */
 		private void clearPostBreakDelay() {
-			((EntityPlayerActionPackAccessor) (Object) OfflineAgentPlayers.actions(player)).mineagen$setBlockHitDelay(0);
+			DigPause.press(player, block);
 		}
 
 		/** A changed plant counts only with this action's removal receipt; the next target is revalidated afterward. */

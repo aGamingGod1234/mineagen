@@ -108,6 +108,8 @@ import dev.agaminggod.mineagen.server.audit.InterventionAuditVerification;
 import dev.agaminggod.mineagen.server.bridge.ObservationWirePipelineVerification;
 import dev.agaminggod.mineagen.server.bridge.RespawnContractTruthVerification;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoptionVerification;
+import dev.agaminggod.mineagen.server.conversation.OrdinaryChatVerification;
+import dev.agaminggod.mineagen.server.conversation.WakeLimitVerification;
 import dev.agaminggod.mineagen.server.perception.FurnaceMemoryVerification;
 import dev.agaminggod.mineagen.server.perception.HearingPerceptionVerification;
 import dev.agaminggod.mineagen.server.perception.PlayerHudInspectionVerification;
@@ -125,6 +127,7 @@ import dev.agaminggod.mineagen.server.runtime.controller.CombatResultContractVer
 import dev.agaminggod.mineagen.server.runtime.controller.DigContinuationVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.DigPlanVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.DigPastWaterVerification;
+import dev.agaminggod.mineagen.server.runtime.controller.WaterPlanVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.DragonPerchSafetyVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.EscapeVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.FightWeaponBreakVerification;
@@ -260,6 +263,8 @@ public final class VerificationMain {
 		passedAssertions += runSuite(GoalInventoryCapacityVerification.class, GoalInventoryCapacityVerification::verify);
 		passedAssertions += runSuite(AgentConversationRouterVerification.class, AgentConversationRouterVerification::verify);
 		passedAssertions += runSuite(ModelTaskAdoptionVerification.class, ModelTaskAdoptionVerification::verify);
+		passedAssertions += runSuite(WakeLimitVerification.class, WakeLimitVerification::verify);
+		passedAssertions += runSuite(OrdinaryChatVerification.class, OrdinaryChatVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ModelTaskRequestHandlerVerification.verify();
 		passedAssertions += runSuite(NativeAgentWhisperTargetsVerification.class, NativeAgentWhisperTargetsVerification::verify);
 		passedAssertions += AgentModelArgumentVerification.verify();
@@ -386,12 +391,17 @@ public final class VerificationMain {
 		passedAssertions += runSuite(ShelterPlanVerification.class, ShelterPlanVerification::verify);
 		passedAssertions += runSuite(RestSpotVerification.class, RestSpotVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.CarryOnRulesVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.input.HeldDigKeyVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.input.DigPauseVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.DigPaceVerification.verify();
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.TunnelPaceVerification.class, dev.agaminggod.mineagen.server.runtime.controller.TunnelPaceVerification::verify);
 		passedAssertions += runSuite(PoolMemoryVerification.class, PoolMemoryVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.PoolRevisitVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.ClearLineVerification.verify();
 		passedAssertions += runSuite(BuildPlanVerification.class, BuildPlanVerification::verify);
 		passedAssertions += runSuite(DigPlanVerification.class, DigPlanVerification::verify);
 		passedAssertions += runSuite(DigPastWaterVerification.class, DigPastWaterVerification::verify);
+		passedAssertions += runSuite(WaterPlanVerification.class, WaterPlanVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification.class, dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.VerticalDescentHeadingVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.MiningToolsVerification.verify();
@@ -400,7 +410,10 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.TravelStopsVerification.class, dev.agaminggod.mineagen.server.runtime.controller.TravelStopsVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelStallWatchVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.WayOnSearchVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LowRoofSwimVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.BoatCourseVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelOvertimeVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.ExtraTimeVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelStallTickVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.HandPassageCallVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.DigSlotVerification.verify();
@@ -553,6 +566,7 @@ public final class VerificationMain {
 				"fight_until",
 				"flee_from",
 				"follow_entity",
+				"give_item",
 				"transfer_container",
 				"craft_inventory",
 				"craft_table",
@@ -692,6 +706,8 @@ public final class VerificationMain {
 		);
 		assertDecodedType("flee_from", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"distance\":16,\"timeoutMs\":10000", ActionType.FLEE_FROM);
 		assertDecodedType("follow_entity", "\"targetSelector\":\"player:ExamplePlayer\",\"distance\":3,\"timeoutMs\":30000", ActionType.FOLLOW_ENTITY);
+		assertDecodedType("give_item", "\"targetSelector\":\"ExamplePlayer\",\"itemId\":\"minecraft:bread\",\"count\":3,\"timeoutMs\":30000", ActionType.GIVE_ITEM);
+		assertDecodedType("give_item", "\"targetSelector\":\"ExamplePlayer\",\"itemId\":\"minecraft:bread\",\"timeoutMs\":30000", ActionType.GIVE_ITEM);
 		assertDecodedType("interact_block", "\"x\":1,\"y\":64,\"z\":-2,\"face\":\"north\",\"hand\":\"main\",\"expectedItemId\":\"minecraft:air\"", ActionType.INTERACT_BLOCK);
 		assertDecodedType("interact_entity", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"hand\":\"off\",\"expectedItemId\":\"minecraft:lead\"", ActionType.INTERACT_ENTITY);
 		assertDecodedType("dismount", "", ActionType.DISMOUNT);

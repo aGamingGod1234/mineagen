@@ -16,8 +16,12 @@ public record ConversationEvent(
 		long sequence,
 		String dimensionId,
 		String sourceName,
-		boolean operator
+		boolean operator,
+		Wake wake
 ) {
+	/** USUAL: the wake rule for its kind of message; WAKE: it wakes the bot; CONTEXT: it waits for the bot's next turn. */
+	public enum Wake { USUAL, WAKE, CONTEXT }
+
 	public static final int MAX_TEXT_CODE_POINTS = 512;
 	public static final int MAX_ID_CODE_POINTS = 128;
 
@@ -26,7 +30,15 @@ public record ConversationEvent(
 		this(agentId, sourceId, recipientId, audience, kind, text, goalRevision, observedAtEpochMs, sequence, dimensionId, "", false);
 	}
 
+	public ConversationEvent(AgentId agentId, String sourceId, String recipientId, ConversationAudience audience,
+			ConversationKind kind, String text, long goalRevision, long observedAtEpochMs, long sequence, String dimensionId,
+			String sourceName, boolean operator) {
+		this(agentId, sourceId, recipientId, audience, kind, text, goalRevision, observedAtEpochMs, sequence, dimensionId,
+				sourceName, operator, Wake.USUAL);
+	}
+
 	public ConversationEvent {
+		Objects.requireNonNull(wake, "wake must not be null");
 		sourceName = boundedIdentifier(sourceName, "sourceName", true);
 		Objects.requireNonNull(agentId, "agentId must not be null");
 		sourceId = boundedIdentifier(sourceId, "sourceId", false);

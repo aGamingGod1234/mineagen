@@ -74,9 +74,13 @@ public final class BridgeEnvelopeCodecVerification {
 		followArguments.addProperty("targetSelector", "player:ExamplePlayer");
 		followArguments.addProperty("distance", 3.0D);
 		followArguments.addProperty("timeoutMs", 5_000L);
-		JsonObject fightPayload = actionPayload("follow-1", ActionType.FOLLOW_ENTITY.wireName(), followArguments);
+		assertEquals(ActionType.FOLLOW_ENTITY, MultiplexedServerBridge.decodeActionRequest(new BridgeEnvelope(
+				2, "server-instance", "00000000-0000-0000-0000-000000000001", "action_command", "message-follow",
+				actionPayload("follow-1", ActionType.FOLLOW_ENTITY.wireName(), followArguments)
+		)).type(), "following a player decodes through the bridge");
+		JsonObject retiredPayload = actionPayload("retired-1", ActionType.BUILD_SEQUENCE.wireName(), new JsonObject());
 		expectFailure(() -> MultiplexedServerBridge.decodeActionRequest(new BridgeEnvelope(
-				2, "server-instance", "00000000-0000-0000-0000-000000000001", "action_command", "message-2", fightPayload
+				2, "server-instance", "00000000-0000-0000-0000-000000000001", "action_command", "message-2", retiredPayload
 		)), "UNSUPPORTED_ARENA_SCRIPT_ACTION");
 		JsonObject aliasPayload = actionPayload("wait-3", ActionType.WAIT.wireName(), waitArguments);
 		aliasPayload.addProperty("commandId", "wait-3");

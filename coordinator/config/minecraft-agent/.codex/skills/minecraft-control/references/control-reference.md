@@ -783,6 +783,30 @@ Ends: RESTED (slept, or waited out the night in the shelter), UNDERGROUND, REST_
 {"tool":"act","arguments":{"actionType":"rest","arguments":{"timeoutMs":600000}}}
 ```
 
+### follow_entity
+
+Walks after a player or bot and stays beside them; run it as `do_step follow` with `target` `{"player":"<name or uuid>"}`, when your do_step lists that verb. It goes by sight, then by where they were last seen, then by the direction on the locator bar. It digs and builds nothing. Cancel it for "stop" or "wait here".
+
+Fields: `targetSelector` (do_step: `player`), `distance` (1-64, do_step default 3), `timeoutMs` (do_step default 600000).
+
+Ends: FOLLOWED (time up, they are in sight), FOLLOW_LOST (time up, out of sight), PLAYER_NOT_SEEN (out of sight and not on the bar: ask where they are), PLAYER_ELSEWHERE (another dimension), PLAYER_LEFT, NO_WAY_TO_PLAYER, or the danger that stopped the walk.
+
+```json
+{"tool":"do_step","arguments":{"verb":"follow","target":{"player":"Steve"},"why":"Steve asked me to come along"}}
+```
+
+### give_item
+
+Walks to a player or bot, throws them the item from two to three blocks and watches that they take it; run it as `do_step give` with `target` `{"player","item","count"}`, when your do_step lists that verb. It gives only what you hold in backpack and hotbar: get the item first.
+
+Fields: `targetSelector` (do_step: `player`), `itemId` (do_step: `item`), `count` optional (left out: all you hold), `timeoutMs` (do_step default 300000).
+
+Ends: GIVEN (they have it), GIVEN_NOT_TAKEN (thrown; says how many they took and where the rest lies), NOT_ENOUGH_HELD (nothing thrown), GIVE_TIMED_OUT, and the ends of follow_entity.
+
+```json
+{"tool":"do_step","arguments":{"verb":"give","target":{"player":"Steve","item":"bread","count":3},"why":"Steve is hungry"}}
+```
+
 ### escape
 
 Gets you out of danger the way a player would and hands back once safe; run it as `do_step escape` with `target` `{}` (it is not an `act` actionType). It stops the running step first, so no cancel is needed.

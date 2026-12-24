@@ -11,7 +11,7 @@ import java.util.Set;
  */
 final class CommandFollower {
 	static final Set<ActionType> MOVES_UNDER_HOLD = Set.copyOf(EnumSet.of(ActionType.MOVE_TO, ActionType.NAVIGATE_TO, ActionType.TRAVEL_TO,
-			ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL, ActionType.FOLLOW_ENTITY, ActionType.CONTROL, ActionType.CONTROL_SEQUENCE,
+			ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL, ActionType.FOLLOW_ENTITY, ActionType.GIVE_ITEM, ActionType.CONTROL, ActionType.CONTROL_SEQUENCE,
 			ActionType.WAIT, ActionType.PICK_UP_ITEM, ActionType.SELECT_ITEM));
 	/** An action that stops on these leaves the body to the model's reflexes instead of standing still until its turn. */
 	static final Set<String> HANDOFF_CODES = Set.of("LOW_HEALTH_BAILOUT", "ON_FIRE", "IN_LAVA", "NAVIGATION_DAMAGED");
@@ -21,6 +21,8 @@ final class CommandFollower {
 	/** Codes that hand off only for these action types: the same code ends ordinary work too (HOSTILE_NEAR ends digging). */
 	static final Map<ActionType, Set<String>> HANDOFF_CODES_BY_TYPE = Map.of(
 			ActionType.TRAVEL_TO, Set.of("TRAVEL_DAMAGED", "HOSTILE_NEAR"),
+			ActionType.FOLLOW_ENTITY, Set.of("TRAVEL_DAMAGED", "HOSTILE_NEAR"),
+			ActionType.GIVE_ITEM, Set.of("TRAVEL_DAMAGED", "HOSTILE_NEAR"),
 			ActionType.ESCAPE, Set.of("HOSTILE_NEAR"),
 			ActionType.FLEE_FROM, Set.of("FLEE_BLOCKED", "FLEE_TIMED_OUT", "TARGET_GONE"),
 			ActionType.BUILD_SHELTER, union(APPROACH_FAILURES, Set.of("SHELTER_TIMEOUT", "SHELTER_BLOCKED", "SNEAK_SHELTER_BLOCKED",

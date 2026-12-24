@@ -15,6 +15,7 @@
 //              none  the same without armour.
 //              chest  the same with only an iron chestplate (what the iron-trip armour habit makes first).
 //              stone  what real games met their deaths with: a stone sword, a shield, 16 cobblestone, no armour, no food.
+//              bag  the stone kit as a fight at the mine finds it: a stone pickaxe in hand and the sword deeper in the bag.
 // Stand-ins (STANDINS): fight  the model's call: fight_target on the mob (pursue, shield, flee at 6, 15 s) until it dies,
 //                              the body dies or the window ends; nothing else.
 //                       idle   no model call at all: the default reflexes alone, as between turns or while it thinks.
@@ -31,7 +32,7 @@
 // firings: every reflex firing the server's danger log ended inside the fight, the one a death cut short included (the
 // once-a-second observation never carries that one: a dead body sends none). hits: the melee and other hits taken,
 // how many the shield blocked, and the damage the unblocked ones did, from the same log.
-// Env: ARENA_JAR, MOBS (default all ten), PLACES (open,tight,ledge), KITS (iron,chest,none,stone), STANDINS (fight,idle,walk,flee),
+// Env: ARENA_JAR, MOBS (default all ten), PLACES (open,tight,ledge), KITS (iron,chest,none,stone,bag), STANDINS (fight,idle,walk,flee),
 // REPEATS (default 1), DIST (default 8), WINDOW_S (default 40), GROUP, START_HEALTH (default 20). Launch under slot.sh live with
 // ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME set.
 import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
@@ -83,7 +84,7 @@ const REPEATS = Number(process.env.REPEATS ?? 1), DIST = Number(process.env.DIST
 for (const m of MOB_LIST) if (!MOBS[m]) { console.error(`unknown mob ${m}`); process.exit(2); }
 if (BEHIND && !MOBS[BEHIND]) { console.error(`unknown BEHIND mob ${BEHIND}`); process.exit(2); }
 for (const p of PLACES) if (!['open', 'tight', 'ledge', 'bridge'].includes(p)) { console.error(`unknown place ${p}`); process.exit(2); }
-for (const k of KITS) if (!['iron', 'chest', 'none', 'stone'].includes(k)) { console.error(`unknown kit ${k}`); process.exit(2); }
+for (const k of KITS) if (!['iron', 'chest', 'none', 'stone', 'bag'].includes(k)) { console.error(`unknown kit ${k}`); process.exit(2); }
 for (const t of STANDINS) if (!['fight', 'idle', 'walk', 'flee'].includes(t)) { console.error(`unknown stand-in ${t}`); process.exit(2); }
 const planned = MOB_LIST.length * PLACES.length * KITS.length * STANDINS.length * REPEATS;
 
@@ -157,7 +158,8 @@ function fightLog(rows, t0Ms) {
 	return { firings, hits };
 }
 
-const weapon = name => name === 'stone' ? 'stone_sword' : 'iron_sword';
+const POOR = new Set(['stone', 'bag']);
+const weapon = name => name === 'stone' ? 'stone_sword' : name === 'bag' ? 'stone_pickaxe' : 'iron_sword';
 // The far end of each place a walk heads for, and its start: the walk stand-in goes there and back past the mobs.
 const WALK_END = { open: X0 + 20, tight: X0 + 20, ledge: X0 + 20, bridge: X0 + 20 };
 
@@ -165,8 +167,9 @@ async function kit(name) {
 	await s.command('clear Probe'); await s.command('effect clear Probe');
 	await s.command('effect give Probe minecraft:instant_health 1 4 true'); await s.command('effect give Probe minecraft:saturation 1 20 true');
 	await s.command(`item replace entity Probe hotbar.0 with minecraft:${weapon(name)}`);
-	await s.command(`item replace entity Probe hotbar.1 with minecraft:cobblestone ${name === 'stone' ? 16 : 64}`);
-	if (name !== 'stone') await s.command('item replace entity Probe hotbar.2 with minecraft:cooked_beef 8');
+	await s.command(`item replace entity Probe hotbar.1 with minecraft:cobblestone ${POOR.has(name) ? 16 : 64}`);
+	if (name === 'bag') await s.command('item replace entity Probe inventory.5 with minecraft:stone_sword');
+	if (!POOR.has(name)) await s.command('item replace entity Probe hotbar.2 with minecraft:cooked_beef 8');
 	await s.command('item replace entity Probe weapon.offhand with minecraft:shield');
 	// Worn armour is set slot by slot, so a kit after the iron one never keeps its other pieces.
 	for (const slot of ['head', 'chest', 'legs', 'feet']) await s.command(`item replace entity Probe armor.${slot} with minecraft:air`);

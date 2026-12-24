@@ -26,6 +26,7 @@ public record GoalSubmission(
 
 	public enum Operation {
 		START,
-		QUEUE
+		QUEUE,
+		REPLACE
 	}
 }

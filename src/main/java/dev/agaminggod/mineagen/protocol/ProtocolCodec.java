@@ -168,6 +168,7 @@ public final class ProtocolCodec {
 			case FIGHT_UNTIL -> validateFightUntil(arguments);
 			case FLEE_FROM -> validateFleeFrom(arguments);
 			case FOLLOW_ENTITY -> validateRangedTargetAction(arguments);
+			case GIVE_ITEM -> validateGiveItem(arguments);
 			case TRANSFER_CONTAINER -> validateTransferContainer(arguments);
 			case CRAFT_INVENTORY -> validateCraftInventory(arguments);
 			case CRAFT_TABLE -> validateCraftTable(arguments);
@@ -436,6 +437,17 @@ public final class ProtocolCodec {
 	private static void validateFleeFrom(JsonObject command) throws ProtocolException {
 		requireUuid(command, FIELD_TARGET_ID);
 		requireFiniteRange(command, FIELD_DISTANCE, 1.0D, 64.0D);
+		requireDuration(command, FIELD_TIMEOUT_MS);
+	}
+
+	/** count is optional: without it everything held of the item is given. */
+	private static void validateGiveItem(JsonObject command) throws ProtocolException {
+		requireBoundedText(command, FIELD_TARGET_SELECTOR, ProtocolConstants.MAX_TARGET_SELECTOR_LENGTH, false);
+		requireIdentifier(command, FIELD_ITEM_ID);
+		if (present(command, FIELD_COUNT)) {
+			long count = requireIntegralLong(command, FIELD_COUNT);
+			if (count < 1L || count > 2304L) throw invalidField("Field 'count' must be between 1 and 2304");
+		}
 		requireDuration(command, FIELD_TIMEOUT_MS);
 	}
 
@@ -948,6 +960,7 @@ public final class ProtocolCodec {
 		));
 		fields.put(ActionType.FLEE_FROM, List.of(FIELD_TARGET_ID, FIELD_DISTANCE, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.FOLLOW_ENTITY, List.of(FIELD_TARGET_SELECTOR, FIELD_DISTANCE, FIELD_TIMEOUT_MS));
+		fields.put(ActionType.GIVE_ITEM, List.of(FIELD_TARGET_SELECTOR, FIELD_ITEM_ID, FIELD_COUNT, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.TRANSFER_CONTAINER, List.of(
 				FIELD_X, FIELD_Y, FIELD_Z, FIELD_SOURCE_KIND, FIELD_SOURCE_SLOT,
 				FIELD_DESTINATION_KIND, FIELD_DESTINATION_SLOT, FIELD_COUNT, FIELD_EXPECTED_ITEM_ID, FIELD_TIMEOUT_MS
