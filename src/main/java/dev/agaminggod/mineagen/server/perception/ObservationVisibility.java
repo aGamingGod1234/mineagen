@@ -267,6 +267,7 @@ public final class ObservationVisibility {
 			if (dot > 0.0D && dot * dot >= MINIMUM_VIEW_DOT_SQUARED * dSqCenter
 					&& seesPoint(level, context, eye, cell, new Vec3(cx, cy, cz), blockers)) return true;
 		}
+		blockers.noteCover(level, context, eye, cell);
 		// A nearby opening can be in view at its lower interior while its centre is above the view cone.
 		for (double dy : CELL_SAMPLE_HEIGHTS) {
 			double sy = py + dy;
@@ -371,7 +372,7 @@ public final class ObservationVisibility {
 	}
 
 	/**
-	 * Full blocks that already stopped a ray during one {@link #seesCell} or {@link Frame#hasLineOfSight} call. A later ray
+	 * Full blocks that already stopped a ray, or cover the cell, during one {@link #seesCell} or {@link Frame#hasLineOfSight} call. A later ray
 	 * through the inside of one (a {@link #MARGIN} clear of its faces) would fail too, since the trace visits every cell
 	 * the ray crosses; a cell ray is skipped only when it ends inside the target's own cell.
 	 * <p>Not kept: a block the eye is in or touches. Not skipped: rays under about 1e-3 blocks (vanilla misses very short
@@ -399,6 +400,22 @@ public final class ObservationVisibility {
 			cells[size++] = x;
 			cells[size++] = y;
 			cells[size++] = z;
+		}
+
+		/**
+		 * The full blocks on this cell's sides toward the eye: a buried cell is settled without a ray. Only from the
+		 * cell's own chunk, the one the caller knows can be read.
+		 */
+		void noteCover(BlockGetter level, CollisionContext context, Vec3 eye, BlockPos cell) {
+			int x = cell.getX(), y = cell.getY(), z = cell.getZ();
+			if (eye.y < y) note(level, context, eye, cell, cell.below());
+			else if (eye.y > y + 1.0D) note(level, context, eye, cell, cell.above());
+			if (eye.x < x) {
+				if ((x & 15) != 0) note(level, context, eye, cell, cell.west());
+			} else if (eye.x > x + 1.0D && (x & 15) != 15) note(level, context, eye, cell, cell.east());
+			if (eye.z < z) {
+				if ((z & 15) != 0) note(level, context, eye, cell, cell.north());
+			} else if (eye.z > z + 1.0D && (z & 15) != 15) note(level, context, eye, cell, cell.south());
 		}
 
 		private static boolean near(double eye, int low) {

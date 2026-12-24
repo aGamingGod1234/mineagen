@@ -135,9 +135,8 @@ public final class SeenTerrain {
 		}
 
 		private static int hash(long key) {
-			long h = key ^ (key >>> 32);
-			h ^= h >>> 16;
-			return (int) (h * 0x9E3779B9L);
+			// The upper half of the product: every bit of x, y and z reaches it, so neighbouring cells spread out.
+			return (int) ((key * 0x9E3779B97F4A7C15L) >>> 32);
 		}
 
 		private long entryTick(int m) {
