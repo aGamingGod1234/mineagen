@@ -1135,7 +1135,10 @@ public final class AgentControlScreen extends Screen {
 			// Fade the last rows so the chevron never sits on text.
 			graphics.fillGradient(current.view().left(), current.view().bottom() - 18, current.view().right(), current.view().bottom(),
 					ConsoleDraw.withAlpha(PANEL, 0F), PANEL);
-			ConsoleDraw.icon(graphics, ConsoleDraw.Icon.CHEVRON_DOWN, BoardLiveView.moreCueCentre(current.live(), current.idle()) - 6,
+			// The state drawn now, not the one at build: a rebuild waits while the task box is in use.
+			AgentControlAgent agent = selectedAgent();
+			boolean oneColumn = agent == null || BoardLiveView.idle(frame(agent));
+			ConsoleDraw.icon(graphics, ConsoleDraw.Icon.CHEVRON_DOWN, BoardLiveView.moreCueCentre(current.live(), oneColumn) - 6,
 					current.view().bottom() - 8, ConsoleTheme.SUBTLE);
 		}
 	}
