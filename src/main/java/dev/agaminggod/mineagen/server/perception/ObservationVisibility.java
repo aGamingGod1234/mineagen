@@ -302,6 +302,7 @@ public final class ObservationVisibility {
 		// A ray through a full block already in the way stops there. Only for a point inside the target's own cell: a shape
 		// reaching out of it (a piston rod) can meet the target first.
 		if (insideCell(target, position) && blockers.crosses(eye, target)) return false;
+		if (!hasLoadedSightPath(level, eye, target)) return false;
 		CellSightClip clip = new CellSightClip(eye, target, context, position);
 		BlockHitResult hit = level.clip(clip);
 		if (hit.getType() != HitResult.Type.MISS && !hit.getBlockPos().equals(position)) {
@@ -442,6 +443,11 @@ public final class ObservationVisibility {
 			if (!Fluids.LAVA.isSame(fluid.getType()) || fluid.getShape(getter, cell).clip(from, to, cell) == null) return null;
 			return Boolean.TRUE;
 		}, getter -> Boolean.FALSE);
+	}
+
+	/** Every ray of a cell is asked, not only the one to its centre: near a chunk corner they cross different chunks. */
+	static boolean hasLoadedSightPath(BlockGetter level, Vec3 origin, Vec3 target) {
+		return !(level instanceof ServerLevel server) || hasLoadedSightPath(server, origin, target.x, target.y, target.z);
 	}
 
 	private static boolean hasLoadedSightPath(ServerLevel level, Vec3 origin, double tx, double ty, double tz) {

@@ -89,8 +89,9 @@ public final class DeathSiteSight {
 		return level.getBlockState(below).isFaceSturdy(level, below, Direction.UP);
 	}
 
-	/** The first block the straight look at the cell meets, as its registry id; null when the look meets none. */
+	/** The first block the straight look at the cell meets, as its registry id; null when it meets none or cannot be followed yet. */
 	private static String cover(ServerLevel level, CollisionContext context, Vec3 eye, Vec3 center, BlockPos cell) {
+		if (!ObservationVisibility.hasLoadedSightPath(level, eye, center)) return null;
 		BlockHitResult hit = level.clip(EntityHitboxSight.visualClip(eye, center, context));
 		if (hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(cell)) return null;
 		return BuiltInRegistries.BLOCK.getKey(level.getBlockState(hit.getBlockPos()).getBlock()).toString();

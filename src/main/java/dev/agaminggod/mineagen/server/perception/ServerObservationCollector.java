@@ -1516,7 +1516,7 @@ public final class ServerObservationCollector {
 		Sighted computed = sightedNow(agentId, level, agent, center, visibility, raw, rays, FarSight.Request.passive());
 		PerceptionTiming.record("sighted", started);
 		synchronized (sightedSamples) {
-			sightedSamples.put(agentId, new SightedMemo(dimension, gameTime, computed.sample(), pose, computed.far().complete() && !rays.pending()));
+			sightedSamples.put(agentId, new SightedMemo(dimension, gameTime, computed.sample(), pose, computed.far().complete() && !rays.pending() && !raw.pending()));
 		}
 		return computed.sample();
 	}

@@ -32,6 +32,8 @@ import net.minecraft.world.phys.shapes.CollisionContext;
  */
 public final class UnfinishedGroundVerification {
 	private static final BlockPos STONE = new BlockPos(20, 65, 0);
+	/** From x 12.2, z 12.5 the straight line to {@link #CORNER} runs past {@link #COVER} in chunk 0,1; only the line to its far edge crosses chunk 1,0. */
+	private static final BlockPos CORNER = new BlockPos(19, 65, 19), COVER = new BlockPos(15, 65, 16);
 
 	private UnfinishedGroundVerification() {
 	}
@@ -80,16 +82,30 @@ public final class UnfinishedGroundVerification {
 		Vec3 eye = player.getEyePosition();
 		Vec3 point = Vec3.atCenterOf(STONE);
 		FarSight.SightCache cache = new FarSight.SightCache();
-		assertEquals(null, far(level, eye, cache, 32).lineEnd(point), "far sight stops at the unfinished ground");
+		FarSight.Sight cut = far(level, eye, cache, 32);
+		assertEquals(null, cut.lineEnd(point), "far sight stops at the unfinished ground");
+		assertTrue(cut.pending, "and its rows are not kept");
 		assertEquals(null, far(level, eye, cache, 32).lineEnd(point), "and keeps stopping while it is unfinished");
 
 		// Nothing in the world changed and the bot did not move: only the ground became ready.
 		level.pendingFromChunkX = Integer.MAX_VALUE;
 		assertTrue(ObservationVisibility.canSeeBlock(level, player, STONE), "the finished ground is seen");
 		assertFalse(sightRays(level, player).pending(), "sight lines over finished ground may be kept");
-		assertEquals(STONE, far(level, eye, cache, 32).lineEnd(point), "far sight draws the line again once the ground is ready");
+		FarSight.Sight whole = far(level, eye, cache, 32);
+		assertEquals(STONE, whole.lineEnd(point), "far sight draws the line again once the ground is ready");
+		assertFalse(whole.pending, "rows over finished ground may be kept");
 		assertEquals(STONE, far(level, eye, cache, 0).lineEnd(point), "and keeps that line without drawing it twice");
-		return 13;
+
+		set(player, "position", new Vec3(12.2D, 64.0D, 12.5D));
+		set(player, "blockPosition", new BlockPos(12, 64, 12));
+		set(player, "yRot", -45.0F);
+		player.yRotO = player.yHeadRot = player.yHeadRotO = -45.0F;
+		level.pendingFromChunkX = 1;
+		level.pendingChunkZ = 0;
+		assertFalse(ObservationVisibility.frame(level, player).seesCell(CORNER), "a line to the edge of a block stops at unfinished ground its centre line misses");
+		level.pendingFromChunkX = Integer.MAX_VALUE;
+		assertTrue(ObservationVisibility.frame(level, player).seesCell(CORNER), "and sees the block by that edge once the ground is ready");
+		return 17;
 	}
 
 	private static FarSight.Sight far(ServerLevel level, Vec3 eye, FarSight.SightCache cache, int clips) {
@@ -123,6 +139,9 @@ public final class UnfinishedGroundVerification {
 		GroundChunks chunks;
 		boolean ticketed;
 		int pendingFromChunkX;
+		/** Only this row of chunks is unfinished; null for all. */
+		Integer pendingChunkZ;
+		boolean unfinished(int x, int z) { return x >= pendingFromChunkX && (pendingChunkZ == null || pendingChunkZ == z); }
 		private GroundLevel() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
 		@Override public ServerChunkCache getChunkSource() { return chunks; }
 		@Override public boolean hasChunk(int x, int z) { return ticketed; }
@@ -133,8 +152,8 @@ public final class UnfinishedGroundVerification {
 		@Override public int getMaxY() { return 319; }
 		@Override public BlockEntity getBlockEntity(BlockPos position) { return null; }
 		@Override public BlockState getBlockState(BlockPos position) {
-			if (position.getX() >> 4 >= pendingFromChunkX) throw new AssertionError("a look waited for unfinished ground at " + position);
-			return position.equals(STONE) ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
+			if (unfinished(position.getX() >> 4, position.getZ() >> 4)) throw new AssertionError("a look waited for unfinished ground at " + position);
+			return position.equals(STONE) || position.equals(CORNER) || position.equals(COVER) ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
 		}
 		@Override public FluidState getFluidState(BlockPos position) { return getBlockState(position).getFluidState(); }
 	}
@@ -143,7 +162,7 @@ public final class UnfinishedGroundVerification {
 		GroundLevel level;
 		LevelChunk resident;
 		private GroundChunks() { super(); }
-		@Override public LevelChunk getChunkNow(int x, int z) { return x >= level.pendingFromChunkX ? null : resident; }
+		@Override public LevelChunk getChunkNow(int x, int z) { return level.unfinished(x, z) ? null : resident; }
 		@Override public ChunkAccess getChunk(int x, int z, ChunkStatus status, boolean create) {
 			throw new AssertionError("a look must not wait for a chunk");
 		}

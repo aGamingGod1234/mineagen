@@ -738,6 +738,8 @@ public final class FarSight {
 		/** Sight lines held back for a section that runs last (veins), so the sections before it cannot spend them. */
 		private int reserved;
 		int clips;
+		/** A line stopped at ground still being made: these rows are only good for one look. */
+		boolean pending;
 		int lavaNeed = CastLava.FRAME_CELLS;
 
 		Sight(ServerLevel level, Vec3 eye, Vec3 view, double range, CollisionContext context, SightCache cache, int budget) {
@@ -821,6 +823,7 @@ public final class FarSight {
 				byte v = loadedChunks.get(ck);
 				if (v != 0) return v == 2;
 				boolean loaded = ReadyChunks.ready(level, position);
+				if (!loaded) pending |= ReadyChunks.pending(level, position);
 				loadedChunks.put(ck, loaded ? (byte) 2 : (byte) 1);
 				return loaded;
 			});
@@ -1106,7 +1109,7 @@ public final class FarSight {
 		rows.removeIf(row -> row.distance() > range);
 		PerceptionTiming.count("far_sight_candidates", candidates);
 		PerceptionTiming.count("far_sight_sight_lines", sight.clips);
-		return new Result(rows, seenOre, standingIn, sight.clips, candidates, complete && sight.clips < request.clips(), range);
+		return new Result(rows, seenOre, standingIn, sight.clips, candidates, complete && !sight.pending && sight.clips < request.clips(), range);
 	}
 
 	/** {@code Math.sqrt(eye.distanceToSqr(Vec3.atCenterOf(BlockPos.of(position))))} with the same arithmetic and no objects. */
