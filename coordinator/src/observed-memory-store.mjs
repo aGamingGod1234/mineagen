@@ -6,6 +6,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { copyFile, mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { basename, resolve, join } from 'node:path';
 import { fileTurn } from './file-turns.mjs';
+import { SeenSave } from './seen-save.mjs';
 import { advanceTravel, contradictSightings, contradictSurface, createSearch, recordPlacement, finishTravel, footings, observeSearch, recordLook, recordSightings, restoreSearch, seenWith, serializeSearch, startTravel } from './search-coverage.mjs';
 
 export const CELL_SIZE = 8;
@@ -238,12 +239,12 @@ function bucketFill({ actionType, args, state, reasonCode, message }, scope) {
 /** Retains only observations and action failures, partitioned by world, dimension and height. */
 export class ObservedMemoryStore {
 	#agents = new Map(); #loads = new Map(); #loaded = new Set(); #epochs = new Map(); #lifecycles = new Map(); #disk; #maximumCells; #maximumBlocks; #maximumScopes; #staleAfterTicks; #blockedForTicks;
-	constructor({ directory = null, onDamaged = null, maximumCells = 256, maximumBlocks = 1024, maximumScopes = 16, staleAfterTicks = 1200, blockedForTicks = 200 } = {}) {
+	constructor({ directory = null, onDamaged = null, maximumCells = 256, maximumBlocks = 1024, maximumScopes = 16, staleAfterTicks = 1200, blockedForTicks = 200, changesBytes = undefined } = {}) {
 		for (const value of [maximumCells, maximumBlocks, maximumScopes, staleAfterTicks, blockedForTicks]) {
 			if (!Number.isSafeInteger(value) || value < 1) throw new TypeError('memory bounds must be positive integers');
 		}
 		if (maximumCells > 2048 || maximumBlocks > 2048 || maximumScopes > 32) throw new TypeError('memory capacity exceeds the durable record budget');
-		this.#disk = new AtomicAgentStore({ directory, namespace: 'observed', onDamaged });
+		this.#disk = new SeenSave({ directory, onDamaged, changesBytes });
 		this.#maximumCells = maximumCells; this.#maximumBlocks = maximumBlocks; this.#maximumScopes = maximumScopes;
 		this.#staleAfterTicks = staleAfterTicks; this.#blockedForTicks = blockedForTicks;
 	}
@@ -293,9 +294,8 @@ export class ObservedMemoryStore {
 		if ((this.#epochs.get(agentId) ?? 0) !== epoch) return;
 		const agent = this.#agents.get(agentId);
 		// Drops may move or despawn while offline, so only durable block sightings are restored.
-		const tags = tagTable();
-		const scopes = agent ? [...agent.scopes.values()].filter((scope) => !scope.worldId.startsWith('session:') && scope.dimension !== UNKNOWN_DIMENSION).map(({ items: _transientDrops, rayDisproofs: _sessionDisproofs, sampleWallMs: _sessionWall, ...scope }) => ({ ...scope, cells: [...scope.cells.values()], blocks: [...scope.blocks.values()].map(tags.pack), search: serializeSearch(scope.search) })) : [];
-		return this.#disk.write(agentId, { version: 1, tagSets: tags.sets, scopes });
+		const scopes = agent ? [...agent.scopes.values()].filter((scope) => !scope.worldId.startsWith('session:') && scope.dimension !== UNKNOWN_DIMENSION).map(({ items: _transientDrops, rayDisproofs: _sessionDisproofs, sampleWallMs: _sessionWall, ...scope }) => ({ ...scope, cells: [...scope.cells.values()], blocks: [...scope.blocks.values()], search: serializeSearch(scope.search) })) : [];
+		return this.#disk.write(agentId, scopes, tagTable);
 	}
 	ingest(agentId, observation, { snapshot = true, admitted = false } = {}) {
 		const worldId = observationWorldId(observation), dimension = observationDimension(observation);
@@ -587,7 +587,7 @@ export class ObservedMemoryStore {
 	}
 	clear(agentId) {
 		for (const id of agentId === undefined ? new Set([...this.#agents.keys(), ...this.#loads.keys(), ...this.#loaded]) : [agentId]) {
-			this.#agents.delete(id); this.#loaded.delete(id); this.#loads.delete(id); this.#lifecycles.delete(id);
+			this.#agents.delete(id); this.#loaded.delete(id); this.#loads.delete(id); this.#lifecycles.delete(id); this.#disk.forget(id);
 			this.#epochs.set(id, (this.#epochs.get(id) ?? 0) + 1);
 		}
 	}

@@ -40,6 +40,10 @@ export async function healthyWorld(directory) {
 	seen.ingest(AGENT, { observedAtEpochMs: 1000, worldTick: 100, position: { x: 3, y: 64, z: 5 }, world: { worldId: WORLD, dimension: DIMENSION, gameTime: 100 },
 		blocks: [{ x: 5, y: 63, z: 5, blockId: 'minecraft:iron_ore' }] });
 	await seen.flush(AGENT);
+	// The second save goes to the file of changes.
+	seen.ingest(AGENT, { observedAtEpochMs: 2000, worldTick: 101, position: { x: 3, y: 64, z: 5 }, world: { worldId: WORLD, dimension: DIMENSION, gameTime: 101 },
+		blocks: [{ x: 6, y: 63, z: 5, blockId: 'minecraft:gold_ore' }] });
+	await seen.flush(AGENT);
 	for (let n = 1; n <= 4; n++) await inbox.append(SESSION, message(n), n === 4 ? WAKE : null);
 }
 
@@ -58,7 +62,7 @@ async function remembered({ notebook, tasks, seen, inbox }) {
 }
 
 /** What each kind of file may take with it when it is damaged. */
-const OWN = { notebook: ['notes', 'actions', 'finished'], 'notebook-log': ['actions', 'finished'], 'seen-blocks': ['blocks'], 'mailbox-page': ['messages'] };
+const OWN = { notebook: ['notes', 'actions', 'finished'], 'notebook-log': ['actions', 'finished'], 'seen-blocks': ['blocks'], 'seen-changes': ['blocks'], 'mailbox-page': ['messages'] };
 
 export async function repairCase(healthy, before, { damaged, stop, armedAt }) {
 	const directory = await mkdtemp(join(tmpdir(), 'rough-disk-')), reports = [], row = { files: damaged.map(({ file, damage }) => `${file.kind} ${damage}`), stop, armedAt, hits: 0, wrong: [] };
@@ -106,7 +110,7 @@ export async function repairCase(healthy, before, { damaged, stop, armedAt }) {
 			const lines = damaged.some(({ file, damage }) => file.kind === 'notebook' || (file.kind === 'notebook-log' && !['flip', 'value'].includes(damage))) ? Infinity : 1;
 			if (missing.length > (!own ? 0 : part === 'messages' ? damaged.filter(({ file }) => file.kind === 'mailbox-page').length : ['actions', 'finished'].includes(part) ? lines : Infinity)) row.wrong.push(`lost ${part}: ${missing}`);
 			// A deleted file and a log that ends early look like an ordinary start and an ordinary crash; one changed value can still read as a good one.
-			const silent = damaged.some(({ file, damage }) => ['deleted', 'flip', 'value'].includes(damage) || (file.kind === 'notebook-log' && ['empty', 'cut'].includes(damage)));
+			const silent = damaged.some(({ file, damage }) => ['deleted', 'flip', 'value'].includes(damage) || (['notebook-log', 'seen-changes'].includes(file.kind) && ['empty', 'cut'].includes(damage)));
 			if (own && missing.length > 0 && reports.length === 0 && !silent) row.wrong.push(`lost ${part} without a report`);
 			// A log line whose checksum fits a changed number (no disk does that) can keep an action's older record beside the newer.
 			const forged = damaged.some(({ file, damage }) => file.kind === 'notebook-log' && damage === 'value') && ['actions', 'finished'].includes(part);
