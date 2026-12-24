@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, comparePlaces, drawPlaces, groundOf, judgeSide, mcnemar, minutesOf, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -220,8 +220,15 @@ test('a side is not kept when over a third of the shared orders were not the sam
 	assert.ok(sideLines('x', { ...judged(14), byType: { main: {}, side: {} } }).some(line => /14 of the 40 orders both finished .* could not be judged/.test(line)));
 });
 
+test('servers lost at the first try count by world, whatever a replay brought home', () => {
+	assert.equal(lostServers(['w1'], []), null);
+	assert.equal(lostServers(['w1', 'w2'], ['w1', 'w2', 'w3', 'w4']), null);
+	assert.match(lostServers([], ['w1', 'w2', 'w3', 'w4', 'w5', 'w6']), /clearly more servers/);
+	assert.equal(comparePlaces([], new Map(), new Map()).invalid, 'no place left to judge');
+});
+
 test('an order rule may not make an order easier to finish', () => {
-	for (const set of [{ tolerance: 30 }, { maxBlocks: 16 }, { stopWhenSeen: null }, { x: 1 }]) assert.match(orderRuleProblem([{ type: 'dig_to', when: {}, set }]), /may not change/);
+	for (const set of [{ tolerance: 30 }, { maxBlocks: 16 }, { stopWhenSeen: null }, { timeoutMs: 900000 }, { x: 1 }]) assert.match(orderRuleProblem([{ type: 'dig_to', when: {}, set }]), /may not change/);
 	assert.equal(orderRuleProblem([{ type: 'dig_to', when: { discard: ['minecraft:dirt'] }, set: { sealFluids: true } }]), null);
 	assert.deepEqual(sideOrder([{ type: 'dig_to', when: { discard: ['minecraft:dirt'] }, set: { sealFluids: true } }], 'dig_to', { discard: ['minecraft:dirt'] }), { discard: ['minecraft:dirt'], sealFluids: true });
 });
@@ -237,9 +244,9 @@ test('a climb that came out on open ground has nothing left to climb; one that e
 });
 
 test('a side rule changes the settings of the orders it names, never where they aim', () => {
-	const rules = [{ type: 'travel_to', when: { build: false }, set: { build: true, timeoutMs: null } }, { type: 'travel_to', when: { build: true }, set: { fightThrough: true } }];
+	const rules = [{ type: 'travel_to', when: { build: false }, set: { build: true, thinkMs: null } }, { type: 'travel_to', when: { build: true }, set: { fightThrough: true } }];
 	assert.equal(orderRuleProblem(rules), null);
-	assert.deepEqual(sideOrder(rules, 'travel_to', { x: 1, build: false, timeoutMs: 5 }), { x: 1, build: true });
+	assert.deepEqual(sideOrder(rules, 'travel_to', { x: 1, build: false, thinkMs: 5 }), { x: 1, build: true });
 	assert.deepEqual(sideOrder(rules, 'dig_to', { x: 1, build: false }), { x: 1, build: false });
 	assert.deepEqual(sideOrder(undefined, 'dig_to', { x: 1 }), { x: 1 });
 	assert.deepEqual(sideOrder([{ type: 'dig_to', when: { stopWhenSeen: null }, set: { maxBlocks: 64 } }], 'dig_to', { y: 3 }), { y: 3, maxBlocks: 64 });

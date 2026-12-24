@@ -26,8 +26,9 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BUNDLE_PATHS } from './lib/boat-pool.mjs';
-import { judgeSide, orderRuleProblem, ordersByType, seatPlan, sideLines, withoutTurnedBack } from './lib/random-places.mjs';
+import { judgeSide, lostServers, orderRuleProblem, ordersByType, seatPlan, sideLines, withoutTurnedBack } from './lib/random-places.mjs';
 import { mergeSwitchRecords } from './lib/switch-record.mjs';
+import { SWITCHES as HERE } from '../../coordinator/src/switches.mjs';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..'), argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const at = argv.indexOf(name); return at < 0 ? fallback : argv[at + 1]; };
@@ -71,6 +72,8 @@ async function builtJar(commit, to) {
 	const found = (await readdir(to, { recursive: true })).find(name => /(^|\/)mineagen-(?!voice)[^/]*\.jar$/.test(name));
 	return found ? path.join(to, found) : fail(`CI's build of ${commit} holds no jar`);
 }
+/** Reflex switches that wait for a fight order or for the model: neither happens here. */
+const IDLE = ['reflex.unarmouredFloor', 'reflex.airLastBreath'];
 /** How a side's switches are set for its run: { env }, with the ones the mod reads as Java properties in REPLAY_JAVA_OPTS. */
 async function switchEnv(work, name, wanted) {
 	if (!Object.keys(wanted).length) return {};
@@ -79,7 +82,7 @@ async function switchEnv(work, name, wanted) {
 		const entry = SWITCHES.find(item => item.name === key);
 		if (!entry) fail(`${name}: its commit has no switch ${key}`);
 		// No coordinator plays here, only the body and the default reflexes: any other switch would leave the side as it was.
-		if (entry.side === 'coordinator' && !entry.readers.some(reader => reader.includes('reflexes.mjs'))) fail(`${name}: nothing in this test reads ${key}`);
+		if (entry.side === 'coordinator' && (!entry.readers.some(reader => reader.includes('reflexes.mjs')) || IDLE.includes(key))) fail(`${name}: nothing in this test reads ${key}`);
 		// Each reader has its own word for on: the first one it takes.
 		const raw = entry.parser.kind === 'boolean' ? ['on', 'off', 'true', 'false', '1', '0', key].find(word => entry.parser.parse(word) === (value === 'on')) : String(value);
 		if (raw === undefined || entry.parser.kind === 'boolean' && !['on', 'off'].includes(value)) fail(`${name}: ${key} cannot be set to ${value}`);
@@ -135,11 +138,12 @@ else {
 	else if (await run(test, ['--draw', pool, '--batch', round.batch, '--places', String(Math.ceil(round.places * 1.05 / 8) * 8), '--out', draw])) fail('the draw failed');
 	const drawn = await worldsOf(draw), survey = async (name, list) => await batch(name, ['main'], list.map(world => `@${world} ${command('main', draw, world, ' --survey')}`));
 	const surveyOf = async () => (await Promise.all(['survey', 'survey-again'].map(name => json(path.join(out, name, 'main', 'result.json')).catch(() => [])))).flat();
+	const surveyedIn = (rows, world) => rows.some(row => row.world === world && !row.error);
 	await survey('survey', drawn);
 	if (!dry) {
-		let rows = await surveyOf(), gone = drawn.filter(world => !rows.some(row => row.world === world));
-		if (gone.length) { await survey('survey-again', gone); rows = await surveyOf(); gone = drawn.filter(world => !rows.some(row => row.world === world)); }
-		if (lost(gone.length, drawn.length)) fail(`the survey of ${gone.length} of ${drawn.length} worlds never came home`);
+		let rows = await surveyOf(), gone = drawn.filter(world => !surveyedIn(rows, world));
+		if (gone.length) { await survey('survey-again', gone); rows = (await surveyOf()).filter((row, i, all) => !row.error || !all.some(other => other.name === row.name && !other.error)); gone = drawn.filter(world => !surveyedIn(rows, world)); }
+		if (lost(gone.length, drawn.length)) fail(`the survey of ${gone.length} of ${drawn.length} worlds gave no place`);
 		await writeFile(path.join(out, 'survey.json'), JSON.stringify(rows));
 		if (await run(test, ['--freeze', draw, path.join(out, 'survey.json'), '--out', frozen])) fail('the survey gave no places');
 	}
@@ -147,8 +151,9 @@ else {
 const worlds = await worldsOf(existsSync(frozen) ? frozen : draw), seats = seatPlan(worlds, Object.keys(sides), round.batch);
 // An empty last seat surveys a world again, which plays no order and is never read.
 const play = async (name, rooms) => await batch(name, ['left', 'right'], rooms.flatMap(({ room, seats: pair }) => pair.map((seat, i) => `@${room}:${i ? 'right' : 'left'} ${command(seat?.side ?? 'main', existsSync(frozen) ? frozen : draw, seat?.world ?? worlds[0], seat ? '' : ' --survey')}`)));
+const cameHome = at => ['result.json', 'result-summary.json'].every(file => existsSync(path.join(at, file))), firstOf = (room, i) => path.join(out, 'play', 'rooms', room, i ? 'right' : 'left');
 /** Where a seat's finished results came home (the summary is written last): the first play, or the replay of a seat that never did; null when neither has them. */
-const homeOf = (room, i) => ['play', 'play-again'].map(name => path.join(out, name, 'rooms', room, i ? 'right' : 'left')).find(at => ['result.json', 'result-summary.json'].every(file => existsSync(path.join(at, file)))) ?? null;
+const homeOf = (room, i) => ['play', 'play-again'].map(name => path.join(out, name, 'rooms', room, i ? 'right' : 'left')).find(cameHome) ?? null;
 if (!scoring) {
 	await play('play', seats);
 	// A lost server takes eight places of one side at once. Those seats play once more before anything is read; a result that came home is never replaced.
@@ -157,6 +162,8 @@ if (!scoring) {
 }
 if (dry) { console.log(`${worlds.length} worlds, ${seats.length} rooms of two servers; nothing started`); process.exit(0); }
 
+// A replay must not hide a change that hangs or crashes its server: the first try is counted on its own.
+const lostFirst = Object.fromEntries(Object.keys(sides).map(name => [name, seats.flatMap(({ room, seats: pair }) => pair.flatMap((seat, i) => seat?.side === name && !cameHome(firstOf(room, i)) ? [seat.world] : []))]));
 const rows = Object.fromEntries(Object.keys(sides).map(name => [name, new Map()])), records = Object.fromEntries(Object.keys(sides).map(name => [name, []]));
 for (const { room, seats: pair } of seats) for (const [i, seat] of pair.entries()) {
 	const at = seat && homeOf(room, i);
@@ -167,23 +174,29 @@ for (const { room, seats: pair } of seats) for (const [i, seat] of pair.entries(
 	}
 	records[seat.side].push((await json(path.join(at, 'result-summary.json')).catch(() => ({}))).switches ?? null);
 }
-/** The switches a side played with, as name=value. The coordinator's half marks the mod's switches with `?`: for those only the server's own line counts. */
-const switchesOf = name => { const { coordinator, server } = mergeSwitchRecords(records[name]); return new Set([...coordinator.flatMap(line => line.split(/\s+/)).filter(word => !word.endsWith('?')), ...server.flatMap(line => line.split(/\s+/))].filter(word => word.includes('=')).map(word => word.replace(/(@env|@property|\?)$/, ''))); };
+/**
+ * The switches a side played with, as name=value. The coordinator's half says what was asked for, not what the mod did: it counts
+ * for switches only the coordinator reads, and for every other one only the server's own line does.
+ */
+const ownWord = word => HERE.some(entry => entry.side === 'coordinator' && word.startsWith(`${entry.name}=`));
+const switchesOf = name => { const { coordinator, server } = mergeSwitchRecords(records[name]); return new Set([...coordinator.flatMap(line => line.split(/\s+/)).filter(ownWord), ...server.flatMap(line => line.split(/\s+/))].filter(word => word.includes('=')).map(word => word.replace(/(@env|@property|\?)$/, ''))); };
 const places = (await json(frozen)).worlds.flatMap(world => world.places.map(place => place.id)), report = {}, mainSwitches = switchesOf('main');
 for (const name of names) {
 	const differs = [...switchesOf(name)].filter(word => !mainSwitches.has(word)), unseen = places.filter(id => !builtOn[name]?.has(id)), judged = judgeSide(look ? places : unseen, rows.main, rows[name], { combined: round.combined === true, mainDiedOf: round.mainDiedOf ?? [] });
 	// A side whose switch never took is another bot than the one asked about.
 	const unset = Object.keys(sides[name].switches).filter(key => !differs.some(word => word.startsWith(`${key}=`)));
 	if (unset.length) Object.assign(judged, { invalid: `not played with ${unset.join(', ')} changed`, verdict: 'INVALID' });
+	const crashed = lostServers(lostFirst.main, lostFirst[name]);
+	if (crashed) Object.assign(judged, { invalid: crashed, verdict: 'INVALID' });
 	// Nor is one whose rule changed no order.
 	const given = [...rows[name].values()].flatMap(row => row.orders ?? []), changed = given.filter(order => JSON.stringify(order.given ?? order.order) !== JSON.stringify(order.order)).length;
 	if (sides[name].orders?.length && !changed) Object.assign(judged, { invalid: 'its order rule changed no order', verdict: 'INVALID' });
-	report[name] = { ...judged, switches: differs, ordersChanged: changed, ...(look && builtOn[name] ? { unseen: judgeSide(unseen, rows.main, rows[name]) } : {}), byType: { main: ordersByType(rows.main), side: ordersByType(rows[name]) } };
+	report[name] = { ...judged, lostFirst: [lostFirst.main.length, lostFirst[name].length], switches: differs, ordersChanged: changed, ...(look && builtOn[name] ? { unseen: judgeSide(unseen, rows.main, rows[name]) } : {}), byType: { main: ordersByType(rows.main), side: ordersByType(rows[name]) } };
 }
 if (!scoring) await writeFile(path.join(out, 'rows.json'), JSON.stringify(Object.fromEntries(Object.entries(rows).map(([name, map]) => [name, [...map.values()]]))));
 if (!scoring) await writeFile(path.join(out, 'compare.json'), JSON.stringify(report, null, 2));
-const asDrawn = existsSync(draw) ? (await json(draw)).worlds.flatMap(world => world.places).length : null;
-console.log(`${places.length} places in ${worlds.length} worlds${asDrawn ? `; ${asDrawn} were drawn, the rest had no fitting start` : ''}`);
+const asDrawn = existsSync(draw) ? (await json(draw)).worlds.flatMap(world => world.places).length : null, unsurveyed = asDrawn ? asDrawn - (await json(path.join(out, 'survey.json')).catch(() => [])).filter(row => !row.error).length : 0;
+console.log(`${places.length} places in ${worlds.length} worlds${asDrawn ? `; ${asDrawn} were drawn, ${unsurveyed} of them could not be looked at, the rest had no fitting start` : ''}`);
 for (const name of names) for (const other of ['main', ...names.slice(0, names.indexOf(name))]) if (sides[name].sha256 === sides[other].sha256 && sides[name].commit !== sides[other].commit) console.log(`CHECK THE JARS: ${name} and ${other} are different commits with the same jar`);
-console.log(names.flatMap(name => [...sideLines(name, report[name], { look }), ...(report[name].unseen ? [`  without the places it was built on: main ${report[name].unseen.finishedA}%, ${name} ${report[name].unseen.finishedB}% (p ${report[name].unseen.p}) over ${report[name].unseen.places}`] : []), `  switches unlike main's: ${report[name].switches.join(' ') || 'none'}`, ...(sides[name].orders?.length ? [`  orders its rule changed: ${report[name].ordersChanged}`] : [])]).join('\n'));
+console.log(names.flatMap(name => [...sideLines(name, report[name], { look }), ...(report[name].unseen ? [`  without the places it was built on: main ${report[name].unseen.finishedA}%, ${name} ${report[name].unseen.finishedB}% (p ${report[name].unseen.p}) over ${report[name].unseen.places}`] : []), `  servers lost at the first try and played again: ${report[name].lostFirst.join(' to ')} of ${worlds.length}`, `  switches unlike main's: ${report[name].switches.join(' ') || 'none'}`, ...(sides[name].orders?.length ? [`  orders its rule changed: ${report[name].ordersChanged}`] : [])]).join('\n'));
 process.exit(names.some(name => report[name].invalid) ? 3 : 0);

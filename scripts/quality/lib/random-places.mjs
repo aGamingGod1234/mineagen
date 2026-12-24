@@ -273,13 +273,16 @@ export function comparePlaces(names, a, b) {
 	const usable = row => Boolean(row) && !row.error && !row.integrity?.length && Number.isInteger(row.finished);
 	const lost = rows => names.filter(name => !usable(rows.get(name))).length, lostA = lost(a), lostB = lost(b), n = names.length;
 	const lossP = fisher(lostA, n - lostA, lostB, n - lostB);
-	const invalid = Math.max(lostA, lostB) > 0.05 * n ? 'more than 5% of places lost' : lossP < 0.05 ? 'one side lost clearly more places' : null;
+	const invalid = !n ? 'no place left to judge' : Math.max(lostA, lostB) > 0.05 * n ? 'more than 5% of places lost' : lossP < 0.05 ? 'one side lost clearly more places' : null;
 	const pairs = names.filter(name => usable(a.get(name)) && usable(b.get(name))).map(name => [a.get(name), b.get(name)]);
 	const sum = value => pairs.reduce((total, pair) => total + value(pair), 0), orders = sum(([one]) => one.planned);
 	const rate = finished => orders ? Math.round(1000 * finished / orders) / 10 : null, differences = pairs.map(([one, two]) => two.finished - one.finished);
 	return { invalid, planned: n, places: pairs.length, lostA, lostB, orders, finishedA: rate(sum(([one]) => one.finished)), finishedB: rate(sum(([, two]) => two.finished)), gap: rate(differences.reduce((x, y) => x + y, 0)),
 		placesAWon: differences.filter(d => d < 0).length, placesBWon: differences.filter(d => d > 0).length, deathsA: sum(([one]) => one.deaths), deathsB: sum(([, two]) => two.deaths), p: Number(signFlip(differences).toPrecision(3)) };
 }
+
+/** What is wrong when a side's servers were lost clearly more often than main's at the first try, or null. Each list holds the worlds lost; a lost server takes all its places at once, so the world is the unit. */
+export const lostServers = (main, side) => mcnemar(main.filter(world => !side.includes(world)).length, side.filter(world => !main.includes(world)).length) < 0.05 ? 'one side lost clearly more servers at the first try' : null;
 
 /** Walks and digs of one bot, { travel_to: { asked, done }, dig_to: ... }. The two bots' later orders differ, so no test is made of these. */
 export function ordersByType(rows) {
@@ -288,8 +291,8 @@ export function ordersByType(rows) {
 	return types;
 }
 
-// Where an order aims is the place itself, and these three decide when it counts as finished: the same for every side.
-const ORDER_TYPES = ['travel_to', 'dig_to'], keptAim = key => [...AIM_KEYS, 'tolerance', 'maxBlocks', 'stopWhenSeen'].includes(key) || key.startsWith('boundary');
+// Where an order aims is the place itself, and the others decide when it counts as finished or how long it may take: the same for every side.
+const ORDER_TYPES = ['travel_to', 'dig_to'], keptAim = key => [...AIM_KEYS, 'tolerance', 'maxBlocks', 'stopWhenSeen', 'timeoutMs', 'retrace', 'dimension'].includes(key) || key.startsWith('boundary');
 
 /** What is wrong with a side's order rules, or null: each is { type, when: { arg: value or null for not given }, set: { arg: value or null to leave it out } }. */
 export function orderRuleProblem(rules) {

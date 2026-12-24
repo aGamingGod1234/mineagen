@@ -280,7 +280,7 @@ The verdict for each side:
 | KEEP | It finishes more orders than main (p under 0.05), within the limits below. |
 | MAY JOIN | Not shown to finish more orders, but it finishes more first orders (p under 0.05), no fewer orders in all, and its later orders stop at most 5% more often than main's for anything but a worn or missing tool. Within the same limits. Such a change may only go into the round of everything kept together (`"combined": true`), which is judged over all orders. |
 | NOT KEPT | One of those failed; the line says which. "Not shown to finish more" is not "no gain": a small gain needs more places. |
-| INVALID | More than 5% of places lost on a side, clearly more lost on one side than the other, a switch the server did not report as changed, or an order rule that changed no order. Never a pass. |
+| INVALID | More than 5% of places lost on a side, clearly more lost on one side than the other, clearly more servers lost at the first try on one side (lost seats are played once more, and both counts are printed), a switch the server did not report as changed, or an order rule that changed no order. Never a pass. |
 
 Each side is judged alone at p under 0.05. With four sides that change nothing, about one round in ten still keeps one, and MAY JOIN adds about as much again. So everything kept is played once more together, on new places, before its number is believed.
 
