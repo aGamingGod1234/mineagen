@@ -41,10 +41,13 @@ const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z) <= SAME_LAKE;
 // A build that found no place to work from at this lava; and one that got nowhere there but may the next time.
 const NO_SITE = new Set(['BUILD_NO_SITE', 'NO_STAND_SPOT']);
 const NOWHERE = new Set([...NO_SITE, 'BUILD_BLOCKED', 'TARGET_NOT_VISIBLE', 'NO_LAVA_IN_REACH', 'FRAME_SITE_INVALID', 'FRAME_CELL_BLOCKED', 'FRAME_CELL_UNSEEN', 'DIG_STUCK', 'TARGET_OBSTRUCTED']);
+// Short of lava it can stand beside, unlike short of blocks, is about the place.
+const NO_LAVA_BESIDE = /no lava source in reach/;
 const PARTLY_CAST = /\bcast [1-9]\d* of \d+/;
 // How long lava a build got nowhere at stays out of the errand's search: by then the body has other blocks and other ground.
 const LEFT_MS = 900_000;
-const MAX_LEFT = 32;
+// Rows kept: a large lake shows some thirty at once, and an order that gets nowhere leaves out one lake.
+const MAX_LEFT = 256;
 // Plain blocks the cast needs for its mould, and how many are fetched at once.
 const MOULD_BLOCKS = 13;
 const MOULD_FETCH = 32;
@@ -222,7 +225,8 @@ export async function runErrand(tool, { find, act, observe, interrupted = () => 
 	extend(tool.thenBuild.timeoutMs ?? PORTAL_BUILD_MS);
 	const built = await act('build', tool.thenBuild);
 	// With part of the frame cast there was a site: that lava gets a second try.
-	const out = judged !== null && NOWHERE.has(built?.reasonCode) && leaveOut(judged, NO_SITE.has(built.reasonCode) && !PARTLY_CAST.test(built.message ?? ''));
+	const nowhere = NOWHERE.has(built?.reasonCode) || built?.reasonCode === 'BUILD_SHORT' && NO_LAVA_BESIDE.test(built.message ?? '');
+	const out = judged !== null && nowhere && leaveOut(judged, NO_SITE.has(built.reasonCode) && !PARTLY_CAST.test(built.message ?? ''));
 	return { ...built, message: `${where}, then build nether_portal: ${built?.message ?? built?.reasonCode ?? built?.state}${out ? `. ${OTHER_LAVA}` : ''}` };
 }
 

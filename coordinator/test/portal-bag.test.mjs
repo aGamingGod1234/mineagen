@@ -145,11 +145,11 @@ test('the errand walks to lava seen far off, builds there, and hands back a miss
 	// Only the lake the build was at: a second pool in reach keeps its turn.
 	r = await run({ atPool: true, blocks: [...pool(5, 60), ...pool(35, 60)], built: 'BUILD_NO_SITE' }); assert.deepEqual(r.missed, [5, 6, 7, 8]);
 	// Other trouble at a pool, or a frame partly cast there, puts it out at the second time only; short of blocks never does.
-	for (const [built, message] of [['BUILD_BLOCKED'], ['NO_STAND_SPOT', 'cast 4 of 10 frame cells']]) {
+	for (const [built, message] of [['BUILD_BLOCKED'], ['NO_STAND_SPOT', 'cast 4 of 10 frame cells'], ['BUILD_SHORT', 'Short of material: no lava source in reach after 0 of 10 cells']]) {
 		const pools = new LeftPools(() => 0), again = () => run({ atPool: true, blocks: pool(20, 60), built, message, pools });
 		assert.deepEqual((await again()).missed, []); assert.deepEqual((await again()).missed, [20, 21, 22, 23]);
 	}
-	r = await run({ atPool: true, blocks: pool(20, 60), built: 'BUILD_SHORT' }); assert.deepEqual(r.missed, []);
+	r = await run({ atPool: true, blocks: pool(20, 60), built: 'BUILD_SHORT', message: 'Short of material: 13 plain blocks needed, 5 carried' }); assert.deepEqual(r.missed, []);
 	// Lava in reach still gets its build when the walk stops; a mob or the clock says nothing about the lava.
 	for (const [reasonCode, missed] of [['TIMED_OUT', []], ['HOSTILE_NEAR', []], ['NO_ROUTE', [20]]]) {
 		r = await run({ found: seen(20, 60), walk: { state: 'FAILED', reasonCode }, reaches: false, built: 'BUILD_NO_SITE' });
@@ -181,6 +181,9 @@ test('lava left out comes back after a while, and only in its own dimension', ()
 	assert.equal(pools.failed('minecraft:overworld', lava, [lava], true), true);
 	assert.deepEqual(pools.left('minecraft:overworld'), [{ ...lava, dimension: 'minecraft:overworld', blockId: 'minecraft:lava', why: 'unreachable' }]);
 	assert.deepEqual(pools.left('minecraft:the_nether'), []);
+	// A large lake in small bites: every bite stays out until its time is up.
+	for (let i = 0; i < 5; i++) pools.failed('minecraft:overworld', { x: 100 * i, y: 0, z: 0 }, Array.from({ length: 31 }, (_, k) => ({ x: 100 * i + k, y: 0, z: 0 })), true);
+	assert.equal(pools.left('minecraft:overworld').length, 156);
 	now = 900_000;
 	assert.deepEqual(pools.left('minecraft:overworld'), []);
 });
