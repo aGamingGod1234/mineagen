@@ -2909,7 +2909,8 @@ final class ReflexActions {
 				if (creeper != null || ending != null) retarget(player.position());
 				creeper = target;
 			}
-			if (ending != null) return settle(player, input);
+			if (guardNote == null && creeper != null && blockBlast) guardNote = blast.due(player, creeper);
+			if (ending != null && guardNote == null) return settle(player, input);
 			if (guardNote != null) return guard(context, input);
 			double moved = Math.hypot(player.getX() - start.x, player.getZ() - start.z);
 			if (rise != null) return rise.tick(player, input);
@@ -3179,6 +3180,9 @@ final class ReflexActions {
 		 * or, with none, hit it back out of blast range.
 		 */
 		static boolean creeperGuard = dev.agaminggod.mineagen.server.Switches.get("creeper.guard");
+		/** Tests set it. */
+		boolean blockBlast = BlastShield.enabled();
+		final BlastShield blast = new BlastShield();
 		private String guardNote;
 		private Shield guardShield;
 
