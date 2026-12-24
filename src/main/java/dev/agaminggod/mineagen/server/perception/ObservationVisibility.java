@@ -7,6 +7,7 @@ import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.ClipContext;
@@ -89,7 +90,6 @@ public final class ObservationVisibility {
 		private final ServerLevel level;
 		private final ServerPlayer observer;
 		private final Vec3 eye;
-		private final BlockPos eyeBlock;
 		private final Vec3 normalizedView;
 		private CollisionContext context;
 		private Long2ByteOpenHashMap visibleBlocks;
@@ -99,7 +99,6 @@ public final class ObservationVisibility {
 			this.level = Objects.requireNonNull(level, "level must not be null");
 			this.observer = Objects.requireNonNull(observer, "observer must not be null");
 			this.eye = observer.getEyePosition();
-			this.eyeBlock = BlockPos.containing(this.eye);
 			Vec3 view = observer.getViewVector(1.0F);
 			double lenSq = view.lengthSqr();
 			this.normalizedView = lenSq == 0.0D ? Vec3.ZERO : (Math.abs(lenSq - 1.0D) < 1.0E-9D ? view : view.normalize());
@@ -132,7 +131,7 @@ public final class ObservationVisibility {
 			Blockers blockers = new Blockers();
 			return EntityHitboxSight.point(eye, entity.getBoundingBox(), point -> {
 				Vec3 hit = EntityHitboxSight.intersection(eye, point, entity.getBoundingBox());
-				return hit != null && hasLoadedSightPath(level, eye, eyeBlock, hit.x, hit.y, hit.z)
+				return hit != null && hasLoadedSightPath(level, eye, hit.x, hit.y, hit.z)
 						&& clearOfBlocksAndLava(level, context, eye, hit, blockers);
 			}) != null;
 		}
@@ -176,7 +175,7 @@ public final class ObservationVisibility {
 		}
 
 		private boolean traceBlock(BlockPos position) {
-			if (!hasLoadedSightPath(level, eye, eyeBlock, position.getX() + 0.5D, position.getY() + 0.5D, position.getZ() + 0.5D)) return false;
+			if (!hasLoadedSightPath(level, eye, position.getX() + 0.5D, position.getY() + 0.5D, position.getZ() + 0.5D)) return false;
 			return ObservationVisibility.traceBlock(level, context(), eye, position);
 		}
 
@@ -202,7 +201,7 @@ public final class ObservationVisibility {
 		}
 
 		private boolean traceCell(BlockPos cell) {
-			return hasLoadedSightPath(level, eye, eyeBlock, cell.getX() + 0.5D, cell.getY() + 0.5D, cell.getZ() + 0.5D)
+			return hasLoadedSightPath(level, eye, cell.getX() + 0.5D, cell.getY() + 0.5D, cell.getZ() + 0.5D)
 					&& ObservationVisibility.seesCell(level, context(), eye, normalizedView, cell);
 		}
 	}
@@ -316,9 +315,9 @@ public final class ObservationVisibility {
 	}
 
 	private static boolean endsInCell(Vec3 eye, Vec3 target, BlockPos position) {
-		return net.minecraft.util.Mth.floor(net.minecraft.util.Mth.lerp(-1.0E-7D, target.x, eye.x)) == position.getX()
-				&& net.minecraft.util.Mth.floor(net.minecraft.util.Mth.lerp(-1.0E-7D, target.y, eye.y)) == position.getY()
-				&& net.minecraft.util.Mth.floor(net.minecraft.util.Mth.lerp(-1.0E-7D, target.z, eye.z)) == position.getZ();
+		return Mth.floor(Mth.lerp(-1.0E-7D, target.x, eye.x)) == position.getX()
+				&& Mth.floor(Mth.lerp(-1.0E-7D, target.y, eye.y)) == position.getY()
+				&& Mth.floor(Mth.lerp(-1.0E-7D, target.z, eye.z)) == position.getZ();
 	}
 
 	private static boolean insideCell(Vec3 point, BlockPos cell) {
@@ -445,18 +444,26 @@ public final class ObservationVisibility {
 		}, getter -> Boolean.FALSE);
 	}
 
-	private static boolean hasLoadedSightPath(ServerLevel level, Vec3 origin, BlockPos originBlock, double tx, double ty, double tz) {
-		int cx = originBlock.getX() >> 4;
-		int cz = originBlock.getZ() >> 4;
-		double minX = cx * 16.0D + 1.0E-3D;
-		double maxX = (cx + 1) * 16.0D - 1.0E-3D;
-		double minZ = cz * 16.0D + 1.0E-3D;
-		double maxZ = (cz + 1) * 16.0D - 1.0E-3D;
-		if (origin.x > minX && origin.x < maxX && origin.z > minZ && origin.z < maxZ
-				&& tx > minX && tx < maxX && tz > minZ && tz < maxZ) {
-			return ReadyChunks.ready(level, originBlock);
-		}
-		return hasLoadedSightPath(origin, new Vec3(tx, ty, tz), cell -> ReadyChunks.ready(level, cell));
+	private static boolean hasLoadedSightPath(ServerLevel level, Vec3 origin, double tx, double ty, double tz) {
+		return touchesOnlyLoaded(origin, tx, tz, (x, z) -> ReadyChunks.ready(level, x, z))
+				|| hasLoadedSightPath(origin, new Vec3(tx, ty, tz), cell -> ReadyChunks.ready(level, cell));
+	}
+
+	@FunctionalInterface
+	interface ChunkTest {
+		boolean test(int chunkX, int chunkZ);
+	}
+
+	/**
+	 * Whether the ray stays within four chunks that are all loaded, which settles {@link #hasLoadedSightPath} without
+	 * following it; false decides nothing. The margin covers the ends vanilla clipping adds and ties at a chunk corner.
+	 */
+	static boolean touchesOnlyLoaded(Vec3 origin, double tx, double tz, ChunkTest loaded) {
+		int west = Mth.floor(Math.min(origin.x, tx) - 1.0E-3D) >> 4, east = Mth.floor(Math.max(origin.x, tx) + 1.0E-3D) >> 4;
+		int north = Mth.floor(Math.min(origin.z, tz) - 1.0E-3D) >> 4, south = Mth.floor(Math.max(origin.z, tz) + 1.0E-3D) >> 4;
+		if (east - west > 1 || south - north > 1) return false;
+		for (int x = west; x <= east; x++) for (int z = north; z <= south; z++) if (!loaded.test(x, z)) return false;
+		return true;
 	}
 
 	static boolean hasLoadedSightPath(Vec3 origin, Vec3 target, Predicate<BlockPos> loaded) {
