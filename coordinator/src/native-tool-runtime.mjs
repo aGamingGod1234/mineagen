@@ -2250,23 +2250,29 @@ export class NativeToolRuntime {
 			if (floor) {
 				const { target, stand } = floor, p = o.player;
 				if (blockingRun.interruptedBy) return end('INTERRUPTED', blockingRun.forkStop?.reasonCode ?? 'DANGER', 'Gather interrupted');
+				// A different wanted block already in reach needs no walk, whatever is near.
+				const other = stand ? null : gatherTarget({ blocks: o.blocks }, wanted, radius, body, last, failed);
+				if (other && gatherInReach(body, other)) { floor = null; misses += 1; continue; }
 				if (request.goalRevision !== record.goalRevision || !floor.worldId || !floor.dimension || o.world?.worldId !== floor.worldId || o.world.dimension !== floor.dimension
 					|| !Array.isArray(o.inventory?.items) || o.continuity?.rememberedSections?.includes('inventory')
 					|| p?.onGround !== true || p.dead || !Number.isFinite(health) || !(health >= floor.health)
 					|| p.onFire || p.inLava || p.inWater || p.suffocating || p.recentDamage || p.harm || p.clouds?.length
-					|| p.hazard || p.heardLava || p.lavaSeen || p.lavaFlow || p.incomingProjectiles?.length || hostileIsDanger(o))
+					|| p.hazard || p.heardLava || p.lavaSeen || p.lavaFlow || p.incomingProjectiles?.length || hostileIsDanger(o)) {
+					// Not a place for the careful step aside: before it, leave this block and go on; after it, stop.
+					if (!stand) { floor = null; misses += 1; continue; }
 					return end('FAILED', 'UNSEEN_BELOW', 'Stopped before mining from the side');
+				}
 				if (now() + 1_000 >= startedAt + timeoutMs) return end('TIMED_OUT', 'GATHER_TIMEOUT', 'No time left to mine from the side');
 				if (!stand) {
-					// A different wanted block already in reach needs no walk.
-					const other = gatherTarget({ blocks: o.blocks }, wanted, radius, body, last, failed);
-					const side = other && gatherInReach(body, other) ? null : gatherSide(o, target);
+					const side = gatherSide(o, target);
 					if (!side) { floor = null; misses += 1; continue; }
 					steppedAside = true;
 					floor.stand = side;
 					const move = await step({ name: 'moveTo', arguments: { x: side.x + 0.5, y: side.y + 1, z: side.z + 0.5, sprint: false,
 						tolerance: 0.15, timeoutMs: gatherStepTimeout(4_000, startedAt + timeoutMs, now()) } }, 'step aside');
-					if (move.state !== 'SUCCEEDED') return move;
+					if (move.interruptedBy || RUNNING_ACTION_STATES.has(move.state)) return move;
+					// No way onto that block: go on to the next target, as after any other walk that fails.
+					if (move.state !== 'SUCCEEDED') { reasons.push(`step aside: ${move.reasonCode ?? 'no move'}`); floor = null; misses += 1; continue; }
 					if (move.executionStarted !== true || move.physicalAttempted !== true) return end('FAILED', 'UNSEEN_BELOW', 'No verified step aside');
 					continue;
 				}

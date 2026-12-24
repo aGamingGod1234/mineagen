@@ -1,7 +1,7 @@
 import { codePointLength } from './text-length.mjs';
 export { blockContradictionEvidence, observedBlocks } from './seen-resource-facts.mjs';
 import { deadSample } from './fact-provenance.mjs';
-import { currentLandmark, rememberSpawner, visibleCages } from './spawner-evidence.mjs';
+import { currentLandmark, forgetBrokenSpawners, rememberSpawner, visibleCages } from './spawner-evidence.mjs';
 import { getSwitch } from './switches.mjs';
 import { boundPlacements, functionalPlacement, placementsForItems, relevantPlacement } from './plan-placement-memory.mjs';
 
@@ -67,11 +67,12 @@ export function restoreKnown(value, plan = null) {
  for (const key of ['visitedDimensions', 'advancements', 'kills']) known[key] = [...new Set((Array.isArray(value?.[key]) ? value[key] : []).filter(id))];
  for (const row of Array.isArray(value?.structuresSeen) ? value.structuresSeen : []) {
   if (!id(row?.id) || !id(row.dimension) || !Number.isFinite(row.x) || !Number.isFinite(row.z)) continue;
-  const { id: type, x, y, z, dimension, mob } = row;
+  const { id: type, x, y, z, dimension, mob, gone } = row;
   // Old two-dimensional records still prove a generic sighting, never a blaze cage.
-  if (SEEN_BLOCKS.has(type) && [x, y, z].every(Number.isSafeInteger))
+  if (SEEN_BLOCKS.has(type) && [x, y, z].every(Number.isSafeInteger)) {
    rememberSpawner(known, dimension, { x, y, z, ...(id(mob) ? { mob } : {}) });
-  else known.structuresSeen.push({ id: type, x, z, dimension });
+   if (gone === true) known.structuresSeen.find(v => v.id === type && v.dimension === dimension && v.x === x && v.y === y && v.z === z).gone = true;
+  } else known.structuresSeen.push({ id: type, x, z, dimension });
  }
  const cell = v => id(v?.dimension) && [v.x, v.y, v.z].every(Number.isSafeInteger);
  known.lavaPools = (Array.isArray(value?.lavaPools) ? value.lavaPools : []).filter(v => cell(v) && Number.isSafeInteger(v.sources) && v.sources > 0 && v.sources <= MAX_POOL_CELLS).slice(-MAX_REMEMBERED)
@@ -119,6 +120,7 @@ export function rememberPlanFacts(known, observation, environment = process.env)
   if (SEEN_IDS.has(id) && !SEEN_BLOCKS.has(id) && !known.structuresSeen.some(v => v.id === id && v.dimension === dimension)) { known.structuresSeen.push({ id, x: row.x, z: row.z, dimension }); changed = true; }
  }
  if (dimension && observation.ready === true && !deadSample(observation)) changed = rememberStageFacts(known, observation, dimension, environment) || changed;
+ if (dimension && observation.ready === true && !deadSample(observation) && !carried.includes('world')) changed = forgetBrokenSpawners(known, observation) || changed;
  changed = rememberSpawn(known, observation) || changed;
  return changed;
 }
