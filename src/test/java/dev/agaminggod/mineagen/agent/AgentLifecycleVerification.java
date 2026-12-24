@@ -107,7 +107,16 @@ public final class AgentLifecycleVerification {
         require(opened.require(ID).currentGoal().equals(promoted.currentGoal()), "The world opens with the bot and its order");
         opened.die(ID, DEATH, earlier + 5);
         require(opened.require(ID).state() == AgentLifecycleState.DEAD, "A death is recorded");
-        return 5;
+        for (AgentLifecycleState saved : List.of(AgentLifecycleState.STARTING, AgentLifecycleState.PLANNING, AgentLifecycleState.ACTING,
+                AgentLifecycleState.DISCONNECTED, AgentLifecycleState.PAUSED)) {
+            AgentRecord at = live.withLifecycle(saved, live.currentGoal(), live.goalRevision(), live.queuedGoals(), TIME + 11, "");
+            AgentRegistry.Snapshot world = new AgentRegistry.Snapshot(AgentConstants.SCHEMA_VERSION,
+                    AgentConstants.DEFAULT_AGENT_LIMIT, AgentConstants.DEFAULT_QUEUE_LIMIT, List.of(at));
+            AgentRecord loaded = AgentRegistry.restore(world, () -> {}, transition -> {}, earlier).require(ID);
+            require(loaded.currentGoal().equals(live.currentGoal()) && loaded.queuedGoals().equals(live.queuedGoals()),
+                    "A bot saved while " + saved + " is loaded with its orders");
+        }
+        return 10;
     }
 
     /** The record keeps a bounded death message, also when it is loaded from a save. */
