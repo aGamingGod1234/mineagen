@@ -248,6 +248,7 @@ const READS = [
 	['skills.modelOwnsJobStops', 'coordinator/src/skill-jobs.mjs', "getSwitch('skills.modelOwnsJobStops').value"],
 	['skills.orderKeepsOre', 'coordinator/src/order-stops.mjs', "getSwitch('skills.orderKeepsOre').value"],
 	['skills.orderKeepsDip', 'coordinator/src/order-stops.mjs', "getSwitch('skills.orderKeepsDip').value"],
+	['players.chests', 'coordinator/src/native-minecraft-tools.mjs', "getSwitch('players.chests').value"],
 	['memory.frameCells', 'coordinator/src/plan-checks.mjs', "getSwitch('memory.frameCells', environment).value"],
 	['memory.frameCells', 'coordinator/src/need-sources.mjs', "getSwitch('memory.frameCells', environment).value"],
 	['travel.digNearBelow', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.digNearBelow")'],

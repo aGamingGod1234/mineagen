@@ -29,6 +29,7 @@ import { continuationStop } from './travel-continuation.mjs';
 import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
+import { chestLedger, runChest } from './chest-orders.mjs';
 import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget, gatherSide, refusedGatherFloor } from './gather-targets.mjs';
 import { SkillJobs, mobSteer } from './skill-jobs.mjs';
 export { gatherStepTimeout } from './gather-targets.mjs';
@@ -212,6 +213,8 @@ export class NativeToolRuntime {
 	#oreLeads = new Map();
 	// Workstations obtain placed and has not picked up yet, per agent, across obtain calls.
 	#obtainPlaced = new Map();
+	// What each chest held when this agent last had it open, per world (chest-orders.mjs).
+	#chestLedgers = new Map();
 	#kitHabit = false;
 	// kit.ironTripArmour: when each agent's last chestplate iron top-up started (#stepNow clock).
 	#ironTopUps = new Map();
@@ -2247,6 +2250,14 @@ export class NativeToolRuntime {
 				this.#trace('native_obtain_step', { agentId: record.agentId, goalRevision: record.goalRevision, step: steps, text });
 			},
 		};
+		// players.chests: do_step chest moves things between the bag and a chest; no plan, no stations and no kit trip after it.
+		if (tool.arguments?.chest !== undefined) {
+			const seen = this.#observations.get(record.agentId)?.observation ?? null;
+			const chests = chestLedger(this.#chestLedgers.get(record.agentId), seen === null ? null : observationWorldId(seen) ?? null);
+			this.#chestLedgers.set(record.agentId, chests);
+			blockingRun.ownOrder = request.habitTurned !== true;
+			return runChest(tool.arguments, body, { now: this.#stepNow, chests }).finally(() => { blockingRun.ownOrder = false; });
+		}
 		// Stations an earlier obtain placed and did not pick up (danger ended it) are this call's to pick up, and the
 		// furnace loads it left smelting are this call's to take out. Flooded approaches share this per-agent ledger.
 		// Chests opened and structures searched for loot (loot-sources.mjs) are kept the same way, so no call loots twice.
