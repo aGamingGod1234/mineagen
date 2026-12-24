@@ -46,6 +46,7 @@ try {
 	const owner = ints(await uuid('Digger')), ids = { Digger: await uuid('Digger'), Mate: await uuid('Mate') };
 	const mobHealth = async () => { const m = String(await s.command('data get entity @e[tag=bystander,limit=1] Health')).match(/(-?[\d.]+)f\s*$/); return m ? Number(m[1]) : 0; };
 	const reset = async () => {
+		for (const body of [digger, mate]) if (await body.deaths()) throw new Error(`${body.name} died in an earlier scene`); // a dead body takes no orders
 		for (const text of ['kill @e[tag=bystander]', 'execute in minecraft:overworld run forceload add 0 0', `fill -9 ${Y - 1} -9 9 ${Y - 1} 9 minecraft:stone`, `fill -9 ${Y} -9 9 ${Y + 4} 9 minecraft:air`,
 			'tp Digger 0.5 201 0.5 -90 20', 'tp Mate 0.5 201 8.5 180 0', 'clear Digger', 'clear Mate', 'give Digger minecraft:stone_pickaxe']) await s.command(text);
 		for (const name of ['Digger', 'Mate']) for (const text of [`effect give ${name} minecraft:instant_health 1 20 true`, `effect give ${name} minecraft:saturation 2 20 true`]) await s.command(text);
@@ -91,6 +92,8 @@ try {
 				for (const x of [-1, 3]) await s.command(`fill ${x} ${Y} -1 ${x} ${Y + 2} 1 minecraft:stone`);
 				await s.command(`tp Mate 2.5 ${Y} 0.5 90 0`);
 				if (weapon === 'arrow') await s.command(`tp Digger 0.5 ${Y} 0.5 90 0`);
+				// Unarmoured, six blows killed the struck body, and the scenes after it had nobody in them.
+				if (blows === 6) for (const [slot, piece] of [['head', 'helmet'], ['chest', 'chestplate'], ['legs', 'leggings'], ['feet', 'boots']]) await s.command(`item replace entity Mate armor.${slot} with minecraft:iron_${piece}`);
 				await sleep(1_500);
 				// Whoever strikes looks first; after a fight the body still faced where it had turned to.
 				if (weapon === 'blow') row.look = (await digger.start('look_at', { x: 2.5, y: Y + 1, z: 0.5 }, 3_000).done).code;
