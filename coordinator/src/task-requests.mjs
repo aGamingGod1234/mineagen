@@ -1,9 +1,13 @@
 import { randomUUID } from 'node:crypto';
 
+const MAX_LATE = 32;
+
 // Keep the question to Minecraft separate from activation. Only a goal_control event
 // starts work, even when the server reply arrives late or out of order.
 export class TaskRequests {
 	#pending = new Map();
+	// Timed-out questions whose answer may still come, oldest first.
+	#late = new Map();
 	#timeoutMs;
 	#send;
 	#trace;
@@ -15,6 +19,12 @@ export class TaskRequests {
 	}
 
 	answer({ agentId, payload }) {
+		const late = this.#late.get(payload.requestId);
+		if (late?.agentId === agentId) {
+			this.#late.delete(payload.requestId);
+			late.settle(payload);
+			return;
+		}
 		const pending = this.#pending.get(payload.requestId);
 		if (!pending || pending.agentId !== agentId) return;
 		this.#pending.delete(payload.requestId);
@@ -57,7 +67,8 @@ export class TaskRequests {
 			&& (tool.request === undefined || entry.text === tool.request)).at(-1);
 		if (asked === undefined) return { state: 'REJECTED', reasonCode: 'REQUEST_MISMATCH', executed: false,
 			message: 'request must exactly match delivered operator words; omit it for their latest message. Never credit another sender to the operator.' };
-		// A timeout leaves this operator message unresolved. Only goal_control starts the task.
+		// A timeout leaves this operator message unresolved until the late answer replaces it here.
+		// Repeating the call reads that answer and sends nothing. Only goal_control starts the task.
 		const previous = work.timedOutTaskRequests?.get(asked.sequence);
 		if (previous !== undefined) return { ...previous, executed: false };
 		// Tool calls from the same model turn can overlap. Share only the answer to
@@ -79,7 +90,7 @@ export class TaskRequests {
 		const requestId = randomUUID();
 		const outcome = new Promise((resolve) => {
 			const timer = setTimeout(() => this.#fail(requestId, 'TASK_REQUEST_TIMEOUT',
-				'Minecraft did not answer in time. The task status is unknown. Do not resubmit. End this turn and check the current goal on your next turn.',
+				'Minecraft did not answer in time. The task status is unknown. Do not resubmit: takeTask for the same message only reads a late answer. End this turn and check the current goal on your next turn.',
 				'timed_out'), this.#timeoutMs);
 			timer.unref?.();
 			this.#pending.set(requestId, { agentId: work.agentId, resolve, timer });
@@ -94,13 +105,23 @@ export class TaskRequests {
 			throw error;
 		}
 		const result = await outcome;
+		if (result.status !== 'timed_out') return this.#settle(work, requesterId, result);
+		this.#traceResult(work, result);
+		const timeout = { state: 'PENDING', reasonCode: result.reasonCode, requesterId, message: result.message };
+		work.timedOutTaskRequests ??= new Map();
+		work.timedOutTaskRequests.set(asked.sequence, timeout);
+		this.#late.set(requestId, { agentId: work.agentId,
+			settle: (late) => work.timedOutTaskRequests.set(asked.sequence, this.#settle(work, requesterId, late)) });
+		if (this.#late.size > MAX_LATE) this.#late.delete(this.#late.keys().next().value);
+		return timeout;
+	}
+
+	#traceResult(work, result) {
 		this.#trace('native_task_request', { agentId: work.agentId, goalRevision: work.goalRevision, status: result.status, reasonCode: result.reasonCode });
-		if (result.status === 'timed_out') {
-			const timeout = { state: 'PENDING', reasonCode: result.reasonCode, requesterId, message: result.message };
-			work.timedOutTaskRequests ??= new Map();
-			work.timedOutTaskRequests.set(asked.sequence, timeout);
-			return timeout;
-		}
+	}
+
+	#settle(work, requesterId, result) {
+		this.#traceResult(work, result);
 		if (result.status === 'rejected') {
 			return { state: 'REJECTED', reasonCode: result.reasonCode, executed: false,
 				message: `${result.message} Tell the player with say.` };
@@ -122,6 +143,7 @@ export class TaskRequests {
 	}
 
 	cancel(agentId, reasonCode, message) {
+		for (const [requestId, late] of this.#late) if (agentId === undefined || late.agentId === agentId) this.#late.delete(requestId);
 		for (const [requestId, pending] of this.#pending) {
 			if (agentId === undefined || pending.agentId === agentId) this.#fail(requestId, reasonCode, message);
 		}
