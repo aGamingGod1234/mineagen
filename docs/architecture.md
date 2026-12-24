@@ -56,6 +56,19 @@ Three moments show who should decide what. Each says what happens today and what
 - Today: a failed call disposes the session, and that cancels the body's running walk or dig. Not seen in these games, but during a model outage the body would stand still. An order stopped by danger is mentioned once and then forgotten: of 387 orders cut short, 80 were never picked up again, and about 21 were truly lost.
 - Meant to: a failed call resets the session, not the body. A stopped order stays in memory until the model takes it up again or drops it on purpose.
 
+## Three decisions that span the layers
+
+**One next step ahead.** During a safe long walk, dig, mining or building step the model may name one follow-up. `concurrent-plan.mjs` starts it only after that exact step succeeded, a fresh update from the server agrees and nothing dangerous is near. It is used at most once. A walk to a visible ore or log can include the mining (`mineOnArrival`).
+
+**Finishing a retreat.** When a mob is after the bot at low health, `retreat-recovery.mjs` refuses for up to 8 seconds the orders that would turn it back into the fight. Fleeing, shielding, eating and digging in stay allowed. One chase gets one such hold.
+
+**Crossing a lit portal.** The route line and the check on the walk share `portal-readiness.mjs`. It covers a lit portal in view within 8 blocks. It asks for health and hunger of 18, an offhand shield, an iron or better chestplate and leggings, a pickaxe, a weapon, 32 blocks for cover and 60 food points, or the full food target without a helmet or boots. A failed food hunt with no animal in view lets the food go. Everywhere else the usual Nether preparation applies.
+
+| Switch | Set to `off` |
+|---|---|
+| `MINEAGEN_CONCURRENT_PLAN` | No follow-up is offered |
+| `MINEAGEN_READY_CROSSING` | The usual Nether preparation applies at the portal too |
+
 ## A body action through the server
 
 ```mermaid
