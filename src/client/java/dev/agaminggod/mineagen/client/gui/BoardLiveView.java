@@ -3,7 +3,7 @@ package dev.agaminggod.mineagen.client.gui;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentModelNames;
-import dev.agaminggod.mineagen.client.compat.McClientCompat;
+import dev.agaminggod.mineagen.client.gui.ground.GroundWindow;
 import dev.agaminggod.mineagen.control.AgentControlAgent;
 import dev.agaminggod.mineagen.control.AgentControlPresentation;
 import dev.agaminggod.mineagen.control.AgentControlResult;
@@ -49,7 +49,7 @@ final class BoardLiveView {
 
 	/** Read once per frame by the screen, so drawing reads no game state; {@code buttonsLeft} is where its buttons start. */
 	record Frame(AgentControlAgent agent, AgentBody body, JsonObject live, BoardState state, String attention,
-			int attentionColor, int buttonsLeft, float mouseX, float mouseY) {
+			int attentionColor, int buttonsLeft) {
 		/** Its body is close enough to be drawn, and alive. */
 		boolean inSight() {
 			return body != null && body.entity() != null && !dead();
@@ -129,15 +129,22 @@ final class BoardLiveView {
 		return lower.top() + 19;
 	}
 
+	private GroundWindow ground;
+	private String groundOf = "";
+
 	private void window(GuiGraphicsExtractor graphics, AgentControlLayout.Bounds well, Frame frame) {
 		ConsoleDraw.well(graphics, well.left(), well.top(), well.width(), well.height(), ConsoleTheme.TRACK);
-		int middle = (well.left() + well.right()) / 2;
+		if (!frame.agent().agentId().equals(groundOf)) {
+			ground = new GroundWindow();
+			groundOf = frame.agent().agentId();
+		}
+		int x0 = well.left() + 1, y0 = well.top() + 1, x1 = well.right() - 1, y1 = well.bottom() - 1;
 		if (frame.inSight()) {
-			int size = (well.height() - 8) * 30 / 66;
-			McClientCompat.entityPreview(graphics, middle - well.height() / 2, well.top() + 4, middle + well.height() / 2, well.bottom() - 4, size,
-					0.0625F, frame.mouseX(), frame.mouseY(), frame.body().entity());
+			ground.draw(graphics, x0, y0, x1, y1, frame.body().entity());
 			return;
 		}
+		if (frame.dead() && ground.drawStill(graphics, x0, y0, x1, y1)) return;
+		int middle = (well.left() + well.right()) / 2;
 		String line = tr(frame.dead() ? "screen.mineagen.state.died" : "screen.mineagen.board.too_far");
 		ConsoleText.centered(graphics, font, ConsoleText.fit(font, line, well.width() - 8), middle, (well.top() + well.bottom()) / 2 - 4,
 				frame.dead() ? ConsoleTheme.ERROR : ConsoleTheme.MUTED);

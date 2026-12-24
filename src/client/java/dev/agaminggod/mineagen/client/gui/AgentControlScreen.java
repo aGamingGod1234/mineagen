@@ -417,8 +417,6 @@ public final class AgentControlScreen extends Screen {
 
 	@Override
 	public void extractRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
-		boardMouseX = mouseX;
-		boardMouseY = mouseY;
 		// Keeps the selected agent's live view coming while the screen is open.
 		dev.agaminggod.mineagen.client.control.LiveAgentWindows.watch();
 		// Every agent, so switching back does not show a duration it never watched.
@@ -610,8 +608,6 @@ public final class AgentControlScreen extends Screen {
 	private long runsOnPendingAt;
 	private boolean consentPending;
 	private AgentBody body;
-	private float boardMouseX;
-	private float boardMouseY;
 	private BoardLiveView liveView;
 	/** The compute drawer scrolls on its own when its rows are taller than it. */
 	private int railScroll;
@@ -843,7 +839,7 @@ public final class AgentControlScreen extends Screen {
 				.findFirst();
 		return new BoardLiveView.Frame(agent, body, liveJson, BoardState.of(agent, liveJson, stateMs),
 				attention.map(row -> row.label() + ": " + row.text()).orElse(""),
-				attention.map(row -> ConsoleTheme.stateColor(row.tone())).orElse(ConsoleTheme.WARNING), buttonsLeft, boardMouseX, boardMouseY);
+				attention.map(row -> ConsoleTheme.stateColor(row.tone())).orElse(ConsoleTheme.WARNING), buttonsLeft);
 	}
 
 	/** What the bot can do next, one at a time, and "..." for the rest; returns where they start. */
