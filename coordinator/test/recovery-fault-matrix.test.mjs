@@ -8,6 +8,7 @@ import { PlanningScheduler } from '../src/planning-scheduler.mjs';
 import { ProviderService } from '../src/provider-service.mjs';
 import { WorkLeaseSupervisor } from '../src/work-lease-supervisor.mjs';
 import { createNativeGoalHarness } from './fixtures/native-goal-harness.mjs';
+import { waitUntil as eventually } from './helpers/wait-until.mjs';
 
 const PROFILE = Object.freeze({
 	agentId: 'fault-agent',
@@ -1617,13 +1618,4 @@ class ManualTimers {
 async function flush() {
 	await Promise.resolve();
 	await new Promise((resolve) => setImmediate(resolve));
-}
-
-async function eventually(predicate, timeoutMs = 5_000) {
-	const deadline = Date.now() + timeoutMs;
-	while (Date.now() < deadline) {
-		if (predicate()) return;
-		await flush();
-	}
-	throw new Error('fault scenario did not reach its healthy boundary');
 }

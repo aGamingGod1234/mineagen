@@ -34,7 +34,7 @@ Counts come from each game's milestone timeline and death records. A missing rec
 
 ## Status of full rounds (last round 2026-12-24)
 
-Two 4-game nightly rounds ran on 22 Dec, first on main as of #516 and then in the evening on main as of #575. Two earlier rounds ran on 20 Dec, on main as of #455 and #458. Before those, a round ran on 6 Dec (issue #346). Shorter games and save-point games played between 19 Nov and 6 Dec are in [Evidence since 19 Nov](#evidence-since-19-nov); they do not add rows to this table.
+A 4-game round ran on 24 Dec at midday, on main as of #598, and a 4-game nightly round on 23 Dec, on main as of #579. Two 4-game nightly rounds ran on 22 Dec, first on main as of #516 and then in the evening on main as of #575. Two earlier rounds ran on 20 Dec, on main as of #455 and #458. Before those, a round ran on 6 Dec (issue #346). Shorter games and save-point games played between 19 Nov and 6 Dec are in [Evidence since 19 Nov](#evidence-since-19-nov); they do not add rows to this table.
 
 Full games from a fresh world:
 
@@ -53,10 +53,12 @@ Full games from a fresh world:
 | 20 Dec evening, main as of #458, low effort, at 180 minutes, 6 valid of 10 | 2026-12-20 | 6 | 4 | 166 | 1 | 0 | 1 | 1.0 |
 | 22 Dec nightly, main as of #516, low effort, at 180 minutes, 4 valid of 4 | 2026-12-22 | 4 | 1 | 132 | 0 | 0 | 0 | 0.8 |
 | 22 Dec evening nightly, main as of #575, low effort, at 180 minutes, 2 valid of 4 (2 excluded for slow model responses) | 2026-12-22 | 2 | 1 | 95.7 | 0 | 0 | 0 | 1.5 |
+| 23 Dec nightly, main as of #579, low effort, at 180 minutes, 3 valid of 4 (1 excluded for slow model responses) | 2026-12-23 | 3 | 3 | 118 | 1 | 3 | 0 | 1.3 |
 | 24 Dec, first comparison, earlier build, stopped near 172 minutes | 2026-12-24 | 2 | 0 | | 0 | 0 | 0 | 1.5 |
 | 24 Dec, first comparison, revised build, stopped near 172 minutes, 1 valid of 2 | 2026-12-24 | 1 | 0 | | 0 | 0 | 0 | 2.0 |
 | 24 Dec, second comparison, earlier build, 180 minutes | 2026-12-24 | 2 | 0 | | 0 | 0 | 0 | 2.5 |
 | 24 Dec, second comparison, revised build, 180 minutes | 2026-12-24 | 2 | 2 | 122.3 | 1 | 0 | 0 | 1.0 |
+| 24 Dec midday, main as of #598, low effort, at 180 minutes, 4 valid of 4 | 2026-12-24 | 4 | 2 | 120 | 1 | 1 | 0 | 1.0 |
 
 On 24 Dec each comparison used two new random worlds. Both sides started empty on each seed with GPT-6.2 Sol at low effort and the same launch fix. The first comparison reached its shared call limit early. One revised game crossed into the Nether but failed the model response time check. The only eligible pair had no crossing.
 
@@ -89,9 +91,24 @@ The first nightly round on 22 Dec had 4 games on 4 fresh random worlds with GPT-
 
 No gap passes the noise rule; the closest is the portal, 2 of 4 against 5 of 6 in the evening round, p = 0.50. With 4 games the Nether count could not pass against either round: the most extreme results, 4 of 4 against the afternoon's 4 of 10 or 0 of 4 against the evening's 4 of 6, give p = 0.08. Against the 20 Dec afternoon round, the Nether count is 1 of 4 against 4 of 10, p = 1.0; against the evening round, 1 of 4 against 4 of 6, p = 0.52. The model refused 0 calls.
 
+The 23 Dec nightly round had 4 games on 4 fresh random worlds, set up like the 22 Dec rounds. One is invalid for a slow model: its median answer took 7.5 seconds. In the 3 valid games:
+
+- Every game got an iron pickaxe, a bucket and flint and steel, by minute 32 to 59, 54 to 65 and 55 to 67.
+- All 3 lit a portal and went through, at minutes 65, 118 and 153. One found a fortress, at minute 163. None got a blaze rod.
+- All 3 got an ender pearl, at minutes 74, 128 and 156.
+- There were 4 deaths: a creeper in the Overworld, and two in lava and one fall in the Nether.
+
+The 24 Dec midday round had 4 games on 4 fresh random worlds, set up the same way. All 4 were valid:
+
+- Every game got an iron pickaxe, a bucket and flint and steel, by minute 15 to 28, 15 to 31 and 22 to 31.
+- All 4 lit a portal, at minutes 40 to 96, and 2 went through, at minutes 105 and 135. One found a fortress, at minute 165, and got an ender pearl. None got a blaze rod.
+- There were 4 deaths: a witch, a skeleton's arrow and a drowning in the Overworld, and a fall in the Nether.
+
+Against the four rounds of 20 and 22 Dec, one gap passes the noise rule: ender pearls on 23 Dec, 3 of 3 games against 1 of 10 (p = 0.014), 0 of 6 (p = 0.012) and 0 of 4 (p = 0.029); against the 22 Dec evening round's 0 of 2 it does not (p = 0.10). Read it with care: it is one gap out of many looked at, on 3 games, and the 24 Dec midday round got pearls in only 1 of 4. What caused it is not known. No gap in the portal, Nether, fortress or blaze rod counts passes, and none of the 24 Dec midday round's gaps does.
+
 Where things stand:
 
-- **Furthest from scratch:** blaze rods: 4 rods each in 2 of the 10 games on 20 Dec, at 108 and 144 minutes, none home at 180 minutes. On 6 Dec, one rod each in 2 of 24 games, both at about 170 minutes. No fresh-world game has yet got eyes of ender, the stronghold, the End or the dragon.
+- **Furthest from scratch:** blaze rods: 4 rods each in 2 of the 10 games on 20 Dec, at 108 and 144 minutes, none home at 180 minutes. On 6 Dec, one rod each in 2 of 24 games, both at about 170 minutes. None of the games counted on 22, 23 and 24 Dec got a rod. No fresh-world game has yet got eyes of ender, the stronghold, the End or the dragon.
 - **Late game, staged:** the agent has killed the dragon from a start already in the End twice: on 2026-10-26 in 44 minutes, on older code, and on 2026-11-14 in 7 minutes. On 2026-11-14 it also entered the End once, in 11 minutes, from a start holding twelve eyes.
 - **Biggest walls:** reaching the Nether reliably (one seed has never got there in three rounds), then finding a fortress and getting blaze rods once there.
 - **Deaths:** about 2.6 per game. The 30 games in rounds 2 to 6 had 78 deaths: skeleton arrows (29), zombies (13), lava (10, all after the agent had reached the Nether), Drowned mobs (5), creepers (4), spiders (4), fire (3), endermen (3), wither skeletons (2), drowning (2), one piglin, one hoglin and one fall onto a stalagmite. None is unknown: a recount on 2026-11-21 read each death's server receipt. The first count had 14 as other or unknown, 8 of them named causes outside its list and 6 deaths the round record saw only as a death counter step.
