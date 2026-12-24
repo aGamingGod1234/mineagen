@@ -218,3 +218,35 @@ test('a blaze spawner found at a second fortress stays found after two minutes i
 	await v.observe(player, at(330_000, 600));
 	assert.match(v.goalLine(player), /next: supply/, 'the far first fortress cannot reopen the spawner step');
 });
+
+test('at a known blaze spawner a blaze taking aim is the fight, while a low health bar, fire or another mob still means cover', async () => {
+	const aim = (type) => ({ threats: [{ type: `minecraft:${type}`, distance: 9, targeting: true }] });
+	for (const [state, fights] of [[{}, true], [aim('blaze'), true], [{ health: 15 }, false], [{ health: 9, ...aim('blaze') }, false],
+		[{ onFire: true, ...aim('blaze') }, false], [aim('wither_skeleton'), false], [{ threats: [...aim('blaze').threats, ...aim('ghast').threats] }, false]]) {
+		const v = await approach({ blocks: [blaze] }), o = sample(2_000, { blocks: [blaze] });
+		Object.assign(o.player, { health: 20 }, state);
+		await v.observe(player, o);
+		assert.match(v.continuity(player).route, fights ? /hold the spawner/ : /take cover, retreat or heal/, JSON.stringify(state));
+		assert.equal(/mob:minecraft:blaze/.test(v.skillLine(player) ?? ''), fights, JSON.stringify(state));
+	}
+});
+
+test('an identified blaze cage over 64 blocks along the same fortress keeps its step done; an unidentified one there does not count', () => {
+	const at = (x, mob) => ({ id: 'minecraft:spawner', dimension: 'minecraft:the_nether', x, y: 64, z: -8, ...(mob ? { mob } : {}) });
+	const o = sample(1_000), lead = { x: 13, y: 64, z: -8 };
+	const found = (row) => blazeCages(o, [row], lead).length === 1;
+	assert.deepEqual([at(70), at(110), at(110, 'minecraft:blaze'), at(200, 'minecraft:blaze'), at(110, 'minecraft:magma_cube'), at(490, 'minecraft:blaze')].map(found),
+		[true, false, true, true, false, false]);
+});
+
+test('with fortress.focus off no fortress leads the plan or holds back the fight', async (t) => {
+	process.env.MINEAGEN_FORTRESS_FOCUS = 'off';
+	t.after(() => { delete process.env.MINEAGEN_FORTRESS_FOCUS; });
+	const v = await approach();
+	assert.match(v.goalLine(player), /next: trade/);
+	assert.doesNotMatch(v.continuity(player).route, /fortress seen at/);
+	const o = sample(2_000, { blocks: [blaze] });
+	Object.assign(o.player, { health: 9 });
+	await v.observe(player, o);
+	assert.match(v.continuity(player).route, /hold the spawner/);
+});

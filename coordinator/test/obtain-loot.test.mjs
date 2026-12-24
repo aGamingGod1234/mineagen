@@ -719,7 +719,7 @@ test('a full bag does not walk back to a chest that holds nothing wanted, until 
 	let slots = 36;
 	menu.act = async (type, args) => type === 'menu_click' && slots === 36 ? { state: 'SUCCEEDED', reasonCode: 'MENU_INPUT_NO_CHANGE' } : act(type, args);
 	const { run, calls, looted } = rolledVisit(menu, undefined, (o) => {
-		o.inventory = { ...o.inventory, items: Array.from({ length: slots }, (_, slot) => ({ slot, itemId: 'minecraft:rotten_flesh', count: 64 })) };
+		o.inventory = { ...o.inventory, items: Array.from({ length: slots }, (_, slot) => (slot === 0 ? { slot, itemId: 'minecraft:stone_pickaxe', count: 1 } : { slot, itemId: 'minecraft:rotten_flesh', count: 64 })) };
 	});
 	const visits = () => calls.filter(([type]) => type === 'interact_block').length;
 	for (let i = 0; i < 4; i++) await run();
@@ -745,4 +745,23 @@ test('a chest whose first read is clipped still gives what it shows, and stays a
 	assert.equal(result.read, true);
 	assert.equal(result.stopped, true);
 	assert.match(result.why, /incomplete chest inspection/);
+});
+
+test('a full bag does not reopen the leftover bread chest a shipwreck search finds again', async () => {
+	const spot = { x: 316, y: 77, z: -241 }, key = 'minecraft:overworld|316,77,-241';
+	for (const [openings, leftover] of [[1, {}], [0, { [key]: { items: ['bread'], room: 0 } }]]) {
+		let found = false;
+		const { body, calls } = villageRun({ blocks: () => (found ? [{ blockId: 'minecraft:chest', ...spot }] : []), menuBody: chestBody([['bread', 3]]), extra: { search: async (target) => (found = target.block === 'minecraft:chest')
+			? { state: 'SUCCEEDED', reasonCode: 'FIND_SEEN', find: { seen: spot } } : { state: 'FAILED', reasonCode: 'FIND_NOT_FOUND', message: 'none' } } });
+		const observe = body.observe;
+		body.observe = async () => {
+			const o = await observe();
+			o.sighted = { structures: [{ structure: 'shipwreck', x: 318, y: 77, z: -241 }] };
+			o.inventory = { ...o.inventory, items: Array.from({ length: 36 }, (_, slot) => (slot === 0 ? { slot, itemId: 'minecraft:stone_pickaxe', count: 1 } : { slot, itemId: 'minecraft:rotten_flesh', count: 64 })) };
+			return o;
+		};
+		await runObtain({ item: 'iron_ingot', count: 3, timeoutMs: 30_000 }, body, { now: (() => { let t = 0; return () => (t += 100); })(),
+			looted: { opened: [], searched: [], structures: [], doors: [], leftover } });
+		assert.equal(calls.filter(([type]) => type === 'interact_block').length, openings);
+	}
 });

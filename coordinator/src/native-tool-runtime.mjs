@@ -2258,9 +2258,8 @@ export class NativeToolRuntime {
 					|| p?.onGround !== true || p.dead || !Number.isFinite(health) || !(health >= floor.health)
 					|| p.onFire || p.inLava || p.inWater || p.suffocating || p.recentDamage || p.harm || p.clouds?.length
 					|| p.hazard || p.heardLava || p.lavaSeen || p.lavaFlow || p.incomingProjectiles?.length || hostileIsDanger(o)) {
-					// Not a place for the careful step aside: before it, leave this block and go on; after it, stop.
-					if (!stand) { floor = null; misses += 1; continue; }
-					return end('FAILED', 'UNSEEN_BELOW', 'Stopped before mining from the side');
+					// Not a place for the careful step aside, or no longer one: leave this block and go on.
+					floor = null; misses += 1; continue;
 				}
 				if (now() + 1_000 >= startedAt + timeoutMs) return end('TIMED_OUT', 'GATHER_TIMEOUT', 'No time left to mine from the side');
 				if (!stand) {
@@ -2278,11 +2277,12 @@ export class NativeToolRuntime {
 				}
 				if (!floor.aimed) {
 					const aim = await step({ name: 'act', arguments: { actionType: 'look_at', arguments: { x: target.x + 0.5, y: target.y + 0.5, z: target.z + 0.5 } } }, 'look back');
-					if (aim.state !== 'SUCCEEDED') return aim;
+					if (aim.interruptedBy || RUNNING_ACTION_STATES.has(aim.state)) return aim;
+					if (aim.state !== 'SUCCEEDED') { reasons.push(`look back: ${aim.reasonCode ?? 'no turn'}`); floor = null; misses += 1; continue; }
 					floor.aimed = true;
 					continue;
 				}
-				if (!gatherSide(o, target, stand)) return end('FAILED', 'UNSEEN_BELOW', 'Could not verify the target and separate footing');
+				if (!gatherSide(o, target, stand)) { reasons.push('UNSEEN_BELOW: could not verify the block and separate footing'); floor = null; misses += 1; continue; }
 				retry = target;
 				floor = null;
 			}
