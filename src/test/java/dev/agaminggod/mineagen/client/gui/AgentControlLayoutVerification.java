@@ -121,7 +121,7 @@ public final class AgentControlLayoutVerification {
 		MissionBoardLayout low = MissionBoardLayout.calculate(320, 180), pushed = MissionBoardLayout.calculate(320, 180, 20);
 		assertEquals(0, low.window().height(), "a screen too low for a window has none");
 		assertTrue(pushed.who().top() >= Math.min(pushed.message(1).bottom(), low.lower().bottom()), "without a window a message pushes the rest down");
-		return assertions + 2 + verifyTabs() + verifyStates() + verifyRunsOn();
+		return assertions + 2 + verifyTabs() + verifyStates() + verifyRoad() + verifyRunsOn();
 	}
 
 	/** Names while they fit and there are at most five; faces from six on; the rest counted; the chosen bot always there. */
@@ -150,6 +150,30 @@ public final class AgentControlLayoutVerification {
 		}
 		assertEquals(0, BoardTabs.calculate(java.util.Collections.nCopies(16, 24), 0, 14, 530).hidden(), "sixteen bots all show at GUI scale 3");
 		return assertions + 1;
+	}
+
+	private static int verifyRoad() {
+		for (String goal : List.of("Beat the game", "beat Minecraft", "Please finish the game for me", "Kill the Ender Dragon")) {
+			assertTrue(BoardRoad.toDragon(goal), "\"" + goal + "\" leads to the dragon");
+		}
+		for (String goal : List.of("Build me a house", "Beat the zombie", "Finish the wall", "Build a dragon statue", "")) {
+			assertTrue(!BoardRoad.toDragon(goal), "\"" + goal + "\" does not lead to the dragon");
+		}
+		java.util.BitSet reached = new java.util.BitSet();
+		assertEquals(BoardRoad.Mark.HERE, BoardRoad.dragon(reached).getFirst().mark(), "a new bot stands at the first stop");
+		reached.set(0);
+		reached.set(2);
+		List<BoardRoad.Stop> road = BoardRoad.dragon(reached);
+		assertEquals(9, road.size(), "the road has nine stops");
+		assertEquals(BoardRoad.Mark.DONE, road.get(1).mark(), "a stop skipped on the way lies behind the bot");
+		assertEquals(BoardRoad.Mark.HERE, road.get(3).mark(), "the bot stands at the first stop after its furthest");
+		assertEquals(BoardRoad.Mark.AHEAD, road.get(4).mark(), "the rest lies ahead");
+		reached.set(8);
+		assertTrue(BoardRoad.dragon(reached).stream().allMatch(stop -> stop.mark() == BoardRoad.Mark.DONE), "with the dragon dead it is all behind");
+		List<BoardRoad.Stop> stretch = BoardRoad.stretch(road, 200);
+		assertTrue(stretch.size() < 9 && stretch.stream().anyMatch(stop -> stop.mark() == BoardRoad.Mark.HERE),
+				"on a narrow screen the stretch round the bot is shown");
+		return 16;
 	}
 
 	private static int verifyStates() {
@@ -227,6 +251,9 @@ public final class AgentControlLayoutVerification {
 		assertEquals("Mining 3 oak log", events.get(1).message(), "a tool call reads as what the agent does");
 		assertEquals(2, events.get(1).repeats(), "the same line back to back shows once with its count");
 		assertEquals(7L, events.get(1).at(), "a folded line keeps its newest time");
+		BoardNews news = BoardNews.read(view);
+		assertTrue(news.next(view) == news, "the same live view is read only once");
+		assertTrue(news.next(null) != news && news.next(null).steps().isEmpty(), "a lost live view leaves nothing behind");
 		assertEquals("Mine the oak: planks", BoardLiveView.decision(view), "the next decision shows its action and purpose");
 		assertEquals("", BoardLiveView.decision(null), "no live view means no decision");
 		assertEquals("", BoardLiveView.usage(null), "no usage is left out, not shown as zero");

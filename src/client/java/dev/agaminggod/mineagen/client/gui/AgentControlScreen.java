@@ -609,6 +609,8 @@ public final class AgentControlScreen extends Screen {
 	private boolean consentPending;
 	private AgentBody body;
 	private BoardLiveView liveView;
+	private final BoardRoad road = new BoardRoad();
+	private BoardNews news = BoardNews.NONE;
 	/** The compute drawer scrolls on its own when its rows are taller than it. */
 	private int railScroll;
 	/** Open from the header pill; Escape or a click outside closes it. */
@@ -667,7 +669,9 @@ public final class AgentControlScreen extends Screen {
 			computeOpenPending = true;
 			widgetRefreshPending = true;
 		}
-		body = AgentBody.read(minecraft, selectedAgent());
+		AgentControlAgent shown = selectedAgent();
+		body = AgentBody.read(minecraft, shown);
+		if (shown != null) road.read(minecraft, shown);
 	}
 
 	/** True for an error the machine did not have before; the drawer opens once to show it. */
@@ -831,15 +835,14 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	private BoardLiveView.Frame frame(AgentControlAgent agent, int buttonsLeft) {
-		com.google.gson.JsonObject liveJson = dev.agaminggod.mineagen.client.control.LiveAgentWindows.liveView(agent);
-		AgentNowCard.Live now = AgentNowCard.Live.from(liveJson);
+		news = news.next(dev.agaminggod.mineagen.client.control.LiveAgentWindows.liveView(agent));
 		long stateMs = stateMs(agent);
-		var attention = AgentNowCard.rows(agent, stateMs, now).stream()
+		var attention = AgentNowCard.rows(agent, stateMs, news.now()).stream()
 				.filter(row -> row.kind() == AgentNowCard.Kind.WARNING || row.kind() == AgentNowCard.Kind.ERROR)
 				.findFirst();
-		return new BoardLiveView.Frame(agent, body, liveJson, BoardState.of(agent, liveJson, stateMs),
+		return new BoardLiveView.Frame(agent, body, news, BoardState.of(agent, news, stateMs),
 				attention.map(row -> row.label() + ": " + row.text()).orElse(""),
-				attention.map(row -> ConsoleTheme.stateColor(row.tone())).orElse(ConsoleTheme.WARNING), buttonsLeft);
+				attention.map(row -> ConsoleTheme.stateColor(row.tone())).orElse(ConsoleTheme.WARNING), buttonsLeft, road.stops(agent, news));
 	}
 
 	/** What the bot can do next, one at a time, and "..." for the rest; returns where they start. */
@@ -871,6 +874,7 @@ public final class AgentControlScreen extends Screen {
 	private List<String> menuLines(AgentControlAgent agent) {
 		List<String> lines = new ArrayList<>();
 		lines.add(AgentControlPresentation.profileLabel(agent));
+		if (!agent.currentGoal().isBlank()) lines.add(tr("screen.mineagen.board.task", agent.currentGoal()));
 		if (body != null) {
 			String place = tr("screen.mineagen.board.coords", body.x(), body.y(), body.z());
 			String dimension = body.dimensionLabel();
