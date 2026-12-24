@@ -556,6 +556,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip whose timeoutMs runs out goes on for 20 to 40 s more, only while its pace of the last 15 s gets it to the target inside that time. In 24 full games on main 124 trips ran out of time with their distance known; 62 would have arrived within the same time again.',
 		readers: ['ServerTravelController.java overtimeEnabled (per tick of a trip)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The random-places round (test-random-places-live.mjs), on against off on one build: more orders finished, no more deaths and no more game time per finished order; then default on.' } }),
+	// find-search.mjs skipClimb(): per search.
+	entry({ name: 'find.skipClimb', env: 'MINEAGEN_FIND_SKIP_CLIMB', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A surface search goes straight to its walks instead of first climbing to the highest footing in sight. In 36 recorded games the look from the top showed the target in 3 of 62 climbs that arrived, 91 found no way up, and a first leg that climbed 11 blocks or less met the target within 15 s as often as a first walk did (36 of 146 against 69 of 307).',
+		readers: ['find-search.mjs skipClimb (per search)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Full games on against off on one build: surface searches see their target no later and no less often; then the climb is deleted.' } }),
 	// ServerBuildController.java castsInstead() and ServerActionExecutor.java CAST_OBSIDIAN: per call.
 	entry({ name: 'build.castInstead', env: 'MINEAGEN_BUILD_CAST_INSTEAD', property: 'mineagen.build.castInstead', side: 'server', default: true, parser: Object.freeze({ ...ON_WORD, unset: true }),
 		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',

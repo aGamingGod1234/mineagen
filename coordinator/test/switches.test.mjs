@@ -146,6 +146,7 @@ const READS = [
 	['turns.paceEmpty', 'coordinator/src/dynamic-main.mjs', "getSwitch('turns.paceEmpty', coordinatorEnvironment)"],
 	['find.dryStart', 'coordinator/src/find-search.mjs', "getSwitch('find.dryStart', environment)"],
 	['find.dryFlood', 'coordinator/src/find-search.mjs', "getSwitch('find.dryFlood', environment)"],
+	['find.skipClimb', 'coordinator/src/find-search.mjs', "getSwitch('find.skipClimb', environment)"],
 	['find.portalSkipFailed', 'coordinator/src/find-portal-room.mjs', "getSwitch('find.portalSkipFailed', environment)"],
 	['find.eyeLongLegs', 'coordinator/src/find-eyes.mjs', "getSwitch('find.eyeLongLegs', environment)"],
 	['route.eyesHold', 'coordinator/src/skill-fits.mjs', "getSwitch('route.eyesHold')"],

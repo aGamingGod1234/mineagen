@@ -183,6 +183,25 @@ test('a surface target takes the high ground in sight, then walks straight legs 
 	assert.equal(travels.some((args) => args.fightThrough !== undefined), false, 'travel legs never fight through on their own (review P1 2)');
 });
 
+test('find.skipClimb goes straight to the walks, high ground in sight or not', async () => {
+	const before = process.env.MINEAGEN_FIND_SKIP_CLIMB;
+	const search = async () => {
+		const body = fakeBody({ frontier: { candidates: [{ x: 10, y: 80, z: 10, dy: 10, distance: 14 }], coverage: { headings: { S: [0, 0], N: [80, 80] } } },
+			acts: { travel_to: [{ move: (player) => ({ z: player.z + 80 }), result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } }] },
+			looks: [{ survey: {} }, { survey: { structures: [{ structure: 'village', x: 20, y: 70, z: 150 }] } }] });
+		const result = await searchFor({ structure: 'village' }, body);
+		return { result, first: body.calls.find((call) => call.actionType === 'travel_to').args };
+	};
+	try {
+		process.env.MINEAGEN_FIND_SKIP_CLIMB = 'on';
+		const { result, first } = await search();
+		assert.equal(result.reasonCode, 'FIND_SEEN');
+		assert.deepEqual([first.yaw, first.y], [0, undefined], 'the first order is the walk along the least covered heading');
+		delete process.env.MINEAGEN_FIND_SKIP_CLIMB;
+		assert.equal((await search()).first.y, 80, 'off: the climb first, as before');
+	} finally { if (before === undefined) delete process.env.MINEAGEN_FIND_SKIP_CLIMB; else process.env.MINEAGEN_FIND_SKIP_CLIMB = before; }
+});
+
 test('water-5 fixture: a leg left in water with no bank in sight walks back out the way it came before another heading', async () => {
 	const stuck = { result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'In water with no bank seen within 10 blocks, and the way toward the target leaves the water over a drop' },
 		move: (player) => ({ x: player.x + 30, inWater: true }) };

@@ -181,6 +181,7 @@ const HOSTILE_TYPE = (type) => MELEE.test(String(type)) || RANGED.has(type) || /
 const CAVE_WATER_NEAR = 4;
 /** Off only with MINEAGEN_FIND_DRY_START=off: no walk off seen water before the first dig down. */
 export const dryStart = (environment = process.env) => getSwitch('find.dryStart', environment).value;
+const skipClimb = (environment = process.env) => getSwitch('find.skipClimb', environment).value;
 export const dryFlood = (environment = process.env) => getSwitch('find.dryFlood', environment).value;
 // Blocks a dig_to may be given (schema.mjs maxBlocks) and the cells one step cuts per pattern.
 const MAX_DIG_BLOCKS = 4_096;
@@ -1661,7 +1662,8 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 	}
 
 	const frontier = body.frontier(observation);
-	const high = (frontier?.candidates ?? []).filter((row) => Number.isFinite(row.dy) && row.dy >= HIGH_GROUND_RISE && row.distance <= HIGH_GROUND_RADIUS && row.blocked !== true)
+	// find.skipClimb: straight to the walks; they show the target as soon as a climb does.
+	const high = skipClimb() ? undefined : (frontier?.candidates ?? []).filter((row) => Number.isFinite(row.dy) && row.dy >= HIGH_GROUND_RISE && row.distance <= HIGH_GROUND_RADIUS && row.blocked !== true)
 		.sort((left, right) => right.dy - left.dy)[0];
 	if (high !== undefined && left() >= MIN_LEG_MS) {
 		const climb = await leg('up to high ground', 'travel_to', { x: high.x + 0.5, y: high.y, z: high.z + 0.5, tolerance: 2, build: false,
