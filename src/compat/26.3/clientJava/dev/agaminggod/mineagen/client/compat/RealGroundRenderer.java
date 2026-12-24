@@ -77,7 +77,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 
 	/** What the game's drawing reads as its table of light while the window is drawn; null at all other times. */
 	private static GpuTextureView light;
-	private static boolean broken;
+	private static volatile boolean broken;
 
 	private final ProjectionMatrixBuffer projection = new ProjectionMatrixBuffer("mineagen window");
 	private final Map<ChunkSectionLayer, GpuBuffer> vertices = new EnumMap<>(ChunkSectionLayer.class);
@@ -112,6 +112,13 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	/** False once it has failed, with another graphics mod for example; the window then draws its plain picture. */
 	public static boolean works() {
 		return !broken;
+	}
+
+	/** Any failure on the way to a picture, on any thread: from now on every window draws its plain one. */
+	public static void fail(Throwable error) {
+		if (broken) return;
+		broken = true;
+		LOGGER.warn("The control center's window can't use the game's own drawing here; it goes on with its plain picture", error);
 	}
 
 	public static GpuTextureView light() {
@@ -153,8 +160,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			drawnAt = System.nanoTime();
 			blitTexture(state, gui);
 		} catch (RuntimeException | LinkageError error) {
-			broken = true;
-			LOGGER.warn("The control center's window can't use the game's own drawing here; it goes on with its plain picture", error);
+			fail(error);
 			bodies = new SubmitNodeStorage();
 			letGo();
 		}
@@ -175,7 +181,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		try {
 			if (globals == null) globals = new GlobalSettingsUniform();
 			if (sampler == null) sampler = device.createSampler(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE, FilterMode.LINEAR, FilterMode.LINEAR, 1, OptionalDouble.empty());
-			light = state.indoors() ? caveLight(minecraft) : minecraft.gameRenderer.levelLightmap();
+			light = state.dark() ? caveLight(minecraft) : minecraft.gameRenderer.levelLightmap();
 			globals.update(width, height, .75, state.time(), state.partial(), 0, state.camera(), minecraft.options.textureFiltering().get() == TextureFilteringMethod.RGSS);
 			RenderSystem.setProjectionMatrix(projection.getBuffer(state.flat()), ProjectionType.ORTHOGRAPHIC);
 			stack.set(state.view());

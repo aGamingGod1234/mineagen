@@ -434,7 +434,7 @@ public final class GroundSightVerification {
 			check(rock.sky(1, 1, 1) == sky && rock.sky(-7, 1, 0) < Math.max(sky, 7), "the room keeps its light, and the sealed cave's own never comes out");
 			int brightest = 0;
 			for (BlockPos at : BlockPos.betweenClosed(-12, -4, -12, 12, 8, 12)) brightest = Math.max(brightest, rock.block(at.getX(), at.getY(), at.getZ()));
-			check(sky == 0 ? brightest == 6 : brightest == 0, "what the cut lays bare glows a little under the ground, and never under the night sky, from " + camera);
+			check(brightest == 0, "what the cut lays bare never glows like a torch, from " + camera);
 		}
 	}
 

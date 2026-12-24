@@ -54,6 +54,7 @@ public final class GroundWindow {
 	private static final long TURN_AFTER_NANOS = 4_000_000_000L;
 	/** At most 30 pictures a second by the game's own renderer; the frames between show the last one again. */
 	private static final long PICTURE_NANOS = 1_000_000_000L / 30;
+	private static final float ROOF_FADE = 20F;
 
 	private final AtomicReference<GroundMesh> finished = new AtomicReference<>();
 	private volatile boolean working;
@@ -112,7 +113,12 @@ public final class GroundWindow {
 		if (again && picture != null) {
 			show(graphics, picture.at(x0, y0, x1, y1, new Matrix3x2f(graphics.pose())));
 		} else if (shown.real != null) {
-			real(graphics, x0, y0, x1, y1, scale, edge, at, partial, life.life(entity, shown.cells, shown.real.blocks.things, shown.camera, partial));
+			try {
+				real(graphics, x0, y0, x1, y1, scale, edge, at, partial, life.life(entity, shown.cells, shown.real.blocks.things, shown.camera, partial));
+			} catch (RuntimeException | LinkageError error) {
+				RealGroundRenderer.fail(error);
+				return;
+			}
 		} else {
 			backdrop(graphics, x0, y0, x1, y1);
 			place(graphics, x0, y0, x1, y1, scale, at);
@@ -196,7 +202,7 @@ public final class GroundWindow {
 		boolean lookFar = now < farAt || now - farAt > FAR_EVERY;
 		if (lookFar) farAt = now;
 		BlockStateModelSet models = Minecraft.getInstance().getModelManager().getBlockStateModelSet();
-		SectionCompiler compiler = RealGroundRenderer.works() ? RealGroundRenderer.compiler(Minecraft.getInstance()) : null;
+		SectionCompiler compiler = compiler();
 		boolean mayTurn = System.nanoTime() - turnedAt > TURN_AFTER_NANOS;
 		working = true;
 		Util.backgroundExecutor().execute(() -> {
@@ -207,12 +213,27 @@ public final class GroundWindow {
 				GroundMesh made = using.build(cells, edge, light, eye, yaw, before, models, mayTurn, compiler);
 				if (using == builder) finished.set(made);
 			} catch (RuntimeException | Error error) {
+				if (compiler != null) {
+					RealGroundRenderer.fail(error);
+					return;
+				}
 				if (failedAt == 0) LOGGER.warn("The control center's window on the bot could not build its picture; it tries again every few seconds", error);
 				failedAt = System.nanoTime();
 			} finally {
 				working = false;
 			}
 		});
+	}
+
+	/** The game's own maker of block pictures, or null where the plain picture has to do. */
+	private static SectionCompiler compiler() {
+		if (!RealGroundRenderer.works()) return null;
+		try {
+			return RealGroundRenderer.compiler(Minecraft.getInstance());
+		} catch (RuntimeException | LinkageError error) {
+			RealGroundRenderer.fail(error);
+			return null;
+		}
 	}
 
 	/** Whether it is too early for another picture, so that the last one is shown again. */
@@ -253,16 +274,17 @@ public final class GroundWindow {
 		pictureWidth = (x1 - x0) * scale;
 		pictureHeight = (y1 - y0) * scale;
 		picture = new RealGroundState(now, shown.real, camera, RealGroundMesh.view(corner), flat, yaw,
-				shown.cells.indoors, haze(), level.getGameTime(), partial, life.bodies(), life.chests(), cracked, crackedBlock, life.crack(), x0, y0, x1, y1,
+				shown.dark(), haze(), level.getGameTime(), partial, life.bodies(), life.chests(), cracked, crackedBlock, life.crack(), x0, y0, x1, y1,
 				new Matrix3x2f(graphics.pose()), new ScreenRectangle(x0, y0, x1 - x0, y1 - y0));
 		show(graphics, picture);
 	}
 
-	/** In a cave the ground fades into the dark before the window's own reach ends; under the sky it meets the game's haze. */
+	/** Under a roof the ground fades out just before the window's own reach ends, past the corners of the picture; under the sky it meets the game's haze. */
 	private RealGroundState.Haze haze() {
 		GroundLight light = lightNow == null ? shown.light : lightNow;
 		Vector4f colour = shown.dark() ? DARK : new Vector4f(light.haze, 1F);
-		if (shown.cells.indoors) return new RealGroundState.Haze(colour, 11F, 23F, NEVER, NEVER + 1);
+		if (shown.dark()) return new RealGroundState.Haze(colour, ROOF_FADE, GroundBuilder.SPAN, NEVER, NEVER + 1);
+		if (shown.cells.indoors) return new RealGroundState.Haze(colour, light.hazeStart, light.hazeEnd, ROOF_FADE, GroundBuilder.SPAN);
 		return new RealGroundState.Haze(colour, light.hazeStart, light.hazeEnd, light.land - light.landEdge(), light.land);
 	}
 
