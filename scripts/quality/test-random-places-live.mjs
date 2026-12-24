@@ -23,7 +23,7 @@ import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counte
 import { FIXTURE_OUTCOME_HELP, finishRun } from './lib/fixture-run.mjs';
 import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, bagCommands, cameOut, comparePlaces, drawPlaces, nextOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, sideOrder, tunnelBox, tunnelCells, tunnelCommands, withoutTurnedBack } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, bagCommands, cameOut, comparePlaces, drawPlaces, nextOrder, orderAfterOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, sideOrder, tunnelBox, tunnelCells, tunnelCommands, withoutTurnedBack } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
@@ -319,7 +319,7 @@ async function play(place, row) {
 	// One after another with nothing reset: the ground, bag, health and hunger are what the last order left. A death ends
 	// the place, and the orders it never got to count as not finished.
 	let last = null;
-	for (let nth = 1; nth <= planned && await deaths() === deathsBefore; nth++) {
+	await orderAfterOrder({ planned, deaths, give: async nth => {
 		const asked = nth === 1 ? { from, order, start } : await following(place, nth, last);
 		const given = sideOrder(side.orders, asked.from.type, asked.order), ended = await ask(asked.from.type, given);
 		if (ended.outcome === 'unknown') throw new Error(`no rule for ${ended.state} ${ended.code}`);
@@ -328,7 +328,7 @@ async function play(place, row) {
 		row.orders.push({ position: nth, type: asked.from.type, order: asked.order, given, start: asked.start, again: asked.again, pauseS: asked.pauseS, recorded: { game: asked.from.game, id: asked.from.id }, ...ended, done: done || outside, ...(outside ? { cameOut: true } : {}), died, end });
 		// What follows is still drawn as the games went on after such a stop.
 		last = { type: asked.from.type, code: ended.code, done, order: asked.order, start: asked.start };
-	}
+	} });
 	const deathsAfter = await deaths();
 	const placedAfter = await blocksPlaced();
 	row.blocksPlaced = placedBefore === null || placedAfter === null ? null : placedAfter - placedBefore;

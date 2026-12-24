@@ -370,6 +370,24 @@ export function stopsOf(rows) {
 	return stops;
 }
 
+/**
+ * Gives a place its orders one after another until a death ends it. A body killed in the pause before an order makes that order
+ * fail in odd ways (refused, no body to look at): that is the death, not a fault of the test. Any other failure is thrown on.
+ */
+export async function orderAfterOrder({ planned, deaths, give }) {
+	const before = await deaths();
+	for (let nth = 1; nth <= planned && await deaths() === before; nth++) {
+		try { await give(nth); } catch (error) { const now = await deaths(); if (now === null || now === before) throw error; return; }
+	}
+}
+
+/** A place an older run gave up with an error because the bot had died between two orders: home again, with its death; any other row as it is. */
+export const withHiddenDeath = row => {
+	if (!row.error || !row.orders || causesOf(row)[0] === 'unknown') return row;
+	const { error, ...rest } = row;
+	return { ...rest, planned: row.planned ?? 4, finished: row.orders.filter(order => order.done).length, deaths: 1, hiddenDeath: String(error).split('\n')[0] };
+};
+
 /** What killed the bot in a place: the attackers of its last hits (fall, lava and drowning count as one), or ['unknown']. */
 export const causesOf = row => { const lethal = Object.entries(row.hits?.byAttacker ?? {}).filter(([, hit]) => hit.lethal > 0).map(([name]) => name.replace('minecraft:', '')); return lethal.length ? lethal : ['unknown']; };
 

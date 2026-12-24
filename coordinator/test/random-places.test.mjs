@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withWholeTimes, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, causesOf, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withoutTurnedBack, withWholeTimes } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -269,4 +269,28 @@ test('every side plays every world once, near the others, and takes each turn eq
 	for (const [k, world] of worlds.entries()) assert.ok(plays.slice(5 * k, 5 * k + 5).every(play => play.world === world));
 	for (const side of sides) for (let turn = 0; turn < 5; turn++) assert.equal(plays.filter((play, i) => play?.side === side && i % 5 === turn).length, 3);
 	assert.deepEqual(rooms, seatPlan(worlds, sides, 'x'));
+});
+
+test('a body killed in the pause between two orders is a death, any other failure is a fault of the test', async () => {
+	const run = async (killedBefore, failsAt) => {
+		let died = 0; const given = [];
+		await orderAfterOrder({ planned: 4, deaths: async () => died, give: async nth => { if (nth === killedBefore) died = 1; if (nth === failsAt) throw new Error('TIMEOUT observation'); given.push(nth); } });
+		return given;
+	};
+	assert.deepEqual(await run(), [1, 2, 3, 4]);
+	assert.deepEqual(await run(3, 3), [1, 2]);
+	assert.deepEqual(await run(3), [1, 2, 3]);
+	await assert.rejects(run(null, 3), /TIMEOUT/);
+	let reads = 0;
+	await assert.rejects(orderAfterOrder({ planned: 4, deaths: async () => reads++ < 2 ? 0 : null, give: async () => { throw new Error('counter gone'); } }), /counter gone/);
+});
+
+test('a place given up because the bot had died comes home with its death; one the test broke stays lost', () => {
+	const hits = lethal => ({ byAttacker: { 'minecraft:creeper': { hits: 1, lethal } } }), orders = [{ done: true, code: 'ARRIVED' }, { done: false, code: 'HOSTILE_NEAR' }];
+	const dead = { name: 'p', error: 'Error: no rule for FAILED STALE_REVISION\n    at play', planned: 4, orders, hits: hits(1) }, home = withHiddenDeath(dead);
+	assert.deepEqual([home.error, home.deaths, home.finished, home.planned, causesOf(home)], [undefined, 1, 1, 4, ['creeper']]);
+	assert.deepEqual(stopsOf([home]), { HOSTILE_NEAR: 1, DIED: 2 });
+	for (const row of [{ ...dead, hits: hits(0) }, { ...dead, hits: undefined }, { ...dead, orders: undefined }, { ...dead, error: undefined, deaths: 1 }]) assert.equal(withHiddenDeath(row), row);
+	const lived = { name: 'p', planned: 4, orders: [], finished: 0, deaths: 0 }, seen = comparePlaces(['p'], new Map([['p', lived]]), new Map([['p', home]]));
+	assert.deepEqual([seen.deathsA, seen.deathsB, seen.lostB], [0, 1, 0]);
 });
