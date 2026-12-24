@@ -4,6 +4,7 @@ import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.runtime.controller.ThrowPreview;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
@@ -150,12 +151,79 @@ final class EndActionVerification {
 				} finally {
 					var field = net.minecraft.core.Holder.Reference.class.getDeclaredField("components"); field.setAccessible(true); field.set(holder, original);
 				}
+				verifyFloorBreaks(player, level);
 			} finally {
 				controllers.remove(server); managers.remove(server);
 				dev.agaminggod.mineagen.server.perception.SeenTerrain.forget(player);
 			}
 			return assertions;
 		} catch (ReflectiveOperationException failure) { throw new AssertionError("executor End regression fixture failed", failure); }
+	}
+	/** A bucket alone cannot guarantee a safe landing when mining the only support. */
+	private static void verifyFloorBreaks(Body player, World level) throws ReflectiveOperationException {
+		var enchantments = new net.minecraft.core.MappedRegistry<>(net.minecraft.core.registries.Registries.ENCHANTMENT,
+				com.mojang.serialization.Lifecycle.stable());
+		level.registries = new net.minecraft.core.RegistryAccess.ImmutableRegistryAccess(List.of(enchantments.freeze()));
+		set(player, Entity.class, "onGround", true);
+		player.held = ItemStack.EMPTY;
+		BlockPos floor = new BlockPos(0, 63, 0);
+		AABB box = player.getBoundingBox();
+		SeenTerrain.forget(player);
+		String voidDrop = ServerActionExecutor.unseenDropUnderFeet(player, floor);
+		check(voidDrop != null && voidDrop.contains("void"), "the only support over the End void");
+		set(level, net.minecraft.world.level.Level.class, "dimension", net.minecraft.world.level.Level.OVERWORLD);
+		check(ServerActionExecutor.unseenDropUnderFeet(player, floor.east()) == null, "another block is not the floor");
+		set(player, Entity.class, "bb", box.move(.4, 0, 0));
+		check(ServerActionExecutor.unseenDropUnderFeet(player, floor) == null, "a second full block still supports the body");
+		set(player, Entity.class, "bb", box);
+		for (int fall : List.of(1, 24)) {
+			SeenTerrain.forget(player);
+			level.tick++;
+			level.landing = floor.getY() - fall;
+			// Remember the column as if the body had climbed it before stepping onto the bridge.
+			for (int dy = fall; dy > 0; dy--) {
+				set(player, Entity.class, "bb", box.move(0, -dy, 0));
+				SeenTerrain.feel(player);
+			}
+			set(player, Entity.class, "bb", box);
+			String refusal = ServerActionExecutor.unseenDropUnderFeet(player, floor);
+			if (fall == 1) check(refusal == null, "a known step down is safe");
+			else check(refusal != null && refusal.contains("24 block"), "a seen lethal fall is refused");
+		}
+		SeenTerrain.forget(player);
+		level.tick++;
+		level.landing = floor.getY() - 80;
+		String unseen = ServerActionExecutor.unseenDropUnderFeet(player, floor);
+		check(unseen != null && unseen.contains("not seen") && !unseen.contains("evaporates"), "unseen bottom under a lone Overworld bridge block");
+		level.overrides = new java.util.HashMap<>();
+		level.overrides.put(floor, Blocks.OAK_SLAB.defaultBlockState());
+		set(player, Entity.class, "bb", box.move(0, -.5, 0));
+		check(ServerActionExecutor.underFeet(player, floor), "the bottom slab touches the sole");
+		check(ServerActionExecutor.unseenDropUnderFeet(player, floor) != null, "do not mine a bottom slab over an unknown drop");
+		level.overrides.put(floor, Blocks.OAK_FENCE.defaultBlockState());
+		set(player, Entity.class, "bb", box.move(0, .5, 0));
+		check(ServerActionExecutor.underFeet(player, floor), "the fence below the feet supports them");
+		check(ServerActionExecutor.unseenDropUnderFeet(player, floor) != null, "do not mine the fence over a pit");
+		level.overrides.put(floor, Blocks.STONE.defaultBlockState());
+		set(player, Entity.class, "bb", box.move(.24, 0, 0));
+		for (var neighbour : List.of(Blocks.OAK_FENCE, Blocks.OAK_SLAB, Blocks.AIR)) {
+			level.overrides.put(floor.east(), neighbour.defaultBlockState());
+			check(!ServerActionExecutor.underFeet(player, floor.east()), "nearby shape is not holding the feet");
+			check(ServerActionExecutor.unseenDropUnderFeet(player, floor) != null, "partial neighbour cannot rescue the fall");
+		}
+		level.overrides.put(floor, Blocks.OAK_SLAB.defaultBlockState());
+		level.overrides.put(floor.east().below(), Blocks.OAK_FENCE.defaultBlockState());
+		set(player, Entity.class, "bb", box.move(.7, -.5, 0));
+		check(ServerActionExecutor.unseenDropUnderFeet(player, floor) == null, "a lower fence shares the slab's support");
+		set(player, Entity.class, "bb", box.move(0, -.5, 0));
+		SeenTerrain.forget(player);
+		level.tick++;
+		level.landing = floor.getY() - 1;
+		set(player, Entity.class, "bb", box.move(0, -1, 0));
+		SeenTerrain.feel(player);
+		set(player, Entity.class, "bb", box.move(0, -.5, 0));
+		check(ServerActionExecutor.unseenDropUnderFeet(player, floor) == null, "do not skip a known landing immediately beneath a bottom slab");
+		set(player, Entity.class, "bb", box);
 	}
 	private static Object factory(String name, Object... args) throws ReflectiveOperationException {
 		var method = Arrays.stream(ACTION.getDeclaredMethods()).filter(m -> m.getName().equals(name)).findFirst().orElseThrow();
@@ -194,6 +262,7 @@ final class EndActionVerification {
 		@Override public boolean isUsingItem() { return false; }
 		@Override public boolean isDescending() { return false; }
 		@Override public boolean hasEffect(net.minecraft.core.Holder<net.minecraft.world.effect.MobEffect> effect) { return false; }
+		@Override public float getAbsorptionAmount() { return 0; }
 		@Override public float getHealth() { return health; }
 		@Override public int getAirSupply() { return 300; }
 		@Override public net.minecraft.world.food.FoodData getFoodData() { return new net.minecraft.world.food.FoodData(); }
@@ -206,6 +275,13 @@ final class EndActionVerification {
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }
 		MinecraftServer server; boolean loaded; long tick;
+		Integer landing;
+		Map<BlockPos, BlockState> overrides;
+		net.minecraft.core.RegistryAccess registries;
+		@Override public net.minecraft.core.RegistryAccess registryAccess() { return registries; }
+		@Override public net.minecraft.world.attribute.EnvironmentAttributeSystem environmentAttributes() {
+			return net.minecraft.world.attribute.EnvironmentAttributeSystem.builder().build();
+		}
 		World() { super(null,null,null,null,null,null,false,0,List.of(),false); }
 		@Override public MinecraftServer getServer() { return server; }
 		@Override public long getGameTime() { return tick; }
@@ -214,7 +290,10 @@ final class EndActionVerification {
 		@Override public boolean hasChunk(int x, int z) { return loaded; }
 		@Override public boolean hasChunkAt(BlockPos at) { return loaded; }
 		@Override public net.minecraft.world.level.material.FluidState getFluidState(BlockPos at) { return getBlockState(at).getFluidState(); }
-		@Override public BlockState getBlockState(BlockPos at) { return at.getY() == 63 ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState(); }
+		@Override public BlockState getBlockState(BlockPos at) {
+			if (overrides != null && overrides.containsKey(at)) return overrides.get(at);
+			return at.getY() == 63 || (landing != null && at.getY() == landing) ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
+		}
 		@Override public BlockHitResult clip(ClipContext context) { return BlockHitResult.miss(context.getTo(),net.minecraft.core.Direction.UP,BlockPos.containing(context.getTo())); }
 		@Override public <T extends Entity> List<T> getEntitiesOfClass(Class<T> type, net.minecraft.world.phys.AABB box, java.util.function.Predicate<? super T> filter) { return List.of(); }
 	}

@@ -24,7 +24,26 @@ public final class RetreatEmergencyPriorityVerification {
 		List<ReflexSpec.Rule> rules = ReflexSpec.parseRules(JsonParser.parseString(Files.readString(
 				Path.of("src/test/resources/default-reflex-rules.json"))).getAsJsonArray());
 		int scenarios = 0;
-		for (String emergency : List.of("default-air", "default-fire")) {
+		for (ReflexSpec.Rule rule : rules) {
+			check(ReflexActions.guardsArrowsOnRetreat(rule) == "default-retreat".equals(rule.id()),
+					"only the default low health retreat can open behind a shield: " + rule.id());
+			scenarios++;
+		}
+		var custom = JsonParser.parseString(Files.readString(Path.of("src/test/resources/default-reflex-rules.json"))).getAsJsonArray();
+		for (var rule : custom) rule.getAsJsonObject().remove("coordinatorDefault");
+		check(ReflexSpec.parseRules(custom).stream().noneMatch(ReflexActions::guardsArrowsOnRetreat),
+				"a player-defined sprint is never slowed by a shield, even with the same rule name");
+		check(ReflexActions.SprintAway.volleyDue(0, -1, true, false), "face a nearby archer before it draws");
+		check(!ReflexActions.SprintAway.volleyDue(0, -1, false, false), "do not guard an unseen archer");
+		check(ReflexActions.SprintAway.volleyDue(23, -1, true, false), "allow an archer to acquire its target");
+		check(!ReflexActions.SprintAway.volleyDue(30, -1, true, false), "start running if the archer never draws");
+		check(ReflexActions.SprintAway.volleyDue(26, 20, false, false), "turning to block can hide the shooter");
+		check(!ReflexActions.SprintAway.volleyDue(30, 20, true, false), "sprint once the flight window ends");
+		check(ReflexActions.SprintAway.volleyDue(30, 20, false, true), "keep blocking a tracked arrow");
+		check(ReflexActions.SprintAway.volleyDue(45, 39, true, false), "a second visible archer can still have an arrow in flight");
+		check(!ReflexActions.SprintAway.volleyDue(60, 60, true, true), "a fresh volley cannot keep a retreat standing indefinitely");
+		scenarios += 10;
+		for (String emergency : List.of("default-air", "default-fire", "default-creeper", "default-suffocate")) {
 			for (long dangerTick : new long[] { 1L, 40L }) {
 				var scheduler = new ReflexScheduler();
 				scheduler.replace(rules, 0L);

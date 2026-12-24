@@ -185,6 +185,7 @@ public final class ThreatPerception {
 		// Players and other non-hostile attackers count only while they actively attack the agent.
 		if (RiskAssessment.attackedRecently(agent, living)) return true;
 		if (!(entity instanceof Mob mob) || !isHostileTo(mob, agent)) return false;
+		if (mob.isSilent()) return ObservationVisibility.frame(agent.level(), agent).canSeeEntity(mob);
 		return mob.getTarget() == agent || agent.getLastHurtByMob() == mob || mob.getSensing().hasLineOfSight(agent);
 	}
 
@@ -281,11 +282,18 @@ public final class ThreatPerception {
 		Map<String, boolean[]> flags = new HashMap<>();
 		Map<String, Trend> trends = new HashMap<>();
 		Vec3 agentVelocity = agent.getDeltaMovement();
+		ObservationVisibility.Frame view = null;
 		for (LivingEntity entity : candidates) {
 			double distance = agent.distanceTo(entity);
 			if (distance > RELEASE_RANGE) continue;
 			String id = entity.getUUID().toString();
 			boolean attacked = anyAttackers && RiskAssessment.attackedRecently(agent, entity);
+			// A hidden, silent hunter cannot announce itself by selecting a target.
+			// Actual damage remains independent evidence, even from behind.
+			if (!attacked && entity.isSilent()) {
+				if (view == null) view = ObservationVisibility.frame(agent.level(), agent);
+				if (!view.canSeeEntity(entity)) continue;
+			}
 			Mob mob = entity instanceof Mob value ? value : null;
 			boolean targeting = mob != null && mob.getTarget() == agent;
 			boolean creeper = entity instanceof Creeper;
@@ -331,7 +339,6 @@ public final class ThreatPerception {
 		}
 		List<String> kept = selectThreatIds(urgencies, firstSeen, unannounced);
 		List<Entry> limited = new ArrayList<>(kept.size());
-		ObservationVisibility.Frame view = null;
 		for (String id : kept) {
 			LivingEntity entity = byId.get(id);
 			double[] where = geometry.get(id);

@@ -211,10 +211,16 @@ public final class BrinkGuard {
 	}
 
 	/** The lethal or unseen drop a body takes when the only block under it breaks; null for a seen survivable fall. */
-	public static Fall dropThroughFloor(ServerPlayer player) {
-		return fall(ObservedTerrain.of(player), player.getBoundingBox().move(0.0D, -1.0D, 0.0D), player.level().getMinY(),
-				(x, y, z) -> VoidColumn.below(player.level(), x, y, z), player.fallDistance + 1.0D,
+	public static Fall dropThroughFloor(ServerPlayer player, BlockPos removed) {
+		// Scan from the bottom of the removed block. Moving down a whole block would skip the cell
+		// immediately below a bottom slab, including a possible landing or lava.
+		AABB box = player.getBoundingBox();
+		double height = box.minY - removed.getY();
+		int blocks = Mth.ceil(height - 1.0E-7D);
+		Fall lower = fall(ObservedTerrain.of(player), box.move(0.0D, -height, 0.0D), player.level().getMinY(),
+				(x, y, z) -> VoidColumn.below(player.level(), x, y, z), player.fallDistance + blocks,
 				player.getHealth() + player.getAbsorptionAmount());
+		return lower == null || lower.unknown() ? lower : new Fall(lower.below(), lower.drop() + blocks);
 	}
 
 	private static boolean destinationBelow(ServerPlayer player, Memory memory) {
@@ -702,7 +708,7 @@ public final class BrinkGuard {
 	}
 
 	/** Vanilla's Player.canFallAtLeast for the body's box shifted by (dx, dz): nothing under it within a step. */
-	static boolean unsupported(ServerPlayer player, double dx, double dz) {
+	public static boolean unsupported(ServerPlayer player, double dx, double dz) {
 		return unsupportedAt(player, player.getBoundingBox().move(dx, 0.0D, dz));
 	}
 

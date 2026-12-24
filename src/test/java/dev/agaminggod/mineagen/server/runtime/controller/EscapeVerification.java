@@ -17,6 +17,20 @@ public final class EscapeVerification {
 
 	public static int verify() {
 		int assertions = 0;
+		var burning = ServerEscapeController.footingResult(true, false, false, ", health 4.0");
+		check(burning.state() == ServerController.State.FAILED && burning.reasonCode().equals("ESCAPE_BURNING")
+				&& burning.message().contains("Still burning") && burning.message().contains("health 4.0"),
+				"dry feet with a harmful burn must hand back the danger and current health");
+		for (boolean onFire : new boolean[] {false, true}) {
+			var contact = ServerEscapeController.footingResult(onFire, true, false, "");
+			check(contact.state() == ServerController.State.FAILED && contact.reasonCode().equals("ESCAPE_EXPOSED"),
+					"ongoing hazardous contact takes precedence over residual fire");
+		}
+		check(ServerEscapeController.footingResult(true, false, true, "").state() == ServerController.State.SUCCEEDED,
+				"fire resistance prevents a harmless flame from blocking the escape");
+		check(ServerEscapeController.footingResult(false, false, false, "").reasonCode().equals("ESCAPED"),
+				"steady clear ground after dousing permits an escape receipt");
+		assertions += 5;
 		// Water: little air or no bank swims first, a bank in reach is travelled to, a bank tried twice gets dry stairs once.
 		check(ServerEscapeController.waterMove(true, 60, true, 1, false, true, false, 0) == ServerEscapeController.WaterMove.SWIM, "little air swims to air first");
 		check(ServerEscapeController.waterMove(true, 300, false, 0, false, false, false, 0) == ServerEscapeController.WaterMove.SWIM, "no bank in reach swims to air");

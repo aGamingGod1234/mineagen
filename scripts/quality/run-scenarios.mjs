@@ -7,7 +7,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { promisify } from 'node:util';
 import { createHash, randomUUID } from 'node:crypto';
 import { existsSync, createWriteStream } from 'node:fs';
-import { mkdir, open, readFile, readdir, writeFile } from 'node:fs/promises';
+import { mkdir, open, readFile, readdir, rename, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { requireRunBudgetPolicy, isStrictBudget, requireStrictGoal } from '../../coordinator/src/benchmark/auxiliary-budget-policy.mjs';
 import { fileURLToPath } from 'node:url';
@@ -297,8 +297,15 @@ export class Observer {
 		// The run stops the moment the goal ends, so take one last sample: the evaluator must see the state at the stop.
 		if (this.startedAt !== null && this.endedAt !== null && !this.finalSampled && this.rcon && !this.playerInactive) {
 			this.finalSampled = true;
+			const before = this.samples.length;
 			try { await this.samplePlayer(true); }
 			catch (error) { this.noteFinalSampleError(error); }
+			// This releases teardown only. A failed read still goes through the usual final-sample verdict.
+			if (this.agentId && this.manifest.scenarioId) {
+				const file = path.join(this.directory, 'quality-sampling-ended.json');
+				await writeFile(file + '.tmp', JSON.stringify({ scenarioId: this.manifest.scenarioId, agent: this.agent, agentId: this.agentId, recorded: this.samples.length > before }));
+				await rename(file + '.tmp', file);
+			}
 		}
 		this.watchSampler();
 		if (this.startedAt === null || this.endedAt !== null || this.playerInactive || Date.now() < this.nextSample) return;
@@ -536,6 +543,7 @@ export class Observer {
 			return null;
 		});
 		const runner = report?.runner ?? report;
+		if (runner?.errorCode === 'QUALITY_FINISH_FAILED') this.errors.push(runner.diagnostics || 'Quality finish failed');
 		this.syncGoalRows();
 		const window = resolveGoalWindow(this.goalRows, { agentId: this.agentId, startedAt: this.startedAt, endedAt: this.endedAt });
 		const end = window.endedAt ?? this.samples.at(-1)?.at ?? null;
@@ -689,7 +697,7 @@ export async function runScenarios(options, { spawnLauncher = spawnOwnedProcess,
 			const stdout = createWriteStream(path.join(work, 'launcher.stdout.log')), stderr = createWriteStream(path.join(work, 'launcher.stderr.log'));
 			const child = launcher = spawnLauncher(process.execPath, [path.join(ROOT, 'scripts/run-headless-provider-matrix.mjs'),
 				'-ProjectRoot', ROOT, '-CoordinatorRoot', options.coordinatorRoot ?? ROOT, '-MatrixPath', matrixFile, '-ServerTemplate', template, '-ModJar', jar, '-KeepArtifacts', '-RequireAll'],
-				{ cwd: ROOT, windowsHide: true, env: { ...withoutLean(process.env), ...withoutLean(options.env), ARENA_LEAN_INPUT: leanInput.value, ...(options.jvmArgs?.length ? { ARENA_HEADLESS_SERVER_JVM_ARGS: JSON.stringify(options.jvmArgs) } : {}), ...(gateway ? { ANTHROPIC_BASE_URL: gateway.url } : {}), ARENA_STRICT_SPEND_GATE: strict ? '1' : '0', ARENA_HEADLESS_JAVA: options.java, ARENA_HEADLESS_STARTUP_TIMEOUT_SECONDS: '300', ...(options.portBase ? { ARENA_HEADLESS_BRIDGE_PORT: String(options.portBase), ARENA_HEADLESS_RCON_PORT: String(options.portBase + 1), ARENA_HEADLESS_MINECRAFT_PORT: String(options.portBase + 2) } : {}) }, stdio: ['ignore', 'pipe', 'pipe'] });
+				{ cwd: ROOT, windowsHide: true, env: { ...withoutLean(process.env), ...withoutLean(options.env), ARENA_LEAN_INPUT: leanInput.value, ARENA_QUALITY_OBSERVER: '1', ...(options.jvmArgs?.length ? { ARENA_HEADLESS_SERVER_JVM_ARGS: JSON.stringify(options.jvmArgs) } : {}), ...(gateway ? { ANTHROPIC_BASE_URL: gateway.url } : {}), ARENA_STRICT_SPEND_GATE: strict ? '1' : '0', ARENA_HEADLESS_JAVA: options.java, ARENA_HEADLESS_STARTUP_TIMEOUT_SECONDS: '300', ...(options.portBase ? { ARENA_HEADLESS_BRIDGE_PORT: String(options.portBase), ARENA_HEADLESS_RCON_PORT: String(options.portBase + 1), ARENA_HEADLESS_MINECRAFT_PORT: String(options.portBase + 2) } : {}) }, stdio: ['ignore', 'pipe', 'pipe'] });
 			child.stdout.on('data', c => { stdout.write(c); process.stdout.write(c); }); child.stderr.on('data', c => { stderr.write(c); process.stderr.write(c); });
 			child.once('error', reject); child.once('close', async (code, signal) => { await Promise.all([new Promise(r => stdout.end(r)), new Promise(r => stderr.end(r))]); resolve({ code, signal }); });
 		});

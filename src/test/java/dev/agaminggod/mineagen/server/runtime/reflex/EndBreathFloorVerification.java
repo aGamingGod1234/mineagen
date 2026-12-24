@@ -540,7 +540,7 @@ public final class EndBreathFloorVerification {
 		check(!ReflexEngine.passesThrough(true, true, scheduler, senses.apply(true)) && !ReflexEngine.passesThrough(true, true, scheduler), "after the step both readings hold it");
 	}
 
-	private static List<ReflexSpec.Rule> endDefaults() {
+	static List<ReflexSpec.Rule> endDefaults() {
 		try {
 			return ReflexSpec.parseRules(JsonParser.parseString(java.nio.file.Files.readString(
 					java.nio.file.Path.of("src/test/resources/end-reflex-rules.json"))).getAsJsonArray());

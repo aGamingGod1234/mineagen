@@ -469,6 +469,7 @@ public final class FightWeaponBreakVerification {
 		@Override public boolean isAlive() { return true; }
 		@Override public boolean isUsingItem() { return false; }
 		@Override public float getHealth() { return 20.0F; }
+		@Override public boolean isSilent() { return false; }
 		@Override public boolean isInvisibleTo(Player observer) { return false; }
 	}
 }

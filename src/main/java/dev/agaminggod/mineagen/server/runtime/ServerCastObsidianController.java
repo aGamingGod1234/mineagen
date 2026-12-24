@@ -981,12 +981,17 @@ public final class ServerCastObsidianController implements ServerController {
 			}
 			return walkNear(player, level, lava.get(0), now, "no seen lava source within " + LAVA_SEARCH + " blocks has a standing spot in reach");
 		}
+		// Look back at the work after fetching lava or climbing, before judging the mould and water faces.
+		if (cell.getY() >= site.getY() + 2 && placedWater == null && pendingLava == null
+				&& !ServerLookController.turnToward(player, Vec3.atCenterOf(cell))) return TickResult.running(progress(level));
 		// The lava's face comes first: water poured before it would flow with nowhere to cast.
 		Step pour = clickInto(player, level, cell, Kind.POUR_LAVA, Items.LAVA_BUCKET, null);
 		if (pour == null) {
 			if (placedWater != null) { Step scoop = scoopStep(player, level, placedWater); if (scoop != null) { step = scoop; return null; } }
 			Step mould = mouldChain(player, level, cell, Set.of(cell));
 			if (mould != null) { step = mould; return null; }
+			TickResult up = higherPour(player, level, cell, now);
+			if (up != null) return up;
 			return walkNear(player, level, cell, now, "no face beside frame cell " + xyz(cell) + " is in reach for the lava");
 		}
 		if (!cooled) {
@@ -1101,6 +1106,8 @@ public final class ServerCastObsidianController implements ServerController {
 			Step mould = mouldChain(player, level, w, Set.of(cell, w));
 			if (mould != null) { step = mould; return null; }
 		}
+		TickResult up = higherPour(player, level, cell, now);
+		if (up != null) return up;
 		return walkNear(player, level, cell, now, "no cell beside frame cell " + xyz(cell) + " takes water from here");
 	}
 
@@ -1454,14 +1461,59 @@ public final class ServerCastObsidianController implements ServerController {
 		return TickResult.running(progress(level));
 	}
 
+	/** A level walk cannot expose the top face above the eye. Use higher ground, or lay a short stair outside the mould. */
+	private TickResult higherPour(ServerPlayer player, ServerLevel level, BlockPos cell, long now) {
+		if (cell.getY() < site.getY() + 2 || player.getEyeY() > cell.getY() || walks >= MAX_WALKS
+				|| pendingLava != null || placedWater != null || knownLava(player, cell) || find(player, Items.WATER_BUCKET) < 0) return null;
+		BlockPos high = standSpot(player, level, cell, true);
+		if (high != null) return walkTo(player, level, high, now);
+		Item block = mouldItem(player);
+		if (block == null) return null;
+		Direction normal = axis == Direction.Axis.Z ? Direction.EAST : Direction.SOUTH;
+		for (Direction side : new Direction[] { normal.getOpposite(), normal }) {
+			for (BlockPos foot : pourSteps(side)) {
+				if (foot.getY() >= cell.getY()) break;
+				BlockPos landing = existingStep(knownView(player), level, foot);
+				if (landing != null) {
+					if (!triedSpots.contains(landing) && !landing.equals(player.blockPosition())) return walkTo(player, level, landing, now);
+					continue;
+				}
+				if (!open(player, level, foot) || !open(player, level, foot.above())) break;
+				for (int dy = foot.getY() - site.getY(); dy >= 1; dy--) {
+					BlockPos support = foot.below(dy);
+					if (!mouldAllowed(player, level, support) || !standable(knownView(player), level, support)) continue;
+					Step place = clickInto(player, level, support, Kind.PLACE_MOULD, block, null);
+					if (place != null) { step = place; return TickResult.running(progress(level)); }
+				}
+				break;
+			}
+		}
+		return null;
+	}
+
+	/** A ledge can already fill the planned foot space. Use its top if it has safe footing and headroom. */
+	static BlockPos existingStep(Function<BlockPos, BlockState> known, net.minecraft.world.level.BlockGetter shapes, BlockPos foot) {
+		if (standable(known, shapes, foot)) return foot;
+		return standable(known, shapes, foot.above()) ? foot.above() : null;
+	}
+
+	/** Stand three out to leave room for cooling water at the posts. Turn in one for the lintel, keeping the opening clear. */
+	List<BlockPos> pourSteps(Direction side) {
+		return List.of(along(1, 1).relative(side, 3), along(2, 2).relative(side, 3), along(2, 3).relative(side, 2));
+	}
+
 	/** The nearest untried standing spot whose eye reaches {@code target} (a step out of the frame's plane preferred). */
 	private BlockPos standSpot(ServerPlayer player, ServerLevel level, BlockPos target) {
+		return standSpot(player, level, target, false);
+	}
+
+	private BlockPos standSpot(ServerPlayer player, ServerLevel level, BlockPos target, boolean higher) {
 		BlockPos feet = player.blockPosition();
 		triedSpots.add(feet.immutable());
 		BlockPos best = null;
 		double bestCost = Double.MAX_VALUE;
 		for (BlockPos at : BlockPos.betweenClosed(target.offset(-4, -4, -4), target.offset(4, 3, 4))) {
-			if (triedSpots.contains(at)) continue;
+			if (triedSpots.contains(at) || higher && at.getY() < target.getY() - 1) continue;
 			if (!standable(knownView(player), level, at) || (frame && (frameCells().contains(at) || interior(at) || interior(at.above())))) continue;
 			Vec3 eye = new Vec3(at.getX() + 0.5D, at.getY() + player.getEyeHeight(), at.getZ() + 0.5D);
 			double reach = eye.distanceTo(Vec3.atCenterOf(target));
@@ -1470,6 +1522,7 @@ public final class ServerCastObsidianController implements ServerController {
 			if (frame) {
 				// Facing the frame from a step or two out of its plane sees the faces a cast needs.
 				int off = Math.abs(axis == Direction.Axis.Z ? at.getX() - site.getX() : at.getZ() - site.getZ());
+				if (higher && off < 2) continue; // Keep the water mould clear.
 				if (off == 0) cost += 6.0D; else if (off == 1) cost += 1.5D;
 			}
 			if (cost < bestCost) { bestCost = cost; best = at.immutable(); }

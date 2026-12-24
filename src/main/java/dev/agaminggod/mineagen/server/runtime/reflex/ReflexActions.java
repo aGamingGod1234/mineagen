@@ -12,7 +12,9 @@ import dev.agaminggod.mineagen.server.perception.ThreatDamage;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.perception.VoidColumn;
 import dev.agaminggod.mineagen.server.perception.WaterAirFacts;
+import dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard;
 import dev.agaminggod.mineagen.server.runtime.controller.CombatPlanning;
+import dev.agaminggod.mineagen.server.runtime.controller.EndermanGaze;
 import dev.agaminggod.mineagen.server.runtime.controller.HazardExits;
 import dev.agaminggod.mineagen.server.runtime.controller.HotbarWeapons;
 import dev.agaminggod.mineagen.server.runtime.controller.SafeStep;
@@ -136,6 +138,24 @@ final class ReflexActions {
 
 		/** Moves through controllers with their own navigation leases: a reflex lease left from before would outrank them. */
 		default boolean drivesOwnNavigation() { return false; }
+	}
+
+	/** A custom sprint and a fuse escape must never slow down to guard an arrow. */
+	static Behaviour createForRule(ReflexSpec.Rule rule) {
+		Behaviour behaviour = create(rule.action());
+		if (guardsArrowsOnRetreat(rule) && behaviour instanceof SprintAway retreat) {
+			retreat.openingShield = new Shield();
+		}
+		// Gaze cannot preempt either escape. Guard the view on planned steps without taking the body from the run.
+		if (ReflexEngine.endOnly(rule)) {
+			if (behaviour instanceof SprintAway run) run.pathView = PathView.AVOID_GAZE;
+			if (behaviour instanceof AwayFromEdge inland) inland.pathView = PathView.AVOID_GAZE;
+		}
+		return behaviour;
+	}
+
+	static boolean guardsArrowsOnRetreat(ReflexSpec.Rule rule) {
+		return rule.coordinatorDefault() && "default-retreat".equals(rule.id()) && "sprint_away".equals(rule.action().type());
 	}
 
 	static Behaviour create(ReflexSpec.Action action) {
@@ -303,6 +323,25 @@ final class ReflexActions {
 			this.pinned = pinned;
 		}
 
+		boolean trackingShot(long now) {
+			return shotFrom != null && now - shotTick < SHIELD_GRACE_TICKS;
+		}
+
+		static Vec3 facing(ServerPlayer player, ReflexSensors.ShieldShots shots) {
+			Vec3 first = ReflexSensors.strikeFacing(player, shots.first());
+			return shots.second() == null ? first : coverBoth(player.getEyePosition(), first,
+					ReflexSensors.strikeFacing(player, shots.second()));
+		}
+
+		/** Split the angle, irrespective of range. Keep the first impact covered if both won't fit. */
+		static Vec3 coverBoth(Vec3 eye, Vec3 first, Vec3 second) {
+			double ax = first.x - eye.x, az = first.z - eye.z, bx = second.x - eye.x, bz = second.z - eye.z;
+			double a = Math.hypot(ax, az), b = Math.hypot(bx, bz);
+			if (a < 1.0E-3D || b < 1.0E-3D
+					|| ax * bx + az * bz < a * b * Math.cos(Math.toRadians(2 * GUARD_SPREAD_DEGREES))) return first;
+			return new Vec3(eye.x + ax / a + bx / b, first.y, eye.z + az / a + bz / b);
+		}
+
 		@Override
 		public Step tick(Context context, Consumer<AgentInputState> input) {
 			ServerPlayer player = context.player();
@@ -323,9 +362,10 @@ final class ReflexActions {
 			String held = (blocked == 0 ? "shield raised" : "blocked " + blocked + " hit(s)") + (countered > 0 ? ", countered " + countered : "");
 			long now = player.level().getGameTime();
 			// A player holding a shield turns it to the shot about to land, not to whichever mob is nearest.
-			Entity shot = pinned ? null : ReflexSensors.incomingShot(player, SHIELD_SHOT_SECONDS);
+			var shots = pinned ? ReflexSensors.ShieldShots.NONE : ReflexSensors.shieldShots(player, SHIELD_SHOT_SECONDS);
+			Entity shot = shots.first();
 			// In flight it faces where the shot will touch the body (vanilla's block test); after, toward the shooter.
-			Vec3 meet = shot == null ? null : ReflexSensors.strikeFacing(player, shot);
+			Vec3 meet = shot == null ? null : facing(player, shots);
 			if (shot != null) {
 				shotFrom = ReflexSensors.aimPoint(shot);
 				shotTick = now;
@@ -667,8 +707,7 @@ final class ReflexActions {
 			if (inland == null && player.tickCount < braceUntil) return null;
 			if (inland == null) {
 				BlockPos cell = BlockPos.containing(player.getX(), player.getY() + 0.2D, player.getZ());
-				String brink = WallIn.brink(dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.brinkFrom(player, new Vec3(cell.getX() + 0.5D, player.getY(), cell.getZ() + 0.5D),
-						shooter.position()));
+				String brink = WallIn.siteRisk(player, cell, shooter.position());
 				if (brink == null) return null;
 				inland = dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.inlandStand(player, INLAND_WITHIN, shooter.position());
 				inlandTicks = 0;
@@ -691,6 +730,13 @@ final class ReflexActions {
 				}
 				// Knocked onto another level mid-step: judge the cell it landed on afresh (it may be a lower lip).
 				if (offLevel && !timedOut) return offBrink(player, shooter, input, done);
+				return null;
+			}
+			// A remembered stand can lose its floor too, including while stepping toward it.
+			if (WallIn.unsupportedCenter(player, BlockPos.containing(inland))) {
+				inland = null;
+				braceUntil = player.tickCount + 40;
+				braceNote = "the inland stand lost its footing";
 				return null;
 			}
 			// Crouched (vanilla keeps a crouched body on its block's edge) with a shove's walk-back armed.
@@ -1990,6 +2036,22 @@ final class ReflexActions {
 		@Override
 		public boolean doneAtMaxS() { return heldWater != null; }
 
+		/** Only pour at the feet on stable, permitted ground. After a pour the source still needs scooping. */
+		Step douse(Context context, Consumer<AgentInputState> input, java.util.function.BiPredicate<ServerPlayer, BlockPos> allowed) {
+			ServerPlayer player = context.player();
+			if (placedWater != null) {
+				if (!allowed.test(player, placedWater)) return Step.failed("cannot collect water from protected ground");
+				return tick(context, input);
+			}
+			if (!player.isOnFire() || HazardExits.fireResistant(player)) return Step.done("no harmful burn");
+			if (!player.onGround() || !LeaveFire.safeFooting(player) || !LeaveFire.canDouse(player)) return Step.failed("cannot pour water here");
+			BlockPos feet = player.blockPosition();
+			Click click = waterBelow(player);
+			if (click == null || !click.against().above().equals(feet) || !player.level().getBlockState(feet).isAir()
+					|| !allowed.test(player, feet)) return Step.failed("no permitted water placement at the feet");
+			return tick(context, input);
+		}
+
 		@Override
 		public Step tick(Context context, Consumer<AgentInputState> input) {
 			ServerPlayer player = context.player();
@@ -2224,6 +2286,96 @@ final class ReflexActions {
 		private boolean backing;
 		private final SwimAirProgress progress = new SwimAirProgress();
 
+		private static final int LOOK_TICKS = (int) Math.ceil(360 / AgentInputStates.MAX_TURN_STEP_DEGREES);
+		private static final int RETREAT_TICKS = LOOK_TICKS + 2 * SwimPlanning.AIR_TICKS_PER_SECOND;
+		private BlockPos fallEye;
+		/** The tick the first air search ended: the waterfall is judged then, and its look and retreat run from there. */
+		private int fallTick;
+		private BlockPos lowerAir;
+
+		/** Try a single step down through a waterfall only when the column overhead is known to end in rock. */
+		static boolean cappedFall(BlockPos eye, java.util.function.Function<BlockPos, BlockState> known) {
+			BlockState current = known.apply(eye);
+			if (!water(current) || current.getValue(net.minecraft.world.level.block.LiquidBlock.LEVEL) < 8
+					|| !water(known.apply(eye.below())) || !footing(known.apply(eye.below(2)))) return false;
+			for (int i = 1; i <= SwimPlanning.SURFACE_SEARCH_DEPTH; i++) {
+				BlockState state = known.apply(eye.above(i));
+				if (!water(state)) return i > 1 && footing(state);
+			}
+			return false;
+		}
+
+		private static boolean water(BlockState state) {
+			return state != null && state.is(Blocks.WATER);
+		}
+
+		private static boolean footing(BlockState state) {
+			return state != null && state.getFluidState().isEmpty() && !HazardExits.hotFloor(state)
+					&& state.isCollisionShapeFullBlock(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+		}
+
+		private static boolean landing(BlockPos head, java.util.function.Function<BlockPos, BlockState> known) {
+			BlockState air = known.apply(head);
+			if (air == null || !air.isAir()) return false;
+			BlockState feet = known.apply(head.below());
+			return feet != null && (water(feet) || feet.isAir()) && footing(known.apply(head.below(2)));
+		}
+
+		/** One water column between the eyes and air one block lower. Both landings must have a floor. */
+		static BlockPos lowerDoor(BlockPos eye, java.util.function.Function<BlockPos, BlockState> known) {
+			// Turning can reveal air that the last surface search missed. Give a level exit priority.
+			boolean checked = true;
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				BlockState beside = known.apply(eye.relative(side));
+				if (beside == null || beside.isAir()) checked = false;
+			}
+			if (!checked) return null;
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				BlockPos through = eye.relative(side);
+				BlockPos door = through.relative(side).below();
+				if (!landing(door, known)) continue;
+				// A current can carry the body past the first breath. Require a wall or room to coast.
+				BlockPos beyond = door.relative(side);
+				if ((footing(known.apply(beyond)) || landing(beyond, known))
+						&& water(known.apply(through)) && water(known.apply(through.below()))
+						&& water(known.apply(through.below(2))) && footing(known.apply(through.below(3)))) return door;
+			}
+			return null;
+		}
+
+		static boolean onApproach(BlockPos start, BlockPos door, BlockPos eye) {
+			if (eye.equals(start) || eye.equals(door)) return true;
+			BlockPos through = new BlockPos((start.getX() + door.getX()) / 2, start.getY(), (start.getZ() + door.getZ()) / 2);
+			return eye.equals(through) || eye.equals(through.below());
+		}
+
+		private Step leaveFall(ServerPlayer player, Consumer<AgentInputState> input) {
+			var seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player);
+			java.util.function.Function<BlockPos, BlockState> known = p -> seen.known(p.getX(), p.getY(), p.getZ());
+			var eye = BlockPos.containing(player.getEyePosition());
+			if (ticks == fallTick && player.getAirSupply() >= 3 * SwimPlanning.AIR_TICKS_PER_SECOND && !player.isSwimming()
+					&& cappedFall(eye, known)) fallEye = eye;
+			if (fallEye == null || lowerAir == null && !eye.equals(fallEye)) return null;
+			BlockPos door = lowerDoor(fallEye, known);
+			if (lowerAir == null && door == null && ticks - fallTick < LOOK_TICKS) {
+				// Look around once before rising. Don't move into an unknown gap.
+				input.accept(new AgentInputState(0, 0, false, false, false, false, false,
+						Mth.wrapDegrees(player.getYRot() + AgentInputStates.MAX_TURN_STEP_DEGREES),
+						AgentInputStates.turnPitch(player.getXRot(), 30), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
+				return Step.running("looking for air below the waterfall");
+			}
+			if (door == null || lowerAir != null && !door.equals(lowerAir) || ticks - fallTick >= RETREAT_TICKS
+					|| !onApproach(fallEye, door, eye)) return null;
+			lowerAir = door;
+			// Crouching on the lip prevents walking off it. Let the current carry us down, never jump into the roof.
+			float heading = WaterAirFacts.peekYaw(player, door);
+			float yaw = AgentInputStates.turnYaw(player.getYRot(), heading);
+			float forward = Math.abs(AgentInputStates.shortestAngleDelta(yaw, heading)) < 10 ? 1 : 0;
+			input.accept(new AgentInputState(forward, 0, false, player.getY() < fallEye.getY() - 1, false, false, false,
+					yaw, AgentInputStates.turnPitch(player.getXRot(), 25), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
+			return Step.running("swimming down through the waterfall to air at " + door.toShortString());
+		}
+
 		SwimUp(boolean searchCeiling) {
 			this.searchCeiling = searchCeiling;
 		}
@@ -2238,6 +2390,15 @@ final class ReflexActions {
 			if (surfacedTicks >= 10 || !inWater) return Step.done("surfaced");
 			ticks++;
 			var surface = airRoute(player);
+			boolean searching = player.isUnderWater() && WaterAirFacts.surface(player).searching();
+			if (fallTick == 0 && !searching) fallTick = ticks;
+			if (lowerAir == null && (surface != null || !player.isUnderWater())) fallEye = null;
+			// Finish a confirmed short crossing even as the old breath disappears behind us.
+			if (lowerAir != null) {
+				Step retreat = player.isUnderWater() ? leaveFall(player, input) : null;
+				if (retreat != null) return retreat;
+				fallEye = lowerAir = null;
+			}
 			if (searchCeiling && surface == null && player.isUnderWater()) {
 				BlockPos door = WaterAirFacts.dryEntry(player);
 				if (door != null && !progress.stalled(door, player.getEyePosition().distanceTo(Vec3.atCenterOf(door)), ticks)) {
@@ -2264,6 +2425,11 @@ final class ReflexActions {
 				}
 			}
 			if (searchCeiling && surface == null && player.isUnderWater()) {
+				if ((ticks == fallTick || fallEye != null) && !searching) {
+					Step retreat = leaveFall(player, input);
+					if (retreat != null) return retreat;
+					fallEye = null;
+				}
 				BlockPos step = WaterAirFacts.ceilingStep(player);
 				if (step != null) {
 					boolean here = step.equals(BlockPos.containing(player.getEyePosition()));
@@ -2477,23 +2643,28 @@ final class ReflexActions {
 		return player.getFoodData().getFoodLevel() > 6 || player.getAbilities().mayfly;
 	}
 
-	private static AgentInputState walkToward(ServerPlayer player, GridPosition cell, boolean sprint, boolean separateAim) {
+	private enum PathView { FORWARD, SHIELD, AVOID_GAZE }
+
+	private static AgentInputState walkToward(ServerPlayer player, GridPosition cell, boolean sprint, PathView view) {
 		Vec3 centre = new Vec3(cell.x() + 0.5D, player.getEyeY(), cell.z() + 0.5D);
 		AgentInputState aim = look(player, centre, 0.0F, 0.0F, false, false, player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND);
 		float heading = (float) Math.toDegrees(Math.atan2(-(centre.x - player.getX()), centre.z - player.getZ()));
 		// The shield owns the view and rotates these keys from the path heading into the final view.
-		float movementYaw = separateAim ? heading : aim.yaw();
+		float movementYaw = view == PathView.SHIELD ? heading : aim.yaw();
+		// Guard the actual eased yaw, including a turn through eyes on the way to the next cell.
+		float pitch = view == PathView.AVOID_GAZE ? EndermanGaze.clearStepPitch(player, movementYaw, aim.pitch()) : aim.pitch();
 		float error = AgentInputStates.shortestAngleDelta(movementYaw, heading);
 		float forward = CombatPlanning.alignedForward(1.0F, error);
 		boolean jump = cell.y() > SafeStep.feet(player).y() && player.onGround() && Math.abs(error) < 30.0F;
 		boolean run = sprint && Math.abs(error) < 30.0F && canSprint(player);
-		return new AgentInputState(forward, 0.0F, jump, false, run, false, false, movementYaw, aim.pitch(), aim.selectedSlot(), aim.hand());
+		return new AgentInputState(forward, 0.0F, jump, false, run, false, false, movementYaw, pitch, aim.selectedSlot(), aim.hand());
 	}
 
 	/** Follows a short planned path cell by cell; fails when the body stops making ground. */
 	static final class PathWalk {
 		private final List<GridPosition> path;
 		private final double arrivalRadius;
+		private double bestCoverDistance = Double.POSITIVE_INFINITY;
 		private int index;
 		private Vec3 last;
 		private int stuck;
@@ -2560,28 +2731,50 @@ final class ReflexActions {
 				double horizontal = Math.hypot(player.getX() - (cell.x() + 0.5D), player.getZ() - (cell.z() + 0.5D));
 				if (horizontal > arrivalRadius || Math.abs(player.getY() - cell.y()) > 0.7D) break;
 				index++;
+				bestCoverDistance = Double.POSITIVE_INFINITY;
 			}
 		}
 
-		Step tick(ServerPlayer player, Consumer<AgentInputState> input, boolean sprint) {
-			return tick(player, input, sprint, false, 0.0025D);
+		Step tick(ServerPlayer player, Consumer<AgentInputState> input, boolean sprint, PathView view) {
+			GridPosition cell = next(player);
+			if (cell == null) return Step.done("arrived");
+			Vec3 now = player.position();
+			stuck = last != null && now.distanceToSqr(last) < 0.0025D ? stuck + 1 : 0;
+			last = now;
+			return move(player, cell, input, sprint, view);
 		}
 
-		Step tick(ServerPlayer player, Consumer<AgentInputState> input, boolean sprint, boolean separateAim, double minProgressSqr) {
-			advance(player);
-			if (index >= path.size()) return Step.done("arrived");
-			Vec3 now = player.position();
-			stuck = last != null && now.distanceToSqr(last) < minProgressSqr ? stuck + 1 : 0;
-			last = now;
-			GridPosition cell = path.get(index);
+		/** Only active cover steps count. Bobbing back to a previous height never beats the best approach. */
+		Step tickCover(ServerPlayer player, Consumer<AgentInputState> input, boolean shielded) {
+			GridPosition cell = next(player);
+			if (cell == null) return Step.done("arrived");
+			// SafeStep routes rise at most one cell. A knockback can leave the saved step above jump height.
+			if (player.onGround() && cell.y() > SafeStep.feet(player).y() + 1) return Step.failed("cover step above jump height");
+			double distance = player.position().distanceTo(new Vec3(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D));
+			if (distance <= bestCoverDistance - (shielded ? 0.01D : 0.05D)) {
+				bestCoverDistance = distance;
+				stuck = 0;
+			} else stuck++;
+			return move(player, cell, input, !shielded, shielded ? PathView.SHIELD : PathView.FORWARD);
+		}
+
+		private Step move(ServerPlayer player, GridPosition cell, Consumer<AgentInputState> input, boolean sprint, PathView view) {
 			if (stuck >= 30) return Step.failed("blocked on the way at " + cell.x() + "," + cell.y() + "," + cell.z());
-			input.accept(walkToward(player, cell, sprint, separateAim));
+			input.accept(walkToward(player, cell, sprint, view));
 			return Step.running("moving " + (path.size() - index) + " cell(s) left");
 		}
 	}
 
 	/** Run from the threat (the focus or the condition's point) along known safe footing, facing where it runs. */
 	static final class SprintAway implements Behaviour {
+		private PathView pathView = PathView.FORWARD;
+		// Allow time to acquire a target before the 20-tick draw. Even with two archers,
+		// leave at least a second of the default four-second retreat for a sprint.
+		static final long FIRST_DRAW_TICKS = 20L + SHIELD_GRACE_TICKS;
+		static final long FIRST_VOLLEY_TICKS = 2 * FIRST_DRAW_TICKS;
+		private Shield openingShield;
+		private int guardingTicks;
+		private int lastDraw = -1;
 		private static final float[] OFFSETS = {0.0F, 30.0F, -30.0F, 60.0F, -60.0F, 90.0F, -90.0F, 120.0F, -120.0F};
 		private static final float[] CREEPER_OFFSETS = {0.0F, 30.0F, -30.0F, 60.0F, -60.0F, 90.0F, -90.0F};
 		/** The fuse starts inside three blocks. Once it is out, leave twice that much room before stopping. */
@@ -2647,9 +2840,66 @@ final class ReflexActions {
 		}
 
 		@Override
+		public boolean blocksShots() {
+			return openingShield != null && guardingTicks > 0;
+		}
+
+		@Override
+		public void end(ServerPlayer player) {
+			if (openingShield != null) openingShield.end(player);
+			if (guardShield != null) guardShield.end(player);
+		}
+
+		static boolean volleyDue(int elapsed, int lastDraw, boolean visible, boolean trackingShot) {
+			if (elapsed >= FIRST_VOLLEY_TICKS) return false;
+			// Turning to intercept an arrow can move its shooter outside the field of view.
+			if (trackingShot) return true;
+			if (lastDraw >= 0) return elapsed - lastDraw < SHIELD_GRACE_TICKS;
+			return visible && elapsed < FIRST_DRAW_TICKS;
+		}
+
+		/** Lowering a ready shield to sprint turns the player's back before a close arrow lands. */
+		private Step guardFirstVolley(Context context, Consumer<AgentInputState> input) {
+			ServerPlayer player = context.player();
+			if (!player.onGround() || player.isInWater() || player.isInLava() || player.isOnFire()) return null;
+			InteractionHand hand = TakeCover.shieldHand(player);
+			if (hand == null || player.getCooldowns().isOnCooldown(player.getItemInHand(hand))
+					|| !meleeNear(player, CLOSING_RANGE).isEmpty()) return null;
+			var sight = ObservationVisibility.frame(player.level(), player);
+			Mob archer = context.focus() instanceof Mob mob && mob.isAlive() && sight.canSeeEntity(mob)
+					&& mob.isHolding(Items.BOW) ? mob : null;
+			if (guardingTicks == 0 && archer == null) return null;
+			// The nearest archer may already have released while a second one is still drawing.
+			Mob drawing = ReflexSensors.drawnAt(player, sight);
+			if (drawing != null || archer != null && ReflexSensors.shotComing(archer, player)) lastDraw = guardingTicks;
+			boolean tracking = openingShield.trackingShot(player.level().getGameTime());
+			if (!volleyDue(guardingTicks, lastDraw, archer != null, tracking)) return null;
+			guardingTicks++;
+			// When the shooter drops out of view, hold the previous line. Never track a hidden mob.
+			AgentInputState back = archer == null ? null : backStep(player, archer);
+			return openingShield.tick(new Context(player, drawing != null ? drawing : archer, false,
+					context.memory(), null, back, false), input);
+		}
+
+		private AgentInputState backStep(ServerPlayer player, Mob archer) {
+			// Back up only on observed, level ground. Unknown footing is a reason to block in place.
+			float away = (float) Math.toDegrees(Math.atan2(archer.getX() - player.getX(), player.getZ() - archer.getZ()));
+			if (SafeStep.blocked(player, away) != null || SafeStep.jumpAhead(player, away)
+					|| SafeStep.edgeWithin(player, away, 2) || runsIntoCloud(player, away) || runsTowardVoid(player, away)) return null;
+			return new AgentInputState(1.0F, 0.0F, false, false, false, false, false, away, 0.0F,
+					player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND);
+		}
+
+		@Override
 		public Step tick(Context context, Consumer<AgentInputState> input) {
 			ServerPlayer player = context.player();
 			if (start == null) start = player.position();
+			if (openingShield != null) {
+				Step blocking = guardFirstVolley(context, input);
+				if (blocking != null) return blocking;
+				openingShield.end(player);
+				openingShield = null;
+			}
 			if (context.focus() instanceof Creeper target && target != creeper
 					&& (creeper == null || ReflexSensors.fusing(target))) {
 				if (creeper != null || ending != null) retarget(player.position());
@@ -2736,7 +2986,7 @@ final class ReflexActions {
 				walkNote = "";
 			}
 			if (walk != null) {
-				Step step = walk.tick(player, input, canSprint(player));
+				Step step = walk.tick(player, input, canSprint(player), pathView);
 				if (step.status() == ReflexScheduler.ActionStatus.RUNNING) return Step.running(String.format(Locale.ROOT, "%s, %.1f away", walkNote.substring(2), separation));
 				walk = null;
 				repathed = false;
@@ -2857,8 +3107,10 @@ final class ReflexActions {
 			}
 			if (stuck >= 30) return Step.failed(String.format(Locale.ROOT, "blocked after %.1f blocks running %s", moved, SafeStep.compass(heading)));
 			float yaw = AgentInputStates.turnYaw(player.getYRot(), heading);
-			float pitch = AgentInputStates.turnPitch(player.getXRot(),
-					dev.agaminggod.mineagen.server.runtime.controller.EndermanGaze.clearPitch(player, heading, ServerNavigationController.WALKING_GAZE_PITCH));
+			float walkingPitch = ServerNavigationController.WALKING_GAZE_PITCH;
+			float pitch = pathView == PathView.AVOID_GAZE
+					? EndermanGaze.clearStepPitch(player, yaw, AgentInputStates.turnPitch(player.getXRot(), walkingPitch))
+					: AgentInputStates.turnPitch(player.getXRot(), EndermanGaze.clearPitch(player, heading, walkingPitch));
 			float error = AgentInputStates.shortestAngleDelta(yaw, heading);
 			boolean aligned = Math.abs(error) < 30.0F;
 			// Swimming on the surface a player holds jump to keep the head out; released, the body sinks as it runs.
@@ -3000,7 +3252,7 @@ final class ReflexActions {
 			walk = new PathWalk(path);
 			GridPosition end = path.getLast();
 			walkNote = String.format(Locale.ROOT, "; ran back along known ground toward %d,%d,%d (%d steps)", end.x(), end.y(), end.z(), path.size());
-			Step step = walk.tick(player, input, canSprint(player));
+			Step step = walk.tick(player, input, canSprint(player), pathView);
 			if (step.status() == ReflexScheduler.ActionStatus.RUNNING) return Step.running(String.format(Locale.ROOT, "%s, %.1f away", walkNote.substring(2), separation));
 			walk = null;
 			return null;
@@ -3216,12 +3468,13 @@ final class ReflexActions {
 				if (path == null) return Step.failed("no short safe path to " + at + " (" + MAX_PATH_STEPS + " steps over seen footing)");
 				walk = new PathWalk(path);
 			}
-			Step step = walk.tick(player, input, sprint);
+			Step step = walk.tick(player, input, sprint, PathView.FORWARD);
 			return step.status() == ReflexScheduler.ActionStatus.DONE ? Step.done("reached " + at) : step;
 		}
 	}
 
 	static final class AwayFromEdge implements Behaviour {
+		private PathView pathView = PathView.FORWARD;
 		/** Steps of seen footing searched; an island's middle is often more than the move_to_cell 16 away. */
 		static final int STEPS = 24;
 		static final int CELLS = 2_000;
@@ -3263,6 +3516,7 @@ final class ReflexActions {
 						looked++;
 						float yaw = AgentInputStates.turnYaw(player.getYRot(), lookYaw);
 						float pitch = AgentInputStates.turnPitch(player.getXRot(), 35.0F);
+						if (pathView == PathView.AVOID_GAZE) pitch = EndermanGaze.clearStepPitch(player, yaw, pitch);
 						input.accept(new AgentInputState(0.0F, 0.0F, false, false, false, false, false, yaw, pitch,
 								player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 						return Step.running("looking inland for footing");
@@ -3277,7 +3531,7 @@ final class ReflexActions {
 				goalClear = escape.clearance() >= blocks;
 				walk = new PathWalk(escape.path());
 			}
-			Step step = walk.tick(player, input, canSprint(player));
+			Step step = walk.tick(player, input, canSprint(player), pathView);
 			if (step.status() != ReflexScheduler.ActionStatus.DONE) return step;
 			if (goalClear || ++hops >= MAX_HOPS) return Step.done("reached " + goalText);
 			// Short of the clearance: the ground seen from here may go further.
@@ -3612,10 +3866,20 @@ final class ReflexActions {
 			// The enclosed cells (the body's own and its eight walls, two high) and one block round them.
 			AABB around = new AABB(center).expandTowards(0.0D, 1.0D, 0.0D).inflate(2.0D, 0.0D, 2.0D);
 			for (Mob mob : player.level().getEntitiesOfClass(Mob.class, around, Mob::isAlive)) return type(mob) + " is inside or beside the cells to enclose";
-			// Centring and placing stand the body still under fire: a shove there must not reach a lethal or unseen drop.
-			String brink = brink(dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.brinkFrom(player, new Vec3(center.getX() + 0.5D, player.getY(), center.getZ() + 0.5D), shooter));
-			if (brink != null) return brink + " within a shove of the cell";
-			return null;
+			return siteRisk(player, center, shooter);
+		}
+
+		/** A body standing on a neighbouring lip can lose its footing before any of the shove probes begin. */
+		private static boolean unsupportedCenter(ServerPlayer player, BlockPos center) {
+			return !player.isInWater() && !player.isInLava() && (player.onGround() || !enclosed(player.level(), center))
+					&& BrinkGuard.unsupported(player, center.getX() + 0.5D - player.getX(), center.getZ() + 0.5D - player.getZ());
+		}
+
+		private static String siteRisk(ServerPlayer player, BlockPos center, Vec3 shooter) {
+			if (unsupportedCenter(player, center)) return "no footing at the middle of the cell";
+			Vec3 feet = new Vec3(center.getX() + 0.5D, player.getY(), center.getZ() + 0.5D);
+			String risk = brink(BrinkGuard.brinkFrom(player, feet, shooter));
+			return risk == null ? null : risk + " within a shove of the cell";
 		}
 
 		static String brink(dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.Fall fall) {
@@ -3674,6 +3938,7 @@ final class ReflexActions {
 					// beside a 1-block step the hold crouches and stands on alternate ticks.
 					if (dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.exposedDeck(player)) dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.keepLevel(player, this, true, false);
 				} else {
+					if (unsupportedCenter(player, center)) return stop(level, "lost footing at the middle of the cell");
 					float[] keys = dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.keysToward(player.getYRot(), dx, dz);
 					input.accept(new AgentInputState(keys[0] * 0.3F, keys[1] * 0.3F, false, true, false, false, false, player.getYRot(),
 							player.getXRot(), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
@@ -3838,6 +4103,7 @@ final class ReflexActions {
 		private final int within;
 		private PathWalk walk;
 		private GridPosition cover;
+		private boolean retriedWalk;
 		private int glanced;
 		private float glanceStart = Float.NaN;
 		private PlaceBlock wall;
@@ -3950,10 +4216,14 @@ final class ReflexActions {
 			}
 			boolean walkingShielded = walkingGuard != null && shieldHand(player) != null && shooter instanceof Mob mob
 					&& ThreatPerception.isRanged(mob) && mob.hasLineOfSight(player);
-			// A raised shield slows a step, so that walk uses a smaller threshold for physical progress.
-			Step step = walkingShielded ? walk.tick(player, state -> walkingGuard.tick(
-					new Context(player, shooter, context.stance(), context.memory(), null, state, false), input), false, true, 0.0001D)
-					: walk.tick(player, input, true);
+			Step step = walk.tickCover(player, walkingShielded ? state -> walkingGuard.tick(
+					new Context(player, shooter, context.stance(), context.memory(), null, state, false), input) : input, walkingShielded);
+			if (step.status() == ReflexScheduler.ActionStatus.FAILED && !retriedWalk) {
+				// Search once from the new footing. If that route also stalls, hand back to the caller.
+				retriedWalk = true;
+				walk = null;
+				return Step.running(step.detail() + "; choosing cover again" + shielded());
+			}
 			return switch (step.status()) {
 				case DONE -> Step.done("in cover at " + cover.x() + "," + cover.y() + "," + cover.z() + shielded());
 				case RUNNING -> Step.running(step.detail() + shielded());
@@ -3970,14 +4240,14 @@ final class ReflexActions {
 			blocking = hand != null;
 			if (hand == null) return null;
 			long now = player.level().getGameTime();
-			Entity shot = ReflexSensors.incomingShot(player, SHIELD_SHOT_SECONDS);
-			if (shot != null) {
-				shotFrom = ReflexSensors.aimPoint(shot);
+			var shots = ReflexSensors.shieldShots(player, SHIELD_SHOT_SECONDS);
+			if (shots.first() != null) {
+				shotFrom = ReflexSensors.aimPoint(shots.first());
 				shotTick = now;
 			}
 			if (shotFrom == null || !blocksNow(true, now - shotTick, shieldTicks)) return null;
 			shieldTicks++;
-			input.accept(look(player, shot == null ? shotFrom : ReflexSensors.strikeFacing(player, shot), 0.0F, 0.0F, false, true,
+			input.accept(look(player, shots.first() == null ? shotFrom : Shield.facing(player, shots), 0.0F, 0.0F, false, true,
 					player.getInventory().getSelectedSlot(), hand));
 			String phase = wall != null ? "while building cover toward " + type(shooter)
 					: walk != null ? "on the way to cover at " + cover.x() + "," + cover.y() + "," + cover.z() : "while looking for cover";
@@ -4224,7 +4494,7 @@ final class ReflexActions {
 					return Step.running("swimming out of lava toward " + exit.x() + "," + exit.y() + "," + exit.z());
 				}
 			}
-			Step step = walk.tick(player, input, false);
+			Step step = walk.tick(player, input, false, PathView.FORWARD);
 			if (step.status() == ReflexScheduler.ActionStatus.FAILED && HazardExits.Contact.FIRE.wire.equals(hazard)) {
 				// The way out is blocked (a shelter wall the seen terrain did not hold): punch the flame out instead.
 				BlockPos fire = HazardExits.fireTouched(player);
@@ -4624,7 +4894,7 @@ final class ReflexActions {
 		}
 
 		/** Out of fire and lava, off a hot floor, where the seen flow does not reach soon. */
-		private boolean safeFooting(ServerPlayer player) {
+		static boolean safeFooting(ServerPlayer player) {
 			if (HazardExits.contact(player) != null || HazardExits.inHazardBlock(player)) return false;
 			if (!player.onGround() && !player.isInWater()) return false;
 			LavaSpread.Arrival coming = LavaSpread.of(player).box(player.getBoundingBox());

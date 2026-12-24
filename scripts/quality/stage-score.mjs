@@ -177,10 +177,15 @@ export async function scoreStageRun(directory, { rawDirectory = null, report: pr
 	const acceptDeath = d => { if (operatorStop && d.at > operatorStop.at || finite(startedAt) && finite(windowMs) && d.at > startedAt + windowMs) return; if (finite(d.at) && (!finite(startedAt) || d.at >= startedAt)) { if (!deathTimes.some(at => Math.abs(at - d.at) < 1500)) deathTimes.push(d.at); deathRow(d, true); if (!firstDeath || d.at < firstDeath.at) firstDeath = d; } };
 	const protocolName = raw && resolveJsonlPath(path.join(raw, 'quality-protocol.jsonl')) ? 'quality-protocol.jsonl' : 'protocol.jsonl';
 	let protocolStarted = false;
+	const registrations = new Map();
 	const actions = terminalCounter();
 	const facts = gameFacts(), counters = gameCounters();
 	const protocol = await streamFiles(raw, protocolName, row => {
 		const e = row.envelope ?? row, p = e.payload ?? {}, at = timestamp(row) ?? timestamp(e);
+		if (e.type === 'agent_registered' && e.agentId && e.agentId === p.agentId && typeof p.name === 'string' && p.name.trim()) {
+			if (!registrations.has(e.agentId)) registrations.set(e.agentId, new Set());
+			registrations.get(e.agentId).add(p.name);
+		}
 		if (e.type === 'goal_control' && p.operation === 'start' && finite(at) && !protocolStarted && (!agentId || e.agentId === agentId)) { agentId ??= e.agentId; startedAt = at; protocolStarted = true; }
 		if (agentId && e.agentId && e.agentId !== agentId) return;
 		if (finite(at) && (!finite(startedAt) || at >= startedAt) && (!finite(startedAt) || !finite(windowMs) || at <= startedAt + windowMs) && (!operatorStop || at <= operatorStop.at)) {
@@ -196,6 +201,16 @@ export async function scoreStageRun(directory, { rawDirectory = null, report: pr
 	if (!protocol.rows) diagnostics.push('Protocol absent: command arguments, exact perception, rule expiry and controller ownership may be unobservable.');
 	const traceName = raw && resolveJsonlPath(path.join(raw, 'coordinator.jsonl')) ? 'coordinator.jsonl' : 'quality-usage.jsonl';
 	if (!agentId) await streamFiles(raw, traceName, row => { if (row.goalRevision >= 1 && row.agentId) agentId ??= row.agentId; }, diagnostics);
+	// An interrupted launcher can leave no report. Recover the player name only
+	// when the goal's own registration and the recorded setup agree.
+	const names = registrations.get(agentId);
+	let agentName = runner?.generatedName ?? null;
+	if (protocolStarted && names?.size) {
+		const setupName = outcome?.setup?.agent;
+		if (names.size !== 1 || (agentName && !names.has(agentName)) || (setupName && !names.has(setupName))) {
+			integrity.push({ file: protocolName, error: 'Player registration conflicts with the recorded game identity' });
+		} else if (names.has(setupName)) agentName ??= setupName;
+	}
 	const watchDirs = raw ? [path.join(raw, 'arena-watch'), path.join(raw, 'server', 'arena-watch')] : [];
 	const watchFiles = [];
 	const endsJsonl = (name, suffix) => name.endsWith(suffix) || name.endsWith(`${suffix}.gz`);
@@ -375,7 +390,7 @@ export async function scoreStageRun(directory, { rawDirectory = null, report: pr
 		execution: { planned: Boolean(report || context || startRecord || manifest || operatorStop), started: executionStarted ? true : cancelledBeforeStart ? false : null, completed: executionStarted ? completed || endedAt !== null || ending.kind === 'budget_end' : null, cancelledBeforeStart },
 		actionCounts, scorer: 'd38-measure', scoredAt: new Date().toISOString(), run: path.basename(directory), raw: raw ? path.relative(directory, raw) : null,
 		evaluationReferences: path.basename(directory).startsWith('w-desk-d38-baseline-') ? ['evals/d38-baseline'] : path.basename(directory).startsWith('w-desk-d38-recover-') ? ['evals/d38-recover'] : [],
-		identity: { agentId, agentName: runner?.generatedName ?? null, seed: report?.seed ?? definition?.seed ?? manifest?.world?.seed ?? null, profile: report?.profile ?? outcome?.profile ?? null, build: report?.build ?? null, checkpoint: definition?.name ?? null },
+		identity: { agentId, agentName, seed: report?.seed ?? definition?.seed ?? manifest?.world?.seed ?? null, profile: report?.profile ?? outcome?.profile ?? null, build: report?.build ?? null, checkpoint: definition?.name ?? null },
 		window: { startedAt, observedThrough: lastAt, plannedEndAt: finite(startedAt) && finite(windowMs) ? startedAt + windowMs : null, windowMs }, ending,
 		postRunFailure: runner?.failureCategory && runner.failureCategory !== 'budget' ? { category: runner.failureCategory, classification: runner.classification, diagnostics: runner.diagnostics } : null,
 		censoring: { censored: ending.censored, unobservedRemainder: ending.censored, observedFirstLifeFailure: Boolean(firstDeath), reason: 'Continuation after the last observation is unobserved, including after a fixed budget. Observed first-life deaths remain failures.' },
