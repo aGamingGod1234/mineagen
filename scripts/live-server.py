@@ -295,7 +295,9 @@ def bridge_session(target, *, survival=False, skip_build=False):
     """Connect a caller or a fixed local planner to a fresh server. Only --hold exposes the connection on stdout."""
     bridge_port = free_port()
     secret = secrets.token_hex(32)
-    server = LiveServer(target, skip_build=skip_build)
+    # Its own folder, so a plain boot of the same target can run beside it.
+    server = LiveServer(target, skip_build=skip_build,
+                        run_dir=os.path.join(ROOT, 'build', 'live-server', f"{target or properties(None)['mc_compat']}-bridge"))
     os.makedirs(os.path.dirname(server.run_dir), exist_ok=True)
     with tempfile.NamedTemporaryFile('w', dir=os.path.dirname(server.run_dir), delete=False) as handle:
         secret_file = handle.name

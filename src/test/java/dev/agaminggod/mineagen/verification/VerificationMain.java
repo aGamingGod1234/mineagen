@@ -161,10 +161,20 @@ public final class VerificationMain {
 	private VerificationMain() {
 	}
 
+	/** Number of parts verifyAll is cut into. Each runs in its own JVM, beside the others. */
+	private static final int PARTS = 3;
+
+	/** Without an argument, runs every part and fails if any part fails. With a part number, runs that part alone. */
 	public static void main(String[] args) throws Exception {
+		if (args.length == 0) {
+			runAllParts();
+			return;
+		}
+		int part = Integer.parseInt(args[0]);
+		if (args.length != 1 || part < 1 || part > PARTS) throw new IllegalArgumentException("usage: VerificationMain [1.." + PARTS + "]");
 		Throwable failure = null;
 		try {
-			verifyAll();
+			verifyAll(part);
 		} catch (Throwable verificationFailure) {
 			failure = verificationFailure;
 			throw verificationFailure;
@@ -181,6 +191,51 @@ public final class VerificationMain {
 		}
 	}
 
+	private static String completionMarker(int part) {
+		return "PASS: verification part " + part + " of " + PARTS + " complete";
+	}
+
+	/** A part counts only when its JVM exits 0 and printed its own completion marker. */
+	private static void runAllParts() throws Exception {
+		List<String> command = new java.util.ArrayList<>();
+		command.add(Path.of(System.getProperty("java.home"), "bin", System.getProperty("os.name", "")
+				.toLowerCase(java.util.Locale.ROOT).contains("win") ? "java.exe" : "java").toString());
+		// The JVM flags and system properties Gradle set for this task.
+		command.addAll(java.lang.management.ManagementFactory.getRuntimeMXBean().getInputArguments());
+		command.addAll(List.of("-cp", System.getProperty("java.class.path"), VerificationMain.class.getName()));
+		List<Process> processes = new java.util.ArrayList<>();
+		List<java.util.concurrent.CompletableFuture<String>> outputs = new java.util.ArrayList<>();
+		List<String> failures = new java.util.ArrayList<>();
+		try {
+			for (int part = 1; part <= PARTS; part++) {
+				List<String> partCommand = new java.util.ArrayList<>(command);
+				partCommand.add(Integer.toString(part));
+				Process process = new ProcessBuilder(partCommand).redirectErrorStream(true).start();
+				process.getOutputStream().close();
+				processes.add(process);
+				outputs.add(java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+					try (var stream = process.getInputStream()) {
+						return new String(stream.readAllBytes(), java.nio.charset.Charset.defaultCharset());
+					} catch (IOException unreadable) {
+						throw new java.io.UncheckedIOException(unreadable);
+					}
+				}, task -> Thread.ofVirtual().start(task)));
+			}
+			for (int part = 1; part <= PARTS; part++) {
+				String output = outputs.get(part - 1).get();
+				int code = processes.get(part - 1).waitFor();
+				RESULTS.println("--- verification part " + part + " of " + PARTS);
+				RESULTS.print(output);
+				if (code != 0) failures.add("part " + part + " exited with " + code);
+				else if (output.lines().noneMatch(completionMarker(part)::equals)) failures.add("part " + part + " did not finish");
+			}
+		} finally {
+			for (Process process : processes) process.destroyForcibly();
+		}
+		if (!failures.isEmpty()) throw new AssertionError("Core verification failed: " + String.join(", ", failures));
+		RESULTS.println("PASS: all " + PARTS + " verification parts");
+	}
+
 	private static int runSuite(Class<?> suite, Callable<Integer> verify) throws Exception {
 		int count = verify.call();
 		if (count <= 0) throw new AssertionError(suite.getSimpleName() + " returned " + count + " assertions");
@@ -188,7 +243,12 @@ public final class VerificationMain {
 		return count;
 	}
 
-	private static void verifyAll() throws Exception {
+	/**
+	 * One part of the core verification. The parts are cut where each takes about as long as the others; every check
+	 * belongs to exactly one part. Add a new check inside any part. The lines inside a part keep their indentation so
+	 * branches that add checks do not conflict with the cuts.
+	 */
+	private static void verifyAll(int part) throws Exception {
 		configureExplicitNodeForVerification();
 		int workerCount = Math.max(4, Math.min(8, Runtime.getRuntime().availableProcessors()));
 		java.util.concurrent.ExecutorService parallelChecks = java.util.concurrent.Executors.newFixedThreadPool(workerCount, runnable -> {
@@ -200,13 +260,16 @@ public final class VerificationMain {
 		try {
 			// Isolated child-JVM / javac checks need neither this JVM's Bootstrap nor its registries,
 			// so overlap them with Bootstrap right from the start.
+			if (part == 1) {
 			pendingChecks.add(parallelChecks.submit(AgentServerRuntimeVoiceStartVerification::verify));
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(dev.agaminggod.mineagen.server.runtime.reflex.LeaveFireDouseRecoveryVerification.class, dev.agaminggod.mineagen.server.runtime.reflex.LeaveFireDouseRecoveryVerification::verify)));
+			}
 			// Bootstrap registries once on the main thread before post-Bootstrap parallel verification tasks start.
 			net.minecraft.SharedConstants.tryDetectVersion();
 			net.minecraft.server.Bootstrap.bootStrap();
 			// The mod bundles no model catalog; verifications run against a discovered-looking one.
 			dev.agaminggod.mineagen.control.TestCatalog.install();
+			if (part == 1) {
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(SightBlockersVerification.class, SightBlockersVerification::verify)));
 			pendingChecks.add(parallelChecks.submit(LocalPathfinderVerification::verify));
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(InterventionAuditVerification.class, InterventionAuditVerification::verify)));
@@ -268,6 +331,8 @@ public final class VerificationMain {
 		passedAssertions += NodeRuntimeLocatorVerification.verify();
 		passedAssertions += CoordinatorLaunchPolicyVerification.verify();
 		passedAssertions += CoordinatorExhaustedStatusSnapshotVerification.verify();
+		}
+		if (part == 2) {
 		passedAssertions += runSuite(RetreatEmergencyPriorityVerification.class, RetreatEmergencyPriorityVerification::verify);
 		passedAssertions += runSuite(DefaultEatRearmingVerification.class, DefaultEatRearmingVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.StrikeRearmVerification.verify();
@@ -417,6 +482,8 @@ public final class VerificationMain {
 		passedAssertions += runSuite(AttentionHazardVerification.class, AttentionHazardVerification::verify);
 		passedAssertions += runSuite(WaterAirFactsVerification.class, WaterAirFactsVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.NavigationBreathingVerification.verify();
+		}
+		if (part == 3) {
 		passedAssertions += runSuite(EscapeVerification.class, EscapeVerification::verify);
 		passedAssertions += runSuite(ProjectilePerceptionVerification.class, ProjectilePerceptionVerification::verify);
 		passedAssertions += runSuite(ThreatAttentionVerification.class, ThreatAttentionVerification::verify);
@@ -496,6 +563,7 @@ public final class VerificationMain {
 		passedAssertions += PovContractsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.pov.PovRelayVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.input.PovOutgoingRelayVerification.verify();
+		}
 		for (java.util.concurrent.Future<Integer> future : pendingChecks) {
 			try {
 				passedAssertions += future.get();
@@ -510,7 +578,8 @@ public final class VerificationMain {
 			parallelChecks.shutdownNow();
 		}
 
-		RESULTS.println("PASS: " + passedAssertions + " protocol and core assertions");
+		RESULTS.println("PASS: " + passedAssertions + " protocol and core assertions in part " + part);
+		RESULTS.println(completionMarker(part));
 	}
 
 	private static void verifyProtocolConstants() {
