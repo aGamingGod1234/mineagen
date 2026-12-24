@@ -9,7 +9,27 @@ const REPEAT_WINDOW_MS = 10 * 60_000;
 const RECOMPLETE_MS = 120_000;
 const MAX_TRACKED = 16, MAX_REPEATS = 64, MAX_INTENTS = 8, LINE_BYTES = 480;
 
-export function resetProgress(state) { state.progress = null; state.alarms = {}; state.repeats = []; state.repeatAlarmed = {}; }
+export function resetProgress(state) {
+ state.progress = null; state.alarms = {}; state.repeats = []; state.repeatAlarmed = {};
+ state.searchLog = []; state.attempts = new Map();
+}
+
+// A terminal may be recovered after a disconnect or enriched later with the reason a shot missed.
+// The per-player view is reset on a world change. Bound identities beyond both reporting windows.
+export function noteAttempt(state, receipt, at, focus, timing) {
+ if (typeof receipt.actionType !== 'string' || !Number.isFinite(at) || receipt.state === 'UNKNOWN'
+  || receipt.reasonCode === 'DISPATCH_RESULT_UNKNOWN') return;
+ const attempts = state.attempts ??= new Map();
+ const key = receipt.actionId ? JSON.stringify([receipt.goalRevision, receipt.actionId]) : null;
+ const previous = key && attempts.get(key);
+ if (!previous) noteSearch(state, receipt, at, focus);
+ const repeat = !previous?.repeat && repeatSignature(receipt) !== null;
+ if (repeat) noteRepeat(state, receipt, at, focus, timing);
+ if (key && (!previous || repeat)) {
+  attempts.set(key, { repeat });
+  if (attempts.size > 512) attempts.delete(attempts.keys().next().value);
+ }
+}
 
 /** The model's own stated intents, so a no-progress fact can quote what the time went to. */
 export function noteIntent(state, intent, at) {

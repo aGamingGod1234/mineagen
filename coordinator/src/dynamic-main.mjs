@@ -639,6 +639,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#cancelGoalSpecRequests();
 		// Provider stop settles final turn capture before either diagnostic sink closes.
 		await this.#codexService.stop();
+		await this.#beforePlans.flush();
 		if (this.#providerTurnRecorder !== null) {
 			await this.#scheduler.drain?.();
 			await this.#providerTurnRecorder.close();
@@ -890,7 +891,7 @@ export class DynamicCoordinator extends EventEmitter {
 							context.pending = ++context.generation;
 						}
 						this.#beginGoalControlInterruption(message, connectionEpoch);
-						nativeDisposal = Promise.resolve(this.#nativeRuntime.dispose(previous.agentId, `goal_${message.payload.operation}`));
+						nativeDisposal = Promise.resolve(this.#nativeRuntime.dispose(previous.agentId, `goal_${message.payload.operation}`, record));
 					}
 					lifecycleGeneration = this.#lifecycleGeneration(message.agentId);
 				},
@@ -1208,6 +1209,11 @@ export class DynamicCoordinator extends EventEmitter {
 		});
 		this.#listen('action_result', (message, connectionEpoch) => {
 			const lifecycleGeneration = this.#lifecycleGeneration(message.agentId);
+			const terminal = message.payload;
+			if (terminal.actionType === 'respawn' && this.#nativeRuntime.conflictingRespawnReceipt(message.agentId, terminal)) {
+				this.#emitRuntimeError(codedRuntimeError('UNCORRELATED_ACTION_RECEIPT', 'Invalid respawn receipt; withholding ACK'));
+				return;
+			}
 			// The experience review hears a result that matches the live dispatch when it is admitted, before the queue and
 			// its persistence, so a death admitted right after it (which clears the live dispatch) still sees it.
 			// Anything unmatched waits for durable reconciliation.
@@ -1251,15 +1257,10 @@ export class DynamicCoordinator extends EventEmitter {
 					this.#reconcileReceipt(receipt);
 				}
 			}, { connectionEpoch, terminal: true, onAdmitted: () => {
-				// The next wire event can be respawn lifecycle control, whose admission fences
-				// this body immediately. Consume its exact successful receipt before that fence.
-				const current = this.#registry.get(message.agentId);
-				const active = current && this.#nativeRuntime.runningAction(current);
-				if (current?.state === DynamicAgentState.DEAD && current.goalRevision === message.payload.goalRevision
-					&& active?.actionType === 'respawn'
-					&& active.actionId === message.payload.actionId && message.payload.actionType === 'respawn'
-					&& message.payload.state === 'SUCCEEDED' && message.payload.reasonCode === 'VANILLA_RESPAWNED') {
-					admittedRespawn = this.#nativeRuntime.onActionResult(current, message.payload);
+				// Lifecycle control fences the old body at admission. Settle the caller here in either wire order.
+				if (terminal.actionType === 'respawn') {
+					const current = this.#registry.get(message.agentId);
+					if (current?.goalRevision === terminal.goalRevision) admittedRespawn = this.#nativeRuntime.admitRespawnResult(current, terminal);
 				}
 			} });
 		});
@@ -4284,7 +4285,7 @@ export function createJsonlAudit(filePath, metadata, dependencies = {}) {
 		.then(() => true, () => { queue.reportFailure(); return false; });
 	// The default 64-row queue overflowed during the connection burst (a dozen catalog snapshots) and silently dropped the
 	// agent_registered row, so the matrix runner never saw the goal start. Registration and goal rows must survive that burst.
-	queue = new BestEffortDiagnosticQueue({ maxPending: 1_024, ...dependencies, ready });
+	queue = new BestEffortDiagnosticQueue({ maxPending: 1_024, retainTimedOutOperation: true, ...dependencies, ready });
 	const requireReady = async () => {
 		if (!await ready) throw new Error('protocol audit directory is unavailable');
 	};
@@ -4311,7 +4312,12 @@ export function createJsonlAudit(filePath, metadata, dependencies = {}) {
 				{ direction: sanitizeDiagnosticValue(direction, { rescanEnv: false }), envelope: sanitizeDiagnosticValue(envelope, { rescanEnv: false }) });
 			const encoded = `${JSON.stringify(row)}\n`;
 			if (CRITICAL_AUDIT_TYPES.has(row.envelope?.type)) writeCritical(encoded);
-			else queue.submit(async () => { await requireReady(); await sink.append(encoded, { encoding: 'utf8', flag: 'a' }); });
+			// A goal stop can still own the file when its cancelled action returns. Wait in the bounded
+			// diagnostics queue so the result precedes its acknowledgement, without delaying play.
+			else queue.submit(async () => {
+				await requireReady();
+				await sink.append(encoded, { encoding: 'utf8', flag: 'a' }, { waitForIdle: true });
+			});
 		} catch { /* invalid audit evidence is observational */ }
 		return Promise.resolve();
 	};

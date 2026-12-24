@@ -128,3 +128,102 @@ test('a permanently hung critical append cannot block shutdown and reports incom
 	await audit.close();
 	assert.equal(audit.statusSnapshot().incompleteCapture, true);
 });
+
+test('a slow action result keeps its queue slot until written and the acknowledgement follows', async () => {
+	const entered = Promise.withResolvers();
+	const release = Promise.withResolvers();
+	const writes = [], timeouts = [];
+	const audit = createJsonlAudit('protocol.jsonl', {}, {
+		mkdir: async () => {}, operationTimeoutMs: 250,
+		schedule: (callback, delay) => {
+			if (delay !== 250) return setTimeout(callback, delay);
+			timeouts.push(callback);
+		},
+		appendFile: async (_path, text) => {
+			const { envelope } = JSON.parse(text);
+			writes.push(envelope.type);
+			if (envelope.type === 'action_result') {
+				entered.resolve();
+				await release.promise;
+			}
+		},
+	});
+	const payload = { actionId: 'dig-ore', goalRevision: 1 };
+	await audit('server_to_coordinator', { type: 'action_result', payload: { ...payload, state: 'SUCCEEDED' } });
+	await entered.promise;
+	await audit('coordinator_to_server', { type: 'action_result_ack', payload });
+	timeouts[0]();
+	await new Promise(setImmediate);
+	await new Promise(setImmediate);
+	assert.equal(audit.statusSnapshot().failureCode, 'DIAGNOSTIC_SINK_TIMEOUT');
+	assert.equal(timeouts.length, 1, 'do not start the acknowledgement deadline while the result owns the file');
+	assert.deepEqual(writes, ['action_result']);
+	release.resolve();
+	await audit.close();
+	assert.deepEqual(writes, ['action_result', 'action_result_ack']);
+	const status = audit.statusSnapshot();
+	assert.equal(status.state, 'ready');
+	assert.equal(status.failedOperationCount, 1);
+	assert.equal(status.droppedCount, 0);
+	assert.equal(status.incompleteCapture, true, 'recovery must not erase the earlier timeout');
+});
+
+test('a goal ending during a wait keeps the action result and its acknowledgement in order', async () => {
+	const entered = Promise.withResolvers();
+	const release = Promise.withResolvers();
+	const rows = [];
+	const audit = createJsonlAudit('protocol.jsonl', {}, {
+		mkdir: async () => {},
+		appendFile: async (_path, text) => {
+			const { envelope } = JSON.parse(text);
+			if (envelope.type === 'goal_control') {
+				entered.resolve();
+				await release.promise;
+			}
+			rows.push(envelope);
+		},
+	});
+	const goal = { type: 'goal_control', payload: { operation: 'stop', goalRevision: 2 } };
+	const action = { actionId: 'wait-at-portal', goalRevision: 1 };
+	const result = { type: 'action_result', payload: { ...action, state: 'CANCELLED' } };
+	const ack = { type: 'action_result_ack', payload: action };
+	await audit('server_to_coordinator', goal);
+	await entered.promise;
+	await audit('server_to_coordinator', result);
+	await audit('coordinator_to_server', ack);
+	// Let the diagnostic queue attempt an append while the goal still owns the file.
+	await new Promise(setImmediate);
+	release.resolve();
+	await audit.close();
+	assert.deepEqual(rows, [goal, result, ack]);
+	assert.equal(audit.statusSnapshot().incompleteCapture, false);
+});
+
+test('an acknowledgement survives a verified completion still writing after the last result', async () => {
+	const resultWritten = Promise.withResolvers(), entered = Promise.withResolvers(), release = Promise.withResolvers();
+	const rows = [];
+	const audit = createJsonlAudit('protocol.jsonl', {}, {
+		mkdir: async () => {},
+		appendFile: async (_path, text) => {
+			const { envelope } = JSON.parse(text);
+			if (envelope.type === 'goal_control') {
+				entered.resolve();
+				await release.promise;
+			}
+			rows.push(envelope.type);
+			if (envelope.type === 'action_result') resultWritten.resolve();
+		},
+	});
+	const action = { goalRevision: 1, actionId: 'last-pickup' };
+	await audit('server_to_coordinator', { type: 'action_result', payload: { ...action, state: 'SUCCEEDED' } });
+	await resultWritten.promise;
+	await new Promise(setImmediate);
+	await audit('server_to_coordinator', { type: 'goal_control', payload: { operation: 'complete', goalRevision: 2 } });
+	await entered.promise;
+	await audit('coordinator_to_server', { type: 'action_result_ack', payload: action });
+	await new Promise(setImmediate);
+	release.resolve();
+	await audit.close();
+	assert.deepEqual(rows, ['action_result', 'goal_control', 'action_result_ack']);
+	assert.equal(audit.statusSnapshot().incompleteCapture, false);
+});
