@@ -45,7 +45,7 @@ export class TaskRequests {
 		const change = work.request.conversationOnly === true ? undefined : tool.change;
 		if (work.request.conversationOnly !== true && change === undefined) {
 			return { state: 'REJECTED', reasonCode: 'TASK_ALREADY_ACTIVE', executed: false,
-				message: `You already have a task. takeTask only adopts an operator request when you have none; treat an operator message as input to your current task and act on it now (awaiting operator confirmation never blocks this).${sideJobs() ? ' Pass change to end, follow or stop your task.' : ''}` };
+				message: `You already have a task. takeTask only adopts an operator request when you have none; treat an operator message as input to your current task and act on it now (awaiting operator confirmation never blocks this).${sideJobs() ? ' Pass change:"first" to do it now and go on after.' : ''}` };
 		}
 		if (change === undefined && work.taskAdopted !== undefined) return { ...work.taskAdopted, executed: false };
 		const received = [...(work.request.deliveredPlayerRequests ?? []), ...(work.steeredPlayerRequests ?? [])];
@@ -70,6 +70,8 @@ export class TaskRequests {
 			&& (tool.request === undefined || entry.text === tool.request)).at(-1);
 		if (asked === undefined) return { state: 'REJECTED', reasonCode: 'REQUEST_MISMATCH', executed: false,
 			message: 'request must exactly match delivered operator words; omit it for their latest message. Never credit another sender to the operator.' };
+		if (change === 'first') return { state: 'SUCCEEDED', reasonCode: 'SIDE_JOB', requesterId,
+			message: 'Your goal stays as it is. Do what they ask now, in this turn and the next ones, then go on with the goal.' };
 		// A timeout leaves this operator message unresolved until the late answer replaces it here.
 		// Repeating the call reads that answer and sends nothing. Only goal_control starts the task.
 		const previous = work.timedOutTaskRequests?.get(asked.sequence);

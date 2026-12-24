@@ -29,7 +29,7 @@ test('ordinary chat meant for the bot wakes it, reaches the AI marked toYou, and
 
 test('the side-job line is there only for an operator, at work, with the switch on', () => {
 	const direct = message({ scope: 'direct' });
-	assert.match(chatLine([direct], { busy: true, environment: ON }), /Your goal stays/);
+	assert.match(chatLine([direct], { busy: true, environment: ON }), /your goal goes on after/);
 	assert.equal(chatLine([direct], { busy: true, environment: {} }), null);
 	assert.equal(chatLine([direct], { busy: false, environment: ON }), null);
 	assert.equal(chatLine([{ ...direct, operator: undefined }], { busy: true, environment: ON }), null);
@@ -40,7 +40,7 @@ function working(entries) {
 	const sent = [];
 	const requests = new TaskRequests({ timeoutMs: 1_000, trace: () => {}, send: async (_epoch, type, _agent, payload) => {
 		sent.push(validateProtocolV2Payload(type, payload));
-		const reasonCode = { after: 'TASK_QUEUED', stop: 'TASK_STOPPED', replace: 'TASK_STARTED' }[payload.change];
+		const reasonCode = { after: 'TASK_QUEUED', stop: 'TASK_STOPPED', instead: 'TASK_STARTED' }[payload.change];
 		requests.answer({ agentId: 'agent-a', payload: { requestId: payload.requestId, status: 'accepted', reasonCode, message: 'Done.', goalRevision: 3 } });
 	} });
 	return { sent, requests, work: { agentId: 'agent-a', goalRevision: 2, connectionEpoch: 1, request: { deliveredPlayerRequests: entries } } };
@@ -51,6 +51,8 @@ test('a working bot changes its task only for an operator and only when it says 
 	const { sent, requests, work } = working([operator]);
 	assert.equal((await requests.adopt(work, { kind: 'take_task', resume: false })).reasonCode, 'TASK_ALREADY_ACTIVE');
 	assert.equal(sent.length, 0);
+	assert.equal((await requests.adopt(work, { kind: 'take_task', resume: false, change: 'first' })).reasonCode, 'SIDE_JOB');
+	assert.equal(sent.length, 0, 'a side job leaves the goal alone, so Minecraft is not asked');
 	const after = await requests.adopt(work, { kind: 'take_task', resume: false, change: 'after' });
 	assert.equal(after.reasonCode, 'TASK_QUEUED');
 	assert.match(after.message, /go on with your current task/);
@@ -58,7 +60,8 @@ test('a working bot changes its task only for an operator and only when it says 
 	assert.equal((await requests.adopt(work, { kind: 'take_task', resume: false, change: 'stop' })).reasonCode, 'TASK_STOPPED');
 	assert.deepEqual(sent.map(({ change, request }) => [change, request]), [['after', operator.text], ['stop', operator.text]]);
 	const other = working([{ ...operator, operator: false }]);
-	assert.equal((await other.requests.adopt(other.work, { kind: 'take_task', resume: false, change: 'replace' })).reasonCode, 'NOT_OPERATOR');
+	assert.equal((await other.requests.adopt(other.work, { kind: 'take_task', resume: false, change: 'instead' })).reasonCode, 'NOT_OPERATOR');
+	assert.equal((await other.requests.adopt(other.work, { kind: 'take_task', resume: false, change: 'first' })).reasonCode, 'NOT_OPERATOR');
 	assert.equal(other.sent.length, 0);
 	assert.throws(() => validateProtocolV2Payload('task_request', { requestId: 'r', goalRevision: 0, requesterId: OPERATOR, conversationSequence: 1, request: 'x', resume: false, change: 'maybe' }), /change must be/);
 });

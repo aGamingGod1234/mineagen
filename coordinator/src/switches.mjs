@@ -648,7 +648,7 @@ export const SWITCHES = Object.freeze([
 		temporary: { retireBy: '2027-01-31', retireTest: 'With it on, at least 80 of 84 written ordinary lines that expect an answer get one within 30 seconds in a live room, at most 2 of 7 that do not get one, and a game with nobody talking plays the same; then default on and drop the switch.' } }),
 	entry({ name: 'chat.sideJobs', env: 'MINEAGEN_CHAT_SIDE_JOBS', property: 'mineagen.chat.sideJobs', side: 'both', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: "While the bot has a task, an operator's request goes to the AI instead of replacing the task when its first word is on a list (get, make, bring). The AI does it on the side and goes back, or calls takeTask with change replace, after or stop. Off, 'bring me my stuff' ends the task it was on and nothing keeps that task.",
+		reason: "While the bot has a task, an operator's request goes to the AI instead of replacing the task when its first word is on a list (get, make, bring). The AI does it first and goes back, or calls takeTask with change after, instead or stop. Off, 'bring me my stuff' ends the task it was on and nothing keeps that task.",
 		readers: ['chat-lines.mjs sideJobs (per call; the takeTask field when the process starts)', 'ServerAgentConversationRouter.java routePlayerGoal (per message)', 'ModelTaskRequestHandler.java change (per request)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On the written lines said to a working bot the AI keeps, queues or ends the task as the writer marked it in at least 9 of 10, against the word list, and no task is lost that the line did not call off; then default on and drop the switch.' } }),
 ]);

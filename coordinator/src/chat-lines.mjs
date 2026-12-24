@@ -1,12 +1,12 @@
 import { getSwitch } from './switches.mjs';
 
-/** chat.sideJobs: what takeTask may do to the task the agent is on. */
-export const TASK_CHANGES = Object.freeze(['replace', 'after', 'stop']);
+/** chat.sideJobs: what takeTask may do about the task the agent is on. "first" leaves the goal alone and never reaches Minecraft. */
+export const TASK_CHANGES = Object.freeze(['first', 'after', 'instead', 'stop']);
 export const sideJobs = (environment = process.env) => getSwitch('chat.sideJobs', environment).value;
 
 // Ordinary chat Minecraft judged meant for this agent (chat.hearsName); the server sends the mark only with that switch on.
 const TO_YOU_LINE = 'Public lines marked toYou were probably said to you: answer with say audience:"public", or stay silent if they were not.';
-const SIDE_JOB_LINE = 'An operator spoke while you work. Your goal stays: do what they ask now if it is small or urgent, then go back to the goal. "stop" or "wait here" first cancels the action they mean. takeTask only to change the goal itself: change:"replace" when they want this instead, "after" when it can wait until the goal is done, "stop" when they call the goal off.';
+const SIDE_JOB_LINE = 'An operator spoke while you work. For a request, takeTask with change: "first" do it now and your goal goes on after (any favour or errand), "after" it can wait until the goal is done, "instead" only if they drop the goal for it, "stop" if they call the goal off. "stop" or "wait" about what you do this moment: cancel that action, the goal stays. Questions, warnings and corrections need no takeTask.';
 
 const operatorSpoke = (entry) => entry?.operator === true && (entry.scope === 'direct' || entry.kind === 'proximity_speech' || entry.toYou === true);
 
