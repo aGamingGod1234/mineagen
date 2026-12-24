@@ -1442,6 +1442,14 @@ export class NativeToolRuntime {
 		return false;
 	}
 
+	/** The reply of an obtain or find: its own result, or that it never started when #mayMove stopped it before its first move. */
+	async #orNotStarted(request, blockingRun, work) {
+		const result = await work().catch((error) => { if (!request.plan?.dropped) throw error; });
+		if (!request.plan?.dropped) return result;
+		return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', ...(blockingRun.interruptedBy === 'danger' ? { interruptedBy: 'danger' } : {}),
+			message: `${toolName(request.tool)} was not started: ${this.#plans.lost(request.plan)}. Send it without after if it is still right.` };
+	}
+
 	#planReady(plan, record, reserved = undefined) {
 		if (plan.sent) return true;
 		// A queued chat reserves the communications channel, leaving the body free.
@@ -1454,18 +1462,14 @@ export class NativeToolRuntime {
 		if (request.plan) await this.#plans.wait(request.plan);
 		const followUpReady = request.plan ? this.#planReady(request.plan, record)
 			: !getSwitch('orders.concurrentPlan', this.#environment).value || this.#plans.allowsUnclaimed(record.agentId, predecessor, request.tool);
-		const dropped = () => ({ state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor,
-			message: `${toolName(request.tool)} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` });
-		if (!followUpReady) return dropped();
+		if (!followUpReady) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor,
+			message: `${toolName(request.tool)} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
 		// An obtain or find keeps the drop checks until its first move is sent (#executeAction); later moves answer to its own.
 		if (turned !== null && request.plan) this.#plans.sent(request.plan);
 		request.onTurn?.();
-		let result;
-		try { result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration); }
-		catch (error) { if (!request.plan?.dropped) throw error; }
-		if (request.plan?.dropped) return { ...dropped(), ...(result?.reasonCode === 'DANGER' ? { interruptedBy: 'danger' } : {}) };
+		const result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration);
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
 		const reply = { ...result, predecessor: { actionId: predecessor.actionId, actionType: predecessor.actionType, state: predecessor.state,
@@ -2134,7 +2138,7 @@ export class NativeToolRuntime {
 	 * Danger interrupting the blocking run ends it with what is done so far.
 	 */
 	async #executeObtain(request, record, tool, executionEpoch, blockingRun) {
-		const result = await this.#runObtain(request, record, tool, executionEpoch, blockingRun);
+		const result = await this.#orNotStarted(request, blockingRun, () => this.#runObtain(request, record, tool, executionEpoch, blockingRun));
 		if (blockingRun.oreSeen === undefined) return result;
 		const needed = oreNeeded(blockingRun.oreNeeds());
 		return withOreSeen(result, blockingRun, { known: this.resourcesFor(record.agentId, { kinds: ['block'] }), needed: (blockId) => needed(blockId) !== null,
@@ -2279,6 +2283,8 @@ export class NativeToolRuntime {
 		// too; a time-out or a stop for danger does not, and a failure that changed nothing has nothing new to keep.
 		const changed = result?.state === 'FAILED' && held !== null && inventoryKey(this.#observations.get(record.agentId)?.observation) !== held;
 		if (!this.#kitHabit || !(result?.state === 'SUCCEEDED' || changed) || interrupted() || !current()) return result;
+		// The order itself ended without a move. The kit is no part of what waited: it starts from a safe body or not at all.
+		if (request.plan) { if (!this.#planReady(request.plan, record)) return result; this.#plans.sent(request.plan); }
 		// The kit habit (kit-habit.mjs): from what is held, keep a shield, armour and food in reach before handing back.
 		// What this obtain handed back is kept from kit crafts (obtain iron_ingot count 3 keeps its 3 ingots).
 		const asked = resolveObtainItem(tool.arguments?.item ?? '');
@@ -2533,7 +2539,7 @@ export class NativeToolRuntime {
 	async #executeFind(request, record, tool, executionEpoch, blockingRun) {
 		const { timeoutMs, within, ...target } = tool.arguments;
 		blockingRun.searching = true;
-		try { return await searchFor(target, this.#searchBody(request, record, executionEpoch, blockingRun, 'find'), { timeoutMs, within }); }
+		try { return await this.#orNotStarted(request, blockingRun, () => searchFor(target, this.#searchBody(request, record, executionEpoch, blockingRun, 'find'), { timeoutMs, within })); }
 		finally { blockingRun.searching = false; }
 	}
 

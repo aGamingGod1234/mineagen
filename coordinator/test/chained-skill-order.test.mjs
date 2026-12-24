@@ -19,7 +19,7 @@ async function harness(t, { items = [], environment = {}, first: opening = dig, 
 		inventory: { selectedSlot: 0, items: items.map(([itemId, count], slot) => ({ itemId: `minecraft:${itemId}`, count, slot })) } };
 	const view = () => ({ ...structuredClone(world), observedAtEpochMs: sequence * 100 });
 	let first = null;
-	const runtime = new NativeToolRuntime({ environment, ...(notebook === undefined ? {} : { notebook }), trace: (event, fields) => traces.push({ event, ...fields }),
+	const runtime = new NativeToolRuntime({ environment, kitHabit: true, ...(notebook === undefined ? {} : { notebook }), trace: (event, fields) => traces.push({ event, ...fields }),
 		requestObservation: async () => { sequence++; return { observation: view(), eventSequence: sequence }; },
 		inspectObservation: async (_record, query) => ({ section: query.section, entries: [], coverage: { hasMore: false }, eventSequence: ++sequence }),
 		bridge: { send: async (type, _id, payload) => {
@@ -161,6 +161,34 @@ for (const [name, args, items, blocks] of [
 		assert.ok(sent.length > 1, `the same order sent plainly moves the body: ${JSON.stringify(traces.slice(-3))}`);
 	});
 }
+
+test('an item already held stays reported; the kit after it starts from a safe body or not at all', async t => {
+	for (const [change, moves] of [[{ onGround: false, fallDistance: 0.4 }, ['dig_to']], [{}, ['dig_to', 'equip_item']]]) {
+		const { runtime, record, first, push, end, sent } = await harness(t, { items: [['iron_pickaxe', 1], ['iron_chestplate', 1]] });
+		const pending = runtime.execute({ agentId, goalRevision, turnId: 'turn-1', callId: 'pick', tool: step(getItem('iron_pickaxe', first.actionId)), onTurn: () => push(change) }, record);
+		end(); push();
+		const result = await pending;
+		assert.equal(result.state, 'SUCCEEDED', JSON.stringify(result));
+		assert.equal(result.reasonCode, 'OBTAINED');
+		assert.deepEqual(sent.map(order => order.actionType).slice(0, 2), moves);
+	}
+});
+
+test('a dropped order is not kept as an order that was stopped, and its reply still names the reflexes it set', async t => {
+	const { runtime, record, first, push, end, call, world } = await harness(t, { items: [['oak_planks', 8]] });
+	process.env.MINEAGEN_ORDERS_LEDGER = 'on';
+	t.after(() => delete process.env.MINEAGEN_ORDERS_LEDGER);
+	const tool = step({ ...getItem('stick', first.actionId), reflexes: [{ id: 'tool-swap', when: { type: 'tool_broke', tool: 'pickaxe' }, do: { type: 'select', tool: 'pickaxe' } }] });
+	const pending = runtime.execute({ agentId, goalRevision, turnId: 'turn-1', callId: 'sticks', tool, onTurn: () => push({ onGround: false, fallDistance: 0.4 }) }, record);
+	end(); push();
+	const result = await pending;
+	assert.equal(result.state, 'NOT_STARTED', JSON.stringify(result));
+	assert.ok(result.reflexes !== undefined);
+	assert.equal(result.step.verb, 'obtain');
+	push({ onGround: true, fallDistance: 0 });
+	for (const id of ['one', 'two', 'three']) await call({ verb: 'obtain', target: { item: 'oak_planks' }, why: 'held already' }, id, 'turn-2');
+	assert.equal(runtime.decorateObservation(record, structuredClone(world)).stoppedOrder, undefined);
+});
 
 test('replacing the running step drops the waiting order', async t => {
 	const { runtime, record, first, call, push, end, sent } = await harness(t, { items: [['oak_planks', 8]] });
