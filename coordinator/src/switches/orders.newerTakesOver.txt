@@ -1,0 +1,7 @@
+side: coordinator
+default: off
+status: experimental
+why: A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.
+reader: coordinator/src/native-tool-runtime.mjs #olderOrder (per body order)
+retire by: 2027-01-31
+retire test: Full games with it on: no body order thrown back a second or more after the AI was told the last one runs, and no order cut that the AI goes back to (read 30 swaps); then default on and drop the switch.

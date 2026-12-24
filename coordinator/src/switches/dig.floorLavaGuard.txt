@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+env: none
+reads: off-if:false
+why: break_block never breaks the floor under the feet with lava heard or seen at it, even with acceptLavaRisk; 1 of 7 lava deaths in 8 fresh games dropped into a pool that way.
+reader: ServerActionExecutor.java FLOOR_LAVA_GUARD (class load)

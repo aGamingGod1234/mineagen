@@ -71,6 +71,10 @@ export class JsonlDecoder {
 				messages.push(parseObject(line));
 			}
 			if (this.#bufferedBytes > this.#maxBytes) this.#throwOversized(this.#bufferedBytes);
+		} catch (error) {
+			// The lines before the bad one are read, and whoever gives up the stream has to say what goes with it.
+			if (error instanceof JsonlError) error.decoded = messages;
+			throw error;
 		} finally {
 			this.#detachBorrowedSegments(appendedSegmentIndex);
 			this.#compactStorage();

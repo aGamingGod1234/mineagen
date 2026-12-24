@@ -1,0 +1,6 @@
+side: coordinator
+default: off
+status: default-off
+reads: on-if:on
+why: The model could only keep the air reflex or switch it off, and off meant no rise at all: 4 of 7 recorded drownings had it switched off. On, a switch-off quiets only the early rise; a last-breath rise at 1 bubble stays.
+reader: coordinator/src/reflexes.mjs ReflexBook #lastBreathOn (per rule change and per sample)

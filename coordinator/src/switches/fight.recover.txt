@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+env: none
+reads: off-if:false
+why: Backs off to heal during a fight; false is the fixture A/B off arm.
+reader: ServerFightUntilController.java RECOVER (class load)

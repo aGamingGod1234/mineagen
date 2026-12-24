@@ -141,14 +141,15 @@ test('pending inbox: append/index failure is not admitted, partial commit retrie
 			return disk.write(key, value);
 		} };
 	};
-	const { inbox, create } = await fixture(t, storeFactory, bulkTempRoot);
+	const { create } = await fixture(t, storeFactory, bulkTempRoot);
+	const inbox = create({ together: false });
 	await inbox.open('one');
 	fail = (key, value) => key === 'index' && value.tail === 1;
 	await assert.rejects(inbox.append('one', entry(1)), { code: 'CONVERSATION_STORAGE_FAILED' });
 	assert.deepEqual(await drain(inbox), []);
 	fail = () => false;
 	await inbox.close();
-	const reload = create();
+	const reload = create({ together: false });
 	assert.equal(await reload.append('one', entry(1)), true);
 	for (let n = 2; n <= 5; n++) await reload.append('one', entry(n));
 	const reserved = await reload.reserve();
@@ -163,13 +164,14 @@ test('pending inbox: append/index failure is not admitted, partial commit retrie
 
 test('pending inbox: failure after page receipt but before head update preserves delivery receipt', async (t) => {
 	let fail = false;
-	const { inbox, create } = await fixture(t, options => {
+	const { create } = await fixture(t, options => {
 		const disk = new AtomicAgentStore(options);
 		return { recover: (key, check) => disk.recover(key, check), readAll: () => disk.readAll(), write: (key, value) => {
 			if (fail && key === 'index' && value.head > 0) return Promise.reject(Object.assign(new Error('fault'), { code: 'EIO' }));
 			return disk.write(key, value);
 		} };
 	});
+	const inbox = create({ together: false });
 	await inbox.append('one', entry(1)); const reserved = await inbox.reserve();
 	fail = true; await assert.rejects(inbox.commit(reserved.token), { code: 'CONVERSATION_STORAGE_FAILED' });
 	fail = false;
@@ -203,7 +205,7 @@ test('pending inbox: ambiguous final metadata write remains replayable without a
 
 test('pending inbox: interrupted reclamation resumes after unlink without replaying delivered text', async (t) => {
 	let fail = false;
-	const { inbox, create } = await fixture(t, options => {
+	const { create } = await fixture(t, options => {
 		const disk = new AtomicAgentStore(options);
 		return { recover: (key, check) => disk.recover(key, check), readAll: () => disk.readAll(), write: (key, value) => {
 			if (fail && key === 'index' && value.garbage?.head === 1 && value.garbage?.tail === 1) {
@@ -212,6 +214,7 @@ test('pending inbox: interrupted reclamation resumes after unlink without replay
 			return disk.write(key, value);
 		} };
 	});
+	const inbox = create({ together: false });
 	await inbox.append('one', entry(1)); const reserved = await inbox.reserve();
 	fail = true; await assert.rejects(inbox.commit(reserved.token), { code: 'CONVERSATION_STORAGE_FAILED' });
 	fail = false; inbox.fence();

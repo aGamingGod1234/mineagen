@@ -1,0 +1,7 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_PORTAL_SKIP_FAILED
+reads: off-if:off/trim/any-case
+why: The portal-room search remembers a passage spot it could not walk to and tries the next one instead of handing back the same spot: a 27 Nov twelve-eyes game spent 87 min inside a stronghold, handed back the same unreachable spots 3-5 times each and never came within 40 blocks of the portal room; off is the A/B off arm.
+reader: coordinator/src/find-portal-room.mjs skipFailed (per call)
