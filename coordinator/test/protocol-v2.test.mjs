@@ -2828,6 +2828,36 @@ test('a refused message costs only itself', async (t) => {
 	}
 });
 
+test('a refused goal costs only itself, also when it is sent again after a reconnect', async (t) => {
+	const goal = { requestId: '00000000-0000-4000-8000-000000000123', originalRequest: 'collect wood', candidateIds: ['minecraft:oak_log'] };
+	const refused = [
+		['blank', { originalRequest: '\u00a0' }],
+		['too long', { originalRequest: 'x'.repeat(4_097) }],
+		['no text', { originalRequest: undefined }],
+		['text of the wrong shape', { originalRequest: ['collect wood'] }],
+		['unknown field', { extra: true }],
+		['a request number that is none', { requestId: 'first' }],
+		['an item name that is none', { candidateIds: ['Oak Log'] }],
+	];
+	for (const [name, changes] of refused) {
+		const fixture = await readyBridgeFixture(t);
+		const delivered = [];
+		fixture.bridge.on('goal_spec_request', (envelope) => delivered.push(envelope.payload.originalRequest));
+		// More in a row than the bad snapshots that close the link: a saved goal comes again at every reconnect.
+		for (let index = 0; index < 20; index++) {
+			fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('goal_spec_request', 'agent-a', `refused-${index}`, { ...goal, ...changes }))}\n`);
+		}
+		fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('goal_spec_request', 'agent-a', 'good-goal', goal))}\n`);
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(fixture.socket.destroyed, false, name);
+		assert.equal(fixture.reconnects(), 0, name);
+		assert.deepEqual(fixture.protocolErrors, [], name);
+		assert.deepEqual(delivered, ['collect wood'], `${name}: the next goal still arrives, the refused one never does`);
+		assert.deepEqual(fixture.rejections.map((rejection) => [rejection.type, rejection.count]),
+			[1, 2, 4, 8, 16].map((count) => ['goal_spec_request', count]), `${name}: reported without a line for each`);
+	}
+});
+
 test('delivers a conversation event once through an authenticated bridge', async () => {
 	const socket = new FakeSocket();
 	const bridge = new MultiplexedServerBridge(
@@ -3229,6 +3259,18 @@ test('an old jar can send legacy goal requests to a new coordinator without prog
 	})]);
 	assert.equal(received.length, 1);
 	assert.equal(received[0].payload.playerState, undefined);
+	assert.equal(bridge.ready, true);
+	assert.equal(socket.destroyed, false);
+});
+
+test('a refused goal in the same delivery as the end of the handshake costs only itself', (t) => {
+	const { bridge, socket, hello, emit } = framingFixture(t);
+	const received = [];
+	bridge.on('goal_spec_request', (event) => received.push(event.payload.originalRequest));
+	const goal = (originalRequest) => ({ requestId: '00000000-0000-4000-8000-000000000123', originalRequest, candidateIds: [] });
+	emit([serverEnvelope('hello_ack', 'server', 'framing-ready', { replyTo: hello.messageId, authenticated: true, registry: [registeredRecord()] }),
+		serverEnvelope('goal_spec_request', 'agent-a', 'saved-goal', goal('\u00a0')), serverEnvelope('goal_spec_request', 'agent-a', 'next-goal', goal('collect wood'))]);
+	assert.deepEqual(received, ['collect wood']);
 	assert.equal(bridge.ready, true);
 	assert.equal(socket.destroyed, false);
 });

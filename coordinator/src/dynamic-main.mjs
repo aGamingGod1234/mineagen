@@ -48,7 +48,7 @@ import { classifyNativeGoalError } from './native-goal-error-policy.mjs';
 import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpecContext, localGoalSpecFeedback } from './goal-spec-translator.mjs';
 import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
-import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor } from './provider-cli-health.mjs';
+import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor, programName } from './provider-cli-health.mjs';
 import { PROVIDER_IDS, TOOL_BOUNDARY_STEER_PROVIDERS } from './provider-identity.mjs';
 import { ProviderDiscovery, createAccountReaders } from './provider-discovery.mjs';
 import { registerDiscoveredPrice } from './call-cost.mjs';
@@ -112,6 +112,7 @@ const STEP_NAMED_TRIGGERS = new Set(['resource_discovery', 'structure_sighted', 
 // Longest an ordinary wake is held for the model's own running action. Long walks (navigate_to ran up to 37 s) must
 // still let the model change course, and the model's own decision p95 is about 8 s.
 const ORDINARY_WAKE_HOLD_MS = 15_000;
+const ACCOUNT_PROBLEM_REPEAT_MS = 10 * 60_000;
 const DEFAULT_CONNECTION_OPERATION_CAP = 256;
 const DEFAULT_AGENT_OPERATION_CAP = 32;
 const MAX_PUBLIC_NARRATIVE_RAW_CHARS = 1_024;
@@ -237,6 +238,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#runtimeHooks;
 	#providerCliHealth;
 	#providerCliNotices = { connectionEpoch: null, agents: new Set() };
+	#accountProblemNotices = new Map();
 	#providerCliStartupLogged = false;
 	#providerDiscovery;
 	#usageLedger;
@@ -732,6 +734,7 @@ export class DynamicCoordinator extends EventEmitter {
 			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
 			this.#lifecycleGenerations.delete(message.agentId);
 			this.#providerProbeDeadlines.delete(message.agentId);
+			this.#accountProblemNotices.delete(message.agentId);
 			this.#deferredProviderRecovery.delete(message.agentId);
 			this.#memorySummaries.delete(message.agentId);
 			this.#playerMemory.forget(message.agentId);
@@ -1731,7 +1734,7 @@ export class DynamicCoordinator extends EventEmitter {
 			void Promise.resolve().then(() => this.#providerCliHealth.check(provider)).then((health) => {
 				const display = PROVIDER_CLI[provider]?.display ?? provider;
 				const line = health.status === 'ok'
-					? `${display}${health.version ? ` ${health.version}` : ''} ready${health.executable ? ` (${health.executable})` : ''}`
+					? `${display}${health.version ? ` ${health.version}` : ''} ready${health.executable ? ` (${programName(health.executable)})` : ''}`
 					: `${health.status}: ${health.message ?? health.details ?? 'no details'}`;
 				try { console.error(`[provider-cli] ${provider}: ${line}`); } catch { /* console output is best effort */ }
 			}).catch(() => {});
@@ -3304,6 +3307,7 @@ export class DynamicCoordinator extends EventEmitter {
 		const reporter = (stage, message) => {
 			try {
 				if (stage === 'provider_event') { this.#traceProviderEvent(agentId, goalRevision, message); return; }
+				if (stage === 'account_problem') { this.#publishAccountProblem(agentId, message, connectionEpoch); return; }
 				// Usage statistics and account limits are per agent and per account, independent of the goal revision.
 				if (stage === 'live_allowance') {
 					const allowance = JSON.parse(message);
@@ -3343,6 +3347,25 @@ export class DynamicCoordinator extends EventEmitter {
 			} catch { /* verbose reporting is observational */ }
 		};
 		return reporter;
+	}
+
+	/**
+	 * Says why a bot stopped thinking, such as used-up credit or an expired login. Minecraft shows the reason to operators
+	 * and a plain line to everyone else. Failed turns are retried, so the same problem is repeated at most every ten minutes.
+	 */
+	#publishAccountProblem(agentId, reason, connectionEpoch) {
+		if (!this.#isConnectionEpochCurrent(connectionEpoch) || this.#registry.get(agentId) === null) return;
+		const message = sanitizeDiagnosticText(reason, { maxBytes: 400 });
+		if (message.length === 0) return;
+		// Request ids and times change from one failure to the next.
+		const problem = message.replace(/[^a-z ]+/gi, '').slice(0, 40);
+		const last = this.#accountProblemNotices.get(agentId);
+		const now = Date.now();
+		if (last?.connectionEpoch === connectionEpoch && last.problem === problem && now - last.at < ACCOUNT_PROBLEM_REPEAT_MS) return;
+		const notice = { connectionEpoch, problem, at: now };
+		this.#accountProblemNotices.set(agentId, notice);
+		void this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, { severity: 'warning', code: 'PROVIDER_ACCOUNT_PROBLEM', message })
+			.catch(() => { if (this.#accountProblemNotices.get(agentId) === notice) this.#accountProblemNotices.delete(agentId); });
 	}
 
 	/** Provider stage timestamps (turn sent, steer delivered) ride the verbose channel so providers need no trace dependency. */

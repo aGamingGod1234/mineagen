@@ -10,7 +10,6 @@
     "CachedProfileInfoAccessor",
     "CarpetBoatInputMixin",
     "EnderDragonHearingMixin",
-    "EntityPlayerActionInvoker",
     "EntityPlayerActionPackAccessor",
     "EntityPlayerActionPackMixin",
     "EntityPlayerMPFakeMixin",
