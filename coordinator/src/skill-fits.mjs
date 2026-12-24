@@ -698,7 +698,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		const held = facts.floorOn && portalFoodHeld(facts, back) ? `food ${facts.foodPoints}/${portalFloor(facts, back)} points held` : netherKit ? ENTRY_KIT : ENTRY_FOOD;
 		return portalStock(back) ?? line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${held}`);
 	}
-	const bagStep = bagReadyStep(facts, o, environment);
+	const bagStep = bagReadyStep(facts, o, environment, known);
 	if (bagStep !== null) return line(...bagStep);
 	const stage = (instincts === true ? INSTINCT_ROUTE : ROUTE).find(row => !done(row));
 	if (stage !== undefined) {

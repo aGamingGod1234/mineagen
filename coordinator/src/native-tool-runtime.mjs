@@ -40,7 +40,7 @@ import { runInventoryRepair } from './inventory-repair.mjs';
 import { portalNextStage } from './skill-fits.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { ReflexBook, STANCE_SETTINGS } from './reflexes.mjs';
-import { portalErrand, runErrand } from './portal-bag.mjs';
+import { portalErrand, runErrand, skipsIronTrip } from './portal-bag.mjs';
 import { hostileIsDanger, searchFor } from './find-search.mjs';
 import { groundOfView, mergeSurveys, sweepKey, sweepSightings, sweepView, wrapDegrees } from './camera-sweep.mjs';
 export { groundOfView, mergeSurveys } from './camera-sweep.mjs';
@@ -1182,7 +1182,7 @@ export class NativeToolRuntime {
 			if (!TERMINAL_ACTION_STATES.has(cancelled.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'escape needs the running step to be stopped first');
 			replaced = replacementReceipt(cancelled, running.actionId);
 		}
-		entry.orderId = this.#orders.beginStep(record.agentId, { goalRevision: record.goalRevision, verb: step.verb, target: tool.arguments ?? null, why: step.why });
+		entry.orderId = this.#orders.beginStep(record.agentId, { goalRevision: record.goalRevision, verb: step.verb, target: asked.arguments ?? null, why: step.why });
 		let result;
 		try { result = await this.#executeTool({ ...request, tool, planStep: step, originalMine }, record, lifecycleGeneration); }
 		catch (error) { this.#orders.end(record.agentId, entry.orderId, { error }); throw reflexes === null ? error : Object.assign(error, { reflexes }); }
@@ -2278,7 +2278,8 @@ export class NativeToolRuntime {
 			const lastTopUp = this.#ironTopUps.get(record.agentId);
 			const item = String(tool.arguments?.item ?? '');
 			const fullTrip = netherKitEnabled() && /^(?:minecraft:)?iron_(?:chestplate|leggings|boots|helmet)$/.test(item);
-			const eligible = (IRON_KIT_ITEMS.test(item) || fullTrip) && (lastTopUp === undefined || this.#stepNow() - lastTopUp >= IRON_TOPUP_SPACING_MS);
+			const eligible = (IRON_KIT_ITEMS.test(item) || fullTrip) && (lastTopUp === undefined || this.#stepNow() - lastTopUp >= IRON_TOPUP_SPACING_MS)
+				&& !skipsIronTrip(this.#observations.get(record.agentId)?.observation);
 			// kit.tripOverrule: the model's ironTrip:false skips the trip this once (the habit's crafts and equips still run).
 			skipped = eligible && tool.arguments?.ironTrip === false && tripOverruleEnabled();
 			if (skipped) this.#trace('native_iron_trip_skipped', { agentId: record.agentId, goalRevision: record.goalRevision, after: item });
@@ -2506,8 +2507,7 @@ export class NativeToolRuntime {
 
 	/** portal.bagReady: build nether_portal with no lava at hand searches for it first, as one job (portal-bag.mjs). */
 	#portalErrand(tool, record) {
-		const o = this.#observations.get(record.agentId)?.observation;
-		return portalErrand(tool, o, o && this.#occupancy?.knownSources?.(record.agentId, o, /^minecraft:lava$/));
+		return portalErrand(tool, this.#observations.get(record.agentId)?.observation);
 	}
 
 	/**
@@ -2522,7 +2522,8 @@ export class NativeToolRuntime {
 		const body = this.#searchBody(request, record, executionEpoch, blockingRun, 'find');
 		try {
 			return await runErrand(tool, { find: () => searchFor(target, body, { timeoutMs, within }),
-				build: args => { blockingRun.searching = false; return body.act('build', args); }, extendLease: ms => request.extendLease?.(ms) });
+				act: (type, args) => { blockingRun.searching = false; return body.act(type, args); }, observe: body.observe,
+				interrupted: () => blockingRun.interruptedBy !== null, extendLease: ms => request.extendLease?.(ms) });
 		}
 		finally { blockingRun.searching = false; }
 	}
