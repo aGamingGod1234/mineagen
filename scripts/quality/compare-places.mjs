@@ -6,16 +6,17 @@
 // ROUND.json: { "batch": "FRESH_NAME", "places": 400 | "DRAW.json" | "PLACES.json", "look": false,
 //               "main": { "ref": "COMMIT" }, "sides": { "NAME": { "ref": "COMMIT", "switches": { "travel.gazeGuard": "off" },
 //                 "orders": [{ "type": "travel_to", "when": { "build": false }, "set": { "build": true } }] } } }
-//   node scripts/quality/compare-places.mjs --score DIR     reads a played folder again; starts nothing
+//   node scripts/quality/compare-places.mjs --score DIR     reads a played folder again by today's rules; starts and writes nothing
 // `switches` are named as in coordinator/src/switches.mjs of the side's own commit, on or off (or the value the switch takes).
 // `orders` is a fixed rule for the orders that side is given, for a change that sends
 // other orders than the recorded ones; null in `when` means not given, null in `set` leaves the setting out. `look` is a
 // first look: numbers, no verdict, up to six sides. `"combined": true` marks the round of everything kept together, which
 // is judged over all orders only; `"mainDiedOf": ["zombie"]` what main died of in earlier random places, so a side's
 // death is called new only when main never showed it. `builtOn` is a places file a side was made on; the report also gives
-// its count without those. `jar` beside `ref` names a jar; otherwise it is the one CI built for that commit.
+// its count without those, and a round's verdict leaves them out. `jar` beside `ref` names a jar; otherwise it is the one CI built, which it keeps
+// for three days and only for commits on main.
 // Each side runs its own commit's coordinator code, because the body's default reflexes come from there; the test itself
-// is this checkout's on every side. Main surveys the places, then every side plays each world close together in time.
+// and every script it uses are this checkout's on every side. Main surveys the places, then every side plays each world close together in time.
 // When not to use it: README.md "Random places".
 import { execFileSync, spawn } from 'node:child_process';
 import { createHash } from 'node:crypto';
@@ -46,7 +47,7 @@ for (const [name, side] of Object.entries(builds)) {
 	const wrong = orderRuleProblem(side.orders ?? []);
 	if (wrong) fail(`${name}: ${wrong}`);
 }
-if (builds.main.orders?.length) fail('main plays the recorded orders as they are');
+if (builds.main.orders?.length || Object.keys(builds.main.switches ?? {}).length) fail('main plays as it is: no order rule and no switches');
 const builtOn = {};
 for (const name of names) if (round.sides[name].builtOn) builtOn[name] = new Set((await json(round.sides[name].builtOn)).worlds.flatMap(world => world.places.map(place => place.id)));
 const out = scoring ?? path.resolve(flag('--out')), dry = argv.includes('--dry-run'), look = round.look === true;
@@ -58,13 +59,15 @@ if (!given && !(round.places > 0)) fail('places is a number, or a file of drawn 
 if (!scoring && !given && !existsSync(pool)) fail(`no recorded orders at ${pool}: set ARENA_PRIVATE_INPUTS or give --pool`);
 
 const TOOL = ['scripts/quality/test-random-places-live.mjs', 'scripts/quality/lib/random-places.mjs', 'scripts/quality/lib/breakdowns.mjs'];
-const test = path.join(root, TOOL[0]), git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 1 << 26 }).trim();
+const test = path.join(root, TOOL[0]), lost = (rows, of) => rows / of > 0.05, git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', maxBuffer: 1 << 26 }).trim();
 const run = (file, args) => new Promise((done, reject) => spawn(process.execPath, [file, ...args], { cwd: root, stdio: 'inherit' }).on('error', reject).on('exit', done));
 /** The jar CI built for a commit: the newest finished Coordinator run's Minecraft 26.3 artifact. */
 async function builtJar(commit, to) {
 	const runs = JSON.parse(execFileSync('gh', ['run', 'list', '--workflow', 'coordinator.yml', '--commit', commit, '--status', 'success', '--limit', '1', '--json', 'databaseId'], { cwd: root, encoding: 'utf8' }));
 	if (!runs.length) fail(`CI has no finished build of ${commit}; give the side its jar`);
+	try {
 	execFileSync('gh', ['run', 'download', String(runs[0].databaseId), '-n', 'mineagen-mc26.3', '-D', to], { cwd: root, stdio: 'inherit' });
+	} catch { fail(`CI keeps no jar of ${commit} (only commits on main have one, for three days); give the side its jar`); }
 	const found = (await readdir(to, { recursive: true })).find(name => /(^|\/)mineagen-(?!voice)[^/]*\.jar$/.test(name));
 	return found ? path.join(to, found) : fail(`CI's build of ${commit} holds no jar`);
 }
@@ -75,6 +78,8 @@ async function switchEnv(work, name, wanted) {
 	for (const [key, value] of Object.entries(wanted)) {
 		const entry = SWITCHES.find(item => item.name === key);
 		if (!entry) fail(`${name}: its commit has no switch ${key}`);
+		// No coordinator plays here, only the body and the default reflexes: any other switch would leave the side as it was.
+		if (entry.side === 'coordinator' && !entry.readers.some(reader => reader.includes('reflexes.mjs'))) fail(`${name}: nothing in this test reads ${key}`);
 		// Each reader has its own word for on: the first one it takes.
 		const raw = entry.parser.kind === 'boolean' ? ['on', 'off', 'true', 'false', '1', '0'].find(word => entry.parser.parse(word) === (value === 'on')) : String(value);
 		if (raw === undefined || entry.parser.kind === 'boolean' && !['on', 'off'].includes(value)) fail(`${name}: ${key} cannot be set to ${value}`);
@@ -82,13 +87,23 @@ async function switchEnv(work, name, wanted) {
 	}
 	return java.length ? { ...env, REPLAY_JAVA_OPTS: java.join(' ') } : env;
 }
+/** The scripts these files load, themselves included: what measures must be one copy on every side. */
+async function scriptsOf(files) {
+	const seen = new Set(), queue = [...files];
+	for (let file; (file = queue.pop());) {
+		if (seen.has(file)) continue;
+		seen.add(file);
+		for (const [, to] of (await readFile(path.join(root, file), 'utf8')).matchAll(/(?:from|import\()\s*'(\.[^']+)'/g)) { const next = path.posix.join(path.posix.dirname(file), to); if (next.startsWith('scripts/')) queue.push(next); }
+	}
+	return [...seen];
+}
 /** One side's code, as the machine unpacks it: the commit's own, with this checkout's copy of the test and the side's settings laid over it. */
 async function packCode(commit, to, { switches, ...side }) {
 	const work = await mkdtemp(path.join(os.tmpdir(), 'compare-places-'));
 	try {
 		const has = BUNDLE_PATHS.filter(name => { try { git('cat-file', '-e', `${commit}:${name}`); return true; } catch { return false; } });
 		execFileSync('tar', ['x', '-C', work], { input: execFileSync('git', ['-C', root, 'archive', commit, ...has], { maxBuffer: 1 << 29 }) });
-		for (const file of TOOL) { await mkdir(path.dirname(path.join(work, file)), { recursive: true }); await cp(path.join(root, file), path.join(work, file)); }
+		for (const file of await scriptsOf(TOOL)) { await mkdir(path.dirname(path.join(work, file)), { recursive: true }); await cp(path.join(root, file), path.join(work, file)); }
 		await writeFile(path.join(work, 'side.json'), JSON.stringify({ ...side, env: await switchEnv(work, side.name, switches) }));
 		execFileSync('tar', ['czf', to, '-C', work, '.']);
 	} finally { await rm(work, { recursive: true, force: true }); }
@@ -103,7 +118,7 @@ if (!scoring) for (const [name, { ref, jar: own, switches = {}, orders = [] }] o
 	await packCode(commit, code, { name, switches, orders });
 	sides[name] = { commit, jar, code, switches, orders, sha256: createHash('sha256').update(await readFile(jar)).digest('hex') };
 }
-if (!scoring) await writeFile(path.join(out, 'round.json'), JSON.stringify({ ...round, look, tool: git('rev-parse', 'HEAD'), toolChanged: Boolean(git('status', '--porcelain', '--', ...TOOL)), builds: sides }, null, 2));
+if (!scoring) await writeFile(path.join(out, 'round.json'), JSON.stringify({ ...round, look, tool: git('rev-parse', 'HEAD'), toolChanged: Boolean(git('status', '--porcelain', '--', ...await scriptsOf(TOOL))), builds: sides }, null, 2));
 
 const draw = path.join(out, 'draw.json'), frozen = path.join(out, 'places.json');
 const worldsOf = async file => (await json(file)).worlds.map(world => world.world);
@@ -118,35 +133,57 @@ else {
 	// About one place in twenty has no fitting start and is dropped by the survey, before any side plays it.
 	if (given) await writeFile(draw, JSON.stringify(given));
 	else if (await run(test, ['--draw', pool, '--batch', round.batch, '--places', String(Math.ceil(round.places * 1.05 / 8) * 8), '--out', draw])) fail('the draw failed');
-	await batch('survey', ['main'], (await worldsOf(draw)).map(world => `@${world} ${command('main', draw, world, ' --survey')}`));
-	if (!dry && await run(test, ['--freeze', draw, path.join(out, 'survey', 'main', 'result.json'), '--out', frozen])) fail('the survey gave no places');
+	const drawn = await worldsOf(draw), survey = async (name, list) => await batch(name, ['main'], list.map(world => `@${world} ${command('main', draw, world, ' --survey')}`));
+	const surveyOf = async () => (await Promise.all(['survey', 'survey-again'].map(name => json(path.join(out, name, 'main', 'result.json')).catch(() => [])))).flat();
+	await survey('survey', drawn);
+	if (!dry) {
+		let rows = await surveyOf(), gone = drawn.filter(world => !rows.some(row => row.world === world));
+		if (gone.length) { await survey('survey-again', gone); rows = await surveyOf(); gone = drawn.filter(world => !rows.some(row => row.world === world)); }
+		if (lost(gone.length, drawn.length)) fail(`the survey of ${gone.length} of ${drawn.length} worlds never came home`);
+		await writeFile(path.join(out, 'survey.json'), JSON.stringify(rows));
+		if (await run(test, ['--freeze', draw, path.join(out, 'survey.json'), '--out', frozen])) fail('the survey gave no places');
+	}
 }
 const worlds = await worldsOf(existsSync(frozen) ? frozen : draw), seats = seatPlan(worlds, Object.keys(sides), round.batch);
 // An empty last seat surveys a world again, which plays no order and is never read.
-if (!scoring) await batch('play', ['left', 'right'], seats.flatMap(({ room, seats: pair }) => pair.map((seat, i) => `@${room}:${i ? 'right' : 'left'} ${command(seat?.side ?? 'main', existsSync(frozen) ? frozen : draw, seat?.world ?? worlds[0], seat ? '' : ' --survey')}`)));
+const play = async (name, rooms) => await batch(name, ['left', 'right'], rooms.flatMap(({ room, seats: pair }) => pair.map((seat, i) => `@${room}:${i ? 'right' : 'left'} ${command(seat?.side ?? 'main', existsSync(frozen) ? frozen : draw, seat?.world ?? worlds[0], seat ? '' : ' --survey')}`)));
+/** Where a seat's results came home: the first play, or the replay of a seat that never did; null when neither has them. */
+const homeOf = (room, i) => ['play', 'play-again'].map(name => path.join(out, name, 'rooms', room, i ? 'right' : 'left')).find(at => existsSync(path.join(at, 'result.json'))) ?? null;
+if (!scoring) {
+	await play('play', seats);
+	// A lost server takes eight places of one side at once. Those seats play once more before anything is read; a result that came home is never replaced.
+	const gone = dry ? [] : seats.filter(({ room, seats: pair }) => pair.some((seat, i) => seat && !homeOf(room, i)));
+	if (gone.length) await play('play-again', gone);
+}
 if (dry) { console.log(`${worlds.length} worlds, ${seats.length} rooms of two servers; nothing started`); process.exit(0); }
 
 const rows = Object.fromEntries(Object.keys(sides).map(name => [name, new Map()])), records = Object.fromEntries(Object.keys(sides).map(name => [name, []]));
 for (const { room, seats: pair } of seats) for (const [i, seat] of pair.entries()) {
-	const at = path.join(out, 'play', 'rooms', room, i ? 'right' : 'left');
-	if (!seat || !existsSync(path.join(at, 'result.json'))) continue; // a seat that never came home: its places count as lost
+	const at = seat && homeOf(room, i);
+	if (!at) continue; // a seat that never came home: its places count as lost
 	for (const row of await json(path.join(at, 'result.json'))) {
 		if (row.world !== seat.world || (row.side ?? seat.side) !== seat.side) fail(`${room} played ${row.side} in ${row.world}, not ${seat.side} in ${seat.world}`);
 		rows[seat.side].set(row.name, withoutTurnedBack(row));
 	}
 	records[seat.side].push((await json(path.join(at, 'result-summary.json')).catch(() => ({}))).switches ?? null);
 }
-/** The switches a side's servers and coordinator code said they played with, as name=value. */
-const switchesOf = name => { const { coordinator, server } = mergeSwitchRecords(records[name]); return new Set([...coordinator, ...server].flatMap(line => line.split(/\s+/)).filter(word => word.includes('=')).map(word => word.replace(/(@env|@property|\?)$/, ''))); };
+/** The switches a side played with, as name=value. The coordinator's half marks the mod's switches with `?`: for those only the server's own line counts. */
+const switchesOf = name => { const { coordinator, server } = mergeSwitchRecords(records[name]); return new Set([...coordinator.flatMap(line => line.split(/\s+/)).filter(word => !word.endsWith('?')), ...server.flatMap(line => line.split(/\s+/))].filter(word => word.includes('=')).map(word => word.replace(/(@env|@property|\?)$/, ''))); };
 const places = (await json(frozen)).worlds.flatMap(world => world.places.map(place => place.id)), report = {}, mainSwitches = switchesOf('main');
 for (const name of names) {
-	const differs = [...switchesOf(name)].filter(word => !mainSwitches.has(word)), judged = judgeSide(places, rows.main, rows[name], { combined: round.combined === true, mainDiedOf: round.mainDiedOf ?? [] });
+	const differs = [...switchesOf(name)].filter(word => !mainSwitches.has(word)), unseen = places.filter(id => !builtOn[name]?.has(id)), judged = judgeSide(look ? places : unseen, rows.main, rows[name], { combined: round.combined === true, mainDiedOf: round.mainDiedOf ?? [] });
 	// A side whose switch never took is another bot than the one asked about.
 	const unset = Object.keys(sides[name].switches).filter(key => !differs.some(word => word.startsWith(`${key}=`)));
 	if (unset.length) Object.assign(judged, { invalid: `not played with ${unset.join(', ')} changed`, verdict: 'INVALID' });
-	report[name] = { ...judged, switches: differs, ...(builtOn[name] ? { unseen: judgeSide(places.filter(id => !builtOn[name].has(id)), rows.main, rows[name]) } : {}), byType: { main: ordersByType(rows.main), side: ordersByType(rows[name]) } };
+	// Nor is one whose rule changed no order.
+	const given = [...rows[name].values()].flatMap(row => row.orders ?? []), changed = given.filter(order => JSON.stringify(order.given ?? order.order) !== JSON.stringify(order.order)).length;
+	if (sides[name].orders?.length && !changed) Object.assign(judged, { invalid: 'its order rule changed no order', verdict: 'INVALID' });
+	report[name] = { ...judged, switches: differs, ordersChanged: changed, ...(look && builtOn[name] ? { unseen: judgeSide(unseen, rows.main, rows[name]) } : {}), byType: { main: ordersByType(rows.main), side: ordersByType(rows[name]) } };
 }
-await writeFile(path.join(out, 'rows.json'), JSON.stringify(Object.fromEntries(Object.entries(rows).map(([name, map]) => [name, [...map.values()]]))));
-await writeFile(path.join(out, 'compare.json'), JSON.stringify(report, null, 2));
-console.log(names.flatMap(name => [...sideLines(name, report[name], { look }), ...(report[name].unseen ? [`  without the places it was built on: main ${report[name].unseen.finishedA}%, ${name} ${report[name].unseen.finishedB}% (p ${report[name].unseen.p}) over ${report[name].unseen.places}`] : []), `  switches unlike main's: ${report[name].switches.join(' ') || 'none'}`]).join('\n'));
+if (!scoring) await writeFile(path.join(out, 'rows.json'), JSON.stringify(Object.fromEntries(Object.entries(rows).map(([name, map]) => [name, [...map.values()]]))));
+if (!scoring) await writeFile(path.join(out, 'compare.json'), JSON.stringify(report, null, 2));
+const asDrawn = existsSync(draw) ? (await json(draw)).worlds.flatMap(world => world.places).length : null;
+console.log(`${places.length} places in ${worlds.length} worlds${asDrawn ? `; ${asDrawn} were drawn, the rest had no fitting start` : ''}`);
+for (const name of names) for (const other of ['main', ...names.slice(0, names.indexOf(name))]) if (sides[name].sha256 === sides[other].sha256 && sides[name].commit !== sides[other].commit) console.log(`CHECK THE JARS: ${name} and ${other} are different commits with the same jar`);
+console.log(names.flatMap(name => [...sideLines(name, report[name], { look }), ...(report[name].unseen ? [`  without the places it was built on: main ${report[name].unseen.finishedA}%, ${name} ${report[name].unseen.finishedB}% (p ${report[name].unseen.p}) over ${report[name].unseen.places}`] : []), `  switches unlike main's: ${report[name].switches.join(' ') || 'none'}`, ...(sides[name].orders?.length ? [`  orders its rule changed: ${report[name].ordersChanged}`] : [])]).join('\n'));
 process.exit(names.some(name => report[name].invalid) ? 3 : 0);

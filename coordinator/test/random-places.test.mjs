@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, comparePlaces, drawPlaces, groundOf, judgeSide, mcnemar, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, comparePlaces, drawPlaces, groundOf, judgeSide, mcnemar, minutesOf, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -198,6 +198,19 @@ test('a tunnel by heading and length that turned back does not count as finished
 	const row = withoutTurnedBack({ name: 'a', planned: 2, finished: 2, orders: [tunnel('east', [-6.5, 40, 0.5]), { type: 'travel_to', code: 'ARRIVED', done: true }] });
 	assert.deepEqual([row.finished, row.orders.map(order => order.done)], [1, [false, true]]);
 	assert.deepEqual(stopsOf([row]), { DIG_LIMIT_REACHED: 1 });
+});
+
+test('only the same order on both sides is compared for time', () => {
+	const order = (id, x, gameSeconds, done = true) => ({ type: 'travel_to', done, died: false, code: done ? 'ARRIVED' : 'NO_ROUTE', gameSeconds, order: { x }, recorded: { id } });
+	const row = (...orders) => ({ orders });
+	const minutes = minutesOf([[row(order('a', 1, 60), order('b', 2, 60), order('c', 3, 60)), row(order('a', 1, 120), order('d', 9, 600), order('c', 4, 600))]]);
+	assert.deepEqual(minutes, { both: { orders: 1, main: 1, side: 2 }, lost: { main: 0, side: 0 }, only: { main: 2, side: 20 } });
+});
+
+test('an order rule may not make an order easier to finish', () => {
+	for (const set of [{ tolerance: 30 }, { maxBlocks: 16 }, { stopWhenSeen: null }, { x: 1 }]) assert.match(orderRuleProblem([{ type: 'dig_to', when: {}, set }]), /may not change/);
+	assert.equal(orderRuleProblem([{ type: 'dig_to', when: { discard: ['minecraft:dirt'] }, set: { sealFluids: true } }]), null);
+	assert.deepEqual(sideOrder([{ type: 'dig_to', when: { discard: ['minecraft:dirt'] }, set: { sealFluids: true } }], 'dig_to', { discard: ['minecraft:dirt'] }), { discard: ['minecraft:dirt'], sealFluids: true });
 });
 
 test('the orders a death cut off count as stopped by it', () => {

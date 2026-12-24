@@ -1,5 +1,6 @@
 // The breakdown count: how often a job the bot started ended not done. The same rule scores one body action in a random
-// place (classifyMove, then laterFinished for its sensible stops) and a whole recorded game (scripts/quality/breakdown-count.mjs).
+// place (classifyMove) and a whole recorded game (classifyMove, then laterFinished for its sensible stops;
+// scripts/quality/breakdown-count.mjs).
 // A breakdown is a job that ended not done, a death, lost kit, or stuck. A sensible stop (lava ahead, a mob close) is
 // right at that moment, so it is counted apart and is a breakdown only when its job is never finished.
 // Every reason code is listed by hand from the code that emits it. A code nobody listed is 'unknown', never 'done'.

@@ -94,7 +94,7 @@ Boat machines:
 
 | Fixture | Speed |
 |---|---|
-| The 35 fixtures under [Which fixtures run at 60 TPS](#which-fixtures-run-at-60-tps), such as `test-find-live.mjs`, `test-build-live.mjs` and `test-travel-resume-live.mjs` | 60 by default in a batch |
+| The 36 fixtures under [Which fixtures run at 60 TPS](#which-fixtures-run-at-60-tps), such as `test-find-live.mjs`, `test-build-live.mjs` and `test-travel-resume-live.mjs` | 60 by default in a batch |
 | The build spots `cast-obi-3`, `lava-gate-5` and `lava-gate-8`, and a `test-build-live.mjs` line without `BUILD_ONLY` (it plays every spot of its file) | 20: those spots missed the bar at 60 |
 | Every other fixture, and every model run | 20 only. Provider timeouts are wall time. |
 
@@ -236,6 +236,7 @@ A game-clock fixture takes `FIXTURE_TICK_RATE` (`tickRate: fixtureTickRate()`) o
 
 The A/B (boat, same jar, 20 and 60 TPS side by side on one machine, 10 runs a side of 96 rooms from 43 fixtures; bar: passes within 3 of 10, no harm at 60 where 20 had none, median game seconds and walked distance within 25%) gave:
 
+- **Shown at 60 later:** random-places (its own A/B: 189 places at 20 and at 60 TPS, 133 and 134 first orders finished, 5 places ended differently).
 - **Shown at 60 (35):** bed, bed-spawn, bow-crystal, build (except the rooms below), caged-crystal, controller-contracts, cornered, crowd, defend, dig, drawn-bow, end-breath, enderman, end-survive, end-void, find, find-spot, fire, gather, gold-route, knockback-edge, nether-fight, nether-gather, portal-walkin, ranged-blaze, reflex-failspots, route-recovery, savepoints, shelter, shelter-forest, shelter-ranged, shelter-terrain, travel-resume, warped-pearl, water. Rest's own `TICK_RATE` 60 against 20 matched too (3 rooms, 0 deaths either way). Two rows miss one line of the bar for reasons that are not the speed: dig's 10 s shaft-nobucket-lava-cave room averaged 46 TPS over its short window (same results, 10/10 both), and end-breath's rim-command-into-cloud did not form its cloud in reach in 3 runs at 20 and 1 at 60.
 - **Missed the bar, at 20:** default-reflex (in 4 of its 8 cases the body lived at 20 and died at 60: its watch counts polls), dragon (no pass check; the perched fight ended in another dragon phase), travel (its y55-fortress course died in 4 of 10 runs at 60, 0 at 20; the other six courses matched), cornered-creeper (1 death in 10 at 60, none at 20), count-stance (bow-crouch passed 0 of 10 at 60: it counts samples), bucket-aim (6 of 10 against 10 of 10), unreachable-enderman (its switch-off arm was hurt once in 10 at 60, never at 20), barter (piglin returns land elsewhere while harness round trips pass more ticks), lavawork (a lava-pop count carried over from earlier scenarios), netherbody (knockback reads land later in the fall). barter, lavawork and netherbody were judged on the pilot plus 2-3 re-runs, the rest on 10 runs a side.
 - **Not shown yet, at 20:** cast-barter, dig-options, kill-drops, place-face, portal-frame, reflex-combat, reflex-core and shelter-repair already fail at 20 (the same checks fail at 60); respawn-recovery is flaky at 20; blaze-spawner had pilot runs only; flee-forest, progress and obtain need private inputs the A/B did not have.
@@ -264,13 +265,13 @@ node scripts/quality/ai-room-report.mjs FRESH_DIR
 
 Drops the bot alone (no model call) in random spots of new worlds, gives it walk and dig orders recorded in full games, and counts how many it finishes. It answers "does this build finish more of what it starts?" in about an hour, on places nobody picked, so a change cannot be tuned to them.
 
-Each place takes one recorded order with the bag, worn tools, health, food, hour and nearby mobs it was given with, and puts it somewhere that game never was. Three more orders follow with nothing reset, each drawn as the games went on after an order that ended that way. An order counts as finished by the rule full games are scored with (`lib/breakdowns.mjs`), with two differences: a climb that comes out on open ground at sea level or above counts as finished, because the height it asked for belonged to another landscape. The report also gives both shares without it. And a tunnel ordered by heading and length counts only if it ended at least a quarter of its blocks along that heading, so one that turned round at water does not. Every side plays the same places from the same start; the place is the unit of the test.
+Each place takes one recorded order with the bag, worn tools, health, food, hour and nearby mobs it was given with, and puts it somewhere that game never was. Three more orders follow with nothing reset, each drawn as the games went on after an order that ended that way. An order counts as finished by the rule full games use for one move (`lib/breakdowns.mjs`), with these differences: a climb that comes out on open ground at sea level or above counts as finished, because the height it asked for belonged to another landscape. The report also gives both shares without it. And a tunnel ordered by heading and length counts only if it ended at least a quarter of its blocks along that heading, so one that turned round at water does not. A full game also credits a sensible stop when a later move completes its job, and leaves out moves that were called off; here both count as not finished. Every side plays the same places from the same start; the place is the unit of the test.
 
 ```bash
-node scripts/quality/compare-places.mjs --old main --new HEAD --batch FRESH_NAME --vms 6 --out FRESH_DIR --snapshot IMAGE
+node scripts/quality/compare-places.mjs --old origin/main --new HEAD --new-jar JAR --batch FRESH_NAME --vms 6 --out FRESH_DIR --snapshot IMAGE
 ```
 
-Both commits need a finished CI build, or give the jar with `--old-jar` and `--new-jar`. A batch name draws the same places every time; a new name draws new worlds. `--dry-run` prints the rooms and starts nothing. For up to four changes against one copy of main, for a side with switches set, or for a change that alters what an order says, write a `--round` file; the head of `compare-places.mjs` gives its format.
+CI keeps the jar of a commit on main for three days. For any other commit give the jar with `--old-jar` and `--new-jar`, and check that it was built from that commit: the tool only warns when two different commits have the same jar. A batch name draws the same places every time; a new name draws new worlds. `--dry-run` prints the rooms and starts nothing. For up to four changes against one copy of main, for a side with switches set, or for a change that alters what an order says, write a `--round` file; the head of `compare-places.mjs` gives its format.
 
 The verdict for each side:
 
@@ -279,9 +280,11 @@ The verdict for each side:
 | KEEP | It finishes more orders than main (p under 0.05), within the limits below. |
 | MAY JOIN | Not shown to finish more orders, but it finishes more first orders (p under 0.05), no fewer orders in all, and its later orders stop at most 5% more often than main's for anything but a worn or missing tool. Within the same limits. Such a change may only go into the round of everything kept together (`"combined": true`), which is judged over all orders. |
 | NOT KEPT | One of those failed; the line says which. "Not shown to finish more" is not "no gain": a small gain needs more places. |
-| INVALID | More than 5% of places lost on a side, clearly more lost on one side than the other, or a switch that never took. Never a pass. |
+| INVALID | More than 5% of places lost on a side, clearly more lost on one side than the other, a switch the server did not report as changed, or an order rule that changed no order. Never a pass. |
 
-The limits: at most 4 more deaths; at most 5% more game-minutes in the orders both finish; and, in unfinished orders, at most 15 more game-minutes lost on 400 places (scaled to the number played, about what luck alone gives) or half a minute for each extra order finished, whichever is larger. Minutes in orders only the change finishes are printed and have no limit: that is the work main dropped.
+Each side is judged alone at p under 0.05. With four sides that change nothing, about one round in ten still keeps one, and MAY JOIN adds about as much again. So everything kept is played once more together, on new places, before its number is believed.
+
+The limits: at most 4 more deaths; at most 5% more game-minutes in the same orders both finish (after different endings the two get different next orders, and those are not compared); and, in unfinished orders, at most 15 more game-minutes lost on 400 places (scaled to the number played, about what luck alone gives) or half a minute for each extra order finished, whichever is larger. Minutes in the other finished orders are printed and have no limit: that includes the work main dropped.
 
 **How far to trust it.** Its trial played 403 new places with a pass rule fixed beforehand. The same bot twice finished 57.9% and 58.1% of its orders (p 0.88). A bot weakened a little on purpose finished 46.9% and one weakened a lot 34.0%, against 57.8% (p under 1e-15 both times). By the spread between the two runs of one bot, 400 places see a 2.4-point change 8 times in 10, 150 places 3.8 points and 1,600 places 1.2.
 

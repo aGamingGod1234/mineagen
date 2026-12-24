@@ -288,7 +288,8 @@ export function ordersByType(rows) {
 	return types;
 }
 
-const ORDER_TYPES = ['travel_to', 'dig_to'], keptAim = key => AIM_KEYS.includes(key) || key.startsWith('boundary');
+// Where an order aims is the place itself, and these three decide when it counts as finished: the same for every side.
+const ORDER_TYPES = ['travel_to', 'dig_to'], keptAim = key => [...AIM_KEYS, 'tolerance', 'maxBlocks', 'stopWhenSeen'].includes(key) || key.startsWith('boundary');
 
 /** What is wrong with a side's order rules, or null: each is { type, when: { arg: value or null for not given }, set: { arg: value or null to leave it out } }. */
 export function orderRuleProblem(rules) {
@@ -296,7 +297,6 @@ export function orderRuleProblem(rules) {
 	for (const { type, when, set, ...rest } of rules) {
 		if (!ORDER_TYPES.includes(type)) return `type must be ${ORDER_TYPES.join(' or ')}`;
 		if (Object.keys(rest).length || !when || !set || !Object.keys(set).length) return 'a rule holds type, when and set';
-		// Where an order aims is the place itself, the same for every side.
 		const moved = Object.keys(set).find(keptAim);
 		if (moved) return `a rule may not change ${moved}`;
 	}
@@ -310,7 +310,7 @@ export function orderRuleProblem(rules) {
 export function sideOrder(rules, type, order) {
 	const out = { ...order };
 	for (const rule of rules ?? []) {
-		if (rule.type !== type || !Object.entries(rule.when).every(([key, value]) => (order[key] ?? null) === value)) continue;
+		if (rule.type !== type || !Object.entries(rule.when).every(([key, value]) => JSON.stringify(order[key] ?? null) === JSON.stringify(value))) continue;
 		for (const [key, value] of Object.entries(rule.set)) if (value === null) delete out[key]; else out[key] = value;
 	}
 	return out;
@@ -364,20 +364,26 @@ export function stopsOf(rows) {
 export const causesOf = row => { const lethal = Object.entries(row.hits?.byAttacker ?? {}).filter(([, hit]) => hit.lethal > 0).map(([name]) => name.replace('minecraft:', '')); return lethal.length ? lethal : ['unknown']; };
 
 /**
- * What a side may cost and still be kept: deaths more than main's; game-minutes over main's in the orders both finish; and
+ * What a side may cost and still be kept: deaths more than main's; game-minutes over main's in the same orders both finish; and
  * game-minutes more lost in unfinished orders, for each extra order finished or by luck on 400 places, whichever is larger.
- * Minutes in orders only the side finishes are the work itself, so they are printed and have no limit. `laterStops` is for
+ * Minutes in the other finished orders are the work itself, so they are printed and have no limit. `laterStops` is for
  * a side that may join: its later stops for anything but a tool, over main's.
  */
 export const LIMITS = { deaths: 4, sameOrders: 1.05, lostPerExtra: 0.5, lostPer400: 15, laterStops: 1.05 };
 /** Stops for a worn or missing tool: a side that digs on for longer wears its pickaxe out sooner, and no place hands out another. */
 const TOOL_STOPS = ['NO_TOOL', 'TOOL_WORN'];
 
-/** Game-minutes of two bots, order by order: in those both finished, in each one's unfinished ones, in those only one finished. Null when an order's time is unknown. */
+/** Whether two bots had the same order: after different endings the next ones are drawn apart, and a longer walk is not a slower bot. */
+const sameOrder = (one, two) => one.recorded?.id === two.recorded?.id && JSON.stringify(one.order) === JSON.stringify(two.order);
+
+/**
+ * Game-minutes of two bots, order by order: in the same orders both finished, in each one's unfinished ones, and in the rest
+ * (finished by one, or another order for each). Null when an order's time is unknown.
+ */
 export function minutesOf(pairs) {
 	const out = { both: { orders: 0, main: 0, side: 0 }, lost: { main: 0, side: 0 }, only: { main: 0, side: 0 } };
 	for (const [one, two] of pairs) for (let i = 0; i < Math.max(one.orders.length, two.orders.length); i++) {
-		const orders = { main: one.orders[i], side: two.orders[i] }, both = Boolean(orders.main?.done && orders.side?.done);
+		const orders = { main: one.orders[i], side: two.orders[i] }, both = Boolean(orders.main?.done && orders.side?.done && sameOrder(orders.main, orders.side));
 		if (both) out.both.orders++;
 		for (const [who, order] of Object.entries(orders)) {
 			if (!order) continue; // dead by then
@@ -431,7 +437,7 @@ export function sideLines(name, { costs, minutes, extra, lostLimit, firstOrders,
 	return [`${name}: ${word}${result.invalid ? ` (${result.invalid})` : !look && missed.length ? ` (${missed.join('; ')})` : ''}`,
 		`  orders finished: main ${result.finishedA}%, ${name} ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places; finished more in ${result.placesBWon}, fewer in ${result.placesAWon}`,
 		`  first orders alone: ${firstOrders.main} to ${firstOrders.side} of ${firstOrders.places} finished (p ${firstOrders.p}); orders lost to a missing or worn-out tool: ${noTool(costs.main)} to ${noTool(costs.side)}; later orders stopped by anything else: ${costs.main.later.other} to ${costs.side.later.other}`,
-		minutes ? `  game-minutes: the ${minutes.both.orders} orders both finish ${min(minutes.both.main)} to ${min(minutes.both.side)}; lost in unfinished orders ${min(minutes.lost.main)} to ${min(minutes.lost.side)}, for ${extra} more orders finished (limit ${min(lostLimit)} more); in orders only one finishes ${min(minutes.only.main)} and ${min(minutes.only.side)} (no limit)` : '  game-minutes: unknown for an order',
+		minutes ? `  game-minutes: the ${minutes.both.orders} same orders both finish ${min(minutes.both.main)} to ${min(minutes.both.side)}; lost in unfinished orders ${min(minutes.lost.main)} to ${min(minutes.lost.side)}, for ${extra} more orders finished (limit ${min(lostLimit)} more); in the other finished orders ${min(minutes.only.main)} and ${min(minutes.only.side)} (no limit)` : '  game-minutes: unknown for an order',
 		`  climbs that came out on open ground, counted as finished: ${costs.main.cameOut} and ${costs.side.cameOut} (without them ${strict(costs.main, result.finishedA)} and ${strict(costs.side, result.finishedB)}); tunnels that turned back, counted as unfinished: ${costs.main.turnedBack} and ${costs.side.turnedBack}`,
 		`  deaths ${result.deathsA} to ${result.deathsB}; game-minutes per finished order ${costs.main.minutesPerFinished ?? 'unknown'} to ${costs.side.minutesPerFinished ?? 'unknown'}; blocks placed ${costs.main.blocksPlaced ?? 'unknown'} to ${costs.side.blocksPlaced ?? 'unknown'}; places lost ${result.lostA} and ${result.lostB} of ${result.planned}`,
 		`  drownings ${drowned(costs.main)} to ${drowned(costs.side)}; places where the breath ran out ${costs.main.outOfAir ?? 'unknown'} to ${costs.side.outOfAir ?? 'unknown'}`,

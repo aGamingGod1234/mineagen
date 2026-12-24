@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Random places: the body alone (no model call) gets walk and dig orders recorded in full games, each somewhere it has
-// never been, and the count of orders not finished says how it plays. Scored with the full games' own rule
-// (lib/breakdowns.mjs classifyMove). Three steps:
+// never been, and the count of orders not finished says how it plays. Scored with the full games' own rule for one move
+// (lib/breakdowns.mjs classifyMove); README.md "Random places" lists where the count differs. Three steps:
 //   --draw POOL.jsonl --batch NAME --places N [--per-world 8] --out DRAW.json
 //       draws the orders and new worlds (lib/random-places.mjs). A new batch name is a new set of worlds.
 //   DRAW.json OUT_DIR JAR --world wNNN --survey
@@ -20,17 +20,17 @@ import { readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counter.mjs';
-import { finishRun } from './lib/fixture-run.mjs';
+import { FIXTURE_OUTCOME_HELP, finishRun } from './lib/fixture-run.mjs';
 import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, bagCommands, cameOut, comparePlaces, drawPlaces, nextOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, sideOrder, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, bagCommands, cameOut, comparePlaces, drawPlaces, nextOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, sideOrder, tunnelBox, tunnelCells, tunnelCommands, withoutTurnedBack } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
 const has = name => argv.includes(name);
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
 const USAGE = 'Usage: test-random-places-live.mjs PLACES.json OUT_DIR JAR --world wNNN [--survey] | --draw POOL.jsonl --batch NAME --places N [--orders 4] --out FILE | --freeze DRAW.json RESULT.json --out FILE | --compare A.json B.json [--planned PLACES.json]';
-if (has('--help')) { console.log(USAGE); process.exit(0); }
+if (has('--help')) { console.log(`${USAGE}\n${FIXTURE_OUTCOME_HELP}`); process.exit(0); }
 
 if (has('--draw')) {
 	const pool = (await readFile(flag('--draw'), 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
@@ -57,7 +57,7 @@ if (has('--freeze')) {
 	process.exit(0);
 }
 if (has('--compare')) {
-	const at = argv.indexOf('--compare'), [a, b] = [await json(argv[at + 1]), await json(argv[at + 2])].map(rows => new Map(rows.map(row => [row.name, row])));
+	const at = argv.indexOf('--compare'), [a, b] = [await json(argv[at + 1]), await json(argv[at + 2])].map(rows => new Map(rows.map(row => [row.name, withoutTurnedBack(row)])));
 	// Against the places file a room that never came home counts as lost too.
 	const names = has('--planned') ? (await json(flag('--planned'))).worlds.flatMap(world => world.places.map(place => place.id)) : [...new Set([...a.keys(), ...b.keys()])];
 	console.log(JSON.stringify(comparePlaces(names, a, b)));

@@ -3,13 +3,14 @@
 // state when it was given and how it ended. Reads recordings only; no server, no model call.
 //   node scripts/quality/random-places-pool.mjs --out ORDERS.jsonl GAME=RECORDING/quality-protocol.jsonl.gz ...
 // The result holds game records, so it stays in the private archive (default place: $ARENA_PRIVATE_INPUTS/random-places/pool.jsonl).
-import { createReadStream } from 'node:fs';
+import { createReadStream, existsSync } from 'node:fs';
 import { writeFile } from 'node:fs/promises';
 import readline from 'node:readline';
 import { createGunzip } from 'node:zlib';
 
 const argv = process.argv.slice(2), at = argv.indexOf('--out'), out = at < 0 ? null : argv.splice(at, 2)[1];
 const games = argv.map(arg => [arg.slice(0, arg.indexOf('=')), arg.slice(arg.indexOf('=') + 1)]);
+if (out && existsSync(out)) { console.error(`${out} exists: a new pool draws other places for the same batch name, so write it beside the old one`); process.exit(2); }
 if (!out || !games.length || games.some(([name, file]) => !name || !file)) { console.error('Usage: random-places-pool.mjs --out ORDERS.jsonl GAME=quality-protocol.jsonl.gz ...'); process.exit(2); }
 
 const FINAL = ['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT'];
