@@ -333,6 +333,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(AgentSpawnPlacementVerification.class, AgentSpawnPlacementVerification::verify);
 		passedAssertions += ChunkedSavedPayloadVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.RemovedWorldDataVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.SavedBotsVerification.verify();
 		passedAssertions += OfflineAgentProfileLookupVerification.verify();
 		passedAssertions += OfflineAgentPlayersVerification.verify();
 		passedAssertions += PendingSpawnCancellationLedgerVerification.verify();
