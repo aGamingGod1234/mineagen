@@ -1,5 +1,9 @@
+import { DynamicAgentState } from './agent-registry.mjs';
+import { sanitizeDiagnosticText } from './diagnostic-sanitizer.mjs';
+
 const REPEAT_MS = 10 * 60_000;
 const PROGRAM = Object.freeze({ codex: 'Codex', claude: 'Claude Code' });
+const AT_WORK = new Set([DynamicAgentState.STARTING, DynamicAgentState.PLANNING, DynamicAgentState.ACTING]);
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -21,10 +25,6 @@ export function blockedNoticeText({ provider, code, errorInfo = null, backAt = n
 	return `${program} is turning me away for now. I'll keep trying by myself.`;
 }
 
-export function notStartedText(provider) {
-	return `${PROGRAM[provider] ?? 'My AI'} hasn't started yet. I'll keep trying and carry on by myself once it has.`;
-}
-
 function span(ms) {
 	const [size, name] = ms < 90 * MINUTE ? [MINUTE, 'minute'] : ms < 2 * DAY ? [HOUR, 'hour'] : [DAY, 'day'];
 	const count = Math.max(1, Math.round(ms / size));
@@ -37,9 +37,51 @@ function span(ms) {
  */
 export class TroubleNotices {
 	#agents = new Map();
+	#reaches;
+	#send;
+	#now;
+
+	/** `reaches(agentId, connectionEpoch)` is false once the bot or that connection is gone; `send` hands one notice to Minecraft. */
+	constructor({ reaches, send, now }) {
+		this.#reaches = reaches;
+		this.#send = send;
+		this.#now = now;
+	}
+
+	/** The provider refused the bot's turn. */
+	blocked(agentId, provider, error, backAt, connectionEpoch) {
+		this.#tell(agentId, error.code, 'PROVIDER_BLOCKED', connectionEpoch,
+			blockedNoticeText({ provider, code: error.code, errorInfo: error.codexErrorInfo, backAt, now: this.#now() }));
+	}
+
+	/** The AI program has not come up yet. False for a bot without an order, whose players miss nothing. */
+	notStarted({ agentId, provider, state }, connectionEpoch) {
+		if (!AT_WORK.has(state)) return false;
+		this.#tell(agentId, 'NOT_STARTED', 'PROVIDER_BLOCKED', connectionEpoch,
+			`${PROGRAM[provider] ?? 'My AI'} hasn't started yet. I'll keep trying and carry on by myself once it has.`);
+		return true;
+	}
+
+	/**
+	 * The AI program gave its own reason, such as used-up credit or an expired login. Minecraft shows it to operators and a
+	 * plain line to everyone else.
+	 */
+	said(agentId, reason, connectionEpoch) {
+		const message = sanitizeDiagnosticText(reason, { maxBytes: 400 });
+		if (message.length === 0) return;
+		// Request ids and times change from one failure to the next.
+		this.#tell(agentId, `said ${message.replace(/[^a-z ]+/gi, '').slice(0, 40)}`, 'PROVIDER_ACCOUNT_PROBLEM', connectionEpoch, message, true);
+	}
+
+	#tell(agentId, trouble, code, connectionEpoch, message, saidByProgram = false) {
+		if (!this.#reaches(agentId, connectionEpoch) || !this.#due(agentId, trouble, connectionEpoch, saidByProgram)) return;
+		// A line that never went out does not count as told.
+		void this.#send(connectionEpoch, agentId, { severity: 'warning', code, message }).catch(() => this.#agents.get(agentId)?.told.delete(trouble));
+	}
 
 	/** True when players should be told now. It then counts as told; `saidByProgram` marks the AI program's own words. */
-	due(agentId, trouble, connectionEpoch, now, { saidByProgram = false } = {}) {
+	#due(agentId, trouble, connectionEpoch, saidByProgram) {
+		const now = this.#now();
 		let agent = this.#agents.get(agentId);
 		if (agent === undefined || agent.connectionEpoch !== connectionEpoch) {
 			agent = { connectionEpoch, saidByProgram: false, told: new Map() };
@@ -61,9 +103,6 @@ export class TroubleNotices {
 		agent.saidByProgram = false;
 		for (const told of agent.told.values()) told.standing = false;
 	}
-
-	/** The line never went out. */
-	unsent(agentId, trouble) { this.#agents.get(agentId)?.told.delete(trouble); }
 
 	forget(agentId) { this.#agents.delete(agentId); }
 }
