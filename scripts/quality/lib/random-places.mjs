@@ -385,10 +385,10 @@ const AHEAD = { north: [0, -1], south: [0, 1], east: [1, 0], west: [-1, 0] };
 /**
  * A tunnel ordered by heading and length counts as finished at its block limit, whichever way it went. One that turned round
  * did not do what was asked: it must end at least a quarter of its blocks along the heading, half as far as a straight
- * tunnel gets, at two blocks a step. Full games are counted without this.
+ * tunnel gets, at two blocks a step. The length is the one the side was given. Full games are counted without this.
  */
-export const turnedBack = ({ code, done, order, start, end }) => {
-	const way = AHEAD[order?.heading];
+export const turnedBack = ({ code, done, order: recorded, given, start, end }) => {
+	const order = given ?? recorded, way = AHEAD[order?.heading];
 	return Boolean(done && code === 'DIG_LIMIT_REACHED' && way && order.maxBlocks && start && end) && (end[0] - start[0]) * way[0] + (end[2] - start[2]) * way[1] < order.maxBlocks / 4;
 };
 /**
