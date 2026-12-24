@@ -29,6 +29,7 @@ public final class GroundSightVerification {
 		underTheSky();
 		sunkenFeet();
 		roofsAndFloors();
+		sidesBetween();
 		standIns();
 		return checks;
 	}
@@ -154,6 +155,27 @@ public final class GroundSightVerification {
 		check(shown(hill, 1, -1, 1).is(Blocks.COAL_ORE), "an ore in the floor shows");
 		hill.put(new BlockPos(1, 0, 1), Blocks.SNOW.defaultBlockState());
 		check(!shown(hill, 1, -1, 1).is(Blocks.COAL_ORE), "an ore under a layer of snow is drawn as rock");
+		// Head in powder snow beside a hollow with an ore in its far wall.
+		Map<BlockPos, BlockState> buried = new HashMap<>();
+		dig(buried, 1, 0, 0, 6, 1, 0);
+		buried.put(new BlockPos(7, 1, 0), Blocks.IRON_ORE.defaultBlockState());
+		for (Block block : new Block[] {Blocks.POWDER_SNOW, Blocks.OAK_LEAVES, Blocks.AIR}) {
+			buried.put(new BlockPos(0, 0, 0), block.defaultBlockState());
+			buried.put(new BlockPos(0, 1, 0), block.defaultBlockState());
+			check(shown(buried, 7, 1, 0).is(Blocks.IRON_ORE) == (block == Blocks.AIR), "an ore in a hollow beside a bot whose head is in " + block);
+		}
+		hill.put(new BlockPos(0, -4, 0), Blocks.SUSPICIOUS_SAND.defaultBlockState());
+		check(!shown(hill, 0, -4, 0).is(Blocks.SUSPICIOUS_SAND), "sand worth brushing is not given away under the ground");
+	}
+
+	/** Which sides between two blocks of one kind are left out of the picture. */
+	private static void sidesBetween() {
+		BlockState slab = Blocks.OAK_SLAB.defaultBlockState(), high = slab.setValue(BlockStateProperties.SLAB_TYPE, net.minecraft.world.level.block.state.properties.SlabType.TOP);
+		BlockState leaves = Blocks.OAK_LEAVES.defaultBlockState(), pane = Blocks.GLASS_PANE.defaultBlockState();
+		check(GroundBuilder.joined(slab, slab) && !GroundBuilder.joined(slab, high), "a low slab beside a high one keeps its side");
+		check(!GroundBuilder.joined(slab, Blocks.BIRCH_SLAB.defaultBlockState()), "so do slabs of two woods");
+		check(GroundBuilder.joined(leaves, leaves.setValue(BlockStateProperties.DISTANCE, 3)) && GroundBuilder.joined(pane, pane.setValue(BlockStateProperties.EAST, true)),
+				"leaves and panes stay without inner sides");
 	}
 
 	private static void standIns() {
