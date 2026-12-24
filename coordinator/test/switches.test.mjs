@@ -266,6 +266,8 @@ const READS = [
 	['body.carryOnMob', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("body.carryOnMob")'],
 	['end.neckStrike', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/DragonNeck.java', 'Switches.get("end.neckStrike")'],
 	['end.meetLanding', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/DragonLanding.java', 'Switches.get("end.meetLanding")'],
+	['end.cageLob', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/CageLob.java', 'Switches.get("end.cageLob")'],
+	['end.cageLob', 'coordinator/src/dragon-fight-facts.mjs', "getSwitch('end.cageLob', environment)"],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {
@@ -344,6 +346,8 @@ test('every reader reads its switch through the registry, and no switch variable
 		'end.neckStrike': { env: 'MINEAGEN_END_NECK_STRIKE', property: 'mineagen.end.neckStrike', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'end.meetLanding': { env: 'MINEAGEN_END_MEET_LANDING', property: 'mineagen.end.meetLanding', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'end.cageLob': { env: 'MINEAGEN_END_CAGE_LOB', property: 'mineagen.end.cageLob', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'body.carryOnMob': { env: 'MINEAGEN_CARRY_ON_MOB', property: 'mineagen.body.carryOnMob', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
@@ -569,9 +573,11 @@ public class SwitchesParity {
 				// end.neckStrike is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.end.neckStrike")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_END_NECK_STRIKE")).trim()),
 				// end.meetLanding is new (no old reader): property true or env on.
-				"true".equalsIgnoreCase(p.get("mineagen.end.meetLanding")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_END_MEET_LANDING")).trim()) };
+				"true".equalsIgnoreCase(p.get("mineagen.end.meetLanding")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_END_MEET_LANDING")).trim()),
+				// end.cageLob is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.end.cageLob")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_END_CAGE_LOB")).trim()) };
 		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "end.neckStrike", "end.meetLanding" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "end.neckStrike", "end.meetLanding", "end.cageLob" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

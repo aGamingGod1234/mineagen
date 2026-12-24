@@ -361,7 +361,7 @@ REFLEX_ONLY=look-past,look-at-head,fight-open,fight-tunnel,drop-odds /path/to/re
 
 ## Judged End rooms
 
-`test-dragon-fight-live.mjs` plays the real End (vanilla dragon, ten crystal pillars with two caged, endermen) on a seeded world, with the eyes-start End kit: iron armour, iron sword and pickaxe, food, blocks and a water bucket, plus a bow and 64 arrows unless `--no-bow`. The production reflexes keep the body alive through `NativeToolRuntime`, as in a game; no model is called.
+`test-dragon-fight-live.mjs` plays the real End (vanilla dragon, ten crystal pillars with two caged, endermen) on a seeded world, with the eyes-start End kit: iron armour, iron sword and pickaxe, food, blocks and a water bucket, plus a bow and 64 arrows unless `--no-bow`. The production reflexes keep the body alive through `NativeToolRuntime`, as in a game; no model is called. `--cages` leaves only the two caged crystals, puts their bars and crystals back for each of `REPEATS` runs on one server, starts on the island floor and gives the time each one went down.
 
 - **Fight** (default): one scripted player for both kits, branching only on what is held. It walks or bridges from the arrival platform to the fountain, shoots every crystal it has a line to, melees the dragon's head when it perches, shoots it in flight, and otherwise waits near the fountain. Pass: dragon killed and body alive within 20 game minutes of arrival. The no-bow kit is the control and should fail.
 - **`--survive`**: the body stands idle on the island with the dragon circling and the crystals intact. Pass: alive after 10 game minutes, no fall into the void.

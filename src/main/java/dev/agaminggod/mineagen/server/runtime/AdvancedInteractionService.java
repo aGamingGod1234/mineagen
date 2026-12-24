@@ -297,7 +297,9 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			case EQUIP_ITEM -> new EquipmentTransaction(player, request, arguments);
 			case SELECT_TOOL -> new ToolSelectionTransaction(player, request, arguments);
 			case BLOCK_WITH_SHIELD -> new ShieldTransaction(player, request, arguments);
-			case USE_RANGED -> arguments.has("untilDead") && arguments.get("untilDead").getAsBoolean()
+			case USE_RANGED -> dev.agaminggod.mineagen.server.runtime.controller.CageLob.wanted(player, arguments)
+					? new dev.agaminggod.mineagen.server.runtime.controller.CageLob(player, arguments, protection)
+					: arguments.has("untilDead") && arguments.get("untilDead").getAsBoolean()
 					? new dev.agaminggod.mineagen.server.runtime.controller.ServerRangedVolleyController(player, arguments, protection)
 					: new ServerRangedUseController(player, arguments, protection);
 			case MENU_TRANSFER -> new MenuTransferTransaction(player, request, arguments);

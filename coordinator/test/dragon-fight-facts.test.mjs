@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { combatFacts } from '../src/combat-facts.mjs';
 import { buildNativeEventInput, classifyObservationTrigger } from '../src/dynamic-main.mjs';
 import { decodeModelFacts, encodeNativeEventInput, ModelObservationViews } from '../src/model-fact-encoding.mjs';
-import { CAGED_CRYSTAL_FACTS, END_HIGH_FEET_Y, dragonFinishFacts, HIGH_DESCENT_FACTS, dragonPerchEdge, dragonPerchLine, endCrystalFact, noteCombatDispatch, rememberEndCrystals, settleCombatResult } from '../src/dragon-fight-facts.mjs';
+import { CAGED_CRYSTAL_FACTS, CAGED_FROM_GROUND_FACTS, END_HIGH_FEET_Y, dragonFinishFacts, HIGH_DESCENT_FACTS, dragonPerchEdge, dragonPerchLine, endCrystalFact, noteCombatDispatch, rememberEndCrystals, settleCombatResult } from '../src/dragon-fight-facts.mjs';
 
 const HEAD = '00000000-0000-0000-0000-0000000000a1';
 const dragon = (motion, extra = {}) => ({ stableId: 'dragon', type: 'minecraft:ender_dragon', alive: true, perceivedBy: 'sight', x: 0.5, y: 67.8, z: 0.4, distance: 9.6, appearance: { motion }, ...extra });
@@ -188,4 +188,27 @@ test('the End crystal fact gives the column descent only while the feet are high
 	assert.match(HIGH_DESCENT_FACTS, /"pattern":"shaft","y":G,"maxShaftY":G/);
 	assert.match(HIGH_DESCENT_FACTS, /Never pour the water bucket on your own column top/);
 	assert.match(HIGH_DESCENT_FACTS, /water_bucket in hotbar or offhand \(inventory slots 9-35 do not count/, 'the shaft needs a bucket in reach, or it digs two columns wide');
+});
+
+test('with end.cageLob on, a caged crystal is shot from the ground and nobody is told to climb', () => {
+	const tally = { standing: [{ x: -42, y: 80, z: -1, caged: true, open: ['-40,80,-1'] }, { x: 1, y: 90, z: 1 }], broken: 8 };
+	const on = endCrystalFact(tally, { y: 62 }, { MINEAGEN_END_CAGE_LOB: 'on' });
+	assert.ok(on.includes(CAGED_FROM_GROUND_FACTS) && !on.includes(CAGED_CRYSTAL_FACTS));
+	assert.match(on, /-42,80,-1 caged; 1,90,1\)/);
+	assert.doesNotMatch(on, /beside it feet|column/);
+	assert.equal(endCrystalFact(tally, { y: 62 }, {}), endCrystalFact(tally, { y: 62 }, { MINEAGEN_END_CAGE_LOB: 'off' }));
+	assert.ok(endCrystalFact(tally, { y: 62 }, {}).includes(CAGED_CRYSTAL_FACTS));
+});
+
+test('the result of a shot over the cage marks the crystal broken only when an arrow struck it', () => {
+	for (const [message, own, external] of [
+		['The caged crystal broke or died: an arrow fell on it through the barred top; shot from the ground over the cage: 3 arrows loosed in 6.1 s, 1 stuck in the bars, 0 fell beside the pillar, 1 not seen to land', 1, false],
+		['The target broke or died (something else did it; your arrow impact not confirmed); shot from the ground over the cage: 1 arrow loosed in 2.0 s, 0 stuck in the bars, 0 fell beside the pillar', 0, true],
+	]) {
+		const state = { endCrystals: new Map([['c', { x: 0, y: 80, z: 0, caged: true, broken: false, external: false }]]) };
+		noteCombatDispatch(state, 'a', 'use_ranged', { targetId: 'c' });
+		settleCombatResult(state, { actionId: 'a', state: 'SUCCEEDED', reasonCode: 'TARGET_KILLED', message });
+		assert.equal(state.endCrystals.get('c').broken, own === 1);
+		assert.equal(state.endCrystals.get('c').external === true, external);
+	}
 });

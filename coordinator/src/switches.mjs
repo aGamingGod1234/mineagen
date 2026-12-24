@@ -653,6 +653,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'The bot goes to meet a landing dragon instead of leaving for it once it sits: while the dragon swings down over the fountain, trailing its breath, the body reads from its place and motion on which side its head will be, runs there round the fountain rather than under it, waits 11 blocks out clear of the wings and steps up as it sits. Only with no crystal in sight and when it gets there in time. In 189 recorded short landings (about 5 seconds each) the dragon lost nothing in 150; the bot stood 12 blocks or more from the fountain at the start of 154 of them. Told 5 seconds ahead from recorded flights, the side of the head was right within 45 degrees in 12 of 14.',
 		readers: ['DragonLanding.java on (per look at a dragon)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same landings with it on against off: more damage to the dragon a landing and no more health lost, then whole End fights with more kills and no more deaths; then default on and drop the switch.' } }),
+	// CageLob.java on: read per use_ranged at a caged crystal, per refusal and per inspect; the End facts read the variable.
+	entry({ name: 'end.cageLob', env: 'MINEAGEN_END_CAGE_LOB', property: 'mineagen.end.cageLob', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'use_ranged at a caged End crystal shoots from the ground over the cage: a soft draw sent up at 70 to 85 degrees, so that the arrow falls through the holes of the barred top. Worked out with the game\'s own flight, scatter and bars, 45 to 65 of 100 arrows hit from up to 40 blocks out. In 15 End games of the AI (6 to 10 Dec) the last four crystals took 11 minutes a game, about 5 for each caged one, because the bot climbed to the cage. The End facts then tell it not to climb.',
+		readers: ['CageLob.java on (per use_ranged at a crystal, refusal and inspect)', 'coordinator/src/dragon-fight-facts.mjs endCrystalFact (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same caged crystals with it on against off: more broken in 3 minutes and no more deaths or health lost, then whole End fights; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
