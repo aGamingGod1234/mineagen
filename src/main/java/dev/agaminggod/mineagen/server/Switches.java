@@ -111,7 +111,8 @@ public final class Switches {
 		new Switch("dig.roundOre", "MINEAGEN_DIG_ROUND_ORE", "mineagen.dig.roundOre", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.carryOnTool", "MINEAGEN_CARRY_ON_TOOL", "mineagen.body.carryOnTool", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.carryOnMob", "MINEAGEN_CARRY_ON_MOB", "mineagen.body.carryOnMob", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
-		new Switch("end.neckStrike", "MINEAGEN_END_NECK_STRIKE", "mineagen.end.neckStrike", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
+		new Switch("end.neckStrike", "MINEAGEN_END_NECK_STRIKE", "mineagen.end.neckStrike", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("end.meetLanding", "MINEAGEN_END_MEET_LANDING", "mineagen.end.meetLanding", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);
 
 	private static final Map<String, Switch> BY_NAME = byName();

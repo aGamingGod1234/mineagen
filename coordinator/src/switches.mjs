@@ -647,6 +647,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A fight with the landed dragon strikes its neck, which takes the full sword hit since Minecraft 26.3 and is three times as wide as the head it holds (older versions: the head). It crouches where there is no room to stand under the dragon, walks beside the neck while the dragon roars, still swinging, so that the breath comes down in front of it, and waits near by when the breath leaves no spot. In 59 recorded End fights with all crystals down the dragon landed 240 times and lost 10.5 health a landing of the 50 a landing allows; 121 landings cost it nothing.',
 		readers: ['ServerFightController.java neckStrike (per fight)', 'DragonNeck.java on (per breath cloud near)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same landings with it on against off: more damage to the dragon a landing and no more health lost, then whole End fights with more kills and no more deaths; then default on and drop the switch.' } }),
+	// DragonLanding.java on: read by ReflexSensors.java dragonPerched and ReflexActions.java StrikeHead.
+	entry({ name: 'end.meetLanding', env: 'MINEAGEN_END_MEET_LANDING', property: 'mineagen.end.meetLanding', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'The bot goes to meet a landing dragon instead of leaving for it once it sits: while the dragon swings down over the fountain, trailing its breath, the body reads from its place and motion on which side its head will be, runs there round the fountain rather than under it, waits 11 blocks out clear of the wings and steps up as it sits. Only with no crystal in sight and when it gets there in time. In 189 recorded short landings (about 5 seconds each) the dragon lost nothing in 150; the bot stood 12 blocks or more from the fountain at the start of 154 of them. Told 5 seconds ahead from recorded flights, the side of the head was right within 45 degrees in 12 of 14.',
+		readers: ['DragonLanding.java on (per look at a dragon)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same landings with it on against off: more damage to the dragon a landing and no more health lost, then whole End fights with more kills and no more deaths; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

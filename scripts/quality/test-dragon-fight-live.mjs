@@ -75,6 +75,11 @@ const PERCH = cli.includes('--perch');
 const PERCHES = Math.max(1, Number(process.env.PERCHES ?? 1)), PERCH_RADIUS = Number(process.env.PERCH_RADIUS ?? 16);
 const PERCH_ANGLE = Number(process.env.PERCH_ANGLE ?? (Number(process.env.ROOM_INDEX ?? Math.floor(Math.random() * 1000)) * 137.5) % 360);
 const PERCH_DEALT = 40, PERCH_LOST = 4;
+// --landings (with --perch): each landing starts alike, a full dragon and a full body on its own spot (PERCH_RADII blocks out in
+// turn, default 10,16,24, the angle turning on by 137.5 degrees), and the body waits with wait orders as the AI does, not with
+// a look a second: a look order takes the body from the rule that goes for the dragon.
+const LANDINGS = cli.includes('--landings');
+const PERCH_RADII = String(process.env.PERCH_RADII ?? '10,16,24').split(',').map(Number);
 const SKY_WAIT = cli.includes('--sky-wait');
 // --crystal (practice room): the fight up to the last crystal down, endermen about. Pass: alive with a full water bucket
 // when the tenth crystal breaks, within CRYSTAL_MS (wave 5: 42 of 122 runs died before then, 19 of them to endermen).
@@ -87,7 +92,7 @@ await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) { console.error('Use a fresh output directory'); process.exit(2); }
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const AGENT = 'Slayer';
-const FIGHT_MS = 20 * 60_000, SURVIVE_MS = 10 * 60_000, PERCH_MS = 5 * 60_000, CRYSTAL_MS = 12 * 60_000;
+const FIGHT_MS = 20 * 60_000, SURVIVE_MS = 10 * 60_000, PERCH_MS = (process.argv.includes('--landings') ? 20 : 5) * 60_000, CRYSTAL_MS = 12 * 60_000;
 // The vanilla arrival platform: 5x5 obsidian at y48 centred on 100,0, feet at y49.
 const PLATFORM = { x: 100.5, y: 49, z: 0.5 };
 // Open ground a player waits on for the perch: 10-15 blocks from the fountain (DRAGON_FINISH_FACTS).
@@ -705,6 +710,19 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 						const pr = { perch: p + 1, orderedAt: Math.round((now() - t0) / 100) / 10, sat: null, ended: null, phases: [], clouds: [], track: [], melee: [], fine: [] };
 						tracing = pr;
 						row.perches.push(pr);
+						if (LANDINGS) {
+							const radius = PERCH_RADII[p % PERCH_RADII.length], turn = (PERCH_ANGLE + p * 137.5) * Math.PI / 180;
+							const x = 0.5 + Math.cos(turn) * radius, z = 0.5 + Math.sin(turn) * radius;
+							Object.assign(pr, { radius, angle: Math.round((PERCH_ANGLE + p * 137.5) % 360) });
+							await end(s, 'kill @e[type=minecraft:area_effect_cloud]').catch(() => {});
+							await end(s, `tp ${AGENT} ${x} ${await groundY(Math.floor(x), Math.floor(z))} ${z}`);
+							await end(s, 'data merge entity @e[type=minecraft:ender_dragon,limit=1] {Health:200f}');
+							await s.command(`effect give ${AGENT} minecraft:instant_health 1 4 true`);
+							await s.command(`effect give ${AGENT} minecraft:saturation 1 4 true`);
+							await s.clock.sleep(1000);
+							const me = (await view().catch(() => null))?.player;
+							if (me) await waitLook(me);
+						}
 						const damage0 = await readDamage(), dragon0 = await dragonHealth(), hp0 = (await view().catch(() => null))?.player?.health ?? null;
 						await end(s, 'data merge entity @e[type=minecraft:ender_dragon,limit=1] {DragonPhase:3}');
 						let lastPhase = null, lastTrack = -Infinity, ordered = now();
@@ -738,13 +756,14 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 							}
 							try {
 								if (await perchStep(o, me, o.entities ?? [])) continue;
-								await waitLook(me);
+								if (LANDINGS) await act('wait', { durationMs: 1000 });
+								else await waitLook(me);
 							} catch (error) {
 								if (!lifecycle.isDeath(error)) throw error;
 								dead = true;
 								break;
 							}
-							await s.clock.sleep(500);
+							if (!LANDINGS) await s.clock.sleep(500);
 						}
 						tracing = null;
 						const damage1 = await readDamage();
