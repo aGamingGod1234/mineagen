@@ -1,8 +1,8 @@
 // Walk observed stronghold passages. Coordinates come only from sight, memory and footing, never structure lookup.
+import { SOUND_YAW } from './sound-direction.mjs';
 import { getSwitch } from './switches.mjs';
 
 export const skipFailed = (environment = process.env) => getSwitch('find.portalSkipFailed', environment).value;
-const SOUND_YAW = Object.freeze({ front: 0, front_right: 45, right: 90, back_right: 135, back: 180, back_left: -135, left: -90, front_left: -45 });
 // A heard source this close (horizontally) to where the body stood is given up: reached with no frame in view.
 const HEARD_THERE = 4;
 // A tunnel toward a sound behind a wall aims this many blocks past the estimate: it is coarse and the pool sits at the room's near edge.

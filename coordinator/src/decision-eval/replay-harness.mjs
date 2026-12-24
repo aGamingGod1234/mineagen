@@ -97,9 +97,10 @@ export class ReplayPlanner {
 	turns = [];
 	#waiters = [];
 	constructor(registry) { this.registry = registry; }
+	catalog() { return { refreshedAtEpochMs: Date.now(), models: [] }; }
 	beginReconcile(records, options) {
 		const registry = this.registry.reconcile(records, options);
-		return { registry, complete: Promise.resolve({ registry, providers: { valid: registry.records, invalid: [], catalog: { models: [] } } }) };
+		return { registry, complete: Promise.resolve({ registry, providers: { valid: registry.records, invalid: [], catalog: this.catalog() } }) };
 	}
 	async reconcile(records) { return this.beginReconcile(records).complete; }
 	requestGoalSpec() { return new Promise(() => {}); }
@@ -122,7 +123,7 @@ export class ReplayPlanner {
 	}
 }
 
-export const idleProvider = { catalog: { stale: false, refresh: async () => ({ models: [] }), assertSupported() {} }, async start() {}, async stop() {} };
+export const idleProvider = { catalog: { stale: false, refresh: async () => ({ refreshedAtEpochMs: Date.now(), models: [] }), assertSupported() {} }, async start() {}, async stop() {} };
 
 export async function settle(ticks = 20) {
 	for (let index = 0; index < ticks; index += 1) await new Promise((resolve) => setImmediate(resolve));
