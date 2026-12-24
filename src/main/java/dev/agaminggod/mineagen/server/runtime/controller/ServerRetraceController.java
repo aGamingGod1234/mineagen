@@ -183,7 +183,9 @@ public final class ServerRetraceController implements ServerController {
     if(again!=null) return again;
     return legStopped(result,index,path.points().size(),completed,progress());
    }
-   if(!result.reasonCode().equals("ARRIVED") && !result.reasonCode().equals("DESTINATION_REACHED")) return result;
+   boolean shaftDone=own!=null && BackOnTrail.shaftDone(result.reasonCode());
+   if(shaftDone) LOGGER.info("[back on trail] at {} goes on after the shaft down to {}",RouteMemory.point(p),completed);
+   if(!shaftDone && !result.reasonCode().equals("ARRIVED") && !result.reasonCode().equals("DESTINATION_REACHED")) return result;
    if(legEnd==index && d>1.75 && Math.abs(p.getY()-next.y())>1.2) return TickResult.failed("NO_ROUTE","Remembered vertical step needs rebuilding; waypoint "+next,progress()).withNextWaypoint(cell(next));
    index=legEnd+1;lookedOut=false;
   }

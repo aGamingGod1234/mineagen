@@ -40,6 +40,8 @@ public final class BackOnTrailVerification {
 		check(ways == BackOnTrail.MAX_WAYS, "one walk back takes at most " + BackOnTrail.MAX_WAYS + " such ways");
 		n++;
 
+		check(BackOnTrail.shaftDone("DIG_GOAL_REACHED") && !BackOnTrail.shaftDone(BackOnTrail.SEEN), "a finished shaft is a leg; the block looked for ends the order");
+		n++;
 		check(BackOnTrail.sameWater(1.0D, -1.0D, 1.15D), "standing on the bottom of the water it swam in is being there");
 		check(!BackOnTrail.sameWater(1.0D, -2.0D, 1.15D) && !BackOnTrail.sameWater(2.0D, -1.0D, 1.15D), "deeper down or further off is not");
 		n += 2;

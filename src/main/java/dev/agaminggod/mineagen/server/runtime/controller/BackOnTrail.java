@@ -56,6 +56,9 @@ final class BackOnTrail {
 	/** Whether another part of the trail may be tried after this stop. */
 	boolean goesRound(String stop) { return NO_WAY.contains(stop) || WAY_GAVE_OUT.contains(stop); }
 
+	/** A shaft down to the next footstep that got there is one leg of the walk, not its end. */
+	static boolean shaftDone(String reason) { return reason.equals("DIG_GOAL_REACHED"); }
+
 	/** Whether a body in the water is at a footstep of the surface above it: as near across as ever, at most one block under it. */
 	static boolean sameWater(double across, double aboveFootstep, double arrival) {
 		return across <= arrival && aboveFootstep <= 0.6D && aboveFootstep >= -1.1D;
