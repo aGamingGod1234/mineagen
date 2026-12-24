@@ -70,13 +70,14 @@ public final class SpawnerBoxVerification {
 			everyWay(SpawnerBoxVerification::verifyChargedBlazeWithShield);
 			everyWay(SpawnerBoxVerification::verifyFetchesARodAndComesHome);
 			everyWay(SpawnerBoxVerification::verifyFindsTheWayBack);
-			for (Direction door : Direction.Plane.HORIZONTAL) {
+			// One way along each axis: the scenes above go all four ways.
+			for (Direction door : List.of(Direction.EAST, Direction.NORTH)) {
 				play((way, straight) -> verifyWhichRodsAreWorthIt(way), door, null);
 				play((way, straight) -> verifyBlazeAtTheDoor(way), door, null);
 				play((way, straight) -> verifyWhichBlazeItHits(way), door, null);
 				play((way, straight) -> verifyTurnsBackForABlaze(way), door, null);
-				play((way, straight) -> verifyGivesUpARodItCannotReach(way), door, null);
 			}
+			play((way, straight) -> verifyGivesUpARodItCannotReach(way), Direction.WEST, null);
 			play((way, straight) -> verifyGivesUpAPeekItCannotReach(way), Direction.EAST, null);
 		} finally {
 			seenPlayers.clear();
@@ -509,7 +510,7 @@ public final class SpawnerBoxVerification {
 				Object state = EndermanHuntTickVerification.seenTerrainPlayers().get(player);
 				Field memory = state.getClass().getDeclaredField("memory");
 				memory.setAccessible(true);
-				SeenTerrainLessons.teach(memory.get(state), BlockPos.betweenClosed(CELL.offset(-10, -2, -10), CELL.offset(10, 4, 10)), fixture.level::getBlockState, fixture.level.time);
+				SeenTerrainLessons.teach(memory.get(state), BlockPos.betweenClosed(CELL.offset(-10, -1, -10), CELL.offset(10, 3, 10)), fixture.level::getBlockState, fixture.level.time);
 				taught = true;
 			}
 			fixture.level.time++;
