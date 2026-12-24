@@ -125,7 +125,11 @@ export class Habits {
 		const bucketFirst = stage === 'order' ? this.#endBucketFirst(request, record) : null;
 		if (bucketFirst !== null) return this.#orderAfterMove(stage, request, record, bucketFirst);
 		const jobAsk = this.#portalJobAsk(record, request);
-		if (jobAsk !== null) return { request, turned: jobAsk, eyeThrow: null };
+		if (jobAsk !== null) return jobAsk.then(turned => turned === null ? this.#kitThenSettle(stage, request, record) : { request, turned, eyeThrow: null });
+		return this.#kitThenSettle(stage, request, record);
+	}
+
+	#kitThenSettle(stage, request, record) {
 		const checkingKit = this.#netherKitGate(record, request);
 		if (checkingKit !== null) return checkingKit.then(netherKit => this.#settleOrder(stage, request, record, netherKit));
 		return this.#settleOrder(stage, request, record, null);
@@ -292,7 +296,7 @@ export class Habits {
 	 * The portal job names the armour still missing and the iron it takes, once a life, before anything is built: in the
 	 * games of 24 Dec three of four bots lit a portal with 0 to 2 armour points and then left it to find iron. Ordered
 	 * again, it builds. A whole frame in view is lit without asking, and an order waiting for another step (`after`) is
-	 * asked when its turn comes, from what is on by then.
+	 * asked when its turn comes. The question is put only from a fresh view: the last one can predate an equip that just ended.
 	 */
 	#portalJobAsk(record, request) {
 		if (!crossingEnabled(this.#environment) || request.tool.after !== undefined) return null;
@@ -305,6 +309,14 @@ export class Habits {
 		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
 		if (o?.ready !== true || o.world?.dimension !== 'minecraft:overworld' || !completeInventory(o)
 			|| (o.sighted?.portalFrames ?? []).some(frame => frame.lit === true || frame.obsidian >= frame.needed)) return null;
+		return netherMustShort(o.inventory) === null ? null : this.#askBeforeJob(record, request);
+	}
+
+	async #askBeforeJob(record, request) {
+		const epoch = this.#body.epoch(record.agentId);
+		const { observation: o, freshness } = await this.#body.observe(record, { includeMetadata: false, lean: true });
+		if (this.#body.epoch(record.agentId) !== epoch) throw codedError('STALE_NATIVE_TOOL', 'Portal kit check outlived its lifecycle');
+		if (o?.ready !== true || freshness?.fresh !== true || !completeInventory(o)) return null;
 		const short = netherMustShort(o.inventory);
 		if (short === null || this.#askedBefore(record, o, 'job')) return null;
 		const message = `Before the portal, ${short}. Get these first, or order the portal again to build it now.`;

@@ -150,7 +150,7 @@ const portalView = items => ({ ready: true, observedAtEpochMs: Date.now(), world
 const atPortal = portalView;
 const walk = () => normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target: { x: 104.5, y: 64, z: 695.5, tolerance: 1 }, why: 'use the lit portal' });
 
-async function harness(t, { environment, items, stock = () => null, frames = [PORTAL], player = {} }) {
+async function harness(t, { environment, items, stock = () => null, frames = [PORTAL], player = {}, onCommand = null }) {
 	const atPortal = rows => { const o = portalView(rows); return { ...o, player: { ...o.player, ...player }, sighted: { portalFrames: frames } }; };
 	const saved = Object.fromEntries(['MINEAGEN_READY_CROSSING', 'MINEAGEN_PORTAL_DOOR', 'MINEAGEN_PREP_RULES_OFF'].map(key => [key, process.env[key]]));
 	const put = values => { for (const [key, value] of Object.entries(values)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } };
@@ -161,9 +161,13 @@ async function harness(t, { environment, items, stock = () => null, frames = [PO
 		trace: (event, fields) => traces.push({ event, ...fields }),
 		bridge: { send: async (type, agentId, payload) => {
 			commands.push({ type, payload });
+			if (type === 'action_command' && onCommand?.(payload)) {
+				setTimeout(() => runtime.onActionResult(record, { actionId: payload.actionId, goalRevision: record.goalRevision, state: 'SUCCEEDED', reasonCode: 'EQUIPPED', executionStarted: true, physicalAttempted: true }), 5);
+				return;
+			}
 			// The walk to the portal arrives; every errand step finds no way on.
 			const arrives = payload.actionType === 'travel_to' && Number.isFinite(payload.arguments?.x);
-			if (type === 'action_command') setTimeout(() => runtime.onActionResult(record, { actionId: payload.actionId, goalRevision: 1,
+			if (type === 'action_command') setTimeout(() => runtime.onActionResult(record, { actionId: payload.actionId, goalRevision: record.goalRevision,
 				state: arrives ? 'SUCCEEDED' : 'FAILED', reasonCode: arrives ? 'ARRIVED' : 'NO_ROUTE', executionStarted: true, physicalAttempted: true }), 1);
 		} },
 		requestObservation: async () => ({ observation: atPortal(structuredClone(items)), eventSequence: ++n + 1 }) });
@@ -171,17 +175,19 @@ async function harness(t, { environment, items, stock = () => null, frames = [PO
 	t.after(async () => { await runtime.dispose(record.agentId, 'test_complete'); put(saved); });
 	let call = 0;
 	const step = async tool => {
-		const result = await runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: `t${++call}`, callId: `c${call}`, tool, extendLease: () => {} }, record);
+		const result = await runtime.execute({ agentId: record.agentId, goalRevision: record.goalRevision, turnId: `t${++call}`, callId: `c${call}`, tool, extendLease: () => {} }, record);
 		if (result?.state === 'RUNNING' && result.actionId) {
 			await new Promise(resolve => setImmediate(resolve));
-			return runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: `s${call}`, callId: `s${call}`, tool: { kind: 'action_status', actionId: result.actionId } }, record);
+			return runtime.execute({ agentId: record.agentId, goalRevision: record.goalRevision, turnId: `s${call}`, callId: `s${call}`, tool: { kind: 'action_status', actionId: result.actionId } }, record);
 		}
 		return result;
 	};
 	const walksIn = () => commands.filter(row => row.type === 'action_command' && row.payload.actionType === 'travel_to'
 		&& Math.abs(row.payload.arguments?.x - PORTAL.x) <= 3 && Math.abs(row.payload.arguments?.z - PORTAL.z) <= 3).length;
 	const actions = () => commands.filter(row => row.type === 'action_command').map(row => row.payload.actionType);
-	return { step, traces, walksIn, actions };
+	const start = tool => runtime.execute({ agentId: record.agentId, goalRevision: record.goalRevision, turnId: `t${++call}`, callId: `c${call}`, tool, extendLease: () => {} }, record);
+	const see = (player = {}) => { const o = atPortal(structuredClone(items)); runtime.updateObservation(record, { ...o, player: { ...o.player, ...player } }, { eventSequence: ++n + 1 }); };
+	return { step, start, see, traces, walksIn, actions };
 }
 
 test('the kit check at the frame asks for no food with the door on', async t => {
@@ -439,10 +445,36 @@ test('a hunted bot walks into the lit portal unasked', async t => {
 });
 
 test('a portal job chained after another order is not judged until its turn', async t => {
-	const habits = [];
-	const h = await harness(t, { environment: READY, items: gear, frames: [] });
-	await h.step({ ...build(), after: 'act-earlier' }).catch(error => habits.push(error));
+	// The leggings go on, and the result arrives before the view that shows them worn.
+	const items = [...core.filter(i => i.slot !== 'legs'), item('iron_leggings', 1, 8)];
+	const h = await harness(t, { environment: READY, items, frames: [],
+		onCommand: ({ actionType }) => actionType === 'equip_item' && Object.assign(items.at(-1), { slot: 'legs' }) });
+	const wear = { actionType: 'equip_item', arguments: { sourceSlot: 8, targetSlot: 'legs', expectedItemId: 'minecraft:iron_leggings' } };
+	const equip = await h.start(normalizeMinecraftToolCall('startAction', wear));
+	assert.equal(equip.state, 'RUNNING', JSON.stringify(equip));
+	await h.step({ ...build(), after: equip.actionId });
+	assert.deepEqual(h.actions(), ['equip_item', 'build']);
 	assert.deepEqual(h.traces.filter(row => row.event === 'native_portal_job_asked'), []);
+	// Still short when its turn comes: it is asked then.
+	const rest = [...gear, item('iron_leggings', 1, 8)];
+	const bare = await harness(t, { environment: READY, items: rest, frames: [],
+		onCommand: ({ actionType }) => actionType === 'equip_item' && Object.assign(rest.at(-1), { slot: 'legs' }) });
+	const legs = await bare.start(normalizeMinecraftToolCall('startAction', wear));
+	const answer = JSON.stringify(await bare.step({ ...build(), after: legs.actionId }));
+	assert.match(answer, /NETHER_KIT_SHORT.*not on yet: shield \(1 iron\), iron_chestplate \(8 iron\);/);
+	assert.deepEqual(bare.actions(), ['equip_item']);
+});
+
+test('the missing kit is said once a life: a new goal does not ask again, a death does', async t => {
+	const h = await harness(t, { environment: READY, items: gear, frames: [] });
+	assert.equal((await h.step(build())).reasonCode, 'NETHER_KIT_SHORT');
+	record.goalRevision = 2;
+	t.after(() => { record.goalRevision = 1; });
+	h.see();
+	await h.step(build());
+	assert.deepEqual(h.actions(), ['build']);
+	h.see({ health: 0, dead: true });
+	h.see();
 	assert.equal((await h.step(build())).reasonCode, 'NETHER_KIT_SHORT');
 });
 
