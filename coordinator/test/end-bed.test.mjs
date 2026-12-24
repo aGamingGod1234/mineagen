@@ -141,7 +141,7 @@ test('the bed standing by the portal is not asked for again', async () => {
 		await views.observe(goal, sample([it('iron_pickaxe'), it('cooked_beef', 20, 1)], [...room(), { x: 0, y: 66, z: 8, blockId: 'minecraft:end_portal' }, { x: 2, y: 64, z: 0, blockId: 'minecraft:white_bed' }], { perception: { events: [{ type: 'system_message', text: 'Respawn point set', observedAtEpochMs: 900 }] } }));
 		const route = views.continuity(goal).route;
 		assert.match(route, /enter the End portal/);
-		assert.equal(/lacks[^)]*\bbed\b/.test(route), asked, route);
+		assert.equal(/water bucket, bed\)/.test(route), asked, route);
 	}
 });
 
