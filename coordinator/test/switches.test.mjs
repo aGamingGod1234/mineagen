@@ -277,6 +277,7 @@ const READS = [
 	['body.timeBack', 'coordinator/src/dynamic-main.mjs', "getSwitch('body.timeBack', coordinatorEnvironment)"],
 	['reflex.airFirst', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/AirFirst.java', 'Switches.get("reflex.airFirst")'],
 	['body.escapeWalls', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/EscapeWalls.java', 'Switches.get("body.escapeWalls")'],
+	['body.escapeHonest', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/EscapeWalls.java', 'Switches.get("body.escapeHonest")'],
 	['fight.bagSword', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/HotbarWeapons.java', 'Switches.get("fight.bagSword")'],
 	['orders.clearWording', 'coordinator/src/clear-wording-repairs.mjs', "getSwitch('orders.clearWording').value"],
 	['players.spareMates', 'src/main/java/dev/agaminggod/mineagen/server/runtime/input/SpareMates.java', 'Switches.get("players.spareMates")'],
@@ -400,6 +401,8 @@ test('every reader reads its switch through the registry, and no switch variable
 		'reflex.airFirst': { env: 'MINEAGEN_AIR_FIRST', property: 'mineagen.reflex.airFirst', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'body.escapeWalls': { env: 'MINEAGEN_BODY_ESCAPE_WALLS', property: 'mineagen.body.escapeWalls', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'body.escapeHonest': { env: 'MINEAGEN_BODY_ESCAPE_HONEST', property: 'mineagen.body.escapeHonest', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'fight.bagSword': { env: 'MINEAGEN_BAG_SWORD', property: 'mineagen.fight.bagSword', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
@@ -640,6 +643,8 @@ public class SwitchesParity {
 				"true".equalsIgnoreCase(p.get("mineagen.reflex.airFirst")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_AIR_FIRST")).trim()),
 				// body.escapeWalls is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.body.escapeWalls")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_BODY_ESCAPE_WALLS")).trim()),
+				// body.escapeHonest is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.body.escapeHonest")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_BODY_ESCAPE_HONEST")).trim()),
 				// fight.bagSword is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.fight.bagSword")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_BAG_SWORD")).trim()),
 				// players.spareMates is new (no old reader): property true or env on.
@@ -655,7 +660,7 @@ public class SwitchesParity {
 				// dig.throughWater is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.dig.throughWater")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_THROUGH_WATER")).trim()) };
 		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "body.fasterHands", "travel.tunnelPace", "body.digPauseKept", "dig.stepPace", "dig.longTime", "body.passMob", "body.loneMob", "body.timeBack", "reflex.airFirst", "body.escapeWalls", "fight.bagSword", "players.spareMates", "travel.lowRoofSwim", "chat.hearsName", "chat.sideJobs", "travel.boat", "dig.throughWater" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "body.fasterHands", "travel.tunnelPace", "body.digPauseKept", "dig.stepPace", "dig.longTime", "body.passMob", "body.loneMob", "body.timeBack", "reflex.airFirst", "body.escapeWalls", "body.escapeHonest", "fight.bagSword", "players.spareMates", "travel.lowRoofSwim", "chat.hearsName", "chat.sideJobs", "travel.boat", "dig.throughWater" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

@@ -1,70 +1,89 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 /**
  * "Get me out of here" is not done while something that hunts the body can still reach or shoot it. The ordinary escape
- * calls dry footing with no shooter within 16 blocks safe, on a ledge with a magma cube coming too. Here the body then
- * closes itself in where it stands, as a player with blocks does, and the answer names what waits outside. Walls also
- * keep a hit from knocking it off a ledge. Switch {@code body.escapeWalls}, off.
+ * calls dry footing with no shooter within 16 blocks safe, on a ledge with a magma cube coming too. Two parts, each with
+ * its own switch, both off: {@code body.escapeWalls} closes the body in where it stands, as a player with blocks does
+ * (walls also keep a hit from knocking it off a ledge); {@code body.escapeHonest} answers "not safe" and names the mobs
+ * when they are still after the body at the end.
  */
 public final class EscapeWalls implements ServerController {
 	private static final Logger LOGGER = LoggerFactory.getLogger(EscapeWalls.class);
-	/** Ten cells close a body in; the rest is footing under walls that stand over a drop. */
-	static final int BLOCKS = 14;
 	static final long BUILD_MS = 20_000L;
+	/** A shove off the spot, or a hole found at the end, allows one more try. */
+	private static final int TRIES = 2;
 	/** Blocks a ghast's fireball does not break, best first; else whatever the body carries most of. */
 	private static final List<Item> HARD = List.of(Items.COBBLESTONE, Items.COBBLED_DEEPSLATE, Items.BLACKSTONE, Items.NETHER_BRICKS);
 
 	private final ServerController ordinary;
 	private final ServerFightUntilController.Roofing hands;
 	private final long deadline;
+	private final boolean builds, honest;
 	private ServerController walls;
-	private boolean tried;
-	private TickResult answered;
+	private BlockPos center;
+	private int tries = TRIES;
+	/** Why no walls stand, for the answer and the log; and the mobs that were after the body when they went up. */
+	private String why = "", outside = "";
 
-	EscapeWalls(ServerController ordinary, ServerFightUntilController.Roofing hands, long deadline) {
+	EscapeWalls(ServerController ordinary, ServerFightUntilController.Roofing hands, long deadline, boolean builds, boolean honest) {
 		this.ordinary = ordinary;
 		this.hands = hands;
 		this.deadline = deadline;
+		this.builds = builds;
+		this.honest = honest;
 	}
 
-	static boolean on() {
+	static boolean builds() {
 		return dev.agaminggod.mineagen.server.Switches.get("body.escapeWalls");
 	}
 
-	/** The ordinary escape; with the switch on, its "safe" is checked against what hunts the body. */
+	static boolean honest() {
+		return dev.agaminggod.mineagen.server.Switches.get("body.escapeHonest");
+	}
+
+	/** The ordinary escape itself while both switches are off. */
 	public static ServerController around(long timeoutMs, long now, Supplier<ServerFightUntilController.Roofing> hands, ServerController ordinary) {
-		return on() ? new EscapeWalls(ordinary, hands.get(), now + timeoutMs) : ordinary;
+		boolean builds = builds(), honest = honest();
+		return builds || honest ? new EscapeWalls(ordinary, builds ? hands.get() : null, now + timeoutMs, builds, honest) : ordinary;
+	}
+
+	/** The controller moving the body now: the walls while they go up put out fire themselves, as every shelter does. */
+	static ServerController acting(ServerController controller) {
+		return !(controller instanceof EscapeWalls escape) ? controller : escape.walls != null ? escape.walls : escape.ordinary;
 	}
 
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
 		if (walls != null) return build(player, now);
 		// A mob that comes to hit, or a shooter the ordinary escape does not count, leaves no second to wait in the open.
-		if (!tried && onDryGround(player) && unanswered(player) && start(player, now)) return TickResult.running(0.3D);
+		if (builds && tries > 0 && unanswered(player) && start(player, now)) return TickResult.running(0.3D);
 		TickResult result = ordinary.tick(player, now);
 		if (result.state() == State.RUNNING || !checks(result.reasonCode()) || !player.isAlive()) return result;
-		answered = result;
 		List<Mob> left = hunters(player);
 		if (left.isEmpty()) return result;
-		if (!tried && onDryGround(player) && start(player, now)) return TickResult.running(0.6D);
-		return exposed(left, "");
+		if (builds && tries > 0 && start(player, now)) return TickResult.running(0.6D);
+		return honest ? exposed(left, result.message()) : result;
 	}
 
 	/** The two endings that speak about danger; water, holes, fire and a dead body have their own. */
@@ -72,29 +91,37 @@ public final class EscapeWalls implements ServerController {
 		return "ESCAPED".equals(code) || "ESCAPE_EXPOSED".equals(code);
 	}
 
-	private boolean unanswered(ServerPlayer player) {
+	private static boolean unanswered(ServerPlayer player) {
 		for (Mob mob : hunters(player)) if (!ThreatPerception.isRanged(mob) || player.distanceTo(mob) > ServerEscapeController.SHOOTER_RANGE) return true;
 		return false;
 	}
 
-	private static boolean onDryGround(ServerPlayer player) {
-		return player.onGround() && !player.isInWater() && !player.isInLava();
-	}
-
 	private boolean start(ServerPlayer player, long now) {
-		tried = true;
-		String block = block(player);
-		BlockPos cell = cell(player);
-		if (block == null || cell == null || deadline - now < BUILD_MS / 4) {
-			LOGGER.info("ESCAPE_WALLS not built at {}: {}", player.blockPosition().toShortString(), block == null ? "too few blocks" : cell == null ? "no full block under it" : "no time left");
+		List<Mob> hunting = hunters(player);
+		BlockPos cell = null;
+		String block = null, no = null;
+		if (!player.onGround() || player.isInWater() || player.isInLava()) no = "not on dry ground";
+		else if (!HazardExits.fireResistant(player) && (player.isOnFire() || HazardExits.contact(player) != null)) no = "burning or on hot ground";
+		// Its blast opens the box: the creeper rules step back from it.
+		else if (hunting.stream().anyMatch(mob -> mob instanceof net.minecraft.world.entity.monster.Creeper)) no = "a creeper comes";
+		else if (deadline - now < BUILD_MS / 4) no = "no time left";
+		else if ((cell = cell(player)) == null) no = "no spot here whose sides can be closed";
+		else if (occupied(player, cell)) no = "a mob stands where a wall goes";
+		else if ((block = block(player, blocks(cell, seen(player)))) == null) no = "too few blocks, " + blocks(cell, seen(player)) + " needed";
+		if (no != null) {
+			if (!no.equals(why)) LOGGER.info("ESCAPE_WALLS not built at {}: {}", player.blockPosition().toShortString(), no);
+			why = no;
 			return false;
 		}
+		tries--;
+		why = "";
 		ordinary.cancel(player);
-		List<Mob> hunting = hunters(player);
 		// The nearest hunter's side is closed first: the opening is the last side to go up.
 		Direction away = hunting.isEmpty() ? player.getDirection().getOpposite() : awayFrom(player.getX() - hunting.getFirst().getX(), player.getZ() - hunting.getFirst().getZ());
+		center = cell;
+		outside = names(hunting);
 		walls = hands.seal(cell, away, block, Math.min(BUILD_MS, deadline - now), now);
-		LOGGER.info("ESCAPE_WALLS starts at {} at health {}: {}", cell.toShortString(), health(player), names(hunting));
+		LOGGER.info("ESCAPE_WALLS starts at {} at health {}: {}", cell.toShortString(), health(player), outside);
 		return true;
 	}
 
@@ -107,17 +134,26 @@ public final class EscapeWalls implements ServerController {
 		if (result.state() == State.RUNNING) return TickResult.running(0.6D);
 		walls.cancel(player);
 		walls = null;
-		LOGGER.info("ESCAPE_WALLS {} at {} at health {}", result.reasonCode(), player.blockPosition().toShortString(), health(player));
+		boolean closed = result.state() == State.SUCCEEDED && closed(player, center);
+		LOGGER.info("ESCAPE_WALLS {} {} at {} at health {}", result.reasonCode(), closed ? "closed" : "open", player.blockPosition().toShortString(), health(player));
 		if (!player.isAlive()) return result;
+		if (closed) {
+			boolean resistant = HazardExits.fireResistant(player);
+			TickResult footing = ServerEscapeController.footingResult(player.isOnFire(), HazardExits.contact(player) != null, resistant, ", walled in on every side");
+			return footing.state() != State.SUCCEEDED ? footing : TickResult.succeeded("ESCAPED", "Walled in where it stood, every side and the roof closed. After the body when the walls went up: "
+					+ outside + ". Heal and plan here; digging a wall out opens it again. " + result.message());
+		}
+		why = result.state() == State.SUCCEEDED ? "a wall was broken or a mob is inside" : "building them failed, " + result.message();
+		// Only a shove or a hole is worth the same work again; a cell that would not close stays open the second time.
+		if (result.state() != State.SUCCEEDED && !"SHELTER_DISPLACED".equals(result.reasonCode())) tries = 0;
 		List<Mob> left = hunters(player);
-		if (result.state() == State.SUCCEEDED) return TickResult.succeeded("ESCAPED", "Walled in where it stood, every side and the roof closed; outside: "
-				+ (left.isEmpty() ? "nothing that sees the body" : names(left)) + ". Nothing walks in or shoots in. Heal and plan here; digging a wall out opens it again. " + result.message());
-		// Half a shelter and nothing after the body any more is safe enough; else the ordinary escape goes on.
-		return TickResult.running(0.6D);
+		// Half a shelter and nothing after the body any more is safe enough: the ordinary escape goes on.
+		return honest && tries == 0 && !left.isEmpty() ? exposed(left, "half built walls may stand round it") : TickResult.running(0.6D);
 	}
 
 	private TickResult exposed(List<Mob> left, String more) {
-		return TickResult.failed("ESCAPE_EXPOSED", "Not safe here: " + names(left) + " after the body" + more + "; " + answered.message(), 0.5D);
+		return TickResult.failed("ESCAPE_EXPOSED", "Not safe here: " + names(left) + " after the body with a clear line to it"
+				+ (why.isEmpty() ? "" : "; no walls: " + why) + "; " + more, 0.5D);
 	}
 
 	/** Mobs after this body with a clear line to it, nearest first: any within the danger range, shooters farther. */
@@ -130,28 +166,84 @@ public final class EscapeWalls implements ServerController {
 		return mobs;
 	}
 
-	/** The cell to close in: the body's own, or, with its feet over an edge, the nearest one beside it with a full floor. */
+	/** The nearest cell to close in, the body's own or one beside it: room to stand, a full cool floor, four sides that can be closed. */
 	private static BlockPos cell(ServerPlayer player) {
-		BlockPos feet = ServerShelterController.feetCell(player);
-		if (floor(player, feet)) return feet;
+		// Soul sand and mud hold the feet a little inside the floor block.
+		BlockPos feet = BlockPos.containing(player.getX(), player.getY() + 0.2D, player.getZ());
+		Function<BlockPos, ServerShelterController.Seen> seen = seen(player);
 		BlockPos best = null;
 		for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
 			BlockPos next = feet.offset(dx, 0, dz);
-			if (floor(player, next) && player.getBoundingBox().intersects(new net.minecraft.world.phys.AABB(next).inflate(0.0D, 0.1D, 0.0D))
-					&& (best == null || next.distToCenterSqr(player.position()) < best.distToCenterSqr(player.position()))) best = next;
+			if ((best == null || next.distToCenterSqr(player.position()) < best.distToCenterSqr(player.position()))
+					&& room(player, next) && room(player, next.above()) && floor(player, next) && blocks(next, seen) >= 0) best = next;
 		}
 		return best;
 	}
 
-	private static boolean floor(ServerPlayer player, BlockPos feet) {
-		BlockState below = player.level().getBlockState(feet.below());
-		return ServerShelterController.walls(below, player, feet.below());
+	private static BlockState known(ServerPlayer player, BlockPos at) {
+		return SeenTerrain.of(player).known(at.getX(), at.getY(), at.getZ());
 	}
 
-	private String block(ServerPlayer player) {
-		for (Item item : HARD) if (player.getInventory().countItem(item) >= BLOCKS) return BuiltInRegistries.ITEM.getKey(item).toString();
+	private static boolean room(ServerPlayer player, BlockPos at) {
+		// The body fills its own cell: felt, not seen.
+		BlockState state = player.getBoundingBox().intersects(new AABB(at)) ? player.level().getBlockState(at) : known(player, at);
+		return state != null && state.getFluidState().isEmpty() && state.getCollisionShape(player.level(), at).isEmpty();
+	}
+
+	private static boolean floor(ServerPlayer player, BlockPos cell) {
+		BlockPos at = cell.below();
+		BlockState below = player.getBoundingBox().inflate(0.0D, 0.1D, 0.0D).intersects(new AABB(at)) ? player.level().getBlockState(at) : known(player, at);
+		return below != null && !HazardExits.hotFloor(below) && ServerShelterController.walls(below, player, at);
+	}
+
+	private static Function<BlockPos, ServerShelterController.Seen> seen(ServerPlayer player) {
+		return at -> {
+			BlockState state = known(player, at);
+			return state == null ? ServerShelterController.Seen.UNKNOWN : ServerShelterController.walls(state, player, at) ? ServerShelterController.Seen.SOLID
+					: state.canBeReplaced() ? ServerShelterController.Seen.OPEN : ServerShelterController.Seen.OTHER;
+		};
+	}
+
+	/** Blocks it takes to close the body in at {@code cell}, footing over a drop included; -1 when a side has nothing to stand on. */
+	static int blocks(BlockPos cell, Function<BlockPos, ServerShelterController.Seen> seen) {
+		int blocks = 0;
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			BlockPos low = cell.relative(side);
+			if (seen.apply(low) != ServerShelterController.Seen.SOLID) {
+				blocks++;
+				if (seen.apply(low.below()) == ServerShelterController.Seen.OPEN) {
+					List<ServerShelterController.Cell> footing = ServerShelterController.support(cell, low, seen);
+					if (footing.isEmpty()) return -1;
+					if (!footing.getLast().at().equals(low)) blocks += footing.size();
+				}
+			}
+			if (seen.apply(low.above()) != ServerShelterController.Seen.SOLID) blocks++;
+		}
+		// The roof, and the block over a wall that it is placed against.
+		return seen.apply(cell.above(2)) == ServerShelterController.Seen.SOLID ? blocks : blocks + 2;
+	}
+
+	/** The walls as they stand now, not as they were placed: a blast may have opened one, a small cube may be inside. */
+	private static boolean closed(ServerPlayer player, BlockPos cell) {
+		for (Direction side : Direction.Plane.HORIZONTAL) for (int y = 0; y < 2; y++) if (!wall(player, cell.relative(side).above(y))) return false;
+		return wall(player, cell.above(2)) && player.level().getEntitiesOfClass(Mob.class, new AABB(cell).expandTowards(0.0D, 1.0D, 0.0D),
+				mob -> mob.isAlive() && ThreatPerception.isHostileTo(mob, player)).isEmpty();
+	}
+
+	private static boolean wall(ServerPlayer player, BlockPos at) {
+		return ServerShelterController.walls(player.level().getBlockState(at), player, at);
+	}
+
+	private static boolean occupied(ServerPlayer player, BlockPos cell) {
+		for (Direction side : Direction.Plane.HORIZONTAL) if (!player.level().getEntitiesOfClass(LivingEntity.class,
+				new AABB(cell.relative(side)).expandTowards(0.0D, 1.0D, 0.0D), mob -> mob != player && mob.isAlive()).isEmpty()) return true;
+		return false;
+	}
+
+	private String block(ServerPlayer player, int needed) {
+		for (Item item : HARD) if (player.getInventory().countItem(item) >= needed) return BuiltInRegistries.ITEM.getKey(item).toString();
 		String most = hands.blockItem(player);
-		return most != null && player.getInventory().countItem(BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(most))) >= BLOCKS ? most : null;
+		return most != null && player.getInventory().countItem(BuiltInRegistries.ITEM.getValue(net.minecraft.resources.Identifier.parse(most))) >= needed ? most : null;
 	}
 
 	private static String names(List<Mob> mobs) {
@@ -171,6 +263,11 @@ public final class EscapeWalls implements ServerController {
 
 	@Override
 	public void resumed(ServerPlayer player) {
+		// A rule moved the body off the spot: look again from where it stands now instead of walking back to the mob.
+		if (walls != null && !BlockPos.containing(player.getX(), player.getY() + 0.2D, player.getZ()).equals(center)) {
+			walls.cancel(player);
+			walls = null;
+		}
 		if (walls != null) walls.resumed(player);
 		else ordinary.resumed(player);
 	}

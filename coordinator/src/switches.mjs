@@ -695,12 +695,18 @@ export const SWITCHES = Object.freeze([
 		reason: 'In water, air and the way out come before the stand against a mob. Attacked under water with less than 10 s of air left and a way to air known, the body swims up at once, whatever the order is (default-air alone waits for 3 bubbles). On a walk that swims, default-defend and the arrow dodge leave the walk running while no mob is in sword reach, and a hit does not end that walk above its minHealth. On practice place 0131 a drowned held a swimming body 31 times for 50 s while its air ran down, and it died; the same place had 33 pauses in an earlier look.',
 		readers: ['AirFirst.java on (per reflex tick, and per hit on a walk)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The swimming places with a drowned near, on against off: fewer deaths and less time held in water, and no more health lost on the shared round; then default on and drop the switch.' } }),
-	// EscapeWalls.java on(): when an escape order starts.
+	// EscapeWalls.java builds(): when an escape order starts.
 	entry({ name: 'body.escapeWalls', env: 'MINEAGEN_BODY_ESCAPE_WALLS', property: 'mineagen.body.escapeWalls', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'The escape order does not call the body safe while a mob after it can still reach or shoot it (any within 16 blocks, shooters within 40, with a clear line). It closes the body in where it stands, sides, roof and window, with 14 or more carried blocks, and names what waits outside; without blocks or room it answers ESCAPE_EXPOSED with the mobs. In 73 recorded first stays in the Nether 63 escapes answered safe, and in 33 of them the danger was still there (one reader). Off, the escape is the same as before.',
-		readers: ['EscapeWalls.java on (when an escape order starts)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'Staged ledges and open ground with a magma cube, blaze or ghast after the body and an escape order, on against off: less health lost and fewer deaths, and no harm on the shared places; then default on and drop the switch.' } }),
+		reason: 'An escape order closes the body in where it stands, sides, roof and window, with carried blocks, while a mob after it has a clear line to it (any within 16 blocks, shooters within 40). It does not start on hot ground, on fire, with a creeper coming, or where a side cannot be closed. In 73 recorded first stays in the Nether 63 escapes answered safe, and in 33 of them the danger was still there (one reader; a second agreed on 7 of 9 drawn again and could not tell on 2).',
+		readers: ['EscapeWalls.java builds (when an escape order starts)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Staged ledges and open ground with a magma cube, blaze or ghast after the body and an escape order, on against off: less health lost, no more deaths or falls, and it walks out of the box again; no harm on the shared places; then default on and drop the switch.' } }),
+	// EscapeWalls.java honest(): when an escape order starts.
+	entry({ name: 'body.escapeHonest', env: 'MINEAGEN_BODY_ESCAPE_HONEST', property: 'mineagen.body.escapeHonest', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'An escape order does not answer safe while a mob after the body has a clear line to it (any within 16 blocks, shooters within 40): it answers ESCAPE_EXPOSED and names the mobs. The same count as body.escapeWalls. The body does nothing else than before.',
+		readers: ['EscapeWalls.java honest (when an escape order starts)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The staged escapes of body.escapeWalls: fewer answers of safe with a clear line between mob and body, and not safe with no clear line in at most 1 of 20; then default on and drop the switch.' } }),
 	// HotbarWeapons.java takeFromBag(): when a fight picks its weapon, and each tick of the defence.
 	entry({ name: 'fight.bagSword', env: 'MINEAGEN_BAG_SWORD', property: 'mineagen.fight.bagSword', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
