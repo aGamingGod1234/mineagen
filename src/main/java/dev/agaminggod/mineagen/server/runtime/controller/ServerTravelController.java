@@ -775,7 +775,7 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/** Visible hostiles in range and mobs targeting the body from further. */
-	private static java.util.List<Mob> hostiles(ServerPlayer player) {
+	static java.util.List<Mob> hostiles(ServerPlayer player) {
 		AABB box = player.getBoundingBox().inflate(TARGETING_RANGE);
 		return player.level().getEntitiesOfClass(Mob.class, box, mob -> mob.isAlive()
 				&& ThreatPerception.isHostileTo(mob, player)
