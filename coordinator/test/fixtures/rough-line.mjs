@@ -291,13 +291,13 @@ export async function lineCase({ faults, own = faults.some(({ name }) => OWN.has
 		}
 		await pause(50);
 		if (game.record.currentGoal !== undefined && game.record.goalRevision === 0) row.errors.push('no goal');
-		const struck = Date.now();
+		const struck = Date.now(), before = sequence;
 		// "Back": a message said after the last fault is heard, and an order given after it ends well.
 		for (const end = Date.now() + ready; Date.now() < end && !(row.back && row.actedAfter);) {
-			const last = ++sequence, ended = settled.length;
-			await game.say(last, Math.max(0, end - Date.now()));
+			const ended = settled.length;
+			await game.say(++sequence, Math.max(0, end - Date.now()));
 			for (const wait = Date.now() + 1_500; Date.now() < wait && !(row.back && row.actedAfter); await pause(10)) {
-				row.back ||= row.heard.includes(last);
+				row.back ||= row.heard.some((heard) => heard > before);
 				row.actedAfter ||= settled.slice(ended).some(({ state }) => state === 'SUCCEEDED');
 			}
 		}
