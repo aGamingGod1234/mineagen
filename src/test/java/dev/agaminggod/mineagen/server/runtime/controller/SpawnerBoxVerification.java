@@ -18,7 +18,9 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityEquipment;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.ai.attributes.AttributeMap;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.monster.Blaze;
 import net.minecraft.world.entity.player.Inventory;
@@ -89,6 +91,8 @@ public final class SpawnerBoxVerification {
 			scene.play(door, mouth);
 		} catch (AssertionError wrong) {
 			WRONG.add(wrong.getMessage());
+		} catch (RuntimeException broke) {
+			WRONG.add("door " + door + ", mouth " + mouth + ": " + broke + " at " + List.of(broke.getStackTrace()).subList(0, Math.min(6, broke.getStackTrace().length)));
 		}
 	}
 
@@ -409,6 +413,9 @@ public final class SpawnerBoxVerification {
 			FixtureBlaze mob = add(FixtureBlaze.class, at, 0.6D, 1.8D);
 			mob.fixtureLevel = fixture.level;
 			EndermanHuntTickVerification.set(fixture.unsafe, mob, Entity.class, "type", type);
+			EndermanHuntTickVerification.set(fixture.unsafe, mob, LivingEntity.class, "activeEffects", new HashMap<>());
+			EndermanHuntTickVerification.set(fixture.unsafe, mob, LivingEntity.class, "equipment", new EntityEquipment());
+			EndermanHuntTickVerification.set(fixture.unsafe, mob, LivingEntity.class, "attributes", new AttributeMap(Blaze.createAttributes().build()));
 			fixture.unsafe.putFloat(mob, fixture.unsafe.objectFieldOffset(Entity.class.getDeclaredField("eyeHeight")), 1.53F);
 			EndermanHuntTickVerification.health(fixture.unsafe, mob, 20.0F);
 			return mob;
