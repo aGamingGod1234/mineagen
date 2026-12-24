@@ -283,6 +283,8 @@ public final class BreakLines {
 					hit.add(new MethodInsnNode(Opcodes.INVOKESTATIC, "Hits", "hit", "(I)V", false));
 					AbstractInsnNode after = insn;
 					while (after.getNext() instanceof FrameNode || after.getNext() instanceof LabelNode) after = after.getNext();
+					// A frame names an unfinished object by the label on its NEW, so nothing may slip in between the two.
+					if (after.getNext() != null && after.getNext().getOpcode() == Opcodes.NEW) after = after.getNext();
 					// A line that starts inside "new X" before its constructor call is still legal here: only an int goes on the stack.
 					method.instructions.insert(after, hit);
 					lines.add(name + "\t" + method.name + method.desc + "\t" + number.line);
@@ -316,7 +318,7 @@ public final class BreakLines {
 				prepare(fresh);
 				String second = play(fresh, suite, 120_000);
 				long ms = (System.nanoTime() - start) / 1_000_000;
-				String state = first == null && second == null ? (ms > 6_000 ? "SLOW" : "OK") : "UNUSABLE";
+				String state = first == null && second == null ? (ms > 15_000 ? "SLOW" : "OK") : "UNUSABLE";
 				suiteFile.println(String.join("\t", "" + s, suite, state, "" + ms, "" + hits, "" + first, "" + second));
 				suiteFile.flush();
 				if (!state.equals("OK")) out.println(state + " " + suite + " " + ms + " ms: " + first + " / " + second);
