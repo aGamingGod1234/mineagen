@@ -239,9 +239,9 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 		...(leanDanger ? { omittedForDanger: LEAN_DANGER_NOTE } : {}),
 	};
 	const conversationEntries = Array.isArray(conversation) ? conversation : (Array.isArray(conversation?.entries) ? conversation.entries : []);
-	// recipientId is always this agent and goalRevision is bookkeeping; the sender's name and operator flag stay.
+	// recipientId is always this agent, goalRevision and wakes are bookkeeping; the sender's name and operator flag stay.
 	const unreadEntries = boundedEventArray(conversationEntries, Number.POSITIVE_INFINITY).values
-		.map(({ recipientId, goalRevision, ...entry }) => entry);
+		.map(({ recipientId, goalRevision, wakes, ...entry }) => entry);
 	const unreadConversation = Array.isArray(conversation)
 		? { mode: 'unread', baseSequence: null, nextSequence: conversation.at(-1)?.sequence ?? -1, entries: unreadEntries, omittedEntries: 0 }
 		: {
