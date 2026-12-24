@@ -51,18 +51,19 @@ async function finish(t, { end = 'complete', observer = 'live', receipts = 'dela
 			if (text.includes('summon-configured')) return { text: 'Created player. It is ready for a task.' };
 			if (text.startsWith('mineagen start ')) {
 				started = true;
-				const operationAtEnd = end === 'complete' ? 'complete' : end === 'dead-timeout' ? 'dead' : 'stop';
+				const operationAtEnd = end.startsWith('complete') ? 'complete' : end === 'dead-timeout' ? 'dead' : 'stop';
 				const rows = ['start', operationAtEnd].map((operation, i) => JSON.stringify({
 					direction: 'server_to_coordinator', envelope: { type: 'goal_control', agentId,
 						payload: { operation, goalRevision: i + 1, updatedAtEpochMs: now + i } } }));
 				rows.unshift(JSON.stringify({ envelope: { type: 'agent_registered', agentId,
 					payload: { agentId, name: text.split(' ')[2], ...profile } } }));
 				await writeFile(manifest.protocolAudit, rows.join('\n') + '\n');
-				if (end === 'evaluator') await writeFile(file('quality-stop.json'), '{}');
+				if (end.startsWith('evaluator')) await writeFile(file('quality-stop.json'), '{}');
 			}
 			if (text.startsWith('mineagen status ')) {
 				const state = !started ? 'Ready' : end === 'death' || end === 'dead-timeout' ? 'Dead - ready to respawn'
-					: end === 'timeout' || end === 'evaluator' ? 'Paused' : 'Task complete';
+					: end.endsWith('-then-dead') && polls ? 'Dead - ready to respawn'
+					: end === 'timeout' || end.startsWith('evaluator') ? 'Paused' : 'Task complete';
 				const line = `Player | ${state}. Current task: Collect iron. Queued tasks: 0.`;
 				const status = (value, id = agentId) => ({ text: line + ` Receipts: ${id} ${value}.` });
 				if (!started) return receipts === 'unsupported' ? { text: line } : status('settled');
@@ -151,6 +152,14 @@ test('a timeout while dead drains receipts without requesting an impossible samp
 	assert.equal(report.classification, 'TIMEOUT');
 	assert.deepEqual(events, ['pending', 'settled', 'remove', 'close']);
 	assert.equal(sample.samples.length, 0);
+});
+
+test('a player that dies just after passing drains receipts without a last sample', async t => {
+	for (const [end, classification] of [['complete-then-dead', 'PASSED'], ['evaluator-then-dead', 'EVALUATOR_STOP']]) {
+		const { report, events } = await finish(t, { end, observer: 'absent' });
+		assert.equal(report.classification, classification, report.diagnostics);
+		assert.deepEqual(events, ['pending', 'settled', 'remove', 'close']);
+	}
 });
 
 test('a blocked cage waits for new idle steps before another shot, even on a retry pass', () => {

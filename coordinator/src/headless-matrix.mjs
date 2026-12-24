@@ -1936,9 +1936,10 @@ function receiptStatus(text) {
 async function waitForQualityFinish({ directory, scenario, generatedName, agentId, stoppedOnTimeout, command, readFile, poll, now }) {
 	const start = now(), deadline = start + POST_RUN_EVIDENCE_TIMEOUT_MS;
 	if (!agentId) throw new Error('missing player identity');
-	// Stopping an already dead player publishes a revised DEAD record, not a stop
-	// event. There is no entity to sample. Its journal must still drain.
-	let observerFinished = stoppedOnTimeout && parseLifecycle((await command(`mineagen status ${generatedName}`, { deadlineMs: deadline })).text) === 'DEAD';
+	// A dead player has no entity to sample, so its observer never writes the marker: it may die on a
+	// timeout stop or just after passing. Its journal must still drain.
+	const dead = async () => parseLifecycle((await command(`mineagen status ${generatedName}`, { deadlineMs: deadline })).text) === 'DEAD';
+	let observerFinished = stoppedOnTimeout && await dead();
 	for (let attempt = 0; logicalNow(now, start, attempt) < deadline; attempt++) {
 		const clock = () => logicalNow(now, start, attempt);
 		if (!observerFinished) {
@@ -1949,7 +1950,10 @@ async function waitForQualityFinish({ directory, scenario, generatedName, agentI
 					throw new Error('final sample belongs to a different run or player');
 				}
 				observerFinished = true;
-			} catch (error) { if (error.code !== 'ENOENT') throw error; }
+			} catch (error) {
+				if (error.code !== 'ENOENT') throw error;
+				observerFinished = await dead();
+			}
 		}
 		if (observerFinished) {
 			// The outbound protocol row precedes the socket write. Only the server knows
