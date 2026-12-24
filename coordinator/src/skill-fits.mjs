@@ -192,7 +192,7 @@ const NETHER_FOOD_COUNT = 16;
 export const NETHER_FOOD_POINTS = 128;
 // The food carried back through the portal after a death past the portal stage or on a return trip (back): with
 // kit.netherEntry on it is the kit's own number, so the route and both portal gates ask for one amount.
-const portalFloor = (f, back) => f.bagReady && !f.anyMeat ? PORTAL_KIT.food : floorFor(f, back && f.netherKit ? NETHER_FOOD_POINTS : FOOD_FLOOR_PORTAL);
+const portalFloor = (f, back) => f.bagReady ? PORTAL_KIT.food : floorFor(f, back && f.netherKit ? NETHER_FOOD_POINTS : FOOD_FLOOR_PORTAL);
 // portal.bagReady: the lit portal asks for no more than the step that built it did, whatever is in view.
 const portalFoodHeld = (f, back) => f.bagReady ? f.foodPoints >= PORTAL_KIT.food
 	: back && f.netherKit && !f.anyMeat ? f.kitFoodHeld : floorHeld(f, FOOD_FLOOR_PORTAL);
@@ -206,15 +206,16 @@ export function netherFoodNeed(o, tried = 0, environment = process.env) {
 	const cooked = items.filter(item => FOOD.test(item.itemId));
 	const portions = cooked.reduce((sum, item) => sum + item.count, 0);
 	const points = foodPoints(cooked);
-	if (portions >= NETHER_FOOD_COUNT || points >= NETHER_FOOD_POINTS) return null;
+	const bagReady = bagReadyOn(environment), enough = bagReady ? PORTAL_KIT.food : NETHER_FOOD_POINTS;
+	if (portions >= NETHER_FOOD_COUNT || points >= enough) return null;
 	// The same amount the step before the portal let go at: no second hunt at the frame for the last steak.
-	if (bagReadyOn(environment) ? points >= PORTAL_KIT.food : anyMeatOn(environment) && foodForTrip(points, nearbyMeat(o) !== null)) return null;
+	if (!bagReady && anyMeatOn(environment) && foodForTrip(points, nearbyMeat(o) !== null)) return null;
 	const seen = meatInView(o);
 	const count = id => items.filter(item => item.itemId === `minecraft:${id}`).reduce((sum, item) => sum + item.count, 0);
 	const options = [...MEATS].sort((a, b) => count(b) - count(a) || (seen[b] ?? 0) - (seen[a] ?? 0)
 		|| count(`cooked_${b}`) - count(`cooked_${a}`));
 	const item = `cooked_${options[tried % options.length]}`;
-	const short = Math.min(NETHER_FOOD_COUNT - portions, Math.ceil((NETHER_FOOD_POINTS - points) / FOOD_POINTS[item]));
+	const short = Math.min(NETHER_FOOD_COUNT - portions, Math.ceil((enough - points) / FOOD_POINTS[item]));
 	return { item, count: count(item) + short, portions, points };
 }
 // Use the same prepared-food accounting for advice and the fresh check before dispatch.

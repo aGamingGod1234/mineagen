@@ -62,7 +62,7 @@ test('food and logs only on the surface by day, and only from what is there', ()
 test('at a lit portal the rule sets only the food asked for, and it says nothing in the Nether', () => {
 	const lit = emptyKnown();
 	lit.frames.push({ dimension: 'minecraft:overworld', x: 0, y: 60, z: 0, axis: 'x', obsidian: 10, needed: 10, lit: true });
-	assert.equal(line(sample(), { known: lit }), line(sample(), { known: lit, environment: {} }).replace('/256 points', '/64 points'));
+	assert.equal(line(sample(), { known: lit }), line(sample(), { known: lit, environment: {} }).replace('/256 points', '/63 points'));
 	assert.equal(bagReadyStep({}, sample(READY, { dimension: 'minecraft:the_nether' }), ON), null);
 });
 

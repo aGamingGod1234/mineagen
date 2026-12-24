@@ -10,7 +10,7 @@ import { getSwitch } from './switches.mjs';
 
 // The smallest kit carried into the Nether. 13 of 17 recorded stays ate 64 points or less; an errand for a missing piece is
 // one short step, and only where that piece can be had.
-export const PORTAL_KIT = Object.freeze({ food: 64, pickaxes: 2, logs: 4 });
+export const PORTAL_KIT = Object.freeze({ food: 63, pickaxes: 2, logs: 4 });
 // Sticks, a table and a shield's planks for one craft; below it the logs are fetched, up to PORTAL_KIT.logs at once.
 const CRAFT_LOGS = 2;
 const CHESTPLATE_IRON = 8;

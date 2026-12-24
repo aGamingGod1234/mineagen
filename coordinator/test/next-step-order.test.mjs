@@ -16,19 +16,19 @@ const sample = (items, { y = 64, entities = [], dayTime = 1000 } = {}) => ({ rea
 const line = (o, environment, rest = {}) => routeLine({ observation: o, known: emptyKnown(), evaluate: evaluatePlanCheck, instincts: true, environment, ...rest });
 
 test('before the bag is ready, four steaks are enough to go down when no animal is in view', () => {
-	const fed = sample([...TOOLS, steaks(5)]);
-	assert.match(line(fed, {}), /before going down \(food 79\/320 points/);
+	const fed = sample([...TOOLS, steaks(4)]);
+	assert.match(line(fed, {}), /before going down \(food 63\/320 points/);
 	assert.doesNotMatch(line(fed, FOOD), /before going down \(food/);
-	assert.match(line(sample([...TOOLS, steaks(4)]), FOOD), /food 63\/128 points/);
+	assert.match(line(sample([...TOOLS, steaks(3)]), FOOD), /food 47\/128 points/);
 	// Animals at hand are taken up to a trip's food, never past it.
-	assert.match(line(sample([...TOOLS, steaks(5)], { entities: [cow] }), FOOD), /obtain cooked_beef count 9 .*food 79\/128 points/);
+	assert.match(line(sample([...TOOLS, steaks(4)], { entities: [cow] }), FOOD), /obtain cooked_beef count 9 .*food 63\/128 points/);
 	assert.doesNotMatch(line(sample([...TOOLS, steaks(9)], { entities: [cow] }), FOOD), /food \d+\/\d+ points/);
 });
 
 test('a ready bag goes to the portal first: with both switches on the line is the portal rule\'s own', () => {
-	for (const o of [sample(READY), sample([...READY, steaks(3)]), sample(READY, { y: 12 }), sample(READY, { dayTime: 14_000 }), sample([...READY, steaks(5)], { entities: [cow] })])
+	for (const o of [sample(READY), sample([...READY, steaks(3)]), sample(READY, { y: 12 }), sample(READY, { dayTime: 14_000 }), sample([...READY, steaks(4)], { entities: [cow] })])
 		assert.equal(line(o, BOTH), line(o, PORTAL));
-	assert.match(line(sample([...READY, steaks(5)], { entities: [cow] }), BOTH), /build nether_portal/);
+	assert.match(line(sample([...READY, steaks(4)], { entities: [cow] }), BOTH), /build nether_portal/);
 	// Short of four steaks, a cow in view by day is one quick stop; at night it is not.
 	assert.match(line(sample(READY, { entities: [cow] }), BOTH), /obtain cooked_beef count 4 /);
 	assert.match(line(sample(READY, { entities: [cow], dayTime: 14_000 }), BOTH), /^usual next step: build nether_portal/);
@@ -43,20 +43,21 @@ test('eight steaks are a trip\'s food at the lit portal too: no hunt for the nin
 	const eight = sample([...READY, steaks(8)]);
 	assert.equal(netherFoodNeed(eight, 0, {}).count, 9);
 	assert.equal(netherFoodNeed(eight, 0, FOOD), null);
-	assert.equal(netherFoodNeed(sample([...READY, steaks(5)]), 0, FOOD), null);
-	assert.notEqual(netherFoodNeed(sample([...READY, steaks(5)], { entities: [cow] }), 0, FOOD), null);
+	assert.equal(netherFoodNeed(sample([...READY, steaks(4)]), 0, FOOD), null);
+	assert.notEqual(netherFoodNeed(sample([...READY, steaks(4)], { entities: [cow] }), 0, FOOD), null);
 	assert.notEqual(netherFoodNeed(sample([...READY, steaks(3)]), 0, FOOD), null);
 });
 
-test('portal.bagReady: a lit portal asks for the same 64 points as the step that built it', () => {
+test('portal.bagReady: a lit portal asks for the same four steaks as the step that built it', () => {
 	const known = { ...emptyKnown(), frames: [{ lit: true, dimension: 'minecraft:overworld', x: 40, y: 64, z: 0 }] };
 	const ten = sample([...READY, steaks(10)]), three = sample([...READY, steaks(3)]);
 	assert.match(line(ten, {}, { known }), /before entering the portal \(food 158\/256 points/);
 	for (const environment of [PORTAL, BOTH]) {
 		assert.doesNotMatch(line(ten, environment, { known }), /food \d+\/\d+ points \(minimum/);
-		assert.doesNotMatch(line(sample([...READY, steaks(5)], { entities: [cow] }), environment, { known }), /cooked_beef/);
-		assert.equal(netherFoodNeed(sample([...READY, steaks(5)], { entities: [cow] }), 0, environment), null);
-		assert.notEqual(netherFoodNeed(three, 0, environment), null);
+		assert.doesNotMatch(line(sample([...READY, steaks(4)], { entities: [cow] }), environment, { known }), /cooked_beef/);
+		assert.equal(netherFoodNeed(sample([...READY, steaks(4)], { entities: [cow] }), 0, environment), null);
+		// It asks up to the amount it lets go at: one more steak, not six.
+		assert.equal(netherFoodNeed(three, 0, environment).count, 4);
+		assert.match(line(three, environment, { known }), /before entering the portal \(food 47\/63 points/);
 	}
-	assert.match(line(three, PORTAL, { known }), /before entering the portal \(food 47\/64 points/);
 });
