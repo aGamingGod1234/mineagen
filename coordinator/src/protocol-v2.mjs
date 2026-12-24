@@ -110,6 +110,7 @@ const MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS = 8;
 const COSTS_ONLY_ITSELF = new Set(['conversation_event', 'goal_spec_request']);
 // Messages waiting for one agent, half of what its lane takes (DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS). Without a share of
 // their own, enough people talking at once would fill the queue that results and observations need, and a full queue closes the link.
+// An operator's message may use as many places again, so a crowd cannot keep an operator from being heard.
 const MAX_WAITING_CONVERSATIONS_PER_AGENT = 8;
 // The same blank characters as ConversationEvent.isBlank in Java, so neither side accepts what the other refuses.
 const BLANK_CONVERSATION_TEXT = /^[\s\u001c-\u001f]*$/u;
@@ -885,11 +886,9 @@ export class MultiplexedServerBridge extends EventEmitter {
 			for (const value of messages) {
 				try {
 					if (!this.#isCurrentConnection(socket, connectionEpoch)) return;
-					if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap
-							|| (this.#inboundQueuedByAgent.get(value?.agentId) ?? 0) >= this.#inboundAgentQueueCap) {
+					if (this.#inboundFull(value)) {
 						this.#drainInbound();
-						if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap
-								|| (this.#inboundQueuedByAgent.get(value?.agentId) ?? 0) >= this.#inboundAgentQueueCap) {
+						if (this.#inboundFull(value)) {
 							// Let already-resolved waitUntil work finish while reads are paused before applying the hard cap.
 							socket.pause?.();
 							this.#inboundReadPaused = true;
@@ -1277,13 +1276,9 @@ export class MultiplexedServerBridge extends EventEmitter {
 				return;
 			}
 		}
-		if (event.type === 'conversation_event' && this.#conversationsFull(event.agentId)) {
-			this.#drainInbound();
-			if (!this.#isCurrentConnection(socket, connectionEpoch)) return;
-			if (this.#conversationsFull(event.agentId)) {
-				this.#reportRejectedPayload(event, event, new ProtocolV2Error('CONVERSATION_BACKPRESSURE', 'Too many messages are already waiting'), connectionEpoch);
-				return;
-			}
+		if (this.#conversationsFull(event)) {
+			this.#reportRejectedPayload(event, event, new ProtocolV2Error('CONVERSATION_BACKPRESSURE', 'Too many messages are already waiting'), connectionEpoch);
+			return;
 		}
 		if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap
 				|| (this.#inboundQueuedByAgent.get(event.agentId) ?? 0) >= this.#inboundAgentQueueCap) {
@@ -1309,12 +1304,23 @@ export class MultiplexedServerBridge extends EventEmitter {
 		if (!this.#receivingData) this.#scheduleInboundDrain();
 	}
 
-	/** Conversation may use half of the room, for one agent and for all of them together. */
-	#conversationsFull(agentId) {
-		if ((this.#waitingConversations.get(agentId) ?? 0) >= Math.min(MAX_WAITING_CONVERSATIONS_PER_AGENT, Math.ceil(this.#inboundAgentQueueCap / 2))) return true;
+	/** Read before validation too, so nothing about the message is certain here. */
+	#inboundFull(message) {
+		return this.#inboundEntries.size >= this.#inboundConnectionQueueCap
+			|| (this.#inboundQueuedByAgent.get(message?.agentId) ?? 0) >= this.#inboundAgentQueueCap
+			|| this.#conversationsFull(message);
+	}
+
+	/** Conversation may use half of the room, for one agent and for all of them together; an operator's three quarters. */
+	#conversationsFull(message) {
+		if (message?.type !== 'conversation_event') return false;
+		const operator = message.payload?.operator === true;
+		const share = operator ? 0.75 : 0.5;
+		const places = MAX_WAITING_CONVERSATIONS_PER_AGENT * (operator ? 2 : 1);
+		if ((this.#waitingConversations.get(message.agentId) ?? 0) >= Math.min(places, Math.ceil(this.#inboundAgentQueueCap * share))) return true;
 		let waiting = 0;
 		for (const count of this.#waitingConversations.values()) waiting += count;
-		return waiting >= Math.ceil(this.#inboundConnectionQueueCap / 2);
+		return waiting >= Math.ceil(this.#inboundConnectionQueueCap * share);
 	}
 
 	#scheduleInboundDrain() {

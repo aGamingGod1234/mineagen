@@ -8,6 +8,7 @@ import { createActionResultReplayProof, createBridgeAuthenticationProof, createP
 import { goalSpecFingerprint } from '../src/goal-spec.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
 import { AgentRegistry } from '../src/agent-registry.mjs';
+import { waitUntil } from './helpers/wait-until.mjs';
 import { createDynamicCoordinator, FakeProvider, FakePlanner, NativeLifecycleClock, eventually, factToWireObservation } from './fixtures/dynamic-main-fixture.mjs';
 
 const SECRET = 's'.repeat(32);
@@ -2836,21 +2837,39 @@ test('messages that pile up leave room for everything else on the link', async (
 		handled.push(envelope.payload.sequence);
 		envelope.waitUntil(new Promise((resolve) => release.push(resolve)));
 	});
-	const say = (sequence) => fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence })))}\n`);
-	for (let sequence = 1; sequence <= 40; sequence++) say(sequence);
-	fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('observation', 'agent-a', 'look-while-busy', readyServerObservation(4)))}\n`);
-	await new Promise((resolve) => setImmediate(resolve));
+	const message = (sequence, operator = false) => `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence, operator })))}\n`;
+	const say = (sequence, operator) => fixture.socket.emit('data', message(sequence, operator));
+	const crowd = Array.from({ length: 40 }, (_, index) => message(index + 1)).join('');
+	fixture.socket.emit('data', `${crowd}${JSON.stringify(serverEnvelope('observation', 'agent-a', 'look-while-busy', readyServerObservation(4)))}\n`);
+	await waitUntil(() => fixture.observations.length > 0, 'the observation behind the crowd');
 	assert.equal(fixture.socket.destroyed, false);
 	assert.deepEqual(fixture.protocolErrors, []);
 	assert.deepEqual(handled, [1, 2, 3, 4, 5, 6, 7, 8], 'the first ones are kept, in order');
 	assert.deepEqual(fixture.observations.map((envelope) => envelope.messageId), ['look-while-busy']);
 	assert.deepEqual(fixture.rejections.map((rejection) => rejection.count), [1, 2, 4, 8, 16, 32]);
 	assert.equal(fixture.rejections[0].error.cause.code, 'CONVERSATION_BACKPRESSURE');
+	say(41, true);
+	await waitUntil(() => handled.length > 8, 'the operator behind the crowd');
+	assert.deepEqual(handled.slice(8), [41], 'an operator is heard while a crowd waits');
 	for (const resolve of release) resolve();
 	await new Promise((resolve) => setImmediate(resolve));
-	say(41);
-	await new Promise((resolve) => setImmediate(resolve));
-	assert.deepEqual(handled.slice(8), [41], 'there is room again once the waiting ones are handled');
+	say(42);
+	await waitUntil(() => handled.length > 9, 'the next message');
+	assert.deepEqual(handled.slice(9), [42], 'there is room again once the waiting ones are handled');
+});
+
+test('a burst of messages in one go all arrives when they are handled at once', async (t) => {
+	const fixture = await readyBridgeFixture(t);
+	const handled = [];
+	fixture.bridge.on('conversation_event', (envelope) => {
+		handled.push(envelope.payload.sequence);
+		envelope.waitUntil(Promise.resolve());
+	});
+	const sequences = Array.from({ length: 32 }, (_, index) => index + 1);
+	fixture.socket.emit('data', sequences.map((sequence) => `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence })))}\n`).join(''));
+	await waitUntil(() => handled.length >= 32, 'every message of the burst');
+	assert.deepEqual(handled, sequences);
+	assert.deepEqual(fixture.rejections, []);
 });
 
 test('a refused goal costs only itself, also when it is sent again after a reconnect', async (t) => {
