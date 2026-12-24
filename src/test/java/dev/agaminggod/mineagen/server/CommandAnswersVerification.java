@@ -106,7 +106,7 @@ public final class CommandAnswersVerification {
 					"There's no voice called that. Type /mineagen voice profiles to see them all.");
 			answers(busy, "status Rook", "Rook | Starting up.... Current task: Beat the game. Queued tasks: 1.",
 					"Rook is thinking. Its task: Beat the game. After that, 1 task is waiting.");
-			answers(busy, "stop Rook", "Paused Rook.", "Rook is paused.");
+			answers(busy, "stop Rook", "Paused Rook.", "Rook is paused. Type /mineagen resume Rook to let it go on.");
 			answers(paused, "status Rook", "Rook | Paused. Current task: Beat the game. Queued tasks: 1.",
 					"Rook is paused. Its task: Beat the game. After that, 1 task is waiting.");
 		} finally {
@@ -176,7 +176,7 @@ public final class CommandAnswersVerification {
 		says("Rook is inside this server's spawn protection, so it can't dig or build here. Send it further out, or set spawn-protection=0"
 				+ " in server.properties and restart the server.", CommandVoice.spawnProtected("Rook"));
 		says("Rook 2's list is full, with 16 tasks waiting. Let it finish one first.", CommandVoice.refusal("QUEUE_FULL", "Agent queue limit reached: 16", working));
-		says("Your world is full of agents already (8 is the most). Remove one to make room.", CommandVoice.refusal("AGENT_LIMIT_REACHED", "Agent limit reached: 8", null));
+		says("Your world is full of agents already (8 is the most). Type /mineagen remove and a name to make room.", CommandVoice.refusal("AGENT_LIMIT_REACHED", "Agent limit reached: 8", null));
 		says("That's too long. Keep it to 64 characters.", CommandVoice.refusal("VALUE_TOO_LONG", "name must not exceed 64 characters", null));
 		says("Your agents are still waking up. Try again in a few seconds.", CommandVoice.refusal("AUTOMATION_UNAVAILABLE",
 				dev.agaminggod.mineagen.control.AgentControlSnapshot.STATUS_CONNECTING, working));

@@ -37,7 +37,7 @@ public final class CommandVoice {
 			case "UNSUPPORTED_MODEL_PROFILE" -> message.contains("(provider profiles: 0)")
 					? "That AI isn't ready on the computer running this world. Press G to open the control center and sign in."
 					: "You can't use that AI and thinking level here. Press Tab to see the AIs, or pick one in the control center.";
-			case "AGENT_LIMIT_REACHED" -> "Your world is full of agents already" + limit(message, " (%s is the most)") + ". Remove one to make room.";
+			case "AGENT_LIMIT_REACHED" -> "Your world is full of agents already" + limit(message, " (%s is the most)") + ". Type /mineagen remove and a name to make room.";
 			case "AGENT_NAME_ALLOCATION_EXHAUSTED" -> "Mineagen couldn't find a free name for that agent. Give it a name of your own.";
 			case "INVALID_TRANSITION" -> cannotNow(message, who, name, typed);
 			case "NO_CURRENT_GOAL", "TERMINAL_GOAL" -> name + " doesn't have a task right now.";
@@ -140,6 +140,11 @@ public final class CommandVoice {
 
 	/** Minecraft announces the death, but nobody says that an agent without a task stays dead. */
 	static String waitsDead(Who who) { return who.name() + " stays dead until you bring it back. Type /mineagen respawn " + who.typed() + "."; }
+
+	/** Chat only: the control center has a button for this. */
+	static String howToGoOn(Who who) {
+		return who.state() == AgentLifecycleState.PAUSED ? " Type /mineagen resume " + who.typed() + " to let it go on." : "";
+	}
 
 	static String transition(String operation, Who who, boolean changed, int waiting) {
 		String name = who.name();
