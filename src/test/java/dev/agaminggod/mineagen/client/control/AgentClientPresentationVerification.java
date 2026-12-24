@@ -115,12 +115,15 @@ public final class AgentClientPresentationVerification {
 	/** The Runs on rail in every boat state, and on a client that does not host the world; every key it shows is translated. */
 	private static int verifyFirstHint() {
 		assertEquals("Mineagen: press G to bring an AI player into this world.",
-				FirstHint.text(false, true, true, "G"), "a world without agents names the key");
-		String noCheats = FirstHint.text(false, false, true, "G");
+				FirstHint.text(false, true, true, false, "G"), "a world without agents names the key");
+		String noCheats = FirstHint.text(false, false, true, false, "G");
 		assertTrue(noCheats.contains("Allow Cheats") && noCheats.contains("press G"), "a host without cheats is told where the switch is");
-		assertEquals("", FirstHint.text(false, false, false, "G"), "a guest who may only look is told nothing");
-		assertEquals("", FirstHint.text(true, true, true, "G"), "a world with agents needs no hint");
-		return 4;
+		assertEquals("", FirstHint.text(false, false, false, false, "G"), "a guest who may only look is told nothing");
+		assertEquals("", FirstHint.text(true, true, true, false, "G"), "a world with agents needs no hint");
+		String hardcore = FirstHint.text(false, false, true, true, "G");
+		assertTrue(hardcore.contains("hardcore") != hardcore.contains("Allow Cheats"),
+				"a hardcore world is never sent to a switch that Minecraft has greyed out there");
+		return 5;
 	}
 
 	private static int verifyBoatRail() {

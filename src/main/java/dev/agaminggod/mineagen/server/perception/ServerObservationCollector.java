@@ -19,6 +19,8 @@ import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuCapabilityRegistry;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuInspection;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuStackIdentity;
+import dev.agaminggod.mineagen.world.LevelReads;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import dev.agaminggod.mineagen.world.WorldMutationRevisionAccess;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -41,8 +43,6 @@ import net.minecraft.core.component.DataComponentMap;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.BlockGetter;
-import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
@@ -57,8 +57,6 @@ import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
-import net.minecraft.world.level.chunk.LevelChunk;
-import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.HitResult;
@@ -443,7 +441,7 @@ public final class ServerObservationCollector {
 			}
 			case "block" -> {
 				BlockPos position = new BlockPos(query.get("x").getAsInt(), query.get("y").getAsInt(), query.get("z").getAsInt());
-				if (!agent.level().hasChunkAt(position) || !ObservationVisibility.canSeeBlock(agent.level(), agent, position)) {
+				if (!ReadyChunks.ready(agent.level(), position) || !ObservationVisibility.canSeeBlock(agent.level(), agent, position)) {
 					throw new AgentDomainException("TARGET_NOT_VISIBLE", "Block must be in the current visible, loaded view");
 				}
 				if (!agent.isWithinBlockInteractionRange(position, 0.0D)) {
@@ -490,7 +488,7 @@ public final class ServerObservationCollector {
 				ObservationVisibility.Frame visibility = ObservationVisibility.frame(agent.level(), agent);
 				JsonArray visible = nearbyTransactionTargets(
 						rawSpatialObservation(agent.level(), agent, agent.blockPosition()).containers(), agent.level()::getBlockState,
-						target -> agent.level().hasChunkAt(target) && visibility.canSeeBlock(target), agent.position(),
+						target -> ReadyChunks.ready(agent.level(), target) && visibility.canSeeBlock(target), agent.position(),
 						target -> agent.isWithinBlockInteractionRange(target, 0.0D), Integer.MAX_VALUE);
 				result = ObservationPage.collect(visible.size(), offset, limit, index -> visible.get(index).getAsJsonObject(),
 						"current_visible_menu_blocks_in_13_by_7_by_13_cube");
@@ -731,7 +729,7 @@ public final class ServerObservationCollector {
 		}
 		if (sighted != null) value.add("sighted", sighted);
 		value.add("nearbyContainers", nearbyTransactionTargets(raw.containers(), level::getBlockState,
-				target -> level.hasChunkAt(target) && visibility.canSeeBlock(target), agent.position(),
+				target -> ReadyChunks.ready(level, target) && visibility.canSeeBlock(target), agent.position(),
 				target -> agent.isWithinBlockInteractionRange(target, 0.0D)));
 		return value;
 	}
@@ -741,7 +739,10 @@ public final class ServerObservationCollector {
 				position, worldMutationRevision(level, position, BLOCK_RADIUS));
 		RawSpatialObservation.Key previous = spatialKeys.put(agentId, key);
 		if (previous != null && !previous.equals(key)) spatialCache.invalidate(previous);
-		return spatialCache.getOrCompute(key, level.getGameTime(), () -> rawSpatialObservation(level, agent, position));
+		RawSpatialObservation raw = spatialCache.getOrCompute(key, level.getGameTime(), () -> rawSpatialObservation(level, agent, position));
+		// Freshly made ground records a change, but ground that only regains its place in memory does not: a scan that missed it is not kept.
+		if (raw.pending()) spatialCache.invalidate(key);
+		return raw;
 	}
 
 	private static LandmarkSampleKey landmarkKey(AgentId agentId, ServerLevel level, ServerPlayer agent, BlockPos position) {
@@ -770,7 +771,7 @@ public final class ServerObservationCollector {
 	}
 
 	private SightSample sightSample(ServerLevel level, ServerPlayer agent, BlockPos position, LandmarkSampleKey landmarkKey) {
-		return landmarkCache.getOrCompute(
+		SightSample sample = landmarkCache.getOrCompute(
 			landmarkKey,
 			level.getGameTime(),
 			() -> {
@@ -780,6 +781,8 @@ public final class ServerObservationCollector {
 				return rays;
 			}
 		);
+		if (sample.pending()) landmarkCache.invalidate(landmarkKey);
+		return sample;
 	}
 
 	static RawSpatialObservation.Key spatialKey(AgentId agentId, String dimension, BlockPos position, long revision) {
@@ -861,7 +864,7 @@ public final class ServerObservationCollector {
 
 	static JsonObject crosshair(ServerPlayer agent) {
 		double reach = Math.max(agent.blockInteractionRange(), agent.entityInteractionRange());
-		HitResult block = agent.pick(reach, 0.0F, false);
+		HitResult block = agent.pick(readyReach(agent, reach), 0.0F, false);
 		Vec3 eye = agent.getEyePosition();
 		Vec3 view = agent.getViewVector(0.0F).scale(reach);
 		double distanceSquared = block.getType() == HitResult.Type.MISS ? reach * reach : eye.distanceToSqr(block.getLocation());
@@ -880,6 +883,15 @@ public final class ServerObservationCollector {
 			return result;
 		}
 		return rayTarget(block, position -> BuiltInRegistries.BLOCK.getKey(agent.level().getBlockState(position).getBlock()).toString());
+	}
+
+	/** How far along the crosshair every block can be read now: {@code reach}, or short of ground still being made. */
+	private static double readyReach(ServerPlayer agent, double reach) {
+		// The same eye and view as Entity.pick at partial tick 0.
+		Vec3 eye = agent.getEyePosition(0.0F), view = agent.getViewVector(0.0F);
+		double ready = reach;
+		while (ready > 0.0D && !ObservationVisibility.hasLoadedSightPath(agent.level(), eye, eye.add(view.scale(ready)))) ready -= 0.25D;
+		return Math.max(0.0D, ready);
 	}
 
 	private static JsonObject menuIdentity(ServerPlayer agent) {
@@ -1276,12 +1288,24 @@ public final class ServerObservationCollector {
 		ArrayList<BlockObservationOrdering.Candidate> candidates = new ArrayList<>();
 		ArrayList<RawSpatialObservation.ContainerCandidate> containers = new ArrayList<>();
 		BlockPos.MutableBlockPos position = new BlockPos.MutableBlockPos();
+		LevelReads reads = new LevelReads(level);
+		// The box touches at most two chunks each way: asked once per chunk, not once per cell.
+		int westChunk = center.getX() - BLOCK_RADIUS >> 4, northChunk = center.getZ() - BLOCK_RADIUS >> 4;
+		boolean[] ready = new boolean[4];
+		boolean pending = false;
+		for (int index = 0; index < 4; index++) {
+			int chunkX = westChunk + (index >> 1), chunkZ = northChunk + (index & 1);
+			if (chunkX > center.getX() + BLOCK_RADIUS >> 4 || chunkZ > center.getZ() + BLOCK_RADIUS >> 4) continue;
+			position.set(chunkX << 4, center.getY(), chunkZ << 4);
+			ready[index] = ReadyChunks.ready(level, position);
+			if (!ready[index]) pending |= ReadyChunks.pending(level, position);
+		}
 		for (int y = -BLOCK_VERTICAL_RADIUS; y <= BLOCK_VERTICAL_RADIUS; y++) {
 			for (int x = -BLOCK_RADIUS; x <= BLOCK_RADIUS; x++) {
 				for (int z = -BLOCK_RADIUS; z <= BLOCK_RADIUS; z++) {
 					position.set(center.getX() + x, center.getY() + y, center.getZ() + z);
-					if (!level.hasChunkAt(position)) continue;
-					BlockState state = level.getBlockState(position);
+					if (!ready[((position.getX() >> 4) - westChunk << 1) + (position.getZ() >> 4) - northChunk]) continue;
+					BlockState state = reads.getBlockState(position);
 					if (state.isAir()) continue;
 					String blockId = blockId(state.getBlock());
 					candidates.add(new BlockObservationOrdering.Candidate(
@@ -1304,7 +1328,7 @@ public final class ServerObservationCollector {
 				.thenComparingInt(RawSpatialObservation.ContainerCandidate::y)
 				.thenComparingInt(RawSpatialObservation.ContainerCandidate::x)
 				.thenComparingInt(RawSpatialObservation.ContainerCandidate::z));
-		return new RawSpatialObservation(blocks, List.copyOf(containers));
+		return new RawSpatialObservation(blocks, List.copyOf(containers), pending);
 	}
 
 	private static JsonArray blocks(
@@ -1327,7 +1351,7 @@ public final class ServerObservationCollector {
 				MAX_BLOCK_VISIBILITY_CHECKS_PER_TYPE,
 				selectable -> {
 					BlockPos target = center.offset(selectable.x(), selectable.y(), selectable.z());
-					if (!level.hasChunkAt(target)) return false;
+					if (!ReadyChunks.ready(level, target)) return false;
 					BlockObservationOrdering.Candidate current = refreshCurrentBlockCandidate(
 							selectable, center, level::getBlockState);
 					if (current == null) return false;
@@ -1447,9 +1471,10 @@ public final class ServerObservationCollector {
 	}
 
 	/** Sight-ray surfaces (landmarks) plus each hit block and the open cell in front, cached per quantized view. */
-	record SightSample(List<VisibleSurfaceCandidate> surfaces, List<BlockPos> hits, List<BlockPos> openings) {
+	/** {@code pending}: a line stopped at ground still being made, so this sample is only good for one look. */
+	record SightSample(List<VisibleSurfaceCandidate> surfaces, List<BlockPos> hits, List<BlockPos> openings, boolean pending) {
 		SightSample(List<VisibleSurfaceCandidate> surfaces) {
-			this(surfaces, List.of(), List.of());
+			this(surfaces, List.of(), List.of(), false);
 		}
 	}
 
@@ -1505,7 +1530,7 @@ public final class ServerObservationCollector {
 		Sighted computed = sightedNow(agentId, level, agent, center, visibility, raw, rays, FarSight.Request.passive());
 		PerceptionTiming.record("sighted", started);
 		synchronized (sightedSamples) {
-			sightedSamples.put(agentId, new SightedMemo(dimension, gameTime, computed.sample(), pose, computed.far().complete()));
+			sightedSamples.put(agentId, new SightedMemo(dimension, gameTime, computed.sample(), pose, computed.far().complete() && !rays.pending() && !raw.pending()));
 		}
 		return computed.sample();
 	}
@@ -1526,7 +1551,7 @@ public final class ServerObservationCollector {
 			if (SightedFeatures.oreFamily(candidate.blockId()) == null) continue;
 			if (visibilityChecks++ == SightedFeatures.MAX_VEIN_SEEDS * 2) break;
 			BlockPos position = center.offset(candidate.x(), candidate.y(), candidate.z());
-			if (level.hasChunkAt(position) && visibility.canSeeBlock(position)) seenLocalOre.add(position);
+			if (ReadyChunks.ready(level, position) && visibility.canSeeBlock(position)) seenLocalOre.add(position);
 		}
 		FarSight.Result far = farSight(agentId, level, agent, request);
 		seenLocalOre.addAll(far.seenOre());
@@ -1579,9 +1604,7 @@ public final class ServerObservationCollector {
 		java.util.LinkedHashSet<BlockPos> hits = new java.util.LinkedHashSet<>();
 		java.util.LinkedHashSet<BlockPos> openings = new java.util.LinkedHashSet<>();
 		Long2ObjectOpenHashMap<Boolean> loadedChunks = new Long2ObjectOpenHashMap<>();
-		Long2ObjectOpenHashMap<LevelChunk> sightChunks = new Long2ObjectOpenHashMap<>();
-		Long2ObjectOpenHashMap<Boolean> nonAirSightSections = new Long2ObjectOpenHashMap<>();
-		SightSectionMemo lastSection = new SightSectionMemo();
+		LevelReads reads = new LevelReads(level);
 		Vec3 eye = agent.getEyePosition();
 		for (int pitchOffset : SIGHT_PITCH_OFFSETS) {
 			float pitch = net.minecraft.util.Mth.clamp(agent.getXRot() + pitchOffset, -90.0F, 90.0F);
@@ -1598,9 +1621,7 @@ public final class ServerObservationCollector {
 					ClipContext.Fluid.ANY,
 					agent
 				);
-				if (!rayContainsNonAir(eye, endpoint, clip,
-						position -> hasNonAirSightState(level, position, loadedChunks, sightChunks, nonAirSightSections, lastSection))) continue;
-				BlockHitResult hit = level.clip(clip);
+				BlockHitResult hit = reads.clip(clip);
 				if (hit.getType() != HitResult.Type.BLOCK) continue;
 				BlockPos position = hit.getBlockPos();
 				if (!hasLoadedChunk(level, position, loadedChunks)) continue;
@@ -1630,76 +1651,13 @@ public final class ServerObservationCollector {
 				.thenComparingInt(VisibleSurfaceCandidate::y)
 				.thenComparingInt(VisibleSurfaceCandidate::x)
 				.thenComparingInt(VisibleSurfaceCandidate::z));
-		return new SightSample(List.copyOf(ordered), List.copyOf(hits), List.copyOf(openings));
-	}
-
-	static boolean rayContainsNonAir(
-			Vec3 start,
-			Vec3 end,
-			ClipContext clip,
-			Predicate<BlockPos> nonAirAt
-	) {
-		return BlockGetter.traverseBlocks(start, end, clip,
-				(context, position) -> nonAirAt.test(position) ? Boolean.TRUE : null,
-				context -> false);
-	}
-
-	/** The section the previous sight cell resolved to; its maps are write-once within one sightRays call, so a repeat lookup is the same. */
-	private static final class SightSectionMemo {
-		private boolean valid;
-		private int chunkX;
-		private int sectionY;
-		private int chunkZ;
-		private LevelChunk chunk;
-		private int sectionIndex;
-		private boolean nonAir;
-	}
-
-	private static boolean hasNonAirSightState(
-			ServerLevel level,
-			BlockPos position,
-			Long2ObjectOpenHashMap<Boolean> loadedChunks,
-			Long2ObjectOpenHashMap<LevelChunk> sightChunks,
-			Long2ObjectOpenHashMap<Boolean> nonAirSightSections,
-			SightSectionMemo last
-	) {
-		if (level.getChunkSource() == null) return !level.getBlockState(position).isAir();
-		int chunkX = position.getX() >> 4;
-		int chunkZ = position.getZ() >> 4;
-		int sectionY = position.getY() >> 4;
-		if (!last.valid || last.chunkX != chunkX || last.sectionY != sectionY || last.chunkZ != chunkZ) {
-			if (!hasLoadedChunk(level, position, loadedChunks)) return true;
-			long chunkKey = ChunkPos.pack(chunkX, chunkZ);
-			LevelChunk chunk = sightChunks.get(chunkKey);
-			if (chunk == null) {
-				// A chunk not yet present is asked again on the next cell.
-				chunk = level.getChunkSource().getChunkNow(chunkX, chunkZ);
-				if (chunk == null) return true;
-				sightChunks.put(chunkKey, chunk);
-			}
-			int sectionIndex = level.getSectionIndexFromSectionY(sectionY);
-			LevelChunkSection[] sections = chunk.getSections();
-			boolean nonAir = false;
-			if (sectionIndex >= 0 && sectionIndex < sections.length) {
-				long sectionKey = BlockPos.asLong(chunkX, sectionY, chunkZ);
-				Boolean cachedNonAir = nonAirSightSections.get(sectionKey);
-				if (cachedNonAir == null) {
-					cachedNonAir = !sections[sectionIndex].hasOnlyAir();
-					nonAirSightSections.put(sectionKey, cachedNonAir);
-				}
-				nonAir = cachedNonAir;
-			}
-			last.valid = true;
-			last.chunkX = chunkX;
-			last.sectionY = sectionY;
-			last.chunkZ = chunkZ;
-			last.chunk = chunk;
-			last.sectionIndex = sectionIndex;
-			last.nonAir = nonAir;
+		boolean pending = false;
+		for (Long2ObjectOpenHashMap.Entry<Boolean> chunk : loadedChunks.long2ObjectEntrySet()) {
+			// The key holds chunk x above chunk z, as hasLoadedChunk packs it.
+			int chunkX = (int) (chunk.getLongKey() >> 32), chunkZ = (int) chunk.getLongKey();
+			if (!chunk.getValue() && ReadyChunks.pending(level, new BlockPos(chunkX << 4, center.getY(), chunkZ << 4))) pending = true;
 		}
-		if (!last.nonAir) return false;
-		return !last.chunk.getSections()[last.sectionIndex].getBlockState(
-				position.getX() & 15, position.getY() & 15, position.getZ() & 15).isAir();
+		return new SightSample(List.copyOf(ordered), List.copyOf(hits), List.copyOf(openings), pending);
 	}
 
 	static boolean withinLocalBlockScan(BlockPos center, BlockPos position) {
@@ -1768,7 +1726,7 @@ public final class ServerObservationCollector {
 				^ ((long) (position.getZ() >> 4) & 0xffffffffL);
 		Boolean loaded = loadedChunks.get(chunkKey);
 		if (loaded == null) {
-			loaded = level.hasChunkAt(position);
+			loaded = ReadyChunks.ready(level, position);
 			loadedChunks.put(chunkKey, loaded);
 		}
 		return loaded;

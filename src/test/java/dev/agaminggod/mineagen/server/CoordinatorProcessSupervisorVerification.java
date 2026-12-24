@@ -79,6 +79,7 @@ public final class CoordinatorProcessSupervisorVerification {
 		budgetAssertions += verifyChangedRuntimeRetriesSpentBudget();
 		try {
 			verifySettingsMistakeWaitsForTheOwner();
+			verifyBrokenSettingsFileKeepsTheRunningAi();
 			verifySettingsFileIsReadInTheOwnersWords();
 		} catch (IOException failure) {
 			throw new java.io.UncheckedIOException(failure);
@@ -1783,6 +1784,36 @@ public final class CoordinatorProcessSupervisorVerification {
 		assertEquals(null, CoordinatorProcessSupervisor.settingsMistakeIn(log), "another failure is no settings mistake");
 		Files.writeString(log, "x".repeat(40_000) + "\n[dynamic-coordinator] COORDINATOR_SETTINGS_INVALID: at the end phase=startup\n");
 		assertEquals("at the end", CoordinatorProcessSupervisor.settingsMistakeIn(log), "the end of a long log is enough");
+	}
+
+	/** A file caught half saved must not stop agents that play: the AI that runs goes on, and a correct file restarts it. */
+	private static void verifyBrokenSettingsFileKeepsTheRunningAi() {
+		FakeClock clock = new FakeClock();
+		MutableDependencies dependencies = MutableDependencies.ready();
+		FakeLauncher launcher = new FakeLauncher();
+		CoordinatorProcessSupervisor supervisor = new CoordinatorProcessSupervisor(
+				Path.of("build", "supervisor-half-saved"), Map.of(), clock, dependencies, launcher,
+				new SequentialLaunchIds(481), Runnable::run, runtimeRoot -> 0, task -> { }, new FakeGenerationController()
+		);
+		clock.advance(STARTUP_GRACE_MS);
+		supervisor.tick(false, null, 0L);
+		CoordinatorProcessSupervisor.DependencyResolution good = dependencies.result;
+		dependencies.fingerprint = "half-saved";
+		dependencies.result = CoordinatorProcessSupervisor.DependencyResolution.blocked(
+				CoordinatorProcessSupervisor.SETTINGS_INVALID, "the file is not valid JSON at line 3 column 1");
+		supervisor.publishDependencyFingerprintChange();
+		supervisor.tick(false, null, 0L, false);
+		assertEquals(1, launcher.launches.size(), "a broken file starts nothing");
+		assertEquals(0, launcher.latest().terminations, "and the running AI is left alone");
+		assertEquals(null, supervisor.failureCode(), "the agents still have their AI, so nothing is reported as down");
+		dependencies.fingerprint = "corrected";
+		dependencies.result = good;
+		supervisor.publishDependencyFingerprintChange();
+		supervisor.tick(false, null, 0L, false);
+		supervisor.tick(false, null, 0L, false);
+		assertEquals(1, launcher.children.getFirst().terminations, "a correct file ends the old AI");
+		assertEquals(2, launcher.launches.size(), "and starts it with the new settings");
+		supervisor.close();
 	}
 
 	private static void verifySettingsFileIsReadInTheOwnersWords() throws IOException {

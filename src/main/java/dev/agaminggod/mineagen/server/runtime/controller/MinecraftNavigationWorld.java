@@ -4,6 +4,7 @@ import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import dev.agaminggod.mineagen.client.navigation.TraversalType;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -107,6 +108,46 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 	private static final long FULL_BLOCK_BIT = 16L;
 	private long frame;
 	private final Long2LongOpenHashMap cells = new Long2LongOpenHashMap();
+	private Near near;
+
+	/**
+	 * The answers of {@code states} and {@code cells} for a 16x8x16 window, one slot a cell: a search asks the same
+	 * neighbours again and again. A slot holds the last cell that fell on it and is only ever a copy of the maps.
+	 */
+	private static final class Near {
+		private static final int SLOTS = 16 * 8 * 16;
+		/** A view asked for only a few cells never needs one. */
+		private static final int WORTH_IT = 96;
+		private static final Object UNKNOWN = new Object();
+		private final long[] stateKeys = new long[SLOTS];
+		// Null: nothing here.
+		private final Object[] states = new Object[SLOTS];
+		private final long[] cellKeys = new long[SLOTS];
+		// 0: nothing here; otherwise the packed cell plus one.
+		private final long[] cells = new long[SLOTS];
+
+		private static int slot(int x, int y, int z) {
+			return (y & 7) << 8 | (z & 15) << 4 | x & 15;
+		}
+
+		private void putState(int slot, long key, BlockState state) {
+			stateKeys[slot] = key;
+			states[slot] = state == null ? UNKNOWN : state;
+		}
+
+		private void putCell(int slot, long key, long packed) {
+			cellKeys[slot] = key;
+			cells[slot] = packed + 1L;
+		}
+
+		private void forgetStates() {
+			java.util.Arrays.fill(states, null);
+		}
+
+		private void forgetCells() {
+			java.util.Arrays.fill(cells, 0L);
+		}
+	}
 	private final BlockPos.MutableBlockPos cellCursor = new BlockPos.MutableBlockPos();
 	private final BlockPos.MutableBlockPos waterCursor = new BlockPos.MutableBlockPos();
 	private boolean unknownRead;
@@ -154,6 +195,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		if (!opensDoors) {
 			opensDoors = true;
 			cells.clear();
+			if (near != null) near.forgetCells();
 		}
 		return this;
 	}
@@ -1014,6 +1056,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		knownUntil = Long.MAX_VALUE;
 		refreshCached = true;
 		frame++;
+		if (near != null) near.forgetStates();
 		refreshed.clear();
 		sweptJumpsFast.clear();
 		if (sweptJumpsOverflow != null) sweptJumpsOverflow.clear();
@@ -1041,7 +1084,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		BlockPos at = new BlockPos(x, y, z);
 		BlockState walked = walkedGround.get(at);
 		if (walked == null) return known;
-		if (!(level instanceof ServerLevel server) || !server.hasChunk(x >> 4, z >> 4)) return null;
+		if (!(level instanceof ServerLevel server) || !ReadyChunks.ready(server, x >> 4, z >> 4)) return null;
 		if (level.getBlockState(at) == walked) return walked;
 		// Only discard a changed memory. A new block or gap is usable once the body sees it.
 		return reader.seesNow(x, y, z) ? reader.known(x, y, z) : null;
@@ -1095,19 +1138,30 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 
 	private BlockState stateAt(int x, int y, int z) {
 		long key = BlockPos.asLong(x, y, z);
+		int slot = Near.slot(x, y, z);
+		if (near != null && near.stateKeys[slot] == key) {
+			Object held = near.states[slot];
+			if (held != null) return held == Near.UNKNOWN ? null : (BlockState) held;
+		}
 		// One probe for a cell held with a state; only a held unknown (null) needs the containsKey.
 		BlockState cached = states.get(key);
 		boolean retained = cached != null || states.containsKey(key);
-		if (retained && (!refreshCached || refreshed.contains(key))) return cached;
+		if (retained && (!refreshCached || refreshed.contains(key))) {
+			if (near != null) near.putState(slot, key, cached);
+			return cached;
+		}
 		BlockState state = acquiredState(seen, x, y, z);
 		if (retained && state != cached) {
 			cells.remove(key);
+			if (near != null && near.cellKeys[slot] == key) near.cells[slot] = 0L;
 			shapeDependencies.remove(key);
 			sweptJumpsFast.clear();
 			if (sweptJumpsOverflow != null) sweptJumpsOverflow.clear();
 		}
 		if (refreshCached) refreshed.add(key);
 		states.put(key, state);
+		if (near != null) near.putState(slot, key, state);
+		else if (states.size() >= Near.WORTH_IT) near = new Near();
 		if (state == null) unknownRead = true;
 		else {
 			long until = seen.rememberedUntil(x, y, z);
@@ -1210,6 +1264,21 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 
 	private long packedCellAt(int x, int y, int z) {
 		long key = BlockPos.asLong(x, y, z);
+		int slot = Near.slot(x, y, z);
+		Near held = near;
+		if (held != null && held.cellKeys[slot] == key) {
+			long packed = held.cells[slot] - 1L;
+			if (packed >= 0L && packed >>> 5 == frame) {
+				cacheHits++;
+				return packed;
+			}
+		}
+		long packed = packedCellAt(key, x, y, z);
+		if (near != null) near.putCell(slot, key, packed);
+		return packed;
+	}
+
+	private long packedCellAt(long key, int x, int y, int z) {
 		long packed = cells.get(key);
 		if (packed != -1L) {
 			long cachedFrame = packed >>> 5;

@@ -65,6 +65,7 @@ public final class AgentControlScreen extends Screen {
 	private String keyDraft = "";
 	private ConsoleEditBox keyInput;
 	private static final int PROVIDER_KEY_ROW_HEIGHT = 44;
+	private static final int KEY_BUTTON_GAP = 8;
 	private static final int TITLE_BLOCK = 44;
 	private static final int FORM_GAP = 10;
 	private static final int LABEL_HEIGHT = 12;
@@ -82,10 +83,8 @@ public final class AgentControlScreen extends Screen {
 	private static final String NO_AI = "To play, an agent needs Codex or Claude Code on the computer running this world. "
 			+ "Get one at openai.com/codex or claude.com/claude-code, then press Rescan.";
 	private static final String LOOK_ONLY = "You can only look. Ask whoever runs this world to make you an operator.";
-	private static final String NO_CHEATS = "Cheats are off, so you can only look. " + dev.agaminggod.mineagen.client.compat.McClientCompat.ALLOW_CHEATS;
 	private static final String CHECKING = "Looking for Codex and Claude Code...";
-	private static final String SIGN_IN_FIRST = "No AI is signed in yet. Press Back, then Runs on this PC at the top right, and sign in there. "
-			+ "Or add an API key under Sign-in & keys.";
+	private static final String SIGN_IN_FIRST = "No AI is signed in yet. Press Sign-in & keys below, then sign in there or add an API key.";
 	private static final String SIGN_IN_THERE = "No AI is signed in yet. Sign in to Codex or Claude Code on the computer running this world, then press Rescan.";
 	private static final String KEYS_NOTE = "How your agents' AI signs in, on the computer running this world.";
 	private static final String KEY_BILLING_NOTE = "With an API key you pay for what it uses. Without one, it uses the plan you're signed in to.";
@@ -1894,6 +1893,15 @@ public final class AgentControlScreen extends Screen {
 			action.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(keyStatusLine(row) + ". " + (localKeys
 					? "If the computer already has a key set for all programs, that one is used first."
 					: AgentControlClient.LOCAL_KEY_ONLY_REASON + " On a dedicated server, use the tool's own login or environment variables there."))));
+			if (offersSignIn(row, localKeys, serverCanControl())) {
+				int signInWidth = signInWidth(width, ConsoleButton.fittedWidth(font, "Sign in", false));
+				String name = tr("screen.mineagen.provider." + id);
+				ConsoleButton signIn = consoleButton(Component.literal("Sign in"), x + width - 104 - KEY_BUTTON_GAP - signInWidth, y + 9, signInWidth, 22,
+						false, () -> boatRailAction("sign_in:" + id, tr("screen.mineagen.boat.opening", name)));
+				signIn.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
+						"Opens your browser to sign in to " + name + ". It uses the plan you already have.")));
+				addRenderableWidget(signIn);
+			}
 			addRenderableWidget(action);
 			if (editing) {
 				keyInput = new ConsoleEditBox(font, x + 8, y + 42, width - 90, 22,
@@ -1915,6 +1923,16 @@ public final class AgentControlScreen extends Screen {
 			y += PROVIDER_KEY_ROW_HEIGHT + (editing ? 30 : 0);
 		}
 		addBackFooter();
+	}
+
+	/** The browser opens on the computer running the world, so only its own player, and only when allowed to change things, gets the button. */
+	static boolean offersSignIn(dev.agaminggod.mineagen.control.AgentControlProvider row, boolean host, boolean allowed) {
+		return host && allowed && List.of("codex", "claude").contains(row.id()) && BoatPanelPresentation.modelRow(row.id(), row).signIn();
+	}
+
+	/** On a narrow page the button is only as wide as its word, so the row's own text keeps its room. */
+	static int signInWidth(int pageWidth, int fitted) {
+		return pageWidth < 360 ? fitted : Math.max(70, fitted);
 	}
 
 	private void clearKeyDraft() {
@@ -1948,7 +1966,7 @@ public final class AgentControlScreen extends Screen {
 	static String keyStatusLine(dev.agaminggod.mineagen.control.AgentControlProvider row) {
 		if (Boolean.FALSE.equals(row.installed())) return "Not installed. A key alone isn't enough, so install it first";
 		if (Boolean.FALSE.equals(row.signedIn()) && !row.apiKeySaved()) return AgentControlClient.canSaveProviderApiKey()
-				? "Not signed in. Add an API key, or sign in under Runs on this PC"
+				? "Not signed in"
 				: "Not signed in. That's done on the computer running this world";
 		String signIn = providerSignIn(row);
 		return providerStatus(row) + (signIn.isBlank() ? "" : "  ·  " + signIn);
@@ -2028,10 +2046,12 @@ public final class AgentControlScreen extends Screen {
 			ConsoleDraw.hairline(graphics, x, x + width, y + rowHeight, ConsoleTheme.HAIRLINE);
 			renderProviderMark(graphics, row.id(), row.label(), x + 8, y + 10, 20);
 			String title = row.label() + (row.version() == null ? "" : "  v" + row.version());
-			graphics.text(font, ConsoleText.component(fit(title, width - 150)), x + 36, y + 9, TEXT, true);
+			int signInRoom = offersSignIn(row, AgentControlClient.canSaveProviderApiKey(), serverCanControl())
+					? KEY_BUTTON_GAP + signInWidth(width, ConsoleButton.fittedWidth(font, "Sign in", false)) : 0;
+			graphics.text(font, ConsoleText.component(fit(title, width - 150 - signInRoom)), x + 36, y + 9, TEXT, true);
 			ConsoleDraw.surface(graphics, x + 36, y + 24, 4, 4, providerStatusColor(row));
 			// The button's tooltip carries the full sentence.
-			ConsoleText.text(graphics, font, fitLabel(keyStatusLine(row), width - 43 - 112), x + 43, y + 22, MUTED);
+			ConsoleText.text(graphics, font, fitLabel(keyStatusLine(row), width - 43 - 112 - signInRoom), x + 43, y + 22, MUTED);
 			y += PROVIDER_KEY_ROW_HEIGHT + (editing ? 30 : 0);
 		}
 		// Off the host machine a key cannot be saved, so that reason replaces the billing note.
@@ -2492,7 +2512,8 @@ public final class AgentControlScreen extends Screen {
 
 	/** The host of a world without cheats is an operator nowhere, so that word would send them nowhere. */
 	private static String lookOnly() {
-		return AgentControlClient.canSaveProviderApiKey() ? NO_CHEATS : LOOK_ONLY;
+		return AgentControlClient.canSaveProviderApiKey() ? "Cheats are off, so you can only look. "
+				+ dev.agaminggod.mineagen.client.compat.McClientCompat.allowCheats(AgentControlClient.hardcoreWorld()) : LOOK_ONLY;
 	}
 
 	/** Why no AI can be picked, and the way to one. {@code host}: this player's own computer runs the world. */

@@ -169,3 +169,28 @@ test('allowance bought long before the reset is noticed within ten minutes, or a
 		} finally { await game.stop(); }
 	}
 });
+
+test('messages sent while the allowance is out each get one try, and each is read once when the AI answers', async () => {
+	let bought = false;
+	const read = [];
+	const game = await play({ allowance: weekly(5), answer: (turn, request) => {
+		if (!bought) return refused('usageLimitExceeded');
+		read.push(...(JSON.parse(request.input.split('\n')[1]).conversation?.entries ?? []).map(({ sequence }) => sequence));
+		return null;
+	} });
+	const say = async (sequence) => {
+		game.run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: { sequence, kind: 'player_message', sourceId: 'player-a', sourceName: 'Alex', operator: true,
+			recipientId: 'agent-a', scope: 'direct', text: `Message ${sequence}`, goalRevision: 1, observedAtEpochMs: 1_787_184_000_000 + sequence } });
+		await eventually(() => game.turns() === sequence + 1); // The first turn, then one try for each message.
+		await game.pass(1_000);
+	};
+	try {
+		for (let sequence = 1; sequence <= 4; sequence += 1) await say(sequence);
+		assert.equal(game.turns(), 5);
+		bought = true;
+		await say(5);
+		await eventually(() => read.length >= 5);
+		await game.pass(MINUTE);
+		assert.deepEqual(read, [1, 2, 3, 4, 5]);
+	} finally { await game.stop(); }
+});

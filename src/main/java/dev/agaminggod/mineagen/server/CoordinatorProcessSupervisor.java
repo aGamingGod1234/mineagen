@@ -74,6 +74,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	/** Read from the settings file by the maintenance worker, never by the game's own thread. */
 	private volatile int agentLimit = AgentConstants.DEFAULT_AGENT_LIMIT;
 	private boolean settingsRefused;
+	private String settingsMistakeTold;
 	private final CoordinatorLaunchPolicy.RestartBudget restartBudget = new CoordinatorLaunchPolicy.RestartBudget();
 	private final ConcurrentLinkedQueue<MaintenanceResult> maintenanceResults = new ConcurrentLinkedQueue<>();
 	private final AtomicLong dependencyWakeGeneration = new AtomicLong();
@@ -913,6 +914,16 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			boolean fingerprintChanged
 	) {
 		nextDependencyCheckEpochMs = now + DEPENDENCY_RECHECK_MS;
+		if (child != null && runtime != null && SETTINGS_INVALID.equals(resolution.failureCode())) {
+			// Often a file caught half saved. The running AI has the settings from before; a correct file restarts it as any change does.
+			if (!Objects.equals(settingsMistakeTold, resolution.failureMessage())) {
+				LOGGER.warn("Mineagen's settings file has a mistake: {}. The agents go on with the settings from before; correct {} and save it.",
+						resolution.failureMessage(), runtime.config());
+			}
+			settingsMistakeTold = resolution.failureMessage();
+			return false;
+		}
+		settingsMistakeTold = null;
 		PreparedRuntime previous = runtime;
 		runtime = resolution.runtime();
 		boolean launchMaterialChanged = previous != null && runtime != null && (

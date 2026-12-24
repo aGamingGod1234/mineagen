@@ -379,11 +379,13 @@ public final class ThreatPerception {
 
 	/**
 	 * "clear" when the eye has a line to the threat's middle, box top or eye past every collision shape (what stops an
-	 * arrow); otherwise the id of the first block on the line to its middle.
+	 * arrow); otherwise the id of the first block on the line to its middle, or null when that line runs into ground still being made.
 	 */
 	static String shotLine(ServerPlayer agent, Entity entity) {
 		Vec3 eye = agent.getEyePosition();
 		return shotLine(entity.getBoundingBox(), entity.getEyePosition(), aim -> {
+			// Ground still being made hides the line: neither clear nor blocked by a known block.
+			if (!ObservationVisibility.hasLoadedSightPath(agent.level(), eye, aim)) return null;
 			BlockHitResult hit = agent.level().clip(new ClipContext(eye, aim, ClipContext.Block.COLLIDER, ClipContext.Fluid.NONE, agent));
 			return hit.getType() == HitResult.Type.BLOCK
 					? BuiltInRegistries.BLOCK.getKey(agent.level().getBlockState(hit.getBlockPos()).getBlock()).toString() : "clear";

@@ -122,7 +122,7 @@ final class BoatControl {
 	/** No one closes a browser page within a few seconds, so a sign-in that ends sooner never opened one. */
 	static String notSignedIn(String tool, String command, long seconds) {
 		return seconds < 4 ? tool + "'s sign-in didn't start. Open a terminal, type " + command + ", then press Rescan under New agent."
-				: "You're not signed in to " + tool + " yet. Press Sign in with " + tool + " to try again.";
+				: "You're not signed in to " + tool + " yet. Press Sign in to try again.";
 	}
 
 	private static List<String> loginCommand(String provider) {

@@ -14,6 +14,7 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.AgentTransition;
 import dev.agaminggod.mineagen.control.AgentControlCommandBuilder;
+import dev.agaminggod.mineagen.control.AgentControlModelOption;
 import dev.agaminggod.mineagen.mixin.CommandSourceStackAccessor;
 import dev.agaminggod.mineagen.pov.PovMode;
 import dev.agaminggod.mineagen.server.pov.PovCommands;
@@ -28,6 +29,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
@@ -76,9 +78,10 @@ public final class AgentCommands {
 	static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		dispatcher.register(
 				Commands.literal(AgentControlCommandBuilder.ROOT)
+						.executes(AgentCommands::howToBegin)
 						.then(Commands.literal("summon")
 								.requires(GoalControl::mayControl)
-								.executes(context -> summon(context, PROVIDER_CODEX, DEFAULT_MODEL, DEFAULT_REASONING, Optional.empty()))
+								.executes(AgentCommands::summonDefault)
 								.then(providerSummon(PROVIDER_CLAUDE))
 								.then(Commands.argument(ARGUMENT_MODEL, AgentModelArgumentType.model())
 										.then(Commands.argument(ARGUMENT_REASONING, StringArgumentType.word())
@@ -432,6 +435,36 @@ public final class AgentCommands {
 				));
 	}
 
+	private static int howToBegin(CommandContext<CommandSourceStack> context) {
+		CommandSourceStack source = context.getSource();
+		String line = CommandVoice.howToBegin(GoalControl.mayControl(source), source.getServer().isDedicatedServer(),
+				!manager(context).records().isEmpty());
+		tell(context, line, line);
+		return 1;
+	}
+
+	private static int summonDefault(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+		Brain brain = defaultBrain(AgentServerRuntime.modelCatalog(context.getSource().getServer()));
+		if (!brain.provider().equals(PROVIDER_CODEX) && typedByPerson(context.getSource())) {
+			context.getSource().sendSuccess(() -> Component.literal(CommandVoice.otherBrain(brain.provider())), false);
+		}
+		return summon(context, brain.provider(), brain.model(), brain.reasoning(), Optional.empty());
+	}
+
+	/** The usual AI, or the first one that can run here when that one can't: someone with only Claude Code gets an agent too. */
+	static Brain defaultBrain(List<AgentControlModelOption> catalog) {
+		Brain usual = new Brain(PROVIDER_CODEX, DEFAULT_MODEL, DEFAULT_REASONING);
+		if (catalog.isEmpty() || catalog.stream().anyMatch(option -> option.provider().equals(usual.provider())
+				&& option.model().equals(usual.model()) && option.reasoningEfforts().contains(usual.reasoning()))) return usual;
+		AgentControlModelOption first = catalog.stream().filter(option -> option.provider().equals(usual.provider())).findFirst()
+				.orElse(catalog.getFirst());
+		return new Brain(first.provider(), first.model(), first.reasoningEfforts().contains(DEFAULT_REASONING)
+				? DEFAULT_REASONING : first.reasoningEfforts().getFirst());
+	}
+
+	record Brain(String provider, String model, String reasoning) {
+	}
+
 	private static int summon(
 			CommandContext<CommandSourceStack> context,
 			String provider,
@@ -503,8 +536,11 @@ public final class AgentCommands {
 		AgentManager manager = manager(context);
 		AgentRecord record = manager.summon(context.getSource().getLevel(), position,
 				provider, model, reasoning, serviceTier, userName, gameMode);
-		succeed(context, "Creating " + manager.displayName(record) + ". It will be ready when its player joins.",
-				CommandVoice.creating(who(context, record)));
+		MinecraftServer server = context.getSource().getServer();
+		CommandVoice.Who who = who(context, record);
+		tell(context, "Creating " + manager.displayName(record) + ". It will be ready when its player joins.",
+				CommandVoice.createdInChat(who, AgentServerRuntime.automationAvailable(server) ? "" : AgentServerRuntime.automationStatus(server)));
+		AgentControlSync.recordResult(context.getSource(), true, CommandVoice.creating(who));
 		return 1;
 	}
 
@@ -767,8 +803,10 @@ public final class AgentCommands {
 			case "resume" -> "Resuming " + name + "...";
 			default -> "Updated " + name + ".";
 		};
-		succeed(context, message, CommandVoice.transition(operation, who(context, transition.after()),
-				transition.before() != transition.after(), transition.after().queuedGoals().size()));
+		CommandVoice.Who who = who(context, transition.after());
+		String answer = CommandVoice.transition(operation, who, transition.before() != transition.after(), transition.after().queuedGoals().size());
+		tell(context, message, operation.equals("stop") ? answer + CommandVoice.howToGoOn(who) : answer);
+		AgentControlSync.recordResult(context.getSource(), true, answer);
 	}
 
 	private static String status(CommandContext<CommandSourceStack> context, AgentRecord record) {
@@ -806,7 +844,20 @@ public final class AgentCommands {
 	}
 
 	private static CommandSyntaxException refused(CommandContext<CommandSourceStack> context, String code, String message) {
-		return failure(context, code + ": " + message, CommandVoice.refusal(code, message, named(context)));
+		return failure(context, code + ": " + message, CommandVoice.refusal(code, reason(context.getSource().getServer(), code, message), named(context)));
+	}
+
+	/** A lost link doesn't say whether the AI side is still starting or off for good; the status does. */
+	private static String reason(MinecraftServer server, String code, String message) {
+		return code.equals("COORDINATOR_DISCONNECTED") && !AgentServerRuntime.automationAvailable(server)
+				? AgentServerRuntime.automationStatus(server) : message;
+	}
+
+	/** What /msg answers when it can't reach the agent. An agent that whispers keeps the words it knows. */
+	public static String whisperRefusal(CommandSourceStack source, AgentRecord target, AgentDomainException exception) {
+		if (!typedByPerson(source)) return "Agent DM failed: " + exception.getMessage();
+		return CommandVoice.refusal(exception.code(), reason(source.getServer(), exception.code(), exception.getMessage()),
+				CommandVoice.Who.of(AgentManager.get(source.getServer()).displayName(target), target));
 	}
 
 	private static CommandSyntaxException unexpectedFailure(
