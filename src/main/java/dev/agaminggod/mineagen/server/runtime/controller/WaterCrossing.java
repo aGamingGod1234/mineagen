@@ -146,6 +146,11 @@ final class WaterCrossing {
 		return goal != null;
 	}
 
+	/** Whether its next step has no floor under it. */
+	boolean swimsNext() {
+		return running() && steps != null && at < steps.size() && steps.get(at).floor() == null;
+	}
+
 	/** Whether the crossing goes on with the head under water; below {@link #LEAST_AIR} the breath comes first. */
 	boolean breathes(ServerPlayer player) {
 		return running() && player.getAirSupply() > LEAST_AIR;

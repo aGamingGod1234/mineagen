@@ -495,13 +495,29 @@ public final class ServerDigController implements ServerController {
 	private static final int STAIR_COST = 350, LEVEL_COST = 240;
 	private static final long CROSSING_MS = 10_000L;
 
+	/** When a crossing must be over: a walk gives its digs time it may not get itself, and its end would leave the body in the water. */
+	private long crossesUntil = Long.MAX_VALUE;
+
+	void crossesUntil(long epochMs) {
+		crossesUntil = epochMs;
+	}
+
 	private long timeLeft(long nowEpochMs) {
-		return timeoutMs - (nowEpochMs - startedAt);
+		return crossingLeft(timeoutMs - (nowEpochMs - startedAt), crossesUntil, nowEpochMs);
+	}
+
+	/** Short of time: out of the water, or not into it from a dry stand; in the air between the two it lands first. */
+	static boolean givesUp(boolean afloat, boolean dryStand, boolean mayLeave, boolean swimsNext) {
+		return afloat ? mayLeave : dryStand && swimsNext;
+	}
+
+	static long crossingLeft(long digLeftMs, long crossesUntil, long nowEpochMs) {
+		return Math.min(digLeftMs, crossesUntil - nowEpochMs);
 	}
 
 	private TickResult crossTick(ServerPlayer player, long nowEpochMs) {
-		// Out of the water while there is still time for it.
-		boolean late = afloat(player) && waterExit.more() && timeLeft(nowEpochMs) < CROSSING_MS;
+		// Out of the water while there is still time for it, and not off the bank any more.
+		boolean late = timeLeft(nowEpochMs) < CROSSING_MS && givesUp(afloat(player), player.onGround() && !player.isInWater(), waterExit.more(), crossing.swimsNext());
 		if (late) crossing.giveUp(player, "no time left for it");
 		WaterCrossing.State state = late ? WaterCrossing.State.FAILED : crossing.tick(player);
 		blocksMined += crossing.mined() - crossingMined;

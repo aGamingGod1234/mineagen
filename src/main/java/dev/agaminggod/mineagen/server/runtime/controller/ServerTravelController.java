@@ -1416,6 +1416,7 @@ public final class ServerTravelController implements ServerController {
 		digBefore = null;
 		if (dig instanceof ServerDigController stairs) {
 			stairs.sharesWater(waterMet);
+			stairs.crossesUntil(startedAt + timeoutMs);
 			waterMet = stairs;
 		}
 		digs++;
@@ -1437,6 +1438,8 @@ public final class ServerTravelController implements ServerController {
 			return null;
 		}
 		if (!(made instanceof ServerDigController water)) return null;
+		// Extra time goes only to a trip that keeps closing, which a way round through water may not.
+		water.crossesUntil(startedAt + timeoutMs);
 		BlockPos from = player.blockPosition();
 		int worth = waterRest(from.getX(), from.getY(), from.getZ());
 		if (!water.crossesFor(player, new WaterPlan.Goal() {
