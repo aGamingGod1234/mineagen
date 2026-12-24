@@ -497,7 +497,7 @@ public final class GroundSightVerification {
 				}
 				check(true, "the bot's head and body are in plain sight, from " + camera);
 			}
-			check(blocks(lake, 12, camera).state(camera.x(1, 1), 1, camera.z(1, 1)).is(Blocks.WATER), "water it stands in stays, from " + camera);
+			check(blocks(lake, 12, camera).state(camera.x(1, 1), 0, camera.z(1, 1)).is(Blocks.WATER), "water it stands in stays, from " + camera);
 			RealGroundBlocks woods = blocks(wood, 12, camera);
 			check(woods.state(camera.x(-1, -1), 1, camera.z(-1, -1)).is(Blocks.OAK_LEAVES) && woods.state(camera.x(0, -1), 2, camera.z(0, -1)).is(Blocks.OAK_LEAVES), "and what stands behind it does too, from " + camera);
 
