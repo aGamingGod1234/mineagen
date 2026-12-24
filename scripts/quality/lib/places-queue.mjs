@@ -71,6 +71,28 @@ export function outOfSight(differences, planned, hope) {
 	return 1 - below((1.96 * spread * Math.sqrt(planned) - sum - hope * left) / (spread * Math.sqrt(left))) < 0.1;
 }
 
+/** Runs the work given under one name one after another, and that under different names side by side. */
+export function oneAtATime() {
+	const last = new Map();
+	return (name, work) => {
+		const own = (last.get(name) ?? Promise.resolve()).then(work, work), done = () => { if (last.get(name) === own) last.delete(name); };
+		last.set(name, own);
+		own.then(done, done);
+		return own;
+	};
+}
+
+/** The switches a request truly changes: one the base has at that value already, set or by default, would compare a build with itself. */
+export const trueChanges = (own, base) => Object.keys(own).filter(key => !(key in base) || own[key] !== base[key] && !(own[key].trim() && String(base[key]).trim() && Number(own[key]) === Number(base[key])));
+
+/** What each place gained, { gain, whole } in orders finished, by the same rules the answer counts by. `whole` says that all its plays count on both sides. */
+export function placeGains(places, plays, base, side) {
+	return places.map(id => {
+		const pairs = Array.from({ length: plays }, (_, i) => [base, side].map(rows => rows[`${id}#${i + 1}`]).map(row => row && asCounted(row))), good = pairs.filter(pair => pair.every(row => Number.isInteger(row?.finished) && !row.error && !row.integrity?.length));
+		return { gain: good.reduce((sum, [a, b]) => sum + b.finished - a.finished, 0), whole: good.length === plays };
+	});
+}
+
 /**
  * A request's answer from its rows, { `${place}#${nth}`: row } a side. The place is the unit of the test, however often it was
  * played. No verdict: a piece is judged again in the joined version's round.
@@ -78,8 +100,7 @@ export function outOfSight(differences, planned, hope) {
 export function answer(places, plays, base, side) {
 	const read = rows => new Map(Object.entries(rows).map(([key, row]) => [key, row && asCounted(row)]));
 	const [a, b] = [read(base), read(side)], keys = places.flatMap(id => Array.from({ length: plays }, (_, i) => `${id}#${i + 1}`)), judged = judgeSide(keys, a, b);
-	const usable = key => [a, b].every(rows => Number.isInteger(rows.get(key)?.finished) && !rows.get(key).error && !rows.get(key).integrity?.length);
-	const differences = places.map(id => keys.filter(key => key.startsWith(`${id}#`) && usable(key)).reduce((sum, key) => sum + b.get(key).finished - a.get(key).finished, 0));
+	const differences = placeGains(places, plays, base, side).map(place => place.gain);
 	return { ...sieved(judged), p: Number(signFlip(differences).toPrecision(3)), placesWon: differences.filter(d => d > 0).length, placesLost: differences.filter(d => d < 0).length };
 }
 

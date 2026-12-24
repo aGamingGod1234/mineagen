@@ -24,9 +24,9 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { boatPool, buildBundle, createMachine, destroyMachine, machineState, remote, upload, waitHydrated } from './lib/boat-pool.mjs';
 import { LIVE } from './lib/boat-warm.mjs';
-import { answer, answerLines, deathsLogged, firstTries, LOOKS, nextRequest, nextTurn, outOfSight, requestProblem, switchesOf } from './lib/places-queue.mjs';
+import { answer, answerLines, deathsLogged, firstTries, LOOKS, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, requestProblem, switchesOf, trueChanges } from './lib/places-queue.mjs';
 import { withHiddenDeath } from './lib/random-places.mjs';
-import { packCode, scriptsOf, TOOL } from './lib/places-side.mjs';
+import { defaultsOf, packCode, scriptsOf, TOOL } from './lib/places-side.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
 import { mergeSwitchRecords } from './lib/switch-record.mjs';
 
@@ -35,7 +35,9 @@ const flag = name => argv.includes(name) ? argv[argv.indexOf(name) + 1] : null;
 if (!['check', 'status', 'run'].includes(mode) || !queueArg) { console.error('Usage: places-queue.mjs check QUEUE REQUEST.json | status QUEUE | run QUEUE --store DIR [--board FILE] [--limit PLAYS]'); process.exit(2); }
 const queue = path.resolve(queueArg), at = (...parts) => path.join(queue, ...parts);
 const json = async from => JSON.parse(await readFile(from, 'utf8')), git = (...args) => execFileSync('git', ['-C', root, ...args], { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
-const save = async (to, value) => { await mkdir(path.dirname(to), { recursive: true }); await writeFile(`${to}.tmp`, typeof value === 'string' ? value : JSON.stringify(value)); await rename(`${to}.tmp`, to); };
+// Several machines may save one file at the same moment: each save waits for the one before it, and the last one asked for stays.
+const inTurn = oneAtATime();
+const save = (to, value) => { const text = typeof value === 'string' ? value : JSON.stringify(value); return inTurn(to, async () => { await mkdir(path.dirname(to), { recursive: true }); await writeFile(`${to}.tmp`, text); await rename(`${to}.tmp`, to); }); };
 const hash = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
 const words = async name => (await readFile(at(name), 'utf8').catch(() => '')).split('\n').map(line => line.replace(/#.*/, '').trim()).filter(Boolean);
 const refuse = message => { throw new Error(message); };
@@ -68,7 +70,7 @@ async function accept(raw, name) {
 	const base = await json(at('base.json')), own = switchesOf(request), plays = request.plays ?? 1;
 	if (!existsSync(request.jar)) refuse(`no jar at ${request.jar}`);
 	try { git('cat-file', '-e', `${request.ref}^{commit}`); } catch { refuse(`no commit ${request.ref} in this repository`); }
-	const known = Object.keys(own).filter(key => own[key] !== base.switches[key]);
+	const known = trueChanges(own, { ...await defaultsOf(base.ref), ...base.switches });
 	if (!known.length) refuse('the base has all its switches set just so already');
 	for (const key of known) if (!hasSwitch(request.ref, key)) refuse(`commit ${request.ref.slice(0, 9)} has no switch ${key}`);
 	const looked = await lookInto(request).catch(error => refuse(`${request.jar} is no mod jar: ${error.message.slice(0, 200)}`)), baseLooked = await lookInto(base);
@@ -173,9 +175,9 @@ async function lookEarly(request) {
 	if (!Number.isInteger(request.looked) || !next || request.looked >= next) return;
 	const files = place => ['base', 'with'].map(side => Array.from({ length: request.plays }, (_, i) => rowFile(request, side, place, i + 1))), home = request.places.filter(place => files(place).flat().every(existsSync)), look = LOOKS.findLast(n => n <= home.length && n < planned);
 	if (!look || look <= request.looked || home.length === planned) return;
-	const all = await Promise.all(home.map(place => Promise.all(files(place).map(side => Promise.all(side.map(json)))))), whole = all.filter(sides => sides.flat().every(row => !row.error && Number.isInteger(row.finished)));
+	const all = await Promise.all(home.map(place => Promise.all(files(place).map(side => Promise.all(side.map(json)))))), rows = side => Object.fromEntries(home.flatMap((place, p) => all[p][side].map((row, i) => [`${place}#${i + 1}`, row])));
 	request.looked = look;
-	if (outOfSight(whole.map(([base, own]) => own.reduce((sum, row) => sum + row.finished, 0) - base.reduce((sum, row) => sum + row.finished, 0)), planned, 0.05 * request.orders * request.plays)) {
+	if (outOfSight(placeGains(home, request.plays, rows(0), rows(1)).filter(place => place.whole).map(place => place.gain), planned, 0.05 * request.orders * request.plays)) {
 		request.stopped = { planned };
 		request.places = home;
 		request.worlds = request.worlds.map(world => ({ ...world, places: world.places.filter(place => home.includes(place.id)) })).filter(world => world.places.length);
@@ -345,10 +347,10 @@ async function work1(id, resumed) {
 			const chunk = { room, request: request.name, lane: request.lane, plays: turn.plays, takes: turn.takes.map(take => ({ ...take, file: rowFile(request, take.side, take.place, take.nth) })), sides: request.sides, switches: Object.fromEntries(Object.entries(request.sides).map(([side, { switches }]) => [side, switches])),
 				placesFile: { batch: request.batch, orders: request.orders, links: request.links, worlds: turn.worlds } };
 			chunks.set(room, chunk);
-			served[request.lane] = Date.now(); await save(servedFile, served);
+			served[request.lane] = Date.now();
 			let home = null;
 			// Stopping breaks the connections too; the turn is picked up at the next start.
-			try { home = await playTurn(id, vm, chunk); } catch (error) { if (!stopping) await endTurn(chunk, null); throw error; }
+			try { await save(servedFile, served); home = await playTurn(id, vm, chunk); } catch (error) { if (!stopping) await endTurn(chunk, null); throw error; }
 			await endTurn(chunk, home);
 			vm.useful = true; wasted = 0;
 			await log(`${request.name}: turn ${room} home after ${Math.round((Date.now() - chunk.started) / 60_000)} min`);

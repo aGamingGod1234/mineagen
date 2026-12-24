@@ -30,6 +30,15 @@ export async function switchEnv(work, name, wanted) {
 	}
 	return java.length ? { ...env, REPLAY_JAVA_OPTS: java.join(' ') } : env;
 }
+/** The value a commit gives each switch that nobody sets, as { name: value } in the words switches are set with. */
+export async function defaultsOf(commit) {
+	const work = await mkdtemp(path.join(os.tmpdir(), 'places-switches-'));
+	try {
+		execFileSync('tar', ['xf', '-', '-C', work], { input: execFileSync('git', ['-C', root, 'archive', commit, 'coordinator/src'], { maxBuffer: 1 << 29 }) });
+		const { SWITCHES } = await import(pathToFileURL(path.join(work, 'coordinator/src/switches.mjs')));
+		return Object.fromEntries(SWITCHES.map(({ name, default: value }) => [name, value === true ? 'on' : value === false ? 'off' : String(value ?? '')]));
+	} finally { await rm(work, { recursive: true, force: true }); }
+}
 /** The scripts these files load, themselves included: what measures must be one copy on every side. */
 export async function scriptsOf(files) {
 	const seen = new Set(), queue = [...files];

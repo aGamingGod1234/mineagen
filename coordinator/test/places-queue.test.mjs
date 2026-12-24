@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { answer, answerLines, deathsLogged, firstTries, nextRequest, nextTurn, outOfSight, requestProblem, switchesOf } from '../../scripts/quality/lib/places-queue.mjs';
+import { setTimeout as pause } from 'node:timers/promises';
+import { answer, answerLines, deathsLogged, firstTries, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, requestProblem, switchesOf, trueChanges } from '../../scripts/quality/lib/places-queue.mjs';
+import { defaultsOf } from '../../scripts/quality/lib/places-side.mjs';
 
 const good = { name: 'fights-1', lane: 'fights', switch: 'body.closeIn', ref: 'a'.repeat(40), jar: '/x/a.jar', places: '/x/places.json' };
 
@@ -85,4 +87,31 @@ test('a request ends early only when a clear gain is out of sight', () => {
 	assert.equal(outOfSight([], 151, 0.2), false);
 	assert.match(requestProblem({ ...good, whole: 'yes' }), /whole/);
 	assert.match(answerLines({ name: 'x', switches: { a: 'on' }, places: 40, plays: 1 }, answer(['a'], 1, { 'a#1': { finished: 1, planned: 4, orders: [], deaths: 0 } }, { 'a#1': { finished: 1, planned: 4, orders: [], deaths: 0 } }), { stopped: { planned: 151 } })[2], /STOPPED EARLY after 40 of 151 places: no clear gain in sight/);
+});
+
+test('a tunnel dug the wrong way counts for no gain, in the early look as in the answer', () => {
+	const tunnel = endX => ({ type: 'dig_to', order: { heading: 'east', maxBlocks: 8 }, code: 'DIG_LIMIT_REACHED', done: true, start: [0.5, 40, 0.5], end: [endX, 40, 0.5] });
+	const row = endX => ({ planned: 4, finished: 4, deaths: 0, orders: Array.from({ length: 4 }, () => tunnel(endX)) });
+	const ids = Array.from({ length: 40 }, (_, i) => `p${i}`), side = endX => Object.fromEntries(ids.map(id => [`${id}#1`, row(endX)]));
+	const gains = placeGains(ids, 1, side(-6.5), side(8.5));
+	assert.deepEqual(gains[0], { gain: 4, whole: true });
+	assert.equal(outOfSight(gains.map(place => place.gain), 120, 0.2), false);
+	assert.equal(answer(ids, 1, side(-6.5), side(8.5)).placesWon, 40);
+	assert.deepEqual(placeGains(['p0'], 2, side(8.5), side(8.5)), [{ gain: 0, whole: false }]);
+	assert.deepEqual(placeGains(['p0'], 1, side(8.5), { 'p0#1': { error: 'lost' } }), [{ gain: 0, whole: false }]);
+});
+
+test('a switch the base has at that value already is no change', async () => {
+	const base = { ...await defaultsOf('HEAD'), 'a.on': 'on', 'a.size': '4' };
+	assert.equal(base['travel.shallowShore'], 'on');
+	assert.deepEqual(trueChanges({ 'travel.shallowShore': 'on', 'a.on': 'on', 'a.size': '4.0' }, base), []);
+	assert.deepEqual(trueChanges({ 'travel.shallowShore': 'off', 'a.on': 'off', 'a.size': '5', 'a.new': 'on' }, base), ['travel.shallowShore', 'a.on', 'a.size', 'a.new']);
+});
+
+test('saves of one file wait for each other, a failed one holds back none, and other files go on', async () => {
+	const inTurn = oneAtATime(), said = [];
+	const work = (word, ms) => async () => { said.push(`${word} begins`); await pause(ms); said.push(`${word} ends`); };
+	const failed = inTurn('a', async () => { await pause(5); throw new Error('no'); });
+	await Promise.all([assert.rejects(failed, /no/), inTurn('a', work('one', 20)), inTurn('a', work('two', 1)), inTurn('b', work('other', 1))]);
+	assert.deepEqual(said, ['other begins', 'other ends', 'one begins', 'one ends', 'two begins', 'two ends']);
 });
