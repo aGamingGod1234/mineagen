@@ -6,6 +6,7 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentGameMode;
@@ -13,6 +14,7 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.AgentTransition;
 import dev.agaminggod.mineagen.control.AgentControlCommandBuilder;
+import dev.agaminggod.mineagen.mixin.CommandSourceStackAccessor;
 import dev.agaminggod.mineagen.pov.PovMode;
 import dev.agaminggod.mineagen.server.pov.PovCommands;
 import dev.agaminggod.mineagen.server.goal.GoalDraftChoice;
@@ -29,6 +31,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
+import dev.agaminggod.mineagen.server.voice.SpeechReceiver;
 import dev.agaminggod.mineagen.server.voice.VoiceConsentChoices;
 import dev.agaminggod.mineagen.server.voice.VoiceConsentRegistry;
 import dev.agaminggod.mineagen.server.voice.VoiceDirector;
@@ -593,31 +596,36 @@ public final class AgentCommands {
 
 	private static int voiceConsent(CommandContext<CommandSourceStack> context, boolean enabled) throws CommandSyntaxException {
 		ServerPlayer player = requirePlayer(context);
-		// Turning the microphone off always works, also while voice itself is not running.
-		if (enabled) requireVoiceAvailable(context.getSource());
-		VoiceConsentChoices.choose(context.getSource().getServer(), player.getUUID(), enabled);
-		context.getSource().sendSuccess(
-				() -> Component.literal(voiceConsentConfirmation(enabled)),
-				false
-		);
+		// Turning a microphone off always works: for anyone, and also while voice itself is not running.
+		if (enabled) {
+			if (((CommandSourceStackAccessor) context.getSource()).mineagen$getSource() != player.commandSource()) throw NOT_YOUR_MICROPHONE.create();
+			requireVoiceAvailable(context.getSource());
+		}
+		SpeechReceiver receiver = AgentServerRuntime.speechReceiver(context.getSource().getServer());
+		VoiceConsentChoices.choose(context.getSource().getServer(), player.getUUID(), enabled, receiver);
+		// To the player, not to whoever ran the command, and also with command feedback switched off.
+		player.sendSystemMessage(Component.literal(voiceConsentConfirmation(enabled, receiver)));
 		return enabled ? 1 : 0;
 	}
 
 	static final String MICROPHONE_OFF_NOTICE =
 			"Agents can't hear your microphone. To let them, type /mineagen voice-consent on";
 
-	static String voiceConsentConfirmation(boolean enabled) {
+	private static final SimpleCommandExceptionType NOT_YOUR_MICROPHONE = new SimpleCommandExceptionType(
+			Component.literal("Only a player can turn their own microphone on, by typing the command"));
+
+	static String voiceConsentConfirmation(boolean enabled, SpeechReceiver receiver) {
 		return enabled
-				? "Agents can now hear your microphone on this world, also after you rejoin. What you say near them goes to the speech service this server uses. Turn it off with /mineagen voice-consent off"
-				: "Agents can't hear your microphone on this world. Turn it on with /mineagen voice-consent on";
+				? "Agents can now hear your microphone on this world, also after you rejoin. What you say near them " + receiver.sentence() + ". Turn it off with /mineagen voice-consent off"
+				: "Agents can't hear your microphone on this world.";
 	}
 
 	private static int voiceConsentStatus(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
 		ServerPlayer player = requirePlayer(context);
-		requireVoiceAvailable(context.getSource());
 		boolean enabled = VoiceConsentRegistry.granted(context.getSource().getServer(), player.getUUID());
+		String receiver = AgentServerRuntime.speechReceiver(context.getSource().getServer()).sentence();
 		context.getSource().sendSuccess(
-				() -> Component.literal(enabled ? "Agents can hear your microphone." : "Agents can't hear your microphone."),
+				() -> Component.literal(enabled ? "Agents can hear your microphone. What you say near them " + receiver + "." : "Agents can't hear your microphone."),
 				false
 		);
 		return enabled ? 1 : 0;

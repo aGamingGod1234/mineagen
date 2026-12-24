@@ -12,6 +12,7 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.server.conversation.DeliveryReceipt;
 import dev.agaminggod.mineagen.server.conversation.ServerAgentConversationRouter;
 import dev.agaminggod.mineagen.server.voice.VoiceSubsystemRuntime;
+import dev.agaminggod.mineagen.server.voice.SpeechReceiver;
 import dev.agaminggod.mineagen.server.voice.VoiceConsentChoices;
 import dev.agaminggod.mineagen.server.voice.VoiceConsentRegistry;
 import dev.agaminggod.mineagen.server.goal.GoalVerificationRuntime;
@@ -56,6 +57,7 @@ public final class AgentServerRuntime {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AgentServerRuntime.class);
 	private static final Map<MinecraftServer, BridgeSlot> BRIDGE_SLOTS = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	private static final Map<MinecraftServer, CoordinatorProcessSupervisor> COORDINATORS = WorldMemory.perWorld(new ConcurrentHashMap<>());
+	private static final Map<MinecraftServer, SpeechReceiver> APPLIED_RECEIVERS = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	private static final Map<MinecraftServer, VoiceInitializationGate> VOICE_GATES = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	private static final Map<MinecraftServer, Map<String, Long>> PLANNING_UPDATES = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	private static final Map<MinecraftServer, GoalVerificationRuntime> GOAL_VERIFIERS = WorldMemory.perWorld(new ConcurrentHashMap<>());
@@ -149,8 +151,7 @@ public final class AgentServerRuntime {
 			dev.agaminggod.mineagen.server.audit.InterventionAuditHook.playerJoined(server, handler.getPlayer());
 			WorldPlayerNames.get(server).remember(handler.getPlayer().getGameProfile().name(), handler.getPlayer().getUUID());
 			if (!(handler.getPlayer() instanceof carpet.patches.EntityPlayerMPFake)) {
-				VoiceConsentRegistry.playerConnected(server, handler.getPlayer().getUUID(),
-						VoiceConsentChoices.get(server).of(handler.getPlayer().getUUID()));
+				applyMicrophoneChoice(server, handler.getPlayer());
 			}
 			MultiplexedServerBridge bridge = bridge(server);
 			if (bridge != null) bridge.replayAgentNotices(handler.getPlayer());
@@ -462,14 +463,33 @@ public final class AgentServerRuntime {
 		AgentChatReporter.tick(manager);
 		manager.maintainChunkTickets();
 		VoiceSubsystemRuntime.tick(server);
-		if (server.getTickCount() % 20 == 0) tellMicrophoneIsOff(server);
+		if (server.getTickCount() % 20 == 0) maintainMicrophones(server);
 		maintainPlanningProgress(manager);
 		if (activeBridge != null) activeBridge.endTick();
 		verifyGoals(server, manager);
 	}
 
-	/** Waits for voice chat to connect, which is after the join. A player without voice chat is told nothing. */
-	private static void tellMicrophoneIsOff(MinecraftServer server) {
+	/** Who gets players' voices on this server, as far as its coordinator's settings say. */
+	static SpeechReceiver speechReceiver(MinecraftServer server) {
+		CoordinatorProcessSupervisor supervisor = COORDINATORS.get(server);
+		return supervisor == null ? SpeechReceiver.UNKNOWN : supervisor.speechReceiver();
+	}
+
+	private static void applyMicrophoneChoice(MinecraftServer server, ServerPlayer player) {
+		VoiceConsentRegistry.apply(server, player.getUUID(), VoiceConsentChoices.get(server).of(player.getUUID(), speechReceiver(server)));
+	}
+
+	/**
+	 * A yes counts for the receiver it was given for, so a new receiver turns microphones off until their players choose again.
+	 * The line about it waits for voice chat to connect, which is after the join. A player without voice chat is told nothing.
+	 */
+	private static void maintainMicrophones(MinecraftServer server) {
+		SpeechReceiver receiver = speechReceiver(server);
+		if (APPLIED_RECEIVERS.put(server, receiver) != receiver) {
+			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+				if (!(player instanceof carpet.patches.EntityPlayerMPFake)) applyMicrophoneChoice(server, player);
+			}
+		}
 		for (UUID playerId : VoiceConsentRegistry.takeUntold(server, id -> VoiceSubsystemRuntime.canReceive(server, id))) {
 			ServerPlayer player = server.getPlayerList().getPlayer(playerId);
 			if (player != null) player.sendSystemMessage(net.minecraft.network.chat.Component.literal(AgentCommands.MICROPHONE_OFF_NOTICE));
@@ -724,6 +744,7 @@ public final class AgentServerRuntime {
 		PLANNING_UPDATES.remove(server);
 		GOAL_VERIFIERS.remove(server);
 		VOICE_GATES.remove(server);
+		APPLIED_RECEIVERS.remove(server);
 		ACTIVE_SERVERS.remove(server);
 		CoordinatorProcessSupervisor supervisor = COORDINATORS.remove(server);
 		BridgeSlot bridgeSlot = BRIDGE_SLOTS.remove(server);

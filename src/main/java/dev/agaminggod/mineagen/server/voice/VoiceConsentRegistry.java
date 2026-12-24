@@ -25,13 +25,20 @@ public final class VoiceConsentRegistry {
 		ENABLED.computeIfAbsent(server, ignored -> new LinkedHashSet<>()).add(playerId);
 	}
 
-	/** {@code choice} is what this player saved on this world, empty when they never chose. */
-	public static synchronized void playerConnected(MinecraftServer server, UUID playerId, Optional<Boolean> choice) {
-		if (choice.isEmpty()) UNTOLD.computeIfAbsent(server, ignored -> new LinkedHashSet<>()).add(playerId);
-		else if (choice.get()) grant(server, playerId);
+	/** On joining, on choosing and when the receiver changes. {@code choice} is empty when this player has not chosen for the receiver of now. */
+	public static void apply(MinecraftServer server, UUID playerId, Optional<Boolean> choice) {
+		if (choice.orElse(false)) {
+			grant(server, playerId);
+			return;
+		}
+		revoke(server, playerId);
+		if (choice.isPresent()) return;
+		synchronized (VoiceConsentRegistry.class) {
+			UNTOLD.computeIfAbsent(server, ignored -> new LinkedHashSet<>()).add(playerId);
+		}
 	}
 
-	/** Players to tell now: never chose, and voice chat is connected. Each is returned once per join. */
+	/** Players to tell now: never chose, and voice chat is connected. Each is returned once per join or change of receiver. */
 	public static List<UUID> takeUntold(MinecraftServer server, Predicate<UUID> hasVoiceChat) {
 		List<UUID> waiting;
 		synchronized (VoiceConsentRegistry.class) {
