@@ -1,5 +1,6 @@
 import { DEFAULT_FIND_TIMEOUT_MS, DEFAULT_FIND_WITHIN, FIND_KINDS, MAX_FIND_TIMEOUT_MS, MAX_FIND_WITHIN, MIN_FIND_WITHIN } from './find-search.mjs';
 import { repairActionArguments } from './action-argument-repairs.mjs';
+import { repairClearAction, repairClearStep } from './clear-wording-repairs.mjs';
 import { codePointLength } from './text-length.mjs';
 import { visibleToolResult } from './player-visible-facts.mjs';
 import { compactProjectileToolResult } from './projectile-attention.mjs';
@@ -340,9 +341,9 @@ function repairToolArguments(name, value) {
 	const repairAction = (type, input, prefix = '') => {
 		// A left-out arguments object is {} for every act, startAction, replaceAction and sequence step: respawn, dismount,
 		// wake_up and start_fall_flying take no fields. Actions with required fields still fail naming the missing field.
-		const repaired = repairActionArguments(type, input === undefined ? {} : input);
-		for (const [key, note] of Object.entries(repaired.adjusted ?? {})) adjusted[`${prefix}${key}`] = note;
-		return repaired.arguments;
+		const repaired = repairActionArguments(type, input === undefined ? {} : input), clear = repairClearAction(type, repaired.arguments);
+		for (const [key, note] of Object.entries({ ...repaired.adjusted, ...clear.adjusted })) adjusted[`${prefix}${key}`] = note;
+		return clear.arguments;
 	};
 	const done = (result) => ({ value: result, adjusted: Object.keys(adjusted).length === 0 ? undefined : adjusted });
 	switch (name) {
@@ -365,6 +366,7 @@ function repairToolArguments(name, value) {
 			// model's own commentary.
 			if (args.background !== undefined) { delete args.background; adjusted.background = 'ignored: the verb decides whether a step runs in the background'; }
 			truncateText(args, 'why', 'why', STEP_WHY_LENGTH, adjusted);
+			repairClearStep(args, adjusted);
 			break;
 		case 'lookAround':
 			if (args.survey !== undefined) args.survey = survey(args.survey, 'survey.');

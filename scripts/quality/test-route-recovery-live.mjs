@@ -38,7 +38,9 @@ async function walk(s,x,y,z){const r=await act(s,'travel_to',{x,y,z,tolerance:1,
 async function dim(s,target){for(let i=0;i<50;i++){const o=await observe(s);if(o.world.dimension===target)return o;await sleep(200);}throw Error(`no ${target}`);}
 for(const scenario of (only==='ladder'?['ladder']:only==='buried'?['buried']:['cave','nether','end']).filter(x=>!only||x===only)) {
  const dir=join(out,scenario);await mkdir(dir,{recursive:true});
- const s=server=await boot(dir,{jar,template,port,seed:20261024,tickRate:fixtureTickRate()});
+ // Making the world around the start can hold a slow small machine for 20-46 s. The default 15 s of silence would drop the
+ // bridge, and the new session has no model catalogue, so the summon would make no body.
+ const s=server=await boot(dir,{jar,template,port,seed:20261024,tickRate:fixtureTickRate(),bridgeHeartbeatTimeoutMs:120000});
  try {
   await s.normalRate();
   const now=()=>s.clock.now();

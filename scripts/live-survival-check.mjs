@@ -33,6 +33,11 @@ class SurvivalPlanner extends ScriptedPlanner {
 	async run(request) {
 		await seen(request, { x: 0, y: 79, z: 0, blockId: 'minecraft:oak_log' }, 'a view of the log');
 		await super.run(request);
+		if (this.results[0]?.state !== 'SUCCEEDED') {
+			// The result names only the last reason. What each step of the order did, and what the bot saw last, say why.
+			for (const row of terminals) console.error('Step:', JSON.stringify(row).slice(0, 1500));
+			console.error('The last view:', JSON.stringify(lastView)?.slice(0, 4000));
+		}
 		assert.equal(this.results[0]?.state, 'SUCCEEDED', JSON.stringify(this.results));
 		await until(() => commands.length && commands.length === acknowledgements.length, 'gather acknowledgements');
 		await world(1);
@@ -67,6 +72,8 @@ bridge.send = async (type, agentId, payload, ...rest) => {
 	return sent;
 };
 bridge.on('action_result', ({ agentId, payload }) => terminals.push({ agentId, ...payload }));
+let lastView = null;
+bridge.on('observation', ({ payload }) => { lastView = payload; });
 
 async function until(predicate, label, timeout = 10000) {
 	const end = Date.now() + timeout;
@@ -145,8 +152,7 @@ function gathered(agentId, goalRevision) {
 		.some(([type, state, , started, physical]) => type === 'navigate_to' && state === 'SUCCEEDED' && started && physical));
 }
 
-// Moving the player does not say what has reached the coordinator. Wait for a first-person view, taken after this
-// call, that holds the block. Without it a dig order can run on an older view and fail with NO_TARGET.
+// Wait for a first-person view, taken after this call, that holds the block, so every order starts from the same state.
 async function seen({ agentId, goalRevision }, wanted, label) {
 	const since = await gameTick();
 	let found = false;
@@ -158,6 +164,9 @@ async function seen({ agentId, goalRevision }, wanted, label) {
 	try {
 		await bridge.send('request_observation', agentId, { goalRevision });
 		await until(() => found, label);
+	} catch (error) {
+		console.error('The last view before giving up:', JSON.stringify(lastView)?.slice(0, 4000));
+		throw error;
 	} finally {
 		bridge.off('observation', observe);
 	}

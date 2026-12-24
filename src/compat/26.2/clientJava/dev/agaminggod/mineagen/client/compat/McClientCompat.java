@@ -102,4 +102,9 @@ public final class McClientCompat {
 			reader.accept(mapped.data());
 		}
 	}
+
+	/** Who is how far with digging which block; the level keeps it since 26.2, its renderer before. */
+	public static it.unimi.dsi.fastutil.longs.Long2ObjectMap<java.util.SortedSet<net.minecraft.server.level.BlockDestructionProgress>> destructionProgress(net.minecraft.client.multiplayer.ClientLevel level) {
+		return level.destructionProgress();
+	}
 }
