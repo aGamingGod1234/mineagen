@@ -2574,8 +2574,9 @@ public final class AgentControlScreen extends Screen {
 		if (max == 0) return List.of();
 		List<String> kept = new java.util.ArrayList<>(lines.subList(0, max - 1));
 		String rest = String.join(" ", lines.subList(max - 1, lines.size()));
-		while (!rest.isEmpty() && measure.applyAsInt(rest + "...") > width) rest = rest.substring(0, rest.length() - 1);
-		kept.add(rest.stripTrailing() + "...");
+		int end = rest.length();
+		while (end > 0 && measure.applyAsInt(rest.substring(0, end) + "...") > width) end--;
+		kept.add(ConsoleText.atWord(rest, end) + "...");
 		return List.copyOf(kept);
 	}
 
@@ -2993,9 +2994,7 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	private String fit(String value, int available) {
-		if (font.width(value) <= available) return value;
-		String suffix = "...";
-		return font.plainSubstrByWidth(value, Math.max(1, available - font.width(suffix))) + suffix;
+		return ConsoleText.fit(font, value, available);
 	}
 
 	record CreateSelection(String provider, String model, String reasoning, String serviceTier) {
