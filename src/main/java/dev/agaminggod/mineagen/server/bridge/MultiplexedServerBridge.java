@@ -510,6 +510,11 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				.toList();
 	}
 
+	public boolean hasPendingReceipts(AgentId agentId) {
+		return actionJournal.hasPendingReceipts(agentId)
+				|| terminalResults.pending().stream().anyMatch(result -> result.agentId().equals(agentId));
+	}
+
 	public boolean authenticated() {
 		Session active = session;
 		return active != null && active.open.get() && active.authenticated.get();
