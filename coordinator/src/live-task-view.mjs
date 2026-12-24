@@ -1050,6 +1050,8 @@ export class LiveTaskViews {
    this.#state(record).verified=false;
   }
  }
+ /** Settles when a saved plan being read from disk is in, and at once when none is: a snapshot taken before says there is no plan. */
+ async loaded(agentId) { await this.#states.get(agentId)?.loading?.catch(() => { /* the sample that started the read reports it */ }); }
  async flush() { await this.#writes; }
 }
 function progressRequirement(step, state, withStall = false, now = null) {
