@@ -42,7 +42,7 @@ final class WaterPlan {
 
 	static final int NEVER = 1_000_000;
 	static final int MAX_CELLS = 5_000;
-	static final int WALK = 25, JUMP = 45, STEP_DOWN = 35, PLACE = 80, SWIM = 60, RISE = 40, GUESS = 120, LOOK = 50;
+	static final int WALK = 25, JUMP = 45, STEP_DOWN = 35, PLACE = 80, SWIM = 60, RISE = 37, GUESS = 120, LOOK = 50;
 	/** The breath is worth something too: with the head out where that is as quick. */
 	static final int DIVE = 10;
 	/** Water at the feet with nothing beside it to put a block against: waded through. Any higher it fills the cut, and is never opened. */
@@ -214,7 +214,7 @@ final class WaterPlan {
 			case UNKNOWN -> { price += LOOK; unseen = true; }
 			case OPEN, FLOW, WATER -> {
 				// The block goes against the ground the body stands on, or whatever holds it from beside or below.
-				if ((move != Move.LEVEL || at.afloat) && hold(floor, cut, cut.size()) == 0) return;
+				if ((move != Move.LEVEL || at.afloat) && hold(floor, cut, cut.size()) < 2) return;
 				price += PLACE;
 				put++;
 			}
@@ -230,7 +230,8 @@ final class WaterPlan {
 	}
 
 	private int slower(Node at) {
-		return (headWet(at) ? WET_MINING : 1) * (at.afloat ? WET_MINING : 1);
+		// Water running in over the head slows the pick as much; it is gone once its source is filled, so it takes no breath here.
+		return (headWet(at) || ground.at(at.x, at.y + 1, at.z) == Kind.FLOW ? WET_MINING : 1) * (at.afloat ? WET_MINING : 1);
 	}
 
 	/** Into water without filling it: feet and head in water, or the head out. */

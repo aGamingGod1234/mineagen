@@ -64,6 +64,7 @@ final class WaterCrossing {
 	private static final int SHORE_REACH = 24;
 	private static final int MAX_FLOATS = 6, FLOATS_APART = 8;
 	private static final int PLUG_TICKS = 40;
+	private static final double FLOATS_LOW = 0.5D;
 	private static final int AIM_TICKS = 20;
 	private static final int STEP_TICKS = 500;
 	private static final int MOVE_TICKS = 100;
@@ -177,14 +178,15 @@ final class WaterCrossing {
 			if (++used.plans > MAX_PLANS) return fail(player, "planned " + MAX_PLANS + " times");
 			look(player, LOOK_REACH);
 			if (player.isInWater()) lookFromWater(player);
-			planned = player.blockPosition();
+			boolean swims = !player.onGround() && player.isInWater();
+			planned = swims ? BlockPos.containing(player.getX(), player.getY() + FLOATS_LOW, player.getZ()) : player.blockPosition();
 			int sea = player.level().getSeaLevel();
 			plan = new WaterPlan(new WaterPlan.Ground() {
 				@Override public Kind at(int x, int y, int z) { long key = BlockPos.asLong(x, y, z); return shut.contains(key) ? Kind.SHUT : seen.getOrDefault(key, Kind.UNKNOWN); }
 				@Override public int mine(int x, int y, int z) { return price.get(BlockPos.asLong(x, y, z)); }
 				@Override public boolean loose(int x, int y, int z) { return loose.contains(BlockPos.asLong(x, y, z)); }
 				@Override public int sea() { return sea; }
-			}, goal, player.blockPosition(), !player.onGround() && player.isInWater(),
+			}, goal, planned, swims,
 					player.isUnderWater() ? Math.max(0, (300 - player.getAirSupply()) * 5) : 0, Math.min(hands.fillers(player), MAX_SEALS - used.seals), refused::contains);
 		}
 		if (!plan.advance(CELLS_PER_TICK)) return State.RUNNING;
@@ -297,6 +299,8 @@ final class WaterCrossing {
 		stepTicks = moveTicks = 0;
 		aimedAt = null;
 		boolean wetter = look(player, LOOK_REACH);
+		// More of the water it swims in changes nothing.
+		if (step.floor() == null) wetter = false;
 		// Something new about the water, or the end of what was seen: is this still the best way?
 		if (at >= steps.size() || wetter || step.unseen()) {
 			if (standsDry(player) && goal.mayEnd(step.to().getX(), step.to().getY(), step.to().getZ()) && at >= steps.size()) return past(player);
@@ -497,7 +501,7 @@ final class WaterCrossing {
 		float yaw = AgentInputStates.turnYaw(player.getYRot(), want);
 		boolean facing = Math.abs(AgentInputStates.shortestAngleDelta(yaw, want)) < 25.0F;
 		boolean water = player.isInWater();
-		boolean higher = player.getY() < step.to().getY() - 0.05D;
+		boolean higher = player.getY() < step.to().getY() + (water && step.floor() == null ? 0.3D : -0.05D);
 		boolean jump = water ? higher : higher && player.onGround() && away < 1.3D;
 		// Down a step it lets go before the edge, and holds the landing crouched.
 		boolean over = away < 0.35D;
@@ -522,7 +526,8 @@ final class WaterCrossing {
 	private static boolean arrived(ServerPlayer player, Step step) {
 		BlockPos body = player.blockPosition();
 		if (body.getX() != step.to().getX() || body.getZ() != step.to().getZ()) return false;
-		if (step.floor() == null) return body.getY() >= step.to().getY() && (player.isInWater() || player.onGround()) && body.getY() <= step.to().getY() + 1;
+		// At the top of the water the feet bob about the height of their cell.
+		if (step.floor() == null) return player.getY() >= step.to().getY() - FLOATS_LOW && (player.isInWater() || player.onGround()) && body.getY() <= step.to().getY() + 1;
 		return body.getY() == step.to().getY() && player.onGround() && Math.hypot(player.getX() - step.to().getX() - 0.5D, player.getZ() - step.to().getZ() - 0.5D) < 0.4D;
 	}
 
