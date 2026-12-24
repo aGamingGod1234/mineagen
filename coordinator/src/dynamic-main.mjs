@@ -116,7 +116,8 @@ const DEFAULT_CONNECTION_OPERATION_CAP = 256;
 const DEFAULT_AGENT_OPERATION_CAP = 32;
 const MAX_PUBLIC_NARRATIVE_RAW_CHARS = 1_024;
 const DEFAULT_MAX_PENDING_AGENT_OPERATIONS = 64;
-const DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS = 16;
+// As many as the link queues for one agent (DEFAULT_AGENT_MESSAGE_QUEUE_CAP), so a message the link took is never refused here.
+const DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS = 32;
 
 export class DynamicCoordinator extends EventEmitter {
 	#registry;

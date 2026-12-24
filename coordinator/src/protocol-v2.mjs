@@ -108,10 +108,10 @@ const MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS = 8;
 // in Minecraft, so dropping one would leave the two sides on different goals. A goal_spec_request moves nothing: it only asks
 // for a goal to be worked out.
 const COSTS_ONLY_ITSELF = new Set(['conversation_event', 'goal_spec_request']);
-// Messages waiting for one agent, half of what its lane takes (DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS). Without a share of
-// their own, enough people talking at once would fill the queue that results and observations need, and a full queue closes the link.
-// An operator's message may use as many places again, so a crowd cannot keep an operator from being heard.
-const MAX_WAITING_CONVERSATIONS_PER_AGENT = 8;
+// Messages waiting for one agent: enough for thirty people in one second while its inbox waits for a busy disk. Without a share
+// of their own, enough people talking at once would fill the queue that results and observations need, and a full queue closes
+// the link. An operator's message may use more, so a crowd cannot keep an operator from being heard.
+const MAX_WAITING_CONVERSATIONS_PER_AGENT = 16;
 // The same blank characters as ConversationEvent.isBlank in Java, so neither side accepts what the other refuses.
 const BLANK_CONVERSATION_TEXT = /^[\s\u001c-\u001f]*$/u;
 // Only these errors supply a repair that removes schema drift from a private validation copy.

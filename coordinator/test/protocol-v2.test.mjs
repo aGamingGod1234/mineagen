@@ -2844,18 +2844,18 @@ test('messages that pile up leave room for everything else on the link', async (
 	await waitUntil(() => fixture.observations.length > 0, 'the observation behind the crowd');
 	assert.equal(fixture.socket.destroyed, false);
 	assert.deepEqual(fixture.protocolErrors, []);
-	assert.deepEqual(handled, [1, 2, 3, 4, 5, 6, 7, 8], 'the first ones are kept, in order');
+	assert.deepEqual(handled, Array.from({ length: 16 }, (_, index) => index + 1), 'the first ones are kept, in order');
 	assert.deepEqual(fixture.observations.map((envelope) => envelope.messageId), ['look-while-busy']);
-	assert.deepEqual(fixture.rejections.map((rejection) => rejection.count), [1, 2, 4, 8, 16, 32]);
+	assert.deepEqual(fixture.rejections.map((rejection) => rejection.count), [1, 2, 4, 8, 16]);
 	assert.equal(fixture.rejections[0].error.cause.code, 'CONVERSATION_BACKPRESSURE');
 	say(41, true);
-	await waitUntil(() => handled.length > 8, 'the operator behind the crowd');
-	assert.deepEqual(handled.slice(8), [41], 'an operator is heard while a crowd waits');
+	await waitUntil(() => handled.length > 16, 'the operator behind the crowd');
+	assert.deepEqual(handled.slice(16), [41], 'an operator is heard while a crowd waits');
 	for (const resolve of release) resolve();
 	await new Promise((resolve) => setImmediate(resolve));
 	say(42);
-	await waitUntil(() => handled.length > 9, 'the next message');
-	assert.deepEqual(handled.slice(9), [42], 'there is room again once the waiting ones are handled');
+	await waitUntil(() => handled.length > 17, 'the next message');
+	assert.deepEqual(handled.slice(17), [42], 'there is room again once the waiting ones are handled');
 });
 
 test('a burst of messages in one go all arrives when they are handled at once', async (t) => {
