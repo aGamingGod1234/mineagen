@@ -86,7 +86,7 @@ public final class ServerTravelController implements ServerController {
 	private static final int SIGHT_YAWS = 13, SIGHT_PITCHES = 7;
 	private static final float SIGHT_YAW_SPAN = 120.0F, SIGHT_PITCH_SPAN = 60.0F;
 
-	private enum Phase { PLAN, LOOK, LEG, BUILD, WATCH, FIGHT, DIG, SWIM, CUT, WAY }
+	private enum Phase { PLAN, LOOK, LEG, BUILD, WATCH, FIGHT, DIG, SWIM, CUT, WAY, HOP }
 
 	/** A dig_to staircase toward a target below, run by the executor's own dig controller. */
 	public interface Descent {
@@ -252,6 +252,8 @@ public final class ServerTravelController implements ServerController {
 	private float wadeYaw;
 	private double crossFromLeft = Double.NaN;
 	private AgentInputStates.MotorState motor;
+	/** travel.hopDown: drops of four or five blocks this trip takes when nothing else gets closer. */
+	private final HopDown hop = new HopDown();
 	/** travel.wayOn: the way round being taken, and the ground this trip has seen. */
 	private WayOn way;
 	private java.util.Map<BlockPos, BlockState> tripGround;
@@ -564,6 +566,7 @@ public final class ServerTravelController implements ServerController {
 		return switch (phase) {
 			case PLAN -> plan(player, nowEpochMs);
 			case LOOK -> look(player, nowEpochMs);
+			case HOP -> hopTick(player, nowEpochMs);
 			case LEG -> leg(player, nowEpochMs);
 			case BUILD -> buildTick(player, nowEpochMs);
 			case WATCH -> watchTick(player, nowEpochMs);
@@ -712,6 +715,8 @@ public final class ServerTravelController implements ServerController {
 		// reflex.airFirst: the defence left the swim running, so the hit is taken as a firing of it would take it. Low health still stops the walk.
 		if (health < lastHealth - 1.0E-3F && health > minHealth && player.getLastDamageSource() != null && player.getLastDamageSource().getEntity() instanceof Mob
 				&& dev.agaminggod.mineagen.server.runtime.reflex.AirFirst.swimsOn(player)) lastHealth = health;
+		if (health < lastHealth - 1.0E-3F && player.getLastDamageSource() != null
+				&& hop.takes(player.getLastDamageSource().getMsgId(), player.getLastDamageSource().getEntity() != null, lastHealth - health)) lastHealth = health;
 		if (health < lastHealth - 1.0E-3F && !rowsOnFrom(player, health)) {
 			var source = player.getLastDamageSource();
 			String cause = source == null ? "unknown" : source.getMsgId()
@@ -1176,6 +1181,7 @@ public final class ServerTravelController implements ServerController {
    return startBuild(player,world,nowEpochMs);
   }
   if (failedLegs >= MAX_FAILED_LEGS && startsWay(player)) return wayTick(player, nowEpochMs);
+  if (failedLegs >= MAX_FAILED_LEGS && startsHop(player)) return hopTick(player, nowEpochMs);
   if (failedLegs >= MAX_FAILED_LEGS) return fail(player, buildRefusal == null ? "NO_ROUTE" : buildRefusalCode, "No seen leg gets closer"
 				+ (buildRefusal == null ? "" : ", and building cannot continue: " + buildRefusal) + lastFailureText());
 		boolean ascent = directAscent(player);
@@ -1244,6 +1250,7 @@ public final class ServerTravelController implements ServerController {
 			nearShoreSince = 0L;
 			return swimTick(player, nowEpochMs);
 		}
+		if ((!build || buildRefusal != null) && startsHop(player)) return hopTick(player, nowEpochMs);
 		if (!build) return fail(player, "NO_ROUTE", "No seen standing spot ahead gets closer, and build is false" + wayFailureText() + lastFailureText());
 		if (descent != null && digs < MAX_DIGS && (digsDown(player.getY(), targetY, heightTolerance(), digNearBelow()) || !surfacedHere(player) && digsUp(player.getY(), targetY, heightTolerance())))
 			return startDig(player, nowEpochMs);
@@ -1511,6 +1518,63 @@ public final class ServerTravelController implements ServerController {
 		return TickResult.running(progress(player));
 	}
 
+	/** travel.hopDown: with nothing else left, looks for a drop of four or five blocks that leads on; false when the trip ends as before. */
+	private boolean startsHop(ServerPlayer player) {
+		if (!HopDown.enabled() || routeLeg || portalLeg || inSafetyRecovery() || onMagma(player) || !player.onGround() || player.isInWater()
+				|| !hop.mayStart(player.getHealth(), left(player.position())) || !hostiles(player).isEmpty()) return false;
+		hop.start();
+		phase = Phase.HOP;
+		return true;
+	}
+
+	/** Searches the seen ground with the deeper drop allowed; if that finds nothing, sneaks to the nearest edge, looks down and searches again. */
+	private TickResult hopTick(ServerPlayer player, long nowEpochMs) {
+		if (hop.step == HopDown.Step.WALK) {
+			TickResult walked = hop.walk.tick(player, nowEpochMs);
+			if (walked.state() == ServerController.State.RUNNING) return TickResult.running(progress(player));
+			hop.walk = null;
+			hop.ticks = 0;
+			hop.step = walked.state() == ServerController.State.SUCCEEDED ? HopDown.Step.PEEK : HopDown.Step.SEARCH;
+			return TickResult.running(progress(player));
+		}
+		if (hop.step == HopDown.Step.PEEK) {
+			// Crouched, vanilla holds the body on the edge with its eyes past it.
+			if (hop.ticks++ < HopDown.PEEK_TICKS) {
+				apply(player, new AgentInputStates.MotorTarget(hop.edge.yaw(), 75.0F, true, false, false), true, false, false, nowEpochMs);
+				return TickResult.running(progress(player));
+			}
+			hop.step = HopDown.Step.SEARCH;
+			hop.search = null;
+		}
+		// Still crouched while the ground is searched: the body may hang over the lip.
+		apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, false, false, nowEpochMs);
+		MinecraftNavigationWorld legs = new MinecraftNavigationWorld(player.level(), player).opensDoors().dropsTo(HopDown.MAX_DROP);
+		if (hop.search == null) hop.search = TravelCheckpoints.beginWalkingPick(legs, player.getX(), player.getY(), player.getZ(),
+				targetX, targetY, targetZ, LEG_REACH, this::isRefused, sightedSpots(player), 0);
+		TravelCheckpoints.Checkpoint next = hop.search == null ? null : hop.search.advance(legs);
+		if (hop.search != null && !hop.search.finished()) return TickResult.running(progress(player));
+		hop.search = null;
+		if (next != null && HopDown.leadsOn(legs, next)) {
+			legFinal = next.finalApproach();
+			startForwardLeg(player, next.feet(), nowEpochMs);
+			leg.dropsTo(HopDown.MAX_DROP);
+			legAllowedBacktrack += next.backtrack();
+			hop.hops();
+			return leg(player, nowEpochMs);
+		}
+		hop.edge = hop.nextEdge(legs, feet(player), targetX, targetY, targetZ);
+		if (hop.edge != null) {
+			GridPosition from = hop.edge.from();
+			releaseInput(player);
+			hop.walk = new ServerNavigationController(new Vec3(from.x() + 0.5D, from.y(), from.z() + 0.5D), 0.4D, false, nowEpochMs, 4_000L, true);
+			hop.step = HopDown.Step.WALK;
+			return TickResult.running(progress(player));
+		}
+		hop.spent(left(player.position()));
+		phase = Phase.PLAN;
+		return TickResult.running(progress(player));
+	}
+
 	/**
 	 * The only legs that keep the trip's knockback margin: a lava retreat must not stand still with the flow coming, and a
 	 * build step's drop leg is already at its lip.
@@ -1531,6 +1595,7 @@ public final class ServerTravelController implements ServerController {
 
 	private void startLeg(ServerPlayer player, GridPosition feet, long nowEpochMs, double tolerance) {
 		releaseInput(player);
+		hop.landed();
 		legTarget = feet;
 		legTicks = 0;
 		legStartLeft = left(player.position());
@@ -2714,6 +2779,7 @@ public final class ServerTravelController implements ServerController {
 	@Override
 	public void cancel(ServerPlayer player) {
 		if (boat != null) boat.cancel(player);
+		hop.cancel(player);
 		if (way != null) way.cancel(player);
 		if (leg != null) leg.cancel(player);
 		leg = null;
@@ -2741,7 +2807,8 @@ public final class ServerTravelController implements ServerController {
 			boat.cancel(player);
 			releaseInput(player);
 		}
-		if (phase == Phase.LEG || phase == Phase.BUILD || phase == Phase.LOOK || phase == Phase.WAY) {
+		if (phase == Phase.LEG || phase == Phase.BUILD || phase == Phase.LOOK || phase == Phase.WAY || phase == Phase.HOP) {
+			hop.cancel(player);
 			if (way != null) way.cancel(player);
 			if (leg != null) leg.cancel(player);
 			leg = null;
@@ -2755,6 +2822,7 @@ public final class ServerTravelController implements ServerController {
 
 
 	private TickResult engage(ServerPlayer player, Mob mob, String why, long nowEpochMs) {
+		hop.cancel(player);
 		if (way != null) way.cancel(player);
 		if (leg != null) leg.cancel(player);
 		leg = null;
@@ -2831,6 +2899,7 @@ public final class ServerTravelController implements ServerController {
 				+ (fightLog.isEmpty() ? "" : "; fought through " + String.join(", ", fightLog))
 				+ (reflexResumes == 0 ? "" : "; replanned after " + reflexResumes + " reflex firing(s)")
 				+ (passedHostiles.isEmpty() ? "" : "; passed " + passedHostiles.size() + " hostile(s) not coming for you")
+				+ hop.report()
 				+ (shrugNotes.isEmpty() ? "" : "; shrugged off " + String.join(", ", shrugNotes) + " damage")
 				+ (boat != null && player.getVehicle() instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ? "; seated in a boat: travel_to rows on from here, dismount gets out" : "")
 				+ (boatNotes.isEmpty() ? "" : "; boat: " + String.join(", ", boatNotes))

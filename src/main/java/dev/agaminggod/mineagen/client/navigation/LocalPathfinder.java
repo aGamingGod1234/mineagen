@@ -25,6 +25,8 @@ public final class LocalPathfinder implements PathPlanner {
 	private static final int JUMP_GAP_COST = 18;
 	private static final int DROP_BASE_COST = 11;
 	private static final int DROP_PER_BLOCK_COST = 1;
+	/** Each point of health a drop costs: about four blocks of walking. */
+	private static final int DROP_HURT_COST = 40;
 	private static final int SURFACE_SWIM_COST = 16;
 	/** Submerged swimming costs more so a dry or surface route of similar length wins. */
 	private static final int SUBMERGED_SWIM_COST = 20;
@@ -664,10 +666,14 @@ public final class LocalPathfinder implements PathPlanner {
 				TraversalType landingTraversal = view.traversalAt(nx, ly, nz);
 				if (landingTraversal == null) continue;
 				// Past the dry drop limit only deep water breaks the fall.
-				if (drop > MAX_DROP_BLOCKS && !deepWater(view, nx, ly, nz, landingTraversal)) return count;
+				int hurt = 0;
+				if (drop > MAX_DROP_BLOCKS && !deepWater(view, nx, ly, nz, landingTraversal)) {
+					if (drop > view.maxDropBlocks() || landingTraversal != TraversalType.WALK || !view.firmLanding(nx, ly, nz)) return count;
+					hurt = drop - MAX_DROP_BLOCKS;
+				}
 				TraversalType resolved = (landingTraversal == TraversalType.SWIM || landingTraversal == TraversalType.CLIMB)
 						? landingTraversal : TraversalType.DROP_DOWN;
-				return addNeighbor(count, nx, ly, nz, resolved, DROP_BASE_COST + DROP_PER_BLOCK_COST * drop);
+				return addNeighbor(count, nx, ly, nz, resolved, DROP_BASE_COST + DROP_PER_BLOCK_COST * drop + DROP_HURT_COST * hurt);
 			}
 			return count;
 		}

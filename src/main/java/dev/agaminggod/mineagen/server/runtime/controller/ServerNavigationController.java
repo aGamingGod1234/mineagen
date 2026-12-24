@@ -238,6 +238,14 @@ public final class ServerNavigationController implements ServerController {
 		return this;
 	}
 
+	private int maxDrop = LocalPathfinder.MAX_DROP_BLOCKS;
+
+	/** This walk may take a drop that hurts a little (travel.hopDown). */
+	ServerNavigationController dropsTo(int blocks) {
+		maxDrop = blocks;
+		return this;
+	}
+
 	ServerNavigationController withWalkedGround(Map<BlockPos, BlockState> walkedGround) {
 		this.walkedGround = walkedGround;
 		return this;
@@ -1906,6 +1914,7 @@ public final class ServerNavigationController implements ServerController {
 		}
 		if (movementLevel != null) navigationWorld.onLevel(movementLevel);
 		if (refuseLavaGapJumps) navigationWorld.refusesLavaGapJumps();
+		if (maxDrop > LocalPathfinder.MAX_DROP_BLOCKS) navigationWorld.dropsTo(maxDrop);
 		return portalAware(navigationWorld);
 	}
 

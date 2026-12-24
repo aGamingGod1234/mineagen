@@ -113,7 +113,7 @@ public final class ServerDigController implements ServerController {
 	static final int LEAN_TICKS = 40;
 	static final double LEAN_EDGE = -0.1D;
 	/** Landing blocks that hurt or give way: a drop never chooses them. */
-	private static final Set<String> BAD_LANDINGS = Set.of("minecraft:magma_block", "minecraft:campfire", "minecraft:soul_campfire",
+	static final Set<String> BAD_LANDINGS = Set.of("minecraft:magma_block", "minecraft:campfire", "minecraft:soul_campfire",
 			"minecraft:pointed_dripstone", "minecraft:powder_snow", "minecraft:cactus", "minecraft:sweet_berry_bush", "minecraft:scaffolding");
 	private static final int MOVE_TICKS = 50;
 	/** Crouched ticks per block for a shaft's walk to a solid column (sneaking covers about 1.3 blocks a second). */

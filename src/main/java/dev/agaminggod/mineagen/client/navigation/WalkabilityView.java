@@ -94,6 +94,12 @@ public interface WalkabilityView {
 
 	default int gapExposureCost(int x, int y, int z) { return gapExposureCost(new GridPosition(x, y, z)); }
 
+	/** Deepest drop a route may take onto dry ground. */
+	default int maxDropBlocks() { return LocalPathfinder.MAX_DROP_BLOCKS; }
+
+	/** Whether the ground under this cell takes a fall that already hurts without hurting more or giving way. */
+	default boolean firmLanding(int x, int y, int z) { return true; }
+
 	default TraversalType traversalAt(GridPosition position) {
 		if (isStandable(position) || portalEntries().contains(position)) return TraversalType.WALK;
 		// A player swims at the surface or submerged; breath bounds only the latter.
