@@ -11,6 +11,7 @@ import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Vector4f;
 
 /** The control center's window shows only what the bot could have seen, on made-up ground round the origin. */
 public final class GroundSightVerification {
@@ -40,6 +41,7 @@ public final class GroundSightVerification {
 		frames();
 		secondCamera();
 		deepHollows();
+		sky();
 		return checks;
 	}
 
@@ -213,6 +215,7 @@ public final class GroundSightVerification {
 			land.clear();
 			GroundFar whole = GroundFar.of(null, BlockPos.ZERO, camera, plain);
 			check(whole != null && !whole.blocks.isEmpty(), "land far below shows, from " + camera);
+			check(whole.heightAt(80) <= -29 && whole.heightAt(80) >= -35, "the sky begins over the land as high as it lies, from " + camera);
 			int faces = 0;
 			for (long at : whole.blocks.keySet()) {
 				BlockPos pos = BlockPos.of(at);
@@ -242,6 +245,25 @@ public final class GroundSightVerification {
 		}
 		land.clear();
 		check(GroundFar.of(null, BlockPos.ZERO, GroundCamera.values()[0], far(at -> -1, land)) == null, "flat land needs nothing past the box");
+	}
+
+	/** From above the land's end the sky goes from the haze to its own colour, without a gap or a jump. */
+	private static void sky() {
+		Vector4f haze = new Vector4f(.75F, .85F, 1, 1), blue = new Vector4f(.47F, .65F, 1, 1);
+		check(RealGroundSky.strips(haze, blue, 400, 300, 400).isEmpty(), "land up to the picture's edge leaves no sky");
+		check(RealGroundSky.strips(haze, haze, 100, 300, 400).isEmpty(), "a sky in the haze's own colour needs nothing");
+		for (float low : new float[] {-500, -120.4F, 0, 250.7F, 399.4F}) {
+			int next = Math.max(0, Math.round(low));
+			float last = haze.x;
+			for (RealGroundSky.Strip strip : RealGroundSky.strips(haze, blue, low, 300, 400)) {
+				check(strip.y() == next && strip.height() > 0, "the strips of the sky lie one on the other from " + low);
+				check(strip.colour().x < last && (strip.y() == 0 || last - strip.colour().x < .005F), "each a little bluer than the one below");
+				next += strip.height();
+				last = strip.colour().x;
+			}
+			check(next == 400, "up to the top");
+			if (low <= 100) check(last == blue.x, "where the sky has its own colour");
+		}
 	}
 
 	private static GroundFar.Land far(java.util.function.ToIntFunction<BlockPos> height, Map<BlockPos, BlockState> land) {

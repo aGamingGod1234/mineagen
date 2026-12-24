@@ -274,7 +274,7 @@ public final class GroundWindow {
 		pictureWidth = (x1 - x0) * scale;
 		pictureHeight = (y1 - y0) * scale;
 		picture = new RealGroundState(now, shown.real, camera, RealGroundMesh.view(corner), flat, yaw,
-				shown.dark(), haze(), level.getGameTime(), partial, life.bodies(), life.chests(), cracked, crackedBlock, life.crack(), x0, y0, x1, y1,
+				shown.dark(), haze(), RealGroundSky.over(shown, lightNow == null ? shown.light : lightNow, camera.y, pictureHeight, pictureHeight * (1 - FEET), edge), level.getGameTime(), partial, life.bodies(), life.chests(), cracked, crackedBlock, life.crack(), x0, y0, x1, y1,
 				new Matrix3x2f(graphics.pose()), new ScreenRectangle(x0, y0, x1 - x0, y1 - y0));
 		show(graphics, picture);
 	}

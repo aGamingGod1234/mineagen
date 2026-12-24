@@ -17,6 +17,7 @@ import com.mojang.blaze3d.textures.GpuSampler;
 import com.mojang.blaze3d.textures.GpuTexture;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundMesh;
+import dev.agaminggod.mineagen.client.gui.ground.RealGroundSky;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundState;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
@@ -170,6 +171,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		load(state.mesh(), device);
 		size(device, width, height);
 		device.createCommandEncoder().clearColorAndDepthTextures(colour, state.haze().colour(), depth, 0.0);
+		for (RealGroundSky.Strip strip : state.sky()) device.createCommandEncoder().clearColorAndDepthTextures(colour, strip.colour(), depth, 0.0, 0, strip.y(), width, strip.height());
 
 		GpuBufferSlice oldFog = RenderSystem.getShaderFog(), oldLights = RenderSystem.getShaderLights();
 		GpuBuffer oldGlobals = RenderSystem.getGlobalSettingsUniform();

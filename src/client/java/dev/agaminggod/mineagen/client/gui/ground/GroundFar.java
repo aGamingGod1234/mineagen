@@ -22,6 +22,8 @@ final class GroundFar extends GroundView {
 	/** The rows of the picture this can fill: nearer ones lie in the box, further ones past what a bot could stand above. */
 	private static final int LAST_ROW = -14;
 	private static final int FIRST_ROW = -170;
+	/** The far end of the first row, in blocks; a row is half a block's diagonal. */
+	static final float FURTHEST = -FIRST_ROW * .70711F;
 	private static final int HALF_WIDTH = 23;
 	private static final int WIDE = 2 * HALF_WIDTH + 1;
 	private static final int NONE = Integer.MIN_VALUE;
@@ -176,6 +178,25 @@ final class GroundFar extends GroundView {
 	/** What is drawn at a place past the box: the surface, plain rock under it, air over it and where the client has no land. */
 	BlockState state(int dx, int dy, int dz) {
 		return at(dx * camera.ax + dz * camera.az, dx * camera.bx + dz * camera.bz, dy);
+	}
+
+	/** How high the land lies this many blocks away, or at its end where the client has less; seen from the middle of the box. */
+	float heightAt(float away) {
+		for (int row = Math.max(FIRST_ROW, -Math.round(away / .70711F)); row <= LAST_ROW; row++) {
+			int columns = 0, sum = 0;
+			for (int side = first(row); side <= HALF_WIDTH; side += 2) {
+				int at = ground[column(row, side)];
+				if (at == NONE) continue;
+				columns++;
+				sum += at + 1;
+			}
+			if (columns > 0) return (float) sum / columns;
+		}
+		return Float.NaN;
+	}
+
+	ClientLevel level() {
+		return level;
 	}
 
 	/** The world's 16 block cubes that hold anything of this land that is drawn, as the game numbers them. */
