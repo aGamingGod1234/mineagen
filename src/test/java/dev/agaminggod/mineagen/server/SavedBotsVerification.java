@@ -54,6 +54,7 @@ import net.minecraft.nbt.NbtOps;
 public final class SavedBotsVerification {
 	private static final int LIVES = 14;
 	private static final int ORDERS = 170;
+	private static final int KINDS = 44;
 	private static final String[] WORDS = { "get", "wood", "\"iron\"", "fight\\the", "dragon", "近くの", "\u00e9p\u00e9e", "\uD83D\uDC09",
 			"\u2028", "<b>&", "100%", "then", "come", "home", "'now'" };
 	private static final String[] DIMENSIONS = { "minecraft:overworld", "minecraft:the_nether", "minecraft:the_end" };
@@ -65,8 +66,11 @@ public final class SavedBotsVerification {
 
 	public static int verify() {
 		int checks = 0;
+		int[] changed = new int[KINDS];
+		int[] refused = new int[KINDS];
+		int[] states = new int[AgentLifecycleState.values().length];
 		for (int seed = 0; seed < LIVES; seed++) {
-			World world = new World(seed);
+			World world = new World(seed, changed, refused, states);
 			for (world.step = 0; world.step < ORDERS; world.step++) {
 				world.order();
 				if (world.random.nextInt(9) == 0) world.closeAndOpen();
@@ -75,13 +79,20 @@ public final class SavedBotsVerification {
 			world.creditDragons();
 			checks += world.checks;
 		}
-		assertTrue(checks > LIVES * ORDERS, "the lives were played");
+		for (int kind = 0; kind < KINDS; kind++) assertTrue(changed[kind] > 0, "order kind " + kind + " came up and changed the save (refused " + refused[kind] + ")");
+		for (AgentLifecycleState state : AgentLifecycleState.values()) {
+			assertTrue(states[state.ordinal()] > 0, "a world was closed with a bot that was " + state);
+		}
 		return checks;
 	}
 
 	private static final class World {
 		private final int seed;
 		private final Random random;
+		private final int[] changed;
+		private final int[] refused;
+		private final int[] states;
+		private int kind;
 		private AgentSavedData data = new AgentSavedData();
 		private CompoundTag kept = encode(data);
 		private final Map<UUID, AgentSavedData.PendingDragonKill> dragons = new HashMap<>();
@@ -90,7 +101,10 @@ public final class SavedBotsVerification {
 		private int checks;
 		private String order = "nothing yet";
 
-		private World(int seed) {
+		private World(int seed, int[] changed, int[] refused, int[] states) {
+			this.changed = changed;
+			this.refused = refused;
+			this.states = states;
 			this.seed = seed;
 			this.random = new Random(seed * 7_919L + 24L);
 		}
@@ -101,18 +115,21 @@ public final class SavedBotsVerification {
 
 		private void order() {
 			now += random.nextInt(3) * 50L;
-			boolean refused = false;
+			kind = -1;
+			boolean no = false;
 			CompoundTag before = kept;
 			try {
 				List<AgentRecord> bots = data.registry().records();
 				if (bots.isEmpty() || bots.size() < 6 && random.nextInt(12) == 0) create();
-				else order(bots.get(random.nextInt(bots.size())), random.nextInt(44));
+				else order(bots.get(random.nextInt(bots.size())), kind = random.nextInt(KINDS));
 			} catch (AgentDomainException exception) {
-				refused = true;
+				no = true;
+				if (kind >= 0) refused[kind]++;
 			}
 			CompoundTag after = encode(data);
 			if (!after.equals(before)) {
-				assertTrue(!refused, at("a refused order changes nothing in the save"));
+				if (kind >= 0) changed[kind]++;
+				assertTrue(!no, at("a refused order changes nothing in the save"));
 				assertTrue(data.isDirty(), at("the world knows it has something new to save"));
 			}
 			data.setDirty(false);
@@ -122,6 +139,8 @@ public final class SavedBotsVerification {
 
 		private void create() {
 			order = "create";
+			// Bots are listed by when they were made: no two at once, so that the same life is played every time.
+			now++;
 			boolean claude = random.nextBoolean();
 			Optional<String> name = random.nextBoolean() ? Optional.of("Bot" + random.nextInt(4)) : Optional.empty();
 			AgentRecord made = data.registry().create(claude ? "claude" : "codex", claude ? "opus" : "gpt-6.1-sol",
@@ -311,7 +330,10 @@ public final class SavedBotsVerification {
 			List<AgentRecord> before = closed.registry().records();
 			List<AgentRecord> after = opened.registry().records();
 			assertEquals(before.stream().map(AgentRecord::agentId).toList(), after.stream().map(AgentRecord::agentId).toList(), at("every bot is back"));
-			for (AgentRecord bot : before) sameBot(bot, opened.registry().require(bot.agentId()), opening);
+			for (AgentRecord bot : before) {
+				boolean message = closed.conversationWakes().stream().anyMatch(wake -> wake.event().agentId().equals(bot.agentId()) && waiting(closed, wake));
+				sameBot(bot, opened.registry().require(bot.agentId()), message, opening);
+			}
 			assertEquals(closed.goalDrafts().stream().filter(draft -> asked(closed, draft)).toList(), opened.goalDrafts(), at("open questions are back"));
 			assertEquals(closed.conversationWakes().stream().filter(wake -> waiting(closed, wake)).toList(), opened.conversationWakes(), at("unread messages are back"));
 			assertEquals(closed.killLedger().snapshot(), opened.killLedger().snapshot(), at("kills are back"));
@@ -325,11 +347,13 @@ public final class SavedBotsVerification {
 			checks += 7 + before.size();
 		}
 
-		private void sameBot(AgentRecord before, AgentRecord after, long opening) {
+		private void sameBot(AgentRecord before, AgentRecord after, boolean message, long opening) {
 			AgentLifecycleState state = before.state();
-			if (state != AgentLifecycleState.STARTING && state != AgentLifecycleState.PLANNING && state != AgentLifecycleState.ACTING
-					&& state != AgentLifecycleState.DISCONNECTED) {
-				assertEquals(before, after, at("a bot at rest is exactly as it was"));
+			states[state.ordinal()]++;
+			boolean busy = state == AgentLifecycleState.PLANNING || state == AgentLifecycleState.ACTING || state == AgentLifecycleState.DISCONNECTED
+					|| state == AgentLifecycleState.STARTING && message;
+			if (!busy) {
+				assertEquals(before, after, at("a bot at rest or about to start is exactly as it was"));
 				return;
 			}
 			assertTrue(after.updatedAtEpochMs() >= opening, at("a working bot starts again now"));
