@@ -291,7 +291,7 @@ test('a hungry bot whose food all lies in the main inventory is told to move it 
 	};
 	const steak = slot => item('cooked_beef', 9, slot);
 	assert.match(route(at([steak(20)]), { environment: READY }), /select_tool sourceSlot:20 hotbarSlot:\d expectedItemId:minecraft:cooked_beef/);
-	assert.match(crossingPlan(at([steak(20)]), READY).next, /^select_tool sourceSlot:20/, 'the refused crossing says so too');
+	assert.match(crossingPlan(at([steak(20)]), READY).next, /^select_tool sourceSlot:20/, 'the portal plan names the same step');
 	assert.match(route(at([steak(20), steak(8)]), { environment: READY }), /take cover, recover/, 'food in the hotbar is eaten where it is');
 	assert.match(route(at([steak(20)], { threats: [{ targeting: true }] }), { environment: READY }), /take cover/, 'danger still comes first');
 	assert.ok(enters(route(at([steak(20)], { foodLevel: 20 }), { environment: READY })), 'a full bot does not stop to sort its bag');
