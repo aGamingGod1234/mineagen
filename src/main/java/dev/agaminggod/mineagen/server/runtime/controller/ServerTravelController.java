@@ -1265,10 +1265,7 @@ public final class ServerTravelController implements ServerController {
 		if (!BoatTrip.rows(player)) boatLaunches++;
 		if (leg != null) leg.cancel(player);
 		leg = null;
-		if (way != null) {
-			wayGone += way.gone();
-			dropWay(player);
-		}
+		dropWay(player);
 		checkpointSearch = null;
 		wading = false;
 		crossFromLeft = Double.NaN;
@@ -1435,7 +1432,7 @@ public final class ServerTravelController implements ServerController {
 		int feetY = player.blockPosition().getY();
 		ServerController made;
 		try {
-			made = descent.dig(feetY, (int) Math.floor(targetX), (int) Math.floor(targetZ), Math.max(1L, timeoutMs + (overtimeEnabled() ? extraMs() : 0L) - (nowEpochMs - startedAt)));
+			made = descent.dig(feetY, (int) Math.floor(targetX), (int) Math.floor(targetZ), Math.max(1L, timeoutMs + (takesLonger ? extraMs() : 0L) - (nowEpochMs - startedAt)));
 		} catch (dev.agaminggod.mineagen.agent.AgentDomainException refusedDig) {
 			return null;
 		}
