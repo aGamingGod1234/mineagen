@@ -284,6 +284,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.LavaCutStepHoldVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.CoverRuleVerification.verify();
 		passedAssertions += runSuite(DrawnBowShieldVerification.class, DrawnBowShieldVerification::verify);
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.TridentBeatVerification.verify();
 		passedAssertions += runSuite(ArrowDodgeVerification.class, ArrowDodgeVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.WindowsCoordinatorJobDrainVerification.verify();
 		passedAssertions += runSuite(CoordinatorStartupSmokeVerification.class, CoordinatorStartupSmokeVerification::verify);

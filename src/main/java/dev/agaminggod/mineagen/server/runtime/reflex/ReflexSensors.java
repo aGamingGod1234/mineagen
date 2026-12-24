@@ -422,13 +422,14 @@ public final class ReflexSensors {
 			boolean drawing = mob.isUsingItem() && mob.getUseItem().getItem() instanceof BowItem;
 			double distance = player.distanceTo(mob);
 			boolean loaded = mob instanceof CrossbowAttackMob && distance < CROSSBOW_RANGE && (loaded(mob.getMainHandItem()) || loaded(mob.getOffhandItem()));
-			if (!aims(drawing, mob.getTicksUsingItem(), loaded, mob.getTarget() == player)) continue;
+			if (!aims(drawing, mob.getTicksUsingItem(), loaded, mob.getTarget() == player) && !TridentBeat.throwing(mob, player)) continue;
 			if (distance > DRAW_RANGE || distance >= best) continue;
 			if (!headTurnedTo(mob.getYHeadRot(), mob.position(), body, DRAW_AIM_DEGREES)) continue;
 			if (!frame.canSeeEntity(mob)) continue;
 			best = distance;
 			nearest = mob;
 		}
+		if (nearest instanceof net.minecraft.world.entity.monster.zombie.Drowned) TridentBeat.log(player, nearest);
 		return nearest;
 	}
 
