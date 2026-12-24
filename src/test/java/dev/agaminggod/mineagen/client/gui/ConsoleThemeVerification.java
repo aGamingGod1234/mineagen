@@ -8,12 +8,22 @@ public final class ConsoleThemeVerification {
 	}
 
 	public static int verify() {
+		assertTrue(ConsoleTheme.controlOutline(false, false, true) == ConsoleTheme.BORDER,
+				"pointer hover does not impersonate keyboard focus");
+		assertTrue(ConsoleTheme.controlOutline(false, true, false) == ConsoleTheme.FOCUS,
+				"keyboard focus has a dedicated high-contrast outline");
+		assertTrue(ConsoleTheme.controlOutline(true, false, false) == ConsoleTheme.ACCENT,
+				"selected controls keep the product accent");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.TEXT, ConsoleTheme.SURFACE) >= 4.5D,
 				"body text meets normal-text contrast");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.MUTED, ConsoleTheme.PANEL) >= 4.5D,
 				"secondary text remains readable");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.ACCENT, ConsoleTheme.TRACK) >= 4.5D,
 				"accent text stays readable on inset fields");
+		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.PRIMARY_INK, ConsoleTheme.PRIMARY) >= 4.5D,
+				"primary button text clears normal-text contrast on the green fill");
+		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.PRIMARY_INK, ConsoleTheme.PRIMARY_HOVER) >= 4.5D,
+				"primary button text stays readable while hovered");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.MUTED, ConsoleTheme.SURFACE) >= 4.5D,
 				"labels and status lines stay readable on cards");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.ACCENT, ConsoleTheme.SURFACE_SELECTED) >= 4.5D,
@@ -25,7 +35,7 @@ public final class ConsoleThemeVerification {
 		assertTrue(ConsoleTheme.providerColor("claude") == ConsoleTheme.CLAUDE,
 				"Claude uses the shared provider color");
 		assertTrue(ConsoleTheme.ROSTER_FOCUS != ConsoleTheme.ACCENT,
-				"roster focus remains visually distinct from amber selection");
+				"roster focus remains visually distinct from selection");
 		assertTrue(ConsoleTheme.contrastRatio(ConsoleTheme.TEXT, ConsoleTheme.ROSTER_UNAVAILABLE_SURFACE) >= 4.5D,
 				"unavailable roster surface preserves normal-text contrast");
 		assertTrue(ConsoleTheme.CLAUDE != ConsoleTheme.CODEX,
@@ -70,7 +80,7 @@ public final class ConsoleThemeVerification {
 				"wrapping selectors loop from the last value to the first");
 		assertTrue(ConsoleCycleButton.step(0, -1, 3, true) == 2,
 				"wrapping selectors loop from the first value to the last");
-		return 28;
+		return 41;
 	}
 
 }

@@ -274,7 +274,6 @@ jar {
 	from("LICENSE") {
 		rename { "${it}_${archiveName}" }
 	}
-	from("NOTICE-FONTS.md")
 	from("coordinator") {
 		into "mineagen/coordinator"
 		coordinatorRuntimeIncludes.each { include it }
@@ -356,7 +355,7 @@ tasks.register('stageWindowsDistribution', Sync) {
 		inputs.property 'distributionGuideVersions', guideVersions
 		filter { String line -> guideVersions.inject(line) { text, token, value -> text.replace(token, value) } }
 	}
-	from('LICENSE', 'NOTICE-FONTS.md')
+	from("LICENSE")
 }
 
 tasks.register('packageWindowsDistribution', Zip) {

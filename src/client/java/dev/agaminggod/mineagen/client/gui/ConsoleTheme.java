@@ -4,34 +4,45 @@ import java.util.Locale;
 
 /** Shared visual language for every Mineagen screen and HUD. */
 public final class ConsoleTheme {
-	// Graphite surfaces separated by tone, not outlines; one emerald accent marks what is selected or alive.
-	// Every token is audited for contrast in ConsoleThemeVerification.
-	public static final int BACKDROP = 0x8C000000;
-	public static final int PANEL = 0xE8131416;
-	/** A faint lift of white, so buttons never read as a box inside a box. */
-	public static final int BUTTON = 0x12FFFFFF;
-	public static final int BUTTON_HOVER = 0x1FFFFFFF;
-	public static final int BUTTON_INACTIVE = 0x0AFFFFFF;
-	public static final int TRACK = 0xFF0D0E10;
-	public static final int SURFACE = 0xFF1D1F22;
-	public static final int SURFACE_HOVER = 0xFF25272B;
-	public static final int SURFACE_RAISED = 0xFF2D2F34;
-	public static final int SURFACE_SELECTED = 0xFF263129;
-	public static final int POPUP = 0xFF1B1C1F;
-	public static final int BORDER = 0xFF2E3035;
-	/** Screen-pixel dividers: barely there, so space does the separating. */
-	public static final int HAIRLINE = 0x16FFFFFF;
-	public static final int FOCUS = 0xFFF4F4F2;
-	public static final int TEXT = 0xFFF1F1EE;
-	public static final int MUTED = 0xFF9C9EA3;
-	public static final int SUBTLE = 0xFF6C6F75;
-	public static final int ACCENT = 0xFF7FD69A;
-	/** The one filled action per page (Start, Create agent). */
-	public static final int PRIMARY = 0xFFE9E9E5;
-	public static final int PRIMARY_HOVER = 0xFFFFFFFF;
-	public static final int PRIMARY_INK = 0xFF131416;
+	// Deepslate surfaces with one-pixel edges, as the game's own slots and buttons have. Colour always means something:
+	// emerald moves or works, amethyst thinks, lantern is the current step, redstone is trouble, water is the machine.
+	// Text colours are audited for contrast in ConsoleThemeVerification.
+	public static final int BACKDROP = 0x50000000;
+	public static final int PANEL = 0xFF26252B;
+	public static final int BUTTON = 0xFF3A3941;
+	public static final int BUTTON_HOVER = 0xFF4A4852;
+	public static final int BUTTON_INACTIVE = 0xFF2C2B31;
+	public static final int NAVIGATION = 0xFF1D1C21;
+	public static final int TRACK = 0xFF17161A;
+	public static final int SURFACE = 0xFF2B2A30;
+	public static final int SURFACE_HOVER = 0xFF3A3941;
+	public static final int SURFACE_RAISED = 0xFF3A3941;
+	public static final int SURFACE_SELECTED = 0xFF26382B;
+	public static final int POPUP = 0xFF26252B;
+	public static final int BORDER = 0xFF55535E;
+	public static final int HAIRLINE = 0xFF3A3941;
+	/** The bevel: light on top and left of what stands out, dark around it; swapped for what is sunk in. */
+	public static final int EDGE_LIGHT = 0xFF55535E;
+	public static final int EDGE_DARK = 0xFF0E0D10;
+	/** Under the lower edge of a button. */
+	public static final int BUTTON_UNDER = 0xFF26252B;
+	public static final int FOCUS = 0xFFF4F1EA;
+	public static final int TEXT = 0xFFF4F1EA;
+	public static final int MUTED = 0xFFB4B0B8;
+	public static final int SUBTLE = 0xFF8E8A95;
+	public static final int ACCENT = 0xFF5FE08C;
+	/** Thinking. */
+	public static final int THOUGHT = 0xFFCDA8FF;
+	public static final int ACCENT_HOVER = 0xFF8BEBAC;
+	public static final int ACCENT_INK = 0xFF0C1A11;
+	/** The one filled action per page (Send, Create agent). */
+	public static final int PRIMARY = 0xFF2F7D3C;
+	public static final int PRIMARY_HOVER = 0xFF348542;
+	public static final int PRIMARY_LIGHT = 0xFF6CC27A;
+	public static final int PRIMARY_UNDER = 0xFF1E5328;
+	public static final int PRIMARY_INK = 0xFFFFFFFF;
 	public static final int ROSTER_FOCUS = 0xFFCDD0D4;
-	public static final int ROSTER_UNAVAILABLE_SURFACE = 0xFF17181B;
+	public static final int ROSTER_UNAVAILABLE_SURFACE = 0xFF1D1C21;
 
 	public static int stateColor(dev.agaminggod.mineagen.control.AgentControlPresentation.StateTone tone) {
 		return switch (tone) {
@@ -42,16 +53,24 @@ public final class ConsoleTheme {
 		};
 	}
 	public static final int SUCCESS = ACCENT;
-	public static final int WARNING = 0xFFE6C276;
-	public static final int ERROR = 0xFFF2837E;
-	public static final int DANGER_SURFACE = 0xFF34201F;
-	public static final int DANGER_HOVER = 0xFF452926;
+	public static final int WARNING = 0xFFFFC95E;
+	public static final int ERROR = 0xFFFF7A6B;
+	public static final int DANGER_SURFACE = 0xFF472A2B;
+	public static final int DANGER_HOVER = 0xFF5A3233;
+	public static final int DANGER_LIGHT = 0xFF7D4744;
+	public static final int DANGER_UNDER = 0xFF2E1B1C;
 	public static final int CODEX = 0xFF42D39B;
 	public static final int CLAUDE = 0xFFD97757;
 	/** Boat is where agents run, not a model: its pill, machine block and sign-in row share this blue. */
-	public static final int BOAT = 0xFF8EC5FF;
+	public static final int BOAT = 0xFF7FC4FF;
 
 	private ConsoleTheme() {
+	}
+
+	public static int controlOutline(boolean selected, boolean focused, boolean hovered) {
+		if (focused) return FOCUS;
+		if (selected) return ACCENT;
+		return BORDER;
 	}
 
 	public static int providerColor(String provider) {
