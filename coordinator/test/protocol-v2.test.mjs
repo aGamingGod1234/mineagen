@@ -2840,6 +2840,8 @@ test('messages that pile up leave room for everything else on the link', async (
 	});
 	const message = (sequence, operator = false) => `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence, operator })))}\n`;
 	const say = (sequence, operator) => fixture.socket.emit('data', message(sequence, operator));
+	const dropped = [];
+	fixture.bridge.on('conversationDropped', ({ agentId, error }) => dropped.push([agentId, error.code]));
 	const crowd = Array.from({ length: 40 }, (_, index) => message(index + 1)).join('');
 	fixture.socket.emit('data', `${crowd}${JSON.stringify(serverEnvelope('observation', 'agent-a', 'look-while-busy', readyServerObservation(4)))}\n`);
 	await waitUntil(() => fixture.observations.length > 0, 'the observation behind the crowd');
@@ -2849,6 +2851,7 @@ test('messages that pile up leave room for everything else on the link', async (
 	assert.deepEqual(fixture.observations.map((envelope) => envelope.messageId), ['look-while-busy']);
 	assert.deepEqual(fixture.rejections.map((rejection) => rejection.count), [1, 2, 4, 8, 16]);
 	assert.equal(fixture.rejections[0].error.cause.code, 'CONVERSATION_BACKPRESSURE');
+	assert.deepEqual(dropped, Array(24).fill(['agent-a', 'CONVERSATION_BACKPRESSURE']), 'every one that is lost is named, for the players');
 	say(41, true);
 	await waitUntil(() => handled.length > 16, 'the operator behind the crowd');
 	assert.deepEqual(handled.slice(16), [41], 'an operator is heard while a crowd waits');

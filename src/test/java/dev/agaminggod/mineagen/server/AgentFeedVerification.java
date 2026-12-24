@@ -82,7 +82,9 @@ public final class AgentFeedVerification {
 		}
 		check(AgentChatReporter.failureMessage("PROVIDER_FAILED", "Sign in to Claude again.").equals("Can't continue: Sign in to Claude again."), "fatal error retains short reason");
 		check(AgentChatReporter.failureMessage("PROVIDER_FAILED", "Sensitive details redacted.").equals("Can't continue: provider failed."), "fatal reason survives privacy redaction");
-		return 62 + verifyProgressAndStepLine() + verifyServerThreadHop() + verifyReplay();
+		check(AgentChatReporter.noticeForOthers("MESSAGES_NOT_TAKEN", "A message to me was lost.").equals("A message to me was lost."), "whoever spoke reads that the bot missed it");
+		check(!AgentChatReporter.noticeForOthers("PROVIDER_ACCOUNT_PROBLEM", "Account closed.").contains("Account"), "other notices keep their reason to operators");
+		return 64 + verifyProgressAndStepLine() + verifyServerThreadHop() + verifyReplay();
 	}
 
 	/** Uses the reporter entry points and Minecraft's real task queue, with no live world or network. */

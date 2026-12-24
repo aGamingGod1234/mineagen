@@ -6,8 +6,11 @@ import { AtomicAgentStore } from './observed-memory-store.mjs';
 import { HeldRecords } from './held-records.mjs';
 import { canonicalConversationEntry, conversationWakes } from './conversation-memory.mjs';
 import { MAX_IDENTIFIER_LENGTH } from './constants.mjs';
+import { getSwitch } from './switches.mjs';
 
 const PREFIX_ENTRIES = 32;
+// The most messages saved in one go.
+const TOGETHER = 32;
 // The key of a record known only by its file name.
 const FILE = 'file:';
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -44,35 +47,41 @@ function validIndex(saved) {
 			&& saved.wake.transactionId.length <= MAX_IDENTIFIER_LENGTH && position(saved.wake.sequence) && digest(saved.wake.digest)
 			&& digest(saved.wake.eventDigest) && saved.last && saved.wake.sequence <= saved.last.sequence)
 		&& (saved.staged == null || position(saved.staged.position) && saved.staged.position === saved.tail
-			&& position(saved.staged.sequence) && (saved.staged.receipt == null || position(saved.staged.receipt.position) && digest(saved.staged.receipt.digest))
+			&& position(saved.staged.sequence) && (saved.staged.more === undefined || Array.isArray(saved.staged.more) && saved.staged.more.length < TOGETHER && saved.staged.more.every(position))
+			&& (saved.staged.receipt == null || position(saved.staged.receipt.position) && digest(saved.staged.receipt.digest))
 			&& (saved.staged.receipt != null || saved.rebuilt === true || saved.doubt != null || !saved.last || saved.staged.sequence > saved.last.sequence))
 		&& (saved.garbage === null || range(saved.garbage)
 			&& (saved.garbage.generation !== saved.generation || saved.garbage.tail <= saved.head));
+}
+
+function storageFailure(error) {
+	return /^(E[A-Z]+|INVALID_PENDING|MEMORY_FILE)/.test(error?.code ?? error?.message ?? '')
+		? Object.assign(failure('CONVERSATION_STORAGE_FAILED'), { cause: error }) : error;
 }
 
 /**
  * Single-owner paged mailbox. One bounded message per page; no backlog-sized index.
  * Damage costs only the messages whose own page is unreadable: the file is set aside and reported, the rest is delivered.
  * While the disk refuses, messages are taken, delivered and marked in memory and saved once it works again (HeldRecords).
+ * together (switch messages.savedTogether): messages that wait for the disk are saved in one go, and so is the mark that a
+ * turn has heard them; a message still counts as taken only once it and the index are saved.
  * A null directory uses isolated temporary disk pages, deleted on close and written without sync.
  */
 export class PendingConversationInbox {
 	#directory; #temporary; #disk; #records; #index; #onDamaged; #onHeld; #lane = Promise.resolve();
-	#epoch = 0; #reservations = new Map(); #scan = 0; #closed = false;
-	constructor({ directory = null, agentId, onDamaged = null, onHeld = null, storeFactory = (options) => new AtomicAgentStore(options) }) {
+	#epoch = 0; #reservations = new Map(); #scan = 0; #closed = false; #together; #gathering = null;
+	constructor({ directory = null, agentId, onDamaged = null, onHeld = null, together = getSwitch('messages.savedTogether').value, storeFactory = (options) => new AtomicAgentStore(options) }) {
 		this.#directory = directory === null ? null : join(directory, `pending-${hash(agentId)}`);
 		this.#temporary = directory === null;
 		this.#onDamaged = onDamaged;
 		this.#onHeld = onHeld;
+		this.#together = together;
 		this.storeFactory = storeFactory;
 	}
 	#run(operation) {
-		const pending = this.#lane.then(operation).catch((error) => {
-			if (/^(E[A-Z]+|INVALID_PENDING|MEMORY_FILE)/.test(error?.code ?? error?.message ?? '')) {
-				throw Object.assign(failure('CONVERSATION_STORAGE_FAILED'), { cause: error });
-			}
-			throw error;
-		});
+		// What is asked for after this must not be saved before it: later messages start a new batch.
+		this.#gathering = null;
+		const pending = this.#lane.then(operation).catch((error) => { throw storageFailure(error); });
 		this.#lane = pending.catch(() => {});
 		return pending;
 	}
@@ -166,13 +175,21 @@ export class PendingConversationInbox {
 		// The durable cursor is advanced only after deletion; repeating a delete is safe.
 		while (this.#index?.garbage) {
 			const garbage = this.#index.garbage;
+			if (this.#together) {
+				for (let at = garbage.head; at < garbage.tail; at++) await this.#deletePage(this.#key(at, garbage.generation), garbage.generation);
+				await this.#save({ ...this.#index, garbage: null });
+				break;
+			}
 			if (garbage.head === garbage.tail) { await this.#save({ ...this.#index, garbage: null }); break; }
 			const key = this.#key(garbage.head, garbage.generation);
-			const { value: page } = await this.#records.recover(key, usablePage);
-			if (page?.entry) await this.#delete(`${garbage.generation}:sequence:${page.entry.sequence}`);
-			await this.#delete(key);
+			await this.#deletePage(key, garbage.generation);
 			await this.#save({ ...this.#index, garbage: { ...garbage, head: garbage.head + 1 } });
 		}
+	}
+	async #deletePage(key, generation) {
+		const { value: page } = await this.#records.recover(key, usablePage);
+		if (page?.entry) await this.#delete(`${generation}:sequence:${page.entry.sequence}`);
+		await this.#delete(key);
 	}
 	async #staged() {
 		const staged = this.#index?.staged;
@@ -181,6 +198,10 @@ export class PendingConversationInbox {
 		// The receipt of a lost message is what lets the server send it again.
 		if (staged.receipt) await this.#records.write(receipt, staged.receipt); else await this.#delete(receipt);
 		await this.#delete(this.#key(staged.position));
+		for (const [at, sequence] of (staged.more ?? []).entries()) {
+			await this.#delete(`${this.#index.generation}:sequence:${sequence}`);
+			await this.#delete(this.#key(staged.position + 1 + at));
+		}
 		await this.#save({ ...this.#index, staged: null });
 	}
 	async #scope(scope) {
@@ -217,43 +238,98 @@ export class PendingConversationInbox {
 		// independently of page reclamation, bounded by that same ownership rule.
 		const wakeReceipt = wake === null ? null : { transactionId: wake.transactionId, sequence: entry.sequence,
 			digest: hash(wake.fingerprint), eventDigest: digest };
-		return this.#run(async () => {
-			await this.#scope(scope);
-			let late = false, lost = null;
-			if (this.#matchWake(entry, wake)) {
-				const receipt = await this.#receipt(entry.sequence);
-				if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry)) return true;
-				// A read page takes its receipt along when it is cleared away. A receipt left behind the head is of a lost one.
-				if (receipt?.digest !== digest || receipt.position >= this.#index.head) return false;
-				late = true; lost = receipt;
+		if (this.#together && wake === null) return this.#gather({ scope, entry, digest });
+		return this.#run(() => this.#append({ scope, entry, digest, wake, wakeReceipt }));
+	}
+	/** Joins the messages that already wait for their turn at the disk, or is the first of the next ones. */
+	#gather(message) {
+		if (this.#gathering === null || this.#gathering.length >= TOGETHER) {
+			const batch = [];
+			this.#run(async () => {
+				// From here on it is being saved; the next message waits for the next turn.
+				if (this.#gathering === batch) this.#gathering = null;
+				await this.#appendAll(batch);
+			}).catch(() => {});
+			this.#gathering = batch;
+		}
+		const { promise, resolve, reject } = Promise.withResolvers();
+		this.#gathering.push({ ...message, resolve, reject });
+		return promise;
+	}
+	async #appendAll(batch) {
+		for (let at = 0, count; at < batch.length; at += count) {
+			count = 1;
+			try {
+				await this.#scope(batch[at].scope);
+				count = this.#newInARow(batch.slice(at));
+				let taken = true;
+				if (count === 1) taken = await this.#append({ ...batch[at], wake: null, wakeReceipt: null });
+				else await this.#appendNew(batch.slice(at, at + count));
+				for (const { resolve } of batch.slice(at, at + count)) resolve(taken);
+			} catch (error) {
+				// The index names none of these, so none was taken. Those behind them still get their own try.
+				for (const { reject } of batch.slice(at, at + count)) reject(storageFailure(error));
 			}
-			const last = this.#index.last, doubt = this.#index.doubt;
-			if (!late && last && entry.sequence <= last.sequence) {
-				const receipt = await this.#receipt(entry.sequence);
-				if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry)) return true;
-				if (entry.sequence === last.sequence && digest === last.digest) return false;
-				if (receipt && receipt.position >= this.#index.head && receipt.position < this.#index.tail) {
-					const page = await this.#page(receipt.position);
-					if (receipt.digest === digest && hash(JSON.stringify(page.entry)) === digest) return false;
-					throw failure('CONVERSATION_COLLISION');
-				}
-				// A rebuilt mailbox cannot tell a read message from a lost one. The server still waits for this wake: take it again.
-				late = receipt === null && (wake !== null && (doubt?.wake || this.#index.rebuilt === true && entry.sequence !== last.sequence) || doubt?.last === true);
-				if (!late) throw failure(entry.sequence === last.sequence ? 'CONVERSATION_COLLISION' : 'CONVERSATION_OUT_OF_ORDER');
+		}
+	}
+	/** How many from the first on are plain new messages of this session. Everything else goes through #append, one by one. */
+	#newInARow(batch) {
+		const { scope, last, doubt, tail } = this.#index;
+		if (doubt != null || !Number.isSafeInteger(tail + batch.length)) return 1;
+		let sequence = last?.sequence ?? -1, count = 0;
+		for (const message of batch) {
+			if (message.scope !== scope || message.entry.sequence <= sequence) break;
+			sequence = message.entry.sequence;
+			count++;
+		}
+		return Math.max(1, count);
+	}
+	/** Three steps however many there are: name them, save them side by side, count them in. */
+	async #appendNew(messages) {
+		const { generation, scope, tail } = this.#index, [first, ...more] = messages.map(({ entry }) => entry.sequence), newest = messages.at(-1);
+		await this.#save({ ...this.#index, staged: { position: tail, sequence: first, more } });
+		await this.#records.writeAll(messages.flatMap(({ entry, digest }, at) => [
+			[this.#key(tail + at), { entry, delivered: false, scope }],
+			[`${generation}:sequence:${entry.sequence}`, { position: tail + at, digest }],
+		]));
+		await this.#save({ ...this.#index, tail: tail + messages.length, staged: null, last: { sequence: newest.entry.sequence, digest: newest.digest } });
+	}
+	async #append({ scope, entry, digest, wake, wakeReceipt }) {
+		await this.#scope(scope);
+		let late = false, lost = null;
+		if (this.#matchWake(entry, wake)) {
+			const receipt = await this.#receipt(entry.sequence);
+			if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry)) return true;
+			// A read page takes its receipt along when it is cleared away. A receipt left behind the head is of a lost one.
+			if (receipt?.digest !== digest || receipt.position >= this.#index.head) return false;
+			late = true; lost = receipt;
+		}
+		const last = this.#index.last, doubt = this.#index.doubt;
+		if (!late && last && entry.sequence <= last.sequence) {
+			const receipt = await this.#receipt(entry.sequence);
+			if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry)) return true;
+			if (entry.sequence === last.sequence && digest === last.digest) return false;
+			if (receipt && receipt.position >= this.#index.head && receipt.position < this.#index.tail) {
+				const page = await this.#page(receipt.position);
+				if (receipt.digest === digest && hash(JSON.stringify(page.entry)) === digest) return false;
+				throw failure('CONVERSATION_COLLISION');
 			}
-			if (!Number.isSafeInteger(this.#index.tail + 1)) throw failure('INBOX_POSITION_EXHAUSTED');
-			// A bounded staging receipt lets recovery remove a partially appended page/index.
-			await this.#save({ ...this.#index, staged: { position: this.#index.tail, sequence: entry.sequence, ...(lost === null ? {} : { receipt: lost }) } });
-			await this.#records.write(this.#key(this.#index.tail), { entry, delivered: false, scope });
-			await this.#records.write(`${this.#index.generation}:sequence:${entry.sequence}`, { position: this.#index.tail, digest });
-			// A doubted last message that would refuse this one was wrong: this one is the newest known.
-			const newest = late && !doubt?.last ? last : { sequence: entry.sequence, digest };
-			const known = wakeReceipt ?? (this.#index.wake?.sequence > newest.sequence ? null : this.#index.wake);
-			const doubted = doubt?.wake === true && wakeReceipt === null && known != null;
-			await this.#save({ ...this.#index, tail: this.#index.tail + 1, staged: null, last: newest, ...(known === undefined ? {} : { wake: known }),
-				...(doubt == null ? {} : { doubt: doubted ? { last: false, wake: true } : null }) });
-			return true;
-		});
+			// A rebuilt mailbox cannot tell a read message from a lost one. The server still waits for this wake: take it again.
+			late = receipt === null && (wake !== null && (doubt?.wake || this.#index.rebuilt === true && entry.sequence !== last.sequence) || doubt?.last === true);
+			if (!late) throw failure(entry.sequence === last.sequence ? 'CONVERSATION_COLLISION' : 'CONVERSATION_OUT_OF_ORDER');
+		}
+		if (!Number.isSafeInteger(this.#index.tail + 1)) throw failure('INBOX_POSITION_EXHAUSTED');
+		// A bounded staging receipt lets recovery remove a partially appended page/index.
+		await this.#save({ ...this.#index, staged: { position: this.#index.tail, sequence: entry.sequence, ...(lost === null ? {} : { receipt: lost }) } });
+		await this.#records.write(this.#key(this.#index.tail), { entry, delivered: false, scope });
+		await this.#records.write(`${this.#index.generation}:sequence:${entry.sequence}`, { position: this.#index.tail, digest });
+		// A doubted last message that would refuse this one was wrong: this one is the newest known.
+		const newest = late && !doubt?.last ? last : { sequence: entry.sequence, digest };
+		const known = wakeReceipt ?? (this.#index.wake?.sequence > newest.sequence ? null : this.#index.wake);
+		const doubted = doubt?.wake === true && wakeReceipt === null && known != null;
+		await this.#save({ ...this.#index, tail: this.#index.tail + 1, staged: null, last: newest, ...(known === undefined ? {} : { wake: known }),
+			...(doubt == null ? {} : { doubt: doubted ? { last: false, wake: true } : null }) });
+		return true;
 	}
 	needsDelivery(sequence) {
 		return this.#run(async () => {
@@ -343,6 +419,7 @@ export class PendingConversationInbox {
 			if (this.#reservations.get(token?.id) !== token) return false;
 			await this.#load();
 			try {
+				if (this.#together && await this.#passAll(token)) return true;
 				for (let i = 0; i < token.positions.length; i++) {
 					if (token.epoch !== this.#epoch) return false;
 					await this.#records.write(this.#key(token.positions[i]), { entry: token.entries[i], delivered: true, scope: this.#index.scope });
@@ -352,6 +429,17 @@ export class PendingConversationInbox {
 				return true;
 			} catch (error) { this.rollback(token); throw error; }
 		});
+	}
+	/** Heard messages at the front leave with one save: the index moves past them all, then their files go. */
+	async #passAll(token) {
+		const { head, tail, generation } = this.#index, count = token.positions.length;
+		if (count === 0 || token.epoch !== this.#epoch || token.positions.some((at, n) => at !== head + n) || head + count > tail) return false;
+		await this.#garbage();
+		if (token.epoch !== this.#epoch) return false;
+		await this.#save({ ...this.#index, head: head + count, garbage: { generation, head, tail: head + count } });
+		this.#reservations.delete(token.id);
+		await this.#reclaim();
+		return true;
 	}
 	async #reclaim() {
 		await this.#garbage();

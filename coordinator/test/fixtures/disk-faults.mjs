@@ -13,17 +13,20 @@ export const disks = new Map();
 const fault = (code, syscall, path) => Object.assign(new Error(`${code}: disk fault, ${syscall} '${path}'`), { code, syscall, path, errno: -1 });
 /** full: no new byte. half: some bytes land first. gone: every call fails. locked: a file cannot be replaced or removed. */
 export const MODES = { full: 'ENOSPC', half: 'ENOSPC', gone: 'EIO', locked: 'EPERM', readonly: 'EROFS' };
+/** cut: the power goes, and no call ever ends again. Who waits hangs on this one promise, so an open file is not forgotten and closed. */
+const CUT = new Promise(() => {});
+const stopped = (mode, syscall, path) => { if (mode === 'cut') return CUT; throw fault(MODES[mode], syscall, path); };
 function failing(path, kind) {
 	const disk = disks.get(diskName(path));
 	if (!disk || disk.mode === null || disk.only?.test(String(path)) === false) return null;
 	if (disk.every || kind === 'write') disk.writes++;
 	if (disk.writes <= disk.armedAt) return null;
-	const hit = disk.mode === 'gone' || (disk.mode === 'locked' ? kind === 'replace' : disk.mode === 'readonly' ? kind !== 'read' : kind === 'write' || kind === 'create');
+	const hit = disk.mode === 'gone' || disk.mode === 'cut' || (disk.mode === 'locked' ? kind === 'replace' : disk.mode === 'readonly' ? kind !== 'read' : kind === 'write' || kind === 'create');
 	if (hit) disk.hits++;
 	return hit ? disk.mode : null;
 }
 function guard(name, kind, syscall = name) {
-	return async (path, ...rest) => { const mode = failing(path, kind); if (mode) throw fault(MODES[mode], syscall, path); return real[name](path, ...rest); };
+	return async (path, ...rest) => { const mode = failing(path, kind); if (mode) return stopped(mode, syscall, path); return real[name](path, ...rest); };
 }
 export function installDiskFaults() {
 	Object.assign(fsPromises, {
@@ -32,15 +35,15 @@ export function installDiskFaults() {
 		open: async (path, flags = 'r', ...rest) => {
 			// On a full disk an existing file still opens; only its next bytes fail.
 			const mode = failing(path, flags === 'r' ? 'read' : 'open');
-			if (mode) throw fault(MODES[mode], 'open', path);
+			if (mode) return stopped(mode, 'open', path);
 			const file = await real.open(path, flags, ...rest), write = file.writeFile.bind(file), sync = file.sync.bind(file);
 			file.writeFile = async (data, ...options) => {
 				const broken = failing(path, 'write');
 				if (broken === 'half') { const bytes = Buffer.from(data); await write(bytes.subarray(0, bytes.length >> 1)); }
-				if (broken) throw fault(MODES[broken], 'write', path);
+				if (broken) return stopped(broken, 'write', path);
 				return write(data, ...options);
 			};
-			file.sync = async () => { const broken = failing(path, 'sync'); if (broken) throw fault(MODES[broken], 'fsync', path); return sync(); };
+			file.sync = async () => { const broken = failing(path, 'sync'); if (broken) return stopped(broken, 'fsync', path); return sync(); };
 			return file;
 		},
 	});

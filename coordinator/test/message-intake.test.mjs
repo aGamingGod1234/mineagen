@@ -1,0 +1,116 @@
+import assert from 'node:assert/strict';
+import fsPromises, { mkdtemp, rm } from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+import { join } from 'node:path';
+import test from 'node:test';
+import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
+
+// The disk of the mailbox stops at the door while `held` is a promise; everything else goes on.
+let held = null;
+const rename = fsPromises.rename;
+fsPromises.rename = async (from, to) => { if (/[\\/]pending-/.test(String(to))) await held; return rename(from, to); };
+syncBuiltinESMExports();
+const { MessageIntake, lostMessagesLine } = await import('../src/message-intake.mjs');
+const { event, fixture, until } = await import('./fixtures/runtime-inbox-fixture.mjs');
+const SWITCH = 'MINEAGEN_MESSAGES_SAVED_TOGETHER', LONG = { timeout: 120_000 };
+
+async function bot(t, together, handlers = {}) {
+	const memoryDirectory = await mkdtemp(join(bulkTempRoot, 'message-intake-')), before = process.env[SWITCH];
+	process.env[SWITCH] = together ? 'on' : 'off';
+	const run = await fixture({ memoryDirectory, ...handlers });
+	if (before === undefined) delete process.env[SWITCH]; else process.env[SWITCH] = before;
+	t.after(async () => { await run.coordinator.stop(); await rm(memoryDirectory, { recursive: true, force: true, maxRetries: 10 }); });
+	const heard = () => run.calls.filter((call) => call.accepted).flatMap((call) => call.conversation.entries.map((entry) => entry.sequence));
+	return { ...run, heard, say: (n, revision = 0) => run.bridge.deliver('conversation_event', event(n, false, revision)) };
+}
+function stopDisk() {
+	let open;
+	held = new Promise((resolve) => { open = resolve; });
+	return () => { held = null; open(); };
+}
+const settledSoon = (promise) => Promise.race([promise.then(() => true), new Promise((resolve) => setTimeout(resolve, 400, false))]);
+
+for (const together of [true, false]) test(`messages that wait for the disk ${together ? 'hold up nothing else' : 'hold up everything else (switch off)'}`, LONG, async (t) => {
+	const { say, bridge, heard, errors } = await bot(t, together);
+	await say(1);
+	await until(() => heard().includes(1), 'the first message');
+	const open = stopDisk(), saying = [2, 3, 4, 5].map((n) => say(n));
+	const started = bridge.deliver('goal_control', { operation: 'start', goalRevision: 1, updatedAtEpochMs: 100, goal: 'Build a fence.' });
+	assert.equal(await settledSoon(started), together);
+	assert.equal(await settledSoon(Promise.race(saying)), false, 'none is called taken before it is saved');
+	assert.deepEqual(heard(), [1]);
+	open();
+	await Promise.all([started, ...saying]);
+	await until(() => heard().length >= 5, 'every message');
+	assert.deepEqual(heard(), [1, 2, 3, 4, 5]);
+	assert.deepEqual(errors, []);
+});
+
+test('a wake between waiting messages keeps its place, and a message behind it waits for it', LONG, async (t) => {
+	const { say, bridge, heard, errors } = await bot(t, true);
+	const open = stopDisk();
+	const wake = bridge.deliver.bind(bridge, 'conversation_wake', { transactionId: 'wake-3', event: event(3, false), control: { operation: 'start', goalRevision: 1, updatedAtEpochMs: 100, goal: 'Build a fence.' } });
+	const all = [say(1), say(2), wake(), say(4, 1), say(5, 1)];
+	open();
+	await Promise.all(all);
+	await until(() => heard().length >= 5, 'every message');
+	assert.deepEqual(heard(), [1, 2, 3, 4, 5]);
+	assert.equal(bridge.sent.filter(({ type }) => type === 'conversation_wake_ack').length, 1);
+	assert.deepEqual(errors, []);
+});
+
+test('the link closes while messages wait: what was saved is read on the next link, once', LONG, async (t) => {
+	const { say, bridge, heard } = await bot(t, true);
+	const open = stopDisk(), all = [say(1), say(2)];
+	bridge.emit('disconnected', { connectionEpoch: 1 });
+	open();
+	await Promise.all(all);
+	const again = { agentId: 'agent-a', provider: 'codex', model: 'gpt-6-astra', reasoningEffort: 'high', serviceTier: 'priority', state: 'IDLE', goalRevision: 0, queue: [] };
+	bridge.emit('ready', { serverInstanceId: 'r17-server', connectionEpoch: 2, registry: [again] });
+	await until(() => heard().length >= 2, 'both on the next link');
+	assert.deepEqual(heard(), [1, 2]);
+	assert.deepEqual(bridge.sent.filter(({ type }) => type === 'agent_notice'), []);
+});
+
+for (const together of [true, false]) test(`a message the bot cannot take is ${together ? 'told to the game' : 'lost in silence (switch off)'}`, LONG, async (t) => {
+	const { say, bridge } = await bot(t, together);
+	await say(5);
+	await say(4).catch((error) => assert.equal(error.code, 'CONVERSATION_OUT_OF_ORDER'));
+	bridge.emit('conversationDropped', { agentId: 'agent-a', error: Object.assign(new Error('full'), { code: 'CONVERSATION_BACKPRESSURE' }), connectionEpoch: 1 });
+	await new Promise((resolve) => setTimeout(resolve, 20));
+	const notices = bridge.sent.filter(({ type }) => type === 'agent_notice');
+	// The second loss waits to be told with those after it.
+	assert.deepEqual(notices.map(({ agentId, payload }) => [agentId, payload]), together ? [['agent-a', { severity: 'warning', code: 'MESSAGES_NOT_TAKEN', message: 'A message to me was lost. Please say it again.' }]] : []);
+});
+
+test('every lost message is in exactly one line, also when the link is down for a while', async () => {
+	const told = [], timers = [], loss = (code) => Object.assign(new Error(code), { code });
+	let linked = true;
+	const known = new Set(['a', 'b']);
+	const intake = new MessageIntake({ known: (id) => known.has(id), setTimer: (run) => { timers.push(run); return timers.length; }, clearTimer() {},
+		tell: async (agentId, line) => { if (!linked) throw loss('STALE_CONNECTION_EPOCH'); told.push([agentId, line]); } });
+	const tick = async () => { await new Promise((resolve) => setImmediate(resolve)); for (const run of timers.splice(0)) run(); await new Promise((resolve) => setImmediate(resolve)); };
+	const full = loss('CONVERSATION_BACKPRESSURE'), disk = loss('CONVERSATION_STORAGE_FAILED');
+	for (let n = 0; n < 4; n++) intake.lost('a', full);
+	intake.lost('b', disk);
+	intake.lost('a', loss('STALE_PLAN'));
+	await tick();
+	const many = ' because too many came at once. Please say';
+	assert.deepEqual(told.splice(0), [['a', `A message to me was lost${many} it again.`], ['b', 'A message to me was lost because it could not be saved. Please say it again.'], ['a', `3 messages to me were lost${many} them again.`]]);
+	await tick();
+	assert.equal(timers.length, 0, 'nothing more to tell, no clock left');
+	linked = false;
+	intake.lost('a', full);
+	await tick(); await tick();
+	intake.lost('a', disk);
+	linked = true;
+	await tick(); await tick();
+	assert.deepEqual(told.splice(0), [['a', '2 messages to me were lost. Please say them again.']]);
+	known.delete('a');
+	intake.lost('a', full);
+	intake.close();
+	intake.lost('b', full);
+	await tick(); await tick();
+	assert.deepEqual(told, [], 'a bot that is gone and a closed program tell nothing');
+	assert.equal(lostMessagesLine(2, new Set([disk.code])), '2 messages to me were lost because they could not be saved. Please say them again.');
+});

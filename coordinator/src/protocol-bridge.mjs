@@ -484,6 +484,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 
 	/** Report drift only after the normal delivery, identity and revision guards have passed. */
 	#reportRejectedPayload(header, value, error, connectionEpoch, what = 'Dropped') {
+		// Each one, unlike the report below: the players are told of every message that is lost.
+		if (header.type === 'conversation_event') this.#emitSafely('conversationDropped', { agentId: header.agentId, error, connectionEpoch });
 		const key = `${header.type}\0${error.message}`;
 		const count = (this.#payloadRejections.get(key) ?? 0) + 1;
 		this.#payloadRejections.delete(key);

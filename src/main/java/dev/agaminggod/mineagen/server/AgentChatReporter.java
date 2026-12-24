@@ -137,13 +137,19 @@ public final class AgentChatReporter {
 
 	/** What a player who cannot control agents reads when an agent cannot think: the reason names the server's tools and folders. */
 	private static final String NOTICE_FOR_OTHERS = "The AI tool this agent uses needs an operator's attention.";
+	/** The coordinator's count of messages the bot will never read, with nothing of the server in it: whoever said them reads it. */
+	private static final String MESSAGES_NOT_TAKEN = "MESSAGES_NOT_TAKEN";
 
 	/**
 	 * Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. Only
 	 * those who can control agents read the reason.
 	 */
 	public static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message) {
-		notice(manager, record, severity, code, message, NOTICE_FOR_OTHERS);
+		notice(manager, record, severity, code, message, noticeForOthers(code, message));
+	}
+
+	static String noticeForOthers(String code, String message) {
+		return MESSAGES_NOT_TAKEN.equals(code) ? message : NOTICE_FOR_OTHERS;
 	}
 
 	private static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message, String forOthers) {
