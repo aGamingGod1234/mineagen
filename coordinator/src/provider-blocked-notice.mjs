@@ -12,15 +12,20 @@ const DAY = 24 * HOUR;
  */
 export function blockedNoticeText({ provider, code, errorInfo = null, backAt = null, now }) {
 	const program = PROGRAM[provider] ?? 'My AI';
-	if (code === 'PROVIDER_NOT_AUTHENTICATED') {
+	const trouble = blockedTrouble(code, errorInfo);
+	if (trouble === 'login') {
 		return `${program} won't let me in. Sign it in again or check its API key on the computer running this world, then restart Minecraft there too.`;
 	}
-	if (typeof errorInfo === 'string' && errorInfo.endsWith('SpendLimitExceeded')) {
-		return `${program} has reached its spending limit. Raise the limit, and I'll carry on by myself.`;
-	}
+	if (trouble === 'spending limit') return `${program} has reached its spending limit. Raise the limit, and I'll carry on by myself.`;
 	if (Number.isFinite(backAt) && backAt > now) return `${program} has no usage left right now. It should be back in about ${span(backAt - now)}, and I'll carry on by myself then.`;
 	if (errorInfo === 'usageLimitExceeded') return `${program} has no usage left right now. I'll carry on by myself when it's back.`;
 	return `${program} is turning me away for now. I'll keep trying by myself.`;
+}
+
+/** What someone has to do about it: the same thing is told once, another thing is news even when the error code is the same. */
+function blockedTrouble(code, errorInfo) {
+	if (code === 'PROVIDER_NOT_AUTHENTICATED') return 'login';
+	return typeof errorInfo === 'string' && errorInfo.endsWith('SpendLimitExceeded') ? 'spending limit' : 'allowance';
 }
 
 function span(ms) {
@@ -39,7 +44,7 @@ export class TroubleNotices {
 	#send;
 	#now;
 
-	/** `reaches(agentId, connectionEpoch)` is false once the bot or that connection is gone; `send` hands one notice to Minecraft. */
+	/** `reaches(agentId, connectionEpoch, provider)` is false once the bot or that connection is gone, or the bot runs on another provider; `send` hands one notice to Minecraft. */
 	constructor({ reaches, send, now }) {
 		this.#reaches = reaches;
 		this.#send = send;
@@ -48,8 +53,8 @@ export class TroubleNotices {
 
 	/** The provider refused the bot's turn. */
 	blocked(agentId, provider, error, backAt, connectionEpoch) {
-		this.#tell(agentId, error.code, 'PROVIDER_BLOCKED', connectionEpoch,
-			blockedNoticeText({ provider, code: error.code, errorInfo: error.codexErrorInfo, backAt, now: this.#now() }));
+		this.#tell(agentId, blockedTrouble(error.code, error.codexErrorInfo), 'PROVIDER_BLOCKED', connectionEpoch,
+			blockedNoticeText({ provider, code: error.code, errorInfo: error.codexErrorInfo, backAt, now: this.#now() }), { provider });
 	}
 
 	/**
@@ -60,11 +65,11 @@ export class TroubleNotices {
 		const message = sanitizeDiagnosticText(reason, { maxBytes: 400 });
 		if (message.length === 0) return;
 		// Request ids and times change from one failure to the next.
-		this.#tell(agentId, `said ${message.replace(/[^a-z ]+/gi, '').slice(0, 40)}`, 'PROVIDER_ACCOUNT_PROBLEM', connectionEpoch, message, true);
+		this.#tell(agentId, `said ${message.replace(/[^a-z ]+/gi, '').slice(0, 40)}`, 'PROVIDER_ACCOUNT_PROBLEM', connectionEpoch, message, { saidByProgram: true });
 	}
 
-	#tell(agentId, trouble, code, connectionEpoch, message, saidByProgram = false) {
-		if (!this.#reaches(agentId, connectionEpoch) || !this.#due(agentId, trouble, connectionEpoch, saidByProgram)) return;
+	#tell(agentId, trouble, code, connectionEpoch, message, { saidByProgram = false, provider } = {}) {
+		if (!this.#reaches(agentId, connectionEpoch, provider) || !this.#due(agentId, trouble, connectionEpoch, saidByProgram)) return;
 		// A line that never went out does not count as told.
 		void this.#send(connectionEpoch, agentId, { severity: 'warning', code, message }).catch(() => this.#agents.get(agentId)?.told.delete(trouble));
 	}

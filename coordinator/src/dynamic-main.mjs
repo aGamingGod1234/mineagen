@@ -247,7 +247,8 @@ export class DynamicCoordinator extends EventEmitter {
 	#providerCliHealth;
 	#providerCliNotices = { connectionEpoch: null, agents: new Set() };
 	#troubleNotices = new TroubleNotices({
-		reaches: (agentId, connectionEpoch) => this.#isConnectionEpochCurrent(connectionEpoch) && this.#registry.get(agentId) !== null,
+		reaches: (agentId, connectionEpoch, provider) => this.#isConnectionEpochCurrent(connectionEpoch) && this.#registry.get(agentId) !== null
+			&& (provider === undefined || this.#registry.get(agentId).provider === provider),
 		send: (connectionEpoch, agentId, notice) => this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, notice),
 		now: () => safeClockRead(this.#epochNow) ?? Date.now(),
 	});
@@ -804,7 +805,7 @@ export class DynamicCoordinator extends EventEmitter {
 			let resolveCompletion;
 			const completion = new Promise((resolve) => { resolveCompletion = resolve; });
 			const entry = {
-				agentId: message.agentId, requestId: message.payload.requestId, request: this.#withGoalSpecContext(message.agentId, message.payload),
+				agentId: message.agentId, provider: this.#registry.get(message.agentId)?.provider, requestId: message.payload.requestId, request: this.#withGoalSpecContext(message.agentId, message.payload),
 				fingerprint, proposal: null, attempts: 0, rejectionAttempts: 0, correctiveFeedback: null, serverRejected: false,
 				translation: null, retryHandle: null, connectionEpoch, completion, resolveCompletion, releaseCapacity,
 			};
@@ -1926,6 +1927,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#goalSupervisor.activate(supervisionKey);
 		const work = {
 			agentId: record.agentId,
+			provider: record.provider,
 			goalRevision: record.goalRevision,
 			lifecycleGeneration: request.lifecycleGeneration,
 			connectionEpoch: request.connectionEpoch,
@@ -2758,7 +2760,7 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	async #failNativeTurn(work, error) {
-		this.#noteProviderBlocked(work.agentId, error);
+		this.#noteProviderBlocked(work, error);
 		let recovery = classifyRecoveryFailure(error);
 		let classification = recovery.retryable ? 'recoverable' : classifyNativeGoalError(error);
 		this.#writeTrace('native_turn_failed', { agentId: work.agentId, goalRevision: work.goalRevision,
@@ -2831,9 +2833,8 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	/** A used-up allowance or an expired login: the Usage view shows it, and recovery waits for the reset instead of 2 s. */
-	#noteProviderBlocked(agentId, error) {
+	#noteProviderBlocked({ agentId, provider, connectionEpoch }, error) {
 		if (!['RATE_LIMITED', 'PROVIDER_NOT_AUTHENTICATED'].includes(error?.code)) return;
-		const provider = this.#registry.get(agentId)?.provider;
 		const now = safeClockRead(this.#epochNow) ?? Date.now();
 		this.#usageLedger.recordBlocked(provider, error.code, now);
 		const retryAt = Number.isFinite(error.nextProbeAtEpochMs) ? error.nextProbeAtEpochMs : this.#usageLedger.blockedRetryAt(provider, error.code, now);
@@ -2850,7 +2851,7 @@ export class DynamicCoordinator extends EventEmitter {
 			...(failover.alreadySwitched ? { alreadySwitched: true } : {}) });
 		if (failover.switched || failover.alreadySwitched) return;
 		// With several sign-ins the earliest one back counts, and only its try will tell.
-		this.#troubleNotices.blocked(agentId, provider, error, (failover.sources ?? 1) > 1 ? null : this.#usageLedger.usedUpUntil(provider, now), this.#connectionEpoch);
+		this.#troubleNotices.blocked(agentId, provider, error, (failover.sources ?? 1) > 1 ? null : this.#usageLedger.usedUpUntil(provider, now), connectionEpoch);
 	}
 
 	#reschedulePendingNativeTurn(request, { released = false } = {}) {
@@ -3643,7 +3644,7 @@ export class DynamicCoordinator extends EventEmitter {
 			if (this.#goalSpecRequests.get(key) !== entry) return;
 			this.#emitRuntimeError(error);
 			// The translator runs on the same sign-in as the bot: a blocked account switches sign-ins here too.
-			this.#noteProviderBlocked(entry.agentId, error);
+			this.#noteProviderBlocked(entry, error);
 			if (error?.code === 'STRICT_SPEND_AUXILIARY_DISABLED') {
 				this.#forgetGoalSpecRequest(key, entry);
 				await this.#reportAgentError(entry.agentId, error, entry.connectionEpoch);
