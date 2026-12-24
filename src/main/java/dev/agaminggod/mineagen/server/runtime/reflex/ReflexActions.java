@@ -1963,6 +1963,10 @@ final class ReflexActions {
 						if (meeting == null) meeting = new dev.agaminggod.mineagen.server.runtime.controller.DragonLanding.Meeting();
 						String doing = meeting.tick(player, head.parentMob, now);
 						if (doing != null) return Step.running(doing);
+						// Its flight can no longer be told ahead: no head fight under a dragon still in the air.
+						meeting.end(player, head.parentMob);
+						meeting = null;
+						return Step.done("lost the landing dragon's way down");
 					}
 					if (meeting != null) meeting.end(player, head.parentMob);
 					meeting = null;

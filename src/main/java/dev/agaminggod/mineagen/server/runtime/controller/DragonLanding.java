@@ -44,6 +44,8 @@ public final class DragonLanding {
 	/** A sprint's blocks a tick, and how late the body may still come. */
 	static final double RUN = 0.26D;
 	static final int LATE_TICKS = 40;
+	/** Met no earlier than this, so that most of one firing (20 s) is left for the head. */
+	static final int SOONEST_TICKS = 160;
 	/** Eye to the head's box: a hand less than the sword's reach. */
 	static final double REACH = 2.85D;
 	/** The rule's own range counts to the sitting dragon; a landing one is met from this much further. */
@@ -124,7 +126,7 @@ public final class DragonLanding {
 	/** Its landing is worth running to: the body stands level with the fountain, gets there in time, and sees no crystal left. */
 	public static boolean worthMeeting(ServerPlayer player, EnderDragon dragon, ObservationVisibility.Frame frame) {
 		Seat seat = seat(dragon);
-		if (seat == null || player.getY() < seat.y() - 8.0D || player.getY() > seat.y() + 3.0D) return false;
+		if (seat == null || seat.ticks() > SOONEST_TICKS || player.getY() < seat.y() - 8.0D || player.getY() > seat.y() + 3.0D) return false;
 		Vec3 spot = out(seat, STRIKE_OUT);
 		if (wayTo(player.position(), spot, seat).blocks() / RUN > seat.ticks() + LATE_TICKS) return false;
 		for (EndCrystal crystal : player.level().getEntitiesOfClass(EndCrystal.class, player.getBoundingBox().inflate(96.0D), EndCrystal::isAlive))
