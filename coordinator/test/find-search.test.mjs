@@ -188,14 +188,15 @@ test('travel.buildLast: walks without leave to build may build where they would 
 	const walks = async (value, start = sample()) => {
 		if (value === null) delete process.env[name]; else process.env[name] = value;
 		const body = fakeBody({ start, frontier: { candidates: [], coverage: { headings: {} } }, acts: { travel_to: Array.from({ length: 40 }, () => ({ ms: 3_000,
-			result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'No seen leg gets closer; at 1.0,70.0,1.0; 2 legs, bridged 10, pillared 2, tunnelled 28, 5 blocks in the bag' } })) } });
+			result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'No seen leg gets closer; at 1.0,70.0,1.0; 2 legs, bridged 4, pillared 2, tunnelled 10, 5 blocks in the bag' } })) } });
 		await searchFor({ structure: 'village' }, body);
 		return body.calls.filter((call) => call.actionType === 'travel_to').map((call) => [call.args.build, call.args.buildLast]);
 	};
 	try {
 		assert.ok((await walks(null)).every(([, last]) => last === undefined), 'off: no walk says it');
 		const on = await walks('on'), unbuilt = on.filter(([build]) => build === false);
-		assert.deepEqual(unbuilt.map(([, last]) => last).slice(0, 3), [16, 16, undefined], '16 along a heading; with 40 built a walk the third has no budget left');
+		assert.deepEqual(unbuilt.map(([, last]) => last).slice(0, 3), [16, 16, undefined], '16 along a heading, 32 for all of them');
+		assert.ok(on.some(([build]) => build === true), 'with every heading shut the search still has blocks left to build its way out');
 		assert.ok(on.every(([build, last]) => build === false || last === undefined), 'a walk that may build does not need it');
 		const ended = async (reasonCode, message, blocks = []) => {
 			const body = fakeBody({ start: sample({ blocks }), frontier: { candidates: [], coverage: { headings: {} } }, 
