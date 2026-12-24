@@ -57,6 +57,9 @@ final class ActivityTextVerification {
 		checks += line("live_tool", "do_step {\"verb\":\"obtain\",\"target\":{\"item\":\"#logs\",\"count\":4}}", "Getting 4 logs");
 		checks += line("live_tool", "takeTask {\"request\":\"get wood\",\"resume\":true}", "Taking on a task");
 		checks += line("live_tool", "taskMemory {\"operation\":\"query\"}", "Checking its notes");
+		checks += line("live_tool", "mcp__minecraft__observe {}", "Looking around");
+		checks += line("live_tool", "mcp__minecraft__do_step {\"verb\":\"obtain\",\"target\":{\"item\":\"iron_ingot\",\"count\":3}}", "Getting 3 iron ingot");
+		checks += spot("mcp__minecraft__do_step {\"target\":{\"x\":-96,\"z\":22},\"verb\":\"travel_to\",\"why\":\"get iron\"}", "Get iron", "Walking", "-96, 22");
 		if (ActivityText.of("live_tool", "act {\"actionType\":\"chat\",\"arguments\":{\"message\":\"hi\"}}") != null) throw new AssertionError("chat is shown by its message");
 		if (ActivityText.of("live_tool", "taskMemory {\"operation\":\"remember\"}") != null) throw new AssertionError("writing a note is not checking one");
 		for (String quiet : new String[] {"notebook", "reflexes", "actionStatus"}) {

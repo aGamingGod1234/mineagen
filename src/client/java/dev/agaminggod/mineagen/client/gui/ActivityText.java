@@ -72,7 +72,7 @@ final class ActivityText {
 	/** A tool call, {@code name {args...}}: what the bot does, with the object named by the arguments when they name one. */
 	static Line tool(String text) {
 		int space = text.indexOf(' ');
-		String name = (space < 0 ? text : text.substring(0, space)).trim();
+		String name = toolName(text);
 		String args = space < 0 ? "" : text.substring(space + 1);
 		Line toSpot = toSpot(name, args);
 		if (toSpot != null) return toSpot;
@@ -94,6 +94,11 @@ final class ActivityText {
 			default -> job(name, args);
 		};
 		return phrase == null || phrase.isBlank() ? null : new Line(Kind.ACTION, cap(phrase.trim()));
+	}
+
+	/** The first word of a call, without the server Claude puts before it: {@code mcp__minecraft__observe} is {@code observe}. */
+	static String toolName(String call) {
+		return call.split(" ", 2)[0].replaceFirst("^mcp__.+?__", "");
 	}
 
 	/** Going somewhere reads as the bot's own reason, since the numbers of a spot say little; null for any other tool call. */

@@ -153,10 +153,10 @@ public final class AgentControlLayoutVerification {
 	}
 
 	private static int verifyRoad() {
-		for (String goal : List.of("Beat the game", "beat Minecraft", "Please finish the game for me", "Kill the Ender Dragon", "Beat Minecraft! Then dance.", "win this whole game")) {
+		for (String goal : List.of("Beat the game", "beat Minecraft", "Please finish the game for me", "Kill the Ender Dragon", "Beat Minecraft! Then dance.", "win this whole game", "beat the game quickly", "Beat the game while I'm away", "beat the game ASAP", "Beat Minecraft 26.3", "beat the game - alone")) {
 			assertTrue(BoardRoad.toDragon(goal), "\"" + goal + "\" leads to the dragon");
 		}
-		for (String goal : List.of("Build me a house", "Beat the zombie", "Finish the wall", "Build a dragon statue", "Finish the castle in my Minecraft world", "complete the game room", "")) {
+		for (String goal : List.of("Build me a house", "Beat the zombie", "Finish the wall", "Build a dragon statue", "Finish the castle in my Minecraft world", "complete the game room", "complete the game-room", "finish the game's lobby", "")) {
 			assertTrue(!BoardRoad.toDragon(goal), "\"" + goal + "\" does not lead to the dragon");
 		}
 		java.util.BitSet reached = new java.util.BitSet();
@@ -192,7 +192,7 @@ public final class AgentControlLayoutVerification {
 		List<BoardRoad.Stop> stretch = BoardRoad.stretch(road, 200);
 		assertTrue(stretch.size() < 9 && stretch.stream().anyMatch(stop -> stop.mark() == BoardRoad.Mark.HERE),
 				"on a narrow screen the stretch round the bot is shown");
-		return 27;
+		return 34;
 	}
 
 	private static int verifyStates() {
@@ -278,17 +278,26 @@ public final class AgentControlLayoutVerification {
 		assertTrue(news.next(view) == news, "the same live view is read only once");
 		assertTrue(news.next(null) != news && news.next(null).steps().isEmpty(), "a lost live view leaves nothing behind");
 		assertEquals("Mining 3 oak log", news.doing().message(), "what the bot does is its newest call");
+		view.getAsJsonArray("events").asList().removeIf(event -> event.getAsJsonObject().get("stage").getAsString().equals("live_tool"));
+		assertEquals(List.of("Walking until it sees iron ore", "looking for trees"), BoardNews.read(view).events().stream().map(BoardLiveView.Event::message).toList(),
+				"the current call opens the list when the provider lists no calls");
 		view.remove("events");
-		assertEquals("Walking until it sees iron ore", BoardNews.read(view).doing().message(), "a call that has left the list still tells what it does, in words");
+		assertEquals("Walking until it sees iron ore", BoardNews.read(view).doing().message(), "with no list the call still tells what it does, in words");
 		assertEquals("Walking until it sees iron ore", AgentControlScreen.nowText(new dev.agaminggod.mineagen.control.AgentNowCard.Row(
 				dev.agaminggod.mineagen.control.AgentNowCard.Kind.DECISION, "Last decision", BoardNews.read(view).now().decision(),
 				dev.agaminggod.mineagen.control.AgentControlPresentation.StateTone.NEUTRAL)), "the all-agents page says it in the same words");
+		assertEquals("Used {iron} twice", AgentControlScreen.nowText(new dev.agaminggod.mineagen.control.AgentNowCard.Row(
+				dev.agaminggod.mineagen.control.AgentNowCard.Kind.DECISION, "Last decision", "Used {iron} twice",
+				dev.agaminggod.mineagen.control.AgentControlPresentation.StateTone.NEUTRAL)), "a summary with a bracket stays as written");
+		assertEquals("Notebook", AgentControlScreen.nowText(new dev.agaminggod.mineagen.control.AgentNowCard.Row(
+				dev.agaminggod.mineagen.control.AgentNowCard.Kind.DECISION, "Last decision", "mcp__minecraft__notebook {}",
+				dev.agaminggod.mineagen.control.AgentControlPresentation.StateTone.NEUTRAL)), "a call with no words of its own shows its plain name");
 		assertTrue(BoardNews.read(null).doing() == null, "no live view means nothing is known");
 		assertEquals("", BoardLiveView.usage(null), "no usage is left out, not shown as zero");
 		assertEquals("12.4k", BoardLiveView.tokens(12_400), "token counts read in thousands");
 		assertEquals("Nether", AgentBody.dimensionLabel("minecraft:the_nether"), "dimensions read by name");
 		assertEquals("Deep dark", AgentBody.dimensionLabel("mod:deep_dark"), "a modded dimension reads in title case");
-		return 16 + ActivityTextVerification.verify();
+		return 19 + ActivityTextVerification.verify();
 	}
 
 	/** Pending feedback is neutral, and a long offline reason gets a measured banner that the Now card stays below. */

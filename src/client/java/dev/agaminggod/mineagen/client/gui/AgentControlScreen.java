@@ -2183,11 +2183,11 @@ public final class AgentControlScreen extends Screen {
 		renderNowRows(graphics, agent, area.left() + 10, area.top() + NOW_PAD, area.right() - 10, area.bottom() - NOW_PAD, named, false);
 	}
 
-	/** The last decision comes as the bot's call itself, so it is put into words like the activity. */
+	/** The last decision comes as the bot's call itself, so it is put into words like the activity; a summary stays as written. */
 	static String nowText(AgentNowCard.Row row) {
-		if (row.kind() != AgentNowCard.Kind.DECISION || !row.text().contains("{")) return row.text();
+		if (row.kind() != AgentNowCard.Kind.DECISION || !row.text().matches("(?s)\\w+ \\{[\"}].*")) return row.text();
 		ActivityText.Line line = ActivityText.of("tool", row.text());
-		String name = line == null ? ActivityText.words(row.text().split("[ {]", 2)[0]) : line.text();
+		String name = line == null ? ActivityText.words(ActivityText.toolName(row.text())) : line.text();
 		return name == null ? "" : name;
 	}
 
