@@ -59,9 +59,14 @@ public final class GroundWindow {
 	private final AtomicReference<GroundMesh> finished = new AtomicReference<>();
 	private volatile boolean working;
 	private static final long TRY_AGAIN_NANOS = 5_000_000_000L;
+	private static final long SOON_AGAIN_NANOS = 500_000_000L;
+	/** So many pictures in a row that could not be built mean that the game's own drawing does not work here. */
+	private static final int BUILDS = 3;
 
 	/** When a picture last could not be built, by another mod's block for example; 0 for never. */
 	private volatile long failedAt;
+	/** How many builds for the game's own renderer have failed since the last good one: land that the game is just replacing can fail once. */
+	private volatile int failedBuilds;
 	private final GroundWeather weather = new GroundWeather();
 	private GroundBuilder builder = new GroundBuilder();
 	private GroundMesh shown;
@@ -125,7 +130,7 @@ public final class GroundWindow {
 			show(graphics, picture.at(x0, y0, x1, y1, new Matrix3x2f(graphics.pose())));
 		} else if (shown.real != null) {
 			try {
-				real(graphics, x0, y0, x1, y1, scale, edge, at, partial, life.life(entity, shown.cells, shown.real.blocks.things, shown.camera, partial));
+				real(graphics, x0, y0, x1, y1, scale, edge, at, partial, life.life(entity, shown.cells, shown.real.blocks.far, shown.real.blocks.things, shown.camera, partial));
 			} catch (RuntimeException | LinkageError error) {
 				RealGroundRenderer.fail(error);
 				return;
@@ -199,14 +204,14 @@ public final class GroundWindow {
 	}
 
 	private void look(LivingEntity entity, Vec3 at, float edge) {
-		if (working || failedAt != 0 && System.nanoTime() - failedAt < TRY_AGAIN_NANOS) return;
+		if (working || failedAt != 0 && System.nanoTime() - failedAt < (failedBuilds > 0 ? SOON_AGAIN_NANOS : TRY_AGAIN_NANOS)) return;
 		long now = level.getGameTime();
 		// Feet sink a little into soul sand, mud and paths; the bot is in the block above those.
 		BlockPos feet = BlockPos.containing(at.x, at.y + .2, at.z);
 		boolean jumping = centre != null && feet.getX() == centre.getX() && feet.getZ() == centre.getZ() && !entity.onGround()
 				&& Math.abs(at.y - centre.getY()) < 1.6;
 		boolean moved = !feet.equals(centre) && !jumping || shown == null || shown.real == null && shown.edge != edge;
-		if (now >= lookedAt && now - lookedAt < (moved ? MOVE_EVERY : LOOK_EVERY)) return;
+		if (failedBuilds == 0 && now >= lookedAt && now - lookedAt < (moved ? MOVE_EVERY : LOOK_EVERY)) return;
 		lookedAt = now;
 		if (moved) centre = feet;
 		GroundCells cells = new GroundCells(level, centre);
@@ -216,7 +221,7 @@ public final class GroundWindow {
 		GroundLight light = GroundLight.at(level, eye);
 		lightNow = light;
 		float yaw = entity.getYRot();
-		boolean lookFar = now < farAt || now - farAt > FAR_EVERY;
+		boolean lookFar = failedBuilds > 0 || now < farAt || now - farAt > FAR_EVERY;
 		if (lookFar) farAt = now;
 		BlockStateModelSet models = Minecraft.getInstance().getModelManager().getBlockStateModelSet();
 		SectionCompiler compiler = compiler();
@@ -226,11 +231,21 @@ public final class GroundWindow {
 			try {
 				boolean same = before != null && before.models == models && (before.real != null || before.edge == edge && before.light.look == light.look);
 				boolean changed = cells.unpack(same ? before.cells : null);
-				if (!changed && !(lookFar && GroundFar.changed(before))) return;
+				// Land comes or goes at the far end when the player changes how far the game shows.
+				if (!changed && before.light.landEnd() == light.landEnd() && !(lookFar && GroundFar.changed(before))) {
+					if (lookFar) built();
+					return;
+				}
 				GroundMesh made = using.build(cells, edge, light, eye, yaw, before, models, mayTurn, compiler);
+				built();
 				if (using == builder) finished.set(made);
 			} catch (RuntimeException | Error error) {
 				if (compiler != null) {
+					// The last picture stays until the next try.
+					if (failedBuilds == 0) LOGGER.warn("The control center's window on the bot could not build a picture; it tries again in a moment", error);
+					failedAt = System.nanoTime();
+					if (++failedBuilds < BUILDS) return;
+					built();
 					RealGroundRenderer.fail(error);
 					return;
 				}
@@ -240,6 +255,11 @@ public final class GroundWindow {
 				working = false;
 			}
 		});
+	}
+
+	private void built() {
+		failedBuilds = 0;
+		failedAt = 0;
 	}
 
 	/** The game's own maker of block pictures, or null where the plain picture has to do. */
