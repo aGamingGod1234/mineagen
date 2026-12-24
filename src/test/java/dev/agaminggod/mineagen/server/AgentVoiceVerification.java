@@ -26,7 +26,7 @@ public final class AgentVoiceVerification {
 		says("Heading south for exposed iron.", AgentVoice.step("Heading south for exposed iron."));
 		says("heads up: a creeper is behind you", AgentVoice.step("heads up: a creeper is behind you"));
 
-		says("I don't know a way there from here.", failed(ActionType.TRAVEL_TO, "NO_ROUTE", ""));
+		says("I can't get there from here.", failed(ActionType.TRAVEL_TO, "NO_ROUTE", ""));
 		says("There's a mob close by, so I've stopped walking.", failed(ActionType.TRAVEL_TO, "HOSTILE_NEAR", ""));
 		says("There's water ahead, so I've stopped digging this way.", failed(ActionType.DIG_TO, "WATER_AHEAD", ""));
 		says("I'm under water, so I've stopped making obsidian.", failed(ActionType.CAST_OBSIDIAN, "WATER_AHEAD", "The body's eyes are under water (air 100/300)"));
