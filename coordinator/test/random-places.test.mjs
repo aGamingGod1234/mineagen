@@ -156,6 +156,12 @@ test('a side is kept when it clearly finishes more at no cost in deaths or time,
 	assert.deepEqual(judge(side(1), side(1)).missed, ['not shown to finish more']);
 	assert.deepEqual(judge(side(2), side(1)).missed, ['not shown to finish more', 'more game time per finished order']);
 	assert.deepEqual(judge(side(1), side(2, { deaths: 1 })).missed, ['more deaths']);
+	// Luck alone may cost a side 4 deaths and a twentieth of its time.
+	const some = (deaths, cause) => new Map([...side(2)].map(([name, row], i) => [name, i < deaths ? { ...row, deaths: 1, hits: { byAttacker: { [`minecraft:${cause}`]: { lethal: 1 }, 'minecraft:spider': { lethal: 0 } } } } : row]));
+	assert.deepEqual([judge(side(1), some(4, 'lava')).verdict, judge(side(1), some(5, 'lava')).verdict], ['KEEP', 'NOT KEPT']);
+	assert.deepEqual([judge(side(1), some(1, 'lava')).newCauses, judge(some(1, 'lava'), some(2, 'lava')).newCauses], [['lava'], []]);
+	assert.match(sideLines('wade', judge(side(1), some(1, 'lava'))).at(-1), /deaths of wade: p0 lava; NEVER SEEN ON MAIN: lava/);
+	assert.deepEqual([judge(side(1), side(2, { seconds: 62 })).missed, judge(side(1), side(2, { seconds: 64 })).missed], [[], ['more game time per finished order']]);
 	assert.deepEqual(judge(side(1), side(2, { seconds: 90 })).missed, ['more game time per finished order']);
 	assert.deepEqual(judge(side(1), side(2, { seconds: null })).missed, ['game time unknown']);
 	assert.equal(judge(side(1), side(2, { blocksPlaced: null })).costs.side.blocksPlaced, null);

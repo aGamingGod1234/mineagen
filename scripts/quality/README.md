@@ -39,6 +39,7 @@ A card is a small JSON file that fixes the test before any result comes in. Its 
 | The change touches | Test it with | Cost |
 |---|---|---|
 | The body: movement, digging, reflexes, what a skill does | Practice rooms: `room-batch.mjs --card CARD.json --new NEW --old OLD` ([batch](#a-practice-room-batch)) | 0 model calls; minutes a room |
+| Walking and digging in general, not one kind of spot | [Random places](#random-places): `compare-places.mjs` | 0 model calls; about an hour on 6 machines |
 | What the model sees or decides | Decision evals (from `coordinator/`): `npm run eval:decisions -- --baseline main --quick` for the PR gate's 63 moments, or with no `--quick` for all 275; `--ids ID,...` asks only the moments you name | 514 calls measured for the quick set; about 5 calls a moment otherwise (3 samples each, the baseline from the cache), so about 1,300 for all 275 (estimated from that measured rate); no Minecraft server |
 | A stretch of play only the model can show | Checkpoint games from the nearest save point, with `"card"` in the plan ([checkpoint games](#checkpoint-games-on-boat)) | about 486 calls a game; overnight |
 | The whole run, after many changes | Full games from scratch: the scoreboard, not a test of one change ([long runs](#long-runs-beat-the-game-on-a-random-seed)) | about 650 calls and 3 hours a game |
@@ -258,6 +259,38 @@ node scripts/quality/ai-room-report.mjs FRESH_DIR
 - **Sign-in.** `--codex-auth` (or `ROOM_BATCH_CODEX_AUTH`) travels to each machine as a batch input. Give several (`--codex-auth A.json,B.json`, or the flag twice) to spread the model calls across accounts: the AI rooms take them in turn, room by room. The room copies it into a private `CODEX_HOME` beside that input (inside `~/batch`, which the warm pool wipes on every lease and return, so a room killed with -9 leaves no copy on a reusable machine) and deletes it after. When Codex rewrote the sign-in during a room, the room exits 4 and room-batch stops the whole batch (exit 4): the refresh can sign out every other copy. The room's copied artifacts leave out the world, the coordinator's Codex workspace (it holds a copy) and the RCON password. A machine without the `codex` CLI gets the pinned one under `~/.local`.
 - **Time.** On top of the play, an AI room spends a median 38 s (28 to 165 s over 51 rooms) booting the server and turning the goal text into a goal. Once, the coordinator's first translation call timed out at 120 s and its retry answered at once.
 - **Report.** `ai-room-report.mjs OUT [OUT...]` prints per room and arm: passes over valid runs (invalid ones apart, including rooms `batch.json` planned that were lost or never started), deaths, damage taken in HP, median minutes (the model's play time; the script arm's own play time where its fixture reports one, else its whole run) and the model's median calls. Several batch folders of the same rooms pool their repeats.
+
+## Random places
+
+Drops the bot alone (no model call) in random spots of new worlds, gives it walk and dig orders recorded in full games, and counts how many it finishes. It answers "does this build finish more of what it starts?" in about an hour, on places nobody picked, so a change cannot be tuned to them.
+
+Each place takes one recorded order with the bag, worn tools, health, food, hour and nearby mobs it was given with, and puts it somewhere that game never was. Three more orders follow with nothing reset, each drawn as the games went on after an order that ended that way. An order counts as finished by the rule full games are scored with (`lib/breakdowns.mjs`). Every side plays the same places from the same start; the place is the unit of the test.
+
+```bash
+node scripts/quality/compare-places.mjs --old main --new HEAD --batch FRESH_NAME --vms 6 --out FRESH_DIR --snapshot IMAGE
+```
+
+Both commits need a finished CI build, or give the jar with `--old-jar` and `--new-jar`. A batch name draws the same places every time; a new name draws new worlds. `--dry-run` prints the rooms and starts nothing. For up to four changes against one copy of main, for a side with switches set, or for a change that alters what an order says, write a `--round` file; the head of `compare-places.mjs` gives its format.
+
+The verdict for each side:
+
+| Line | Means |
+|---|---|
+| KEEP | It finishes more orders than main (p under 0.05), with at most 4 more deaths and 5% more game-minutes per finished order, about what luck alone gives on 400 places. |
+| NOT KEPT | One of those three failed; the line says which. "Not shown to finish more" is not "no gain": a small gain needs more places. |
+| INVALID | More than 5% of places lost on a side, clearly more lost on one side than the other, or a switch that never took. Never a pass. |
+
+**When not to use it.** It judges walking and digging only. It cannot judge:
+
+- making or keeping tools: nobody crafts a new pickaxe here, so orders end on a worn-out one far more often than in games;
+- a full bag: places start with the bag of one moment and play four orders;
+- staying alive: a place lasts a few minutes and deaths are rare;
+- what the model sees or decides: no model plays;
+- tunnels, bases and farms the bot made earlier: every place is untouched ground, apart from the tunnel an underground order starts in.
+
+Use practice rooms, decision evals or checkpoint games for those ([Start at the stage the change touches](#3-start-at-the-stage-the-change-touches)). Read a failed place only after its batch has given its verdict, and never fix single places: draw a new batch for the next test.
+
+The recorded orders come from `random-places-pool.mjs`, which reads the recordings of full games. They are game records and stay in the private archive (`$ARENA_PRIVATE_INPUTS/random-places/pool.jsonl`, or `--pool`).
 
 ## Practice-room benchmark
 

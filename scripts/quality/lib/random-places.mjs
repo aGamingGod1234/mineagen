@@ -337,9 +337,16 @@ export function stopsOf(rows) {
 	return stops;
 }
 
+/** What killed the bot in a place: the attackers of its last hits (fall, lava and drowning count as one), or ['unknown']. */
+export const causesOf = row => { const lethal = Object.entries(row.hits?.byAttacker ?? {}).filter(([, hit]) => hit.lethal > 0).map(([name]) => name.replace('minecraft:', '')); return lethal.length ? lethal : ['unknown']; };
+
+/** How far a side may be worse by luck and still be kept: one bot played twice differs by less than this on 400 places. */
+export const SLACK = { deaths: 4, minutes: 1.05 };
+
 /**
- * One side against main under the shared rounds' rule: more orders finished with p under 0.05, no more deaths, no more
- * game-minutes per finished order. The last two and the blocks placed are over the places both sides brought home.
+ * One side against main under the shared rounds' rule: more orders finished with p under 0.05, at most SLACK.deaths more
+ * deaths and SLACK.minutes times the game-minutes per finished order. The last two, the blocks placed and the causes of
+ * death are over the places both sides brought home.
  */
 export function judgeSide(names, main, side) {
 	const result = comparePlaces(names, main, side), home = row => Boolean(row) && !row.error && !row.integrity?.length && Number.isInteger(row.finished);
@@ -347,21 +354,25 @@ export function judgeSide(names, main, side) {
 	const cost = rows => {
 		const played = both.map(name => rows.get(name)), orders = played.flatMap(row => row.orders), finished = played.reduce((sum, row) => sum + row.finished, 0);
 		const known = orders.every(order => Number.isFinite(order.gameSeconds)), blocks = played.every(row => Number.isInteger(row.blocksPlaced));
-		return { finished, minutesPerFinished: known && finished ? Math.round(orders.reduce((sum, order) => sum + order.gameSeconds, 0) / 6 / finished) / 10 : null,
-			blocksPlaced: blocks ? played.reduce((sum, row) => sum + row.blocksPlaced, 0) : null, stops: stopsOf(played) };
+		return { finished, minutesPerFinished: known && finished ? Math.round(orders.reduce((sum, order) => sum + order.gameSeconds, 0) / 0.06 / finished) / 1000 : null,
+			blocksPlaced: blocks ? played.reduce((sum, row) => sum + row.blocksPlaced, 0) : null, stops: stopsOf(played),
+			causes: played.filter(row => row.deaths > 0).map(row => ({ place: row.name, cause: causesOf(row) })) };
 	};
 	const costs = { main: cost(main), side: cost(side) }, [a, b] = [costs.main.minutesPerFinished, costs.side.minutesPerFinished];
-	const missed = [result.gap > 0 && result.p < 0.05 ? null : 'not shown to finish more', result.deathsB > result.deathsA ? 'more deaths' : null, a === null || b === null ? 'game time unknown' : b > a ? 'more game time per finished order' : null].filter(Boolean);
-	return { ...result, costs, missed, verdict: result.invalid ? 'INVALID' : missed.length ? 'NOT KEPT' : 'KEEP' };
+	const missed = [result.gap > 0 && result.p < 0.05 ? null : 'not shown to finish more', result.deathsB > result.deathsA + SLACK.deaths ? 'more deaths' : null, a === null || b === null ? 'game time unknown' : b > a * SLACK.minutes ? 'more game time per finished order' : null].filter(Boolean);
+	const known = new Set(costs.main.causes.flatMap(death => death.cause));
+	return { ...result, costs, missed, newCauses: [...new Set(costs.side.causes.flatMap(death => death.cause))].filter(cause => cause === 'unknown' || !known.has(cause)), verdict: result.invalid ? 'INVALID' : missed.length ? 'NOT KEPT' : 'KEEP' };
 }
 
 /** What compare-places.mjs prints for one side: the verdict first, in words. `look` is a first look, which gives none. */
-export function sideLines(name, { costs, missed, verdict, byType, ...result }, { look = false } = {}) {
+export function sideLines(name, { costs, missed, verdict, newCauses, byType, ...result }, { look = false } = {}) {
 	const share = ({ asked = 0, done = 0 } = {}) => asked ? `${Math.round(100 * done / asked)}% of ${asked}` : 'none', word = look && verdict !== 'INVALID' ? 'FIRST LOOK, no verdict' : verdict;
 	const stops = Object.keys({ ...costs.main.stops, ...costs.side.stops }).map(code => [code, costs.main.stops[code] ?? 0, costs.side.stops[code] ?? 0]).sort((x, y) => Math.abs(y[2] - y[1]) - Math.abs(x[2] - x[1]) || y[1] - x[1]);
+	const deaths = costs.side.causes.map(({ place, cause }) => `${place} ${cause.join('+')}`);
 	return [`${name}: ${word}${result.invalid ? ` (${result.invalid})` : !look && missed.length ? ` (${missed.join('; ')})` : ''}`,
 		`  orders finished: main ${result.finishedA}%, ${name} ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places; finished more in ${result.placesBWon}, fewer in ${result.placesAWon}`,
 		`  deaths ${result.deathsA} to ${result.deathsB}; game-minutes per finished order ${costs.main.minutesPerFinished ?? 'unknown'} to ${costs.side.minutesPerFinished ?? 'unknown'}; blocks placed ${costs.main.blocksPlaced ?? 'unknown'} to ${costs.side.blocksPlaced ?? 'unknown'}; places lost ${result.lostA} and ${result.lostB} of ${result.planned}`,
 		`  walks: ${share(byType.main.travel_to)} to ${share(byType.side.travel_to)}; digs: ${share(byType.main.dig_to)} to ${share(byType.side.dig_to)}`,
-		`  what stopped them, main to ${name}: ${stops.slice(0, 8).map(([code, x, y]) => `${code} ${x} to ${y}`).join(', ')}`];
+		`  what stopped them, main to ${name}: ${stops.slice(0, 8).map(([code, x, y]) => `${code} ${x} to ${y}`).join(', ')}`,
+		...(deaths.length ? [`  deaths of ${name}: ${deaths.join(', ')}${newCauses.length ? `; NEVER SEEN ON MAIN: ${newCauses.join(', ')}` : ''}`] : [])];
 }
