@@ -278,6 +278,23 @@ test('a hungry bot with nothing to eat gets food at the portal instead of a wait
 	}
 	assert.match(route(hungry(full), { environment: READY }), /take cover, recover/, 'food in hand is eaten first');
 	assert.match(route(hungry(bare, { threats: [{ targeting: true }] }), { environment: READY }), /take cover/, 'danger still comes first');
+	const chicken = [...bare, { itemId: 'minecraft:chicken', count: 6 }];
+	for (const foodLevel of [14, 17]) assert.match(route(hungry(chicken, { foodLevel }), { environment: READY }), /obtain cooked_chicken count \d+ before crossing/, 'raw chicken is not eaten at this hunger');
+	assert.match(route(hungry(chicken, { foodLevel: 13 }), { environment: READY }), /take cover, recover/, 'below 14 it is');
+});
+
+test('a hungry bot whose food all lies in the main inventory is told to move it into reach, not to wait', () => {
+	const at = (food, player = {}) => {
+		const o = atPortal([...full.slice(0, -1), ...food]);
+		Object.assign(o.player, { foodLevel: 17 }, player);
+		return o;
+	};
+	const steak = slot => item('cooked_beef', 9, slot);
+	assert.match(route(at([steak(20)]), { environment: READY }), /select_tool sourceSlot:20 hotbarSlot:\d expectedItemId:minecraft:cooked_beef/);
+	assert.match(crossingPlan(at([steak(20)]), READY).next, /^select_tool sourceSlot:20/, 'the refused crossing says so too');
+	assert.match(route(at([steak(20), steak(8)]), { environment: READY }), /take cover, recover/, 'food in the hotbar is eaten where it is');
+	assert.match(route(at([steak(20)], { threats: [{ targeting: true }] }), { environment: READY }), /take cover/, 'danger still comes first');
+	assert.ok(enters(route(at([steak(20)], { foodLevel: 20 }), { environment: READY })), 'a full bot does not stop to sort its bag');
 });
 
 test('a piece whose obtain failed this life no longer holds the bot at the portal', async () => {

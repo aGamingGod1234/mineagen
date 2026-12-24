@@ -203,16 +203,17 @@ function dependentCall(step, after, api, turnId) {
 }
 
 function queueHarness(t, api) {
-	const sent = [], record = { agentId, goalRevision, currentGoal: 'Gather supplies.', provider: 'codex', model: 'fixture', reasoningEffort: 'low' };
+	const sent = [], ids = [], record = { agentId, goalRevision, currentGoal: 'Gather supplies.', provider: 'codex', model: 'fixture', reasoningEffort: 'low' };
 	const runtime = new NativeToolRuntime({ environment: {}, bridge: { send: async (type, id, payload) => {
 		if (type !== 'action_command') return;
 		sent.push(payload.actionType);
+		ids.push(payload.actionId);
 		if (api === 'act' && sent.length === 2) setImmediate(() => runtime.onActionResult(record, {
 			goalRevision, actionId: payload.actionId, actionType: payload.actionType, state: 'SUCCEEDED', reasonCode: 'DONE',
 		}));
 	} } });
 	t.after(() => runtime.disposeAll());
-	return { sent, record, runtime };
+	return { sent, ids, record, runtime };
 }
 
 for (const api of ['do_step', 'startAction', 'act']) for (const turn of ['turn-1', 'turn-2']) {
@@ -636,4 +637,214 @@ for (const mode of ['keepGoing', 'reflexes', 'half a heart lost']) test(`an expl
 	sample(4, mode === 'half a heart lost' ? 19 : 20);
 	assert.equal((await pending).state, 'RUNNING');
 	assert.deepEqual(sent, ['dig_to', 'travel_to']);
+});
+
+for (const [first, player] of [[dig, { onGround: false, fallDistance: 0.6 }], [dig, { onGround: false, fallDistance: 2.4 }],
+	[{ verb: 'mine', target: { x: 10, y: 64, z: 0 }, why: 'Mine the ore.' }, { onGround: false, fallDistance: 0.6 }], [approach, { onGround: false, fallDistance: 0 }]]) {
+	for (const named of [true, false]) test(`a hop during ${first.verb} (${player.fallDistance} blocks) keeps the ${named ? 'named' : 'same-turn'} next step`, async t => {
+		const { sent, record, runtime } = queueHarness(t);
+		const sample = (seq, body = {}) => runtime.updateObservation(record, { ...observation, blocks: [ore], inventory: { items: [pick] }, player: { ...observation.player, x: 8, onGround: true, ...body } }, { eventSequence: seq });
+		sample(1);
+		const running = await runtime.execute(call(first, 'first'), record);
+		const pending = runtime.execute(call({ ...walk, ...(named ? { after: running.actionId } : {}) }, 'next', named ? 'turn-2' : 'turn-1'), record);
+		sample(2, player);
+		runtime.onActionResult(record, { goalRevision, actionId: running.actionId, eventSequence: 3, state: 'SUCCEEDED', reasonCode: first.verb === 'mine' ? 'VEIN_MINED' : first.verb === 'dig_to' ? 'DIG_GOAL_REACHED' : 'ARRIVED' });
+		sample(4);
+		assert.equal((await pending).state, 'RUNNING');
+		assert.equal(sent.length, 2);
+	});
+}
+
+test('an old hit during a long walk does not undo a named next step, one still fresh at its end does', async t => {
+	for (const fresh of [false, true]) {
+		const { sent, record, runtime } = queueHarness(t);
+		const sample = (seq, body = {}) => runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true, ...body } }, { eventSequence: seq });
+		sample(1);
+		const first = await runtime.execute(call(walk, 'walk'), record);
+		const pending = runtime.execute(call({ ...dig, after: first.actionId }, 'dig', 'turn-2'), record);
+		const hit = { health: 17, recentDamage: { source: 'minecraft:arrow' } };
+		sample(2, hit);
+		for (let seq = 3; seq < 20; seq++) sample(seq);
+		runtime.onActionResult(record, { goalRevision, actionId: first.actionId, eventSequence: 20, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+		sample(21, fresh ? hit : {});
+		assert.equal((await pending).state, fresh ? 'NOT_STARTED' : 'RUNNING');
+		assert.deepEqual(sent, fresh ? ['travel_to'] : ['travel_to', 'dig_to']);
+	}
+});
+
+const help = {
+	fight_until: { verb: 'fight_until', target: { mob: 'minecraft:blaze', untilItem: 'minecraft:blaze_rod', untilCount: 7 }, why: 'Get the rods.' },
+	rest: { verb: 'rest', target: {}, why: 'Heal under cover.' },
+	build_shelter: { verb: 'build_shelter', target: { x: 0, y: 64, z: 0, opening: 'north', itemId: 'minecraft:cobblestone' }, why: 'Get under cover.' },
+};
+for (const [verb, step] of Object.entries(help)) for (const state of ['hit', 'low health', 'mob about to strike']) {
+	test(`${verb} named after a walk starts despite: ${state}`, async t => {
+		const { sent, record, runtime } = queueHarness(t);
+		const sample = (seq, body = {}) => runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true, ...body } }, { eventSequence: seq });
+		sample(1);
+		const first = await runtime.execute(call(walk, 'walk'), record);
+		const pending = runtime.execute(call({ ...step, after: first.actionId }, 'next', 'turn-2'), record);
+		const body = state === 'hit' ? { recentDamage: { source: 'minecraft:arrow' } } : state === 'low health' ? { health: 7 }
+			: { threats: [{ type: 'minecraft:blaze', distance: 2, targeting: true, signals: ['imminent'] }] };
+		sample(2, body);
+		runtime.onActionResult(record, { goalRevision, actionId: first.actionId, eventSequence: 3, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+		sample(4, body);
+		const answer = await pending;
+		assert.notEqual(answer.state, 'NOT_STARTED', JSON.stringify(answer));
+		assert.deepEqual(sent, ['travel_to', verb]);
+	});
+}
+
+test('a fight sent while a walk runs is answered at once, never queued behind it', async t => {
+	const { sent, record, runtime } = queueHarness(t);
+	runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true } }, { eventSequence: 1 });
+	const first = await runtime.execute(call(walk, 'walk'), record);
+	assert.match(first.step.next, /Plan one/);
+	await assert.rejects(runtime.execute(call(help.fight_until, 'fight'), record), { code: 'NATIVE_ACTION_IN_PROGRESS' });
+	assert.deepEqual(sent, ['travel_to']);
+});
+
+test('a repeating walk named after a dig goes on past its first leg', async t => {
+	const { sent, ids, record, runtime } = queueHarness(t);
+	const sample = (seq, x) => runtime.updateObservation(record, { ...observation, ready: true, observedAtEpochMs: seq, position: { x, y: 64, z: 0 },
+		world: { worldId: 'world', dimension: 'minecraft:overworld' },
+		player: { ...observation.player, x, onGround: true } }, { eventSequence: seq });
+	const end = (type, seq, x) => {
+		runtime.onActionResult(record, { goalRevision, actionId: ids.at(-1), actionType: type, eventSequence: seq, observedAtEpochMs: seq, state: 'SUCCEEDED', reasonCode: 'ARRIVED',
+			executionStarted: true, physicalAttempted: true });
+		sample(seq + 1, x);
+	};
+	sample(1, 0);
+	const first = await runtime.execute(call(dig, 'dig'), record);
+	const pending = runtime.execute(call({ verb: 'travel_to', target: { yaw: -90, distance: 20 }, why: 'Head east.', keepGoing: true, after: first.actionId }, 'walk', 'turn-2'), record);
+	end('dig_to', 2, 0);
+	assert.equal((await pending).state, 'RUNNING');
+	for (let leg = 1; leg <= 3; leg++) {
+		end('travel_to', leg * 10, leg * 20);
+		for (let i = 0; i < 20; i++) await tick();
+	}
+	assert.deepEqual(sent, ['dig_to', 'travel_to', 'travel_to', 'travel_to', 'travel_to']);
+});
+
+test('a supply trip that takes the place of a named dig runs as far as it does without the switch', async t => {
+	const steps = [];
+	for (const enabled of [false, true]) {
+		enable(t, enabled);
+		const sent = [], record = { agentId, goalRevision, currentGoal: 'Get iron.', provider: 'codex', model: 'fixture', reasoningEffort: 'low' };
+		let seq = 1, first;
+		const o = { ...observation, ready: true, observedAtEpochMs: Date.now(), world: { worldId: 'w', dimension: 'minecraft:overworld' }, position: { x: 0.5, y: 64, z: 0.5 },
+			player: { x: 0.5, y: 64, z: 0.5, health: 20, foodLevel: 20, skyOpen: true, onGround: true },
+			inventory: { selectedSlot: 0, items: [{ itemId: 'minecraft:stone_pickaxe', slot: 0, count: 1 }] } };
+		const runtime = new NativeToolRuntime({ registry: { get: () => record },
+			descentStock: () => ({ line: 'usual next step: obtain cooked_beef count 26 before going down (food 0/320 points)', item: 'cooked_beef', count: 26, y: 64, worldId: 'w', deaths: 0 }),
+			bridge: { send: async (type, id, payload) => {
+				if (type !== 'action_command') return;
+				sent.push(payload.actionType);
+				if (sent.length > 1) setTimeout(() => runtime.onActionResult(record, { actionId: payload.actionId, goalRevision, state: 'FAILED', reasonCode: 'NO_ROUTE', executionStarted: true, physicalAttempted: true }), 1);
+			} },
+			requestObservation: async () => ({ observation: { ...o, observedAtEpochMs: Date.now() }, eventSequence: ++seq }) });
+		t.after(() => runtime.disposeAll());
+		runtime.updateObservation(record, o, { eventSequence: seq });
+		first = await runtime.execute(call({ verb: 'travel_to', target: { x: 20, y: 64, z: 0 }, why: 'Reach the hill.' }, 'walk'), record);
+		const pending = runtime.execute(call({ verb: 'dig_to', target: { y: -55, heading: 'east' }, why: 'Go down.', after: first.actionId }, 'dig', 'turn-2'), record);
+		runtime.onActionResult(record, { actionId: first.actionId, goalRevision, eventSequence: ++seq, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+		runtime.updateObservation(record, { ...o, observedAtEpochMs: Date.now() }, { eventSequence: ++seq });
+		const answer = await pending;
+		assert.match(answer.stockedFirst ?? '', /Stock food first/, JSON.stringify(answer).slice(0, 400));
+		steps.push(sent);
+	}
+	assert.ok(steps[0].length > 2, JSON.stringify(steps));
+	assert.deepEqual(steps[1], steps[0]);
+});
+
+test('waiting for the step before it does not use up the time of the queued call', async t => {
+	t.mock.timers.enable({ apis: ['setInterval'] });
+	const { sent, record, runtime } = queueHarness(t);
+	const sample = seq => runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true } }, { eventSequence: seq });
+	sample(1);
+	const first = await runtime.execute(call(dig, 'dig'), record);
+	let renewed = 0;
+	const pending = runtime.execute({ ...call(walk, 'walk'), renewLease: () => { renewed++; } }, record);
+	for (let s = 0; s < 60; s += 5) t.mock.timers.tick(5_000);
+	assert.equal(renewed, 12);
+	runtime.onActionResult(record, { goalRevision, actionId: first.actionId, eventSequence: 2, state: 'SUCCEEDED', reasonCode: 'DIG_GOAL_REACHED' });
+	sample(3);
+	assert.equal((await pending).state, 'RUNNING');
+	assert.equal(renewed, 13, 'its own time starts when the first step ends');
+	t.mock.timers.tick(60_000);
+	assert.equal(renewed, 13);
+	assert.deepEqual(sent, ['dig_to', 'travel_to']);
+});
+
+for (const [verb, step] of Object.entries({ ...help, dig_to: { ...dig } })) for (const stop of ['danger', 'stall']) {
+	test(`${verb} can be named again after ${stop} cut its wait short, and starts when the walk ends`, async t => {
+		const { sent, record, runtime } = queueHarness(t);
+		const sample = (seq, body = {}) => runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true, ...body } }, { eventSequence: seq });
+		sample(1);
+		const first = await runtime.execute(call(walk, 'walk'), record);
+		const cut = runtime.execute(call({ ...step, after: first.actionId }, 'cut', 'turn-2'), record);
+		await tick();
+		if (stop === 'danger') sample(2, { health: 17, recentDamage: { source: 'minecraft:arrow' } });
+		runtime.interruptBlockingTool(agentId, stop === 'danger' ? {} : { forkStop: { reasonCode: 'SEARCH_STALLED', message: 'The running step stalled.' } });
+		assert.equal((await cut).state, 'NOT_STARTED');
+		sample(3);
+		const again = runtime.execute(call({ ...step, after: first.actionId }, 'again', 'turn-2'), record);
+		await tick();
+		runtime.onActionResult(record, { goalRevision, actionId: first.actionId, eventSequence: 4, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+		sample(5);
+		assert.equal((await again).state, 'RUNNING');
+		assert.deepEqual(sent, ['travel_to', verb]);
+	});
+}
+
+test('danger early in a walk only drops what was queued unseen: a step named later waits and starts', async t => {
+	const { sent, record, runtime } = queueHarness(t);
+	const sample = (seq, body = {}) => runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true, ...body } }, { eventSequence: seq });
+	sample(1);
+	const first = await runtime.execute(call(walk, 'walk'), record);
+	const unseen = runtime.execute(call(dig, 'unseen'), record);
+	await tick();
+	sample(2, { health: 17, recentDamage: { source: 'minecraft:arrow' } });
+	runtime.interruptBlockingTool(agentId);
+	assert.equal((await unseen).state, 'NOT_STARTED');
+	for (let seq = 3; seq < 10; seq++) sample(seq);
+	const refused = await runtime.execute(call(dig, 'unseen-2'), record);
+	assert.match(refused.message, new RegExp(`after:${first.actionId}`));
+	const named = runtime.execute(call({ ...dig, after: first.actionId }, 'named'), record);
+	await tick();
+	runtime.onActionResult(record, { goalRevision, actionId: first.actionId, eventSequence: 10, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+	sample(11);
+	assert.equal((await named).state, 'RUNNING');
+	assert.deepEqual(sent, ['travel_to', 'dig_to']);
+});
+
+test('a hop in the first view after the walk waits for the next view, and a copy of the running dig is refused', async t => {
+	const { sent, record, runtime } = queueHarness(t);
+	const sample = (seq, body = {}) => runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true, ...body } }, { eventSequence: seq });
+	sample(1);
+	const first = await runtime.execute(call(walk, 'walk'), record);
+	const next = runtime.execute(call({ ...dig, after: first.actionId }, 'dig', 'turn-2'), record);
+	await tick();
+	runtime.onActionResult(record, { goalRevision, actionId: first.actionId, eventSequence: 2, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+	sample(3, { onGround: false, fallDistance: 0.4 });
+	sample(4);
+	assert.equal((await next).state, 'RUNNING');
+	assert.match((await runtime.execute(call(dig, 'copy', 'turn-2'), record)).message ?? '', /already runs/);
+	assert.deepEqual(sent, ['travel_to', 'dig_to']);
+});
+
+test('a fight named on the running walk takes the place of a dig that waits for it', async t => {
+	const { sent, record, runtime } = queueHarness(t);
+	const sample = seq => runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true } }, { eventSequence: seq });
+	sample(1);
+	const first = await runtime.execute(call(walk, 'walk'), record);
+	const waiting = runtime.execute(call({ ...dig, after: first.actionId }, 'dig', 'turn-2'), record);
+	await tick();
+	const fight = runtime.execute(call({ ...help.fight_until, after: first.actionId }, 'fight', 'turn-2'), record);
+	await tick();
+	runtime.onActionResult(record, { goalRevision, actionId: first.actionId, eventSequence: 2, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+	sample(3);
+	assert.equal((await fight).state, 'RUNNING');
+	assert.equal((await waiting).state, 'NOT_STARTED');
+	assert.deepEqual(sent, ['travel_to', 'fight_until']);
 });

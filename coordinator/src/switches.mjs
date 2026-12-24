@@ -407,10 +407,6 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'dig.landingCheck', env: 'MINEAGEN_DIG_LANDING_CHECK', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Breaking the only block under the feet needs a landing that is seen and survivable, in every dimension; off asks only where water evaporates, as main did before.',
 		readers: ['ServerActionExecutor.java LANDING_CHECK (class load)'] }),
-	// ReflexActions.java RETREAT_SHIELD: static, class load.
-	entry({ name: 'reflex.retreatShield', env: 'MINEAGEN_RETREAT_SHIELD', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
-		reason: 'The low-health retreat opens behind a held shield while an archer can hit it, then runs; off turns and runs at once, as main did before.',
-		readers: ['ReflexActions.java RETREAT_SHIELD (class load)'] }),
 	// ServerTravelController.java DIRECT_PILLAR: static, class load.
 	entry({ name: 'travel.directPillar', env: 'MINEAGEN_TRAVEL_DIRECT_PILLAR', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A travel_to goal straight overhead pillars or digs a staircase up on the spot; off picks a horizontal build direction first, as main did before.',
@@ -562,11 +558,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'build nether_portal and cast_obsidian look at an unseen frame cell only from a spot with a clear line to it, and with no such spot dig out one block in the way. Before, they picked spots by distance alone, also behind a wall, and gave up when those ran out. In 24 full games on main (18 to 22 Dec) 4 portal orders in 3 games stopped on a cell they never saw.',
 		readers: ['ClearLine.java enabled (ServerBuildController.java observe, ServerCastObsidianController.java observe and digNext, per look)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The pool-behind-rock portal room (behind-rock-build in scripts/quality/pool-memory-spots.json): lit in 9 of 12 or more with no damage; then default on and drop the switch.' } }),
-	// coordinator/src/native-tool-runtime.mjs #olderOrder(): per body order.
+	// coordinator/src/concurrent-plan.mjs: per order.
 	entry({ name: 'orders.concurrentPlan', env: 'MINEAGEN_CONCURRENT_PLAN', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Use the current turn during a long step to prepare one conditional successor and reduce time standing still.',
 		readers: ['coordinator/src/native-tool-runtime.mjs #executeAfterSuccess and #executeAction (per order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'In paired games reduce median idle time after long steps without more deaths or duplicate starts.' } }),
+	// coordinator/src/native-tool-runtime.mjs #olderOrder(): per body order.
 	entry({ name: 'orders.newerTakesOver', env: 'MINEAGEN_ORDERS_NEWER_TAKES_OVER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.',
 		readers: ['coordinator/src/native-tool-runtime.mjs #olderOrder (per body order)'],

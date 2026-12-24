@@ -182,10 +182,10 @@ test('a short local lead keeps an explicit choice of the pearl step intact', asy
 	assert.match(v.goalLine(player), /next: cage/);
 });
 
-test('a blaze cage seen broken stays forgotten after looking away, and a new cage there counts again', async () => {
+test('a blaze cage seen replaced by another block stays forgotten after looking away, and a new cage there counts again', async () => {
 	const v = await approach({ blocks: [blaze] });
 	assert.match(v.skillLine(player), /minecraft:blaze .*spawner/);
-	for (const [time, blocks] of [[2_000, [{ ...cage, blockId: 'minecraft:air' }]], [3_000, []], [4_000, []]]) {
+	for (const [time, blocks] of [[2_000, [{ ...cage, blockId: 'minecraft:cobblestone' }]], [3_000, []], [4_000, []]]) {
 		await v.observe(player, sample(time, { blocks }));
 		assert.equal(v.skillLine(player), null, `at ${time}`);
 		assert.doesNotMatch(v.continuity(player)?.route ?? '', /hold the spawner/);
@@ -193,6 +193,18 @@ test('a blaze cage seen broken stays forgotten after looking away, and a new cag
 	await v.observe(player, sample(5_000, { blocks: [blaze] }));
 	await v.observe(player, sample(6_000, { blocks: [] }));
 	assert.match(v.skillLine(player), /minecraft:blaze .*spawner/);
+});
+
+test('a blaze cage the bot breaks itself is no place to wait for blazes, and breaking another block changes nothing', async () => {
+	for (const [x, waits] of [[cage.x, false], [cage.x + 1, true]]) {
+		const v = await approach({ blocks: [blaze] });
+		await v.observe(player, sample(2_000, { blocks: [] }));
+		await v.actionReceipt(player, { actionId: 'break-1', actionType: 'break_block', goalRevision: player.goalRevision, state: 'SUCCEEDED',
+			reasonCode: 'BLOCK_BROKEN', arguments: { x, y: cage.y, z: cage.z }, observedAtEpochMs: 2_500 });
+		await v.observe(player, sample(3_000, { blocks: [] }));
+		assert.equal(/minecraft:blaze .*spawner/.test(v.skillLine(player) ?? ''), waits, `x ${x}`);
+		assert.equal(/hold the spawner/.test(v.continuity(player)?.route ?? ''), waits, `x ${x}`);
+	}
 });
 
 test('a broken cage stays broken through a save, and still counts as seen', () => {
@@ -228,6 +240,22 @@ test('at a known blaze spawner a blaze taking aim is the fight, while a low heal
 		await v.observe(player, o);
 		assert.match(v.continuity(player).route, fights ? /hold the spawner/ : /take cover, retreat or heal/, JSON.stringify(state));
 		assert.equal(/mob:minecraft:blaze/.test(v.skillLine(player) ?? ''), fights, JSON.stringify(state));
+	}
+});
+
+test('at a known blaze spawner the reflex a blaze shot sets off does not end the fight; on the way there it still does', async () => {
+	for (const id of ['default-defend', 'default-fireball', 'default-arrow', 'default-arrow-dodge', 'default-edge']) {
+		const v = await approach({ blocks: [blaze] }), firing = { reflexes: { firing: { id } } };
+		await v.observe(player, sample(2_000, { blocks: [blaze], ...firing }));
+		assert.match(v.continuity(player).route, /hold the spawner/, id);
+		assert.match(v.skillLine(player) ?? '', /mob:minecraft:blaze/, id);
+		const hurt = sample(3_000, { blocks: [blaze], ...firing });
+		hurt.player.health = 9;
+		await v.observe(player, hurt);
+		assert.match(v.continuity(player).route, /take cover, retreat or heal/, id);
+		const searching = await approach();
+		await searching.observe(player, sample(2_000, firing));
+		assert.match(searching.continuity(player).route, /take cover, retreat or heal/, id);
 	}
 });
 

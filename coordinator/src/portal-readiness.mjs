@@ -39,8 +39,9 @@ function targetsOpening(frames, at, { x, y, z, dimension } = {}) {
 
 // Only a present, visible portal qualifies. A remembered frame across a cave or above the player does not.
 // foodNeed: the cooked food still short, null once enough is held or its hunt failed; foodHeld: anything to eat now.
+// stored: the step that puts food within the body's reach when all of it lies in the main inventory.
 // givenUp: pieces an obtain already failed to get this life. Null leaves the choice to the ordinary route.
-export function portalReadiness(o, { foodNeed = null, foodHeld = true, givenUp = new Set() } = {}) {
+export function portalReadiness(o, { foodNeed = null, foodHeld = true, stored = null, givenUp = new Set() } = {}) {
 	const stale = key => o.continuity?.rememberedSections?.includes(key);
 	if (o.ready !== true || !liveSample(o) || o.world?.dimension !== 'minecraft:overworld'
 		|| ['player', 'world', 'inventory', 'position'].some(stale)) return null;
@@ -58,6 +59,7 @@ export function portalReadiness(o, { foodNeed = null, foodHeld = true, givenUp =
 	const food = () => wait(`obtain ${foodNeed.item} count ${foodNeed.count} before crossing`, 'cook held meat first, protect the route back');
 	// Hunger under 18 heals nothing and does not pass by waiting: with nothing to eat, food is the step, or the wait never ends.
 	if (!danger && p.foodLevel < 18 && !foodHeld) return foodNeed ? food() : null;
+	if (!danger && p.foodLevel < 18 && stored) return wait(...stored);
 	if (danger || !(p.health >= 18 && p.foodLevel >= 18))
 		return wait('take cover, recover and check the portal approach', 'wait for safe footing and health and hunger at least 18');
 	const items = o.inventory.items.filter(i => i.count > 0 && usable(i));

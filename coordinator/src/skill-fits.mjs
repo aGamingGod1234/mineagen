@@ -212,7 +212,10 @@ export function netherFoodNeed(o, tried = 0) {
 // given up this life goes back to the ordinary route, which no longer asks for it.
 export function crossingPlan(o, environment = process.env, { foodReleased = false, givenUp } = {}) {
 	if (!crossingEnabled(environment) || !completeInventory(o)) return null;
-	return portalReadiness(o, { foodNeed: foodReleased ? null : netherFoodNeed(o), foodHeld: o.inventory.items.some(i => i.count > 0 && EDIBLE.test(i.itemId)), givenUp });
+	// The eat reflex leaves raw chicken alone from hunger 14 up (ReflexActions.topUpLacks): waiting would never end.
+	const eaten = i => i.count > 0 && EDIBLE.test(i.itemId) && !(i.itemId === 'minecraft:chicken' && o.player?.foodLevel >= 14);
+	return portalReadiness(o, { foodNeed: foodReleased ? null : netherFoodNeed(o), foodHeld: o.inventory.items.some(eaten),
+		stored: storedFoodStep(o), givenUp });
 }
 
 // Adult meat animals in view within 32 blocks, per meat: each drops at least one.
@@ -413,6 +416,19 @@ const REFLEX_FOOD = new RegExp(`${EDIBLE.source}|^minecraft:(golden_apple|enchan
 const reflexEats = (item, o) => !(o.player?.foodLevel >= 14
 	&& (TOP_UP_SKIPPED.test(item.itemId ?? '') || HEALING_FOOD.test(item.itemId ?? '') && !(o.player?.health <= 8)));
 
+// The step that brings food from the main inventory into the body's reach, null when it can eat already or has nothing.
+function storedFoodStep(o) {
+	const items = o.inventory.items.filter(i => i?.count > 0);
+	const eats = items.filter(i => REFLEX_FOOD.test(i.itemId ?? '') && reflexEats(i, o));
+	const stored = eats.filter(outOfReach);
+	const best = stored.find(i => FOOD.test(i.itemId) && Number.isInteger(i.slot)) ?? stored.find(i => Number.isInteger(i.slot));
+	if (stored.length !== eats.length || best === undefined) return null;
+	const taken = new Set(items.filter(i => Number.isInteger(i.slot) && i.slot >= 0 && i.slot <= 8).map(i => i.slot));
+	const hotbarSlot = [8, 7, 6, 5, 4, 3, 2, 1, 0].find(slot => !taken.has(slot)) ?? 8;
+	return [`select_tool sourceSlot:${best.slot} hotbarSlot:${hotbarSlot} expectedItemId:${best.itemId} minRemainingDurability:0`,
+		'food only in the main inventory; the eat reflex reads the hotbar and offhand'];
+}
+
 const HOGLIN_HEALTH = 10;
 
 function foodSource(o) {
@@ -545,18 +561,11 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 	let foodNote = '';
 	if (instincts === true) {
 		const food = items.filter(i => EDIBLE.test(i.itemId ?? ''));
-		const eats = items.filter(i => REFLEX_FOOD.test(i.itemId ?? '') && reflexEats(i, o));
-		const stored = eats.filter(outOfReach);
 		// Only while eating is due soon (the eat reflex fires below 18) or the body is hurt: at full hunger it would only
 		// crowd out the step that matters.
 		const eatingDue = !Number.isFinite(o.player?.foodLevel) || o.player.foodLevel < 18 || o.player?.health <= 14;
-		const best = stored.find(i => FOOD.test(i.itemId) && Number.isInteger(i.slot)) ?? stored.find(i => Number.isInteger(i.slot));
-		if (eatingDue && stored.length > 0 && stored.length === eats.length && best !== undefined) {
-			const taken = new Set(items.filter(i => Number.isInteger(i.slot) && i.slot >= 0 && i.slot <= 8).map(i => i.slot));
-			const hotbarSlot = [8, 7, 6, 5, 4, 3, 2, 1, 0].find(slot => !taken.has(slot)) ?? 8;
-			return line(`select_tool sourceSlot:${best.slot} hotbarSlot:${hotbarSlot} expectedItemId:${best.itemId} minRemainingDurability:0`,
-				'food only in the main inventory; the eat reflex reads the hotbar and offhand');
-		}
+		const step = eatingDue ? storedFoodStep(o) : null;
+		if (step) return line(...step);
 		if (food.length === 0 && foodAdviceNeeded(o)) {
 			const source = foodSource(o);
 			if (source) return line(source, 'no food held; health regrows only at hunger 18+');

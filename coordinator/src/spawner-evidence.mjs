@@ -30,14 +30,23 @@ export function rememberSpawner(known, dimension, row) {
 	return true;
 }
 
-// Another block seen where the cage was: it is broken. The sighting still counts as history for a plan's
-// "seen" check, but the cage is no longer a place to fight at, also after the bot looks away.
+// Another block seen where the cage was: it is broken. The server never lists air, so an empty cell alone does not
+// show it. The sighting still counts as history for a plan's "seen" check, but the cage is no longer a place to
+// fight at, also after the bot looks away.
 export function forgetBrokenSpawners(known, o) {
 	const cages = known.structuresSeen.filter(r => r.id === SPAWNER && !r.gone && cell(r) && r.dimension === o?.world?.dimension);
 	if (!cages.length) return false;
 	const gone = visibleBlocks(o).filter(b => b.blockId !== SPAWNER).flatMap(b => cages.filter(r => same(r, b)));
 	for (const r of gone) r.gone = true;
 	return gone.length > 0;
+}
+
+// The bot broke the cage itself. Nothing else tells: the cell is air afterwards, which no view lists.
+export function forgetMinedSpawner(known, dimension, receipt) {
+	if (receipt?.actionType !== 'break_block' || receipt.state !== 'SUCCEEDED' || receipt.reasonCode !== 'BLOCK_BROKEN' || !cell(receipt.arguments)) return false;
+	const rows = known.structuresSeen.filter(r => r.id === SPAWNER && !r.gone && r.dimension === dimension && cell(r) && same(r, receipt.arguments));
+	for (const r of rows) r.gone = true;
+	return rows.length > 0;
 }
 
 function visibleBlocks(o) {
