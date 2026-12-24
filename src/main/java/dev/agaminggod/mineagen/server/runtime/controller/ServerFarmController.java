@@ -603,6 +603,15 @@ public final class ServerFarmController extends ServerChoreController {
 	}
 
 	@Override
+	boolean wantsMore(ServerPlayer player) {
+		// Seeds only come from grass, and only wheat's.
+		boolean outThere = "NO_SOIL".equals(shortCode) || "NO_WATER".equals(shortCode)
+				|| "NO_SEEDS".equals(shortCode) && grassCut < MOST_GRASS && (wantedCrop == null || wantedCrop == Crop.WHEAT);
+		return outThere && pourFailed == null
+				&& growing() < wanted && (asked > 0 || growing() == 0);
+	}
+
+	@Override
 	double progress() {
 		int done = harvested.values().stream().mapToInt(Integer::intValue).sum() + planted;
 		return wanted <= 0 ? 0.0D : Math.min(0.99D, done / (double) Math.max(done + 1, wanted * 2));

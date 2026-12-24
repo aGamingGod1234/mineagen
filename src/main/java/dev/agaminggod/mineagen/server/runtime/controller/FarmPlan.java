@@ -8,6 +8,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 
 /** farm's pure choices: which crop, which soil, what to do next, and how long growing takes (vanilla numbers). */
 public final class FarmPlan {
@@ -161,6 +162,12 @@ public final class FarmPlan {
 		// Beetroots skip one random tick in three.
 		if (crop == Crop.BEETROOTS) ticks *= 1.5D;
 		return stages * ticks * RANDOM_TICK_SECONDS / 60.0D;
+	}
+
+	/** The spot nearest the body that is {@code apart} from every place already looked from; {@code stands} is asked last, as it looks. */
+	static BlockPos lookout(Collection<BlockPos> spots, Collection<Vec3> looked, double apart, Vec3 body, Predicate<BlockPos> stands) {
+		return spots.stream().filter(at -> looked.stream().allMatch(from -> from.distanceTo(Vec3.atBottomCenterOf(at)) >= apart))
+				.sorted(Comparator.comparingDouble(at -> Vec3.atBottomCenterOf(at).distanceToSqr(body))).filter(stands).findFirst().orElse(null);
 	}
 
 	/** Saplings this far apart (to each side) grow without blocking each other and leave room to walk. */

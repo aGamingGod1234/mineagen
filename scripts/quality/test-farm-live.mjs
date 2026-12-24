@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Provider-free check of the farm order (switch work.farm) on natural ground nobody picked: node scripts/quality/test-farm-live.mjs OUT_DIR [--places N] [--seed S]
+// Provider-free check of the farm order (switch work.farm) on natural ground nobody picked: node scripts/quality/test-farm-live.mjs OUT_DIR [--places N] [--seed S] [--no-fields]
 // One server, one body, N places drawn from the seed (a draw on water, lava, ice or a tree top is thrown again and counted). At
 // each place, in this order: a new wheat field of 8 from a hoe, 8 seeds and a water bucket; a second visit once it is ripe; one
 // herd job (breed sheep, cows, chickens or pigs, shear, milk, by turns) with four animals put down within 9 blocks; and, where
@@ -156,9 +156,10 @@ try {
 	for (let index = 0; index < places; index++) {
 		const { x, z } = await place(), id = `p${String(index).padStart(2, '0')}`;
 		if (!agent) await join1(x, z);
-		const back = async () => { await surface(x, z, 'tp Probe ~0.5 ~ ~0.5 0 20'); await run('execute as Probe at @s run tp @s ~ ~ ~'); await run('kill @e[type=item]'); await sleep(1000); };
+		const back = async () => { await surface(x, z, 'tp Probe ~ ~ ~ 0 20'); await run('execute as Probe at @s run tp @s ~ ~ ~'); await run('kill @e[type=item]'); await sleep(1000); };
 		const y = async () => Math.floor(Number(/\[\s*[-\d.]+d?,\s*([-\d.]+)/.exec(await run('data get entity Probe Pos'))[1]));
 		const guarded = async (name, work) => {
+			if (args.includes('--no-fields') && /field/.test(name)) return;
 			const row = { place: id, x, z, order: name };
 			try { await work(row); } catch (error) { row.error = String(error?.stack ?? error).slice(0, 600); results.rows.push(row); await save(); console.log(`${id} ${name} INVALID ${row.error.split('\n')[0]}`); }
 		};

@@ -45,6 +45,9 @@ abstract class ServerChoreController implements ServerController {
 	private static final int SCAN_TICKS = 20;
 	private static final int LOOK_HEADINGS = 4;
 	private static final double DROP_SEARCH = 2.0D;
+	/** Other places to look round from when too little was seen: ground hides what stands behind a slope or a trunk. */
+	private static final int MOST_LOOKOUTS = 5;
+	private static final long LOOKOUT_TIME_MS = 10_000L;
 
 	protected final FarmJobs.Hands hands;
 	protected final long startedAt;
@@ -75,6 +78,10 @@ abstract class ServerChoreController implements ServerController {
 	private int heading;
 	private float firstYaw;
 	private int nextScan, nextClick;
+	/** Where the body looked all round so far, and whether every place worth it was tried. */
+	private final List<Vec3> looked = new java.util.ArrayList<>();
+	private int lookouts;
+	private boolean lookedAll;
 	/** Whether something was done since the last look round: only a look that finds nothing more ends the job. */
 	private boolean worked;
 	/** What was left alone, and why; the first reason stays. */
@@ -106,6 +113,14 @@ abstract class ServerChoreController implements ServerController {
 	}
 
 	abstract double progress();
+
+	/** Whether the order lacks something that may stand just out of sight, so it is worth looking from elsewhere. */
+	abstract boolean wantsMore(ServerPlayer player);
+
+	/** Whether {@link #wantsMore} still has a place to look from. */
+	protected final boolean canLookOn(ServerPlayer player) {
+		return !lookedAll && wantsMore(player);
+	}
 
 	/** Whether this job's ground is spoilt by a landing, so its walks go round gaps instead of jumping them. */
 	boolean tender() {
@@ -160,6 +175,17 @@ abstract class ServerChoreController implements ServerController {
 			firstYaw = player.getYRot();
 			return running();
 		}
+		if (canLookOn(player)) {
+			Vec3 spot = lookouts < MOST_LOOKOUTS && deadline - now > LOOKOUT_TIME_MS ? lookout(player) : null;
+			// The last word is next()'s: it may have kept something for when nothing more is found.
+			if (spot == null) {
+				lookedAll = true;
+				return running();
+			}
+			heading = 0;
+			firstYaw = player.getYRot();
+			return walkTo(player, "lookout " + ++lookouts, spot, 1.0D, now);
+		}
 		if (!gates.isEmpty() && leaveGateway(player, now)) return running();
 		for (BlockPos gate : gates) skip("gate " + cell(gate), "the gate at " + cell(gate) + " still stands open");
 		TickResult result = finish(player, now);
@@ -190,9 +216,35 @@ abstract class ServerChoreController implements ServerController {
 		Vec3 eye = player.getEyePosition();
 		if (ServerLookController.turnToward(player, eye.add(-Math.sin(yaw) * 6.0D, -2.0D, Math.cos(yaw) * 6.0D))) {
 			scan(player);
-			heading++;
+			if (++heading == LOOK_HEADINGS) looked.add(player.position());
 		}
 		return running();
+	}
+
+	/** The nearest seen ground well away from every place looked from so far, inside the job's own circle; null when none is left. */
+	private Vec3 lookout(ServerPlayer player) {
+		double apart = Math.max(3.0D, radius * 0.6D), out = Math.max(3.0D, radius * 0.8D);
+		List<BlockPos> spots = new java.util.ArrayList<>();
+		for (int dx = -radius; dx <= radius; dx += 2) for (int dz = -radius; dz <= radius; dz += 2) {
+			if (dx * dx + dz * dz <= out * out) for (int dy = -4; dy <= 6; dy++) spots.add(center.offset(dx, dy, dz));
+		}
+		BlockPos spot = FarmPlan.lookout(spots, looked, apart, player.position(), feet -> stands(player, feet));
+		return spot == null ? null : Vec3.atBottomCenterOf(spot);
+	}
+
+	/** Seen firm ground, no field, with open room for the body over it. */
+	protected static boolean stands(ServerPlayer player, BlockPos feet) {
+		BlockPos under = feet.below();
+		// The live block only saves a sight check.
+		if (!player.level().hasChunk(feet.getX() >> 4, feet.getZ() >> 4) || !player.level().getBlockState(under).isFaceSturdy(player.level(), under, Direction.UP)) return false;
+		BlockState floor = known(player, under);
+		return floor != null && floor.isFaceSturdy(player.level(), under, Direction.UP) && !floor.is(net.minecraft.world.level.block.Blocks.FARMLAND)
+				&& open(player, feet) && open(player, feet.above());
+	}
+
+	protected static boolean open(ServerPlayer player, BlockPos at) {
+		BlockState state = known(player, at);
+		return state != null && state.getFluidState().isEmpty() && state.getCollisionShape(player.level(), at).isEmpty();
 	}
 
 	/** Walks within {@code tolerance} of a point for {@code target}; {@link #walksFor} counts the tries. */

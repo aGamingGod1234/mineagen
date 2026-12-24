@@ -318,6 +318,12 @@ public final class ServerHerdController extends ServerChoreController {
 	}
 
 	@Override
+	boolean wantsMore(ServerPlayer player) {
+		int got = job == FarmPlan.Job.BREED ? pairs : handled;
+		return "NO_ANIMALS".equals(shortCode) && (asked > got || got == 0);
+	}
+
+	@Override
 	double progress() {
 		int got = job == FarmPlan.Job.BREED ? pairs : handled;
 		return asked <= 0 ? 0.0D : Math.min(0.99D, got / (double) asked);

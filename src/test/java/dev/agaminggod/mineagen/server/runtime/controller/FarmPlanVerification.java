@@ -5,6 +5,7 @@ import dev.agaminggod.mineagen.server.runtime.controller.FarmPlan.Job;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
+import net.minecraft.world.phys.Vec3;
 
 /** farm's choices: the words players use, which soil water reaches, where to till next, and growing times. */
 public final class FarmPlanVerification {
@@ -24,6 +25,7 @@ public final class FarmPlanVerification {
 		verifyNextSoil();
 		verifyGrowth();
 		verifySpacing();
+		verifyLookout();
 		return assertions;
 	}
 
@@ -79,6 +81,15 @@ public final class FarmPlanVerification {
 		List<BlockPos> trees = List.of(new BlockPos(0, 65, 0));
 		check(!FarmPlan.spaced(new BlockPos(4, 64, 4), trees), "too close to a tree");
 		check(FarmPlan.spaced(new BlockPos(5, 64, 0), trees), "five to the side is enough");
+	}
+
+	private static void verifyLookout() {
+		Vec3 body = new Vec3(0.5D, 64.0D, 0.5D);
+		BlockPos close = new BlockPos(2, 64, 0), east = new BlockPos(6, 64, 0), west = new BlockPos(-8, 64, 0);
+		List<BlockPos> spots = List.of(west, close, east);
+		check(east.equals(FarmPlan.lookout(spots, List.of(body), 6.0D, body, at -> true)), "the nearest spot far enough from the last look");
+		check(west.equals(FarmPlan.lookout(spots, List.of(body), 6.0D, body, at -> !at.equals(east))), "only where the body can stand");
+		check(FarmPlan.lookout(spots, List.of(body, Vec3.atBottomCenterOf(east), Vec3.atBottomCenterOf(west)), 6.0D, body, at -> true) == null, "then there is no new place left");
 	}
 
 	private static void check(boolean condition, String message) {
