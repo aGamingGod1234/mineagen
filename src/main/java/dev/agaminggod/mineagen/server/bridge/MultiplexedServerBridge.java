@@ -2117,7 +2117,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		ArrayList<UUID> staleDraftIds = new ArrayList<>();
 		for (PendingGoalDraft draft : manager.goalDrafts()) {
 			AgentRecord record = recordsById.get(draft.agentId());
-			if (record == null || !draft.matches(record)) {
+			// A saved request without words is one the coordinator can never use, so it is not sent again at every reconnect.
+			if (record == null || !draft.matches(record) || ConversationEvent.stripBlank(draft.originalRequest()).isEmpty()) {
 				staleDraftIds.add(draft.draftId());
 			} else if (draft.proposedPredicate().isEmpty()) {
 				goalSpecRequests.add(draft);
