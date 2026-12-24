@@ -18,7 +18,8 @@ def phase(name):
 phase(f"bootstrap executable={sys.executable!r} version={sys.version!r}")
 # Distinguish watchdog startup from stdlib imports if native startup stalls.
 phase("arm watchdog")
-faulthandler.dump_traceback_later(8, file=_DIAGNOSTIC_STDERR)
+# Shortly before the test's 60 s limit, so a hang shows where it hangs.
+faulthandler.dump_traceback_later(50, file=_DIAGNOSTIC_STDERR)
 phase("watchdog armed")
 
 phase("import base64")

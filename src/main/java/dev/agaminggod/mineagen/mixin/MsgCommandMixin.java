@@ -1,11 +1,13 @@
 package dev.agaminggod.mineagen.mixin;
 
+import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
+import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
+import com.llamalad7.mixinextras.sugar.Local;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.AgentManager;
 import dev.agaminggod.mineagen.server.AgentServerRuntime;
 import dev.agaminggod.mineagen.server.conversation.MinecraftWhisperDelivery;
 import dev.agaminggod.mineagen.server.conversation.NativeAgentWhisperTargets;
-import java.util.Collection;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.network.chat.ChatType;
 import net.minecraft.network.chat.Component;
@@ -15,11 +17,11 @@ import net.minecraft.server.commands.MsgCommand;
 import net.minecraft.server.level.ServerPlayer;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
-import org.spongepowered.asm.mixin.injection.Redirect;
 
 @Mixin(MsgCommand.class)
 public abstract class MsgCommandMixin {
-	@Redirect(
+	// Wraps the send instead of redirecting it: chat mods (Styled Chat) redirect this same call, and only one redirect fits.
+	@WrapOperation(
 			method = "sendMessage",
 			at = @At(
 					value = "INVOKE",
@@ -31,18 +33,18 @@ public abstract class MsgCommandMixin {
 			OutgoingChatMessage outgoing,
 			boolean filtered,
 			ChatType.Bound bound,
-			CommandSourceStack source,
-			Collection<ServerPlayer> recipients,
-			PlayerChatMessage message
+			Operation<Void> original,
+			@Local(argsOnly = true) CommandSourceStack source,
+			@Local(argsOnly = true) PlayerChatMessage message
 	) {
 		if (!(source.getEntity() instanceof ServerPlayer sender)) {
-			recipient.sendChatMessage(outgoing, filtered, bound);
+			original.call(recipient, outgoing, filtered, bound);
 			return;
 		}
 		AgentManager manager = AgentManager.get(source.getServer());
 		var agentId = NativeAgentWhisperTargets.fromRecords(manager.records()).resolve(recipient.getUUID());
 		if (agentId.isEmpty()) {
-			recipient.sendChatMessage(outgoing, filtered, bound);
+			original.call(recipient, outgoing, filtered, bound);
 			return;
 		}
 		try {

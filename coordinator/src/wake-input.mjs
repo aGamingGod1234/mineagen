@@ -6,7 +6,7 @@ import { presentEventHealing, presentEventObservation } from './event-observatio
 import { compactProjectileObservation } from './projectile-attention.mjs';
 import { encodeModelFacts, withoutHeardSoundEvents } from './model-fact-encoding.mjs';
 import { NEW_CONTEXT_EVENT_INSTRUCTION, ROUTINE_NEW_CONTEXT_EVENT_INSTRUCTION } from './native-event-instructions.mjs';
-import { respawnLead } from './respawn-recovery.mjs';
+import { quotedCause, respawnLead } from './respawn-recovery.mjs';
 import { withToolWear } from './resource-facts.mjs';
 import { situationFacts } from './situation-facts.mjs';
 import { combatFacts } from './combat-facts.mjs';
@@ -238,9 +238,9 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 		...(leanDanger ? { omittedForDanger: LEAN_DANGER_NOTE } : {}),
 	};
 	const conversationEntries = Array.isArray(conversation) ? conversation : (Array.isArray(conversation?.entries) ? conversation.entries : []);
-	// recipientId is always this agent and goalRevision is bookkeeping; the sender's name and operator flag stay.
+	// recipientId is always this agent, goalRevision and wakes are bookkeeping; the sender's name and operator flag stay.
 	const unreadEntries = boundedEventArray(conversationEntries, Number.POSITIVE_INFINITY).values
-		.map(({ recipientId, goalRevision, ...entry }) => entry);
+		.map(({ recipientId, goalRevision, wakes, ...entry }) => entry);
 	const unreadConversation = Array.isArray(conversation)
 		? { mode: 'unread', baseSequence: null, nextSequence: conversation.at(-1)?.sequence ?? -1, entries: unreadEntries, omittedEntries: 0 }
 		: {
@@ -567,7 +567,7 @@ function deathInstruction(event, observation, taskMemory, name) {
 	if (!(player.dead === true || event === 'player_death' && player.dead !== false && !(player.health > 0))) return null;
 	const raw = typeof observation.death?.cause === 'string' ? observation.death.cause.trim() : '';
 	// Vanilla death messages begin with the player's name.
-	const cause = (typeof name === 'string' && name.length > 0 && raw.startsWith(`${name} `) ? raw.slice(name.length + 1) : raw).replace(/^was /, '') || 'cause unknown';
+	const cause = quotedCause((typeof name === 'string' && name.length > 0 && raw.startsWith(`${name} `) ? raw.slice(name.length + 1) : raw).replace(/^was /, '')) ?? 'cause unknown';
 	// Respawning at night lands an empty-handed body in the pack that killed it (game 13: 4 deaths in 3 minutes).
 	const night = nightFor({ ...observation, player: { ...player, dead: false, armor: 0 } }) === 'night' ? ` ${RESPAWN_NIGHT_LINE}` : '';
 	return `Died: ${cause}. While dead only respawn acts. Respawn keeps the goal; then choose dropped-item recovery or re-kit from fresh inventory.${night}${respawnSurroundings(observation, taskMemory)}`;

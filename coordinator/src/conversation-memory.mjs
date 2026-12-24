@@ -106,9 +106,11 @@ function nonnegativeInteger(value, field) {
 
 /**
  * Chat policy: a direct message from anyone wakes the agent so it can answer, and so does the operator's nearby speech.
- * Only the operator's messages may become a task (Minecraft enforces that; see takeTask).
+ * Only the operator's messages may become a task (Minecraft enforces that; see takeTask). A message Minecraft marked
+ * wakes:false is over its sender's limit: it waits in the inbox for the next turn.
  */
 export function conversationWakes(entry) {
+	if (entry?.wakes === false) return false;
 	return entry?.scope === 'direct' || (entry?.operator === true && entry?.kind === 'proximity_speech' && entry?.scope === 'proximity');
 }
 
@@ -127,5 +129,6 @@ export function canonicalConversationEntry(value) {
 		text: boundedText(value.text, 'text', 512),
 		goalRevision: nonnegativeInteger(value.goalRevision, 'goalRevision'),
 		observedAtEpochMs: nonnegativeInteger(value.observedAtEpochMs, 'observedAtEpochMs'),
+		...(typeof value.wakes === 'boolean' ? { wakes: value.wakes } : {}),
 	});
 }
