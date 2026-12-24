@@ -187,11 +187,12 @@ export const skipsIronTrip = (o, environment = process.env) => bagReadyOn(enviro
  * One find; for a portal errand also the walk to the lava seen (a search ends at its first sight, which can be 100 blocks
  * off) and the build there. Each part asks for its own time. A search, a walk or a danger that ends it hands back. Lava with
  * no way to it, or where the build got nowhere, is left out of the next errand (pools: LeftPools, find: a search that is
- * given what is left out).
+ * given what is left out, body: the search body, moving: called before each move of the errand's own).
  */
-export async function runErrand(tool, { find, act, observe, interrupted = () => false, pools, extendLease }) {
+export async function runErrand(tool, { find, body, moving, interrupted = () => false, pools, extendLease }) {
 	const extend = ms => { try { extendLease?.(ms); } catch { /* the lease is the planner's */ } };
 	if (tool.thenBuild === undefined) return find();
+	const act = (type, args) => { moving?.(); return body.act(type, args); };
 	let seen = null;
 	if (!tool.atPool) {
 		extend(tool.arguments.timeoutMs);
@@ -202,7 +203,7 @@ export async function runErrand(tool, { find, act, observe, interrupted = () => 
 	const where = seen !== null ? `Lava seen at ${seen.x},${seen.y},${seen.z}` : tool.atPool ? 'Lava in view' : 'Lava seen';
 	const stop = () => ({ state: 'INTERRUPTED', reasonCode: 'DANGER', message: `${where}; stopped for danger before the build. Deal with it, then order build nether_portal again` });
 	if (interrupted()) return stop();
-	let now = await observe();
+	let now = await body.observe();
 	const left = () => pools?.left(now?.world?.dimension) ?? [];
 	// The lava at this place and the rows of the same lake in view.
 	const leaveOut = (place, atOnce) => pools?.failed(now?.world?.dimension, place, [place, ...[...(now?.blocks ?? []), ...(now?.landmarks ?? [])]
@@ -212,7 +213,7 @@ export async function runErrand(tool, { find, act, observe, interrupted = () => 
 		extend(LAVA_WALK_MS);
 		const walk = await act('travel_to', { x: seen.x + 0.5, y: seen.y + 1, z: seen.z + 0.5, tolerance: 5, build: true, timeoutMs: LAVA_WALK_MS });
 		if (interrupted()) return stop();
-		now = await observe(); pool = poolInView(now, left());
+		now = await body.observe(); pool = poolInView(now, left());
 		const there = placeOf(now), noWay = NO_WAY.has(walk?.reasonCode);
 		if (walk?.state !== 'SUCCEEDED' && pool === null && (there === null || !inBuildBox(there, seen))) {
 			if (noWay) leaveOut(seen, true);

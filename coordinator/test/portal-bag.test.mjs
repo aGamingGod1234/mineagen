@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { LeftPools, bagReadyInstructions, bagReadyStep, canBuildPortal, errandOrder, portalErrand, runErrand, skipsIronTrip } from '../src/portal-bag.mjs';
+import { LeftPools, bagReadyInstructions, bagReadyStep, canBuildPortal, errandOrder, portalErrand, skipsIronTrip } from '../src/portal-bag.mjs';
+import { runErrand } from './helpers/checked-body.mjs';
 import { routeLine } from '../src/skill-fits.mjs';
 import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
 
@@ -127,8 +128,8 @@ test('the errand walks to lava seen far off, builds there, and hands back a miss
 	const tool = portalErrand(build(), sample(), ON);
 	const run = async ({ found, atPool, walk = { state: 'SUCCEEDED' }, reaches = true, dangerAfter = Infinity, blocks = [], built = 'PORTAL_LIT', message = built, pools = new LeftPools(() => 0) }) => {
 		const calls = []; let at = { x: 0, y: 64, z: 0 };
-		const result = await runErrand({ ...tool, ...(atPool ? { atPool } : {}) }, { find: async () => { calls.push('find'); return found; }, observe: async () => ({ world: { dimension: 'minecraft:overworld' }, position: at, blocks }), pools, interrupted: () => calls.length >= dangerAfter,
-			act: async (type, args) => { calls.push(type); if (type === 'travel_to') { if (reaches) at = { x: args.x - 4, y: args.y, z: args.z }; return walk; } return { state: built === 'PORTAL_LIT' ? 'SUCCEEDED' : 'FAILED', reasonCode: built, message }; } });
+		const result = await runErrand({ ...tool, ...(atPool ? { atPool } : {}) }, { find: async () => { calls.push('find'); return found; }, pools, interrupted: () => calls.length >= dangerAfter,
+			body: { observe: async () => ({ world: { dimension: 'minecraft:overworld' }, position: at, blocks }), act: async (type, args) => { calls.push(type); if (type === 'travel_to') { if (reaches) at = { x: args.x - 4, y: args.y, z: args.z }; return walk; } return { state: built === 'PORTAL_LIT' ? 'SUCCEEDED' : 'FAILED', reasonCode: built, message }; } } });
 		return { result, calls, missed: pools.left('minecraft:overworld').map(row => row.x) };
 	};
 	const seen = (x, y) => ({ state: 'SUCCEEDED', reasonCode: 'FIND_SEEN', find: { seen: { x, y, z: 0 } } });

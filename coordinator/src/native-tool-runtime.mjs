@@ -2531,7 +2531,7 @@ export class NativeToolRuntime {
 		}
 		try {
 			return await runErrand(tool, { find: () => searchFor(target, body, { timeoutMs, within }),
-				act: (type, args) => { blockingRun.searching = false; return body.act(type, args); }, observe: body.observe,
+				body, moving: () => { blockingRun.searching = false; },
 				interrupted: () => blockingRun.interruptedBy !== null, pools, extendLease: ms => request.extendLease?.(ms) });
 		}
 		finally { blockingRun.searching = false; }
