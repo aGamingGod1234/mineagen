@@ -126,15 +126,6 @@ final class CommandVoice {
 		return enabled ? who.name() + " will tell you what it's doing again." : who.name() + " will keep quiet in chat now.";
 	}
 
-	static String hearing(boolean enabled) {
-		return enabled ? "Agents near you can hear you talk now." : "Agents can't hear you talk anymore.";
-	}
-
-	static String hears(boolean enabled) {
-		return enabled ? "Agents near you can hear you talk. Type /mineagen voice-consent off to stop that."
-				: "Agents can't hear you talk. Type /mineagen voice-consent on to let them.";
-	}
-
 	static String status(Who who, String task, int waiting, boolean askingYou) {
 		// Between two jobs a bot goes back to STARTING, and with a task in hand that is thinking and not waking up.
 		String doing = askingYou && who.state().isActive() ? " thinks it's done. Type /mineagen goal complete " + who.typed() + " if you agree." : switch (who.state()) {
