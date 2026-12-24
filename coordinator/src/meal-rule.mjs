@@ -8,7 +8,7 @@ const WORTH = Object.freeze({ beef: 15.8, porkchop: 15.8, mutton: 12.6, chicken:
 const MEATS = Object.freeze(Object.keys(WORTH));
 /** The animals a hunt takes when it was sent for another. Rabbits outrun it for one small piece, so only when asked for. */
 const HERDS = Object.freeze({ cow: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken' });
-/** Eight steaks, enough with any number of animals in view. 77 of 79 recorded Overworld stays ate less. */
+/** Eight steaks, enough with any number of animals in view. 48 of 50 recorded Overworld stays ate less. */
 export const MEAL_POINTS = 126;
 /** Hunts in a row that brought nothing before the order gives up. */
 const EMPTY_HUNTS = 3;
@@ -19,7 +19,7 @@ const LOOK_MS = 240_000;
 const COOK_MS = 10_000;
 const KITCHEN_MS = 60_000;
 
-/** Four steaks: what 73 of 79 recorded Overworld stays and 13 of 17 Nether stays ate at most. */
+/** Four steaks: 31 of 50 recorded Overworld stays and 7 of 12 Nether stays ate no more. */
 const TRIP_POINTS = 63;
 /** An animal worth turning round for. */
 const IN_VIEW = 32;
