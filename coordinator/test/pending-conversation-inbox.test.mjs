@@ -294,6 +294,54 @@ test('pending inbox: an unreadable page costs its own message only, and a resend
  await recovered.close();
 });
 
+const saved = (directory, key) => join(directory, `pending-${createHash('sha256').update(key).digest('hex')}.json`);
+/** The folder of agent-a's mailbox and its index file. */
+async function mailboxFiles(root) {
+	const folder = join(root, (await readdir(root)).find((name) => name.startsWith('pending-'))), index = saved(folder, 'index');
+	return { folder, index, read: async () => JSON.parse(await readFile(index, 'utf8')) };
+}
+
+test('pending inbox: a wake whose page is damaged is delivered when the server sends it again', async (t) => {
+	const { inbox, create, directory } = await fixture(t);
+	const wake = { transactionId: 'wake-one', fingerprint: 'control' };
+	await inbox.append('one', entry(1), wake); await inbox.close();
+	const { folder, read } = await mailboxFiles(directory);
+	await writeFile(saved(folder, `${(await read()).generation}:0`), '{"entry":');
+	const reload = create(); await reload.open('one');
+	assert.equal(await reload.append('one', entry(1), wake), true);
+	assert.equal(await reload.needsDelivery(1), true);
+	assert.deepEqual(await drain(reload), [entry(1)]);
+	assert.equal(await reload.append('one', entry(1), wake), false, 'once read it stays read');
+	await reload.close();
+});
+
+test('pending inbox: a build that moves head and tail but keeps our sums leaves a healthy mailbox', async (t) => {
+	const reports = [];
+	const { inbox, create, directory } = await fixture(t);
+	for (const n of [1, 2, 3]) await inbox.append('one', entry(n));
+	const before = await (await mailboxFiles(directory)).read();
+	const token = await inbox.reserve(); inbox.trim(token.token, 1); await inbox.commit(token.token); await inbox.close();
+	const { index, read } = await mailboxFiles(directory), after = await read();
+	// What the older build leaves: today's fields with the sum of an earlier save.
+	await writeFile(index, JSON.stringify({ ...after, sum: before.sum }));
+	const reload = create({ onDamaged: (damage) => reports.push(damage) }); await reload.open('one');
+	assert.deepEqual(await drain(reload), [entry(2), entry(3)]);
+	assert.deepEqual(reports, []);
+	await reload.close();
+});
+
+test('pending inbox: an index whose head does not fit the pages is rebuilt, not believed', async (t) => {
+	const reports = [];
+	const { inbox, create, directory } = await fixture(t);
+	for (const n of [1, 2, 3]) await inbox.append('one', entry(n));
+	const { index, read } = await mailboxFiles(directory);
+	await writeFile(index, JSON.stringify({ ...await read(), head: 2 }));
+	const reload = create({ onDamaged: (damage) => reports.push(damage) }); await reload.open('one');
+	assert.deepEqual(await drain(reload), [entry(1), entry(2), entry(3)]);
+	assert.ok(reports.length > 0);
+	await reload.close(); await inbox.close();
+});
+
 test('pending inbox: a rebuilt mailbox takes a wake the server still waits for, though a newer message is known', async (t) => {
  const { directory, inbox, create } = await fixture(t);
  for (const n of [1, 2]) await inbox.append('one', entry(n));

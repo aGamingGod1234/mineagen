@@ -3,7 +3,7 @@ import { FactLifecycle, ageText, deadSample, directBlockEvidence, evidenceClock,
 import { occupiedOreCell, SOLID_ORE } from './seen-resources.mjs';
 export { observedBlocks } from './seen-resource-facts.mjs';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, readdir, rename, unlink } from 'node:fs/promises';
+import { copyFile, mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
 import { basename, resolve, join } from 'node:path';
 import { fileTurn } from './file-turns.mjs';
 import { advanceTravel, contradictSightings, contradictSurface, createSearch, recordPlacement, finishTravel, footings, observeSearch, recordLook, recordSightings, restoreSearch, seenWith, serializeSearch, startTravel } from './search-coverage.mjs';
@@ -38,9 +38,14 @@ export function spatialCellKey(x, y, z) {
 /** The disk refused (full, locked, unplugged): the file may be fine, so nothing about it may be given up. */
 export const isDiskFault = (error) => typeof error?.syscall === 'string';
 
-/** Renames a file whose content is unusable to `<name>.damaged`, so its owner can start again and nothing is deleted. */
-export async function setFileAside(file) {
-	await rename(file, `${file}.damaged`).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+/**
+ * Renames a file whose content is unusable to `<name>.damaged` (then `.damaged-2`, ...), so its owner can start again and
+ * nothing is deleted. keep: the owner goes on with part of the content, so the file stays until its next write replaces it.
+ */
+export async function setFileAside(file, { keep = false } = {}) {
+	let aside = `${file}.damaged`;
+	for (let n = 2; await stat(aside).then(() => true, (error) => { if (error.code !== 'ENOENT') throw error; return false; }); n++) aside = `${file}.damaged-${n}`;
+	await (keep ? copyFile : rename)(file, aside).catch((error) => { if (error.code !== 'ENOENT') throw error; });
 }
 
 /** One coordinator instance owns each agent file; writes replace complete bounded records. */
@@ -59,7 +64,7 @@ export class AtomicAgentStore {
 		if (this.#directory === null) return null;
 		await this.#writes.get(agentId);
 		const saved = await this.#readRecord(agentId);
-		const keys = saved === null ? null : this.#partition?.keys(saved);
+		const keys = saved === null ? null : this.#partition?.keys(saved, agentId);
 		if (keys == null) return saved;
 		const parts = new Map();
 		for (const key of keys) {
@@ -71,7 +76,7 @@ export class AtomicAgentStore {
 			} catch (error) {
 				// One owner's damaged part costs that owner's records, never the others'.
 				if (isDiskFault(error)) throw error;
-				await this.#setAside(partKey, error);
+				await this.setAside(partKey, error);
 				continue;
 			}
 			if (entry.fingerprint !== null) this.#persistedParts.set(partKey, entry.fingerprint);
@@ -90,14 +95,19 @@ export class AtomicAgentStore {
 			return { value: saved === null ? null : check(saved), damaged: false };
 		} catch (error) {
 			if (isDiskFault(error)) throw error;
-			await this.#setAside(agentId, error);
+			await this.setAside(agentId, error);
 			return { value: null, damaged: true };
 		}
 	}
-	async #setAside(agentId, error) {
-		const file = this.#path(agentId);
-		await fileTurn(file, () => setFileAside(file));
+	/** keep: see setFileAside. */
+	async setAside(agentId, error, options) {
+		await this.#aside(this.#path(agentId), error, options);
 		this.#persistedParts.delete(agentId);
+	}
+	/** setAside for a record known only by its file name, from readAll(). */
+	setNameAside(name, error) { return this.#aside(join(this.#directory, name), error); }
+	async #aside(file, error, options) {
+		await fileTurn(file, () => setFileAside(file, options));
 		this.#onDamaged?.({ store: this.#namespace, file: basename(file), reason: String(error?.message ?? error).slice(0, 200) });
 	}
 	/** Every readable record of this store, for an owner whose index is gone: [{ name, value }], value null if unreadable. */
@@ -108,7 +118,8 @@ export class AtomicAgentStore {
 		for (const name of names) {
 			if (!name.startsWith(`${this.#namespace}-`) || !name.endsWith('.json')) continue;
 			let value = null;
-			try { value = JSON.parse(await readFile(join(this.#directory, name), 'utf8')); }
+			const file = join(this.#directory, name);
+			try { value = JSON.parse(await fileTurn(file, () => readFile(file, 'utf8'))); }
 			catch (error) { if (isDiskFault(error)) throw error; }
 			records.push({ name, value });
 		}
@@ -121,7 +132,10 @@ export class AtomicAgentStore {
 		try {
 			const file = this.#path(agentId), bytes = await fileTurn(file, () => readFile(file));
 			if (bytes.length > MAX_FILE_BYTES) throw new Error('MEMORY_FILE_TOO_LARGE');
-			return { value: JSON.parse(bytes.toString('utf8')), fingerprint: createHash('sha256').update(bytes).digest('hex') };
+			const value = JSON.parse(bytes.toString('utf8'));
+			// No owner saves null: read as "nothing saved" it would hide a loss.
+			if (value === null) throw new Error('EMPTY_RECORD');
+			return { value, fingerprint: createHash('sha256').update(bytes).digest('hex') };
 		} catch (error) { if (error.code === 'ENOENT') return { value: null, fingerprint: null }; throw error; }
 	}
 	write(agentId, value, { dirtyParts = null } = {}) {

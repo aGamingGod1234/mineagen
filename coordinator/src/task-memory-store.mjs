@@ -24,9 +24,11 @@ const taskPartitions = {
 		return { manifest: { version: 2, worldId: state.worldId, dimension: state.dimension, revision: state.revision,
 			owners: [...parts.keys()], assets: state.assets }, parts };
 	},
-	keys(manifest) {
+	/** key: the world it was read for. A list that names another one must not judge this world's owners. */
+	keys(manifest, key) {
 		if (manifest.version !== 2) return null; // Read legacy files without rewriting on load.
 		if (!Array.isArray(manifest.owners) || new Set(manifest.owners).size !== manifest.owners.length) throw new Error('INVALID_TASK_MEMORY');
+		if (scopeKey(manifest) !== key) throw new Error('INVALID_TASK_MEMORY');
 		for (const agentId of manifest.owners) requireAgent({ agentId });
 		return manifest.owners;
 	},
@@ -39,7 +41,7 @@ const taskPartitions = {
 	/** Owners missing from `parts` lost their own file; the rest of the world is still good. */
 	join(manifest, parts) {
 		const state = { version: 1, worldId: manifest.worldId, dimension: manifest.dimension, revision: manifest.revision,
-			agents: {}, entries: [], assets: manifest.assets };
+			agents: {}, entries: [], assets: manifest.assets, ...(manifest.owners?.length > parts.size ? { incomplete: true } : {}) };
 		for (const [agentId, part] of parts) {
 			if (part.agent !== null) state.agents[agentId] = part.agent;
 			state.entries.push(...part.entries);
@@ -113,25 +115,41 @@ export class TaskMemoryStore {
 		const key = scopeKey(scope);
 		if (this.#worlds.has(key)) return this.#worlds.get(key);
 		if (!this.#loads.has(key)) {
-			const pending = this.#disk.recover(key, (saved) => { validateSavedState(saved, scope); return saved; }).then(async ({ value, damaged }) => {
-				const state = value ?? await this.#withoutManifest(scope, damaged);
+			const pending = this.#disk.recover(key, (saved) => { validateSavedState(saved, scope); return saved; }).then(async ({ value }) => {
+				const state = value ?? await this.#withoutManifest(scope);
+				const strayed = value !== null && state.incomplete ? await this.#adoptStrays(scope, state) : false;
 				// Legacy records used insertion order. Preserve it for pagination.
 				state.entries.forEach((entry, index) => { entry.order ??= index; entry.updatedRevision ??= 0; });
 				this.#worlds.set(key, state);
 				// The owners' files are only found through their list, so a rebuilt list is saved before anything else can fail.
-				if (damaged) this.#save(scope, state);
+				if (strayed || value === null && (state.entries.length > 0 || Object.keys(state.agents).length > 0)) this.#save(scope, state);
 				return state;
 			}).finally(() => { if (this.#loads.get(key) === pending) this.#loads.delete(key); });
 			this.#loads.set(key, pending);
 		}
 		return this.#loads.get(key);
 	}
-	/** A world whose list of owners is new, or was damaged: then every owner's own readable file still counts. */
-	async #withoutManifest(scope, damaged) {
+	/** A listed owner has no usable file: its name in the list may be what broke, so owners with a file and no place in it join. */
+	async #adoptStrays(scope, state) {
+		delete state.incomplete;
+		const found = await this.#withoutManifest(scope), known = new Set([...Object.keys(state.agents), ...state.entries.map(({ agentId }) => agentId)]);
+		const strays = found.entries.filter(({ agentId }) => !known.has(agentId)), agents = Object.entries(found.agents).filter(([agentId]) => !known.has(agentId));
+		state.entries.push(...strays);
+		for (const [agentId, agent] of agents) state.agents[agentId] = agent;
+		return strays.length + agents.length > 0;
+	}
+	/**
+	 * A world without a list of owners is new, or its list was damaged or never saved. The owners' own files tell which,
+	 * at every load, so a rebuild that was interrupted starts over.
+	 */
+	async #withoutManifest(scope) {
 		const manifest = { worldId: scope.worldId, dimension: scope.dimension, revision: 0, assets: [] }, parts = new Map();
-		for (const { value } of damaged ? await this.#disk.readAll() : []) {
-			if (typeof value?.agentId !== 'string') continue;
-			try { taskPartitions.checkPart(manifest, value.agentId, value); } catch { continue; }
+		for (const { name, value } of await this.#disk.readAll()) {
+			// An unreadable file may be an owner of this world, whose next save would write over it.
+			if (value === null) { await this.#disk.setNameAside(name, new Error('UNREADABLE_TASK_MEMORY')); continue; }
+			if (typeof value.agentId !== 'string' || value.worldId !== scope.worldId || value.dimension !== scope.dimension) continue;
+			try { taskPartitions.checkPart(manifest, value.agentId, value); }
+			catch (error) { await this.#disk.setNameAside(name, error); continue; }
 			parts.set(value.agentId, value);
 		}
 		return taskPartitions.join(manifest, parts);

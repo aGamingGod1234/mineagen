@@ -24,26 +24,36 @@ export class NotebookActionJournal {
 	}
 	/**
 	 * The saved notebook, or null. check(state) returns the usable state or throws. Damage never stops the owner: every
-	 * record that still proves itself by its checksum is kept, the rest is set aside and reported.
+	 * entry that is readable and passes check is kept, the rest is set aside and reported.
 	 */
 	async read(agentId, check = (state) => state) {
-		const saved = await this.#disk.recover(agentId, check);
+		let refused = null;
+		const saved = await this.#disk.recover(agentId, (value) => {
+			try { return check(value); }
+			catch (error) { refused = error; return usableEntries(value, check, error); }
+		});
+		if (saved.value !== null && refused !== null) {
+			await this.#disk.setAside(agentId, refused, { keep: true });
+			saved.damaged = true;
+		}
 		let state = saved.value;
 		if (this.#directory === null) return state;
 		let bytes;
 		try { bytes = await readFile(this.#path(agentId)); }
 		catch (error) { if (error.code !== 'ENOENT') throw error; bytes = Buffer.alloc(0); }
-		const checkpoint = state, checkpointRevision = state?.revision ?? 0;
+		const checkpointRevision = state?.revision ?? 0;
 		let offset = 0, records = 0, previousRevision = -1, damage = bytes.length > CHECKPOINT_BYTES + MAX_RECORD_BYTES ? 'ACTION_JOURNAL_TOO_LARGE' : null;
 		while (offset < bytes.length) {
 			const end = bytes.indexOf(10, offset);
 			if (end === -1) {
 				// An unterminated final record is an ordinary torn tail; bytes no append could have started are not.
-				if (!/^[0-9a-f]{1,64}$/.test(bytes.toString('latin1', offset, offset + 64))) damage ??= 'INVALID_ACTION_JOURNAL';
-				break;
+				if (!/^[0-9a-f]{1,64}( [^\x00-\x1f]*)?$/.test(bytes.toString('latin1', offset))) damage ??= 'INVALID_ACTION_JOURNAL';
+				// A whole record with one wrong byte behind it was committed: its newline is what broke.
+				if (decodeRecord(bytes.subarray(offset, -1), previousRevision) === null) break;
+				damage ??= 'INVALID_ACTION_JOURNAL';
 			}
-			const line = bytes.subarray(offset, end);
-			offset = end + 1; records++;
+			const line = end === -1 ? bytes.subarray(offset, -1) : bytes.subarray(offset, end);
+			offset = end === -1 ? bytes.length : end + 1; records++;
 			const event = decodeRecord(line, previousRevision);
 			if (event === null) { damage ??= 'INVALID_ACTION_JOURNAL'; continue; }
 			previousRevision = event.revision;
@@ -54,8 +64,9 @@ export class NotebookActionJournal {
 			}
 		}
 		if (state !== null && records > 0) {
-			try { state = check(damage === null && !saved.damaged ? state : newestOnly(state)); }
-			catch (error) { damage = error.message; state = checkpoint; }
+			if (damage !== null || saved.damaged) state = newestOnly(state);
+			try { state = check(state); }
+			catch (error) { damage ??= error.message; state = newestOnly(usableEntries(state, check, error)); }
 		}
 		if (damage !== null || saved.damaged) return this.#restart(agentId, state ?? emptyNotebook(), damage);
 		// A previous owner's sync/rollback may have failed after a complete write.
@@ -66,6 +77,8 @@ export class NotebookActionJournal {
 	}
 	/** Publishes what survived as the new checkpoint before the log is moved away, so a crash in between repeats this read. */
 	async #restart(agentId, state, damage) {
+		// A log holds at most CHECKPOINT_RECORDS revisions: beyond them no lost record's revision is used twice.
+		state = { ...state, revision: state.revision + CHECKPOINT_RECORDS };
 		await this.checkpoint(agentId, state);
 		const path = this.#path(agentId);
 		if (damage !== null) {
@@ -177,6 +190,18 @@ function decodeRecord(bytes, previousRevision) {
 		&& COLLECTIONS.every(key => Array.isArray(event[key]?.remove) && Array.isArray(event[key]?.put)
 			&& event[key].put.every(entry => Number.isSafeInteger(entry?.revision) && typeof entry.worldId === 'string'));
 	return usable ? event : null;
+}
+/** The state without the entries check refuses one by one, or the error that refused it when no entry is to blame. */
+function usableEntries(state, check, error) {
+	const next = { ...state };
+	for (const key of COLLECTIONS) {
+		if (state[key] !== undefined && !Array.isArray(state[key])) next[key] = [];
+		next[key] = (next[key] ?? []).filter((entry) => {
+			if (!Number.isSafeInteger(entry?.revision)) return false;
+			try { check({ ...emptyNotebook(), revision: state.revision, [key]: [entry] }); return true; } catch { return false; }
+		});
+	}
+	try { return check(next); } catch { throw error; }
 }
 /** A lost record may have removed an older version of an entry: only the newest version of each may stay. */
 function newestOnly(state) {

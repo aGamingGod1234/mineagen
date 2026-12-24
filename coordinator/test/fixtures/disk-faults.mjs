@@ -1,0 +1,48 @@
+/** A disk that fails on order: patches node:fs/promises for every module of this process. */
+import fsPromises from 'node:fs/promises';
+import { syncBuiltinESMExports } from 'node:module';
+
+const real = Object.fromEntries(['open', 'mkdir', 'readFile', 'readdir', 'opendir', 'rename', 'unlink', 'writeFile', 'appendFile', 'stat', 'copyFile'].map((name) => [name, fsPromises[name]]));
+const FOLDER = /rough-disk-[A-Za-z0-9]+/;
+export const diskName = (path) => FOLDER.exec(String(path))?.[0];
+/**
+ * folder name -> { mode, armedAt, writes, hits, every }: the disk under that folder fails from its armedAt-th write on;
+ * with `every`, from its armedAt-th call of any kind on.
+ */
+export const disks = new Map();
+const fault = (code, syscall, path) => Object.assign(new Error(`${code}: disk fault, ${syscall} '${path}'`), { code, syscall, path, errno: -1 });
+/** full: no new byte. half: some bytes land first. gone: every call fails. locked: a file cannot be replaced or removed. */
+export const MODES = { full: 'ENOSPC', half: 'ENOSPC', gone: 'EIO', locked: 'EPERM', readonly: 'EROFS' };
+function failing(path, kind) {
+	const disk = disks.get(diskName(path));
+	if (!disk || disk.mode === null) return null;
+	if (disk.every || kind === 'write') disk.writes++;
+	if (disk.writes <= disk.armedAt) return null;
+	const hit = disk.mode === 'gone' || (disk.mode === 'locked' ? kind === 'replace' : disk.mode === 'readonly' ? kind !== 'read' : kind === 'write' || kind === 'create');
+	if (hit) disk.hits++;
+	return hit ? disk.mode : null;
+}
+function guard(name, kind, syscall = name) {
+	return async (path, ...rest) => { const mode = failing(path, kind); if (mode) throw fault(MODES[mode], syscall, path); return real[name](path, ...rest); };
+}
+export function installDiskFaults() {
+	Object.assign(fsPromises, {
+		mkdir: guard('mkdir', 'create'), copyFile: guard('copyFile', 'write', 'copyfile'), readFile: guard('readFile', 'read', 'read'), readdir: guard('readdir', 'read', 'scandir'), opendir: guard('opendir', 'read'),
+		rename: guard('rename', 'replace'), unlink: guard('unlink', 'replace'), writeFile: guard('writeFile', 'write', 'write'), appendFile: guard('appendFile', 'write', 'write'), stat: guard('stat', 'read'),
+		open: async (path, flags = 'r', ...rest) => {
+			// On a full disk an existing file still opens; only its next bytes fail.
+			const mode = failing(path, flags === 'r' ? 'read' : 'open');
+			if (mode) throw fault(MODES[mode], 'open', path);
+			const file = await real.open(path, flags, ...rest), write = file.writeFile.bind(file), sync = file.sync.bind(file);
+			file.writeFile = async (data, ...options) => {
+				const broken = failing(path, 'write');
+				if (broken === 'half') { const bytes = Buffer.from(data); await write(bytes.subarray(0, bytes.length >> 1)); }
+				if (broken) throw fault(MODES[broken], 'write', path);
+				return write(data, ...options);
+			};
+			file.sync = async () => { const broken = failing(path, 'sync'); if (broken) throw fault(MODES[broken], 'fsync', path); return sync(); };
+			return file;
+		},
+	});
+	syncBuiltinESMExports();
+}

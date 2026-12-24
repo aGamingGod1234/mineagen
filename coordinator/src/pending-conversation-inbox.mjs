@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, unlink, rm, opendir } from 'node:fs/promises';
+import { mkdtemp, unlink, rm, opendir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { AtomicAgentStore } from './observed-memory-store.mjs';
@@ -24,11 +24,13 @@ const usableReceipt = (receipt) => {
 const digest = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const range = (value) => value && typeof value.generation === 'string' && value.generation.length > 0
 	&& position(value.head) && position(value.tail) && value.head <= value.tail;
-// One changed character in the scope or generation still reads as an index, of another mailbox. Older builds saved no sum.
-const summed = (index) => ({ ...index, sum: hash(JSON.stringify(index)) });
-function usableIndex({ sum, ...index }) {
-	if (!validIndex(index) || (sum !== undefined && sum !== hash(JSON.stringify(index)))) throw failure('INVALID_PENDING_INBOX');
-	return index;
+// One changed character in the scope or generation still reads as an index, of another mailbox. Builds before the sums
+// saved none, or carry ours along unchanged while they move head and tail: `stale` then has the pages decide.
+const mailbox = ({ scope, generation }) => hash(JSON.stringify([scope, generation]));
+const summed = (index) => ({ ...index, sum: hash(JSON.stringify(index)), mailbox: mailbox(index) });
+function usableIndex({ sum, mailbox: owner, ...index }) {
+	if (!validIndex(index) || (owner !== undefined && owner !== mailbox(index))) throw failure('INVALID_PENDING_INBOX');
+	return { index, stale: sum !== undefined && sum !== hash(JSON.stringify(index)) };
 }
 function validIndex(saved) {
 	return saved?.version === 1 && range(saved)
@@ -38,7 +40,7 @@ function validIndex(saved) {
 			&& saved.wake.transactionId.length <= MAX_IDENTIFIER_LENGTH && position(saved.wake.sequence) && digest(saved.wake.digest)
 			&& digest(saved.wake.eventDigest) && saved.last && saved.wake.sequence <= saved.last.sequence)
 		&& (saved.staged == null || position(saved.staged.position) && saved.staged.position === saved.tail
-			&& position(saved.staged.sequence) && (!saved.last || saved.staged.sequence > saved.last.sequence))
+			&& position(saved.staged.sequence) && (saved.rebuilt === true || !saved.last || saved.staged.sequence > saved.last.sequence))
 		&& (saved.garbage === null || range(saved.garbage)
 			&& (saved.garbage.generation !== saved.generation || saved.garbage.tail <= saved.head));
 }
@@ -77,7 +79,12 @@ export class PendingConversationInbox {
 			this.#disk = this.storeFactory({ directory: this.#directory, namespace: 'pending', sync: !this.#temporary, onDamaged: this.#onDamaged });
 		}
 		if (this.#index) return;
-		let { value: saved } = await this.#disk.recover('index', usableIndex);
+		const { value } = await this.#disk.recover('index', usableIndex);
+		let saved = value?.index ?? null;
+		if (value?.stale && !await this.#pagesFit(saved)) {
+			await this.#disk.setAside('index', failure('INVALID_PENDING_INBOX'));
+			saved = null;
+		}
 		// Records without an index are evidence of a damaged mailbox, never a fresh scope.
 		if (saved === null && await this.#hasRecords()) {
 			if (scope === undefined) throw failure('INVALID_PENDING_INBOX');
@@ -85,6 +92,13 @@ export class PendingConversationInbox {
 		}
 		this.#index = saved;
 		this.#scan = saved?.head ?? 0;
+	}
+	/** Whether head and tail are where the kept pages start and end. */
+	async #pagesFit({ head, tail, generation, staged, garbage }) {
+		const exists = (at) => stat(join(this.#directory, `pending-${hash(this.#key(at, generation))}.json`)).then(() => true, (error) => { if (error.code !== 'ENOENT') throw error; return false; });
+		if (head < tail && !(await exists(head) && await exists(tail - 1))) return false;
+		if (!staged && await exists(tail)) return false;
+		return head === 0 || garbage?.generation === generation || !await exists(head - 1);
 	}
 	async #hasRecords() {
 		const directory = await opendir(this.#directory).catch((error) => {
@@ -101,11 +115,17 @@ export class PendingConversationInbox {
 	 * The old files leave only after the new index is saved, so an interrupted rebuild starts over with nothing lost.
 	 */
 	async #rebuild(scope) {
-		const records = await this.#disk.readAll(), pages = new Map();
+		// Every message gets a new position: a turn that still holds old ones must not mark them.
+		this.fence();
+		const records = await this.#disk.readAll(), pages = new Map(), unusable = new Set();
 		let last = null;
-		for (const { value } of records) {
+		for (const { name, value } of records) {
 			let page;
-			try { page = usablePage(value); } catch { continue; }
+			try { page = usablePage(value); }
+			catch {
+				if (!position(value?.position) || !digest(value.digest)) unusable.add(name);
+				continue;
+			}
 			// Pages from builds before the scope was saved with them could belong to this session: better twice than lost.
 			if (page.lost || (page.scope !== undefined && page.scope !== scope)) continue;
 			if (last === null || page.entry.sequence > last.sequence) last = { sequence: page.entry.sequence, digest: hash(JSON.stringify(page.entry)) };
@@ -118,7 +138,10 @@ export class PendingConversationInbox {
 		}
 		const index = { version: 1, scope, generation, head: 0, tail: entries.length, last: entries.length === 0 ? null : last, garbage: null, rebuilt: true };
 		await this.#disk.write('index', summed(index));
-		for (const { name } of records) await unlink(join(this.#directory, name)).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+		for (const { name } of records) {
+			if (unusable.has(name)) await this.#disk.setNameAside(name, failure('INVALID_PENDING_PAGE'));
+			else await unlink(join(this.#directory, name)).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+		}
 		this.#onDamaged?.({ store: 'pending', file: 'index', reason: `rebuilt with ${entries.length} unread` });
 		return index;
 	}
@@ -183,7 +206,10 @@ export class PendingConversationInbox {
 			digest: hash(wake.fingerprint), eventDigest: digest };
 		return this.#run(async () => {
 			await this.#scope(scope);
-			if (this.#matchWake(entry, wake)) return false;
+			if (this.#matchWake(entry, wake)) {
+				const receipt = await this.#receipt(entry.sequence);
+				return receipt?.digest === digest && await this.#restoreLost(receipt.position, entry);
+			}
 			const last = this.#index.last;
 			let late = false;
 			if (last && entry.sequence <= last.sequence) {

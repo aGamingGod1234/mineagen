@@ -15,7 +15,7 @@ import { AtomicAgentStore, ObservedMemoryStore } from '../../src/observed-memory
 import { fixture, gate, event, record, until } from './runtime-inbox-fixture.mjs';
 import { factToWireObservation } from './runtime-coordinator-fixture.mjs';
 
-const AGENT = 'agent-a', WORLD = 'rough-world', PENDING = 4;
+export const AGENT = 'agent-a', WORLD = 'rough-world', PENDING = 4;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 
 export function seededRandom(seed) {
@@ -28,7 +28,7 @@ export function seededRandom(seed) {
 	};
 }
 
-function observation(sequence, extra = {}) {
+export function observation(sequence, extra = {}) {
 	const wire = factToWireObservation({
 		player: { x: 3, y: 64, z: 5 }, inventory: { items: [{ itemId: 'minecraft:oak_log', count: 3 }] },
 		blocks: [{ x: 4, y: 64, z: 5, blockId: 'minecraft:crafting_table' }, { x: 5, y: 63, z: 5, blockId: 'minecraft:iron_ore' }],
@@ -36,7 +36,7 @@ function observation(sequence, extra = {}) {
 	return { ...wire, ...extra, world: { ...wire.world, worldId: WORLD, gameTime: 100 + sequence } };
 }
 
-const within = (promise, ms, label) => {
+export const within = (promise, ms, label) => {
 	let timer;
 	return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new Error(`no ${label} in ${ms} ms`)), ms); })])
 		.finally(() => clearTimeout(timer));

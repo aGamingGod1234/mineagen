@@ -11,7 +11,7 @@ export const entry = (sequence) => ({ sequence, kind: 'player_message', sourceId
 export async function fixture(t, storeFactory, root = tmpdir()) {
 	const directory = await mkdtemp(join(root, 'pending-test-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));
-	const create = () => new PendingConversationInbox({ directory, agentId: 'fixture-agent', ...(storeFactory ? { storeFactory } : {}) });
+	const create = (options = {}) => new PendingConversationInbox({ directory, agentId: 'fixture-agent', ...(storeFactory ? { storeFactory } : {}), ...options });
 	return { directory, create, inbox: create() };
 }
 export async function drain(inbox) {
