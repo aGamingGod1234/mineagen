@@ -10,13 +10,13 @@ import java.util.regex.Pattern;
  * What a command answers when a person typed it. The console keeps the coded answers in {@link AgentCommands}: the test
  * tools read those.
  */
-final class CommandVoice {
-	static final String WENT_WRONG = "Something went wrong on the server, so that didn't happen. The server log has the details.";
+public final class CommandVoice {
+	public static final String WENT_WRONG = "Something went wrong on the server, so that didn't happen. The server log has the details.";
 	private static final Pattern NAMED = Pattern.compile("^(?:Unknown agent|Agent selector is ambiguous): (.+)$", Pattern.DOTALL);
 	private static final Pattern LIMIT = Pattern.compile("(\\d+)(?: characters)?$");
 
 	/** The agent a command was about: the name above its head, the one /mineagen accepts, and what it is doing. */
-	record Who(String name, String typed, AgentLifecycleState state) {
+	public record Who(String name, String typed, AgentLifecycleState state) {
 		static Who of(String displayName, AgentRecord record) {
 			return new Who(displayName, record.profile().userName().orElse(record.agentId().shortValue()), record.state());
 		}
@@ -25,7 +25,7 @@ final class CommandVoice {
 	private CommandVoice() { }
 
 	/** {@code who} is null when the command names no agent, or one that isn't there. */
-	static String refusal(String code, String message, Who who) {
+	public static String refusal(String code, String message, Who who) {
 		String name = who == null ? "That agent" : who.name();
 		String typed = who == null ? "<agent>" : who.typed();
 		boolean dead = who != null && who.state() == AgentLifecycleState.DEAD;
