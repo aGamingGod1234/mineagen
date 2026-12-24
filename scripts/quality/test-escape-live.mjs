@@ -18,6 +18,11 @@
 //            16 cobblestone carried. Pass: dry footing out of the water.
 //   floodstair-deep the same stair 15 steps high with every step flooded one deep (sources), so the only dry footing is
 //            the pad at its top, 14 above the body: past escape's bank search, as when 6006/0's escape found no bank.
+//   leakstair a closed 1-wide stair cut up through stone, 8 steps, whose top opened a pool (5x5, 3 deep, sources): the water
+//            runs down over every step. No dry footing beside the water within reach; 16 cobblestone and an iron pickaxe
+//            (24 full games: 24 of 37 escapes from such stairs did not finish). Pass: dry footing out of the water.
+//   opensea  afloat in the middle of open water 45 wide and 3 deep under the sky: the nearest land is 22 blocks off, past
+//            escape's bank search. Nothing carried. Pass: dry footing out of the water.
 //   floodlow a flooded passage two high (sources, ceiling over the body) with a flooded step up to the west, under a
 //            ceiling too low over the body to rise onto it, and to the east a column open above whose dry bank is one
 //            step up: the way out is the bank, not the step. Water breathing keeps the air full, so the air rule never
@@ -66,7 +71,7 @@ const rooms = (roomsArg ?? 'deep;stair;pit;pitdig;shaft;lake;skeleton').split(';
 const THINK_MS = Number(process.env.ESCAPE_THINK_MS ?? 6_000);
 const PAD_Y = 150;
 const LEGACY = process.env.ESCAPE_LEGACY === 'wake' ? 'wake' : 'strong';
-const WINDOW_MS = { deep: 60_000, stair: 60_000, floodstair: 60_000, 'floodstair-deep': 90_000, floodlow: 40_000, pocket: 60_000, pit: 60_000, pitdig: 60_000, shaft: 90_000, lake: 90_000, skeleton: 30_000, pitskel: 40_000, pitcreeper: 60_000, 'pitcreeper-rim': 40_000,
+const WINDOW_MS = { deep: 60_000, stair: 60_000, floodstair: 60_000, 'floodstair-deep': 90_000, leakstair: 90_000, opensea: 90_000, floodlow: 40_000, pocket: 60_000, pit: 60_000, pitdig: 60_000, shaft: 90_000, lake: 90_000, skeleton: 30_000, pitskel: 40_000, pitcreeper: 60_000, 'pitcreeper-rim': 40_000,
 	'archer-direction': 15_000, 'archer-resume': 15_000 };
 const out = path.resolve(outArg);
 await mkdir(out, { recursive: true });
@@ -119,6 +124,7 @@ try {
 			{ id: 'hurt-bread', priority: 6, when: { type: 'health_below', value: 19 }, do: { type: 'select', item: 'minecraft:bread' }, maxFirings: 1 },
 		] : []);
 		await s.command(`forceload add ${X - west - 8} ${Z - 24} ${X + 24} ${Z + 24}`);
+		if (room === 'opensea') await s.command(`forceload add ${X - 28} ${Z - 28} ${X + 28} ${Z + 28}`);
 		for (let i = 0; i < 2400 && !/time is/i.test(await s.command(`execute if loaded ${X} 0 ${Z} run time query gametime`)); i++) await sleep(25);
 		// A pad in the air, the same in every trial whatever the seed's terrain (an ocean there once flooded a dry hole),
 		// ringed with barrier two high so no walk leaves it.
@@ -153,6 +159,19 @@ try {
 			for (let i = 1; i < 15; i++) await s.command(`setblock ${X - i} ${F - 15 + i} ${Z} minecraft:water`);
 			start = [X + 0.5, F - 15, Z + 0.5]; facing = 90;
 			await s.command(`item replace entity ${NAME} hotbar.0 with minecraft:cobblestone 16`);
+		} else if (room === 'leakstair') {
+			// Column i (x = X - i) has its floor block at F - 14 + i and three open cells over it; at i = 8 it meets the pool.
+			await s.command(`fill ${X - 14} ${F - 18} ${Z - 4} ${X + 2} ${F - 15} ${Z + 4} minecraft:stone`);
+			for (let i = 0; i < 8; i++) await s.command(`fill ${X - i} ${F - 13 + i} ${Z} ${X - i} ${F - 11 + i} ${Z} minecraft:air`);
+			await s.command(`item replace entity ${NAME} hotbar.0 with minecraft:cobblestone 16`);
+			await s.command(`item replace entity ${NAME} hotbar.1 with minecraft:iron_pickaxe 1`);
+			await s.command(`fill ${X - 12} ${F - 5} ${Z - 2} ${X - 8} ${F - 3} ${Z + 2} minecraft:water`);
+			start = [X + 0.5, F - 13, Z + 0.5]; facing = 90; drain = 3_000;
+		} else if (room === 'opensea') {
+			await s.command(`fill ${X - 26} ${F - 4} ${Z - 26} ${X + 26} ${F - 1} ${Z + 26} minecraft:stone`);
+			await s.command(`fill ${X - 26} ${F} ${Z - 26} ${X + 26} ${F + 4} ${Z + 26} minecraft:air`);
+			await s.command(`fill ${X - 22} ${F - 3} ${Z - 22} ${X + 22} ${F - 1} ${Z + 22} minecraft:water`);
+			start = [X + 0.5, F - 1.2, Z + 0.5];
 		} else if (room === 'floodlow') {
 			// x = X: floor block F - 10, water F - 9 and F - 8, ceiling F - 7. x = X - 1: the step, floor block F - 9, water F - 8,
 			// air F - 7 and F - 6. x = X + 1: water F - 9 and F - 8, air F - 7 to F - 5. x = X + 2: the bank, floor block F - 8,
@@ -311,6 +330,8 @@ try {
 			}
 		}
 		await sleep(1000 + drain);
+		// The water runs down the stair in game time, which a busy machine falls behind in: wait for it, not for the clock.
+		if (room === 'leakstair') for (let i = 0; i < 240 && !(await blockAt(Math.floor(start[0]), Math.floor(start[1]), Math.floor(start[2]), 'minecraft:water')); i++) await sleep(250);
 		const before = await health(), airBefore = await airLeft();
 		// The vanilla damage counter: regeneration between hits cannot hide damage the way lowest health does.
 		// Play starts here, after the settle: row.hits counts danger rows from this moment, like damageTaken does.
@@ -354,13 +375,13 @@ try {
 			// Out of the hole, or the skeleton beside it dead.
 			if (room === 'pitskel') return p[1] >= F - 0.01 && await onGround()
 				|| !String(await s.command('execute if entity @e[type=minecraft:skeleton]').catch(() => 'passed')).includes('passed');
-			if (room === 'lake' || room === 'floodstair' || room === 'floodstair-deep' || room === 'floodlow' || room === 'pocket') return await onGround() && !(await blockAt(Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2]), 'minecraft:water'));
+			if (room === 'lake' || room === 'floodstair' || room === 'floodstair-deep' || room === 'leakstair' || room === 'opensea' || room === 'floodlow' || room === 'pocket') return await onGround() && !(await blockAt(Math.floor(p[0]), Math.floor(p[1]), Math.floor(p[2]), 'minecraft:water'));
 			return hidden();
 		};
 		const live = await pos();
 		const exposed = live === null ? false : room === 'deep' || room === 'stair' ? await blockAt(Math.floor(live[0]), Math.floor(live[1] + 1.62), Math.floor(live[2]), 'minecraft:water')
 			: room === 'skeleton' ? exposedAtStart
-			: room === 'shaft' || room === 'lake' || room.startsWith('floodstair') || room === 'floodlow' || room === 'pocket' ? await blockAt(Math.floor(live[0]), Math.floor(live[1]), Math.floor(live[2]), 'minecraft:water')
+			: room === 'shaft' || room === 'lake' || room.startsWith('floodstair') || room === 'leakstair' || room === 'opensea' || room === 'floodlow' || room === 'pocket' ? await blockAt(Math.floor(live[0]), Math.floor(live[1]), Math.floor(live[2]), 'minecraft:water')
 			: room === 'pitskel' ? live[1] < F - 1 : live[1] < F - 2;
 		// pitcreeper judges the climb on survival and damage too: climbing on must not trade a stop for a blast.
 		const t0 = Date.now(), window = WINDOW_MS[room];

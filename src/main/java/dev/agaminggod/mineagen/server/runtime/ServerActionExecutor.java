@@ -885,7 +885,7 @@ public final class ServerActionExecutor {
 					integer(arguments, "timeoutMs"), GameClock.nowMs(), restEnvironment(request)));
 			// "Get me out safely": out of water, a hole or a shooter's sight, then hands back.
 			case ESCAPE -> ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerEscapeController(
-					integer(arguments, "timeoutMs"), GameClock.nowMs(), escapeEnvironment(request)));
+					integer(arguments, "timeoutMs"), GameClock.nowMs(), escapeEnvironment(request)).swimsAshore());
 			case BARTER_UNTIL -> ActiveAction.controller(request, player, new ServerBarterController(
 					string(arguments, "itemId"), integer(arguments, "count"), integer(arguments, "timeoutMs"), GameClock.nowMs(), barterEnvironment(request)));
 			case LOOK_AT -> ActiveAction.controller(request, player, new ServerLookController(new Vec3(

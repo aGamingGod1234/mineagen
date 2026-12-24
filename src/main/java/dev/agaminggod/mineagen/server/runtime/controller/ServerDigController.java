@@ -359,6 +359,8 @@ public final class ServerDigController implements ServerController {
 	private BlockPos blockedCell;
 	/** The height of the cut the water came into. */
 	private int floodedAt;
+	/** dig.swimAshore: begun with no floor underfoot, so its height is the one it first stands at. */
+	private boolean beganAfloat;
 	/** Breath (300 is full) above which a block on its way into a leak still goes in before the body gets out. */
 	private static final int SEAL_AIR = 200;
 	private String lastTool;
@@ -403,7 +405,7 @@ public final class ServerDigController implements ServerController {
 		if (dig.crossing != null && crossing != null) crossing.goesOnFrom(dig.crossing);
 		if (dig.waterExit != null && waterExit != null) {
 			waterExit = dig.waterExit;
-			if (pattern == Pattern.TUNNEL) tunnelY = dig.feet != null ? dig.feet.getY() : dig.tunnelY != null ? dig.tunnelY : dig.startY;
+			if (pattern == Pattern.TUNNEL) tunnelY = dig.beganAfloat ? null : dig.feet != null ? (Integer) dig.feet.getY() : dig.tunnelY != null ? dig.tunnelY : dig.startY;
 			// A shaft that flooded became stairs, and stays them.
 			if (pattern == Pattern.SHAFT && dig.active == Pattern.STAIRS_DOWN) { twoColumn = true; active = Pattern.STAIRS_DOWN; }
 		}
@@ -750,6 +752,8 @@ public final class ServerDigController implements ServerController {
 						+ (pattern.down() ? "stairs_up" : "stairs_down") + " or leave pattern out"), progress(player));
 			lastHealth = player.getHealth();
 			startHealth = lastHealth;
+			beganAfloat = waterExit != null && ShoreSwim.enabled() && (player.isUnderWater() || player.isInWater() && !player.onGround());
+			if (beganAfloat && pattern == Pattern.TUNNEL && targetX != null && targetZ != null) waterExit.leadsTo(new BlockPos(targetX, startY, targetZ));
 			readHealth(player);
 			// A same-column x/z goal has no bearing; plan() still steers toward any horizontal displacement.
 			if (heading == null) heading = player.getDirection();
@@ -777,6 +781,8 @@ public final class ServerDigController implements ServerController {
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
 		if (waterExit != null && waterExit.handles(player) && !finishesSeal(player) && !(crossing != null && crossing.breathes(player) && !gettingOut())) return leaveWater(player, nowEpochMs);
+		// On its feet: from here on the tunnel has a height to keep.
+		if (beganAfloat && player.onGround()) beganAfloat = false;
 		if (tunnelY != null && feet == null && !crosses() && player.blockPosition().getY() != tunnelY) return stop(player, "WATER_AHEAD",
 				"The tunnel ran at y" + tunnelY + " and the body is at y" + player.blockPosition().getY() + " after getting out of its way");
 		if (backWalk != null) return walkBack(player, nowEpochMs);
@@ -994,6 +1000,10 @@ public final class ServerDigController implements ServerController {
 		if (state == DigWaterExit.State.RUNNING) return TickResult.running(progress(player));
 		if (state == DigWaterExit.State.FAILED) return stop(player, "WATER_AHEAD", "The body went under water at " + cell(waterExit.wentUnder())
 				+ " and found no way out (" + waterExit.how() + ")");
+		if (state == DigWaterExit.State.THERE) {
+			releaseInput();
+			return TickResult.succeeded("DIG_GOAL_REACHED", summary(player, "Swam to the tunnel goal: open water there, nothing to dig; afloat now"));
+		}
 		BlockPos dry = player.blockPosition();
 		if (crosses() && !waterExit.more()) crossing.giveUp(player, "short of breath too often");
 		if (crosses()) return TickResult.running(progress(player));
@@ -1002,9 +1012,10 @@ public final class ServerDigController implements ServerController {
 		if (walksOver) return TickResult.failed("TUNNEL_FLOODED", "no way through the water from " + cell(crossing.began()) + ": " + crossing.why()
 				+ "; got out of it at " + cell(dry), progress(player));
 		// A tunnel has one height, and its goal does not look at it: from another height it would be another tunnel.
-		if (pattern == Pattern.TUNNEL && dry.getY() != floodedAt) return stop(player, "WATER_AHEAD", "The tunnel flooded at " + cell(waterExit.wentUnder())
+		if (pattern == Pattern.TUNNEL && !beganAfloat && dry.getY() != floodedAt) return stop(player, "WATER_AHEAD", "The tunnel flooded at " + cell(waterExit.wentUnder())
 				+ "; the body got out at y" + dry.getY() + ", not the tunnel's y" + floodedAt);
-		if (notes.size() < 8) notes.add("got out of water at " + cell(waterExit.wentUnder()) + " and dug on from " + cell(dry));
+		beganAfloat = false;
+		if (notes.size() < 8) notes.add("got out of water at " + cell(waterExit.wentUnder()) + " and dug on from " + cell(dry) + (waterExit.swamAshore() ? ", swam to land in sight" : ""));
 		if (active == Pattern.SHAFT) { twoColumn = true; active = Pattern.STAIRS_DOWN; }
 		List<Direction> ways = DigWaterExit.ways(waterExit.wentUnder(), dry, heading, towardTarget(targetX, targetZ, dry));
 		heading = ways.stream().filter(way -> !wetStep(player, dry, way)).findFirst().orElse(ways.getFirst());
@@ -1018,6 +1029,7 @@ public final class ServerDigController implements ServerController {
 	/** Whether the first step that way opens onto water the eye has seen. */
 	private boolean wetStep(ServerPlayer player, BlockPos from, Direction way) {
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
+		for (BlockPos cell : stepCells(active, from, way)) if (waterExit != null && waterExit.holdsBack(cell)) return true;
 		for (BlockPos cell : stepCells(active, from, way)) for (Direction side : Direction.values()) {
 			BlockPos beside = cell.relative(side);
 			BlockState known = seen.known(beside.getX(), beside.getY(), beside.getZ());
@@ -1078,7 +1090,9 @@ public final class ServerDigController implements ServerController {
 		lastHealth = health;
 		readHealth(player);
 		// Stopping now would leave the body under water: mobs are the way out's own to judge, the rest waits for dry ground.
-		if (gettingOut || staysAfloat(player)) return null;
+		// A swim to land further off takes long enough to meet one, though, and with the head up there is breath to turn from it.
+		if (gettingOut) return waterExit.swimsOff() && !player.isUnderWater() ? mobNear(player, true) : null;
+		if (staysAfloat(player)) return null;
 		// Eyes under water: the breath is running out, so the model decides.
 		if (player.isUnderWater() && !(crossing != null && crossing.breathes(player)) && (heldEnd != null || waterExit == null || !waterExit.handles(player))) return stop(player, "WATER_AHEAD", "The body is under water at " + cell(player.blockPosition())
 				+ " (air " + player.getAirSupply() + "/" + player.getMaxAirSupply() + "); not digging on");
@@ -1087,9 +1101,14 @@ public final class ServerDigController implements ServerController {
 			return stop(player, "LOW_FOOD", "Food " + player.getFoodData().getFoodLevel() + " is at or below " + LOW_FOOD + " (no sprinting or healing soon)");
 		// Breath first: the way out of the water begins this tick, and what is near is judged from dry ground.
 		if (waterExit != null && waterExit.handles(player)) return null;
+		return mobNear(player, false);
+	}
+
+	/** The stop for a mob near enough to end the dig, or null. */
+	private TickResult mobNear(ServerPlayer player, boolean swims) {
 		// Mid-drop nothing can be done about a mob; the stop waits for the landing.
-		if (player.tickCount % 5 == 0 && (plannedFall <= 0.0F || player.onGround()) && phase != Phase.SHAFT_FALL) {
-			Mob nearest = threat(player, climbsPast(active, heldEnd != null));
+		if (player.tickCount % 5 == 0 && (swims || (plannedFall <= 0.0F || player.onGround()) && phase != Phase.SHAFT_FALL)) {
+			Mob nearest = threat(player, !swims && climbsPast(active, heldEnd != null));
 			if (nearest != null) return stop(player, "HOSTILE_NEAR", BuiltInRegistries.ENTITY_TYPE.getKey(nearest.getType()) + " " + nearest.getUUID()
 					+ " at " + cell(nearest.blockPosition()) + ", " + fmt(player.distanceTo(nearest)) + " blocks away");
 		}

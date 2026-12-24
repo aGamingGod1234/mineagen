@@ -16,6 +16,9 @@ export const FAILURE_CODES = Object.freeze({
 	ESCAPED: ['ok'],
 	ESCAPE_NO_SHORE: ['body', null],
 	ESCAPE_NO_WAY: ['body', null],
+	// The swim to land in sight (ShoreSwim), a step of the way out of the water; the dig reports its own code, so neither reaches the model.
+	SHORE_NEAR: ['internal', 'a step out of the water; the order goes on'],
+	SHORE_NOT_REACHED: ['internal', 'a step out of the water; its order reports'],
 	ESCAPE_EXPOSED: ['body', null],
 	ESCAPE_BURNING: ['body', null],
 	ESCAPE_TIMEOUT: ['body', null],
