@@ -321,6 +321,17 @@ final class AgentVoice {
 		return "I need you: " + reason;
 	}
 
+	/** The AI program on the computer running the world can't be used; the server log keeps the full reason and every way to fix it. */
+	static String programTrouble(String code, String provider) {
+		String program = provider.equals("codex") ? "Codex" : provider.equals("claude") ? "Claude Code" : "my AI";
+		String signIn = provider.equals("codex") ? "Run codex login there" : provider.equals("claude") ? "Run claude auth login there" : "Sign in there";
+		return "I need you: " + switch (code) {
+			case "PROVIDER_CLI_UNAUTHENTICATED" -> program + " isn't signed in on the computer running this world. " + signIn + ", then restart the game.";
+			case "PROVIDER_CLI_MISSING" -> program + " isn't installed on the computer running this world. Install it there and sign in, then restart the game.";
+			default -> program + " isn't working on the computer running this world. The server log says why.";
+		};
+	}
+
 	private static final Pattern CODE = Pattern.compile("[A-Za-z0-9]+_[A-Za-z0-9_]+|[{}<>\\[\\]]");
 
 	private static String amount(String expected) {

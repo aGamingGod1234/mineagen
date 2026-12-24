@@ -43,7 +43,7 @@ public final class AgentNoticeVerification {
 		verifyStrictSchema();
 		verifyChatPresentation();
 		verifyNoticeIsAcceptedForIdleAndUnknownAgents();
-		return 26;
+		return 28;
 	}
 
 	private static void verifyStrictSchema() {
@@ -126,10 +126,14 @@ public final class AgentNoticeVerification {
 				assertEquals("PROVIDER_CLI_MISSING", accepted.get(0).notice().code(), "the idle agent notice keeps its code");
 				assertEquals(MESSAGE, accepted.get(0).notice().message(), "the idle agent notice keeps its message");
 				assertEquals(false, accepted.get(1).known(), "an unknown agent is accepted and logged only");
-				List<Component> replay = bridge.pendingAgentNoticeLines();
+				List<Component> replay = bridge.pendingAgentNoticeLines(true);
 				assertEquals(1, replay.size(), "only notices for registered agents are replayed to late joiners");
 				assertEquals("[" + manager.displayName(record) + "] " + MESSAGE, replay.getFirst().getString(),
-						"the replayed line matches the broadcast line");
+						"a joining bot reads the notice's exact words");
+				List<Component> forPeople = bridge.pendingAgentNoticeLines(false);
+				assertEquals(1, forPeople.size(), "a joining person gets one line for the same notice");
+				assertEquals("[" + manager.displayName(record) + "] I need you: Codex isn't installed on the computer running this world."
+						+ " Install it there and sign in, then restart the game.", forPeople.getFirst().getString(), "a joining person reads plain words");
 			}
 		} catch (AssertionError error) {
 			throw error;

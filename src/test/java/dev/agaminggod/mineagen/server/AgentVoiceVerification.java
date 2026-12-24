@@ -75,6 +75,12 @@ public final class AgentVoiceVerification {
 		says("I'm done. I've got what you asked for: iron ingot x3.", AgentVoice.done(List.of(iron)));
 		says("I'm done with your task.", AgentVoice.done(List.of(operator)));
 
+		says("I need you: Codex isn't signed in on the computer running this world. Run codex login there, then restart the game.",
+				AgentVoice.programTrouble("PROVIDER_CLI_UNAUTHENTICATED", "codex"));
+		says("I need you: Claude Code isn't signed in on the computer running this world. Run claude auth login there, then restart the game.",
+				AgentVoice.programTrouble("PROVIDER_CLI_UNAUTHENTICATED", "claude"));
+		says("I need you: Codex isn't working on the computer running this world. The server log says why.",
+				AgentVoice.programTrouble("PROVIDER_CLI_BROKEN", "codex"));
 		says("I need you: Sign in to Claude again.", AgentVoice.needsYou("PROVIDER_FAILED", "Can't continue: Sign in to Claude again."));
 		says("I need you: something went wrong with my AI.", AgentVoice.needsYou("PROVIDER_FAILED", "Can't continue: provider failed."));
 		says("I need you: something went wrong with my AI.", AgentVoice.needsYou("TURN_FAILED", "Can't continue: turn/start rejected: INVALID_THREAD_ID"));

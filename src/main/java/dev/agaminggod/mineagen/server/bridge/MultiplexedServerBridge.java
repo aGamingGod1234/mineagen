@@ -1827,7 +1827,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 
 	public void replayAgentNotices(ServerPlayer player) {
 		Objects.requireNonNull(player, "player must not be null");
-		for (net.minecraft.network.chat.Component line : pendingAgentNoticeLines()) {
+		for (net.minecraft.network.chat.Component line : pendingAgentNoticeLines(player instanceof carpet.patches.EntityPlayerMPFake)) {
 			try {
 				player.sendSystemMessage(line);
 			} catch (RuntimeException exception) {
@@ -1836,7 +1836,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	List<net.minecraft.network.chat.Component> pendingAgentNoticeLines() {
+	/** A joining bot reads the notice's exact words, which its model can look up later; a person gets the plain ones. */
+	List<net.minecraft.network.chat.Component> pendingAgentNoticeLines(boolean bot) {
 		List<net.minecraft.network.chat.Component> lines = new java.util.ArrayList<>();
 		for (Map.Entry<AgentId, AgentNotice> entry : latestAgentNotices.entrySet()) {
 			AgentRecord record = null;
@@ -1850,7 +1851,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				continue;
 			}
 			AgentNotice notice = entry.getValue();
-			lines.add(AgentChatReporter.noticeLine(manager.displayName(record), record.profile().provider(), notice.severity(), notice.message()));
+			lines.add(bot ? AgentChatReporter.noticeLine(manager.displayName(record), record.profile().provider(), notice.severity(), notice.message())
+					: AgentChatReporter.noticeForPeople(manager, record, notice.severity(), notice.code()));
 		}
 		return lines;
 	}

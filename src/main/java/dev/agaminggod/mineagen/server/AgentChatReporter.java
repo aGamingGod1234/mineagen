@@ -140,10 +140,15 @@ public final class AgentChatReporter {
 
 	/** Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. */
 	public static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message) {
-		notice(manager, record, severity, code, message, null);
+		notice(manager, record, severity, code, message, record == null ? null : noticeForPeople(manager, record, severity, code));
 	}
 
-	/** {@code forPeople} is null when people read the notice's own words, as they do when it is replayed to someone who joins. */
+	/** What people read where the console and the bots get {@link #noticeLine}. */
+	public static Component noticeForPeople(AgentManager manager, AgentRecord record, String severity, String code) {
+		return voiceLine(manager.displayName(record), AgentVoice.programTrouble(code, record.profile().provider()),
+				severity.equals("error") ? AgentVoice.REDSTONE : AgentVoice.LANTERN);
+	}
+
 	private static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message, Component forPeople) {
 		Objects.requireNonNull(manager, "manager must not be null");
 		if (manager.server() != null && defer(manager.server(), () -> notice(manager, record, severity, code, message, forPeople))) return;
@@ -158,8 +163,7 @@ public final class AgentChatReporter {
 		MinecraftServer server = manager.server();
 		if (server == null) return;
 		try {
-			Component line = noticeLine(displayName, record.profile().provider(), level, body);
-			broadcast(server.getPlayerList(), line, forPeople == null ? line : forPeople);
+			broadcast(server.getPlayerList(), noticeLine(displayName, record.profile().provider(), level, body), forPeople);
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not broadcast agent notice {} for {}", code, record.agentId(), exception);
 		}
