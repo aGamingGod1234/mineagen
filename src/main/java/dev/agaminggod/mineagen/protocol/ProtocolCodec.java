@@ -172,6 +172,7 @@ public final class ProtocolCodec {
 			case CLEAR_BOX -> validateClearBox(arguments);
 			case GUARD -> validateGuard(arguments);
 			case LIGHT_AREA -> validateLightArea(arguments);
+			case FETCH_THINGS -> validateFetchThings(arguments);
 			case TRANSFER_CONTAINER -> validateTransferContainer(arguments);
 			case CRAFT_INVENTORY -> validateCraftInventory(arguments);
 			case CRAFT_TABLE -> validateCraftTable(arguments);
@@ -460,6 +461,13 @@ public final class ProtocolCodec {
 		if (player == present(command, FIELD_X)) throw invalidField("guard needs either targetSelector or x, y and z");
 		if (player) requireBoundedText(command, FIELD_TARGET_SELECTOR, ProtocolConstants.MAX_TARGET_SELECTOR_LENGTH, false);
 		else validateCoordinates(command, true);
+		requireDuration(command, FIELD_TIMEOUT_MS);
+	}
+
+	/** Whose things, and where they lie. */
+	private static void validateFetchThings(JsonObject command) throws ProtocolException {
+		requireBoundedText(command, FIELD_TARGET_SELECTOR, ProtocolConstants.MAX_TARGET_SELECTOR_LENGTH, false);
+		validateCoordinates(command, true);
 		requireDuration(command, FIELD_TIMEOUT_MS);
 	}
 
@@ -995,6 +1003,7 @@ public final class ProtocolCodec {
 		fields.put(ActionType.GIVE_ITEM, List.of(FIELD_TARGET_SELECTOR, FIELD_ITEM_ID, FIELD_COUNT, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.CLEAR_BOX, List.of(FIELD_X, FIELD_Y, FIELD_Z, "toX", "toY", "toZ", "only", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.GUARD, List.of(FIELD_TARGET_SELECTOR, FIELD_X, FIELD_Y, FIELD_Z, FIELD_TIMEOUT_MS));
+		fields.put(ActionType.FETCH_THINGS, List.of(FIELD_TARGET_SELECTOR, FIELD_X, FIELD_Y, FIELD_Z, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.LIGHT_AREA, List.of(FIELD_X, FIELD_Y, FIELD_Z, "radius", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.TRANSFER_CONTAINER, List.of(
 				FIELD_X, FIELD_Y, FIELD_Z, FIELD_SOURCE_KIND, FIELD_SOURCE_SLOT,

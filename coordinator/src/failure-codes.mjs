@@ -23,6 +23,14 @@ export const FAILURE_CODES = Object.freeze({
 	CLEAR_TIMED_OUT: ['body', null],
 	CLEAR_TOO_BIG: ['cell', null],
 	CLEAR_TOO_FAR: ['cell', null],
+	// fetch_things (ServerFetchController).
+	FETCHED: ['ok'],
+	FETCHED_PARTLY: ['ok'],
+	FETCHED_NOT_TAKEN: ['ok'],
+	FETCH_NOTHING_THERE: ['item', null],
+	FETCH_NO_WAY: ['cell', null],
+	FETCH_TIMED_OUT: ['body', null],
+	FETCH_TOO_FAR: ['cell', null],
 	// light_area (ServerLightController).
 	LIT: ['ok'],
 	LIT_PARTLY: ['ok'],

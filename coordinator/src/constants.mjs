@@ -54,6 +54,7 @@ export const ACTION_FIELDS = Object.freeze({
 	clear_box: Object.freeze(['x', 'y', 'z', 'toX', 'toY', 'toZ', 'only', 'timeoutMs']),
 	guard: Object.freeze(['targetSelector', 'x', 'y', 'z', 'timeoutMs']),
 	light_area: Object.freeze(['x', 'y', 'z', 'radius', 'timeoutMs']),
+	fetch_things: Object.freeze(['targetSelector', 'x', 'y', 'z', 'timeoutMs']),
 	select_item: Object.freeze(['itemId']),
 	use_item: Object.freeze(['durationMs', 'hand', 'expectedItemId', 'mode', 'aimX', 'aimY', 'aimZ', 'acceptLavaRisk']),
 	break_block: Object.freeze(['x', 'y', 'z', 'expectedBlockId', 'timeoutMs', 'acceptLavaRisk']),

@@ -47,6 +47,9 @@ public final class ServerFollowController implements ServerController {
 	public record Gift(String itemId, int count) {
 	}
 
+	/** No gift: only come within throwing reach and face them, for an order that throws several things itself. */
+	public static final Gift COME = new Gift("", 0);
+
 	/** Ends of a walk that the AI must hear about at once: the body's own danger stops. */
 	static final Set<String> DANGER = Set.of("TRAVEL_DAMAGED", "HOSTILE_NEAR", "LOW_HEALTH_BAILOUT", "NAVIGATION_DAMAGED", "ON_FIRE",
 			"IN_LAVA", "AGENT_DEAD", "ACTION_DIMENSION_CHANGED");
@@ -146,7 +149,7 @@ public final class ServerFollowController implements ServerController {
 		long tickMs = Math.max(0L, elapsed - lastElapsed);
 		lastElapsed = elapsed;
 		if (!player.isAlive()) return end(player, TickResult.failed("AGENT_DEAD", "Agent player died", 0.0D));
-		if (gift != null && toGive < 0) {
+		if (gift != null && gift != COME && toGive < 0) {
 			int held = held(player, gift.itemId());
 			toGive = gift.count() == 0 ? held : gift.count();
 			if (held == 0 || held < toGive) {
@@ -231,6 +234,7 @@ public final class ServerFollowController implements ServerController {
 		// Level at arm's length; at their feet from closer, so it lands by them and not beyond.
 		boolean facing = ServerLookController.turnToward(player, gift != null && flat < 2.0D ? mate.position() : mate.getEyePosition());
 		if (gift == null || !facing) return TickResult.running(progress(elapsed));
+		if (gift == COME) return end(player, TickResult.succeeded("BESIDE", "Beside " + mateName));
 		if (thrown == 0 && throwTicks == 0) mateHeldBefore = held(mate, gift.itemId());
 		if (throwTicks++ % THROW_EVERY != 0) return TickResult.running(progress(elapsed));
 		int slot = slotOf(player, gift.itemId());

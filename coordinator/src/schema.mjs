@@ -254,6 +254,11 @@ export function validateAction(value) {
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		}
+		case 'fetch_things':
+			requireText(action.targetSelector, 'action.targetSelector', MAX_IDENTIFIER_LENGTH);
+			requireCoordinates(action, true, 'action');
+			requireDuration(action.timeoutMs, 'action.timeoutMs');
+			break;
 		case 'light_area':
 			requireCoordinates(action, true, 'action');
 			if (action.radius !== undefined) requireIntRange(action.radius, 'action.radius', 1, LIGHT_MAX_RADIUS);
