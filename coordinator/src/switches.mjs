@@ -755,6 +755,17 @@ export const SWITCHES = Object.freeze([
 		reason: 'Where water would end a walk or dig (WATER_AHEAD, or TUNNEL_FLOODED by water), the body plans the quickest way past it over the ground it has seen and takes it: it fills what leaks with blocks from the bag, digs those out again where the way goes, wades, swims up, or begins again some way off; at most six times and two minutes an order. It never opens a cell beside seen lava, and with little breath left it goes for air (needs dig.leaveWater). Before, the order ended there.',
 		readers: ['WaterCrossing.java enabled (per walk and dig)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// KeepOrePick.java enabled(): per block a dig breaks.
+	entry({ name: 'dig.keepOrePick', env: 'MINEAGEN_DIG_KEEP_ORE_PICK', property: 'mineagen.dig.keepOrePick', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig on the look-out for an ore no stone pickaxe gets (diamond, gold, redstone, emerald) keeps the last 30 uses of the iron pickaxe for that ore and breaks plain rock with a lesser one; with none left it ends TOOL_WORN and says so, and body.carryOnTool makes one from the bag. Before, the fastest pickaxe broke all the rock, and the way down from the surface to diamonds costs about 234 of its 250 uses.',
+		readers: ['KeepOrePick.java enabled (per block a dig breaks)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Get-diamond orders on places nobody picked, together with obtain.deepOre, on against off: more orders finished, no more deaths; then default on and drop the switch.' } }),
+	// coordinator/src/deep-ore.mjs deepOre(): per search and per step of an obtain.
+	entry({ name: 'obtain.deepOre', env: 'MINEAGEN_OBTAIN_DEEP_ORE', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A search for diamond or redstone ore tunnels at y-53, above the lava level, instead of y-58: in 8 recorded worlds a vein every 147 against 140 steps, lava in the way 0.2 against 4.0 times in 1,000 steps. Before a blind trip down an obtain makes up to 3 stone pickaxes for the plain rock.',
+		readers: ['coordinator/src/deep-ore.mjs deepOre (per search and per step of an obtain)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Get-diamond orders on places nobody picked, together with dig.keepOrePick, on against off: more orders finished, no more deaths; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
