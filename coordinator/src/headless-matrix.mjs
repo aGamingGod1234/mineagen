@@ -234,6 +234,7 @@ export async function runHeadlessScenario({
 	providerTurnRecorder = null,
 	worldManifest = null,
 	poll = defaultPoll,
+	qualityObserver = process.env.ARENA_QUALITY_OBSERVER === '1',
 } = {}) {
 	if (!scenario || typeof scenario !== 'object') throw new TypeError('scenario must be an object');
 	if (!rcon || typeof rcon.command !== 'function') throw new TypeError('rcon.command must be a function');
@@ -381,6 +382,10 @@ export async function runHeadlessScenario({
 			}
 			let qualityReceipt = null;
 			if (scenario.qualitySetup) {
+				// Discover an incompatible mod before starting a metered goal.
+				if (qualityObserver && receiptStatus((await command(`mineagen status ${generatedName}`)).text)?.state !== 'settled') {
+					throw new Error('Quality observer requires a mod reporting settled action receipts before play');
+				}
 				const setup = qualityReceipt = await applyQualitySetup(scenario.qualitySetup, command, generatedName);
 				await activateQualitySetup(setup, command, {stage:'goal-start'});
 				if(scenario.qualitySetup.generality) await new Promise(resolve=>setTimeout(resolve,1000));
@@ -507,6 +512,17 @@ export async function runHeadlessScenario({
 			cleanup: { status: 'PENDING' },
 		});
 		let cleanupError = null;
+		// Only run-scenarios owns a live observer. Status and evaluator stop can both beat
+		// its next poll. Removing the player also deletes queued journal acknowledgements.
+		if (qualityObserver && scenario.qualitySetup && summoned && (terminalState === 'COMPLETED'
+				|| gameplayClassification === 'EVALUATOR_STOP' || postRunEvidence?.status === 'STOPPED')) {
+			try {
+				await waitForQualityFinish({ directory, scenario, generatedName, agentId: resolvedAgentId,
+					stoppedOnTimeout: postRunEvidence?.status === 'STOPPED', command, readFile, poll, now });
+			} catch (error) {
+				cleanupError = Object.assign(new Error('Quality finish: ' + error.message), { code: 'QUALITY_FINISH_FAILED' });
+			}
+		}
 		try {
 			await releaseSpawnTicket();
 			if (summoned) {
@@ -515,7 +531,7 @@ export async function runHeadlessScenario({
 				if (isFailedResponse(removal.text)) throw new Error('Could not remove the headless scenario agent');
 				summoned = false;
 			}
-		} catch (error) { cleanupError = error; }
+		} catch (error) { cleanupError ??= error; }
 		try { await closeResources(rcon, providerTurnRecorder); closed = true; }
 		catch (error) { cleanupError ??= error; }
 		if (cleanupError !== null) return await finishReport(scenario, report, directory, writeFile, 'CLEANUP_FAILURE', cleanupError);
@@ -894,7 +910,10 @@ export async function runHeadlessMatrix({
 }
 
 async function finishReport(scenario, report, directory, writeFile, classification, error) {
-	const finished = scenarioReport('FAILED', scenario, { ...report, classification, cleanup: { status: 'FAILED', diagnostics: boundedText(error?.message ?? error, MAX_DIAGNOSTICS) } });
+	// The launcher replaces cleanup when it closes the server. Keep lost terminal evidence visible.
+	const finished = scenarioReport('FAILED', scenario, { ...report, classification,
+		...(error?.code === 'QUALITY_FINISH_FAILED' ? { errorCode: error.code, diagnostics: error.message } : {}),
+		cleanup: { status: 'FAILED', diagnostics: boundedText(error?.message ?? error, MAX_DIAGNOSTICS) } });
 	return await persistReportOrFailure(scenario, finished, directory, writeFile);
 }
 
@@ -1906,6 +1925,46 @@ function parseLifecycle(value) {
 	if (/^[^|]*\|\s*DEAD\s*-\s*(?:AWAITING MODEL|READY TO RESPAWN)\s*\./.test(stateSegment)) return 'DEAD';
 	const match = textValue.match(/^(?:STATE|STATUS|LIFECYCLE)\s*[:=]\s*(COMPLETED|ERROR|DEAD|RUNNING|STARTING|IDLE|STOPPED)$/);
 	return match ? match[1] : null;
+}
+
+// Match only the server suffix after the queue count. The echoed task itself is free text.
+function receiptStatus(text) {
+	const match = text.trim().match(/\. Queued tasks: \d+\. Receipts: ([a-f0-9-]{36}) (pending|settled)\.$/);
+	return match && { agentId: match[1], state: match[2] };
+}
+
+async function waitForQualityFinish({ directory, scenario, generatedName, agentId, stoppedOnTimeout, command, readFile, poll, now }) {
+	const start = now(), deadline = start + POST_RUN_EVIDENCE_TIMEOUT_MS;
+	if (!agentId) throw new Error('missing player identity');
+	// A dead player has no entity to sample, so its observer never writes the marker: it may die on a
+	// timeout stop or just after passing. Its journal must still drain.
+	const dead = async () => parseLifecycle((await command(`mineagen status ${generatedName}`, { deadlineMs: deadline })).text) === 'DEAD';
+	let observerFinished = stoppedOnTimeout && await dead();
+	for (let attempt = 0; logicalNow(now, start, attempt) < deadline; attempt++) {
+		const clock = () => logicalNow(now, start, attempt);
+		if (!observerFinished) {
+			try {
+				const marker = JSON.parse(await withDeadline(() => readFile(path.join(directory, 'quality-sampling-ended.json'), 'utf8'), deadline, clock));
+				if (typeof marker.recorded !== 'boolean') throw new Error('invalid sampling completion marker');
+				if (marker.scenarioId !== scenario.id || marker.agent !== generatedName || marker.agentId !== agentId) {
+					throw new Error('final sample belongs to a different run or player');
+				}
+				observerFinished = true;
+			} catch (error) {
+				if (error.code !== 'ENOENT') throw error;
+				observerFinished = await dead();
+			}
+		}
+		if (observerFinished) {
+			// The outbound protocol row precedes the socket write. Only the server knows
+			// whether its next tick has actually forced the acknowledgement to disk.
+			const status = receiptStatus((await command(`mineagen status ${generatedName}`, { deadlineMs: deadline })).text);
+			if (status?.agentId !== agentId) throw new Error('unrecognized action receipt status');
+			if (status.state === 'settled') return;
+		}
+		await withDeadline(() => poll({ phase: 'quality-finish', attempt, deadline, now }), deadline, clock);
+	}
+	throw new Error(observerFinished ? 'server action receipts still pending' : 'observer did not finish sampling');
 }
 
 async function waitForAgentReady({ generatedName, command, poll, deadline, now, startedAt }) {

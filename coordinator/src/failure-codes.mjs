@@ -466,6 +466,7 @@ export const FAILURE_CODES = Object.freeze({
 	STRICT_SPEND_GATE_REQUIRED: ['internal', 'strict spend run needs its loopback gateway'],
 	STRICT_SPEND_PROVIDER_DISABLED: ['internal', 'strict spend run mode allows only Claude'],
 	EVALUATOR_INPUT_LEAK: ['internal', 'benchmark evaluator isolation tooling'],
+	QUALITY_FINISH_FAILED: ['internal', 'final sample or receipt status unconfirmed'],
 	QUALITY_SETUP_BED_POSITION: ['internal', 'checkpoint player position receipt missing'],
 	QUALITY_SETUP_BED_NOT_USED: ['internal', 'checkpoint used-bed respawn receipt invalid'],
 	QUALITY_SETUP_CHUNK_READY: ['internal', 'benchmark scenario setup tooling'],
