@@ -43,6 +43,7 @@ import dev.agaminggod.mineagen.protocol.ActionType;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
+import java.io.StringWriter;
 import java.lang.reflect.Field;
 import java.net.ServerSocket;
 import java.lang.reflect.Method;
@@ -76,6 +77,10 @@ import net.minecraft.server.permissions.PermissionSet;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.debugchart.SampleLogger;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.WriterAppender;
+import org.apache.logging.log4j.core.layout.PatternLayout;
 
 public final class MultiplexedServerBridgeVerification {
 	private static final int BACKPRESSURE_HANDSHAKE_TIMEOUT_MS = 10_000;
@@ -103,7 +108,14 @@ public final class MultiplexedServerBridgeVerification {
 			System.out.println("MultiplexedServerBridgeVerification preauth-overflow assertions=13");
 			return;
 		}
-		System.out.println("MultiplexedServerBridgeVerification assertions=" + verify());
+		if (args.length == 1 && "server-stop".equals(args[0])) {
+			verifyServerStopSurvivesCoordinatorDisconnect();
+			verifyServerStopSurvivesBackpressure("AGENT_BACKPRESSURE");
+			verifyServerStopSurvivesBackpressure("CONNECTION_BACKPRESSURE");
+			System.out.println("MultiplexedServerBridgeVerification server-stop passed");
+			return;
+		}
+		System.out.println("MultiplexedServerBridgeVerification assertions=" + (verify() + verifyHandshakeDeadline()));
 	}
 
 	public static int verify() {
@@ -183,16 +195,18 @@ public final class MultiplexedServerBridgeVerification {
 		verifyReplacementOperation();
 		verifyFailedBindClosesEverySocket();
 		verifyShutdownRejectsAcceptedSocketBeforePublication();
+		verifyServerStopSurvivesCoordinatorDisconnect();
+		verifyServerStopSurvivesBackpressure("AGENT_BACKPRESSURE");
+		verifyServerStopSurvivesBackpressure("CONNECTION_BACKPRESSURE");
 		verifyLaunchIdentityAndReconnectGeneration();
 		verifyReplacementHandshakeDrainsPreviousDisconnect();
 		verifyHandshakeSnapshotAvoidsRegistryLockInversion();
 		verifyHandshakeResnapshotsLifecycleRaces();
-		verifyHandshakeSnapshotDeadline();
 		verifyImmediateHandshakeClosePreservesDisconnect();
 		verifyPendingRegistrationMarkerIsFenced();
 		verifyAtomicPublicationRacesSessionClose();
 		verifyObservationWriterRacesSessionClose();
-		return 383 + dropSampleAssertions;
+		return 407 + dropSampleAssertions;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -1527,6 +1541,13 @@ public final class MultiplexedServerBridgeVerification {
 					DraftIntent.CONFIRM_TRANSLATION, 1_001L, idle.goalRevision(), Optional.empty()
 			));
 			manager.registry().start(idle.agentId(), "a replacement goal", 1_002L);
+			AgentRecord wordless = manager.registry().create("gpt-5.6-sol", "high", Optional.of("Wordless"), 1_003L);
+			UUID wordlessId = UUID.fromString("00000000-0000-0000-0000-000000000313");
+			manager.stageGoalDraft(new PendingGoalDraft(
+					wordlessId, wordless.agentId(), UUID.fromString("00000000-0000-0000-0000-000000000312"),
+					"\u00a0", List.of(), Optional.empty(),
+					DraftIntent.CONFIRM_TRANSLATION, 1_004L, wordless.goalRevision(), Optional.empty()
+			));
 			bridge = new MultiplexedServerBridge(manager, 0, secretFile);
 			bridge.start();
 			BridgeEnvelopeCodec codec = new BridgeEnvelopeCodec();
@@ -1539,6 +1560,7 @@ public final class MultiplexedServerBridgeVerification {
 			}
 			bridge.tick();
 			assertTrue(manager.goalDraft(draftId).isEmpty(), "stale goal draft cleanup runs on the server tick");
+			assertTrue(manager.goalDraft(wordlessId).isEmpty(), "a saved goal without words is neither sent nor kept");
 		} catch (Exception exception) {
 			throw new AssertionError("stale goal draft handshake verification failed", exception);
 		} finally {
@@ -2750,6 +2772,132 @@ public final class MultiplexedServerBridgeVerification {
 		}
 	}
 
+	/** The coordinator hangs up after the shutdown notice picked its session and before the notice is queued. */
+	private static void verifyServerStopSurvivesCoordinatorDisconnect() {
+		try (ServerStopFixture fixture = new ServerStopFixture("server-stop-race")) {
+			int port = fixture.bridge.boundPortForVerification();
+			Object session = readPrivateField(fixture.bridge, "session");
+			AtomicReference<Throwable> failure = new AtomicReference<>();
+			Thread stopper;
+			synchronized (readPrivateField(fixture.bridge, "publicationLock")) {
+				stopper = Thread.ofPlatform().daemon().name("server-stop-race").start(() -> {
+					try {
+						fixture.bridge.onServerStopping();
+					} catch (Throwable exception) {
+						failure.set(exception);
+					}
+				});
+				Thread waiting = stopper;
+				awaitCondition(() -> waiting.getState() == Thread.State.BLOCKED && java.util.Arrays.stream(waiting.getStackTrace())
+						.anyMatch(frame -> frame.getMethodName().equals("enqueue")), "the shutdown notice waits to be queued");
+				sessionClose(session, failure);
+			}
+			stopper.join(2_000L);
+			assertTrue(!stopper.isAlive(), "server stop finishes after the coordinator hangs up");
+			if (failure.get() != null) throw new AssertionError("a coordinator hanging up must not fail the server stop", failure.get());
+			fixture.assertReleased("server stop after a disconnect");
+			try (DurableActionJournal reopened = DurableActionJournal.open(fixture.journalFile);
+				 MultiplexedServerBridge restarted = new MultiplexedServerBridge(
+						 uninitializedManager(), port, fixture.secretFile, ServerSocket::new, System::nanoTime, reopened)) {
+				restarted.start();
+				assertEquals(port, restarted.boundPortForVerification(), "the next server start gets the same bridge port");
+				try (Socket socket = new Socket(MultiplexedServerBridge.LOOPBACK_HOST, port);
+					 BufferedReader reader = new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
+					socket.setSoTimeout(2_000);
+					authenticate(socket, reader, new BridgeEnvelopeCodec(), ServerStopFixture.SECRET, null, "hello-after-server-stop");
+					restarted.onServerStopping();
+				}
+				assertTrue(((ServerSocket) readPrivateField(restarted, "serverSocket")).isClosed(),
+						"a server stop with the coordinator still connected releases the port");
+			}
+		} catch (Exception exception) {
+			throw new AssertionError("server stop disconnect verification failed", exception);
+		}
+	}
+
+	private static void verifyServerStopSurvivesBackpressure(String code) {
+		try (ServerStopFixture fixture = new ServerStopFixture("server-stop-backpressure")) {
+			Object session = readPrivateField(fixture.bridge, "session");
+			Map<?, ?> queued = (Map<?, ?>) readPrivateField(session, "queuedByAgent");
+			awaitCondition(() -> {
+				synchronized (session) {
+					return queued.isEmpty();
+				}
+			}, "handshake messages drain before saturating the queue");
+			if ("AGENT_BACKPRESSURE".equals(code)) {
+				setQueuedCount(fixture.bridge, "server", MultiplexedServerBridge.AGENT_QUEUE_CAP);
+			} else {
+				Field bytes = session.getClass().getDeclaredField("queuedBytes");
+				bytes.setAccessible(true);
+				synchronized (session) {
+					bytes.setLong(session, (long) readPrivateField(session, "MAX_QUEUED_BYTES"));
+				}
+			}
+			StringWriter log = new StringWriter();
+			Logger logger = (Logger) LogManager.getLogger(MultiplexedServerBridge.class);
+			WriterAppender capture = WriterAppender.newBuilder().setName("shutdown-warning").setTarget(log)
+					.setLayout(PatternLayout.newBuilder().withPattern("%level %msg%n").build()).build();
+			capture.start();
+			logger.addAppender(capture);
+			try {
+				fixture.bridge.onServerStopping();
+			} finally {
+				logger.removeAppender(capture);
+				capture.stop();
+			}
+			fixture.assertReleased("server stop after " + code);
+			assertTrue(log.toString().lines().anyMatch(line -> line.startsWith("WARN ") && line.contains(code)),
+					"the failed shutdown notice warns with " + code);
+		} catch (Exception exception) {
+			throw new AssertionError("server stop failed with " + code, exception);
+		}
+	}
+
+	/** An authenticated bridge with one accepted action that only its shutdown writes to the journal file. */
+	private static final class ServerStopFixture implements AutoCloseable {
+		static final String SECRET = "0123456789abcdef0123456789abcdef";
+		final Path secretFile;
+		final Path journalFile;
+		final MultiplexedServerBridge bridge;
+		private final Socket socket;
+
+		ServerStopFixture(String name) throws Exception {
+			secretFile = Files.createTempFile("mineagen-" + name + "-", ".txt");
+			Files.writeString(secretFile, SECRET);
+			journalFile = Files.createTempFile("mineagen-" + name + "-", ".json");
+			Files.delete(journalFile);
+			DurableActionJournal journal = DurableActionJournal.open(journalFile);
+			bridge = new MultiplexedServerBridge(uninitializedManager(), 0, secretFile, ServerSocket::new, System::nanoTime, journal);
+			bridge.start();
+			socket = new Socket(MultiplexedServerBridge.LOOPBACK_HOST, bridge.boundPortForVerification());
+			socket.setSoTimeout(2_000);
+			authenticate(socket, new BufferedReader(new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8)),
+					new BridgeEnvelopeCodec(), SECRET, null, "hello-" + name);
+			JsonObject arguments = new JsonObject();
+			arguments.addProperty("durationMs", 1000L);
+			journal.acceptForTick(new ServerActionRequest(AgentId.random(), 1L, "accepted-before-stop", ActionType.WAIT, arguments,
+					new ActionProvenance("codex", "gpt-5.6-sol", "high", "priority", name, 1L, "wait", 1L)), UUID.randomUUID());
+			assertEquals(1, journal.stagedAcceptances().size(), "the accepted action waits for the next journal write");
+		}
+
+		void assertReleased(String when) throws Exception {
+			assertTrue(((ServerSocket) readPrivateField(bridge, "serverSocket")).isClosed(), when + " releases the bridge port");
+			assertTrue(readPrivateField(bridge, "session") == null, when + " leaves no session");
+			assertTrue((boolean) readPrivateField(readPrivateField(bridge, "actionJournal"), "closed"), when + " closes the journal");
+			try (DurableActionJournal reopened = DurableActionJournal.open(journalFile)) {
+				assertEquals("accepted-before-stop", reopened.snapshot().getFirst().request().actionId(), when + " writes the journal first");
+			}
+		}
+
+		@Override
+		public void close() throws IOException {
+			socket.close();
+			bridge.close();
+			deleteIfExists(secretFile);
+			deleteIfExists(journalFile);
+		}
+	}
+
 	private static void verifyFailedBindClosesEverySocket() {
 		MultiplexedServerBridge bridge = null;
 		try (ServerSocket conflict = new ServerSocket(0, 1, InetAddress.getByName(MultiplexedServerBridge.LOOPBACK_HOST))) {
@@ -2942,7 +3090,8 @@ public final class MultiplexedServerBridgeVerification {
 		verifyTransitionDuringHandshakePublishesOnce();
 	}
 
-	private static void verifyHandshakeSnapshotDeadline() {
+	/** Takes the full handshake limit, so the core verification runs it beside its other checks. */
+	public static int verifyHandshakeDeadline() {
 		MultiplexedServerBridge bridge = null;
 		Path secretFile = null;
 		try {
@@ -2968,6 +3117,7 @@ public final class MultiplexedServerBridgeVerification {
 				assertTrue(snapshots.get() > 1, "snapshot churn retried before the handshake deadline");
 			}
 			awaitCondition(() -> !activeBridge.authenticated(), "expired handshake releases the bridge session");
+			return 3;
 		} catch (Exception exception) {
 			throw new AssertionError("handshake snapshot deadline verification failed", exception);
 		} finally {
@@ -4092,7 +4242,8 @@ public final class MultiplexedServerBridgeVerification {
 
 		@Override public ServerPlayer getPlayer(UUID uuid) { return null; }
 		@Override public ServerPlayer getPlayerByName(String name) { return null; }
-		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message, boolean overlay) { }
+		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message,
+				java.util.function.Function<ServerPlayer, net.minecraft.network.chat.Component> perPlayer, boolean overlay) { }
 	}
 
 	private static final class ShutdownRaceServerSocket extends ServerSocket {

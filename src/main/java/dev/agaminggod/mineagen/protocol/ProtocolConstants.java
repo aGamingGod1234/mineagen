@@ -1,9 +1,6 @@
 package dev.agaminggod.mineagen.protocol;
 
 public final class ProtocolConstants {
-	public static final String FIELD_PROTOCOL_VERSION = "protocolVersion";
-	public static final int PROTOCOL_VERSION = 1;
-	public static final int MAX_LINE_BYTES = 65_536;
 	public static final int MAX_CHAT_LENGTH = 512;
 	public static final int MAX_VOICE_TEXT_LENGTH = 280;
 	public static final int MAX_SUMMARY_LENGTH = 2_048;

@@ -139,9 +139,9 @@ const NOT_LEVELS = new Map([
 	['server/runtime/controller/CorneredStand.java#RANGED_WINDOW_MS', 'a time window'],
 	['server/runtime/controller/EndermanGaze.java#NEAR_LIMIT', 'a look angle'],
 	['server/runtime/controller/EndermanGaze.java#RANGE', 'the game\'s 64-block enderman stare distance'],
-	['server/runtime/controller/ForestRoof.java#CONTACT_MS', 'how long a mob must stay in view'],
-	['server/runtime/controller/ForestRoof.java#REUSE_RANGE', 'how near a built shelter is reused'],
 	['server/runtime/controller/HuntHop.java#CLOSER_BY', 'how much nearer a search step must be'],
+	['server/runtime/controller/HuntHop.java#LAVA_NEAR', 'how near seen lava is, a physical fact the body owns'],
+	['server/runtime/controller/HuntHop.java#REUSE_RANGE', 'how near a built shelter is reused'],
 	['server/runtime/controller/RangedShotCheck.java#HIT_MARGIN', 'the game\'s arrow hit margin'],
 	['server/runtime/controller/ServerBuildController.java#CAST_FETCH_RANGE', 'how far lava is looked for'],
 	['server/runtime/controller/ServerBuildController.java#CAST_LAVA_RANGE', 'how far lava is looked for'],
@@ -164,8 +164,6 @@ const NOT_LEVELS = new Map([
 	['server/runtime/controller/SpawnerKillBox.java#CLOSE_ENOUGH', 'how near a walk point counts as reached'],
 	['server/runtime/controller/SpawnerKillBox.java#SHIELDED_PICKUP_RANGE', 'how far a pickup walks out with a shield'],
 	['server/runtime/controller/SwimPlanning.java#AQUATIC_THREAT_WATER_PENALTY_DEGREES', 'a steering angle'],
-	['server/runtime/controller/WarpedForestHunt.java#FOREST_RANGE', 'how far a search may lead'],
-	['server/runtime/controller/WarpedForestHunt.java#LAVA_NEAR', 'how near seen lava is, a physical fact the body owns'],
 	['server/runtime/reflex/ReflexActions.java#MELEE_INLAND_TICKS', 'how long a step in off an edge may take'],
 	['server/runtime/reflex/ReflexActions.java#MELEE_SHOVE', 'how far a melee hit shoves the body'],
 	['server/runtime/reflex/ReflexActions.java#RECOVERY_TICKS', 'the game\'s attack cooldown'],
@@ -189,7 +187,6 @@ const DANGER_LEVELS_OUTSIDE = new Set([
 	'server/runtime/controller/CorneredStand.java#MELEE',
 	'server/runtime/controller/CorneredStand.java#NEAR',
 	'server/runtime/controller/CorneredStand.java#OUTNUMBERED',
-	'server/runtime/controller/ForestRoof.java#CONTACT_RANGE',
 	'server/runtime/controller/KillDropCollector.java#CLEAR_RANGE',
 	'server/runtime/controller/LedgeFetch.java#CROWD_RADIUS',
 	'server/runtime/controller/LedgeFetch.java#TURN_BACK_LOSS',
@@ -316,7 +313,6 @@ const LINE_CAPS = {
 	// 5_298: the step wake routing (until-seen, ore lead, stall) moved out to step-wake-routing.mjs.
 	// 4_590: the AI's own programs are gone.
 	'coordinator/src/dynamic-main.mjs': 4_590,
-	// order ledger hooks (#481): one-line calls for a step's begin, call, end, cancel and dispose.
 	// 3_530: the AI's own programs are gone.
 	'coordinator/src/native-tool-runtime.mjs': 3_530,
 };

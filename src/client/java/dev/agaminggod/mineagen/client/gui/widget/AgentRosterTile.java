@@ -73,13 +73,11 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 	) {
 		ContentMetrics metrics = contentMetrics(getX(), getY(), getWidth(), getHeight());
 		int surface = surfaceColor(entry.selectable(), isHovered());
-		dev.agaminggod.mineagen.client.gui.ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(),
-				dev.agaminggod.mineagen.client.gui.ConsoleDraw.RADIUS_CARD, surface);
+		dev.agaminggod.mineagen.client.gui.ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(), surface);
 		boolean focus = focusVisible(isFocused(), contextFocused.getAsBoolean());
-		// Focus lifts the tile and shows the accent bar; an outline would read as a box.
+		// Focus lifts the tile and shows the accent bar.
 		if (focus) {
-			dev.agaminggod.mineagen.client.gui.ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(),
-					dev.agaminggod.mineagen.client.gui.ConsoleDraw.RADIUS_CARD, ConsoleTheme.BUTTON_HOVER);
+			dev.agaminggod.mineagen.client.gui.ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleTheme.BUTTON_HOVER);
 			graphics.fill(getX(), getY() + 6, getX() + 2, getBottom() - 6, ConsoleTheme.ACCENT);
 		}
 
@@ -95,8 +93,8 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 		if (metrics.showPrimaryText()) {
 			Bounds primary = metrics.primaryTextBounds();
 			String fittedName = ellipsize(
-					entry.name(), primary.width(), value -> ConsoleText.strongWidth(font, value));
-			graphics.text(font, ConsoleText.strong(fittedName), primary.left(), primary.top(), ConsoleTheme.TEXT, false);
+					entry.name(), primary.width(), value -> ConsoleText.width(font, value));
+			graphics.text(font, ConsoleText.component(fittedName), primary.left(), primary.top(), ConsoleTheme.TEXT, true);
 		}
 		if (metrics.showSecondaryText()) {
 			Bounds secondary = metrics.secondaryTextBounds();
@@ -104,7 +102,8 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 					entry.modelLabel(), secondary.width(), value -> ConsoleText.width(font, value));
 			ConsoleText.text(graphics, font, fittedModel, secondary.left(), secondary.top(), ConsoleTheme.MUTED);
 			Bounds cue = metrics.stateCueBounds();
-			ConsoleDraw.stateMark(graphics, stateMark(entry), cue.left(), cue.top(), cue.width());
+			ConsoleDraw.StateMark mark = stateMark(entry);
+			mark.shape().drawIn(graphics, cue.left(), cue.top(), cue.width(), mark.color());
 		}
 	}
 
@@ -116,7 +115,7 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 
 	/** Read from the raw lifecycle state, never from the label text. */
 	public static ConsoleDraw.StateMark stateMark(AgentRosterEntry entry) {
-		return ConsoleDraw.stateMark(dev.agaminggod.mineagen.control.AgentControlPresentation.stateCue(entry.lifecycleState()));
+		return ConsoleDraw.stateMark(entry.lifecycleState());
 	}
 
 	@Override
@@ -188,7 +187,7 @@ public final class AgentRosterTile extends AbstractWidget implements ConsoleFocu
 				? new Bounds(secondaryLeft, secondaryY, textRight, secondaryY + 9) : hidden;
 		Bounds state = showSecondary
 				// Centred on the 9 px text line it marks.
-				? new Bounds(textLeft, secondaryY - 2, textLeft + stateWidth, secondaryY - 2 + stateHeight)
+				? new Bounds(textLeft, secondaryY - 1, textLeft + stateWidth, secondaryY - 1 + stateHeight)
 				: hidden;
 
 		ArrayList<Bounds> painted = new ArrayList<>();
