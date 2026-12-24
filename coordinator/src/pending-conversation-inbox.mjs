@@ -383,12 +383,14 @@ export class PendingConversationInbox {
 		await this.#lane;
 		try {
 			if (!this.#temporary && await this.#loadedOrDamaged()) {
-				if (this.#index) {
-					await this.#staged(); await this.#garbage();
-					let previous;
-					do { previous = this.#index.head; await this.#reclaim(); } while (this.#index.head > previous);
-				}
-				await this.#records.flush();
+				// A file that cannot be read stops the tidying, not the saving of messages held in memory.
+				try {
+					if (this.#index) {
+						await this.#staged(); await this.#garbage();
+						let previous;
+						do { previous = this.#index.head; await this.#reclaim(); } while (this.#index.head > previous);
+					}
+				} finally { await this.#records.flush(); }
 			}
 		} finally {
 			this.#closed = true;

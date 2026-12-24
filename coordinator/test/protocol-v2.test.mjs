@@ -3519,6 +3519,49 @@ test('payload rejection stays contained only for authenticated snapshots; corrup
 	assert.deepEqual(fixture.rejections, []);
 });
 
+test('a finished action whose result has an unreadable detail counts once with its outcome, and the bridge stays', async (t) => {
+	const details = [
+		['blank reason', { reasonCode: ' ' }, { reasonCode: 'RESULT_UNREADABLE' }],
+		['missing trace', { traceId: null }, { traceId: 'a-1' }],
+		['unknown field', { futureField: true }, {}],
+		['unknown observation', { actionObservation: { observedAtEpochMs: 1, mood: 'grim' } }, {}],
+		['wrong time', { observedAtEpochMs: -1, elapsedMs: 'soon' }, { observedAtEpochMs: 0, elapsedMs: 0 }],
+		['work without a start', { executionStarted: false, physicalAttempted: true }, {}],
+	];
+	const send = async (fixture, id, change) => {
+		const { clientNonce } = JSON.parse(fixture.socket.authenticationWrites[0]).payload, serverNonce = Buffer.alloc(32, 7).toString('base64url');
+		const payload = { traceId: TRACE_ID, goalRevision: 4, actionId: 'a-1', commandId: 'a-1', actionType: 'wait', state: 'SUCCEEDED', reasonCode: 'WAITED', message: 'ok', elapsedMs: 5, observedAtEpochMs: 7,
+			replayProof: createActionResultReplayProof(SECRET, { clientNonce, serverNonce, serverInstanceId: 'server-instance', agentId: 'agent-a', goalRevision: 4, actionId: 'a-1' }), ...change };
+		fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('action_result', 'agent-a', id, payload))}\n`);
+		await new Promise((resolve) => setImmediate(resolve));
+	};
+	for (const [name, change, kept] of details) {
+		const fixture = await readyBridgeFixture(t), results = [];
+		fixture.bridge.on('action_result', ({ payload }) => results.push(payload));
+		for (const id of ['first', 'again']) await send(fixture, id, change);
+		assert.deepEqual([fixture.socket.destroyed, fixture.protocolErrors, results.length > 0], [false, [], true], name);
+		const { replayProof, ...result } = results[0];
+		assert.deepEqual(result, { traceId: TRACE_ID, goalRevision: 4, actionId: 'a-1', commandId: 'a-1', actionType: 'wait', state: 'SUCCEEDED', reasonCode: 'WAITED', message: 'ok', elapsedMs: 5, observedAtEpochMs: 7, ...kept }, name);
+		assert.deepEqual(fixture.rejections.map(({ count }) => count), [1, 2], name);
+		assert.match(fixture.rejections[0].error.message, /^Kept only the outcome of one action_result, connection kept/, name);
+		await fixture.bridge.acknowledgeActionResult('agent-a', results[0]);
+	}
+	// Facts that can be read stay, and a result reads the same after the server has dropped its timing.
+	const fixture = await readyBridgeFixture(t), results = [], good = { executionStarted: true, physicalAttempted: true, actionObservation: { observedAtEpochMs: 7 } };
+	fixture.bridge.on('action_result', ({ payload }) => results.push(payload));
+	await send(fixture, 'clocks', { ...good, timing: { mood: 1 } });
+	await send(fixture, 'no-clocks', good);
+	assert.deepEqual([fixture.socket.destroyed, fixture.protocolErrors], [false, []]);
+	const { replayProof: _proof, ...clocks } = results[0];
+	assert.deepEqual([clocks.executionStarted, clocks.physicalAttempted, clocks.actionObservation?.observedAtEpochMs, 'timing' in clocks], [true, true, 7, false]);
+	// Which action, how it ended and the proof are never guessed.
+	for (const change of [{ state: 'DONE' }, { goalRevision: -1 }, { actionId: 'a-2' }, { replayProof: 'x'.repeat(43) }, { replayProof: undefined }]) {
+		const fixture = await readyBridgeFixture(t);
+		await send(fixture, 'first', { reasonCode: ' ', ...change });
+		assert.equal(fixture.socket.destroyed, true, JSON.stringify(change));
+	}
+});
+
 test('snapshot schema drift never bypasses revision validation', async (t) => {
 	for (const type of ['observation', 'action_progress']) {
 		for (const revision of [3, undefined, -1]) {
