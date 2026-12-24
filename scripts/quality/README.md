@@ -304,6 +304,8 @@ Use practice rooms, decision evals or checkpoint games for those ([Start at the 
 
 `"quick": true` in a `--round` file plays both sides on ground made once a machine, with no limit on the clock and with servers kept warm: 9.5 machine-seconds a place and side against 23.5. It missed its proof as a stand-in for the normal way. The same bot's first orders ended differently between the two ways at 3.5% of 403 places (the bar was 3%; two normal runs differ at 2.8%), with no lean to either side. So it may sort ideas, both sides played quick, and never gives a verdict, a share, or a number to set beside a normal round.
 
+Game minutes and the ticks between two orders differ between rounds played before and after the change that slows the clock the moment an order ends (`ask` in `test-random-places-live.mjs`); play both sides of a comparison with the same version of the tool.
+
 `places-queue.mjs` keeps that for many people at once: requests are files in a folder, each a change behind one switch, and every one is played against the same base plus that switch. The base plays a place once for everybody. The head of the file gives the folder's layout; a request reads
 
 ```json

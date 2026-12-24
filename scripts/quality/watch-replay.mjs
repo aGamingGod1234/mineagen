@@ -270,7 +270,8 @@ export function installTickRate(s, tickRate, { wait = sleep } = {}) {
 					const now = await s.gameTicks();
 					if (now === null || now - start >= ticks) { completed = true; return; }
 					if (Date.now() >= cap) return;
-					await wait(Math.max(2, Math.min(250, (ticks - (now - start)) * 1000 / nominal)));
+					// A quick machine sprints at 1,000 ticks a second and more: waiting longer than that would sleep past the end.
+					await wait(Math.max(2, Math.min(250, ticks - (now - start))));
 				}
 			} finally {
 				if (!completed) await s.command('tick sprint stop').catch(() => {});

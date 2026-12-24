@@ -22,6 +22,7 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, readFile, rename, stat, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counter.mjs';
 import { FIXTURE_OUTCOME_HELP, finishRun } from './lib/fixture-run.mjs';
@@ -429,12 +430,13 @@ async function ask(type, order) {
 	// Ten minutes is the body's own limit for a walk that names none; it must end the order before this wait does.
 	const timer = await s.gameTimer({ worldTicks: true }), wall = Date.now(), limit = (order.timeoutMs ?? 600_000) + 60_000;
 	let result, rates = null, lowestAir = null, asking = true;
+	const over = new AbortController();
 	// The least breath left while the order ran (300 is full), read four times a second and the same on every side.
 	const breath = (async () => {
 		while (asking) {
 			const air = number(await command(`data get entity ${AGENT} Air`).catch(() => ''));
 			if (Number.isFinite(air)) lowestAir = Math.min(lowestAir ?? air, air);
-			await sleep(250);
+			await pause(250, null, { signal: over.signal }).catch(() => {});
 		}
 	})();
 	try {
@@ -445,10 +447,13 @@ async function ask(type, order) {
 			await s.idleSleep(500);
 		}
 	} finally {
+		// The clock slows before anything else: at full speed hundreds of ticks pass while the harness tidies up, more the
+		// faster the machine, and the next order would start that much later in the game than it does at 60 ticks a second.
 		asking = false;
-		await breath;
-		rates = await timer.rates().catch(() => null);
+		over.abort();
 		await setupRate();
+		rates = await timer.rates().catch(() => null);
+		await breath;
 	}
 	return { state: result.state, code: result.reasonCode, message: String(result.message ?? '').slice(0, 600), rates, lowestAir,
 		outcome: classifyMove({ actionType: type, state: result.state, reasonCode: result.reasonCode, message: result.message, args: order }),
