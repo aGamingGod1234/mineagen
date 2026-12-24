@@ -99,6 +99,9 @@ test('a first ask is one given where nothing had failed close by, and each order
 	assert.deepEqual(first.map(row => row.min), [1, 3, 4]);
 	assert.deepEqual(links.map(link => [link.next.id, link.again, link.after.done]), [['1.1', true, false], ['1.2', false, false], ['3', false, true]]);
 	assert.equal(links[0].pauseS, 5);
+	// The same spot on the map at another height is another target.
+	const height = y => recordedRuns([move(1, [0, 64, 0], { x: 10, y: 40, z: 0 }), move(1.1, [2, 64, 0], { x: 10, y, z: 0 })]).links[0].again;
+	assert.deepEqual([height(40), height(64), height(undefined)], [true, false, true]);
 });
 
 test('the next order copies how the games went on, turned to lie the same way to the last order', () => {

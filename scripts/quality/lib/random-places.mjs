@@ -45,7 +45,7 @@ const goalOf = ({ args, start: { at } }) => Number.isFinite(args.x) && Number.is
 const sameAim = (a, b) => {
 	if (a.type !== b.type) return false;
 	const [p, q] = [goalOf(a), goalOf(b)];
-	return p && q ? Math.hypot(p[0] - q[0], p[1] - q[1]) <= 4 : !p && !q && ['pattern', 'heading', 'y'].every(key => a.args[key] === b.args[key]);
+	return p && q ? Math.hypot(p[0] - q[0], p[1] - q[1]) <= 4 && !(Math.abs(a.args.y - b.args.y) > 4) : !p && !q && ['pattern', 'heading', 'y'].every(key => a.args[key] === b.args[key]);
 };
 /** Three grounds the next order is matched on: the Nether, below y 60, or above it. */
 export const groundOf = ({ dim, at }) => dim !== OVERWORLD ? 'nether' : at[1] < UNDERGROUND_BELOW ? 'under' : 'top';

@@ -51,7 +51,7 @@ export function countGame(rows, { name = null, commands = new Map(), score = nul
 	let first = null, last = null, duplicates = 0;
 	for (const row of rows) {
 		if (Number.isFinite(row.time)) { first ??= row.time; last = Math.max(last ?? row.time, row.time); }
-		if (row.type === 'decision') for (const call of row.toolCalls ?? []) calls.set(call.callId, call);
+		if (row.type === 'decision' || row.type === 'decision_update') for (const call of row.toolCalls ?? []) calls.set(call.callId, call);
 		else if (row.type === 'tool_result') {
 			const order = orderOf(row.result);
 			if (!order) continue;
@@ -99,7 +99,8 @@ export function countGame(rows, { name = null, commands = new Map(), score = nul
 	const deathRows = score?.game?.deaths ?? null;
 	const deaths = deathRows ? Math.max(deathRows.length, score.observedDeaths ?? 0) : null;
 	const recovery = score?.game?.counters?.card?.deathRecovery ?? null;
-	const kitLost = recovery ? recovery.kitDeaths - recovery.fetched : null;
+	// A kit that may or may not have been fetched leaves the count unknown.
+	const kitLost = recovery && !recovery.unknown ? recovery.kitDeaths - recovery.fetched : null;
 	const stuck = stuckStretches(jobs, { from, to });
 	const other = deaths === null || kitLost === null ? null : deaths + kitLost + stuck.length;
 	const events = list => other === null ? null : list.filter(row => row.verdict === 'breakdown').length + other;
@@ -168,7 +169,7 @@ async function main(argv) {
 	for (const file of value('--decisions').split(',')) for await (const line of lines(file)) {
 		const row = JSON.parse(line);
 		// The model's input texts are most of the log and nothing here reads them.
-		if (row.type === 'decision') rows.push({ type: row.type, time: row.time, toolCalls: row.toolCalls });
+		if (row.type === 'decision' || row.type === 'decision_update') rows.push({ type: row.type, time: row.time, toolCalls: row.toolCalls });
 		else if (row.type === 'action_result' || row.type === 'tool_result') rows.push(row);
 	}
 	if (value('--commands')) for await (const line of lines(value('--commands'))) {

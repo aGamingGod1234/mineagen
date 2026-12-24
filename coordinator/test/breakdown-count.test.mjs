@@ -111,6 +111,16 @@ test('a game counts the AI\'s own jobs once and keeps unknown deaths unknown', (
 	assert.equal(scored.minutesPerBreakdown, 3.33);
 	assert.equal(summarize([scored, scored]).breakdowns, 6);
 	assert.equal(summarize([scored, count]).breakdowns, null);
+	// A kit that may have been fetched is not a lost one.
+	score.game.counters.card.deathRecovery = { kitDeaths: 2, fetched: 0, unknown: 1 };
+	assert.deepEqual([countGame(game(), { score }).kitLost, countGame(game(), { score }).breakdowns], [null, null]);
+});
+
+test('a call written after its decision still gives its move the arguments', () => {
+	const call = { callId: 'b', name: 'act', arguments: { verb: 'dig_to', target: { pattern: 'tunnel', heading: 'west', maxBlocks: 12 } } };
+	const ended = result(50_000, '1', 'b', dig('SUCCEEDED', 'DIG_LIMIT_REACHED', 'Reached the limit of 12 blocks. At 1,40,1, tunnel heading west; 12 blocks'));
+	const count = type => countGame([{ type: 'decision', time: 0, toolCalls: [] }, { type, time: 1, toolCalls: [call] }, ended]).moves;
+	assert.deepEqual([count('decision').finished, count('decision_update').finished, count('other').finished], [1, 1, 0]);
 });
 
 test('a stopped leg is excused by its order\'s item only when it ran before the item was in hand', () => {

@@ -81,7 +81,7 @@ async function switchEnv(work, name, wanted) {
 		// No coordinator plays here, only the body and the default reflexes: any other switch would leave the side as it was.
 		if (entry.side === 'coordinator' && !entry.readers.some(reader => reader.includes('reflexes.mjs'))) fail(`${name}: nothing in this test reads ${key}`);
 		// Each reader has its own word for on: the first one it takes.
-		const raw = entry.parser.kind === 'boolean' ? ['on', 'off', 'true', 'false', '1', '0'].find(word => entry.parser.parse(word) === (value === 'on')) : String(value);
+		const raw = entry.parser.kind === 'boolean' ? ['on', 'off', 'true', 'false', '1', '0', key].find(word => entry.parser.parse(word) === (value === 'on')) : String(value);
 		if (raw === undefined || entry.parser.kind === 'boolean' && !['on', 'off'].includes(value)) fail(`${name}: ${key} cannot be set to ${value}`);
 		if (entry.env) env[entry.env] = raw; else java.push(`-D${entry.property}=${raw}`);
 	}
@@ -147,8 +147,8 @@ else {
 const worlds = await worldsOf(existsSync(frozen) ? frozen : draw), seats = seatPlan(worlds, Object.keys(sides), round.batch);
 // An empty last seat surveys a world again, which plays no order and is never read.
 const play = async (name, rooms) => await batch(name, ['left', 'right'], rooms.flatMap(({ room, seats: pair }) => pair.map((seat, i) => `@${room}:${i ? 'right' : 'left'} ${command(seat?.side ?? 'main', existsSync(frozen) ? frozen : draw, seat?.world ?? worlds[0], seat ? '' : ' --survey')}`)));
-/** Where a seat's results came home: the first play, or the replay of a seat that never did; null when neither has them. */
-const homeOf = (room, i) => ['play', 'play-again'].map(name => path.join(out, name, 'rooms', room, i ? 'right' : 'left')).find(at => existsSync(path.join(at, 'result.json'))) ?? null;
+/** Where a seat's finished results came home (the summary is written last): the first play, or the replay of a seat that never did; null when neither has them. */
+const homeOf = (room, i) => ['play', 'play-again'].map(name => path.join(out, name, 'rooms', room, i ? 'right' : 'left')).find(at => ['result.json', 'result-summary.json'].every(file => existsSync(path.join(at, file)))) ?? null;
 if (!scoring) {
 	await play('play', seats);
 	// A lost server takes eight places of one side at once. Those seats play once more before anything is read; a result that came home is never replaced.
