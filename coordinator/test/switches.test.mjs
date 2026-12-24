@@ -286,6 +286,7 @@ const READS = [
 	['chat.sideJobs', 'coordinator/src/chat-lines.mjs', "getSwitch('chat.sideJobs', environment).value"],
 	['chat.sideJobs', 'src/main/java/dev/agaminggod/mineagen/server/conversation/ServerAgentConversationRouter.java', 'Switches.get("chat.sideJobs")'],
 	['chat.sideJobs', 'src/main/java/dev/agaminggod/mineagen/server/bridge/ModelTaskRequestHandler.java', 'Switches.get("chat.sideJobs")'],
+	['find.skipClimb', 'coordinator/src/find-search.mjs', "getSwitch('find.skipClimb', environment)"],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {

@@ -738,6 +738,11 @@ export const SWITCHES = Object.freeze([
 		reason: "While the bot has a task, an operator's request goes to the AI instead of replacing the task when its first word is on a list (get, make, bring). The AI does it first and goes back, or calls takeTask with change after, correct, instead or stop. Off, 'bring me my stuff' ends the task it was on and nothing keeps that task.",
 		readers: ['chat-lines.mjs sideJobs (per call; the takeTask field when the process starts)', 'ServerAgentConversationRouter.java routePlayerGoal (per message)', 'ModelTaskRequestHandler.java change (per request)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On the written lines said to a working bot the AI keeps, queues or ends the task as the writer marked it in at least 9 of 10, against the word list, and no task is lost that the line did not call off; then default on and drop the switch.' } }),
+	// find-search.mjs skipClimb(): per search.
+	entry({ name: 'find.skipClimb', env: 'MINEAGEN_FIND_SKIP_CLIMB', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A surface search whose highest footing in sight is 12 blocks up or more goes straight to its walks; that climb is tried once, later, when every heading is shut. Lower hills are climbed first, as before. In 36 recorded games 91 climbs of 12 and more arrived 6 times and found no way up 53 times (the rest were broken off or got stuck), and those searches saw their target within a minute no more often than ones that began with a walk (36 of 88 against 138 of 307); lower climbs did at least as well as a walk (85 of 146).',
+		readers: ['find-search.mjs skipClimb (per search)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Full games on against off on one build: surface searches see their target no later and no less often; then the climb is deleted.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
