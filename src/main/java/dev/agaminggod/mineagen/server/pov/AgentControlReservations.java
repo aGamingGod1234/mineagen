@@ -75,7 +75,7 @@ public final class AgentControlReservations {
 			Objects.requireNonNull(owner, "owner must not be null");
 			UUID current = owners.putIfAbsent(agentId, owner);
 			if (current != null && !current.equals(owner)) {
-				throw new AgentDomainException(RESERVED_CODE, "Another operator is already controlling this agent");
+				throw new AgentDomainException(RESERVED_CODE, "Someone else is playing as that agent right now.");
 			}
 		}
 
