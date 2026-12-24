@@ -253,6 +253,12 @@ export function validateAction(value) {
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		}
+		case 'guard':
+			if ((action.targetSelector === undefined) === (action.x === undefined)) throw invalid('INVALID_FIELD', 'guard needs either targetSelector or x, y and z');
+			if (action.targetSelector !== undefined) requireText(action.targetSelector, 'action.targetSelector', MAX_IDENTIFIER_LENGTH);
+			else requireCoordinates(action, true, 'action');
+			requireDuration(action.timeoutMs, 'action.timeoutMs');
+			break;
 		case 'transfer_container':
 			requireCoordinates(action, true, 'action');
 			requireOneOf(action.sourceKind, 'action.sourceKind', ['player', 'container']);

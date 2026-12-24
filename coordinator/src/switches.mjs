@@ -653,6 +653,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'One more do_step verb: clear takes away every block in a box (a hole to dig, a wall or hut to tear down, a hill to flatten), top first, steps up a pillar of its own where the arm is too short, takes that away and climbs out of the hole. Before, no order did it: the AI broke blocks one call at a time.',
 		readers: ['clear-orders.mjs clearOffered (per process start)', 'ServerActionExecutor.java clearController (per order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'At 40 boxes nobody picked (holes, walls, huts, hills) at least nine in ten are cleared with the body out and unhurt, and more blocks a minute than single breaks; then default on and drop the switch.' } }),
+	// guard-orders.mjs guardOffered() at start; ServerActionExecutor.java guardController() per order.
+	entry({ name: 'players.guard', env: 'MINEAGEN_PLAYERS_GUARD', property: 'mineagen.players.guard', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'One more do_step verb: guard stays beside a named player, or at a place, meets the mobs that come for them with the ordinary fight and goes back. It hands back when outmatched, hurt or without a sword or axe. Before, no order did it: the bot defended only itself.',
+		readers: ['guard-orders.mjs guardOffered (per process start)', 'ServerActionExecutor.java guardController (per order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'On 40 night walks nobody picked, the guarded player takes at most half the damage they take with a follower that does not guard, and the guard dies no more often; then default on and drop the switch.' } }),
 	// HeldDigKey.java enabled(): per tick, while a pause runs.
 	entry({ name: 'body.fasterHands', env: 'MINEAGEN_BODY_FASTER_HANDS', property: 'mineagen.body.fasterHands', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
