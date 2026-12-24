@@ -100,10 +100,10 @@ const LEG_PUBLICATION_MS = 1_500;
 // A newly mined item needs ten game ticks before the player can collect it.
 const DIG_PICKUP_TICKS = 11;
 const RUNNING_ACTION_STATES = new Set(['RUNNING', 'PREPARING', 'CANCELLING', 'CANCELLATION_UNCONFIRMED']);
-// Body calls that may carry reflex rules to install before they act.
 // Orders of many body moves that can wait for the running step (after).
 const SKILL_KINDS = new Set(['obtain', 'find']);
 const toolName = (tool) => tool.actionType ?? tool.kind;
+// Body calls that may carry reflex rules to install before they act.
 const REFLEX_CARRIER_KINDS = new Set(['action', 'sequence', 'gather', 'find', 'obtain']);
 // Rejections about handles or body ownership carry the current handles so the next call can succeed.
 const HANDLE_CONTRACT_CODES = new Set(['STALE_ACTION', 'NATIVE_ACTION_IN_PROGRESS', 'CANCELLATION_IN_PROGRESS']);
@@ -1445,8 +1445,9 @@ export class NativeToolRuntime {
 			message: `${toolName(request.tool)} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
-		// The drop checks are for the first move. A skill's later moves answer to its own checks, as a supply trip's do.
-		if (request.plan && (turned !== null || SKILL_KINDS.has(request.tool.kind))) this.#plans.sent(request.plan);
+		// An obtain or find keeps the drop checks until its first move is sent (#executeAction); later moves answer to its own.
+		if (turned !== null && request.plan) this.#plans.sent(request.plan);
+		request.onTurn?.();
 		const result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration);
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
