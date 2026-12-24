@@ -6,7 +6,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: break-lines-screens-b
+  group: break-lines-screens-windows
   cancel-in-progress: true
 jobs:
   break:
