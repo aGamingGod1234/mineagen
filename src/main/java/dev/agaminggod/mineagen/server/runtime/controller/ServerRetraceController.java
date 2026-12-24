@@ -132,7 +132,8 @@ public final class ServerRetraceController implements ServerController {
     } else if(navigate && horizontal>0.4 && Math.abs(p.getY()-target.y())<=2 && !ServerLookController.turnToward(p,new net.minecraft.world.phys.Vec3(target.x()+0.5,target.y()+1.0,target.z()+0.5))) return TickResult.running(progress());
     boolean down=target.y()<p.getY()-0.6 && horizontal<0.8;
     if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_LEG {}..{}/{} from {} to {} by {}",index,legEnd,path.points().size(),RouteMemory.point(p),target,navigate?"navigation":down && build?"shaft down":"travel");
-    leg=navigate ? new ServerNavigationController(new net.minecraft.world.phys.Vec3(target.x()+0.5,target.y(),target.z()+0.5),verticalNext?0.2:0.3,false,nowEpochMs,timeoutMs-(nowEpochMs-startedAt)) : down && build ? shaft.apply(target.y()) : new ServerTravelController(target.x()+0.5,target.y(),target.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg();
+    double height=height(p,target);
+    leg=navigate ? new ServerNavigationController(new net.minecraft.world.phys.Vec3(target.x()+0.5,height,target.z()+0.5),height<target.y()?1.0:verticalNext?0.2:0.3,false,nowEpochMs,timeoutMs-(nowEpochMs-startedAt)) : down && build ? shaft.apply(target.y()) : new ServerTravelController(target.x()+0.5,height,target.z()+0.5,1,timeoutMs-(nowEpochMs-startedAt),build,stop,health,modify,nowEpochMs).routeLeg();
     if(own!=null) own.begins();
    }
    TickResult result=leg.tick(p,nowEpochMs);
@@ -206,6 +207,11 @@ public final class ServerRetraceController implements ServerController {
  static boolean reachedWaypoint(double distance,double arrival,double aboveWaypoint,boolean onFeet) {
   return onFeet && distance<=arrival && Math.abs(aboveWaypoint)<=0.6;
  }
+ /**
+  * The height a leg makes for: a footstep left by swimming lies in the air over the water, where no leg can end and
+  * toward which it would dig up, so it makes for the surface under it.
+  */
+ private double height(ServerPlayer p,WalkedRoute.Point to) { return own!=null && atSurface(p,to)?to.y()-BackOnTrail.AFLOAT:to.y(); }
  /**
   * A footstep left by swimming: a body at the surface floats at y 62.6 and is remembered at 63, over the water, where
   * nobody can stand.
@@ -309,7 +315,7 @@ public final class ServerRetraceController implements ServerController {
   long left=Math.min(BackOnTrail.WAY_MS,Math.max(1L,timeoutMs-(nowEpochMs-startedAt)));
   try {
    leg=way==BackOnTrail.Way.STAIRS?digs.dig(to.y(),to.x(),to.z(),left)
-     :new ServerTravelController(to.x()+0.5,to.y(),to.z()+0.5,1,left,build,stop,health,modify,nowEpochMs).routeLeg().descend(digs);
+     :new ServerTravelController(to.x()+0.5,height(p,to),to.z()+0.5,1,left,build,stop,health,modify,nowEpochMs).routeLeg().descend(digs);
   } catch(dev.agaminggod.mineagen.agent.AgentDomainException refused) {
    LOGGER.info("[back on trail] at {}: {} toward {} refused: {}",RouteMemory.point(p),way,to,refused.code());
    return false;

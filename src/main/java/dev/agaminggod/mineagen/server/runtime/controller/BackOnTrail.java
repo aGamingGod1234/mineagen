@@ -24,6 +24,8 @@ final class BackOnTrail {
 	/** A head turns right round in about a second. */
 	static final int TURN_TICKS = 60;
 	static final double NEARER = 0.5D;
+	/** A body at the surface floats about this far under the footstep it is remembered at. */
+	static final double AFLOAT = 0.5D;
 
 	/** Leg stops that only mean this way to the footstep did not work; hits, mobs, health, food, breath and lava are not among them. */
 	static final Set<String> NO_WAY = Set.of("NO_ROUTE", "STALLED_IN_PLACE", "PATH_BLOCKED", "NO_SEEN_ROUTE", "NO_STANDABLE_PATH", "REACHED_FRONTIER",

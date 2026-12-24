@@ -42,6 +42,9 @@ public final class BackOnTrailVerification {
 
 		check(BackOnTrail.shaftDone("DIG_GOAL_REACHED") && !BackOnTrail.shaftDone(BackOnTrail.SEEN), "a finished shaft is a leg; the block looked for ends the order");
 		n++;
+		check(BackOnTrail.sameWater(0.0D, -BackOnTrail.AFLOAT, 1.15D) && !ServerTravelController.digsUp(62.0D, 63.0D - BackOnTrail.AFLOAT, ServerTravelController.heightTolerance(true, 1.0D)),
+				"a leg to a footstep over water ends in the water and does not dig up to it");
+		n++;
 		check(BackOnTrail.sameWater(1.0D, -1.0D, 1.15D), "standing on the bottom of the water it swam in is being there");
 		check(!BackOnTrail.sameWater(1.0D, -2.0D, 1.15D) && !BackOnTrail.sameWater(2.0D, -1.0D, 1.15D), "deeper down or further off is not");
 		n += 2;
