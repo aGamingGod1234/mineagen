@@ -79,8 +79,8 @@ public final class AgentControlLayoutVerification {
 		dev.agaminggod.mineagen.control.AgentControlProvider accountOnly = new dev.agaminggod.mineagen.control.AgentControlProvider(
 				"codex", "Codex CLI", 0x42D39B, true, "0.171.0", true, "player-name", null, null, List.of(), "plan_percent", null, 0L);
 		assertEquals("Signed in", AgentControlScreen.providerSignIn(accountOnly), "an account name alone is never shown");
-		assertEquals("API key ····abcd", AgentControlScreen.providerSignIn(accountOnly.withApiKeySuffix("abcd")),
-				"a stored key shows only its last four characters");
+		assertEquals("API key saved", AgentControlScreen.providerSignIn(accountOnly.withApiKeySaved(true)),
+				"a stored key shows only that it is saved");
 		verifyReviewFixes();
 		verifyStatusBanner();
 		verifyBannerCap();
