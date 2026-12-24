@@ -1914,7 +1914,8 @@ public final class ServerDigController implements ServerController {
 		BlockPos at = player.blockPosition();
 		// The step's column at or below its cell: a drop through an open floor lands lower.
 		boolean inCell = at.getX() == next.getX() && at.getZ() == next.getZ() && at.getY() <= next.getY();
-		if (inCell && player.onGround() && player.getDeltaMovement().horizontalDistance() < 0.1D) {
+		boolean walled = DigPace.enabled() && !crossNext && DigPace.walled(player, feet, next, heading);
+		if (inCell && player.onGround() && (walled || player.getDeltaMovement().horizontalDistance() < 0.1D)) {
 			steps++;
 			if (round != null) round.stepped(feet, heading);
 			lastStepHeading = heading;
@@ -1937,9 +1938,9 @@ public final class ServerDigController implements ServerController {
 		boolean down = stepShape().down();
 		float pitch = down ? 35.0F : active == Pattern.STAIRS_UP ? -10.0F : 15.0F;
 		// Down a step the body lets go of forward before the edge and coasts over, so it never carries speed past the
-		// landing; in the landing column it crouches, which vanilla keeps from any edge.
+		// landing (unless rock behind the landing stops it); in the landing column it crouches, which vanilla keeps from any edge.
 		double speed = player.getDeltaMovement().horizontalDistance();
-		float forward = inCell ? 0.0F : down ? (along > 0.6D || player.onGround() && speed < 0.03D ? 1.0F : 0.0F) : along > 0.3D ? 1.0F : 0.0F;
+		float forward = inCell ? 0.0F : down ? (along > 0.6D || player.onGround() && (walled || speed < 0.03D) ? 1.0F : 0.0F) : along > 0.3D ? 1.0F : 0.0F;
 		boolean jump = active == Pattern.STAIRS_UP && player.onGround() && player.blockPosition().getY() < next.getY() && along < 1.3D;
 		applyInput(player, forward, jump, crossNext || inCell && player.onGround(), false, AgentInputStates.turnYaw(player.getYRot(), yaw),
 				AgentInputStates.turnPitch(player.getXRot(), pitch), player.getInventory().getSelectedSlot());

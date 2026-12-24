@@ -659,6 +659,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A break action and an operator click wait out the pause of a quarter second after the last broken block, as a player has to. A block that breaks at the first touch still breaks inside it. Before, both dropped the pause, which no player can do.',
 		readers: ['DigPause.java enabled (per block started)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: no fewer orders finished and no more deaths; it takes away an unfair gain, so it need not win; then default on and drop the switch.' } }),
+	// DigPace.java enabled(): per tick of a dig's walk into the next step.
+	entry({ name: 'dig.stepPace', env: 'MINEAGEN_DIG_STEP_PACE', property: 'mineagen.dig.stepPace', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig walks right off the lip of its next step, and mines on as it comes to rest, when uncut rock in view behind that step stops it. Before, it let go of forward before the lip, stopped, and pressed again.',
+		readers: ['DigPace.java enabled (per tick of a step)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
