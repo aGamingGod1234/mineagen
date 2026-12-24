@@ -40,7 +40,7 @@ import { runInventoryRepair } from './inventory-repair.mjs';
 import { portalNextStage } from './skill-fits.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { ReflexBook, STANCE_SETTINGS } from './reflexes.mjs';
-import { portalErrand, runErrand, skipsIronTrip } from './portal-bag.mjs';
+import { LeftPools, portalErrand, runErrand, skipsIronTrip } from './portal-bag.mjs';
 import { hostileIsDanger, searchFor } from './find-search.mjs';
 import { groundOfView, mergeSurveys, sweepKey, sweepSightings, sweepView, wrapDegrees } from './camera-sweep.mjs';
 export { groundOfView, mergeSurveys } from './camera-sweep.mjs';
@@ -146,6 +146,7 @@ export class NativeToolRuntime {
 	#lastSweeps = new Map();
 	// Remembered places a search went to and did not see its target at, or could not reach: later searches skip them.
 	#missedPlaces = new Map();
+	#leftPools = new Map();
 	// The last spot each body stood on under open sky: the way up out of a wet hole or a flooded chamber ends there.
 	#openSky = new Map();
 	// Open-sky spots stood on near the last one (SKY_TOP_NEAR blocks across): the highest is the ground a stair was cut down from.
@@ -2507,7 +2508,8 @@ export class NativeToolRuntime {
 
 	/** portal.bagReady: build nether_portal with no lava at hand searches for it first, as one job (portal-bag.mjs). */
 	#portalErrand(tool, record) {
-		return portalErrand(tool, this.#observations.get(record.agentId)?.observation);
+		const observation = this.#observations.get(record.agentId)?.observation;
+		return portalErrand(tool, observation, process.env, this.#leftPools.get(record.agentId)?.left(observation?.world?.dimension));
 	}
 
 	/**
@@ -2520,10 +2522,17 @@ export class NativeToolRuntime {
 		const { timeoutMs, within, ...target } = tool.arguments;
 		blockingRun.searching = true;
 		const body = this.#searchBody(request, record, executionEpoch, blockingRun, 'find');
+		let pools;
+		if (tool.thenBuild !== undefined) {
+			pools = this.#leftPools.get(record.agentId) ?? new LeftPools(() => this.#clock.now());
+			this.#leftPools.set(record.agentId, pools);
+			const missed = body.missedPlaces;
+			body.missedPlaces = () => [...missed(), ...pools.left('minecraft:overworld')];
+		}
 		try {
 			return await runErrand(tool, { find: () => searchFor(target, body, { timeoutMs, within }),
 				act: (type, args) => { blockingRun.searching = false; return body.act(type, args); }, observe: body.observe,
-				interrupted: () => blockingRun.interruptedBy !== null, missPlace: body.missPlace, extendLease: ms => request.extendLease?.(ms) });
+				interrupted: () => blockingRun.interruptedBy !== null, pools, extendLease: ms => request.extendLease?.(ms) });
 		}
 		finally { blockingRun.searching = false; }
 	}
@@ -3274,6 +3283,7 @@ export class NativeToolRuntime {
 			this.#placedWorkstations.clear(agentId);
 			this.#lastSweeps.delete(agentId);
 			this.#missedPlaces.delete(agentId);
+			this.#leftPools.delete(agentId);
 			this.#resources.delete(agentId);
 			this.#dugStairs.clear(agentId);
 			this.#lastLive.delete(agentId);

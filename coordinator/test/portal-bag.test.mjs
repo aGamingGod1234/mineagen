@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { bagReadyInstructions, bagReadyStep, canBuildPortal, errandOrder, portalErrand, runErrand, skipsIronTrip } from '../src/portal-bag.mjs';
+import { LeftPools, bagReadyInstructions, bagReadyStep, canBuildPortal, errandOrder, portalErrand, runErrand, skipsIronTrip } from '../src/portal-bag.mjs';
 import { routeLine } from '../src/skill-fits.mjs';
 import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
 
@@ -52,6 +52,9 @@ test('a missing piece is asked for only where it is quick', () => {
 	assert.match(line(sample(without('stone_pickaxe', 'oak_log'), { y: 12 })), /build nether_portal/);
 	assert.match(line(sample(without('stone_pickaxe'), { y: 12 })), /obtain stone_pickaxe/);
 	assert.match(line(sample(without('water_bucket').concat(item('bucket')))), /obtain water_bucket, then build nether_portal/);
+	// The cast needs plain blocks for its mould.
+	assert.match(line(sample([...without('cobblestone'), item('cobblestone', 5)])), /obtain cobblestone count 37 .*plain blocks 5\/13/);
+	assert.match(line(sample(without('cobblestone'), { y: -40 })), /obtain cobbled_deepslate count 32 /);
 });
 
 test('food and logs only on the surface by day, and only from what is there', () => {
@@ -100,12 +103,15 @@ test('build nether_portal with no pool in view and in reach looks for lava first
 	assert.deepEqual(errand, { kind: 'find', arguments: { block: 'minecraft:lava', within: 512, timeoutMs: 420000 }, thenBuild: { structure: 'nether_portal', timeoutMs: 200000 } });
 	assert.equal(portalErrand(build({ timeoutMs: 900000 }), sample(), ON).thenBuild.timeoutMs, 300000);
 	const with_ = blocks => portalErrand(build(), sample(READY, { blocks }), ON);
-	assert.equal(with_(pool(10, 60)), null);
+	// At a pool in view it only builds, unless that pool was left out before.
+	assert.equal(with_(pool(10, 60)).atPool, true);
+	assert.equal(portalErrand(build(), sample(READY, { blocks: pool(10, 60) }), ON, [{ x: 8, y: 60, z: 2 }]).atPool, undefined);
+	assert.equal(portalErrand(build(), sample(READY, { blocks: pool(10, 60) }), ON, [{ x: 60, y: 60, z: 2 }]).atPool, true);
 	// What the build itself cannot start from: too far, too deep, a spill, one source, a pocket, or only remembered.
 	for (const blocks of [pool(100, 60), pool(10, 40), pool(10, 60).map(b => ({ ...b, state: { level: '3' } })), pool(10, 60).slice(0, 1), pool(10, 60).map(b => ({ ...b, small: true })), pool(10, 60).map(b => ({ ...b, remembered: true }))])
-		assert.notEqual(with_(blocks), null);
+		assert.equal(with_(blocks).atPool, undefined);
 	// A landmark does not say whether its lava flows.
-	assert.notEqual(portalErrand(build(), { ...sample(), landmarks: [{ blockId: 'minecraft:lava', x: 30, y: 62, z: 0 }] }, ON), null);
+	assert.equal(portalErrand(build(), { ...sample(), landmarks: [{ blockId: 'minecraft:lava', x: 30, y: 62, z: 0 }] }, ON).atPool, undefined);
 });
 
 test('any other build order is left as it was given', () => {
@@ -119,33 +125,45 @@ test('any other build order is left as it was given', () => {
 
 test('the errand walks to lava seen far off, builds there, and hands back a miss, a failed walk or a danger', async () => {
 	const tool = portalErrand(build(), sample(), ON);
-	const run = async ({ found, walk = { state: 'SUCCEEDED' }, reaches = true, dangerAfter = Infinity, blocks = [], built = 'PORTAL_LIT' }) => {
-		const calls = [], missed = []; let at = { x: 0, y: 64, z: 0 };
-		const result = await runErrand(tool, { find: async () => { calls.push('find'); return found; }, observe: async () => ({ position: at, blocks }), missPlace: (place, why) => missed.push([place.x, why]), interrupted: () => calls.length >= dangerAfter,
-			act: async (type, args) => { calls.push(type); if (type === 'travel_to') { if (reaches) at = { x: args.x - 4, y: args.y, z: args.z }; return walk; } return { state: built === 'PORTAL_LIT' ? 'SUCCEEDED' : 'FAILED', reasonCode: built, message: built }; } });
-		return { result, calls, missed };
+	const run = async ({ found, atPool, walk = { state: 'SUCCEEDED' }, reaches = true, dangerAfter = Infinity, blocks = [], built = 'PORTAL_LIT', message = built, pools = new LeftPools(() => 0) }) => {
+		const calls = []; let at = { x: 0, y: 64, z: 0 };
+		const result = await runErrand({ ...tool, ...(atPool ? { atPool } : {}) }, { find: async () => { calls.push('find'); return found; }, observe: async () => ({ world: { dimension: 'minecraft:overworld' }, position: at, blocks }), pools, interrupted: () => calls.length >= dangerAfter,
+			act: async (type, args) => { calls.push(type); if (type === 'travel_to') { if (reaches) at = { x: args.x - 4, y: args.y, z: args.z }; return walk; } return { state: built === 'PORTAL_LIT' ? 'SUCCEEDED' : 'FAILED', reasonCode: built, message }; } });
+		return { result, calls, missed: pools.left('minecraft:overworld').map(row => row.x) };
 	};
 	const seen = (x, y) => ({ state: 'SUCCEEDED', reasonCode: 'FIND_SEEN', find: { seen: { x, y, z: 0 } } });
 	let r = await run({ found: seen(20, 60), blocks: pool(20, 60) });
 	assert.equal(r.result.reasonCode, 'PORTAL_LIT'); assert.deepEqual(r.calls, ['find', 'build']);
 	// Lava in reach that shows no pool from here is walked to; if there is no site beside it either, the next search leaves it out.
 	r = await run({ found: seen(20, 60), built: 'BUILD_NO_SITE' });
-	assert.deepEqual(r.calls, ['find', 'travel_to', 'build']); assert.deepEqual(r.missed, [[20, 'unreachable']]);
-	r = await run({ found: seen(20, 60), blocks: pool(20, 60), built: 'BUILD_NO_SITE' }); assert.deepEqual(r.missed, []);
+	assert.deepEqual(r.calls, ['find', 'travel_to', 'build']); assert.deepEqual(r.missed, [20]);
+	// A pool with no site beside it is left out too, whether the search found it or it was in view from the start.
+	r = await run({ found: seen(20, 60), blocks: pool(20, 60), built: 'BUILD_NO_SITE' }); assert.deepEqual(r.missed, [20, 21, 22, 23]);
+	r = await run({ atPool: true, blocks: pool(20, 60), built: 'BUILD_NO_SITE' });
+	assert.deepEqual(r.calls, ['build']); assert.deepEqual(r.missed, [20, 21, 22, 23]); assert.match(r.result.message, /looks for other lava/);
+	r = await run({ atPool: true, blocks: pool(20, 60) }); assert.equal(r.result.reasonCode, 'PORTAL_LIT'); assert.deepEqual(r.missed, []);
+	// Only the lake the build was at: a second pool in reach keeps its turn.
+	r = await run({ atPool: true, blocks: [...pool(5, 60), ...pool(35, 60)], built: 'BUILD_NO_SITE' }); assert.deepEqual(r.missed, [5, 6, 7, 8]);
+	// Other trouble at a pool, or a frame partly cast there, puts it out at the second time only; short of blocks never does.
+	for (const [built, message] of [['BUILD_BLOCKED'], ['NO_STAND_SPOT', 'cast 4 of 10 frame cells'], ['BUILD_SHORT', 'Short of material: no lava source in reach after 0 of 10 cells']]) {
+		const pools = new LeftPools(() => 0), again = () => run({ atPool: true, blocks: pool(20, 60), built, message, pools });
+		assert.deepEqual((await again()).missed, []); assert.deepEqual((await again()).missed, [20, 21, 22, 23]);
+	}
+	r = await run({ atPool: true, blocks: pool(20, 60), built: 'BUILD_SHORT', message: 'Short of material: 13 plain blocks needed, 5 carried' }); assert.deepEqual(r.missed, []);
 	// Lava in reach still gets its build when the walk stops; a mob or the clock says nothing about the lava.
-	for (const [reasonCode, missed] of [['TIMED_OUT', []], ['HOSTILE_NEAR', []], ['NO_ROUTE', [[20, 'unreachable']]]]) {
+	for (const [reasonCode, missed] of [['TIMED_OUT', []], ['HOSTILE_NEAR', []], ['NO_ROUTE', [20]]]) {
 		r = await run({ found: seen(20, 60), walk: { state: 'FAILED', reasonCode }, reaches: false, built: 'BUILD_NO_SITE' });
 		assert.deepEqual(r.calls, ['find', 'travel_to', 'build']); assert.deepEqual(r.missed, missed);
 	}
 	// One lake far off with no way to it is left out whole.
 	r = await run({ found: seen(100, 60), walk: { state: 'FAILED', reasonCode: 'NO_ROUTE' }, reaches: false, blocks: [104, 112, 140].map(x => ({ blockId: 'minecraft:lava', x, y: 60, z: 0 })) });
-	assert.deepEqual(r.missed.map(row => row[0]), [100, 104, 112]);
+	assert.deepEqual(r.missed, [100, 104, 112]);
 	r = await run({ found: seen(100, 60), walk: { state: 'FAILED', reasonCode: 'OUT_OF_BLOCKS' }, reaches: false });
 	assert.match(r.result.message, /Get spare blocks first/); assert.deepEqual(r.missed, []);
 	r = await run({ found: seen(100, 60) });
 	assert.equal(r.result.reasonCode, 'PORTAL_LIT'); assert.deepEqual(r.calls, ['find', 'travel_to', 'build']);
 	r = await run({ found: seen(20, 30), walk: { state: 'FAILED', reasonCode: 'NO_PATH' }, reaches: false });
-	assert.equal(r.result.reasonCode, 'NO_PATH'); assert.match(r.result.message, /Lava seen at 20,30,0, but the walk/); assert.deepEqual(r.calls, ['find', 'travel_to']); assert.deepEqual(r.missed, [[20, 'unreachable']]);
+	assert.equal(r.result.reasonCode, 'NO_PATH'); assert.match(r.result.message, /Lava seen at 20,30,0, but the walk/); assert.deepEqual(r.calls, ['find', 'travel_to']); assert.deepEqual(r.missed, [20]);
 	r = await run({ found: seen(100, 60), walk: { state: 'FAILED', reasonCode: 'TIMED_OUT' }, reaches: false });
 	assert.deepEqual(r.calls, ['find', 'travel_to']); assert.deepEqual(r.missed, []);
 	const missed = { state: 'FAILED', reasonCode: 'FIND_NOT_FOUND' };
@@ -155,6 +173,19 @@ test('the errand walks to lava seen far off, builds there, and hands back a miss
 	// An ordinary find is untouched, and the three parts fit one turn's 15 minutes.
 	assert.equal(await runErrand({ kind: 'find', arguments: {} }, { find: async () => missed }), missed);
 	assert.ok(420_000 + 90_000 + 300_000 < 840_000);
+});
+
+test('lava left out comes back after a while, and only in its own dimension', () => {
+	let now = 0;
+	const pools = new LeftPools(() => now), lava = { x: 1, y: 2, z: 3 };
+	assert.equal(pools.failed('minecraft:overworld', lava, [lava], true), true);
+	assert.deepEqual(pools.left('minecraft:overworld'), [{ ...lava, dimension: 'minecraft:overworld', blockId: 'minecraft:lava', why: 'unreachable' }]);
+	assert.deepEqual(pools.left('minecraft:the_nether'), []);
+	// A large lake in small bites: every bite stays out until its time is up.
+	for (let i = 0; i < 5; i++) pools.failed('minecraft:overworld', { x: 100 * i, y: 0, z: 0 }, Array.from({ length: 31 }, (_, k) => ({ x: 100 * i + k, y: 0, z: 0 })), true);
+	assert.equal(pools.left('minecraft:overworld').length, 156);
+	now = 900_000;
+	assert.deepEqual(pools.left('minecraft:overworld'), []);
 });
 
 test('with a ready bag an item order adds no iron trip', () => {

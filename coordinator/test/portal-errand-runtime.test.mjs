@@ -11,11 +11,12 @@ const before = { ready: true, observedAtEpochMs: 1000, world: { worldId: 'w', di
 const POOL = [0, 1, 2, 3].flatMap(x => [0, 1, 2].map(z => ({ blockId: 'minecraft:lava', x: 6 + x, y: -41, z: 4 + z, state: { level: '0' }, visible: true, distance: 8 })));
 
 // The production runtime with only the body's replies made up: the first leg of the search brings the pool into view.
-async function order(tool, environment, far = 0) {
+// atPool: the pool is in view from the start and no build finds a site there; the order is given twice.
+async function order(tool, environment, far = 0, atPool = false) {
 	const keep = process.env.MINEAGEN_PORTAL_BAG_READY;
 	if (environment === undefined) delete process.env.MINEAGEN_PORTAL_BAG_READY; else process.env.MINEAGEN_PORTAL_BAG_READY = environment;
 	const record = { agentId: 'errand', goalRevision: 1, provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low' };
-	let sequence = 0, seen = false;
+	let sequence = 0, seen = atPool;
 	const sent = [];
 	const sample = () => ({ ...structuredClone(before), observedAtEpochMs: 1000 + sequence, blocks: seen ? POOL.map(b => ({ ...b, x: b.x + far, distance: b.distance + far })) : [] });
 	const runtime = new NativeToolRuntime({
@@ -27,8 +28,8 @@ async function order(tool, environment, far = 0) {
 			queueMicrotask(() => {
 				const built = p.actionType === 'build';
 				if (p.actionType !== 'control') seen = true;
-				runtime.onActionResult(record, { actionId: p.actionId, goalRevision: 1, state: 'SUCCEEDED', reasonCode: built ? 'PORTAL_LIT' : p.actionType === 'control' ? 'CONTROL_SEGMENT_COMPLETED' : 'DIG_GOAL_REACHED',
-					message: built ? 'nether_portal lit' : 'done', executionStarted: true, physicalAttempted: true });
+				runtime.onActionResult(record, { actionId: p.actionId, goalRevision: 1, state: built && atPool ? 'FAILED' : 'SUCCEEDED', reasonCode: built ? atPool ? 'BUILD_NO_SITE' : 'PORTAL_LIT' : p.actionType === 'control' ? 'CONTROL_SEGMENT_COMPLETED' : 'DIG_GOAL_REACHED',
+					message: built ? atPool ? 'no site' : 'nether_portal lit' : 'done', executionStarted: true, physicalAttempted: true });
 			});
 		} },
 	});
@@ -38,7 +39,11 @@ async function order(tool, environment, far = 0) {
 		const result = await runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 't', callId: 'c', tool }, record);
 		for (let i = 0; i < 200 && !sent.some(row => row.actionType === 'build'); i++) await new Promise(resolve => setTimeout(resolve, 10));
 		await new Promise(resolve => setTimeout(resolve, 50));
-		return { result, sent };
+		if (!atPool) return { result, sent };
+		const first = sent.splice(0);
+		void runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: 't', callId: 'c2', tool }, record).catch(() => {});
+		for (let i = 0; i < 300 && sent.length === 0; i++) await new Promise(resolve => setTimeout(resolve, 10));
+		return { result, sent: first, second: sent.map(row => row.actionType) };
 	} finally {
 		await runtime.dispose(record.agentId, 'test_complete'); clearInterval(alive);
 		if (keep === undefined) delete process.env.MINEAGEN_PORTAL_BAG_READY; else process.env.MINEAGEN_PORTAL_BAG_READY = keep;
@@ -67,4 +72,11 @@ test('lava seen 100 blocks off is walked to before the build', async () => {
 test('off, the build order goes to the body as before', async () => {
 	const { sent } = await order(step(), undefined);
 	assert.deepEqual(sent.map(row => row.actionType), ['build']);
+});
+
+test('a pool with no room for a portal is built at once, then the next order looks for other lava', async () => {
+	const { result, sent, second } = await order(step(), 'on', 0, true);
+	assert.equal(result.reasonCode, 'BUILD_NO_SITE');
+	assert.deepEqual(sent.map(row => row.actionType), ['build']);
+	assert.ok(second.length > 0 && second[0] !== 'build', second.join());
 });
