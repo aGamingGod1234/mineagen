@@ -16,6 +16,7 @@ import { localSpawner, rememberFortress, stepCheck } from './fortress-focus.mjs'
 import { fortressSearchOption } from './nether-regions.mjs';
 import { NETHER_OPTIONS_BYTES, SOURCE_BLOCKS, bedSpawnOption, descentRespawnFact, framesInView, knownLine, needOptions, needResources, netherReadiness, netherRouteOption, pearlHuntLine, pearlOptions, pearlSourceInView, pearlTarget, pearlsWanted, pickaxeTier, portalAtHand, progressionGoal, rememberedFrames, routeGoal, textResources } from './need-sources.mjs';
 import { VILLAGE_POI, headingOf, sightingKind } from './search-coverage.mjs';
+import { CROSSING_ITEMS } from './portal-readiness.mjs';
 import { FOOD_FLOOR_DESCENT, blazeSpawnerDistance, foodStockHandback, portalDeathMark, portalSearchStock, routeLine, skillFitsLine, woodStockHandback } from './skill-fits.mjs';
 import { KIT_ITEMS } from './end-readiness.mjs';
 import { beatsTheGame } from './goal-spec-translator.mjs';
@@ -294,13 +295,13 @@ export class LiveTaskViews {
    ...([at?.x, at?.z].every(Number.isFinite) ? { x: at.x, z: at.z, dimension: o.world?.dimension ?? null } : {}) };
   return true;
  }
- /** An obtain of an End kit item that came back failed (not a danger stop) releases that fix on the route line this life. */
+ /** An obtain of an End kit or portal kit item that came back failed (not a danger stop) releases that fix on the route line this life. */
  #noteKitHandback(record, tool, result) {
   if (!beatsTheGame(record.currentGoalSpec) || tool?.kind !== 'obtain' || !['FAILED', 'TIMED_OUT'].includes(result?.state) || result.reasonCode === 'OBSERVATION_UNAVAILABLE'
    || /DANGER|HEALTH|CANCEL|INTERRUPT/.test(result.reasonCode ?? '')) return;
   const raw = typeof result.item === 'string' ? result.item : tool.arguments?.item;
   const item = `minecraft:${String(raw ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_').replace(/^minecraft:/, '')}`;
-  if (!KIT_ITEMS.test(item)) return;
+  if (!KIT_ITEMS.test(item) && !CROSSING_ITEMS.test(item)) return;
   const state = this.#state(record);
   if (!state.worldId) return;
   state.kitHandbacks = [...(state.kitHandbacks ?? []).filter(row => row.item !== item), { item, worldId: state.worldId, deaths: state.deaths }];

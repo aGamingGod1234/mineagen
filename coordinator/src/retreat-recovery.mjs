@@ -1,5 +1,6 @@
 import { bodyDanger, carriedFoodToEat, naturalRegeneration, REGEN_RESUME_HEALTH } from './fork-rule.mjs';
 import { ENGAGE_CLOSE, threatRows } from './search-danger.mjs';
+import { getSwitch } from './switches.mjs';
 
 // Give one sprint and a meal time to finish. A chaser still there after this needs a new decision.
 // Require a recent sample before refusing an order, even when the last sighting was dangerous.
@@ -8,6 +9,9 @@ const FRESH_MS = 2_000;
 // A mob that steps out of range or blinks behind cover is still the same chase until it stays away this long.
 const CLEAR_MS = 10_000;
 const SHOOTERS = /^minecraft:(skeleton|stray|bogged|parched|blaze|pillager|drowned)$/;
+
+/** retreat.finishFirst: off starts no hold and leaves the retreat and meal lines of a hurt body as they were. */
+export const finishFirst = () => getSwitch('retreat.finishFirst').value;
 
 function liveRetreatSample(o) {
 	return o?.ready === true && Number.isFinite(o.player?.health) && o.player.health > 0 && !o.player.dead
@@ -31,7 +35,7 @@ function underPressure(o) {
 }
 
 export function urgentRetreat(o, floor = REGEN_RESUME_HEALTH) {
-	return liveRetreatSample(o) && (sprinting(o) || o.player.health < floor && pursuers(o).length > 0);
+	return finishFirst() && liveRetreatSample(o) && (sprinting(o) || o.player.health < floor && pursuers(o).length > 0);
 }
 
 /** Whether waiting pays: the body eats what it carries, or its health regenerates on its own. */
@@ -47,6 +51,8 @@ function startsRetreat(o, floor) {
 // One episode has one deadline. It ends when no pursuer has shown for CLEAR_MS or the body has recovered; a mob that
 // flickers in and out of view before that cannot start another. With a pursuer still there, recovered means the deadline
 // has passed and health is a full heart above the line, so one point gained and lost again is not a new chase.
+// It holds orders back only while the body can heal: with nothing to eat and no regeneration, waiting gains nothing and
+// striking back may be the way out.
 export function sampleRetreat(previous, o, goalRevision, now, retreatHealth) {
 	if (previous?.goalRevision !== goalRevision) previous = null;
 	if (!liveRetreatSample(o)) return previous;
@@ -58,7 +64,7 @@ export function sampleRetreat(previous, o, goalRevision, now, retreatHealth) {
 	if (previous && now >= previous.until && !sprinting(o) && o.player.health >= Math.min(floor + 2, 20)) return null;
 	if (!pressured && (!previous || o.player.health >= floor || now - previous.pressedAt >= CLEAR_MS)) return null;
 	return { goalRevision, dimension, worldId, at: now, until: previous?.until ?? now + RECOVERY_MS,
-		pressedAt: pressured ? now : previous.pressedAt, pressured, holds: pressured || canHeal(o), floor };
+		pressedAt: pressured ? now : previous.pressedAt, pressured, holds: canHeal(o), floor };
 }
 
 // Threat bearings are relative to the view. Only a walk straight back into a known pursuer

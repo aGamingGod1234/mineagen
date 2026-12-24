@@ -993,8 +993,11 @@ public final class ServerTravelController implements ServerController {
 		return !pillar.possible() || !haveBlocks || !mayPlace;
 	}
 
+	/** travel.directPillar: off sends a goal overhead through the ordinary horizontal build directions. */
+	static boolean DIRECT_PILLAR = dev.agaminggod.mineagen.server.Switches.get("travel.directPillar");
+
 	private boolean directAscent(ServerPlayer player) {
-		return !routeLeg && directlyAbove(feet(player), player.getY(), targetX, targetY, targetZ, heightTolerance());
+		return DIRECT_PILLAR && !routeLeg && directlyAbove(feet(player), player.getY(), targetX, targetY, targetZ, heightTolerance());
 	}
 
 	private TickResult plan(ServerPlayer player, long nowEpochMs) {
@@ -1417,7 +1420,7 @@ public final class ServerTravelController implements ServerController {
 				centred = true;
 				moveTicks = 0;
 			} else if (moveTicks > 40) {
-				if (plan.direction() == Direction.UP) return fail(player, "BUILD_FAILED", "Cannot centre on the pillar at " + cell(moveFeet));
+				if (plan.direction() == Direction.UP) return moveFailed(player, "Cannot centre on the pillar at " + cell(moveFeet));
 				centred = true;
 				moveTicks = 0;
 			} else {
@@ -1812,7 +1815,7 @@ public final class ServerTravelController implements ServerController {
 	/** Look straight down, jump, and place under the feet at the top of the jump. */
 	private TickResult pillarTick(ServerPlayer player, long nowEpochMs) {
 		if (move.direction() == Direction.UP && moveTicks > 60)
-			return fail(player, "BUILD_FAILED", "Could not pillar up at " + cell(moveFeet));
+			return moveFailed(player, "Could not pillar up at " + cell(moveFeet));
 		GridPosition current = feet(player);
 		if (moveStage == 0) {
 			int slot = TravelBuilder.blockSlot(player);

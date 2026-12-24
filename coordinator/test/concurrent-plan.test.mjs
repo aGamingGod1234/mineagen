@@ -446,7 +446,8 @@ for (const api of ['do_step', 'startAction', 'act']) {
 			if (scenario === 'lost sight') sample(5, [], 8);
 			const result = await (pending ?? runtime.execute(next, record));
 			assert.equal(beforePush, 1, 'a sighting alone cannot release the mine');
-			const allowed = scenario.endsWith('visible');
+			// The step names the dig it follows: a hit on the way does not undo that choice.
+			const allowed = scenario.endsWith('visible') || scenario === 'hurt';
 			assert.equal(result.state, allowed ? (api === 'act' ? 'SUCCEEDED' : 'RUNNING') : 'NOT_STARTED');
 			assert.deepEqual(sent, allowed ? ['dig_to', 'mine_vein'] : ['dig_to']);
 		});
@@ -497,9 +498,9 @@ test('a mine suggestion belongs to the originally sighted block, walk and unspen
 		if (original !== ore.blockId) assert.equal(suggested, null);
 		else {
 			assert.equal(suggested.verb, 'mine');
-			assert.ok(plans.claim(call(suggested, 'b')));
+			assert.equal(plans.claim(call(suggested, 'b'), 'walk').after, 'walk');
 			assert.equal(plans.suggestedStep(agentId, 'walk'), null);
-			assert.equal(plans.claim(call(suggested, 'c')), false);
+			assert.match(plans.claim(call(suggested, 'c'), 'walk').refused, /already waits/);
 		}
 	}
 });
@@ -585,3 +586,54 @@ for (const mode of ['mineOnArrival', 'suggested', 'ordinary open turn', 'danger'
 		assert.deepEqual(sent.map(row => row.actionType), ['travel_to']);
 	});
 }
+
+test('once the body is free again a further step in the same turn is an ordinary order', async t => {
+	const { runtime, next, end, sent, record } = await harness(t);
+	const pending = next();
+	end();
+	const second = await pending;
+	assert.equal(second.state, 'RUNNING');
+	runtime.onActionResult(record, { actionId: second.actionId, goalRevision, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+	runtime.updateObservation(record, observation, { eventSequence: 6 });
+	assert.equal((await runtime.execute(call({ ...walk, target: { x: 40, z: 300 } }, 'c'), record)).state, 'RUNNING');
+	assert.deepEqual(sent.map(x => x.payload.actionType), ['dig_to', 'travel_to', 'travel_to']);
+});
+
+test('a follow-up written for a step that failed is told once, and the next order runs', async t => {
+	const { runtime, next, end, sent, record } = await harness(t);
+	end('FAILED');
+	const late = await next();
+	assert.equal(late.reasonCode, 'PLAN_SLOT_CLOSED');
+	assert.match(late.message, /Not started: the step before it ended PATH_BLOCKED/);
+	assert.equal((await runtime.execute(call(walk, 'c'), record)).state, 'RUNNING');
+	assert.deepEqual(sent.map(x => x.payload.actionType), ['dig_to', 'travel_to']);
+});
+
+for (const spent of [false, true]) test(`a fight is never held back after a ${spent ? 'finished chain' : 'failed step'} in the same turn`, async t => {
+	const { runtime, next, end, sent, record } = await harness(t);
+	const pending = spent ? next() : null;
+	end(spent ? 'SUCCEEDED' : 'FAILED');
+	if (spent) runtime.onActionResult(record, { actionId: (await pending).actionId, goalRevision, state: 'FAILED', reasonCode: 'NO_ROUTE' });
+	const zombie = { stableId: 'z', type: 'minecraft:zombie', x: 3, y: 64, z: 0, distance: 3, targeting: true, alive: true };
+	runtime.updateObservation(record, { ...observation, entities: [zombie] }, { eventSequence: 8 });
+	const fight = call({ verb: 'fight_until', target: { mob: 'minecraft:zombie', untilItem: 'minecraft:rotten_flesh', untilCount: 1 }, why: 'It is on me.' }, 'f');
+	const answer = await runtime.execute(fight, record);
+	assert.notEqual(answer.reasonCode, 'PLAN_SLOT_CLOSED', JSON.stringify(answer));
+	assert.equal(sent.at(-1).payload.actionType, 'fight_until');
+});
+
+for (const mode of ['keepGoing', 'reflexes', 'half a heart lost']) test(`an explicit after still chains with ${mode}`, async t => {
+	const { sent, record, runtime } = queueHarness(t);
+	const sample = (seq, health = 20) => runtime.updateObservation(record, { ...observation, player: { ...observation.player, health } }, { eventSequence: seq });
+	sample(1);
+	const first = await runtime.execute(call(dig, 'dig'), record);
+	const step = mode === 'keepGoing' ? { verb: 'travel_to', target: { yaw: 90, distance: 40 }, why: 'Head west.', keepGoing: true, after: first.actionId } : { ...walk, after: first.actionId };
+	const request = call(step, 'next', 'turn-2');
+	if (mode === 'reflexes') request.tool = normalizeMinecraftToolCall('do_step', { ...step, reflexes: [{ id: 'default-arrow', remove: true }] });
+	const pending = runtime.execute(request, record);
+	if (mode === 'half a heart lost') sample(2, 19);
+	runtime.onActionResult(record, { goalRevision, actionId: first.actionId, actionType: 'dig_to', eventSequence: 3, state: 'SUCCEEDED', reasonCode: 'DIG_GOAL_REACHED' });
+	sample(4, mode === 'half a heart lost' ? 19 : 20);
+	assert.equal((await pending).state, 'RUNNING');
+	assert.deepEqual(sent, ['dig_to', 'travel_to']);
+});

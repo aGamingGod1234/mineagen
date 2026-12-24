@@ -169,6 +169,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'route.forestPearls', env: 'MINEAGEN_ROUTE_FOREST_PEARLS', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
 		reason: 'In the Nether, standing in a warped forest with pearls short, the route line names the enderman hunt there before the fortress.',
 		readers: ['coordinator/src/skill-fits.mjs routeLine (per call, process.env)'] }),
+	// coordinator/src/fortress-focus.mjs focusOn: per call.
+	entry({ name: 'fortress.focus', env: 'MINEAGEN_FORTRESS_FOCUS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'With a fortress seen nearby and blaze rods still short, the search for its spawner leads the plan and the route for two minutes, through a retreat or a rest, and advice to fight waits while the body is in danger. Off leads as before.',
+		readers: ['coordinator/src/fortress-focus.mjs focusOn (per call)'] }),
 	// coordinator/src/obtain-runner.mjs FILL_EDGE: read once at module load.
 	entry({ name: 'obtain.fillEdge', env: 'MINEAGEN_OBTAIN_FILL_EDGE', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
 		reason: 'A walk to water that ends at an edge over water 3-8 blocks below digs down beside the drop and fills there (room kit-gate-6); off is the A/B off arm.',
@@ -228,6 +232,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.unarmouredFloor', env: 'MINEAGEN_UNARMOURED_FLOOR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A fight with under 6 armour keeps the steady retreat (7) and cover (6) floors instead of the fight 4; in 8 fresh games on main 069e471, 40 of 42 deaths had no armour on. off is the A/B off arm.',
 		readers: ['coordinator/src/reflexes.mjs materializeDefault (per call)'] }),
+	// coordinator/src/retreat-recovery.mjs finishFirst: per call.
+	entry({ name: 'retreat.finishFirst', env: 'MINEAGEN_RETREAT_FINISH', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'A body chased at low health that can still heal finishes its escape or meal first: for up to 8 s a new fight, a rod hunt or a walk straight into the chaser is refused, and it uses the careful retreat and meal lines at once. Off is as before.',
+		readers: ['coordinator/src/retreat-recovery.mjs finishFirst (per call)'] }),
 	// coordinator/src/night-cover.mjs nightMoveStop(..., { environment }): per call.
 	entry({ name: 'night.cover', env: 'MINEAGEN_NIGHT_COVER', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Keeps an unarmoured bot under cover on its first night; off restores the old climb-out for room A/Bs (#117).',
@@ -395,6 +403,22 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.throwRoom', env: 'MINEAGEN_THROW_ROOM', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'In a melee fight a run from melee, or a walk back, stops with 4 cells of floor ahead of a lethal edge (a hit\'s measured 2.7-block throw, rounded up, and one) instead of running to a dead end; the step in off an edge keeps the 1.4-block melee shove. Traced Nether fight rooms: all 15 falls into lava came within 1.5 s of a hit, 11 after a run to the walkway\'s end. off is the A/B off arm.',
 		readers: ['ReflexActions.java Defend.throwRoom (class load)'] }),
+	// ServerActionExecutor.java LANDING_CHECK: static, class load.
+	entry({ name: 'dig.landingCheck', env: 'MINEAGEN_DIG_LANDING_CHECK', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'Breaking the only block under the feet needs a landing that is seen and survivable, in every dimension; off asks only where water evaporates, as main did before.',
+		readers: ['ServerActionExecutor.java LANDING_CHECK (class load)'] }),
+	// ReflexActions.java RETREAT_SHIELD: static, class load.
+	entry({ name: 'reflex.retreatShield', env: 'MINEAGEN_RETREAT_SHIELD', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'The low-health retreat opens behind a held shield while an archer can hit it, then runs; off turns and runs at once, as main did before.',
+		readers: ['ReflexActions.java RETREAT_SHIELD (class load)'] }),
+	// ServerTravelController.java DIRECT_PILLAR: static, class load.
+	entry({ name: 'travel.directPillar', env: 'MINEAGEN_TRAVEL_DIRECT_PILLAR', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'A travel_to goal straight overhead pillars or digs a staircase up on the spot; off picks a horizontal build direction first, as main did before.',
+		readers: ['ServerTravelController.java DIRECT_PILLAR (class load)'] }),
+	// ServerItemPickupController.java ROD_STEP: static, class load.
+	entry({ name: 'pickup.rodStep', env: 'MINEAGEN_ROD_STEP', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'pick_up_item takes one seen, safe block step down to a landed blaze rod; off never leaves the deck level for a rod, as main did before.',
+		readers: ['ServerItemPickupController.java ROD_STEP (class load)'] }),
 	// Watcher.java enabled(): per call.
 	entry({ name: 'watch', property: 'mineagen.watch', side: 'server', default: false, parser: flag({ token: 'true', means: 'on', trim: true, anyCase: true }), status: 'diagnostic',
 		reason: 'Writes the arena-watch progress and danger logs the quality reports read; off on players\' servers because it scans the world every few ticks.',
@@ -541,7 +565,7 @@ export const SWITCHES = Object.freeze([
 	// coordinator/src/native-tool-runtime.mjs #olderOrder(): per body order.
 	entry({ name: 'orders.concurrentPlan', env: 'MINEAGEN_CONCURRENT_PLAN', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Use the current turn during a long step to prepare one conditional successor and reduce time standing still.',
-		readers: ['coordinator/src/native-tool-runtime.mjs #executeStep'],
+		readers: ['coordinator/src/native-tool-runtime.mjs #executeAfterSuccess and #executeAction (per order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'In paired games reduce median idle time after long steps without more deaths or duplicate starts.' } }),
 	entry({ name: 'orders.newerTakesOver', env: 'MINEAGEN_ORDERS_NEWER_TAKES_OVER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.',
