@@ -988,6 +988,11 @@ public final class ServerTravelController implements ServerController {
 		return digsUp(y, targetY, heightTolerance) && Math.hypot(targetX - feet.x() - 0.5D, targetZ - feet.z() - 0.5D) <= 1.0D;
 	}
 
+	/** A roof, a torch or soul sand at the feet, lava beside the column, or an empty bag: none of them stops a staircase. */
+	static boolean stairsInstead(TravelBuilder.Plan pillar, boolean haveBlocks, boolean mayPlace) {
+		return !pillar.possible() || !haveBlocks || !mayPlace;
+	}
+
 	private boolean directAscent(ServerPlayer player) {
 		return !routeLeg && directlyAbove(feet(player), player.getY(), targetX, targetY, targetZ, heightTolerance());
 	}
@@ -1266,12 +1271,13 @@ public final class ServerTravelController implements ServerController {
 		if (ascent) {
 			glanced = false;
 			best = TravelBuilder.directPillar(world, states(world), feet);
-			// Under a mineable roof the ordinary guarded staircase still owns excavation. Never drill straight up.
-			if ("ceiling".equals(best.refusalCode()) && descent != null && digs < MAX_DIGS && !surfacedHere(player))
+			boolean mayPlace = mayModify.test(player, new BlockPos(feet.x(), feet.y(), feet.z()));
+			// Where no pillar can stand, the guarded staircase still digs up, as it does for every other trip. Never drill straight up.
+			if (stairsInstead(best, haveBlocks, mayPlace) && descent != null && digs < MAX_DIGS && !surfacedHere(player))
 				return startDig(player, nowEpochMs);
 			if (!best.possible()) return fail(player, "NO_ROUTE", "Cannot pillar up: " + best.refusal());
 			if (!haveBlocks) return fail(player, "OUT_OF_BLOCKS", "No plain block to pillar up at " + cell(feet));
-			if (!mayModify.test(player, new BlockPos(feet.x(), feet.y(), feet.z())))
+			if (!mayPlace)
 				return fail(player, "NO_ROUTE", "Cannot build a pillar in the protected cell at " + cell(feet));
 		}
 		if (shaft) {

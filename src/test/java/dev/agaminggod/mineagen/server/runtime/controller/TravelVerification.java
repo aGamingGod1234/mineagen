@@ -81,6 +81,10 @@ public final class TravelVerification {
 		check(TravelBuilder.directPillar(flat, states::get, feet).possible(), "replaceable cover permits the jump");
 		states.put(feet, Blocks.TORCH.defaultBlockState());
 		check(!TravelBuilder.directPillar(flat, states::get, feet).possible(), "a torch is not replaced or broken");
+		check(ServerTravelController.stairsInstead(TravelBuilder.directPillar(flat, states::get, feet), true, true),
+				"a torch at the feet sends the trip to the staircase, not to a failure");
+		check(!ServerTravelController.stairsInstead(up, true, true) && ServerTravelController.stairsInstead(up, false, true)
+				&& ServerTravelController.stairsInstead(up, true, false), "a clear column is pillared; no blocks or a protected cell means stairs");
 		states.put(feet, Blocks.AIR.defaultBlockState());
 		states.remove(feet.above(2));
 		check(!TravelBuilder.directPillar(flat, states::get, feet).possible(), "unseen jump space refuses");
