@@ -93,7 +93,7 @@ export async function runAnvil({ item, anvil = {}, timeoutMs = ANVIL_DEFAULT_TIM
 		}
 		const has = held.get(material) ?? 0;
 		if (has === 0 || has < need && anvil.count === undefined && anvil.with !== undefined) return { why: ['NO_MATERIAL', `${facts}. A full repair takes ${takes(need, say(material))}; held: ${has} ${say(material)}.${has > 0 ? ` count:${has} repairs with only those.` : ''} Nothing was spent.`] };
-		return { row, mender: { itemId: material, pieces: Math.min(need, has, anvil.count ?? need), from: bag.filter((one) => one.itemId === material) }, need };
+		return { row, renames, mender: { itemId: material, pieces: Math.min(need, has, anvil.count ?? need), from: bag.filter((one) => one.itemId === material) }, need };
 	};
 	/** What the work costs beyond what the screen says: a floor of the price, for before the walk. */
 	const floor = (plan) => (plan.mender === undefined ? 1 : plan.need === undefined ? 2 : plan.mender.pieces) + (plan.renames ? 1 : 0);

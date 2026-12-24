@@ -147,6 +147,8 @@ test('short of levels or material it says the price first, before any walk, and 
 	for (const [over, anvil, code, want] of [
 		[{ level: 2 }, { with: 'iron_ingot', levels: 9 }, 'TOO_FEW_LEVELS', /at least 3 experience level\(s\) and 3 iron ingot; the bot has 2/],
 		[{}, { with: 'iron_ingot', levels: 2 }, 'OVER_PRICE', /at least 3 .*over the 2 allowed/],
+		[{}, { with: 'iron_ingot', name: 'Rocky', levels: 3 }, 'OVER_PRICE', /at least 4 .*over the 3 allowed/],
+		[{ level: 3 }, { with: 'iron_ingot', name: 'Rocky', levels: 9 }, 'TOO_FEW_LEVELS', /at least 4 .*the bot has 3/],
 		[{ n: 2 }, { with: 'iron_ingot', levels: 9 }, 'NO_MATERIAL', /180 of 250 worn\. A full repair takes 3 iron ingot and at least 3 .*held: 2 iron ingot\. count:2/],
 		[{ n: 0 }, {}, 'NO_MATERIAL', /takes 3 iron ingot and at least 3 experience level\(s\), or another iron_pickaxe and at least 2; none is held/],
 		[{ n: 0 }, { with: 'iron_pickaxe', levels: 9 }, 'NO_MATERIAL', /another iron_pickaxe/],
