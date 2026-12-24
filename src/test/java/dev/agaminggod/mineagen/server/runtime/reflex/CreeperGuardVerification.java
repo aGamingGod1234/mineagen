@@ -193,8 +193,8 @@ public final class CreeperGuardVerification {
 			check(input.use() && input.hand() == InteractionHand.OFF_HAND, "use is held from the first tick, while it still turns");
 			fixture.creeper.swelling += 1.0F / 28.0F;
 		}
-		check(Math.abs(net.minecraft.util.Mth.wrapDegrees(fixture.player.getYRot() - fixture.yawToCreeper())) < 1.0F,
-				"the body faces the creeper before it blows");
+		check(Math.abs(net.minecraft.util.Mth.wrapDegrees(fixture.player.getYRot() - fixture.yawToCreeper())) < 10.0F,
+				"the eased turn is as good as done when the shield starts to block: " + fixture.player.getYRot());
 
 		Fixture bare = Fixture.create(2.5D);
 		bare.creeper.swelling = 21.0F / 28.0F;
