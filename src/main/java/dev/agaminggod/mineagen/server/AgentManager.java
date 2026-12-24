@@ -731,7 +731,6 @@ public final class AgentManager {
 		if (record.state() != dev.agaminggod.mineagen.agent.AgentLifecycleState.DEAD) {
 			throw new AgentDomainException("AGENT_NOT_DEAD", "Only a dead agent can be respawned");
 		}
-		runtimeHooks.validateProfile(record.profile());
 		try {
 			AgentDeathSnapshot death = record.deathSnapshot().orElseThrow(
 					() -> new AgentDomainException("DEATH_SNAPSHOT_MISSING", "Dead agent has no persisted vanilla respawn facts")
@@ -969,6 +968,8 @@ public final class AgentManager {
 				pendingEntityRecoveries.remove(record.agentId());
 				// During a takeover the operator owns every respawn decision.
 				if (record.respawnPolicy() == dev.agaminggod.mineagen.agent.RespawnPolicy.RESPAWN_AUTOMATICALLY
+						// Nobody steers the body while the AI is away: it would die at its bed again and again.
+						&& runtimeHooks.aiConnected()
 						&& !AgentControlReservations.isReserved(server, record.agentId())
 						&& !pendingVerifiedRespawns.containsKey(record.agentId())
 						&& pendingPlayerSpawns.getOrDefault(record.agentId(), 0L) <= now) {

@@ -680,6 +680,11 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	}
 
 	@Override
+	public boolean aiConnected() {
+		return authenticated();
+	}
+
+	@Override
 	public void validateProfile(AgentProfile profile) {
 		if (!authenticated()) {
 			throw new AgentDomainException("COORDINATOR_DISCONNECTED", COORDINATOR_OFFLINE_MESSAGE);
