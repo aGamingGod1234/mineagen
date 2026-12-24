@@ -23,3 +23,9 @@ test('a killed AI side that starts again hears and acts', { timeout: 60_000 }, a
 	const row = await lineCase({ faults: [{ name: 'killed', byte: 6_000 }] });
 	assert.deepEqual([row.fired, wrong(row)], [['killed'], false], JSON.stringify(row));
 });
+
+test('after a game crash the bot comes back in the older save the game starts from', { timeout: 120_000 }, async () => {
+	const rows = await runLineCases({ cases: 8, seed: 31, parallel: 3, first: 'game crashed', waitMs: 20_000 });
+	assert.ok(rows.filter(({ fired }) => fired.includes('game crashed')).length >= 7, 'the crash really happens');
+	assert.deepEqual(rows.filter(wrong), []);
+});
