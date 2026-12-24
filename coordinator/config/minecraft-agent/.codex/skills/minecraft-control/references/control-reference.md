@@ -831,6 +831,18 @@ Ends: GUARDED (time up; counts what it beat), GUARD_OUTMATCHED (names the mob it
 {"tool":"do_step","arguments":{"verb":"guard","target":{"player":"Steve"},"why":"Steve is building and it is getting dark"}}
 ```
 
+### light_area
+
+Sets torches so that no ground stays dark enough for mobs to spawn on; run it as `do_step light` with `target` `{"at":[x,y,z],"radius":12}` for the ground round a place, or `{"way":[x,y,z]}` for a strip 10 blocks wide from you to there, when your do_step lists that verb. It walks over the ground, looks, and puts each torch where most of the dark goes away. Carry torches: about one for 100 blocks of ground, or for every 11 blocks of a way. It digs and builds nothing else.
+
+Fields: `x`,`y`,`z` (do_step: `at` or `way`), `radius` (1-24, do_step default 12; left out: the way), `timeoutMs` (do_step default 600000). A way is at most 128 blocks long.
+
+Ends: LIT, LIT_PARTLY (says what stays dark), LIGHT_NO_TORCHES (says how many it takes or what is left), LIGHT_NOTHING_DONE, LIGHT_TIMED_OUT, LIGHT_TOO_FAR, or the danger that stopped it. The same order goes on where it stopped.
+
+```json
+{"tool":"do_step","arguments":{"verb":"light","target":{"at":[10,64,-4],"radius":16},"why":"Steve wants no creepers at home"}}
+```
+
 ### escape
 
 Gets you out of danger the way a player would and hands back once safe; run it as `do_step escape` with `target` `{}` (it is not an `act` actionType). It stops the running step first, so no cancel is needed.
