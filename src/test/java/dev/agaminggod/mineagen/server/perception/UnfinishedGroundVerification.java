@@ -22,6 +22,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
 
@@ -174,7 +175,17 @@ public final class UnfinishedGroundVerification {
 		assertTrue(caveCut(unsafe, player), "a look round a cave stops at unfinished ground and knows it");
 		level.pendingFromChunkX = Integer.MAX_VALUE;
 		assertFalse(caveCut(unsafe, player), "and misses nothing once the ground is ready");
-		return 39;
+
+		// What a break order's hand reaches: the level throws if its ray is read across the border.
+		look(player, new Vec3(15.9D, 64.0D, 0.5D), -90.0F);
+		level.pendingFromChunkX = 1;
+		assertEquals(HitResult.Type.MISS, reached(player).getType(), "the hand reaches nothing across unfinished ground");
+		look(player, new Vec3(16.5D, 64.0D, 0.5D), -90.0F);
+		assertEquals(HitResult.Type.MISS, reached(player).getType(), "nor from inside it");
+		look(player, new Vec3(15.9D, 64.0D, 0.5D), -90.0F);
+		level.pendingFromChunkX = Integer.MAX_VALUE;
+		assertEquals(HitResult.Type.BLOCK, reached(player).getType(), "and reaches the block once the ground is ready");
+		return 42;
 	}
 
 	private static Object escape(String question, ServerLevel level, BlockPos at) throws ReflectiveOperationException {
@@ -182,6 +193,12 @@ public final class UnfinishedGroundVerification {
 				net.minecraft.world.level.Level.class, BlockPos.class);
 		method.setAccessible(true);
 		return method.invoke(null, level, at);
+	}
+
+	private static HitResult reached(ServerPlayer player) throws ReflectiveOperationException {
+		var ray = dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.class.getDeclaredMethod("breakRayTarget", ServerPlayer.class);
+		ray.setAccessible(true);
+		return (HitResult) ray.invoke(null, player);
 	}
 
 	private static boolean caveCut(sun.misc.Unsafe unsafe, ServerPlayer player) throws ReflectiveOperationException {
