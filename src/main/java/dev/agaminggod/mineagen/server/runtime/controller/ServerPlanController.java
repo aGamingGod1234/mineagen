@@ -449,8 +449,8 @@ public final class ServerPlanController implements ServerController {
 		// A door that opens onto earth is no door: the two cells before and behind it are dug free.
 		for (BuildPlan.Cell cell : plan.cells) {
 			if (cell.kind() == null || cell.kind().partner() != Direction.UP || cell.kind().look() == null) continue;
-			for (Direction side : List.of(cell.kind().look(), cell.kind().look().getOpposite())) for (int up = 0; up < 2; up++) {
-				BlockPos at = origin.offset(cell.offset()).relative(side).above(up);
+			for (Direction side : List.of(cell.kind().look(), cell.kind().look().getOpposite())) for (int rise = 0; rise < 2; rise++) {
+				BlockPos at = origin.offset(cell.offset()).relative(side).above(rise);
 				BlockState state = known(player, at);
 				if (cells.contains(at) || state == null || state.canBeReplaced() || !natural(state)) continue;
 				Work trim = new Work(at, null);
