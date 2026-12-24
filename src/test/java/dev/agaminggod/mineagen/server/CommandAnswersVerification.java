@@ -155,6 +155,11 @@ public final class CommandAnswersVerification {
 				CommandVoice.refusal("INVALID_TRANSITION", "Cannot start agent while it is DEAD", dead));
 		says("Rook 2 doesn't have a task right now.", CommandVoice.refusal("NO_CURRENT_GOAL", "Agent has no current goal to steer", working));
 		says("Rook 2 got that and is changing its plan.", CommandVoice.transition("steer", working, true, 0));
+		for (String operation : List.of("stop", "steer")) {
+			says("Rook is dead. Type /mineagen respawn Rook to bring it back.", CommandVoice.transition(operation, dead, true, 0));
+		}
+		says("Your agents can't think right now, because Minecraft is set not to start their AI.", CommandVoice.refusal("AUTOMATION_UNAVAILABLE",
+				"Automation is offline. Minecraft is set not to start the coordinator, and none is connected.", working));
 		says("Rook 2's list is full, with 16 tasks waiting. Let it finish one first.", CommandVoice.refusal("QUEUE_FULL", "Agent queue limit reached: 16", working));
 		says("Your world is full of agents already (8 is the most). Remove one to make room.", CommandVoice.refusal("AGENT_LIMIT_REACHED", "Agent limit reached: 8", null));
 		says("That's too long. Keep it to 64 characters.", CommandVoice.refusal("VALUE_TOO_LONG", "name must not exceed 64 characters", null));
