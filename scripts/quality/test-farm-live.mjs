@@ -189,6 +189,12 @@ try {
 			await push(row, done && row.world.gateShut);
 		});
 		await room('raised', async () => { await run(`fill ${at(-5, 0, -5)} ${at(5, 0, 5)} minecraft:dirt`); await field(1); }, async row => push(row, await tended(row, 1, 80)));
+		// "Make a wheat farm here, 9x9 with water in the middle."
+		await room('nine-by-nine', async () => { await kit(['stone_hoe 1', 'wheat_seeds 64', 'wheat_seeds 16', 'water_bucket 1']); }, async row => {
+			await order(row, { job: 'crops', what: 'wheat', count: 80 });
+			row.world = { wheat: await changed(`fill ${at(-12, 0, -12)} ${at(12, 0, 12)} minecraft:wheat[age=7] replace minecraft:wheat`), water: await changed(`fill ${at(-12, -1, -12)} ${at(12, -1, 12)} minecraft:stone replace minecraft:water`) };
+			await push(row, row.state === 'SUCCEEDED' && row.world.wheat === 80 && row.world.water === 1);
+		});
 		const grown = async (kind, spots) => {
 			for (const [dx, dz] of spots) {
 				for (let i = 0; i < 20 && !await holds(at(dx, 0, dz), `${kind}_log`); i++) await run(`place feature minecraft:${kind} ${at(dx, 0, dz)}`);
