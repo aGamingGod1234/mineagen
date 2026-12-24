@@ -692,7 +692,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	const label = target.label;
 	const food = target.ids.length > 0 && target.ids.every((member) => FOODS.has(bare(member)));
 	// food.anyMeat: any meat serves an order for one, so all of it counts as held.
-	const meal = mealOf(target.ids, count, loads);
+	const meal = mealOf(target.ids, count, { loads, now });
 	if (meal !== null) target.ids = meal.ids;
 	// A non-food obtain recovers at low health itself; while it recovers (active) the coordinator folds the low-health wakes.
 	if (!food) rawBody.recovering?.('armed');

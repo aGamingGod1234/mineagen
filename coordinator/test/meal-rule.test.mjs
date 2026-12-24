@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { runObtain } from './helpers/checked-body.mjs';
-import { MEAL_POINTS, foodForTrip, huntFirst, mealHeld, mealOf } from '../src/meal-rule.mjs';
+import { foodForTrip, huntFirst, mealHeld, mealOf } from '../src/meal-rule.mjs';
 import { planObtain } from '../src/obtain-plan.mjs';
 import { findProfile, sightingOf } from '../src/find-search.mjs';
 
@@ -48,6 +48,7 @@ function pasture({ herd = [], far = [], bag = { furnace: 1, coal: 16, stone_swor
 	};
 	return { body, calls, searches, inv, hunts: () => calls.filter(([type]) => type === 'fight_until').map(([, args]) => args.mob.replace('minecraft:', '')) };
 }
+const bagOf = (row) => new Map(Object.entries(row));
 const animal = (kind, x, extra = {}) => ({ type: `minecraft:${kind}`, x: x + 0.5, ...extra });
 const run = async (order, world, on = true) => {
 	let t = 0;
@@ -57,10 +58,10 @@ const run = async (order, world, on = true) => {
 };
 
 test('off, or for anything but one land meat, there is no meal', () => {
-	assert.equal(mealOf(['beef'], 8, [], {}), null);
+	assert.equal(mealOf(['beef'], 8, { environment: {} }), null);
 	const on = { MINEAGEN_FOOD_ANYMEAT: 'on' };
-	for (const ids of [['bread'], ['cooked_cod'], ['iron_ingot'], ['beef', 'porkchop']]) assert.equal(mealOf(ids, 8, [], on), null, ids.join());
-	assert.equal(mealOf(['cooked_beef'], 8, [], on).ids[0], 'cooked_beef');
+	for (const ids of [['bread'], ['cooked_cod'], ['iron_ingot'], ['beef', 'porkchop']]) assert.equal(mealOf(ids, 8, { environment: on }), null, ids.join());
+	assert.equal(mealOf(['cooked_beef'], 8, { environment: on }).ids[0], 'cooked_beef');
 });
 
 test('raw beef for 4 is filled by the sheep and the pig that stand there', async () => {
@@ -89,17 +90,18 @@ test('a search names every herd, and hunts the one it finds', async () => {
 	assert.deepEqual(world.hunts(), ['chicken']);
 });
 
-test('a trip\'s food ends the order when no animal is at hand, and the herd at hand is still taken', async () => {
-	const eight = Array.from({ length: 5 }, (_, n) => animal('cow', 5 + n));
-	const alone = pasture({ herd: eight });
+test('four steaks end the order when no animal is left in view, eight with a herd still there', async () => {
+	const alone = pasture({ herd: [animal('cow', 5), animal('cow', 6)] });
 	const result = await run({ item: 'beef', count: 24 }, alone);
 	assert.equal(result.state, 'SUCCEEDED', result.message);
-	assert.equal(alone.inv.get('beef'), 10);
-	assert.ok(10 * 15.8 >= MEAL_POINTS);
+	assert.equal(alone.inv.get('beef'), 4);
 	assert.equal(alone.searches.length, 0, 'nothing is searched for once a trip\'s food is held');
 	const big = pasture({ herd: Array.from({ length: 20 }, (_, n) => animal('cow', 5 + (n % 9))) });
 	await run({ item: 'beef', count: 24 }, big);
-	assert.equal(big.inv.get('beef'), 24, 'what was asked is the limit while cows stand here');
+	assert.equal(big.inv.get('beef'), 8);
+	const two = pasture({ herd: Array.from({ length: 20 }, (_, n) => animal('cow', 5 + (n % 9))) });
+	await run({ item: 'beef', count: 2 }, two);
+	assert.equal(two.inv.get('beef'), 2, 'what was asked is the limit');
 });
 
 test('a calf is no reason to walk', async () => {
@@ -124,7 +126,7 @@ test('a hunt that brings some of it is no empty hunt', async () => {
 });
 
 test('an order for cooked meat hunts first and cooks every kind at the end', () => {
-	const meal = mealOf(['cooked_beef'], 8, [], { MINEAGEN_FOOD_ANYMEAT: 'on' });
+	const meal = mealOf(['cooked_beef'], 8, { environment: { MINEAGEN_FOOD_ANYMEAT: 'on' } });
 	const o = { player: { x: 0, y: 64, z: 0 }, entities: [animal('sheep', 10, { y: 64, z: 0.5 })] };
 	const some = new Map([['mutton', 4], ['beef', 2], ['furnace', 1], ['coal', 4]]);
 	// 8 steaks are 126.4 points; 4 mutton and 2 beef are 82: 4 more pieces of the sheep in view.
@@ -140,7 +142,7 @@ test('an order for cooked meat hunts first and cooks every kind at the end', () 
 });
 
 test('after three empty hunts the raw meat held is cooked and the rest is given up', () => {
-	const meal = mealOf(['cooked_beef'], 8, [], { MINEAGEN_FOOD_ANYMEAT: 'on' });
+	const meal = mealOf(['cooked_beef'], 8, { environment: { MINEAGEN_FOOD_ANYMEAT: 'on' } });
 	const raw = new Map([['mutton', 2]]);
 	for (let n = 0; n < 3; n++) { meal.hunt({ accept: ['beef'], mobs: ['cow'] }, { mob: 'minecraft:cow' }, raw, null); meal.brought(raw); }
 	assert.equal(meal.over, true);
@@ -149,10 +151,10 @@ test('after three empty hunts the raw meat held is cooked and the rest is given 
 });
 
 test('a trip may start with 4 steaks when no animal stands near, and with 8 in any case', () => {
-	assert.equal(foodForTrip(63, false), false);
-	assert.equal(foodForTrip(64, false), true);
-	assert.equal(foodForTrip(64, true), false);
-	assert.equal(foodForTrip(128, true), true);
+	assert.equal(foodForTrip(62, false), false);
+	assert.equal(foodForTrip(63, false), true);
+	assert.equal(foodForTrip(125, true), false);
+	assert.equal(foodForTrip(126, true), true);
 });
 
 test('the body hunts in place of an order only by day, short of food, with a grown animal in view', () => {
@@ -167,18 +169,17 @@ test('the body hunts in place of an order only by day, short of food, with a gro
 });
 
 test('an order\'s count is on top of the other meats held, up to a trip\'s food', async () => {
-	// The kit check asks for a total of one kind: 6 cooked mutton held (76 of 128 points), so "cooked_beef 4" means 4 more.
+	// A check asks for a total of one kind: 6 cooked mutton held (76 points) and a cow in view, so "cooked_beef 4" means 4 more, up to 8 steaks' worth.
+	const o = { player: { x: 0, y: 64, z: 0 }, entities: [animal('cow', 10, { y: 64, z: 0 })] };
 	const on = { MINEAGEN_FOOD_ANYMEAT: 'on' };
-	const meal = mealOf(['cooked_beef'], 4, [], on);
-	const bag = (rest) => new Map(Object.entries({ cooked_mutton: 6, ...rest }));
-	assert.equal(meal.done(bag(), null), false);
-	assert.equal(meal.count(bag()), 0);
-	assert.equal(meal.done(bag({ cooked_beef: 3 }), null), false);
-	assert.equal(meal.count(bag({ cooked_beef: 3 })), 3);
-	assert.equal(meal.done(bag({ cooked_beef: 2, cooked_mutton: 8 }), null), true);
+	assert.equal(mealOf(['cooked_beef'], 4, { environment: on }).done(bagOf({ cooked_mutton: 6 }), null), true, 'with no animal in view it is enough');
+	const meal = mealOf(['cooked_beef'], 4, { environment: on });
+	const bag = (rest) => bagOf({ cooked_mutton: 6, ...rest });
+	assert.equal(meal.done(bag(), o), false);
+	assert.equal(meal.done(bag({ cooked_beef: 3 }), o), false);
+	assert.equal(meal.done(bag({ cooked_beef: 2, cooked_mutton: 8 }), o), true);
 	const world = pasture({ herd: [animal('cow', 6), animal('cow', 7), animal('cow', 8), animal('cow', 9)], bag: { cooked_mutton: 6, furnace: 1, coal: 16, stone_sword: 1 } });
-	const result = await run({ item: 'cooked_beef', count: 4, timeoutMs: 60_000 }, world);
-	assert.ok(result.held < 4, result.message);
+	await run({ item: 'cooked_beef', count: 4, timeoutMs: 60_000 }, world);
 	assert.ok(world.hunts().length > 0);
 });
 
@@ -190,27 +191,28 @@ test('an order already filled ends at once, whatever is still raw', async () => 
 });
 
 test('hunting stops while there is time to cook what is raw', () => {
-	const meal = mealOf(['cooked_beef'], 16, [], { MINEAGEN_FOOD_ANYMEAT: 'on' });
+	const meal = mealOf(['cooked_beef'], 16, { environment: { MINEAGEN_FOOD_ANYMEAT: 'on' } });
 	const o = { player: { x: 0, y: 64, z: 0 }, entities: [animal('cow', 10, { y: 64, z: 0 })] };
-	const raw = new Map([['beef', 6]]);
-	assert.deepEqual(meal.goal(raw, o, 400_000), { ids: ['cooked_beef'], count: 16 });
-	assert.deepEqual(meal.goal(raw, o, 140_000), { ids: ['cooked_beef'], count: 6, also: [] });
-	// 260 s: 120 to cook the six and set up, 60 for the hunt's own kitchen, so 8 more pieces and no more.
-	assert.equal(meal.hunt({ accept: ['beef'], mobs: ['cow'] }, { mob: 'minecraft:cow' }, raw, o, 260_000).need.count, 8);
+	const raw = new Map([['beef', 2]]);
+	assert.deepEqual(meal.goal(raw, o, 400_000), { ids: ['cooked_beef'], count: 8 });
+	assert.deepEqual(meal.goal(raw, o, 100_000), { ids: ['cooked_beef'], count: 2, also: [] });
+	// 180 s: 80 to cook the two and set up, 60 for the hunt itself, so 4 more pieces and no more.
+	assert.equal(meal.hunt({ accept: ['beef'], mobs: ['cow'] }, { mob: 'minecraft:cow' }, raw, o, 180_000).need.count, 4);
 });
 
 test('meat in the furnace counts, and a failed order never reports what it did not fill', () => {
 	const loads = [{ output: 'cooked_beef', want: 4 }];
-	const meal = mealOf(['cooked_beef'], 8, loads, { MINEAGEN_FOOD_ANYMEAT: 'on' });
-	assert.equal(meal.hunt({ accept: ['beef'], mobs: ['cow'] }, { mob: 'minecraft:cow' }, new Map(), null).need.count, 4);
-	assert.equal(meal.count(new Map([['cooked_chicken', 8]])), 5);
+	const meal = mealOf(['cooked_beef'], 8, { loads, environment: { MINEAGEN_FOOD_ANYMEAT: 'on' } });
+	assert.equal(meal.hunt({ accept: ['beef'], mobs: ['cow'] }, { mob: 'minecraft:cow' }, new Map(), { player: { x: 0, y: 64, z: 0 }, entities: [animal('cow', 10, { y: 64, z: 0 })] }).need.count, 4);
+	assert.equal(meal.count(bagOf({ cooked_chicken: 5 })), 3);
+	assert.equal(meal.count(bagOf({ cooked_chicken: 7 })), 8, 'fed: the order is met');
 });
 
 test('the check on a finished order counts any land meat by its worth', () => {
 	const on = { MINEAGEN_FOOD_ANYMEAT: 'on' };
 	const mutton = new Map([['cooked_mutton', 11]]);
 	assert.equal(mealHeld('minecraft:cooked_beef', 8, mutton, on), 8);
-	assert.equal(mealHeld('cooked_beef', 16, mutton, on), 16, 'a trip\'s food meets every order');
+	assert.equal(mealHeld('cooked_beef', 16, mutton, on), 16, 'enough for a trip meets every order');
 	assert.equal(mealHeld('cooked_beef', 8, new Map([['mutton', 11]]), on), 0);
 	assert.equal(mealHeld('cooked_beef', 8, mutton, {}), 0);
 	assert.equal(mealHeld('minecraft:bread', 8, mutton, on), 0);
@@ -220,4 +222,17 @@ test('a search for grown animals does not stop at a calf', () => {
 	const at = { player: { x: 0, y: 64, z: 0 }, world: { dimension: 'minecraft:overworld' }, entities: [animal('cow', 5, { y: 64, z: 0, baby: true }), animal('sheep', 20, { y: 64, z: 0 })] };
 	assert.equal(sightingOf(findProfile({ mob: 'minecraft:cow', also: ['sheep'], grown: true }), at).id, 'minecraft:sheep');
 	assert.equal(sightingOf(findProfile({ mob: 'minecraft:cow' }), at).id, 'minecraft:cow');
+});
+
+test('a bot that is not hungry looks four minutes for the first animal, a hungry one as long as it has', async () => {
+	const looks = async (foodLevel) => {
+		let t = 0;
+		const given = [];
+		const meal = mealOf(['beef'], 8, { now: () => t, environment: { MINEAGEN_FOOD_ANYMEAT: 'on' } });
+		const body = { observe: async () => ({ player: { x: 0, y: 64, z: 0, foodLevel }, entities: [] }) };
+		for (let n = 0; n < 5 && !meal.over; n++) { await meal.locate(async (_need, _body, { timeoutMs }) => { given.push(timeoutMs); t += Math.min(timeoutMs, 100_000); return null; }, { mobs: ['cow'] }, body, { timeoutMs: 600_000 - t }); meal.brought(new Map()); }
+		return given;
+	};
+	assert.deepEqual(await looks(20), [240_000, 140_000, 40_000]);
+	assert.deepEqual((await looks(12))[0], 600_000);
 });
