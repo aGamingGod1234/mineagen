@@ -23,6 +23,8 @@ final class WaterPlan {
 		Kind at(int x, int y, int z);
 		/** Hundredths of a second to mine a {@link Kind#ROCK} cell. */
 		int mine(int x, int y, int z);
+		/** Gravel or sand: opened from below, all of it comes down. */
+		default boolean falls(int x, int y, int z) { return false; }
 		/** Water that took no block when it was tried. */
 		default boolean loose(int x, int y, int z) { return false; }
 		/** The height from which a column of water never seen to its top is taken to have ended. */
@@ -187,8 +189,16 @@ final class WaterPlan {
 
 	private void up(Node at, int nx, int nz) {
 		int y = at.y;
+		if (buries(at)) return;
 		List<BlockPos> cut = List.of(new BlockPos(nx, y + 1, nz), new BlockPos(at.x, y + 2, at.z), new BlockPos(nx, y + 2, nz));
 		dig(at, Move.UP, new BlockPos(nx, y + 1, nz), cut, new BlockPos(nx, y, nz), JUMP);
+	}
+
+	/** Whether opening the roof over the body lets loose blocks down on it. */
+	private boolean buries(Node at) {
+		Kind roof = ground.at(at.x, at.y + 2, at.z);
+		return (roof == Kind.ROCK || roof == Kind.UNKNOWN) && (ground.falls(at.x, at.y + 3, at.z)
+				|| ground.falls(at.x, at.y + 2, at.z) && ground.at(at.x, at.y + 3, at.z) == Kind.UNKNOWN);
 	}
 
 	private void down(Node at, int nx, int nz) {
@@ -240,7 +250,8 @@ final class WaterPlan {
 		Kind feet = ground.at(nx, y, nz), head = ground.at(nx, y + 1, nz);
 		if (feet != Kind.WATER || head != Kind.WATER && head != Kind.FLOW && !clear(nx, y + 1, nz)) return;
 		if (hot(nx, y, nz) || hot(nx, y + 1, nz)) return;
-		go(at, Move.SWIM, new BlockPos(nx, y, nz), true, List.of(), null, SWIM + (head == Kind.WATER ? DIVE : 0), head == Kind.WATER ? at.under + SWIM : 0, false, 0);
+		boolean wet = head == Kind.WATER || head == Kind.FLOW;
+		go(at, Move.SWIM, new BlockPos(nx, y, nz), true, List.of(), null, SWIM + (wet ? DIVE : 0), wet ? at.under + SWIM : 0, false, 0);
 	}
 
 	private boolean dry(int x, int y, int z) {
@@ -267,7 +278,8 @@ final class WaterPlan {
 		if (price >= NEVER || hot(over.getX(), over.getY(), over.getZ())) return;
 		// Above the surface there is nothing to float on.
 		if (clear(at.x, at.y + 2, at.z) && clear(at.x, at.y + 1, at.z)) return;
-		boolean under = kind == Kind.WATER || kind == Kind.UNKNOWN && over.getY() < ground.sea() || kind == Kind.ROCK;
+		if (kind == Kind.ROCK && buries(at)) return;
+		boolean under = kind == Kind.WATER || kind == Kind.FLOW || kind == Kind.UNKNOWN && over.getY() < ground.sea() || kind == Kind.ROCK;
 		if (headWet(at) && at.under + price > BREATH) return;
 		go(at, Move.RISE, new BlockPos(at.x, at.y + 1, at.z), true, List.of(over), null, price, under ? at.under + price : 0, kind == Kind.UNKNOWN, 0);
 	}
@@ -279,6 +291,7 @@ final class WaterPlan {
 		// Open already and running: the water is on its way in.
 		if (kind != Kind.WATER && (kind(above) != Kind.WATER || kind != Kind.ROCK && kind != Kind.FLOW)) return;
 		if (hot(roof.getX(), roof.getY(), roof.getZ()) || hot(above.getX(), above.getY(), above.getZ())) return;
+		if (buries(at)) return;
 		long mine = kind == Kind.ROCK ? (long) slower(at) * ground.mine(roof.getX(), roof.getY(), roof.getZ()) : 0L;
 		if (mine >= NEVER) return;
 		int price = RISE + LOOK + (int) mine;

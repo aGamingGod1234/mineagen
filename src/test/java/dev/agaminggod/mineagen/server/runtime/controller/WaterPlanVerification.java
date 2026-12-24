@@ -27,7 +27,7 @@ public final class WaterPlanVerification {
 		final Map<BlockPos, Kind> put = new HashMap<>();
 		Kind rest = Kind.ROCK;
 		int sea = Integer.MAX_VALUE;
-		final Set<BlockPos> loose = new HashSet<>();
+		final Set<BlockPos> loose = new HashSet<>(), falls = new HashSet<>();
 
 		Rock put(Kind kind, int x0, int y0, int z0, int x1, int y1, int z1) {
 			for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++) put.put(new BlockPos(x, y, z), kind);
@@ -42,6 +42,7 @@ public final class WaterPlanVerification {
 		@Override public Kind at(int x, int y, int z) { return put.getOrDefault(new BlockPos(x, y, z), rest); }
 		@Override public int mine(int x, int y, int z) { return MINE; }
 		@Override public boolean loose(int x, int y, int z) { return loose.contains(new BlockPos(x, y, z)); }
+		@Override public boolean falls(int x, int y, int z) { return falls.contains(new BlockPos(x, y, z)); }
 		@Override public int sea() { return sea; }
 	}
 
@@ -85,6 +86,7 @@ public final class WaterPlanVerification {
 		lakeOverhead();
 		lakeFloor();
 		openWater();
+		gravel();
 		wetSpot();
 		lava();
 		breath();
@@ -129,6 +131,13 @@ public final class WaterPlanVerification {
 		check(way(tried, tunnelTo(20), false, 64).stream().anyMatch(step -> step.to().equals(new BlockPos(2, 40, 0))), "a drip in the roof with rock round it is filled");
 		tried.loose.add(new BlockPos(2, 42, 0));
 		check(way(tried, tunnelTo(20), false, 64).stream().noneMatch(step -> step.to().equals(new BlockPos(2, 40, 0))), "but not opened again once it took no block");
+	}
+
+	private static void gravel() {
+		Rock bed = new Rock().body();
+		check(way(bed, upTo(46), false, 64).getFirst().move() == Move.UP, "straight up through rock");
+		bed.falls.add(new BlockPos(0, 43, 0));
+		check(way(bed, upTo(46), false, 64).getFirst().move() != Move.UP, "not with gravel on the roof over its head");
 	}
 
 	/** Out on a lake with no shore in sight. */
