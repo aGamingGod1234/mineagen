@@ -75,6 +75,7 @@ import { carriedFoodToEat, naturalRegeneration } from './fork-rule.mjs';
 // Danger triggers a running count skill handles itself when they come from its own mob (see countSkillKinds).
 const COUNT_SKILL_HELD = new Set(['damage', 'threat', 'projectile', 'fire']);
 import { DEFAULT_REFLEXES, DIMENSION_REFLEXES, ReflexBook, instinctsEnabled } from './reflexes.mjs';
+import { shortIdIndex } from './short-ids.mjs';
 import { describeSwitches, getSwitch, resolveSwitches } from './switches.mjs';
 import { kitHabitEnabled } from './kit-habit.mjs';
 import { createServerThinkFreeze, thinkFreezeEnabled } from './think-freeze.mjs';
@@ -4421,6 +4422,7 @@ function publicNarrativeBoundary(value) {
 		value.search(/\b(?:action[_ -]?id|native[_ -]?action|action[_ -]?call|call[_ -]?id|tool[_ -]?(?:call|record|result)|trace[_ -]?id|uuid|diagnostic|program[_ -]?(?:step|compiled|replaced))\b/i),
 		value.search(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i),
 		value.search(/\bnative:[a-z0-9._-]+:\d+:\d+\b/i),
+		shortIdIndex(value),
 		value.search(/\baction-progress-\d+\b/i),
 		value.search(/\bcall_[a-z0-9]{3,}\b/i),
 		value.search(/\b[a-z0-9._-]+:\d+:\d+:\d+:program-\d+-\d+:\d+:\d+:(?:arena-state|step)-\d+\b/i),

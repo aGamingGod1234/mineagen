@@ -18,6 +18,7 @@ import { createExecutionSettings } from './provider-identity.mjs';
 import { ToolResponseSummary } from './tool-response-summary.mjs';
 import { NativeCallLog } from './native-call-log.mjs';
 import { ContextCarryOver, DEFAULT_CONTEXT_ROTATION_TOKENS } from './context-carry-over.mjs';
+import { activeShortIds } from './short-ids.mjs';
 import { createSilenceDeadline, nativeToken, resolveSteerInput, validateControlProtocol, withDeadline } from './provider-common.mjs';
 
 const DEFAULT_PLANNING_TIMEOUT_MS = 45_000;
@@ -952,10 +953,11 @@ export class SharedCodexAgent {
 			const nextCollector = createCollector(threadId, nextEpoch);
 			active.collector = nextCollector;
 			oldCollector.handoff();
-			nextCollector.recordInput('turn/start', continuation);
+			const sentContinuation = shortened(continuation);
+			nextCollector.recordInput('turn/start', continuation, sentContinuation);
 			const turnStartPromise = this.#transport.request('turn/start', {
 				threadId,
-				input: [{ type: 'text', text: continuation }],
+				input: [{ type: 'text', text: sentContinuation }],
 				model: this.#profile.model,
 				effort: this.#profile.reasoningEffort,
 				summary: 'detailed',
@@ -1001,12 +1003,13 @@ export class SharedCodexAgent {
 			const encodedEvent = encodeNativeEventInput(input, this.#observationViews);
 			pendingCarryOver = prewarm ? null : this.#pendingCarryOver;
 			const encodedInput = pendingCarryOver === null ? encodedEvent : `${pendingCarryOver}\n\n${encodedEvent}`;
+			const sentInput = shortened(encodedInput);
 			if (!prewarm) { this.#pendingCarryOver = null; carryOver.noteEvent(input); }
-			collector.recordInput('turn/start', encodedInput);
-			if (!prewarm) collector.providerEvent('native_provider_turn_sent', { inputBytes: Buffer.byteLength(encodedInput, 'utf8') });
+			collector.recordInput('turn/start', encodedInput, sentInput);
+			if (!prewarm) collector.providerEvent('native_provider_turn_sent', { inputBytes: Buffer.byteLength(sentInput, 'utf8') });
 			const turnStartPromise = this.#transport.request('turn/start', {
 				threadId: this.#threadId,
-				input: [{ type: 'text', text: encodedInput }],
+				input: [{ type: 'text', text: sentInput }],
 				model: this.#profile.model,
 				effort: this.#profile.reasoningEffort,
 				summary: 'detailed',
@@ -1199,13 +1202,14 @@ export class SharedCodexAgent {
 		let steerPromise;
 		const resolvedInput = await resolveSteerInput(input);
 		const encodedInput = encodeNativeEventInput(resolvedInput, this.#observationViews);
+		const sentInput = shortened(encodedInput);
 		const submitSteer = () => {
 			active.collector.noteMidCallSteer();
-			active.collector.recordInput('turn/steer', encodedInput);
+			active.collector.recordInput('turn/steer', encodedInput, sentInput);
 			active.collector.providerEvent('native_provider_steer_sent', { turnId });
 			return this.#transport.request('turn/steer', {
 				threadId: this.#threadId, expectedTurnId: turnId,
-				input: [{ type: 'text', text: encodedInput }],
+				input: [{ type: 'text', text: sentInput }],
 			});
 		};
 		if (executeTool !== null) {
@@ -1392,26 +1396,31 @@ function boundedFactCandidate(value, depth = 0, budget = { nodes: 32_768 }) {
 	return true;
 }
 
-export function presentNativeToolResult(value, tool, views = new ModelObservationViews()) {
+/** `ids` (ShortIds) sizes the reply as the model will read it; without it the reply is sized as it stands. */
+export function presentNativeToolResult(value, tool, views = new ModelObservationViews(), ids = null) {
 	const adjusted = toolAdjustments(tool);
-	if (adjusted === undefined) return presentNativeToolResultText(value, tool, views, 0);
+	if (adjusted === undefined) return presentNativeToolResultText(value, tool, views, 0, ids);
 	// The note's bytes are reserved before compaction so the final text stays within the result limit.
 	const reserve = Buffer.byteLength(annotateAdjustments('{}', adjusted), 'utf8');
-	const presented = presentNativeToolResultText(value, tool, views, reserve);
+	const presented = presentNativeToolResultText(value, tool, views, reserve, ids);
 	const [first, ...rest] = presented.response.contentItems;
 	let text = annotateAdjustments(first.text, adjusted);
-	if (Buffer.byteLength(text, 'utf8') > MAX_TOOL_RESULT_BYTES) text = annotateAdjustments('{"state":"TRUNCATED","detail":"Tool result exceeded the coordinator limit. Use inspect for focused facts; omitted data is unknown."}', adjusted);
+	if (Buffer.byteLength(ids === null ? text : ids.shorten(text), 'utf8') > MAX_TOOL_RESULT_BYTES) text = annotateAdjustments('{"state":"TRUNCATED","detail":"Tool result exceeded the coordinator limit. Use inspect for focused facts; omitted data is unknown."}', adjusted);
 	return { ...presented, response: { ...presented.response, contentItems: [{ ...first, text }, ...rest] } };
 }
 
-function presentNativeToolResultText(value, tool, views, reserve) {
+/** What the model is sent: short ids in place of full ones with codex.shortIds on. */
+const shortened = (text) => activeShortIds()?.shorten(text) ?? text;
+
+function presentNativeToolResultText(value, tool, views, reserve, ids) {
+	const fitsLimit = (text) => Buffer.byteLength(ids === null ? text : ids.shorten(text), 'utf8') <= MAX_TOOL_RESULT_BYTES - reserve;
 	// Raw sound packets duplicate the compact heard section when it is present.
 	value = visibleToolResult(presentFailures(presentToolWear(presentHeardSounds(value))));
 	const originalText = JSON.stringify(value ?? null);
 	const tryPresentation = candidate => {
 		const prepared = views.prepare(candidate, tool);
 		const text = JSON.stringify(encodeModelFacts(roundModelNumbers(prepared.value)));
-		return { prepared, text, fits: Buffer.byteLength(text, 'utf8') <= MAX_TOOL_RESULT_BYTES - reserve };
+		return { prepared, text, fits: fitsLimit(text) };
 	};
 	// Compute the exact requested full/delta view before throwing facts away.
 	if (Buffer.byteLength(originalText, 'utf8') <= MAX_FACT_CANDIDATE_BYTES && boundedFactCandidate(value)) {
@@ -1421,7 +1430,7 @@ function presentNativeToolResultText(value, tool, views, reserve) {
 			// A smaller raw delta can compress worse than the complete snapshot.
 			const prepared = views.prepare(original, { ...tool, view: 'full' });
 			const text = JSON.stringify(encodeModelFacts(roundModelNumbers(prepared.value)));
-			candidate = { prepared, text, fits: Buffer.byteLength(text, 'utf8') <= MAX_TOOL_RESULT_BYTES - reserve };
+			candidate = { prepared, text, fits: fitsLimit(text) };
 		}
 		if (candidate.fits) return { response: { success: true, contentItems: [{ type: 'inputText', text: candidate.text }] }, commit: candidate.prepared.commit };
 	}
@@ -1507,6 +1516,7 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 	let counterReset = false;
 	let compaction = false;
 	let callLog = initialCallLog;
+	const shortIds = activeShortIds();
 	// Model-busy timing for usage statistics: a model call runs from the turn's input (or the latest tool result)
 	// until it asks for a tool. Usage alone proves tokens, not an inference duration.
 	let modelInputAt = Date.now();
@@ -1525,7 +1535,8 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 			...(callLog === null ? {} : { capture: callLog.snapshot() }) };
 	};
 	const providerEvent = (event, fields) => safeVerbose(onVerbose, 'provider_event', JSON.stringify({ event, ...fields }));
-	const respond = async (id, response, metadata) => {
+	const respond = async (id, fullResponse, metadata) => {
+		const response = shortIds === null ? fullResponse : { ...fullResponse, contentItems: fullResponse.contentItems?.map((item) => typeof item?.text === 'string' ? { ...item, text: shortIds.shorten(item.text) } : item) };
 		let measurement = null;
 		// A lost diagnostic must never be mistaken for a rejected transport delivery.
 		if (metadata !== null) {
@@ -1534,7 +1545,7 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 			} catch { toolResponses.captureFailure(); }
 		}
 		const respondStartedAt = performance.now();
-		if (callLog !== null) callLog.toolResult(metadata?.callId ?? null, (response.contentItems ?? []).map((item) => item?.text ?? '').join('\n'), { success: response.success });
+		if (callLog !== null) callLog.toolResult(metadata?.callId ?? null, (fullResponse.contentItems ?? []).map((item) => item?.text ?? '').join('\n'), { success: response.success });
 		try {
 			await transport.respond(id, response);
 			modelInputAt = Date.now();
@@ -1594,12 +1605,14 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 		const { id, params } = request;
 		if (params?.threadId !== threadId || params?.turnId !== expectedTurnId) return;
 		toolCalls += 1;
-		callLog?.toolCall({ callId: params.callId, name: params.tool, arguments: params.arguments });
+		const toolArguments = shortIds === null ? params.arguments : shortIds.lengthen(params.arguments);
+		callLog?.toolCall({ callId: params.callId, name: params.tool, arguments: toolArguments });
 		const executor = toolExecutor;
 		const requestArrivedAt = requestArrivals.get(request) ?? performance.now();
 		let tool;
 		let normalizationError;
-		try { tool = normalizeMinecraftToolCall(params.tool, params.arguments); }
+		if (toolArguments !== params.arguments) providerEvent('native_provider_short_ids_restored', { callId: params.callId, toolName: params.tool });
+		try { tool = normalizeMinecraftToolCall(params.tool, toolArguments); }
 		catch (error) { normalizationError = error; providerEvent('native_tool_rejected', { toolName: params.tool, reason: String(error?.message ?? error).slice(0, 512) }); }
 		const schedulingClass = nativeToolSchedulingClass(tool);
 		const bodyToken = {};
@@ -1635,7 +1648,7 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 			if (toolControl !== null) activeBodyControl = toolControl;
 			try {
 				if (normalizationError) throw normalizationError;
-				safeVerbose(onVerbose, 'live_tool', `${params.tool} ${JSON.stringify(params.arguments).slice(0, 1200)}`);
+				safeVerbose(onVerbose, 'live_tool', `${params.tool} ${JSON.stringify(toolArguments).slice(0, 1200)}`);
 				onToolExecutionStart(tool);
 				executionStarted = true;
 				reportTiming({ phase: 'tool_started', executionStartedAt, queueWaitMs });
@@ -1668,7 +1681,7 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 					response = toolResultContent({ state: 'FAILED', reasonCode: 'SESSION_ROTATED', message: 'This tool request came from a retired Codex thread.' }, false);
 					resultForMetadata = null;
 				} else if (!settled) {
-					const presented = presentNativeToolResult(resultForMetadata, tool, observationViews);
+					const presented = presentNativeToolResult(resultForMetadata, tool, observationViews, shortIds);
 					response = presented.response;
 					commitPresented = presented.commit;
 				}
@@ -1869,7 +1882,8 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 			}
 		},
 		snapshot,
-		recordInput(method, input) { inputs.push({ method, input }); inputBytes += Buffer.byteLength(input, 'utf8'); callLog?.input(method === 'turn/steer' ? 'steer' : 'turn_input', input); },
+		// Records keep full ids, so they read the same with codex.shortIds on or off; bytes are what was sent.
+		recordInput(method, input, sent = input) { inputs.push({ method, input }); inputBytes += Buffer.byteLength(sent, 'utf8'); callLog?.input(method === 'turn/steer' ? 'steer' : 'turn_input', input); },
 		attachCallLog(log) { callLog ??= log; },
 		replaceOnVerbose(next) { onVerbose = next; },
 		/** Stage timestamp for the latency trace, delivered through whichever verbose callback currently owns the turn. */
