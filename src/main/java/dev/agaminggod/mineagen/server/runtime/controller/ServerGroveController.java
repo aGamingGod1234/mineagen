@@ -43,6 +43,8 @@ public final class ServerGroveController extends ServerChoreController {
 	private static final List<String> BUILT = List.of("_planks", "_stairs", "_slab", "_fence", "_fence_gate", "_wall", "_door", "_trapdoor", "glass", "glass_pane", ":cobblestone", "bricks", "torch", "lantern", "_wool", "_bed");
 	/** Ticks the head rests on the trunk's place above: a cell not seen is tried again only once a second. */
 	private static final int LOOK_UP_TICKS = 24;
+	/** How far a leaning trunk is followed out of the area. */
+	private static final int PAST_EDGE = 5;
 	private static final Set<String> SOIL = Set.of("minecraft:grass_block", "minecraft:dirt", "minecraft:podzol", "minecraft:coarse_dirt", "minecraft:rooted_dirt", "minecraft:moss_block");
 
 	private static final Set<String> ENDS_JOB = Set.of("AGENT_DEAD", "DAMAGE_TAKEN", "HOSTILE_NEAR", "LAVA_AHEAD", "LAVA_OPENED", "INVENTORY_FULL");
@@ -109,6 +111,7 @@ public final class ServerGroveController extends ServerChoreController {
 				if (seen != null) take(player, at, seen);
 			}
 		}
+		scanPastEdge(player);
 		// Leaves farther off count only round a trunk seen, up to where its hidden top can be.
 		Set<BlockPos> round = new HashSet<>();
 		for (BlockPos log : logs.keySet()) if (!logs.containsKey(log.above())) for (int up = 0; up <= HIDDEN_LOGS; up++) {
@@ -120,6 +123,31 @@ public final class ServerGroveController extends ServerChoreController {
 			BlockState seen = known(player, at);
 			if (seen != null) take(player, at, seen);
 		}
+	}
+
+	/** Trunks lean out of the area: the logs that go on from its edge belong to the same tree, though no tree is begun out there. */
+	private void scanPastEdge(ServerPlayer player) {
+		List<BlockPos> edge = new ArrayList<>();
+		for (BlockPos log : List.copyOf(logs.keySet())) {
+			if (fromCenter(log) > radius) {
+				BlockState seen = known(player, log);
+				if (seen != null) take(player, log, seen);
+			}
+			if (fromCenter(log) >= radius && logs.containsKey(log)) edge.add(log);
+		}
+		for (int i = 0; i < edge.size(); i++) for (BlockPos next : BlockPos.betweenClosed(edge.get(i).offset(-1, -1, -1), edge.get(i).offset(1, 1, 1))) {
+			if (fromCenter(next) <= radius || fromCenter(next) > radius + PAST_EDGE || logs.containsKey(next) || !player.level().hasChunk(next.getX() >> 4, next.getZ() >> 4)
+					|| !player.level().getBlockState(next).is(BlockTags.LOGS)) continue;
+			BlockPos at = next.immutable();
+			BlockState seen = known(player, at);
+			if (seen == null) continue;
+			take(player, at, seen);
+			if (logs.containsKey(at)) edge.add(at);
+		}
+	}
+
+	private int fromCenter(BlockPos at) {
+		return Math.max(Math.abs(at.getX() - center.getX()), Math.abs(at.getZ() - center.getZ()));
 	}
 
 	/** Live blocks only save sight checks: soil counts under open air, leaves within an arm's reach. */
@@ -161,6 +189,8 @@ public final class ServerGroveController extends ServerChoreController {
 		if (felling != null) return fell(player, now);
 		if (cut != null) return cutRest(player, now);
 		if (stump != null) return replant(player, now);
+		// Up on its own logs with no way down: nothing else is begun from there.
+		if (leftUp && ladder.carries(player)) return null;
 		int most = asked > 0 ? asked : DEFAULT_TREES;
 		if (felled.size() < most && cutInPart < MOST_CUT_IN_PART) {
 			BlockPos tree = nearestTree(player);
@@ -183,7 +213,7 @@ public final class ServerGroveController extends ServerChoreController {
 	}
 
 	private BlockPos nearestTree(ServerPlayer player) {
-		return logs.keySet().stream().filter(at -> !skipped.containsKey(at) && !logs.containsKey(at.below())
+		return logs.keySet().stream().filter(at -> !skipped.containsKey(at) && fromCenter(at) <= radius && !logs.containsKey(at.below())
 						&& (species == null || species.equals(speciesOf(logs.get(at)))))
 				.filter(at -> {
 					BlockState soil = known(player, at.below());

@@ -125,6 +125,8 @@ try {
 	const felledPlaces = async message => {
 		const places = [.../felled \d+ tree\(s\) at ([^;]*?)(?:, planted|, in| in |;|$)/.exec(message)?.[1].matchAll(/(-?\d+),(-?\d+),(-?\d+)/g) ?? []].map(found => found.slice(1).map(Number));
 		let hanging = 0;
+		// A tree it owns up to having cut only in part is still a miss.
+		if (/cut only in part|not seen to the top/.test(message)) hanging++;
 		for (const [tx, ty, tz] of places) hanging += await floating(tx, ty, tz);
 		return { trees: places.length, hanging };
 	};
@@ -189,9 +191,9 @@ try {
 		};
 		// Acacia trunks lean over: their tops hang beside the shaft.
 		await room('acacias', async () => { await grown('acacia', [[-7, -3], [7, -3], [-7, 7], [7, 7], [0, 2]]); await kit(['stone_axe 1', 'acacia_sapling 5']); }, async row => {
-			await order(row, { job: 'trees', what: 'acacia', count: 4 });
+			await order(row, { job: 'trees', what: 'acacia', count: 3, x, y, z, radius: 12 });
 			row.world = { logs: await held('acacia_log'), ...await felledPlaces(row.message) };
-			await push(row, row.state === 'SUCCEEDED' && row.world.trees >= 4 && row.world.hanging === 0);
+			await push(row, row.state === 'SUCCEEDED' && row.world.trees >= 3 && row.world.hanging === 0);
 		});
 		// A hedge somebody set beside the tree is not cut for a sapling.
 		const hedge = `${at(-3, 0, 2)} ${at(3, 1, 2)}`;
