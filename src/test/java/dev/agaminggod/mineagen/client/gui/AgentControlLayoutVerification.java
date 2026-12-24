@@ -153,10 +153,10 @@ public final class AgentControlLayoutVerification {
 	}
 
 	private static int verifyRoad() {
-		for (String goal : List.of("Beat the game", "beat Minecraft", "Please finish the game for me", "Kill the Ender Dragon", "Beat Minecraft! Then dance.", "win this whole game", "beat the game quickly", "Beat the game while I'm away", "beat the game ASAP", "Beat Minecraft 26.3", "beat the game - alone")) {
+		for (String goal : List.of("Beat the game", "beat Minecraft", "Please finish the game for me", "Kill the Ender Dragon", "Beat Minecraft! Then dance.", "win this whole game", "beat the game quickly", "Beat the game while I'm away", "beat the game ASAP", "Beat Minecraft 26.3", "beat the game - alone", "beat the game right away", "beat the game all by yourself", "beat hardcore Minecraft", "beat Minecraft 26")) {
 			assertTrue(BoardRoad.toDragon(goal), "\"" + goal + "\" leads to the dragon");
 		}
-		for (String goal : List.of("Build me a house", "Beat the zombie", "Finish the wall", "Build a dragon statue", "Finish the castle in my Minecraft world", "complete the game room", "complete the game-room", "finish the game's lobby", "")) {
+		for (String goal : List.of("Build me a house", "Beat the zombie", "Finish the wall", "Build a dragon statue", "Finish the castle in my Minecraft world", "complete the game room", "complete the game-room", "finish the game's lobby", "win Minecraft 2 times a day", "")) {
 			assertTrue(!BoardRoad.toDragon(goal), "\"" + goal + "\" does not lead to the dragon");
 		}
 		java.util.BitSet reached = new java.util.BitSet();
@@ -194,7 +194,7 @@ public final class AgentControlLayoutVerification {
 		List<BoardRoad.Stop> stretch = BoardRoad.stretch(road, 200);
 		assertTrue(stretch.size() < 9 && stretch.stream().anyMatch(stop -> stop.mark() == BoardRoad.Mark.HERE),
 				"on a narrow screen the stretch round the bot is shown");
-		return 35;
+		return 40;
 	}
 
 	private static int verifyStates() {
