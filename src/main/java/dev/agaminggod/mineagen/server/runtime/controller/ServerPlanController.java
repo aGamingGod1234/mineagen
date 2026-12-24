@@ -51,6 +51,8 @@ public final class ServerPlanController implements ServerController {
 	private static final int WALKABLE_NODES = 2_500, NODES_A_TICK = 40, SIGHT_CHECKS_A_TICK = 24, COLUMNS_A_TICK = 120;
 	/** Layers above the lowest one unfinished that are built along with it. */
 	private static final int LAYERS_AT_ONCE = 2;
+	/** A line for every cell and phase, to read where the time goes: -Dmineagen.build.plan.trace=true. */
+	private static final boolean TRACE = Boolean.getBoolean("mineagen.build.plan.trace");
 	private static final int MAX_PILLAR = 12;
 	private static final int CELL_TRIES = 3;
 	private static final int CELLS_A_LOOK_TICK = 1_200, CELLS_A_WORK_TICK = 80;
@@ -155,6 +157,10 @@ public final class ServerPlanController implements ServerController {
 		return new ServerPlanController(BuildPlan.parse(arguments), at, arguments.has("partial") && arguments.get("partial").getAsBoolean(), timeoutMs, now, hands);
 	}
 
+	private void trace(ServerPlayer player, String what) {
+		if (TRACE) LOGGER.info("[plan-trace] t{} {} at {} {}", tick, phase, xyz(player.blockPosition()), what);
+	}
+
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
 		tick++;
@@ -172,6 +178,7 @@ public final class ServerPlanController implements ServerController {
 			walk.cancel(player);
 			walk = null;
 			newSpot();
+			trace(player, "walk ended " + moved.reasonCode());
 			if (moved.state() != State.SUCCEEDED) {
 				triedSpots.add(walkTo);
 				unreachable.add(walkTo);
@@ -418,6 +425,7 @@ public final class ServerPlanController implements ServerController {
 		}
 		search = null;
 		phase = Phase.SEARCH;
+		trace(player, "looks for a spot, " + active.size() + " cells due, " + stuckHere.size() + " stuck here");
 		return running();
 	}
 
@@ -431,8 +439,10 @@ public final class ServerPlanController implements ServerController {
 			edge = at < stage ? y : Math.min(edge, y);
 			stage = at;
 		}
+		// A floor is laid whole before anything stands on it: walls would hide what is left of it.
+		int layers = stage == 1 && edge <= origin.getY() ? 0 : LAYERS_AT_ONCE;
 		List<Work> out = new ArrayList<>();
-		for (Work work : left) if (stage(work) == stage && (stage == 0 ? -work.at.getY() : work.at.getY()) <= edge + LAYERS_AT_ONCE) out.add(work);
+		for (Work work : left) if (stage(work) == stage && (stage == 0 ? -work.at.getY() : work.at.getY()) <= edge + layers) out.add(work);
 		return out;
 	}
 
@@ -517,6 +527,7 @@ public final class ServerPlanController implements ServerController {
 		}
 		click = null;
 		if (why == null) {
+			trace(player, "placed " + xyz(work.at) + " " + work.kind.item());
 			finished(work, true);
 			left.remove(work);
 			current = null;
@@ -524,12 +535,14 @@ public final class ServerPlanController implements ServerController {
 			return running();
 		}
 		work.why = why;
+		trace(player, "no luck " + xyz(work.at) + ": " + why);
 		pause = 3;
 		return running();
 	}
 
 	/** Not from this spot; after three spots the cell waits for the end. */
 	private TickResult giveUpHere(Work work, String why) {
+		if (TRACE) LOGGER.info("[plan-trace] t{} not from here {} {}: {}", tick, xyz(work.at), work.kind == null ? "open" : work.kind.item(), why);
 		work.why = why;
 		stuckHere.add(work.at);
 		current = null;
@@ -828,6 +841,7 @@ public final class ServerPlanController implements ServerController {
 		click = null;
 		if (result.state() != State.SUCCEEDED && current == work) return giveUpHere(work, result.reasonCode() + " " + result.message());
 		opened++;
+		trace(player, "cleared " + xyz(work.at));
 		return running();
 	}
 
