@@ -11,7 +11,8 @@
 // `orders` is a fixed rule for the orders that side is given, for a change that sends
 // other orders than the recorded ones; null in `when` means not given, null in `set` leaves the setting out. `look` is a
 // first look: numbers, no verdict, up to six sides. `"combined": true` marks the round of everything kept together, which
-// is judged over all orders only. `builtOn` is a places file a side was made on; the report also gives
+// is judged over all orders only; `"mainDiedOf": ["zombie"]` what main died of in earlier random places, so a side's
+// death is called new only when main never showed it. `builtOn` is a places file a side was made on; the report also gives
 // its count without those. `jar` beside `ref` names a jar; otherwise it is the one CI built for that commit.
 // Each side runs its own commit's coordinator code, because the body's default reflexes come from there; the test itself
 // is this checkout's on every side. Main surveys the places, then every side plays each world close together in time.
@@ -139,7 +140,7 @@ for (const { room, seats: pair } of seats) for (const [i, seat] of pair.entries(
 const switchesOf = name => { const { coordinator, server } = mergeSwitchRecords(records[name]); return new Set([...coordinator, ...server].flatMap(line => line.split(/\s+/)).filter(word => word.includes('=')).map(word => word.replace(/(@env|@property|\?)$/, ''))); };
 const places = (await json(frozen)).worlds.flatMap(world => world.places.map(place => place.id)), report = {}, mainSwitches = switchesOf('main');
 for (const name of names) {
-	const differs = [...switchesOf(name)].filter(word => !mainSwitches.has(word)), judged = judgeSide(places, rows.main, rows[name], { combined: round.combined === true });
+	const differs = [...switchesOf(name)].filter(word => !mainSwitches.has(word)), judged = judgeSide(places, rows.main, rows[name], { combined: round.combined === true, mainDiedOf: round.mainDiedOf ?? [] });
 	// A side whose switch never took is another bot than the one asked about.
 	const unset = Object.keys(sides[name].switches).filter(key => !differs.some(word => word.startsWith(`${key}=`)));
 	if (unset.length) Object.assign(judged, { invalid: `not played with ${unset.join(', ')} changed`, verdict: 'INVALID' });

@@ -162,6 +162,7 @@ test('a side is kept when it clearly finishes more at no cost in deaths or time,
 	const some = (deaths, cause) => new Map([...side(2)].map(([name, row], i) => [name, i < deaths ? { ...row, deaths: 1, hits: { byAttacker: { [`minecraft:${cause}`]: { lethal: 1 }, 'minecraft:spider': { lethal: 0 } } } } : row]));
 	assert.deepEqual([judge(side(1), some(4, 'lava')).verdict, judge(side(1), some(5, 'lava')).verdict], ['KEEP', 'NOT KEPT']);
 	assert.deepEqual([judge(side(1), some(1, 'lava')).newCauses, judge(some(1, 'lava'), some(2, 'lava')).newCauses], [['lava'], []]);
+	assert.deepEqual(judgeSide(names, side(1), some(1, 'lava'), { mainDiedOf: ['lava'] }).newCauses, []);
 	assert.match(sideLines('wade', judge(side(1), some(1, 'lava'))).at(-1), /deaths of wade: p0 lava; NEVER SEEN ON MAIN: lava/);
 	// The one order both finish may take 5% longer; the time in the order only this side finishes is free.
 	assert.deepEqual([judge(side(1), side(2, { seconds: 31 })).missed, judge(side(1), side(2, { seconds: 32 })).missed], [[], ['slower at orders both finish']]);

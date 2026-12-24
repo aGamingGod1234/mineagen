@@ -375,9 +375,10 @@ export function minutesOf(pairs) {
  * One side against main under the shared rounds' rule. KEEP: more orders finished with p under 0.05, within LIMITS. MAY JOIN
  * (only the combined version, and never as a verdict on that version, `combined`): more first orders finished with p under
  * 0.05, no fewer orders in all, and later stops for anything but a worn or missing tool about as rare as main's, within LIMITS. All but
- * the first count are over the places both sides brought home.
+ * the first count are over the places both sides brought home. `mainDiedOf` holds what else main has died of in random places:
+ * one run has a few deaths, so the same bot's next run always shows a cause its last one did not.
  */
-export function judgeSide(names, main, side, { combined = false } = {}) {
+export function judgeSide(names, main, side, { combined = false, mainDiedOf = [] } = {}) {
 	const result = comparePlaces(names, main, side), home = row => Boolean(row) && !row.error && !row.integrity?.length && Number.isInteger(row.finished);
 	const both = names.filter(name => home(main.get(name)) && home(side.get(name)));
 	const cost = rows => {
@@ -397,7 +398,7 @@ export function judgeSide(names, main, side, { combined = false } = {}) {
 	const over = [result.deathsB > result.deathsA + LIMITS.deaths ? 'more deaths' : null, ...(minutes ? [minutes.both.side > minutes.both.main * LIMITS.sameOrders ? 'slower at orders both finish' : null,
 		minutes.lost.side - minutes.lost.main > lostLimit ? 'more time lost in unfinished orders' : null] : ['game time unknown'])].filter(Boolean);
 	const gains = result.gap > 0 && result.p < 0.05, joins = !combined && firstOrders.side > firstOrders.main && firstOrders.p < 0.05 && extra >= 0 && costs.side.later.other <= costs.main.later.other * LIMITS.laterStops;
-	const known = new Set(costs.main.causes.flatMap(death => death.cause));
+	const known = new Set([...mainDiedOf, ...costs.main.causes.flatMap(death => death.cause)]);
 	return { ...result, costs, minutes, extra, lostLimit, firstOrders, missed: [...(gains ? [] : ['not shown to finish more']), ...over], newCauses: [...new Set(costs.side.causes.flatMap(death => death.cause))].filter(cause => cause === 'unknown' || !known.has(cause)),
 		verdict: result.invalid ? 'INVALID' : over.length ? 'NOT KEPT' : gains ? 'KEEP' : joins ? 'MAY JOIN' : 'NOT KEPT' };
 }
