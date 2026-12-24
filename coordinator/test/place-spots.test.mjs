@@ -1,0 +1,28 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { drawLot, mcnemar, summarize } from '../../scripts/quality/test-place-spots-live.mjs';
+
+test('a lot is the same for the same seed and another for another', () => {
+	assert.deepEqual(drawLot('a', 'platform', 3), drawLot('a', 'platform', 3));
+	assert.notDeepEqual(drawLot('a', 'platform', 3).cells, drawLot('b', 'platform', 3).cells);
+	const lots = Array.from({ length: 200 }, (_, index) => drawLot('a', 'platform', index)), floor = lots.flatMap(lot => lot.floor);
+	const holes = floor.filter(cell => cell.kind === 'hole').length / floor.length;
+	assert.ok(holes > 0.31 && holes < 0.37, `a third of the floor is missing: ${holes}`);
+	assert.ok(lots.every(lot => lot.floor.find(cell => cell.x === 0 && cell.z === 0).kind === 'floor'), 'the body always has a block to stand on');
+});
+
+test('the count takes only lots both sides played, and says what each cause became', () => {
+	const side = (placed, extra = {}) => ({ placed, state: placed ? 'SUCCEEDED' : 'FAILED', cause: placed ? null : 'SUPPORT_FACE_HIDDEN', hurt: 0, fallCm: 0, deaths: 0, used: placed ? 1 : 0, ticks: 20, ...extra });
+	const row = (off, on, extra = {}) => ({ id: 'x', ground: 'natural', valid: true, off, on, ...extra });
+	const seen = summarize([row(side(false), side(true)), row(side(true), side(true, { ticks: 60 })), row(side(false), side(false)), row(side(true), side(false, { fallCm: 400, hurt: 1 })), { valid: false, why: 'the server was slow' }]);
+	assert.deepEqual([seen.valid, seen.off.placed, seen.on.placed, seen.onlyOn, seen.onlyOff], [4, 2, 2, 1, 1]);
+	assert.deepEqual(seen.causes.SUPPORT_FACE_HIDDEN, { failedOff: 2, placedOn: 1 });
+	assert.deepEqual([seen.on.falls, seen.on.hurt, seen.dropped['the server was slow']], [1, 1, 1]);
+	assert.deepEqual(seen.medianSecondsBothPlaced, { off: 1, on: 3 });
+});
+
+test('McNemar, two-sided and exact', () => {
+	assert.equal(mcnemar(0, 0), 1);
+	assert.ok(Math.abs(mcnemar(0, 6) - 0.03125) < 1e-12);
+	assert.equal(mcnemar(5, 5), 1);
+});
