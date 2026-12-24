@@ -1,0 +1,7 @@
+side: coordinator
+default: off
+status: experimental
+why: While Minecraft still names the running order (it does so twice a second, also while a reflex holds the body), the coordinator's own clocks do not end it. They end 15 seconds after Minecraft last named it, or at their own time if that is later. An AI turn is kept for 30 minutes at most, and an order left running after its turn for 30 minutes of its own. Off, a clock could run out and cancel an order Minecraft still named: 9 times in 5 of the 14 recorded full games on main that kept a full log (7 running, 2 held by a reflex).
+reader: coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)
+retire by: 2027-01-31
+retire test: Full games with it on: no PLANNING_LEASE_EXPIRED within 1 second of a look that names the running order (9 on main), and no call open for minutes after its order ended; then default on and drop the switch.

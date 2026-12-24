@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+env: none
+reads: off-if:false
+why: An angry enderman that hits or closes on the body during travel_to is fought there (sword or axe, health above minHealth and one of its hits) instead of stopping the trip, so the body does not stand still through the next model turn while it keeps hitting.
+reader: ServerTravelController.java ENDERMAN_FIGHT (class load)

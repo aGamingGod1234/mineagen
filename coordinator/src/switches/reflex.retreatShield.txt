@@ -1,0 +1,8 @@
+side: server
+default: on
+status: default-on
+env: MINEAGEN_RETREAT_SHIELD
+property: none
+reads: off-if:off/trim/any-case
+why: The low-health retreat opens behind a held shield while an archer can hit it, then runs; off turns and runs at once, as main did before.
+reader: ReflexActions.java RETREAT_SHIELD (class load)

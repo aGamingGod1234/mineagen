@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+env: none
+reads: off-if:false/trim/any-case
+why: Sends where a seen kill died; false withholds it from the wire as an A/B arm (#25).
+reader: KillSighting.java enabled (per call)

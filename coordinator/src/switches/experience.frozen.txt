@@ -1,0 +1,6 @@
+side: coordinator
+default: off
+status: default-off
+reads: on-if:1
+why: Makes the lesson store read-only, for evaluation rounds (#17).
+reader: coordinator/src/experience-store.mjs experienceSettings (startup)
