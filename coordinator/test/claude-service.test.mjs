@@ -249,7 +249,7 @@ test('a Claude native turn executes Minecraft tools through the coordinator and 
 		assert.equal(executed[0].tool.kind, 'observe');
 		assert.equal(executed[0].agentId, 'claude-a');
 		assert.equal(executed[0].callId, 'toolu_1');
-		assert.deepEqual(verbose.filter(([stage]) => stage !== 'provider_event'), [['agent_message', 'Looking around.']]);
+		assert.deepEqual(verbose.filter(([stage]) => stage !== 'provider_event'), [['agent_message', 'Looking around.'], ['live_tool', 'observe {}']]);
 		// Stamped once the MCP response has left the tool server, so the trace does not count formatting as free.
 		assert.deepEqual(providerEvents(verbose).filter((entry) => entry.event === 'native_provider_tool_result_sent'), [{ event: 'native_provider_tool_result_sent', callId: 'toolu_1' }]);
 		assert.deepEqual(progress.filter((entry) => entry.phase === 'tool_completed'), [{ phase: 'tool_completed', callId: 'toolu_1' }],
@@ -2310,6 +2310,27 @@ test('Claude exposes only queued authored body calls to the current action', asy
 			return { state: 'SUCCEEDED' };
 		} });
 		assert.deepEqual(queued, [true, false]);
+	} finally { await close(); }
+});
+
+test('Claude lists each call for the player as it starts, by its plain name and with the reason, and no refused call', async () => {
+	const verbose = [], given = [];
+	const walk = { verb: 'travel_to', target: { x: -96, z: 22 }, why: 'Carry the iron home.' };
+	const { service, close } = await harness({ async onUser(child) {
+		await child.rpc('tools/call', { name: 'no_such_tool', arguments: {}, _meta: { 'claudecode/toolUseId': 'toolu_0' } });
+		given.push(await child.rpc('tools/call', { name: 'do_step', arguments: walk, _meta: { 'claudecode/toolUseId': 'toolu_1' } }));
+		child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: 'session-1' });
+	} });
+	try {
+		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
+		let listedAtStart = null;
+		await agent.act('Go home.', { goalRevision: 0, onVerbose: (stage, message) => verbose.push([stage, message]), executeTool: async () => {
+			listedAtStart = verbose.filter(([stage]) => stage === 'live_tool').length;
+			return { state: 'SUCCEEDED' };
+		} });
+		assert.equal(listedAtStart, 1);
+		assert.deepEqual(verbose.filter(([stage]) => stage === 'live_tool'), [['live_tool', `do_step ${JSON.stringify(walk)}`]]);
+		assert.equal(given.length, 1);
 	} finally { await close(); }
 });
 
