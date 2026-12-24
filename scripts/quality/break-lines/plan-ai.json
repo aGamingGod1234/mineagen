@@ -1,32 +1,4 @@
 {
- "find-search": {
-  "perFile": 240,
-  "files": "^(find-search|search-coverage)\\.mjs$",
-  "minutes": 25
- },
- "places": {
-  "perFile": 130,
-  "files": "^(need-sources|find-eyes|find-portal-room|find-fortress|fortress-approach|loot-sources|loot-step|gather-targets|night-cover)\\.mjs$",
-  "minutes": 25
- },
- "skills": {
-  "perFile": 130,
-  "files": "^(skill-fits|kit-habit|respawn-recovery|lean-input|eye-pickup|eye-plan|portal-readiness|spawner-hold|spawner-evidence|end-readiness|danger-lines|wake-filter)\\.mjs$",
-  "minutes": 25
- },
- "items": {
-  "perFile": 170,
-  "files": "^(obtain-runner|obtain-plan|order-evidence)\\.mjs$",
-  "minutes": 25
- },
- "memory": {
-  "perFile": 110,
-  "files": "^(observed-memory-store|combat-facts|seen-resources|seen-resource-facts|resource-facts)\\.mjs$",
-  "minutes": 25
- },
- "orders": {
-  "perFile": 170,
-  "files": "^(native-tool-runtime|plan-checks|reflexes|step-progress)\\.mjs$",
-  "minutes": 25
- }
+ "after-portal": { "perFile": 0, "files": "^find-portal-room\\.mjs$", "minutes": 20, "tests": "^as-played-portal-room", "again": "scripts/quality/break-lines/again/portal.txt" },
+ "after-plan": { "perFile": 0, "files": "^obtain-plan\\.mjs$", "minutes": 20, "tests": "^as-played-obtain-plan", "again": "scripts/quality/break-lines/again/plan.txt" }
 }

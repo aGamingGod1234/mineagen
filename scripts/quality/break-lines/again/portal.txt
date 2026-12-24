@@ -1,0 +1,103 @@
+find-portal-room.mjs|13206|((!stop )||( sighted))
+find-portal-room.mjs|12171|+
+find-portal-room.mjs|2457|+
+find-portal-room.mjs|7388|((!visited(p) )||( !failedNear(p)))
+find-portal-room.mjs|12943|(10_000*2)
+find-portal-room.mjs|12173|(3*2)
+find-portal-room.mjs|4371|(8*2)
+find-portal-room.mjs|9629|+
+find-portal-room.mjs|5668|(6*2)
+find-portal-room.mjs|2318|+
+find-portal-room.mjs|1056|(8*2)
+find-portal-room.mjs|8705|!(body.look)
+find-portal-room.mjs|7099|((!point(p) || !inside(p) || (!p.frame && visited(p)) )&&( failedNear(p)))
+find-portal-room.mjs|11916|((dest.heard && result?.state !== 'SUCCEEDED' )||( left() > 5000))
+find-portal-room.mjs|6914|(8*2)
+find-portal-room.mjs|3632|((MASONRY.test(r.blockId) )||( distance(r, o.player) <= 24))
+find-portal-room.mjs|9248|+
+find-portal-room.mjs|12688|(5000*2)
+find-portal-room.mjs|11916|((dest.heard )||( result?.state !== 'SUCCEEDED'))
+find-portal-room.mjs|12870|(4*2)
+find-portal-room.mjs|4212|+
+find-portal-room.mjs|4113|((skip )||( !p.frame))
+find-portal-room.mjs|7427|(256*2)
+find-portal-room.mjs|10336|!(dropped)
+find-portal-room.mjs|4390|((o.player.inLava )&&( o.player.hazard === 'lava'))
+find-portal-room.mjs|9660|+
+find-portal-room.mjs|3128|((p )||( ['x', 'y', 'z'].every(k => Number.isFinite(p[k]))))
+find-portal-room.mjs|8442|(64*2)
+find-portal-room.mjs|12288|(30_000*2)
+find-portal-room.mjs|7481|(1000*2)
+find-portal-room.mjs|12826|+
+find-portal-room.mjs|3684|(24*2)
+find-portal-room.mjs|9270|+
+find-portal-room.mjs|10774|+
+find-portal-room.mjs|7099|((!point(p) || !inside(p) )&&( (!p.frame && visited(p))))
+find-portal-room.mjs|7099|((!point(p) )&&( !inside(p)))
+find-portal-room.mjs|10345|;
+find-portal-room.mjs|2473|/
+find-portal-room.mjs|7199|((solid.has(key(p)) )&&( solid.has(key({ ...p, y: p.y + 1 }))))
+find-portal-room.mjs|11972|(5000*2)
+find-portal-room.mjs|13059|!==
+find-portal-room.mjs|2647|(8*2)
+find-portal-room.mjs|10013|(3*2)
+find-portal-room.mjs|10753|+
+find-portal-room.mjs|6912|+
+find-portal-room.mjs|15260|((['NO_ROUTE', 'STALLED_IN_PLACE'].includes(result?.reasonCode) )||( distance(before, o.player) < 0.5))
+find-portal-room.mjs|1704|((String(row?.sound ?? '').includes('lava') && row.elevation === 'level' && Number.isFinite(row.distance) )||( row.dista
+find-portal-room.mjs|1704|((String(row?.sound ?? '').includes('lava') && row.elevation === 'level' )||( Number.isFinite(row.distance)))
+find-portal-room.mjs|1704|((String(row?.sound ?? '').includes('lava') )||( row.elevation === 'level'))
+find-portal-room.mjs|1763|!==
+find-portal-room.mjs|1824|>
+find-portal-room.mjs|1827|(16*2)
+find-portal-room.mjs|4506|((o.player.air < 60 )&&( o.player.airSecondsLeft < 3))
+find-portal-room.mjs|4519|>=
+find-portal-room.mjs|4521|(60*2)
+find-portal-room.mjs|4551|>=
+find-portal-room.mjs|4553|(3*2)
+find-portal-room.mjs|5053|+
+find-portal-room.mjs|8146|>
+find-portal-room.mjs|8149|(4*2)
+find-portal-room.mjs|9305|;
+find-portal-room.mjs|9433|+
+find-portal-room.mjs|9448|+
+find-portal-room.mjs|9474|+
+find-portal-room.mjs|10843|<=
+find-portal-room.mjs|10845|(5000*2)
+find-portal-room.mjs|10936|*
+find-portal-room.mjs|10922|+
+find-portal-room.mjs|10986|*
+find-portal-room.mjs|10972|+
+find-portal-room.mjs|11099|/
+find-portal-room.mjs|11140|/
+find-portal-room.mjs|11170|(10*2)
+find-portal-room.mjs|11349|!(!stop && tunnel?.reasonCode === 'TARGET_SEEN' && !arrival() && !safety())
+find-portal-room.mjs|11349|((!stop && tunnel?.reasonCode === 'TARGET_SEEN' && !arrival() )||( !safety()))
+find-portal-room.mjs|11349|((!stop && tunnel?.reasonCode === 'TARGET_SEEN' )||( !arrival()))
+find-portal-room.mjs|11349|((!stop )||( tunnel?.reasonCode === 'TARGET_SEEN'))
+find-portal-room.mjs|11377|!==
+find-portal-room.mjs|11609|!(stop || safety())
+find-portal-room.mjs|11609|((stop )&&( safety()))
+find-portal-room.mjs|11667|!(arrival())
+find-portal-room.mjs|11772|<
+find-portal-room.mjs|13496|!(arrival())
+find-portal-room.mjs|13699|!((dig?.reasonCode === 'DIG_GOAL_REACHED' || dig?.seen?.lavaLevel) && Math.hypot(dest.x - o.player.x, dest.z - o.player.
+find-portal-room.mjs|13699|(((dig?.reasonCode === 'DIG_GOAL_REACHED' || dig?.seen?.lavaLevel) && Math.hypot(dest.x - o.player.x, dest.z - o.player.
+find-portal-room.mjs|13699|(((dig?.reasonCode === 'DIG_GOAL_REACHED' || dig?.seen?.lavaLevel) )||( Math.hypot(dest.x - o.player.x, dest.z - o.playe
+find-portal-room.mjs|13700|((dig?.reasonCode === 'DIG_GOAL_REACHED' )&&( dig?.seen?.lavaLevel))
+find-portal-room.mjs|13716|!==
+find-portal-room.mjs|13820|<=
+find-portal-room.mjs|13785|+
+find-portal-room.mjs|13806|+
+find-portal-room.mjs|13834|<=
+find-portal-room.mjs|13836|(5000*2)
+find-portal-room.mjs|14002|(16*2)
+find-portal-room.mjs|14185|!(!stop && tunnel?.reasonCode === 'TARGET_SEEN' && !arrival() && !safety())
+find-portal-room.mjs|14185|((!stop && tunnel?.reasonCode === 'TARGET_SEEN' && !arrival() )||( !safety()))
+find-portal-room.mjs|14185|((!stop && tunnel?.reasonCode === 'TARGET_SEEN' )||( !arrival()))
+find-portal-room.mjs|14185|((!stop )||( tunnel?.reasonCode === 'TARGET_SEEN'))
+find-portal-room.mjs|14213|!==
+find-portal-room.mjs|14452|!(stop || safety())
+find-portal-room.mjs|14452|((stop )&&( safety()))
+find-portal-room.mjs|14511|!(arrival())
+find-portal-room.mjs|14621|<

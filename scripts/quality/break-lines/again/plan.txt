@@ -1,0 +1,32 @@
+obtain-plan.mjs|22441|+
+obtain-plan.mjs|18911|!==
+obtain-plan.mjs|23369|(4*2)
+obtain-plan.mjs|19510|((row.way.kind === 'mine' )||( row.way.tool === priced[0].way.tool))
+obtain-plan.mjs|23769|;
+obtain-plan.mjs|26753|;
+obtain-plan.mjs|13735|((cycle )||( best.cost === Infinity))
+obtain-plan.mjs|19849|((row.way.kind === 'craft' && row.way.station === ties[0].way.station && row.way.yieldCount === ties[0].way.yieldCount )
+obtain-plan.mjs|11650|(3*2)
+obtain-plan.mjs|18452|((members.length === 0 )&&( path.length > 12))
+obtain-plan.mjs|18938|!==
+obtain-plan.mjs|6900|((!row || !(row.count > 0) )&&( ['head', 'chest', 'legs', 'feet'].includes(row.slot)))
+obtain-plan.mjs|15128|!(result.cycle)
+obtain-plan.mjs|14570|/
+obtain-plan.mjs|18490|(12*2)
+obtain-plan.mjs|10562|!==
+obtain-plan.mjs|22784|*
+obtain-plan.mjs|26276|<=
+obtain-plan.mjs|4395|/
+obtain-plan.mjs|23634|*
+obtain-plan.mjs|19849|((row.way.kind === 'craft' && row.way.station === ties[0].way.station )||( row.way.yieldCount === ties[0].way.yieldCount
+obtain-plan.mjs|18017|!==
+obtain-plan.mjs|18862|!==
+obtain-plan.mjs|11777|!(tool.cycle)
+obtain-plan.mjs|8447|(8*2)
+obtain-plan.mjs|6560|((index.recipes[resolved.id] || index.blockDrops[resolved.id] )&&( index.mobDrops[resolved.id]))
+obtain-plan.mjs|6560|((index.recipes[resolved.id] )&&( index.blockDrops[resolved.id]))
+obtain-plan.mjs|18074|;
+obtain-plan.mjs|18496|;
+obtain-plan.mjs|20446|;
+obtain-plan.mjs|25631|<=
+obtain-plan.mjs|25624|+
