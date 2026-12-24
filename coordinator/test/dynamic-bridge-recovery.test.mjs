@@ -91,6 +91,37 @@ test('messages that waited for a closed link leave their places to the next link
 	}
 });
 
+test('a refused goal change does not let the next message pass the one being saved', async (t) => {
+	let releaseDisk;
+	const disk = new Promise((resolve) => { releaseDisk = resolve; });
+	const saving = [];
+	t.mock.method(PendingConversationInbox.prototype, 'append', async (_server, event) => {
+		saving.push(event.sequence);
+		await disk;
+		return true;
+	});
+	const run = await start();
+	run.coordinator.on('runtimeError', () => {});
+	const say = (sequence) => run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: {
+		sequence, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
+		text: 'hello', goalRevision: 0, observedAtEpochMs: 1_787_184_000_000 + sequence,
+	} });
+	try {
+		say(1);
+		await eventually(() => saving.length === 1);
+		t.mock.method(run.registry, 'applyGoalControl', () => { throw Object.assign(new Error('refused'), { code: 'STALE_REVISION' }); }, { times: 1 });
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, updatedAtEpochMs: 1_787_184_000_001, goal: 'Get iron' } });
+		say(2);
+		await new Promise((resolve) => setTimeout(resolve, 30));
+		assert.deepEqual(saving, [1]);
+		releaseDisk();
+		await eventually(() => saving.length === 2);
+	} finally {
+		releaseDisk();
+		await run.coordinator.stop();
+	}
+});
+
 test('a direct new task wakes the native agent from an active goal and retires the prior revision', async () => {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);

@@ -3066,7 +3066,7 @@ export class DynamicCoordinator extends EventEmitter {
 			} catch (error) {
 				waiter.reject(error);
 				promise.catch((caught) => this.#reportAgentError(agentId, caught, connectionEpoch));
-				if (queue.items.length === 0 && this.#agentOperations.get(agentId) === queue) this.#agentOperations.delete(agentId);
+				if (queue.drainPromise === null) this.#agentOperations.delete(agentId);
 				return promise;
 			}
 			queue.items.push({ operation, waitForReconciliation, connectionEpoch, coalesceKey, terminal, terminalKey, transactional, waiters: [waiter] });
