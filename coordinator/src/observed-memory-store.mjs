@@ -330,9 +330,9 @@ export class ObservedMemoryStore {
 		for (const [kind, values] of [['blocks', scope.blocks], ['items', scope.items]]) {
 			for (const row of values.values()) {
 				const item = kind === 'items';
-				if ((item ? visibleItems : visibleBlocks).has(item ? row.stableId : row.key) || !relevant(row, item)) continue;
+				// The age check is the cheap one and drops most rows, so it comes first.
 				const ageS = seenAge(row, observation, tick);
-				if (ageS === null) continue;
+				if (ageS === null || (item ? visibleItems : visibleBlocks).has(item ? row.stableId : row.key) || !relevant(row, item)) continue;
 				candidates.push({ kind, tick: row.lastSeenTick, row: {
 					...(item ? { stableId: row.stableId, itemId: row.itemId, count: row.count } : { blockId: row.blockId }),
 					x: item ? Math.round(row.x * 10) / 10 : row.x, y: item ? Math.round(row.y * 10) / 10 : row.y, z: item ? Math.round(row.z * 10) / 10 : row.z, src: `seen ${ageText(ageS)}`,

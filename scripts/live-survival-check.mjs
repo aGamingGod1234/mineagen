@@ -145,12 +145,13 @@ function gathered(agentId, goalRevision) {
 		.some(([type, state, , started, physical]) => type === 'navigate_to' && state === 'SUCCEEDED' && started && physical));
 }
 
-// Moving the player does not say what has reached the coordinator. Wait for a first-person view, taken after this
-// call, that holds the block. Without it a dig order can run on an older view and fail with NO_TARGET.
+// Wait for a first-person view, taken after this call, that holds the block, so every order starts from the same state.
+// The gather order once ended with NO_TARGET without this, for a reason not known: it looks for itself before giving up.
 async function seen({ agentId, goalRevision }, wanted, label) {
 	const since = await gameTick();
-	let found = false;
+	let found = false, last = null;
 	const observe = ({ agentId: observer, payload: view }) => {
+		if (observer === agentId) last = view;
 		if (observer === agentId && view.goalRevision === goalRevision && view.ready && view.world?.gameTime >= since
 			&& view.blocks?.some(b => b.x === wanted.x && b.y === wanted.y && b.z === wanted.z && b.blockId === wanted.blockId)) found = true;
 	};
@@ -158,6 +159,9 @@ async function seen({ agentId, goalRevision }, wanted, label) {
 	try {
 		await bridge.send('request_observation', agentId, { goalRevision });
 		await until(() => found, label);
+	} catch (error) {
+		console.error('The last view before giving up:', JSON.stringify(last)?.slice(0, 4000));
+		throw error;
 	} finally {
 		bridge.off('observation', observe);
 	}

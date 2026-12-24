@@ -438,7 +438,9 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except Exception:
+    except (Exception, SystemExit) as end:
+        if isinstance(end, SystemExit) and not end.code:
+            raise
         # The run folder is gone with the CI machine, so the reason has to be in the output.
         for log in LOGS:
             if os.path.isfile(log):
