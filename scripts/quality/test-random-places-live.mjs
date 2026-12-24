@@ -23,7 +23,7 @@ import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counte
 import { finishRun } from './lib/fixture-run.mjs';
 import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, bagCommands, comparePlaces, drawPlaces, nextOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, bagCommands, comparePlaces, drawPlaces, nextOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, sideOrder, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
@@ -70,6 +70,8 @@ const [placesFile, outArg, jarArg] = argv.filter((value, i) => !value.startsWith
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(process.env.SLOT_PORT_BASE);
 if (!placesFile || !outArg || !jarArg || !flag('--world') || !template || !port || !process.env.JAVA_HOME) { console.error(USAGE); process.exit(2); }
 const surveying = has('--survey');
+// The side this server plays (compare-places.mjs), packed with its code: its name and its fixed rule for the orders it is given.
+const side = process.env.RANDOM_PLACES_SIDE ? await json(process.env.RANDOM_PLACES_SIDE) : {};
 const drawn = await json(placesFile), world = drawn.worlds.find(row => row.world === flag('--world'));
 if (!world) { console.error(`no world ${flag('--world')}`); process.exit(2); }
 const out = path.resolve(outArg);
@@ -92,6 +94,19 @@ const command = text => s.command(text);
 const passes = async text => /passed/i.test(String(await command(text)));
 const position = async () => String(await command(`data get entity ${AGENT} Pos`)).match(/\[\s*(-?[\d.E-]+)d?,\s*(-?[\d.E-]+)d?,\s*(-?[\d.E-]+)d?\]/)?.slice(1).map(Number) ?? null;
 const health = async () => number(await command(`data get entity ${AGENT} Health`));
+// Blocks a bot bridges and pillars with. Vanilla counts each one a player puts down.
+const PLAIN = ['cobblestone', 'cobbled_deepslate', 'stone', 'deepslate', 'diorite', 'andesite', 'granite', 'tuff', 'dirt', 'gravel', 'sand', 'netherrack', 'basalt', 'blackstone', 'calcite', 'end_stone', 'sandstone', 'red_sandstone',
+	...['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak', 'cherry', 'mangrove', 'pale_oak'].flatMap(wood => [`${wood}_planks`, `${wood}_log`])];
+const countBlocks = async () => { for (const block of PLAIN) await command(`scoreboard objectives add placed_${block} minecraft.used:minecraft.${block}`); };
+/** Plain blocks placed so far, or null when a counter could not be read. A counter never touched has no score yet, which is 0. */
+async function blocksPlaced() {
+	let total = 0;
+	for (const block of PLAIN) {
+		const reply = String(await command(`scoreboard players get ${AGENT} placed_${block}`)), score = /has (-?\d+) /.exec(reply);
+		if (score) total += Number(score[1]); else if (!/none is set/i.test(reply)) return null;
+	}
+	return total;
+}
 const deaths = () => deathCounter(command, AGENT, { objective: 'deaths', unsetIsZero: true });
 
 async function register() {
@@ -283,7 +298,7 @@ async function play(place, row) {
 	const before = await s.observe(), at = [before.position.x, before.position.y, before.position.z];
 	row.startedFrom = { at: at.map(v => round(v)), hp: before.player?.health, food: before.player?.food ?? before.player?.foodLevel, dim: before.world?.dimension };
 	if (Math.hypot(at[0] - start[0], at[2] - start[2]) > 3 || Math.abs(at[1] - start[1]) > 4) throw new Error(`not at the start: ${row.startedFrom.at} for ${start}`);
-	const readDamage = await damageCounter(command, AGENT), damageBefore = await readDamage(), deathsBefore = await deaths();
+	const readDamage = await damageCounter(command, AGENT), damageBefore = await readDamage(), deathsBefore = await deaths(), placedBefore = await blocksPlaced();
 	if (deathsBefore === null) throw new Error('death counter unreadable');
 	const planned = drawn.links?.length ? drawn.orders : 1;
 	row.planned = planned;
@@ -293,13 +308,15 @@ async function play(place, row) {
 	let last = null;
 	for (let nth = 1; nth <= planned && await deaths() === deathsBefore; nth++) {
 		const asked = nth === 1 ? { from, order, start } : await following(place, nth, last);
-		const ended = await ask(asked.from.type, asked.order);
+		const given = sideOrder(side.orders, asked.from.type, asked.order), ended = await ask(asked.from.type, given);
 		if (ended.outcome === 'unknown') throw new Error(`no rule for ${ended.state} ${ended.code}`);
 		const died = await deaths() !== deathsBefore, done = ended.outcome === 'done' && !died;
-		row.orders.push({ position: nth, type: asked.from.type, order: asked.order, start: asked.start, again: asked.again, pauseS: asked.pauseS, recorded: { game: asked.from.game, id: asked.from.id }, ...ended, done, died, end: (await position())?.map(v => round(v)) ?? null });
+		row.orders.push({ position: nth, type: asked.from.type, order: asked.order, given, start: asked.start, again: asked.again, pauseS: asked.pauseS, recorded: { game: asked.from.game, id: asked.from.id }, ...ended, done, died, end: (await position())?.map(v => round(v)) ?? null });
 		last = { type: asked.from.type, code: ended.code, done, order: asked.order, start: asked.start };
 	}
 	const deathsAfter = await deaths();
+	const placedAfter = await blocksPlaced();
+	row.blocksPlaced = placedBefore === null || placedAfter === null ? null : placedAfter - placedBefore;
 	row.finished = row.orders.filter(one => one.done).length;
 	Object.assign(row, { deaths: deathsAfter === null ? null : deathsAfter - deathsBefore, ...damageEvidence(damageBefore, await readDamage()) });
 	if (row.deaths === null) row.integrity = [{ file: 'scoreboard', error: 'death counter unreadable' }];
@@ -348,9 +365,10 @@ async function following(place, nth, last) {
 const results = path.join(out, 'result.json');
 try {
 	await register();
+	await countBlocks();
 	await hold();
 	for (const place of world.places) {
-		const { from } = place, row = { name: place.id, world: world.world, kind: place.kind, type: from.type, dim: from.start.dim, startedAt: Date.now(), recorded: { game: from.game, id: from.id, state: from.state, code: from.code } };
+		const { from } = place, row = { name: place.id, world: world.world, side: side.name, kind: place.kind, type: from.type, dim: from.start.dim, startedAt: Date.now(), recorded: { game: from.game, id: from.id, state: from.state, code: from.code } };
 		rows.push(row);
 		try {
 			await s.normalRate();

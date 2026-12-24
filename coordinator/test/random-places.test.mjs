@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, compareLines, comparePlaces, drawPlaces, groundOf, mcnemar, nextOrder, ordersByType, pickaxeOf, placedOrder, quarterOf, recordedRuns, sameTarget, signFlip, playable, rankSeen, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, comparePlaces, drawPlaces, groundOf, judgeSide, mcnemar, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -141,13 +141,49 @@ test('a comparison leaves lost places out on both sides and refuses when one bot
 	assert.equal(comparePlaces(names, side(3), missing).lostB, 11);
 });
 
-test('the comparison says in words which build finishes more, and only when the difference is clear', () => {
-	const names = Array.from({ length: 40 }, (_, i) => `p${i}`);
-	const side = finished => new Map(names.map(name => [name, { name, planned: 2, finished, deaths: 0, orders: [{ type: 'travel_to', done: finished > 0 }, { type: 'dig_to', done: finished > 1 }] }]));
-	const lines = (one, two) => compareLines({ ...comparePlaces(names, side(one), side(two)), byType: { old: ordersByType(side(one)), new: ordersByType(side(two)) } });
-	assert.match(lines(1, 2)[0], /^BETTER/);
-	assert.match(lines(2, 1)[0], /^WORSE/);
-	assert.match(lines(1, 1)[0], /^NOT SHOWN/);
-	assert.match(lines(1, 2).at(-1), /digs: old 0% of 40, new 100% of 40/);
-	assert.match(compareLines({ ...comparePlaces(names, side(1), new Map()), byType: { old: {}, new: {} } })[0], /^INVALID/);
+test('a side is kept when it clearly finishes more at no cost in deaths or time, and the lines say why not', () => {
+	const names = Array.from({ length: 40 }, (_, i) => `p${i}`), order = (type, done, gameSeconds) => ({ type, done, died: false, code: done ? 'ARRIVED' : 'NO_ROUTE', gameSeconds });
+	const side = (finished, { seconds = 30, deaths = 0, blocksPlaced = 5 } = {}) => new Map(names.map(name => [name, { name, planned: 2, finished, deaths, blocksPlaced, orders: [order('travel_to', finished > 0, seconds), order('dig_to', finished > 1, seconds)] }]));
+	const judge = (one, two) => ({ ...judgeSide(names, one, two), byType: { main: ordersByType(one), side: ordersByType(two) } });
+	const better = judge(side(1), side(2));
+	assert.equal(better.verdict, 'KEEP');
+	assert.deepEqual([better.costs.main.minutesPerFinished, better.costs.side.minutesPerFinished, better.costs.side.blocksPlaced], [1, 0.5, 200]);
+	assert.deepEqual([better.costs.main.stops, better.costs.side.stops], [{ NO_ROUTE: 40 }, {}]);
+	assert.match(sideLines('wade', better)[0], /^wade: KEEP$/);
+	assert.match(sideLines('wade', better)[3], /digs: 0% of 40 to 100% of 40/);
+	assert.match(sideLines('wade', better)[4], /NO_ROUTE 40 to 0/);
+	assert.match(sideLines('wade', better, { look: true })[0], /FIRST LOOK, no verdict/);
+	assert.deepEqual(judge(side(1), side(1)).missed, ['not shown to finish more']);
+	assert.deepEqual(judge(side(2), side(1)).missed, ['not shown to finish more', 'more game time per finished order']);
+	assert.deepEqual(judge(side(1), side(2, { deaths: 1 })).missed, ['more deaths']);
+	assert.deepEqual(judge(side(1), side(2, { seconds: 90 })).missed, ['more game time per finished order']);
+	assert.deepEqual(judge(side(1), side(2, { seconds: null })).missed, ['game time unknown']);
+	assert.equal(judge(side(1), side(2, { blocksPlaced: null })).costs.side.blocksPlaced, null);
+	assert.match(sideLines('wade', judge(side(1), new Map()), { look: true })[0], /INVALID/);
+});
+
+test('the orders a death cut off count as stopped by it', () => {
+	assert.deepEqual(stopsOf([{ planned: 4, orders: [{ done: true }, { done: false, died: true, code: 'DANGER' }] }]), { DIED: 3 });
+});
+
+test('a side rule changes the settings of the orders it names, never where they aim', () => {
+	const rules = [{ type: 'travel_to', when: { build: false }, set: { build: true, timeoutMs: null } }, { type: 'travel_to', when: { build: true }, set: { fightThrough: true } }];
+	assert.equal(orderRuleProblem(rules), null);
+	assert.deepEqual(sideOrder(rules, 'travel_to', { x: 1, build: false, timeoutMs: 5 }), { x: 1, build: true });
+	assert.deepEqual(sideOrder(rules, 'dig_to', { x: 1, build: false }), { x: 1, build: false });
+	assert.deepEqual(sideOrder(undefined, 'dig_to', { x: 1 }), { x: 1 });
+	assert.deepEqual(sideOrder([{ type: 'dig_to', when: { stopWhenSeen: null }, set: { maxBlocks: 64 } }], 'dig_to', { y: 3 }), { y: 3, maxBlocks: 64 });
+	assert.match(orderRuleProblem([{ type: 'travel_to', when: {}, set: { yaw: 3 } }]), /may not change yaw/);
+	assert.match(orderRuleProblem([{ type: 'travel_to', when: {}, set: { boundaryX: 3 } }]), /boundaryX/);
+	assert.match(orderRuleProblem([{ type: 'gather', when: {}, set: { a: 1 } }]), /type must be/);
+});
+
+test('every side plays every world once, near the others, and takes each turn equally often', () => {
+	const worlds = Array.from({ length: 15 }, (_, i) => `w${i}`), sides = ['main', 'a', 'b', 'c', 'd'], rooms = seatPlan(worlds, sides, 'x'), plays = rooms.flatMap(room => room.seats);
+	assert.equal(rooms.length, 38);
+	assert.equal(plays.at(-1), null);
+	assert.equal(new Set(plays.slice(0, -1).map(play => `${play.world}/${play.side}`)).size, 75);
+	for (const [k, world] of worlds.entries()) assert.ok(plays.slice(5 * k, 5 * k + 5).every(play => play.world === world));
+	for (const side of sides) for (let turn = 0; turn < 5; turn++) assert.equal(plays.filter((play, i) => play?.side === side && i % 5 === turn).length, 3);
+	assert.deepEqual(rooms, seatPlan(worlds, sides, 'x'));
 });

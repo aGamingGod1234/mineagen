@@ -288,11 +288,80 @@ export function ordersByType(rows) {
 	return types;
 }
 
-/** What compare-places.mjs prints: the verdict first, in words. */
-export function compareLines({ byType, ...result }) {
-	const word = result.invalid ? `INVALID: ${result.invalid}` : result.p >= 0.05 ? 'NOT SHOWN: no clear difference' : result.gap > 0 ? 'BETTER: the new build finishes more' : 'WORSE: the new build finishes less';
-	const share = ({ asked = 0, done = 0 } = {}) => asked ? `${Math.round(100 * done / asked)}% of ${asked}` : 'none';
-	return [word, `orders finished: old ${result.finishedA}%, new ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places`,
-		`places where one finished more: old ${result.placesAWon}, new ${result.placesBWon}`, `deaths: old ${result.deathsA}, new ${result.deathsB}; places lost: old ${result.lostA}, new ${result.lostB} of ${result.planned}`,
-		`walks: old ${share(byType.old.travel_to)}, new ${share(byType.new.travel_to)}; digs: old ${share(byType.old.dig_to)}, new ${share(byType.new.dig_to)}`];
+const ORDER_TYPES = ['travel_to', 'dig_to'], keptAim = key => AIM_KEYS.includes(key) || key.startsWith('boundary');
+
+/** What is wrong with a side's order rules, or null: each is { type, when: { arg: value or null for not given }, set: { arg: value or null to leave it out } }. */
+export function orderRuleProblem(rules) {
+	if (!Array.isArray(rules)) return 'orders must be a list';
+	for (const { type, when, set, ...rest } of rules) {
+		if (!ORDER_TYPES.includes(type)) return `type must be ${ORDER_TYPES.join(' or ')}`;
+		if (Object.keys(rest).length || !when || !set || !Object.keys(set).length) return 'a rule holds type, when and set';
+		// Where an order aims is the place itself, the same for every side.
+		const moved = Object.keys(set).find(keptAim);
+		if (moved) return `a rule may not change ${moved}`;
+	}
+	return null;
+}
+
+/**
+ * The order as this side is given it: the settings its own order code would send, by one rule fixed before the round. The
+ * places replay the games' orders, so a change there would not show otherwise. Every rule reads the order as recorded.
+ */
+export function sideOrder(rules, type, order) {
+	const out = { ...order };
+	for (const rule of rules ?? []) {
+		if (rule.type !== type || !Object.entries(rule.when).every(([key, value]) => (order[key] ?? null) === value)) continue;
+		for (const [key, value] of Object.entries(rule.set)) if (value === null) delete out[key]; else out[key] = value;
+	}
+	return out;
+}
+
+/**
+ * Who sits where: rooms of two seats, two servers a machine. The sides of a world follow each other, so they meet the same
+ * hour and machines; each side comes first, second, ... equally often, with neighbours that change. An odd count leaves
+ * the last seat null.
+ */
+export function seatPlan(worlds, sides, batch) {
+	const plays = worlds.flatMap((world, k) => {
+		const random = randomFrom(`${batch}/seats/${Math.floor(k / sides.length)}`), base = [...sides];
+		for (let i = base.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [base[i], base[j]] = [base[j], base[i]]; }
+		return base.map((_, i) => ({ world, side: base[(i + k) % base.length] }));
+	});
+	return Array.from({ length: Math.ceil(plays.length / 2) }, (_, i) => ({ room: `r${String(i).padStart(3, '0')}`, seats: [plays[2 * i], plays[2 * i + 1] ?? null] }));
+}
+
+/** Why a side's orders ended unfinished, { code: count }; the orders a death cut off are DIED. */
+export function stopsOf(rows) {
+	const stops = {}, add = (code, n) => { if (n > 0) stops[code] = (stops[code] ?? 0) + n; };
+	for (const row of rows) { for (const order of row.orders) if (!order.done) add(order.died ? 'DIED' : order.code, 1); add('DIED', row.planned - row.orders.length); }
+	return stops;
+}
+
+/**
+ * One side against main under the shared rounds' rule: more orders finished with p under 0.05, no more deaths, no more
+ * game-minutes per finished order. The last two and the blocks placed are over the places both sides brought home.
+ */
+export function judgeSide(names, main, side) {
+	const result = comparePlaces(names, main, side), home = row => Boolean(row) && !row.error && !row.integrity?.length && Number.isInteger(row.finished);
+	const both = names.filter(name => home(main.get(name)) && home(side.get(name)));
+	const cost = rows => {
+		const played = both.map(name => rows.get(name)), orders = played.flatMap(row => row.orders), finished = played.reduce((sum, row) => sum + row.finished, 0);
+		const known = orders.every(order => Number.isFinite(order.gameSeconds)), blocks = played.every(row => Number.isInteger(row.blocksPlaced));
+		return { finished, minutesPerFinished: known && finished ? Math.round(orders.reduce((sum, order) => sum + order.gameSeconds, 0) / 6 / finished) / 10 : null,
+			blocksPlaced: blocks ? played.reduce((sum, row) => sum + row.blocksPlaced, 0) : null, stops: stopsOf(played) };
+	};
+	const costs = { main: cost(main), side: cost(side) }, [a, b] = [costs.main.minutesPerFinished, costs.side.minutesPerFinished];
+	const missed = [result.gap > 0 && result.p < 0.05 ? null : 'not shown to finish more', result.deathsB > result.deathsA ? 'more deaths' : null, a === null || b === null ? 'game time unknown' : b > a ? 'more game time per finished order' : null].filter(Boolean);
+	return { ...result, costs, missed, verdict: result.invalid ? 'INVALID' : missed.length ? 'NOT KEPT' : 'KEEP' };
+}
+
+/** What compare-places.mjs prints for one side: the verdict first, in words. `look` is a first look, which gives none. */
+export function sideLines(name, { costs, missed, verdict, byType, ...result }, { look = false } = {}) {
+	const share = ({ asked = 0, done = 0 } = {}) => asked ? `${Math.round(100 * done / asked)}% of ${asked}` : 'none', word = look && verdict !== 'INVALID' ? 'FIRST LOOK, no verdict' : verdict;
+	const stops = Object.keys({ ...costs.main.stops, ...costs.side.stops }).map(code => [code, costs.main.stops[code] ?? 0, costs.side.stops[code] ?? 0]).sort((x, y) => Math.abs(y[2] - y[1]) - Math.abs(x[2] - x[1]) || y[1] - x[1]);
+	return [`${name}: ${word}${result.invalid ? ` (${result.invalid})` : !look && missed.length ? ` (${missed.join('; ')})` : ''}`,
+		`  orders finished: main ${result.finishedA}%, ${name} ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places; finished more in ${result.placesBWon}, fewer in ${result.placesAWon}`,
+		`  deaths ${result.deathsA} to ${result.deathsB}; game-minutes per finished order ${costs.main.minutesPerFinished ?? 'unknown'} to ${costs.side.minutesPerFinished ?? 'unknown'}; blocks placed ${costs.main.blocksPlaced ?? 'unknown'} to ${costs.side.blocksPlaced ?? 'unknown'}; places lost ${result.lostA} and ${result.lostB} of ${result.planned}`,
+		`  walks: ${share(byType.main.travel_to)} to ${share(byType.side.travel_to)}; digs: ${share(byType.main.dig_to)} to ${share(byType.side.dig_to)}`,
+		`  what stopped them, main to ${name}: ${stops.slice(0, 8).map(([code, x, y]) => `${code} ${x} to ${y}`).join(', ')}`];
 }
