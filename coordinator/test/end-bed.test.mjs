@@ -5,7 +5,7 @@ import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { bedCells, bedStep, endDropsBy } from '../src/end-bed.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { runBed } from './helpers/checked-body.mjs';
-import { listed, portalRoom } from './helpers/portal-room.mjs';
+import { listed, portalRoom } from '../../scripts/quality/lib/portal-room.mjs';
 import { immutableGoalSpec } from './fixtures/dynamic-main-fixture.mjs';
 
 // end.bedByPortal: the bed goes down in the End portal's room and is used once before the body steps in.

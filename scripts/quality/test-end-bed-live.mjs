@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // end.bedByPortal on a live server through the production coordinator, with a script in the model's place (no model call):
 //   node scripts/quality/test-end-bed-live.mjs OUT_DIR JAR [--off] [--only steps,corner,side,night,nobed]
-// The End portal's room as the game builds it per case (test/helpers/portal-room.mjs), silverfish spawner and lava in, 300
+// The End portal's room as the game builds it per case (lib/portal-room.mjs), silverfish spawner and lava in, 300
 // blocks apart. The bag holds 12 eyes, a bed and a normal kit; the script orders a walk up the steps, as a bot does there.
 //   steps, corner, side  by day from three stands recorded bots took: the bed must go down before the walk and the
 //          respawn be set. The portal is opened, the body steps in, dies there, wakes, walks in again and fetches its things.
@@ -29,7 +29,7 @@ const { ReplayPlanner, idleProvider } = await import('../../coordinator/src/deci
 const { normalizeMinecraftToolCall } = await import('../../coordinator/src/native-minecraft-tools.mjs');
 const { defaultModel, fixtureCatalogCodexModels } = await import('../../coordinator/src/default-models.mjs');
 const { boot, unshownTickRate } = await import('./watch-replay.mjs');
-const { portalRoom } = await import('../../coordinator/test/helpers/portal-room.mjs');
+const { portalRoom } = await import('./lib/portal-room.mjs');
 
 const out = path.resolve(cli[0]), jar = path.resolve(cli[1]);
 await mkdir(out, { recursive: true });
