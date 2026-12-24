@@ -7,6 +7,7 @@ import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.SightedFeatures.Cell;
 import dev.agaminggod.mineagen.world.ChunkDemotionHook;
 import dev.agaminggod.mineagen.world.ChunkMutationRevisionAccess;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2LongOpenHashMap;
@@ -794,7 +795,9 @@ public final class FarSight {
 			long cached = cache.ends.get(key);
 			if (cached != SightCache.ABSENT) {
 				// A chunk on a cached line may have unloaded since; that line no longer reaches anything.
-				return cached == Long.MIN_VALUE || !loadedPath(point) ? null : BlockPos.of(cached);
+				if (!loadedPath(point)) return null;
+				// A line once cut short by a chunk still being made is drawn again when that chunk is ready.
+				if (cached != Long.MIN_VALUE) return BlockPos.of(cached);
 			}
 			if (exhausted()) return null;
 			clips++;
@@ -817,7 +820,7 @@ public final class FarSight {
 				long ck = ChunkPos.pack(position);
 				byte v = loadedChunks.get(ck);
 				if (v != 0) return v == 2;
-				boolean loaded = level.hasChunkAt(position);
+				boolean loaded = ReadyChunks.ready(level, position);
 				loadedChunks.put(ck, loaded ? (byte) 2 : (byte) 1);
 				return loaded;
 			});

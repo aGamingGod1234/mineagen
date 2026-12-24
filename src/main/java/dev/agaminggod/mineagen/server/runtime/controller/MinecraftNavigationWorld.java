@@ -4,6 +4,7 @@ import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import dev.agaminggod.mineagen.client.navigation.TraversalType;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.entity.BlockEntity;
 import it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap;
@@ -1041,7 +1042,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		BlockPos at = new BlockPos(x, y, z);
 		BlockState walked = walkedGround.get(at);
 		if (walked == null) return known;
-		if (!(level instanceof ServerLevel server) || !server.hasChunk(x >> 4, z >> 4)) return null;
+		if (!(level instanceof ServerLevel server) || !ReadyChunks.ready(server, x >> 4, z >> 4)) return null;
 		if (level.getBlockState(at) == walked) return walked;
 		// Only discard a changed memory. A new block or gap is usable once the body sees it.
 		return reader.seesNow(x, y, z) ? reader.known(x, y, z) : null;

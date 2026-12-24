@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import java.util.Objects;
 import java.util.function.Predicate;
@@ -453,9 +454,9 @@ public final class ObservationVisibility {
 		double maxZ = (cz + 1) * 16.0D - 1.0E-3D;
 		if (origin.x > minX && origin.x < maxX && origin.z > minZ && origin.z < maxZ
 				&& tx > minX && tx < maxX && tz > minZ && tz < maxZ) {
-			return level.hasChunkAt(originBlock);
+			return ReadyChunks.ready(level, originBlock);
 		}
-		return hasLoadedSightPath(origin, new Vec3(tx, ty, tz), level::hasChunkAt);
+		return hasLoadedSightPath(origin, new Vec3(tx, ty, tz), cell -> ReadyChunks.ready(level, cell));
 	}
 
 	static boolean hasLoadedSightPath(Vec3 origin, Vec3 target, Predicate<BlockPos> loaded) {

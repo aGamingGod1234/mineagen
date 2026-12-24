@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -50,7 +51,7 @@ public final class DeathSiteSight {
 			for (int z = dz - RADIUS; z <= dz + RADIUS; z++) {
 				for (int y = dy - 2; y <= dy + 1; y++) {
 					cursor.set(x, y, z);
-					if (!level.hasChunkAt(cursor)) return null;
+					if (!ReadyChunks.ready(level, cursor)) return null;
 					if (!restingCell(level, cursor)) continue;
 					floors++;
 					BlockPos cell = cursor.immutable();
