@@ -17,14 +17,19 @@ import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.util.RandomSource;
+import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
+import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /** Turns copied blocks into a cutaway drawing, on a worker thread. One instance per window, used by one job at a time. */
@@ -40,7 +45,12 @@ final class GroundBuilder {
 	/** A corner must be this much better before the window turns, or it would swing with every glance of the bot. */
 	private static final double TURN_MARGIN = 20;
 
-	private final Map<BlockState, BakedQuad[]> models = new IdentityHashMap<>();
+	/** A block's quads and the box they are drawn into: the whole block, or a stand-in's place. */
+	private record Model(BakedQuad[] quads, AABB box) {
+	}
+
+	private static final AABB WHOLE = new AABB(0, 0, 0, 1, 1, 1);
+	private final Map<BlockState, Model> models = new IdentityHashMap<>();
 	private BlockStateModelSet modelSet;
 	private final LongOpenHashSet seenOres = new LongOpenHashSet();
 
@@ -55,19 +65,18 @@ final class GroundBuilder {
 	private final float[] shades = new float[4];
 	private boolean warm;
 
-	GroundMesh build(GroundCells cells, float edge, int dayStep, Vec3 eye, float yaw, GroundCamera current, boolean mayTurn) {
-		BlockStateModelSet set = Minecraft.getInstance().getModelManager().getBlockStateModelSet();
+	/** {@code before} is the last picture, null for the first. */
+	GroundMesh build(GroundCells cells, float edge, int dayStep, Vec3 eye, float yaw, GroundMesh before, BlockStateModelSet set, boolean mayTurn) {
+		GroundCamera current = before == null ? null : before.camera;
 		if (set != modelSet) {
 			modelSet = set;
 			models.clear();
 		}
-		this.cells = cells;
 		day = cells.level.dimensionType().hasSkyLight() ? 1F - .58F * dayStep / 11F : 0F;
 		night = day > 0F && dayStep > 5;
-		cells.findOpenSpace();
-		lookForOres(eye);
+		findWhatIsSeen(cells, before == null ? null : before.cells, eye);
 		camera = current == null || mayTurn ? choose(yaw, current) : current;
-		mesh = new GroundMesh(cells, camera, edge, dayStep);
+		mesh = new GroundMesh(cells, camera, edge, dayStep, set);
 		columns();
 		draw();
 		return mesh;
@@ -85,14 +94,16 @@ final class GroundBuilder {
 		return BlockPos.asLong(cells.x + dx, cells.y + dy, cells.z + dz);
 	}
 
-	/** Remembers every ore with an open side in plain view of the bot's eyes. */
-	private void lookForOres(Vec3 eye) {
+	/** The open space, and every ore with a side in plain view of the bot's eyes now or in an earlier picture. */
+	void findWhatIsSeen(GroundCells cells, GroundCells before, Vec3 eye) {
+		this.cells = cells;
 		double ex = eye.x - cells.x, ey = eye.y - cells.y, ez = eye.z - cells.z;
+		cells.findOpenSpace(before, ex, ey, ez);
 		for (int dy = BOTTOM; dy <= TOP; dy++) for (int dz = -SPAN; dz <= SPAN; dz++) for (int dx = -SPAN; dx <= SPAN; dx++) {
 			if (!ore(cells.state(dx, dy, dz)) || seenOres.contains(key(dx, dy, dz))) continue;
 			for (Direction side : Direction.values()) {
-				if (cells.open(dx + side.getStepX(), dy + side.getStepY(), dz + side.getStepZ())
-						&& inView(ex, ey, ez, dx + .5 + side.getStepX() * .52, dy + .5 + side.getStepY() * .52, dz + .5 + side.getStepZ() * .52)) {
+				if (!GroundCells.blocksView(cells.state(dx + side.getStepX(), dy + side.getStepY(), dz + side.getStepZ()))
+						&& cells.inView(ex, ey, ez, dx + .5 + side.getStepX() * .52, dy + .5 + side.getStepY() * .52, dz + .5 + side.getStepZ() * .52)) {
 					seenOres.add(key(dx, dy, dz));
 					break;
 				}
@@ -100,18 +111,8 @@ final class GroundBuilder {
 		}
 	}
 
-	private boolean inView(double x0, double y0, double z0, double x1, double y1, double z1) {
-		double dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
-		int steps = (int) Math.ceil(Math.sqrt(dx * dx + dy * dy + dz * dz) * 8);
-		for (int i = 0; i <= steps; i++) {
-			double t = steps == 0 ? 0 : (double) i / steps;
-			if (!cells.open((int) Math.floor(x0 + dx * t), (int) Math.floor(y0 + dy * t), (int) Math.floor(z0 + dz * t))) return false;
-		}
-		return true;
-	}
-
 	/** What to draw for a block no open space touches: common ground stays, anything else is plain rock. */
-	private BlockState shown(BlockState state, int dx, int dy, int dz) {
+	BlockState shown(BlockState state, int dx, int dy, int dz) {
 		boolean touched = false;
 		for (Direction side : Direction.values()) {
 			if (cells.open(dx + side.getStepX(), dy + side.getStepY(), dz + side.getStepZ())) {
@@ -129,6 +130,7 @@ final class GroundBuilder {
 	}
 
 	private BlockState rock(int dy) {
+		if (cells.level == null) return Blocks.STONE.defaultBlockState();
 		if (cells.level.dimension() == Level.NETHER) return Blocks.NETHERRACK.defaultBlockState();
 		if (cells.level.dimension() == Level.END) return Blocks.END_STONE.defaultBlockState();
 		return (cells.y + dy < 0 ? Blocks.DEEPSLATE : Blocks.STONE).defaultBlockState();
@@ -277,11 +279,11 @@ final class GroundBuilder {
 		BlockState real = cells.state(dx, y, dz);
 		BlockState state = open ? real : shown(real, dx, y, dz);
 		BlockPos pos = new BlockPos(cells.x + dx, cells.y + y, cells.z + dz);
-		if (state.getRenderShape() == RenderShape.MODEL) {
-			BakedQuad[] quads = quads(state);
-			List<Face> faces = new ArrayList<>(quads.length);
-			for (BakedQuad quad : quads) {
-				Face face = face(quad, state, pos);
+		if (state.getRenderShape() != RenderShape.INVISIBLE) {
+			Model model = models.computeIfAbsent(state, this::model);
+			List<Face> faces = new ArrayList<>(model.quads.length);
+			for (BakedQuad quad : model.quads) {
+				Face face = face(quad, model.box, state, pos);
 				if (face != null) faces.add(face);
 			}
 			// Parts of a many-part block overlap; a full cube's faces don't.
@@ -292,29 +294,55 @@ final class GroundBuilder {
 		if (open && !real.getFluidState().isEmpty()) fluid(a, b, y, real, pos, fade);
 	}
 
+	private Model model(BlockState state) {
+		BakedQuad[] own = quads(state);
+		if (own.length > 0 || !(state.getBlock() instanceof EntityBlock)) return new Model(own, WHOLE);
+		// The game draws chests and their like as moving things, not as block models: a plain box of the same stuff stands in.
+		var shape = state.getShape(EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+		String stuff = standIn(BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath());
+		Block block = BuiltInRegistries.BLOCK.getOptional(Identifier.withDefaultNamespace(stuff)).orElse(Blocks.OAK_PLANKS);
+		return shape.isEmpty() ? new Model(own, WHOLE) : new Model(quads(block.defaultBlockState()), shape.bounds());
+	}
+
+	/** The full block a chest, bed, sign, banner or head is most like. */
+	static String standIn(String block) {
+		if (block.equals("ender_chest")) return "obsidian";
+		if (block.endsWith("copper_chest")) return "cut_copper";
+		if (block.endsWith("chest")) return "spruce_planks";
+		if (block.equals("shulker_box")) return "purpur_block";
+		if (block.endsWith("_shulker_box")) return block.replace("_shulker_box", "_concrete");
+		if (block.endsWith("_bed")) return block.replace("_bed", "_wool");
+		if (block.endsWith("_banner")) return block.replace("_wall", "").replace("_banner", "_wool");
+		if (block.endsWith("_sign")) return block.replace("_wall", "").replace("_hanging", "").replace("_sign", "_planks");
+		if (block.startsWith("end_portal") || block.equals("end_gateway")) return "black_concrete";
+		if (block.equals("decorated_pot")) return "terracotta";
+		if (block.endsWith("copper_golem_statue")) return "cut_copper";
+		if (block.equals("conduit")) return "prismarine";
+		return block.endsWith("_skull") || block.endsWith("_head") ? "bone_block" : "oak_planks";
+	}
+
 	private BakedQuad[] quads(BlockState state) {
-		return models.computeIfAbsent(state, key -> {
-			List<BlockStateModelPart> parts = new ArrayList<>();
-			modelSet.get(key).collectParts(RandomSource.create(42L), parts);
-			List<BakedQuad> quads = new ArrayList<>();
-			for (BlockStateModelPart part : parts) {
-				quads.addAll(part.getQuads(null));
-				for (Direction side : Direction.values()) quads.addAll(part.getQuads(side));
-			}
-			return quads.toArray(BakedQuad[]::new);
-		});
+		List<BlockStateModelPart> parts = new ArrayList<>();
+		modelSet.get(state).collectParts(RandomSource.create(42L), parts);
+		List<BakedQuad> quads = new ArrayList<>();
+		for (BlockStateModelPart part : parts) {
+			quads.addAll(part.getQuads(null));
+			for (Direction side : Direction.values()) quads.addAll(part.getQuads(side));
+		}
+		return quads.toArray(BakedQuad[]::new);
 	}
 
 	/** The quad in the camera's own directions, or null when it faces away. */
-	private Face face(BakedQuad quad, BlockState state, BlockPos pos) {
+	private Face face(BakedQuad quad, AABB box, BlockState state, BlockPos pos) {
 		float[] a = new float[4], b = new float[4], y = new float[4];
 		long[] uv = new long[4];
 		float order = 0;
 		for (int i = 0; i < 4; i++) {
 			var place = quad.position(i);
-			a[i] = camera.a(place.x() - .5F, place.z() - .5F) + .5F;
-			b[i] = camera.b(place.x() - .5F, place.z() - .5F) + .5F;
-			y[i] = place.y();
+			float px = within(place.x(), box.minX, box.maxX) - .5F, pz = within(place.z(), box.minZ, box.maxZ) - .5F;
+			a[i] = camera.a(px, pz) + .5F;
+			b[i] = camera.b(px, pz) + .5F;
+			y[i] = within(place.y(), box.minY, box.maxY);
 			uv[i] = quad.packedUV(i);
 			order += (a[i] + b[i]) * .612F + y[i] * .5F;
 		}
@@ -326,6 +354,10 @@ final class GroundBuilder {
 			if (source != null) tint = source.colorInWorld(state, cells.level, pos);
 		}
 		return new Face(a, b, y, uv, kind, tint, order);
+	}
+
+	private static float within(float value, double low, double high) {
+		return (float) (low + value * (high - low));
 	}
 
 	private static boolean flat(float[] values) {

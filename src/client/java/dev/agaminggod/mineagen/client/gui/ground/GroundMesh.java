@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.client.gui.ground;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import java.util.Arrays;
+import net.minecraft.client.renderer.block.BlockStateModelSet;
 
 /** One finished picture of the ground: flat quads in screen pixels round the bot's feet, back to front. */
 public final class GroundMesh {
@@ -10,15 +11,18 @@ public final class GroundMesh {
 	final GroundCamera camera;
 	final float edge;
 	final int day;
+	/** The block models it was drawn from; a resource pack brings new ones. */
+	final BlockStateModelSet models;
 	float[] places = new float[16_384];
 	int[] colours = new int[4_096];
 	private int vertices;
 
-	GroundMesh(GroundCells cells, GroundCamera camera, float edge, int day) {
+	GroundMesh(GroundCells cells, GroundCamera camera, float edge, int day, BlockStateModelSet models) {
 		this.cells = cells;
 		this.camera = camera;
 		this.edge = edge;
 		this.day = day;
+		this.models = models;
 	}
 
 	void vertex(float x, float y, float u, float v, int colour) {

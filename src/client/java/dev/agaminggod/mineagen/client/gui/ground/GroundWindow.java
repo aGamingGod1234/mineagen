@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.core.BlockPos;
@@ -17,6 +18,8 @@ import org.joml.Matrix3f;
 import org.joml.Matrix3x2f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * The window on the bot: the blocks round it cut open like a doll's house, and its body in the middle. The picture is
@@ -24,6 +27,7 @@ import org.joml.Vector3f;
  * runs unless {@link #draw} is called.
  */
 public final class GroundWindow {
+	private static final Logger LOGGER = LoggerFactory.getLogger(GroundWindow.class);
 	/** Block edge as part of the window's height, and of its width so that the ground reaches both sides; feet as part of its height. */
 	private static final float EDGE = 62F / 408F;
 	private static final float EDGE_ACROSS = 62F / 1824F;
@@ -37,6 +41,8 @@ public final class GroundWindow {
 
 	private final AtomicReference<GroundMesh> finished = new AtomicReference<>();
 	private volatile boolean working;
+	/** Set when a picture could not be built, by another mod's block for example; this window then keeps what it has. */
+	private volatile boolean failed;
 	private GroundBuilder builder = new GroundBuilder();
 	private GroundMesh shown;
 	private LivingEntity body;
@@ -105,7 +111,7 @@ public final class GroundWindow {
 	}
 
 	private void look(LivingEntity entity, Vec3 at, float edge) {
-		if (working) return;
+		if (working || failed) return;
 		long now = level.getGameTime();
 		BlockPos feet = BlockPos.containing(at.x, at.y + .001, at.z);
 		boolean jumping = centre != null && feet.getX() == centre.getX() && feet.getZ() == centre.getZ() && !entity.onGround()
@@ -120,15 +126,19 @@ public final class GroundWindow {
 		int day = level.getSkyDarken();
 		Vec3 eye = entity.getEyePosition();
 		float yaw = entity.getYRot();
+		BlockStateModelSet models = Minecraft.getInstance().getModelManager().getBlockStateModelSet();
 		boolean mayTurn = System.nanoTime() - turnedAt > TURN_AFTER_NANOS;
 		working = true;
 		Util.backgroundExecutor().execute(() -> {
 			try {
-				boolean same = before != null && before.edge == edge && before.day == day;
+				boolean same = before != null && before.edge == edge && before.day == day && before.models == models;
 				boolean changed = cells.unpack(same ? before.cells : null);
 				if (!changed) return;
-				GroundMesh made = using.build(cells, edge, day, eye, yaw, before == null ? null : before.camera, mayTurn);
+				GroundMesh made = using.build(cells, edge, day, eye, yaw, before, models, mayTurn);
 				if (using == builder) finished.set(made);
+			} catch (RuntimeException | LinkageError error) {
+				failed = true;
+				LOGGER.warn("The control center's window on the bot stopped: its picture could not be built", error);
 			} finally {
 				working = false;
 			}
@@ -157,6 +167,7 @@ public final class GroundWindow {
 		state.shadowPieces.clear();
 		state.outlineColor = 0;
 		state.nameTag = null;
+		state.scoreText = null;
 		GroundCamera camera = shown.camera;
 		Vector3f right = new Vector3f(camera.ax - camera.bx, 0, camera.az - camera.bz).mul(GroundCamera.ACROSS);
 		Vector3f down = new Vector3f((camera.ax + camera.bx) * GroundCamera.DOWN, -GroundCamera.UP, (camera.az + camera.bz) * GroundCamera.DOWN);

@@ -7,16 +7,20 @@ import net.minecraft.core.Direction;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoorBlock;
+import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BlockStateProperties;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 
 /**
- * The blocks round one block, copied on the client thread and read on a worker. Only space the bot could reach from
- * where it stands (or that lies under the sky, when it is outdoors) counts as open; every other hollow is rock, so a
- * hidden cave never shows.
+ * The blocks round one block, copied on the client thread and read on a worker. Open is what the bot's eyes have had a
+ * clear line to while the window looked, and when it is outdoors all air under the sky, with three steps round each
+ * corner. Every other hollow is rock, so a cave it has not found never shows.
  */
 final class GroundCells {
 	static final int REACH = 26;
@@ -27,6 +31,9 @@ final class GroundCells {
 	private static final int SIZE = LAYER * (HIGH - LOW + 1);
 	/** How far the search for open space goes, one short of the copied box on every side. */
 	private static final int FLOOD = REACH - 1;
+	/** Steps beyond that which still count as open, or every ledge would leave a lump of rock behind it. */
+	private static final int ROUND_CORNER = 3;
+	private static final int SKY = 12;
 	private static final Direction[] DIRECTIONS = Direction.values();
 	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 
@@ -44,6 +51,9 @@ final class GroundCells {
 	/** Null where the client has no blocks. */
 	private final BlockState[] states = new BlockState[SIZE];
 	private final boolean[] open = new boolean[SIZE];
+	private final boolean[] seen = new boolean[SIZE];
+	/** Air to look and walk through, seen or not. */
+	private final boolean[] joined = new boolean[SIZE];
 	private final byte[] blockLight = new byte[SIZE];
 	private final byte[] skyLight = new byte[SIZE];
 	boolean indoors;
@@ -72,6 +82,15 @@ final class GroundCells {
 				}
 			}
 		}
+	}
+
+	/** Made-up blocks round the origin, for checks: no world, one light value everywhere. */
+	GroundCells(java.util.function.Function<BlockPos, BlockState> blocks, int sky) {
+		level = null;
+		x = y = z = firstChunkX = firstChunkZ = chunksWide = firstSectionY = sectionsHigh = 0;
+		sections = null;
+		for (int at = 0; at < SIZE; at++) states[at] = blocks.apply(new BlockPos(at % SIDE - REACH, at / LAYER + LOW, at / SIDE % SIDE - REACH));
+		Arrays.fill(skyLight, (byte) sky);
 	}
 
 	private static int index(int dx, int dy, int dz) {
@@ -106,32 +125,112 @@ final class GroundCells {
 		return false;
 	}
 
-	/** Worker: finds the open space, starting where the bot stands. */
-	void findOpenSpace() {
+	/** Worker: finds the open space from the bot's eyes, given in this copy's own coordinates; {@code before} is the last copy. */
+	void findOpenSpace(GroundCells before, double eyeX, double eyeY, double eyeZ) {
 		indoors = sky(0, 1, 0) < 6;
+		if (!indoors) openSky();
 		int[] queue = new int[SIZE];
+		join(queue);
+		for (int at = 0; at < SIZE; at++) {
+			if (!joined[at] || open[at]) continue;
+			int dx = at % SIDE - REACH, dy = at / LAYER + LOW, dz = at / SIDE % SIDE - REACH;
+			seen[at] = before != null && before.sawThere(this, dx, dy, dz) || inView(eyeX, eyeY, eyeZ, dx + .5, dy + .5, dz + .5);
+			if (seen[at]) open[at] = true;
+		}
+		open[index(0, 0, 0)] = true;
+		roundCorners(queue);
+	}
+
+	/** Air with nothing but leaves between it and the sky. */
+	private void openSky() {
+		for (int dz = -FLOOD; dz <= FLOOD; dz++) for (int dx = -FLOOD; dx <= FLOOD; dx++) {
+			if (sky(dx, HIGH - 1, dz) < SKY) continue;
+			for (int dy = HIGH - 1; dy > LOW; dy--) {
+				int at = index(dx, dy, dz);
+				if (states[at] == null || states[at].isSolidRender()) break;
+				open[at] = true;
+			}
+		}
+	}
+
+	/** Everything the bot's place is joined to by gaps in the blocks. */
+	private void join(int[] queue) {
 		int head = 0, tail = 0;
-		int start = index(0, 0, 0);
-		open[start] = true;
-		queue[tail++] = start;
+		joined[queue[tail++] = index(0, 0, 0)] = true;
 		while (head < tail) {
 			int from = queue[head++];
-			int dx = from % SIDE - REACH, dz = from / SIDE % SIDE - REACH, dy = from / LAYER + LOW;
 			for (Direction way : DIRECTIONS) {
-				int nx = dx + way.getStepX(), ny = dy + way.getStepY(), nz = dz + way.getStepZ();
-				if (Math.abs(nx) > FLOOD || Math.abs(nz) > FLOOD || ny <= LOW || ny >= HIGH) continue;
-				int to = index(nx, ny, nz);
-				if (open[to] || states[to] == null || states[to].isSolidRender()) continue;
-				if (walled(states[from], way) || walled(states[to], way.getOpposite())) continue;
-				open[to] = true;
+				int to = beside(from, way);
+				if (to < 0 || joined[to]) continue;
+				joined[to] = true;
 				queue[tail++] = to;
 			}
 		}
-		if (indoors) return;
-		for (int dy = LOW + 1; dy < HIGH; dy++) for (int dz = -FLOOD; dz <= FLOOD; dz++) for (int dx = -FLOOD; dx <= FLOOD; dx++) {
-			int at = index(dx, dy, dz);
-			if (!open[at] && states[at] != null && !states[at].isSolidRender() && sky(dx, dy, dz) > 0) open[at] = true;
+	}
+
+	private void roundCorners(int[] queue) {
+		int tail = 0;
+		for (int at = 0; at < SIZE; at++) if (open[at] && !blocksView(states[at])) queue[tail++] = at;
+		int head = 0;
+		for (int step = 0; step < ROUND_CORNER; step++) {
+			for (int end = tail; head < end; head++) for (Direction way : DIRECTIONS) {
+				int to = beside(queue[head], way);
+				if (to < 0 || open[to]) continue;
+				open[to] = true;
+				if (!blocksView(states[to])) queue[tail++] = to;
+			}
 		}
+	}
+
+	/** The cell beside this one when there is a way through, else -1. */
+	private int beside(int from, Direction way) {
+		int nx = from % SIDE - REACH + way.getStepX(), ny = from / LAYER + LOW + way.getStepY(), nz = from / SIDE % SIDE - REACH + way.getStepZ();
+		if (Math.abs(nx) > FLOOD || Math.abs(nz) > FLOOD || ny <= LOW || ny >= HIGH) return -1;
+		int to = index(nx, ny, nz);
+		return states[to] == null || states[to].isSolidRender() || walled(states[from], way) || walled(states[to], way.getOpposite()) ? -1 : to;
+	}
+
+	private boolean sawThere(GroundCells now, int dx, int dy, int dz) {
+		int hx = dx + now.x - x, hy = dy + now.y - y, hz = dz + now.z - z;
+		return level == now.level && inside(hx, hy, hz) && seen[index(hx, hy, hz)];
+	}
+
+	/** A clear line between two points: through air, water and glass, not through rock, leaves, lava or a closed door. */
+	boolean inView(double x0, double y0, double z0, double x1, double y1, double z1) {
+		int cx = (int) Math.floor(x0), cy = (int) Math.floor(y0), cz = (int) Math.floor(z0);
+		int ex = (int) Math.floor(x1), ey = (int) Math.floor(y1), ez = (int) Math.floor(z1);
+		if (!inside(cx, cy, cz) || !inside(ex, ey, ez) || !lets(cx, cy, cz)) return false;
+		double dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
+		// From block to block: how far along the line the next side of each kind lies, the whole line being 1.
+		double nextX = next(x0, dx), nextY = next(y0, dy), nextZ = next(z0, dz);
+		for (int left = Math.abs(ex - cx) + Math.abs(ey - cy) + Math.abs(ez - cz); left > 0; left--) {
+			if (cx != ex && nextX <= nextY && nextX <= nextZ || cy == ey && cz == ez) {
+				cx += dx > 0 ? 1 : -1;
+				nextX = cx == ex ? Double.MAX_VALUE : nextX + Math.abs(1 / dx);
+			} else if (cy != ey && nextY <= nextZ || cz == ez) {
+				cy += dy > 0 ? 1 : -1;
+				nextY = cy == ey ? Double.MAX_VALUE : nextY + Math.abs(1 / dy);
+			} else {
+				cz += dz > 0 ? 1 : -1;
+				nextZ = cz == ez ? Double.MAX_VALUE : nextZ + Math.abs(1 / dz);
+			}
+			if (!lets(cx, cy, cz) || left > 1 && blocksView(states[index(cx, cy, cz)])) return false;
+		}
+		return true;
+	}
+
+	private static double next(double from, double by) {
+		return Math.abs(by) < 1e-9 ? Double.MAX_VALUE : ((by > 0 ? Math.floor(from) + 1 : Math.floor(from)) - from) / by;
+	}
+
+	private boolean lets(int dx, int dy, int dz) {
+		int at = index(dx, dy, dz);
+		return joined[at] || open[at];
+	}
+
+	static boolean blocksView(BlockState state) {
+		if (state == null || state.is(Blocks.LAVA) || state.getBlock() instanceof LeavesBlock) return true;
+		return (state.getBlock() instanceof DoorBlock || state.getBlock() instanceof TrapDoorBlock) && !state.getValue(BlockStateProperties.OPEN);
 	}
 
 	/** A side that hides everything behind it although the block itself isn't full, such as the bottom of a path block. */
