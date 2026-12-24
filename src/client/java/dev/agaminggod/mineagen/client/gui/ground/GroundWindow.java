@@ -52,6 +52,8 @@ public final class GroundWindow {
 	private static final int MOVE_EVERY = 3;
 	private static final int FAR_EVERY = 100;
 	private static final long TURN_AFTER_NANOS = 4_000_000_000L;
+	/** At most 30 pictures a second by the game's own renderer; the frames between show the last one again. */
+	private static final long PICTURE_NANOS = 1_000_000_000L / 30;
 
 	private final AtomicReference<GroundMesh> finished = new AtomicReference<>();
 	private volatile boolean working;
@@ -74,6 +76,11 @@ public final class GroundWindow {
 	private float movedDown;
 	/** The light at the last look; a picture by the game's own renderer takes it as it changes. */
 	private GroundLight lightNow;
+	/** The last picture by the game's own renderer, its size in real pixels, and when the next one may be drawn. */
+	private RealGroundState picture;
+	private int pictureWidth;
+	private int pictureHeight;
+	private long pictureDue;
 	private double cameraY;
 	private Vec3 last;
 	private long frameAt;
@@ -90,7 +97,9 @@ public final class GroundWindow {
 		int scale = minecraft.getWindow().getGuiScale();
 		float edge = edge(x1 - x0, y1 - y0, scale);
 		follow(entity, at.y);
-		GroundMesh fresh = finished.getAndSet(null);
+		boolean again = again(x0, y0, x1, y1, scale);
+		// New ground waits for the next picture, so that the rain never falls beside it.
+		GroundMesh fresh = again ? null : finished.getAndSet(null);
 		if (fresh != null) {
 			if (shown == null || shown.camera != fresh.camera) turnedAt = System.nanoTime();
 			shown = fresh;
@@ -100,7 +109,9 @@ public final class GroundWindow {
 		look(entity, at, edge);
 		if (shown == null) return;
 		last = at;
-		if (shown.real != null) {
+		if (again && picture != null) {
+			show(graphics, picture.at(x0, y0, x1, y1, new Matrix3x2f(graphics.pose())));
+		} else if (shown.real != null) {
 			real(graphics, x0, y0, x1, y1, scale, edge, at, partial, life.life(entity, shown.cells, shown.real.blocks.things, shown.camera, partial));
 		} else {
 			backdrop(graphics, x0, y0, x1, y1);
@@ -119,7 +130,9 @@ public final class GroundWindow {
 		if (shown == null || last == null || level != minecraft.level) return false;
 		float edge = edge(x1 - x0, y1 - y0, scale);
 		if (shown.real == null ? shown.edge != edge : !RealGroundRenderer.works()) return false;
-		if (shown.real != null) {
+		if (picture != null && picture.bodies().isEmpty() && sameSize(x0, y0, x1, y1, scale)) {
+			show(graphics, picture.at(x0, y0, x1, y1, new Matrix3x2f(graphics.pose())));
+		} else if (shown.real != null) {
 			real(graphics, x0, y0, x1, y1, scale, edge, last, 0F, NOBODY);
 		} else {
 			backdrop(graphics, x0, y0, x1, y1);
@@ -148,6 +161,7 @@ public final class GroundWindow {
 		builder = new GroundBuilder();
 		shown = null;
 		centre = null;
+		picture = null;
 		finished.set(null);
 		life.forget();
 	}
@@ -201,7 +215,20 @@ public final class GroundWindow {
 		});
 	}
 
-	/** One frame by the game's own renderer. The camera moves by whole pixels, or the ground would shimmer. */
+	/** Whether it is too early for another picture, so that the last one is shown again. */
+	private boolean again(int x0, int y0, int x1, int y1, int scale) {
+		return picture != null && sameSize(x0, y0, x1, y1, scale) && System.nanoTime() < pictureDue;
+	}
+
+	private boolean sameSize(int x0, int y0, int x1, int y1, int scale) {
+		return pictureWidth == (x1 - x0) * scale && pictureHeight == (y1 - y0) * scale;
+	}
+
+	private static void show(GuiGraphicsExtractor graphics, RealGroundState state) {
+		((GuiGraphicsExtractorAccessor) (Object) graphics).mineagen$guiRenderState().addPicturesInPictureState(state);
+	}
+
+	/** One picture by the game's own renderer. The camera moves by whole pixels, or the ground would shimmer. */
 	private void real(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1, int scale, float edge, Vec3 at, float partial, RealGroundLife.Life life) {
 		GroundCamera corner = shown.camera;
 		double rx = (corner.ax - corner.bx) * GroundCamera.ACROSS, rz = (corner.az - corner.bz) * GroundCamera.ACROSS;
@@ -220,9 +247,15 @@ public final class GroundWindow {
 		// As the window shows it: nothing while the block is cut away.
 		BlockState crackedBlock = cracked == null ? null : shown.real.blocks.state(cracked.getX() - shown.cells.x, cracked.getY() - shown.cells.y, cracked.getZ() - shown.cells.z);
 		if (crackedBlock != null && crackedBlock.getRenderShape() != RenderShape.MODEL) cracked = null;
-		((GuiGraphicsExtractorAccessor) (Object) graphics).mineagen$guiRenderState().addPicturesInPictureState(new RealGroundState(shown.real, camera, RealGroundMesh.view(corner), flat, yaw,
+		long now = System.nanoTime();
+		// In step with the last one, so that frames that come a little early or late still make 30 a second.
+		pictureDue = Math.max(pictureDue, now - PICTURE_NANOS / 2) + PICTURE_NANOS;
+		pictureWidth = (x1 - x0) * scale;
+		pictureHeight = (y1 - y0) * scale;
+		picture = new RealGroundState(now, shown.real, camera, RealGroundMesh.view(corner), flat, yaw,
 				shown.cells.indoors, haze(), level.getGameTime(), partial, life.bodies(), life.chests(), cracked, crackedBlock, life.crack(), x0, y0, x1, y1,
-				new Matrix3x2f(graphics.pose()), new ScreenRectangle(x0, y0, x1 - x0, y1 - y0)));
+				new Matrix3x2f(graphics.pose()), new ScreenRectangle(x0, y0, x1 - x0, y1 - y0));
+		show(graphics, picture);
 	}
 
 	/** In a cave the ground fades into the dark before the window's own reach ends; under the sky it meets the game's haze. */

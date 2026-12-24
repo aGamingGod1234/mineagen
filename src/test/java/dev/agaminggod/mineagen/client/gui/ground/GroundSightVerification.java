@@ -431,6 +431,9 @@ public final class GroundSightVerification {
 			check(same(rock, blocks(loud, sky, camera)), "and lava, a chest, a torch, water or an ore out of sight changes nothing, from " + camera);
 			check(!same(rock, blocks(open, sky, camera)), "while lava in the bot's own room does, from " + camera);
 			check(rock.sky(1, 1, 1) == sky && rock.sky(-7, 1, 0) < Math.max(sky, 7), "the room keeps its light, and the sealed cave's own never comes out");
+			int brightest = 0;
+			for (BlockPos at : BlockPos.betweenClosed(-12, -4, -12, 12, 8, 12)) brightest = Math.max(brightest, rock.block(at.getX(), at.getY(), at.getZ()));
+			check(sky == 0 ? brightest == 6 : brightest == 0, "what the cut lays bare glows a little under the ground, and never under the night sky, from " + camera);
 		}
 	}
 

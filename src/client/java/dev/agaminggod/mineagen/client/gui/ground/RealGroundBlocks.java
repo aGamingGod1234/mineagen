@@ -27,7 +27,7 @@ final class RealGroundBlocks {
 	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
 	/** A cave mouth the bot has not looked into. */
 	private static final BlockState MOUTH = BuiltInRegistries.BLOCK.getOptional(Identifier.withDefaultNamespace("black_concrete")).orElse(Blocks.COAL_BLOCK).defaultBlockState();
-	/** Light on what the cut lays bare, at least; the game has none there. */
+	/** Light on what the cut lays bare, at least; the game has none there. Outdoors it is sky light, so it darkens with the night. */
 	private static final int CUT_LIGHT = 6;
 
 	private static final byte GONE = 0;
@@ -73,7 +73,7 @@ final class RealGroundBlocks {
 				block[at] = (byte) cells.block(dx, dy, dz);
 			} else if (kinds[at] == GONE) {
 				sky[at] = (byte) (cells.indoors ? 0 : CUT_LIGHT);
-				block[at] = CUT_LIGHT;
+				block[at] = (byte) (cells.indoors ? CUT_LIGHT : 0);
 			}
 		}
 		spread(sky);

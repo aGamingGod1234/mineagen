@@ -14,13 +14,20 @@ import org.joml.Vector4f;
 
 /**
  * One frame of the window for the game's own renderer. {@code camera} is the point drawn at the feet's place on the
- * screen, {@code yaw} the way the window looks; {@code cracked} is null while the bot mines nothing that shows.
+ * screen, {@code yaw} the way the window looks; {@code cracked} is null while the bot mines nothing that shows. Two states
+ * with one {@code picture} number are the same picture, which is drawn once.
  */
-public record RealGroundState(RealGroundMesh mesh, Vec3 camera, Matrix4f view, Matrix4f flat, float yaw, boolean indoors, Haze haze, long time, float partial,
+public record RealGroundState(long picture, RealGroundMesh mesh, Vec3 camera, Matrix4f view, Matrix4f flat, float yaw, boolean indoors, Haze haze, long time, float partial,
 		List<EntityRenderState> bodies, List<BlockEntityRenderState> chests, BlockPos cracked, BlockState crackedBlock, int crack,
 		int x0, int y0, int x1, int y1, Matrix3x2f pose, ScreenRectangle scissorArea) implements PictureInPictureRenderState {
 	/** The colour where nothing is drawn, and the blocks from the bot between which the air and the end of the land fade into it. */
 	public record Haze(Vector4f colour, float airStart, float airEnd, float landStart, float landEnd) {
+	}
+
+	/** The same picture once more, where the page lies now. */
+	RealGroundState at(int x0, int y0, int x1, int y1, Matrix3x2f pose) {
+		return new RealGroundState(picture, mesh, camera, view, flat, yaw, indoors, haze, time, partial, bodies, chests, cracked, crackedBlock, crack,
+				x0, y0, x1, y1, pose, new ScreenRectangle(x0, y0, x1 - x0, y1 - y0));
 	}
 
 	@Override

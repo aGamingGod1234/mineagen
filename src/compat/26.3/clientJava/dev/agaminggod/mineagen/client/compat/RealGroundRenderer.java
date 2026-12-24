@@ -33,7 +33,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.client.TextureFilteringMethod;
 import net.minecraft.client.gui.render.TextureSetup;
 import net.minecraft.client.gui.render.pip.PictureInPictureRenderer;
-import net.minecraft.client.renderer.DynamicGpuData.ChunkSectionInfo;
+import net.minecraft.client.renderer.DynamicGpuData;
 import net.minecraft.client.renderer.GlobalSettingsUniform;
 import net.minecraft.client.renderer.Lightmap;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
@@ -89,12 +89,15 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	private GlobalSettingsUniform globals;
 	private Lightmap cave;
 	private GpuBuffer fog;
+	private GpuBuffer place;
 	private GpuSampler sampler;
 	private GpuTexture colour;
 	private GpuTexture depth;
 	private GpuTextureView colourView;
 	private GpuTextureView depthView;
 	private long drawnAt;
+	/** The number of the picture in {@link #colour}: the frames between two pictures only show it again. */
+	private long drawn;
 
 	public static void register() {
 		PictureInPictureRendererRegistry.register(context -> {
@@ -144,7 +147,9 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	public void prepare(RealGroundState state, GuiRenderState gui, FeatureRenderDispatcher features, int guiScale) {
 		if (broken) return;
 		try {
-			picture(state, features, (state.x1() - state.x0()) * guiScale, (state.y1() - state.y0()) * guiScale);
+			int width = (state.x1() - state.x0()) * guiScale, height = (state.y1() - state.y0()) * guiScale;
+			if (state.picture() != drawn || colour == null || colour.getWidth(0) != width || colour.getHeight(0) != height) picture(state, features, width, height);
+			drawn = state.picture();
 			drawnAt = System.nanoTime();
 			blitTexture(state, gui);
 		} catch (RuntimeException | LinkageError error) {
@@ -309,7 +314,20 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		if (most > 0) RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(most);
 		BlockPos origin = state.mesh().origin;
 		return new ChunkSectionsToRender.DrawSeparate(RenderSystem.getDynamicUniforms().writeTerrainTransform(state.view(), atlas.getWidth(0), atlas.getHeight(0)), draws, most,
-				RenderSystem.getDynamicUniforms().writeChunkSections(new ChunkSectionInfo(origin.getX(), origin.getY(), origin.getZ(), 1F)));
+				new GpuBufferSlice[] {place(origin)});
+	}
+
+	/**
+	 * Where the ground lies, in a buffer of our own: the game keeps its list for the level in one form at a time, and asking
+	 * it for this one would make it throw the level's away and build it again, every frame.
+	 */
+	private GpuBufferSlice place(BlockPos origin) {
+		GpuDevice device = RenderSystem.getDevice();
+		if (place == null) place = device.createBuffer(() -> "mineagen window place", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, DynamicGpuData.CHUNK_SECTION_UBO_SIZE);
+		ByteBuffer bytes = staged(DynamicGpuData.CHUNK_SECTION_UBO_SIZE);
+		new DynamicGpuData.ChunkSectionInfo(origin.getX(), origin.getY(), origin.getZ(), 1F).write(bytes);
+		device.createCommandEncoder().writeToBuffer(place.slice(), bytes.rewind());
+		return place.slice();
 	}
 
 	/** Opaque: the see-through edges of leaves in the picture must not let the page behind it shine through. */
@@ -351,6 +369,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		super.close();
 		letGo();
 		if (fog != null) fog.close();
+		if (place != null) place.close();
 		if (globals != null) globals.close();
 		if (sampler != null) sampler.close();
 		if (cave != null) cave.close();

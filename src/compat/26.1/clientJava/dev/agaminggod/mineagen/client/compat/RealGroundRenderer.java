@@ -89,6 +89,8 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	private GpuTextureView colourView;
 	private GpuTextureView depthView;
 	private long drawnAt;
+	/** The number of the picture in {@link #colour}: the frames between two pictures only show it again. */
+	private long drawn;
 
 	private RealGroundRenderer(MultiBufferSource.BufferSource buffers) {
 		super(buffers);
@@ -142,7 +144,9 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	public void prepare(RealGroundState state, GuiRenderState gui, int guiScale) {
 		if (broken) return;
 		try {
-			picture(state, (state.x1() - state.x0()) * guiScale, (state.y1() - state.y0()) * guiScale);
+			int width = (state.x1() - state.x0()) * guiScale, height = (state.y1() - state.y0()) * guiScale;
+			if (state.picture() != drawn || colour == null || colour.getWidth(0) != width || colour.getHeight(0) != height) picture(state, width, height);
+			drawn = state.picture();
 			drawnAt = System.nanoTime();
 			blitTexture(state, gui);
 		} catch (RuntimeException | LinkageError error) {
