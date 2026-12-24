@@ -172,8 +172,11 @@ class LiveServer:
                 raise FileNotFoundError(f'{path} (run ./gradlew -Pmc={self.target} writeServerLaunch)')
             with open(path, encoding='utf-8') as handle:
                 launch = json.load(handle)
+            # A server that lives for seconds never earns back the JVM's second compiler or a parallel collector. Without
+            # them it is ready about a quarter sooner and leaves the other cores to whatever runs beside it.
+            quick = ['-XX:TieredStopAtLevel=1', '-XX:+UseSerialGC']
             # The JVM keeps the last value of a repeated -D, so this server's own properties go after the build's.
-            return [launch['java'], *launch['jvmArgs'], *self.jvm_args, '-cp', os.pathsep.join(launch['classpath']),
+            return [launch['java'], *launch['jvmArgs'], *quick, *self.jvm_args, '-cp', os.pathsep.join(launch['classpath']),
                     launch['mainClass'], *launch['args'], 'nogui'], self.run_dir
         relative = os.path.relpath(self.run_dir, ROOT)
         extra = [f'-PserverJvmArgs={json.dumps(self.jvm_args)}'] if self.jvm_args else []

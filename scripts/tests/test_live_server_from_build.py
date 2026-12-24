@@ -34,6 +34,7 @@ class FromBuild(unittest.TestCase):
         self.assertTrue(server.skip_build, 'no Gradle for the voice add-on either')
         command, directory = server._server_command()
         self.assertEqual(command, ['/jdk/bin/java', '-Dmineagen.bridgeSecretFile=/dev/secret', '-Dfabric.dli.env=server',
+                                   '-XX:TieredStopAtLevel=1', '-XX:+UseSerialGC',
                                    '-Dmineagen.bridgeSecretFile=/own secret', '-cp', os.pathsep.join(['/a b/main', '/c.jar']),
                                    'launch.Main', 'nogui'])
         self.assertEqual(directory, server.run_dir)
