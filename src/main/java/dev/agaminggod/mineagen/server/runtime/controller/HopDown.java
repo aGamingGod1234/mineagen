@@ -38,7 +38,7 @@ final class HopDown {
 	private int hops, peeks;
 	private float lost;
 	private double spentLeft = Double.NaN;
-	private boolean falling;
+	private boolean falling, fell;
 	Step step = Step.SEARCH;
 	Edge edge;
 	int ticks;
@@ -74,16 +74,26 @@ final class HopDown {
 	void hops() {
 		hops++;
 		falling = true;
+		fell = false;
 	}
 
 	/** Another leg began: from now on a fall is an accident again. */
 	void landed() { falling = false; }
 
-	/** Whether this loss is the fall the hop was taken for. */
+	/** Whether this loss is the fall the hop was taken for. One a leg: the next needs {@link #mayStart} again. */
 	boolean takes(String source, boolean fromEntity, float loss) {
 		if (!falling || fromEntity || !"fall".equals(source) || loss > damage(MAX_DROP) + 0.01F || lost + loss > ThreatPerception.HOP_HEALTH_SPENT + 0.01F) return false;
 		lost += loss;
+		falling = false;
+		fell = true;
 		return true;
+	}
+
+	/** True once after a hop that hurt: its leg ends there, so health is asked before another drop. */
+	boolean fell() {
+		boolean was = fell;
+		fell = false;
+		return was;
 	}
 
 	String report() {

@@ -514,6 +514,17 @@ public final class ServerTravelController implements ServerController {
 		}
 		TickResult stop = stopOrTimeout(player, nowEpochMs);
 		if (stop != null) return stop;
+		if (hop.fell() && phase == Phase.LEG) {
+			// Down a hurting drop: the way on is planned afresh from here, so another such drop asks for health and mobs again.
+			if (leg != null) leg.cancel(player);
+			leg = null;
+			releaseInput(player);
+			legs++;
+			failedLegs = 0;
+			looks = 0;
+			buildRefusal = null;
+			phase = Phase.PLAN;
+		}
 		if (startsBoat(player)) return boatTick(player, nowEpochMs);
 		// The staircase's way out of water has its own limit: its time is not time without getting closer.
 		if (phase == Phase.DIG && (gettingOut() || dig instanceof ServerDigController water && water.crosses())) bestAt = Math.min(nowEpochMs, bestAt + 50L);
@@ -1331,6 +1342,7 @@ public final class ServerTravelController implements ServerController {
 	private boolean startsWay(ServerPlayer player) {
 		if (!wayOnEnabled() || routeLeg || noWayAfloat || portalLeg || inSafetyRecovery() || onMagma(player) || !player.onGround() && !player.isInWater()) return false;
 		if (!Double.isNaN(noWayLeft) && left(player.position()) > noWayLeft - WayOn.GAIN) return false;
+		hop.cancel(player);
 		if (leg != null) leg.cancel(player);
 		leg = null;
 		if (dig != null) dig.cancel(player);
@@ -1554,7 +1566,8 @@ public final class ServerTravelController implements ServerController {
 		TravelCheckpoints.Checkpoint next = hop.search == null ? null : hop.search.advance(legs);
 		if (hop.search != null && !hop.search.finished()) return TickResult.running(progress(player));
 		hop.search = null;
-		if (next != null && HopDown.leadsOn(legs, next)) {
+		// A mob can have come while the body looked over the edge: then the trip ends as before.
+		if (next != null && HopDown.leadsOn(legs, next) && hostiles(player).isEmpty()) {
 			legFinal = next.finalApproach();
 			startForwardLeg(player, next.feet(), nowEpochMs);
 			leg.dropsTo(HopDown.MAX_DROP);
@@ -1562,7 +1575,7 @@ public final class ServerTravelController implements ServerController {
 			hop.hops();
 			return leg(player, nowEpochMs);
 		}
-		hop.edge = hop.nextEdge(legs, feet(player), targetX, targetY, targetZ);
+		hop.edge = hostiles(player).isEmpty() ? hop.nextEdge(legs, feet(player), targetX, targetY, targetZ) : null;
 		if (hop.edge != null) {
 			GridPosition from = hop.edge.from();
 			releaseInput(player);
@@ -1937,6 +1950,7 @@ public final class ServerTravelController implements ServerController {
 		MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
 		GridPosition here = feet(player);
 		if (!world.lavaFillsNext(here)) return null;
+		hop.cancel(player);
 		if (leg != null) { leg.cancel(player); leg = null; }
 		dropWay(player);
 		if (retreatCode != null) {

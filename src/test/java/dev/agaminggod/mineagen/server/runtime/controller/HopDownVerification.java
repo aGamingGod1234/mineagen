@@ -68,7 +68,10 @@ public final class HopDownVerification {
 		check(hop.mayStart(14.0F, 30.0D) && !hop.mayStart(13.0F, 30.0D), "12 health stay");
 		hop.hops();
 		check(!hop.takes("mob_attack", true, 1.0F) && !hop.takes("fall", false, 5.0F), "a hit or a deeper fall is not the hop's");
-		check(hop.takes("fall", false, 2.0F), "the hop's own fall is");
+		check(!hop.fell() && hop.takes("fall", false, 2.0F), "the hop's own fall is");
+		check(hop.fell() && !hop.fell(), "it ends the leg, once");
+		check(!hop.takes("fall", false, 1.0F), "a second fall in the same leg is an accident");
+		hop.hops();
 		hop.landed();
 		check(!hop.takes("fall", false, 1.0F), "and only during the hop");
 		for (int i = 0; i < 2; i++) { hop.hops(); check(hop.takes("fall", false, 2.0F), "hop " + i); }
