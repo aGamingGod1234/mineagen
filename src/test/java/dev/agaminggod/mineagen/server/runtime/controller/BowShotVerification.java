@@ -87,7 +87,9 @@ public final class BowShotVerification {
 			Vec3 eye = world.player.getEyePosition(), point = target.getBoundingBox().getCenter();
 			Vec3 lead = shot % 3 == 0 ? null : point.add(random.nextGaussian() * 2.0D, random.nextGaussian(), random.nextGaussian() * 2.0D);
 			Vec3 meant = lead == null ? point : lead;
-			Vec3 aim = BowBallistics.aimPoint(eye, meant.add(random.nextGaussian() * 0.4D, random.nextGaussian() * 0.8D, random.nextGaussian() * 0.4D), 3.0D);
+			// Most aims are near the mark; every fifth is a poor one, so that enough arrows pass by.
+			double off = shot % 5 == 0 ? 2.0D : 0.4D;
+			Vec3 aim = BowBallistics.aimPoint(eye, meant.add(random.nextGaussian() * off, random.nextGaussian() * off * 2.0D, random.nextGaussian() * off), 3.0D);
 			world.level.blocks.clear();
 			// A wall somewhere on the way, now and then behind the target.
 			double part = 0.15D + random.nextDouble() * 1.1D;
