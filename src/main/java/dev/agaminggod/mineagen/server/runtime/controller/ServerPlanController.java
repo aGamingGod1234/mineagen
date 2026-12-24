@@ -1153,6 +1153,8 @@ public final class ServerPlanController implements ServerController {
 	private boolean climbDown(ServerPlayer player, Search s, long now) {
 		for (Tower tower : towers) {
 			if (!s.seen.contains(tower.top())) continue;
+			// One block of it is dug from beside; so is one in a hole to be filled, where the way down ends in the hole.
+			if (tower.top().getY() - tower.foot().getY() == 1 || left.stream().anyMatch(work -> work.kind != null && work.at.equals(tower.top()))) continue;
 			goingDown = tower;
 			walkTo(player, tower.top(), now);
 			return true;
