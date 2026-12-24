@@ -1,0 +1,7 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_IRON_TRIP_ARMOUR
+reads: off-if:off/trim/any-case
+why: After an iron kit obtain down a mine with no chestplate, the kit habit mines the chestplate's 8 iron with the kit's own (2.5 min cap, at most one top-up per 5 min) and counts raw iron for armour; in 10 fresh games of 27 Nov, 7 never wore iron and the route's chestplate advice was taken 0 of 93 times. off is the A/B off arm.
+reader: coordinator/src/kit-habit.mjs ironTripArmourEnabled (per call)
