@@ -312,7 +312,7 @@ export async function lineCase({ faults, own = faults.some(({ name }) => OWN.has
 	stopping = true;
 	await within(Promise.resolve(bot?.stop()), 15_000, 'stop').catch((error) => row.errors.push(error.message));
 	game.close();
-	await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+	await rm(directory, { recursive: true, force: true, maxRetries: 10 });
 	row.fired = game.fired; row.links = game.links; row.repeatedOrder = game.repeated.length; row.ordersRun = game.ran.size;
 	// How long before the line broke the lost ones were said: one on its way then cannot be saved by the bot's side.
 	row.lost = [...game.told].filter(([n]) => !row.heard.includes(n)).map(([n, at]) => [n, (game.drops.find((drop) => drop >= at) ?? Infinity) - at]);
