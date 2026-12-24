@@ -1,0 +1,74 @@
+package dev.agaminggod.mineagen.server.runtime.controller;
+
+/** dig.longTime and body.timeBack: which digs go on past their limit, and what a stop on the way gives back. */
+public final class ExtraTimeVerification {
+	private static int assertions;
+
+	private ExtraTimeVerification() {
+	}
+
+	public static int verify() {
+		assertions = 0;
+		check(goesOn(300_000L, 100, 60, 10), "10 levels at 3 s a level are 30 s: it goes on");
+		check(!goesOn(300_000L, 130, 60, 40), "40 levels at that pace are 120 s: it stops at its limit");
+		check(!goesOn(60_000L, 20, 0, 20), "a dig that came no closer stops");
+		check(!goesOn(5_000L, 9, 40, 5), "too short a look at its pace is no pace");
+
+		DigOvertime slowed = new DigOvertime(100_000L);
+		for (int tick = 0; tick < 2_000; tick++) slowed.digs(tick < 1_000 ? 50 - tick / 20 : 1);
+		check(!slowed.goesOn(100_000L, 1), "only the last 45 s of digging count, not a good start");
+
+		DigOvertime dig = dug(100_000L, 100, 60, 1_980);
+		check(dig.remaining(100_000L, 0L) == 0L, "before its limit the dig has its own time");
+		check(dig.goesOn(100_000L, 1), "one level to go");
+		check(dig.remaining(100_000L, 0L) == 90_000L, "getting out of water has the extra time too");
+		for (int tick = 0; tick < 300; tick++) dig.digs(1);
+		check(dig.goesOn(115_000L, 1), "a hard last block may take longer than the pace said");
+		check(dig.goesOn(150_000L, 1), "time out of the digging is not a stall");
+		for (int tick = 0; tick < 200; tick++) dig.digs(1);
+		check(!dig.goesOn(160_000L, 1), "20 s of digging without coming closer end it");
+		DigOvertime late = dug(100_000L, 100, 60, 1_980);
+		check(late.goesOn(100_000L, 1) && late.goesOn(189_999L, 1) && !late.goesOn(190_000L, 1), "never more than 90 s past the limit");
+
+		DigOvertime before = dug(100_000L, 100, 60, 1_800), after = new DigOvertime(160_000L);
+		check(!after.goesOn(160_000L, 10), "begun again with nothing dug yet it knows no pace");
+		after.goesOnFrom(before);
+		check(after.goesOn(160_000L, 10) && !after.goesOn(190_000L, 10), "begun again it keeps its pace, and the minute it got back is not given twice");
+
+		TimeBack off = new TimeBack(false);
+		off.stops(1_000L);
+		check(off.given(50_000L) == 0L && off.most() == 0L, "off: a stop costs the order its time");
+		TimeBack back = new TimeBack(true);
+		check(back.given(5_000L) == 0L, "nothing to give back before a stop");
+		back.stops(10_000L);
+		back.stops(20_000L);
+		check(back.given(30_000L) == 20_000L, "a second danger during a stop does not start the clock again");
+		back.goesOn(35_000L);
+		check(back.given(90_000L) == 25_000L, "once the order goes on its own time runs");
+		back.stops(100_000L);
+		check(back.given(110_000L) == 35_000L && back.given(300_000L) == TimeBack.MOST_MS, "stops add up, to 60 s an order");
+		back.goesOn(300_000L);
+		check(back.given(400_000L) == TimeBack.MOST_MS, "and stay there");
+		return assertions;
+	}
+
+	/** Asked at its limit: a dig that came one closer every {@code ticksEach} ticks (never at 0), with {@code toGo} left. */
+	private static boolean goesOn(long timeoutMs, int from, int ticksEach, int toGo) {
+		DigOvertime dig = new DigOvertime(timeoutMs);
+		int ticks = (int) (timeoutMs / 50L);
+		for (int tick = 0; tick < ticks; tick++) dig.digs(ticksEach == 0 ? toGo : toGo + (ticks - 1 - tick) / ticksEach);
+		check(ticksEach == 0 || from >= toGo, "the case is sane");
+		return dig.goesOn(timeoutMs, toGo);
+	}
+
+	private static DigOvertime dug(long limitAt, int from, int ticksEach, int ticks) {
+		DigOvertime dig = new DigOvertime(limitAt);
+		for (int tick = 0; tick < ticks; tick++) dig.digs(from - tick / ticksEach);
+		return dig;
+	}
+
+	private static void check(boolean condition, String label) {
+		if (!condition) throw new AssertionError(label);
+		assertions++;
+	}
+}

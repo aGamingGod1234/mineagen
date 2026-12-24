@@ -854,7 +854,7 @@ public final class ServerActionExecutor {
 			}
 			case DIG_TO -> {
 				JsonObject dig = arguments.deepCopy();
-				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order)));
+				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order).mayTakeLonger()));
 			}
 			case MINE_VEIN -> {
 				BlockPos at = blockPosition(arguments);

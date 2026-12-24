@@ -58,7 +58,9 @@ public final class CarryOnController implements ServerController {
 	private final boolean mobs;
 	/** With body.loneMob: only one weak mob that has come within reach is fought. */
 	private final boolean lone;
-	private final long deadline;
+	/** The order's own limit; {@link #deadline(long)} is when it ends. */
+	private final long limitAt;
+	private final TimeBack timeBack = new TimeBack(TimeBack.enabled());
 	private final float minHealth;
 	private JsonObject order;
 	private ServerController inner;
@@ -95,7 +97,7 @@ public final class CarryOnController implements ServerController {
 			Function<JsonObject, ServerController> maker, Hands hands) {
 		this.order = order;
 		this.dig = dig;
-		this.deadline = now + timeoutMs;
+		this.limitAt = now + timeoutMs;
 		this.minHealth = minHealth;
 		this.tools = tools;
 		this.mobs = mobs;
@@ -103,6 +105,16 @@ public final class CarryOnController implements ServerController {
 		this.maker = maker;
 		this.hands = hands;
 		this.inner = made(order);
+	}
+
+	/** When the order's time is up: its own limit, and body.timeBack's minute at most. */
+	private long deadline(long now) {
+		return limitAt + timeBack.given(now);
+	}
+
+	/** The end of what comes between: the order's time stands still for it while there is any left to give back. */
+	private long latest() {
+		return limitAt + timeBack.most();
 	}
 
 	private ServerController made(JsonObject arguments) {
@@ -127,7 +139,7 @@ public final class CarryOnController implements ServerController {
 		if (between != null) return betweenTick(player, now);
 		if (movedOff) {
 			movedOff = false;
-			TickResult off = deadline - now < CarryOnRules.MIN_LEFT_MS || !(inner instanceof ServerDigController own) ? null : own.movedOff(player);
+			TickResult off = deadline(now) - now < CarryOnRules.MIN_LEFT_MS || !(inner instanceof ServerDigController own) ? null : own.movedOff(player);
 			CarryOnRules.Dug sofar = off == null ? null : CarryOnRules.dug(off.message());
 			if (sofar != null) {
 				inner.cancel(player);
@@ -139,7 +151,7 @@ public final class CarryOnController implements ServerController {
 		}
 		TickResult result = inner.tick(player, now);
 		if (lone && dig && player.onGround()) digging = player.blockPosition();
-		if (result.state() != State.FAILED || !player.isAlive() || deadline - now < CarryOnRules.MIN_LEFT_MS) return report(result);
+		if (result.state() != State.FAILED || !player.isAlive() || deadline(now) - now < CarryOnRules.MIN_LEFT_MS) return report(result);
 		CarryOnRules.Dug done = dig ? CarryOnRules.dug(result.message()) : null;
 		if (dig && done == null) return report(result);
 		if (mobs && !dig && farOff(player, result)) {
@@ -155,6 +167,7 @@ public final class CarryOnController implements ServerController {
 		stoppedAt = player.blockPosition();
 		dug = done;
 		between = next;
+		timeBack.stops(now);
 		return TickResult.running(result.progress());
 	}
 
@@ -279,7 +292,7 @@ public final class CarryOnController implements ServerController {
 			}
 			doing = Between.CREEPER;
 			facing = mob;
-			return new CreeperWait(creeper, player.getHealth(), Math.min(now + CreeperWait.WAIT_MS, deadline));
+			return new CreeperWait(creeper, player.getHealth(), Math.min(now + CreeperWait.WAIT_MS, latest()));
 		}
 		double hits = pack.stream().mapToDouble(near -> ThreatDamage.expectedHit(near, player).damage()).sum();
 		leftToModel = CarryOnRules.refuses(types(pack), hits, weaponSlot(player) >= 0, player.getHealth() + player.getAbsorptionAmount(), minHealth);
@@ -287,7 +300,7 @@ public final class CarryOnController implements ServerController {
 		doing = Between.FIGHT;
 		facing = mob;
 		try {
-			return hands.fight(mob, Math.max(minHealth, CarryOnRules.FLEE_HEALTH), Math.min(FIGHT_MS, deadline - now));
+			return hands.fight(mob, Math.max(minHealth, CarryOnRules.FLEE_HEALTH), Math.min(FIGHT_MS, latest() - now));
 		} catch (AgentDomainException refused) {
 			return null;
 		}
@@ -352,7 +365,7 @@ public final class CarryOnController implements ServerController {
 	}
 
 	private TickResult betweenTick(ServerPlayer player, long now) {
-		if (now >= deadline && !bailingOut()) return timedOut(player);
+		if (now >= deadline(now) && !bailingOut()) return timedOut(player);
 		TickResult danger = newDanger(player);
 		if (danger != null) return meanwhile(player, danger, now);
 		TickResult result;
@@ -426,9 +439,10 @@ public final class CarryOnController implements ServerController {
 		if (hurt != null) return hurt;
 		if (dig && !player.blockPosition().equals(stoppedAt)) {
 			doing = Between.BACK;
+			timeBack.stops(now);
 			healthSeen = player.getHealth();
 			healthSeenAt = player.level().getGameTime();
-			between = hands.back(stoppedAt, Math.min(BACK_MS, deadline - now));
+			between = hands.back(stoppedAt, Math.min(BACK_MS, latest() - now));
 			return TickResult.running(stopped.progress());
 		}
 		return goOn(player, now);
@@ -447,8 +461,9 @@ public final class CarryOnController implements ServerController {
 		if (hurt != null) return hurt;
 		int food = player.getFoodData().getFoodLevel();
 		if (food <= LOW_FOOD && startFood > LOW_FOOD) return report(TickResult.failed("LOW_FOOD", "Food fell to " + food + "; sprinting needs more than " + LOW_FOOD, stopped.progress()));
-		if (deadline - now < CarryOnRules.MIN_LEFT_MS) return timedOut(player);
-		JsonObject left = CarryOnRules.left(order, deadline - now, dug);
+		timeBack.goesOn(now);
+		if (deadline(now) - now < CarryOnRules.MIN_LEFT_MS) return timedOut(player);
+		JsonObject left = CarryOnRules.left(order, deadline(now) - now, dug);
 		if (left == null) return report(TickResult.succeeded("DIG_LIMIT_REACHED", "Mined the maxBlocks limit before the goal; call dig_to again to go on"));
 		if (!dig) for (Mob mob : strangers(player)) if (!knownFromStart.contains(mob.getUUID())) return report(near(player, mob));
 		ServerController before = inner;

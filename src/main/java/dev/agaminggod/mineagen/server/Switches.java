@@ -109,10 +109,12 @@ public final class Switches {
 		new Switch("dig.roundWater", "MINEAGEN_DIG_ROUND_WATER", "mineagen.dig.roundWater", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("dig.layFloor", "MINEAGEN_DIG_LAY_FLOOR", "mineagen.dig.layFloor", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("dig.roundOre", "MINEAGEN_DIG_ROUND_ORE", "mineagen.dig.roundOre", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("dig.longTime", "MINEAGEN_DIG_LONG_TIME", "mineagen.dig.longTime", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.carryOnTool", "MINEAGEN_CARRY_ON_TOOL", "mineagen.body.carryOnTool", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.carryOnMob", "MINEAGEN_CARRY_ON_MOB", "mineagen.body.carryOnMob", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.passMob", "MINEAGEN_PASS_MOB", "mineagen.body.passMob", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.loneMob", "MINEAGEN_LONE_MOB", "mineagen.body.loneMob", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("body.timeBack", "MINEAGEN_TIME_BACK", "mineagen.body.timeBack", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("reflex.airFirst", "MINEAGEN_AIR_FIRST", "mineagen.reflex.airFirst", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("fight.bagSword", "MINEAGEN_BAG_SWORD", "mineagen.fight.bagSword", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);

@@ -262,11 +262,15 @@ const READS = [
 	['dig.roundWater', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/DigRoundWater.java', 'Switches.get("dig.roundWater")'],
 	['dig.layFloor', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/DigLayFloor.java', 'Switches.get("dig.layFloor")'],
 	['dig.roundOre', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/DigRoundOre.java', 'Switches.get("dig.roundOre")'],
+	['dig.longTime', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/DigOvertime.java', 'Switches.get("dig.longTime")'],
+	['dig.longTime', 'coordinator/src/dynamic-main.mjs', "getSwitch('dig.longTime', coordinatorEnvironment)"],
 	['body.carryOnTool', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("body.carryOnTool")'],
 	['body.carryOnMob', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("body.carryOnMob")'],
 	['body.passMob', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TravelStops.java', 'Switches.get("body.passMob")'],
 	['body.loneMob', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("body.loneMob")'],
 	['body.loneMob', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TravelStops.java', 'Switches.get("body.loneMob")'],
+	['body.timeBack', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TimeBack.java', 'Switches.get("body.timeBack")'],
+	['body.timeBack', 'coordinator/src/dynamic-main.mjs', "getSwitch('body.timeBack', coordinatorEnvironment)"],
 	['reflex.airFirst', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/AirFirst.java', 'Switches.get("reflex.airFirst")'],
 	['fight.bagSword', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/HotbarWeapons.java', 'Switches.get("fight.bagSword")'],
 ];
@@ -342,6 +346,8 @@ test('every reader reads its switch through the registry, and no switch variable
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'dig.roundOre': { env: 'MINEAGEN_DIG_ROUND_ORE', property: 'mineagen.dig.roundOre', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'dig.longTime': { env: 'MINEAGEN_DIG_LONG_TIME', property: 'mineagen.dig.longTime', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'body.carryOnTool': { env: 'MINEAGEN_CARRY_ON_TOOL', property: 'mineagen.body.carryOnTool', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'body.carryOnMob': { env: 'MINEAGEN_CARRY_ON_MOB', property: 'mineagen.body.carryOnMob', table: [[undefined, false], [' ON ', true], ['true', false]],
@@ -349,6 +355,8 @@ test('every reader reads its switch through the registry, and no switch variable
 		'body.passMob': { env: 'MINEAGEN_PASS_MOB', property: 'mineagen.body.passMob', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'body.loneMob': { env: 'MINEAGEN_LONE_MOB', property: 'mineagen.body.loneMob', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'body.timeBack': { env: 'MINEAGEN_TIME_BACK', property: 'mineagen.body.timeBack', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'reflex.airFirst': { env: 'MINEAGEN_AIR_FIRST', property: 'mineagen.reflex.airFirst', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
@@ -570,16 +578,20 @@ public class SwitchesParity {
 				"true".equalsIgnoreCase(p.get("mineagen.dig.roundWater")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_ROUND_WATER")).trim()),
 				"true".equalsIgnoreCase(p.get("mineagen.dig.layFloor")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_LAY_FLOOR")).trim()),
 				"true".equalsIgnoreCase(p.get("mineagen.dig.roundOre")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_ROUND_ORE")).trim()),
+				// dig.longTime is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.dig.longTime")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_LONG_TIME")).trim()),
 				// body.carryOnTool, body.carryOnMob, body.passMob and body.loneMob are new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.body.carryOnTool")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_CARRY_ON_TOOL")).trim()),
 				"true".equalsIgnoreCase(p.get("mineagen.body.carryOnMob")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_CARRY_ON_MOB")).trim()),
 				"true".equalsIgnoreCase(p.get("mineagen.body.passMob")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_PASS_MOB")).trim()),
 				"true".equalsIgnoreCase(p.get("mineagen.body.loneMob")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_LONE_MOB")).trim()),
+				// body.timeBack is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.body.timeBack")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TIME_BACK")).trim()),
 				// reflex.airFirst and fight.bagSword are new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.reflex.airFirst")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_AIR_FIRST")).trim()),
 				"true".equalsIgnoreCase(p.get("mineagen.fight.bagSword")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_BAG_SWORD")).trim()) };
 		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "body.passMob", "body.loneMob", "reflex.airFirst", "fight.bagSword" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "dig.longTime", "body.carryOnTool", "body.carryOnMob", "body.passMob", "body.loneMob", "body.timeBack", "reflex.airFirst", "fight.bagSword" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

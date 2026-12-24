@@ -368,6 +368,8 @@ public final class ServerDigController implements ServerController {
 	/** dig.roundWater: the steps dug, to go back along when every side here is wet; null when off. */
 	private DigRoundWater round = DigRoundWater.enabled() ? new DigRoundWater() : null;
 	private ServerNavigationController backWalk;
+	/** dig.longTime: whether this dig goes on past its limit; null when off or when the dig is part of another order. */
+	private DigOvertime overtime;
 
 	/** A dig begun again: where the one before it stopped and at which of the body's ticks, and the height of its tunnel. */
 	private BlockPos wentOnFrom;
@@ -382,6 +384,7 @@ public final class ServerDigController implements ServerController {
 	@Override
 	public void goesOnFrom(ServerController before) {
 		if (!(before instanceof ServerDigController dig)) return;
+		if (overtime != null && dig.overtime != null) overtime.goesOnFrom(dig.overtime);
 		if (DigRoundOre.enabled()) leftOres.addAll(dig.leftOres);
 		if (dig.round != null && round != null) {
 			round = dig.round;
@@ -432,6 +435,12 @@ public final class ServerDigController implements ServerController {
 
 	public ServerDigController leavesWater(java.util.function.BiFunction<Long, Long, ServerController> escape) {
 		return leavesWater(DigWaterExit.enabled() ? new DigWaterExit(escape::apply) : null);
+	}
+
+	/** A dig that is its own order may take dig.longTime's extra time; one inside a walk or an escape keeps to theirs. */
+	public ServerDigController mayTakeLonger() {
+		if (DigOvertime.enabled()) overtime = new DigOvertime(startedAt + timeoutMs);
+		return this;
 	}
 
 	/** escape's own stairs: a dig that escape started never starts another escape. */
@@ -609,7 +618,7 @@ public final class ServerDigController implements ServerController {
 			return phase == Phase.RECENTER ? back : finishStop(player);
 		}
 		long elapsed = nowEpochMs - startedAt;
-		if (elapsed >= timeoutMs) return TickResult.timedOut("ACTION_TIMED_OUT", summary(player, "Dig timed out"), progress(player));
+		if (elapsed >= timeoutMs && (overtime == null || !overtime.goesOn(nowEpochMs, toGo(player)))) return TickResult.timedOut("ACTION_TIMED_OUT", summary(player, "Dig timed out"), progress(player));
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
 		if (waterExit != null && waterExit.handles(player) && !finishesSeal(player)) return leaveWater(player, nowEpochMs);
@@ -629,6 +638,7 @@ public final class ServerDigController implements ServerController {
 			phaseTicks = 0;
 			phase = Phase.PASS_LOOK;
 		}
+		if (overtime != null && phase != Phase.PASS_LOOK) overtime.digs(toGo(player));
 		throwForDropInReach(player);
 		return switch (phase) {
 			case START -> plan(player);
@@ -820,7 +830,8 @@ public final class ServerDigController implements ServerController {
 			backWalk = null;
 			releaseInput();
 		}
-		DigWaterExit.State state = waterExit.tick(player, nowEpochMs, timeoutMs - (nowEpochMs - startedAt));
+		DigWaterExit.State state = waterExit.tick(player, nowEpochMs, overtime == null ? timeoutMs - (nowEpochMs - startedAt)
+				: overtime.remaining(nowEpochMs, timeoutMs - (nowEpochMs - startedAt)));
 		if (state == DigWaterExit.State.RUNNING) return TickResult.running(progress(player));
 		if (state == DigWaterExit.State.FAILED) return stop(player, "WATER_AHEAD", "The body went under water at " + cell(waterExit.wentUnder())
 				+ " and found no way out (" + waterExit.how() + ")");
@@ -2590,6 +2601,11 @@ public final class ServerDigController implements ServerController {
 		noteOre(blockId(ore), cell);
 		blockedCell = cell;
 		return turnFrom(player, blockId(ore) + " it cannot harvest");
+	}
+
+	/** What is left for {@link DigOvertime}: the way to the goal, or for a tunnel without one the blocks its order may still mine. */
+	private int toGo(ServerPlayer player) {
+		return pattern == Pattern.TUNNEL && targetX == null && targetZ == null ? maxBlocks - blocksMined : left(player.blockPosition());
 	}
 
 	/** Blocks still to go: in height for a dig to a level, along the floor for one to a column, else along the ordered heading. */

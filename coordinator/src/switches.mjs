@@ -629,6 +629,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A dig that meets an ore no carried tool can harvest leaves it in the wall, notes it and digs round it. Before, it ended ORE_TOOL_REQUIRED there. The ore the order looks for still ends it.',
 		readers: ['DigRoundOre.java enabled (per dig)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigOvertime.java enabled(): per dig order.
+	entry({ name: 'dig.longTime', env: 'MINEAGEN_DIG_LONG_TIME', property: 'mineagen.dig.longTime', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig_to whose timeoutMs runs out goes on for up to 90 s more, only while the pace of its last 45 s of digging gets it to its goal inside that time; a dig that slowed or is too far off stops at its limit as before. The clocks of the coordinator follow the game for it as with orders.clockFollowsGame. In the third look at 151 practice places 8 digs ran out of time, 6 of them digging at full pace with 8 to 23 levels or 10 blocks left.',
+		readers: ['DigOvertime.java enabled (per dig_to)', 'coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths and no more game time per finished order; then default on and drop the switch.' } }),
 	// ServerActionExecutor.java carriesOn(): per walk or dig.
 	entry({ name: 'body.carryOnTool', env: 'MINEAGEN_CARRY_ON_TOOL', property: 'mineagen.body.carryOnTool', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
@@ -653,6 +659,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'One weak melee mob (a zombie, a spider and their kin) no longer ends a dig_to: the dig goes on until the mob is within 4 blocks, the body fights it there and goes on with the same order. A travel_to does the same for one within 6 blocks when the sword or axe is not on the hotbar. Only with nobody else near who can get at the body, a sword or axe in the bag, 12 health and three of its hits to spare, out of water; a second mob joining hands the stop back, and so does fightThrough:false. At most four fights an order, broken off at 9 health, and only within 3 blocks of where the order stopped. When the defence meets the mob first, what that costs does not end the dig. Never chased: in the third look at 151 practice places most fights that went out to a mob ended unable to get at it, and 2 of 14 such orders finished.',
 		readers: ['ServerActionExecutor.java carriesOn (per travel_to and dig_to)', 'TravelStops.java lone (per mob near a dig or a carried-on order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
+	// TimeBack.java enabled(): per walk or dig.
+	entry({ name: 'body.timeBack', env: 'MINEAGEN_TIME_BACK', property: 'mineagen.body.timeBack', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'What a travel_to or dig_to spends on a fight, a new pickaxe or the way back to its work no longer counts against its timeoutMs, up to 60 s an order. Needs body.carryOnTool, body.carryOnMob or body.loneMob. Together with travel.overtime, travel.longTime or dig.longTime the order still ends no later than those alone allow, or 60 s past its limit. The clocks of the coordinator follow the game for it as with orders.clockFollowsGame. In the third look at 151 practice places 6 of 37 orders that ran out of time did so right after the body had dealt with a stop.',
+		readers: ['TimeBack.java enabled (per travel_to and dig_to)', 'coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths and no more game time per finished order; then default on and drop the switch.' } }),
 	// AirFirst.java call(): every reflex tick in water.
 	entry({ name: 'reflex.airFirst', env: 'MINEAGEN_AIR_FIRST', property: 'mineagen.reflex.airFirst', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
