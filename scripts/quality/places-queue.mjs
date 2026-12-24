@@ -75,7 +75,7 @@ async function accept(raw, name) {
 	if (!existsSync(request.jar)) refuse(`no jar at ${request.jar}`);
 	try { git('cat-file', '-e', `${request.ref}^{commit}`); } catch { refuse(`no commit ${request.ref} in this repository`); }
 	const known = request.alone ? Object.keys(own) : trueChanges(own, { ...Object.fromEntries(Object.entries(await registry(base.ref)).map(([key, { value }]) => [key, value])), ...base.switches });
-	if (!known.length) refuse('the base has all its switches set just so already');
+	if (!known.length && !request.alone) refuse('the base has all its switches set just so already');
 	for (const key of known) if (!hasSwitch(request.ref, key)) refuse(`commit ${request.ref.slice(0, 9)} has no switch ${key}`);
 	const looked = await lookInto(request).catch(error => refuse(`${request.jar} is no mod jar: ${error.message.slice(0, 200)}`)), baseLooked = await lookInto(base);
 	if (looked.stale.length) refuse(`the jar was not built from ${request.ref.slice(0, 9)}: it carries another ${looked.stale.slice(0, 3).join(', ')}`);

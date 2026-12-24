@@ -8,7 +8,7 @@ export function requestProblem(request) {
 	if (!/^[a-z0-9][a-z0-9-]*$/.test(name ?? '')) return 'name must be small letters, digits and dashes';
 	if (!/^[a-z0-9][a-z0-9-]*$/.test(lane ?? '')) return 'lane must be small letters, digits and dashes';
 	const switches = switchesOf(request);
-	if (!Object.keys(switches).length || Object.values(switches).some(value => typeof value !== 'string' || !value)) return 'switch must be a name, a list of names, or { "NAME": "VALUE" }';
+	if (!Object.keys(switches).length && !(request.alone && request.switch === undefined) || Object.values(switches).some(value => typeof value !== 'string' || !value)) return 'switch must be a name, a list of names, or { "NAME": "VALUE" }';
 	if (!/^[0-9a-f]{40}$/.test(ref ?? '')) return 'ref must be the full commit the jar was built from';
 	if (typeof jar !== 'string' || !jar.startsWith('/')) return 'jar must be a full path';
 	if (typeof places !== 'string' || !places.startsWith('/')) return 'places must be the full path of a surveyed places file';
@@ -120,6 +120,9 @@ export function placeGains(places, plays, base, side) {
 	});
 }
 
+/** Every number in it but the shares, p values and minutes an order, times `by`: what is counted over six pairs, brought back to the plays asked for. */
+const RATES = new Set(['finishedA', 'finishedB', 'gap', 'p', 'minutesPerFinished']);
+const scaled = (value, by, key) => typeof value === 'number' ? RATES.has(key) ? value : Math.round(value * by * 1e6) / 1e6 : value && typeof value === 'object' && !Array.isArray(value) ? Object.fromEntries(Object.entries(value).map(([name, part]) => [name, scaled(part, by, name)])) : value;
 /**
  * A request's answer from its rows, { `${place}#${nth}`: row } a side. The place is the unit of the test, however often it was
  * played. No verdict: a piece is judged again in the joined version's round.
@@ -128,18 +131,15 @@ export function answer(places, plays, base, side) {
 	const read = rows => new Map(Object.entries(rows).map(([key, row]) => [key, row && asCounted(row)]));
 	const keys = places.flatMap(id => Array.from({ length: plays }, (_, i) => `${id}#${i + 1}`)), judged = judgeSide(keys, read(base), read(side)), gains = placeGains(places, plays, base, side).map(place => place.gain);
 	const tested = { p: Number(signFlip(gains.map(gain => Math.round(6 * gain / plays))).toPrecision(3)), placesWon: gains.filter(gain => gain > 0).length, placesLost: gains.filter(gain => gain < 0).length };
-	const more = places.filter(id => playsOf(base, id).length > plays).length;
-	if (!more) return { ...sieved(judged), ...tested };
-	// Six pairs a place, in which each of its one, two or three plays a side comes equally often; then everything counted is brought back to `plays` plays.
-	const six = { base: new Map(), side: new Map() }, names = places.flatMap(id => {
-		const [a, b] = [playsOf(base, id), Array.from({ length: plays }, (_, i) => side[`${id}#${i + 1}`]).map(row => row && asCounted(row))];
-		return Array.from({ length: 6 }, (_, i) => { const name = `${id}/${i}`; if (a.length) six.base.set(name, a[i % a.length]); if (b[i % plays]) six.side.set(name, b[i % plays]); return name; });
-	});
-	const wide = judgeSide(names, six.base, six.side), by = value => value * plays / 6, once = cost => ({ ...cost, finished: by(cost.finished), stops: Object.fromEntries(Object.entries(cost.stops).map(([code, n]) => [code, by(n)])), causes: [...new Map(cost.causes.map(cause => [cause.place, cause])).values()] });
-	const scaled = part => Object.fromEntries(Object.entries(part).map(([key, value]) => [key, by(value)]));
-	const { verdict, missed, ...numbers } = wide;
-	return { ...numbers, ...(judged.verdict === 'INVALID' ? { verdict: 'INVALID' } : {}), invalid: judged.invalid, planned: judged.planned, lostA: judged.lostA, lostB: judged.lostB, orders: by(wide.orders), extra: by(wide.extra), deathsA: by(wide.deathsA), deathsB: by(wide.deathsB), costs: { main: once(wide.costs.main), side: once(wide.costs.side) },
-		minutes: wide.minutes && Object.fromEntries(Object.entries(wide.minutes).map(([key, part]) => [key, scaled(part)])), firstOrders: { places: by(wide.firstOrders.places), main: by(wide.firstOrders.main), side: by(wide.firstOrders.side), p: null }, basePlays: { more, plays: places.reduce((sum, id) => sum + playsOf(base, id).length, 0) }, ...tested };
+	const good = places.map(id => [id, playsOf(base, id), playsOf(side, id)]), more = good.filter(([, a]) => a.length > plays).length;
+	if (good.every(([, a, b]) => !a.length || !b.length || a.length === plays && b.length === plays)) return { ...sieved(judged), ...tested };
+	// As many plays count on both sides of a place as came home there, so the totals are made of the very averages the test is: six
+	// pairs a place, in which each of its one, two or three plays a side comes equally often, and all of it brought back to `plays` plays.
+	const six = [new Map(), new Map()], names = good.flatMap(([id, ...sides]) => Array.from({ length: 6 }, (_, i) => { const name = `${id}/${i}`; sides.forEach((rows, s) => rows.length && six[s].set(name, rows[i % rows.length])); return name; }));
+	const { verdict, missed, ...wide } = judgeSide(names, ...six), numbers = scaled(wide, plays / 6), { invalid, planned, lostA, lostB } = judged;
+	for (const cost of Object.values(numbers.costs)) cost.causes = [...new Map(cost.causes.map(cause => [cause.place, cause])).values()];
+	numbers.firstOrders.p = null;
+	return { ...numbers, ...(judged.verdict === 'INVALID' ? { verdict: 'INVALID' } : {}), invalid, planned, lostA, lostB, ...(more ? { basePlays: { more, plays: good.reduce((sum, [, a]) => sum + a.length, 0) } } : {}), ...tested };
 }
 
 /**

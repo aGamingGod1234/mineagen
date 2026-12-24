@@ -160,9 +160,26 @@ test('a base played more often than the change is averaged, place by place', () 
 	const result = answer(['a', 'b'], 1, base, side);
 	assert.deepEqual([result.costs.main.finished, result.costs.side.finished, result.orders, result.extra, result.lostA, result.lostB, result.verdict], [4, 5, 8, 1, 0, 0, undefined]);
 	assert.deepEqual([result.placesWon, result.placesLost, result.basePlays], [1, 0, { more: 1, plays: 4 }]);
-	assert.ok(Math.abs(result.deathsA - 1 / 3) < 1e-9 && result.costs.main.causes.length === 1);
+	assert.ok(Math.abs(result.deathsA - 1 / 3) < 1e-5 && result.costs.main.causes.length === 1);
 	assert.match(answerLines({ name: 'x', switches: { s: 'on' }, places: 2, plays: 1 }, result).join('\n'), /average of ALL its plays here: 4 plays of 2 places/);
 	assert.deepEqual(placeGains(['a'], 1, base, { 'a#1': row(3) }), [{ gain: 1, whole: true }]);
 	assert.deepEqual(placeGains(['a'], 1, { ...base, 'a#3': { error: 'lost' } }, { 'a#1': row(3) }), [{ gain: 0, whole: true }]);
 	assert.equal(answer(['a'], 1, base, { 'a#1': { error: 'lost' } }).verdict, 'INVALID');
+});
+
+test('a play that never came home tilts neither the totals nor the test alone', () => {
+	const row = finished => ({ planned: 4, finished, deaths: 0, blocksPlaced: 2, orders: Array.from({ length: 4 }, (_, i) => ({ type: 'travel_to', done: i < finished, code: 'ARRIVED', gameSeconds: 60, order: { x: i }, rates: { gameTicks: 1200 } })) }), lost = { error: 'lost' };
+	const ids = Array.from({ length: 80 }, (_, i) => `p${i}`), rows = first => Object.fromEntries(ids.flatMap((id, i) => [[`${id}#1`, i < 8 && first ? lost : row(i < 8 ? 2 : 0)], [`${id}#2`, i < 8 && !first ? lost : row(0)]]));
+	const result = answer(ids, 2, rows(false), rows(true));
+	assert.deepEqual([result.invalid, result.lostA, result.lostB, result.costs.main.finished, result.costs.side.finished, result.extra, result.placesLost], [null, 8, 8, 32, 0, -32, 8]);
+	assert.ok(!result.basePlays);
+	const twice = answer(['a'], 1, { 'a#1': row(4), 'a#2': row(4) }, { 'a#1': row(4) });
+	assert.deepEqual([twice.places, twice.costs.side.blocksPlaced, twice.costs.side.blocksCounted, twice.costs.side.outOfAir, twice.finishedA, twice.basePlays], [1, 2, 1, null, 100, { more: 1, plays: 2 }]);
+});
+
+test('one side alone may be the base just as it is', () => {
+	const { switch: own, ...bare } = good;
+	assert.equal(requestProblem({ ...bare, alone: true }), null);
+	assert.match(requestProblem(bare), /switch must be/);
+	assert.match(requestProblem({ ...bare, alone: true, switch: [] }), /switch must be/);
 });
