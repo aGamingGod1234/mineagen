@@ -16,8 +16,10 @@ import net.minecraft.tags.ItemTags;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.block.BedBlock;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.BedPart;
 import net.minecraft.world.phys.Vec3;
 
 /**
@@ -48,6 +50,8 @@ public final class ServerRestController implements ServerController {
 	static final long DUSK = 12_000L;
 	/** Past this the night is over even before the clock rolls to 0. */
 	static final long DAWN = 18_000L;
+	/** Beds take a body from about 12,542 in clear weather (12,010 in rain); by here one that still refuses has another reason. */
+	static final long BEDS_OPEN = 12_600L;
 	/** Plain blocks needed to wall in on open ground (3 sides and the sill twice over, roof scaffold, roof, window). */
 	static final int SEAL_BLOCKS = 10;
 	/** A hostile this near stops vanilla sleep ("monsters nearby"): the bed waits or the walls go up instead. */
@@ -75,6 +79,9 @@ public final class ServerRestController implements ServerController {
 	private String placeRefusal = "";
 	private BlockPos bed;
 	private Direction bedFacing;
+	/** The way from the body to the bed: a shelter beside it is dug or opened on that side. */
+	private Direction bedSide;
+	private boolean walkedToBed;
 	private int sleepTicks;
 	private int sleepClicks;
 	private boolean bedTried;
@@ -176,6 +183,8 @@ public final class ServerRestController implements ServerController {
 
 	/** Starts the bed route (place a carried bed, or craft one first), or returns null when no bed can be had. */
 	private TickResult bedPlan(ServerPlayer player, long now) {
+		TickResult standing = standingBedPlan(player, now);
+		if (standing != null) return standing;
 		String carried = carriedBed(player);
 		if (carried != null) return placeBed(player, carried);
 		String color = woolColor(player);
@@ -218,6 +227,74 @@ public final class ServerRestController implements ServerController {
 		});
 	}
 
+	/** A bed already standing near (its own from another night, a village house's): walk up and lie down. Null when none can be used. */
+	private TickResult standingBedPlan(ServerPlayer player, long now) {
+		if (walkedToBed) return null;
+		BedSpot standing = standingBed(player);
+		if (standing == null) return null;
+		if (inBedReach(player, standing.foot()) || inBedReach(player, standing.head())) return lieDown(player, standing);
+		BlockPos stand = besideBed(player, standing);
+		ServerController walk = stand == null ? null : environment.travel(player, stand, Math.min(WALK_MS, Math.max(1_000L, deadline - now)));
+		if (walk == null) return null;
+		walkedToBed = true;
+		return runChild(() -> walk, result -> {
+			if (inBedReach(player, standing.foot()) || inBedReach(player, standing.head())) return lieDown(player, standing);
+			log.add("walk to the bed at " + standing.foot().toShortString() + " failed: " + result.reasonCode());
+			long after = dev.agaminggod.mineagen.server.runtime.GameClock.nowMs();
+			TickResult bed = bedPlan(player, after);
+			return bed != null ? bed : shelterPlan(player, after, null);
+		});
+	}
+
+	private TickResult lieDown(ServerPlayer player, BedSpot standing) {
+		bed = standing.foot();
+		bedFacing = standing.facing();
+		Vec3 centre = Vec3.atBottomCenterOf(bed).add(bedFacing.getStepX() * 0.5D, 0.0D, bedFacing.getStepZ() * 0.5D);
+		bedSide = Direction.getApproximateNearest(centre.x - player.getX(), 0.0D, centre.z - player.getZ());
+		log.add("using the bed standing at " + bed.toShortString());
+		phase = Phase.SLEEP;
+		sleepTicks = 0;
+		sleepClicks = 0;
+		return TickResult.running(0.3D);
+	}
+
+	/** The nearest seen free bed within {@link #WALK_RADIUS} with room over it, or null. */
+	private BedSpot standingBed(ServerPlayer player) {
+		BlockPos feet = feet(player);
+		var seen = SeenTerrain.of(player);
+		BedSpot best = null;
+		double nearest = Double.POSITIVE_INFINITY;
+		for (BlockPos at : BlockPos.betweenClosed(feet.offset(-WALK_RADIUS, -3, -WALK_RADIUS), feet.offset(WALK_RADIUS, 3, WALK_RADIUS))) {
+			BedSpot spot = bedAt(seen.known(at.getX(), at.getY(), at.getZ()), at.immutable());
+			double distance = at.distToCenterSqr(player.position());
+			if (spot == null || distance >= nearest || !headroom(player, spot.foot().above()) || !headroom(player, spot.head().above())) continue;
+			nearest = distance;
+			best = spot;
+		}
+		return best;
+	}
+
+	/** The bed this block is half of, or null when it is no bed or someone lies in it. */
+	static BedSpot bedAt(BlockState state, BlockPos at) {
+		if (state == null || !(state.getBlock() instanceof BedBlock) || state.getValue(BedBlock.OCCUPIED)) return null;
+		Direction facing = state.getValue(BedBlock.FACING);
+		return new BedSpot(state.getValue(BedBlock.PART) == BedPart.HEAD ? at.relative(facing.getOpposite()) : at, facing);
+	}
+
+	/** The nearest seen standing cell in a bed's reach, or null. */
+	private static BlockPos besideBed(ServerPlayer player, BedSpot spot) {
+		BlockPos best = null;
+		double nearest = Double.POSITIVE_INFINITY;
+		for (BlockPos half : List.of(spot.foot(), spot.head()))
+			for (BlockPos at : BlockPos.betweenClosed(half.offset(-1, -1, -1), half.offset(1, 1, 1))) {
+				double distance = at.distToCenterSqr(player.position());
+				if (distance >= nearest || !open(player, at) || !open(player, at.above()) || !solid(player, at.below())) continue;
+				nearest = distance;
+				best = at.immutable();
+			}
+		return best;
+	}
+
 	/** Places the carried table on a free cell within reach that the bed spot does not need, then crafts the bed there. */
 	private TickResult placeTable(ServerPlayer player, String recipe) {
 		BlockPos spot = tableSpot(player, bedSpot(player));
@@ -253,6 +330,7 @@ public final class ServerRestController implements ServerController {
 		bedFacing = spot.facing();
 		startPlace(spot.foot(), bedItem, spot.facing(), () -> {
 			bed = spot.foot();
+			bedSide = spot.facing();
 			log.add("placed " + bedItem + " at " + spot.foot().toShortString());
 			phase = Phase.SLEEP;
 			sleepTicks = 0;
@@ -417,7 +495,12 @@ public final class ServerRestController implements ServerController {
 			// Vanilla refuses sleep with a monster this near; give it a few seconds to pass, then wall in beside the bed.
 			if (sleepTicks < 100) return TickResult.running(0.4D);
 			log.add("could not sleep: " + type(monster) + " within " + (int) MONSTER_REST_RANGE + " blocks");
-			return shelterPlan(player, now, bedFacing);
+			return shelterPlan(player, now, bedSide);
+		}
+		if (tooEarlyForBed(canSleep(player), timeOfDay(player))) {
+			// The sun is down but beds do not work yet: stand by the bed those few seconds, as a player does.
+			sleepTicks = 0;
+			return TickResult.running(0.4D);
 		}
 		// A click that does not lay the body down is tried on the other half, as a player clicks another part of a bed.
 		BlockPos[] cells = {bed, bed.relative(bedFacing)};
@@ -439,7 +522,7 @@ public final class ServerRestController implements ServerController {
 		}
 		if (sleepTicks < 60) return TickResult.running(0.4D);
 		log.add("the bed refused sleep: " + (why == null ? "not sleeping after the click" : why) + bedCheck(player));
-		return shelterPlan(player, now, bedFacing);
+		return shelterPlan(player, now, bedSide);
 	}
 
 	/** Vanilla's two checks before the spawn is set, as the body would read them: the bed in reach, and room over it. */
@@ -462,7 +545,7 @@ public final class ServerRestController implements ServerController {
 					+ "; the spawn point is set there" + facts(player)));
 		}
 		log.add("woke before morning (health " + String.format(Locale.ROOT, "%.1f", player.getHealth()) + ")");
-		return shelterPlan(player, now, bedFacing);
+		return shelterPlan(player, now, bedSide);
 	}
 
 
@@ -797,6 +880,10 @@ public final class ServerRestController implements ServerController {
 	private static boolean canSleep(ServerPlayer player) {
 		var level = player.level();
 		return level.environmentAttributes().getValue(net.minecraft.world.attribute.EnvironmentAttributes.BED_RULE, player.blockPosition()).canSleep(level);
+	}
+
+	static boolean tooEarlyForBed(boolean canSleep, long time) {
+		return !canSleep && time >= DUSK && time < BEDS_OPEN;
 	}
 
 	static boolean night(ServerPlayer player) {
