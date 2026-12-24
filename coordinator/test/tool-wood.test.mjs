@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { notNow, toolWoodStops, treeAtHand, tripLogs, woodWorth } from '../src/tool-wood.mjs';
+import { notNow, toolWoodStops, treesAtHand, tripLogs, woodWorth } from '../src/tool-wood.mjs';
 
 const ON = { MINEAGEN_KIT_TOOL_WOOD: 'on' };
 const TREE = [{ blockId: 'minecraft:oak_log', x: 5, y: 65, z: 0 }, { blockId: 'minecraft:oak_leaves', x: 5, y: 68, z: 1 }];
@@ -24,10 +24,13 @@ test('wood is counted in logs, and a stop at the trees fills to twelve only with
 	assert.equal(tripLogs(bag({}), {}), 0);
 });
 
-test('a tree is a log with leaves by it, within reach; a beam of a house is not', () => {
-	assert.equal(treeAtHand(look())?.x, 5);
-	assert.equal(treeAtHand(look({ blocks: [TREE[0]] })), null);
-	assert.equal(treeAtHand(look({ blocks: TREE.map((row) => ({ ...row, x: row.x + 20 })) })), null);
+test('a tree is a known log in walking distance, seen now or before; none in a village or in another dimension', () => {
+	assert.equal(treesAtHand(look())[0]?.x, 5);
+	const before = { routeMemory: { seenResources: [{ ...TREE[0], x: 20, dimension: 'minecraft:overworld' }] } };
+	assert.equal(treesAtHand({ ...look({ blocks: [] }), ...before })[0]?.x, 20);
+	assert.deepEqual(treesAtHand(look({ blocks: TREE.map((row) => ({ ...row, x: row.x + 25 })) })), []);
+	assert.deepEqual(treesAtHand(look({ blocks: [{ ...TREE[0], dimension: 'minecraft:the_nether' }] })), []);
+	assert.deepEqual(treesAtHand({ ...look(), entities: [{ type: 'minecraft:villager' }] }), []);
 });
 
 test('only by day in the open Overworld, not hungry, with a pickaxe, little wood and time left', () => {
@@ -46,7 +49,7 @@ test('only by day in the open Overworld, not hungry, with a pickaxe, little wood
 test('one stop an order: it brings the bag to eight logs\' worth and says so', async () => withSwitch(async () => {
 	const { cut, calls, steps } = stops();
 	assert.equal(await cut({ observation: look(), counts: LOW, left: 600_000 }), true);
-	assert.deepEqual(calls, [{ itemIds: ['minecraft:oak_log'], blockIds: ['minecraft:oak_log'], count: 7, radius: 16, timeoutMs: 45_000 }]);
+	assert.deepEqual(calls, [{ itemIds: ['minecraft:oak_log'], blockIds: ['minecraft:oak_log'], count: 7, radius: 24, timeoutMs: 45_000 }]);
 	assert.match(steps[0], /^tool wood: 1\.5 logs' worth left, 7 more from the tree at 5,65,0 first$/);
 	assert.equal(await cut({ observation: look(), counts: LOW, left: 600_000 }), false);
 }));
