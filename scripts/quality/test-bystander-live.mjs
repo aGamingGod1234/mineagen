@@ -90,7 +90,7 @@ try {
 				let reading = true;
 				const watch = (async () => { while (reading) { low.own = Math.min(low.own, await digger.health()); low.theirs = Math.min(low.theirs, await mate.health()); await sleep(100); } })();
 				row.ends = [];
-				for (let i = 0; i < blows; i++) { if (i) await sleep(900); row.ends.push(weapon === 'arrow' ? String(await s.command(`summon arrow 2.5 ${Y + 3} 0.5 {Owner:${owner},Motion:[0d,-1.5d,0d],damage:2d}`)).slice(0, 80) : (await digger.start('attack', { targetId: ids.Mate, timeoutMs: 3_000 }, 3_000).done).code); }
+				for (let i = 0; i < blows; i++) { if (i) await sleep(900); row.ends.push(weapon === 'arrow' ? String(await s.command(`execute at Mate run summon arrow ~ ~2.6 ~ {Owner:${owner},Motion:[0d,-1.5d,0d],damage:2d}`)).slice(0, 80) : (await digger.start('attack', { targetId: ids.Mate, timeoutMs: 3_000 }, 3_000).done).code); }
 				await sleep(5_000);
 				reading = false;
 				await watch;
