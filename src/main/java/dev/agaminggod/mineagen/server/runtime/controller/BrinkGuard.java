@@ -307,7 +307,8 @@ public final class BrinkGuard {
 		if (!eligible(player)) {
 			memory.anchor = null;
 			memory.ownJump = 0;
-			HoldInWater.Held held = HoldInWater.ON ? HoldInWater.held(player, forward == 0.0F && strafe == 0.0F && !jump && !clickUse
+			// Whoever moves it and crouches means to stand at that lip (leaning out to place a block); vanilla clips the slide.
+			HoldInWater.Held held = HoldInWater.ON ? HoldInWater.held(player, forward == 0.0F && strafe == 0.0F && !sneak && !jump && !clickUse
 					&& !destinationBelow(player, memory), player.tickCount - memory.actionTick <= 2) : null;
 			if (held == null) return release(player, memory, forward, strafe, sneak);
 			if (held.begins()) saved(player, memory, "held against the water", held.below());
