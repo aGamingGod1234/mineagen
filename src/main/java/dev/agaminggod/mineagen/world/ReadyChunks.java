@@ -5,6 +5,8 @@ import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.world.level.Level;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
 
 /**
  * Whether a chunk can be read right now. {@code hasChunk} says yes as soon as a chunk is wanted, while it may still be
@@ -16,26 +18,35 @@ public final class ReadyChunks {
 	}
 
 	public static boolean ready(Level level, BlockPos position) {
-		return level.hasChunkAt(position) && finished(level, position.getX() >> 4, position.getZ() >> 4);
+		ServerChunkCache source = askable(level);
+		return source == null ? level.hasChunkAt(position) : source.getChunkNow(position.getX() >> 4, position.getZ() >> 4) != null;
 	}
 
 	public static boolean ready(Level level, int chunkX, int chunkZ) {
-		return level.hasChunk(chunkX, chunkZ) && finished(level, chunkX, chunkZ);
+		ServerChunkCache source = askable(level);
+		return source == null ? level.hasChunk(chunkX, chunkZ) : source.getChunkNow(chunkX, chunkZ) != null;
+	}
+
+	/** The block here now, or null when its chunk cannot be read right now. The position must be inside the build height. */
+	public static BlockState state(ServerLevel level, BlockPos position) {
+		ServerChunkCache source = askable(level);
+		if (source == null) return level.hasChunkAt(position) ? level.getBlockState(position) : null;
+		LevelChunk chunk = source.getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+		return chunk == null ? null : chunk.getBlockState(position);
 	}
 
 	/** Wanted but still being made: the answer changes on its own soon, so nothing should remember it as unloaded. */
 	public static boolean pending(Level level, BlockPos position) {
-		return level.hasChunkAt(position) && !finished(level, position.getX() >> 4, position.getZ() >> 4);
+		return level.hasChunkAt(position) && !ready(level, position);
 	}
 
-	private static boolean finished(Level level, int chunkX, int chunkZ) {
-		if (!(level instanceof ServerLevel server)) return true;
+	/** The chunks to ask, or null where only {@code hasChunk} can answer: a client's level and verification doubles. */
+	private static ServerChunkCache askable(Level level) {
+		if (!(level instanceof ServerLevel server)) return null;
 		ServerChunkCache source = server.getChunkSource();
-		// Verification doubles have no chunk source.
-		if (source == null) return true;
+		if (source == null) return null;
 		MinecraftServer running = server.getServer();
 		// getChunkNow answers null off the server thread, whatever the chunk's state.
-		if (running != null && !running.isSameThread()) return true;
-		return source.getChunkNow(chunkX, chunkZ) != null;
+		return running != null && !running.isSameThread() ? null : source;
 	}
 }
