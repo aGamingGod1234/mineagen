@@ -479,6 +479,12 @@ public final class AgentServerRuntime {
 		lastUpdates.keySet().retainAll(planning);
 	}
 
+	public static boolean hasPendingReceipts(MinecraftServer server, AgentId agentId) {
+		MultiplexedServerBridge bridge = bridge(server);
+		if (bridge == null) throw new AgentDomainException("AUTOMATION_UNAVAILABLE", automationStatus(server));
+		return bridge.hasPendingReceipts(agentId);
+	}
+
 	public static boolean automationAvailable(MinecraftServer server) {
 		MultiplexedServerBridge bridge = bridge(server);
 		return bridge != null && bridge.authenticated();
