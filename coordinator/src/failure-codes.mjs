@@ -375,6 +375,7 @@ export const FAILURE_CODES = Object.freeze({
 	AFTER_INTERRUPTED: ['threat', null],
 	PREDECESSOR_NOT_SUCCEEDED: ['handle', 'the after: action ended SUCCEEDED', ["predecessor.state === 'SUCCEEDED'"]],
 	STALE_FACTS: ['handle', null],
+	TASK_REQUEST_PENDING: ['handle', 'the previous request has been answered', ['work.submittingTask']],
 	TASK_ALREADY_ACTIVE: ['handle', null],
 	UNKNOWN_REQUEST: ['handle', null],
 	UNKNOWN_REQUESTER: ['handle', null],
