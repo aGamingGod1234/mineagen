@@ -112,7 +112,7 @@ async function packCode(commit, to, { switches, ...side }) {
 	} finally { await rm(work, { recursive: true, force: true }); }
 }
 
-await mkdir(path.join(out, 'inputs'), { recursive: true });
+if (!scoring) await mkdir(path.join(out, 'inputs'), { recursive: true });
 const sides = scoring ? round.builds : {}, jars = new Map();
 if (!scoring) for (const [name, { ref, jar: own, switches = {}, orders = [] }] of Object.entries(builds)) {
 	const commit = git('rev-parse', '--verify', `${ref}^{commit}`), jar = path.join(out, 'inputs', `${name}.jar`), code = path.join(out, 'inputs', `${name}-code.tgz`);
