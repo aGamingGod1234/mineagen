@@ -49,6 +49,7 @@ import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpec
 import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
 import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor, programName } from './provider-cli-health.mjs';
+import { TroubleNotices } from './provider-blocked-notice.mjs';
 import { PROVIDER_IDS, TOOL_BOUNDARY_STEER_PROVIDERS } from './provider-identity.mjs';
 import { ProviderDiscovery, createAccountReaders } from './provider-discovery.mjs';
 import { registerDiscoveredPrice } from './call-cost.mjs';
@@ -112,7 +113,6 @@ const STEP_NAMED_TRIGGERS = new Set(['resource_discovery', 'structure_sighted', 
 // Longest an ordinary wake is held for the model's own running action. Long walks (navigate_to ran up to 37 s) must
 // still let the model change course, and the model's own decision p95 is about 8 s.
 const ORDINARY_WAKE_HOLD_MS = 15_000;
-const ACCOUNT_PROBLEM_REPEAT_MS = 10 * 60_000;
 const DEFAULT_CONNECTION_OPERATION_CAP = 256;
 const DEFAULT_AGENT_OPERATION_CAP = DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP;
 const MAX_PUBLIC_NARRATIVE_RAW_CHARS = 1_024;
@@ -246,7 +246,12 @@ export class DynamicCoordinator extends EventEmitter {
 	#runtimeHooks;
 	#providerCliHealth;
 	#providerCliNotices = { connectionEpoch: null, agents: new Set() };
-	#accountProblemNotices = new Map();
+	#troubleNotices = new TroubleNotices({
+		reaches: (agentId, connectionEpoch, provider) => this.#isConnectionEpochCurrent(connectionEpoch) && this.#registry.get(agentId) !== null
+			&& (provider === undefined || this.#registry.get(agentId).provider === provider),
+		send: (connectionEpoch, agentId, notice) => this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, notice),
+		now: () => safeClockRead(this.#epochNow) ?? Date.now(),
+	});
 	#providerCliStartupLogged = false;
 	#providerDiscovery;
 	#usageLedger;
@@ -748,7 +753,7 @@ export class DynamicCoordinator extends EventEmitter {
 			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
 			this.#lifecycleGenerations.delete(message.agentId);
 			this.#providerProbeDeadlines.delete(message.agentId);
-			this.#accountProblemNotices.delete(message.agentId);
+			this.#troubleNotices.forget(message.agentId);
 			this.#deferredProviderRecovery.delete(message.agentId);
 			this.#memorySummaries.delete(message.agentId);
 			this.#playerMemory.forget(message.agentId);
@@ -800,7 +805,7 @@ export class DynamicCoordinator extends EventEmitter {
 			let resolveCompletion;
 			const completion = new Promise((resolve) => { resolveCompletion = resolve; });
 			const entry = {
-				agentId: message.agentId, requestId: message.payload.requestId, request: this.#withGoalSpecContext(message.agentId, message.payload),
+				agentId: message.agentId, provider: this.#registry.get(message.agentId)?.provider, requestId: message.payload.requestId, request: this.#withGoalSpecContext(message.agentId, message.payload),
 				fingerprint, proposal: null, attempts: 0, rejectionAttempts: 0, correctiveFeedback: null, serverRejected: false,
 				translation: null, retryHandle: null, connectionEpoch, completion, resolveCompletion, releaseCapacity,
 			};
@@ -1922,6 +1927,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#goalSupervisor.activate(supervisionKey);
 		const work = {
 			agentId: record.agentId,
+			provider: record.provider,
 			goalRevision: record.goalRevision,
 			lifecycleGeneration: request.lifecycleGeneration,
 			connectionEpoch: request.connectionEpoch,
@@ -2695,6 +2701,7 @@ export class DynamicCoordinator extends EventEmitter {
 		// Persistence is part of delivery. A failed commit still owns the exact
 		// supervision entry, so failNativeTurn can arrange autonomous recovery.
 		this.#goalSupervisor.end(work.supervisionToken, { progress: (result?.toolCalls ?? 0) > 0 });
+		this.#troubleNotices.worked(work.agentId);
 		if (work.request.conversationOnly === true && this.#providerWork.get(work.agentId) === work) this.#goalSupervisor.terminate(work.supervisionKey);
 		// Disk completion can race replacement work just like provider completion.
 		if (this.#providerWork.get(work.agentId) !== work) return null;
@@ -2753,7 +2760,7 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	async #failNativeTurn(work, error) {
-		this.#noteProviderBlocked(work.agentId, error);
+		this.#noteProviderBlocked(work, error);
 		let recovery = classifyRecoveryFailure(error);
 		let classification = recovery.retryable ? 'recoverable' : classifyNativeGoalError(error);
 		this.#writeTrace('native_turn_failed', { agentId: work.agentId, goalRevision: work.goalRevision,
@@ -2826,9 +2833,8 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	/** A used-up allowance or an expired login: the Usage view shows it, and recovery waits for the reset instead of 2 s. */
-	#noteProviderBlocked(agentId, error) {
+	#noteProviderBlocked({ agentId, provider, connectionEpoch }, error) {
 		if (!['RATE_LIMITED', 'PROVIDER_NOT_AUTHENTICATED'].includes(error?.code)) return;
-		const provider = this.#registry.get(agentId)?.provider;
 		const now = safeClockRead(this.#epochNow) ?? Date.now();
 		this.#usageLedger.recordBlocked(provider, error.code, now);
 		const retryAt = Number.isFinite(error.nextProbeAtEpochMs) ? error.nextProbeAtEpochMs : this.#usageLedger.blockedRetryAt(provider, error.code, now);
@@ -2843,6 +2849,9 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#writeTrace('provider_blocked', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs,
 			signIns: failover.sources ?? 1, ...(failover.switched ? { switchedFrom: failover.from, switchedTo: failover.to } : {}),
 			...(failover.alreadySwitched ? { alreadySwitched: true } : {}) });
+		if (failover.switched || failover.alreadySwitched) return;
+		// With several sign-ins the earliest one back counts, and only its try will tell.
+		this.#troubleNotices.blocked(agentId, provider, error, (failover.sources ?? 1) > 1 ? null : this.#usageLedger.usedUpUntil(provider, now), connectionEpoch);
 	}
 
 	#reschedulePendingNativeTurn(request, { released = false } = {}) {
@@ -3327,7 +3336,7 @@ export class DynamicCoordinator extends EventEmitter {
 		const reporter = (stage, message) => {
 			try {
 				if (stage === 'provider_event') { this.#traceProviderEvent(agentId, goalRevision, message); return; }
-				if (stage === 'account_problem') { this.#publishAccountProblem(agentId, message, connectionEpoch); return; }
+				if (stage === 'account_problem') { this.#troubleNotices.said(agentId, message, connectionEpoch); return; }
 				// Usage statistics and account limits are per agent and per account, independent of the goal revision.
 				if (stage === 'live_allowance') {
 					const allowance = JSON.parse(message);
@@ -3367,25 +3376,6 @@ export class DynamicCoordinator extends EventEmitter {
 			} catch { /* verbose reporting is observational */ }
 		};
 		return reporter;
-	}
-
-	/**
-	 * Says why a bot stopped thinking, such as used-up credit or an expired login. Minecraft shows the reason to operators
-	 * and a plain line to everyone else. Failed turns are retried, so the same problem is repeated at most every ten minutes.
-	 */
-	#publishAccountProblem(agentId, reason, connectionEpoch) {
-		if (!this.#isConnectionEpochCurrent(connectionEpoch) || this.#registry.get(agentId) === null) return;
-		const message = sanitizeDiagnosticText(reason, { maxBytes: 400 });
-		if (message.length === 0) return;
-		// Request ids and times change from one failure to the next.
-		const problem = message.replace(/[^a-z ]+/gi, '').slice(0, 40);
-		const last = this.#accountProblemNotices.get(agentId);
-		const now = Date.now();
-		if (last?.connectionEpoch === connectionEpoch && last.problem === problem && now - last.at < ACCOUNT_PROBLEM_REPEAT_MS) return;
-		const notice = { connectionEpoch, problem, at: now };
-		this.#accountProblemNotices.set(agentId, notice);
-		void this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, { severity: 'warning', code: 'PROVIDER_ACCOUNT_PROBLEM', message })
-			.catch(() => { if (this.#accountProblemNotices.get(agentId) === notice) this.#accountProblemNotices.delete(agentId); });
 	}
 
 	/** Provider stage timestamps (turn sent, steer delivered) ride the verbose channel so providers need no trace dependency. */
@@ -3654,7 +3644,7 @@ export class DynamicCoordinator extends EventEmitter {
 			if (this.#goalSpecRequests.get(key) !== entry) return;
 			this.#emitRuntimeError(error);
 			// The translator runs on the same sign-in as the bot: a blocked account switches sign-ins here too.
-			this.#noteProviderBlocked(entry.agentId, error);
+			this.#noteProviderBlocked(entry, error);
 			if (error?.code === 'STRICT_SPEND_AUXILIARY_DISABLED') {
 				this.#forgetGoalSpecRequest(key, entry);
 				await this.#reportAgentError(entry.agentId, error, entry.connectionEpoch);

@@ -206,6 +206,8 @@ public final class AgentChatReporter {
 			return new ForPeople(line, line);
 		}
 		int color = severity.equals("error") ? AgentVoice.REDSTONE : AgentVoice.LANTERN;
+		// The coordinator wrote this line for people: why the AI refuses, and whether it passes by itself.
+		if (code.equals("PROVIDER_BLOCKED")) return new ForPeople(voiceLine(displayName, withoutHomeFolders(readableNotice(message)), color), voiceLine(displayName, AgentVoice.NO_ANSWER, color));
 		boolean account = code.equals("PROVIDER_ACCOUNT_PROBLEM");
 		return new ForPeople(voiceLine(displayName, account ? AgentVoice.accountTrouble(withoutHomeFolders(readableNotice(message)))
 						: AgentVoice.programTrouble(code, provider), color),
