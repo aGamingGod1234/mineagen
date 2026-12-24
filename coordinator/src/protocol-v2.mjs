@@ -39,6 +39,7 @@ import { parseGoalSpec, parseGoalSpecProposal, parseGoalSpecRequest } from './go
 import { assertProviderServiceTier, normalizeProviderId } from './provider-identity.mjs';
 import { validateRegisteredAgentContract } from './registered-agent-contract.mjs';
 import { validateTaskPlan } from './live-task-view.mjs';
+import { TASK_CHANGES } from './chat-lines.mjs';
 
 const MAX_COORDINATOR_CIRCUITS = 32;
 
@@ -493,7 +494,7 @@ function normalizeProtocolV2Payload(type, value) {
 		}
 		case 'task_request':
 			// The model chose to adopt a player's conversational request; Minecraft decides whether it may start.
-			exactKeys(value, ['requestId', 'goalRevision', 'requesterId', 'conversationSequence', 'request', 'resume'], ['requestId', 'goalRevision', 'requesterId', 'conversationSequence', 'request', 'resume'], type);
+			exactKeys(value, ['requestId', 'goalRevision', 'requesterId', 'conversationSequence', 'request', 'resume', 'change'], ['requestId', 'goalRevision', 'requesterId', 'conversationSequence', 'request', 'resume'], type);
 			if (typeof value.requesterId !== 'string' || !UUID_PATTERN.test(value.requesterId)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'task_request.requesterId must be a player UUID');
 			return {
 				requestId: requireIdentifier(value.requestId, 'requestId'),
@@ -502,6 +503,7 @@ function normalizeProtocolV2Payload(type, value) {
 				conversationSequence: nonnegativeInteger(value.conversationSequence, 'conversationSequence'),
 				request: boundedText(value.request, 'request', 512),
 				resume: boolean(value.resume, 'resume'),
+				...(value.change === undefined ? {} : { change: taskChange(value.change) }),
 			};
 		case 'task_request_result': {
 			exactKeys(value, ['requestId', 'status', 'reasonCode', 'message', 'goalRevision'], ['requestId', 'status', 'reasonCode', 'message', 'goalRevision'], type);
@@ -2148,6 +2150,11 @@ function normalizeDeath(value) {
 		...(value.saturation === undefined ? {} : { saturation: finiteNumber(value.saturation, 'death.saturation') }),
 		...(value.armor === undefined ? {} : { armor: nonnegativeInteger(value.armor, 'death.armor') }),
 	});
+}
+
+function taskChange(value) {
+	if (!TASK_CHANGES.includes(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', `task_request.change must be one of ${TASK_CHANGES.join(', ')}`);
+	return value;
 }
 
 function normalizeConversationEvent(value) {

@@ -15,6 +15,7 @@ import { arrivalFacts, reportsDimensionChange } from './arrival-facts.mjs';
 import { DRAGON_PERCHED_TRIGGER, dragonPerchLine } from './dragon-fight-facts.mjs';
 import { SITUATION_CHANGED_FIELD, STRATEGY_POINTER_FIELD } from './situation-changes.mjs';
 import { nightFor } from './night-cover.mjs';
+import { chatLine } from './chat-lines.mjs';
 import { provenance } from './fact-provenance.mjs';
 import { dangerGlance } from './danger-glance.mjs';
 import { asArray, hudFacts, inHazardContact, LAVA_FLOW_TRIGGER, lavaFlowLine } from './observation-facts.mjs';
@@ -240,9 +241,9 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 		...(leanDanger ? { omittedForDanger: LEAN_DANGER_NOTE } : {}),
 	};
 	const conversationEntries = Array.isArray(conversation) ? conversation : (Array.isArray(conversation?.entries) ? conversation.entries : []);
-	// recipientId is always this agent, goalRevision and wakes are bookkeeping; the sender's name and operator flag stay.
+	// recipientId is always this agent, goalRevision and wakes:false are bookkeeping; the sender's name and operator flag stay.
 	const unreadEntries = boundedEventArray(conversationEntries, Number.POSITIVE_INFINITY).values
-		.map(({ recipientId, goalRevision, wakes, ...entry }) => entry);
+		.map(({ recipientId, goalRevision, wakes, ...entry }) => (wakes === true ? { ...entry, toYou: true } : entry));
 	const unreadConversation = Array.isArray(conversation)
 		? { mode: 'unread', baseSequence: null, nextSequence: conversation.at(-1)?.sequence ?? -1, entries: unreadEntries, omittedEntries: 0 }
 		: {
@@ -413,6 +414,8 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 					: newContext === true && !DANGER_DECISION_TRIGGERS.has(trigger)
 						? NEW_CONTEXT_EVENT_INSTRUCTION
 						: GENERIC_FACTS_INSTRUCTION;
+	const chat = chatLine(unreadConversation.entries, { busy: !conversationOnly && !awaitingConfirmation });
+	if (chat !== null) instruction = instruction === GENERIC_FACTS_INSTRUCTION ? `Live Minecraft event: ${chat}` : `${instruction} ${chat}`;
 	if (oreLead !== null) instruction = instruction === GENERIC_FACTS_INSTRUCTION
 		? `Needed ore on your way: ${oreLead}` : `${instruction} Needed ore on your way: ${oreLead}`;
 	// Danger and hazard lines stay as they are; the contexts field still rides on those wakes.

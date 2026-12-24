@@ -19,8 +19,8 @@ public record ConversationEvent(
 		boolean operator,
 		Wake wake
 ) {
-	/** USUAL: the wake rule for its kind of message; CONTEXT: it waits for the bot's next turn. */
-	public enum Wake { USUAL, CONTEXT }
+	/** USUAL: the wake rule for its kind of message; WAKE: it wakes the bot; CONTEXT: it waits for the bot's next turn. */
+	public enum Wake { USUAL, WAKE, CONTEXT }
 
 	public static final int MAX_TEXT_CODE_POINTS = 512;
 	public static final int MAX_ID_CODE_POINTS = 128;

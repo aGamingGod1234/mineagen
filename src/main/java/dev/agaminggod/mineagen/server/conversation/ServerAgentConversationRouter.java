@@ -39,6 +39,7 @@ public final class ServerAgentConversationRouter {
 	private final GoalCompiler goalCompiler = new GoalCompiler();
 	private final Map<AgentId, Long> sequences = new LinkedHashMap<>();
 	private final WakeLimit wakeLimit = new WakeLimit();
+	private final OrdinaryChat ordinaryChat = new OrdinaryChat();
 
 	public ServerAgentConversationRouter(AgentManager manager, ConversationEventSink eventSink) {
 		this(manager, eventSink, draft -> { });
@@ -231,6 +232,7 @@ public final class ServerAgentConversationRouter {
 	public void removeAgent(AgentId agentId) {
 		sequences.remove(Objects.requireNonNull(agentId, "agentId must not be null"));
 		wakeLimit.removeAgent(agentId);
+		ordinaryChat.removeAgent(agentId);
 	}
 
 	private DeliveryReceipt deliverFrom(
@@ -340,12 +342,54 @@ public final class ServerAgentConversationRouter {
 				sequence,
 				source.dimensionId(), sourceName(source), isOperatorPlayer(source), source.wake()
 		);
+		if (!reserved && delivered.audience() == ConversationAudience.PUBLIC && HeardName.on()) delivered = heard(target, delivered);
 		GoalRoute route = reserved ? GoalRoute.EVENT_ONLY : routePlayerGoal(target, delivered, sourceLevel);
 		if (route.publish()) {
 			eventSink.publish(delivered, route.wakeSpec());
 			// The model may later adopt exactly this delivered message as a task (takeTask).
 			manager.spokenRequests().record(delivered);
 		}
+	}
+
+	/** chat.hearsName: a player's line in ordinary chat wakes the bot it is meant for, and loses its "<Name> " so it can be a task. */
+	private ConversationEvent heard(AgentRecord target, ConversationEvent event) {
+		ServerPlayer speaker = event.kind() == ConversationKind.PLAYER_MESSAGE ? person(event.sourceId()) : null;
+		if (speaker == null) return event;
+		String said = HeardName.withoutSpeaker(event.text());
+		if (!ordinaryChat.meantFor(target.agentId(), event.sourceId(), said, manager.heardNames(target), manager.otherHeardNames(target),
+				isBeside(target, speaker), event.observedAtEpochMs())) return event;
+		boolean mayWake = event.operator() || wakeLimit.allows(target.agentId(), event.sourceId(), event.observedAtEpochMs());
+		return new ConversationEvent(event.agentId(), event.sourceId(), event.recipientId(), event.audience(), event.kind(), said,
+				event.goalRevision(), event.observedAtEpochMs(), event.sequence(), event.dimensionId(), event.sourceName(),
+				event.operator(), mayWake ? ConversationEvent.Wake.WAKE : ConversationEvent.Wake.CONTEXT);
+	}
+
+	/** The online player with this id; null for the server, for someone who left and for a bot's own body. */
+	private ServerPlayer person(String sourceId) {
+		try {
+			UUID playerId = UUID.fromString(sourceId);
+			boolean bot = manager.records().stream().anyMatch(record -> record.entityUuid().equals(Optional.of(playerId)));
+			return bot ? null : manager.server().getPlayerList().getPlayer(playerId);
+		} catch (IllegalArgumentException exception) {
+			return null;
+		}
+	}
+
+	/** The bot is the one with this player: the nearest bot within 16 blocks, or the only bot with the only player here. */
+	private boolean isBeside(AgentRecord target, ServerPlayer speaker) {
+		int bots = 0;
+		AgentRecord nearest = null;
+		double best = OrdinaryChat.BESIDE * OrdinaryChat.BESIDE;
+		for (AgentRecord record : manager.records()) {
+			ServerPlayer body = manager.findAgentPlayer(record.agentId()).orElse(null);
+			if (body == null) continue;
+			bots++;
+			if (body.level() != speaker.level() || body.distanceToSqr(speaker) > best) continue;
+			best = body.distanceToSqr(speaker);
+			nearest = record;
+		}
+		if (nearest != null) return nearest.agentId().equals(target.agentId());
+		return bots == 1 && manager.server().getPlayerList().getPlayers().size() == 2;
 	}
 
 	private GoalRoute routePlayerGoal(AgentRecord target, ConversationEvent event, ServerLevel sourceLevel) {
@@ -369,6 +413,8 @@ public final class ServerAgentConversationRouter {
 		boolean replaceRequested = ConversationWakePolicy.mayReplaceGoalFromSpeech(
 				target.state(), event.kind(), event.audience(), operator);
 		if (GoalCompiler.isLiveSteeringRequest(event.text())) return GoalRoute.EVENT_ONLY;
+		// chat.sideJobs: a bot at work reads the request first; only its takeTask with a change ends, stops or follows the task.
+		if (target.state().isActive() && dev.agaminggod.mineagen.server.Switches.get("chat.sideJobs")) return GoalRoute.EVENT_ONLY;
 		if (!GoalCompiler.consumePlayerSpeechAsGoal(
 				!ConversationWakePolicy.mayInstallNewGoalFromSpeech(target.state()), event.text(), replaceRequested)) {
 			return GoalRoute.EVENT_ONLY;

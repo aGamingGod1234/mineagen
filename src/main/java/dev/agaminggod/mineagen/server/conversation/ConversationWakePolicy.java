@@ -37,9 +37,13 @@ public final class ConversationWakePolicy {
 				|| operator && kind == ConversationKind.PROXIMITY_SPEECH && audience == ConversationAudience.PROXIMITY;
 	}
 
-	/** The same rule for a delivered message, unless it was over its sender's limit ({@link WakeLimit}). */
+	/** The same rule for a delivered message, unless it was over its sender's limit ({@link WakeLimit}) or meant for the bot ({@link OrdinaryChat}). */
 	public static boolean wakes(ConversationEvent event, boolean operator) {
-		return event.wake() != ConversationEvent.Wake.CONTEXT && wakesRecipient(event.kind(), event.audience(), operator);
+		return switch (event.wake()) {
+			case WAKE -> true;
+			case CONTEXT -> false;
+			case USUAL -> wakesRecipient(event.kind(), event.audience(), operator);
+		};
 	}
 
 	/** Only the operator's direct message or own nearby speech may become a goal. */

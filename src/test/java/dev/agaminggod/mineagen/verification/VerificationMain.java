@@ -108,6 +108,7 @@ import dev.agaminggod.mineagen.server.audit.InterventionAuditVerification;
 import dev.agaminggod.mineagen.server.bridge.ObservationWirePipelineVerification;
 import dev.agaminggod.mineagen.server.bridge.RespawnContractTruthVerification;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoptionVerification;
+import dev.agaminggod.mineagen.server.conversation.OrdinaryChatVerification;
 import dev.agaminggod.mineagen.server.conversation.WakeLimitVerification;
 import dev.agaminggod.mineagen.server.perception.FurnaceMemoryVerification;
 import dev.agaminggod.mineagen.server.perception.HearingPerceptionVerification;
@@ -262,6 +263,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(AgentConversationRouterVerification.class, AgentConversationRouterVerification::verify);
 		passedAssertions += runSuite(ModelTaskAdoptionVerification.class, ModelTaskAdoptionVerification::verify);
 		passedAssertions += runSuite(WakeLimitVerification.class, WakeLimitVerification::verify);
+		passedAssertions += runSuite(OrdinaryChatVerification.class, OrdinaryChatVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ModelTaskRequestHandlerVerification.verify();
 		passedAssertions += runSuite(NativeAgentWhisperTargetsVerification.class, NativeAgentWhisperTargetsVerification::verify);
 		passedAssertions += AgentModelArgumentVerification.verify();

@@ -21,6 +21,7 @@ import { createHealthSampler } from './coordinator-health.mjs';
 import { ControlLatencyRegistry } from './control-latency-registry.mjs';
 import { buildCoordinatorStatus, providerRecoveryComponents } from './coordinator-status.mjs';
 import { ConversationMemory, conversationWakes } from './conversation-memory.mjs';
+import { givesTask } from './chat-lines.mjs';
 import { PendingConversationInbox } from './pending-conversation-inbox.mjs';
 import { InspectionClient } from './inspection-client.mjs';
 import { ModelNotebook } from './model-notebook.mjs';
@@ -3805,8 +3806,7 @@ export class DynamicCoordinator extends EventEmitter {
 				inbox.trim(reservation.token, delivered.entries.length);
 				// takeTask may only credit a player whose message this turn actually delivered.
 				request.deliveredPlayerRequests = delivered.entries
-					.filter((entry) => ((entry.kind === 'player_message' && entry.scope === 'direct')
-						|| (entry.kind === 'proximity_speech' && entry.scope === 'proximity')) && UUID_TEXT.test(entry.sourceId ?? ''))
+					.filter((entry) => givesTask(entry) && UUID_TEXT.test(entry.sourceId ?? ''))
 					.map((entry) => ({ sequence: entry.sequence, sourceId: entry.sourceId.toLowerCase(), operator: entry.operator === true, text: entry.text }));
 				request.nativeConversationDelivery.omittedEntries = delivered.omittedEntries + (reservation.more ? 1 : 0);
 				request.nativeConversationDelivery.sequences = delivered.entries.map((entry) => entry.sequence).filter(Number.isSafeInteger);

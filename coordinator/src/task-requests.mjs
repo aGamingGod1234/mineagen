@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { sideJobs } from './chat-lines.mjs';
 
 const MAX_LATE = 32;
 
@@ -38,13 +39,15 @@ export class TaskRequests {
 	 * player talking to it can credit someone else. Minecraft owns the decision: it starts or
 	 * resumes the goal through its normal lifecycle (goal_control follows), stages a translation
 	 * draft, or refuses with a reason the model can relay. Nothing here starts work on its own.
+	 * With chat.sideJobs an operator's message may also change the running task (tool.change).
 	 */
 	async adopt(work, tool) {
-		if (work.request.conversationOnly !== true) {
+		const change = work.request.conversationOnly === true ? undefined : tool.change;
+		if (work.request.conversationOnly !== true && change === undefined) {
 			return { state: 'REJECTED', reasonCode: 'TASK_ALREADY_ACTIVE', executed: false,
-				message: 'You already have a task. takeTask only adopts an operator request when you have none; treat an operator message as input to your current task and act on it now (awaiting operator confirmation never blocks this).' };
+				message: `You already have a task. takeTask only adopts an operator request when you have none; treat an operator message as input to your current task and act on it now (awaiting operator confirmation never blocks this).${sideJobs() ? ' Pass change to end, follow or stop your task.' : ''}` };
 		}
-		if (work.taskAdopted !== undefined) return { ...work.taskAdopted, executed: false };
+		if (change === undefined && work.taskAdopted !== undefined) return { ...work.taskAdopted, executed: false };
 		const received = [...(work.request.deliveredPlayerRequests ?? []), ...(work.steeredPlayerRequests ?? [])];
 		// Only the operator gives tasks; Minecraft enforces this too.
 		const delivered = received.filter((entry) => entry.operator === true);
@@ -75,18 +78,18 @@ export class TaskRequests {
 		// this exact message. A different message must not get credit for it.
 		if (work.submittingTask) {
 			const active = work.submittingTask;
-			if (active.sequence === asked.sequence && active.requesterId === requesterId && active.resume === tool.resume)
+			if (active.sequence === asked.sequence && active.requesterId === requesterId && active.resume === tool.resume && active.change === change)
 				return { ...await active.answer, executed: false };
 			return { state: 'PENDING', reasonCode: 'TASK_REQUEST_PENDING', executed: false,
 				message: 'Minecraft is deciding another request. This one was not sent. Check the current goal first.' };
 		}
-		const answer = this.#submit(work, tool, asked, requesterId);
-		work.submittingTask = { sequence: asked.sequence, requesterId, resume: tool.resume, answer };
+		const answer = this.#submit(work, tool, asked, requesterId, change);
+		work.submittingTask = { sequence: asked.sequence, requesterId, resume: tool.resume, change, answer };
 		try { return await answer; }
 		finally { delete work.submittingTask; }
 	}
 
-	async #submit(work, tool, asked, requesterId) {
+	async #submit(work, tool, asked, requesterId, change) {
 		const requestId = randomUUID();
 		const outcome = new Promise((resolve) => {
 			const timer = setTimeout(() => this.#fail(requestId, 'TASK_REQUEST_TIMEOUT',
@@ -98,20 +101,20 @@ export class TaskRequests {
 		try {
 			await this.#send(work.connectionEpoch, 'task_request', work.agentId, {
 				requestId, goalRevision: work.goalRevision, requesterId, conversationSequence: asked.sequence,
-				request: asked.text, resume: tool.resume === true,
+				request: asked.text, resume: tool.resume === true, ...(change === undefined ? {} : { change }),
 			});
 		} catch (error) {
 			this.#fail(requestId, 'TASK_REQUEST_UNSENT', 'The request could not be sent to Minecraft.');
 			throw error;
 		}
 		const result = await outcome;
-		if (result.status !== 'timed_out') return this.#settle(work, requesterId, result);
+		if (result.status !== 'timed_out') return this.#settle(work, requesterId, result, change);
 		this.#traceResult(work, result);
 		const timeout = { state: 'PENDING', reasonCode: result.reasonCode, requesterId, message: result.message };
 		work.timedOutTaskRequests ??= new Map();
 		work.timedOutTaskRequests.set(asked.sequence, timeout);
 		this.#late.set(requestId, { agentId: work.agentId,
-			settle: (late) => work.timedOutTaskRequests.set(asked.sequence, this.#settle(work, requesterId, late)) });
+			settle: (late) => work.timedOutTaskRequests.set(asked.sequence, this.#settle(work, requesterId, late, change)) });
 		if (this.#late.size > MAX_LATE) this.#late.delete(this.#late.keys().next().value);
 		return timeout;
 	}
@@ -120,11 +123,19 @@ export class TaskRequests {
 		this.#trace('native_task_request', { agentId: work.agentId, goalRevision: work.goalRevision, status: result.status, reasonCode: result.reasonCode });
 	}
 
-	#settle(work, requesterId, result) {
+	#settle(work, requesterId, result, change) {
 		this.#traceResult(work, result);
 		if (result.status === 'rejected') {
 			return { state: 'REJECTED', reasonCode: result.reasonCode, executed: false,
 				message: `${result.message} Tell the player with say.` };
+		}
+		if (change === 'after') {
+			return { state: result.status === 'pending' ? 'PENDING' : 'SUCCEEDED', reasonCode: result.reasonCode, requesterId,
+				message: `${result.message} Tell the player briefly with say and go on with your current task.` };
+		}
+		if (change === 'stop') {
+			return { state: 'SUCCEEDED', reasonCode: result.reasonCode, requesterId,
+				message: `${result.message} End this turn; resume:true takes it up again when they ask.` };
 		}
 		work.taskAdopted = result.status === 'pending'
 			? { state: 'PENDING', reasonCode: result.reasonCode, goalRevision: result.goalRevision, requesterId,
