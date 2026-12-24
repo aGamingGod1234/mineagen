@@ -174,6 +174,21 @@ export function rankSeen(seen, start, { dx, dz, dy }) {
 	return [...unique.values()].sort((a, b) => a.miss - b.miss);
 }
 
+/** A walk whose named spot is where the body already stands: it would end well without a step. */
+export const beginsAtGoal = ({ x, y, z, tolerance }, at) => {
+	const reach = tolerance ?? 3;
+	return [x, z].every(Number.isFinite) && Math.hypot(x - at[0], z - at[2]) <= reach + 0.8 && (!Number.isFinite(y) || Math.abs(y - at[1]) <= reach + 1);
+};
+
+/**
+ * Whether a walk moved to a new place would be a free finish: it begins at its goal, and the recorded one did not. Without this
+ * about 3 in 100 orders got such a goal, nearly all of them finished, on every side alike (two rounds, 824 places).
+ */
+export const freeFinish = (from, order, start) => from.type === 'travel_to' && beginsAtGoal(order, start) && !beginsAtGoal(from.args, from.start.at);
+
+/** The seen blocks a walk may be given as its goal: neither the block nor the top of it is where the body already stands. */
+export const seenGoals = (ranked, from, start) => ranked.filter(seen => ![seen.y, seen.y + 1].some(y => freeFinish(from, { x: seen.x + 0.5, y, z: seen.z + 0.5, tolerance: from.args.tolerance }, start)));
+
 const round = value => Math.round(value * 100) / 100;
 
 /** The order given in the new place: the recorded one, moved and turned. `target` replaces its x/y/z when given. */

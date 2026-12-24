@@ -28,7 +28,7 @@ import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counte
 import { FIXTURE_OUTCOME_HELP, finishRun } from './lib/fixture-run.mjs';
 import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, asCounted, bagCommands, cameOut, comparePlaces, drawPlaces, nextOrder, orderAfterOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, sideOrder, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, asCounted, bagCommands, cameOut, comparePlaces, drawPlaces, freeFinish, nextOrder, orderAfterOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, seenGoals, sideOrder, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
@@ -369,7 +369,7 @@ async function survey(place) {
 		const { end } = tunnelCells(place, start);
 		if (end) target = { x: end[0], y: end[1], z: end[2] };
 	} else if (place.from.type === 'travel_to' && aimsAtSeen(want)) {
-		const ranked = rankSeen(await lookRound(start), start, want);
+		const ranked = seenGoals(rankSeen(await lookRound(start), start, want), place.from, start);
 		if (!ranked.length) return { dropped: 'nothing in view to walk to' };
 		target = ranked[0];
 		// The top of a floor block is where the body stands; a wall block or an ore is aimed at itself.
@@ -385,9 +385,9 @@ async function play(place, row) {
 	// Without the last place's reflexes: a hungry body would eat from the bag it is being given.
 	await sendReflexes({ rules: [], yield: false });
 	await dress(place); mark('dress');
-	await armReflexes(); mark('reflexes');
 	await lookRound(start); mark('look');
 	await bodyState(from.start); mark('body');
+	await armReflexes(); mark('reflexes');
 	row.mobs = await summonMobs(place); mark('mobs');
 	await followReflexes();
 	row.setupS = at0;
@@ -468,12 +468,15 @@ async function following(place, nth, last) {
 	const next = nextOrder({ links: drawn.links, id: place.id, position: nth, last, body: { at: await position(), dim, pickaxe: pickaxeOf(place.from.start) } });
 	if (next.pauseS > 0) await s.idleSleep(next.pauseS * 1000);
 	const start = (await position()).map(v => round(v)), want = aim(next);
-	if (next.again) return { ...next, start, order: sameTarget(next.from.args, last) };
+	// The game gave this one again from farther off. Reached and still stood on, it would be a free finish, so it goes on by its offset.
+	const again = next.again && sameTarget(next.from.args, last);
+	if (again && !(last.done && freeFinish(next.from, again, start))) return { ...next, start, order: again };
+	next.again = false;
 	let target = null;
 	if (next.from.type === 'travel_to' && aimsAtSeen(want)) {
 		// Something in view at about the recorded distance; with nothing like it in view, the recorded offset stands.
 		const flat = Math.hypot(want.dx, want.dz);
-		target = rankSeen(await lookRound(start), start, want).find(seen => Math.abs(Math.hypot(seen.x + 0.5 - start[0], seen.z + 0.5 - start[2]) - flat) <= Math.max(2, flat / 2) && Math.abs(seen.y + 1 - start[1] - want.dy) <= 4) ?? null;
+		target = seenGoals(rankSeen(await lookRound(start), start, want), next.from, start).find(seen => Math.abs(Math.hypot(seen.x + 0.5 - start[0], seen.z + 0.5 - start[2]) - flat) <= Math.max(2, flat / 2) && Math.abs(seen.y + 1 - start[1] - want.dy) <= 4) ?? null;
 		if (target && await passes(`execute in ${dim} if block ${target.x} ${target.y + 1} ${target.z} #minecraft:air`)) target = { ...target, y: target.y + 1 };
 	}
 	return { ...next, start, order: placedOrder(next, start, target) };

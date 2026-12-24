@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, asCounted, askedAgain, bagCommands, cameOut, causesOf, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, nextPlay, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playPlan, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, sieved, signFlip, stopsOf, switchesNotTaken, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withWholeTimes, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, asCounted, askedAgain, bagCommands, beginsAtGoal, cameOut, causesOf, comparePlaces, drawPlaces, freeFinish, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, nextPlay, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playPlan, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, seenGoals, sideLines, sideOrder, sieved, signFlip, stopsOf, switchesNotTaken, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withWholeTimes, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -332,4 +332,15 @@ test('a free server keeps to the side it is warm on, never far from the world be
 	for (const one of order) assert.equal(new Set(one.map(play => play.side)).size, 1);
 	assert.equal(nextPlay(plays, taken, 'main'), null);
 	assert.equal(nextPlay([{ world: 'a', side: 'new' }, { world: 'b', side: 'new' }, { world: 'c', side: 'main' }], new Set(), 'main'), 0);
+});
+
+test('a moved walk never ends where the body already stands, unless the recorded one did', () => {
+	const start = [10.5, 64, 10.5], far = { type: 'travel_to', args: { x: 0, y: 70, z: 0, tolerance: 2 }, start: { at: [0, 60, 0] } }, near = { ...far, start: { at: [1, 70, 0] } };
+	assert.equal(beginsAtGoal({ x: 12.5, y: 64, z: 10.5, tolerance: 2 }, start), true);
+	assert.equal(beginsAtGoal({ x: 14.5, z: 10.5 }, start), false, 'no tolerance is the 3 of the body');
+	assert.equal(beginsAtGoal({ yaw: 90, distance: 2 }, start), false, 'a walk that way names no spot');
+	const ranked = [{ x: 10, y: 63, z: 11 }, { x: 10, y: 60, z: 10 }, { x: 10, y: 59, z: 10 }, { x: 15, y: 63, z: 10 }];
+	assert.deepEqual(seenGoals(ranked, far, start).map(seen => [seen.x, seen.y]), [[10, 59], [15, 63]], 'the block at y 60 has its top 3 below');
+	assert.deepEqual(seenGoals(ranked, near, start), ranked, 'the game gave one like it');
+	assert.equal(freeFinish({ ...far, type: 'dig_to' }, { x: 10, y: 64, z: 10 }, start), false);
 });
