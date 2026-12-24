@@ -27,6 +27,7 @@ export function blockedNoticeText({ provider, code, errorInfo = null, backAt = n
 /** What someone has to do about it: the same thing is told once, another thing is news even when the error code is the same. */
 function blockedTrouble(code, errorInfo) {
 	if (code === 'PROVIDER_NOT_AUTHENTICATED') return 'login';
+	if (code === 'PROVIDER_UNAVAILABLE') return 'refused';
 	return typeof errorInfo === 'string' && errorInfo.endsWith('SpendLimitExceeded') ? 'spending limit' : 'allowance';
 }
 
