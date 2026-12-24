@@ -13,7 +13,8 @@ import { HandoffBudget } from './handoff-budget.mjs';
 import { goalSpecInstructions, nativeInstructions, nativeRecoveryInstructions, nativeToolSchedulingClass, isNativeBodyTool, presentNativeToolResult } from './codex-service.mjs';
 import { NativeCallLog } from './native-call-log.mjs';
 import { ModelObservationViews, decodeModelFacts, encodeModelFacts, encodeNativeEventInput } from './model-fact-encoding.mjs';
-import { NATIVE_AGENT_INSTRUCTIONS, normalizeMinecraftToolCall, presentedTool, toolResultContent } from './native-minecraft-tools.mjs';
+import { NATIVE_AGENT_INSTRUCTIONS, presentedTool, toolResultContent } from './native-minecraft-tools.mjs';
+import { readToolCall } from './plain-meaning-repairs.mjs';
 import { DIRECTLY_SPAWNABLE_WINDOWS_EXTENSIONS, createProviderChildEnvironment, environmentValue, findExecutableOnPath, findNpmEntrypointBesideShim } from './provider-environment.mjs';
 import { createExecutionSettings } from './provider-identity.mjs';
 import { createSessionMetadata, profileFingerprint } from './provider-session.mjs';
@@ -1162,7 +1163,7 @@ ${encoded}`);
 		}
 		active.modelSawInput = true;
 		let schedulingClass = 'ordered', admittedTool;
-		try { admittedTool = normalizeMinecraftToolCall(name, args); schedulingClass = nativeToolSchedulingClass(admittedTool); } catch { /* rejected below, in order */ }
+		try { admittedTool = readToolCall(name, args); schedulingClass = nativeToolSchedulingClass(admittedTool); } catch { /* rejected below, in order */ }
 		// Exact control handles (cancel) must not wait behind the work they interrupt.
 		const bypass = schedulingClass === 'control';
 		// Identifies this control call so a handoff it starts never waits on itself.
@@ -1188,7 +1189,7 @@ ${encoded}`);
 			let toolFailed = false;
 			let commit = () => {};
 			try {
-				tool = normalizeMinecraftToolCall(name, args);
+				tool = readToolCall(name, args, (read) => providerEvent(active.onVerbose, 'native_order_read', read));
 				active.toolExecutions += 1;
 				try { result = await active.executeTool({
 					agentId: this.agentId,

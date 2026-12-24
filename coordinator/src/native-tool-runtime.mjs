@@ -47,6 +47,7 @@ import { ORE_LEAD_STEPS, ORE_LEAD_STOP_CODE, STEP_ACTIONS, oreLeadRows, sameVein
 import { MINE_REACH, harvestable, oreNeeded } from './need-sources.mjs';
 import { keepOre, withOreSeen } from './order-stops.mjs';
 import { defaultServiceTier } from './constants.mjs';
+import { makeFromBag, withItemInHand } from './plain-meaning-repairs.mjs';
 import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 import { PLAN_COUNT_ACTIONS, countSkillDurationMs, planCountDefault } from './plan-count.mjs';
 import { WALL_CLOCK, completeClock } from './game-clock.mjs';
@@ -1393,7 +1394,7 @@ export class NativeToolRuntime {
 					recoveryHint: 'The planned action did not start. Check the predecessor and stop or replace it before changing course.' };
 				if (RUNNING_ACTION_STATES.has(status.state)) {
 					return { state: 'NOT_STARTED', reasonCode: 'AFTER_INTERRUPTED', interruptedBy: 'danger', predecessor: status,
-						recoveryHint: `${tool.actionType} did not start. replaceAction with actionId ${after} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.` };
+						recoveryHint: `${tool.actionType ?? tool.kind} did not start. replaceAction with actionId ${after} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.` };
 				}
 				predecessor = status;
 			} else {
@@ -1415,7 +1416,7 @@ export class NativeToolRuntime {
 		this.#trace('native_after_not_started', { agentId: record.agentId, goalRevision: record.goalRevision, after, actionType: tool.actionType, predecessorState: predecessor.state, reasonCode: predecessor.reasonCode ?? null });
 		const { source: _source, ...receipt } = predecessor;
 		return this.#withPostAction(record, { state: 'NOT_STARTED', reasonCode: 'PREDECESSOR_NOT_SUCCEEDED', predecessor: receipt,
-			message: `${tool.actionType} was not started because ${after} ended ${predecessor.state}${predecessor.reasonCode ? ` ${predecessor.reasonCode}` : ''}; decide from these facts.` },
+			message: `${tool.actionType ?? tool.kind} was not started because ${after} ended ${predecessor.state}${predecessor.reasonCode ? ` ${predecessor.reasonCode}` : ''}; decide from these facts.` },
 		this.#executionEpoch(record.agentId), resolved);
 	}
 
@@ -1437,7 +1438,7 @@ export class NativeToolRuntime {
 		const followUpReady = request.plan ? this.#planReady(request.plan, record)
 			: !getSwitch('orders.concurrentPlan', this.#environment).value || this.#plans.allowsUnclaimed(record.agentId, predecessor, request.tool);
 		if (!followUpReady) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor,
-			message: `${request.tool.actionType} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
+			message: `${request.tool.actionType ?? request.tool.kind} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
 		if (turned !== null && request.plan) this.#plans.sent(request.plan);
@@ -2110,11 +2111,22 @@ export class NativeToolRuntime {
 	 * Danger interrupting the blocking run ends it with what is done so far.
 	 */
 	async #executeObtain(request, record, tool, executionEpoch, blockingRun) {
+		if (tool.arguments.more !== undefined) return this.#makeFromBag(request, record, tool, executionEpoch, blockingRun);
 		const result = await this.#runObtain(request, record, tool, executionEpoch, blockingRun);
 		if (blockingRun.oreSeen === undefined) return result;
 		const needed = oreNeeded(blockingRun.oreNeeds());
 		return withOreSeen(result, blockingRun, { known: this.resourcesFor(record.agentId, { kinds: ['block'] }), needed: (blockId) => needed(blockId) !== null,
 			floods: this.#obtainPlaced.get(record.agentId)?.approaches ?? [], items: this.#observations.get(record.agentId)?.observation?.inventory?.items ?? [] });
+	}
+
+	// craft or smelt written with the thing to end up with (orders.plainMeaning): that many more, from what is held now.
+	async #makeFromBag(request, record, tool, executionEpoch, blockingRun) {
+		const facts = await this.#observe(record, { includeMetadata: false, deliver: false });
+		const { refused, tool: whole, note } = makeFromBag(tool, facts.observation);
+		this.#trace('native_make_from_bag', { agentId: record.agentId, goalRevision: record.goalRevision, asked: tool.arguments, total: whole?.arguments.count ?? null, note: note ?? refused?.message ?? null });
+		if (refused !== undefined) return refused;
+		const result = await this.#executeObtain(request, record, whole, executionEpoch, blockingRun);
+		return note === undefined ? result : { ...result, fromBag: note };
 	}
 
 	async #runObtain(request, record, tool, executionEpoch, blockingRun) {
@@ -2740,7 +2752,7 @@ export class NativeToolRuntime {
 		if (request.plan && !this.#planReady(request.plan, record)) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED',
 			message: `${tool.actionType} was not started: ${this.#plans.lost(request.plan)}. Send it without after if it is still right.` };
 		// All native routes, including replacement, meet here.
-		tool = constrainNavigationAction(tool, record.currentGoalSpec);
+		tool = withItemInHand(constrainNavigationAction(tool, record.currentGoalSpec), this.#observations.get(record.agentId)?.observation);
 		// A fight the model called directly on a mob whose drop its plan counts runs to that count (plan-count.mjs).
 		let planCount = null;
 		if (PLAN_COUNT_ACTIONS.has(tool.actionType)) {

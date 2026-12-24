@@ -271,6 +271,12 @@ export function presentedTool(tool, extra) {
 	return copy;
 }
 
+/** The tool with these notes added to the ones `from` already carries. */
+export function adjustedTool(tool, from, notes) {
+	TOOL_ADJUSTMENTS.set(tool, { ...(TOOL_ADJUSTMENTS.get(from) ?? {}), ...notes });
+	return tool;
+}
+
 /** Merges adjustment notes into serialized result text: first key of a JSON object, else a leading line. */
 export function annotateAdjustments(text, adjusted) {
 	if (adjusted === undefined) return text;
