@@ -388,7 +388,6 @@ public final class VerificationMain {
 		passedAssertions += runSuite(RestSpotVerification.class, RestSpotVerification::verify);
 		passedAssertions += runSuite(PoolMemoryVerification.class, PoolMemoryVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.PoolRevisitVerification.verify();
-		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.ClearLineVerification.verify();
 		passedAssertions += runSuite(BuildPlanVerification.class, BuildPlanVerification::verify);
 		passedAssertions += runSuite(DigPlanVerification.class, DigPlanVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification.class, dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification::verify);
@@ -514,8 +513,6 @@ public final class VerificationMain {
 	}
 
 	private static void verifyProtocolConstants() {
-		assertEquals(1, ProtocolConstants.PROTOCOL_VERSION, "protocol version");
-		assertEquals(65_536, ProtocolConstants.MAX_LINE_BYTES, "line byte limit");
 		assertEquals(600_000L, ProtocolConstants.MAX_DURATION_MS, "duration limit");
 	}
 

@@ -977,7 +977,6 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#listen('observation', (message, connectionEpoch) => {
 			// On arrival, before the agent's queue: a death's trace row carries the last 10 s of live samples, whatever the goal state.
 			this.#deathRecorder.observe(message.agentId, message.payload?.observation ?? message.payload);
-			const receiptMonotonicMs = safeClockRead(this.#controlNow);
 			const lifecycleGeneration = this.#lifecycleGeneration(message.agentId);
 			return this.#enqueueAgent(message.agentId, async () => {
 				if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;

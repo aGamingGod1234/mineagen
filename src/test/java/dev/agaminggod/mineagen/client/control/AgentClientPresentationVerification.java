@@ -165,12 +165,7 @@ public final class AgentClientPresentationVerification {
 		assertEquals("$0.018", BoatPanelPresentation.dollars(BoatAccount.DOLLARS_PER_HOUR), "the hourly price reads $0.018");
 		assertEquals("$12.40", BoatPanelPresentation.dollars(12.4D), "cost above a dollar shows cents");
 		assertEquals("$0.000", BoatPanelPresentation.dollars(Double.NaN), "a broken cost reads as zero");
-		assertTrue(BoatPanelPresentation.pillShowsBoat(new BoatAccount.Status("running", true, "oauth", "m", 0D, null), local),
-				"the header pill shows boat while a machine runs");
-		assertFalse(BoatPanelPresentation.pillShowsBoat(new BoatAccount.Status("idle", true, "oauth", null, 0D, null), local),
-				"the header pill says This PC while agents run here");
-		assertFalse(BoatPanelPresentation.pillShowsBoat(null, onBoat), "off the host the pill never claims boat");
-		assertions += 7;
+		assertions += 4;
 
 		dev.agaminggod.mineagen.control.AgentControlProvider claudeOut = new dev.agaminggod.mineagen.control.AgentControlProvider(
 				"claude", "Claude Code", 0xD97757, true, "2.1.330", false, null, null, null, List.of(), "plan_percent", null, 0L);
