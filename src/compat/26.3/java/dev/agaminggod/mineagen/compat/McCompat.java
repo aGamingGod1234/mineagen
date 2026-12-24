@@ -51,6 +51,11 @@ public final class McCompat {
 
 	public static final Class<? extends Monster> ENDERMAN = Enderman.class;
 
+	/** The dragon's neck takes the full hit like its head (EnderDragon.hurt): since 26.3. */
+	public static boolean dragonNeckTakesFullHit() {
+		return true;
+	}
+
 	public static boolean isEnderman(Entity entity) {
 		return entity instanceof Enderman;
 	}

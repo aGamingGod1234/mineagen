@@ -28,29 +28,56 @@ public final class DragonPerchSafety {
 	static final double SIDE_MARGIN = 0.3D;
 	/** Steps along the turn a scanning dragon makes to face you, which its head and neck sweep through. */
 	static final int SWEEP_STEPS = 4;
+	/** end.neckStrike: vanilla's own boxes with a hand's breadth, for a body that stands still or crouches at its spot. */
+	static final double LOW_SIDE_MARGIN = 0.1D, LOW_HEAD_MARGIN = 0.1D, LOW_CLOUD_MARGIN = 0.4D, LOW_CELL_SLACK = 0.25D;
+	/** Standing and crouching body heights. */
+	static final double STANDING = 1.8D, CROUCHING = 1.5D;
 	/** A jump rises about 1.25 blocks. */
 	static final double JUMP_RISE = 1.25D;
 
 	public record Circle(double x, double y, double z, double radius) { }
 
-	public record Zones(List<AABB> contacts, List<Circle> breath) {
+	/** {@code low}: end.neckStrike's zones, where a body may crouch under the boxes; {@code coming}: breath a roar announces. */
+	public record Zones(List<AABB> contacts, List<Circle> breath, boolean low, List<Circle> coming) {
+		public Zones(List<AABB> contacts, List<Circle> breath) { this(contacts, breath, false, List.of()); }
+
+		private boolean touches(double x, double feetY, double z, double half, double height) {
+			AABB body = new AABB(x - half, feetY, z - half, x + half, feetY + height, z + half);
+			for (AABB box : contacts) if (box.intersects(body)) return true;
+			return false;
+		}
+
+		/** No room to stand here, room to crouch. */
+		public boolean crouch(double x, double feetY, double z, double slack) {
+			return low && touches(x, feetY, z, 0.3D + slack, STANDING + LOW_HEAD_MARGIN) && !touches(x, feetY, z, 0.3D + slack, CROUCHING + LOW_HEAD_MARGIN);
+		}
+
+		public boolean crouchCell(GridPosition cell) { return crouch(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D, LOW_CELL_SLACK); }
+
+		/** Ground the breath comes down on when this roar ends. */
+		public boolean coming(double x, double feetY, double z, double slack) {
+			for (Circle c : coming) if (feetY < c.y() + 1.0D && feetY + STANDING > c.y() - 1.0D && Math.hypot(x - c.x(), z - c.z()) <= c.radius() + LOW_CLOUD_MARGIN + slack) return true;
+			return false;
+		}
+
 		public boolean unsafe(double x, double feetY, double z) { return unsafe(x, feetY, z, 0.0D); }
 
 		/** {@code slack}: how far the body may stand off that point (anywhere in a cell is half a block). */
 		public boolean unsafe(double x, double feetY, double z, double slack) {
+			if (low && touches(x, feetY, z, 0.3D + slack, CROUCHING + LOW_HEAD_MARGIN)) return true;
 			double half = 0.3D + slack;
 			AABB body = new AABB(x - half, feetY, z - half, x + half, feetY + 1.8D + STEP_MARGIN, z + half);
-			for (AABB box : contacts) if (box.intersects(body)) return true;
+			if (!low) for (AABB box : contacts) if (box.intersects(body)) return true;
 			for (Circle c : breath) {
 				// The cloud's box is half a block tall from its y; a body overlaps it from 1.8 below to 0.5 above.
 				if (feetY >= c.y() + 0.5D || feetY + 1.8D <= c.y()) continue;
-				if (Math.hypot(x - c.x(), z - c.z()) <= c.radius() + CLOUD_MARGIN + slack) return true;
+				if (Math.hypot(x - c.x(), z - c.z()) <= c.radius() + (low ? LOW_CLOUD_MARGIN : CLOUD_MARGIN) + slack) return true;
 			}
 			return false;
 		}
 
 		/** Anywhere in the cell, not only its centre: a body stands up to half a block off it as it walks in and swings. */
-		public boolean unsafeCell(GridPosition cell) { return unsafe(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D, 0.5D); }
+		public boolean unsafeCell(GridPosition cell) { return unsafe(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D, low ? LOW_CELL_SLACK : 0.5D); }
 	}
 
 	private DragonPerchSafety() { }
@@ -66,12 +93,15 @@ public final class DragonPerchSafety {
 		return new Zones(zones(player, dragon).contacts(), List.of());
 	}
 
-	static Zones zones(ServerPlayer player, EnderDragon dragon) {
+	static Zones zones(ServerPlayer player, EnderDragon dragon) { return zones(player, dragon, false); }
+
+	static Zones zones(ServerPlayer player, EnderDragon dragon, boolean low) {
+		double side = 1.0D + (low ? LOW_SIDE_MARGIN : SIDE_MARGIN);
 		List<AABB> contacts = new ArrayList<>(4);
 		EnderDragonPart head = null;
 		for (EnderDragonPart part : dragon.getSubEntities()) {
-			if ("head".equals(part.name)) { head = part; contacts.add(part.getBoundingBox().inflate(1.0D + SIDE_MARGIN, 1.0D, 1.0D + SIDE_MARGIN)); }
-			else if ("neck".equals(part.name)) contacts.add(part.getBoundingBox().inflate(1.0D + SIDE_MARGIN, 1.0D, 1.0D + SIDE_MARGIN));
+			if ("head".equals(part.name)) { head = part; contacts.add(part.getBoundingBox().inflate(side, 1.0D, side)); }
+			else if ("neck".equals(part.name)) contacts.add(part.getBoundingBox().inflate(side, 1.0D, side));
 			else if ("wing".equals(part.name)) contacts.add(part.getBoundingBox().inflate(4.0D, 2.0D, 4.0D).move(0.0D, -2.0D, 0.0D));
 		}
 		// Scanning, it turns to face you (DragonSittingScanningPhase) and its head and neck swing round with it: the whole arc
@@ -90,7 +120,9 @@ public final class DragonPerchSafety {
 			Circle next = predictedBreath(player, dragon, head);
 			if (next != null) breath.add(next);
 		}
-		return new Zones(contacts, breath);
+		if (!low) return new Zones(contacts, breath);
+		Circle next = head != null && DragonNeck.roaring(dragon) ? predictedBreath(player, dragon, head) : null;
+		return new Zones(contacts, breath, true, next == null ? List.of() : List.of(next));
 	}
 
 	/** Head and neck boxes (grown as vanilla checks them) along the turn from the head's bearing to the player's. */
