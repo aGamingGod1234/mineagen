@@ -31,6 +31,7 @@ class SurvivalPlanner extends ScriptedPlanner {
 		return { requestId: request.requestId, summary: goal, predicate: { type: 'operator_confirmed' } };
 	}
 	async run(request) {
+		await seen(request, { x: 0, y: 79, z: 0, blockId: 'minecraft:oak_log' }, 'a view of the log');
 		await super.run(request);
 		assert.equal(this.results[0]?.state, 'SUCCEEDED', JSON.stringify(this.results));
 		await until(() => commands.length && commands.length === acknowledgements.length, 'gather acknowledgements');
@@ -56,7 +57,7 @@ const coordinator = createDynamicCoordinator({ bridge: connection,
 	traceWriter: { write() {} } });
 
 const commands = [], terminals = [], acknowledgements = [], errors = [], lifecycle = [];
-coordinator.on('runtimeError', error => errors.push(error.message));
+coordinator.on('runtimeError', error => errors.push(`${bridge.ready ? 'connected' : 'not connected'}: ${error.message}`));
 bridge.on('goal_control', event => lifecycle.push(event));
 const send = bridge.send.bind(bridge);
 bridge.send = async (type, agentId, payload, ...rest) => {
@@ -81,6 +82,14 @@ async function gameTick() {
 	const tick = Number(/time is (\d+)/i.exec(reply)?.[1]);
 	assert.ok(Number.isSafeInteger(tick), 'Minecraft did not report its tick count');
 	return tick;
+}
+
+// Nothing is ordered during these waits: they pass game ticks, so the server may run them as fast as it can.
+async function passTicks(count, label) {
+	const end = await gameTick() + count;
+	await command('tick rate 200');
+	try { await until(async () => await gameTick() >= end, label, 25000); }
+	finally { await command('tick rate 20'); }
 }
 
 const criteria = { mine: 'minecraft.mined:minecraft.oak_log', pickup: 'minecraft.picked_up:minecraft.oak_log',
@@ -136,6 +145,24 @@ function gathered(agentId, goalRevision) {
 		.some(([type, state, , started, physical]) => type === 'navigate_to' && state === 'SUCCEEDED' && started && physical));
 }
 
+// Moving the player does not say what has reached the coordinator. Wait for a first-person view, taken after this
+// call, that holds the block. Without it a dig order can run on an older view and fail with NO_TARGET.
+async function seen({ agentId, goalRevision }, wanted, label) {
+	const since = await gameTick();
+	let found = false;
+	const observe = ({ agentId: observer, payload: view }) => {
+		if (observer === agentId && view.goalRevision === goalRevision && view.ready && view.world?.gameTime >= since
+			&& view.blocks?.some(b => b.x === wanted.x && b.y === wanted.y && b.z === wanted.z && b.blockId === wanted.blockId)) found = true;
+	};
+	bridge.on('observation', observe);
+	try {
+		await bridge.send('request_observation', agentId, { goalRevision });
+		await until(() => found, label);
+	} finally {
+		bridge.off('observation', observe);
+	}
+}
+
 // Seed a known pair of ore blocks, then face away until the sight memory expires.
 // A second seam behind stone is a negative control. A coordinate cannot grant sight.
 async function checkMining(request) {
@@ -152,24 +179,9 @@ async function checkMining(request) {
 	await command('fill 7 80 3 7 83 7 stone');
 	assert.match(await command('execute if block 7 80 5 stone if block 7 81 5 stone'), /passed/i);
 	await command('tp Probe 5.5 80 -4.5 -90 15');
-	const seenAt = await gameTick();
-	// A teleport alone cannot establish what reached the coordinator. Require
-	// a fresh first-person observation of this seam before turning away.
-	let seen = false;
-	const observe = ({ agentId: observer, payload: view }) => {
-		if (observer === agentId && view.goalRevision === goalRevision && view.ready && view.world?.gameTime >= seenAt
-			&& view.blocks?.some(b => b.x === 8 && b.y === 80 && b.z === -5 && b.blockId === 'minecraft:iron_ore')) seen = true;
-	};
-	bridge.on('observation', observe);
-	try {
-		await bridge.send('request_observation', agentId, { goalRevision });
-		await until(() => seen, 'a view of the exposed ore');
-	} finally {
-		bridge.off('observation', observe);
-	}
+	await seen(request, { x: 8, y: 80, z: -5, blockId: 'minecraft:iron_ore' }, 'a view of the exposed ore');
 	await command('tp Probe 5.5 80 -4.5 90 10');
-	const away = await gameTick();
-	await until(async () => await gameTick() - away >= 220, 'short-term sight memory to expire', 25000);
+	await passTicks(220, 'short-term sight memory to expire');
 	for (const [callId, z, expected] of [['covered', 5, 0], ['exposed', -5, 2]]) {
 		await command(`tp Probe 5.5 80 ${z + 0.5} 90 10`);
 		assert.match(await command('execute if entity @a[name=Probe,y_rotation=89..91,gamemode=survival]'), /passed/i);
@@ -231,6 +243,10 @@ async function checkRespawn(agentId) {
 
 try {
 	await rcon.connect();
+	// The console accepts logins while the server is still starting. The mod opens its bridge port at the end of that
+	// start, and only then does the server answer a command, so an answer means the port is open. Connecting earlier
+	// is refused once and retried, which this check would count as an error.
+	await gameTick();
 	await Promise.all([
 		once(bridge, 'ready', { signal: AbortSignal.timeout(30000) }),
 		coordinator.start(),
@@ -259,8 +275,7 @@ try {
 		await command('scoreboard players set Probe ' + objective + ' 0');
 	}
 	// Let the player's 60 ticks of spawn protection expire before judging safety.
-	const safeStart = await gameTick() + 65;
-	await until(async () => await gameTick() >= safeStart, 'spawn protection to expire');
+	await passTicks(65, 'spawn protection to expire');
 	await world(0);
 	const [[event]] = await Promise.all([
 		once(bridge, 'goal_control', { signal: AbortSignal.timeout(15000) }),

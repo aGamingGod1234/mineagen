@@ -24,7 +24,7 @@ import { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION
 // action reported. Its copy of the world (blocks, mobs, inventory, landmarks) is left out: the wake's own
 // observation is always the newest, and in a long step 86 owed copies made one wake 1 MB.
 const HISTORICAL_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'player', 'perception', 'currentAction', 'lastResult', 'toolBroke',
-	'death', 'deathScreen', 'recovery', 'failureClass', 'stoppedOrder'];
+	'death', 'deathScreen', 'recovery', 'failureClass'];
 // Wake bytes reserved for the oldest unread message: the longest text the protocol admits (MAX_CONVERSATION_LENGTH code
 // points), JSON-escaped, with its sender fields fits well inside. A chat line is a few hundred bytes.
 const OLDEST_MESSAGE_ALLOWANCE_BYTES = 8_192;
@@ -48,7 +48,7 @@ function newestFirst(entry, eventSequence, observation) {
 export const MAX_OWED_EVENT_BYTES = 16_384;
 // job: a background obtain or find's end or stop, whose result (already capped, skill-jobs.mjs) no later wake repeats.
 const OWED_CORE_KEYS = ['event', 'trigger', 'eventSequence', 'notice', 'danger', 'dangerSinceLastUpdate', 'threatOutlook', 'healing', 'job'];
-const OWED_CORE_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'lastResult', 'toolBroke', 'death', 'deathScreen', 'recovery', 'failureClass', 'stoppedOrder', 'world'];
+const OWED_CORE_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'lastResult', 'toolBroke', 'death', 'deathScreen', 'recovery', 'failureClass', 'world'];
 const OWED_DANGER_KEYS = ['combat', 'noRuleFor'];
 const OWED_THREAT_KEYS = ['threats', 'threatsOmitted'];
 const OWED_DANGER_HUD_KEYS = [...OWED_THREAT_KEYS, 'health', 'lastAttacker', 'recentDamage', 'inLava', 'onFire', 'suffocating', 'air'];
@@ -225,7 +225,6 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 		...(optionRows === null ? {} : { options: optionRows.values }),
 		...(observation.failureClass === undefined ? {} : { failureClass: observation.failureClass }),
 		...(observation.continuity === undefined ? {} : { continuity: observation.continuity }),
-		...(observation.stoppedOrder === undefined ? {} : { stoppedOrder: observation.stoppedOrder }),
 		...(observation.lastLiveInventory === undefined ? {} : { lastLiveInventory: observation.lastLiveInventory }),
 		resultCoverage: {
 			inventory: eventArrayCoverage(inventorySource, inventoryRows.values),
@@ -665,7 +664,7 @@ export const CONTEXT_ENTRY_TRIGGER = 'context_entry';
 export const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const DEFAULT_TASK_REQUEST_TIMEOUT_MS = 10_000;
 const MINIMAL_TASK_MEMORY_BYTES = 2_048;
-const MINIMAL_OBSERVATION_FIELDS = new Set(['observedAtEpochMs', 'eventSequence', 'freshness', 'ready', 'status', 'player', 'inventory', 'sighted', 'leftBehind', 'ownStairs', 'descent', 'currentAction', 'lastResult', 'death', 'deathScreen', 'recovery', 'failureClass', 'continuity', 'resultCoverage', 'stoppedOrder']);
+const MINIMAL_OBSERVATION_FIELDS = new Set(['observedAtEpochMs', 'eventSequence', 'freshness', 'ready', 'status', 'player', 'inventory', 'sighted', 'leftBehind', 'ownStairs', 'descent', 'currentAction', 'lastResult', 'death', 'deathScreen', 'recovery', 'failureClass', 'continuity', 'resultCoverage']);
 
 function fitsWithOldestMessage(payload, budgetBytes) {
 	const probe = { ...payload, conversation: { ...payload.conversation, entries: payload.conversation.entries.slice(0, 1) } };

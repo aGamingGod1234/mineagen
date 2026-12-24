@@ -225,17 +225,22 @@ test('live use: judging after every finished pair passes a change that does noth
 	const planned = operating(rule, independentPair(0.3, 0.3));
 	let s = 12345;
 	const random = () => { s = (s + 0x6D2B79F5) >>> 0; let t = s; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-	const trials = 20000;
+	const trials = 20000, watched = 2000;
 	let passes = 0;
 	for (let trial = 0; trial < trials; trial++) {
 		const seq = Array.from({ length: 40 }, () => { const n = random() < 0.3, o = random() < 0.3; return Number(n) - Number(o); });
-		// A watcher judges after each pair; the first verdict that is not RUNNING ends the test.
+		const whole = judgeSequence(rule, seq);
+		if (whole.verdict === 'PASS') passes++;
+		// A watcher judges after each pair; the first verdict that is not RUNNING ends the test. It must be the verdict the
+		// whole batch gives, at the same pair, so the pass rate below is the watcher's too. Watching every trial costs 20
+		// times as much and only repeats this comparison.
+		if (trial >= watched) continue;
+		let live;
 		for (let k = 1; k <= 40; k++) {
-			const result = judgeSequence(rule, seq.slice(0, k));
-			if (result.verdict === 'RUNNING') continue;
-			if (result.verdict === 'PASS') passes++;
-			break;
+			live = judgeSequence(rule, seq.slice(0, k));
+			if (live.verdict !== 'RUNNING') break;
 		}
+		assert.deepEqual([live.verdict, live.consumed], [whole.verdict, whole.consumed], `trial ${trial}: judged pair by pair v whole`);
 	}
 	const rate = passes / trials, se = Math.sqrt(planned.PASS * (1 - planned.PASS) / trials);
 	assert.ok(Math.abs(rate - planned.PASS) < 4 * se + 0.001, `live false pass ${rate} v planned ${planned.PASS}`);

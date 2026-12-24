@@ -16,14 +16,13 @@ public final class PerceptionGateVerification {
 	}
 
 	public static void main(String[] args) {
-		System.out.println("PerceptionGateVerification: " + verify() + " assertions passed");
+		System.out.println("PerceptionGateVerification: " + (verify() + ExplicitFrameResumeVerification.verify()) + " assertions passed");
 	}
 
 	public static int verify() {
 		assertions = 0;
 		net.minecraft.SharedConstants.tryDetectVersion();
 		net.minecraft.server.Bootstrap.bootStrap();
-		assertions += ExplicitFrameResumeVerification.verify();
 		verifyHiddenFrameCell();
 		verifyStandingSpotsFromSeenTerrain();
 		verifyHiddenCellBaseline();

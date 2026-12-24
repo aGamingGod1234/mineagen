@@ -414,6 +414,7 @@ test('closing the scheduler cancels running and waiting turns, their timers and 
 	await Promise.resolve();
 	const waiting = scheduler.schedule('agent-b', () => assert.fail('a waiting turn must not start at shutdown'));
 	scheduler.close('shutdown');
+	assert.equal(scheduler.pendingCount, 0, 'the waiting turn is dropped at once');
 	await Promise.all([hung, waiting].map((turn) => assert.rejects(turn, (error) => error.code === 'PLAN_CANCELLED')));
 	assert.deepEqual(timers.map((timer) => timer.delay), [25, 10]);
 	assert.deepEqual(cancelled, timers);
