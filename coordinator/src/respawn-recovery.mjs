@@ -12,12 +12,15 @@ const flat = (a, b) => Math.round(Math.hypot(a.x - b.x, a.z - b.z));
 const finite = (p) => [p?.x, p?.y, p?.z].every(Number.isFinite);
 export const dimensionName = (id) => DIMENSION_NAMES[id] ?? id;
 
+// The bot's own name comes first, with any words its team puts in front of it; then the verb; other names only behind one of the last words.
+const OWN_DEATH = /^.*? (?:was|walked|drowned|died|experienced|blew|hit|hurt|fell|went|burned|discovered|tried|starved|suffocated|froze|withered|left|didn't) .*?(?= (?:by|using|escape|fighting|hurt|due to|because of) |$)/s;
+
 /**
  * 'void' or 'lava' when the death itself destroyed the drops (vanilla death messages), else null. A message says how the
  * bot died before it names a mob, player or item, so the words from there on are left out: those names are not facts.
  */
 export function dropLoss(death) {
-	const cause = typeof death?.cause === 'string' ? death.cause.split(/ (?:by|using|escape|fighting|due to|because of) /, 1)[0] : '';
+	const cause = typeof death?.cause === 'string' ? OWN_DEATH.exec(death.cause)?.[0] ?? '' : '';
 	if (/fell out of the world|didn't want to live in the same world/.test(cause)) return 'void';
 	if (Number.isFinite(death?.y) && Number.isFinite(MIN_Y[death?.dimensionId]) && death.y < MIN_Y[death.dimensionId]) return 'void';
 	if (/tried to swim in lava/.test(cause)) return 'lava';

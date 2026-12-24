@@ -14,6 +14,8 @@ test('only how the player died decides whether the drops are gone, not a name in
 	assert.equal(dropLoss({ ...at, cause: 'a was killed by magic whilst trying to escape tried to swim in lava' }), null);
 	assert.equal(dropLoss({ ...at, cause: '[Red Team] a tried to swim in lava' }), 'lava', 'a team prefix stands in front of the name');
 	assert.equal(dropLoss({ ...at, cause: '[Red Team] a fell out of the world' }), 'void');
+	assert.equal(dropLoss({ ...at, cause: '[Stand by Me] a tried to swim in lava' }), 'lava', 'also when the prefix has a word that can stand before a name');
+	assert.equal(dropLoss({ ...at, cause: '[Stand by Me] a was slain by b tried to swim in lava' }), null);
 });
 
 test('a death message stands in quotes and stays short in the lines that lead a wake', () => {
