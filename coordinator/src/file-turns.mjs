@@ -32,11 +32,21 @@ export function readFileInTurn(file, encoding) {
 	return fileTurn(file, () => readFile(file, encoding));
 }
 
+async function publish(file, content, options) {
+	const temporary = `${file}.${randomUUID()}.tmp`;
+	try { await writeFile(temporary, content, options); await rename(temporary, file); }
+	catch (error) { await unlink(temporary).catch(() => {}); throw error; }
+}
+
 /** Publishes content through a unique temporary file so readers see the old or the new file whole. */
 export function replaceFile(file, content, options) {
+	return fileTurn(file, () => publish(file, content, options));
+}
+
+/** Reads and replaces a file in one turn, so no save made meanwhile is lost. A change that returns null writes nothing. */
+export function changeFile(file, change, options) {
 	return fileTurn(file, async () => {
-		const temporary = `${file}.${randomUUID()}.tmp`;
-		try { await writeFile(temporary, content, options); await rename(temporary, file); }
-		catch (error) { await unlink(temporary).catch(() => {}); throw error; }
+		const content = change(await readFile(file, options));
+		if (content !== null) await publish(file, content, options);
 	});
 }
