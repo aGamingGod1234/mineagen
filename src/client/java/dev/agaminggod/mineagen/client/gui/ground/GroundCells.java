@@ -25,7 +25,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  */
 final class GroundCells {
 	static final int REACH = 26;
-	static final int LOW = -8;
+	static final int LOW = -12;
 	static final int HIGH = 10;
 	private static final int SIDE = 2 * REACH + 1;
 	private static final int LAYER = SIDE * SIDE;

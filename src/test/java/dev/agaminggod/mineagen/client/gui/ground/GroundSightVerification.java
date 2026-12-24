@@ -29,6 +29,8 @@ public final class GroundSightVerification {
 		underTheSky();
 		sunkenFeet();
 		roofsAndFloors();
+		lowGround();
+		shading();
 		sidesBetween();
 		standIns();
 		return checks;
@@ -166,6 +168,53 @@ public final class GroundSightVerification {
 		}
 		hill.put(new BlockPos(0, -4, 0), Blocks.SUSPICIOUS_SAND.defaultBlockState());
 		check(!shown(hill, 0, -4, 0).is(Blocks.SUSPICIOUS_SAND), "sand worth brushing is not given away under the ground");
+	}
+
+	/** The bot stands on a ledge over a gorge 9 deep, with a tunnel from its floor back under the ledge. */
+	private static void lowGround() {
+		Map<BlockPos, BlockState> dug = new HashMap<>();
+		dig(dug, -26, 0, -26, 26, 10, 26);
+		dig(dug, 3, -9, -26, 26, -1, 26);
+		dig(dug, -20, -9, 0, 2, -8, 0);
+		dig(dug, -9, -8, 8, -4, -5, 12);
+		dug.put(new BlockPos(2, -8, 5), Blocks.DIAMOND_ORE.defaultBlockState());
+		dug.put(new BlockPos(20, -10, 3), Blocks.DIAMOND_ORE.defaultBlockState());
+		for (Vec3 eye : new Vec3[] {EYE, new Vec3(1.5, 1.62, .5)}) {
+			GroundCells cells = look(dug, 15, null, eye);
+			check(cells.open(20, -9, 5) && cells.open(3, -9, 5), "the gorge under the open sky shows down to its floor");
+			check(!cells.open(-2, -9, 0) && !cells.open(-15, -8, 0), "the tunnel from its floor stays rock past its mouth");
+			check(!cells.open(-6, -7, 10), "a sealed cave far below stays rock");
+			check(!shown(dug, 2, -8, 5, eye, 15).is(Blocks.DIAMOND_ORE), "an ore in the wall under the bot, which it can't see, is drawn as rock");
+			check(shown(dug, 20, -10, 3, eye, 15).is(Blocks.DIAMOND_ORE), "an ore in the floor far below shows, in plain view");
+		}
+		Map<BlockPos, BlockState> deep = cave();
+		dig(deep, -4, -9, -4, 4, -6, 4);
+		deep.put(new BlockPos(0, -10, 0), Blocks.DIAMOND_ORE.defaultBlockState());
+		GroundCells above = look(deep, 0, null, EYE);
+		for (BlockPos at : BlockPos.betweenClosed(-4, -9, -4, 4, -6, 4)) check(!above.open(at.getX(), at.getY(), at.getZ()), "a cave far under the room stays rock");
+		check(!shown(deep, 0, -10, 0).is(Blocks.DIAMOND_ORE), "and so does the ore in its floor");
+	}
+
+	/** The game's shading and water code asks about hidden blocks too; what it is told must not depend on a hidden hollow. */
+	private static void shading() {
+		Map<BlockPos, BlockState> dug = cave(), whole = cave();
+		for (BlockPos at : BlockPos.betweenClosed(-9, 0, -2, -6, 2, 2)) whole.remove(at);
+		dug.put(new BlockPos(-7, 0, 0), Blocks.WATER.defaultBlockState());
+		dug.put(new BlockPos(-8, 0, 0), Blocks.LAVA.defaultBlockState());
+		dug.put(new BlockPos(-10, 1, 0), Blocks.IRON_ORE.defaultBlockState());
+		GroundView hollow = view(dug), solid = view(whole);
+		for (BlockPos at : BlockPos.betweenClosed(-11, -1, -3, -4, 3, 3)) {
+			check(hollow.getBlockState(at) == solid.getBlockState(at) && hollow.getFluidState(at).isEmpty(), "shading sees rock at a hidden hollow, " + at);
+			check(hollow.getBrightness(net.minecraft.world.level.LightLayer.SKY, at) == 0 && hollow.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, at) == 0, "and no light in it");
+		}
+		check(hollow.getBlockState(new BlockPos(1, 1, 1)).isAir() && hollow.getBrightness(net.minecraft.world.level.LightLayer.SKY, new BlockPos(1, 1, 1)) == 4, "the open room keeps its air and its light");
+	}
+
+	private static GroundView view(Map<BlockPos, BlockState> dug) {
+		GroundCells cells = new GroundCells(at -> dug.getOrDefault(at, Blocks.STONE.defaultBlockState()), 4);
+		GroundBuilder builder = new GroundBuilder();
+		builder.findWhatIsSeen(cells, null, EYE);
+		return new GroundView(builder, cells);
 	}
 
 	/** Which sides between two blocks of one kind are left out of the picture. */

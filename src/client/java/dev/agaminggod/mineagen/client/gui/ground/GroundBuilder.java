@@ -41,10 +41,10 @@ import net.minecraft.world.phys.Vec3;
 
 /** Turns copied blocks into a cutaway drawing, on a worker thread. One instance per window, used by one job at a time. */
 final class GroundBuilder {
-	private static final int FIRST_ROW = -24;
+	private static final int FIRST_ROW = -36;
 	private static final int LAST_ROW = 9;
 	private static final int HALF_WIDTH = 22;
-	private static final int BOTTOM = -6;
+	private static final int BOTTOM = -10;
 	private static final int TOP = 8;
 	private static final int SPAN = 24;
 	private static final int WIDE = 2 * SPAN + 1;
