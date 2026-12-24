@@ -58,9 +58,10 @@ export const KIT_ITEMS = /^minecraft:(arrow|bow|water_bucket|[a-z_]+_bed|cooked_
 
 /**
  * { missing: [short names], fixes: [obtain steps] } for the End kit, or null without a fresh live sample.
- * handedBack: kit item ids (minecraft:...) whose obtain came back failed this life.
+ * handedBack: kit item ids (minecraft:...) whose obtain came back failed this life. bedSet: the bed already stands by the
+ * End portal with the respawn on it (end-bed.mjs), so it is not missing from the bag.
  */
-export function endKit(o, { handedBack = new Set() } = {}) {
+export function endKit(o, { handedBack = new Set(), bedSet = false } = {}) {
 	const stale = section => o?.continuity?.rememberedSections?.includes(section);
 	if (o?.ready !== true || o.player?.dead === true || stale('inventory') || !Array.isArray(o.inventory?.items)) return null;
 	const items = o.inventory.items.filter(i => i?.count > 0);
@@ -111,7 +112,7 @@ export function endKit(o, { handedBack = new Set() } = {}) {
 			if (move !== null) fixes.push(`select_tool sourceSlot ${move.sourceSlot} hotbarSlot ${move.hotbarSlot} for the water_bucket`);
 		}
 	}
-	if (count(/_bed$/) === 0) {
+	if (!bedSet && count(/_bed$/) === 0) {
 		missing.push('bed');
 		const wool = new Map();
 		for (const i of items) { const m = WOOL.exec(id(i.itemId)); if (m) wool.set(m[1], (wool.get(m[1]) ?? 0) + i.count); }

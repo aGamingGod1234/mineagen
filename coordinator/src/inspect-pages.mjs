@@ -5,14 +5,15 @@ import { pageRows } from './loot-step.mjs';
 // Slots per menu page obtain's loot step asks for: one chest row.
 const MENU_PAGE = 9;
 
-/** Every visible block in the 13x7x13 cube round the body. */
-export async function blocksNear(inspect) {
+/** Every visible block in the 13x7x13 cube round the body. whole: follow the server's nextOffset, since a page also ends at its byte cap and a fixed stride skips the rest. */
+export async function blocksNear(inspect, { whole = false } = {}) {
 	const rows = [];
 	try {
-		for (let offset = 0; offset < 160; offset += 32) {
+		for (let offset = 0, next; offset < 160; offset = next) {
 			const page = await inspect({ section: 'blocks', offset, limit: 32 });
 			rows.push(...pageRows(page));
 			if (page?.coverage?.hasMore !== true) break;
+			next = whole && page.coverage.nextOffset > offset ? page.coverage.nextOffset : offset + 32;
 		}
 	} catch { /* the sample's own rows still serve */ }
 	return rows;

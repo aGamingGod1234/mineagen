@@ -13,6 +13,7 @@ import { crossingPlan, doorOn, foodPoints, NETHER_FOOD_POINTS, netherFoodNeed } 
 import { anyMeatOn, huntFirst } from '../meal-rule.mjs';
 import { eyeTarget } from '../eye-plan.mjs';
 import { haulChestOn } from '../haul-facts.mjs';
+import { BED_MS, bedByPortalOn, bedNote, bedStep, runBed } from '../end-bed.mjs';
 import { HAUL_MS, haulNote, haulStep, runHaul, shortHunt } from '../haul-chest.mjs';
 
 /**
@@ -21,7 +22,7 @@ import { HAUL_MS, haulNote, haulStep, runHaul, shortHunt } from '../haul-chest.m
  * points and maps what it returns onto the result fields the model already sees (stockedFirst, restedFirst, eyePickup).
  *
  * beforeOrder(stage, request, record):
- * - 'order': the model's call as it arrives. End bucket move, or in the Nether the haul chest, then the Nether kit check, then the portal or descent
+ * - 'order': the model's call as it arrives. End bucket move, or by the End portal the bed, or in the Nether the haul chest, then the Nether kit check, then the portal or descent
  *   stock turn, then the eye-throw watch. Returns { request, turned, eyeThrow } synchronously when no habit has
  *   to move the body (no extra tick: one once let a disposed lifecycle's successor slip past its fence), else a promise of it.
  * - 'after': a call whose `after` predecessor succeeded. Kit check and stock turns only.
@@ -66,6 +67,10 @@ const END_BUCKET_TRIES = 3;
 const HAUL_TRIES = 3;
 const HAUL_CHEST_TURNS = 2;
 const HAUL_CHEST_MS = 120_000;
+// end.bedByPortal: tries at a bed beside the End portal per life in a world.
+const END_BED_TRIES = 2;
+// Stands in that room looked over for a place; each costs a few block pages.
+const END_BED_LOOKS = 8;
 const TRAVEL_ACTIONS = new Set(['navigate_to', 'move_to', 'travel_to']);
 const BODY_PORTS = ['latest', 'acting', 'blocking', 'reflexFiring', 'epoch', 'observe', 'inspect', 'executeAction', 'withBlockingToolRun', 'searchBody', 'chestBody', 'knownSources', 'trace'];
 
@@ -116,12 +121,16 @@ export class Habits {
 	#nightRespawns = new Set();
 	#retreats = new Map();
 
-	constructor({ body, environment = process.env, portalStock = null, descentStock = null, haulMemory = null }) {
+	#bedMemory;
+	#bedTries = new Map();
+
+	constructor({ body, environment = process.env, portalStock = null, descentStock = null, haulMemory = null, bedMemory = null }) {
 		for (const port of BODY_PORTS) if (typeof body?.[port] !== 'function') throw new TypeError(`habits body.${port} must be a function`);
 		this.#body = body;
 		this.#environment = environment;
 		this.#portalStock = typeof portalStock === 'function' ? portalStock : null;
 		this.#descentStock = typeof descentStock === 'function' ? descentStock : null;
+		this.#bedMemory = typeof bedMemory === 'function' ? bedMemory : null;
 		this.#haulMemory = typeof haulMemory?.view === 'function' && typeof haulMemory.note === 'function' ? haulMemory : null;
 	}
 
@@ -133,6 +142,8 @@ export class Habits {
 		if (stage !== 'order' && stage !== 'after') throw new TypeError(`unknown habit stage ${stage}`);
 		const bucketFirst = stage === 'order' ? this.#endBucketFirst(request, record) : null;
 		if (bucketFirst !== null) return this.#orderAfterMove(stage, request, record, bucketFirst);
+		const bed = stage === 'order' ? this.#endBedFirst(request, record) : null;
+		if (bed !== null) return bed;
 		const haul = stage === 'order' ? this.#haulFirst(request, record) : null;
 		if (haul !== null) return haul;
 		const checkingKit = this.#netherKitGate(record, request);
@@ -315,6 +326,39 @@ export class Habits {
 		if (plan.step === 'store' && !plan.put) return Promise.resolve(goOn(shortHunt(request.tool, o, plan.most)));
 		if (tries.failed >= HAUL_TRIES) return null;
 		return this.#haulRun(request, record, plan, tries, goOn);
+	}
+
+	/** end.bedByPortal: in the End portal's room with the eyes to open it, the bed goes down and is used before the order. Null synchronously when nothing is to be done. */
+	#endBedFirst(request, record) {
+		if (this.#bedMemory === null || !bedByPortalOn(this.#environment)) return null;
+		if (this.#body.acting(record.agentId) || this.#body.blocking(record.agentId) || this.#body.reflexFiring(record.agentId)) return null;
+		const latest = this.#body.latest(record.agentId);
+		const view = latest?.goalRevision === record.goalRevision ? this.#bedMemory(record) : null;
+		if (!view) return null;
+		const plan = bedStep(request.tool, latest.observation, view, this.#environment);
+		if (plan === null) return null;
+		const life = `${record.agentId}|${view.worldId}|${view.deaths}`, tried = this.#bedTries.get(life) ?? { moves: 0, stands: new Set() };
+		if (tried.moves >= END_BED_TRIES || tried.stands.size >= END_BED_LOOKS || tried.stands.has(plan.stand)) return null;
+		this.#bedTries.set(life, tried);
+		return this.#endBedRun(request, record, plan, tried);
+	}
+
+	async #endBedRun(request, record, plan, tried) {
+		const epoch = this.#body.epoch(record.agentId);
+		let done;
+		try {
+			try { request.extendLease?.(BED_MS); } catch { /* the lease is the planner's */ }
+			done = await this.#body.withBlockingToolRun(record, run => runBed(plan, this.#body.chestBody(request, record, epoch, run, 'endBed')));
+		} catch (error) {
+			if (this.#body.epoch(record.agentId) !== epoch) throw error;
+			done = { ok: false, at: null, why: error?.code ?? 'error' };
+		}
+		// A stand with no room for the bed costs no try: the next one may have it.
+		if (done.moved === false) tried.stands.add(plan.stand); else tried.moves += 1;
+		if (this.#body.epoch(record.agentId) !== epoch) throw codedError('STALE_NATIVE_TOOL', 'The bed by the End portal outlived its lifecycle');
+		this.#body.trace('native_end_bed', { agentId: record.agentId, goalRevision: record.goalRevision, ok: done.ok, at: done.at, why: done.why });
+		const note = bedNote(done);
+		return { request, turned: null, eyeThrow: null, ...(note === null ? {} : { endBed: note }) };
 	}
 
 	async #haulRun(request, record, plan, tries, goOn) {
