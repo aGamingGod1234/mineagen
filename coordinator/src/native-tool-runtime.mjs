@@ -95,6 +95,7 @@ const STEP_RUNNING_NOTE = 'End your turn: the step runs on its own and you are w
 export const MAX_KEEP_GOING_LEGS = 8;
 // The body publishes a position in the tick that ends a walk. A lost push
 // must hand control back to the model even on a paused game clock.
+const LEASE_RENEW_MS = 5_000;
 const LEG_PUBLICATION_MS = 1_500;
 // A newly mined item needs ten game ticks before the player can collect it.
 const DIG_PICKUP_TICKS = 11;
@@ -1380,7 +1381,10 @@ export class NativeToolRuntime {
 		let resolved = null;
 		if (active?.actionId === after && active.goalRevision === record.goalRevision) {
 			this.#answerLegChain(record, after);
-			const settled = await this.#awaitPredecessor(record, active);
+			// This call waits for a step with its own time limit: its own time starts once that one has ended.
+			const renew = () => { try { request.renewLease?.(); } catch { /* the lease is the planner's */ } };
+			const renewing = setInterval(renew, LEASE_RENEW_MS);
+			const settled = await this.#awaitPredecessor(record, active).finally(() => { clearInterval(renewing); renew(); });
 			if (settled.type === 'error') throw settled.error;
 			if (settled.type === 'interruption') {
 				const status = this.#actionStatus(record, after);
@@ -1420,9 +1424,10 @@ export class NativeToolRuntime {
 	}
 
 	#planReady(plan, record, reserved = undefined) {
+		if (plan.sent) return true;
 		// A queued chat reserves the communications channel, leaving the body free.
 		const body = reserved?.actionType === 'chat' ? undefined : reserved;
-		return this.#actions.get(record.agentId) === body && !this.#reflexes.firing(record.agentId) && !this.#armedDangerInterrupts.has(record.agentId)
+		return this.#actions.get(record.agentId) === body && (plan.urgent || !this.#reflexes.firing(record.agentId) && !this.#armedDangerInterrupts.has(record.agentId))
 			&& this.#plans.valid(plan, record, this.#executionEpoch(record.agentId), this.#terminalActionReceipt(record, plan.after, plan.goalRevision));
 	}
 
@@ -1434,6 +1439,7 @@ export class NativeToolRuntime {
 			message: `${request.tool.actionType} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
+		if (turned !== null && request.plan) this.#plans.sent(request.plan);
 		const result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration);
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
@@ -2862,6 +2868,7 @@ export class NativeToolRuntime {
 				throw codedError('STALE_PLAN', 'Native action became stale before bridge send');
 			}
 			if (request.plan && !this.#planReady(request.plan, record, active)) throw codedError('STALE_PLAN', 'Follow-up invalidated before bridge send');
+			if (request.plan) this.#plans.sent(request.plan);
 			// A push can change the footing, the count or the dimension while the
 			// dispatch is written. Recheck before letting the body move again.
 			if (checkLeg) {

@@ -8,6 +8,10 @@ const slow = new Set(['travel_to', 'dig_to', 'mine', 'build', 'build_shelter']);
 const movement = new Set(['travel_to', 'dig_to', 'navigate_to', 'move_to']);
 // An answer to a mob is never held back for a step that has ended or gone wrong.
 const defence = /^(fight_target|fight_until|flee_from|use_ranged|block_with_shield|attack)$/;
+// Named with after, these go ahead in danger, hurt or mid-chase: they are what helps then.
+const urgent = tool => defence.test(tool.actionType) || /^(rest|build_shelter|use_item|escape)$/.test(tool.actionType);
+// How long a queued step waits for the first view after the step before it, as a repeating walk does.
+const FRESH_VIEW_MS = 1_500;
 const refuse = message => ({ refused: message });
 const sameOrder = (a, b) => a.actionType === b.actionType && JSON.stringify(a.arguments) === JSON.stringify(b.arguments);
 
@@ -30,13 +34,13 @@ function mineableBlock(block, observation, arrival) {
 	return block.blockId;
 }
 
-function safe(observation, moving = false) {
-	const player = observation?.player;
-	// Walking down a step briefly looks like falling. Never authorize a send in
-	// midair, and still cancel for an actual fall, damage or any other hazard.
-	const shortStep = moving && player?.onGround === false && player.fallDistance > 0 && player.fallDistance <= 1;
+// Steps, jumps and stairs briefly look like falling. While the first step runs only a drop that hurts counts, and a
+// hit, a hazard or a mob; a send still needs both feet down.
+const HARMLESS_FALL = 3;
+function safe(observation, running = false) {
+	const player = observation?.player, moving = running && !(player?.fallDistance > HARMLESS_FALL);
 	return (moving || player?.onGround !== false) && liveSample(observation) && player?.health > 8 && nativeSteerInterruption({ observation }) !== 'danger'
-		&& !survivalDangerShown(shortStep ? { ...player, fallDistance: 0 } : player);
+		&& !survivalDangerShown(moving ? { ...player, fallDistance: 0 } : player);
 }
 
 function needsPlan(slot, tool) {
@@ -101,7 +105,7 @@ export class ConcurrentPlans {
 			if (slot.turnId !== turnId || !tool.step) return null;
 			if (!slot.invited && !slot.chained) return null;
 			const lost = slot.cancelled || slot.hurt, supported = tool.kind === 'start_action' && !tool.keepGoing && !tool.reflexes;
-			if (defence.test(tool.actionType) && (lost || slot.claimed)) return null;
+			if (defence.test(tool.actionType) || lost && urgent(tool)) return null;
 			if (slot.pending) return refuse('One step already waits for the running one. End your turn.');
 			if (running === slot.after) {
 				if (!slot.invited || lost) return refuse('Not queued: the step before it still runs and cannot take a follow-up now. End your turn, or stop that step first.');
@@ -112,12 +116,13 @@ export class ConcurrentPlans {
 				if (!slot.invited || slot.told || !lost && (!supported || tool.after !== undefined)) return null;
 				if (lost) {
 					slot.told = true;
-					return refuse(`Not started: ${slot.why ?? 'the body was hurt on the way'}. Check the facts; the next order runs as usual.`);
+					return refuse(`Not started: ${slot.why ?? slot.trouble ?? 'the body was hurt on the way'}. Check the facts; the next order runs as usual.`);
 				}
 			}
 		} else if (slot.claimed) return refuse(`after:${tool.after} was already used. Send the step without after.`);
 		if (!needsPlan(slot, tool)) return null;
-		if (explicit && slot.cancelled) return refuse(`Not started: ${slot.why ?? 'the evidence for it is gone'}. Send the step without after if it is still right.`);
+		slot.urgent = explicit && urgent(tool) && ['start_action', 'action'].includes(tool.kind);
+		if (explicit && slot.cancelled && !slot.urgent) return refuse(`Not started: ${slot.why ?? 'the evidence for it is gone'}. Send the step without after if it is still right.`);
 		if (!['start_action', 'action'].includes(tool.kind)) return refuse('Only a single body action can wait here. Send the step without after.');
 		if (tool.actionType === 'mine_vein') {
 			const key = cellKey(tool.arguments);
@@ -133,13 +138,16 @@ export class ConcurrentPlans {
 	/** The claimed step was sent or refused: the slot no longer holds other orders back. */
 	settle(slot) { slot.pending = false; }
 
+	/** The step went to the body, or a supply trip took its place: what follows in the same order answers to its own checks. */
+	sent(slot) { slot.sent = true; }
+
 	/** Why a claimed step was not sent, for its reply. */
 	lost(slot) { return slot.why ?? 'no fresh view confirmed it in time'; }
 
 	// A receipt can outlive its movement evidence. Never fall back to bare
 	// success if the count or mine checks have expired with the old body.
 	allowsUnclaimed(agentId, predecessor, tool) {
-		if (!movement.has(predecessor.actionType)) return true;
+		if (urgent(tool) || !movement.has(predecessor.actionType)) return true;
 		const slot = this.#slots.get(agentId);
 		return slot?.after === predecessor.actionId && !needsPlan(slot, tool);
 	}
@@ -160,10 +168,10 @@ export class ConcurrentPlans {
 	}
 
 	async wait(slot) {
-		if (slot.cancelled || slot.confirmed || !slot.end) return;
+		if (slot.cancelled || slot.confirmed || slot.urgent || !slot.end) return;
 		let timer;
 		try {
-			await Promise.race([slot.ready.promise, new Promise(resolve => { timer = setTimeout(resolve, 500); })]);
+			await Promise.race([slot.ready.promise, new Promise(resolve => { timer = setTimeout(resolve, FRESH_VIEW_MS); })]);
 		} finally { clearTimeout(timer); }
 	}
 
@@ -171,9 +179,17 @@ export class ConcurrentPlans {
 		const slot = this.#slots.get(agentId);
 		if (!slot || slot.cancelled) return;
 		const { observation, goalRevision, goal } = latest;
-		if (goalRevision !== slot.goalRevision || goal !== slot.goal || !safe(observation, !slot.end && slot.order.verb === 'travel_to')
-			|| observation.world?.dimension !== slot.dimension
-			|| observation.world?.worldId !== slot.world) return this.cancel(agentId, 'danger, low health, or another goal or world');
+		if (goalRevision !== slot.goalRevision || goal !== slot.goal || observation.world?.dimension !== slot.dimension
+			|| observation.world?.worldId !== slot.world) return this.cancel(agentId, 'another goal or world');
+		const running = !slot.end;
+		if (!safe(observation, running)) {
+			// Trouble on the way ends what was prepared unseen. A step that names its predecessor is judged on how the
+			// body stands when that one has ended.
+			if (!running || slot.claimed && !slot.explicit) return this.cancel(agentId, 'danger or low health');
+			slot.hurt = true;
+			slot.trouble = 'danger or low health on the way';
+			return;
+		}
 		// A step that names its predecessor chose to go on; one prepared unseen stops for any hurt.
 		if (observation.player.health < slot.health && !slot.explicit) {
 			slot.hurt = true;
@@ -213,6 +229,8 @@ export class ConcurrentPlans {
 	forget(agentId) { this.cancel(agentId); this.#slots.delete(agentId); }
 
 	valid(slot, record, epoch, receipt) {
+		if (slot.urgent) return this.#slots.get(record.agentId) === slot && epoch === slot.epoch && record.goalRevision === slot.goalRevision
+			&& receipt?.source === 'server_action_result' && receipt.state === 'SUCCEEDED';
 		const end = receipt?.actionObservation;
 		if (end?.player && (!safe(end) || !slot.explicit && end.player.health < slot.health)) return false;
 		if (end?.world?.dimension != null && end.world.dimension !== slot.dimension) return false;
