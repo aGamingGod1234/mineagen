@@ -612,7 +612,7 @@ export const SWITCHES = Object.freeze([
 	// ShoveBack.java ON: read once at class load.
 	entry({ name: 'body.shoveBack', env: 'MINEAGEN_SHOVE_BACK', property: 'mineagen.body.shoveBack', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'A body standing still at a deadly edge stays upright while a mob after it can hit or shoot it, and sprints on the way back when a hit throws it over; it also turns back from a fall that would cost half its health. The edge guard crouched there before, which does not stop a hit (it lifts the body) and slows the first step back to 0.3. An order\'s own crouch, as on a bridge being built, stays. In 36 full games 6 bodies were pushed over an edge in the Nether and died.',
+		reason: 'A body standing still at a deadly edge stays upright while a mob after it can hit or shoot it, and when a hit throws it over it holds the keys that land it on floor, sprinting when that is forward, also against an order that would carry it out; it also turns back from a fall that would cost half its health. The edge guard crouched there before, which does not stop a hit (it lifts the body) and slows the first step back to 0.3. An order\'s own crouch, as on a bridge being built, stays. In 36 full games 6 bodies were pushed over an edge in the Nether and died.',
 		readers: ['ShoveBack.java ON (class load)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Edges with real mobs that hit, places nobody picked, on against off on one build: fewer bodies over the edge and fewer deaths, no more own steps over it, orders no fewer and minutes at most 5% more; then default on and drop the switch.' } }),
 ]);

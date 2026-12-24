@@ -385,11 +385,13 @@ public final class BrinkGuard {
 			if (dx * dx + dz * dz > 1.0E-4D) {
 				world = ObservedTerrain.of(player);
 				Fall landing = shoveLanding(player, world, to.y);
+				boolean shield = shieldRaised(player);
+				ShoveBack.Back back = ShoveBack.ON ? ShoveBack.back(player, to, unseenDropAllowed(player, memory), landing, forward, strafe, sneak, shield) : null;
+				if (back != null) landing = back.from();
 				if (landing != null) {
-					float[] keys = keysToward(player.getYRot(), dx, dz);
-					boolean shield = shieldRaised(player);
-					boolean sprint = ShoveBack.ON && ShoveBack.sprints(keys[0], player.isCrouching(), player.isUsingItem() && !shield);
-					if (ShoveBack.ON && onGround) ShoveBack.log(player, landing, sprint);
+					float[] keys = back != null ? new float[] {back.forward(), back.strafe()} : keysToward(player.getYRot(), dx, dz);
+					boolean sprint = back != null && back.sprint();
+					if (back != null && onGround) ShoveBack.log(player, back);
 					if (!"walked back after a hit".equals(memory.savedWhat) || player.level().getGameTime() - memory.savedTime > SAVED_FACT_TICKS)
 						saved(player, memory, "walked back after a hit", landing);
 					memory.sneakSet = false;
