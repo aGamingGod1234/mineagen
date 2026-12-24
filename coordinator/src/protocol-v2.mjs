@@ -103,6 +103,11 @@ const TERMINAL_ACTION_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIM
 // is dropped and reported instead of closing the session: a reconnect cannot cure an emitter and schema that disagree.
 const SUPERSEDED_INBOUND_TYPES = new Set(['observation', 'action_progress']);
 const MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS = 8;
+// Its content comes from whoever is talking, so a refused one costs only itself: it never closes the link every agent
+// shares, however many are refused in a row.
+const CONVERSATION_EVENT = 'conversation_event';
+// The same blank characters as ConversationEvent.isBlank in Java, so neither side accepts what the other refuses.
+const BLANK_CONVERSATION_TEXT = /^[\s\u001c-\u001f]*$/u;
 // Only these errors supply a repair that removes schema drift from a private validation copy.
 // Missing or mistyped facts, bad numbers/identifiers and oversized arrays never supply a repair.
 const SCHEMA_DRIFT_REPAIRS = new WeakMap();
@@ -908,7 +913,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		} catch (error) {
 			if (!this.#ready) throw error;
 			const header = validateEnvelopeHeader(value, 'server_to_coordinator');
-			if (!SUPERSEDED_INBOUND_TYPES.has(header.type)) throw error;
+			if (!SUPERSEDED_INBOUND_TYPES.has(header.type) && header.type !== CONVERSATION_EVENT) throw error;
 			payloadError = error;
 			if (SCHEMA_DRIFT_REPAIRS.has(error)) {
 				// This copy is never delivered: the whole snapshot is rejected below.
@@ -926,8 +931,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 				}
 			}
 			if (envelope === undefined) {
-				// The guards below still need a valid goal revision, so a missing or bad revision stays fatal.
-				corruptSnapshot = true;
+				// The guards below still need a valid goal revision, so a snapshot's missing or bad revision stays fatal.
+				corruptSnapshot = header.type !== CONVERSATION_EVENT;
 				envelope = { ...header, payload: { goalRevision: value.payload.goalRevision } };
 			}
 		}
@@ -954,7 +959,12 @@ export class MultiplexedServerBridge extends EventEmitter {
 		}
 		if (envelope.serverInstanceId !== this.#serverInstanceId) throw new ProtocolV2Error('SERVER_INSTANCE_MISMATCH', 'Server instance changed during an authenticated session');
 		this.#trackInboundRevision(envelope);
-		this.#assertRevision(envelope, REVISION_GUARDED_INBOUND_TYPES);
+		try {
+			this.#assertRevision(envelope, REVISION_GUARDED_INBOUND_TYPES);
+		} catch (error) {
+			if (envelope.type !== CONVERSATION_EVENT) throw error;
+			payloadError ??= error;
+		}
 		if (this.#trackTerminalResult(envelope)) {
 			void this.acknowledgeActionResult(envelope.agentId, envelope.payload, { connectionEpoch }).catch(() => {});
 			return;
@@ -2168,6 +2178,8 @@ function normalizeConversationEvent(value) {
 	if (!['public', 'direct', 'proximity'].includes(scope)) {
 		throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.scope is invalid');
 	}
+	const text = boundedCodePointText(value.text, 'conversation_event.text', MAX_CONVERSATION_LENGTH);
+	if (BLANK_CONVERSATION_TEXT.test(text)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.text must not be blank');
 	return {
 		sequence: nonnegativeInteger(value.sequence, 'conversation_event.sequence'),
 		kind,
@@ -2176,7 +2188,7 @@ function normalizeConversationEvent(value) {
 		...(value.operator === true ? { operator: true } : {}),
 		recipientId: boundedText(value.recipientId, 'conversation_event.recipientId', MAX_IDENTIFIER_LENGTH),
 		scope,
-		text: boundedCodePointText(value.text, 'conversation_event.text', MAX_CONVERSATION_LENGTH),
+		text,
 		goalRevision: revision(value.goalRevision, 'conversation_event.goalRevision'),
 		observedAtEpochMs: nonnegativeInteger(value.observedAtEpochMs, 'conversation_event.observedAtEpochMs'),
 	};
