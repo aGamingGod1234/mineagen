@@ -143,13 +143,13 @@ const atPortal = items => ({ ready: true, observedAtEpochMs: Date.now(), world: 
 	inventory: { selectedSlot: 0, items }, blocks: [], items: [], entities: [], sighted: { portalFrames: [PORTAL] } });
 const walk = () => normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target: { x: 104.5, y: 64, z: 695.5, tolerance: 1 }, why: 'use the lit portal' });
 
-async function harness(t, { environment, items, stock = () => null }) {
+async function harness(t, { environment, items, stock = () => null, died = false }) {
 	const saved = Object.fromEntries(['MINEAGEN_READY_CROSSING', 'MINEAGEN_PORTAL_GO_IN', 'MINEAGEN_PORTAL_DOOR', 'MINEAGEN_PREP_RULES_OFF'].map(key => [key, process.env[key]]));
 	const put = values => { for (const [key, value] of Object.entries(values)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } };
 	put({ MINEAGEN_READY_CROSSING: undefined, MINEAGEN_PORTAL_GO_IN: undefined, MINEAGEN_PORTAL_DOOR: undefined, MINEAGEN_PREP_RULES_OFF: undefined, ...environment });
 	const commands = [], traces = [];
 	let runtime, n = 0;
-	runtime = new NativeToolRuntime({ registry: { get: () => record }, portalStock: stock,
+	runtime = new NativeToolRuntime({ registry: { get: () => record }, portalStock: stock, diedSincePortal: () => died,
 		trace: (event, fields) => traces.push({ event, ...fields }),
 		bridge: { send: async (type, agentId, payload) => {
 			commands.push({ type, payload });
@@ -398,7 +398,18 @@ test('with portal.goIn a walk into a lit portal goes in at once, however little 
 		assert.equal(goIn.walksIn(), 1);
 		assert.equal(goIn.traces.filter(row => row.event === 'native_portal_go_in').length, 1);
 		assert.equal(goIn.traces.some(row => /turned/.test(row.event)), false);
+		// A death took the kit: the walk check and the stock check stand as today.
+		const back = await harness(t, { environment: GO_IN, items, stock, died: true });
+		assert.match((await back.step(walk())).stockedFirst, /^Nether kit first/);
+		assert.equal(back.walksIn(), 0);
 	}
+});
+
+test('with portal.goIn the walk first puts on armour from the bag, and only that', async t => {
+	const { step, walksIn, traces } = await harness(t, { environment: GO_IN, items: [item('dirt', 1, 0), item('iron_leggings', 1, 7)] });
+	assert.match((await step(walk())).stockedFirst, /^Nether kit first: equip iron_leggings in legs/);
+	assert.equal(walksIn(), 0);
+	assert.equal(traces.some(row => row.event === 'native_portal_go_in'), false);
 });
 
 test('with portal.goIn the route at a lit portal fetches nothing', () => {
@@ -429,6 +440,11 @@ test('with portal.goIn the bot still puts on what it carries, heals and minds da
 	assert.ok(enters(route(hungry, { environment: GO_IN })));
 	hungry.player.threats = [{ targeting: true }];
 	assert.match(route(hungry, { environment: GO_IN }), /take cover/);
+	// Below health 10 food is still the step, until its hunt failed.
+	const weak = atPortal(bare);
+	Object.assign(weak.player, { health: 9, foodLevel: 9 });
+	assert.match(route(weak, { environment: GO_IN }), /obtain .* before crossing/);
+	assert.ok(enters(route(weak, { environment: GO_IN, foodHandedBack: true })));
 });
 
 test('after a death portal.goIn leaves the re-kit line as it is', () => {
@@ -442,7 +458,8 @@ test('portal.goIn is off by default, needs portal.readyCrossing and says the rul
 	const goIn = agentInstructions(text, GO_IN);
 	assert.match(goIn, /A lit portal means go in/);
 	assert.match(goIn, /Aim for full iron and a shield before lighting/);
-	assert.doesNotMatch(goIn, /Follow kit preparation|Follow now\.route at the portal/);
+	assert.match(goIn, /After a death re-kit first\./);
+	assert.doesNotMatch(goIn, /Follow now\.route at the portal/);
 	assert.ok(Buffer.byteLength(goIn) <= 6450);
 	for (const other of [{ MINEAGEN_READY_CROSSING: 'off' }, DOOR, { MINEAGEN_PREP_RULES_OFF: 'on' }, { MINEAGEN_NETHER_KIT: 'off' }]) {
 		assert.equal(agentInstructions(text, { ...GO_IN, ...other }), agentInstructions(text, other));

@@ -20,7 +20,7 @@ const DOOR_ONLY_RULE = `At a lit portal, ${DOOR_FOOD}`;
 const KIT_IRON = ' Casting tools and armour take 35 iron with the shield.';
 const KIT_FOLLOW = ' Follow kit preparation returned by the portal walk.';
 // portal.goIn: what comes before lighting stays; at the lit portal nothing is fetched.
-const GO_IN_RULE = 'Stock cooked food before mining. Aim for full iron and a shield before lighting. A lit portal means go in: put on armour you carry, heal, then cross as you are, step clear and guard the exit. Never leave a lit portal to fetch armour or food.';
+const GO_IN_RULE = 'Stock cooked food before mining. Aim for full iron and a shield before lighting. A lit portal means go in: put on armour you carry, heal, then cross as you are, step clear and guard the exit. Never leave a lit portal to fetch armour or food. After a death re-kit first.';
 const HUNGER_RULE = 'At hunger or health <=14/20, eat or get food before moving on.';
 const HUNGER_NEAR = 'At hunger or health <=14/20, eat carried food or get nearby food, then resume.';
 
@@ -36,7 +36,6 @@ export function agentInstructions(text, environment = process.env) {
 	};
 	if (goIn) {
 		swap(KIT_RULE, GO_IN_RULE);
-		swap(KIT_FOLLOW, '');
 		return text;
 	}
 	swap(HUNGER_RULE, HUNGER_NEAR);

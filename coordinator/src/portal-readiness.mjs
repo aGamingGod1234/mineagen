@@ -11,7 +11,7 @@ export function crossingEnabled(environment = process.env) {
 		&& !getSwitch('portal.door', environment).value;
 }
 
-/** portal.goIn: at a lit portal the bot goes in as it is. It puts on what it carries and heals first, and fetches nothing. */
+/** portal.goIn: at a lit portal the bot goes in as it is, until a death takes the kit. It puts on what it carries and heals first, and fetches nothing. */
 export const goInEnabled = (environment = process.env) => crossingEnabled(environment) && getSwitch('portal.goIn', environment).value;
 
 const TOOL = /^minecraft:(stone|copper|iron|diamond|netherite)_(sword|axe|pickaxe)$/;
@@ -44,7 +44,8 @@ function targetsOpening(frames, at, { x, y, z, dimension } = {}) {
 // foodNeed: the cooked food still short, null once enough is held or its hunt failed; foodHeld: anything to eat now.
 // stored: the step that puts food within the body's reach when all of it lies in the main inventory.
 // givenUp: pieces an obtain already failed to get this life. Null leaves the choice to the ordinary route.
-// goIn (portal.goIn): only danger, healing that can happen and carried armour come before the crossing; nothing is fetched.
+// goIn (portal.goIn): only danger, healing that can happen and carried armour come before the crossing. With nothing to eat it
+// goes in from health 10 up; below that food is still the step, until its hunt failed.
 export function portalReadiness(o, { foodNeed = null, foodHeld = true, stored = null, givenUp = new Set(), goIn = false } = {}) {
 	const stale = key => o.continuity?.rememberedSections?.includes(key);
 	if (o.ready !== true || !liveSample(o) || o.world?.dimension !== 'minecraft:overworld'
@@ -63,9 +64,10 @@ export function portalReadiness(o, { foodNeed = null, foodHeld = true, stored = 
 	const food = () => wait(`obtain ${foodNeed.item} count ${foodNeed.count} before crossing`, 'cook held meat first, protect the route back');
 	// Hunger under 18 heals nothing and does not pass by waiting: with nothing to eat, food is the step, or the wait never ends.
 	const cannotHeal = p?.foodLevel < 18 && !foodHeld;
-	if (!goIn && !danger && cannotHeal) return foodNeed ? food() : null;
+	const goesHungry = goIn && cannotHeal && (p.health >= 10 || foodNeed === null);
+	if (!danger && cannotHeal && !goesHungry) return foodNeed ? food() : null;
 	if (!danger && p.foodLevel < 18 && stored) return wait(...stored);
-	if (danger || !(p.health >= 18 && p.foodLevel >= 18) && !(goIn && cannotHeal))
+	if (danger || !(p.health >= 18 && p.foodLevel >= 18) && !goesHungry)
 		return wait('take cover, recover and check the portal approach', 'wait for safe footing and health and hunger at least 18');
 	const items = o.inventory.items.filter(i => i.count > 0 && usable(i));
 	// obtain still counts a worn tool until it is about to break, so its replacement is one more than it counts now.

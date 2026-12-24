@@ -97,6 +97,7 @@ export class Habits {
 	#body;
 	#environment;
 	#portalStock;
+	#diedSincePortal;
 	#descentStock;
 	#portalStockTurns = new Map();
 	#netherKitAttempts = new Map();
@@ -106,11 +107,12 @@ export class Habits {
 	#nightRespawns = new Set();
 	#retreats = new Map();
 
-	constructor({ body, environment = process.env, portalStock = null, descentStock = null }) {
+	constructor({ body, environment = process.env, portalStock = null, descentStock = null, diedSincePortal = null }) {
 		for (const port of BODY_PORTS) if (typeof body?.[port] !== 'function') throw new TypeError(`habits body.${port} must be a function`);
 		this.#body = body;
 		this.#environment = environment;
 		this.#portalStock = typeof portalStock === 'function' ? portalStock : null;
+		this.#diedSincePortal = typeof diedSincePortal === 'function' ? diedSincePortal : () => false;
 		this.#descentStock = typeof descentStock === 'function' ? descentStock : null;
 	}
 
@@ -298,6 +300,11 @@ export class Habits {
 			...(known?.sightings ?? []).filter(row => /^(minecraft:)?nether_portal$/.test(row.what))];
 	}
 
+	/** portal.goIn, until a death takes the kit: then the ordinary checks at the portal stand. */
+	#goesIn(record) {
+		return goInEnabled(this.#environment) && this.#diedSincePortal(record) !== true;
+	}
+
 	async #prepareNetherKit(record, request, crossing) {
 		const tool = request.tool;
 		const epoch = this.#body.epoch(record.agentId);
@@ -311,8 +318,10 @@ export class Habits {
 		const moves = tool.kind === 'sequence' ? tool.actions : [tool];
 		if (leavingPortal(sample, moves, this.#environment)) return KEEP_WALK;
 		if (tool.actionType === 'travel_to' && sameSideApproach(tool, sample, this.#knownPortals(record, sample), this.#environment)) return null;
-		// portal.goIn: a walk into a lit portal is never refused and never becomes an errand.
-		if (goInEnabled(this.#environment)) {
+		// portal.goIn: a walk into a lit portal never becomes an errand. It first puts on what the bot carries, below.
+		const goIn = this.#goesIn(record);
+		const missing = missingNetherEquipment(sample.inventory).filter(piece => !goIn || piece.carried);
+		if (goIn && missing.length === 0) {
 			this.#body.trace('native_portal_go_in', { agentId: record.agentId, goalRevision: record.goalRevision, missing: missingNetherEquipment(sample.inventory).map(piece => piece.slot) });
 			return KEEP_WALK;
 		}
@@ -324,13 +333,12 @@ export class Habits {
 		const scope = `${record.goalRevision}|${observationWorldId(sample)}`;
 		let life = this.#netherKitAttempts.get(record.agentId);
 		if (life?.scope !== scope) this.#netherKitAttempts.set(record.agentId, life = { scope, failures: new Map() });
-		const missing = missingNetherEquipment(sample.inventory);
 		const iron = sample.inventory.items.filter(item => /^minecraft:(raw_iron|iron_ingot)$/.test(item.itemId)).reduce((sum, item) => sum + item.count, 0);
 		// portal.door: the food at the frame is the route's (stock.portalGate turns one walk for it), never this check's,
 		// and each errand here counts as it starts: the first one that does not succeed lets the crossing through.
 		const door = doorOn(this.#environment);
 		const attempts = door ? 1 : NETHER_KIT_ATTEMPTS;
-		const food = door ? null : netherFoodNeed(sample);
+		const food = door || goIn ? null : netherFoodNeed(sample);
 		const equip = missing.find(piece => piece.carried);
 		const ironWork = missing.find(piece => !piece.carried);
 		const deficit = (key, progress) => {
@@ -408,7 +416,7 @@ export class Habits {
 	 * per life in a world, so an obtain that cannot finish never keeps the bot out of the portal.
 	 */
 	#portalStockGate(record, request, { kitReady = false } = {}) {
-		if (this.#portalStock === null || goInEnabled(this.#environment) || !getSwitch('stock.portalGate', this.#environment).value) return null;
+		if (this.#portalStock === null || this.#goesIn(record) || !getSwitch('stock.portalGate', this.#environment).value) return null;
 		const tool = request.tool;
 		const walks = tool?.kind === 'sequence' && Array.isArray(tool.actions) ? tool.actions
 			: ['action', 'start_action', 'replace_action'].includes(tool?.kind) ? [tool] : [];

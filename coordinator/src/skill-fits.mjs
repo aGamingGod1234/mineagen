@@ -622,7 +622,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 			?? ownPortal(o, 'minecraft:the_nether');
 		return line(home ? `return home through the portal at ${home.x},${home.y},${home.z}` : 'return home through the portal', planFacts);
 	}
-	// portal.goIn: until a death takes the kit. After one the ordinary re-kit line stands, but a walk in is never refused.
+	// portal.goIn: until a death takes the kit. After one the ordinary re-kit line and walk check stand.
 	const goIn = goInEnabled(environment) && diedSincePortal !== true;
 	const crossing = crossingPlan(o, environment, { foodReleased: facts.foodHandedBack && facts.nearbyMeat === null, givenUp: kitHandedBack, goIn });
 	const atPortal = () => {
