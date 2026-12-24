@@ -870,7 +870,7 @@ public final class ServerActionExecutor {
 			case BUILD -> ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController(
 					dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.Structure.parse(string(arguments, "structure")),
 					arguments.has("x") ? blockPosition(arguments) : null, nullableString(arguments, "itemId"),
-					arguments.has("size") ? integer(arguments, "size") : null, integer(arguments, "timeoutMs"), GameClock.nowMs(), buildEnvironment(request)));
+					arguments.has("size") ? integer(arguments, "size") : null, integer(arguments, "timeoutMs"), GameClock.nowMs(), buildEnvironment(request)).pillarsThrough());
 			case CAST_OBSIDIAN -> {
 				ServerCastObsidianController cast = new ServerCastObsidianController(
 					BlockPos.containing(number(arguments, "x"), number(arguments, "y"), number(arguments, "z")),
