@@ -20,8 +20,7 @@ $files = @(
     'package.json', 'package-lock.json', 'config/dynamic-agents.json', 'src/dynamic-main.mjs',
     'src/job-gate.mjs', 'src/posix-process-group.mjs', 'src/posix-process-wrapper.mjs',
     'src/voice/local-speech-requirements.txt', 'src/voice/local-speech-worker.py',
-    'config/minecraft-agent/AGENTS.md', 'config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md',
-    'node_modules/acorn/package.json', 'node_modules/acorn/dist/acorn.mjs'
+    'config/minecraft-agent/AGENTS.md', 'config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md'
 )
 $results = [Collections.Generic.List[object]]::new()
 function Write-FixtureFile([string] $Path, [string] $Text) {

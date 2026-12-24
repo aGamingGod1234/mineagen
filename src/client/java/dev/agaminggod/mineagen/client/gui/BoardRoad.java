@@ -49,8 +49,8 @@ final class BoardRoad {
 	private static final int EYES = 6;
 
 	private static final Pattern BEAT = Pattern.compile(
-			"(?i)\\b(?:beat|finish|complete|win)\\s+(?:(?:the|this|my|whole|entire|vanilla)\\s+){0,3}(?:game|minecraft(?:\\s+(?:game|\\d+(?:\\.\\d+)+))?)"
-			+ "(?=\\s*$|[^\\w\\s'\u2019-]|\\s+(?:[^\\w\\s]|(?:for|from|by|with|without|and|then|as|in|on|please|now|alone|solo|yourself|while|when|before|until|quickly|fast|asap|again|today|tonight|once|if|so)\\b))|"
+			"(?i)\\b(?:beat|finish|complete|win)\\s+(?:(?:the|this|my|whole|entire|vanilla|hardcore)\\s+){0,3}(?:game|minecraft(?:\\s+(?:game|\\d+(?:\\.\\d+)*))?)"
+			+ "(?=\\s*$|[^\\w\\s'\u2019-]|\\s+(?:[^\\w\\s]|(?:for|from|by|with|without|and|then|as|in|on|please|now|alone|solo|yourself|while|when|before|until|quickly|fast|asap|again|today|tonight|once|if|so|right|completely|properly|all)\\b))|"
 			+ "\\b(kill|slay|defeat|beat|fight)\\b.{0,24}\\bdragon\\b");
 
 	/** Empty until the world has told how far the bot is. */

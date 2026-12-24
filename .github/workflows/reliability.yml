@@ -109,8 +109,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: coordinator/package-lock.json
       - name: Compute Gradle cache keys
         id: cache-key
         shell: pwsh

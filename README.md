@@ -29,7 +29,7 @@ Download from the [Releases page](https://github.com/aGamingGod1234/mineagen/rel
 2. Import `mineagen-<version>-windows.mrpack` as a new instance. The launcher downloads Minecraft, Java and Fabric. The pack holds the mods and Node.js.
 3. Sign in to a model CLI: run `codex login` or `claude auth login`.
 4. Start the instance and open a world.
-5. Press `G` to open the control center and choose **Create an agent**, or type `/mineagen summon`.
+5. Press `G` to open the control center and choose **New agent**, or type `/mineagen summon`.
 6. Give it a task: `/mineagen start <agent> Build a safe shelter before night`.
 
 ### With the official Minecraft Launcher
