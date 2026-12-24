@@ -284,9 +284,10 @@ final class GroundCells {
 		return inside(dx, dy, dz) && open[index(dx, dy, dz)];
 	}
 
-	/** Whether this is the air of a hollow under a roof, seen from outdoors: what lies past it is no surface of the land. */
+	/** Whether this is the air of a hollow under a roof, where the picture is not dark behind: what lies past it is no surface of the land. */
 	boolean hollow(int dx, int dy, int dz) {
-		return !indoors && open(dx, dy, dz) && state(dx, dy, dz).getFluidState().isEmpty() && highest[(dz + REACH) * SIDE + dx + REACH] > dy;
+		boolean darkBehind = indoors && (level == null || level.dimensionType().hasSkyLight());
+		return !darkBehind && open(dx, dy, dz) && state(dx, dy, dz).getFluidState().isEmpty() && highest[(dz + REACH) * SIDE + dx + REACH] > dy;
 	}
 
 	int sky(int dx, int dy, int dz) {
