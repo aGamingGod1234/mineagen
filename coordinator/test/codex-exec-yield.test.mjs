@@ -61,10 +61,13 @@ async function runTurn(args, stepMs = STEP_MS) {
 		child = spawn('codex', [...args,
 			'-c', 'model_provider="fake"',
 			'-c', `model_providers.fake={name="fake",base_url="http://127.0.0.1:${port}/v1",wire_api="responses",env_key="FAKE_MODEL_KEY"}`,
-		], { env: { ...process.env, CODEX_HOME: home, FAKE_MODEL_KEY: 'fake' }, stdio: ['pipe', 'pipe', 'ignore'] });
+		], { env: { ...process.env, CODEX_HOME: home, FAKE_MODEL_KEY: 'fake' }, stdio: ['pipe', 'pipe', 'pipe'] });
+		let stderr = '';
+		child.stderr.setEncoding('utf8').on('data', (chunk) => { stderr = (stderr + chunk).slice(-2_000); });
 		const failed = new Promise((resolve, reject) => {
 			child.once('error', reject);
-			child.once('exit', (code, signal) => reject(new Error(`codex exited early (code ${code}, signal ${signal})`)));
+			// 'close', not 'exit': by then the reason it printed has arrived.
+			child.once('close', (code, signal) => reject(new Error(`codex exited early (code ${code}, signal ${signal}): ${stderr.trim()}`)));
 			child.stdin.on('error', reject);
 			timer = setTimeout(() => reject(new Error(`the turn did not finish within ${TURN_LIMIT_MS} ms`)), TURN_LIMIT_MS);
 		});
