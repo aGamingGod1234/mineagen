@@ -8,10 +8,10 @@ import { FakePlanner, FakeProvider, eventually, factToWireObservation, start } f
 const MINUTE = 60_000;
 
 /** One bot with an order. `answer(turn)` returns an error to refuse that turn with, or null to let it work. */
-async function play({ answer, provider = 'codex', failover, allowance, bridge }) {
+async function play({ answer, read, provider = 'codex', failover, allowance, bridge }) {
 	const registry = new AgentRegistry();
 	const planner = new FakePlanner(registry);
-	let now = Date.now(), nextTimer = 0, turns = 0, sequence = 1;
+	let now = Date.now(), nextTimer = 0, turns = 0, reads = 0, sequence = 1;
 	const timers = new Map();
 	planner.requestNativeTurn = async (request) => {
 		turns += 1;
@@ -20,11 +20,12 @@ async function play({ answer, provider = 'codex', failover, allowance, bridge })
 		if (error) throw error;
 		return { status: 'completed', toolCalls: 1 };
 	};
+	if (read !== undefined) planner.requestGoalSpec = async () => { reads += 1; const error = read(reads); if (error) throw error; return { requestId: READING, summary: 'Wood.', predicate: { type: 'operator_confirmed' } }; };
+	const later = (callback, delay) => { timers.set(++nextTimer, { callback, due: now + Math.max(0, delay) }); return nextTimer; }, cancel = (id) => { timers.delete(id); };
 	const codexService = new FakeProvider();
 	if (failover !== undefined) codexService.failover = failover;
 	const run = await start({ registry, planner, codexService, epochNow: () => now, goalClock: () => now, ...(bridge === undefined ? {} : { bridge }),
-		goalSchedule: (callback, delay) => { timers.set(++nextTimer, { callback, due: now + Math.max(0, delay) }); return nextTimer; },
-		cancelGoalSchedule: (id) => { timers.delete(id); },
+		goalSchedule: later, cancelGoalSchedule: cancel, setGoalSpecTimeout: later, clearGoalSpecTimeout: cancel,
 		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
 	const agentId = 'agent-a';
 	if (provider !== 'codex') run.bridge.emit('agent_registered', { agentId, payload: { ...registry.get(agentId), provider } });
@@ -35,11 +36,12 @@ async function play({ answer, provider = 'codex', failover, allowance, bridge })
 	await eventually(() => turns >= 1);
 	await settle();
 	return {
-		run, turns: () => turns, stop: () => run.coordinator.stop(),
+		run, turns: () => turns, reads: () => reads, stop: () => run.coordinator.stop(),
 		told: () => run.bridge.sent.filter(({ type }) => type === 'agent_notice').map(({ payload }) => payload),
 		/** Time passes; each request for a look is answered, as the game does. */
 		async pass(ms) {
 			const until = now + ms;
+			await settle();
 			let asked = run.bridge.sent.length;
 			while (true) {
 				const next = [...timers].filter(([, timer]) => timer.due <= until).sort((a, b) => a[1].due - b[1].due)[0];
@@ -56,6 +58,9 @@ async function play({ answer, provider = 'codex', failover, allowance, bridge })
 	};
 }
 
+const READING = '00000000-0000-4000-8000-000000000001';
+const silent = (code) => Object.assign(new Error('no answer'), { code });
+const NO_ANSWER = "I'm getting no answer from Codex right now. I'll keep trying by myself. If this lasts, check the internet connection of the computer running this world.";
 const refused = (codexErrorInfo) => codexTurnError({ codexErrorInfo, message: 'refused, see https://example.invalid/account' }, 'refused');
 const weekly = (hours) => (now) => ({ provider: 'codex', windows: [{ id: 'weekly', label: 'weekly', usedPercent: 100, resetsAt: now + hours * 60 * MINUTE }] });
 
@@ -145,4 +150,43 @@ test('when the AI program gave its own reason, that is the only line', async () 
 		await game.pass(8 * MINUTE);
 		assert.deepEqual(game.told().map(({ code }) => code), ['PROVIDER_ACCOUNT_PROBLEM']);
 	} finally { await game.stop(); }
+});
+
+test('an AI that gives no answer at all is told once, after a while', async () => {
+	for (const code of ['PLANNING_TIMEOUT', 'PROCESS_EXITED', 'REQUEST_TIMEOUT', 'TURN_FAILED']) {
+		const game = await play({ answer: () => silent(code) });
+		try {
+			assert.deepEqual(game.told(), [], 'one failed turn is a hiccup');
+			await game.pass(45 * MINUTE);
+			assert.ok(game.turns() >= 5, `it kept trying: ${game.turns()} turns`);
+			assert.deepEqual(game.told().map(({ message }) => message), [NO_ANSWER], code);
+		} finally { await game.stop(); }
+	}
+});
+
+test('a free task the AI does not answer is not left at "reading your task"', async () => {
+	let back = false;
+	// Its earlier turn hangs, so only the reading of the task speaks.
+	const game = await play({ answer: () => new Promise(() => {}), read: () => (back ? null : silent('PLANNING_TIMEOUT')) });
+	try {
+		game.run.bridge.emit('goal_spec_request', { agentId: 'agent-a', payload: { requestId: READING, originalRequest: 'get wood', candidateIds: [] } });
+		await game.pass(5 * MINUTE);
+		assert.ok(game.reads() >= 5, `it kept trying: ${game.reads()} times`);
+		assert.deepEqual(game.told().map(({ message }) => message), [NO_ANSWER]);
+		back = true;
+		await game.pass(MINUTE);
+		assert.equal(game.run.bridge.sent.filter(({ type }) => type === 'goal_spec_proposal').length > 0, true);
+	} finally { await game.stop(); }
+});
+
+test('two failed turns and then an answer, over and over, tell nothing', async () => {
+	const game = await play({ answer: (turn) => (turn % 3 === 0 ? null : silent('PLANNING_TIMEOUT')) });
+	try { await game.pass(45 * MINUTE); assert.ok(game.turns() >= 6); assert.deepEqual(game.told(), []); } finally { await game.stop(); }
+});
+
+test('an answer the bot cannot use, or a turn we ended ourselves, is not called no answer', async () => {
+	for (const code of ['INVALID_PROVIDER_OUTPUT', 'STALE_SESSION_GENERATION', 'TURN_INTERRUPTED']) {
+		const game = await play({ answer: () => silent(code) });
+		try { await game.pass(20 * MINUTE); assert.deepEqual(game.told(), [], code); } finally { await game.stop(); }
+	}
 });

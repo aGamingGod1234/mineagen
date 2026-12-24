@@ -86,7 +86,7 @@ for (const { name, refusesFor, most, notices } of [
 			assert.ok(refused <= most, `${refused} refused turns, at most ${most}: ${game.tries.map(({ at }) => Math.round(at / SECOND)).join(' ')}`);
 			for (const bot of game.names) {
 				const lines = game.told().filter(({ agentId }) => agentId === bot);
-				assert.deepEqual(lines.map(({ message }) => message), notices === 0 ? [] : ["Codex is turning me away for now. I'll keep trying by myself."], bot);
+				assert.deepEqual(lines.map(({ message }) => message), notices === 0 ? [] : ["I'm getting no answer from Codex right now. I'll keep trying by myself. If this lasts, check the internet connection of the computer running this world."], bot);
 			}
 			await game.until(refusesFor + 2 * MINUTE);
 			const first = game.names.map((bot) => game.worked.find((turn) => turn.bot === bot)?.at ?? Infinity);

@@ -2936,6 +2936,7 @@ export class DynamicCoordinator extends EventEmitter {
 
 	/** The provider refused the asker itself. All bots of this server now wait together (see provider-wait.mjs). */
 	#noteProviderRefused({ agentId, provider, connectionEpoch }, error, asker = agentId) {
+		this.#troubleNotices.failed(agentId, provider, error, connectionEpoch);
 		if (error?.providerRefused !== true) { this.#providerWait.gaveUp(provider, asker); return false; }
 		error.nextProbeAtEpochMs = this.#providerWait.refused(provider, asker);
 		this.#writeTrace('provider_refused', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs });
@@ -3675,6 +3676,7 @@ export class DynamicCoordinator extends EventEmitter {
 				...(this.#goalStartsBeforePlan ? { onGoal: this.#beforePlans.listener(entry, () => this.#goalSpecRequests.get(key) === entry) } : {}),
 			});
 			this.#providerWait.answered(entry.provider, translation);
+			this.#troubleNotices.worked(entry.agentId);
 			if (entry.translation !== translation) return;
 			if (!await this.#beforePlans.arrived(entry, plan)) this.#taskViews.suggest(entry.agentId, entry.request.originalRequest, plan);
 			// A goal already sent stays the one Minecraft judges.

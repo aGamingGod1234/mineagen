@@ -2,6 +2,12 @@ import { DynamicAgentState } from './agent-registry.mjs';
 import { sanitizeDiagnosticText } from './diagnostic-sanitizer.mjs';
 
 const REPEAT_MS = 10 * 60_000;
+/** Fewer than this in a row, or a shorter time without an answer, passes without a word to the player. */
+const UNANSWERED_TURNS = 3;
+const UNANSWERED_MS = 30_000;
+/** Failures in which the AI program gave no answer at all. A bad answer, or a turn we ended ourselves, is not one of them. */
+const UNANSWERED_CODES = new Set(['PLANNING_LEASE_EXPIRED', 'PLANNING_TIMEOUT', 'PROCESS_EXITED', 'PROVIDER_CIRCUIT_OPEN', 'PROVIDER_DOWN', 'PROVIDER_ERROR', 'PROVIDER_START_TIMEOUT',
+	'PROVIDER_TIMEOUT', 'PROVIDER_UNAVAILABLE', 'REQUEST_TIMEOUT', 'RPC_ERROR', 'SPAWN_FAILED', 'TIMEOUT', 'TRANSPORT_NOT_RUNNING', 'TRANSPORT_STOPPED', 'TURN_FAILED']);
 const PROGRAM = Object.freeze({ codex: 'Codex', claude: 'Claude Code' });
 const AT_WORK = new Set([DynamicAgentState.STARTING, DynamicAgentState.PLANNING, DynamicAgentState.ACTING]);
 const MINUTE = 60_000;
@@ -18,6 +24,7 @@ export function blockedNoticeText({ provider, code, errorInfo = null, backAt = n
 	if (trouble === 'login') {
 		return `${program} won't let me in. Sign it in again or check its API key on the computer running this world, then restart Minecraft there too.`;
 	}
+	if (trouble === 'no answer') return `I'm getting no answer from ${PROGRAM[provider] ?? 'my AI'} right now. I'll keep trying by myself. If this lasts, check the internet connection of the computer running this world.`;
 	if (trouble === 'spending limit') return `${program} has reached its spending limit. Raise the limit, and I'll carry on by myself.`;
 	if (Number.isFinite(backAt) && backAt > now) return `${program} has no usage left right now. It should be back in about ${span(backAt - now)}, and I'll carry on by myself then.`;
 	if (errorInfo === 'usageLimitExceeded') return `${program} has no usage left right now. I'll carry on by myself when it's back.`;
@@ -27,7 +34,7 @@ export function blockedNoticeText({ provider, code, errorInfo = null, backAt = n
 /** What someone has to do about it: the same thing is told once, another thing is news even when the error code is the same. */
 function blockedTrouble(code, errorInfo) {
 	if (code === 'PROVIDER_NOT_AUTHENTICATED') return 'login';
-	if (code === 'PROVIDER_UNAVAILABLE') return 'refused';
+	if (code === 'PROVIDER_UNAVAILABLE') return 'no answer';
 	return typeof errorInfo === 'string' && errorInfo.endsWith('SpendLimitExceeded') ? 'spending limit' : 'allowance';
 }
 
@@ -60,6 +67,20 @@ export class TroubleNotices {
 			blockedNoticeText({ provider, code: error.code, errorInfo: error.codexErrorInfo, backAt, now: this.#now() }), { provider });
 	}
 
+	/** A turn, or the reading of a task, ended in `error`. Players are told once the AI has given no answer for a while. */
+	failed(agentId, provider, error, connectionEpoch) {
+		if (!UNANSWERED_CODES.has(error?.code) || !this.#reaches(agentId, connectionEpoch, provider)) return;
+		const agent = this.#agent(agentId, connectionEpoch);
+		const now = this.#now();
+		// A computer clock set back starts the count anew.
+		if (agent.unanswered === null || now < agent.unanswered.since) agent.unanswered = { turns: 0, since: now };
+		agent.unanswered.turns += 1;
+		if (agent.unanswered.turns < UNANSWERED_TURNS || now - agent.unanswered.since < UNANSWERED_MS) return;
+		// They already know why the bot stands still.
+		if ([...agent.told.values()].some(({ standing }) => standing)) return;
+		this.blocked(agentId, provider, { code: 'PROVIDER_UNAVAILABLE' }, null, connectionEpoch);
+	}
+
 	/** The AI program has not come up yet. False for a bot without an order, whose players miss nothing. */
 	notStarted({ agentId, provider, state }, connectionEpoch) {
 		if (!AT_WORK.has(state)) return false;
@@ -85,14 +106,19 @@ export class TroubleNotices {
 		void this.#send(connectionEpoch, agentId, { severity: 'warning', code, message }).catch(() => this.#agents.get(agentId)?.told.delete(trouble));
 	}
 
+	#agent(agentId, connectionEpoch) {
+		let agent = this.#agents.get(agentId);
+		if (agent === undefined || agent.connectionEpoch !== connectionEpoch) {
+			agent = { connectionEpoch, saidByProgram: false, unanswered: null, told: new Map() };
+			this.#agents.set(agentId, agent);
+		}
+		return agent;
+	}
+
 	/** True when players should be told now. It then counts as told; `saidByProgram` marks the AI program's own words. */
 	#due(agentId, trouble, connectionEpoch, saidByProgram) {
 		const now = this.#now();
-		let agent = this.#agents.get(agentId);
-		if (agent === undefined || agent.connectionEpoch !== connectionEpoch) {
-			agent = { connectionEpoch, saidByProgram: false, told: new Map() };
-			this.#agents.set(agentId, agent);
-		}
+		const agent = this.#agent(agentId, connectionEpoch);
 		// The program gave its own reason for the refused turn; a second line would only repeat it.
 		if (saidByProgram) agent.saidByProgram = true;
 		else if (agent.saidByProgram) return false;
@@ -107,6 +133,7 @@ export class TroubleNotices {
 		const agent = this.#agents.get(agentId);
 		if (agent === undefined) return;
 		agent.saidByProgram = false;
+		agent.unanswered = null;
 		for (const told of agent.told.values()) told.standing = false;
 	}
 
