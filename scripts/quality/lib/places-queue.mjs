@@ -149,17 +149,17 @@ export function heldToLog(rows, log) {
 }
 
 /** The result as a lane reads it. */
-export function answerLines({ name, switches, places, plays }, result, { replayed = [0, 0], onBase = true, stopped = null, note = [] } = {}) {
+export function answerLines({ name, switches, places, plays }, result, { replayed = [0, 0], onBase = true, stopped = null, note = [], against = 'all eight' } = {}) {
 	const { costs, minutes, firstOrders, extra } = result, one = value => Math.round(value * 10) / 10, stops = { ...costs.main.stops, ...costs.side.stops };
 	const deaths = cost => cost.causes.map(({ place, cause }) => `${place.split('#')[0]} ${cause.join('+')}`).join(', ');
-	return [`${name}: all eight against ${onBase ? 'all eight plus' : "ANOTHER BUILD, whose commit does not hold all eight's, so more than the switch may differ, plus"} ${Object.entries(switches).map(([key, value]) => `${key}=${value}`).join(' ')}`,
+	return [`${name}: ${against} against ${onBase ? `${against} plus` : "ANOTHER BUILD, whose commit does not hold the base's, so more than the switch may differ, plus"} ${Object.entries(switches).map(([key, value]) => `${key}=${value}`).join(' ')}`,
 		'CHEAP WAY, A SIEVE, NOT A VERDICT. Never quote these shares as the bot\'s, and never set them beside a normal round.',
 		...(stopped ? [`STOPPED EARLY after ${places} of ${stopped.planned} places: no clear gain in sight. That alone does not say the change is worse.`] : []),
 		...(result.invalid ? [`INVALID: ${result.invalid}`] : []),
 		`orders finished: ${costs.main.finished} to ${costs.side.finished} of ${result.orders} (${result.finishedA}% to ${result.finishedB}%, ${extra > 0 ? '+' : ''}${extra} orders), p ${result.p} by place`,
 		`places: ${places} played ${plays} time${plays > 1 ? 's' : ''} a side; more finished in ${result.placesWon}, fewer in ${result.placesLost}`,
 		`first orders alone: ${firstOrders.main} to ${firstOrders.side} of ${firstOrders.places}${plays > 1 ? '' : ` (p ${firstOrders.p})`}`,
-		`deaths: ${result.deathsA} to ${result.deathsB}${result.deathsA ? `; all eight: ${deaths(costs.main)}` : ''}${result.deathsB ? `; with yours: ${deaths(costs.side)}` : ''}`,
+		`deaths: ${result.deathsA} to ${result.deathsB}${result.deathsA ? `; ${against}: ${deaths(costs.main)}` : ''}${result.deathsB ? `; with yours: ${deaths(costs.side)}` : ''}`,
 		minutes ? `game-minutes: the ${minutes.both.orders} same orders both finish ${one(minutes.both.main)} to ${one(minutes.both.side)}; in unfinished orders ${one(minutes.lost.main)} to ${one(minutes.lost.side)}` : 'game-minutes: unknown',
 		`INVALID plays: ${result.lostA} to ${result.lostB} of ${result.planned}; broke at the first try, played again: ${replayed.join(' to ')}`,
 		`what stopped them: ${Object.keys(stops).map(code => [code, costs.main.stops[code] ?? 0, costs.side.stops[code] ?? 0]).sort((x, y) => Math.abs(y[2] - y[1]) - Math.abs(x[2] - x[1])).slice(0, 8).map(([code, x, y]) => `${code} ${x} to ${y}`).join(', ')}`,
