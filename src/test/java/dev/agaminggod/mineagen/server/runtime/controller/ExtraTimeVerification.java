@@ -16,24 +16,33 @@ public final class ExtraTimeVerification {
 
 		DigOvertime slowed = new DigOvertime(0L, 100_000L);
 		for (int tick = 0; tick < 2_000; tick++) slowed.digs(tick < 1_000 ? 50 - tick / 20 : 1);
-		check(!slowed.goesOn(100_000L, 1), "only the last 45 s of digging count, not a good start");
+		check(!slowed.goesOn(100_000L, true), "only the last 45 s of digging count, not a good start");
 
-		DigOvertime dig = dug(100_000L, 100, 60, 1_980);
-		check(dig.remaining(92_000L) == 98_000L, "a way out of water begun just before the limit has the extra time too");
-		check(dig.goesOn(100_000L, 1), "one level to go");
-		check(new DigOvertime(0L, 12_000L).remaining(12_000L) == 36_000L, "a short limit gets three times itself, not 90 s");
+		DigOvertime dig = dug(100_000L, 33, 60, 1_980);
+		check(dig.remaining(92_000L, 8_000L) == 98_000L, "a way out of water begun just before the limit has the extra time too");
+		check(dig.goesOn(100_000L, true), "one level to go");
+		check(new DigOvertime(0L, 12_000L).remaining(12_000L, 0L) == 36_000L, "a short limit gets three times itself, not 90 s");
 		for (int tick = 0; tick < 300; tick++) dig.digs(1);
-		check(dig.goesOn(115_000L, 1), "a hard last block may take longer than the pace said");
-		check(dig.goesOn(150_000L, 1), "time out of the digging is not a stall");
+		check(dig.goesOn(115_000L, true), "a hard last block may take longer than the pace said");
+		check(dig.goesOn(150_000L, true), "time out of the digging is not a stall");
 		for (int tick = 0; tick < 200; tick++) dig.digs(1);
-		check(!dig.goesOn(160_000L, 1), "20 s of digging without coming closer end it");
-		DigOvertime late = dug(100_000L, 100, 60, 1_980);
-		check(late.goesOn(100_000L, 1) && late.goesOn(189_999L, 1) && !late.goesOn(190_000L, 1), "never more than 90 s past the limit");
+		check(!dig.goesOn(160_000L, true), "20 s of digging without coming closer end it");
+		DigOvertime late = dug(100_000L, 33, 60, 1_980);
+		check(late.goesOn(100_000L, true) && late.goesOn(189_999L, true) && !late.goesOn(190_000L, true), "never more than 90 s past the limit");
+
+		DigOvertime flooded = dug(100_000L, 40, 60, 1_980);
+		check(flooded.goesOn(100_000L, true) && flooded.goesOn(189_000L, false), "in its extra time a dig is not cut off on its way out of water");
+		check(!flooded.goesOn(190_000L, false), "but the end holds there too");
+		DigOvertime climbed = dug(100_000L, 40, 60, 1_980);
+		check(climbed.goesOn(100_000L, false) && climbed.goesOn(110_000L, true), "how far the body climbed to get out does not count: the pace is judged by where it last dug");
+		DigOvertime given = new DigOvertime(5_000L, 52_000L);
+		given.goesOnFrom(new DigOvertime(0L, 12_000L));
+		check(given.remaining(50_000L, 7_000L) == 7_000L, "a short order's time given back is there for the way out of water too");
 
 		DigOvertime broke = dug(100_000L, 160, 20, 2_000);
-		check(broke.goesOn(100_000L, 60), "60 to go at one a second");
+		check(broke.goesOn(100_000L, true), "60 to go at one a second");
 		int second = 0;
-		while (second < 90 && broke.goesOn(100_000L + second * 1_000L, 60 - second / 19)) {
+		while (second < 90 && broke.goesOn(100_000L + second * 1_000L, true)) {
 			for (int tick = 0; tick < 20; tick++) broke.digs(60 - second / 19);
 			second++;
 		}
@@ -43,10 +52,10 @@ public final class ExtraTimeVerification {
 				"in its extra time a dig lets no mob come that nobody will fight");
 		check(CarryOnRules.meetsMob(0, 0L, false) && !CarryOnRules.meetsMob(CarryOnRules.MAX_FIGHTS, 60_000L, true), "without dig.longTime only the fights count");
 
-		DigOvertime before = dug(100_000L, 100, 60, 1_800), after = new DigOvertime(100_000L, 60_000L);
-		check(!after.goesOn(160_000L, 10), "begun again with nothing dug yet it knows no pace");
+		DigOvertime before = dug(100_000L, 38, 60, 1_800), after = new DigOvertime(100_000L, 60_000L);
+		check(!after.goesOn(160_000L, true), "begun again with nothing dug yet it knows no pace");
 		after.goesOnFrom(before);
-		check(after.goesOn(160_000L, 10) && !after.goesOn(190_000L, 10), "begun again it keeps its pace, and the minute it got back is not given twice");
+		check(after.goesOn(160_000L, true) && !after.goesOn(190_000L, true), "begun again it keeps its pace, and the minute it got back is not given twice");
 
 		TimeBack off = new TimeBack(false);
 		off.stops(1_000L);
@@ -71,7 +80,7 @@ public final class ExtraTimeVerification {
 		int ticks = (int) (timeoutMs / 50L);
 		for (int tick = 0; tick < ticks; tick++) dig.digs(ticksEach == 0 ? toGo : toGo + (ticks - 1 - tick) / ticksEach);
 		check(ticksEach == 0 || from >= toGo, "the case is sane");
-		return dig.goesOn(timeoutMs, toGo);
+		return dig.goesOn(timeoutMs, true);
 	}
 
 	private static DigOvertime dug(long limitAt, int from, int ticksEach, int ticks) {

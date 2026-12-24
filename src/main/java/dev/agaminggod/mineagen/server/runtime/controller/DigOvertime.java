@@ -17,6 +17,8 @@ final class DigOvertime {
 	private final int[] left = new int[WINDOW_S + 1];
 	private int samples;
 	private int ticks;
+	/** What was left when it last dug: on the way out of water the body may be levels off without the dig being worse. */
+	private int last;
 	private int fewest = Integer.MAX_VALUE;
 	private int closerAt;
 	private boolean on;
@@ -36,6 +38,7 @@ final class DigOvertime {
 		System.arraycopy(before.left, 0, left, 0, left.length);
 		samples = before.samples;
 		ticks = before.ticks;
+		last = before.last;
 		fewest = before.fewest;
 		closerAt = before.closerAt;
 		end = before.end;
@@ -43,6 +46,7 @@ final class DigOvertime {
 
 	/** One tick of digging with this much left, in levels, blocks of way or blocks to mine. */
 	void digs(int toGo) {
+		last = toGo;
 		if (toGo < fewest) {
 			fewest = toGo;
 			closerAt = ticks;
@@ -50,24 +54,24 @@ final class DigOvertime {
 		if (ticks++ % TICKS_A_SECOND == 0) left[samples++ % left.length] = toGo;
 	}
 
-	/** Asked at and past the limit. */
-	boolean goesOn(long now, int toGo) {
+	/** Asked at and past the limit. A dig already in its extra time that is getting out of water or walking back is stopped only by the end of it. */
+	boolean goesOn(long now, boolean digging) {
 		if (now >= end) return false;
-		if (on) return ticks - closerAt <= STALLED_TICKS && needs(toGo) <= end - now + LATE_MS;
-		on = needs(toGo) <= end - now;
+		if (on) return !digging || ticks - closerAt <= STALLED_TICKS && needs() <= end - now + LATE_MS;
+		on = needs() <= end - now;
 		return on;
 	}
 
 	/** How long the rest takes at the pace of the last seconds of digging; for ever when that is no pace. */
-	private double needs(int toGo) {
+	private double needs() {
 		int oldest = Math.max(0, samples - left.length);
 		int dug = ticks - oldest * TICKS_A_SECOND;
-		int gained = samples == 0 ? 0 : left[oldest % left.length] - toGo;
-		return dug < FEWEST_TICKS || gained <= 0 ? Double.POSITIVE_INFINITY : (double) toGo / gained * dug * MS_A_TICK;
+		int gained = samples == 0 ? 0 : left[oldest % left.length] - last;
+		return dug < FEWEST_TICKS || gained <= 0 ? Double.POSITIVE_INFINITY : (double) last / gained * dug * MS_A_TICK;
 	}
 
-	/** The most time the dig may have from here. A way out of water begun before the limit gets it too: at the limit the dig's pace decides. */
-	long remaining(long now) {
-		return end - now;
+	/** The most time the dig may have from here. A way out of water begun before the limit gets it too: at the limit the dig's pace decides. Time given back (body.timeBack) can put a short order's own limit later than that. */
+	long remaining(long now, long toLimit) {
+		return Math.max(end - now, toLimit);
 	}
 }

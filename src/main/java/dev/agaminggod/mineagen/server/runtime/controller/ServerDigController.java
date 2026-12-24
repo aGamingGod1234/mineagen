@@ -622,7 +622,7 @@ public final class ServerDigController implements ServerController {
 			return phase == Phase.RECENTER ? back : finishStop(player);
 		}
 		long elapsed = nowEpochMs - startedAt;
-		if (elapsed >= timeoutMs && (overtime == null || !overtime.goesOn(nowEpochMs, toGo(player)))) return TickResult.timedOut("ACTION_TIMED_OUT", summary(player, "Dig timed out"), progress(player));
+		if (elapsed >= timeoutMs && (overtime == null || !overtime.goesOn(nowEpochMs, !gettingOut() && backWalk == null))) return TickResult.timedOut("ACTION_TIMED_OUT", summary(player, "Dig timed out"), progress(player));
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
 		if (waterExit != null && waterExit.handles(player) && !finishesSeal(player)) return leaveWater(player, nowEpochMs);
@@ -835,7 +835,7 @@ public final class ServerDigController implements ServerController {
 			releaseInput();
 		}
 		DigWaterExit.State state = waterExit.tick(player, nowEpochMs, overtime == null ? timeoutMs - (nowEpochMs - startedAt)
-				: overtime.remaining(nowEpochMs));
+				: overtime.remaining(nowEpochMs, timeoutMs - (nowEpochMs - startedAt)));
 		if (state == DigWaterExit.State.RUNNING) return TickResult.running(progress(player));
 		if (state == DigWaterExit.State.FAILED) return stop(player, "WATER_AHEAD", "The body went under water at " + cell(waterExit.wentUnder())
 				+ " and found no way out (" + waterExit.how() + ")");
