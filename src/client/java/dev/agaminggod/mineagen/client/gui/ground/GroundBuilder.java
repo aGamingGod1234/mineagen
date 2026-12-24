@@ -12,6 +12,7 @@ import net.minecraft.client.model.geom.builders.UVPair;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.FluidModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
@@ -66,8 +67,8 @@ final class GroundBuilder {
 	private final float[] shades = new float[4];
 	private boolean warm;
 
-	/** {@code before} is the last picture, null for the first. */
-	GroundMesh build(GroundCells cells, float edge, int dayStep, Vec3 eye, float yaw, GroundMesh before, BlockStateModelSet set, boolean mayTurn) {
+	/** {@code before} is the last picture, null for the first; without a {@code compiler} the picture is the plain one. */
+	GroundMesh build(GroundCells cells, float edge, int dayStep, Vec3 eye, float yaw, GroundMesh before, BlockStateModelSet set, boolean mayTurn, SectionCompiler compiler) {
 		GroundCamera current = before == null ? null : before.camera;
 		if (set != modelSet) {
 			modelSet = set;
@@ -79,7 +80,8 @@ final class GroundBuilder {
 		camera = current == null || mayTurn ? choose(yaw, current) : current;
 		mesh = new GroundMesh(cells, camera, edge, dayStep, set);
 		columns();
-		draw();
+		if (compiler == null) draw();
+		else mesh.real = new RealGroundMesh(new RealGroundBlocks(this, cells, camera), camera, compiler);
 		return mesh;
 	}
 
@@ -221,7 +223,7 @@ final class GroundBuilder {
 		}
 	}
 
-	private boolean keep(int a, int b, int y) {
+	boolean keep(int a, int b, int y) {
 		if (a < -SPAN || a > SPAN || b < -SPAN || b > SPAN || y < BOTTOM - 1 || y > TOP + 1 || !inRegion(a, b)) return false;
 		int at = column(a, b) * (TOP - BOTTOM + 3) + y - BOTTOM + 1;
 		if (kept[at] == 0) kept[at] = (byte) (decide(a, b, y) ? 1 : 2);

@@ -1,0 +1,103 @@
+package dev.agaminggod.mineagen.client.gui.ground;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.state.BlockState;
+
+/**
+ * What the game's own block drawing may read for the window: cells cut away are air, cells the bot has not seen are what
+ * {@link GroundBuilder#shown} gives for them, and light comes from open cells alone, so a hidden torch or lava pool can
+ * neither be seen nor guessed from its glow. Built on a worker.
+ */
+final class RealGroundBlocks {
+	static final int REACH = 24;
+	static final int LOW = -6;
+	static final int HIGH = 8;
+	private static final int SIDE = 2 * REACH + 1;
+	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
+	/** Light on what the cut lays bare, at least; the game has none there. */
+	private static final int CUT_LIGHT = 6;
+
+	private static final byte GONE = 0;
+	private static final byte OPEN = 1;
+	private static final byte ROCK = 2;
+
+	final GroundCells cells;
+	private final BlockState[] states = new BlockState[SIDE * SIDE * (HIGH - LOW + 1)];
+	private final byte[] kinds = new byte[states.length];
+	private final byte[] sky = new byte[states.length];
+	private final byte[] block = new byte[states.length];
+	/** Chests, beds, signs and the like that show: the game draws these apart from the blocks. */
+	final List<BlockPos> things = new ArrayList<>();
+
+	RealGroundBlocks(GroundBuilder builder, GroundCells cells, GroundCamera camera) {
+		this.cells = cells;
+		Arrays.fill(states, AIR);
+		for (int dy = LOW; dy <= HIGH; dy++) for (int a = -REACH; a <= REACH; a++) for (int b = -REACH; b <= REACH; b++) {
+			int dx = camera.x(a, b), dz = camera.z(a, b), at = index(dx, dy, dz);
+			boolean open = cells.open(dx, dy, dz);
+			if (open) kinds[at] = OPEN;
+			if (!builder.keep(a, b, dy)) continue;
+			BlockState real = cells.state(dx, dy, dz);
+			states[at] = open ? real : builder.shown(real, dx, dy, dz);
+			if (!open) kinds[at] = ROCK;
+			if (GroundSight.thing(cells, dx, dy, dz)) things.add(new BlockPos(cells.x + dx, cells.y + dy, cells.z + dz));
+		}
+		for (int at = 0; at < states.length; at++) {
+			if (kinds[at] == OPEN) {
+				int dx = at % SIDE - REACH, dy = at / (SIDE * SIDE) + LOW, dz = at / SIDE % SIDE - REACH;
+				sky[at] = (byte) cells.sky(dx, dy, dz);
+				block[at] = (byte) cells.block(dx, dy, dz);
+			} else if (kinds[at] == GONE) {
+				sky[at] = (byte) (cells.indoors ? 0 : CUT_LIGHT);
+				block[at] = CUT_LIGHT;
+			}
+		}
+		spread(sky);
+		spread(block);
+	}
+
+	/** Light runs on from the open cells into what was cut away, one less a block; never out of a hidden cell. */
+	private void spread(byte[] light) {
+		for (int level = 15; level > 1; level--) for (int at = 0; at < light.length; at++) {
+			if (light[at] != level) continue;
+			int dx = at % SIDE - REACH, dy = at / (SIDE * SIDE) + LOW, dz = at / SIDE % SIDE - REACH;
+			for (Direction side : Direction.values()) {
+				int to = index(dx + side.getStepX(), dy + side.getStepY(), dz + side.getStepZ());
+				if (to >= 0 && kinds[to] != OPEN && light[to] < level - 1 && !(kinds[to] == ROCK && states[to].isSolidRender())) light[to] = (byte) (level - 1);
+			}
+		}
+	}
+
+	private static int index(int dx, int dy, int dz) {
+		return dx < -REACH || dx > REACH || dz < -REACH || dz > REACH || dy < LOW || dy > HIGH ? -1 : ((dy - LOW) * SIDE + dz + REACH) * SIDE + dx + REACH;
+	}
+
+	/** Whether nothing of this section of the world is in the picture. */
+	boolean empty(int sectionX, int sectionY, int sectionZ) {
+		int x0 = Math.max((sectionX << 4) - cells.x, -REACH), x1 = Math.min((sectionX << 4) + 15 - cells.x, REACH);
+		int y0 = Math.max((sectionY << 4) - cells.y, LOW), y1 = Math.min((sectionY << 4) + 15 - cells.y, HIGH);
+		int z0 = Math.max((sectionZ << 4) - cells.z, -REACH), z1 = Math.min((sectionZ << 4) + 15 - cells.z, REACH);
+		for (int dy = y0; dy <= y1; dy++) for (int dz = z0; dz <= z1; dz++) for (int dx = x0; dx <= x1; dx++) if (!states[index(dx, dy, dz)].isAir()) return false;
+		return true;
+	}
+
+	BlockState state(int dx, int dy, int dz) {
+		int at = index(dx, dy, dz);
+		return at < 0 ? AIR : states[at];
+	}
+
+	int sky(int dx, int dy, int dz) {
+		int at = index(dx, dy, dz);
+		return at < 0 ? 0 : sky[at];
+	}
+
+	int block(int dx, int dy, int dz) {
+		int at = index(dx, dy, dz);
+		return at < 0 ? 0 : block[at];
+	}
+}

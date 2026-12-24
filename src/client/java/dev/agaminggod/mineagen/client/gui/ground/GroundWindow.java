@@ -1,21 +1,28 @@
 package dev.agaminggod.mineagen.client.gui.ground;
 
+import com.mojang.blaze3d.systems.RenderSystem;
+import dev.agaminggod.mineagen.client.compat.RealGroundRenderer;
 import dev.agaminggod.mineagen.client.mixin.GuiGraphicsExtractorAccessor;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.navigation.ScreenRectangle;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
+import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
 import net.minecraft.util.Util;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.level.block.RenderShape;
+import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix3f;
 import org.joml.Matrix3x2f;
+import org.joml.Matrix4f;
 import org.joml.Quaternionf;
 import org.joml.Vector3f;
 import org.slf4j.Logger;
@@ -32,6 +39,10 @@ public final class GroundWindow {
 	private static final float EDGE = 62F / 408F;
 	private static final float EDGE_ACROSS = 62F / 1824F;
 	private static final float FEET = .70F;
+	/** Blocks drawn beyond the bot and between it and the viewer. */
+	private static final float BEHIND = 120F;
+	private static final float BEFORE = 60F;
+	private static final RealGroundLife.Life NOBODY = new RealGroundLife.Life(List.of(), List.of(), null, 0);
 	private static final int BACKGROUND = 0xFF09080B;
 	private static final int STILL = 0xA626252B;
 	/** Ticks between two looks at the same place, and between two pictures while the bot moves. */
@@ -52,6 +63,7 @@ public final class GroundWindow {
 	private BlockPos centre;
 	private long lookedAt;
 	private long turnedAt;
+	private final RealGroundLife life = new RealGroundLife();
 	private double cameraY;
 	private Vec3 last;
 	private long frameAt;
@@ -73,9 +85,15 @@ public final class GroundWindow {
 			if (shown == null || shown.camera != fresh.camera) turnedAt = System.nanoTime();
 			shown = fresh;
 		}
+		// The game's own drawing has just failed: start again with the plain picture.
+		if (shown != null && shown.real != null && !RealGroundRenderer.works()) forget();
 		look(entity, at, edge);
 		if (shown == null) return;
 		last = at;
+		if (shown.real != null) {
+			real(graphics, x0, y0, x1, y1, scale, edge, at, partial, life.life(entity, shown.cells, shown.real.blocks.things, shown.camera, partial));
+			return;
+		}
 		place(graphics, x0, y0, x1, y1, scale, at);
 		body(graphics, x0, y0, x1, y1, (float) edge / scale, (float) (at.y - cameraY), entity, partial);
 	}
@@ -85,9 +103,12 @@ public final class GroundWindow {
 		Minecraft minecraft = Minecraft.getInstance();
 		int scale = minecraft.getWindow().getGuiScale();
 		// A picture belongs to one world and one window size.
-		if (shown == null || last == null || level != minecraft.level || shown.edge != edge(x1 - x0, y1 - y0, scale)) return false;
+		if (shown == null || last == null || level != minecraft.level) return false;
+		float edge = edge(x1 - x0, y1 - y0, scale);
+		if (shown.real == null ? shown.edge != edge : !RealGroundRenderer.works()) return false;
 		graphics.fill(x0, y0, x1, y1, BACKGROUND);
-		place(graphics, x0, y0, x1, y1, scale, last);
+		if (shown.real != null) real(graphics, x0, y0, x1, y1, scale, edge, last, 0F, NOBODY);
+		else place(graphics, x0, y0, x1, y1, scale, last);
 		graphics.fill(x0, y0, x1, y1, STILL);
 		return true;
 	}
@@ -101,6 +122,7 @@ public final class GroundWindow {
 		shown = null;
 		centre = null;
 		finished.set(null);
+		life.forget();
 	}
 
 	/** The picture follows the bot's height gently, so a jump moves the bot and not the ground. */
@@ -119,7 +141,7 @@ public final class GroundWindow {
 		BlockPos feet = BlockPos.containing(at.x, at.y + .2, at.z);
 		boolean jumping = centre != null && feet.getX() == centre.getX() && feet.getZ() == centre.getZ() && !entity.onGround()
 				&& Math.abs(at.y - centre.getY()) < 1.6;
-		boolean moved = !feet.equals(centre) && !jumping || shown == null || shown.edge != edge;
+		boolean moved = !feet.equals(centre) && !jumping || shown == null || shown.real == null && shown.edge != edge;
 		if (now >= lookedAt && now - lookedAt < (moved ? MOVE_EVERY : LOOK_EVERY)) return;
 		lookedAt = now;
 		if (moved) centre = feet;
@@ -130,14 +152,15 @@ public final class GroundWindow {
 		Vec3 eye = entity.getEyePosition();
 		float yaw = entity.getYRot();
 		BlockStateModelSet models = Minecraft.getInstance().getModelManager().getBlockStateModelSet();
+		SectionCompiler compiler = RealGroundRenderer.works() ? RealGroundRenderer.compiler(Minecraft.getInstance()) : null;
 		boolean mayTurn = System.nanoTime() - turnedAt > TURN_AFTER_NANOS;
 		working = true;
 		Util.backgroundExecutor().execute(() -> {
 			try {
-				boolean same = before != null && before.edge == edge && before.day == day && before.models == models;
+				boolean same = before != null && before.models == models && (before.real != null || before.edge == edge && before.day == day);
 				boolean changed = cells.unpack(same ? before.cells : null);
 				if (!changed) return;
-				GroundMesh made = using.build(cells, edge, day, eye, yaw, before, models, mayTurn);
+				GroundMesh made = using.build(cells, edge, day, eye, yaw, before, models, mayTurn, compiler);
 				if (using == builder) finished.set(made);
 			} catch (RuntimeException | Error error) {
 				if (failedAt == 0) LOGGER.warn("The control center's window on the bot could not build its picture; it tries again every few seconds", error);
@@ -146,6 +169,26 @@ public final class GroundWindow {
 				working = false;
 			}
 		});
+	}
+
+	/** One frame by the game's own renderer. The camera moves by whole pixels, or the ground would shimmer. */
+	private void real(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1, int scale, float edge, Vec3 at, float partial, RealGroundLife.Life life) {
+		GroundCamera corner = shown.camera;
+		double rx = (corner.ax - corner.bx) * GroundCamera.ACROSS, rz = (corner.az - corner.bz) * GroundCamera.ACROSS;
+		double ux = -(corner.ax + corner.bx) * GroundCamera.DOWN, uy = GroundCamera.UP, uz = -(corner.az + corner.bz) * GroundCamera.DOWN;
+		double right = (rx * at.x + rz * at.z) * edge, up = (ux * at.x + uy * cameraY + uz * at.z) * edge;
+		right = (Math.rint(right) - right) / edge;
+		up = (Math.rint(up) - up) / edge;
+		Vec3 camera = new Vec3(at.x + rx * right + ux * up, cameraY + uy * up, at.z + rz * right + uz * up);
+		float width = (x1 - x0) * scale / edge, height = (y1 - y0) * scale / edge;
+		Matrix4f flat = new Matrix4f().setOrtho(-width / 2, width / 2, -height * (1 - FEET), height * FEET, BEHIND, -BEFORE, RenderSystem.getDevice().getDeviceInfo().isZZeroToOne());
+		float yaw = (float) Math.toDegrees(Math.atan2(corner.ax + corner.bx, -(corner.az + corner.bz)));
+		BlockPos cracked = life.cracked();
+		// As the window shows it: nothing while the block is cut away.
+		BlockState crackedBlock = cracked == null ? null : shown.real.blocks.state(cracked.getX() - shown.cells.x, cracked.getY() - shown.cells.y, cracked.getZ() - shown.cells.z);
+		if (crackedBlock != null && crackedBlock.getRenderShape() != RenderShape.MODEL) cracked = null;
+		((GuiGraphicsExtractorAccessor) (Object) graphics).mineagen$guiRenderState().addPicturesInPictureState(new RealGroundState(shown.real, camera, RealGroundMesh.view(corner), flat, yaw,
+				shown.cells.indoors, level.getGameTime(), partial, life.bodies(), life.chests(), cracked, crackedBlock, life.crack(), x0, y0, x1, y1, new ScreenRectangle(x0, y0, x1 - x0, y1 - y0)));
 	}
 
 	private void place(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1, int scale, Vec3 at) {

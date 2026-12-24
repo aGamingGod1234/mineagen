@@ -1,0 +1,360 @@
+package dev.agaminggod.mineagen.client.compat;
+
+import com.mojang.blaze3d.ProjectionType;
+import com.mojang.blaze3d.platform.Lighting;
+import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.PoseStack;
+import com.mojang.renderpearl.api.GpuFormat;
+import com.mojang.renderpearl.api.buffers.GpuBuffer;
+import com.mojang.renderpearl.api.buffers.GpuBufferSlice;
+import com.mojang.renderpearl.api.commands.RenderPass;
+import com.mojang.renderpearl.api.device.GpuDevice;
+import com.mojang.renderpearl.api.pipeline.IndexType;
+import com.mojang.renderpearl.api.pipeline.PrimitiveTopology;
+import com.mojang.renderpearl.api.textures.AddressMode;
+import com.mojang.renderpearl.api.textures.FilterMode;
+import com.mojang.renderpearl.api.textures.GpuSampler;
+import com.mojang.renderpearl.api.textures.GpuTexture;
+import com.mojang.renderpearl.api.textures.GpuTextureView;
+import dev.agaminggod.mineagen.client.gui.ground.RealGroundMesh;
+import dev.agaminggod.mineagen.client.gui.ground.RealGroundState;
+import java.lang.ref.WeakReference;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.OptionalDouble;
+import net.fabricmc.fabric.api.client.event.lifecycle.v1.ClientTickEvents;
+import net.fabricmc.fabric.api.client.rendering.v1.PictureInPictureRendererRegistry;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.TextureFilteringMethod;
+import net.minecraft.client.gui.render.TextureSetup;
+import net.minecraft.client.gui.render.pip.PictureInPictureRenderer;
+import net.minecraft.client.renderer.DynamicGpuData.ChunkSectionInfo;
+import net.minecraft.client.renderer.GlobalSettingsUniform;
+import net.minecraft.client.renderer.Lightmap;
+import net.minecraft.client.renderer.ProjectionMatrixBuffer;
+import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.SubmitNodeCollector;
+import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
+import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayerGroup;
+import net.minecraft.client.renderer.chunk.ChunkSectionsToRender;
+import net.minecraft.client.renderer.chunk.SectionCompiler;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.client.renderer.feature.FeatureRenderDispatcher;
+import net.minecraft.client.renderer.state.LightmapRenderState;
+import net.minecraft.client.renderer.state.gui.BlitRenderState;
+import net.minecraft.client.renderer.state.gui.GuiRenderState;
+import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.texture.TextureAtlas;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix4fStack;
+import org.joml.Quaternionf;
+import org.joml.Vector4f;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+/**
+ * The window's second camera: the game's own shaders draw the ground, the mobs and the chests into a picture of our own,
+ * and everything the player's own view needs is put back afterwards. Runs only while a window is on the screen.
+ */
+public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroundState> {
+	private static final Logger LOGGER = LoggerFactory.getLogger(RealGroundRenderer.class);
+	private static final Vector4f CAVE = new Vector4f(.035F, .031F, .043F, 1F);
+	/** Blocks from the bot where the haze begins, and where it has swallowed everything. */
+	private static final float HAZE_OUTDOORS = 16F;
+	private static final float HAZE_INDOORS = 11F;
+	private static final float HAZE_END = 23F;
+	/** Farther than anything drawn: this part of the game's fog stays out. */
+	private static final float NEVER = 600F;
+	private static final int FOG_BYTES = 48;
+	private static final int FOG_USED = 40;
+	private static final long LET_GO_NANOS = 5_000_000_000L;
+
+	/** What the game's drawing reads as its table of light while the window is drawn; null at all other times. */
+	private static GpuTextureView light;
+	private static boolean broken;
+
+	private final ProjectionMatrixBuffer projection = new ProjectionMatrixBuffer("mineagen window");
+	private final Map<ChunkSectionLayer, GpuBuffer> vertices = new EnumMap<>(ChunkSectionLayer.class);
+	private SubmitNodeStorage bodies = new SubmitNodeStorage();
+	/** Weak, since the game keeps this renderer: a closed screen must not hold on to its world. */
+	private WeakReference<RealGroundMesh> loaded = new WeakReference<>(null);
+	private ByteBuffer staging = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
+	private GpuBuffer indices;
+	private GlobalSettingsUniform globals;
+	private Lightmap cave;
+	private GpuBuffer fog;
+	private GpuSampler sampler;
+	private GpuTexture colour;
+	private GpuTexture depth;
+	private GpuTextureView colourView;
+	private GpuTextureView depthView;
+	private long drawnAt;
+
+	public static void register() {
+		PictureInPictureRendererRegistry.register(context -> {
+			RealGroundRenderer renderer = new RealGroundRenderer();
+			ClientTickEvents.END_CLIENT_TICK.register(minecraft -> {
+				if (renderer.colour != null && System.nanoTime() - renderer.drawnAt > LET_GO_NANOS) renderer.letGo();
+			});
+			return renderer;
+		});
+	}
+
+	/** False once it has failed, with another graphics mod for example; the window then draws its plain picture. */
+	public static boolean works() {
+		return !broken;
+	}
+
+	public static GpuTextureView light() {
+		return light;
+	}
+
+	/** The game's own maker of block pictures, with the player's own settings. Client thread. */
+	public static SectionCompiler compiler(Minecraft minecraft) {
+		return new SectionCompiler(minecraft.options.ambientOcclusion().get(), minecraft.options.cutoutLeaves().get(),
+				minecraft.getModelManager().getBlockStateModelSet(), minecraft.getModelManager().getFluidStateModelSet(), minecraft.getBlockColors());
+	}
+
+	@Override
+	public Class<RealGroundState> getRenderStateClass() {
+		return RealGroundState.class;
+	}
+
+	@Override
+	protected void renderToTexture(RealGroundState state, PoseStack poseStack, SubmitNodeCollector collector) {
+	}
+
+	@Override
+	protected String getTextureLabel() {
+		return "mineagen window";
+	}
+
+	@Override
+	public void prepare(RealGroundState state, GuiRenderState gui, FeatureRenderDispatcher features, int guiScale) {
+		if (broken) return;
+		try {
+			picture(state, features, (state.x1() - state.x0()) * guiScale, (state.y1() - state.y0()) * guiScale);
+			drawnAt = System.nanoTime();
+			blitTexture(state, gui);
+		} catch (RuntimeException | LinkageError error) {
+			broken = true;
+			LOGGER.warn("The control center's window can't use the game's own drawing here; it goes on with its plain picture", error);
+			bodies = new SubmitNodeStorage();
+			letGo();
+		}
+	}
+
+	private void picture(RealGroundState state, FeatureRenderDispatcher features, int width, int height) {
+		Minecraft minecraft = Minecraft.getInstance();
+		GpuDevice device = RenderSystem.getDevice();
+		load(state.mesh(), device);
+		size(device, width, height);
+		Vector4f back = state.indoors() ? CAVE : new Vector4f(minecraft.gameRenderer.gameRenderState().levelRenderState.cameraRenderState.fogData.color);
+		back.w = 1F;
+		device.createCommandEncoder().clearColorAndDepthTextures(colour, back, depth, 0.0);
+
+		GpuBufferSlice oldFog = RenderSystem.getShaderFog(), oldLights = RenderSystem.getShaderLights();
+		GpuBuffer oldGlobals = RenderSystem.getGlobalSettingsUniform();
+		Matrix4fStack stack = RenderSystem.getModelViewStack();
+		stack.pushMatrix();
+		RenderSystem.backupProjectionMatrix();
+		try {
+			if (globals == null) globals = new GlobalSettingsUniform();
+			if (sampler == null) sampler = device.createSampler(AddressMode.CLAMP_TO_EDGE, AddressMode.CLAMP_TO_EDGE, FilterMode.LINEAR, FilterMode.LINEAR, 1, OptionalDouble.empty());
+			light = state.indoors() ? caveLight(minecraft) : minecraft.gameRenderer.levelLightmap();
+			globals.update(width, height, .75, state.time(), state.partial(), 0, state.camera(), minecraft.options.textureFiltering().get() == TextureFilteringMethod.RGSS);
+			RenderSystem.setProjectionMatrix(projection.getBuffer(state.flat()), ProjectionType.ORTHOGRAPHIC);
+			stack.set(state.view());
+			RenderSystem.setShaderFog(fog(device, back, state.indoors()));
+			minecraft.gameRenderer.lighting().setupFor(Lighting.Entry.LEVEL);
+			submit(state, minecraft);
+
+			GpuTextureView atlas = minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
+			ChunkSectionsToRender ground = ground(state, atlas);
+			try (FeatureRenderDispatcher.PreparedFrame frame = features.prepareFrame(bodies)) {
+				RenderSystem.resizeAllAutoStorageIndexBuffers();
+				try (RenderPass pass = device.createCommandEncoder().createRenderPass(() -> "mineagen window", colourView, Optional.empty(), depthView, OptionalDouble.empty())) {
+					RenderSystem.bindDefaultUniforms(pass);
+					ground.renderGroup(ChunkSectionLayerGroup.OPAQUE, pass, sampler, atlas, false);
+					frame.executeSolid(pass);
+					frame.executeTranslucent(pass);
+					ground.renderGroup(ChunkSectionLayerGroup.TRANSLUCENT, pass, sampler, atlas, false);
+					frame.executeTranslucentAfterTerrain(pass);
+				}
+			}
+		} finally {
+			light = null;
+			stack.popMatrix();
+			RenderSystem.restoreProjectionMatrix();
+			RenderSystem.setShaderFog(oldFog);
+			RenderSystem.setShaderLights(oldLights);
+			RenderSystem.setGlobalSettingsUniform(oldGlobals);
+		}
+	}
+
+	private void load(RealGroundMesh mesh, GpuDevice device) {
+		if (loaded.refersTo(mesh)) return;
+		dropGround();
+		mesh.layers.forEach((layer, ground) -> {
+			vertices.put(layer, device.createBuffer(() -> "mineagen window ground", GpuBuffer.USAGE_VERTEX, staged(ground.vertices().length).put(ground.vertices()).flip()));
+			if (ground.order() == null) return;
+			ByteBuffer order = staged(ground.order().length * Integer.BYTES);
+			order.asIntBuffer().put(ground.order());
+			indices = device.createBuffer(() -> "mineagen window order", GpuBuffer.USAGE_INDEX, order);
+		});
+		loaded = new WeakReference<>(mesh);
+	}
+
+	private ByteBuffer staged(int bytes) {
+		if (staging.capacity() < bytes) staging = ByteBuffer.allocateDirect(bytes + bytes / 4).order(ByteOrder.nativeOrder());
+		return staging.clear().limit(bytes);
+	}
+
+	private void size(GpuDevice device, int width, int height) {
+		if (colour != null && colour.getWidth(0) == width && colour.getHeight(0) == height) return;
+		dropPicture();
+		colour = device.createTexture(() -> "mineagen window", GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST,
+				GpuFormat.RGBA8_UNORM, width, height, 1, 1);
+		colourView = device.createTextureView(colour);
+		depth = device.createTexture(() -> "mineagen window depth", GpuTexture.USAGE_RENDER_ATTACHMENT | GpuTexture.USAGE_COPY_DST, GpuFormat.D32_FLOAT, width, height, 1, 1);
+		depthView = device.createTextureView(depth);
+	}
+
+	/** The game's own night vision for a cave without a torch, in a table of our own: the player's screen keeps its own. */
+	private GpuTextureView caveLight(Minecraft minecraft) {
+		if (cave == null) cave = new Lightmap();
+		LightmapRenderState own = minecraft.gameRenderer.gameRenderState().lightmapRenderState, ours = new LightmapRenderState();
+		ours.needsUpdate = true;
+		ours.blockFactor = own.blockFactor;
+		ours.blockLightTint = own.blockLightTint;
+		ours.skyFactor = own.skyFactor;
+		ours.skyLightColor = own.skyLightColor;
+		ours.ambientColor = own.ambientColor;
+		ours.brightness = own.brightness;
+		ours.nightVisionColor = own.nightVisionColor;
+		ours.nightVisionEffectIntensity = 1F;
+		cave.render(ours);
+		return cave.getTextureView();
+	}
+
+	private GpuBufferSlice fog(GpuDevice device, Vector4f back, boolean indoors) {
+		if (fog == null) fog = device.createBuffer(() -> "mineagen window fog", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, FOG_BYTES);
+		ByteBuffer bytes = staged(FOG_BYTES);
+		bytes.putFloat(back.x).putFloat(back.y).putFloat(back.z).putFloat(1F).putFloat(indoors ? HAZE_INDOORS : HAZE_OUTDOORS).putFloat(HAZE_END);
+		while (bytes.hasRemaining()) bytes.putFloat(NEVER);
+		device.createCommandEncoder().writeToBuffer(fog.slice(), bytes.flip());
+		return fog.slice(0, FOG_USED);
+	}
+
+	private void submit(RealGroundState state, Minecraft minecraft) {
+		Vec3 camera = state.camera();
+		CameraRenderState eye = new CameraRenderState();
+		eye.pos = camera;
+		eye.blockPos = BlockPos.containing(camera);
+		eye.initialized = true;
+		eye.xRot = 30F;
+		eye.yRot = state.yaw();
+		eye.viewRotationMatrix.set(state.view());
+		eye.projectionMatrix.set(state.flat());
+		eye.orientation.set(state.view().getNormalizedRotation(new Quaternionf()).conjugate());
+		PoseStack pose = new PoseStack();
+		for (EntityRenderState body : state.bodies()) {
+			minecraft.getEntityRenderDispatcher().submit(body, eye, body.x - camera.x, body.y - camera.y, body.z - camera.z, pose, bodies);
+		}
+		for (BlockEntityRenderState chest : state.chests()) {
+			pose.pushPose();
+			at(pose, chest.blockPos, camera);
+			minecraft.getBlockEntityRenderDispatcher().submit(chest, pose, bodies, eye);
+			pose.popPose();
+		}
+		if (state.cracked() == null) return;
+		BlockStateModel model = minecraft.getModelManager().getBlockStateModelSet().get(state.crackedBlock());
+		List<BlockStateModelPart> parts = new ArrayList<>();
+		model.collectParts(RandomSource.create(state.crackedBlock().getSeed(state.cracked())), parts);
+		pose.pushPose();
+		at(pose, state.cracked(), camera);
+		pose.translate(state.crackedBlock().getOffset(state.cracked()));
+		bodies.submitBreakingBlockModel(pose, parts, state.crack(), model.hasMaterialFlag(1));
+		pose.popPose();
+	}
+
+	private static void at(PoseStack pose, BlockPos pos, Vec3 camera) {
+		pose.translate(pos.getX() - camera.x, pos.getY() - camera.y, pos.getZ() - camera.z);
+	}
+
+	private ChunkSectionsToRender ground(RealGroundState state, GpuTextureView atlas) {
+		Map<ChunkSectionLayer, List<RenderPass.Draw<GpuBufferSlice[]>>> draws = new EnumMap<>(ChunkSectionLayer.class);
+		int most = 0;
+		for (ChunkSectionLayer layer : ChunkSectionLayer.values()) {
+			RealGroundMesh.Layer ground = state.mesh().layers.get(layer);
+			if (ground == null) {
+				draws.put(layer, List.of());
+				continue;
+			}
+			boolean own = ground.order() != null;
+			if (!own) most = Math.max(most, ground.quads() * 6);
+			draws.put(layer, List.of(new RenderPass.Draw<>(0, vertices.get(layer), own ? indices : null, own ? IndexType.INT : null, 0, ground.quads() * 6, 0,
+					(sections, uploader) -> uploader.setUniform("ChunkSection", sections[0]))));
+		}
+		if (most > 0) RenderSystem.getSequentialBuffer(PrimitiveTopology.QUADS).requestIndexCount(most);
+		BlockPos origin = state.mesh().origin;
+		return new ChunkSectionsToRender.DrawSeparate(RenderSystem.getDynamicUniforms().writeTerrainTransform(state.view(), atlas.getWidth(0), atlas.getHeight(0)), draws, most,
+				RenderSystem.getDynamicUniforms().writeChunkSections(new ChunkSectionInfo(origin.getX(), origin.getY(), origin.getZ(), 1F)));
+	}
+
+	/** Opaque: the see-through edges of leaves in the picture must not let the page behind it shine through. */
+	@Override
+	protected void blitTexture(RealGroundState state, GuiRenderState gui) {
+		gui.addBlitToCurrentLayer(new BlitRenderState(RenderPipelines.GUI_OPAQUE_TEXTURED_BACKGROUND,
+				TextureSetup.singleTexture(colourView, RenderSystem.getSamplerCache().getRepeat(FilterMode.NEAREST)),
+				state.pose(), state.x0(), state.y0(), state.x1(), state.y1(), 0F, 1F, 1F, 0F, -1, state.scissorArea(), null));
+	}
+
+	private void dropGround() {
+		vertices.values().forEach(GpuBuffer::close);
+		vertices.clear();
+		if (indices != null) indices.close();
+		indices = null;
+		loaded = new WeakReference<>(null);
+	}
+
+	private void dropPicture() {
+		if (colourView != null) colourView.close();
+		if (colour != null) colour.close();
+		if (depthView != null) depthView.close();
+		if (depth != null) depth.close();
+		colour = null;
+		colourView = null;
+		depth = null;
+		depthView = null;
+	}
+
+	/** The memory of a window nobody looks at; the few small parts left over are kept for the next one. */
+	private void letGo() {
+		dropGround();
+		dropPicture();
+		staging = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
+	}
+
+	@Override
+	public void close() {
+		super.close();
+		letGo();
+		if (fog != null) fog.close();
+		if (globals != null) globals.close();
+		if (sampler != null) sampler.close();
+		if (cave != null) cave.close();
+		projection.close();
+	}
+}
