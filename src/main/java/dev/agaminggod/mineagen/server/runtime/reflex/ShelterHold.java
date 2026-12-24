@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.reflex;
 
 import dev.agaminggod.mineagen.protocol.ActionType;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -76,7 +77,7 @@ final class ShelterHold {
 	private record Hunted(long tick, Set<LivingEntity> bodies) { }
 
 	private static final java.util.Map<net.minecraft.server.level.ServerLevel, Hunted> HUNTED =
-			dev.agaminggod.mineagen.server.WorldMemory.perWorld(new java.util.IdentityHashMap<>());
+			WorldMemory.perWorld(new java.util.IdentityHashMap<>());
 
 	/** The ranged hostiles within {@link #SHOOTER_RANGE} after the body with it in sight, nearest first. */
 	static List<Mob> shooters(ServerPlayer player) {
