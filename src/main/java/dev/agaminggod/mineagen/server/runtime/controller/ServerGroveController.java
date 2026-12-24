@@ -48,6 +48,7 @@ public final class ServerGroveController extends ServerChoreController {
 	/** Kinds with branches, whose own leaves hide a second top from below. */
 	private static final Set<String> BRANCHING = Set.of("oak", "acacia", "cherry");
 	private static final int CROWN_LOOKS = 2;
+	private static final int MOST_PARTED = 8;
 	private static final Set<String> SOIL = Set.of("minecraft:grass_block", "minecraft:dirt", "minecraft:podzol", "minecraft:coarse_dirt", "minecraft:rooted_dirt", "minecraft:moss_block");
 
 	private static final Set<String> ENDS_JOB = Set.of("AGENT_DEAD", "DAMAGE_TAKEN", "HOSTILE_NEAR", "LAVA_AHEAD", "LAVA_OPENED", "INVENTORY_FULL");
@@ -74,6 +75,10 @@ public final class ServerGroveController extends ServerChoreController {
 	/** Where the body steps back to for a look at the crown; null between looks. */
 	private Vec3 crownFrom;
 	private int crownLooks, crownTicks;
+	/** Leaves cut to see what they wrap beside the cut logs; -1 once that is done. */
+	private int parted;
+	private BlockPos partNext;
+	private BlockPos chosen;
 	private int lookUps;
 	private int looksDown;
 	private boolean leftUp;
@@ -219,13 +224,21 @@ public final class ServerGroveController extends ServerChoreController {
 	}
 
 	private BlockPos nearestTree(ServerPlayer player) {
-		return logs.keySet().stream().filter(at -> !skipped.containsKey(at) && fromCenter(at) <= radius && !logs.containsKey(at.below())
+		// One tree is seen through: from beside it another may look nearer.
+		if (chosen != null && !skipped.containsKey(chosen) && logs.containsKey(chosen) && !logs.containsKey(chosen.below()) && natural(player, chosen)) return chosen;
+		return chosen = logs.keySet().stream().filter(at -> !skipped.containsKey(at) && fromCenter(at) <= radius && !logs.containsKey(at.below())
 						&& (species == null || species.equals(speciesOf(logs.get(at)))))
 				.filter(at -> {
 					BlockState soil = known(player, at.below());
 					return soil == null ? player.position().distanceTo(Vec3.atCenterOf(at)) > 3.0D : SOIL.contains(blockId(soil));
 				})
-				.sorted(Comparator.comparingDouble(at -> at.distSqr(player.blockPosition()))).filter(at -> natural(player, at)).findFirst().orElse(null);
+				.sorted(Comparator.comparingDouble(at -> at.distSqr(player.blockPosition()))).filter(at -> !branch(player, at) && natural(player, at)).findFirst().orElse(null);
+	}
+
+	/** Whether this lowest log of a column hangs on a trunk that goes on lower down, on no ground of its own. */
+	private boolean branch(ServerPlayer player, BlockPos at) {
+		return known(player, at.below()) == null && VeinPlan.component(List.of(at), VeinPlan.family(blockId(logs.get(at))),
+				log -> logs.containsKey(log) ? blockId(logs.get(log)) : null, VeinPlan.MAX_BLOCKS).stream().anyMatch(log -> log.getY() < at.getY());
 	}
 
 	/** Leaves nobody placed by hand hang on the tree's own trunk, whose upper logs they often hide. */
@@ -421,6 +434,8 @@ public final class ServerGroveController extends ServerChoreController {
 		cut = base;
 		crownFrom = null;
 		crownLooks = 0;
+		parted = 0;
+		partNext = null;
 		lookUps = 0;
 		looksDown = 0;
 		top = null;
@@ -501,6 +516,27 @@ public final class ServerGroveController extends ServerChoreController {
 			return running();
 		}
 		if (top == null) top = hanging.isEmpty() && topSeen(player, up ? player.blockPosition() : cut);
+		if (top && inPlace && parted >= 0 && BRANCHING.contains(kind)) {
+			// The same leaf until it is cut: what is seen changes while the view turns.
+			if (partNext == null && parted < MOST_PARTED) {
+				partNext = wrapping(player);
+				if (partNext != null) parted++;
+			}
+			if (partNext != null) {
+				BlockPos leaf = partNext;
+				BlockState still = skipped.containsKey(leaf) ? null : known(player, leaf);
+				if (still != null && cutsFree(still)) return cutAway(player, leaf, now);
+				partNext = null;
+				return running();
+			}
+			// One more look up through what was opened.
+			if (parted > 0) {
+				top = null;
+				lookUps = 0;
+			}
+			parted = -1;
+			return running();
+		}
 		if (up) {
 			BlockPos rung = ladder.rungs.getLast();
 			Vec3 aim = skipped.containsKey(rung) ? null : sight(player, rung, null);
@@ -528,6 +564,14 @@ public final class ServerGroveController extends ServerChoreController {
 		leftUp = up;
 		skip(base, left == 0 ? "its trunk was cut, but not seen to the top" : "cut only in part, " + left + " log(s) still stand or hang there");
 		return running();
+	}
+
+	/** A leaf in reach that hides a cell right beside or above a cut log, where a branch would go on; null when every such cell is seen. */
+	private BlockPos wrapping(ServerPlayer player) {
+		return own.stream().sorted(Comparator.<BlockPos>comparingInt(BlockPos::getY).reversed())
+				.flatMap(log -> BlockPos.betweenClosedStream(log.offset(-1, 0, -1), log.offset(1, 1, 1)).map(BlockPos::immutable))
+				.filter(at -> at.getY() > cut.getY() + 1 && !own.contains(at) && known(player, at) == null)
+				.map(at -> inTheWay(player, at)).filter(java.util.Objects::nonNull).findFirst().orElse(null);
 	}
 
 	/** Seen ground a few steps off the cut trunk, near the body for the first look, across from it for the second. */
