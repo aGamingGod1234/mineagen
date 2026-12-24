@@ -450,6 +450,7 @@ public final class ServerActionExecutorVerification {
 		verifySetupFailureDoesNotClaimPhysicalExecution();
 		verifySetupFailurePublicationRetries();
 		verifyConcurrentChatKeepsItsOwnTerminalPublication();
+		verifyActionEndedInsideTheTickReportsOnce();
 		verifyPermanentCleanupQuarantines();
 		verifyDetachedActionsAreCancellable();
 		assertEquals(0, ServerActionExecutor.roundRobinStart(0L, 16),
@@ -929,6 +930,83 @@ public final class ServerActionExecutorVerification {
 		assertTrue(executor.activeRequest(agent.agentId()) == null, "the physical action and its cleanup handle are released");
 		executor.tick();
 		assertEquals(3, attempts.get(), "nothing is delivered twice and the next tick is clean");
+	}
+
+	/** A body killed by its own blow, or by another bot's earlier in the same tick: one result each, and the next order runs. */
+	@SuppressWarnings("unchecked")
+	private static void verifyActionEndedInsideTheTickReportsOnce() {
+		AgentManager manager = uninitializedManager();
+		ActionProvenance provenance = new ActionProvenance(
+				"codex", "gpt-5.6-sol", "high", "priority", "program-ended", 1L, "step-ended", 1L, "trace-ended"
+		);
+		List<AgentId> agents = new ArrayList<>();
+		Map<AgentId, ServerActionRequest> requests = new LinkedHashMap<>();
+		for (String name : List.of("EndedInsideOne", "EndedInsideTwo")) {
+			AgentRecord agent = manager.registry().create(
+					"codex", "gpt-5.6-sol", "high", Optional.of(name), AgentGameMode.SURVIVAL, 2_600L);
+			manager.registry().start(agent.agentId(), "End inside the tick", System.currentTimeMillis());
+			manager.registry().setAutomaticProgress(agent.agentId(), false, 2_601L);
+			agents.add(agent.agentId());
+			requests.put(agent.agentId(), new ServerActionRequest(agent.agentId(), manager.registry().require(agent.agentId()).goalRevision(),
+					"ended-" + name, ActionType.WAIT, new JsonObject(), provenance, "trace-ended"));
+		}
+		Map<String, ServerActionResult> first = new LinkedHashMap<>();
+		AtomicInteger refused = new AtomicInteger();
+		// As the action journal does: a second, different result for one action is refused.
+		ServerActionExecutor executor = new ServerActionExecutor(manager, result -> {
+			ServerActionResult earlier = first.putIfAbsent(result.actionId(), result);
+			if (earlier != null && !earlier.equals(result)) {
+				refused.incrementAndGet();
+				throw new AgentDomainException("ACTION_RESULT_REPLAY_CONFLICT", "Action already has a different durable terminal result");
+			}
+		});
+		try {
+			Class<?> actionClass = Class.forName(ServerActionExecutor.class.getName() + "$ActiveAction");
+			var factory = actionClass.getDeclaredMethod("transaction", ServerActionRequest.class,
+					net.minecraft.server.level.ServerPlayer.class, ServerTransactionAdapter.ActiveTransaction.class);
+			factory.setAccessible(true);
+			Field activeField = ServerActionExecutor.class.getDeclaredField("active");
+			activeField.setAccessible(true);
+			for (AgentId id : agents) {
+				((Map<AgentId, Object>) activeField.get(executor)).put(id, factory.invoke(null, requests.get(id), null,
+						new ServerTransactionAdapter.ActiveTransaction() {
+							@Override public ServerTransactionAdapter.TickResult tick(long nowEpochMs) {
+								return ServerTransactionAdapter.TickResult.succeeded("DONE", "Done");
+							}
+							@Override public void cancel(String reason) { }
+							@Override public void cleanup() { }
+						}));
+			}
+		} catch (ReflectiveOperationException exception) {
+			throw new AssertionError("install actions that end inside the tick", exception);
+		}
+		// The executor asks this set once at the start of an action's turn. The stand-in uses that moment for the blast:
+		// both bodies die, and the lifecycle cancels both actions while the first one's turn is still running.
+		// With no body to act with, that turn then ends in a failure: the second result, which must not go out.
+		List<AgentId> turns = new ArrayList<>();
+		executor.tick(new java.util.AbstractSet<>() {
+			@Override public boolean contains(Object id) {
+				turns.add((AgentId) id);
+				for (AgentId dying : agents) executor.cancel(dying, "Lifecycle changed to DEAD");
+				return false;
+			}
+			@Override public java.util.Iterator<AgentId> iterator() { return java.util.Collections.emptyIterator(); }
+			@Override public int size() { return 0; }
+		});
+		executor.tick();
+		for (AgentId id : agents) {
+			ServerActionRequest request = requests.get(id);
+			ServerActionRequest respawn = new ServerActionRequest(id, request.goalRevision(), "respawn-" + request.actionId(),
+					ActionType.RESPAWN, new JsonObject(), provenance, "trace-ended");
+			executor.submitLegacy(respawn);
+			assertFalse(first.containsKey(respawn.actionId()), "the respawn is taken, not refused as ACTION_ALREADY_ACTIVE");
+		}
+		assertEquals(0, refused.get(), "no action offers a second, different result");
+		assertEquals(2, first.size(), "each ended action reported its end");
+		for (ServerActionResult result : first.values()) {
+			assertEquals(ServerActionState.CANCELLED, result.state(), "the end it reports is the cancellation");
+		}
+		assertEquals(1, turns.size(), "an action ended by another one earlier in the tick gets no turn");
 	}
 
 	@SuppressWarnings("unchecked")
