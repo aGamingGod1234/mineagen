@@ -26,11 +26,13 @@ Models take seconds to answer, so a fast layer runs in the game in the meantime.
 Download from the [Releases page](https://github.com/aGamingGod1234/mineagen/releases).
 
 1. Install [Prism Launcher](https://prismlauncher.org/) or the [Modrinth app](https://modrinth.com/app) and sign in to Minecraft there.
-2. Import `mineagen-<version>-windows.mrpack` as a new instance. The launcher downloads Minecraft, Java and Fabric. The pack holds the mods and Node.js. Prism Launcher warns that the pack's mods are not hosted on Modrinth; for a pack from our Releases page, tick **I trust this modpack** and press OK.
+2. Import `mineagen-<version>-windows.mrpack` as a new instance. The launcher downloads Minecraft, Java and Fabric. The pack holds the mods and Node.js. The launcher warns about mods that are not hosted on Modrinth; for a pack from our Releases page, accept it (in Prism Launcher, tick **I trust this modpack** and press OK). Set the instance's memory to at least 4 GB (4096 MB).
 3. Sign in to a model CLI: run `codex login` or `claude auth login`.
 4. Start the instance and open a world.
 5. Press `G` to open the control center and choose **New agent**, or type `/mineagen summon`.
 6. Give it a task: `/mineagen start <agent> Build a safe shelter before night`.
+
+To update, close the game and replace the two Mineagen JARs in the instance's `mods` folder with the new release's. Your worlds and agents stay. Importing a newer pack makes a second instance without them.
 
 ### With the official Minecraft Launcher
 

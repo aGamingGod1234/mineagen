@@ -140,7 +140,9 @@ try {
 			if ($index.formatVersion -ne 1 -or $index.game -cne 'minecraft' -or @($index.files).Count -ne 0) {
 				throw 'Launcher pack index is not a self-contained Minecraft pack of format 1.'
 			}
-			if ($index.dependencies.minecraft -cne $properties.minecraft_version -or
+			if ($index.versionId -cne $properties.mod_version) { throw 'Launcher pack names another Mineagen version than the distribution.' }
+			if (@($index.dependencies.PSObject.Properties).Count -ne 2 -or
+				$index.dependencies.minecraft -cne $properties.minecraft_version -or
 				$index.dependencies.'fabric-loader' -cne $properties.loader_version) {
 				throw 'Launcher pack asks for other Minecraft or Fabric Loader versions than the distribution.'
 			}
