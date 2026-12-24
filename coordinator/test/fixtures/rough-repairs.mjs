@@ -115,7 +115,7 @@ export async function repairCase(healthy, before, { damaged, stop, armedAt }) {
 		const gone = before.messages.filter((n) => !after.messages.includes(n)).length;
 		if (gone > 0 && !damaged.some(({ file, damage }) => damage === 'deleted' || (file.kind === 'mailbox-page' && ['flip', 'value'].includes(damage))) && !reports.some(({ store, file }) => store === 'pending' && file !== 'index' && !damaged.some((one) => one.file.kind === 'mailbox-index' && one.file.relative.endsWith(file)))) row.wrong.push('lost a message without a report');
 	} catch (error) { row.wrong.push(`threw ${error.code ?? error.message}`); }
-	finally { disks.delete(diskName(directory)); await rm(directory, { recursive: true, force: true }); }
+	finally { disks.delete(diskName(directory)); await rm(directory, { recursive: true, force: true, maxRetries: 10 }); }
 	row.reports = reports.map(({ store, reason }) => `${store}: ${reason}`);
 	return row;
 }
@@ -143,7 +143,7 @@ export async function runRepairs({ cases, seed, shard = 0, shards = 1, parallel 
 			for (let next = mine.shift(); next; next = mine.shift()) { const row = { index: next.index, ...await repairCase(healthy, before, next) }; results.push(row); onCase(row); }
 		}));
 		return { before, kinds, results };
-	} finally { await rm(healthy, { recursive: true, force: true }); }
+	} finally { await rm(healthy, { recursive: true, force: true, maxRetries: 10 }); }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
