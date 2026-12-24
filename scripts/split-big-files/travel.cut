@@ -1,0 +1,22 @@
+FILE src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java trip
+IMPORT dev.agaminggod.mineagen.server.runtime.controller.ServerController.TickResult dev.agaminggod.mineagen.server.runtime.controller.ServerController.State
+KEEP fightThroughOff fightsBeatable retreatCode retreatWhy phase legTarget legFinal leg stallBuildAt bambooPath buildRefusal buildRefusalCode startDig startForwardLeg startLeg knockbackHolds staircase headingTarget feet cell format DEBUG LOGGER select apply
+STATIC TravelSight "What a trip sees from where it stands: mobs near, a wanted block, lava beside the way."
+ hostiles sees bucketFluid seesLavaSource TARGETING_RANGE
+PIECE TravelSwim swim "A trip in water: the way to a bank, breath, wading, and crossing to a far shore."
+ settleOnBank shallowShoreEnabled inDeepWater swimTick openColumnUp openWaterOrAir SwimStep underWater dropAhead nearestShore crossingGains waterAhead bankAcross bordersWater
+ SWIM_TIMEOUT_MS SHORE_RADIUS PEEK_TICKS refusedShores WADE_MS CROSS_TIMEOUT_MS CROSS_GAIN CROSS_REACH MAX_CROSSINGS PEEK_PITCH
+ swimStartedAt shore swimTurned peekTicks nearShoreSince crossings wading wadeYaw crossFromLeft
+PIECE TravelPortal portal "The last steps of a trip to a portal: into the opening, and standing there until the game moves the body."
+ nudgesIntoPortal stepsUpToPortal enterPortal insidePortal
+ PORTAL_STEP_TOLERANCE PORTAL_WAIT_TICKS PORTAL_NUDGE_TICKS portalCells portalCell portalTicks portalNudge portalStepped
+PIECE TravelMoves moves "Building a trip's way on, one move at a time: step, bridge, fill, pillar, tunnel, clear overhead, put out fire, cut bamboo."
+ startBuild directionsToward TunnelRefusal handPassageEnabled handPassageSlot claimHandPassage tunnelRefusal buildTick moveDone moveFailed stepTick marchedCells stepArrived edgeBeside bridgeTick bridgeAttachment fillTick bridgePitch pillarTick tunnelTick clearUpTick extinguishTick states click plugLava besideCells lavaToPlug lavaBeside besideTicks plugGivesUp solid offHotbarText bambooInWay cutTick cutBambooEnabled
+ shaftSettle bridgeViewYaw bridgeViewPitch stepSpan tunnelWatch tunnelReach handPassageBase HAND_PASSAGE_TICKS tunnelDug TUNNEL_WATCH_TICKS lastKind CENTRED STEP_LINE CUT_TICKS_PER_STALK BAMBOO_REACH SHAFT_SETTLE_TICKS PLUG_BESIDE_TICKS plugClicked plugCell plugTicks
+ move buildDirection buildRun moveTicks moveStage pillarDone centred stepSneak moveFeet BUILD_RUN
+PIECE TravelRetreat backingOff "Backing away from lava that flows toward the body, and watching it from there."
+ lavaGuard startWatch watchTick retreat trailBack retreatAlong awayFromLava retreatToNeighbour
+ retreatFrom retreats watchTicks MAX_RETREATS RETREAT_WATCH_TICKS RETREAT_CELLS RETREAT_TOLERANCE
+PIECE TravelFight fights "Fights on the way: which mobs a trip takes on, and one fight's ticks."
+ engage fightTick   beatableNow fightsEndermanNow armed
+ FIGHT_TIMEOUT_MS FIGHT_PASSABLE MAX_FIGHT_FAILURES fightTarget fightLabel fightFailures ENDERMAN_FIGHT
