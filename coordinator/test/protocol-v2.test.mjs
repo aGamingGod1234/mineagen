@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { PROTOCOL_FILES } from './helpers/protocol-source.mjs';
 import test from 'node:test';
 
 import { createActionResultReplayProof, createBridgeAuthenticationProof, createProtocolV2Envelope, expandInventoryMarker, MultiplexedServerBridge, ProtocolV2Error, sanitizeStepStatus, STEP_STATUS_FIELD, STEP_STATUS_MAX_LENGTH, SURVIVAL_SIGNAL_VALUES, THREAT_SIGNAL_VALUES, validateProtocolV2Envelope, validateProtocolV2Payload, WAITING_FIELD, WAITING_VALUES } from '../src/protocol-v2.mjs';
@@ -3755,7 +3756,8 @@ test('well-formed snapshot drift is contained for action progress, signals and c
 });
 
 test('protocol source contains no literal NUL bytes', () => {
-	assert.equal(readFileSync(new URL('../src/protocol-v2.mjs', import.meta.url)).includes(0), false);
+	assert.ok(PROTOCOL_FILES.length >= 6);
+	for (const name of PROTOCOL_FILES) assert.equal(readFileSync(new URL(`../src/${name}`, import.meta.url)).includes(0), false, name);
 });
 
 test('break exposure evidence is optional, bounded, and available only on successful break receipts', () => {
