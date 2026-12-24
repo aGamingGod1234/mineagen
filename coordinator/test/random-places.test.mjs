@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, comparePlaces, drawPlaces, groundOf, judgeSide, mcnemar, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, comparePlaces, drawPlaces, groundOf, judgeSide, mcnemar, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -150,9 +150,9 @@ test('a side is kept when it clearly finishes more at no cost in deaths or time,
 	assert.deepEqual([better.costs.main.minutesPerFinished, better.costs.side.minutesPerFinished, better.costs.side.blocksPlaced], [1, 0.5, 200]);
 	assert.deepEqual([better.costs.main.stops, better.costs.side.stops], [{ NO_ROUTE: 40 }, {}]);
 	assert.match(sideLines('wade', better)[0], /^wade: KEEP$/);
-	assert.match(sideLines('wade', better)[4], /digs: 0% of 40 to 100% of 40/);
-	assert.match(sideLines('wade', better)[5], /NO_ROUTE 40 to 0/);
-	assert.match(sideLines('wade', better)[3], /drownings 0 to 0; places where the breath ran out 40 to 0/);
+	assert.match(sideLines('wade', better)[5], /digs: 0% of 40 to 100% of 40/);
+	assert.match(sideLines('wade', better)[6], /NO_ROUTE 40 to 0/);
+	assert.match(sideLines('wade', better)[4], /drownings 0 to 0; places where the breath ran out 40 to 0/);
 	assert.match(sideLines('wade', better, { look: true })[0], /FIRST LOOK, no verdict/);
 	assert.deepEqual(judge(side(1), side(1)).missed, ['not shown to finish more']);
 	assert.deepEqual(judge(side(2), side(1)).missed, ['not shown to finish more', 'more game time per finished order']);
@@ -171,6 +171,12 @@ test('a side is kept when it clearly finishes more at no cost in deaths or time,
 
 test('the orders a death cut off count as stopped by it', () => {
 	assert.deepEqual(stopsOf([{ planned: 4, orders: [{ done: true }, { done: false, died: true, code: 'DANGER' }] }]), { DIED: 3 });
+});
+
+test('a climb that came out on open ground has nothing left to climb; one that ends in a ravine or under a mob has', () => {
+	const stop = { code: 'OPEN_SKY_REACHED', died: false, end: [0, 67, 0] };
+	assert.equal(cameOut(stop, 'minecraft:overworld'), true);
+	for (const [other, dim] of [[{ ...stop, end: [0, 40, 0] }, 'minecraft:overworld'], [{ ...stop, died: true }, 'minecraft:overworld'], [{ ...stop, code: 'NO_ROUTE' }, 'minecraft:overworld'], [{ ...stop, end: null }, 'minecraft:overworld'], [stop, 'minecraft:the_nether']]) assert.equal(cameOut(other, dim), false);
 });
 
 test('a side rule changes the settings of the orders it names, never where they aim', () => {

@@ -264,7 +264,7 @@ node scripts/quality/ai-room-report.mjs FRESH_DIR
 
 Drops the bot alone (no model call) in random spots of new worlds, gives it walk and dig orders recorded in full games, and counts how many it finishes. It answers "does this build finish more of what it starts?" in about an hour, on places nobody picked, so a change cannot be tuned to them.
 
-Each place takes one recorded order with the bag, worn tools, health, food, hour and nearby mobs it was given with, and puts it somewhere that game never was. Three more orders follow with nothing reset, each drawn as the games went on after an order that ended that way. An order counts as finished by the rule full games are scored with (`lib/breakdowns.mjs`). Every side plays the same places from the same start; the place is the unit of the test.
+Each place takes one recorded order with the bag, worn tools, health, food, hour and nearby mobs it was given with, and puts it somewhere that game never was. Three more orders follow with nothing reset, each drawn as the games went on after an order that ended that way. An order counts as finished by the rule full games are scored with (`lib/breakdowns.mjs`), with one difference: a climb that comes out on open ground at sea level or above counts as finished, because the height it asked for belonged to another landscape. The report also gives both shares without it. Every side plays the same places from the same start; the place is the unit of the test.
 
 ```bash
 node scripts/quality/compare-places.mjs --old main --new HEAD --batch FRESH_NAME --vms 6 --out FRESH_DIR --snapshot IMAGE

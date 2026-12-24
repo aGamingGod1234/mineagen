@@ -330,6 +330,12 @@ export function seatPlan(worlds, sides, batch) {
 	return Array.from({ length: Math.ceil(plays.length / 2) }, (_, i) => ({ room: `r${String(i).padStart(3, '0')}`, seats: [plays[2 * i], plays[2 * i + 1] ?? null] }));
 }
 
+/**
+ * A climb that came out on open ground at sea level or above. The height it asked for belonged to the game's own hills; here
+ * nothing is left to climb, so it counts as finished on every side. Full games keep the stricter rule: there the height was real.
+ */
+export const cameOut = ({ code, died, end }, dim) => code === 'OPEN_SKY_REACHED' && !died && dim === OVERWORLD && end?.[1] >= 62;
+
 /** Why a side's orders ended unfinished, { code: count }; the orders a death cut off are DIED. */
 export function stopsOf(rows) {
 	const stops = {}, add = (code, n) => { if (n > 0) stops[code] = (stops[code] ?? 0) + n; };
@@ -354,7 +360,7 @@ export function judgeSide(names, main, side) {
 	const cost = rows => {
 		const played = both.map(name => rows.get(name)), orders = played.flatMap(row => row.orders), finished = played.reduce((sum, row) => sum + row.finished, 0);
 		const known = orders.every(order => Number.isFinite(order.gameSeconds)), blocks = played.every(row => Number.isInteger(row.blocksPlaced));
-		return { finished, minutesPerFinished: known && finished ? Math.round(orders.reduce((sum, order) => sum + order.gameSeconds, 0) / 0.06 / finished) / 1000 : null,
+		return { finished, cameOut: orders.filter(order => order.cameOut).length, minutesPerFinished: known && finished ? Math.round(orders.reduce((sum, order) => sum + order.gameSeconds, 0) / 0.06 / finished) / 1000 : null,
 			blocksPlaced: blocks ? played.reduce((sum, row) => sum + row.blocksPlaced, 0) : null, stops: stopsOf(played),
 			// Breath read while an order ran, 300 when full; at 0 the bot is drowning.
 			outOfAir: orders.every(order => Number.isFinite(order.lowestAir)) ? played.filter(row => row.orders.some(order => order.lowestAir <= 0)).length : null,
@@ -372,8 +378,10 @@ export function sideLines(name, { costs, missed, verdict, newCauses, byType, ...
 	const stops = Object.keys({ ...costs.main.stops, ...costs.side.stops }).map(code => [code, costs.main.stops[code] ?? 0, costs.side.stops[code] ?? 0]).sort((x, y) => Math.abs(y[2] - y[1]) - Math.abs(x[2] - x[1]) || y[1] - x[1]);
 	const drowned = ({ causes }) => causes.filter(death => death.cause.includes('drown')).length;
 	const deaths = costs.side.causes.map(({ place, cause }) => `${place} ${cause.join('+')}`);
+	const strict = (cost, rate) => `${Math.round(10 * (rate - 100 * cost.cameOut / result.orders)) / 10}%`;
 	return [`${name}: ${word}${result.invalid ? ` (${result.invalid})` : !look && missed.length ? ` (${missed.join('; ')})` : ''}`,
 		`  orders finished: main ${result.finishedA}%, ${name} ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places; finished more in ${result.placesBWon}, fewer in ${result.placesAWon}`,
+		`  climbs that came out on open ground, counted as finished: ${costs.main.cameOut} and ${costs.side.cameOut} (without them ${strict(costs.main, result.finishedA)} and ${strict(costs.side, result.finishedB)})`,
 		`  deaths ${result.deathsA} to ${result.deathsB}; game-minutes per finished order ${costs.main.minutesPerFinished ?? 'unknown'} to ${costs.side.minutesPerFinished ?? 'unknown'}; blocks placed ${costs.main.blocksPlaced ?? 'unknown'} to ${costs.side.blocksPlaced ?? 'unknown'}; places lost ${result.lostA} and ${result.lostB} of ${result.planned}`,
 		`  drownings ${drowned(costs.main)} to ${drowned(costs.side)}; places where the breath ran out ${costs.main.outOfAir ?? 'unknown'} to ${costs.side.outOfAir ?? 'unknown'}`,
 		`  walks: ${share(byType.main.travel_to)} to ${share(byType.side.travel_to)}; digs: ${share(byType.main.dig_to)} to ${share(byType.side.dig_to)}`,

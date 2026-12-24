@@ -23,7 +23,7 @@ import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counte
 import { finishRun } from './lib/fixture-run.mjs';
 import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, bagCommands, comparePlaces, drawPlaces, nextOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, sideOrder, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, bagCommands, cameOut, comparePlaces, drawPlaces, nextOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, sideOrder, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
@@ -311,7 +311,9 @@ async function play(place, row) {
 		const given = sideOrder(side.orders, asked.from.type, asked.order), ended = await ask(asked.from.type, given);
 		if (ended.outcome === 'unknown') throw new Error(`no rule for ${ended.state} ${ended.code}`);
 		const died = await deaths() !== deathsBefore, done = ended.outcome === 'done' && !died;
-		row.orders.push({ position: nth, type: asked.from.type, order: asked.order, given, start: asked.start, again: asked.again, pauseS: asked.pauseS, recorded: { game: asked.from.game, id: asked.from.id }, ...ended, done, died, end: (await position())?.map(v => round(v)) ?? null });
+		const end = (await position())?.map(v => round(v)) ?? null, outside = cameOut({ code: ended.code, died, end }, before.world?.dimension);
+		row.orders.push({ position: nth, type: asked.from.type, order: asked.order, given, start: asked.start, again: asked.again, pauseS: asked.pauseS, recorded: { game: asked.from.game, id: asked.from.id }, ...ended, done: done || outside, ...(outside ? { cameOut: true } : {}), died, end });
+		// What follows is still drawn as the games went on after such a stop.
 		last = { type: asked.from.type, code: ended.code, done, order: asked.order, start: asked.start };
 	}
 	const deathsAfter = await deaths();
