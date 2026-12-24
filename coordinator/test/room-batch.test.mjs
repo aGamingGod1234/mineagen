@@ -857,7 +857,7 @@ test('the room launch writes its job file in the same call', { skip: process.pla
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'room-batch-job-'));
 	try {
 		const helper = path.join(dir, 'helper.mjs');
-		await writeFile(helper, `import { readFileSync, writeFileSync } from 'node:fs'; writeFileSync(process.argv[2] + '.seen', JSON.parse(readFileSync(process.argv[2], 'utf8')).room);\n`);
+		await writeFile(helper, `import { readFileSync, renameSync, writeFileSync } from 'node:fs'; writeFileSync(process.argv[2] + '.part', JSON.parse(readFileSync(process.argv[2], 'utf8')).room); renameSync(process.argv[2] + '.part', process.argv[2] + '.seen');\n`);
 		const job = { room: "it's", lines: [{ args: ['$OUT', 'a "quoted" word'] }] };
 		const jobFile = path.join(dir, 'jobs', 'r.json');
 		const script = launchScript({ outDir: path.join(dir, 'out', 'r'), code: dir, helper, jobFile, log: path.join(dir, 'job.log'), node: process.execPath, job });
@@ -1781,16 +1781,15 @@ test('a stop during prepare gives a machine back to the pool only once its uploa
 	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-run-'));
 	try {
 		const events = [];
+		const controller = new AbortController();
 		const pool = {
 			async create() { return { id: 'vm1' }; },
-			async prepare() { await new Promise(done => setTimeout(done, 400)); events.push('prepare ended'); return { code: '/c', out: '/o', jars: {}, inputs: {}, javaHome: '/jdk', template: '/t' }; },
+			async prepare() { controller.abort(); await new Promise(done => setTimeout(done, 300)); events.push('prepare ended'); return { code: '/c', out: '/o', jars: {}, inputs: {}, javaHome: '/jdk', template: '/t' }; },
 			async start() {}, async poll() { return 'done'; }, async alive() { return true; }, async fetch() { return {}; },
 			async keepAlive() {}, async usage() { return {}; },
 			async release() { events.push('release'); return true; },
 			async destroy() { events.push('delete'); },
 		};
-		const controller = new AbortController();
-		setTimeout(() => controller.abort(), 100);
 		const rooms = parseCommands(`@a ${LINE}`, ['new']);
 		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }], pool, vms: 1, out, log: quiet, signal: controller.signal });
 		assert.deepEqual(events, ['prepare ended', 'release']);
@@ -1915,16 +1914,15 @@ test('review fixes: a stuck upload is set aside, a never-written mutex is broken
 	const out = await mkdtemp(path.join(os.tmpdir(), 'room-batch-run-'));
 	try {
 		const events = [];
+		const controller = new AbortController();
 		const pool = {
 			async create() { return { id: 'vm1' }; },
-			prepare: () => new Promise(() => {}),
+			prepare: () => { controller.abort(); return new Promise(() => {}); },
 			async start() {}, async poll() { return 'done'; }, async alive() { return true; }, async fetch() { return {}; },
 			async keepAlive() {}, async usage() { return {}; },
 			async release() { events.push('release'); return true; },
 			async destroy() { events.push('set aside'); },
 		};
-		const controller = new AbortController();
-		setTimeout(() => controller.abort(), 50);
 		await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms: parseCommands(`@a ${LINE}`, ['new']), arms: [{ name: 'new' }], pool, vms: 1, out, log: quiet, signal: controller.signal, prepareGraceMs: 100 });
 		assert.deepEqual(events, ['set aside']);
 	} finally { await rm(out, { recursive: true, force: true }); }
