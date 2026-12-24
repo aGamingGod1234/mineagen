@@ -213,6 +213,7 @@ const READS = [
 	['kit.tripOverrule', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.tripOverrule', environment)"],
 	['portal.readyCrossing', 'coordinator/src/portal-readiness.mjs', "getSwitch('portal.readyCrossing', environment)"],
 	['plan.haulChest', 'coordinator/src/haul-facts.mjs', "getSwitch('plan.haulChest', environment)"],
+	['end.frameCount', 'coordinator/src/frame-count.mjs', "getSwitch('end.frameCount', environment)"],
 	['portal.door', 'coordinator/src/skill-fits.mjs', "getSwitch('portal.door', environment)"],
 	['prep.rulesOff', 'coordinator/src/minecraft-agent-workspace.mjs', "getSwitch('prep.rulesOff', environment)"],
 	['reflex.unarmouredFloor', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.unarmouredFloor')"],

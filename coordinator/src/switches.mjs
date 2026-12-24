@@ -201,6 +201,11 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'portal.readyCrossing', env: 'MINEAGEN_READY_CROSSING', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'At a nearby lit portal keep a healthy, protected player on the route when food or outer armour is short. Require extra food with partial armour.',
 		readers: ['coordinator/src/skill-fits.mjs routeLine and portalNextStage (per call)', 'coordinator/src/system1/habits.mjs #prepareNetherKit (per walk)', 'coordinator/src/minecraft-agent-workspace.mjs agentInstructions (per workspace)'] }),
+	// coordinator/src/frame-count.mjs frameCountOn(environment): per sample, per receipt, per route line and per plan check.
+	entry({ name: 'end.frameCount', env: 'MINEAGEN_END_FRAME_COUNT', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'The eyes seen or set in an End portal frame are remembered with its place, across trips and deaths, and an open portal stays known as open. The next-step line, the plan checks and the pearl lines then ask only for what the frame still lacks. In 4 of 4 recorded games that stood at the frame short of eyes, three by one eye, the line asked for 7 or 8 blaze rods and 12 to 15 pearls again once the body had left the room.',
+		readers: ['coordinator/src/frame-count.mjs frameCountOn (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Staged starts at a frame one to three eyes short, both ways: more portals opened and no more deaths; then default on.' } }),
 	// coordinator/src/haul-facts.mjs haulChestOn(environment): per order, per route line and per plan check.
 	entry({ name: 'plan.haulChest', env: 'MINEAGEN_PLAN_HAUL_CHEST', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'In the Nether, before each hunt for pearls the body puts blaze rods, powder, pearls and eyes in a chest, hunts for four pearls at a time and takes everything out once bag and chest hold the set. Recorded hunts gave 63 pearls and 16 deaths in 421 minutes, and each death lost the rods with the pearls.',

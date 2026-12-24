@@ -3,6 +3,7 @@ export { blockContradictionEvidence, observedBlocks } from './seen-resource-fact
 import { deadSample } from './fact-provenance.mjs';
 import { currentLandmark, forgetBrokenSpawners, rememberSpawner, visibleCages } from './spawner-evidence.mjs';
 import { haulCount, restoreHauls } from './haul-facts.mjs';
+import { frameCredit, rememberFrameEyes, restoreFrames } from './frame-count.mjs';
 import { getSwitch } from './switches.mjs';
 import { boundPlacements, functionalPlacement, placementsForItems, relevantPlacement } from './plan-placement-memory.mjs';
 
@@ -88,6 +89,8 @@ export function restoreKnown(value, plan = null) {
    return { ...row, obsidian: cells.length, interior: [interior[0], interior[1]], cells: [...cells] };
   });
  known.hauls = restoreHauls(value?.hauls, id);
+ const endFrames = restoreFrames(value?.endFrames);
+ if (endFrames.length) known.endFrames = endFrames;
  const c = value?.crystals;
  known.crystals = c && [c.standing, c.caged, c.broken].every(n => Number.isSafeInteger(n) && n >= 0) ? { standing: c.standing, caged: c.caged, broken: c.broken } : null;
  known.spawn = restoreSpawn(value?.spawn);
@@ -122,6 +125,7 @@ export function rememberPlanFacts(known, observation, environment = process.env)
   if (SEEN_IDS.has(id) && !SEEN_BLOCKS.has(id) && !known.structuresSeen.some(v => v.id === id && v.dimension === dimension)) { known.structuresSeen.push({ id, x: row.x, z: row.z, dimension }); changed = true; }
  }
  if (dimension && observation.ready === true && !deadSample(observation)) changed = rememberStageFacts(known, observation, dimension, environment) || changed;
+ if (!deadSample(observation)) changed = rememberFrameEyes(known, observation, environment) || changed;
  if (dimension && observation.ready === true && !deadSample(observation) && !carried.includes('world')) changed = forgetBrokenSpawners(known, observation) || changed;
  changed = rememberSpawn(known, observation) || changed;
  return changed;
@@ -407,7 +411,8 @@ export function evaluatePlanCheck(check, observation, known) {
     const placements = placedItems(known, term.ids, o);
     const held = term.ids[0].startsWith('#') ? tagCount(o, term.ids[0]) : count(items.filter(v => term.ids.includes(v.itemId)));
     const stale = !dead && (o.continuity?.rememberedSections?.includes('inventory') || placementsForItems(known, term.ids).some(v => !Number.isFinite(o.observedAtEpochMs) || o.observedAtEpochMs < v.placedAt));
-    const available = (ready && !stale ? held : 0) + placements.length + haulCount(known, term.ids);
+    const available = (ready && !stale ? held : 0) + placements.length + haulCount(known, term.ids)
+     + frameCredit(known, term.ids, term.count, { eyes: count(items.filter(v => v.itemId === 'minecraft:ender_eye')), powder: count(items.filter(v => v.itemId === 'minecraft:blaze_powder')) });
     ok = available >= term.count ? true : ready && !stale && held !== null ? false : null;
     reason = `${term.ids.map(short).join('|')} ${ready && !stale && held !== null ? available : placements.length || '?'}/${term.count}`;
     return { ...term, ok, reason, placements: placements.slice(0, term.count), ...(ready && !stale && held !== null ? { metric: available, better: 'higher' } : {}) };

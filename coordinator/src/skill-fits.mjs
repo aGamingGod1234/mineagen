@@ -5,6 +5,7 @@ import { MEAL_POINTS, anyMeatOn, foodForTrip } from './meal-rule.mjs';
 import { approachAdvice, fortressDanger } from './fortress-focus.mjs';
 import { blazeCages } from './spawner-evidence.mjs';
 import { EYE_PLAN, eyeTarget } from './eye-plan.mjs';
+import { frameHeld } from './frame-count.mjs';
 import { NETHER, NOTHING, fullestNear, haulHeld, haulShort, haulStored, haulText, haulTotal } from './haul-facts.mjs';
 import { getSwitch } from './switches.mjs';
 import { endKit } from './end-readiness.mjs';
@@ -485,7 +486,8 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 	// The End needs 12 eyes in its portal frames. What is still missing counts down from the eyes already held or set in a
 	// frame (a thrown eye that broke counts up again), then the powder and rods that make them, and pearls likewise.
 	const frames = remembered(o, 'blocks') ? [] : [...(o.blocks ?? []), ...(o.landmarks ?? [])];
-	const filled = Math.min(EYES, frames.filter(b => b?.blockId === 'minecraft:end_portal_frame' && [true, 'true'].includes(b.state?.eye)).length);
+	const frame = frameHeld(known, environment), inView = frames.some(b => b?.blockId === 'minecraft:end_portal_frame');
+	const filled = Math.max(frame?.set ?? 0, Math.min(EYES, frames.filter(b => b?.blockId === 'minecraft:end_portal_frame' && [true, 'true'].includes(b.state?.eye)).length));
 	const portalOpen = frames.some(b => b?.blockId === 'minecraft:end_portal');
 	const eyesHeld = count(/^minecraft:ender_eye$/), eyesNeeded = portalOpen ? 0 : Math.max(0, EYES - eyesHeld - filled);
 	const powderNeeded = Math.max(0, eyesNeeded - count(/^minecraft:blaze_powder$/));
@@ -494,11 +496,12 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 	const rods = count(/^minecraft:blaze_rod$/), pearls = count(/^minecraft:ender_pearl$/);
 	const rodsMissing = Math.max(0, rodsNeeded - rods), pearlsMissing = Math.max(0, eyesNeeded - pearls);
 	const stored = haulStored(known, NETHER, environment), inNether = dimension === NETHER ? stored : NOTHING;
-	const eyeFacts = `rods ${rods}/${rodsNeeded}, pearls ${pearls}/${eyesNeeded}, eyes ${eyesHeld} held + ${filled} set of ${EYES}${haulTotal(stored) > 0 ? `; a chest in the Nether holds ${haulText(stored)}` : ''}`;
+	const eyeFacts = `rods ${rods}/${rodsNeeded}, pearls ${pearls}/${eyesNeeded}, eyes ${eyesHeld} held + ${filled} set of ${EYES}${frame ? ` at ${frame.x},${frame.y},${frame.z}` : ''}${haulTotal(stored) > 0 ? `; a chest in the Nether holds ${haulText(stored)}` : ''}`;
 	// The Nether gathers to the eye plan (eye-plan.mjs): throws and lost drops cost eyes before the frame.
 	// Eyes already made to fill the frame are enough: the margin is for raw rods and pearls, never a trip back.
 	// plan.haulChest: in the Nether what its chests hold counts as got; the asks below are for the rest.
-	const eyeAim = eyeTarget(environment);
+	// A frame seen with eyes in it needs no margin for throws: only what it still lacks.
+	const eyeAim = frame?.set > 0 ? EYES : eyeTarget(environment);
 	const eyesPlanned = portalOpen || eyesHeld + filled + inNether.eyes >= EYES ? 0 : Math.max(0, eyeAim - eyesHeld - filled - inNether.eyes);
 	const rodsPlanned = Math.ceil(Math.max(0, eyesPlanned - count(/^minecraft:blaze_powder$/) - inNether.powder) / 2);
 	const rodsShort = Math.max(0, rodsPlanned - rods - inNether.rods), pearlsShort = Math.max(0, eyesPlanned - pearls - inNether.pearls);
@@ -663,13 +666,20 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		if (portalOpen) return line(`enter the End portal${first}`, `portal open${lacks}`);
 		// At the frames with eyes in hand, set them first: an observation lists at most 8 blocks of a kind, so the filled
 		// count seen here is a lower bound and must not send the agent back to the Nether while it still holds eyes.
-		if (eyesHeld > 0 && frames.some(b => b?.blockId === 'minecraft:end_portal_frame')) return line(`set the ender_eyes in the empty End portal frames${first}`, `${eyeFacts}${lacks}`);
+		const empty = frame && frame.unseen === 0 && frame.empty.length <= 3 ? ` at ${frame.empty.join(' and ')}` : '';
+		if (eyesHeld > 0 && inView) return line(`set the ender_eyes in the empty End portal frames${empty}${first}`, `${eyeFacts}${lacks}`);
 		// A death since the visit lost the kit: it comes back before the portal return or the rebuild below.
 		const again = rekit();
 		if (again !== null) return again;
+		// The frame is remembered (frame-count.mjs): away from it, back with what it lacks or straight in once it is open.
+		if (frame && !inView) {
+			const place = `the End portal at ${frame.x},${frame.y},${frame.z}`;
+			if (frame.open) return line(`go back to ${place} and enter it${first}`, `it is open: no more eyes needed${lacks}`);
+			if (eyesHeld > 0 && eyesNeeded === 0) return line(`go back to ${place} and set ${EYES - filled} ender_eyes in its empty frames${first}`, `${eyeFacts}${lacks}`);
+		}
 		// Eyes in hand: no trip back to the Nether until they are set. A player follows the eyes to the stronghold and sets every
 		// eye before counting what is still short, since a portal often comes with eyes already set.
-		if (EYES_HOLD() && eyesHeld > 0 && (rodsMissing > 0 || pearlsMissing > 0)) {
+		if (EYES_HOLD() && eyesHeld > 0 && (rodsMissing > 0 || pearlsMissing > 0) && !(frame && frame.unseen === 0)) {
 			// Hungry or hurt with little food: the search stops on low health, so food comes first.
 			if (foodAdviceNeeded(o) && food < 10) return line(`obtain cooked_beef count ${20 - food} before going on (food ${food}/10)`, eyeFacts);
 			// No stone pickaxe left (worn out): the search digs down through stone, so the pickaxe comes first.
@@ -699,7 +709,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		const rebuild = ROUTE.slice(0, ROUTE.findIndex(row => row.id === 'iron_pickaxe') + 1).find(row => !['food_stock', 'trip_wood', 'iron_trip'].includes(row.id) && !done(row));
 		if (rebuild !== undefined) { const [next, why] = rebuild.next(facts); return line(next, `${why}; rebuild after the Nether visit`); }
 		if (foodAdviceNeeded(o) && food < 10) return line(`obtain cooked_beef count ${20 - food} before going on (food ${food}/10)`, eyeFacts);
-		if (frames.some(b => /^minecraft:(?:(?:mossy_|cracked_)?stone_bricks|iron_bars)$/.test(b?.blockId ?? '')))
+		if (!frame && frames.some(b => /^minecraft:(?:(?:mossy_|cracked_)?stone_bricks|iron_bars)$/.test(b?.blockId ?? '')))
 			return line('find block end_portal_frame walks observed passages to the portal room; resume after handling danger or a blocked doorway', eyeFacts);
 		if (rodsMissing > 0 || pearlsMissing > 0) return line(`go back to the Nether for ${[rodsMissing ? `${rodsMissing} blaze_rods` : null, pearlsMissing ? `${pearlsMissing} ender_pearls` : null].filter(Boolean).join(' and ')}`, eyeFacts);
 		// Craft to the eye plan from what is held (the margin pays for throws and lost drops), never fewer than the frame needs.
