@@ -79,7 +79,9 @@ public final class SavedBotsVerification {
 			world.creditDragons();
 			checks += world.checks;
 		}
-		for (int kind = 0; kind < KINDS; kind++) assertTrue(changed[kind] > 0, "order kind " + kind + " came up and changed the save (refused " + refused[kind] + ")");
+		List<String> never = new ArrayList<>();
+		for (int kind = 0; kind < KINDS; kind++) if (changed[kind] == 0) never.add("kind " + kind + " (refused " + refused[kind] + ")");
+		assertEquals(List.of(), never, "every kind of order came up and changed the save");
 		for (AgentLifecycleState state : AgentLifecycleState.values()) {
 			assertTrue(states[state.ordinal()] > 0, "a world was closed with a bot that was " + state);
 		}
@@ -140,13 +142,16 @@ public final class SavedBotsVerification {
 			checks++;
 		}
 
-		/** Any order, but often the one that comes next in a real game: finish the order, then go on with the waiting one. */
+		/** Any order, but often the one that comes next in a real game: think, act, finish, go on with the waiting order. */
 		private int likely(AgentRecord bot) {
-			if (random.nextInt(4) == 0) {
-				if (bot.state() == AgentLifecycleState.COMPLETED && !bot.queuedGoals().isEmpty()) return random.nextInt(3) == 0 ? 22 : 21;
-				if (bot.state().isActive() && !bot.queuedGoals().isEmpty()) return 20;
-			}
-			return random.nextInt(KINDS);
+			if (random.nextInt(4) > 0) return random.nextInt(KINDS);
+			return switch (bot.state()) {
+				case STARTING -> 17;
+				case PLANNING -> 18;
+				case ACTING -> random.nextBoolean() ? 19 : 20;
+				case COMPLETED -> bot.queuedGoals().isEmpty() ? 9 : random.nextInt(3) == 0 ? 22 : 21;
+				default -> random.nextInt(KINDS);
+			};
 		}
 
 		private void create() {
