@@ -334,16 +334,49 @@ test("public chat and other players' nearby speech never wake the agent; they ri
 	}
 });
 
-test('an unanswered takeTask times out with a clear refusal', async () => {
+test('an unanswered takeTask leaves the outcome unknown and a repeat sends no duplicate', async () => {
 	const registry = new AgentRegistry();
-	const planner = scriptedPlanner(registry, [[TAKE]]);
+	const planner = scriptedPlanner(registry, [[TAKE, TAKE]]);
 	const run = await start({ registry, planner, config: NATIVE_CONFIG, taskRequestTimeoutMs: 30 });
 	try {
 		run.bridge.emit('conversation_event', dm('go get a stone pickaxe', 1, 0));
-		await eventually(() => planner.outcomes.length === 1);
-		assert.equal(planner.outcomes[0].result.state, 'REJECTED');
-		assert.equal(planner.outcomes[0].result.reasonCode, 'TASK_REQUEST_TIMEOUT');
+		await eventually(() => planner.outcomes.length === 2);
+		assert.equal(taskRequests(run.bridge).length, 1);
+		const { result } = planner.outcomes[0];
+		assert.equal(result.state, 'PENDING');
+		assert.equal(result.reasonCode, 'TASK_REQUEST_TIMEOUT');
+		assert.match(result.message, /unknown.*do not resubmit.*end this turn/i);
+		assert.doesNotMatch(result.message, /nothing started|try again/i);
+		assert.deepEqual(planner.outcomes[1].result, { ...result, executed: false });
 		assert.equal(registry.get('agent-a').state, DynamicAgentState.IDLE);
+	} finally {
+		await run.coordinator.stop();
+	}
+});
+
+test('after takeTask times out only the server goal start authorizes the late task', async () => {
+	const registry = new AgentRegistry();
+	const goal = 'go get a stone pickaxe';
+	// Deliver the late reply after the tool returns, before a silent turn can trigger a chat nudge.
+	const planner = scriptedPlanner(registry, [[TAKE, () => {
+		assert.equal(planner.outcomes[0].result.reasonCode, 'TASK_REQUEST_TIMEOUT');
+		assert.equal(registry.get('agent-a').goalRevision, 0);
+		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: {
+			operation: 'start', goalRevision: 1, goal, goalSpec: immutableGoalSpec(goal),
+		} });
+		answerTaskRequest(run.bridge, { goalRevision: 1 });
+	}], [WAIT]]);
+	const run = await start({ registry, planner, config: NATIVE_CONFIG, taskRequestTimeoutMs: 30 });
+	try {
+		run.bridge.emit('conversation_event', dm(goal, 1, 0));
+		await eventually(() => registry.get('agent-a').state === DynamicAgentState.STARTING);
+		run.bridge.emit('observation', observation(1, 1));
+		await finishWait(run.bridge);
+		await eventually(() => planner.outcomes.length === 2);
+		assert.equal(planner.requests[1].goalRevision, 1);
+		assert.equal(inputOf(planner.requests[1]).goal, goal);
+		assert.equal(planner.outcomes[1].result.state, 'SUCCEEDED');
+		assert.equal(taskRequests(run.bridge).length, 1);
 	} finally {
 		await run.coordinator.stop();
 	}
@@ -496,5 +529,30 @@ test('an operator greeting followed by a read and reply grants no later confirma
 		bridge.emit('conversation_event', dm('Give the logs to me instead.', 2, 1, OTHER, false));
 		await eventually(() => planner.outcomes.length === 4);
 		assert.equal(planner.outcomes[3].result.reasonCode, 'OPERATOR_REQUEST_REQUIRED');
+	} finally { await run.coordinator.stop(); }
+});
+
+test('two simultaneous attempts to adopt one player message send a single task to Minecraft', async () => {
+	const registry = new AgentRegistry(), planner = new FakePlanner(registry);
+	const replies = [];
+	planner.requestNativeTurn = async request => {
+		if (!replies.length) {
+			const call = callId => request.executeTool({ agentId: request.agentId, goalRevision: request.goalRevision, turnId: 'turn', callId, tool: TAKE });
+			replies.push(...await Promise.all([call('first'), call('again')]));
+		}
+		return { status: 'completed', toolCalls: 2 };
+	};
+	const run = await start({ registry, planner, config: NATIVE_CONFIG, taskRequestTimeoutMs: 1000 });
+	try {
+		run.bridge.emit('conversation_event', dm('go get a stone pickaxe', 1, 0));
+		await eventually(() => taskRequests(run.bridge).length > 0);
+		await settle();
+		for (const request of taskRequests(run.bridge)) run.bridge.emit('task_request_result', {
+			agentId: 'agent-a', payload: { requestId: request.payload.requestId, status: 'accepted', reasonCode: 'TASK_STARTED', message: 'Started.', goalRevision: 1 },
+		});
+		await eventually(() => replies.length === 2);
+		assert.equal(taskRequests(run.bridge).length, 1);
+		assert.deepEqual(replies.map(reply => reply.state), ['SUCCEEDED', 'SUCCEEDED']);
+		assert.equal(replies[1].executed, false);
 	} finally { await run.coordinator.stop(); }
 });

@@ -89,7 +89,6 @@ test('builds an isolated app-server process command with exact model profile', (
 		'-c', 'model="gpt-5.5"',
 		'-c', 'model_reasoning_effort="xhigh"',
 		'-c', 'model_reasoning_summary="detailed"',
-		'-c', 'model_supports_reasoning_summaries=true',
 		'-c', 'service_tier="fast"',
 		'-c', 'features.fast_mode=false',
 		'-c', 'features.ultrafast_mode=false',
