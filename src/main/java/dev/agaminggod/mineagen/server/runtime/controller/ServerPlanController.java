@@ -1452,11 +1452,14 @@ public final class ServerPlanController implements ServerController {
 			if (!node.at().equals(spot)) continue;
 			boolean straight = node.walked() <= 3.0D + 1.5D * Math.sqrt(spot.distSqr(player.blockPosition()));
 			int n = 0;
+			// Walking forgets in seconds what it does not see, a builder knows the wall it laid: up there it goes step by step, each one in sight from the last.
+			boolean blind = spot.getY() > player.blockPosition().getY() && SeenTerrain.remembered(player, spot.getX(), spot.getY() - 1, spot.getZ()) == null;
 			// Down a ledge it goes landing by landing: a walk that heads for the far end runs on over the next edge too.
 			Node after = node;
 			for (Node at = node.from(); at != null && at.from() != null; after = at, at = at.from()) {
 				boolean ledge = at.at().getY() - after.at().getY() >= 2 || at.from().at().getY() - at.at().getY() >= 2;
-				if ((++n % 3 == 0 && !straight || ledge) && !hangs(player, at.at())) legs.addFirst(at.at());
+				boolean rise = blind && at.at().getY() != at.from().at().getY();
+				if ((++n % 3 == 0 && !straight || ledge || rise) && !hangs(player, at.at())) legs.addFirst(at.at());
 			}
 			break;
 		}
