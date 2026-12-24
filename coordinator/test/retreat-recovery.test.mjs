@@ -281,6 +281,21 @@ test('after ten seconds with no pursuer a new attacker starts a new hold', () =>
 	assert.equal(protect().reasonCode, 'RETREAT_RECOVERY');
 });
 
+test('a body that recovered beside its pursuer is protected again when it drops low again', () => {
+	const { protect, sample } = scene();
+	for (let ms = 200; ms <= 9000; ms += 100) sample(ms, 9);
+	sample(9100, 20);
+	assert.equal(protect(), null);
+	sample(9200, 9);
+	assert.equal(protect().reasonCode, 'RETREAT_RECOVERY');
+	// One point gained at the line and lost again is still the same chase.
+	const edge = scene();
+	for (let ms = 200; ms <= 9000; ms += 100) edge.sample(ms, 13);
+	edge.sample(9100, 14);
+	edge.sample(9200, 13);
+	assert.equal(edge.protect(), null);
+});
+
 test('a body that cannot heal keeps the low retreat line of the fight it is in', () => {
 	const { book, sample, rule } = scene();
 	const starved = (ms, health) => sample(ms, health, undefined, { player: { health, threats: [zombie], foodLevel: 10, armor: 12, x: 0, y: 70, z: 0, yaw: 0 } });
