@@ -3,8 +3,8 @@
 import { compileBuildPlan } from '../../../coordinator/src/build-plan.mjs';
 
 const SYMBOLS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
-/** Two slabs of 48 x 14 x 48 (a clone holds 32,768 blocks) round the start, copied this far east. */
-const HALF = 24, SLAB = 14, SLABS = 2, BELOW = 8, AWAY = 512;
+/** Four squares of 48 x 48, each in slabs 14 high (a clone holds 32,768 blocks), round the start, copied this far east. */
+const HALF = 48, SLAB = 14, SLABS = 2, BELOW = 8, AWAY = 512;
 const passed = reply => /passed/i.test(String(reply));
 const all = async (list, work, width = 24) => {
 	const out = [];
@@ -15,21 +15,20 @@ const all = async (list, work, width = 24) => {
 /** The ground before the play: null when it could not be copied (then nothing is said about what was broken round it). */
 export async function copyGround(command, [x, y, z]) {
 	const low = [x - HALF, y - BELOW, z - HALF];
-	await command(`forceload add ${low[0]} ${low[2]} ${low[0] + 47} ${low[2] + 47}`);
-	await command(`forceload add ${low[0] + AWAY} ${low[2]} ${low[0] + AWAY + 47} ${low[2] + 47}`);
-	for (let i = 0; i < 200; i++) {
-		const loaded = await all([0, 16, 32, 47].flatMap(dx => [0, 16, 32, 47].flatMap(dz => [0, AWAY].map(far => [low[0] + far + dx, low[2] + dz]))),
-			([cx, cz]) => command(`execute if loaded ${cx} ${y} ${cz}`));
+	for (const far of [0, AWAY]) await command(`forceload add ${low[0] + far} ${low[2]} ${low[0] + far + 95} ${low[2] + 95}`);
+	const steps = [0, 16, 32, 48, 64, 80, 95];
+	for (let i = 0; i < 300; i++) {
+		const loaded = await all(steps.flatMap(dx => steps.flatMap(dz => [0, AWAY].map(far => [low[0] + far + dx, low[2] + dz]))), ([cx, cz]) => command(`execute if loaded ${cx} ${y} ${cz}`));
 		if (loaded.every(passed)) break;
-		if (i === 199) return null;
+		if (i === 299) return null;
 		await new Promise(done => setTimeout(done, 100));
 	}
-	for (let i = 0; i < SLABS; i++) {
-		const a = low[1] + i * SLAB;
-		const reply = await command(`clone ${low[0]} ${a} ${low[2]} ${low[0] + 47} ${a + SLAB - 1} ${low[2] + 47} ${low[0] + AWAY} ${a} ${low[2]}`);
+	for (const dx of [0, 48]) for (const dz of [0, 48]) for (let i = 0; i < SLABS; i++) {
+		const a = [low[0] + dx, low[1] + i * SLAB, low[2] + dz];
+		const reply = await command(`clone ${a.join(' ')} ${a[0] + 47} ${a[1] + SLAB - 1} ${a[2] + 47} ${a[0] + AWAY} ${a[1]} ${a[2]}`);
 		if (!/cloned/i.test(String(reply)) && !/no blocks/i.test(String(reply))) return null;
 	}
-	return { low, high: [low[0] + 47, low[1] + SLABS * SLAB - 1, low[2] + 47] };
+	return { low, high: [low[0] + 95, low[1] + SLABS * SLAB - 1, low[2] + 95] };
 }
 
 /** The drawing's cells in the world: what each should be, or null for open. */

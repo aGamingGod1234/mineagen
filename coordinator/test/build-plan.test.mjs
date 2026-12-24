@@ -12,7 +12,7 @@ const example = () => JSON.parse(/```json executor-call\n([\s\S]*?)\n```/.exec(B
 test('the topic\'s own house compiles to a floor, walls, a door you walk in by, and a closed roof', () => {
 	const plan = compileBuildPlan(example());
 	assert.equal(at(plan, 3, 0, 3), 'cobblestone');
-	assert.equal(at(plan, 0, 2, 0), 'oak_log');
+	assert.equal(at(plan, 0, 2, 0), 'oak_log[axis=y]');
 	assert.equal(at(plan, 3, 1, 5), 'oak_door[facing=north]');
 	assert.equal(at(plan, 3, 2, 5), 'air');
 	assert.equal(at(plan, 2, 1, 2), 'air');
@@ -108,4 +108,9 @@ console.log(JSON.stringify({ named: JSON.stringify(MINECRAFT_DYNAMIC_TOOLS).incl
 	assert.match(text, /"x":100,"y":63,"z":-20/);
 	assert.match(text, /"offset":\[-1,-1\]/);
 	assert.match(run(true, code({ ...example(), size: 4 })).call.refused, /size/);
+});
+
+test('a plain log stands upright on what is drawn below it, and lies as named', () => {
+	const plan = compileBuildPlan({ parts: [{ cells: [[0, 1, 0], [0, 2, 0], [3, 5, 0]], block: 'oak_log' }, { cells: [[1, 2, 0]], block: 'oak_log[axis=x]' }, { cells: [[4, 1, 0]], block: 'mushroom_stem' }] });
+	assert.deepEqual([[0, 1, 0], [0, 2, 0], [3, 5, 0], [1, 2, 0], [4, 1, 0]].map((cell) => at(plan, ...cell)), ['oak_log[axis=y]', 'oak_log[axis=y]', 'oak_log', 'oak_log[axis=x]', 'mushroom_stem']);
 });

@@ -47,6 +47,8 @@ public final class ServerPlanController implements ServerController {
 	/** How far from the body the plan's nearest side may lie; farther, the order says to walk there first. */
 	static final int MAX_START_DISTANCE = 24;
 	private static final int SITE_RADIUS = 10;
+	/** Without a place in sight it walks to look from others: so many, no nearer to each other, no farther from the first. */
+	private static final int MAX_SCOUTS = 6, SCOUT_APART = 7, SCOUT_RADIUS = 28;
 	/** Ground this uneven under the plan, on average in blocks a column, is no site to choose unasked. */
 	private static final double MAX_SITE_COST = 1.5D;
 	private static final int WALKABLE_NODES = 2_500, NODES_A_TICK = 80, SIGHT_CHECKS_A_TICK = 24, COLUMNS_A_TICK = 120;
@@ -78,7 +80,7 @@ public final class ServerPlanController implements ServerController {
 		ServerBuildController.Environment building();
 	}
 
-	private enum Phase { SURVEY, SITE, CHECK, WORK, SEARCH, DESCEND }
+	private enum Phase { SURVEY, SITE, SCOUT, CHECK, WORK, SEARCH, DESCEND }
 
 	/** A plan cell in the world. */
 	private static final class Work {
@@ -167,6 +169,9 @@ public final class ServerPlanController implements ServerController {
 
 	private Search search;
 	private Site site;
+	private String noSite = "";
+	/** Where it stood to look for a place, the first one first. */
+	private final List<BlockPos> scouted = new ArrayList<>();
 	/** The pillar the body stands on: its foot, or null. */
 	private BlockPos pillarFoot;
 	private int pillarTop;
@@ -247,6 +252,7 @@ public final class ServerPlanController implements ServerController {
 		return switch (phase) {
 			case SURVEY -> survey(player);
 			case SITE -> siteTick(player);
+			case SCOUT -> scoutTick(player, now);
 			case CHECK -> check(player);
 			case WORK -> work(player, now);
 			case SEARCH -> searchTick(player, now);
@@ -373,11 +379,45 @@ public final class ServerPlanController implements ServerController {
 			if (cost < bestCost) { bestCost = cost; best = new BlockPos(westX - plan.low.getX(), ground, northZ - plan.low.getZ()); }
 		}
 		site = null;
-		if (best == null) return fail(player, "BUILD_NO_SITE", String.format(Locale.ROOT,
-				"No level open ground of %d by %d blocks within %d blocks: of the places tried %d stood on water, lava or something built, %d were too uneven, %d were not in sight."
-						+ " Walk to open ground, or give at to build here anyway. Nothing was touched", sizeX, sizeZ, SITE_RADIUS, taken, uneven, unseen));
+		if (best == null) {
+			scouted.add(feet.immutable());
+			noSite = String.format(Locale.ROOT, "No level open ground of %d by %d blocks within %d blocks, looked at from %d spots: from the last, of the places tried %d stood on water, lava or something built, %d were too uneven, %d were not in sight."
+					+ " Travel to open ground, or give at to build here anyway. Nothing was touched", sizeX, sizeZ, SITE_RADIUS, scouted.size(), taken, uneven, unseen);
+			LOGGER.info("[plan] {} finds no place from {}: {} taken, {} uneven, {} unseen", name(player), xyz(feet), taken, uneven, unseen);
+			if (scouted.size() > MAX_SCOUTS) return fail(player, "BUILD_NO_SITE", noSite);
+			search = null;
+			phase = Phase.SCOUT;
+			return running();
+		}
 		origin = best;
 		phase = Phase.CHECK;
+		return running();
+	}
+
+	/** Walks to a spot away from those it has looked from, under open sky rather than leaves, and looks round there. */
+	private TickResult scoutTick(ServerPlayer player, long now) {
+		if (search == null) {
+			search = new Search();
+			search.active = List.of();
+			search.open.add(new Node(player.blockPosition().immutable(), 0.0D, null));
+			search.seen.add(player.blockPosition().immutable());
+		}
+		if (!spread(player, search, System.nanoTime() + SEARCH_NANOS_A_TICK)) return running();
+		BlockPos best = null;
+		double bestWorth = Double.NEGATIVE_INFINITY;
+		for (Node node : search.spots) {
+			if (unreachable.contains(node.at()) || hangs(player, node.at()) || Math.sqrt(node.at().distSqr(scouted.getFirst())) > SCOUT_RADIUS) continue;
+			double apart = Double.MAX_VALUE;
+			for (BlockPos at : scouted) apart = Math.min(apart, Math.sqrt(node.at().distSqr(at)));
+			if (apart < SCOUT_APART) continue;
+			double worth = Math.min(apart, 2.0D * SCOUT_APART) - 0.25D * node.walked();
+			for (int up = 2; up <= 6; up++) { BlockState over = known(player, node.at().above(up)); if (over != null && over.is(BlockTags.LEAVES)) { worth -= 4.0D; break; } }
+			if (worth > bestWorth) { bestWorth = worth; best = node.at(); }
+		}
+		if (best == null) return fail(player, "BUILD_NO_SITE", noSite);
+		LOGGER.info("[plan] {} walks from {} to {} to look for a place", name(player), xyz(player.blockPosition()), xyz(best));
+		walkTo(player, best, now);
+		phase = Phase.SURVEY;
 		return running();
 	}
 
@@ -585,7 +625,7 @@ public final class ServerPlanController implements ServerController {
 			BlockPos spot = null;
 			boolean held = false;
 			for (Direction side : Direction.values()) {
-				if (top != null && side.getAxis().isVertical() && top != (side == Direction.UP)) continue;
+				if (!work.kind.from(side) || top != null && side.getAxis().isVertical() && top != (side == Direction.UP)) continue;
 				BlockPos beside = work.at.relative(side);
 				if (holds(player, beside, null)) { held = true; break; }
 				BlockState state = known(player, beside);
@@ -705,6 +745,7 @@ public final class ServerPlanController implements ServerController {
 		// The hand places only into a cell the eye looks into, not one it sees a sliver of.
 		if (work.kind != null && !ObservationVisibility.wouldSee(player, eye, cell)) return false;
 		for (Direction side : Direction.values()) {
+			if (work.kind != null && !work.kind.from(side)) continue;
 			BlockPos support = cell.relative(side);
 			if (top != null) {
 				// The clicked half of a side decides the half that stands; a floor gives the lower one, a ceiling the upper.
@@ -895,6 +936,25 @@ public final class ServerPlanController implements ServerController {
 		final Map<BlockPos, Double> roofs = new HashMap<>();
 	}
 
+	/** Finds the spots it can walk to from the seen ground, a few a tick; true once it has them all. */
+	private boolean spread(ServerPlayer player, Search s, long until) {
+		for (int i = 0; i < NODES_A_TICK && !s.open.isEmpty() && System.nanoTime() < until; i++) {
+			Node node = s.open.poll();
+			if (!hangs(player, node.at()) && (node.walked() == 0.0D || standable(player, node.at()))) s.spots.add(node);
+			if (s.spots.size() >= WALKABLE_NODES) { s.open.clear(); break; }
+			for (Direction way : Direction.Plane.HORIZONTAL) {
+				BlockPos to = step(player, node.at(), way);
+				if (to != null && to.getY() >= s.lowest && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 1.0D + 0.5D * Math.abs(to.getY() - node.at().getY()), node));
+			}
+			// Up and down a ladder.
+			for (BlockPos to : List.of(node.at().above(), node.at().below())) {
+				if (!climbable(player, node.at()) && !climbable(player, to) || !open(player, to) || !open(player, to.above())) continue;
+				if (to.getY() >= s.lowest && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 2.0D, node));
+			}
+		}
+		return s.open.isEmpty();
+	}
+
 	private TickResult searchTick(ServerPlayer player, long now) {
 		long until = System.nanoTime() + SEARCH_NANOS_A_TICK;
 		if (search == null) {
@@ -910,21 +970,7 @@ public final class ServerPlanController implements ServerController {
 			if (pillarFoot != null) search.lowest = feet.getY() - 1;
 		}
 		Search s = search;
-		for (int i = 0; i < NODES_A_TICK && !s.open.isEmpty() && System.nanoTime() < until; i++) {
-			Node node = s.open.poll();
-			if (!hangs(player, node.at()) && (node.walked() == 0.0D || standable(player, node.at()))) s.spots.add(node);
-			if (s.spots.size() >= WALKABLE_NODES) { s.open.clear(); break; }
-			for (Direction way : Direction.Plane.HORIZONTAL) {
-				BlockPos to = step(player, node.at(), way);
-				if (to != null && to.getY() >= s.lowest && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 1.0D + 0.5D * Math.abs(to.getY() - node.at().getY()), node));
-			}
-			// Up and down a ladder.
-			for (BlockPos to : List.of(node.at().above(), node.at().below())) {
-				if (!climbable(player, node.at()) && !climbable(player, to) || !open(player, to) || !open(player, to.above())) continue;
-				if (to.getY() >= s.lowest && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 2.0D, node));
-			}
-		}
-		if (!s.open.isEmpty()) return running();
+		if (!spread(player, s, until)) return running();
 		if (s.active.isEmpty()) {
 			if (climbDown(player, s, now)) return running();
 			List.copyOf(towers).forEach(this::takeAway);
@@ -1028,7 +1074,7 @@ public final class ServerPlanController implements ServerController {
 		for (Work work : s.active) {
 			if (Vec3.atCenterOf(work.at).distanceToSqr(eye) > (reach + 0.4D) * (reach + 0.4D)) continue;
 			if (work.at.equals(spot) || work.at.equals(spot.above()) || work.at.equals(spot.below())) continue;
-			if (!digs(player, work) && work.kind != null && (!turnsAsDrawn(eye, work) || !turnedTo(player, eye, work.at, reach, s.holds))) continue;
+			if (!digs(player, work) && work.kind != null && (!turnsAsDrawn(eye, work) || !turnedTo(player, eye, work, reach, s.holds))) continue;
 			near.add(work);
 			if (near.size() >= 40) break;
 		}
@@ -1047,8 +1093,10 @@ public final class ServerPlanController implements ServerController {
 	}
 
 	/** Geometry only: the eye lies outside a face that borders the cell, in reach of it. */
-	private boolean turnedTo(ServerPlayer player, Vec3 eye, BlockPos cell, double reach, Map<BlockPos, Boolean> cache) {
+	private boolean turnedTo(ServerPlayer player, Vec3 eye, Work work, double reach, Map<BlockPos, Boolean> cache) {
+		BlockPos cell = work.at;
 		for (Direction side : Direction.values()) {
+			if (!work.kind.from(side)) continue;
 			double x = cell.getX() + 0.5D + side.getStepX() * 0.5D, y = cell.getY() + 0.5D + side.getStepY() * 0.5D, z = cell.getZ() + 0.5D + side.getStepZ() * 0.5D;
 			double outside = (x - eye.x) * side.getStepX() + (y - eye.y) * side.getStepY() + (z - eye.z) * side.getStepZ();
 			if (outside > 0.05D && eye.distanceToSqr(x, y, z) <= reach * reach && holds(player, cell.relative(side), cache)) return true;
@@ -1100,7 +1148,7 @@ public final class ServerPlanController implements ServerController {
 
 	/** Whether the block below and beyond the edge of {@code spot} goes in from there, turned as drawn. */
 	private boolean leans(ServerPlayer player, BlockPos spot, Direction way, Work work, Search s) {
-		return work.kind.look() != way && holds(player, spot.below(), s.holds) && open(player, spot.relative(way)) && open(player, spot.relative(way).above());
+		return work.kind.look() != way && work.kind.from(way) && holds(player, spot.below(), s.holds) && open(player, spot.relative(way)) && open(player, spot.relative(way).above());
 	}
 
 	/** What grew over or round the cells that found no spot hides them: the earth on top of one is dug, leaves are cut. */
@@ -1216,7 +1264,7 @@ public final class ServerPlanController implements ServerController {
 		phase = Phase.WORK;
 		walkTo = spot;
 		barren++;
-		LOGGER.info("[plan] {} walks from {} to {}: {} cells left, {} set aside, {} of {} stand", name(player), xyz(player.blockPosition()), xyz(spot), left.size(), failed.size(), standing, total);
+		if (origin != null) LOGGER.info("[plan] {} walks from {} to {}: {} cells left, {} set aside, {} of {} stand", name(player), xyz(player.blockPosition()), xyz(spot), left.size(), failed.size(), standing, total);
 		nextLeg(now);
 		return running();
 	}
@@ -1407,6 +1455,7 @@ public final class ServerPlanController implements ServerController {
 	}
 
 	private boolean inBounds(ServerPlayer player, BlockPos at) {
+		if (origin == null) return Math.max(Math.abs(at.getX() - player.getBlockX()), Math.abs(at.getZ() - player.getBlockZ())) <= 2 * SCOUT_APART + 4;
 		BlockPos low = origin.offset(plan.low), high = origin.offset(plan.high), feet = player.blockPosition();
 		return at.getX() >= Math.min(low.getX(), feet.getX()) - 6 && at.getX() <= Math.max(high.getX(), feet.getX()) + 6
 				&& at.getZ() >= Math.min(low.getZ(), feet.getZ()) - 6 && at.getZ() <= Math.max(high.getZ(), feet.getZ()) + 6;

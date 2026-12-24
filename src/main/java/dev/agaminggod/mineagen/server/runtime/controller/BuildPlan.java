@@ -44,6 +44,12 @@ public final class BuildPlan {
 
 		/** Which half of the cell it takes, for stairs, slabs and trapdoors; null when it has none. */
 		Boolean top() { return half(desired); }
+
+		/** The way it lies, for logs, pillars and chains: only a face along it gives that; null when any will do. */
+		Direction.Axis axis() { return desired.properties().containsKey("axis") ? Direction.Axis.byName(desired.properties().get("axis")) : null; }
+
+		/** Whether a click on what lies to {@code side} can give it as drawn. */
+		boolean from(Direction side) { return axis() == null || side.getAxis() == axis(); }
 	}
 
 	/** True for the upper half, false for the lower, null when the drawn state names neither. */

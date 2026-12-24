@@ -643,6 +643,11 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			// A recover key "CODE:phrase" answers that code only when the message holds the phrase, before the plain "CODE".
 			const recoverKey = Object.keys(call.recover ?? {}).find((key) => key.startsWith(`${entry.reasonCode}:`) && entry.message.includes(key.slice(entry.reasonCode.length + 1))) ?? entry.reasonCode;
 			const fix = call.recover?.[recoverKey];
+			// again {code: times}: the same order given again as it is, for an answer that says the same order goes on.
+			if ((call.again?.[entry.reasonCode] ?? 0) > (row.again?.[callIndex] ?? 0) && left() > 60_000) {
+				row.again = { ...row.again, [callIndex]: (row.again?.[callIndex] ?? 0) + 1 };
+				continue;
+			}
 			if (fix && !recovered.has(`${callIndex}:${recoverKey}`)) {
 				recovered.set(`${callIndex}:${recoverKey}`, true);
 				queue.splice(next, 0, ...fix.map((one) => ({ call: one, index: `${callIndex}r` })));

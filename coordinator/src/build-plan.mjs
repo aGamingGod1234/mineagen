@@ -12,6 +12,8 @@ const SYMBOLS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
 /** In a wire row: air to clear, and a cell the plan says nothing about. */
 const AIR = '.', LEAVE = ' ';
 const SHAPES = Object.freeze(['box', 'walls', 'shell', 'cells', 'clear', 'roof', 'layers']);
+/** Blocks whose ends look different from their sides: the face clicked decides which way they lie. */
+const TURNED = /^minecraft:(?!mushroom_)(?:\w+_(?:log|stem)|(?:polished_)?basalt|quartz_pillar|purpur_pillar|hay_block|bone_block|(?:stripped_)?bamboo_block)$/;
 const STEP = Object.freeze({ north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] });
 
 export class BuildPlanError extends Error {}
@@ -67,6 +69,12 @@ export function compileBuildPlan({ parts, layers, key }) {
 			if (!step) bad(`the bed at ${x},${y},${z} needs a facing, such as "red_bed[facing=north]": its head lies that way`);
 			put(x + step[0], y, z + step[2], null);
 		}
+	}
+	// A log or pillar named without a way it lies stands upright on what is drawn below it or on the ground, as anyone means it.
+	for (const cell of cells.values()) {
+		if (cell.block === null || cell.block.properties.has('axis') || !TURNED.test(cell.block.id)) continue;
+		if (cell.y > 1 && !cells.get(`${cell.x},${cell.y - 1},${cell.z}`)?.block) continue;
+		cell.block = planBlock(`${cell.block.id}[${[...cell.block.properties, ['axis', 'y']].map((entry) => entry.join('=')).join(',')}]`, 'a post');
 	}
 	const blocks = [...cells.values()].filter((cell) => cell.block !== null);
 	if (blocks.length === 0) bad('the plan has no block to place');
@@ -204,7 +212,7 @@ A whole building in one order: do_step build {structure:"plan", at?, parts, part
 
 \`parts\`: shapes laid one after another, later ones over earlier ones. Cells are the plan's own whole numbers: x east, y up, z south, from 0,0,0. y 0 is the ground row: a floor there is set into the ground, so a door at y 1 is walked straight into. Shapes, each [x1,y1,z1,x2,y2,z2] with a \`block\`: \`box\` (solid: a floor, a path, a wall), \`walls\` (the four sides), \`shell\` (all six sides). \`cells\` [[x,y,z],...] for single blocks. \`clear\` [..] takes away what stands there (an archway, a cellar). \`roof\` [x1,y,z1,x2,z2] over those walls: \`block\` a kind of stairs, \`fill\` closes the gable ends, \`overhang\` 0 to 2; its ridge runs along the longer side. Or draw it, in place of \`parts\` or as one of them: {"layers":[["###","#.#"],...],"key":{"#":"cobblestone"}}, the first layer is y 0, rows north to south, one character a cell, "." clears, a space leaves it.
 
-\`block\`: an item you can place, with a state where it matters: "oak_door[facing=south]" (set the lower half only; facing is the way you look when walking in), "red_bed[facing=north]" (the foot; the head lies that way), "oak_stairs[facing=east]", "oak_slab[type=top]" (stairs rise toward their facing; chests, furnaces and ladders face you when you use them). Torches: just "torch", the body puts it on the wall or floor beside it.
+\`block\`: an item you can place, with a state where it matters: "oak_door[facing=south]" (set the lower half only; facing is the way you look when walking in), "red_bed[facing=north]" (the foot; the head lies that way), "oak_stairs[facing=east]", "oak_slab[type=top]" (stairs rise toward their facing; chests, furnaces and ladders face you when you use them), "oak_log[axis=x]" for a beam lying east-west (axis=z north-south; a plain log on something stands upright). Torches: just "torch", the body puts it on the wall or floor beside it.
 
 \`at\` {x,y,z}: where the plan's 0,0,0 goes, y the ground block's own height. Left out, the body picks the flattest seen ground near you. One order: at most ${MAX_PLAN_SIDE} long each way, ${MAX_PLAN_CELLS} blocks.
 
