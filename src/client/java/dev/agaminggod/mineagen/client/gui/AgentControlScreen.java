@@ -1916,7 +1916,7 @@ public final class AgentControlScreen extends Screen {
 		boolean local = AgentControlClient.canSaveProviderApiKey();
 		boolean sent = local && AgentControlClient.setProviderApiKey(id, value);
 		clearKeyDraft();
-		setFeedback(sent ? "Saved. Checking that it works..."
+		setFeedback(sent ? value.isBlank() ? "Removing the key..." : "Saved. Checking that it works..."
 				: local ? "The key wasn't changed. Try again." : AgentControlClient.LOCAL_KEY_ONLY_REASON, !sent);
 		rebuildWidgets();
 	}
@@ -2002,7 +2002,7 @@ public final class AgentControlScreen extends Screen {
 		y += LABEL_HEIGHT + 2;
 		if (AgentControlCatalog.providerRows().isEmpty()) {
 			y += 4;
-			for (String line : wrap(NO_AI, width)) {
+			for (String line : wrap(aiAway() ? cannotThink(snapshot, "Codex and Claude Code show up here in a moment.") : NO_AI, width)) {
 				ConsoleText.text(graphics, font, line, x, y, MUTED);
 				y += 11;
 			}
@@ -2050,7 +2050,7 @@ public final class AgentControlScreen extends Screen {
 		// The editor sits 6 px inside its drawn surface (renderInputSurfaces).
 		int promptY = bodyTop() + 6;
 		// Without its AI, a line under the box says why the buttons are off.
-		int promptHeight = Math.max(40, layout.contentBottom() - promptY - ROW_HEIGHT - 6 - FORM_GAP - (canUseAutomation() ? 0 : 12));
+		int promptHeight = Math.max(40, layout.contentBottom() - promptY - ROW_HEIGHT - 6 - FORM_GAP - (aiAway() ? 12 : 0));
 		promptInput = multiLineInput(x + 6, promptY, width - 12, promptHeight, "Agent task",
 				"Say what you want, like: Build a safe shelter before night");
 		addRenderableWidget(promptInput);
@@ -2059,6 +2059,7 @@ public final class AgentControlScreen extends Screen {
 		for (int index = 0; index < 3; index++) {
 			String operation = List.of("start", "queue", "steer").get(index);
 			String label = List.of("Do it now", "Add to its list", "Change what it's doing").get(index);
+			if (index == 2 && ConsoleButton.fittedWidth(font, label, true) > buttonWidth) label = "Change its task";
 			ConsoleButton action = index == 0
 					? primaryButton(label,
 							x + index * (buttonWidth + GAP), actionY, buttonWidth, ROW_HEIGHT,
@@ -2395,7 +2396,7 @@ public final class AgentControlScreen extends Screen {
 		int y = emptyCreateTop;
 		// With the coordinator down nothing can scan, so its own reason is the answer,
 		// not "no tool found", which sends a player with working tools to the wrong place.
-		if (snapshot != null && status().danger() && !snapshot.automationAvailable() && bannerHolds(bannerLines())) return;
+		if (snapshot != null && status().danger() && !snapshot.automationAvailable() && bannerHoldsAll()) return;
 		String message = snapshot != null && !snapshot.automationAvailable() ? cannotThink(snapshot, "Codex and Claude Code show up here in a moment.")
 				: AgentControlCatalog.providerRows().isEmpty()
 				? NO_AI
@@ -2408,10 +2409,11 @@ public final class AgentControlScreen extends Screen {
 		AgentControlAgent agent = selectedAgent();
 		if (agent == null) return;
 		AgentControlLayout layout = layout();
-		if (!canUseAutomation()) {
+		if (aiAway()) {
 			boolean waking = snapshot == null || snapshot.automationStarting();
 			String text = waking ? WAKING + " You can give them a task in a moment." : CANNOT_THINK;
-			graphics.text(font, ConsoleText.component(fit(text, layout.contentWidth())), contentLeft(),
+			if (ConsoleText.width(font, text) > layout.contentWidth()) text = WAKING;
+			graphics.text(font, ConsoleText.component(text), contentLeft(),
 					layout.contentBottom() - ROW_HEIGHT - 14, waking ? MUTED : ERROR, true);
 		}
 	}
@@ -2435,9 +2437,10 @@ public final class AgentControlScreen extends Screen {
 		ConsoleDraw.surface(graphics, left, top, width, 60, ConsoleTheme.DANGER_SURFACE);
 		PixelMark.BIN.drawIn(graphics, left + 14, top + 12, 12, ERROR);
 		graphics.text(font, ConsoleText.component("Remove " + fit(agent.displayName(), width - 60)), left + 34, top + 14, TEXT, true);
-		graphics.text(font, ConsoleText.component("It leaves your world for good, and its saved progress goes too."), left + 34, top + 30, MUTED, true);
-		graphics.text(font, ConsoleText.component("Press Keep agent if you've changed your mind."), left + 34, top + 42,
-				MUTED, true);
+		// On the smallest screens the first sentence takes both lines.
+		List<String> lines = new ArrayList<>(wrap("It leaves your world for good, and its saved progress goes too.", width - 34 - 8));
+		lines.add("Press Keep agent if you've changed your mind.");
+		for (int index = 0; index < 2; index++) ConsoleText.text(graphics, font, lines.get(index), left + 34, top + 30 + index * 12, MUTED);
 	}
 
 	private void renderInputSurfaces(GuiGraphicsExtractor graphics) {
@@ -2486,10 +2489,20 @@ public final class AgentControlScreen extends Screen {
 	static String cannotThink(AgentControlSnapshot snapshot, String whenWaking) {
 		if (snapshot == null || snapshot.automationStarting()) return WAKING + " " + whenWaking;
 		if (!snapshot.canControl()) return LOOK_ONLY;
-		// The server's reason stays when it names one, such as Node.js missing.
-		String reason = snapshot.automationStatus().replaceFirst("^Automation is offline[.:] *", "");
-		return CANNOT_THINK + " " + (reason.isBlank() || reason.startsWith("Restart Minecraft after")
-				? "Restart Minecraft to wake them up; if that doesn't help, the reason is in logs/mineagen-coordinator-error.log." : reason);
+		return CANNOT_THINK + " " + plainReason(snapshot.automationStatus().replaceFirst("^Automation is offline[.:] *", ""));
+	}
+
+	private static final String LOG = "the reason is in logs/mineagen-coordinator-error.log.";
+	private static final java.util.regex.Pattern STOPPED_OFTEN = java.util.regex.Pattern.compile("^Coordinator stopped repeatedly; retrying every (\\d+ minutes)\\..*");
+
+	/** The server's reason in a player's words. One that names what is missing, such as Node.js, stays as it is. */
+	private static String plainReason(String reason) {
+		var often = STOPPED_OFTEN.matcher(reason);
+		if (often.matches()) return "They stopped several times in a row, so they try again every " + often.group(1) + "; " + LOG;
+		if (reason.startsWith("Minecraft is set not to start the coordinator")) return "This Minecraft is set not to start them on its own.";
+		// The bridge could not open, which leaves nothing in the log.
+		if (reason.startsWith("Restart Minecraft after checking the bridge")) return "Restart Minecraft to wake them up.";
+		return reason.isBlank() || reason.startsWith("Restart Minecraft after") ? "Restart Minecraft to wake them up; if that doesn't help, " + LOG : reason;
 	}
 
 	/** Only a server-confirmed line is a success; a line the screen wrote itself is pending. */
@@ -2599,6 +2612,13 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	/** While a focused text box defers the rebuild, the header shows the text shortened instead. */
+	/** False too when a small screen cut the text short. */
+	private boolean bannerHoldsAll() {
+		List<String> lines = bannerLines();
+		return bannerHolds(lines) && lines.equals(AgentControlResult.wrap(status().text(), bannerTextWidth(AgentControlLayout.calculate(width, height)),
+				value -> ConsoleText.width(font, value)));
+	}
+
 	private boolean bannerHolds(List<String> lines) {
 		return !lines.isEmpty() && builtBannerInset >= bannerInset(lines.size());
 	}
@@ -2943,6 +2963,11 @@ public final class AgentControlScreen extends Screen {
 
 	private boolean serverCanControl() {
 		return snapshot != null && snapshot.canControl();
+	}
+
+	/** The AI side is starting or down. An order on its way, or only being allowed to look, is not that. */
+	private boolean aiAway() {
+		return snapshot == null || !snapshot.automationAvailable();
 	}
 
 	private boolean canUseAutomation() {

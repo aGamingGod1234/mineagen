@@ -57,7 +57,14 @@ public final class AgentControlSubmissionVerification {
 				"a failure without a known reason says what to do");
 		assertTrue(automationStatus("Automation is offline: Node.js 22+ not found. Put it in the runtime folder.").text()
 				.equals("Your agents can't think right now. Node.js 22+ not found. Put it in the runtime folder."), "a known reason stays");
-		return 12;
+		assertTrue(automationStatus("Automation is offline. Coordinator stopped repeatedly; retrying every 10 minutes. Check the coordinator error log and runtime/config, or restart Minecraft.").text()
+				.equals("Your agents can't think right now. They stopped several times in a row, so they try again every 10 minutes; the reason is in logs/mineagen-coordinator-error.log."),
+				"a crash that repeats is told in plain words");
+		assertTrue(automationStatus("Automation is offline. Restart Minecraft after checking the bridge setup.").text()
+				.equals("Your agents can't think right now. Restart Minecraft to wake them up."), "no log is named when nothing was logged");
+		assertTrue(automationStatus("Automation is offline. Minecraft is set not to start the coordinator, and none is connected.").text()
+				.equals("Your agents can't think right now. This Minecraft is set not to start them on its own."), "a player's setting is named plainly");
+		return 15;
 	}
 
 	private static AgentControlScreen.Status automationStatus(String status) {
