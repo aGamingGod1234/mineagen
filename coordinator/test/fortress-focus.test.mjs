@@ -195,6 +195,18 @@ test('a blaze cage seen replaced by another block stays forgotten after looking 
 	assert.match(v.skillLine(player), /minecraft:blaze .*spawner/);
 });
 
+test('a blaze cage the bot breaks itself is no place to wait for blazes, and breaking another block changes nothing', async () => {
+	for (const [x, waits] of [[cage.x, false], [cage.x + 1, true]]) {
+		const v = await approach({ blocks: [blaze] });
+		await v.observe(player, sample(2_000, { blocks: [] }));
+		await v.actionReceipt(player, { actionId: 'break-1', actionType: 'break_block', goalRevision: player.goalRevision, state: 'SUCCEEDED',
+			reasonCode: 'BLOCK_BROKEN', arguments: { x, y: cage.y, z: cage.z }, observedAtEpochMs: 2_500 });
+		await v.observe(player, sample(3_000, { blocks: [] }));
+		assert.equal(/minecraft:blaze .*spawner/.test(v.skillLine(player) ?? ''), waits, `x ${x}`);
+		assert.equal(/hold the spawner/.test(v.continuity(player)?.route ?? ''), waits, `x ${x}`);
+	}
+});
+
 test('a broken cage stays broken through a save, and still counts as seen', () => {
 	const known = emptyKnown();
 	const nether = (blocks) => sample(1_000, { blocks });
