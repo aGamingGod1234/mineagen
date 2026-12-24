@@ -2578,13 +2578,14 @@ test('kit.toolWood: an order in the open with little wood cuts the tree beside i
 	}
 });
 
-test('kit.toolWood: a stop at the trees brings twelve logs, eight without it, and is one stop', async () => {
-	for (const [value, logs] of [['off', 8], ['on', 12]]) {
-		const body = simulatedBody();
+test('kit.toolWood: a trip for logs brings eight, and by day four more; off or at dusk eight', async () => {
+	for (const [value, dayTime, logs] of [['off', 3_000, 8], ['on', 3_000, 12], ['on', 11_900, 8]]) {
+		const body = simulatedBody(), observe = body.observe;
+		body.observe = async () => ({ ...await observe(), world: { dimension: 'minecraft:overworld', dayTime } });
 		process.env.MINEAGEN_KIT_TOOL_WOOD = value;
 		try { assert.equal((await runObtain({ item: 'oak_log', count: 4 }, body, { now: ticking() })).state, 'SUCCEEDED'); }
 		finally { delete process.env.MINEAGEN_KIT_TOOL_WOOD; }
-		assert.equal(body.inv.get('oak_log'), logs);
-		assert.equal(body.calls.filter(([type]) => type === 'gather').length, 1);
+		assert.equal(body.inv.get('oak_log'), logs, `${value} ${dayTime}`);
+		assert.equal(body.calls.filter(([type]) => type === 'gather').length, logs === 12 ? 2 : 1);
 	}
 });
