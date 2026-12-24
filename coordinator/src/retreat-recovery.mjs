@@ -5,6 +5,8 @@ import { ENGAGE_CLOSE, threatRows } from './search-danger.mjs';
 // Require a recent sample before refusing an order, even when the last sighting was dangerous.
 const RECOVERY_MS = 8_000;
 const FRESH_MS = 2_000;
+// A mob that steps out of range or blinks behind cover is still the same chase until it stays away this long.
+const CLEAR_MS = 10_000;
 const SHOOTERS = /^minecraft:(skeleton|stray|bogged|parched|blaze|pillager|drowned)$/;
 
 function liveRetreatSample(o) {
@@ -32,8 +34,18 @@ export function urgentRetreat(o, floor = REGEN_RESUME_HEALTH) {
 	return liveRetreatSample(o) && (sprinting(o) || o.player.health < floor && pursuers(o).length > 0);
 }
 
-// Keep the original deadline through continued pursuit, including gaps in the observations.
-// An expired episode stays spent until the body recovers or the danger actually clears.
+/** Whether waiting pays: the body eats what it carries, or its health regenerates on its own. */
+export function canHeal(o) {
+	return Boolean(naturalRegeneration(o?.player, o?.world) || carriedFoodToEat(o?.player ?? {}));
+}
+
+// A blaze alone starts no episode without the sprint: the mod holds the sprint back in the cell a rod fight stands in.
+function startsRetreat(o, floor) {
+	return urgentRetreat(o, floor) && (sprinting(o) || pursuers(o).some(row => row.type !== 'minecraft:blaze'));
+}
+
+// One episode has one deadline. It ends when the body has recovered or no pursuer has shown for CLEAR_MS; a mob that
+// flickers in and out of view before that cannot start another.
 export function sampleRetreat(previous, o, goalRevision, now, retreatHealth) {
 	if (previous?.goalRevision !== goalRevision) previous = null;
 	if (!liveRetreatSample(o)) return previous;
@@ -41,11 +53,10 @@ export function sampleRetreat(previous, o, goalRevision, now, retreatHealth) {
 	if (previous?.dimension !== dimension || previous?.worldId !== worldId) previous = null;
 	// A wither skeleton raises the actual retreat rule above the usual recovery floor.
 	const floor = Math.max(REGEN_RESUME_HEALTH, retreatHealth ?? 0);
-	const pressured = previous ? underPressure(o) : urgentRetreat(o, floor);
-	if (!pressured && !previous) return null;
-	if (!pressured && (o.player.health >= floor || now >= previous.until
-		|| !(naturalRegeneration(o.player, o.world) || carriedFoodToEat(o.player)))) return null;
-	return { goalRevision, dimension, worldId, at: now, until: previous?.until ?? now + RECOVERY_MS, pressured, floor };
+	const pressured = previous ? underPressure(o) : startsRetreat(o, floor);
+	if (!pressured && (!previous || o.player.health >= floor || now - previous.pressedAt >= CLEAR_MS)) return null;
+	return { goalRevision, dimension, worldId, at: now, until: previous?.until ?? now + RECOVERY_MS,
+		pressedAt: pressured ? now : previous.pressedAt, pressured, holds: pressured || canHeal(o), floor };
 }
 
 // Threat bearings are relative to the view. Only a walk straight back into a known pursuer
@@ -76,7 +87,7 @@ function walksIntoMob(action, o) {
 }
 
 export function retreatInterruption(episode, o, tool, now) {
-	if (now >= episode.until || now - episode.at > FRESH_MS || !liveRetreatSample(o) || bodyDanger(o)) return null;
+	if (!episode.holds || now >= episode.until || now - episode.at > FRESH_MS || !liveRetreatSample(o) || bodyDanger(o)) return null;
 	// A resource errand can yield the mod's sprint too. Keep food searches available
 	// once it finishes, even if health is still low.
 	const errand = sprinting(o) && ['find', 'obtain', 'gather'].includes(tool.kind);

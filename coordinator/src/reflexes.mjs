@@ -1,4 +1,4 @@
-import { urgentRetreat } from './retreat-recovery.mjs';
+import { canHeal, urgentRetreat } from './retreat-recovery.mjs';
 import { RULE_LIFETIMES, lifetimeEnded, lifetimeStart } from './danger-contexts.mjs';
 import { getSwitch } from './switches.mjs';
 
@@ -108,8 +108,9 @@ export function resolveAutoStance(observation, previous = 'steady') {
 	// Before fight: a fight's lower floors are what let wither skeletons kill on fortress decks.
 	if (dimension === 'minecraft:the_nether' && nearestWither(observation) <= (previous === 'fortress' ? FORTRESS_CLEAR_RANGE : FORTRESS_WITHER_RANGE)) return 'fortress';
 	// A pursuer can land another hit before the normal stance dwell. Keep the higher
-	// floor during recovery even if the old fight is still active under the sprint.
-	if (urgentRetreat(observation) || previous === 'cautious' && observation?.player?.health < CAUTIOUS_CLEAR_HEALTH) return 'cautious';
+	// floor during recovery even if the old fight is still active under the sprint. A body that
+	// cannot heal gains nothing by leaving a fight, so it keeps the fight's own floor.
+	if (canHeal(observation) && (urgentRetreat(observation) || previous === 'cautious' && observation?.player?.health < CAUTIOUS_CLEAR_HEALTH)) return 'cautious';
 	if (action?.active === true && STANCE_FIGHTS.has(action.actionType)) return 'fight';
 	if (dimension === 'minecraft:the_nether' || dimension === 'minecraft:the_end') return 'cautious';
 	const health = observation?.player?.health;

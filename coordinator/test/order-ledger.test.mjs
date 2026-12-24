@@ -171,13 +171,12 @@ const sample = () => ({ ready: true, observedAtEpochMs: Date.now(), world: { wor
 	player: { x: 0.5, y: 64, z: 0.5, health: 20, foodLevel: 20, skyOpen: true, onGround: true }, position: { x: 0.5, y: 64, z: 0.5 },
 	inventory: { selectedSlot: 0, items: [] }, blocks: [], items: [], entities: [] });
 
-// The old stoppedOrder view is only used when the newer recovery queue is disabled.
-async function harness(t, ledger, orderRecovery = false) {
+async function harness(t, ledger) {
 	const before = process.env.MINEAGEN_ORDERS_LEDGER;
 	if (ledger === undefined) delete process.env.MINEAGEN_ORDERS_LEDGER; else process.env.MINEAGEN_ORDERS_LEDGER = ledger;
 	const commands = [];
 	let n = 1;
-	const runtime = new NativeToolRuntime({ orderRecovery, registry: { get: () => record },
+	const runtime = new NativeToolRuntime({ registry: { get: () => record },
 		bridge: { send: async (type, agentId, payload) => { commands.push({ type, payload }); } },
 		requestObservation: async () => ({ observation: sample(), eventSequence: ++n }) });
 	runtime.updateObservation(record, sample(), { eventSequence: 1 });
@@ -348,12 +347,4 @@ test('an oversized observe result keeps stoppedOrder when it is compacted', () =
 	const shown = JSON.parse(text);
 	assert.equal(shown.truncated, true, 'the result was compacted');
 	assert.deepEqual(shown.observation.stoppedOrder, stoppedOrder);
-});
-
-test('recovery replaces the legacy stoppedOrder view even when the ledger is enabled', async t => {
-	const h = await harness(t, 'on', true);
-	const started = await h.walk();
-	await h.end(started.actionId, 'FAILED', 'HOSTILE_NEAR');
-	await h.moveOn(GRACE_ORDERS);
-	assert.equal(h.view().stoppedOrder, undefined);
 });

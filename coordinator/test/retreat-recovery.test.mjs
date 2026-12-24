@@ -125,8 +125,10 @@ test('no meal or regeneration means no wait after escape, and obsolete threats c
 	assert.equal(protect(), null);
 	sample(1000, 8, [zombie], { continuity: { rememberedSections: ['player'] } });
 	assert.equal(protect(), null);
-	sample(1100, 9, [{ ...zombie, targeting: false }]);
-	assert.equal(protect(), null);
+	const other = scene();
+	other.sample(200, 20, []);
+	other.sample(300, 9, [{ ...zombie, targeting: false }]);
+	assert.equal(other.protect(), null);
 });
 
 test('absolute heading and coordinates protect the same approach from every view', () => {
@@ -253,3 +255,47 @@ for (const [first, hurtBefore, hurtAfter] of [['wait', false, true], ['flee_from
 		if (hurtAfter) assert.deepEqual(reply.notStarted, [{ actionType: 'fight_target', state: 'NOT_STARTED', reasonCode: 'RETREAT_RECOVERY' }]);
 	});
 }
+
+test('a mob that comes and goes gets one eight-second hold, not a new one at every sighting', () => {
+	const near = [zombie], shooter = [{ ...zombie, type: 'minecraft:skeleton', distance: 10, signals: ['ranged_aiming'] }];
+	// [threats, health, food, ms in sight, ms out of sight]
+	for (const [threats, health, foodLevel, shown, hidden] of [[near, 6, 10, 4000, 4000], [shooter, 6, 10, 4000, 4000],
+		[shooter, 8, 19, 4500, 500], [near, 8, 19, 1000, 6000]]) {
+		const { protect, sample } = scene();
+		const refused = [];
+		for (let ms = 200; ms <= 60_000; ms += 100) {
+			const inSight = ms % (shown + hidden) < shown;
+			sample(ms, health, undefined, { player: { health, threats: inSight ? threats : [], foodLevel, x: 0, y: 70, z: 0, yaw: 0 } });
+			if (protect()) refused.push(ms);
+		}
+		assert.ok(refused.length > 0 && refused.at(-1) <= 8_100, `${threats[0].type} at ${health} HP still refused at ${refused.at(-1)} ms`);
+	}
+});
+
+test('after ten seconds with no pursuer a new attacker starts a new hold', () => {
+	const { protect, sample } = scene();
+	for (let ms = 200; ms <= 9000; ms += 100) sample(ms, 9);
+	assert.equal(protect(), null);
+	for (let ms = 9100; ms <= 19_100; ms += 100) sample(ms, 9, []);
+	sample(19_200, 9);
+	assert.equal(protect().reasonCode, 'RETREAT_RECOVERY');
+});
+
+test('a body that cannot heal keeps the low retreat line of the fight it is in', () => {
+	const { book, sample, rule } = scene();
+	const starved = (ms, health) => sample(ms, health, undefined, { player: { health, threats: [zombie], foodLevel: 10, armor: 12, x: 0, y: 70, z: 0, yaw: 0 } });
+	starved(200, 9);
+	starved(4000, 9);
+	assert.equal(book.stance('a'), 'fight');
+	assert.equal(rule('default-retreat').when[0].value, 4);
+});
+
+test('a blaze starts a hold only once the body is really sprinting away', () => {
+	const blaze = [{ ...zombie, type: 'minecraft:blaze', distance: 10, lineOfSight: true }];
+	const { protect, sample } = scene();
+	sample(500, 20, []);
+	sample(1000, 9, blaze);
+	assert.equal(protect(), null);
+	sample(1100, 9, blaze, { reflexes: { firing: { id: 'default-retreat' } } });
+	assert.equal(protect().reasonCode, 'RETREAT_RECOVERY');
+});

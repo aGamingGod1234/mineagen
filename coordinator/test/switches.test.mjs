@@ -237,7 +237,6 @@ const READS = [
 	['find.unseenHeading', 'coordinator/src/find-eyes.mjs', "getSwitch('find.unseenHeading', environment)"],
 	['wake.respawnLead', 'coordinator/src/observation-facts.mjs', "getSwitch('wake.respawnLead', process.env)"],
 	['codex.longExecYield', 'coordinator/src/dynamic-main.mjs', "getSwitch('codex.longExecYield', coordinatorEnvironment)"],
-	['orders.recovery', 'coordinator/src/dynamic-main.mjs', "getSwitch('orders.recovery', environment)"],
 	['orders.ledger', 'coordinator/src/order-ledger.mjs', "getSwitch('orders.ledger').value"],
 	['skills.backgroundJobs', 'coordinator/src/skill-jobs.mjs', "getSwitch('skills.backgroundJobs').value"],
 	['skills.modelOwnsJobStops', 'coordinator/src/skill-jobs.mjs', "getSwitch('skills.modelOwnsJobStops').value"],
@@ -595,9 +594,8 @@ test('the Java Switches mirror resolves and describes the same values as the coo
 	}
 });
 
-test('normal play enables feedback, planning and portal readiness with independent rollback', () => {
+test('normal play enables planning and portal readiness with independent rollback', () => {
 	const settings = {
-		'orders.recovery': 'MINEAGEN_ORDERS_RECOVERY',
 		'orders.concurrentPlan': 'MINEAGEN_CONCURRENT_PLAN',
 		'portal.readyCrossing': 'MINEAGEN_READY_CROSSING',
 	};

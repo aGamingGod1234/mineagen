@@ -161,13 +161,12 @@ for (const scenario of ['short', 'met', 'unknown', 'late sample', 'old sample', 
 		enable(t, true);
 		const record = { agentId, goalRevision, currentGoal: 'Get rods.', provider: 'codex', model: 'test-model', reasoningEffort: 'low' };
 		const sent = [];
-		const runtime = new NativeToolRuntime({ orderRecovery: true, bridge: { send: async (type, id, payload) => sent.push(payload) } });
+		const runtime = new NativeToolRuntime({ bridge: { send: async (type, id, payload) => sent.push(payload) } });
 		t.after(() => runtime.disposeAll());
 		const sample = (sequence, held, extra = {}) => runtime.updateObservation(record, {
 			...observation, observedAtEpochMs: sequence * 100, inventory: { items: [{ slot: 0, count: held, itemId: 'minecraft:blaze_rod' }] }, ...extra,
 		}, { eventSequence: sequence });
 		sample(1, 7);
-		await runtime.ordersReady(record);
 		const first = await runtime.execute(call({ ...walk, until: 'has:minecraft:blaze_rod*7' }, 'a'), record);
 		assert.match(first.step.next, /Plan one/);
 		const queued = runtime.execute(call(dig, 'b'), record);
@@ -187,7 +186,6 @@ for (const scenario of ['short', 'met', 'unknown', 'late sample', 'old sample', 
 		});
 		assert.equal((await queued).state, scenario === 'met' ? 'RUNNING' : 'NOT_STARTED');
 		assert.equal(sent.length, scenario === 'met' ? 2 : 1);
-		if (scenario === 'short') assert.equal(runtime.reserveOrders(record).payload.outcomes[0].inventory.held, 3);
 	});
 }
 
@@ -206,7 +204,7 @@ function dependentCall(step, after, api, turnId) {
 
 function queueHarness(t, api) {
 	const sent = [], record = { agentId, goalRevision, currentGoal: 'Gather supplies.', provider: 'codex', model: 'fixture', reasoningEffort: 'low' };
-	const runtime = new NativeToolRuntime({ environment: {}, orderRecovery: true, bridge: { send: async (type, id, payload) => {
+	const runtime = new NativeToolRuntime({ environment: {}, bridge: { send: async (type, id, payload) => {
 		if (type !== 'action_command') return;
 		sent.push(payload.actionType);
 		if (api === 'act' && sent.length === 2) setImmediate(() => runtime.onActionResult(record, {
@@ -230,7 +228,6 @@ for (const api of ['do_step', 'startAction', 'act']) for (const turn of ['turn-1
 				...(seq > 3 && scenario === 'death' ? { status: 'PLAYER_DEAD' } : {}),
 			}, { eventSequence: seq });
 			sample(1, 4);
-			await runtime.ordersReady(record);
 			const first = await runtime.execute(call(mining ? approach : { ...approach, why: 'Collect rods.', until: 'has:minecraft:blaze_rod*7' }, 'walk'), record);
 			assert.match(first.step.next, /Plan one/);
 			const next = dependentCall(mining ? first.step.suggestedStep : walk, first.actionId, api, turn);
@@ -254,12 +251,6 @@ for (const api of ['do_step', 'startAction', 'act']) for (const turn of ['turn-1
 			assert.equal(result.state, allowed ? (api === 'act' ? 'SUCCEEDED' : 'RUNNING') : 'NOT_STARTED');
 			assert.deepEqual(sent, allowed ? ['travel_to', next.tool.actionType] : ['travel_to']);
 			if (scenario === 'failed') assert.equal(result.reasonCode, 'PREDECESSOR_NOT_SUCCEEDED');
-			if (scenario === 'short') {
-				const row = runtime.reserveOrders(record).payload.outcomes.find(r => r.actionId === first.actionId);
-				assert.equal(row.inventory.held, 4);
-				assert.equal(row.reconsider, true);
-				assert.ok(!row.takenUp);
-			}
 		});
 	}
 }
@@ -301,7 +292,6 @@ for (const mode of ['chained', 'chained late', 'hurt', 'healed']) for (const hel
 		});
 		const chained = mode.startsWith('chained');
 		sample(1, 4, chained ? 20 : 8);
-		await runtime.ordersReady(record);
 		const collect = { ...walk, until: 'has:minecraft:blaze_rod*7' };
 		const first = chained ? await runtime.execute(call(approach, 'approach'), record) : null;
 		const collecting = runtime.execute(call(first ? { ...collect, after: first.actionId } : collect, 'collect'), record);
@@ -322,12 +312,7 @@ for (const mode of ['chained', 'chained late', 'hurt', 'healed']) for (const hel
 		assert.equal((await (pending ?? next())).state, allowed ? 'RUNNING' : 'NOT_STARTED');
 		assert.equal(early, false);
 		assert.equal(sent.includes('dig_to'), allowed);
-		if (held < 7) {
-			const row = runtime.reserveOrders(record).payload.outcomes.find(r => r.actionId === trip.actionId);
-			assert.equal(row.reconsider, true);
-			assert.equal(row.inventory.held, held);
-			if (chained) assert.equal((await runtime.execute(call(dig, 'independent', 'turn-3'), record)).state, 'RUNNING');
-		}
+		if (held < 7 && chained) assert.equal((await runtime.execute(call(dig, 'independent', 'turn-3'), record)).state, 'RUNNING');
 	});
 }
 

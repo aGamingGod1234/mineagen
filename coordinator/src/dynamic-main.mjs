@@ -88,9 +88,9 @@ import { DeathRecorder } from './death-record.mjs';
 import { codedRuntimeError, loadDynamicConfig, normalizeDynamicConfig, parseDynamicCliArguments, positiveInteger, resolveDynamicCliRuntime } from './dynamic-config.mjs';
 import { createVoiceSupervisor } from './voice-worker.mjs';
 import { blockPosition, classifyObservationTrigger, dangerWakeRank, dangerWakeTrigger, DIMENSION_CHANGED_TRIGGER, factualProgressDetails, factualProgressSignature, finiteOrNull, imminentLavaFlow, inHazardContact, isHazardContactRequest, isSelfPreservationTool, isSurvivalReissueTool, KNOCKBACK_LEAD_MS, KNOCKBACK_SETTLE_MS, knockbackHurt, lavaFlowWakeDue, mergeAttentionTrigger, mergePlannerRequest, movementEvidence, nativeBlockPositionKey, nativeObservationSignature, NO_TASK_WAKE_TRIGGERS, rememberResources, routinePerceptionChange, agentLineNames, sampleMovement, settleOwnBreak, startOwnBreak, SURVIVAL_EPISODE_QUIET_MS, SURVIVAL_RESTART_MIN_CALL_AGE_MS, survivalDangerShown, survivalFactKeys, withdrawShovedSteps, withoutOwnSightings } from './observation-facts.mjs';
-import { nativeSteerInterruption, burnFacts, DANGER_DECISION_TRIGGERS, fightSteerDecision, HEALING_EVENT_TRIGGERS, healingFacts, healNudgeVerdict, healWakeVerdict, isConfirmationContextTool, LOW_HEALTH_RECOVERY_TRIGGERS, rejectionTraceFields } from './danger-lines.mjs';
+import { burnFacts, DANGER_DECISION_TRIGGERS, fightSteerDecision, HEALING_EVENT_TRIGGERS, healingFacts, healNudgeVerdict, healWakeVerdict, isConfirmationContextTool, LOW_HEALTH_RECOVERY_TRIGGERS, rejectionTraceFields } from './danger-lines.mjs';
 import { StepStatusPublisher } from './step-status.mjs';
-import { isLeanDangerWake, buildNativeEventInput, CONTEXT_ENTRY_TRIGGER, DEFAULT_TASK_REQUEST_TIMEOUT_MS, NEW_CONTEXT_TRIGGERS, UUID_TEXT } from './wake-input.mjs';
+import { buildNativeEventInput, CONTEXT_ENTRY_TRIGGER, DEFAULT_TASK_REQUEST_TIMEOUT_MS, NEW_CONTEXT_TRIGGERS, UUID_TEXT } from './wake-input.mjs';
 export { loadDynamicConfig, normalizeDynamicConfig, parseDynamicCliArguments, resolveDynamicCliRuntime } from './dynamic-config.mjs';
 export { createVoiceSupervisor, startVoiceWorker } from './voice-worker.mjs';
 export { classifyObservationTrigger, detectMovementLoop, FOOD_PLANT_BLOCKS, heardLavaNear, hudFacts, imminentLavaFlow, inHazardContact, isHazardContactRequest, isSelfPreservationTool, LAVA_FLOW_TRIGGER, LAVA_HEARD_TRIGGER, lavaFlowLine, lavaFlowWakeDue, mergePlannerRequest, nativeObservationSignature, rememberResources, routinePerceptionChange, settleOwnBreak, startOwnBreak, survivalFactKeys, withoutOwnSightings } from './observation-facts.mjs';
@@ -244,7 +244,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#lastRosterTraceAt = 0;
 	#dangerSteerIntervalMs;
 
-	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, paceEmptyTurns = false, goalStartsBeforePlan = false, clockFollowsGame = false, environment = process.env, orderRecovery = getSwitch('orders.recovery', environment).value, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
+	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, paceEmptyTurns = false, goalStartsBeforePlan = false, clockFollowsGame = false, environment = process.env, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
 		super();
 		if (thinkFreezeFactory !== null && typeof thinkFreezeFactory !== 'function') throw new TypeError('thinkFreezeFactory must be a function or null');
 		this.#thinkFreezeFactory = thinkFreezeFactory;
@@ -324,7 +324,7 @@ export class DynamicCoordinator extends EventEmitter {
 			send: (type, agentId, payload) => this.#sendRuntimeMessage(type, agentId, payload),
 		};
 		this.#nativeRuntime = new NativeToolRuntime({
-			orderRecovery, environment, orderDirectory: memoryDirectory,
+			environment,
 			// A test's virtual clock (game-clock.mjs shape) for step budgets; production keeps wall time.
 			...(nativeClock === undefined ? {} : { clock: nativeClock }),
 			// The game's rule book arms the default survival rules (ruling 16); a bare runtime has the model's rules only.
@@ -892,7 +892,7 @@ export class DynamicCoordinator extends EventEmitter {
 							context.pending = ++context.generation;
 						}
 						this.#beginGoalControlInterruption(message, connectionEpoch);
-						nativeDisposal = Promise.resolve(this.#nativeRuntime.dispose(previous.agentId, `goal_${message.payload.operation}`, record, previous));
+						nativeDisposal = Promise.resolve(this.#nativeRuntime.dispose(previous.agentId, `goal_${message.payload.operation}`, record));
 					}
 					lifecycleGeneration = this.#lifecycleGeneration(message.agentId);
 				},
@@ -1068,13 +1068,15 @@ export class DynamicCoordinator extends EventEmitter {
 				});
 				const memory = this.#conversationMemory(record.agentId);
 				const conversation = memory.history();
-				// An unchanged heartbeat can carry a due reminder or a previously rejected failure.
+				// An unchanged heartbeat may still owe the model a failure whose steer was rejected; it must try again,
+				// within the attempt bound that also applies to changed snapshots.
 				const failureSteerOwed = this.#nativeRuntime.failureSteerOwed(record, observation.lastResult);
-				const sample = { eventSequence: message.payload.eventSequence, conversation };
-				const refreshed = unchangedHeartbeat && !failureSteerOwed && this.#nativeRuntime.refreshObservation(record, observation, sample);
-				if (refreshed && (this.#providerWork.has(record.agentId) || !this.#nativeRuntime.needsContinuation(record))) return;
-				if (refreshed) attention = { attention: true, priority: 'ordinary', trigger: 'order_continuation' };
-				const accepted = refreshed || this.#nativeRuntime.updateObservation(record, observation, sample);
+				if (unchangedHeartbeat && !failureSteerOwed) {
+					if (this.#nativeRuntime.refreshObservation(record, observation, { eventSequence: message.payload.eventSequence, conversation })) return;
+				}
+				const accepted = this.#nativeRuntime.updateObservation(record, observation, { eventSequence: message.payload.eventSequence, conversation });
+				// Accepted native snapshots are ingested by the runtime callback, which
+				// also preserves requested samples and enriched sparse death facts.
 				if (!accepted) this.#playerMemory.observe(record, observation);
 				const pendingSummary = refreshMemorySummary();
 				if (pendingSummary !== undefined && !await pendingSummary) return;
@@ -3724,8 +3726,6 @@ export class DynamicCoordinator extends EventEmitter {
 	async #nativeTurnInput(record, request, { deliverConversation = true, freshObservation = false } = {}) {
 		if (request.nativeEvent === undefined) return request.input;
 		const taskMemory = await this.#playerMemory.taskContext(record);
-		const ordersReady = request.nativeEvent.dangerWake || isLeanDangerWake(request.nativeEvent) ? null : this.#nativeRuntime.ordersReady(record);
-		if (ordersReady) await ordersReady;
 		const isCurrent = () => this.#registry.get(record.agentId)?.goalRevision === record.goalRevision
 			&& this.#isConnectionEpochCurrent(request.connectionEpoch)
 			&& this.#isLifecycleGenerationCurrent(record.agentId, request.lifecycleGeneration);
@@ -3780,13 +3780,8 @@ export class DynamicCoordinator extends EventEmitter {
 			// The ore sighting wake's facts and the step it would interrupt (stepOreLead), once.
 			const oreLead = this.#nativeRuntime.oreLeadLine?.(record) ?? null;
 			const ownPours = this.#nativeRuntime.reflexPours?.(record, observation) ?? [];
-			if (!request.conversationOnly && !nativeEvent.conversationOnly && !isLeanDangerWake(nativeEvent) && nativeEvent.event !== 'player_death' && !nativeEvent.dangerWake && !nativeEvent.selfCareWake
-				&& nativeSteerInterruption({ nativeEvent, dangerSummary: request.dangerSummary }) !== 'danger') {
-				const delivery = this.#nativeRuntime.reserveOrders(record, { includeActions: true });
-				if (delivery) request.orderDelivery = delivery;
-			}
 			const input = buildNativeEventInput(record, {
-				...nativeEvent, orderRecovery: request.orderDelivery?.payload, movementLoop, taskMemory, ownPours, progress: this.#taskViews.progress(record), goalNow: this.#taskViews.goalLine(record), doing: this.#taskViews.doingLine(record), skillFits: this.#taskViews.skillLine?.(record) ?? null,
+				...nativeEvent, movementLoop, taskMemory, ownPours, progress: this.#taskViews.progress(record), goalNow: this.#taskViews.goalLine(record), doing: this.#taskViews.doingLine(record), skillFits: this.#taskViews.skillLine?.(record) ?? null,
 				continuity: reflexes || pace || whileActing || oreLead ? { ...continuity, ...(reflexes ? { reflexes } : {}), ...(whileActing ? { whileActing } : {}), ...(oreLead ? { oreLead } : {}), ...(pace ? { pace } : {}) } : continuity, dangerSummary: request.dangerSummary,
 				awaitingConfirmation: this.#awaitingNativeConfirmation(record, request.lifecycleGeneration),
 				confirmationFacts: this.#nativeConfirmationWaits.get(record.agentId)?.facts ?? null,
@@ -3966,10 +3961,6 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	#settleFailureDelivery(request, delivered) {
-		if (request?.orderDelivery) {
-			request.orderDelivery.settle(delivered);
-			delete request.orderDelivery;
-		}
 		const steer = request?.failureSteer;
 		if (steer !== undefined) {
 			delete request.failureSteer;
