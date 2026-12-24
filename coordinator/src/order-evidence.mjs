@@ -88,23 +88,3 @@ export function verifyOrder(order, result, observation) {
 	if (!Number.isSafeInteger(held)) return { status: 'unknown' };
 	return { status: held >= asked ? 'met' : 'short', item, held, asked };
 }
-
-// Offer only a simple interrupted walk. A heading is relative to the old position, and dropping a
-// boundary, health floor or other authored option would silently change the meaning of the route.
-export function suggestedWalk(row, observation) {
-	const { verb, target, why, until, state, stoppedBy } = row;
-	if (verb !== 'travel_to' || !['CANCELLED', 'INTERRUPTED'].includes(state)
-		|| !['temporary', 'danger', 'reflex'].includes(stoppedBy)
-		|| typeof why !== 'string' || !why.trim() || why.length > 100 || /[\x00-\x1f\x7f]/.test(why)
-		|| typeof until !== 'string' || until.length > 100 || /[\x00-\x1f\x7f]/.test(until)
-		|| Object.keys(target).some(key => !['x', 'y', 'z', 'tolerance'].includes(key))) return;
-	const { x, y, z, tolerance = 3 } = target;
-	const p = observation.position ?? observation.player?.position ?? observation.player;
-	if (!(observation.player?.health > 10 && observation.player.foodLevel >= 7)
-		|| observation.continuity?.rememberedSections?.some(s => s === 'position' || s === 'player')
-		|| ![x, z, p?.x, p?.z].every(Number.isFinite) || Math.max(Math.abs(x), Math.abs(z)) > 30_000_000
-		|| (y !== undefined && !(Number.isFinite(y) && Math.abs(y) <= 2048))
-		|| !Number.isFinite(tolerance) || tolerance < 1 || tolerance > 64
-		|| Math.hypot(x - p.x, z - p.z) <= tolerance) return;
-	return { verb, target: { ...target }, why, until };
-}

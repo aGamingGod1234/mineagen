@@ -42,7 +42,7 @@ export function skillFitsLine({ observation: o = null, needs = [], sightings = [
 	const away = row => Math.hypot(row.x - at.x, row.y - at.y, row.z - at.z);
 	const dimension = o.world?.dimension;
 	const spawner = blazeSpawnerDistance(o, [...sightings, ...structures], fortress);
-	if (dimension === 'minecraft:the_nether' && fortressDanger(o) && needs.some(n => n?.id === 'minecraft:blaze_rod' && n.have < n.need)) return null;
+	if (dimension === 'minecraft:the_nether' && fortressDanger(o, spawner !== null) && needs.some(n => n?.id === 'minecraft:blaze_rod' && n.have < n.need)) return null;
 	const running = o.currentAction?.active === true ? o.currentAction.actionType : null;
 	const melee = items.filter(i => MELEE.test(i.itemId)).sort((a, b) => tier(b.itemId) - tier(a.itemId))[0]?.itemId.slice(10) ?? null;
 	const bow = count(/^minecraft:(bow|crossbow)$/) > 0 ? count(/^minecraft:(arrow|spectral_arrow|tipped_arrow)$/) : 0;
@@ -577,7 +577,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		// Away from a fortress, a warped forest can make pearls the next local opportunity.
 		// Only when fit to fight (forestFit).
 		if (rodsShort > 0 && blazeSpawnerDistance(o, [...(memory?.known?.sightings ?? []), ...(known.structuresSeen ?? [])], fortress) !== null) {
-			if (fortressDanger(o)) return line('take cover, retreat or heal first. Return to the blaze spawner once safe', planFacts);
+			if (fortressDanger(o, true)) return line('take cover, retreat or heal first. Return to the blaze spawner once safe', planFacts);
 			return line(`hold the spawner with fight_until for ${rodsPlanned} blaze_rods before switching to pearls`, planFacts);
 		}
 		if (pearlsShort > 0 && o.world?.biome === 'minecraft:warped_forest' && o.world?.reducedDebugInfo !== true && getSwitch('route.forestPearls').value && forestFit(o, items, count))
