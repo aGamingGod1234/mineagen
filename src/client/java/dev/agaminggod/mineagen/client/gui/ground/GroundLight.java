@@ -111,6 +111,11 @@ public final class GroundLight {
 		return 0xFF000000 | Math.round(clamp(red) * 255) << 16 | Math.round(clamp(green) * 255) << 8 | Math.round(clamp(blue) * 255);
 	}
 
+	/** Where the land in the window ends, in blocks. */
+	float landEnd() {
+		return Math.min(land, GroundFar.FURTHEST);
+	}
+
 	/** How far before its end the land begins to fade, as in the game. */
 	float landEdge() {
 		return Math.clamp(land / 10F, 4F, 64F);

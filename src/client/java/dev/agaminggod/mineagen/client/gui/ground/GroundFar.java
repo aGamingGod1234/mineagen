@@ -12,6 +12,7 @@ import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
@@ -106,6 +107,27 @@ final class GroundFar extends GroundView {
 		return of(cells.level, centre, camera, land(cells.level, centre));
 	}
 
+	/** Worker: how high the land lies where it ends under the open sky, seen from the middle of the box; not a number where no such sky is. */
+	static float horizon(GroundCells cells, GroundCamera camera, GroundLight light) {
+		if (cells.indoors || cells.level.dimensionType().skybox() != DimensionType.Skybox.OVERWORLD) return Float.NaN;
+		return heightAt(land(cells.level, new BlockPos(cells.x, cells.y, cells.z)), camera, light.landEnd());
+	}
+
+	/** How high the land lies this many blocks away, or at its end where the client has less. */
+	static float heightAt(Land land, GroundCamera camera, float away) {
+		for (int row = Math.max(FIRST_ROW, -Math.round(away / .70711F)); row <= LAST_ROW; row++) {
+			int columns = 0, sum = 0;
+			for (int side = first(row); side <= HALF_WIDTH; side += 2) {
+				int a = (row + side) / 2, b = (row - side) / 2, at = land.ground(camera.x(a, b), camera.z(a, b));
+				if (at == NONE) continue;
+				columns++;
+				sum += at + 1;
+			}
+			if (columns > 0) return (float) sum / columns;
+		}
+		return Float.NaN;
+	}
+
 	/** Worker: whether the land far below has changed since this picture. */
 	static boolean changed(GroundMesh before) {
 		GroundFar now = of(before.cells, before.camera);
@@ -188,25 +210,6 @@ final class GroundFar extends GroundView {
 	/** What is drawn at a place past the box: the surface, plain rock under it, air over it and where the client has no land. */
 	BlockState state(int dx, int dy, int dz) {
 		return at(dx * camera.ax + dz * camera.az, dx * camera.bx + dz * camera.bz, dy);
-	}
-
-	/** How high the land lies this many blocks away, or at its end where the client has less; seen from the middle of the box. */
-	float heightAt(float away) {
-		for (int row = Math.max(FIRST_ROW, -Math.round(away / .70711F)); row <= LAST_ROW; row++) {
-			int columns = 0, sum = 0;
-			for (int side = first(row); side <= HALF_WIDTH; side += 2) {
-				int at = ground[column(row, side)];
-				if (at == NONE) continue;
-				columns++;
-				sum += at + 1;
-			}
-			if (columns > 0) return (float) sum / columns;
-		}
-		return Float.NaN;
-	}
-
-	ClientLevel level() {
-		return level;
 	}
 
 	/** The world's 16 block cubes that hold anything of this land that is drawn, as the game numbers them. */

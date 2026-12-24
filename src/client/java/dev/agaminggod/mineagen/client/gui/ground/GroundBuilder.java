@@ -111,6 +111,7 @@ final class GroundBuilder {
 		cut(camera);
 		if (compiler != null) {
 			mesh.real = new RealGroundMesh(new RealGroundBlocks(this, cells, camera, below), camera, compiler);
+			mesh.horizon = GroundFar.horizon(cells, camera, light);
 			return mesh;
 		}
 		Minecraft minecraft = Minecraft.getInstance();

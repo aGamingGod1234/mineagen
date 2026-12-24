@@ -216,7 +216,10 @@ public final class GroundSightVerification {
 			GroundFar whole = GroundFar.of(null, BlockPos.ZERO, camera, plain);
 			check(whole != null && !whole.blocks.isEmpty(), "land far below shows, from " + camera);
 			check(GroundFar.of(null, BlockPos.ZERO, camera, far(height, land, 0)).key != whole.key, "land whose light comes late is looked at again, from " + camera);
-			check(whole.heightAt(80) <= -29 && whole.heightAt(80) >= -35, "the sky begins over the land as high as it lies, from " + camera);
+			float high = GroundFar.heightAt(plain, camera, 80), deep = GroundFar.heightAt(far(at -> -90, land), camera, 80);
+			check(high <= -29 && high >= -35, "the sky begins over the land as high as it lies, from " + camera);
+			check(deep == -89 && GroundFar.of(null, BlockPos.ZERO, camera, far(at -> -400, land)) == null, "also from so high that no land shows");
+			check(Float.isNaN(GroundFar.heightAt(far(at -> GroundFar.NONE, land), camera, 80)), "and nowhere over the void");
 			int faces = 0;
 			for (long at : whole.blocks.keySet()) {
 				BlockPos pos = BlockPos.of(at);
