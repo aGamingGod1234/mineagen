@@ -1449,7 +1449,7 @@ public final class ServerTravelController implements ServerController {
 
 	/** dig.throughWater: goes on past the water that ends the walk here; null when it doesn't. */
 	private TickResult throughWater(ServerPlayer player, long nowEpochMs) {
-		if (!WaterCrossing.enabled() || !build || routeLeg || descent == null || retreatCode != null) return null;
+		if (!WaterCrossing.enabled() || !build || builtFrom != null || routeLeg || descent == null || retreatCode != null) return null;
 		int feetY = player.blockPosition().getY();
 		ServerController made;
 		try {

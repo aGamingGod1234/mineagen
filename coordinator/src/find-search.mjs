@@ -27,8 +27,8 @@ const SURFACE_LEG = 80;
 const MIN_SURFACE_LEG = 8;
 const BUILD_LEG = 16;
 const BUILD_BUDGET = 64;
-/** Blocks a walk along a heading may build through before the search turns to another one, and all of them together: the rest is for when every heading is shut. */
-const THIN = 16, THIN_BUDGET = 32;
+/** Blocks a walk along a heading may build through before the search turns to another one, and all of them together: the rest is for when every heading is shut, and a walk to a spot leaves LAST_LEG of it. */
+const THIN = 16, THIN_BUDGET = 32, LAST_LEG = 16;
 // Surface blocks that also lie in pockets in the rock at every level (gravel blobs in stone).
 const IN_ROCK = new Set(['minecraft:gravel']);
 const ROCK_LEGS = 3;
@@ -732,7 +732,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		// Where the walk would end for want of a way on foot it builds on, while the search's building budget lasts: through what is thin on a
 		// heading (another heading may be open), all the way to a spot. The Nether keeps its own rule.
 		const buildsLast = actionType === 'travel_to' && args.build === false && args.retrace !== true && observation?.world?.dimension !== 'minecraft:the_nether' && buildLast();
-		const most = !buildsLast ? 0 : Math.min(BUILD_BUDGET - Math.floor(built), args.yaw === undefined ? BUILD_BUDGET : Math.min(THIN, THIN_BUDGET - thin));
+		const most = !buildsLast ? 0 : Math.min(BUILD_BUDGET - LAST_LEG - Math.floor(built), args.yaw === undefined ? BUILD_BUDGET : Math.min(THIN, THIN_BUDGET - thin));
 		if (most > 0) args = { ...args, buildLast: most };
 		args = roomFor(actionType, args, keep);
 		const result = await body.act(actionType, TIMED.has(actionType) ? { ...args, timeoutMs: Math.max(MIN_LEG_MS, Math.floor(timeout)) } : args, { watch: sight ?? ((sample) => sightingOf(profile, sample, null, excluded) ?? (until?.(sample) ? { until: true } : null)) });
