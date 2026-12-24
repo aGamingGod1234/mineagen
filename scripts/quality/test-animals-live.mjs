@@ -7,7 +7,7 @@
 // and saddle and ride a horse, donkey or camel 80 to 200 blocks.
 // Results are read from the world, not from the order's words: owner, sitting, where the animals and the body are at the end.
 // Peaceful by day: it tests the work, not fights. A ride that no way leads to is a miss like any other.
-// Needs ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, SLOT_PORT_BASE. FIXTURE_TICK_RATE runs the orders faster.
+// Needs ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, SLOT_PORT_BASE. It plays at 20 ticks a second; practice may go faster with FIXTURE_TICK_RATE and FIXTURE_TICK_RATE_UNSHOWN=1, a judged run may not.
 // Exit: 0 every order did its work, 1 one did not, 2 something could not be measured.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
@@ -20,7 +20,8 @@ if (!args[0] || !process.env.ARENA_JAR || !process.env.ARENA_HEADLESS_SERVER_TEM
 	process.exit(2);
 }
 process.env.MINEAGEN_WORK_ANIMALS ??= 'on';
-const { boot, fixtureTickRate } = await import('./watch-replay.mjs');
+const { boot, unshownTickRate } = await import('./watch-replay.mjs');
+const TICK_RATE = unshownTickRate('not played in the 20 v 60 TPS A/B');
 const { damageCounter, deathCounter } = await import('./lib/damage-counter.mjs');
 const option = (name, fallback) => args.includes(name) ? args[args.indexOf(name) + 1] : fallback;
 const out = resolve(args[0]), places = Number(option('--places', 10)), seed = Number(option('--seed', 25122026)), only = option('--only', null);
@@ -33,11 +34,11 @@ const sleep = ms => new Promise(done => setTimeout(done, ms));
 const TAMES = [{ what: 'wolf', kit: ['bone 24'] }, { what: 'cat', kit: ['cod 24'] }, { what: 'horse', kit: [] }, { what: 'parrot', kit: ['wheat_seeds 64'] }];
 const LEADS = [{ what: 'cow', count: 1, kit: ['lead 2'] }, { what: 'sheep', count: 2, kit: ['lead 2'] }, { what: 'pig', count: 1, kit: ['carrot 4'], food: true }];
 const THEIRS = ['name', 'pen', 'lead', 'stable'], RIDES = ['horse', 'camel', 'donkey'];
-const results = { kind: 'provider-free animal orders on natural ground', seed, tickRate: fixtureTickRate(), thrownAgain: 0, rows: [] };
+const results = { kind: 'provider-free animal orders on natural ground', seed, tickRate: TICK_RATE, thrownAgain: 0, rows: [] };
 const save = () => writeFile(join(out, 'animals.json'), JSON.stringify(results, null, 1));
 let s;
 try {
-	s = await boot(out, { jar, template, port: Number(process.env.SLOT_PORT_BASE), seed, tickRate: fixtureTickRate(), readyTimeoutMs: 180_000 });
+	s = await boot(out, { jar, template, port: Number(process.env.SLOT_PORT_BASE), seed, tickRate: TICK_RATE, readyTimeoutMs: 180_000 });
 	const run = text => s.command(text).then(String);
 	const holds = async text => /time is/i.test(await run(`execute if ${text} run time query gametime`));
 	const pos = async who => {
