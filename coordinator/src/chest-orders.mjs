@@ -262,7 +262,7 @@ export async function runChest({ chest: { job, items = [], at = null, named = nu
 			const delta = new Map();
 			for (const id of new Set([...before.keys(), ...after.keys()])) {
 				const n = ((after.get(id) ?? 0) - (before.get(id) ?? 0)) * (putting ? -1 : 1);
-				if (n > 0 && (wants.length === 0 || wants.some((want) => matches(want.id, id)))) delta.set(id, n);
+				if (n > 0 && (wants.length === 0 || wants.some((want) => fits(want, id)))) delta.set(id, n);
 			}
 			for (const want of wants) want.got = base.get(want);
 			for (const [id, n] of delta) {
