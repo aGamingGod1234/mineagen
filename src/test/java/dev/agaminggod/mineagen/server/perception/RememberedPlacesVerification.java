@@ -15,11 +15,13 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Random;
+import java.util.Set;
 import java.util.TreeMap;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -45,14 +47,17 @@ public final class RememberedPlacesVerification {
 	private static final List<String> OTHERS = List.of("minecraft:stone", "minecraft:ender_chest", "minecraft:lava", "minecraft:trapped_chest");
 	private static final List<String> PORTALS = List.of("minecraft:nether_portal", "minecraft:end_portal", "minecraft:end_gateway");
 
+	private static World server;
+
 	private RememberedPlacesVerification() {
 	}
 
 	public static int verify() {
 		try {
 			Path root = Files.createTempDirectory("mineagen-remembered-places");
-			Object server = field("server").get(null);
-			Map<UUID, RouteMemory> players = players(), before = new HashMap<>(players);
+			Map<UUID, RouteMemory> before = new HashMap<>(players());
+			Set<UUID> files = new HashSet<>(known());
+			Object folder = field("saved").get(null);
 			try {
 				TreeMap<String, Integer> seen = new TreeMap<>();
 				int checks = 0;
@@ -63,11 +68,13 @@ public final class RememberedPlacesVerification {
 				return checks + caps(root.resolve("full"));
 			} finally {
 				call("finishWrites");
-				players.clear();
-				players.putAll(before);
-				field("server").set(null, server);
-				try (var files = Files.walk(root)) {
-					for (Path file : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
+				players().clear();
+				players().putAll(before);
+				known().clear();
+				known().addAll(files);
+				field("saved").set(null, folder);
+				try (var made = Files.walk(root)) {
+					for (Path file : made.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
 				}
 			}
 		} catch (ReflectiveOperationException | IOException exception) {
@@ -121,7 +128,7 @@ public final class RememberedPlacesVerification {
 				saved.put(id, new Known());
 			}
 			Files.createDirectories(world);
-			open(world);
+			open(world, bots);
 		}
 
 		private String at(String text) {
@@ -228,23 +235,22 @@ public final class RememberedPlacesVerification {
 
 		private void save() throws ReflectiveOperationException {
 			came("saved");
-			call("saveAll", server());
+			call("saveAll", server);
 			if (random.nextBoolean()) call("awaitWrites");
 			keep();
 		}
 
 		private void keep() {
 			saved = new HashMap<>();
-			// Only bots somebody asked about have a memory to write; the others' files stay as they are.
 			now.forEach((bot, known) -> saved.put(bot, known.copy()));
 		}
 
 		private void close() throws ReflectiveOperationException {
 			came("opened");
-			call("saveAll", server());
+			call("saveAll", server);
 			call("finishWrites");
 			keep();
-			open(world);
+			open(world, bots);
 		}
 
 		/** The computer goes off: only what was saved is left. */
@@ -253,19 +259,19 @@ public final class RememberedPlacesVerification {
 			call("finishWrites");
 			now = new HashMap<>();
 			saved.forEach((bot, known) -> now.put(bot, known.copy()));
-			open(world);
+			open(world, bots);
 		}
 
 		/** Files cannot be written while something is in the way; the first save after that writes all of it. */
 		private void full() throws ReflectiveOperationException, IOException {
 			came("disk full");
 			call("finishWrites");
-			Path folder = RouteMemory.folder(server()), aside = world.resolve("aside");
+			Path folder = RouteMemory.folder(server), aside = world.resolve("aside");
 			boolean was = Files.exists(folder);
 			if (was) Files.move(folder, aside);
 			else Files.createDirectories(folder.getParent());
 			Files.writeString(folder, "in the way");
-			call("saveAll", server());
+			call("saveAll", server);
 			call("awaitWrites");
 			Files.delete(folder);
 			if (was) Files.move(aside, folder);
@@ -277,24 +283,25 @@ public final class RememberedPlacesVerification {
 		private void damage(UUID bot) throws ReflectiveOperationException, IOException {
 			close();
 			came("damaged");
-			Path file = RouteMemory.folder(server()).resolve(bot + ".json");
+			Path file = RouteMemory.folder(server).resolve(bot + ".json");
 			if (!Files.exists(file)) return;
 			String text = Files.readString(file);
 			Files.writeString(file, random.nextBoolean() ? text.substring(0, random.nextInt(text.length())) : text.replace("\"format\":1", "\"format\":2"));
 			now.put(bot, new Known());
 			saved.put(bot, new Known());
+			open(world, bots);
 		}
 
 		/** Another world knows nothing of this one, and back here everything is as it was. */
 		private void elsewhere(UUID bot) throws ReflectiveOperationException, IOException {
 			close();
 			came("another world");
-			open(world.resolve("other" + event));
+			open(world.resolve("other" + event), bots);
 			assertEquals("0 walked, died null", RouteMemory.of(body(bot, spot(NETHER))).facts(body(bot, spot(NETHER))).get("walkedCells").getAsInt() + " walked, died "
 					+ place(RouteMemory.of(body(bot, spot(NETHER))).write(), "death"), at("another world starts with nothing remembered"));
-			call("saveAll", server());
+			call("saveAll", server);
 			call("finishWrites");
-			open(world);
+			open(world, bots);
 		}
 
 		private int compare(UUID bot) throws ReflectiveOperationException {
@@ -348,8 +355,8 @@ public final class RememberedPlacesVerification {
 	/** Only the newest of very many things are kept, as many as the file holds. */
 	private static int caps(Path world) throws ReflectiveOperationException, IOException {
 		Files.createDirectories(world);
-		open(world);
 		UUID bot = new UUID(5L, 6L);
+		open(world, List.of(bot, bot));
 		ServerPlayer body = body(bot, new Point(NETHER, 0, 70, 0));
 		for (int index = 0; index < 1_100; index++) {
 			JsonArray one = new JsonArray();
@@ -366,9 +373,9 @@ public final class RememberedPlacesVerification {
 				RouteMemory.of(body).seen(body, one);
 			}
 		}
-		call("saveAll", server());
+		call("saveAll", server);
 		call("finishWrites");
-		open(world);
+		open(world, List.of(bot, bot));
 		List<Integer> kept = new ArrayList<>();
 		for (var value : RouteMemory.of(body).write().getAsJsonArray("resources")) kept.add(value.getAsJsonObject().get("x").getAsInt());
 		assertTrue(kept.contains(0), "the chest seen again last is still known");
@@ -387,16 +394,18 @@ public final class RememberedPlacesVerification {
 		return new Point(file.getAsJsonArray("dimensions").get(numbers.get(0).getAsInt()).getAsString(), numbers.get(1).getAsInt(), numbers.get(2).getAsInt(), numbers.get(3).getAsInt());
 	}
 
-	/** A game started in this folder: nothing in memory. */
-	private static void open(Path world) throws ReflectiveOperationException {
-		World server = (World) unsafe().allocateInstance(World.class);
+	/** A game started in this folder with nothing in memory. The last one is a person, whose file is read when they join. */
+	private static void open(Path world, List<UUID> everybody) throws ReflectiveOperationException {
+		server = (World) unsafe().allocateInstance(World.class);
 		server.folder = world;
 		players().clear();
-		field("server").set(null, server);
-	}
-
-	private static MinecraftServer server() throws ReflectiveOperationException {
-		return (MinecraftServer) field("server").get(null);
+		known().clear();
+		((Map<?, ?>) field("ARRIVING").get(null)).clear();
+		UUID person = everybody.getLast();
+		RouteMemory.readBots(server, everybody.stream().filter(id -> !id.equals(person) || everybody.getFirst().equals(id)).toList());
+		RouteMemory.memory(person);
+		call("awaitWrites");
+		assertTrue(RouteMemory.memory(person) == players().get(person), "a person's file is there once it is read");
 	}
 
 	private static final class World extends TestDedicatedServerBase {
@@ -432,6 +441,12 @@ public final class RememberedPlacesVerification {
 	@SuppressWarnings("unchecked")
 	private static Map<UUID, RouteMemory> players() throws ReflectiveOperationException {
 		return (Map<UUID, RouteMemory>) field("PLAYERS").get(null);
+	}
+
+	/** Everybody with a file. */
+	@SuppressWarnings("unchecked")
+	private static Set<UUID> known() throws ReflectiveOperationException {
+		return (Set<UUID>) field("SAVED").get(null);
 	}
 
 	private static void call(String name, MinecraftServer... with) throws ReflectiveOperationException {
