@@ -16,6 +16,11 @@ public final class RealGroundRain {
 	private RealGroundRain() {
 	}
 
+	/** The bot's eyes, round which the game lays the strips out: the feet stand on a block's edge, where the rain would jump up and down. */
+	public static Vec3 eyes(RealGroundState state) {
+		return state.camera().add(0, GroundWindow.EYES, 0);
+	}
+
 	/** Client thread, on the game's own list of strips for the window's camera. */
 	public static void fit(RealGroundState state, WeatherRenderState rain) {
 		// How high something at the bot's place is at the picture's upper edge, in blocks.
@@ -30,7 +35,12 @@ public final class RealGroundRain {
 	private static ColumnInstance fit(ColumnInstance strip, RealGroundState state, float top) {
 		double aside = state.view().m01() * (strip.x() + .5 - state.camera().x) + state.view().m21() * (strip.z() + .5 - state.camera().z);
 		int edge = Mth.ceil(state.camera().y + (top - aside) / state.view().m11()) + 1;
-		return new ColumnInstance(strip.x(), strip.z(), strip.bottomY(), top(state.mesh().blocks.cells, strip.x(), strip.z(), strip.bottomY(), Math.max(strip.topY(), edge)), strip.uOffset(), strip.vOffset(), strip.lightCoords());
+		return withTop(strip, top(state.mesh().blocks.cells, strip.x(), strip.z(), strip.bottomY(), Math.max(strip.topY(), edge)));
+	}
+
+	/** The game counts the drops from the strip's upper end: moved along with it, each of them stays where it is. */
+	static ColumnInstance withTop(ColumnInstance strip, int top) {
+		return new ColumnInstance(strip.x(), strip.z(), strip.bottomY(), top, strip.uOffset(), strip.vOffset() + (strip.topY() - top) * .25F, strip.lightCoords());
 	}
 
 	/** How high a strip that starts at {@code bottom} goes: all the way under the sky, and as far as the bot sees it from under a roof. */

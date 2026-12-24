@@ -3,13 +3,10 @@ package dev.agaminggod.mineagen.client.gui.ground;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.client.renderer.WeatherEffectRenderer.ColumnInstance;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.particles.ParticleOptions;
-import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
-import net.minecraft.util.RandomSource;
-import net.minecraft.world.attribute.AmbientParticle;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EntityBlock;
@@ -52,8 +49,7 @@ public final class GroundSightVerification {
 		deepHollows();
 		sky();
 		nearHaze();
-		smokeAndFlames();
-		inTheAir();
+		specks();
 		rain();
 		underWater();
 		return checks;
@@ -756,118 +752,56 @@ public final class GroundSightVerification {
 		}
 	}
 
-	/** Smoke, flames and sparks rise only where the window shows what burns, and never leave the air the bot has seen. */
-	private static void smokeAndFlames() {
+	/** The game's particles show only in the air the bot has seen, only with the block they come from, and tell nothing the bot did not see. */
+	private static void specks() {
 		BlockState furnace = Blocks.FURNACE.defaultBlockState().setValue(BlockStateProperties.LIT, true);
-		BlockState[] burning = {Blocks.TORCH.defaultBlockState(), Blocks.SOUL_TORCH.defaultBlockState(), Blocks.WALL_TORCH.defaultBlockState(), Blocks.FIRE.defaultBlockState(), Blocks.LAVA.defaultBlockState(),
-				Blocks.CAMPFIRE.defaultBlockState(), Blocks.CAMPFIRE.defaultBlockState().setValue(BlockStateProperties.SIGNAL_FIRE, true), Blocks.SMOKER.defaultBlockState().setValue(BlockStateProperties.LIT, true)};
+		BlockState[] giving = {Blocks.TORCH.defaultBlockState(), Blocks.FIRE.defaultBlockState(), Blocks.CAMPFIRE.defaultBlockState(), Blocks.NETHER_PORTAL.defaultBlockState(), Blocks.REDSTONE_WIRE.defaultBlockState()};
 		for (int sky : new int[] {0, 12}) for (GroundCamera camera : GroundCamera.values()) {
-			for (BlockState state : burning) {
+			BlockPos here = new BlockPos(camera.x(-1, -1), 0, camera.z(-1, -1));
+			BlockPos[] unseen = {new BlockPos(-7, 0, 0), new BlockPos(8, 0, 9), new BlockPos(0, -4, 0), new BlockPos(1, 1, -4)};
+			for (BlockState state : giving) {
 				Map<BlockPos, BlockState> dug = cave();
-				for (BlockPos hidden : new BlockPos[] {new BlockPos(-7, 0, 0), new BlockPos(8, 0, 9), new BlockPos(0, -4, 0), new BlockPos(1, 1, -4)}) dug.put(hidden, state);
-				check(blocks(dug, sky, camera).smoke.isEmpty(), state + " in a sealed cave, round a corner, buried or behind a wall gives no smoke, from " + camera);
-				// Behind the bot: what stands before it is cut away, and its smoke with it.
-				BlockPos at = new BlockPos(camera.x(-1, -1), 0, camera.z(-1, -1));
-				dug.put(at, state);
-				RealGroundBlocks here = blocks(dug, sky, camera);
-				check(!here.smoke.isEmpty() && here.smoke.stream().allMatch(source -> Math.abs(source.x() - at.getX() - .5) <= .5 && Math.abs(source.z() - at.getZ() - .5) <= .5), state + " in the bot's room does, and only there, from " + camera + ": " + here.smoke);
-				int most = 0;
-				for (double time = 24_000; time < 26_000; time += 3.3) {
-					var puffs = RealGroundSmoke.puffs(here.smoke, here.cells, time);
-					most = Math.max(most, puffs.size());
-					for (RealGroundSmoke.Puff puff : puffs) {
-						check(here.cells.open((int) Math.floor(puff.x()), (int) Math.floor(puff.y()), (int) Math.floor(puff.z())), "it stays in the air the bot has seen");
-						check(puff.size() >= 0 && puff.size() <= puff.kind().largest && puff.alpha() <= 1 && puff.shade() <= 1, "and no larger than the game's: " + puff);
-						check(puff.picture() >= 0 && puff.picture() < 12 && (puff.picture() < 8 || puff.kind().seeThrough()), "with a picture the game has: " + puff);
-					}
-				}
-				check(most > 0, state + " really smokes");
-				check(RealGroundSmoke.puffs(here.smoke, here.cells, 24_001.5).equals(RealGroundSmoke.puffs(here.smoke, here.cells, 24_001.5)), "the same moment looks the same");
+				dug.put(here, state);
+				for (BlockPos at : unseen) dug.put(at, state);
+				RealGroundBlocks blocks = blocks(dug, sky, camera);
+				check(shows(blocks, given(here, state), here, 0), state + " in the bot's room shows what it gives off, from " + camera);
+				check(!shows(blocks, given(here, state), here, 4), "but not once that is in the rock above");
+				for (BlockPos at : unseen) check(!shows(blocks, given(at, state), at, 0), state + " in a sealed cave, round a corner, buried or behind a wall does not, from " + camera + ": " + at);
+				// Something else than the window shows there now: the block is gone, or was never seen.
+				check(!shows(blocks, given(here, Blocks.SOUL_TORCH.defaultBlockState()), here, 0), "nothing rises from a block the window does not show");
 			}
-			// Under the open sky, but with a roof over the campfire.
-			if (sky >= 12) {
-				Map<BlockPos, BlockState> roofed = cave();
-				BlockPos fire = new BlockPos(camera.x(-1, -1), 0, camera.z(-1, -1));
-				roofed.put(fire, Blocks.CAMPFIRE.defaultBlockState().setValue(BlockStateProperties.SIGNAL_FIRE, true));
-				dig(roofed, fire.getX(), 4, fire.getZ(), fire.getX(), GroundCells.HIGH, fire.getZ());
-				RealGroundBlocks under = blocks(roofed, sky, camera);
-				check(under.cells.open(fire.getX(), 5, fire.getZ()) && RealGroundSmoke.puffs(under.smoke, under.cells, 24_000).stream().allMatch(puff -> puff.y() < 3), "a campfire's smoke stops at the roof, from " + camera);
-				roofed.put(fire.above(3), Blocks.AIR.defaultBlockState());
-				under = blocks(roofed, sky, camera);
-				check(RealGroundSmoke.puffs(under.smoke, under.cells, 24_000).stream().anyMatch(puff -> puff.y() > 4), "and goes on through a hole in it");
-			}
-			// In the room's south wall, its mouth to the room and then away from it.
-			Map<BlockPos, BlockState> dug = cave();
-			int side = camera.a(0, 1) + camera.b(0, 1) > 0 ? -3 : 3;
-			Direction in = side < 0 ? Direction.SOUTH : Direction.NORTH;
-			dug.put(new BlockPos(0, 0, side), furnace.setValue(BlockStateProperties.HORIZONTAL_FACING, in));
-			check(blocks(dug, sky, camera).smoke.size() == 2, "a lit furnace smokes and burns at its mouth, from " + camera);
-			dug.put(new BlockPos(0, 0, side), furnace.setValue(BlockStateProperties.HORIZONTAL_FACING, in.getOpposite()));
-			check(blocks(dug, sky, camera).smoke.isEmpty(), "but not where its mouth is out of sight");
-			dug.put(new BlockPos(0, 0, side), furnace.setValue(BlockStateProperties.LIT, false).setValue(BlockStateProperties.HORIZONTAL_FACING, in));
-			check(blocks(dug, sky, camera).smoke.isEmpty(), "nor while it is out");
-			// Free in the room, with air on every side: its back to the bot, then its mouth.
+			// Ash, spores, splashes and drips have no block to show.
+			RealGroundBlocks room = blocks(cave(), sky, camera);
+			RealGroundSpecks.Birth ash = new RealGroundSpecks.Birth(1.5, 1.5, 1.5, null, Blocks.AIR, true);
+			check(shows(room, ash, new BlockPos(1, 1, 1), 0) && !shows(room, ash, new BlockPos(1, 1, 1), 3), "ash drifts in the bot's room and nowhere in the rock");
+			for (BlockPos at : unseen) check(!shows(room, ash, at, 0), "nor in what the bot has not seen: " + at);
+			// The dust of a mob, wherever it drifts later, tells of a mob the bot did not see.
+			check(made(1.5, 1, 1.5).seen(room.cells) && made(7.5, 1, .5).seen(room.cells), "the dust of a mob in the room or down the hall shows, from " + camera);
+			check(!made(8.5, 1, 9.5).seen(room.cells) && !made(-6.5, 1, .5).seen(room.cells), "that of one round the corner or in a sealed cave does not");
+			// Free in the room, with air on every side: a furnace's back to the bot, then its mouth.
+			int side = camera.a(0, 1) + camera.b(0, 1) > 0 ? -1 : 1;
+			BlockPos stands = new BlockPos(0, 0, 2 * side);
 			Map<BlockPos, BlockState> free = cave();
-			BlockPos stands = new BlockPos(0, 0, side < 0 ? -1 : 1);
-			free.put(stands, furnace.setValue(BlockStateProperties.HORIZONTAL_FACING, in.getOpposite()));
-			RealGroundBlocks turned = blocks(free, sky, camera);
-			check(turned.cells.open(0, 0, stands.getZ() * 2) && turned.smoke.isEmpty(), "a furnace that turns its back to the bot does not tell that it burns, from " + camera);
-			free.put(stands, furnace.setValue(BlockStateProperties.HORIZONTAL_FACING, in));
-			check(blocks(free, sky, camera).smoke.size() == 2, "it does once it faces the bot, from " + camera);
-			// A burning floor: never more than the most, and the nearest first.
-			for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) for (int y = 0; y < 2; y++) dug.put(new BlockPos(x, y, z), Blocks.FIRE.defaultBlockState());
-			RealGroundBlocks blaze = blocks(dug, sky, camera);
-			check(RealGroundSmoke.puffs(blaze.smoke, blaze.cells, 24_000).size() <= RealGroundSmoke.MOST, "a blaze has an end");
+			free.put(stands, furnace);
+			RealGroundBlocks burning = blocks(free, sky, camera);
+			for (boolean to : new boolean[] {true, false}) {
+				RealGroundSpecks.Birth smoke = new RealGroundSpecks.Birth(stands.getX() + .5, .4, stands.getZ() + .5 + (to ? -side : side) * .52, stands, Blocks.FURNACE, false);
+				check(smoke.seen(burning.cells) == to, "a furnace tells that it burns only when it faces the bot, from " + camera + ": " + to);
+			}
 		}
 	}
 
-	/** Ash, spores, specks in water and splashes: as many as the game's own numbers give, and only where the bot has seen. */
-	private static void inTheAir() {
-		Map<BlockPos, BlockState> dug = cave();
-		GroundCells cells = look(dug, 0, null, EYE);
-		BlockPos eyes = BlockPos.containing(EYE);
-		record Biome(ParticleOptions speck, float chance, RealGroundSmoke.Kind kind, int least, int most) {
-		}
-		for (Biome biome : new Biome[] {new Biome(ParticleTypes.WHITE_ASH, .118093334F, RealGroundSmoke.Kind.WHITE_ASH, 4_500, 8_500), new Biome(ParticleTypes.ASH, .00625F, RealGroundSmoke.Kind.ASH, 200, 500),
-				new Biome(ParticleTypes.CRIMSON_SPORE, .025F, RealGroundSmoke.Kind.CRIMSON_SPORE, 600, 1_400), new Biome(ParticleTypes.WARPED_SPORE, .01428F, RealGroundSmoke.Kind.WARPED_SPORE, 330, 850), new Biome(null, .1F, RealGroundSmoke.Kind.UNDERWATER, 2_800, 5_200)}) {
-			RealGroundAir air = new RealGroundAir(RandomSource.create(7));
-			RealGroundAir.Place place = place(biome.speck == null ? List.of() : List.of(new AmbientParticle(biome.speck, biome.chance)), biome.speck == null, Double.NaN, false);
-			for (int tick = 0; tick < RealGroundAir.FULL; tick++) air.tick(place, eyes, 10, 99, 1F);
-			int full = air.count();
-			check(full >= biome.least && full <= biome.most, "the air holds as much as the game's: " + biome + ", " + full);
-			for (int tick = 0; tick < RealGroundAir.FULL; tick++) air.tick(place, eyes, 10, 99, 1F);
-			check(Math.abs(air.count() - full) < full / 3F, "and stays so: " + biome + ", " + full + " then " + air.count());
-			int seen = 0;
-			for (int tick = 0; tick < 100; tick++) {
-				air.tick(place, eyes, 10, 99, 1F);
-				for (RealGroundSmoke.Puff puff : air.puffs(cells, .5F)) {
-					seen++;
-					check(puff.kind() == biome.kind, "nothing but what this biome has");
-					fits(puff, cells);
-				}
-			}
-			check(seen > 0 && seen < 100 * full / 20, "a few of them drift in the bot's room, none of those in the rock round it show: " + biome + ", " + seen);
-			for (int tick = 0; tick < 2 * RealGroundAir.FULL; tick++) air.tick(place(List.of(), false, Double.NaN, false), eyes, 10, 0, 1F);
-			check(air.count() == 0, "all gone once the bot has left the biome: " + biome);
-			for (int tick = 0; tick < RealGroundAir.FULL; tick++) air.tick(place, eyes, 10, 99, 0F);
-			check(air.count() == 0, "none for a player who turned particles down to the fewest");
-		}
-		for (boolean hot : new boolean[] {false, true}) {
-			RealGroundAir air = new RealGroundAir(RandomSource.create(7));
-			int seen = 0;
-			for (int tick = 0; tick < 200; tick++) {
-				air.tick(place(List.of(), false, 0, hot), eyes, 10, 99, 1F);
-				for (RealGroundSmoke.Puff puff : air.puffs(cells, .5F)) {
-					seen++;
-					check(puff.kind() == (hot ? RealGroundSmoke.Kind.SMOKE : RealGroundSmoke.Kind.SPLASH), "rain splashes, and smokes on what is hot");
-					check(puff.y() >= 0, "never through the floor");
-					fits(puff, cells);
-				}
-			}
-			check(seen > 0, "where rain comes down it shows, hot " + hot);
-			for (int tick = 0; tick < 50; tick++) air.tick(place(List.of(), false, 40, hot), eyes, 10, 99, 1F);
-			check(air.count() == 0, "not where it lands far above or below the bot");
-		}
+	private static RealGroundSpecks.Birth given(BlockPos at, BlockState state) {
+		return new RealGroundSpecks.Birth(at.getX() + .5, at.getY() + .7, at.getZ() + .5, at, state.getBlock(), false);
+	}
+
+	private static RealGroundSpecks.Birth made(double x, double y, double z) {
+		return new RealGroundSpecks.Birth(x, y, z, null, null, false);
+	}
+
+	/** Whether it shows this many blocks above that place. */
+	private static boolean shows(RealGroundBlocks blocks, RealGroundSpecks.Birth birth, BlockPos at, int up) {
+		return birth.shows(blocks, at.getX() + .5, at.getY() + up + .7, at.getZ() + .5);
 	}
 
 	private static void rain() {
@@ -877,39 +811,13 @@ public final class GroundSightVerification {
 		Map<BlockPos, BlockState> plain = new HashMap<>();
 		dig(plain, -26, 0, -26, 26, 10, 26);
 		check(RealGroundRain.top(look(plain, 15, null, EYE), 4, 4, 0, 20) == 20, "under the sky it fills the window to its edge");
-	}
-
-	private static void fits(RealGroundSmoke.Puff puff, GroundCells cells) {
-		check(cells.open((int) Math.floor(puff.x()), (int) Math.floor(puff.y()), (int) Math.floor(puff.z())), "only in the air the bot has seen: " + puff);
-		check(puff.size() >= 0 && puff.size() <= puff.kind().largest && puff.shade() >= 0 && puff.shade() <= 1 && puff.alpha() == 1, "no larger than the game's: " + puff);
-		check(puff.picture() >= 0 && puff.picture() < (puff.kind() == RealGroundSmoke.Kind.SPLASH ? 4 : puff.kind() == RealGroundSmoke.Kind.SMOKE ? 8 : 1), "with a picture the game has: " + puff);
-	}
-
-	private static RealGroundAir.Place place(List<AmbientParticle> ambient, boolean water, double lands, boolean hot) {
-		return new RealGroundAir.Place() {
-			@Override
-			public List<AmbientParticle> ambient(BlockPos at) {
-				return ambient;
-			}
-
-			@Override
-			public boolean specks(BlockPos at) {
-				return water;
-			}
-
-			@Override
-			public double lands(int x, int z, double across, double along) {
-				return lands;
-			}
-
-			@Override
-			public boolean hot(int x, double y, int z) {
-				return hot;
-			}
-		};
+		ColumnInstance strip = new ColumnInstance(3, 4, 60, 75, 0F, -7.25F, 0), raised = RealGroundRain.withTop(strip, 78);
+		// The game gives the lower end the strip's top as its place in the picture of drops.
+		check(raised.topY() == 78 && raised.topY() * .25F + raised.vOffset() == strip.topY() * .25F + strip.vOffset(), "no drop jumps when a strip gets longer");
 	}
 
 	private static void underWater() {
+		check(GroundWindow.wetter(600, false, 5) == 550 && GroundWindow.wetter(550, true, 5) == 555 && GroundWindow.wetter(600, true, 5) == 600 && GroundWindow.wetter(30, false, 5) == 0, "one breath does not make the eyes start again");
 		check(GroundLight.waterVision(0) == 0 && Math.abs(GroundLight.waterVision(100) - .6F) < .001F && GroundLight.waterVision(600) == 1 && GroundLight.waterVision(9_000) == 1, "eyes get used to water as the game's do");
 		for (int ticks = 1; ticks < 700; ticks++) check(GroundLight.waterVision(ticks) >= GroundLight.waterVision(ticks - 1), "never the other way");
 		check(GroundLight.voidDark(320, 32) == 1 && GroundLight.voidDark(0, 32) == 0, "the haze is black only at the bottom of the world");
@@ -931,7 +839,7 @@ public final class GroundSightVerification {
 		for (int y = RealGroundBlocks.LOW; y <= RealGroundBlocks.HIGH; y++) for (int z = -RealGroundBlocks.REACH; z <= RealGroundBlocks.REACH; z++) for (int x = -RealGroundBlocks.REACH; x <= RealGroundBlocks.REACH; x++) {
 			if (one.state(x, y, z) != two.state(x, y, z) || one.sky(x, y, z) != two.sky(x, y, z) || one.block(x, y, z) != two.block(x, y, z)) return false;
 		}
-		return one.things.equals(two.things) && one.smoke.equals(two.smoke);
+		return one.things.equals(two.things);
 	}
 
 	private static boolean thing(Map<BlockPos, BlockState> dug, int x, int y, int z) {

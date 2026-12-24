@@ -19,7 +19,7 @@ import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundMesh;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundRain;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundSky;
-import dev.agaminggod.mineagen.client.gui.ground.RealGroundSmoke;
+import dev.agaminggod.mineagen.client.gui.ground.RealGroundSpecks;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundState;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
@@ -247,7 +247,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		WeatherRenderState rain = new WeatherRenderState();
 		if (minecraft.level == null || minecraft.level.getRainLevel(state.partial()) <= 0) return rain;
 		if (weather == null) weather = new WeatherEffectRenderer();
-		weather.extractRenderState(minecraft.level, state.partial(), state.camera(), rain);
+		weather.extractRenderState(minecraft.level, state.partial(), RealGroundRain.eyes(state), rain);
 		RealGroundRain.fit(state, rain);
 		return rain;
 	}
@@ -337,7 +337,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			minecraft.getBlockEntityRenderDispatcher().submit(chest, pose, bodies, eye);
 			pose.popPose();
 		}
-		RealGroundSmoke.submit(state, eye, pose, bodies);
+		RealGroundSpecks.submit(state, pose, bodies);
 		if (state.cracked() == null) return;
 		BlockStateModel model = minecraft.getModelManager().getBlockStateModelSet().get(state.crackedBlock());
 		List<BlockStateModelPart> parts = new ArrayList<>();

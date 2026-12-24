@@ -22,7 +22,7 @@ import com.mojang.blaze3d.textures.TextureFormat;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundMesh;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundRain;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundSky;
-import dev.agaminggod.mineagen.client.gui.ground.RealGroundSmoke;
+import dev.agaminggod.mineagen.client.gui.ground.RealGroundSpecks;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundState;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
@@ -235,6 +235,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			buffers.bufferSource().endBatch();
 			buffers.crumblingBufferSource().endBatch();
 			ground(state, device, atlas, place, ChunkSectionLayer.TRANSLUCENT);
+			draw(rain(state, minecraft), state, minecraft, device);
 		} finally {
 			features.clearSubmitNodes();
 			RenderSystem.outputColorTextureOverride = null;
@@ -248,13 +249,12 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		}
 	}
 
-	/** Kept as long as the game runs, since this version has no way to give the buffers back. */
 	/** The strips of rain and snow round the window's camera; none while it is dry. */
 	private WeatherRenderState rain(RealGroundState state, Minecraft minecraft) {
 		WeatherRenderState rain = new WeatherRenderState();
 		if (minecraft.level == null || minecraft.level.getRainLevel(state.partial()) <= 0) return rain;
 		if (weather == null) weather = new WeatherEffectRenderer();
-		weather.extractRenderState(minecraft.level, (int) state.time(), state.partial(), state.camera(), rain);
+		weather.extractRenderState(minecraft.level, (int) (state.time() & 131071L), state.partial(), RealGroundRain.eyes(state), rain);
 		RealGroundRain.fit(state, rain);
 		return rain;
 	}
@@ -268,8 +268,12 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			BufferBuilder builder = new BufferBuilder(memory, VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE);
 			RealGroundRain.write(builder, rain, state.camera());
 			try (MeshData strips = builder.buildOrThrow()) {
-				if (falling != null) falling.close();
-				falling = device.createBuffer(() -> "mineagen window rain", GpuBuffer.USAGE_VERTEX, strips.vertexBuffer());
+				if (falling == null || falling.size() < strips.vertexBuffer().remaining()) {
+					if (falling != null) falling.close();
+					falling = device.createBuffer(() -> "mineagen window rain", GpuBuffer.USAGE_VERTEX | GpuBuffer.USAGE_COPY_DST, strips.vertexBuffer());
+				} else {
+					device.createCommandEncoder().writeToBuffer(falling.slice(), strips.vertexBuffer());
+				}
 			}
 		}
 		GpuBufferSlice transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrix(), new Vector4f(1), new Vector3f(), new Matrix4f());
@@ -292,6 +296,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		pass.drawIndexed(0, from * 6, count * 6, 1);
 	}
 
+	/** Kept as long as the game runs, since this version has no way to give the buffers back. */
 	private void features(Minecraft minecraft) {
 		buffers = new RenderBuffers(1);
 		// Only for building chunks. Sodium builds them its own way and leaves the pool empty.
@@ -377,7 +382,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			minecraft.getBlockEntityRenderDispatcher().submit(chest, pose, bodies, eye);
 			pose.popPose();
 		}
-		RealGroundSmoke.submit(state, eye, pose, bodies);
+		RealGroundSpecks.submit(state, pose, bodies);
 		if (state.cracked() == null) return;
 		BlockStateModel model = minecraft.getModelManager().getBlockStateModelSet().get(state.crackedBlock());
 		pose.pushPose();
