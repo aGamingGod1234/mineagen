@@ -1561,7 +1561,9 @@ public final class ServerTravelController implements ServerController {
 		// Still crouched while the ground is searched: the body may hang over the lip.
 		apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, false, false, nowEpochMs);
 		MinecraftNavigationWorld legs = new MinecraftNavigationWorld(player.level(), player).opensDoors().dropsTo(HopDown.MAX_DROP);
-		if (hop.search == null) hop.search = TravelCheckpoints.beginWalkingPick(legs, player.getX(), player.getY(), player.getZ(),
+		// From the cell that holds the body: after a look over the edge its middle hangs past the lip, over air no way starts from.
+		GridPosition held = feet(player);
+		if (hop.search == null) hop.search = TravelCheckpoints.beginWalkingPick(legs, held.x() + 0.5D, player.getY(), held.z() + 0.5D,
 				targetX, targetY, targetZ, LEG_REACH, this::isRefused, sightedSpots(player), 0);
 		TravelCheckpoints.Checkpoint next = hop.search == null ? null : hop.search.advance(legs);
 		if (hop.search != null && !hop.search.finished()) return TickResult.running(progress(player));
