@@ -378,6 +378,7 @@ export const FAILURE_CODES = Object.freeze({
 	PLAN_SLOT_CLOSED: ['handle', 'one invited background step is still available', ['if (plan?.refused)']],
 	PREDECESSOR_NOT_SUCCEEDED: ['handle', 'the after: action ended SUCCEEDED', ["predecessor.state === 'SUCCEEDED'"]],
 	STALE_FACTS: ['handle', null],
+	SAVED_PLAN_UNSEEN: ['handle', 'the saved plan has been shown to you', ['state.unseen']],
 	TASK_REQUEST_PENDING: ['handle', 'the previous request has been answered', ['work.submittingTask']],
 	TASK_ALREADY_ACTIVE: ['handle', null],
 	UNKNOWN_REQUEST: ['handle', null],

@@ -2546,6 +2546,8 @@ export class DynamicCoordinator extends EventEmitter {
 		}
 		// A model tool invocation proves this turn input was consumed, even if the provider fails later.
 		this.#settleFailureDelivery(work.request, true);
+		// A saved plan counts as seen only from the input its turn began with: a reply already on its way may not know a steer.
+		if (work.request?.planToShow) this.#taskViews.planShown(work.request.planToShow);
 		if (toolRequest.tool.kind === 'take_task') return this.#taskRequests.adopt(work, toolRequest.tool);
 		let deliveredConfirmationAuthority = false;
 		if (sameSupervisionKey(this.#nativeConfirmationWaits.get(work.agentId), work.supervisionKey)) {
@@ -3780,6 +3782,7 @@ export class DynamicCoordinator extends EventEmitter {
 		if (!isCurrent()) throw Object.assign(new Error('Native input belongs to an obsolete lifecycle'), { code: 'STALE_PLAN' });
 		this.#settleMovementLoopDelivery(request, false);
 		this.#settleFailureDelivery(request, false);
+		delete request.planToShow;
 		delete request.nativeConversationDelivery;
 		request.deliveredPlayerRequests = [];
 		const inbox = this.#pendingConversationInbox(record.agentId);
@@ -3839,6 +3842,7 @@ export class DynamicCoordinator extends EventEmitter {
 			});
 			const builtPayload = JSON.parse(input.slice(input.indexOf('\n') + 1));
 			request.survivalFacts = builtPayload;
+			if (builtPayload.now?.plan !== undefined || builtPayload.progress !== undefined) request.planToShow = this.#taskViews.planToShow(record);
 			this.#noteAssessmentBuilt(record, request, input, builtPayload);
 			if (movementLoop && (builtPayload.movementLoop === true || builtPayload.trigger === 'movement_loop')) {
 				loopState.movementLoopDelivery = { version: loopState.movementLoopVersion };
