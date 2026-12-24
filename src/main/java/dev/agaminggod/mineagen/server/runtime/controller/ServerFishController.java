@@ -42,6 +42,7 @@ public final class ServerFishController extends ServerChoreController {
 	/** A person needs about a quarter of a second to see it and press; a bite lasts one to two seconds. */
 	private static final int REACTION_TICKS = 5;
 	private static final int MOST_WATER = 200;
+	private static final int MOST_LOST = 5;
 
 	private final Consumer<ServerPlayer> useRod;
 	private final String kind;
@@ -51,7 +52,7 @@ public final class ServerFishController extends ServerChoreController {
 	private final Set<BlockPos> bad = new HashSet<>();
 	private BlockPos spot, water;
 	private float pitch;
-	private int thrownAt = -1, floated, biteAt = -1, reeledAt = -1, throwsMade, lost;
+	private int thrownAt = -1, floated, biteAt = -1, reeledAt = -1, throwsMade, lost, lostInARow;
 	private Map<String, Integer> bag = Map.of();
 	private Set<UUID> lying = Set.of();
 	private Vec3 bobber;
@@ -150,6 +151,13 @@ public final class ServerFishController extends ServerChoreController {
 				if (collectDrops(player, now)) return running();
 			}
 			lost++;
+			lostInARow++;
+			for (ItemEntity item : flying) {
+				if (!InventoryRoom.canTake(player, item.getItem())) return stop(player, "INVENTORY_FULL", "No room in the bag for the " + itemId(item.getItem()).replace("minecraft:", "") + " just caught");
+			}
+			if (lostInARow >= MOST_LOST) return stop(player, "NO_WATER", MOST_LOST + " catches in a row fell where the body could not get them: fish from another shore");
+		} else {
+			lostInARow = 0;
 		}
 		LOGGER.info("FISH {} caught={} of {} throws={} lost={}", more > 0 ? "landed" : "got away", caught, asked, throwsMade, lost);
 		reeledAt = -1;
