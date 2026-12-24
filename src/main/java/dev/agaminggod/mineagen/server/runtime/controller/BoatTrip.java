@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.runtime.ArmSwing;
 import java.util.HashMap;
 import java.util.List;
@@ -54,7 +55,7 @@ final class BoatTrip {
 	/** Near a landing the mobs on it count again. */
 	private static final double OFF_SHORE = 12.0D;
 	/** The boat each bot put down and has not taken up again, by the bot's id: the only one it breaks up, in whichever order it lands. */
-	private static final Map<UUID, UUID> OWN = new java.util.concurrent.ConcurrentHashMap<>();
+	private static final Map<UUID, UUID> OWN = WorldMemory.perWorld(new java.util.concurrent.ConcurrentHashMap<>());
 	private static final int REPLAN_TICKS = 20, AIM_TICKS = 4, REMEMBER_TICKS = 60, MAX_LAUNCH_TICKS = 60, MAX_BOARD_TICKS = 80, MAX_LAND_TICKS = 80,
 			MAX_BREAK_TICKS = 80, MAX_NO_COURSE = 3;
 	private static final long COLLECT_MS = 6_000L, SLICE_NANOS = 1_500_000L;
