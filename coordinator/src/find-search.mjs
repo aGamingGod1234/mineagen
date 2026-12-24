@@ -32,6 +32,8 @@ const IN_ROCK = new Set(['minecraft:gravel']);
 const ROCK_LEGS = 3;
 const HIGH_GROUND_RADIUS = 48;
 const HIGH_GROUND_RISE = 5;
+// find.skipClimb: the tallest climb a search begins with; of 91 taller ones recorded, 6 arrived and 53 found no way up.
+const LOW_CLIMB = 11;
 // Moved this far by a climb, the headings shut before are tried again.
 const NEW_FOOTING = 4;
 const TUNNEL_LEG = 32;
@@ -1663,27 +1665,26 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			minLegMs: MIN_LEG_MS, buildLeg: BUILD_LEG, buildBudget: BUILD_BUDGET });
 	}
 
-	let climbed = false;
-	/** One climb a search, to the highest footing in sight, and a look from there: the search's end, or null to go on. */
-	const climbHigh = async () => {
-		climbed = true;
-		const high = (body.frontier(observation)?.candidates ?? []).filter((row) => Number.isFinite(row.dy) && row.dy >= HIGH_GROUND_RISE && row.distance <= HIGH_GROUND_RADIUS && row.blocked !== true)
-			.sort((left, right) => right.dy - left.dy)[0];
-		if (high === undefined || left() < MIN_LEG_MS) return null;
-		const climb = await leg('up to high ground', 'travel_to', { x: high.x + 0.5, y: high.y, z: high.z + 0.5, tolerance: 2, build: false,
+	const highest = (fits = () => true) => (body.frontier(observation)?.candidates ?? []).filter((row) => Number.isFinite(row.dy) && row.dy >= HIGH_GROUND_RISE && row.distance <= HIGH_GROUND_RADIUS && row.blocked !== true && fits(row))
+		.sort((left, right) => right.dy - left.dy)[0];
+	/** To a high spot and a look from there: the search's end, or null to go on. */
+	const climb = async (high) => {
+		const up = await leg('up to high ground', 'travel_to', { x: high.x + 0.5, y: high.y, z: high.z + 0.5, tolerance: 2, build: false,
 			...(profile.kind === 'block' ? { stopWhenSeen: profile.stopId } : {}) });
-		const ended = await settle(climb);
+		const ended = await settle(up);
 		if (ended !== null) return ended;
-		if (climb.result?.reasonCode === 'ARRIVED') {
+		if (up.result?.reasonCode === 'ARRIVED') {
 			const top = await look(-5);
 			if (top.interrupted || top.seen || top.ended) return settle(top);
 		}
 		return null;
 	};
-	// find.skipClimb: straight to the walks, which show the target as soon as a climb does. It climbs only before it gives up.
-	if (!skipClimb()) {
-		const up = await climbHigh();
-		if (up !== null) return up;
+	const high = highest();
+	// Skipped at the start, a tall climb is still tried once when every heading is shut. A Nether crossing climbs first, as before.
+	let climbLater = high !== undefined && high.dy > LOW_CLIMB && skipClimb() && !crossesNether(profile, observation);
+	if (high !== undefined && !climbLater && left() >= MIN_LEG_MS) {
+		const ended = await climb(high);
+		if (ended !== null) return ended;
 	}
 	// Legs scale to the radius: a small within still gets straight legs inside it.
 	const legLength = Math.min(SURFACE_LEG, Math.max(MIN_SURFACE_LEG, Math.floor(within / 2)));
@@ -1721,18 +1722,28 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		}
 		if (blocked.has(headingName(yaw)) || !fresh(at, yaw)) {
 			const avoid = new Set([...stale(at), ...blocked]);
+			// The climb the search did not begin with, before it digs or gives up.
+			if (avoid.size >= Object.keys(HEADING_YAW).length && climbLater) {
+				climbLater = false;
+				const spot = left() < MIN_LEG_MS ? undefined : highest((row) => insideBoundary({ x: row.x + 0.5, z: row.z + 0.5 }));
+				if (spot !== undefined) {
+					const ended = await climb(spot);
+					if (ended !== null) return ended;
+					const now = bodyAt(observation);
+					if (now !== null && Math.hypot(now.x - at.x, now.y - at.y, now.z - at.z) >= NEW_FOOTING) {
+						blocked.clear();
+						// Dry footing to come back to, should the next walk end in water.
+						if (observation?.player?.inWater !== true && observation?.player?.underWater !== true) visited.push(now);
+						continue;
+					}
+				}
+			}
 			// Once, let the legs bridge, pillar and tunnel (build) before handing back, while the building budget lasts.
 			if (avoid.size >= Object.keys(HEADING_YAW).length && blocked.size > 0 && !building && BUILD_BUDGET - built >= MIN_SURFACE_LEG) {
 				building = true;
 				blocked.clear();
 				avoid.clear();
 				for (const name of stale(at)) avoid.add(name);
-			}
-			if (avoid.size >= Object.keys(HEADING_YAW).length && !climbed) {
-				const up = await climbHigh();
-				if (up !== null) return up;
-				const now = bodyAt(observation);
-				if (Math.hypot(now.x - at.x, now.z - at.z) >= NEW_FOOTING || Math.abs(now.y - at.y) >= HIGH_GROUND_RISE) { blocked.clear(); building = false; continue; }
 			}
 			if (avoid.size >= Object.keys(HEADING_YAW).length) {
 				if (netherCrossing() && BUILD_BUDGET - built < MIN_SURFACE_LEG) return constructionHandBack();
