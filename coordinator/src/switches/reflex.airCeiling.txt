@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+why: When low on air under a flooded roof, the bot can swim down through a known dry doorway or search sideways for air instead of diving back to a submerged breath.
+reader: ReflexActions.java SwimUp (per call)
+retire by: 2027-01-31
+retire test: Keep it if paired air-rise rooms show fewer drownings under flooded ceilings and no loss of successful rises in open water.

@@ -1,0 +1,6 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off
+why: Water that ran into an opened tunnel and stopped short of the body is a shut way the search turns from, not danger that ends it; off is the A/B off arm.
+reader: coordinator/src/find-search.mjs dryFlood (per call)

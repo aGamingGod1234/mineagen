@@ -1,0 +1,8 @@
+side: coordinator
+default: off
+status: experimental
+why: Messages from players that wait for the disk are saved in one go and beside the bot's other work, and players read in the chat when the bot could not take one. Before, each message took four saves one after another while the bot handled nothing else: with eight bots on one Windows disk and four messages a second to each, a bot heard only the first in 14 seconds, the rest up to 24 seconds late, and 8 of 16 bots lost 1 to 4 of 56 without a word.
+reader: coordinator/src/pending-conversation-inbox.mjs PendingConversationInbox (per bot)
+reader: coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)
+retire by: 2027-01-31
+retire test: The damaged-file and full-disk programs give the same or better counts with it on, a cut at any save loses no message called heard, and the Windows table (8 bots, 4 messages a second) is better on two machines; then default on and drop the switch.
