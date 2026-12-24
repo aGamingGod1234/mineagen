@@ -69,9 +69,10 @@ export function localSpawner(state, facts) {
 	return needsRods ? step.id : null;
 }
 
-// At a known blaze spawner a blaze aiming at the body is the fight it came for, not a reason to leave.
+// At a known blaze spawner a blaze aiming at the body is the fight it came for, not a reason to leave. Nor is the
+// shield, dodge or counter-attack reflex its shots set off; health, fire and other mobs are checked on their own.
 export function fortressDanger(o, atSpawner = false) {
-	return focusOn() && Boolean(bodyDanger(o) || !(o.player?.health >= 16) || o.reflexes?.firing?.id
+	return focusOn() && Boolean(bodyDanger(o) || !(o.player?.health >= 16) || (!atSpawner && o.reflexes?.firing?.id)
 		|| threatRows(o)?.some(t => t.alive !== false && !(atSpawner && t.type === 'minecraft:blaze') && (t.targeting || t.swelling || t.signals?.includes('attacked'))));
 }
 
