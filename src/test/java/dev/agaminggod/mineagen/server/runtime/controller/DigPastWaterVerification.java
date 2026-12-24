@@ -26,6 +26,9 @@ public final class DigPastWaterVerification {
 		check(DigWaterExit.onward(wet, dry, Direction.NORTH, Direction.NORTH) == Direction.WEST, "a target behind the water is reached round it");
 		check(DigWaterExit.onward(wet, wet.above(4), Direction.NORTH, null) == Direction.NORTH, "straight up keeps the heading");
 		check(DigWaterExit.sides(Direction.NORTH, Direction.EAST).equals(List.of(Direction.WEST, Direction.SOUTH)), "never back up the cut");
+		check(DigWaterExit.risesTo(20, 19.2D) && DigWaterExit.risesTo(19, 19.0D), "up to a bank over the feet, and afloat beside a level one");
+		check(!DigWaterExit.risesTo(18, 19.0D), "never swims up past a dry floor under it");
+		check(DigWaterExit.sinkTicksFor(20, 19.0D) == 0 && DigWaterExit.sinkTicksFor(17, 19.0D) == 90, "a push onto a lower floor has the time to sink to it");
 		check(DigWaterExit.sides(Direction.NORTH, null).size() == 3, "every other way from the first step");
 
 		check(DigWaterExit.ways(wet, dry, Direction.NORTH, null).equals(List.of(Direction.WEST, Direction.SOUTH, Direction.EAST)), "the other ways on from a wet shore, never back at the water");

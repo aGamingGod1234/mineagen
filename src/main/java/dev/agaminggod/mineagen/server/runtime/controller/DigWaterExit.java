@@ -67,6 +67,20 @@ final class DigWaterExit {
 		return player.onGround() && !player.isInWater() && !player.isUnderWater();
 	}
 
+	/** Whether the body swims up to get onto a bank; holding jump beside a lower one lifts it past the way out. */
+	static boolean risesTo(int bankY, double bodyY) {
+		return bodyY < bankY + 0.1D;
+	}
+
+	/** Ticks more for a push onto a lower bank: a body in water sinks about a block in 45 (crouching does not hurry it on the server). */
+	static int sinkTicks(int bankY, double bodyY) {
+		return enabled() ? sinkTicksFor(bankY, bodyY) : 0;
+	}
+
+	static int sinkTicksFor(int bankY, double bodyY) {
+		return (int) Math.ceil(Math.max(0.0D, bodyY - bankY) * 45.0D);
+	}
+
 	String how() {
 		return how;
 	}
