@@ -45,6 +45,7 @@ import { HeadlessRconClient } from '../../coordinator/src/headless-rcon.mjs';
 import { parseSavedWorldSpawn } from '../../coordinator/src/headless-world-spawn.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
+import { surfaceTp } from './lib/place-body.mjs';
 import { damageCounter, recordDamageEvidence, deathCounter, deathEvidence } from './lib/damage-counter.mjs';
 import { getSwitch } from '../../coordinator/src/switches.mjs';
 
@@ -240,7 +241,7 @@ async function runLane(s, agent, queue, seed, seedIndex, nextSpot) {
 				for (const command of entry.setup ?? []) await s.command(command);
 				// No y: the surface there (a spot whose recorded cell was dug by that game's own body).
 				await s.command(ay === null ? `execute in minecraft:overworld positioned ${ax} 0 ${az} positioned over motion_blocking_no_leaves run tp ${name} ~ ~ ~` : `tp ${name} ${ax} ${ay} ${az}`);
-			} else await s.command(`execute in minecraft:overworld positioned ${spot[0]} 0 ${spot[1]} positioned over motion_blocking_no_leaves run tp ${name} ~0.5 ~ ~0.5`);
+			} else await s.command(surfaceTp(name, spot[0], spot[1]));
 			// `below: Y`: after a moment on the surface (so the body knows its way up), a sealed stone pocket at Y under the spot.
 			if (Number.isFinite(entry.below) && !Array.isArray(entry.at)) {
 				await s.clock.sleep(2000);
@@ -258,7 +259,7 @@ async function runLane(s, agent, queue, seed, seedIndex, nextSpot) {
 			for (let retry = 0; retry < 6 && !Array.isArray(entry.at) && /passed/i.test(await s.command(`execute as ${name} at @s if block ~ ~ ~ minecraft:water`).catch(() => '')); retry++) {
 				spot = await landSpot(s, nextSpot);
 				row.spot = spot;
-				await s.command(`execute in minecraft:overworld positioned ${spot[0]} 0 ${spot[1]} positioned over motion_blocking_no_leaves run tp ${name} ~0.5 ~ ~0.5`);
+				await s.command(surfaceTp(name, spot[0], spot[1]));
 				await s.clock.sleep(2500);
 			}
 			const kitted = (entry.kit ?? []).length;
