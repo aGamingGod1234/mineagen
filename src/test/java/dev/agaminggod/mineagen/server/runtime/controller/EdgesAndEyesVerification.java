@@ -27,7 +27,6 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class EdgesAndEyesVerification {
 	private static final int REACH = 6;
-	private static final String[] AROUND = {"S", "SW", "W", "NW", "N", "NE", "E", "SE"};
 	private static int assertions;
 	/** A view so near the edge of meeting an enderman's eyes that rounding decides. */
 	private static boolean tooClose;
