@@ -45,6 +45,7 @@ public final class GroundWindow {
 
 	/** When a picture last could not be built, by another mod's block for example; 0 for never. */
 	private volatile long failedAt;
+	private final GroundWeather weather = new GroundWeather();
 	private GroundBuilder builder = new GroundBuilder();
 	private GroundMesh shown;
 	private LivingEntity body;
@@ -52,6 +53,9 @@ public final class GroundWindow {
 	private BlockPos centre;
 	private long lookedAt;
 	private long turnedAt;
+	/** Where the picture's middle block lies now, seen from the bot, in interface pixels. */
+	private float movedRight;
+	private float movedDown;
 	private double cameraY;
 	private Vec3 last;
 	private long frameAt;
@@ -79,6 +83,8 @@ public final class GroundWindow {
 		last = at;
 		place(graphics, x0, y0, x1, y1, scale, at);
 		body(graphics, x0, y0, x1, y1, (float) edge / scale, (float) (at.y - cameraY), entity, partial);
+		weather.draw(((GuiGraphicsExtractorAccessor) (Object) graphics).mineagen$guiRenderState(), new Matrix3x2f(graphics.pose()), new ScreenRectangle(x0, y0, x1 - x0, y1 - y0),
+				level, shown, (x0 + x1) / 2F + movedRight, y0 + (y1 - y0) * FEET + movedDown, edge / scale, partial);
 	}
 
 	/** The last picture without its bot, greyed; false when there is none. */
@@ -166,10 +172,12 @@ public final class GroundWindow {
 		float a = camera.a(dx, dz), b = camera.b(dx, dz), y = (float) (cameraY - shown.cells.y);
 		int right = Math.round(-(a - b) * GroundCamera.ACROSS * shown.edge);
 		int down = Math.round(-((a + b) * GroundCamera.DOWN - y * GroundCamera.UP) * shown.edge);
+		movedRight = (float) right / scale;
+		movedDown = (float) down / scale;
 		int margin = Mth.ceil(shown.edge * 1.6F / scale);
 		float originY = Math.round((margin + (y1 - y0) * FEET) * scale);
 		ScreenRectangle window = new ScreenRectangle(x0, y0, x1 - x0, y1 - y0);
-		Matrix3x2f pose = new Matrix3x2f(graphics.pose()).translate((float) right / scale, (float) down / scale);
+		Matrix3x2f pose = new Matrix3x2f(graphics.pose()).translate(movedRight, movedDown);
 		((GuiGraphicsExtractorAccessor) (Object) graphics).mineagen$guiRenderState().addPicturesInPictureState(new GroundPictureState(shown, originY,
 				x0 - margin, y0 - margin, x1 + margin, y1 + margin, 1F / scale, pose, window));
 	}
