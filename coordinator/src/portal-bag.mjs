@@ -9,7 +9,7 @@ import { getSwitch } from './switches.mjs';
  * rest. Bag facts in, one next step out; the only state is the lava a build got nowhere at (LeftPools).
  */
 
-// The smallest kit carried into the Nether: four steaks (63 points); 13 of 17 recorded stays ate about that or less. An errand for a missing piece is
+// The smallest kit carried into the Nether: four steaks (63 points); 7 of 12 recorded stays ate that or less, 8 of 12 ate eight steaks or less. An errand for a missing piece is
 // one short step, and only where that piece can be had.
 export const PORTAL_KIT = Object.freeze({ food: 63, pickaxes: 2, logs: 4 });
 // Logs one tool craft takes with its table; a shield with no table held takes one more. Below it the logs are fetched, up to
