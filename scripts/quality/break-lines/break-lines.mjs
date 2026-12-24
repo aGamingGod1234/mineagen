@@ -145,7 +145,9 @@ if (mode === 'plan') {
 			}
 		}
 		rmSync(dir, { recursive: true, force: true });
-		const second = await run(coordinator, `test/${name}`, 180_000);
+		// Only a test that runs chosen code needs its plain second run (does it pass by itself, how long does it take).
+		const needed = [...seen].some(i => wanted.test(all[i].file));
+		const second = needed ? await run(coordinator, `test/${name}`, 180_000) : first;
 		for (const i of seen) covered[i].push(t);
 		rows[t] = { t, name, ok: first.ok && second.ok, ms: second.ms, first: first.first || second.first };
 		if (!rows[t].ok) console.log(`UNUSABLE ${name} ${first.first || second.first}`);

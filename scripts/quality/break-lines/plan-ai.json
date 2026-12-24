@@ -1,6 +1,32 @@
 {
-	"finding": {"perFile": 400, "minutes": 150, "files": "^(need-sources|find-search|find-eyes|find-portal-room|find-fortress|fortress-approach|search-coverage)\\.mjs$"},
-	"choosing": {"perFile": 300, "minutes": 150, "files": "^(skill-fits|kit-habit|gather-targets|respawn-recovery|lean-input|loot-sources|loot-step|eye-pickup|eye-plan|night-cover|portal-readiness|spawner-hold|spawner-evidence|end-readiness|danger-lines|wake-filter|dragon-fight-facts|retreat-recovery|order-evidence)\\.mjs$"},
-	"doing": {"perFile": 220, "minutes": 200, "files": "^(obtain-runner|obtain-plan|reflexes|combat-facts|plan-checks|observed-memory-store|system1/.*)\\.mjs$"},
-	"orders": {"perFile": 400, "minutes": 200, "files": "^(native-tool-runtime|native-minecraft-tools|concurrent-plan|step-progress|wake-body-facts|observation-facts|seen-resources|seen-resource-facts|resource-facts)\\.mjs$"}
+ "find-search": {
+  "perFile": 240,
+  "files": "^(find-search|search-coverage)\\.mjs$",
+  "minutes": 25
+ },
+ "places": {
+  "perFile": 130,
+  "files": "^(need-sources|find-eyes|find-portal-room|find-fortress|fortress-approach|loot-sources|loot-step|gather-targets|night-cover)\\.mjs$",
+  "minutes": 25
+ },
+ "skills": {
+  "perFile": 130,
+  "files": "^(skill-fits|kit-habit|respawn-recovery|lean-input|eye-pickup|eye-plan|portal-readiness|spawner-hold|spawner-evidence|end-readiness|danger-lines|wake-filter)\\.mjs$",
+  "minutes": 25
+ },
+ "items": {
+  "perFile": 170,
+  "files": "^(obtain-runner|obtain-plan|order-evidence)\\.mjs$",
+  "minutes": 25
+ },
+ "memory": {
+  "perFile": 110,
+  "files": "^(observed-memory-store|combat-facts|seen-resources|seen-resource-facts|resource-facts)\\.mjs$",
+  "minutes": 25
+ },
+ "orders": {
+  "perFile": 170,
+  "files": "^(native-tool-runtime|plan-checks|reflexes|step-progress)\\.mjs$",
+  "minutes": 25
+ }
 }
