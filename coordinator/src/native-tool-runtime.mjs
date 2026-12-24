@@ -2154,7 +2154,7 @@ export class NativeToolRuntime {
 				return this.#withResources(record.agentId, facts.observation ?? {});
 			},
 			resources: (query = {}) => this.resourcesFor(record.agentId, query),
-			act: (actionType, args) => run('act', { actionType, arguments: args }),
+			act: (actionType, args) => run('act', { actionType, arguments: placeHere(actionType, args) }),
 			// Closing a screen obtain opened (a looted chest) goes out even once danger has latched: run() refuses every other
 			// move then, and an open chest screen would be left in front of the reflexes.
 			closeMenu: async (args) => {
@@ -2552,7 +2552,7 @@ export class NativeToolRuntime {
 				// escape is a step the model starts with do_step, hidden from its act; a helper (find's wet hole) runs it as the
 				// same body action do_step escape starts, with that step's 60 s timeout.
 				const action = actionType === 'escape' ? { kind: 'action', actionType, arguments: { timeoutMs: 60_000, ...args } }
-					: normalizeMinecraftToolCall('act', { actionType, arguments: args });
+					: normalizeMinecraftToolCall('act', { actionType, arguments: placeHere(actionType, args) });
 				if (action.kind !== 'action') throw codedError('INVALID_NATIVE_TOOL', `${label} expected one body action for ${actionType}`);
 				let seen = null, running = true, timer = null, wake = null, release = null;
 				// Samples arrive with each published change; a watched leg also asks for one every 2 s. The leg's end wakes the
@@ -3467,6 +3467,10 @@ function withSuccessorId(issued, result) {
 }
 function replacementReceipt(previous, actionId) {
 	return { actionId, state: previous.state, reasonCode: previous.reasonCode };
+}
+/** With body.placeStep, a helper's own block is placed from where the body stands: the helper picks another cell itself. */
+function placeHere(actionType, args) {
+	return actionType !== 'place_block' || !getSwitch('body.placeStep').value ? args : { faceMode: 'here', ...args };
 }
 function codedError(code, message) { return Object.assign(new Error(message), { code }); }
 
