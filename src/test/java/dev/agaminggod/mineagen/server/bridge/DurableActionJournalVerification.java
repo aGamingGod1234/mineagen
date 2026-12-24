@@ -195,15 +195,15 @@ public final class DurableActionJournalVerification {
 		}
 		int acceptExit = runCrashWorker("before-force", acceptPath, acceptMarker);
 		if (acceptExit != DurableActionJournalCrashWorker.BEFORE_FORCE_EXIT) {
-			throw new AssertionError("crash worker did not halt between frame write and force: " + acceptExit
+			throw new AssertionError("crash worker did not halt between frame write and recording: " + acceptExit
 					+ "; " + readCrashWorkerOutput(acceptPath));
 		}
-		if (Files.exists(acceptMarker)) throw new AssertionError("an accepted action executed before its journal force");
+		if (Files.exists(acceptMarker)) throw new AssertionError("an accepted action executed before it was written");
 		try (DurableActionJournal recovered = DurableActionJournal.open(acceptPath)) {
 			DurableActionJournal.Entry maybeAccepted = recovered.snapshot().stream()
 					.filter(entry -> entry.request().actionId().equals(acceptedBeforeCrash.actionId())).findFirst().orElse(null);
 			if (maybeAccepted != null && maybeAccepted.phase() != DurableActionJournal.Phase.ACCEPTED) {
-				throw new AssertionError("pre-force crash replay produced a terminal result for an unexecuted action");
+				throw new AssertionError("mid-append crash replay produced a terminal result for an unexecuted action");
 			}
 		}
 
@@ -215,10 +215,10 @@ public final class DurableActionJournalVerification {
 		}
 		int terminalExit = runCrashWorker("after-force", terminalPath, sendMarker);
 		if (terminalExit != DurableActionJournalCrashWorker.AFTER_FORCE_EXIT) {
-			throw new AssertionError("crash worker did not halt after force and before send: " + terminalExit
+			throw new AssertionError("crash worker did not halt after recording and before send: " + terminalExit
 					+ "; " + readCrashWorkerOutput(terminalPath));
 		}
-		if (Files.exists(sendMarker)) throw new AssertionError("result was sent before the post-force callback");
+		if (Files.exists(sendMarker)) throw new AssertionError("result was sent before it was recorded");
 		try (DurableActionJournal replayed = DurableActionJournal.open(terminalPath)) {
 			assertEntry(replayed, DurableActionJournal.Phase.TERMINAL, terminalRequest, result(terminalRequest, "DONE"));
 		}
@@ -241,11 +241,13 @@ public final class DurableActionJournalVerification {
 		Path argumentFile = journal.resolveSibling(journal.getFileName() + ".args");
 		Path outputFile = journal.resolveSibling(journal.getFileName() + ".worker.log");
 		String runtimeClassPath = System.getProperty("java.class.path").replace("\r", "").replace("\n", "");
-		String gsonJar = java.util.Arrays.stream(runtimeClassPath.split(java.util.regex.Pattern.quote(java.io.File.pathSeparator)))
-				.filter(entry -> Path.of(entry).getFileName().toString().matches("gson-[0-9.]+\\.jar")).findFirst()
-				.orElseThrow(() -> new AssertionError("could not find Gson on the verification classpath"));
+		String libraries = java.util.stream.Stream.of("gson-[0-9.]+\\.jar", "slf4j-api-[0-9.]+\\.jar")
+				.map(name -> java.util.Arrays.stream(runtimeClassPath.split(java.util.regex.Pattern.quote(java.io.File.pathSeparator)))
+						.filter(entry -> Path.of(entry).getFileName().toString().matches(name)).findFirst()
+						.orElseThrow(() -> new AssertionError("could not find " + name + " on the verification classpath")))
+				.collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator));
 		String classPath = (Path.of("build", "classes", "java", "test").toAbsolutePath() + java.io.File.pathSeparator
-				+ Path.of("build", "classes", "java", "main").toAbsolutePath() + java.io.File.pathSeparator + gsonJar)
+				+ Path.of("build", "classes", "java", "main").toAbsolutePath() + java.io.File.pathSeparator + libraries)
 				.replace('\\', '/');
 		String journalArgument = journal.toAbsolutePath().normalize().toString().replace('\\', '/');
 		String markerArgument = marker.toAbsolutePath().normalize().toString().replace('\\', '/');
@@ -288,7 +290,7 @@ public final class DurableActionJournalVerification {
 			journal.queueAcknowledgement(agentId, action.goalRevision(), action.actionId());
 			if (!journal.hasPendingReceipts(agentId)) throw new AssertionError("A queued ACK is not durable");
 			journal.flushTickGroup();
-			if (journal.hasPendingReceipts(agentId)) throw new AssertionError("Forced ACK must release teardown");
+			if (journal.hasPendingReceipts(agentId)) throw new AssertionError("Recorded ACK must release teardown");
 		}
 		try (DurableActionJournal reopened = DurableActionJournal.open(path)) {
 			assertEntry(reopened, DurableActionJournal.Phase.ACKNOWLEDGED, action, terminal);
@@ -306,16 +308,16 @@ public final class DurableActionJournalVerification {
 			if (!journal.snapshot().isEmpty()) throw new AssertionError("Staged acceptances are not visible as durable journal state");
 			if (journal.stagedAcceptances().size() != 2) throw new AssertionError("Both staged acceptances are reported as not yet durable");
 			if (journal.performanceSnapshotForVerification().appendCount() != 0L) {
-				throw new AssertionError("Staging actions must not write or force the journal");
+				throw new AssertionError("Staging actions must not write the journal");
 			}
 			journal.flushTickGroup();
 			if (journal.performanceSnapshotForVerification().appendCount() != 1L) {
-				throw new AssertionError("Two accepted actions in one tick must share one journal force");
+				throw new AssertionError("Two accepted actions in one tick must share one journal write");
 			}
-			if (!journal.stagedAcceptances().isEmpty()) throw new AssertionError("A forced acceptance is no longer staged");
+			if (!journal.stagedAcceptances().isEmpty()) throw new AssertionError("A recorded acceptance is no longer staged");
 			journal.flushTickGroup();
 			if (journal.performanceSnapshotForVerification().appendCount() != 1L) {
-				throw new AssertionError("A flush with nothing staged must not write or force");
+				throw new AssertionError("A flush with nothing staged must not write");
 			}
 			assertContainsEntry(journal, DurableActionJournal.Phase.ACCEPTED, first, null);
 			assertContainsEntry(journal, DurableActionJournal.Phase.ACCEPTED, second, null);
@@ -324,7 +326,7 @@ public final class DurableActionJournalVerification {
 			if (!journal.terminalIfAcceptedForTick(terminal)) throw new AssertionError("A durable acceptance must stage its terminal result");
 			journal.flushTickGroup();
 			if (journal.performanceSnapshotForVerification().appendCount() != 2L) {
-				throw new AssertionError("A terminal result group must append and force once");
+				throw new AssertionError("A terminal result group must append once");
 			}
 			assertContainsEntry(journal, DurableActionJournal.Phase.TERMINAL, first, terminal);
 
@@ -332,7 +334,7 @@ public final class DurableActionJournalVerification {
 			journal.acceptForTick(third, goalId);
 			journal.flushTickGroup();
 			if (journal.performanceSnapshotForVerification().appendCount() != 3L) {
-				throw new AssertionError("An acceptance and its tick's ACK must share one journal force");
+				throw new AssertionError("An acceptance and its tick's ACK must share one journal write");
 			}
 			assertContainsEntry(journal, DurableActionJournal.Phase.ACKNOWLEDGED, first, terminal);
 			assertContainsEntry(journal, DurableActionJournal.Phase.ACCEPTED, third, null);
