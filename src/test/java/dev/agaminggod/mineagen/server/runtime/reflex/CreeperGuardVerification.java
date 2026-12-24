@@ -259,7 +259,7 @@ public final class CreeperGuardVerification {
 	}
 
 	/** Unit bootstrap leaves item components unbound; bind what a vanilla registry load gives the shield. */
-	private static final class ShieldBinding implements AutoCloseable {
+	static final class ShieldBinding implements AutoCloseable {
 		private final net.minecraft.core.Holder.Reference<net.minecraft.world.item.Item> holder = Items.SHIELD.builtInRegistryHolder();
 		private final net.minecraft.core.component.DataComponentMap original;
 
@@ -283,7 +283,7 @@ public final class CreeperGuardVerification {
 		}
 	}
 
-	private static void place(sun.misc.Unsafe unsafe, Entity entity, Vec3 position, double width, double height) throws Exception {
+	static void place(sun.misc.Unsafe unsafe, Entity entity, Vec3 position, double width, double height) throws Exception {
 		set(unsafe, entity, Entity.class, "position", position);
 		set(unsafe, entity, Entity.class, "blockPosition", BlockPos.containing(position));
 		set(unsafe, entity, Entity.class, "bb", new AABB(position.x - width / 2.0D, position.y, position.z - width / 2.0D,
@@ -307,7 +307,7 @@ public final class CreeperGuardVerification {
 		set(unsafe, entity, Entity.class, "entityData", constructor.newInstance(entity, items));
 	}
 
-	private static void set(sun.misc.Unsafe unsafe, Object target, Class<?> owner, String name, Object value) throws Exception {
+	static void set(sun.misc.Unsafe unsafe, Object target, Class<?> owner, String name, Object value) throws Exception {
 		unsafe.putObject(target, unsafe.objectFieldOffset(owner.getDeclaredField(name)), value);
 	}
 
@@ -395,6 +395,7 @@ public final class CreeperGuardVerification {
 		@Override public int getSwellDir() { return swellDir; }
 		@Override public float getSwelling(float partialTick) { return swellDir > 0 ? 0.5F : 0.0F; }
 		@Override public boolean isPowered() { return false; }
+		@Override public boolean isSilent() { return false; }
 		@Override public boolean isInvisibleTo(Player observer) { return false; }
 	}
 }

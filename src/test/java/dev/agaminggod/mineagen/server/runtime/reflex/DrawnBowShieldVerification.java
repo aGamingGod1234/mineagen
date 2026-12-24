@@ -24,6 +24,7 @@ public final class DrawnBowShieldVerification {
 		headFacingIsHorizontal();
 		bouncedArrowIsNoShot();
 		grazingArrowIsMetWhereItStrikes();
+		coverSimultaneousImpacts();
 		strikeOnAMovingBodyIsWhereItLandsOnTheBody();
 		return assertions;
 	}
@@ -132,6 +133,24 @@ public final class DrawnBowShieldVerification {
 		check(body.inflate(0.31D).contains(strike), "the strike point is on the body as it stands now, not 0.9 blocks past it");
 		check(strike.x > 0.0D && strike.z > 0.0D, "it lands on the front corner the body walks into");
 		check(ReflexSensors.strikePoint(body, new Vec3(1.3D, 1.0D, 3.5D), new Vec3(0.0D, 0.0D, -1.0D), Vec3.ZERO, 8) == null, "a body standing still is missed");
+	}
+
+	private static void coverSimultaneousImpacts() {
+		check(ReflexSensors.arriveTogether(0.0D, 0.0D) && ReflexSensors.arriveTogether(0.0D, 0.10D),
+				"arrows can arrive on the same tick or during the turn to face the first one");
+		check(!ReflexSensors.arriveTogether(0.0D, 0.15D) && !ReflexSensors.arriveTogether(0.0D, Double.NaN)
+				&& !ReflexSensors.arriveTogether(Double.POSITIVE_INFINITY, Double.POSITIVE_INFINITY),
+				"do not give up the first block for a later arrow or a miss");
+		Vec3 feet = new Vec3(3.0D, 80.0D, -2.0D), eye = feet.add(0.0D, 1.62D, 0.0D);
+		Vec3 graze = feet.add(0.4D, 1.3D, -0.25D), front = feet.add(-0.1D, 1.6D, 0.4D);
+		check(blockAngle(feet, graze.subtract(eye), front) > 90, "facing the grazing arrow leaves the chest exposed");
+		Vec3 guard = ReflexActions.Shield.coverBoth(eye, graze, front).subtract(eye);
+		check(blockAngle(feet, guard, graze) < 75 && blockAngle(feet, guard, front) < 75, "the shield catches both arrows");
+		check(Math.abs(blockAngle(feet, guard, graze) - blockAngle(feet, guard, front)) < 0.01D,
+				"give both sides equal room even when contact distances differ");
+		Vec3 opposite = feet.add(-0.4D, 1.6D, 0.25D);
+		check(ReflexActions.Shield.coverBoth(eye, graze, opposite).equals(graze), "opposite impacts favour the first");
+		check(ReflexActions.Shield.coverBoth(eye, graze, feet).equals(graze), "an overhead arrow has no horizontal bearing");
 	}
 
 	/** Vanilla's shield test: degrees between a horizontal view and the hit point as seen from the feet. */
