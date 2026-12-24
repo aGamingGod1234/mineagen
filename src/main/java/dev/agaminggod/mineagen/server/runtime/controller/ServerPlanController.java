@@ -329,7 +329,7 @@ public final class ServerPlanController implements ServerController {
 			BlockState state = known(player, new BlockPos(x, y, z));
 			if (state == null || state.isAir()) continue;
 			if (!state.getFluidState().isEmpty()) { height = FORBIDDEN; break; }
-			if (state.canBeReplaced() || state.is(BlockTags.FLOWERS) || state.is(BlockTags.SAPLINGS)) continue;
+			if (state.canBeReplaced() || state.getCollisionShape(player.level(), new BlockPos(x, y, z)).isEmpty()) continue;
 			if (state.is(BlockTags.LEAVES)) { extra += 0.3D; continue; }
 			if (state.is(BlockTags.LOGS)) { extra += 1.0D; continue; }
 			height = natural(state) ? y : FORBIDDEN;

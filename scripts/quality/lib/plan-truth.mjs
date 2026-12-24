@@ -91,7 +91,7 @@ async function changed(command, ground, inside) {
 	const rows = await all(found, async cell => {
 		const was = [cell[0] + AWAY, cell[1], cell[2]].join(' ');
 		if (passed(await command(`execute if block ${cell.join(' ')} #minecraft:air`))) {
-			for (const soft of ['#minecraft:leaves', '#minecraft:replaceable', '#minecraft:flowers', '#minecraft:saplings']) if (passed(await command(`execute if block ${was} ${soft}`))) return null;
+			for (const soft of ['#minecraft:leaves', '#minecraft:replaceable', '#minecraft:flowers']) if (passed(await command(`execute if block ${was} ${soft}`))) return null;
 			return `${passed(await command(`execute if block ${was} #minecraft:logs`)) ? 'log ' : ''}gone at ${cell.join(',')}`;
 		}
 		// Covered grass turns to dirt, grass spreads, leaves count their distance to a trunk.
