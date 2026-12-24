@@ -67,6 +67,7 @@ const JAVA_SCRIPT_FILES = new Set([
 	'scripts/fetch-libs.sh',
 	'scripts/live-server.py',
 	'scripts/owned-live-server.py',
+	'scripts/side-by-side.py',
 	'scripts/test-door-close.py',
 	'scripts/prepare-server-template.mjs',
 ]);

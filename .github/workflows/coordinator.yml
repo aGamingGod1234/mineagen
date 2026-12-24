@@ -221,40 +221,31 @@ jobs:
           restore-keys: gradle-${{ runner.os }}-mc${{ matrix.mc }}-
       - name: Fetch third-party mod JARs for ${{ matrix.mc }}
         run: ./scripts/fetch-libs.sh ${{ matrix.mc }}
-      # Gradle's build depends on check, which runs verifyCore and installs locked coordinator dependencies once.
-      - name: Build, check and verify mixin targets for ${{ matrix.mc }}
-        run: ./gradlew -Pmc=${{ matrix.mc }} build verifyMixinTargets ${{ matrix.mc != '26.3' && 'verifyPovPorts' || '' }} writeServerLaunch --no-daemon --console=plain -x sourcesJar
-      - name: Test mixin checker and door closing
-        if: matrix.mc == '26.2' && needs.gate.outputs.run_python_script_tests == 'true'
-        run: |
-          python3 -B -W ignore::ResourceWarning -m unittest discover -s scripts -p 'test_mixin_*.py'
-          python3 scripts/test-door-close.py
-      # --from-build starts the server writeServerLaunch described, without a second cold Gradle.
-      - name: Boot a live ${{ matrix.mc }} server with the mod set
-        if: matrix.mc != '26.3'
-        run: python3 scripts/live-server.py --target ${{ matrix.mc }} --from-build
-      # Two lanes side by side, because both mostly wait: the plain boot and then the harness tests, and a fixed script
-      # that plays through the real coordinator, bridge and server (no model or account is used).
-      - name: Boot a live 26.3 server; gather, mine and respawn through the live coordinator
-        if: matrix.mc == '26.3'
-        timeout-minutes: 8
+      # The daemon stays, so the checks below start at once in the same Gradle.
+      - name: Build the mod and its test server for ${{ matrix.mc }}
+        run: ./gradlew -Pmc=${{ matrix.mc }} assemble testClasses writeServerLaunch --console=plain -x sourcesJar
+      # Side by side, because the servers mostly wait. Every lane runs to its end, and one failure fails the step.
+      # Gradle's build depends on check, which runs verifyCore. --from-build starts the server writeServerLaunch described.
+      # The scripted game plays a fixed script through the real coordinator, bridge and server: no model or account is used.
+      - name: Check ${{ matrix.mc }}, boot a live server and play the scripted game
+        timeout-minutes: 15
         env:
-          HARNESS_TESTS: ${{ needs.gate.outputs.run_python_script_tests }}
+          MC: ${{ matrix.mc }}
+          SCRIPT_TESTS: ${{ needs.gate.outputs.run_python_script_tests }}
         run: |
-          boot_and_harness() {
-            python3 -B scripts/live-server.py --target 26.3 --from-build || return 1
-            [ "$HARNESS_TESTS" != true ] || python3 -B -m unittest discover -s scripts/tests -p 'test_*.py'
-          }
-          boot_and_harness > "$RUNNER_TEMP/boot.log" 2>&1 &
-          boot=$!
-          status=0
-          python3 -B scripts/live-server.py --target 26.3 --from-build --survival || { echo "FAIL: scripted game"; status=1; }
-          wait "$boot" || { echo "FAIL: server boot or harness tests"; status=1; }
-          cat "$RUNNER_TEMP/boot.log"
-          exit "$status"
+          lanes=(--lane "Java checks and mixin targets" "./gradlew -Pmc=$MC build verifyMixinTargets $([ "$MC" = 26.3 ] || echo verifyPovPorts) --console=plain -x sourcesJar")
+          boot="python3 -B scripts/live-server.py --target $MC --from-build"
+          if [ "$MC" = 26.3 ]; then
+            lanes+=(--lane "Scripted game: gather, mine and respawn" "$boot --survival")
+            [ "$SCRIPT_TESTS" != true ] || boot+=" && python3 -B -m unittest discover -s scripts/tests -p 'test_*.py'"
+          elif [ "$MC" = 26.2 ] && [ "$SCRIPT_TESTS" = true ]; then
+            boot+=" && python3 -B -W ignore::ResourceWarning -m unittest discover -s scripts -p 'test_mixin_*.py' && python3 scripts/test-door-close.py"
+          fi
+          python3 -B scripts/side-by-side.py "${lanes[@]}" --lane "Server boot and script tests" "$boot"
       - name: Prune transient Gradle cache locks
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         run: |
+          ./gradlew --stop
           rm -rf ~/.gradle/caches/journal-1
           find ~/.gradle/caches \( -name '*.lock' -o -name 'gc.properties' \) -delete
       - name: Save the Gradle cache
