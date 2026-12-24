@@ -8,8 +8,10 @@ import dev.agaminggod.mineagen.server.runtime.ServerProtectionPolicy;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.core.BlockPos;
@@ -37,7 +39,9 @@ import net.minecraft.world.phys.Vec3;
 public final class SpawnerBoxVerification {
 	private static final double WALK = 0.2D;
 	private static final BlockPos CELL = new BlockPos(37, 64, -58);
-	private static int assertions;
+	private static int assertions, bodies;
+	/** What went wrong in which scene: one run tells of all of them. */
+	private static final List<String> WRONG = new ArrayList<>();
 
 	private SpawnerBoxVerification() {
 	}
@@ -48,6 +52,7 @@ public final class SpawnerBoxVerification {
 
 	public static int verify() throws Exception {
 		assertions = 0;
+		WRONG.clear();
 		net.minecraft.SharedConstants.tryDetectVersion();
 		net.minecraft.server.Bootstrap.bootStrap();
 		Map<ServerPlayer, Object> seenPlayers = EndermanHuntTickVerification.seenTerrainPlayers();
@@ -64,25 +69,34 @@ public final class SpawnerBoxVerification {
 			everyWay(SpawnerBoxVerification::verifyFetchesARodAndComesHome);
 			everyWay(SpawnerBoxVerification::verifyFindsTheWayBack);
 			for (Direction door : Direction.Plane.HORIZONTAL) {
-				verifyWhichRodsAreWorthIt(door);
-				verifyBlazeAtTheDoor(door);
-				verifyTurnsBackForABlaze(door);
+				play((way, straight) -> verifyWhichRodsAreWorthIt(way), door, null);
+				play((way, straight) -> verifyBlazeAtTheDoor(way), door, null);
+				play((way, straight) -> verifyTurnsBackForABlaze(way), door, null);
 			}
-			verifyGivesUpAPeekItCannotReach();
+			play((way, straight) -> verifyGivesUpAPeekItCannotReach(way), Direction.EAST, null);
 		} finally {
 			seenPlayers.clear();
 			seenPlayers.putAll(savedPlayers);
 			sweptAt.setLong(null, savedSweptAt);
 			SpawnerHoldTickVerification.unbind(bare);
 		}
+		if (!WRONG.isEmpty()) throw new AssertionError(WRONG.size() + " scenes went wrong: " + String.join(" | ", WRONG));
 		return assertions;
+	}
+
+	private static void play(Scene scene, Direction door, Direction mouth) throws Exception {
+		try {
+			scene.play(door, mouth);
+		} catch (AssertionError wrong) {
+			WRONG.add(wrong.getMessage());
+		}
 	}
 
 	private static void everyWay(Scene scene) throws Exception {
 		for (Direction door : Direction.Plane.HORIZONTAL) {
-			scene.play(door, null);
-			scene.play(door, door.getClockWise());
-			scene.play(door, door.getCounterClockWise());
+			play(scene, door, null);
+			play(scene, door, door.getClockWise());
+			play(scene, door, door.getCounterClockWise());
 		}
 	}
 
@@ -177,7 +191,7 @@ public final class SpawnerBoxVerification {
 				if (taken >= 0 && tick > taken && !room.box.pickingUp() && room.player.blockPosition().equals(CELL)) home = tick;
 				check(!room.keys().use(), "no shield to raise: " + room);
 			}
-			check(taken >= 0 && taken < 60, "the rod is fetched: " + taken + ", " + room);
+			check(taken >= 0 && taken < 60, "the rod " + side + " to the side is fetched: " + taken + ", " + room);
 			check(home >= 0 && home < taken + 60, "and it is home again: " + home + ", " + room);
 			check(room.box.facts().contains(" 1 short rod pickup attempts"), "one trip: " + room.box.facts());
 			for (int tick = 0; tick < 60; tick++) {
@@ -296,8 +310,8 @@ public final class SpawnerBoxVerification {
 	}
 
 	/** A body that cannot get to its doorway does not try for ever. */
-	private static void verifyGivesUpAPeekItCannotReach() throws Exception {
-		try (Room room = new Room(Direction.EAST, null)) {
+	private static void verifyGivesUpAPeekItCannotReach(Direction door) throws Exception {
+		try (Room room = new Room(door, null)) {
 			room.stuck = true;
 			int longest = 0, run = 0;
 			for (int tick = 0; tick < 150; tick++) {
@@ -321,6 +335,8 @@ public final class SpawnerBoxVerification {
 		Vec3 eye;
 
 		Room(Direction door, Direction mouth) throws Exception {
+			// A body of its own: what a body remembers is kept by its id, and one room's rods are not the next one's.
+			player.setId(20_000 + bodies++);
 			this.door = door;
 			this.mouth = mouth;
 			this.spawner = CELL.relative(door).relative(outward(), 5).above();
