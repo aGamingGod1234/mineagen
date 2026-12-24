@@ -449,3 +449,28 @@ for (const refused of ['page', 'receipt', 'index']) for (const restart of [false
 		await inbox.close();
 	});
 }
+
+for (const returned of ['cancelled', 'cut short']) test(`pending inbox: messages of a turn that is ${returned} while the next one is being read are offered again`, DISK_BOUND, async (t) => {
+	let reading = null, entered;
+	const storeFactory = (options) => {
+		const disk = new AtomicAgentStore(options), recover = disk.recover.bind(disk);
+		disk.recover = async (key, check) => { if (reading !== null) { entered(); await reading; } return recover(key, check); };
+		return disk;
+	};
+	const { inbox } = await fixture(t, storeFactory), numbers = ({ token }) => token.entries.map(({ sequence }) => sequence);
+	for (const n of [1, 2, 3]) await inbox.append('one', entry(n));
+	const turn = await inbox.reserve();
+	for (const n of [4, 5]) await inbox.append('one', entry(n));
+	const looks = new Promise((resolve) => { entered = resolve; }), gate = Promise.withResolvers();
+	reading = gate.promise;
+	const next = inbox.reserve();
+	await looks;
+	if (returned === 'cancelled') inbox.rollback(turn.token); else inbox.trim(turn.token, 1);
+	reading = null;
+	gate.resolve();
+	const reserved = await next;
+	assert.deepEqual(numbers(reserved), [4, 5]);
+	if (returned === 'cut short') await inbox.commit(turn.token);
+	await inbox.commit(reserved.token);
+	assert.deepEqual(numbers(await inbox.reserve()), returned === 'cancelled' ? [1, 2, 3] : [2, 3]);
+});
