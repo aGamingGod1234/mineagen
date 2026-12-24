@@ -169,7 +169,7 @@ public final class AgentServerRuntimeVoiceStartVerification {
 					AgentServerRuntime.voiceConfigurationRevision(supervisor)),
 					"recreating the missing manual secret recovers voice on a later tick");
 			assertEquals(3, voiceStarts.get(), "missing secret recovery starts one replacement voice subsystem");
-			return 16;
+			return 16 + verifyFailedStepKeepsTheLastSave();
 		} finally {
 			if (slot != null) slot.close();
 			if (supervisor != null) supervisor.close();
@@ -184,6 +184,34 @@ public final class AgentServerRuntimeVoiceStartVerification {
 			AgentServerRuntime.clearExplicitSecretCacheForVerification(defaultBridgeSecret);
 			AgentServerRuntime.clearExplicitSecretCacheForVerification(defaultVoiceSecret);
 		}
+	}
+
+	/** Minecraft saves the players and the world after the stopping event, and only when nothing is thrown out of it. */
+	private static int verifyFailedStepKeepsTheLastSave() throws ReflectiveOperationException {
+		Field unsafeField = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+		unsafeField.setAccessible(true);
+		var server = (net.minecraft.server.MinecraftServer) ((sun.misc.Unsafe) unsafeField.get(null))
+				.allocateInstance(net.minecraft.server.dedicated.DedicatedServer.class);
+		// Nothing in this manager is set up, so putting it away fails.
+		managers().put(server, uninitializedManager());
+		var stop = AgentServerRuntime.class.getDeclaredMethod("stop", net.minecraft.server.MinecraftServer.class);
+		stop.setAccessible(true);
+		Throwable thrown = null;
+		try {
+			stop.invoke(null, server);
+		} catch (java.lang.reflect.InvocationTargetException failure) {
+			thrown = failure.getCause();
+		}
+		assertFalse(managers().containsKey(server), "the stop reached the failing step");
+		assertEquals(null, thrown, "a part that fails to stop does not cost the world its last save");
+		return 2;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<net.minecraft.server.MinecraftServer, AgentManager> managers() throws ReflectiveOperationException {
+		Field instances = AgentManager.class.getDeclaredField("INSTANCES");
+		instances.setAccessible(true);
+		return (Map<net.minecraft.server.MinecraftServer, AgentManager>) instances.get(null);
 	}
 
 	private static AgentManager uninitializedManager() {
