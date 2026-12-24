@@ -15,9 +15,14 @@
 //   --compare A/result.json B/result.json --planned PLACES.json
 //       orders finished, compared place by place: the place is the unit, however many orders it holds.
 // Launch the middle two under slot.sh live (SLOT_PORT_BASE) with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME.
-// FIXTURE_TICK_RATE sets the clock while the body plays; setup runs at 20.
-import { readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
+// FIXTURE_TICK_RATE sets the clock while the body plays (sprint: as fast as the machine goes); setup runs at 20.
+// The ground round every place is generated once a machine and kept in RANDOM_PLACES_GROUND (default: beside the warm
+// servers); each side starts from a copy, so only the first pays for it. RANDOM_PLACES_GROUND=fresh generates it every time.
+import { createHash } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { cp, readFile, rename, stat, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counter.mjs';
 import { FIXTURE_OUTCOME_HELP, finishRun } from './lib/fixture-run.mjs';
@@ -70,6 +75,9 @@ const [placesFile, outArg, jarArg] = argv.filter((value, i) => !value.startsWith
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(process.env.SLOT_PORT_BASE);
 if (!placesFile || !outArg || !jarArg || !flag('--world') || !template || !port || !process.env.JAVA_HOME) { console.error(USAGE); process.exit(2); }
 const surveying = has('--survey');
+// The body is dressed and turned at 20 ticks a second, or, with RANDOM_PLACES_SETUP=fast, at the clock it plays at: a command
+// or a look takes about as many ticks either way, and a server at 20 answers one command a tick.
+const setupRate = () => process.env.RANDOM_PLACES_SETUP === 'fast' ? s.fastRate() : s.normalRate();
 // The side this server plays (compare-places.mjs), packed with its code: its name and its fixed rule for the orders it is given.
 const side = process.env.RANDOM_PLACES_SIDE ? await json(process.env.RANDOM_PLACES_SIDE) : {};
 const drawn = await json(placesFile), world = drawn.worlds.find(row => row.world === flag('--world'));
@@ -82,13 +90,74 @@ const AGENT = 'Probe', OVERWORLD = 'minecraft:overworld';
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const round = (value, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
 const number = text => Number((/(-?\d+(?:\.\d+)?)[fdbs]?\s*$/.exec(String(text).trim()) ?? [])[1]);
-const rows = [];
+const rows = [], GROUND_CHUNKS = 7;
 // Minecraft's watchdog counts how far a server is behind its clock, so at the fast clock a busy machine gets a healthy one killed.
-const s = await boot(path.join(out, 'run'), { jar: path.resolve(jarArg), template, port, world: null, seed: world.seed, tickRate: fixtureTickRate(), spawnMonsters: true, readyTimeoutMs: 60_000, discardOnStop: true, extraProperties: 'max-tick-time=-1\n' });
+const bootWorld = (dir, ready) => boot(path.join(out, dir), { jar: path.resolve(jarArg), template, port, world: ready, seed: world.seed, tickRate: fixtureTickRate(), spawnMonsters: true, readyTimeoutMs: 60_000, discardOnStop: true, extraProperties: 'max-tick-time=-1\n' });
+// Only the ground: made for the servers beside this one, unless one of them is at it already.
+if (has('--ground')) { await readyGround({ wait: false }); await rm(out, { recursive: true, force: true }); process.exit(0); }
+const setupBegan = Date.now(), ground = surveying ? null : await readyGround();
+const s = await bootWorld('run', ground);
+console.log(`[ground] ${ground ? 'ready-made' : 'fresh'}, server up after ${Math.round((Date.now() - setupBegan) / 100) / 10} s`);
 const stop = signal => { try { s.child?.kill('SIGKILL'); } catch { /* already gone */ } process.exit(signal); };
 process.on('SIGTERM', () => stop(143));
 process.on('SIGINT', () => stop(130));
 process.on('unhandledRejection', error => console.error(`unhandled: ${error?.message ?? error}`));
+
+/**
+ * This world as generated, with the ground round every place in it: made by the first server of a machine to need it,
+ * with the clock stopped so nothing in it has moved, and waited for by the others. Null when every server makes its own.
+ */
+async function readyGround({ wait = true } = {}) {
+	const root = process.env.RANDOM_PLACES_GROUND ?? (process.env.ARENA_FIXTURE_HOST_DIR ? path.join(process.env.ARENA_FIXTURE_HOST_DIR, 'ground') : 'fresh');
+	if (root === 'fresh') return null;
+	const places = createHash('sha256').update(JSON.stringify(world.places.map(({ from, start }) => [from.start.dim, start]))).digest('hex').slice(0, 12), kept = path.join(root, `${world.seed}-${places}`), lock = `${kept}.lock`, made = path.join(kept, 'world');
+	await mkdir(root, { recursive: true });
+	for (;;) {
+		if (existsSync(made)) return made;
+		if (await mkdir(lock).then(() => true, () => false)) break;
+		if (!wait) return null;
+		// Its maker died: a world takes well under a minute.
+		if (Date.now() - (await stat(lock).catch(() => ({ mtimeMs: Date.now() }))).mtimeMs > 240_000) await rm(lock, { recursive: true, force: true });
+		await sleep(250);
+	}
+	let maker = null;
+	try {
+		if (existsSync(made)) return made;
+		maker = await bootWorld('ground', null);
+		await maker.command('tick freeze');
+		for (const { from, start } of world.places) await loadChunks(maker, from.start.dim, start);
+		await maker.command('save-off');
+		await maker.command('forceload remove all');
+		await maker.command(`execute in minecraft:the_nether run forceload remove all`);
+		await maker.command('tick unfreeze');
+		const saved = String(await maker.command('save-all flush'));
+		if (!/saved the game/i.test(saved)) throw new Error(`the ground was not saved: ${saved.slice(0, 120)}`);
+		const temp = `${kept}.tmp-${process.pid}`;
+		await cp(path.join(out, 'ground', 'server', 'world'), path.join(temp, 'world'), { recursive: true, filter: from => path.basename(from) !== 'session.lock' });
+		await rename(temp, kept);
+		return made;
+	} finally {
+		await maker?.stop().catch(error => console.log(`ground server stop: ${error.message}`));
+		await rm(path.join(out, 'ground'), { recursive: true, force: true }).catch(() => {});
+		await rm(lock, { recursive: true, force: true });
+	}
+}
+/**
+ * Generates the chunks a body at this start sees and walks into, in the order a play without ready ground makes them: the
+ * box of loadGround first, then the rest. Trees, ores and springs reach into the next chunk, so another order is another place.
+ */
+async function loadChunks(server, dim, [x, , z]) {
+	const [cx, cz] = [Math.floor(x / 16), Math.floor(z / 16)], until = Date.now() + 120_000, near = [x - 40, z - 40, x + 40, z + 40].map(Math.floor);
+	// A command takes at most 256 chunks, so the rest comes a quarter at a time.
+	const quarters = [[-GROUND_CHUNKS, -GROUND_CHUNKS], [0, -GROUND_CHUNKS], [-GROUND_CHUNKS, 0], [0, 0]].map(([ax, az]) => [cx + ax, cz + az, cx + ax + GROUND_CHUNKS, cz + az + GROUND_CHUNKS].map(chunk => chunk * 16 + 8));
+	for (const box of [near, ...quarters]) {
+		await server.command(`execute in ${dim} run forceload add ${box.join(' ')}`);
+		for (const [bx, bz] of [[box[0], box[1]], [box[0], box[3]], [box[2], box[1]], [box[2], box[3]], [(box[0] + box[2]) / 2, (box[1] + box[3]) / 2]]) while (!/passed/i.test(String(await server.command(`execute in ${dim} if loaded ${Math.floor(bx)} 0 ${Math.floor(bz)}`)))) {
+			if (Date.now() > until) throw new Error('the ground was never made');
+			await sleep(50);
+		}
+	}
+}
 
 const command = text => s.command(text);
 const passes = async text => /passed/i.test(String(await command(text)));
@@ -311,15 +380,17 @@ async function survey(place) {
 
 async function play(place, row) {
 	const { from, start, order } = place;
-	await loadGround(from.start.dim, start[0], start[2]);
+	const began = Date.now(), at0 = {}, mark = name => { at0[name] = round((Date.now() - began) / 1000); };
+	await loadGround(from.start.dim, start[0], start[2]); mark('ground');
 	// Without the last place's reflexes: a hungry body would eat from the bag it is being given.
 	await sendReflexes({ rules: [], yield: false });
-	await dress(place);
-	await armReflexes();
-	await lookRound(start);
-	await bodyState(from.start);
-	row.mobs = await summonMobs(place);
+	await dress(place); mark('dress');
+	await armReflexes(); mark('reflexes');
+	await lookRound(start); mark('look');
+	await bodyState(from.start); mark('body');
+	row.mobs = await summonMobs(place); mark('mobs');
 	await followReflexes();
+	row.setupS = at0;
 	const before = await s.observe(), at = [before.position.x, before.position.y, before.position.z];
 	row.startedFrom = { at: at.map(v => round(v)), hp: before.player?.health, food: before.player?.food ?? before.player?.foodLevel, dim: before.world?.dimension };
 	if (Math.hypot(at[0] - start[0], at[2] - start[2]) > 3 || Math.abs(at[1] - start[1]) > 4) throw new Error(`not at the start: ${row.startedFrom.at} for ${start}`);
@@ -359,26 +430,31 @@ async function ask(type, order) {
 	// Ten minutes is the body's own limit for a walk that names none; it must end the order before this wait does.
 	const timer = await s.gameTimer({ worldTicks: true }), wall = Date.now(), limit = (order.timeoutMs ?? 600_000) + 60_000;
 	let result, rates = null, lowestAir = null, asking = true;
+	const over = new AbortController();
 	// The least breath left while the order ran (300 is full), read four times a second and the same on every side.
 	const breath = (async () => {
 		while (asking) {
 			const air = number(await command(`data get entity ${AGENT} Air`).catch(() => ''));
 			if (Number.isFinite(air)) lowestAir = Math.min(lowestAir ?? air, air);
-			await sleep(250);
+			await pause(250, null, { signal: over.signal }).catch(() => {});
 		}
 	})();
 	try {
 		// Refused unrun when the goal moved on between two orders (a guard handing the body back): sent again, up to 3 times.
 		for (let sent = 1; ; sent++) {
-			result = await s.act(type, order, limit * Math.max(1, 20 / s.tickRate));
+			result = await s.act(type, order, limit * Math.max(1, 20 / (Number(s.tickRate) || 400)));
 			if (result.reasonCode !== 'STALE_REVISION' || sent === 3) break;
 			await s.idleSleep(500);
 		}
 	} finally {
+		// The clock slows before anything else (with RANDOM_PLACES_SETUP=fast it runs on): at full speed hundreds of ticks pass
+		// while the harness tidies up, more the faster the machine, and the next order would start that much later in the game
+		// than it does at 60 ticks a second.
 		asking = false;
-		await breath;
+		over.abort();
+		await setupRate();
 		rates = await timer.rates().catch(() => null);
-		await s.normalRate();
+		await breath;
 	}
 	return { state: result.state, code: result.reasonCode, message: String(result.message ?? '').slice(0, 600), rates, lowestAir,
 		outcome: classifyMove({ actionType: type, state: result.state, reasonCode: result.reasonCode, message: result.message, args: order }),
@@ -390,7 +466,7 @@ async function following(place, nth, last) {
 	const dim = place.from.start.dim;
 	// The pickaxe is the start's, also when it has broken since: the orders of games without one are nearly all walks, so a side would gain by losing its tool.
 	const next = nextOrder({ links: drawn.links, id: place.id, position: nth, last, body: { at: await position(), dim, pickaxe: pickaxeOf(place.from.start) } });
-	if (next.pauseS > 0) { await s.fastRate(); await s.idleSleep(next.pauseS * 1000); await s.normalRate(); }
+	if (next.pauseS > 0) await s.idleSleep(next.pauseS * 1000);
 	const start = (await position()).map(v => round(v)), want = aim(next);
 	if (next.again) return { ...next, start, order: sameTarget(next.from.args, last) };
 	let target = null;
@@ -412,7 +488,7 @@ try {
 		const { from } = place, row = { name: place.id, world: world.world, side: side.name, kind: place.kind, type: from.type, dim: from.start.dim, startedAt: Date.now(), recorded: { game: from.game, id: from.id, state: from.state, code: from.code } };
 		rows.push(row);
 		try {
-			await s.normalRate();
+			await setupRate();
 			if (Number(await deaths()) > 0 && !(await health() > 0)) { await s.act('respawn', {}, 30_000).catch(() => null); await s.idleSleep(1500); }
 			await hold();
 			if (surveying) {

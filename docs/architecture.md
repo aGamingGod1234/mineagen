@@ -93,7 +93,7 @@ sequenceDiagram
   C-->>L: Tool result or later event
 ```
 
-`MultiplexedServerBridge.executeAcceptedInput` flushes staged acceptances, ticks reflexes, then ticks the executor. If the acceptance journal is not durable, the affected agents are held. `ServerActionExecutor.tick` skips reflex-paused actions and accounts for their paused time. Observations and results are published through the bridge; a tool's admission alone does not prove its physical effect.
+`MultiplexedServerBridge.executeAcceptedInput` flushes staged acceptances, ticks reflexes, then ticks the executor. The acceptance journal writes each entry inside the tick; its own thread forces the file to the disk at most once a second and at every world save, so a power cut can lose the last second. If an acceptance cannot be written, the affected agents are held. `ServerActionExecutor.tick` skips reflex-paused actions and accounts for their paused time. Observations and results are published through the bridge; a tool's admission alone does not prove its physical effect.
 
 The model starts body work through native actions; the Java executor is the physical action boundary. A compound call such as `obtain` can issue several body actions. The route suggestion itself issues none.
 

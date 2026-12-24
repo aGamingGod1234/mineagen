@@ -24,18 +24,19 @@ test('paired arms refuse obsolete environment controls and keep the real air swi
 });
 
 test('a flag that asks for a retired switch\'s old behaviour is refused, one that names today\'s is not', () => {
-	for (const flag of ['fight.skipUnreachable=false', 'fight.spawnerHoldOpen=false', 'fight.spawnerHoldOpen=0', 'frame.clearLine=true', 'frame.clearLine=TRUE']) {
+	for (const flag of ['fight.forestHunt=true', 'fight.skipUnreachable=false', 'fight.spawnerHoldOpen=false', 'fight.spawnerHoldOpen=0', 'frame.clearLine=true', 'frame.clearLine=TRUE']) {
 		assert.throws(() => refuseRetiredSwitches({ env: {}, jvmArgs: [`-Dmineagen.${flag}`] }), /switch is retired/, flag);
 		assert.throws(() => refuseRetiredSwitches({ env: { REPLAY_JAVA_OPTS: `-Xss2M -Dmineagen.${flag}` } }), /switch is retired/, flag);
 		assert.throws(() => armFlags({ jvmArgs: [`-Dmineagen.${flag}`] }, 'B'), /Arm B: .*switch is retired/, flag);
 	}
 	assert.throws(() => refuseRetiredSwitches({ env: { MINEAGEN_FRAME_CLEAR_LINE: 'on' } }), /frame\.clearLine switch is retired \(removed\)/);
 	assert.throws(() => armFlags({ env: { MINEAGEN_FRAME_CLEAR_LINE: 'on' } }, 'A'), /Arm A: /);
+	for (const key of ['MINEAGEN_ORDERS_LEDGER', 'MINEAGEN_WAKE_RESPAWN_LEAD']) assert.throws(() => refuseRetiredSwitches({ env: { [key]: 'on' } }), new RegExp(`${key}=on does nothing`));
 	refuseRetiredSwitches({ env: { MINEAGEN_FRAME_CLEAR_LINE: 'off', REPLAY_JAVA_OPTS: '' }, jvmArgs: ['-Dmineagen.fight.skipUnreachable=true', '-Dmineagen.frame.clearLine=false'] });
 	// Live switches with a like name still reach the server, both ways.
-	const live = ['-Dmineagen.fight.spawnerHold=false', '-Dmineagen.fight.spawnerKillBox=false', '-Dmineagen.fight.forestHunt=true'];
+	const live = ['-Dmineagen.fight.spawnerHold=false', '-Dmineagen.fight.spawnerKillBox=false', '-Dmineagen.fight.huntHop=true'];
 	assert.deepEqual(armFlags({ jvmArgs: live }, 'B').jvmArgs, live);
-	for (const name of ['fight.skipUnreachable', 'fight.spawnerHoldOpen', 'frame.clearLine']) assert.ok(!SWITCHES.some((item) => item.name === name), `${name} is live again: take it off the retired list`);
+	for (const name of ['fight.forestHunt', 'fight.skipUnreachable', 'fight.spawnerHoldOpen', 'frame.clearLine', 'orders.ledger', 'wake.respawnLead']) assert.ok(!SWITCHES.some((item) => item.name === name), `${name} is live again: take it off the retired list`);
 });
 
 test('a full game refuses a retired switch before it makes a run folder', { skip: process.platform === 'win32' && 'scored games run on Linux' }, async () => {

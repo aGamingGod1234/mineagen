@@ -7,7 +7,7 @@ import test from 'node:test';
 const source = readFileSync(new URL('../../src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', import.meta.url), 'utf8');
 
 test('fight_until matches remembered drops only through wantsDrop', () => {
-	assert.equal(source.match(/\.equals\(untilItemId\)/g)?.length ?? 0, 1, 'besides wantsDrop, only the forest-mode check compares untilItemId');
+	assert.equal(source.match(/\.equals\(untilItemId\)/g)?.length ?? 0, 0, 'nothing but wantsDrop compares untilItemId');
 	assert.match(source, /boolean wantsDrop\(String dropItem\) \{\s*return untilItemId\.equals\(dropItem\);/);
 	const uses = source.match(/wantsDrop\(drop\.item\(\)\)/g) ?? [];
 	assert.equal(uses.length, 3, 'the ledge fetch, the collect-when-clear list and the lying count');
@@ -21,5 +21,4 @@ test('fight_until matches remembered drops only through wantsDrop', () => {
 test('fight_until keeps full ids unless fight.fullIds is false', () => {
 	assert.match(source, /this\.untilItemId = fullIds \? BuiltInRegistries\.ITEM\.getKey\(untilItem\)\.toString\(\) : itemArg;/);
 	assert.match(source, /this\.mobId = fullIds \? BuiltInRegistries\.ENTITY_TYPE\.getKey\(mob\)\.toString\(\) : mobArg;/);
-	assert.match(source, /WarpedForestHunt\.applies\(mob == McEntityTypes\.ENDERMAN, "minecraft:ender_pearl"\.equals\(untilItemId\)/);
 });

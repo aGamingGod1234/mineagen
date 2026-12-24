@@ -43,7 +43,7 @@ public final class AgentNoticeVerification {
 		verifyStrictSchema();
 		verifyChatPresentation();
 		verifyNoticeIsAcceptedForIdleAndUnknownAgents();
-		return 30;
+		return 34;
 	}
 
 	private static void verifyStrictSchema() {
@@ -84,11 +84,17 @@ public final class AgentNoticeVerification {
 				"the body uses the severity colour");
 		String details = "Claude Code CLI is installed at /home/exampleplayer/bin/claude but is not working: sample output";
 		assertEquals("[Claude Sonnet 5.5] Claude Code CLI is installed at ~/bin/claude but is not working: sample output",
-				AgentChatReporter.noticeFor(true, "Claude Sonnet 5.5", "claude", "error", details).getString(),
+				AgentChatReporter.noticeFor(true, true, "Claude Sonnet 5.5", "claude", "error", "PROVIDER_ACCOUNT_PROBLEM", details).getString(),
 				"an operator reads the reason without the machine user's name");
 		assertEquals("[Claude Sonnet 5.5] The AI tool this agent uses needs an operator's attention.",
-				AgentChatReporter.noticeFor(false, "Claude Sonnet 5.5", "claude", "error", details).getString(),
+				AgentChatReporter.noticeFor(true, false, "Claude Sonnet 5.5", "claude", "error", "PROVIDER_ACCOUNT_PROBLEM", details).getString(),
 				"another player reads only that an operator is needed");
+		assertEquals("[Claude Sonnet 5.5] My AI can't answer right now. It says: Claude Code CLI is installed at ~/bin/claude but is not working: sample output.",
+				AgentChatReporter.noticeFor(false, true, "Claude Sonnet 5.5", "claude", "error", "PROVIDER_ACCOUNT_PROBLEM", details).getString(),
+				"a person who is an operator reads the reason without that name too");
+		assertEquals("[Claude Sonnet 5.5] My AI can't answer right now.",
+				AgentChatReporter.noticeFor(false, false, "Claude Sonnet 5.5", "claude", "warning", "PROVIDER_ACCOUNT_PROBLEM", details).getString(),
+				"a person who is no operator reads none of it");
 	}
 
 	private static void verifyNoticeIsAcceptedForIdleAndUnknownAgents() {
@@ -138,13 +144,18 @@ public final class AgentNoticeVerification {
 				assertEquals(MESSAGE, accepted.get(0).notice().message(), "the idle agent notice keeps its message");
 				assertEquals(false, accepted.get(1).known(), "an unknown agent is accepted and logged only");
 				// The third, a warning, must neither be replayed nor hide the error that still stands.
-				List<Component> replay = bridge.pendingAgentNoticeLines(true);
+				String prefix = "[" + manager.displayName(record) + "] ";
+				List<Component> replay = bridge.pendingAgentNoticeLines(true, true);
 				assertEquals(1, replay.size(), "only notices for registered agents are replayed to late joiners");
-				assertEquals("[" + manager.displayName(record) + "] " + MESSAGE, replay.getFirst().getString(),
-						"the replayed line matches the broadcast line");
-				List<Component> others = bridge.pendingAgentNoticeLines(false);
+				assertEquals(prefix + MESSAGE, replay.getFirst().getString(), "a joining bot with rights reads the notice's exact words");
+				assertEquals(prefix + "The AI tool this agent uses needs an operator's attention.",
+						bridge.pendingAgentNoticeLines(true, false).getFirst().getString(), "a joining bot without rights reads the exact line for others");
+				assertEquals(prefix + "I need you: Codex isn't installed on the computer running this world."
+						+ " Install it there and sign in, then restart Minecraft there too.",
+						bridge.pendingAgentNoticeLines(false, true).getFirst().getString(), "a joining operator reads the reason in plain words");
+				List<Component> others = bridge.pendingAgentNoticeLines(false, false);
 				assertEquals(1, others.size(), "another player who joins later still learns of the problem");
-				assertEquals(AgentChatReporter.noticeFor(false, manager.displayName(record), "codex", "error", MESSAGE).getString(),
+				assertEquals(prefix + "I can't think right now. An operator needs to take a look.",
 						others.getFirst().getString(), "another player who joins later gets no reason either");
 			}
 		} catch (AssertionError error) {
