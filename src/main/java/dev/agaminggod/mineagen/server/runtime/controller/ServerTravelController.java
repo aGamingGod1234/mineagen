@@ -14,6 +14,7 @@ import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
 import dev.agaminggod.mineagen.server.runtime.input.InputLease;
 import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
 import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -24,6 +25,7 @@ import java.util.function.BiPredicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.level.ServerLevel;
 import net.minecraft.util.Mth;
 import net.minecraft.resources.ResourceKey;
 import net.minecraft.network.protocol.game.ServerboundPlayerActionPacket;
@@ -462,7 +464,7 @@ public final class ServerTravelController implements ServerController {
 		// read as stalled forward travel: building on toward the target would send the body back at the hazard.
 		boolean standsOnPurpose = retreatCode != null || phase == Phase.FIGHT || phase == Phase.WATCH || phase == Phase.DIG || portalLeg;
 		if (standsOnPurpose) stallWatch.reset();
-		else if (leg != null && leg.heldForKnockback() || phase == Phase.WAY && way != null && (way.heldForKnockback() || way.thinking())) stallWatch.excuse(1);
+		else if (phase == Phase.PLAN && spotsPending || leg != null && leg.heldForKnockback() || phase == Phase.WAY && way != null && (way.heldForKnockback() || way.thinking())) stallWatch.excuse(1);
 		TravelStallWatch.Verdict still = standsOnPurpose ? null : stallWatch.observe(ticks, position.x, position.y, position.z, work);
 		if (phase == Phase.FIGHT) return fightTick(player, nowEpochMs);
 		double left = left(position);
@@ -731,21 +733,36 @@ public final class ServerTravelController implements ServerController {
 
 	/** Open cells over the block tops the eye's sight lines land on toward the target; each must still be a standing cell. */
 	List<GridPosition> sightedSpots(ServerPlayer player) {
+		spotsPending = false;
 		Vec3 eye = player.getEyePosition();
 		float bearing = (float) Math.toDegrees(Math.atan2(-(targetX - player.getX()), targetZ - player.getZ()));
 		java.util.LinkedHashSet<GridPosition> spots = new java.util.LinkedHashSet<>();
 		for (float yaw = -SPOT_YAW_SPAN; yaw <= SPOT_YAW_SPAN; yaw += SPOT_YAW_STEP) {
 			for (float pitch = -10.0F; pitch <= 60.0F; pitch += SPOT_PITCH_STEP) {
 				Vec3 direction = Vec3.directionFromRotation(pitch, bearing + yaw);
-				BlockHitResult hit = player.level().clip(new ClipContext(eye, eye.add(direction.scale(LEG_REACH + 4.0D)),
-						ClipContext.Block.VISUAL, ClipContext.Fluid.ANY, player));
-				if (hit.getType() != HitResult.Type.BLOCK || hit.getDirection() != Direction.UP) continue;
+				ObservationVisibility.ReadyLine line = ObservationVisibility.readyLine(player.level(), eye, direction, LEG_REACH + 4.0D);
+				BlockHitResult hit = line.end() == null ? null
+						: player.level().clip(new ClipContext(eye, line.end(), ClipContext.Block.VISUAL, ClipContext.Fluid.ANY, player));
+				if (hit == null || hit.getType() != HitResult.Type.BLOCK) {
+					spotsPending |= line.pending();
+					continue;
+				}
+				if (hit.getDirection() != Direction.UP) continue;
 				BlockPos top = hit.getBlockPos().above();
 				spots.add(new GridPosition(top.getX(), top.getY(), top.getZ()));
 			}
 		}
 		return List.copyOf(spots);
 	}
+
+	/** The last {@link #sightedSpots} met ground Minecraft is still making. */
+	private boolean spotsPending;
+	/**
+	 * Ticks a plan has stood waiting for that ground, just after an arrival. Planned without it, the trip would count a leg
+	 * or a look as failed for land that is there a moment later. Past the limit it plans with what it sees.
+	 */
+	private int groundWait;
+	static final int GROUND_WAIT_TICKS = 200, GROUND_LOOK_TICKS = 5;
 
 	static final float SPOT_YAW_SPAN = 66.0F, SPOT_YAW_STEP = 6.0F, SPOT_PITCH_STEP = 5.0F;
 
@@ -775,8 +792,10 @@ public final class ServerTravelController implements ServerController {
 			for (int pitchStep = 0; pitchStep < SIGHT_PITCHES; pitchStep++) {
 				float pitch = net.minecraft.util.Mth.clamp(player.getXRot() - SIGHT_PITCH_SPAN / 2.0F + SIGHT_PITCH_SPAN * pitchStep / (SIGHT_PITCHES - 1), -90.0F, 90.0F);
 				Vec3 direction = Vec3.directionFromRotation(pitch, yaw);
-				BlockHitResult hit = player.level().clip(new ClipContext(eye, eye.add(direction.scale(SIGHT_RANGE)),
-						ClipContext.Block.VISUAL, ClipContext.Fluid.ANY, player));
+				// Short of ground still being made: the next look, a second on, sees what lies there.
+				Vec3 end = ObservationVisibility.readyLine(player.level(), eye, direction, SIGHT_RANGE).end();
+				if (end == null) continue;
+				BlockHitResult hit = player.level().clip(new ClipContext(eye, end, ClipContext.Block.VISUAL, ClipContext.Fluid.ANY, player));
 				if (hit.getType() != HitResult.Type.BLOCK) continue;
 				BlockState state = player.level().getBlockState(hit.getBlockPos());
 				if (!BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString().equals(blockId)) continue;
@@ -1059,19 +1078,18 @@ public final class ServerTravelController implements ServerController {
 	static java.util.Map<BlockPos, BlockState> trailGround(ServerPlayer player, double radius) {
 		dev.agaminggod.mineagen.server.perception.WalkedRoute.Proven proven = dev.agaminggod.mineagen.server.perception.RouteMemory.of(player)
 				.provenAround(dev.agaminggod.mineagen.server.perception.RouteMemory.point(player), radius);
-		Level level = player.level();
+		ServerLevel level = player.level();
 		java.util.Map<BlockPos, BlockState> ground = new java.util.HashMap<>();
 		for (dev.agaminggod.mineagen.server.perception.WalkedRoute.Point at : proven.floors()) {
 			BlockPos position = new BlockPos(at.x(), at.y(), at.z());
-			if (!level.hasChunkAt(position)) continue;
-			BlockState state = level.getBlockState(position);
-			if (state.getFluidState().isEmpty() && !state.getCollisionShape(level, position).isEmpty()) ground.put(position, state);
+			BlockState state = ReadyChunks.state(level, position);
+			if (state != null && state.getFluidState().isEmpty() && !state.getCollisionShape(level, position).isEmpty()) ground.put(position, state);
 		}
 		for (dev.agaminggod.mineagen.server.perception.WalkedRoute.Point at : proven.open()) {
 			BlockPos position = new BlockPos(at.x(), at.y(), at.z());
-			if (ground.containsKey(position) || !level.hasChunkAt(position)) continue;
-			BlockState state = level.getBlockState(position);
-			if (state.getFluidState().isEmpty() && state.getCollisionShape(level, position).isEmpty()) ground.put(position, state);
+			if (ground.containsKey(position)) continue;
+			BlockState state = ReadyChunks.state(level, position);
+			if (state != null && state.getFluidState().isEmpty() && state.getCollisionShape(level, position).isEmpty()) ground.put(position, state);
 		}
 		return ground;
 	}
@@ -1131,8 +1149,16 @@ public final class ServerTravelController implements ServerController {
 		if (buildNow || onMagma(player)) checkpointSearch = null;
 		else {
 			if (checkpointSearch != null && !checkpointSearch.origin.equals(feet(player))) checkpointSearch = null;
-			if (checkpointSearch == null) checkpointSearch = TravelCheckpoints.beginWalkingPick(legs, player.getX(), player.getY(), player.getZ(),
-					targetX, targetY, targetZ, LEG_REACH, this::isRefused, sightedSpots(player), ascent ? tolerance : 0);
+			if (checkpointSearch == null) {
+				List<GridPosition> spots = groundWait % GROUND_LOOK_TICKS == 0 ? sightedSpots(player) : List.of();
+				if (spotsPending && groundWait < GROUND_WAIT_TICKS) {
+					groundWait++;
+					return TickResult.running(progress(player));
+				}
+				if (!spotsPending) groundWait = 0;
+				checkpointSearch = TravelCheckpoints.beginWalkingPick(legs, player.getX(), player.getY(), player.getZ(),
+						targetX, targetY, targetZ, LEG_REACH, this::isRefused, spots, ascent ? tolerance : 0);
+			}
 			if (checkpointSearch != null) {
 				next = checkpointSearch.advance(legs);
 				if (!checkpointSearch.finished()) return TickResult.running(progress(player));

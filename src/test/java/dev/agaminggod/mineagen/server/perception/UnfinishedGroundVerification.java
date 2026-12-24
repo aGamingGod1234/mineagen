@@ -152,7 +152,23 @@ public final class UnfinishedGroundVerification {
 		assertEquals(false, escape("standable", level, lava.east()), "and no place to stand");
 		level.pendingFromChunkX = Integer.MAX_VALUE;
 		assertEquals(true, escape("solid", level, lava.east().above()), "and the wall is there once it is ready");
-		return 32;
+
+		// A line's end: unchanged over finished ground, pulled in to the border of unfinished ground.
+		level.pocket = null;
+		java.util.Random random = new java.util.Random(24);
+		int moved = 0;
+		for (int i = 0; i < 2_000; i++) {
+			Vec3 from = new Vec3(random.nextDouble() * 64 - 32, 65.0D, random.nextDouble() * 64 - 32);
+			Vec3 along = Vec3.directionFromRotation(random.nextFloat() * 180 - 90, random.nextFloat() * 360);
+			ObservationVisibility.ReadyLine line = ObservationVisibility.readyLine(level, from, along, 96.0D);
+			if (!line.whole() || line.pending() || !line.end().equals(from.add(along.scale(96.0D)))) moved++;
+		}
+		assertEquals(0, moved, "over finished ground a line ends where it always did");
+		level.pendingFromChunkX = 1;
+		ObservationVisibility.ReadyLine cutShort = ObservationVisibility.readyLine(level, new Vec3(0.5D, 65.0D, 0.5D), new Vec3(1, 0, 0), 96.0D);
+		assertTrue(cutShort.pending() && !cutShort.whole() && cutShort.end().x < 16.0D && cutShort.end().x > 15.9D, "a line ends at the border of unfinished ground");
+		assertTrue(ObservationVisibility.readyLine(level, new Vec3(20.5D, 65.0D, 0.5D), new Vec3(1, 0, 0), 96.0D).end() == null, "and has no end when it starts there");
+		return 37;
 	}
 
 	private static Object escape(String question, ServerLevel level, BlockPos at) throws ReflectiveOperationException {
