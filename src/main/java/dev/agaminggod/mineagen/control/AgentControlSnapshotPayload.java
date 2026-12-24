@@ -14,7 +14,7 @@ public final class AgentControlSnapshotPayload implements CustomPacketPayload {
 	public static final StreamCodec<RegistryFriendlyByteBuf, AgentControlSnapshotPayload> CODEC = StreamCodec.composite(
 			ByteBufCodecs.stringUtf8(AgentControlSnapshotCodec.MAX_ENCODED_BYTES),
 			AgentControlSnapshotPayload::encodedSnapshot,
-			AgentControlSnapshotPayload::new
+			AgentControlSnapshotPayload::received
 	);
 
 	private final String encodedSnapshot;
@@ -30,6 +30,15 @@ public final class AgentControlSnapshotPayload implements CustomPacketPayload {
 		this.snapshot = snapshot;
 	}
 
+	/** A server with another Mineagen may write what this one can't read. An error here would throw the player out of the game. */
+	private static AgentControlSnapshotPayload received(String encodedSnapshot) {
+		try {
+			return new AgentControlSnapshotPayload(encodedSnapshot);
+		} catch (IllegalArgumentException otherVersion) {
+			return new AgentControlSnapshotPayload(encodedSnapshot, null);
+		}
+	}
+
 	public static AgentControlSnapshotPayload fromSnapshot(AgentControlSnapshot snapshot) {
 		AgentControlSnapshot checked = Objects.requireNonNull(snapshot, "snapshot must not be null");
 		return new AgentControlSnapshotPayload(AgentControlSnapshotCodec.encode(checked), checked);
@@ -39,6 +48,7 @@ public final class AgentControlSnapshotPayload implements CustomPacketPayload {
 		return encodedSnapshot;
 	}
 
+	/** Null when the server's Mineagen writes snapshots this version can't read. */
 	public AgentControlSnapshot snapshot() {
 		return snapshot;
 	}

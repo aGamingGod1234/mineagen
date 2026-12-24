@@ -1873,6 +1873,7 @@ public final class AgentManager {
 				() -> worldIdentityApplications().remove(record.agentId()),
 				() -> savedData.clearConversationWake(record.agentId()),
 				() -> savedData.clearGoalDrafts(record.agentId()),
+				() -> savedData.bodiesRemoved(AgentSavedData.bodies(record)),
 				() -> OfflineAgentPlayers.invalidateIdentity(record.agentId())
 		);
 		return removed;
