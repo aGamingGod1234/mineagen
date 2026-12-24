@@ -818,7 +818,9 @@ export class DynamicCoordinator extends EventEmitter {
 				`Minecraft rejected ${MAX_GOAL_SPEC_CORRECTION_ATTEMPTS + 1} goal translation proposals; the pending draft requires operator correction or cancellation`,
 			), connectionEpoch);
 		});
-		this.#listen('task_view_request', (message, connectionEpoch) => {
+		this.#listen('task_view_request', async (message, connectionEpoch) => {
+			// Right after a restart the saved plan may still be on its way from disk.
+			await this.#taskViews.loaded(message.agentId);
 			const record = this.#registry.get(message.agentId);
 			if (record === null || record.goalRevision !== message.payload.goalRevision) return;
 			return this.#sendForEpoch(connectionEpoch, 'task_view', record.agentId, this.#taskViewWithRoster(record));
