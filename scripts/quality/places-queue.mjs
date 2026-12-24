@@ -24,9 +24,9 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { boatPool, buildBundle, createMachine, destroyMachine, machineState, remote, upload, waitHydrated } from './lib/boat-pool.mjs';
 import { LIVE } from './lib/boat-warm.mjs';
-import { answer, answerLines, deathsLogged, firstTries, LOOKS, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, requestProblem, switchesOf, trueChanges } from './lib/places-queue.mjs';
+import { answer, answerLines, deathsLogged, firstTries, LOOKS, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, requestProblem, switchesOf, trueChanges, unproven } from './lib/places-queue.mjs';
 import { withHiddenDeath } from './lib/random-places.mjs';
-import { defaultsOf, packCode, scriptsOf, TOOL } from './lib/places-side.mjs';
+import { packCode, scriptsOf, switchesIn, TOOL } from './lib/places-side.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
 import { mergeSwitchRecords } from './lib/switch-record.mjs';
 
@@ -41,6 +41,10 @@ const save = (to, value) => { const text = typeof value === 'string' ? value : J
 const hash = (...parts) => createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 16);
 const words = async name => (await readFile(at(name), 'utf8').catch(() => '')).split('\n').map(line => line.replace(/#.*/, '').trim()).filter(Boolean);
 const refuse = message => { throw new Error(message); };
+
+const registries = new Map();
+/** A commit's switches, looked up once. */
+const registry = ref => { if (!registries.has(ref)) registries.set(ref, switchesIn(ref).catch(error => { registries.delete(ref); throw error; })); return registries.get(ref); };
 
 /** Every coordinator file a jar carries must be its commit's: { stale } names those that are not, `late` says its Java may be older. */
 async function lookInto({ ref, jar }) {
@@ -70,7 +74,7 @@ async function accept(raw, name) {
 	const base = await json(at('base.json')), own = switchesOf(request), plays = request.plays ?? 1;
 	if (!existsSync(request.jar)) refuse(`no jar at ${request.jar}`);
 	try { git('cat-file', '-e', `${request.ref}^{commit}`); } catch { refuse(`no commit ${request.ref} in this repository`); }
-	const known = trueChanges(own, { ...await defaultsOf(base.ref), ...base.switches });
+	const known = trueChanges(own, { ...Object.fromEntries(Object.entries(await registry(base.ref)).map(([key, { value }]) => [key, value])), ...base.switches });
 	if (!known.length) refuse('the base has all its switches set just so already');
 	for (const key of known) if (!hasSwitch(request.ref, key)) refuse(`commit ${request.ref.slice(0, 9)} has no switch ${key}`);
 	const looked = await lookInto(request).catch(error => refuse(`${request.jar} is no mod jar: ${error.message.slice(0, 200)}`)), baseLooked = await lookInto(base);
@@ -196,9 +200,9 @@ async function harvest(chunk, room) {
 		if (!summary || !rows) continue;
 		// The server's own log must tell of as many deaths as the rows do.
 		const logged = await readFile(path.join(dir, 'run/server.log'), 'utf8').then(deathsLogged, () => null), counted = rows.reduce((sum, row) => sum + (row.deaths ?? 0), 0), unsure = logged === counted ? {} : { deathsUnsure: `its server's log tells of ${logged ?? 'an unknown number of'} deaths, its rows of ${counted}` };
-		const { coordinator, server: lines } = mergeSwitchRecords([summary.switches]), said = new Set([...lines, ...coordinator].flatMap(line => line.split(/\s+/)).filter(word => word.includes('=')).map(word => word.replace(/(@env|@property|\?)$/, '')));
-		const serverSaid = new Set(lines.flatMap(line => line.split(/\s+/)).map(word => word.replace(/(@env|@property)$/, '')));
-		const unset = Object.entries(chunk.switches[side]).filter(([key, value]) => !(serverSaid.has(`${key}=${value}`) || !lines.some(line => line.includes(`${key}=`)) && said.has(`${key}=${value}`))).map(([key]) => key);
+		const record = mergeSwitchRecords([summary.switches]), list = await registry(chunk.sides[side].ref);
+		const serverSaid = new Set(record.server.flatMap(line => line.split(/\s+/)).map(word => word.replace(/(@env|@property)$/, '')));
+		const unset = unproven(chunk.switches[side], record, key => list[key]?.side === 'coordinator');
 		if (unset.length) { wrongSwitch.push(`${side}: ${unset.join(', ')}`); continue; }
 		for (const row of rows) found.set(`${world}/${side}/${row.name}`, { ...row, ...unsure, serverLost: again !== '', world: row.world.replace(/n\d[abc]$/, ''), switchesSaid: [...serverSaid].filter(word => word.includes('=')) });
 	}

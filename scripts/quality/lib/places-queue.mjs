@@ -85,6 +85,16 @@ export function oneAtATime() {
 /** The switches a request truly changes: one the base has at that value already, set or by default, would compare a build with itself. */
 export const trueChanges = (own, base) => Object.keys(own).filter(key => !(key in base) || own[key] !== base[key] && !(own[key].trim() && String(base[key]).trim() && Number(own[key]) === Number(base[key])));
 
+/**
+ * The switches asked for that one server's record ({ coordinator, server } lines) does not prove. The coordinator's half says what was asked
+ * for, not what the mod did: it counts only for a switch `coordinatorOnly` says yes to, and for every other one only the server's own line does.
+ */
+export function unproven(asked, record, coordinatorOnly) {
+	const words = lines => new Set(lines.flatMap(line => line.split(/\s+/)).filter(word => word.includes('=')).map(word => word.replace(/(@env|@property|\?)$/, ''))), server = words(record.server), coordinator = words(record.coordinator);
+	if (!server.size) return ['any switch: its server does not say how they stood'];
+	return Object.entries(asked).filter(([name, value]) => !(coordinatorOnly(name) ? coordinator : server).has(`${name}=${value}`)).map(([name]) => name);
+}
+
 /** What each place gained, { gain, whole } in orders finished, by the same rules the answer counts by. `whole` says that all its plays count on both sides. */
 export function placeGains(places, plays, base, side) {
 	return places.map(id => {

@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as pause } from 'node:timers/promises';
-import { answer, answerLines, deathsLogged, firstTries, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, requestProblem, switchesOf, trueChanges } from '../../scripts/quality/lib/places-queue.mjs';
-import { defaultsOf } from '../../scripts/quality/lib/places-side.mjs';
+import { answer, answerLines, deathsLogged, firstTries, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, requestProblem, switchesOf, trueChanges, unproven } from '../../scripts/quality/lib/places-queue.mjs';
+import { switchesIn } from '../../scripts/quality/lib/places-side.mjs';
 
 const good = { name: 'fights-1', lane: 'fights', switch: 'body.closeIn', ref: 'a'.repeat(40), jar: '/x/a.jar', places: '/x/places.json' };
 
@@ -102,7 +102,8 @@ test('a tunnel dug the wrong way counts for no gain, in the early look as in the
 });
 
 test('a switch the base has at that value already is no change', async () => {
-	const base = { ...await defaultsOf('HEAD'), 'a.on': 'on', 'a.size': '4' };
+	const list = await switchesIn('HEAD'), base = { ...Object.fromEntries(Object.entries(list).map(([name, { value }]) => [name, value])), 'a.on': 'on', 'a.size': '4' };
+	assert.deepEqual([list['travel.shallowShore'].side, list['find.dryStart'].side], ['server', 'coordinator']);
 	assert.equal(base['travel.shallowShore'], 'on');
 	assert.deepEqual(trueChanges({ 'travel.shallowShore': 'on', 'a.on': 'on', 'a.size': '4.0' }, base), []);
 	assert.deepEqual(trueChanges({ 'travel.shallowShore': 'off', 'a.on': 'off', 'a.size': '5', 'a.new': 'on' }, base), ['travel.shallowShore', 'a.on', 'a.size', 'a.new']);
@@ -114,4 +115,13 @@ test('saves of one file wait for each other, a failed one holds back none, and o
 	const failed = inTurn('a', async () => { await pause(5); throw new Error('no'); });
 	await Promise.all([assert.rejects(failed, /no/), inTurn('a', work('one', 20)), inTurn('a', work('two', 1)), inTurn('b', work('other', 1))]);
 	assert.deepEqual(said, ['other begins', 'other ends', 'one begins', 'one ends', 'two begins', 'two ends']);
+});
+
+test('only the server\'s own line proves a switch the server reads', () => {
+	const asked = { 'travel.shallowShore': 'off', 'retreat.finishFirst': 'on' }, only = name => name === 'retreat.finishFirst', coordinator = ['switches travel.shallowShore=off? retreat.finishFirst=on@env'];
+	assert.deepEqual(unproven(asked, { coordinator, server: ['switches travel.shallowShore=off@property'] }, only), []);
+	assert.deepEqual(unproven(asked, { coordinator, server: ['switches watch=on'] }, only), ['travel.shallowShore']);
+	assert.deepEqual(unproven(asked, { coordinator, server: ['switches travel.shallowShore=on'] }, only), ['travel.shallowShore']);
+	assert.equal(unproven({}, { coordinator, server: [] }, only).length, 1);
+	assert.deepEqual(unproven(asked, { coordinator: [], server: ['switches travel.shallowShore=off retreat.finishFirst=on'] }, only), ['retreat.finishFirst']);
 });
