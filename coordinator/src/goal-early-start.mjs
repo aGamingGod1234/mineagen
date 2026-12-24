@@ -72,6 +72,7 @@ export class GoalsBeforePlans {
 	#coming = new Set();
 	#owed = new Map();
 	#owedStore;
+	#writes = new Set();
 	#send; #wanted; #adopt; #forget; #stored; #cancel; #trace; #ask;
 
 	/**
@@ -137,7 +138,11 @@ export class GoalsBeforePlans {
 		try {
 			const plan = await this.#ask(entry);
 			this.#record('goal_plan_asked_again', entry, { adopted: plan !== undefined && await this.#adopt(entry, plan) });
-		} catch (error) { this.#record('goal_late_plan_lost', entry, { reason: error?.code ?? null }); }
+		} catch (error) {
+			// There is no next attempt for this request ID. Release its translator health records.
+			this.#cancel(entry);
+			this.#record('goal_late_plan_lost', entry, { reason: error?.code ?? null });
+		}
 	}
 
 	/** The requests of one agent whose plan has not come, by their words; read from disk the first time. */
@@ -162,7 +167,19 @@ export class GoalsBeforePlans {
 		});
 	}
 
-	#keep(agentId, owed) { void this.#owedStore.write(agentId, [...owed.values()]).catch(() => { /* only a second try at an optional plan is lost */ }); }
+	#keep(agentId, owed) {
+		const write = this.#owedStore.write(agentId, [...owed.values()]).catch(error => {
+			this.#trace('goal_plan_save_failed', { agentId, reason: error?.code ?? null });
+		});
+		this.#writes.add(write);
+		void write.finally(() => this.#writes.delete(write));
+	}
+
+	/** Let pending reads enqueue their saves, then drain only storage. Never wait for a translator. */
+	async flush() {
+		await Promise.all(this.#owed.values());
+		await Promise.all(this.#writes);
+	}
 
 	ended(entry) { this.#coming.delete(entry); this.#early.delete(entry); }
 
