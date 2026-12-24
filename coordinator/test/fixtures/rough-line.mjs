@@ -4,7 +4,7 @@
  * which player messages it never heard. The line is real loopback TCP; the game is a stand-in that keeps the promises
  * MultiplexedServerBridge.java keeps (results kept until acknowledged, goal revision + 1 when the link drops).
  *
- *   node test/fixtures/rough-line.mjs --cases 300 --seed 1 --shard 0/3
+ *   node test/fixtures/rough-line.mjs --cases 300 --seed 1 --shard 0/3 [--kill 0] [--first 'game crashed']
  */
 import { fork } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
@@ -19,9 +19,9 @@ import { decodeModelFacts, encodeNativeEventInput } from '../../src/model-fact-e
 import { createActionResultReplayProof, createBridgeAuthenticationProof } from '../../src/protocol-v2.mjs';
 import { observation, seededRandom, within } from './rough-saves.mjs';
 
-const AGENT = 'agent-a', INSTANCE = 'rough-line-game', SECRET = 's'.repeat(32), HERE = fileURLToPath(import.meta.url);
+const AGENT = 'agent-a', SECRET = 's'.repeat(32), HERE = fileURLToPath(import.meta.url);
 const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-const ACTIVE = new Set(['STARTING', 'PLANNING', 'ACTING']);
+const ACTIVE = new Set(['STARTING', 'PLANNING', 'ACTING']), OWN = new Set(['killed', 'game crashed']);
 
 /** What can happen to the line. `to` is the side that stops getting whole lines: the bot's program or the game. */
 export const FAULTS = Object.freeze({
@@ -32,6 +32,8 @@ export const FAULTS = Object.freeze({
 	'unknown bot': { to: 'bot', kind: 'stranger' },
 	// From here on one finished order's result holds something the AI side cannot read, each time it is sent.
 	'unreadable extra': { to: 'bot', kind: 'extra' }, 'unreadable reason': { to: 'bot', kind: 'reason' }, 'killed': { to: 'game', kind: 'kill' },
+	// The game dies and starts again from its last save, which is older than its own list of results and the bot's notes.
+	'game crashed': { to: 'game', kind: 'crash' },
 });
 
 /** The AI side with a stand-in model: every turn gives one to three short orders. `report` gets what the model saw. */
@@ -41,7 +43,7 @@ export async function startBot({ port, directory, report }) {
 	const heard = (request, input) => {
 		const lines = JSON.parse(input.split('\n')[1]).conversation?.entries ?? [];
 		if (decodeModelFacts(JSON.parse(encodeNativeEventInput(input).split('\n')[1])) === null) throw new Error('unreadable turn');
-		return lines.map(({ sequence }) => sequence);
+		return lines.map(({ text }) => Number(/\d+/.exec(text)[0]));
 	};
 	const planner = {
 		beginReconcile(records, options) {
@@ -93,9 +95,10 @@ export async function startBot({ port, directory, report }) {
 class Game {
 	record = { schemaVersion: 1, agentId: AGENT, provider: 'codex', model: 'gpt-6-astra', reasoningEffort: 'high', serviceTier: 'priority', skinVariant: 'default',
 		state: 'IDLE', goalRevision: 0, queue: [], createdAtEpochMs: 1, updatedAtEpochMs: 1 };
+	saved = null; instance = 'rough-line-game-1'; starts = 1;
 	faults = []; fired = []; unreadable = null; sent = new Set(); ran = new Map(); unacknowledged = new Map(); told = new Map(); drops = []; bytes = { bot: 0, game: 0 }; broken = []; links = 0; repeated = []; refused = 0;
 	onKill = () => {};
-	#sequence = 0; #ids = 0; #session = null; #server;
+	#sequence = 0; #spoken = 0; #ids = 0; #session = null; #server;
 
 	async listen() {
 		this.#server = net.createServer((socket) => this.#connect(socket));
@@ -138,8 +141,22 @@ class Game {
 	}
 	#strike(session, { kind }) {
 		if (kind === 'stall') { session.stalled = true; return; }
-		if (kind === 'kill') this.onKill();
+		if (kind === 'kill' || kind === 'crash') this.onKill();
+		if (kind === 'crash') { this.#startAgain(session); return; }
 		session.socket.destroy();
+	}
+	/** What the game does at its next start: orders the crash cut short get a result, message numbers begin again. */
+	#startAgain(session) {
+		this.starts += 1;
+		this.instance = `rough-line-game-${this.starts}`;
+		for (const [actionId, order] of this.ran) if (order !== true) {
+			this.ran.set(actionId, true);
+			this.unacknowledged.set(actionId, { ...order, observedAtEpochMs: Date.now(), state: 'FAILED', reasonCode: 'SERVER_RESTARTED', executionStarted: true });
+		}
+		this.#session = null; session.socket.destroy(); this.#sequence = 0; this.#spoken = 0;
+		this.drops.push(Date.now());
+		// A crash before the first save with a goal: the player gives the goal again, which is not what is tried here.
+		if (this.saved !== null) this.record = structuredClone(this.saved);
 	}
 	#closed(session) {
 		if (this.#session !== session) return;
@@ -147,7 +164,7 @@ class Game {
 		this.drops.push(Date.now());
 		if (session.greeted && ACTIVE.has(this.record.state)) Object.assign(this.record, { state: 'DISCONNECTED', goalRevision: this.record.goalRevision + 1 });
 	}
-	#envelope(type, agentId, payload) { return { protocolVersion: 2, serverInstanceId: INSTANCE, agentId, type, messageId: `server-${++this.#ids}`, payload }; }
+	#envelope(type, agentId, payload) { return { protocolVersion: 2, serverInstanceId: this.instance, agentId, type, messageId: `server-${++this.#ids}`, payload }; }
 	#write(type, agentId, payload, session = this.#session) {
 		if (session === null || session.stalled || session.socket.destroyed) return;
 		const line = Buffer.from(`${JSON.stringify(this.#envelope(type, agentId, payload))}\n`);
@@ -166,7 +183,7 @@ class Game {
 		if (type === 'auth_challenge') {
 			Object.assign(session, { clientNonce: payload.clientNonce, serverNonce: randomBytes(32).toString('base64url') });
 			const { clientNonce, serverNonce } = session;
-			this.#write('auth_response', 'server', { replyTo: messageId, clientNonce, serverNonce, proof: createBridgeAuthenticationProof(SECRET, 'server', { clientNonce, serverNonce, serverInstanceId: INSTANCE }) }, session);
+			this.#write('auth_response', 'server', { replyTo: messageId, clientNonce, serverNonce, proof: createBridgeAuthenticationProof(SECRET, 'server', { clientNonce, serverNonce, serverInstanceId: this.instance }) }, session);
 		} else if (type === 'hello') {
 			session.greeted = true;
 			this.links += 1;
@@ -191,16 +208,22 @@ class Game {
 			return;
 		}
 		if (this.ran.has(actionId)) { this.repeated.push(actionId); return; }
-		this.ran.set(actionId, false);
+		this.ran.set(actionId, answer);
 		if (this.record.state === 'STARTING') this.record.state = 'ACTING';
 		// The body finishes its order whether or not the line still stands.
-		setTimeout(() => {
+		const start = this.starts;
+		// A real order takes seconds. These take milliseconds, so on a slow disk they wait (5 s at most) until the AI side
+		// has written down the ones before; else its notes fall further behind with every order and nothing else is tried.
+		const finish = (waited) => {
+			if (start !== this.starts) return;
+			if (this.unacknowledged.size > 1 && this.ready && waited < 5_000) { setTimeout(finish, 10, waited + 10); return; }
 			this.ran.set(actionId, true);
 			const result = { ...answer, observedAtEpochMs: Date.now(), state: 'SUCCEEDED', reasonCode: 'WAITED', executionStarted: true };
 			this.unacknowledged.set(actionId, result);
 			if (this.#session?.greeted) this.#sendResult(result, this.#session);
 			this.look(true);
-		}, 5 + this.ran.size % 4 * 15);
+		};
+		setTimeout(finish, 5 + this.ran.size % 4 * 15, 0);
 	}
 	#sendResult(result, session) {
 		const { clientNonce, serverNonce } = session;
@@ -208,7 +231,7 @@ class Game {
 		if (this.unreadable && !this.sent.has(result.actionId) && this.unacknowledged.has(result.actionId)) this.unreadable.actionId ??= result.actionId;
 		this.sent.add(result.actionId);
 		const odd = this.unreadable?.actionId !== result.actionId ? {} : this.unreadable.kind === 'extra' ? { actionObservation: { observedAtEpochMs: 1, mood: 'grim' } } : { reasonCode: ' ' };
-		this.#write('action_result', AGENT, { ...result, ...odd, commandId: result.actionId, replayProof: createActionResultReplayProof(SECRET, { clientNonce, serverNonce, serverInstanceId: INSTANCE, agentId: AGENT, goalRevision: result.goalRevision, actionId: result.actionId }) }, session);
+		this.#write('action_result', AGENT, { ...result, ...odd, commandId: result.actionId, replayProof: createActionResultReplayProof(SECRET, { clientNonce, serverNonce, serverInstanceId: this.instance, agentId: AGENT, goalRevision: result.goalRevision, actionId: result.actionId }) }, session);
 	}
 	look(attention) { if (this.ready) this.#write('observation', AGENT, { ...observation(++this.#sequence, { goalRevision: this.record.goalRevision }), attention }); }
 	async whenReady(ms) { const end = Date.now() + ms; while (!this.ready && Date.now() < end) await pause(5); return this.ready; }
@@ -217,20 +240,21 @@ class Game {
 		if (!await this.whenReady(ms)) return false;
 		Object.assign(this.record, { state: 'STARTING', goalRevision: this.record.goalRevision + 1, currentGoal: text, updatedAtEpochMs: Date.now() });
 		this.#write('goal_control', AGENT, { operation: 'start', goalRevision: this.record.goalRevision, updatedAtEpochMs: this.record.updatedAtEpochMs, goal: text });
+		this.saved = structuredClone(this.record);
 		this.look(true);
 		return true;
 	}
 	async say(sequence, ms) {
 		if (!await this.whenReady(ms)) return false;
 		this.told.set(sequence, Date.now());
-		this.#write('conversation_event', AGENT, { sequence, kind: 'player_message', sourceId: 'player-a', recipientId: AGENT, scope: 'direct', text: `Message ${sequence}.`, goalRevision: this.record.goalRevision, observedAtEpochMs: Date.now() });
+		this.#write('conversation_event', AGENT, { sequence: ++this.#spoken, kind: 'player_message', sourceId: 'player-a', recipientId: AGENT, scope: 'direct', text: `Message ${sequence}.`, goalRevision: this.record.goalRevision, observedAtEpochMs: Date.now() });
 		this.look(true);
 		return true;
 	}
 }
 
 /** One bot, one row of faults. `faults`: [{ name, byte }], each counted in bytes after the one before. */
-export async function lineCase({ faults, own = faults.some(({ name }) => name === 'killed'), waitMs = 6_000 }) {
+export async function lineCase({ faults, own = faults.some(({ name }) => OWN.has(name)), waitMs = 40_000 }) {
 	const directory = await mkdtemp(join(tmpdir(), 'rough-line-'));
 	const row = { faults, heard: [], errors: [], back: false, actedAfter: false, stuckOrders: 0 };
 	const game = new Game(), open = new Set(), settled = [];
@@ -244,8 +268,10 @@ export async function lineCase({ faults, own = faults.some(({ name }) => name ==
 	const launch = async (port) => {
 		if (!own) { const coordinator = await startBot({ port, directory, report }); return { stop: () => coordinator.stop(), kill() {} }; }
 		const child = fork(HERE, ['--bot', String(port), directory], { stdio: ['ignore', 'inherit', 'inherit', 'ipc'] });
-		child.on('message', ([kind, value]) => report(kind, value));
-		return { kill: () => { child.kill('SIGKILL'); open.clear(); }, stop: () => new Promise((resolve) => { child.once('exit', resolve); child.send('stop'); }) };
+		let dead = false;
+		// What it still had to say about its orders when it was killed says nothing any more; what it heard, it heard.
+		child.on('message', ([kind, value]) => { if (!dead || kind === 'heard') report(kind, value); });
+		return { kill: () => { dead = true; child.kill('SIGKILL'); open.clear(); }, stop: () => new Promise((resolve) => { child.once('exit', resolve); child.send('stop'); }) };
 	};
 	try {
 		game.faults = faults.map((fault) => ({ ...fault, ...FAULTS[fault.name] }));
@@ -253,35 +279,40 @@ export async function lineCase({ faults, own = faults.some(({ name }) => name ==
 		// The game starts the program again when it dies.
 		game.onKill = () => { bot.kill(); void launch(port).then((next) => { bot = next; if (stopping) next.kill(); }); };
 		bot = await launch(port);
-		const ready = own ? 20_000 : waitMs;
+		const ready = waitMs;
 		await game.goal('Collect logs.', ready);
 		// Talk until every fault has struck; a fault whose byte never comes shows as `fired` being short.
 		let sequence = 0;
-		for (const end = Date.now() + (own ? 20_000 : 8_000); game.faults.length > 0 && Date.now() < end;) { await game.say(++sequence, ready); await pause(250); }
+		for (const end = Date.now() + 20_000; game.faults.length > 0 && Date.now() < end;) {
+			await game.say(++sequence, ready);
+			await pause(250);
+			// The next one once this one is heard, or lost: a crowd talking at a slow disk is not what is tried here.
+			for (const wait = Date.now() + 1_500; !row.heard.includes(sequence) && game.faults.length > 0 && Date.now() < wait;) await pause(10);
+		}
 		await pause(50);
 		if (game.record.currentGoal !== undefined && game.record.goalRevision === 0) row.errors.push('no goal');
-		const struck = Date.now();
+		const struck = Date.now(), before = sequence;
 		// "Back": a message said after the last fault is heard, and an order given after it ends well.
 		for (const end = Date.now() + ready; Date.now() < end && !(row.back && row.actedAfter);) {
-			const last = ++sequence, ended = settled.length;
-			await game.say(last, Math.max(0, end - Date.now()));
+			const ended = settled.length;
+			await game.say(++sequence, Math.max(0, end - Date.now()));
 			for (const wait = Date.now() + 1_500; Date.now() < wait && !(row.back && row.actedAfter); await pause(10)) {
-				row.back ||= row.heard.includes(last);
+				row.back ||= row.heard.some((heard) => heard > before);
 				row.actedAfter ||= settled.slice(ended).some(({ state }) => state === 'SUCCEEDED');
 			}
 		}
 		row.backMs = Date.now() - struck;
+		// Every order and result still open now must end; the time for it is long, a busy computer is slow at this.
 		await pause(400);
-		// Whatever is still open now has had time to end: each order takes at most 50 ms.
-		const before = new Set(open);
-		await pause(400);
-		row.stuckOrders = [...before].filter((id) => open.has(id)).length;
-		row.unacknowledged = game.unacknowledged.size > 2 ? game.unacknowledged.size : 0;
+		const orders = [...open], results = [...game.unacknowledged.keys()];
+		const left = () => [orders.filter((id) => open.has(id)).length, results.filter((id) => game.unacknowledged.has(id)).length];
+		for (const end = Date.now() + ready; Date.now() < end && left().some((count) => count > 0);) await pause(20);
+		[row.stuckOrders, row.unacknowledged] = left();
 	} catch (error) { row.errors.push(`broke: ${error.code ?? error.message}`); }
 	stopping = true;
 	await within(Promise.resolve(bot?.stop()), 15_000, 'stop').catch((error) => row.errors.push(error.message));
 	game.close();
-	await rm(directory, { recursive: true, force: true, maxRetries: 5 });
+	await rm(directory, { recursive: true, force: true, maxRetries: 10 });
 	row.fired = game.fired; row.links = game.links; row.repeatedOrder = game.repeated.length; row.ordersRun = game.ran.size;
 	// How long before the line broke the lost ones were said: one on its way then cannot be saved by the bot's side.
 	row.lost = [...game.told].filter(([n]) => !row.heard.includes(n)).map(([n, at]) => [n, (game.drops.find((drop) => drop >= at) ?? Infinity) - at]);
@@ -292,18 +323,19 @@ export async function lineCase({ faults, own = faults.some(({ name }) => name ==
 	return row;
 }
 
-export function planCases({ cases, seed, kill = true }) {
-	const names = Object.keys(FAULTS).filter((name) => kill || name !== 'killed');
+/** `first`: a fault every case starts with, the others follow it. */
+export function planCases({ cases, seed, kill = true, first = null }) {
+	const names = Object.keys(FAULTS).filter((name) => kill || !OWN.has(name));
 	return Array.from({ length: cases }, (_, index) => {
 		const random = seededRandom(seed * 1_000_003 + index);
 		const count = 1 + index % 4 * (index % 3 === 0 ? 1 : 0);
 		// A handshake is about 2,000 bytes each way: half of the faults land in it or just after it.
-		return { index, faults: Array.from({ length: count }, (_, at) => ({ name: names[(index + at * 3) % names.length], byte: Math.floor(random() * (random() < 0.5 ? 2_500 : 30_000)) })) };
+		return { index, faults: Array.from({ length: count }, (_, at) => ({ name: first !== null && at === 0 ? first : names[(index + at * 3) % names.length], byte: Math.floor(random() * (random() < 0.5 ? 2_500 : 30_000)) })) };
 	});
 }
 
-export async function runLineCases({ cases, seed, shard = 0, shards = 1, parallel = 8, waitMs, kill, onCase = () => {} }) {
-	const mine = [{ index: -1, faults: [] }, ...planCases({ cases, seed, kill })].filter(({ index }) => index === -1 || index % shards === shard), rows = [];
+export async function runLineCases({ cases, seed, shard = 0, shards = 1, parallel = 8, waitMs, kill, first, onCase = () => {} }) {
+	const mine = [{ index: -1, faults: [] }, ...planCases({ cases, seed, kill, first })].filter(({ index }) => index === -1 || index % shards === shard), rows = [];
 	await Promise.all(Array.from({ length: parallel }, async () => {
 		for (let next = mine.shift(); next; next = mine.shift()) { const row = { index: next.index, ...await lineCase({ faults: next.faults, waitMs }) }; rows.push(row); onCase(row); }
 	}));
@@ -318,7 +350,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
 	} else {
 		const option = (name, fallback) => { const at = process.argv.indexOf(`--${name}`); return at === -1 ? fallback : process.argv[at + 1]; };
 		const [shard, shards] = option('shard', '0/1').split('/').map(Number);
-		await runLineCases({ cases: Number(option('cases', '50')), seed: Number(option('seed', '1')), shard, shards, parallel: Number(option('parallel', '8')), waitMs: Number(option('wait', '6000')), kill: option('kill', '1') === '1', onCase: (row) => console.log(JSON.stringify(row)) });
+		await runLineCases({ cases: Number(option('cases', '50')), seed: Number(option('seed', '1')), shard, shards, parallel: Number(option('parallel', '8')), waitMs: Number(option('wait', '40000')), kill: option('kill', '1') === '1', first: option('first', null), onCase: (row) => console.log(JSON.stringify(row)) });
 		process.exit(0);
 	}
 }

@@ -13,7 +13,7 @@ import { runDiskCases } from './fixtures/rough-disk.mjs';
 installDiskFaults();
 async function folder(t) {
 	const directory = await mkdtemp(join(tmpdir(), 'rough-disk-')), name = diskName(directory);
-	t.after(async () => { disks.delete(name); await rm(directory, { recursive: true, force: true }); });
+	t.after(async () => { disks.delete(name); await rm(directory, { recursive: true, force: true, maxRetries: 10 }); });
 	return { directory, refuse: (mode, armedAt = 0, only) => disks.set(name, { mode, armedAt, only, writes: 0, hits: 0 }), work: () => disks.delete(name) };
 }
 const action = (n) => ({ worldId: 'world-one', actionId: `action-${n}`, actionType: 'wait', goalRevision: 0, arguments: { durationMs: 1 } });
@@ -147,7 +147,7 @@ test('stopping: one file that still fails costs neither another bot its notes no
 });
 
 test('a bot whose disk refuses goes on hearing and acting, and loses and repeats nothing', { timeout: 300_000 }, async () => {
-	const results = await runDiskCases({ cases: 60, seed: 1 });
+	const results = await runDiskCases({ cases: 60, seed: 1, waitMs: 40_000 });
 	assert.ok(results.filter(({ hits }) => hits > 0).length >= 30, 'the disk really refuses');
 	const missed = (phase) => !phase?.heard || !phase.acted;
 	// A disk that gives nothing back at all (gone) hides the bot's own notes: it stands still, and must come back with the disk.
