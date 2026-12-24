@@ -16,11 +16,12 @@
 //       pairs two arms place by place.
 // Launch the middle two under slot.sh live (SLOT_PORT_BASE) with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME.
 // FIXTURE_TICK_RATE sets the clock while the body plays; setup runs at 20.
-import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
+import { readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counter.mjs';
 import { finishRun } from './lib/fixture-run.mjs';
+import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
 import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, mcnemar, placedOrder, randomFrom, rankSeen, stairCommands, turned } from './lib/random-places.mjs';
 
@@ -352,6 +353,8 @@ try {
 	for (const place of world.places) if (!rows.some(row => row.name === place.id)) rows.push({ name: place.id, world: world.world, startedAt: Date.now(), error: String(error?.message ?? error) });
 } finally {
 	await s.stop().catch(error => console.log(`stop: ${error.message}`));
+	// Terrain is nearly all a room weighs and its seed makes it again; results, logs and the watch stay whole.
+	if (!process.env.ARENA_FIXTURE_KEEP) for (const file of await regionFiles(path.join(out, 'run', 'server')).catch(() => [])) await rm(file, { force: true });
 }
 const report = await finishRun(rows, { file: results, planned: world.places.length, strict: false });
 console.log(report.line);
