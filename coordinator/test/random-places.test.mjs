@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withWholeTimes, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -218,6 +218,12 @@ test('a side is not kept when over a third of the shared orders were not the sam
 	assert.equal(judged(14).verdict, 'NOT KEPT');
 	assert.match(judged(14).missed.join(), /time limit could not be judged/);
 	assert.ok(sideLines('x', { ...judged(14), byType: { main: {}, side: {} } }).some(line => /14 of the 40 orders both finished .* could not be judged/.test(line)));
+});
+
+test('an order takes the time the world counted, with what a reflex held up', () => {
+	const row = { name: 'p', orders: [{ gameSeconds: 5, rates: { gameTicks: 200 } }, { gameSeconds: 5, rates: null }] };
+	assert.deepEqual(withWholeTimes(row).orders.map(order => order.gameSeconds), [10, 5]);
+	assert.deepEqual(withWholeTimes({ name: 'p', error: 'x' }), { name: 'p', error: 'x' });
 });
 
 test('servers lost at the first try count by world, whatever a replay brought home', () => {

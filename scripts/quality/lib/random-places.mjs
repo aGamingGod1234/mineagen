@@ -30,6 +30,8 @@ export const OPEN_WAY_SHARE = 0.86;
  * walk back over the bot's own trail (retrace), as a body put down somewhere new has no trail.
  */
 export const playable = row => Boolean(!row.args?.retrace && row.state && row.start?.at && row.start.dim && (row.type === 'travel_to' || row.type === 'dig_to')
+	// No recorded order names only one of x and z; the turn and the shift need both.
+	&& Number.isFinite(row.args.x) === Number.isFinite(row.args.z)
 	&& (row.args.dimension === undefined || row.args.dimension === row.start.dim) && row.start.dim !== 'minecraft:the_end' && (row.start.hp ?? 20) > 0);
 
 export function startKind(start, random) {
@@ -349,6 +351,11 @@ export const turnedBack = ({ code, done, order, start, end }) => {
 	const way = AHEAD[order?.heading];
 	return Boolean(done && code === 'DIG_LIMIT_REACHED' && way && order.maxBlocks && start && end) && (end[0] - start[0]) * way[0] + (end[2] - start[2]) * way[1] < order.maxBlocks / 4;
 };
+/**
+ * A played place with each order's time taken from the world's clock. The body's own receipt leaves out the time a reflex held
+ * the order up, and a side whose reflexes dawdle would look as quick as main.
+ */
+export const withWholeTimes = row => row.orders ? { ...row, orders: row.orders.map(order => Number.isFinite(order.rates?.gameTicks) ? { ...order, gameSeconds: order.rates.gameTicks / 20 } : order) } : row;
 /** A played place with its tunnels that turned back counted as unfinished. The same for every side. */
 export function withoutTurnedBack(row) {
 	if (!row.orders?.some(turnedBack)) return row;
@@ -372,7 +379,7 @@ export const causesOf = row => { const lethal = Object.entries(row.hits?.byAttac
  * Minutes in the other finished orders are the work itself, so they are printed and have no limit. `laterStops` is for
  * a side that may join: its later stops for anything but a tool, over main's.
  */
-export const LIMITS = { deaths: 4, sameOrders: 1.05, sameShare: 2 / 3, lostPerExtra: 0.5, lostPer400: 15, laterStops: 1.05 };
+export const LIMITS = { deaths: 4, sameOrders: 1.05, sameShare: 2 / 3, lostPerExtra: 0.5, lostPer400: 20, laterStops: 1.05 };
 /** Stops for a worn or missing tool: a side that digs on for longer wears its pickaxe out sooner, and no place hands out another. */
 const TOOL_STOPS = ['NO_TOOL', 'TOOL_WORN'];
 

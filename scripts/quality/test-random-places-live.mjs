@@ -205,6 +205,9 @@ async function dress(place) {
 		const reply = String(await command(text));
 		if (/unknown|expected|invalid|incorrect/i.test(reply)) throw new Error(`bag: ${text}: ${reply.slice(0, 120)}`);
 	}
+	// The bag names the thing in hand, but only the body can hold it out; without this it holds whatever slot the last place left.
+	const inHand = from.bag?.find(([slot, item, count]) => slot === 'mainhand' && item && item !== 'air' && count > 0)?.[1];
+	if (inHand) { const held = await s.act('select_item', { itemId: `minecraft:${inHand}` }); if (held.state !== 'SUCCEEDED') throw new Error(`could not hold ${inHand}: ${held.reasonCode}`); }
 	await command(`time set ${from.day}`);
 	await command(`weather ${from.rain ? 'rain' : 'clear'}`);
 	if (place.kind === 'tunnel') for (const text of tunnelCommands(tunnelCells(place, place.start).cells)) await command(`execute in ${from.dim} run ${text}`);
