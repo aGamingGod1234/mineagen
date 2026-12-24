@@ -39,10 +39,10 @@ final class DigSteepWhenShort {
 	}
 
 	/**
-	 * Whether a dig may leave the stairs at all: not when its own bed or chest is above, and only with a block in the bag for
+	 * Whether a dig may leave the stairs at all: not when its own bed, chest or portal is above, and only with a block in the bag for
 	 * every level of steep steps, so that it can build itself up out of them.
 	 *
-	 * @param ownThingsAbove whether its bed or a chest it opened is above ({@code OwnThingsAbove})
+	 * @param ownThingsAbove whether its bed, a chest it opened or its portal is above ({@code OwnThingsAbove})
 	 * @param climb          levels from the first steep step down to the order's level
 	 * @param bag            plain blocks in the bag now
 	 */

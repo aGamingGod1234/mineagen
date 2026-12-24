@@ -10,7 +10,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.Level;
 
 /**
- * Whether a body has something of its own to go back up to: the bed it wakes in, or a chest it has opened. For
+ * Whether a body has something of its own to go back up to: the bed it wakes in, a chest it has
+ * opened, or the nearest portal it touched or saw. For
  * dig.steepWhenShort, whose steps nobody walks back up. Only what the body did itself, never a search of the world.
  */
 public final class OwnThingsAbove {
@@ -36,11 +37,13 @@ public final class OwnThingsAbove {
 		if (chests.size() > CHESTS) chests.removeFirst();
 	}
 
-	/** Whether its bed or a chest it opened lies above {@code level}, no more than {@link #SAME_WAY_UP} aside of {@code from}. */
+	/** Whether its bed, a chest it opened or the portal it remembers lies above {@code level}, no more than {@link #SAME_WAY_UP} aside of {@code from}. */
 	public static boolean above(ServerPlayer player, BlockPos from, int level) {
 		ResourceKey<Level> here = player.level().dimension();
 		ServerPlayer.RespawnConfig bed = player.getRespawnConfig();
 		if (bed != null && bed.respawnData().dimension().equals(here) && above(bed.respawnData().pos(), from, level)) return true;
+		WalkedRoute.Point portal = RouteMemory.of(player).portal(player);
+		if (portal != null && above(new BlockPos(portal.x(), portal.y(), portal.z()), from, level)) return true;
 		ArrayDeque<Chest> chests = OPENED.get(player);
 		if (chests != null) for (Chest chest : chests) if (chest.dimension().equals(here) && above(chest.at(), from, level)) return true;
 		return false;
