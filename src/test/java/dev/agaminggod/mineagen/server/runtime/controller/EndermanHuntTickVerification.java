@@ -398,6 +398,9 @@ public final class EndermanHuntTickVerification {
 		@Override public <T extends Entity> List<T> getEntitiesOfClass(Class<T> type, AABB bounds, java.util.function.Predicate<? super T> predicate) {
 			return entities.stream().filter(type::isInstance).map(type::cast).filter(entity -> entity.getBoundingBox().intersects(bounds)).filter(predicate).toList();
 		}
+		@Override public List<Entity> getEntities(Entity except, AABB bounds, java.util.function.Predicate<? super Entity> predicate) {
+			return entities.stream().filter(entity -> entity != except && entity.getBoundingBox().intersects(bounds)).filter(predicate).toList();
+		}
 		/** Under the forest floor there is no sky. */
 		@Override public boolean canSeeSky(BlockPos position) { return position.getY() >= 64; }
 		@Override public int getMinY() { return -64; }
