@@ -33,11 +33,28 @@ public final class PlaceStepVerification {
 		check(spot(ledge, bridge, Direction.EAST, false, true) == null, "does not lean over a deep drop with a mob after it"); assertions++;
 		ledge.put(new BlockPos(1, 61, 0), Blocks.STONE.defaultBlockState());
 		check(spot(ledge, bridge, Direction.EAST, false, true) != null, "a shallow drop is leaned over even then"); assertions++;
-		ledge.put(new BlockPos(1, 62, 0), Blocks.LAVA.defaultBlockState());
-		ledge.put(new BlockPos(1, 62, 1), Blocks.LAVA.defaultBlockState());
-		ledge.put(new BlockPos(1, 62, -1), Blocks.LAVA.defaultBlockState());
+		for (int z = -4; z <= 4; z++) ledge.put(new BlockPos(1, 62, z), Blocks.LAVA.defaultBlockState());
 		PlaceStep.Spot overLava = spot(ledge, bridge, Direction.EAST, false, false);
 		check(overLava == null || overLava.lean() == null, "never leans over lava: " + overLava); assertions++;
+
+		// The same far below, past the depth that only hurts.
+		Fixture high = new Fixture(position -> true);
+		high.floor(63, -3, 0, -3, 3);
+		check(spot(high, bridge, Direction.EAST, false, false) != null, "leans out over a deep drop with nothing in it"); assertions++;
+		for (int z = -4; z <= 4; z++) high.put(new BlockPos(1, 50, z), Blocks.LAVA.defaultBlockState());
+		PlaceStep.Spot farLava = spot(high, bridge, Direction.EAST, false, false);
+		check(farLava == null || farLava.lean() == null, "nor over lava thirteen blocks down: " + farLava); assertions++;
+
+		// Back from the edge: a hit into the air does not end it, only the middle of the block, ground lower down or too long.
+		check(!PlaceStep.backOver(false, 0.05D, 0.4D, 5), "in the air it is still on its way back"); assertions++;
+		check(!PlaceStep.backOver(true, 0.6D, 0.0D, 5), "on the lip too"); assertions++;
+		check(PlaceStep.backOver(true, 0.05D, 0.0D, 5), "over in the middle of the block"); assertions++;
+		check(PlaceStep.backOver(true, 0.9D, -3.0D, 5), "over on ground lower down"); assertions++;
+		check(PlaceStep.backOver(false, 0.6D, 0.0D, 1000), "and never without end"); assertions++;
+
+		// Stopped on the way back: the block stands, so that is the answer.
+		check("placed".equals(PlaceStep.kept("placed", () -> "cancelled")), "a stop after the placing keeps its answer"); assertions++;
+		check("cancelled".equals(PlaceStep.kept(null, () -> "cancelled")), "a stop before it is a stop"); assertions++;
 
 		// Asked for the cell the body is in: one step aside.
 		Fixture plain = new Fixture(position -> true);

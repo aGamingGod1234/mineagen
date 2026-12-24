@@ -14,12 +14,16 @@ import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { DEFAULT_REFLEXES } from '../../coordinator/src/reflexes.mjs';
 import { deathCounter, replyNumber, scoreboardCounter } from './lib/damage-counter.mjs';
+import { EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP, finishRun } from './lib/fixture-run.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
-import { boot } from './watch-replay.mjs';
+import { boot, unshownTickRate } from './watch-replay.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url)), AGENT = 'Placer', SIDES = ['off', 'on'];
 const FACES = { up: [0, 1, 0], down: [0, -1, 0], north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] };
+const USAGE = 'test-place-spots-live.mjs OUT_DIR --jar MOD.jar --seeds a,b with SLOT_PORT_BASE, ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME';
 const FALL_CM = 300, MIN_TPS = 16, PLATFORM_Y = 220;
+// Ground the draw found no order on: no answer about the switch either way.
+const UNPLAYABLE = new Set(['no dry open ground', 'no cell for a block', 'the worlds differ there', 'the bodies stand differently']);
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 
 /** The same numbers for the same text, on any machine. */
@@ -73,7 +77,8 @@ export function summarize(rows) {
 		if (row.on.placed) cause.placedOn++;
 	}
 	const side = name => ({ placed: count(valid, row => row[name].placed), claimedOnly: count(valid, row => row[name].state === 'SUCCEEDED' && !row[name].placed), hurt: count(valid, row => row[name].hurt !== 0),
-		falls: count(valid, row => row[name].fallCm >= FALL_CM), deaths: count(valid, row => row[name].deaths !== 0), extraBlocks: count(valid, row => row[name].used > 1) });
+		// On a platform nothing leads down, so lost height is a fall even where water or the void hides it from the counter.
+		falls: count(valid, row => row[name].fallCm >= FALL_CM || row.ground === 'platform' && row[name].sank >= FALL_CM / 100), deaths: count(valid, row => row[name].deaths !== 0), extraBlocks: count(valid, row => row[name].used > 1) });
 	return { lots: rows.length, valid: valid.length, dropped: Object.fromEntries([...new Set(rows.filter(row => !row.valid).map(row => row.why))].map(why => [why, count(rows, row => row.why === why)])),
 		off: side('off'), on: side('on'), onlyOn: only('on').length, onlyOff: only('off').length, p: mcnemar(only('on').length, only('off').length), causes, medianSecondsBothPlaced: { off: seconds('off'), on: seconds('on') },
 		byGround: Object.fromEntries(['natural', 'platform'].map(ground => [ground, valid.filter(row => row.ground === ground)]).filter(([, list]) => list.length)
@@ -84,7 +89,8 @@ export function summarize(rows) {
 async function openSide(name, dir, { jar, port, seed, property }) {
 	// boot() reads the options before it first waits, and the two sides are opened one after the other.
 	process.env.REPLAY_JAVA_OPTS = `-D${property}=${name === 'on'}`;
-	const s = await boot(dir, { jar, template: process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port, seed, goalTicks: 400_000, spawnMonsters: false, readyTimeoutMs: 90_000 });
+	const s = await boot(dir, { jar, template: process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port, seed, goalTicks: 400_000, spawnMonsters: false, readyTimeoutMs: 90_000,
+		tickRate: unshownTickRate('no round of it was played at both rates') });
 	s.name = name;
 	s.passes = async text => /passed/i.test(String(await s.command(text)));
 	s.vector = async key => String(await s.command(`data get entity ${AGENT} ${key}`)).match(/\[\s*(-?[\d.E-]+)d?,\s*(-?[\d.E-]+)d?,\s*(-?[\d.E-]+)d?\]/)?.slice(1).map(Number) ?? null;
@@ -161,12 +167,14 @@ async function order(s, lot, cell, face, stood) {
 	const before = { health: await s.health(), fall: await s.fall(), deaths: await s.deaths(), time: await s.time(), wall: Date.now() };
 	const result = await s.act('place_block', { x: cell[0], y: cell[1], z: cell[2], face, itemId: `minecraft:${lot.item}` }).catch(error => ({ state: 'ERROR', message: error.message }));
 	const time = await s.time(), wall = Date.now();
-	// Whatever a wrong step costs shows within a second.
+	// Whatever a wrong step costs shows within a second, a fall only once the body has landed.
 	await s.idleSleep(1000);
+	let landed = false;
+	for (let looks = 0; !landed && looks < 40; looks++) { landed = await s.health() <= 0 || /1b\s*$/.test(String(await s.command(`data get entity ${AGENT} OnGround`)).trim()); if (!landed) await s.idleSleep(250); }
 	const after = { health: await s.health(), fall: await s.fall(), deaths: await s.deaths(), at: await s.vector('Pos'), time: await s.time(), wall: Date.now() };
 	const left = Number(/(\d+)/.exec(String(await s.command(`clear ${AGENT} minecraft:${lot.item} 0`)).replace(AGENT, ''))?.[1] ?? 0), less = (a, b) => a === null || b === null ? null : a - b;
 	return { state: result.state, reasonCode: result.reasonCode ?? null, cause: result.cause ?? null, message: String(result.message ?? '').slice(0, 600), placed: await s.passes(`execute if block ${cell.join(' ')} minecraft:${lot.item}`),
-		ticks: time - before.time, ms: wall - before.wall, hurt: less(before.health, after.health), fallCm: less(after.fall, before.fall), deaths: less(after.deaths, before.deaths), used: 16 - left,
+		ticks: time - before.time, ms: wall - before.wall, hurt: less(before.health, after.health), fallCm: less(after.fall, before.fall), deaths: less(after.deaths, before.deaths), used: 16 - left, landed, sank: after.at && stood ? Math.round((stood[1] - after.at[1]) * 100) / 100 : null,
 		moved: after.at && stood ? Math.round(Math.hypot(after.at[0] - stood[0], after.at[2] - stood[2]) * 100) / 100 : null, tps: Math.round((after.time - before.time) / (after.wall - before.wall) * 10_000) / 10 };
 }
 
@@ -189,6 +197,7 @@ async function playLot(sides, lot) {
 }
 
 async function main(args) {
+	if (args.includes('--help')) { console.log(`Usage: ${USAGE}\n${EDIT_LOOP_HELP}\n${FIXTURE_OUTCOME_HELP}`); return; }
 	if (args[0] === '--summary') {
 		const rows = [];
 		for (const dir of args.slice(1)) rows.push(...(await readFile(path.join(dir, 'lots.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line)));
@@ -198,7 +207,7 @@ async function main(args) {
 	const flag = (name, fallback) => args.includes(name) ? args[args.indexOf(name) + 1] : fallback;
 	const out = path.resolve(args[0]?.startsWith('--') ? '' : args[0] ?? ''), port = Number(process.env.SLOT_PORT_BASE), seeds = flag('--seeds', '').split(',').filter(Boolean);
 	if (out === path.resolve('') || !port || !seeds.length || !process.env.ARENA_HEADLESS_SERVER_TEMPLATE || !process.env.JAVA_HOME) {
-		console.error('Usage: test-place-spots-live.mjs OUT_DIR --jar MOD.jar --seeds a,b with SLOT_PORT_BASE, ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME');
+		console.error(`Usage: ${USAGE}`);
 		process.exit(2);
 	}
 	const jar = path.resolve(flag('--jar', path.join(root, MOD_JAR))), lots = Number(flag('--lots', '24')), kind = flag('--ground', 'both'), property = flag('--switch', 'mineagen.body.placeStep');
@@ -212,8 +221,8 @@ async function main(args) {
 		try {
 			for (const [i, name] of SIDES.entries()) sides.push(await openSide(name, path.join(out, `${seed}-${name}`), { jar, port: port + i * 3, seed, property }));
 			for (; next < drawn.length; next++) {
-				const row = await playLot(sides, drawn[next]);
-				await keep(row);
+				const startedAt = Date.now(), row = await playLot(sides, drawn[next]);
+				await keep({ ...row, startedAt, finishedAt: Date.now() });
 				// A dead body ends its goal: what is left of this world is not played, and counted as such.
 				if (row.off?.deaths || row.on?.deaths) { next++; break; }
 			}
@@ -226,6 +235,11 @@ async function main(args) {
 		for (; next < drawn.length; next++) await keep({ id: drawn[next].id, ground: drawn[next].ground, valid: false, why: 'its world ended before' });
 	}
 	const summary = summarize(rows);
+	// The verdict of a round is its card's, read from summary.json. The exit code says whether a lot was lost to the switch, or never measured.
+	const judged = rows.map(row => ({ name: row.id, startedAt: row.startedAt, finishedAt: row.finishedAt,
+		...(row.valid ? { pass: row.on.placed || !row.off.placed, failReason: 'placed off, not on' } : UNPLAYABLE.has(row.why) ? { skipped: row.why } : { measurementStatus: 'INVALID', measurementReason: row.why }) }));
+	const finished = await finishRun(judged, { file: path.join(out, 'result.json'), hits: false });
+	console.log(finished.line);
 	await writeFile(path.join(out, 'summary.json'), JSON.stringify(summary, null, 2));
 	console.log(JSON.stringify(summary, null, 2));
 }

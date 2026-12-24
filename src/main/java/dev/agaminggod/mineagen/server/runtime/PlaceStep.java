@@ -148,15 +148,25 @@ final class PlaceStep {
 		return going;
 	}
 
-	/** One tick back to the middle of its block after leaning out; false once it stands there. */
+	/** One tick back to the middle of its block after leaning out, also while a hit has it in the air; false once that is over. */
 	boolean back(ServerPlayer player, long now, Keys keys) {
 		if (leaning == null) return false;
-		if (!player.onGround() || ++backTicks > BACK_TICKS || off(player, ledge) <= MIDDLE) {
+		if (backOver(player.onGround(), off(player, ledge), player.getY() - ledge.getY(), ++backTicks)) {
 			leaning = null;
 			return false;
 		}
 		toward(player, ledge.getX() + 0.5D, ledge.getZ() + 0.5D, now, keys);
 		return true;
+	}
+
+	/** Back is over in the middle of the block, on ground lower down, or when it has taken too long; never just for being in the air. */
+	static boolean backOver(boolean onGround, double off, double above, int ticks) {
+		return ticks > BACK_TICKS || onGround && (off <= MIDDLE || above < -STEP_DOWN);
+	}
+
+	/** What a stopped order answers: how the placing ended when only the way back from the edge was cut short, else the stop. */
+	static <T> T kept(T placed, Supplier<T> stopped) {
+		return placed != null ? placed : stopped.get();
 	}
 
 	/** The action was cancelled or paused on the way. */
@@ -407,18 +417,18 @@ final class PlaceStep {
 		return found;
 	}
 
-	/** An edge the crouched body is held at: free beside it at feet and head, nothing to step onto, no lava below. */
+	/** An edge the crouched body is held at: free beside it at feet and head, nothing to step onto, no lava seen anywhere below. */
 	private static boolean overhangs(BreakSightline.SeenWorld world, Node node, Direction way, boolean threatened) {
 		BlockPos beside = node.cell().relative(way);
 		if (!open(world, beside) || !open(world, beside.above())) return false;
 		BlockState under = world.knownState(beside.below());
 		if (under == null || node.floor() - (beside.getY() - 1 + top(world, beside.below(), under)) <= STEP_UP) return false;
-		for (int down = 1; down <= DEEP; down++) {
+		for (int down = 1; beside.getY() - down >= world.getMinY(); down++) {
 			BlockPos below = beside.below(down);
 			BlockState state = world.knownState(below);
 			if (state == null) return !threatened;
 			if (burns(state)) return false;
-			if (!state.getCollisionShape(world, below).isEmpty() || !state.getFluidState().isEmpty()) return true;
+			if (!state.getCollisionShape(world, below).isEmpty() || !state.getFluidState().isEmpty()) return down <= DEEP || !threatened;
 		}
 		return !threatened;
 	}

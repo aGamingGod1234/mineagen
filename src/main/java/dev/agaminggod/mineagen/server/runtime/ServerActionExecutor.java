@@ -624,8 +624,8 @@ public final class ServerActionExecutor {
 			}
 			return true;
 		}
-		ActiveAction action = active.get(agentId);
-		if (action == null) action = quarantinedActions.get(agentId);
+		ActiveAction running = active.get(agentId);
+		ActiveAction action = running == null ? quarantinedActions.get(agentId) : running;
 		if (hasPendingPublication(agentId)) return true;
 		if (action == null) return false;
 		String cancellationReason = reason == null ? "Action cancelled" : reason;
@@ -636,9 +636,10 @@ public final class ServerActionExecutor {
 		}
 		// A committed menu move or craft reports that work, not a cancel, so the model never repeats it.
 		ServerTransactionAdapter.TickResult committed = action.committedTransactionResult();
-		ServerActionResult result = committed != null
+		// So does a block that stands while the body is still on its way back from the edge (body.placeStep).
+		ServerActionResult result = PlaceStep.kept(action.leanedResult, () -> committed != null
 				? action.result(ServerActionState.SUCCEEDED, committed.reasonCode(), committed.message(), GameClock.nowMs())
-				: action.result(ServerActionState.CANCELLED, "ACTION_CANCELLED", cancellationReason, GameClock.nowMs());
+				: action.result(ServerActionState.CANCELLED, "ACTION_CANCELLED", cancellationReason, GameClock.nowMs()));
 		try {
 			ShiftHold hold = committed == null ? action.detachShiftHold() : null;
 			if (hold != null) shiftHolds.put(agentId, hold);
@@ -3657,8 +3658,11 @@ public final class ServerActionExecutor {
 					leanedFailure = failure;
 				}
 			}
-			if (player.isAlive() && (startingDimension == null || startingDimension.equals(player.level().dimension()))
-					&& placeStep.back(player, now, placeKeys)) return null;
+			if (player.isAlive() && (startingDimension == null || startingDimension.equals(player.level().dimension()))) {
+				// The edge guard keeps holding the body until it is off the edge.
+				dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.commandedAction(player);
+				if (placeStep.back(player, now, placeKeys)) return null;
+			}
 			if (leanedFailure != null) throw leanedFailure;
 			return leanedResult;
 		}
