@@ -1874,15 +1874,15 @@ public final class AgentControlScreen extends Screen {
 		for (var row : AgentControlCatalog.providerRows()) {
 			String id = row.id();
 			boolean editing = editingKeyProvider.equals(id);
-			ConsoleButton action = consoleButton(editing ? "Cancel" : row.apiKeySuffix() == null ? "Add API key" : "Remove key",
+			ConsoleButton action = consoleButton(editing ? "Cancel" : row.apiKeySaved() ? "Remove key" : "Add API key",
 					x + width - 104, y + 9, 96, 22, false, () -> {
 						if (editing) { clearKeyDraft(); rebuildWidgets(); }
-						else if (row.apiKeySuffix() != null) submitProviderKey(id, "");
+						else if (row.apiKeySaved()) submitProviderKey(id, "");
 						else { clearKeyDraft(); editingKeyProvider = id; rebuildWidgets(); }
 					});
 			// A missing tool can't use a new key, but a key saved earlier must stay removable.
 			action.active = canControl() && (editing || localKeys)
-					&& (row.apiKeySuffix() != null || !Boolean.FALSE.equals(row.installed()));
+					&& (row.apiKeySaved() || !Boolean.FALSE.equals(row.installed()));
 			action.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(keyStatusLine(row) + ". " + (localKeys
 					? "If the computer already has a key set for all programs, that one is used first."
 					: AgentControlClient.LOCAL_KEY_ONLY_REASON + " On a dedicated server, use the tool's own login or environment variables there."))));
@@ -1925,9 +1925,9 @@ public final class AgentControlScreen extends Screen {
 		return row.label();
 	}
 
-	/** How the tool signs in. The reported account name is never shown: the plan or the key's last four say enough. */
+	/** How the tool signs in. The reported account name is never shown: the plan or a saved key says enough. */
 	static String providerSignIn(dev.agaminggod.mineagen.control.AgentControlProvider row) {
-		if (row.apiKeySuffix() != null) return "API key ····" + row.apiKeySuffix();
+		if (row.apiKeySaved()) return "API key saved";
 		if (Boolean.FALSE.equals(row.installed()) || Boolean.FALSE.equals(row.signedIn())) return "";
 		if (row.plan() != null && !row.plan().isBlank()) return capitalize(row.plan()) + " plan";
 		return Boolean.TRUE.equals(row.signedIn()) ? "Signed in" : "";
@@ -1935,7 +1935,7 @@ public final class AgentControlScreen extends Screen {
 
 	static String keyStatusLine(dev.agaminggod.mineagen.control.AgentControlProvider row) {
 		if (Boolean.FALSE.equals(row.installed())) return "Not installed. A key alone isn't enough, so install it first";
-		if (Boolean.FALSE.equals(row.signedIn()) && row.apiKeySuffix() == null) return "Not signed in. Sign in there, or add an API key";
+		if (Boolean.FALSE.equals(row.signedIn()) && !row.apiKeySaved()) return "Not signed in. Sign in there, or add an API key";
 		String signIn = providerSignIn(row);
 		return providerStatus(row) + (signIn.isBlank() ? "" : "  ·  " + signIn);
 	}

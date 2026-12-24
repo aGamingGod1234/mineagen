@@ -135,10 +135,20 @@ public final class AgentChatReporter {
 		return safe.endsWith("redacted.") || safe.equals("Technical details hidden.") || safe.equals("No details.") ? null : safe;
 	}
 
-	/** Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. */
+	/** What a player who cannot control agents reads when an agent cannot think: the reason names the server's tools and folders. */
+	private static final String NOTICE_FOR_OTHERS = "The AI tool this agent uses needs an operator's attention.";
+
+	/**
+	 * Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. Only
+	 * those who can control agents read the reason.
+	 */
 	public static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message) {
+		notice(manager, record, severity, code, message, NOTICE_FOR_OTHERS);
+	}
+
+	private static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message, String forOthers) {
 		Objects.requireNonNull(manager, "manager must not be null");
-		if (manager.server() != null && defer(manager.server(), () -> notice(manager, record, severity, code, message))) return;
+		if (manager.server() != null && defer(manager.server(), () -> notice(manager, record, severity, code, message, forOthers))) return;
 		String level = NOTICE_SEVERITIES.contains(severity) ? severity : "info";
 		String body = readableNotice(message);
 		if (record == null) {
@@ -147,14 +157,31 @@ public final class AgentChatReporter {
 		}
 		String displayName = manager.displayName(record);
 		log(level, "[" + displayName + "] " + code + ": " + body);
-		MinecraftServer server = manager.server();
-		if (server == null) return;
+		if (manager.server() == null) return;
 		try {
-			PlayerObservationEvents.activityLine(noticeLine(displayName, record.profile().provider(), level, body),
-					line -> server.getPlayerList().broadcastSystemMessage(line, false));
+			tell(manager, record, level, body, forOthers);
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not broadcast agent notice {} for {}", code, record.agentId(), exception);
 		}
+	}
+
+	/** Each player online reads the line for them: the reason for those who can control agents, forOthers for the rest. */
+	private static void tell(AgentManager manager, AgentRecord record, String severity, String reason, String forOthers) {
+		for (var player : manager.server().getPlayerList().getPlayers()) {
+			PlayerObservationEvents.activityLine(lineFor(GoalControl.mayControl(player.createCommandSourceStack()),
+					manager.displayName(record), record.profile().provider(), severity, reason, forOthers), player::sendSystemMessage);
+		}
+	}
+
+	/** One player's line for a notice on joining. */
+	public static Component noticeFor(boolean canControl, String displayName, String provider, String severity, String message) {
+		return lineFor(canControl, displayName, provider, severity, message, NOTICE_FOR_OTHERS);
+	}
+
+	/** Home folders name the machine's user, so nobody's line has them. */
+	private static Component lineFor(boolean canControl, String displayName, String provider, String severity, String reason, String forOthers) {
+		return noticeLine(displayName, provider, severity, canControl
+				? dev.agaminggod.mineagen.control.AgentControlRedaction.redactText(reason, MAX_NOTICE_LENGTH) : forOthers);
 	}
 
 	public static Component noticeLine(String displayName, String provider, String severity, String message) {
@@ -246,7 +273,12 @@ public final class AgentChatReporter {
 		}
 		AgentFeedPolicy.problem("continue", reasonCode, "")
 				.filter(ignored -> feed(manager).problem(record.agentId().toString(), message, System.currentTimeMillis()))
-				.ifPresent(ignored -> report(manager, record, message, ChatFormatting.RED));
+				.filter(ignored -> manager.automaticProgress(record.agentId()))
+				// The text is the coordinator's own and can name the server's settings; everyone else reads the plain reason.
+				.ifPresent(ignored -> {
+					log("error", "[" + manager.displayName(record) + "] " + reasonCode + ": " + message);
+					tell(manager, record, "error", message, failureMessage(reasonCode, ""));
+				});
 	}
 
 	static String failureMessage(String reasonCode, String safeError) {
@@ -261,7 +293,7 @@ public final class AgentChatReporter {
 
 	public static void disconnected(AgentManager manager, AgentRecord record) {
 		if (defer(manager.server(), () -> disconnected(manager, record))) return;
-		notice(manager, record, "error", "DISCONNECTED", "Connection lost. Reconnect the coordinator, then resume or restart this task.");
+		notice(manager, record, "error", "DISCONNECTED", "Connection lost. Reconnect the coordinator, then resume or restart this task.", "Connection lost.");
 	}
 
 	private static void report(
