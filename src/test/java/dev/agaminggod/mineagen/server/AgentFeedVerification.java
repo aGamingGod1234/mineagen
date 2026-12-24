@@ -140,7 +140,8 @@ public final class AgentFeedVerification {
 					"those who can control agents read the reason and what to do: " + players.operator.lines);
 			check(players.other.lines.get(0).endsWith("] The AI tool this agent uses needs an operator's attention.") && players.other.lines.get(1).endsWith("] Connection lost."),
 					"other players read a plain line: " + players.other.lines);
-			AgentChatReporter.failed(manager, record, "CODEX_ROUTE_REFUSED", "The relay setting names another account.");
+			var second = manager.registry().create("gpt-6.1-sol", "high", java.util.Optional.of("SecondFeedTest"), 1_000L);
+			AgentChatReporter.failed(manager, second, "CODEX_ROUTE_REFUSED", "The relay setting names another account.");
 			check(players.operator.lines.get(2).endsWith("Can't continue: The relay setting names another account.")
 					&& players.other.lines.get(2).endsWith("] Can't continue: codex route refused."), "a lesser failure's text goes only to operators too: " + players.other.lines);
 			check(players.lines.size() == 2, "no failure text is broadcast");
