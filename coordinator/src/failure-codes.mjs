@@ -203,7 +203,7 @@ export const FAILURE_CODES = Object.freeze({
 	TARGET_UNAVAILABLE: ['entity', 'a live other target stays seen in your dimension', ['target == player', 'target.level() != player.level()', '!target.isAlive()', 'ObservationVisibility.canSeeEntity(player, target)']],
 	LOW_FOOD: ['body', 'food stays above 6 during the trip', ['food <= SPRINT_FOOD']],
 	LOW_HEALTH: ['body', 'health stays above minHealth during the trip', ['health <= minHealth']],
-	TRAVEL_DAMAGED: ['body', 'health does not drop during the trip', ['health < lastHealth', 'result.reasonCode().equals("DAMAGE_TAKEN") ? result']],
+	TRAVEL_DAMAGED: ['body', 'health does not drop during the trip', ['health < lastHealth', 'health < before', 'result.reasonCode().equals("DAMAGE_TAKEN") ? result']],
 	NAVIGATION_DAMAGED: ['body', null],
 	ACTION_DIMENSION_CHANGED: ['body', 'you stay in the starting dimension until it ends', ['remainsInDimension', 'dimension().equals(dimension)']],
 	AGENT_DEAD: ['body', null],
