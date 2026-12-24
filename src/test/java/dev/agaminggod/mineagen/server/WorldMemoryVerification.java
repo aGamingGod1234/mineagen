@@ -89,16 +89,20 @@ public final class WorldMemoryVerification {
 	private static void aRespawnedBodyKeepsItsMemory() throws ReflectiveOperationException {
 		Map<ServerPlayer, String> memory = WorldMemory.perBody();
 		Map<ServerPlayer, String> empty = WorldMemory.perBody();
+		Map<ServerPlayer, String> ownTicks = WorldMemory.perLife();
 		ServerPlayer dead = body(4);
 		ServerPlayer other = body(5);
 		ServerPlayer reborn = body(4);
 		memory.put(dead, "seen");
 		memory.put(other, "other");
+		ownTicks.put(dead, "tick 9000");
+		ownTicks.put(other, "tick 7");
 		WorldMemory.respawned(reborn);
 		check("seen".equals(memory.get(reborn)) && "other".equals(memory.get(other)) && memory.size() == 2, "a respawn changes no memory");
 		// The key is weak: the memory lives as long as the body it is filed under.
 		check(memory.keySet().stream().anyMatch(key -> key == reborn) && memory.keySet().stream().noneMatch(key -> key == dead),
 				"the memory is filed under the new body, not under the dead one");
+		check(ownTicks.get(reborn) == null && "tick 7".equals(ownTicks.get(other)), "what counts in the body's own ticks starts again with a new body");
 		check(empty.isEmpty(), "nothing is made up for a body without memory");
 		WorldMemory.forgetAll();
 	}
