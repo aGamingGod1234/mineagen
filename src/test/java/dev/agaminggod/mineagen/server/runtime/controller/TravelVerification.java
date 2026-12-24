@@ -7,9 +7,13 @@ import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.world.level.block.Blocks;
+import net.minecraft.world.level.block.DoublePlantBlock;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.block.state.properties.DoubleBlockHalf;
+import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
 
 /** travel_to's pure choices: seen checkpoints, build moves, and navigation's line-up before a step into a notch. */
@@ -26,6 +30,8 @@ public final class TravelVerification {
 		verifyCheckpoints();
 		verifyNarrowRidge();
 		verifyBuildMoves();
+		verifyDirectAscent();
+		verifyPillarGrass();
 		verifyJumpLineUp();
 		verifyFeetCell();
 		verifyColumnStanding();
@@ -50,6 +56,117 @@ public final class TravelVerification {
 		check(dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_WATER_DROP_BLOCKS == 12
 				&& dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_DROP_BLOCKS == 3,
 				"dry drops stay at three blocks; drops into water two deep reach twelve");
+	}
+
+	private static void verifyDirectAscent() {
+		GridPosition feet = new GridPosition(-3, 64, 4);
+		check(ServerTravelController.directlyAbove(feet, 64, -3, 69, 4, 1), "integer corner of the standing column is in range after centring");
+		check(ServerTravelController.directlyAbove(feet, 64, -1.9, 66, 4.5, 1), "a small offset across a cell boundary can still be reached vertically");
+		check(!ServerTravelController.directlyAbove(feet, 64, -1.4, 69, 4.5, 1), "a distant ledge needs directional travel");
+		check(!ServerTravelController.directlyAbove(feet, 64, -2.5, 65, 4.5, 1)
+				&& !ServerTravelController.directlyAbove(feet, 64, -2.5, 67, 4.5, 3)
+				&& !ServerTravelController.directlyAbove(feet, 64, -2.5, Double.NaN, 4.5, 1), "within the height band or no height specified: no pillar");
+
+		Grid flat = new Grid();
+		flat.floor(-8, 8, -8, 8, 63);
+		Map<GridPosition, BlockState> states = new HashMap<>();
+		states.put(feet.below(), Blocks.STONE.defaultBlockState());
+		for (int h = 0; h <= 2; h++) states.put(feet.above(h), Blocks.AIR.defaultBlockState());
+		check(TravelCheckpoints.beginWalkingPick(flat, -2.5, 64, 4.5, -2.5, 69, 4.5, 48, p -> false, List.of(), 1) == null,
+				"a clear floor under the target is not an uphill checkpoint");
+		TravelBuilder.Plan up = TravelBuilder.directPillar(flat, states::get, feet);
+		check(up.kind() == TravelBuilder.Kind.PILLAR && up.direction() == Direction.UP && up.count() == 1,
+				"one pillar level then replan instead of a level step");
+		states.put(feet, Blocks.SHORT_GRASS.defaultBlockState());
+		check(TravelBuilder.directPillar(flat, states::get, feet).possible(), "replaceable cover permits the jump");
+		states.put(feet, Blocks.TORCH.defaultBlockState());
+		check(!TravelBuilder.directPillar(flat, states::get, feet).possible(), "a torch is not replaced or broken");
+		check(ServerTravelController.stairsInstead(TravelBuilder.directPillar(flat, states::get, feet), true, true),
+				"a torch at the feet sends the trip to the staircase, not to a failure");
+		check(!ServerTravelController.stairsInstead(up, true, true) && ServerTravelController.stairsInstead(up, false, true)
+				&& ServerTravelController.stairsInstead(up, true, false), "a clear column is pillared; no blocks or a protected cell means stairs");
+		states.put(feet, Blocks.AIR.defaultBlockState());
+		states.remove(feet.above(2));
+		check(!TravelBuilder.directPillar(flat, states::get, feet).possible(), "unseen jump space refuses");
+		states.put(feet.above(2), Blocks.WATER.defaultBlockState());
+		check(!TravelBuilder.directPillar(flat, states::get, feet).possible(), "water in a body-clear cell is still unsafe");
+		states.put(feet.above(2), Blocks.STONE.defaultBlockState());
+		flat.solid.add(feet.above(2));
+		check("ceiling".equals(TravelBuilder.directPillar(flat, states::get, feet).refusalCode()),
+				"a mineable ceiling leaves excavation to the guarded staircase");
+		states.put(feet.above(2), Blocks.BEDROCK.defaultBlockState());
+		check("unmineable".equals(TravelBuilder.directPillar(flat, states::get, feet).refusalCode()),
+				"bedrock overhead forbids building and excavation");
+		states.put(feet.above(2), Blocks.AIR.defaultBlockState());
+		flat.solid.remove(feet.above(2));
+		flat.exposed.add(feet.above());
+		check(!TravelBuilder.directPillar(flat, states::get, feet).possible(), "the new level must also be safe");
+		flat.exposed.clear();
+		states.put(feet.below(), Blocks.SOUL_SAND.defaultBlockState());
+		check(!TravelBuilder.directPillar(flat, states::get, feet).possible(), "partial support does not anchor a vertical jump");
+		states.put(feet.below(), Blocks.MAGMA_BLOCK.defaultBlockState());
+		flat.hazard.add(feet.below());
+		check(!TravelBuilder.directPillar(flat, states::get, feet).possible(), "a full but hazardous anchor refuses");
+		flat.hazard.clear();
+		states.remove(feet.below());
+		check(!TravelBuilder.directPillar(flat, states::get, feet).possible(), "missing footing refuses");
+
+		flat.solid.add(feet.offset(0, 0, 1));
+		var walking = TravelCheckpoints.beginWalkingPick(flat, -2.5, 64, 4.5, -2.5, 66, 4.95, 48, p -> false, List.of(), 1);
+		check(walking != null, "a step inside arrival tolerance is considered before building");
+		TravelCheckpoints.Checkpoint landing;
+		do { landing = walking.advance(flat); } while (!walking.finished());
+		check(landing != null && landing.feet().equals(feet.offset(0, 1, 1)) && !landing.stairsOnly(),
+				"the connected step reaches the goal without a block");
+		flat.floor(-2, -2, 5, 5, 65);
+		flat.floor(-2, -2, 4, 4, 66);
+		walking = TravelCheckpoints.beginWalkingPick(flat, -2.5, 64, 4.5, -2.05, 68, 4.5, 48, p -> false, List.of(), 1);
+		check(walking != null, "the last landing of a returning stair is considered");
+		do { landing = walking.advance(flat); } while (!walking.finished());
+		check(landing != null && landing.stairsOnly() && landing.feet().equals(feet.offset(1, 3, 0)),
+				"the walk around three uphill turns can hold sneak to stop on the last step");
+		check(!TravelCheckpoints.stairsOnly(List.of(new PathNode(feet, TraversalType.START),
+				new PathNode(feet.above(), TraversalType.JUMP_UP), new PathNode(feet.above(2), TraversalType.JUMP_UP),
+				new PathNode(feet.offset(2, 2, 0), TraversalType.JUMP_GAP))), "a gap still needs a running jump");
+	}
+
+	private static void verifyPillarGrass() {
+		Grid flat = new Grid();
+		GridPosition feet = new GridPosition(-3, 64, 4);
+		flat.solid.add(feet.below());
+		BlockPos lower = new BlockPos(feet.x(), feet.y(), feet.z()), upper = lower.above();
+		BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(upper), Direction.UP, upper, false);
+		BlockState grass = Blocks.TALL_GRASS.defaultBlockState();
+		Map<GridPosition, BlockState> states = new HashMap<>();
+		states.put(feet.below(), Blocks.GRASS_BLOCK.defaultBlockState());
+		states.put(feet, grass.setValue(DoublePlantBlock.HALF, DoubleBlockHalf.LOWER));
+		states.put(feet.above(), grass.setValue(DoublePlantBlock.HALF, DoubleBlockHalf.UPPER));
+		states.put(feet.above(2), Blocks.AIR.defaultBlockState());
+		check(TravelBuilder.canClearPillarGrass(flat, states::get, feet, hit, p -> true), "the upper grass half intercepts the pillar");
+		for (BlockPos denied : List.of(lower, upper))
+			check(!TravelBuilder.canClearPillarGrass(flat, states::get, feet, hit, p -> !p.equals(denied)), "either protected half prevents a punch");
+		for (BlockHitResult other : List.of(hit.withPosition(lower), hit.withPosition(upper.east()), hit.withDirection(Direction.WEST),
+				BlockHitResult.miss(hit.getLocation(), Direction.UP, upper)))
+			check(!TravelBuilder.canClearPillarGrass(flat, states::get, feet, other, p -> true), "only the upper half under the crosshair");
+		for (GridPosition part : List.of(feet, feet.above())) {
+			BlockState expected = states.remove(part);
+			check(!TravelBuilder.canClearPillarGrass(flat, states::get, feet, hit, p -> true), "missing plant sight refuses");
+			for (BlockState other : List.of(expected.cycle(DoublePlantBlock.HALF), Blocks.SHORT_GRASS.defaultBlockState(),
+					Blocks.LARGE_FERN.defaultBlockState(), Blocks.SUNFLOWER.defaultBlockState(), Blocks.WHEAT.defaultBlockState(),
+					Blocks.CHEST.defaultBlockState(), Blocks.FIRE.defaultBlockState(), Blocks.LAVA.defaultBlockState())) {
+				states.put(part, other);
+				check(!TravelBuilder.canClearPillarGrass(flat, states::get, feet, hit, p -> true), "no substitute for either half: " + other);
+			}
+			states.put(part, expected);
+		}
+		flat.exposed.add(feet.above());
+		check(!TravelBuilder.canClearPillarGrass(flat, states::get, feet, hit, p -> true), "new exposure cancels the punch");
+		flat.exposed.clear();
+		flat.solid.remove(feet.below());
+		check(!TravelBuilder.canClearPillarGrass(flat, states::get, feet, hit, p -> true), "lost support cancels the punch");
+		flat.solid.add(feet.below());
+		states.remove(feet.above(2));
+		check(!TravelBuilder.canClearPillarGrass(flat, states::get, feet, hit, p -> true), "unknown overhead cancels the punch");
 	}
 
 	private static void verifyCheckpoints() {

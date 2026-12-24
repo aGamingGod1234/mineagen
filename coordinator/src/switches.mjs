@@ -403,6 +403,18 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'reflex.throwRoom', env: 'MINEAGEN_THROW_ROOM', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'In a melee fight a run from melee, or a walk back, stops with 4 cells of floor ahead of a lethal edge (a hit\'s measured 2.7-block throw, rounded up, and one) instead of running to a dead end; the step in off an edge keeps the 1.4-block melee shove. Traced Nether fight rooms: all 15 falls into lava came within 1.5 s of a hit, 11 after a run to the walkway\'s end. off is the A/B off arm.',
 		readers: ['ReflexActions.java Defend.throwRoom (class load)'] }),
+	// ServerActionExecutor.java LANDING_CHECK: static, class load.
+	entry({ name: 'dig.landingCheck', env: 'MINEAGEN_DIG_LANDING_CHECK', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'Breaking the only block under the feet needs a landing that is seen and survivable, in every dimension; off asks only where water evaporates, as main did before.',
+		readers: ['ServerActionExecutor.java LANDING_CHECK (class load)'] }),
+	// ServerTravelController.java DIRECT_PILLAR: static, class load.
+	entry({ name: 'travel.directPillar', env: 'MINEAGEN_TRAVEL_DIRECT_PILLAR', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'A travel_to goal straight overhead pillars or digs a staircase up on the spot; off picks a horizontal build direction first, as main did before.',
+		readers: ['ServerTravelController.java DIRECT_PILLAR (class load)'] }),
+	// ServerItemPickupController.java ROD_STEP: static, class load.
+	entry({ name: 'pickup.rodStep', env: 'MINEAGEN_ROD_STEP', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'pick_up_item takes one seen, safe block step down to a landed blaze rod; off never leaves the deck level for a rod, as main did before.',
+		readers: ['ServerItemPickupController.java ROD_STEP (class load)'] }),
 	// Watcher.java enabled(): per call.
 	entry({ name: 'watch', property: 'mineagen.watch', side: 'server', default: false, parser: flag({ token: 'true', means: 'on', trim: true, anyCase: true }), status: 'diagnostic',
 		reason: 'Writes the arena-watch progress and danger logs the quality reports read; off on players\' servers because it scans the world every few ticks.',

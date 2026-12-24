@@ -5,6 +5,7 @@ import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.runtime.controller.SwimPlanning;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import java.util.List;
+import java.util.function.BiPredicate;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ServerPlayer;
@@ -25,6 +26,16 @@ public final class EscapeMoves {
 	/** One move: applies this tick's input through {@code input} (at most once) and reports how it stands. */
 	public interface Move {
 		Result tick(ServerPlayer player, Consumer<AgentInputState> input);
+	}
+
+	public static boolean canDouse(ServerPlayer player) {
+		return player.onGround() && ReflexActions.LeaveFire.canDouse(player);
+	}
+
+	/** Use the same bucket aim and source recovery as the lava reflex. */
+	public static Move douse(BiPredicate<ServerPlayer, BlockPos> allowed) {
+		ReflexActions.Place water = new ReflexActions.Place(ReflexActions.LeaveFire.WATER_BUCKET, "below");
+		return adapt((context, input) -> water.douse(context, input, allowed), null);
 	}
 
 	/**

@@ -23,10 +23,13 @@ import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.world.entity.EntityEquipment;
+import net.minecraft.world.entity.EquipmentSlot;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.entity.player.Player;
+import net.minecraft.world.InteractionHand;
+import net.minecraft.world.InteractionResult;
 import net.minecraft.world.inventory.InventoryMenu;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.MenuType;
@@ -38,6 +41,7 @@ import net.minecraft.world.SimpleContainer;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.equipment.Equippable;
 import net.minecraft.world.item.crafting.CraftingBookCategory;
 import net.minecraft.world.item.crafting.CraftingRecipe;
 import net.minecraft.world.item.crafting.Ingredient;
@@ -85,6 +89,9 @@ public final class AdvancedInteractionRollbackVerification {
 				else failure.addSuppressed(assertionFailure);
 			}
 			verifyMenuCursorAndRevision(components);
+			verifyShieldOwnership(components);
+			verifyArmorExchange(components);
+			verifyArmorRefusals(components);
 			verifyConsumingResultInput(components);
 			verifyStackIdentity(components);
 			verifyBeaconEffects(components);
@@ -107,6 +114,7 @@ public final class AdvancedInteractionRollbackVerification {
 			verifyPacedToolSelection(components);
 			verifyObstructedMenuNamesBlocker();
 			verifyCraftPickupDuringPacing(components);
+			verifyCraftKeepsSourceSlot(components);
 			verifyCraftFailureWithFullInventory(components);
 			verifyExternallyClosedCraftMenu(components);
 			verifyTextIdentityGates(components);
@@ -716,6 +724,43 @@ public final class AdvancedInteractionRollbackVerification {
 		assertEquals(0, count(interrupted, Items.WOODEN_PICKAXE), "no partial craft output");
 	}
 
+	private static void verifyShieldOwnership(ComponentBindings components) {
+		for (String change : java.util.List.of("continuous", "restart", "replace", "break", "switch", "cancel", "death")) {
+			Fixture fixture = craftFixture();
+			var body = fixture.player();
+			ItemStack shield = components.stack(Items.SHIELD, 1, 336);
+			fixture.inventory().setItem(40, shield);
+			JsonObject args = json("durationMs", 750);
+			var tx = service().begin(body, request(ActionType.BLOCK_WITH_SHIELD, args), args);
+			assertEquals(ServerTransactionAdapter.TickState.RUNNING, tx.tick(1000).state(), "shield starts " + change);
+			body.tickCount = body.useAge = 10;
+			assertEquals(ServerTransactionAdapter.TickState.RUNNING, tx.tick(1500).state(), "same use continues " + change);
+			body.tickCount = body.useAge = 15;
+			switch (change) {
+				case "restart" -> body.useAge = 2;
+				case "replace" -> {
+					body.using = components.stack(Items.SHIELD, 1, 336);
+					fixture.inventory().setItem(40, body.using);
+				}
+				case "break" -> { shield.shrink(1); body.stopUsingItem(); }
+				case "switch" -> body.hand = InteractionHand.MAIN_HAND;
+				case "cancel" -> tx.cancel("stop");
+				case "death" -> body.dead = true;
+			}
+			var done = tx.tick(1750);
+			switch (change) {
+				case "continuous" -> assertEquals("SHIELD_INPUT_CONFIRMED", done.reasonCode(), "continuous use completes");
+				case "cancel" -> assertEquals(ServerTransactionAdapter.TickState.CANCELLED, done.state(), "shield cancels");
+				case "death" -> assertEquals("AGENT_DEAD", done.reasonCode(), "death cannot confirm a hold");
+				default -> assertEquals("SHIELD_USE_INTERRUPTED", done.reasonCode(), "changed even on the last tick " + change);
+			}
+			tx.cleanup();
+			assertEquals(done, tx.tick(1800), "repeat cleanup is final " + change);
+			boolean replaced = java.util.Set.of("restart", "replace", "switch").contains(change);
+			if (!body.dead) assertEquals(replaced, body.isUsingItem(), "release only the original use " + change);
+		}
+	}
+
 	private static Fixture craftFixture() {
 		Fixture fixture = fixture();
 		fixture.player().fixtureLevel.recipes = new FixtureRecipes();
@@ -774,6 +819,13 @@ public final class AdvancedInteractionRollbackVerification {
 
 	private static final class FixtureGameMode extends net.minecraft.server.level.ServerPlayerGameMode {
 		private FixtureGameMode(ServerPlayer player) { super(player); }
+		@Override public InteractionResult useItem(ServerPlayer player, net.minecraft.world.level.Level level, ItemStack stack, InteractionHand hand) {
+			if (!(player instanceof FaultingServerPlayer body) || !stack.is(Items.SHIELD)) return InteractionResult.PASS;
+			body.using = stack;
+			body.hand = hand;
+			body.useAge = 0;
+			return InteractionResult.SUCCESS;
+		}
 		@Override public net.minecraft.world.InteractionResult useItemOn(ServerPlayer player, net.minecraft.world.level.Level level,
 				ItemStack stack, net.minecraft.world.InteractionHand hand, net.minecraft.world.phys.BlockHitResult hit) {
 			// Vanilla's rule: crouched with an item in either hand, the block's own use is skipped (secondary use).
@@ -907,6 +959,125 @@ public final class AdvancedInteractionRollbackVerification {
 		JsonObject staleRename = json("menuId", MenuInspection.menuId(menu), "containerId", menu.containerId,
 				"stateId", menu.getStateId() + 1, "name", "stale", "timeoutMs", 5000);
 		assertEquals("MENU_STATE_CHANGED", run(fixture, ActionType.ANVIL_RENAME, staleRename).reasonCode(), "legacy rename enforces a supplied revision before mutation");
+	}
+
+	private static Fixture bootsFixture(ComponentBindings components, int source) {
+		Fixture fixture = fixture();
+		for (int slot = 0; slot < 36; slot++) fixture.inventory().setItem(slot, components.stack(Items.DIRT, 64, 0));
+		ItemStack gold = components.stack(Items.GOLDEN_BOOTS, 1, 91);
+		ItemStack iron = components.stack(Items.IRON_BOOTS, 1, 195);
+		gold.set(DataComponents.EQUIPPABLE, Equippable.builder(EquipmentSlot.FEET).build());
+		iron.set(DataComponents.EQUIPPABLE, Equippable.builder(EquipmentSlot.FEET).build());
+		gold.setDamageValue(11);
+		iron.setDamageValue(47);
+		fixture.inventory().setItem(source, gold);
+		fixture.inventory().setItem(36, iron);
+		fixture.inventory().setItem(40, components.stack(Items.SHIELD, 1, 336));
+		return fixture;
+	}
+
+	private static ServerTransactionAdapter.ActiveTransaction equip(Fixture fixture, int source, String target) {
+		JsonObject args = json("sourceSlot", source, "targetSlot", target, "expectedItemId", "minecraft:golden_boots");
+		return service().begin(fixture.player(), request(ActionType.EQUIP_ITEM, args), args);
+	}
+
+	private static void verifyArmorExchange(ComponentBindings components) {
+		for (int source : new int[] {31, 2, 3}) {
+			Fixture fixture = bootsFixture(components, source);
+			fixture.inventory().setSelectedSlot(2);
+			var menu = fixture.player().inventoryMenu;
+			var expected = new ArrayList<>(menu.getItems().stream().map(ItemStack::copy).toList());
+			java.util.Collections.swap(expected, source < 9 ? 36 + source : source, 8);
+			var transaction = equip(fixture, source, "feet");
+			var result = tickUntilTerminal(transaction);
+			transaction.cleanup();
+			assertEquals("TRANSACTION_CONFIRMED", result.reasonCode(), "equip from " + source + " " + result.message());
+			assertTrue(ItemStack.listMatches(expected, menu.getItems()), "only the requested pair changes, retaining damage");
+			assertEquals(2, fixture.inventory().getSelectedSlot(), "selected hotbar slot stays selected");
+			assertTrue(menu.getCarried().isEmpty(), "full inventory exchange clears the cursor");
+			assertTrue(!AgentInventoryView.isOpen(fixture.player()), "inventory view closes after equipping");
+		}
+		Fixture empty = bootsFixture(components, 9);
+		empty.inventory().setItem(36, ItemStack.EMPTY);
+		var transaction = equip(empty, 9, "feet");
+		assertEquals("TRANSACTION_CONFIRMED", tickUntilTerminal(transaction).reasonCode(), "empty armor still accepts equipment");
+		transaction.cleanup();
+		assertTrue(empty.inventory().getItem(9).isEmpty() && empty.inventory().getItem(36).is(Items.GOLDEN_BOOTS),
+				"boots moved into the empty slot");
+		empty.inventory().setItem(40, components.stack(Items.DIRT, 2, 0));
+		var args = json("sourceSlot", 4, "targetSlot", "offhand", "expectedItemId", "minecraft:dirt");
+		var addOne = service().begin(empty.player(), request(ActionType.EQUIP_ITEM, args), args);
+		assertEquals("TRANSACTION_CONFIRMED", tickUntilTerminal(addOne).reasonCode(), "offhand still merges one item");
+		addOne.cleanup();
+		assertEquals(63, empty.inventory().getItem(4).getCount(), "offhand takes only one");
+		assertEquals(3, empty.inventory().getItem(40).getCount(), "offhand keeps its original stack");
+	}
+
+	private static void assertEquipRefused(Fixture fixture, ServerTransactionAdapter.ActiveTransaction transaction,
+			String reason, String label) {
+		var menu = fixture.player().inventoryMenu;
+		var before = menu.getItems().stream().map(ItemStack::copy).toList();
+		var active = fixture.player().containerMenu;
+		ItemStack cursor = active.getCarried().copy();
+		var result = tickUntilTerminal(transaction);
+		transaction.cleanup();
+		assertEquals(reason, result.reasonCode(), label + " " + result.message());
+		assertTrue(ItemStack.listMatches(before, menu.getItems()), label + " preserves all slots");
+		assertTrue(fixture.player().containerMenu == active && ItemStack.matches(cursor, active.getCarried()),
+				label + " preserves menu and cursor");
+	}
+
+	private static void verifyArmorRefusals(ComponentBindings components) {
+		Fixture full = bootsFixture(components, 9);
+		assertEquipRefused(full, equip(full, 36, "feet"), "INVALID_SLOT", "armor is not a storage slot");
+		assertEquipRefused(full, equip(full, 10, "feet"), "SOURCE_MISMATCH", "gold in a different slot");
+		full.inventory().setItem(39, components.stack(Items.IRON_HELMET, 1, 165));
+		assertEquipRefused(full, equip(full, 9, "head"), "DESTINATION_REJECTED", "boots on head");
+		assertEquipRefused(full, equip(full, 9, "offhand"), "DESTINATION_REJECTED", "occupied offhand");
+		var transfer = json("menuId", "minecraft:inventory", "sourceSlot", 9, "destinationSlot", 8,
+				"expectedItemId", "minecraft:golden_boots", "count", 1, "timeoutMs", 5000);
+		assertEquipRefused(full, service().begin(full.player(), request(ActionType.MENU_TRANSFER, transfer), transfer),
+				"DESTINATION_REJECTED", "ordinary exact transfer into occupied armor");
+
+		var pending = equip(full, 9, "feet");
+		pending.tick(System.currentTimeMillis());
+		full.inventory().getItem(9).setDamageValue(22);
+		assertEquipRefused(full, pending, "TRANSACTION_CONFLICT", "different gold boots during pacing");
+		pending = equip(full, 9, "feet");
+		pending.tick(System.currentTimeMillis());
+		full.inventory().setItem(36, ItemStack.EMPTY);
+		assertEquipRefused(full, pending, "TRANSACTION_CONFLICT", "armor changed during pacing");
+
+		Fixture busy = bootsFixture(components, 9);
+		busy.player().inventoryMenu.setCarried(components.stack(Items.STICK, 3, 0));
+		assertEquipRefused(busy, equip(busy, 9, "feet"), "TRANSACTION_CONFLICT", "cursor already occupied");
+		busy.player().inventoryMenu.setCarried(ItemStack.EMPTY);
+		pending = equip(busy, 9, "feet");
+		pending.tick(System.currentTimeMillis());
+		busy.player().containerMenu = new TestMenu(false);
+		busy.player().containerMenu.setCarried(components.stack(Items.STICK, 3, 0));
+		assertEquipRefused(busy, pending, "MENU_CLOSED", "another menu opened before the click");
+		busy.player().containerMenu.setCarried(ItemStack.EMPTY);
+		assertEquipRefused(busy, equip(busy, 9, "feet"), "MENU_MISMATCH", "cannot exchange through another menu");
+
+		var binding = dev.agaminggod.mineagen.compat.TestCompat.vanillaDatapackLookup()
+				.lookupOrThrow(Registries.ENCHANTMENT).getOrThrow(net.minecraft.world.item.enchantment.Enchantments.BINDING_CURSE);
+		for (int slot : new int[] {36, 9}) {
+			Fixture cursed = bootsFixture(components, 9);
+			cursed.inventory().getItem(slot).set(DataComponents.ENCHANTMENTS, net.minecraft.world.item.enchantment.ItemEnchantments.EMPTY);
+			cursed.inventory().getItem(slot).enchant(binding, 1);
+			assertTrue(cursed.inventory().getItem(slot).isEnchanted(), "fixture applied the binding curse");
+			assertEquals(slot != 36, cursed.player().inventoryMenu.getSlot(8).mayPickup(cursed.player()),
+					"vanilla locks only cursed worn boots");
+			assertEquipRefused(cursed, equip(cursed, 9, "feet"), "DESTINATION_REJECTED", "binding curse in slot " + slot);
+		}
+		Fixture interrupted = bootsFixture(components, 9);
+		interrupted.player().failEquip = true;
+		assertEquipRefused(interrupted, equip(interrupted, 9, "feet"), "DESTINATION_REJECTED", "throw inside armor replacement");
+		assertTrue(!interrupted.player().failEquip, "the armor hook ran before recovery");
+		interrupted.player().failClick = 3;
+		assertEquipRefused(interrupted, equip(interrupted, 9, "feet"), "DESTINATION_REJECTED", "throw returning old boots");
+		assertEquals(0, interrupted.player().failClick, "recovery followed the third click");
 	}
 
 	private static void verifyConsumingResultInput(ComponentBindings components) {
@@ -1377,15 +1548,15 @@ public final class AdvancedInteractionRollbackVerification {
 		}
 	}
 
-	private static ServerTransactionAdapter.ActiveTransaction pickaxeWithPlanksCarried(ComponentBindings components, Fixture fixture) {
-		fixture.inventory().setItem(0, components.stack(Items.OAK_PLANKS, 5, 0));
+	private static ServerTransactionAdapter.ActiveTransaction pickaxeWithPlanksCarried(ComponentBindings components, Fixture fixture, int planks) {
+		fixture.inventory().setItem(0, components.stack(Items.OAK_PLANKS, planks, 0));
 		fixture.inventory().setItem(1, components.stack(Items.STICK, 2, 0));
 		var args = json("recipeId", "minecraft:wooden_pickaxe", "count", 1, "timeoutMs", 5000, "x", 0, "y", 64, "z", 0);
 		var transaction = service().begin(fixture.player(), request(ActionType.CRAFT_TABLE, args), args);
 		for (int tick = 0; tick < 200; tick++) {
 			assertEquals(ServerTransactionAdapter.TickState.RUNNING, transaction.tick(System.currentTimeMillis()).state(), "craft running");
 			if (fixture.player().containerMenu instanceof net.minecraft.world.inventory.CraftingMenu crafting
-					&& crafting.getCarried().is(Items.OAK_PLANKS) && fixture.inventory().getItem(0).isEmpty()) {
+					&& crafting.getCarried().is(Items.OAK_PLANKS)) {
 				return transaction;
 			}
 		}
@@ -1396,17 +1567,62 @@ public final class AdvancedInteractionRollbackVerification {
 		components.stack(Items.STICK, 1, 0);
 		components.stack(Items.WOODEN_PICKAXE, 1, 59);
 		Fixture fixture = craftFixture();
-		var transaction = pickaxeWithPlanksCarried(components, fixture);
+		var transaction = pickaxeWithPlanksCarried(components, fixture, 5);
 		fixture.inventory().add(components.stack(Items.COBBLESTONE, 3, 0));
-		assertEquals("minecraft:cobblestone", itemId(fixture.inventory().getItem(0)),
-				"the pickup lands in the slot the planks were lifted from");
+		assertEquals("minecraft:oak_planks", itemId(fixture.inventory().getItem(0)),
+				"the pickup cannot displace the spare planks");
+		assertEquals(2, fixture.inventory().getItem(0).getCount(), "only the required half was lifted");
 		var result = tickToEnd(fixture, transaction).result();
 		transaction.cleanup();
 		assertEquals("CRAFT_CONFIRMED", result.reasonCode(), "a pickup during the craft no longer fails it: " + result.message());
 		assertEquals(1, count(fixture, Items.WOODEN_PICKAXE), "the pickaxe is crafted");
-		assertEquals(2, count(fixture, Items.OAK_PLANKS), "the two leftover planks went back to another slot");
+		assertEquals(2, count(fixture, Items.OAK_PLANKS), "the two leftover planks stay in the bag");
 		assertEquals(3, count(fixture, Items.COBBLESTONE), "the picked-up cobblestone is kept");
 		assertTrue(fixture.player().containerMenu.getCarried().isEmpty(), "nothing is left on the cursor");
+	}
+
+	private static void verifyCraftKeepsSourceSlot(ComponentBindings components) {
+		for (int crafts : new int[] {1, 12, 14}) {
+			for (boolean cancel : new boolean[] {false, true}) {
+				Fixture fixture = craftFixture();
+				fixture.player().recordDrops = true;
+				fixture.inventory().setItem(0, components.stack(Items.OAK_LOG, 19, 0));
+				fixture.inventory().setItem(1, components.stack(Items.OAK_PLANKS, 5, 0));
+				for (int slot = 2; slot < 36; slot++) fixture.inventory().setItem(slot, components.stack(Items.DIRT, 64, 0));
+				var args = json("recipeId", "minecraft:oak_planks", "count", 4 * crafts, "timeoutMs", 5000);
+				var transaction = service().begin(fixture.player(), request(ActionType.CRAFT_INVENTORY, args), args);
+				var menu = fixture.player().inventoryMenu;
+				int pickups = 0;
+				boolean carrying = false;
+				for (int tick = 0; tick < 200; tick++) {
+					var result = transaction.tick(System.currentTimeMillis());
+					assertTrue(fixture.inventory().getItem(0).is(Items.OAK_LOG), "the bag always reserves the source slot");
+					if (menu.getCarried().is(Items.OAK_LOG) && !carrying) {
+						pickups++;
+						assertTrue(!fixture.inventory().add(components.stack(Items.COBBLESTONE, 1, 0)),
+								"a new pickup cannot take the slot between clicks");
+						assertTrue(!fixture.inventory().add(components.stack(Items.STICK, 1, 0)),
+								"a second pickup cannot take the slot either");
+						if (cancel) break;
+					}
+					carrying = !menu.getCarried().isEmpty();
+					if (result.terminal()) {
+						assertEquals("CRAFT_CONFIRMED", result.reasonCode(), "the result fits an existing stack");
+						break;
+					}
+				}
+				assertTrue(pickups >= (cancel || crafts == 1 ? 1 : 2), "the menu carried a real split on each pickup");
+				transaction.cleanup();
+				assertEquals(19 - (cancel ? 0 : crafts), count(fixture, Items.OAK_LOG), "all spare logs stay in the bag");
+				assertEquals(5 + (cancel ? 0 : 4 * crafts), count(fixture, Items.OAK_PLANKS), "only committed output appears");
+				assertEquals(34 * 64, count(fixture, Items.DIRT), "the player keeps the building blocks");
+				// On 26.2 quickMoveStack calls drop even when its remainder is empty.
+				assertTrue(fixture.player().dropped == null || fixture.player().dropped.stream().allMatch(ItemStack::isEmpty),
+						"nothing spilled: " + fixture.player().dropped);
+				assertTrue(menu.getCarried().isEmpty() && menu.getInputGridSlots().stream().noneMatch(Slot::hasItem),
+						"the grid and cursor are empty");
+			}
+		}
 	}
 
 	private static void verifyExternallyClosedCraftMenu(ComponentBindings components) {
@@ -1430,7 +1646,7 @@ public final class AdvancedInteractionRollbackVerification {
 		components.stack(Items.DIRT, 1, 0);
 		Fixture fixture = craftFixture();
 		fixture.player().recordDrops = true;
-		var transaction = pickaxeWithPlanksCarried(components, fixture);
+		var transaction = pickaxeWithPlanksCarried(components, fixture, 3);
 		fixture.inventory().setItem(1, ItemStack.EMPTY);
 		for (int slot = 0; slot < 36; slot++) {
 			if (fixture.inventory().getItem(slot).isEmpty()) fixture.inventory().setItem(slot, components.stack(Items.DIRT, 64, 0));
@@ -1441,13 +1657,18 @@ public final class AdvancedInteractionRollbackVerification {
 		assertTrue(result.message().contains("dropped at the body"), "the drop is reported: " + result.message());
 		int dropped = fixture.player().dropped == null ? 0
 				: fixture.player().dropped.stream().filter(stack -> stack.is(Items.OAK_PLANKS)).mapToInt(ItemStack::getCount).sum();
-		assertEquals(5, dropped + count(fixture, Items.OAK_PLANKS), "every plank is in the inventory or dropped at the body");
-		assertEquals(5, dropped, "with no room, all five planks drop at the body");
+		assertEquals(3, dropped + count(fixture, Items.OAK_PLANKS), "every plank is in the inventory or dropped at the body");
+		assertEquals(3, dropped, "with no room, all three exact-fit planks drop at the body");
 		assertTrue(fixture.player().containerMenu == fixture.player().inventoryMenu, "the table menu is closed");
 		assertTrue(fixture.player().inventoryMenu.getCarried().isEmpty(), "the cursor is empty");
 	}
 
 	private static void verifyDropExceptionRollback(ComponentBindings components) {
+		var shortStack = AdvancedInteractionService.dropReceipt(4, 5, 3, "minecraft:cobblestone");
+		assertTrue(shortStack.succeeded() && shortStack.message().contains("Dropped 3x minecraft:cobblestone from slot 4")
+				&& shortStack.message().contains("requested 5"), "a short stack reports both the requested and thrown counts");
+		var fullDrop = AdvancedInteractionService.dropReceipt(4, 5, 5, "minecraft:cobblestone");
+		assertEquals("Dropped 5x minecraft:cobblestone from slot 4", fullDrop.message(), "a complete throw reports its count without guessing what remains");
 		Fixture fixture = fixture();
 		fixture.inventory().setItem(4, components.stack(Items.OAK_LOG, 4, 0));
 		fixture.player().throwOnDrop = true;
@@ -1499,6 +1720,7 @@ public final class AdvancedInteractionRollbackVerification {
 			unsafeField.setAccessible(true);
 			sun.misc.Unsafe unsafe = (sun.misc.Unsafe) unsafeField.get(null);
 			FaultingServerPlayer player = (FaultingServerPlayer) unsafe.allocateInstance(FaultingServerPlayer.class);
+			setField(unsafe, player, net.minecraft.world.entity.Entity.class, "type", dev.agaminggod.mineagen.compat.McEntityTypes.PLAYER);
 			player.setId(1004); // 26.3 assigns entity IDs in the constructor, which Unsafe allocation skips.
 			// Real entities have unique IDs; equal zero-ID fixtures alias weak per-player inventory state.
 			player.setId(FIXTURE_IDS.incrementAndGet());
@@ -1506,6 +1728,7 @@ public final class AdvancedInteractionRollbackVerification {
 			EntityEquipment equipment = new EntityEquipment();
 			Inventory inventory = new Inventory(player, equipment);
 			setField(unsafe, player, Player.class, "inventory", inventory);
+			setField(unsafe, player, Player.class, "abilities", new net.minecraft.world.entity.player.Abilities());
 			setField(unsafe, player, LivingEntity.class, "equipment", equipment);
 			InventoryMenu inventoryMenu = new InventoryMenu(inventory, false, player);
 			setField(unsafe, player, Player.class, "inventoryMenu", inventoryMenu);
@@ -1593,6 +1816,8 @@ public final class AdvancedInteractionRollbackVerification {
 	private static final class FaultingServerPlayer extends dev.agaminggod.mineagen.compat.TestServerPlayerBase {
 		private MenuFixtureLevel fixtureLevel;
 		private boolean failMainHandVerification;
+		private boolean failEquip;
+		private int failClick;
 		private boolean throwOnDrop;
 		private int swings;
 		private int recipeAwards;
@@ -1623,10 +1848,23 @@ public final class AdvancedInteractionRollbackVerification {
 		@Override
 		public boolean isSpectator() { return false; }
 
-		@Override
-		public boolean isUsingItem() { return false; }
+		private ItemStack using;
+		private InteractionHand hand;
+		private int useAge;
+		@Override public boolean isUsingItem() { return using != null; }
+		@Override public ItemStack getUseItem() { return using == null ? ItemStack.EMPTY : using; }
+		@Override public InteractionHand getUsedItemHand() { return hand; }
+		@Override public int getTicksUsingItem() { return useAge; }
+		@Override public void stopUsingItem() { using = null; }
 
 		@Override public boolean isCreative() { return false; }
+		@Override public void onEquipItem(EquipmentSlot slot, ItemStack oldStack, ItemStack newStack) {
+			// The fixture has no world for equipment sounds and game events.
+			if (failEquip) {
+				failEquip = false;
+				throw new IllegalStateException("injected equip failure");
+			}
+		}
 		@Override public boolean isShiftKeyDown() { return shift; }
 		@Override public void setShiftKeyDown(boolean down) { shift = down; }
 		@Override public boolean isTextFilteringEnabled() { return false; }
@@ -1647,6 +1885,7 @@ public final class AdvancedInteractionRollbackVerification {
 
 		@Override
 		public void updateTutorialInventoryAction(ItemStack carried, ItemStack target, ClickAction action) {
+			if (failClick > 0 && --failClick == 0) throw new IllegalStateException("injected click failure");
 		}
 
 		@Override
