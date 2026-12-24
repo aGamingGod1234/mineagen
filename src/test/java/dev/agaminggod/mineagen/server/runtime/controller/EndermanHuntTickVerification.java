@@ -468,6 +468,9 @@ public final class EndermanHuntTickVerification {
 		@Override public float getAttackStrengthScale(float partialTick) { return 1.0F; }
 		@Override public double entityInteractionRange() { return 3.0D; }
 		@Override public void attack(Entity target) { }
+		// The arm swing, which would tell watchers of it: 26.3 has the first, 26.1 and 26.2 the second.
+		public boolean swing(net.minecraft.world.InteractionHand hand, net.minecraft.world.item.component.SwingAnimation animation, boolean toSelf) { return true; }
+		public void swing(net.minecraft.world.InteractionHand hand, boolean toSelf) { }
 		@Override public void setShiftKeyDown(boolean value) { }
 		@Override public void setSprinting(boolean value) { }
 		@Override public boolean isShiftKeyDown() { return false; }
