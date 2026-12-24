@@ -1,0 +1,8 @@
+side: coordinator
+default: off
+status: experimental
+why: The iron trip the kit habit runs after an iron kit obtain is named with its price on the route line, and the model can skip it with ironTrip:false on that obtain. In 31 games of 6 and 7 Dec the trip ran after 86 calls (160 min no result reported); 49 of them mined no iron. Off: skipping saves time and costs the chestplate. Practice room (19 Dec, scripted player that always skips when it can, 10 runs a side): the bucket call took 6 s against 31 s, a chestplate was worn at the end in 0 of 10 against 10 of 10, deaths 0 on both sides.
+reader: coordinator/src/kit-habit.mjs tripOverruleEnabled (per call)
+reader: coordinator/src/native-minecraft-tools.mjs normalizeObtain (per call)
+retire by: 2027-01-31
+retire test: Decision test on iron-kit obtain wakes down a mine (b2 line C1): the branch skips the trip in at most 10% of answers and abandons the iron work no more often than main plus 6 points; then a paired game batch counts skips and trip minutes per game. The decision test passed in #413 (1 skip in 41 answers, iron work dropped 8 v 8); moved from 31 Dec because the paired games have not been played.

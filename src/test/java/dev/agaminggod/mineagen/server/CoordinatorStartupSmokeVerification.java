@@ -424,7 +424,10 @@ public final class CoordinatorStartupSmokeVerification {
 		Map<String, String> maliciousPath = new HashMap<>();
 		maliciousPath.put("PATH", maliciousDirectory.toString());
 		CoordinatorProcessSupervisor blocked = null;
+		List<Path> systemPlaces = NodeRuntimeLocator.systemPlaces;
 		try {
+			// This computer may have a Node.js of its own, which would hide whether PATH was searched.
+			NodeRuntimeLocator.systemPlaces = List.of();
 			System.setProperty("mineagen.packageRoot", root.toString());
 			System.clearProperty(NodeRuntimeLocator.PROPERTY);
 			blocked = new CoordinatorProcessSupervisor(root.resolve("game"), maliciousPath);
@@ -442,6 +445,7 @@ public final class CoordinatorStartupSmokeVerification {
 			return 3;
 		} finally {
 			if (blocked != null) blocked.close();
+			NodeRuntimeLocator.systemPlaces = systemPlaces;
 			restoreProperty("mineagen.packageRoot", oldPackageRoot);
 			restoreProperty(NodeRuntimeLocator.PROPERTY, oldNodePath);
 			deleteTree(root);

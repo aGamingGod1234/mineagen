@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+property: none
+reads: off-if:off/trim/any-case
+why: A travel_to goal straight overhead pillars or digs a staircase up on the spot; off picks a horizontal build direction first, as main did before.
+reader: ServerTravelController.java DIRECT_PILLAR (class load)

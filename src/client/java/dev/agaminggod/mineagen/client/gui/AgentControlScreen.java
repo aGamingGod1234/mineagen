@@ -79,8 +79,13 @@ public final class AgentControlScreen extends Screen {
 	private static final dev.agaminggod.mineagen.control.AgentStateClock STATE_CLOCK = new dev.agaminggod.mineagen.control.AgentStateClock();
 	private static final String WAKING = "Your agents are still waking up.";
 	private static final String CANNOT_THINK = "Your agents can't think right now.";
-	private static final String NO_AI = "To play, an agent needs Codex or Claude Code on the computer running this world. Install one, sign in, then press Rescan.";
-	private static final String LOOK_ONLY = "You can look, but only an operator can change things here.";
+	private static final String NO_AI = "To play, an agent needs Codex or Claude Code on the computer running this world. "
+			+ "Get one at openai.com/codex or claude.com/claude-code, then press Rescan.";
+	private static final String LOOK_ONLY = "You can only look. Ask whoever runs this world to make you an operator.";
+	private static final String CHECKING = "Looking for Codex and Claude Code...";
+	private static final String SIGN_IN_FIRST = "No AI is signed in yet. Press Back, then Runs on this PC at the top right, and sign in there. "
+			+ "Or add an API key under Sign-in & keys.";
+	private static final String SIGN_IN_THERE = "No AI is signed in yet. Sign in to Codex or Claude Code on the computer running this world, then press Rescan.";
 	private static final String KEYS_NOTE = "How your agents' AI signs in, on the computer running this world.";
 	private static final String KEY_BILLING_NOTE = "With an API key you pay for what it uses. Without one, it uses the plan you're signed in to.";
 	private ConsoleDropdown<String> modelDropdown;
@@ -388,7 +393,7 @@ public final class AgentControlScreen extends Screen {
 			appendNarration(narration, Component.literal(AgentControlClient.snapshotError()
 					.orElse("Loading your agents...")));
 		} else if (!snapshot.canControl()) {
-			appendNarration(narration, Component.literal(LOOK_ONLY));
+			appendNarration(narration, Component.literal(lookOnly()));
 		}
 		switch (page) {
 			case OVERVIEW, ROSTER -> appendAgentNarration(narration, selectedAgent(), true);
@@ -822,7 +827,7 @@ public final class AgentControlScreen extends Screen {
 			String label = tr("screen.mineagen.board.create_first");
 			int w = ConsoleButton.fittedWidth(font, label, true);
 			ConsoleButton first = primaryButton(label, (layout.window().left() + layout.window().right() - w) / 2, emptyStateTop(layout) + 63
-					+ 11 * emptyDetail(tr("screen.mineagen.board.empty.detail"), layout.window().width()).size(), w,
+					+ 11 * emptyDetail(firstStep(), layout.window().width()).size(), w,
 					MissionBoardLayout.ROW, () -> show(Page.CREATE)).withIcon(PixelMark.PLUS);
 			first.active = canControl();
 			addRenderableWidget(first);
@@ -1197,12 +1202,13 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	private void addRailWidgets(Rail rail) {
-		boolean host = boatStatus != null;
+		boolean host = boatStatus != null && serverCanControl();
+		String notHost = boatStatus != null ? lookOnly() : tr("screen.mineagen.boat.local_only");
 		ConsoleSegmented<String> runsOn = new ConsoleSegmented<>(font, rail.left(), rail.switchY(), rail.width(), MissionBoardLayout.ROW,
 				tr("screen.mineagen.board.runs_on"), List.of("local", "boat"), shownRunsOnBoat() ? "boat" : "local",
 				value -> value.equals("boat") ? tr("screen.mineagen.board.boat") : tr("screen.mineagen.board.this_pc"), this::changeRunsOn);
 		runsOn.active = host && !consentPending;
-		if (!host) runsOn.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("screen.mineagen.boat.local_only")));
+		if (!host) runsOn.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(notHost)));
 		addDrawer(runsOn);
 		if (rail.consentY() >= 0) {
 			int y = rail.consentY() + rail.consentLines().size() * 10 + 4;
@@ -1248,7 +1254,7 @@ public final class AgentControlScreen extends Screen {
 					() -> boatRailAction(row.signInAction(), tr("screen.mineagen.boat.opening", tr(row.nameKey()))));
 			signIn.active = host;
 			signIn.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
-					tr(row.statusKey()) + (host ? "" : ". " + tr("screen.mineagen.boat.local_only")))));
+					tr(row.statusKey()) + (host ? "" : ". " + notHost))));
 			addDrawer(signIn);
 		}
 	}
@@ -1369,7 +1375,7 @@ public final class AgentControlScreen extends Screen {
 			Optional<String> error = snapshot == null ? AgentControlClient.snapshotError() : Optional.empty();
 			String title = snapshot != null ? tr("screen.mineagen.board.empty.title")
 					: error.isPresent() ? tr("screen.mineagen.board.unreachable") : tr("screen.mineagen.board.loading");
-			String detail = snapshot != null ? tr("screen.mineagen.board.empty.detail") : error.orElse("");
+			String detail = snapshot != null ? firstStep() : error.orElse("");
 			renderEmptyStateAt(graphics, layout.window().left(), layout.window().right(), emptyStateTop(layout), title, detail,
 					error.isPresent() ? ERROR : MUTED);
 			return;
@@ -1737,7 +1743,8 @@ public final class AgentControlScreen extends Screen {
 		y += cardRows * (cardHeight + 6) - 6 + FORM_GAP;
 		if (AgentControlCatalog.isEmpty()) {
 			emptyCreateTop = y;
-			return finishCreateBody(bodyStart, y + 30);
+			String reason = noAiReason(rows, AgentControlClient.canSaveProviderApiKey());
+			return finishCreateBody(bodyStart, y + Math.max(30, font.split(ConsoleText.component(reason), width).size() * 9 + 3));
 		}
 
 		addFormLabel("Model", x, y);
@@ -1893,11 +1900,15 @@ public final class AgentControlScreen extends Screen {
 				keyInput.maskSecret();
 				keyInput.setMaxLength(512);
 				keyInput.setValue(keyDraft);
-				keyInput.setResponder(value -> keyDraft = value);
 				keyInput.setEditable(canControl());
 				addRenderableWidget(keyInput);
 				ConsoleButton save = primaryButton("Save", x + width - 76, y + 42, 68, 22, () -> submitProviderKey(id, keyDraft));
-				save.active = canControl() && localKeys;
+				// An empty save would remove the key and read as success.
+				save.active = canControl() && localKeys && !keyDraft.isBlank();
+				keyInput.setResponder(value -> {
+					keyDraft = value;
+					save.active = canControl() && localKeys && !value.isBlank();
+				});
 				addRenderableWidget(save);
 			}
 			y += PROVIDER_KEY_ROW_HEIGHT + (editing ? 30 : 0);
@@ -1914,9 +1925,9 @@ public final class AgentControlScreen extends Screen {
 
 	private void submitProviderKey(String id, String value) {
 		boolean local = AgentControlClient.canSaveProviderApiKey();
-		boolean sent = local && AgentControlClient.setProviderApiKey(id, value);
+		boolean sent = local && AgentControlClient.setProviderApiKey(id, value.strip());
 		clearKeyDraft();
-		setFeedback(sent ? value.isBlank() ? "Removing the key..." : "Saved. Checking that it works..."
+		setFeedback(sent ? value.isBlank() ? "Removing the key..." : "Saving the key..."
 				: local ? "The key wasn't changed. Try again." : AgentControlClient.LOCAL_KEY_ONLY_REASON, !sent);
 		rebuildWidgets();
 	}
@@ -1935,7 +1946,9 @@ public final class AgentControlScreen extends Screen {
 
 	static String keyStatusLine(dev.agaminggod.mineagen.control.AgentControlProvider row) {
 		if (Boolean.FALSE.equals(row.installed())) return "Not installed. A key alone isn't enough, so install it first";
-		if (Boolean.FALSE.equals(row.signedIn()) && !row.apiKeySaved()) return "Not signed in. Sign in there, or add an API key";
+		if (Boolean.FALSE.equals(row.signedIn()) && !row.apiKeySaved()) return AgentControlClient.canSaveProviderApiKey()
+				? "Not signed in. Add an API key, or sign in under Runs on this PC"
+				: "Not signed in. That's done on the computer running this world";
 		String signIn = providerSignIn(row);
 		return providerStatus(row) + (signIn.isBlank() ? "" : "  ·  " + signIn);
 	}
@@ -2278,7 +2291,7 @@ public final class AgentControlScreen extends Screen {
 		}
 		if (snapshot.agents().isEmpty()) {
 			renderEmptyState(graphics, layout.canvasLeft(), layout.canvasRight(), top, tr("screen.mineagen.board.empty.title"),
-					tr("screen.mineagen.board.empty.detail"), MUTED);
+					firstStep(), MUTED);
 			return;
 		}
 		AgentControlAgent selected = selectedAgent();
@@ -2398,9 +2411,7 @@ public final class AgentControlScreen extends Screen {
 		// not "no tool found", which sends a player with working tools to the wrong place.
 		if (snapshot != null && status().danger() && !snapshot.automationAvailable() && bannerHoldsAll()) return;
 		String message = snapshot != null && !snapshot.automationAvailable() ? cannotThink(snapshot, "Codex and Claude Code show up here in a moment.")
-				: AgentControlCatalog.providerRows().isEmpty()
-				? NO_AI
-				: "None of these can run an agent yet. Sign in to one, or add an API key under Sign-in & keys.";
+				: noAiReason(AgentControlCatalog.providerRows(), AgentControlClient.canSaveProviderApiKey());
 		int color = snapshot != null && !snapshot.automationAvailable() && !snapshot.automationStarting() ? ERROR : MUTED;
 		graphics.textWithWordWrap(font, ConsoleText.component(message), x, y, width, color);
 	}
@@ -2472,10 +2483,35 @@ public final class AgentControlScreen extends Screen {
 		}
 		if (snapshot == null) return new Status("Connecting", ConsoleTheme.WARNING, "Connecting", false);
 		if (!snapshot.canControl()) {
-			return new Status(LOOK_ONLY, ConsoleTheme.WARNING, "View only", false);
+			return new Status(lookOnly(), ConsoleTheme.WARNING, "View only", false);
 		}
 		if (!snapshot.automationAvailable()) return automationStatus(snapshot);
 		return new Status("Online", SUCCESS, "Online", false);
+	}
+
+	/** The host of a world without cheats is an operator nowhere, so that word would send them nowhere. */
+	private static String lookOnly() {
+		return AgentControlClient.canSaveProviderApiKey() ? "Cheats are off, so you can only look. "
+				+ dev.agaminggod.mineagen.client.compat.McClientCompat.allowCheats(AgentControlClient.hardcoreWorld()) : LOOK_ONLY;
+	}
+
+	/** Why no AI can be picked, and the way to one. {@code host}: this player's own computer runs the world. */
+	static String noAiReason(List<dev.agaminggod.mineagen.control.AgentControlProvider> rows, boolean host) {
+		if (rows.isEmpty()) return NO_AI;
+		if (rows.stream().anyMatch(row -> row.installed() == null)) return CHECKING;
+		if (rows.stream().allMatch(row -> Boolean.FALSE.equals(row.installed()))) return NO_AI;
+		return host ? SIGN_IN_FIRST : SIGN_IN_THERE;
+	}
+
+	/** The first page without agents: the first step this player has to take. */
+	static String firstStepKey(List<dev.agaminggod.mineagen.control.AgentControlProvider> rows, boolean anyReady, boolean host) {
+		if (anyReady || rows.isEmpty() || rows.stream().anyMatch(row -> row.installed() == null)) return "screen.mineagen.board.empty.detail";
+		if (rows.stream().allMatch(row -> Boolean.FALSE.equals(row.installed()))) return "screen.mineagen.board.empty.install";
+		return host ? "screen.mineagen.board.empty.sign_in" : "screen.mineagen.board.empty.sign_in_there";
+	}
+
+	private static String firstStep() {
+		return tr(firstStepKey(AgentControlCatalog.providerRows(), !AgentControlCatalog.isEmpty(), AgentControlClient.canSaveProviderApiKey()));
 	}
 
 	/** Red only when automation has failed; while it starts, the same tone as connecting to the server. */
@@ -2488,11 +2524,11 @@ public final class AgentControlScreen extends Screen {
 	/** Why the agents can't take a task: still waking up, followed by {@code whenWaking}, or away with what to do about it. */
 	static String cannotThink(AgentControlSnapshot snapshot, String whenWaking) {
 		if (snapshot == null || snapshot.automationStarting()) return WAKING + " " + whenWaking;
-		if (!snapshot.canControl()) return LOOK_ONLY;
+		if (!snapshot.canControl()) return lookOnly();
 		return CANNOT_THINK + " " + plainReason(snapshot.automationStatus().replaceFirst("^Automation is offline[.:] *", ""));
 	}
 
-	private static final String LOG = "the reason is in logs/mineagen-coordinator-error.log.";
+	private static final String LOG = "the reason is in logs/mineagen-coordinator-error.log or logs/latest.log.";
 	private static final java.util.regex.Pattern STOPPED_OFTEN = java.util.regex.Pattern.compile("^Coordinator stopped repeatedly; retrying every (\\d+ minutes)\\..*");
 
 	/** The server's reason in a player's words. One that names what is missing, such as Node.js, stays as it is. */
@@ -2699,7 +2735,7 @@ public final class AgentControlScreen extends Screen {
 	private boolean send(String command, String pendingMessage) {
 		if (rejectPendingMutation()) return false;
 		if (!serverCanControl()) {
-			setFeedback(LOOK_ONLY, true);
+			setFeedback(lookOnly(), true);
 			return false;
 		}
 		OptionalLong receipt = AgentControlClient.sendCommandWithReceipt(command);

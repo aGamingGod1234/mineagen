@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+property: none
+reads: off-if:off/trim/any-case
+why: Cornered by a lit creeper with no safe heading, the creeper run raises a shield toward it, or hits it back with none, instead of failing; fresh game g6 died to one blast in a dead-end tunnel with a shield carried. off is the A/B off arm.
+reader: ReflexActions.java creeperGuard (class load)

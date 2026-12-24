@@ -1,0 +1,7 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_RESPAWN_REST
+reads: off-if:off/trim/any-case
+why: A night respawn with no armour on open ground rests before its first errand; in 8 fresh games on main 069e471, 5 of 42 deaths came from going straight back out after a night respawn. off is the A/B off arm.
+reader: coordinator/src/night-cover.mjs restsFirst (per call)

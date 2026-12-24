@@ -18,6 +18,11 @@ public final class McClientCompat {
 	private McClientCompat() {
 	}
 
+	/** Where this version keeps the switch that lets a world's host use operator commands. */
+	public static String allowCheats(boolean hardcore) {
+		return hardcore ? "Minecraft doesn't allow them in a hardcore world, so open another one." : "Press Esc, Options, World Options and turn on Allow Cheats.";
+	}
+
 	public static final InputConstants.Type KEYBOARD = InputConstants.Type.KEYSYM;
 
 	/** Before 26.3 the HUD blinks the hearts while invulnerableTime is positive. */

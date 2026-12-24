@@ -342,7 +342,13 @@ public final class AgentRespawnSpawnPolicyVerification {
 			assertTrue(surfaceColumn.safe(), "heightmap recovery still accepts a clear supported surface");
 			assertEquals(70, surfaceColumn.feetY(), "heightmap recovery retains its surface height");
 			assertEquals(1, nearby.bodyQueries, "heightmap recovery checks its candidate once");
-			return cases.size() * 3 + 17;
+			assertTrue(AgentManager.recoveryGroundLoaded(nearby, 0, 0), "a bot comes back once the ground round its place is there");
+			nearby.unloadedChunkX = 1;
+			assertFalse(AgentManager.recoveryGroundLoaded(nearby, 0, 0), "one missing chunk beside it makes the bot wait, not the world");
+			var missing = (AgentRecoverySpawnPolicy.Column) column.invoke(manager, nearby, 20, 8, java.util.OptionalInt.empty());
+			assertFalse(missing.safe(), "ground that is not there is no place to stand");
+			assertEquals(0, nearby.chunkAcquisitions, "nothing of a recovery search loads ground itself");
+			return cases.size() * 3 + 21;
 		} catch (ReflectiveOperationException failure) {
 			throw new AssertionError("recovery world fixture failed", failure);
 		}
@@ -355,7 +361,7 @@ public final class AgentRespawnSpawnPolicyVerification {
 		level.unloadedChunkX = Integer.MIN_VALUE;
 		level.chunks = (RecoveryFixtureChunks) allocator.allocateInstance(RecoveryFixtureChunks.class);
 		level.chunks.level = level;
-		level.chunks.resident = (net.minecraft.world.level.chunk.LevelChunk) allocator.allocateInstance(net.minecraft.world.level.chunk.LevelChunk.class);
+		level.chunks.resident = (net.minecraft.world.level.chunk.LevelChunk) allocator.allocateInstance(RecoveryFixtureChunk.class);
 		for (int x = -2; x <= 18; x++) for (int z = -2; z <= 18; z++) {
 			level.blocks.put(new net.minecraft.core.BlockPos(x,69,z), net.minecraft.world.level.block.Blocks.STONE.defaultBlockState());
 		}
@@ -389,8 +395,6 @@ public final class AgentRespawnSpawnPolicyVerification {
 			return super.noBlockCollision(entity, body);
 		}
 		@Override public net.minecraft.world.level.border.WorldBorder getWorldBorder() { return border; }
-		@Override public net.minecraft.core.BlockPos getHeightmapPos(net.minecraft.world.level.levelgen.Heightmap.Types type,
-				net.minecraft.core.BlockPos pos) { return new net.minecraft.core.BlockPos(pos.getX(), 70, pos.getZ()); }
 		@Override public net.minecraft.world.level.block.state.BlockState getBlockState(net.minecraft.core.BlockPos pos) {
 			if ((pos.getX() >> 4) == unloadedChunkX) throw new AssertionError("state read reached an unloaded chunk");
 			worldReads++;
@@ -399,6 +403,11 @@ public final class AgentRespawnSpawnPolicyVerification {
 		@Override public net.minecraft.world.level.material.FluidState getFluidState(net.minecraft.core.BlockPos pos) { return getBlockState(pos).getFluidState(); }
 		@Override public int getMinY() { return -64; }
 		@Override public int getMaxY() { return 320; }
+	}
+
+	private static final class RecoveryFixtureChunk extends net.minecraft.world.level.chunk.LevelChunk {
+		private RecoveryFixtureChunk() { super(null, null); }
+		@Override public int getHeight(net.minecraft.world.level.levelgen.Heightmap.Types type, int x, int z) { return 69; }
 	}
 
 	private static final class RecoveryFixtureChunks extends dev.agaminggod.mineagen.compat.TestChunkCacheBase {
