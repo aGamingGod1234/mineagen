@@ -102,6 +102,8 @@ async function changed(command, ground, inside, allowed) {
 		}
 		// Gravel and sand hanging over a cave fall in the copy as soon as it is made.
 		for (const loose of LOOSE) if (passed(await command(`execute if block ${cell.join(' ')} ${loose}`))) return null;
+		// The copy loses tall flowers and what lies loose; no plant is ever laid outside a plan.
+		for (const plant of ['#minecraft:flowers', '#minecraft:replaceable']) if (passed(await command(`execute if block ${cell.join(' ')} ${plant}`))) return null;
 		// Cactus and cane grow by themselves.
 		for (const grown of ['minecraft:cactus', 'minecraft:sugar_cane']) if (passed(await command(`execute if block ${cell.join(' ')} ${grown}`))) return null;
 		// Covered grass turns to dirt, grass spreads, leaves count their distance to a trunk.
