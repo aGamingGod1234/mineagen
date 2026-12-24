@@ -1,0 +1,88 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { answer, answerLines, deathsLogged, firstTries, nextRequest, nextTurn, outOfSight, requestProblem, switchesOf } from '../../scripts/quality/lib/places-queue.mjs';
+
+const good = { name: 'fights-1', lane: 'fights', switch: 'body.closeIn', ref: 'a'.repeat(40), jar: '/x/a.jar', places: '/x/places.json' };
+
+test('a request names one lane, one commit, its switch and its places', () => {
+	assert.equal(requestProblem(good), null);
+	assert.deepEqual(switchesOf({ switch: ['a.b', 'c.d'] }), { 'a.b': 'on', 'c.d': 'on' });
+	for (const [change, wrong] of [[{ ref: '3be67465c' }, /full commit/], [{ switch: undefined }, /switch must/], [{ switch: { a: 1 } }, /switch must/], [{ plays: 9 }, /plays/], [{ ids: ['a', 'a'] }, /different/], [{ jar: 'a.jar' }, /full path/], [{ swich: 'x' }, /swich/], [{ name: '../x' }, /name/]]) assert.match(requestProblem({ ...good, ...change }), wrong);
+});
+
+test('a free machine goes to the lane with the fewest machines, then the one served longest ago, then the oldest request', () => {
+	const open = [{ lane: 'a', at: 1 }, { lane: 'a', at: 2 }, { lane: 'b', at: 3 }, { lane: 'c', at: 4 }];
+	assert.equal(nextRequest(open).at, 1);
+	assert.equal(nextRequest(open, { busy: { a: 1 } }).at, 3);
+	assert.equal(nextRequest(open, { busy: { a: 1, b: 1, c: 1 }, served: { a: 30, b: 20, c: 10 } }).at, 4);
+	assert.equal(nextRequest([]), null);
+});
+
+test('a small request goes before a large one until the large one has waited half an hour', () => {
+	const now = 100 * 60_000, large = { lane: 'a', at: now - 20 * 60_000, places: Array(151) }, small = { lane: 'b', at: now, places: Array(40) };
+	assert.equal(nextRequest([large, small], { now }), small);
+	assert.equal(nextRequest([{ ...large, at: now - 31 * 60_000 }, small], { now }).lane, 'a');
+	assert.equal(nextRequest([{ ...large, at: 0 }, small], { now, busy: { a: 1 } }), small);
+	assert.equal(nextRequest([{ ...large, at: 0 }, small], { now, served: { a: now - 60_000 } }), small);
+	const named = [{ ...small, name: 's' }, { ...large, name: 'l' }, { ...large, name: 'm' }];
+	assert.equal(nextRequest(named, { now, first: ['m', 'l'], busy: { a: 2 } }).name, 'm');
+	assert.equal(nextRequest(named, { now, first: ['m'], left: request => request.name === 'l' ? 1 : 60, busy: { a: 2 } }).name, 'l');
+});
+
+test('a change that breaks its games is invalid even when every play came home at a later try', () => {
+	const side = (count, broken = []) => Object.fromEntries(Array.from({ length: count }, (_, i) => [`p${i}#1`, { name: `p${i}#1`, world: `w${i >> 2}`, brokenFirst: broken.includes(i) ? 1 : 0 }]));
+	assert.deepEqual(firstTries(side(40), side(40)), { lost: [0, 0], invalid: null });
+	assert.equal(firstTries(side(40), side(40, [3, 9])).invalid, null);
+	assert.match(firstTries(side(40), side(40, [3, 9, 20])).invalid, /3 of 40 plays with yours/);
+	assert.equal(firstTries(side(40, [1, 2, 3, 4, 5]), side(40)).invalid, null);
+	assert.match(firstTries(side(400, []), side(400, [0, 4, 8, 12, 16, 20])).invalid, /servers at the first try/);
+});
+
+const places = (world, count) => Array.from({ length: count }, (_, i) => ({ id: `${world}-${i}` })), worlds = ['w0', 'w1', 'w2'].map(world => ({ world, seed: 1, places: places(world, 4) }));
+
+test('a turn holds both sides of a world, leaves out plays already had, and ends near its limit', () => {
+	const all = nextTurn({ worlds, sides: ['base', 'with'], plays: 1, missing: () => true, limit: 16 });
+	assert.deepEqual(all.plays, [{ world: 'w0n1a', side: 'base' }, { world: 'w0n1a', side: 'with' }, { world: 'w1n1a', side: 'with' }, { world: 'w1n1a', side: 'base' }]);
+	assert.equal(all.takes.length, 16);
+	const shared = nextTurn({ worlds, sides: ['base', 'with'], plays: 1, missing: (side, place) => side === 'with' || place.id === 'w1-2' });
+	assert.equal(shared.takes.filter(take => take.side === 'base').length, 1);
+	assert.deepEqual(shared.worlds.map(world => [world.world, world.places.length]), [['w0n1a', 4], ['w1n1a', 4], ['w1n1b', 1], ['w2n1a', 4]]);
+	assert.equal(nextTurn({ worlds, sides: ['base', 'with'], plays: 2, missing: (side, place, nth) => nth === 2 }).takes.length, 24);
+	assert.equal(nextTurn({ worlds, sides: ['base'], plays: 1, missing: () => false }).takes.length, 0);
+});
+
+const order = done => ({ type: 'travel_to', order: { x: 1 }, start: [0, 64, 0], state: done ? 'SUCCEEDED' : 'FAILED', code: done ? 'ARRIVED' : 'NO_ROUTE', message: '', outcome: done ? 'done' : 'stopped', done, gameSeconds: 10, rates: { gameTicks: 200 }, lowestAir: 300, end: [1, 64, 1] });
+const row = (name, finished) => ({ name, planned: 4, finished, deaths: 0, blocksPlaced: 0, dim: 'minecraft:overworld', orders: Array.from({ length: 4 }, (_, i) => order(i < finished)) });
+
+test('the place is the unit however often it was played, a broken play counts as lost, and the answer says it is no verdict', () => {
+	const ids = Array.from({ length: 12 }, (_, i) => `p${i}`), rows = finished => Object.fromEntries(ids.flatMap(id => [1, 2].map(nth => [`${id}#${nth}`, row(`${id}#${nth}`, finished)])));
+	const result = answer(ids, 2, rows(1), rows(2));
+	assert.equal(result.orders, 96);
+	assert.equal(result.costs.side.finished - result.costs.main.finished, 24);
+	assert.equal(result.placesWon, 12);
+	assert.equal(result.p, Number((2 / 2 ** 12).toPrecision(3)));
+	const broken = answer(ids, 2, rows(1), { ...rows(2), 'p0#1': { name: 'p0#1', error: 'lost' } });
+	assert.deepEqual([broken.lostA, broken.lostB], [0, 1]);
+	const lines = answerLines({ name: 'fights-1', switches: { 'body.closeIn': 'on' }, places: 12, plays: 2 }, result).join('\n');
+	assert.match(lines, /A SIEVE, NOT A VERDICT/);
+	assert.match(lines, /orders finished: 24 to 48 of 96/);
+	assert.match(lines, /deaths: 0 to 0/);
+	assert.doesNotMatch(lines, /first orders alone.*p /);
+	assert.match(answerLines({ name: 'x', switches: { a: 'on' }, places: 12, plays: 2 }, result, { onBase: false })[0], /ANOTHER BUILD/);
+});
+
+test('every way to die in a server log is a death, and what else it says of the bot is not', () => {
+	assert.equal(deathsLogged("[1] System chat: Probe was slain by Zombie\n[2] System chat: [Probe] Health is dangerously low.\n[3] System chat: Probe has made the advancement [X]\n[4] System chat: Probe tried to swim in lava\n[5] System chat: Probe was speared by Zombie\n[6] System chat: Probe joined the game"), 3);
+});
+
+test('a request ends early only when a clear gain is out of sight', () => {
+	const places = (n, wins, losses) => Array.from({ length: n }, (_, i) => i < wins ? 1 : i < wins + losses ? -1 : 0);
+	assert.equal(outOfSight(places(40, 8, 8), 151, 0.2), false);
+	assert.equal(outOfSight(places(40, 3, 20), 151, 0.2), true);
+	assert.equal(outOfSight(places(120, 20, 20), 151, 0.2), true);
+	assert.equal(outOfSight(places(120, 40, 15), 151, 0.2), false);
+	assert.equal(outOfSight(places(151, 20, 20), 151, 0.2), false);
+	assert.equal(outOfSight([], 151, 0.2), false);
+	assert.match(requestProblem({ ...good, whole: 'yes' }), /whole/);
+	assert.match(answerLines({ name: 'x', switches: { a: 'on' }, places: 40, plays: 1 }, answer(['a'], 1, { 'a#1': { finished: 1, planned: 4, orders: [], deaths: 0 } }, { 'a#1': { finished: 1, planned: 4, orders: [], deaths: 0 } }), { stopped: { planned: 151 } })[2], /STOPPED EARLY after 40 of 151 places: no clear gain in sight/);
+});

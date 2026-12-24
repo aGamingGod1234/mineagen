@@ -300,6 +300,18 @@ The limits (time is the world's clock from giving the order to its end, so what 
 
 Use practice rooms, decision evals or checkpoint games for those ([Start at the stage the change touches](#3-start-at-the-stage-the-change-touches)). Read a failed place only after its batch has given its verdict, and never fix single places: draw a new batch for the next test.
 
+### The quick way, for sorting ideas only
+
+`"quick": true` in a `--round` file plays both sides on ground made once a machine, with no limit on the clock and with servers kept warm: 9.5 machine-seconds a place and side against 23.5. It missed its proof as a stand-in for the normal way. The same bot's first orders ended differently between the two ways at 3.5% of 403 places (the bar was 3%; two normal runs differ at 2.8%), with no lean to either side. So it may sort ideas, both sides played quick, and never gives a verdict, a share, or a number to set beside a normal round.
+
+`places-queue.mjs` keeps that for many people at once: requests are files in a folder, each a change behind one switch, and every one is played against the same base plus that switch. The base plays a place once for everybody. The head of the file gives the folder's layout; a request reads
+
+```json
+{ "lane": "fights", "switch": "body.closeIn", "ref": "FULL_COMMIT", "jar": "/full/path.jar", "places": "/full/path/places.json", "ids": ["a-0001"], "plays": 1 }
+```
+
+It refuses a switch the commit does not have, a jar built from another commit and places of a sealed batch; it goes on where it was after a restart or a lost machine, and it calls an answer INVALID when a server did not report the switch. Whoever asks for the most gets no more machines than the others.
+
 The recorded orders come from `random-places-pool.mjs`, which reads the recordings of full games. They are game records and stay in the private archive (`$ARENA_PRIVATE_INPUTS/random-places/pool.jsonl`, or `--pool`).
 
 ## Practice-room benchmark

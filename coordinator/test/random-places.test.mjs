@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, asCounted, askedAgain, bagCommands, cameOut, causesOf, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, switchesNotTaken, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withoutTurnedBack, withWholeTimes } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, asCounted, askedAgain, bagCommands, cameOut, causesOf, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, nextPlay, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playPlan, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, switchesNotTaken, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withWholeTimes, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -312,4 +312,21 @@ test('a place given up because the bot had died comes home with its death; one t
 	assert.deepEqual([asCounted(dead).deaths, asCounted({ ...dead, orders: [{ gameSeconds: 1, rates: { gameTicks: 60 } }] }).orders[0].gameSeconds], [1, 3]);
 	const lived = { name: 'p', planned: 4, orders: [], finished: 0, deaths: 0 }, seen = comparePlaces(['p'], new Map([['p', lived]]), new Map([['p', home]]));
 	assert.deepEqual([seen.deathsA, seen.deathsB, seen.lostB], [0, 1, 0]);
+});
+
+test('in the quick way every side plays every world once, on one machine with the others, and takes each turn equally often', () => {
+	const worlds = Array.from({ length: 15 }, (_, i) => `w${i}`), sides = ['main', 'a', 'b', 'c', 'd'], rooms = playPlan(worlds, sides, 'x'), plays = Object.values(rooms).flat();
+	assert.equal(Object.keys(rooms).length, 5);
+	assert.equal(new Set(plays.map(play => `${play.world}/${play.side}`)).size, 75);
+	for (const [k, world] of worlds.entries()) assert.ok(plays.slice(5 * k, 5 * k + 5).every(play => play.world === world));
+	for (const side of sides) for (let turn = 0; turn < 5; turn++) assert.equal(plays.filter((play, i) => play.side === side && i % 5 === turn).length, 3);
+	assert.deepEqual(rooms, playPlan(worlds, sides, 'x'));
+});
+
+test('a free server keeps to the side it is warm on, never far from the world being played, and every play is taken once', () => {
+	const plays = Object.values(playPlan(['w0', 'w1', 'w2'], ['main', 'new'], 'x', { worldsARoom: 3 })).flat(), taken = new Set(), order = [[], []];
+	for (let turn = 0; taken.size < plays.length; turn++) { const i = nextPlay(plays, taken, order[turn % 2].at(-1)?.side); taken.add(i); order[turn % 2].push(plays[i]); }
+	for (const one of order) assert.equal(new Set(one.map(play => play.side)).size, 1);
+	assert.equal(nextPlay(plays, taken, 'main'), null);
+	assert.equal(nextPlay([{ world: 'a', side: 'new' }, { world: 'b', side: 'new' }, { world: 'c', side: 'main' }], new Set(), 'main'), 0);
 });

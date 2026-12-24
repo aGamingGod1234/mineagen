@@ -336,6 +336,30 @@ export function seatPlan(worlds, sides, batch) {
 }
 
 /**
+ * Who plays where in the quick way: rooms of a few whole worlds, every side of a world on one machine and close in time, so the sides meet
+ * the same hour, machine and ready-made ground. Each side comes first, second, ... equally often, with neighbours that change.
+ */
+export function playPlan(worlds, sides, batch, { worldsARoom = 3 } = {}) {
+	const plays = worlds.map((world, k) => {
+		const random = randomFrom(`${batch}/seats/${Math.floor(k / sides.length)}`), base = [...sides];
+		for (let i = base.length - 1; i > 0; i--) { const j = Math.floor(random() * (i + 1)); [base[i], base[j]] = [base[j], base[i]]; }
+		return base.map((_, i) => ({ world, side: base[(i + k) % base.length] }));
+	});
+	return Object.fromEntries(Array.from({ length: Math.ceil(worlds.length / worldsARoom) }, (_, i) => [`r${String(i).padStart(3, '0')}`, plays.slice(i * worldsARoom, (i + 1) * worldsARoom).flat()]));
+}
+
+/**
+ * The index of the play a free server takes next, or null when all are taken: one of the side it last played, whose Java
+ * is warm, in the world now being played or the one after it; else the first one left.
+ */
+export function nextPlay(plays, taken, last = null) {
+	const left = plays.flatMap((play, i) => taken.has(i) ? [] : [i]);
+	if (!left.length) return null;
+	const near = [...new Set(left.map(i => plays[i].world))].slice(0, 2);
+	return left.find(i => plays[i].side === last && near.includes(plays[i].world)) ?? left[0];
+}
+
+/**
  * A climb that came out on open ground at sea level or above. The height it asked for belonged to the game's own hills; here
  * nothing is left to climb, so it counts as finished on every side. Full games keep the stricter rule: there the height was real.
  */
