@@ -988,7 +988,7 @@ test('rotation waits for hysteresis, happens after a finished turn with a prewar
 		const content = children[1].lines.find((line) => line.type === 'user').message.content;
 		assert.match(content, /^Session refreshed to keep context small/);
 		assert.match(content, /observe \{\} -> SUCCEEDED OBSERVED/);
-		assert.match(content, /ExamplePlayer: meet me at the village/);
+		assert.match(content, /- "ExamplePlayer": "meet me at the village"/);
 		assert.equal(sentPayload(content).data.sameAsPreviousEvent, undefined, 'a fresh session gets the goal and task memory again');
 	} finally { await close(); }
 });
