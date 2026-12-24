@@ -58,7 +58,7 @@ public final class ServerPlanController implements ServerController {
 	private static final int CELL_TRIES = 3, SCORE_CHECKS = 8;
 	private static final int CELLS_A_LOOK_TICK = 1_200, CELLS_A_WORK_TICK = 80;
 	private static final int MAX_BARREN_WALKS = 8;
-	private static final int SURVEY_AGAIN_TICKS = 300;
+	private static final int SURVEY_AGAIN_TICKS = 600;
 	private static final long SEARCH_NANOS_A_TICK = 4_000_000L;
 	private static final float[][] LOOKS = looks();
 
@@ -104,6 +104,8 @@ public final class ServerPlanController implements ServerController {
 		final BlockPos at;
 		final Set<BlockPos> done = ConcurrentHashMap.newKeySet();
 		volatile boolean finished;
+		/** What it laid where the eye could not follow, until that cell is seen again. */
+		final Map<Long, BlockState> laidUnseen = new ConcurrentHashMap<>();
 		/** Pillars it was stopped on or walked off, still to be taken away. */
 		final List<Tower> towers = new java.util.concurrent.CopyOnWriteArrayList<>();
 		Note(ResourceKey<Level> dimension, int hash, BlockPos at) { this.dimension = dimension; this.hash = hash; this.at = at; }
@@ -143,6 +145,7 @@ public final class ServerPlanController implements ServerController {
 	private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<BlockState> lastSeen = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
 	/** The block laid last: looked at once more at once, or the next order still remembers its cell empty. */
 	private BlockPos laid;
+	private BlockState laidAs;
 	private long laidAt;
 	private static final int LOOK_AFTER_TICKS = 4;
 	private int glanced;
@@ -210,7 +213,13 @@ public final class ServerPlanController implements ServerController {
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
 		if (phase != Phase.SURVEY) glance(player, CELLS_A_WORK_TICK);
-		if (laid != null) { known(player, laid); if (tick - laidAt > LOOK_AFTER_TICKS) laid = null; }
+		if (laid != null) {
+			BlockState seen = known(player, laid);
+			if (tick - laidAt > LOOK_AFTER_TICKS) {
+				if (seen == null || seen.canBeReplaced()) note.laidUnseen.put(laid.asLong(), laidAs);
+				laid = null;
+			}
+		}
 		if (child != null) return childTick(player, now);
 		if (walk != null) {
 			TickResult moved = walk.tick(player, now);
@@ -436,6 +445,18 @@ public final class ServerPlanController implements ServerController {
 			Work trim = new Work(at.immutable(), null);
 			trim.trim = true;
 			left.add(trim);
+		}
+		// A door that opens onto earth is no door: the two cells before and behind it are dug free.
+		for (BuildPlan.Cell cell : plan.cells) {
+			if (cell.kind() == null || cell.kind().partner() != Direction.UP || cell.kind().look() == null) continue;
+			for (Direction side : List.of(cell.kind().look(), cell.kind().look().getOpposite())) for (int up = 0; up < 2; up++) {
+				BlockPos at = origin.offset(cell.offset()).relative(side).above(up);
+				BlockState state = known(player, at);
+				if (cells.contains(at) || state == null || state.canBeReplaced() || !natural(state)) continue;
+				Work trim = new Work(at, null);
+				trim.trim = true;
+				left.add(trim);
+			}
 		}
 		// Only an order that goes ahead takes the place of the last one's memory.
 		List<Note> notes = notes(player);
@@ -774,6 +795,7 @@ public final class ServerPlanController implements ServerController {
 		if (why == null) {
 			trace(player, "placed " + xyz(work.at) + " " + work.kind.item());
 			finished(work, true);
+			laidAs = player.level().getBlockState(work.at);
 			left.remove(work);
 			current = null;
 			pause = 2;
@@ -1128,7 +1150,8 @@ public final class ServerPlanController implements ServerController {
 		for (int height = 1; height <= MAX_PILLAR; height++) {
 			BlockPos top = foot.above(height), head = top.above();
 			if (known(player, head) != null && !open(player, head) || solidPlan.contains(foot.above(height - 1))) return;
-			if (triedSpots.contains(top)) continue;
+			// Not up through a hole that has to be closed: the way down would keep it open.
+			if (triedSpots.contains(top) || solidPlan.contains(top) || solidPlan.contains(head)) continue;
 			for (Direction way : Direction.Plane.HORIZONTAL) for (BlockPos on : List.of(top.relative(way), top.relative(way).above())) {
 				if (s.seen.contains(on) || !standable(player, on)) continue;
 				Double found = s.roofs.get(on);
@@ -1310,6 +1333,7 @@ public final class ServerPlanController implements ServerController {
 			newSpot();
 			if (result.state() != State.SUCCEEDED) { work.why = result.reasonCode() + " " + result.message(); trace(player, "lean failed: " + work.why); return running(); }
 			finished(work, true);
+			laidAs = player.level().getBlockState(work.at);
 			left.remove(work);
 			return running();
 		}
@@ -1342,6 +1366,8 @@ public final class ServerPlanController implements ServerController {
 	private boolean standable(ServerPlayer player, BlockPos at) {
 		BlockState in = known(player, at), below = known(player, at.below());
 		if (in == null) return false;
+		// Leaves of a tree wither away under the feet once its trunk is cut.
+		if (below != null && below.is(BlockTags.LEAVES) && !drawn.contains(at.below())) return false;
 		double sill = top(player, at, in);
 		if (sill > 0.0D && sill <= 0.5D) {
 			if (!in.getFluidState().isEmpty() || TravelBuilder.fire(in) || !open(player, at.above()) || sill > 0.2D && !open(player, at.above(2))) return false;
@@ -1478,7 +1504,13 @@ public final class ServerPlanController implements ServerController {
 
 	/** The cell as last seen: sight memory fades in ten seconds, a builder remembers the place it builds on. */
 	private BlockState known(ServerPlayer player, BlockPos at) {
-		BlockState state = SeenTerrain.of(player).known(at.getX(), at.getY(), at.getZ());
+		var terrain = SeenTerrain.of(player);
+		if (note != null && !note.laidUnseen.isEmpty()) {
+			BlockState laidThere = note.laidUnseen.get(at.asLong());
+			if (laidThere != null && !terrain.eyeSeesNow(at.getX(), at.getY(), at.getZ())) return laidThere;
+			if (laidThere != null) note.laidUnseen.remove(at.asLong());
+		}
+		BlockState state = terrain.known(at.getX(), at.getY(), at.getZ());
 		if (state == null) return lastSeen.get(at.asLong());
 		lastSeen.put(at.asLong(), state);
 		return state;

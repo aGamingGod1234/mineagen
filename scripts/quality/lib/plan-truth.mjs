@@ -60,7 +60,10 @@ export async function planTruth(command, target, at, ground) {
 	const wrong = cells.filter((_, i) => !right[i]);
 	const out = { blocks, asDrawn: cells.filter((cell, i) => cell.block !== null && right[i]).length, open: cells.length - blocks,
 		opened: cells.filter((cell, i) => cell.block === null && right[i]).length, wrong: wrong.slice(0, 40).map(cell => `${cell.block?.replace('minecraft:', '') ?? 'open'} at ${cell.at.join(',')}`), outside: null };
-	if (ground) out.outside = await changed(command, near(ground, low, high), cell => cell.every((v, i) => v >= low[i] && v <= high[i]));
+	// The earth before and behind a door has to go.
+	const doors = cells.filter(cell => /_door\b/.test(cell.block ?? '')).map(cell => cell.at);
+	const doorway = cell => doors.some(at => Math.abs(at[0] - cell[0]) + Math.abs(at[2] - cell[2]) === 1 && (cell[1] === at[1] || cell[1] === at[1] + 1));
+	if (ground) out.outside = await changed(command, near(ground, low, high), cell => cell.every((v, i) => v >= low[i] && v <= high[i]), doorway);
 	return out;
 }
 
@@ -72,7 +75,7 @@ const SOIL = ['#minecraft:dirt', 'minecraft:grass_block', 'minecraft:podzol', 'm
 const LOOSE = ['minecraft:gravel', '#minecraft:sand'];
 
 /** Cells that differ from the copy, by halving the boxes that differ; at most 200. */
-async function changed(command, ground, inside) {
+async function changed(command, ground, inside, allowed) {
 	const found = [];
 	if (ground.low.some((v, i) => v > ground.high[i])) return null;
 	let boxes = [];
@@ -83,7 +86,7 @@ async function changed(command, ground, inside) {
 		boxes.forEach(([a, b], i) => {
 			if (same[i]) return;
 			const size = a.map((v, axis) => b[axis] - v), axis = size.indexOf(Math.max(...size));
-			if (size[axis] === 0) { if (!inside(a)) found.push(a); return; }
+			if (size[axis] === 0) { if (!inside(a) && !allowed(a)) found.push(a); return; }
 			// A box wholly inside the plan is the plan's own business.
 			if (inside(a) && inside(b)) return;
 			const middle = a[axis] + Math.floor(size[axis] / 2);
