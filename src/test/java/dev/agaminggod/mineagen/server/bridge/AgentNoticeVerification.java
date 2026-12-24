@@ -43,7 +43,7 @@ public final class AgentNoticeVerification {
 		verifyStrictSchema();
 		verifyChatPresentation();
 		verifyNoticeIsAcceptedForIdleAndUnknownAgents();
-		return 33;
+		return 34;
 	}
 
 	private static void verifyStrictSchema() {
@@ -89,9 +89,12 @@ public final class AgentNoticeVerification {
 		assertEquals("[Claude Sonnet 5.5] The AI tool this agent uses needs an operator's attention.",
 				AgentChatReporter.noticeFor(true, false, "Claude Sonnet 5.5", "claude", "error", "PROVIDER_ACCOUNT_PROBLEM", details).getString(),
 				"another player reads only that an operator is needed");
-		assertEquals("[Claude Sonnet 5.5] I need you: Claude Code CLI is installed at ~/bin/claude but is not working: sample output",
+		assertEquals("[Claude Sonnet 5.5] My AI can't answer right now. It says: Claude Code CLI is installed at ~/bin/claude but is not working: sample output.",
 				AgentChatReporter.noticeFor(false, true, "Claude Sonnet 5.5", "claude", "error", "PROVIDER_ACCOUNT_PROBLEM", details).getString(),
 				"a person who is an operator reads the reason without that name too");
+		assertEquals("[Claude Sonnet 5.5] My AI can't answer right now.",
+				AgentChatReporter.noticeFor(false, false, "Claude Sonnet 5.5", "claude", "warning", "PROVIDER_ACCOUNT_PROBLEM", details).getString(),
+				"a person who is no operator reads none of it");
 	}
 
 	private static void verifyNoticeIsAcceptedForIdleAndUnknownAgents() {

@@ -331,17 +331,34 @@ final class AgentVoice {
 	}
 
 	/** The AI program on the computer running the world can't be used; the server log keeps the full reason and every way to fix it. */
-	static String programTrouble(String code, String provider, String message) {
+	static String programTrouble(String code, String provider) {
 		String program = provider.equals("codex") ? "Codex" : provider.equals("claude") ? "Claude Code" : "my AI";
 		String signIn = provider.equals("codex") ? "Run codex login there" : provider.equals("claude") ? "Run claude auth login there" : "Sign in there";
 		return "I need you: " + switch (code) {
 			case "PROVIDER_CLI_UNAUTHENTICATED" -> program + " isn't signed in on the computer running this world. " + signIn + ", then restart Minecraft there too.";
 			case "PROVIDER_CLI_MISSING" -> program + " isn't installed on the computer running this world. Install it there and sign in, then restart Minecraft there too.";
-			case "PROVIDER_ACCOUNT_PROBLEM" -> reason(code, message); // Such as used-up credit, in the program's own words.
 			default -> program + " isn't working on the computer running this world. The reason is in logs/latest.log there.";
 		};
 	}
 
+	/** What a player who cannot control agents reads for {@link #accountTrouble}. */
+	static final String NO_ANSWER = "My AI can't answer right now.";
+
+	/**
+	 * The AI program refused, such as for an expired login, used-up credit or too many requests. Some of these pass by
+	 * themselves, so this asks for nobody. It keeps the program's own words, less the parts that are data or were blanked out.
+	 */
+	static String accountTrouble(String message) {
+		var plain = new java.util.ArrayList<String>();
+		String[] parts = message.strip().split(" · ");
+		for (String part : parts) if (!DATA.matcher(part).find()) plain.add(part);
+		boolean whole = plain.size() == parts.length;
+		String words = plain.isEmpty() ? DATA.split(parts[0], 2)[0].strip() : String.join(" · ", plain);
+		return NO_ANSWER + (words.isEmpty() ? "" : " It says: " + words + (words.matches("(?s).*[.!?]") ? "" : "."))
+				+ (whole ? "" : " The full reason is in logs/latest.log on the computer running this world.");
+	}
+
+	private static final Pattern DATA = Pattern.compile("[{}<>\\[\\]]");
 	private static final Pattern CODE = Pattern.compile("[A-Za-z0-9]+_[A-Za-z0-9_]+|[{}<>\\[\\]]");
 
 	private static String amount(String expected) {

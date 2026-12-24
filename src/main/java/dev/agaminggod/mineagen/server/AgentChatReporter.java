@@ -196,8 +196,10 @@ public final class AgentChatReporter {
 	/** The AI program behind an agent can't be used. */
 	private static ForPeople programTrouble(String displayName, String provider, String severity, String code, String message) {
 		int color = severity.equals("error") ? AgentVoice.REDSTONE : AgentVoice.LANTERN;
-		return new ForPeople(voiceLine(displayName, AgentVoice.programTrouble(code, provider, withoutHomeFolders(readableNotice(message))), color),
-				voiceLine(displayName, AgentVoice.CANNOT_THINK, color));
+		boolean account = code.equals("PROVIDER_ACCOUNT_PROBLEM");
+		return new ForPeople(voiceLine(displayName, account ? AgentVoice.accountTrouble(withoutHomeFolders(readableNotice(message)))
+						: AgentVoice.programTrouble(code, provider), color),
+				voiceLine(displayName, account ? AgentVoice.NO_ANSWER : AgentVoice.CANNOT_THINK, color));
 	}
 
 	/** One player's line for a notice on joining, the same one {@link #tell} gives those who are online. */
