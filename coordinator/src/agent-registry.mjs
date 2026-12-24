@@ -439,6 +439,7 @@ function normalizeDeath(value, state) {
 		respawnDimensionId, respawnX, respawnY, respawnZ, respawnYaw, respawnPitch, respawnForced, gameMode,
 		diedAtEpochMs: nonnegativeInteger(value.diedAtEpochMs, 'death.diedAtEpochMs'),
 		...(value.score === undefined ? {} : { score: finiteNumber(value.score, 'death.score') }),
+		...(value.damageType === undefined ? {} : { damageType: requireIdentifier(value.damageType, 'death.damageType') }),
 	};
 }
 

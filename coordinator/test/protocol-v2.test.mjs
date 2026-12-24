@@ -2,12 +2,14 @@ import assert from 'node:assert/strict';
 import { EventEmitter, once } from 'node:events';
 import { createHmac } from 'node:crypto';
 import { readFileSync } from 'node:fs';
+import { PROTOCOL_FILES } from './helpers/protocol-source.mjs';
 import test from 'node:test';
 
 import { createActionResultReplayProof, createBridgeAuthenticationProof, createProtocolV2Envelope, expandInventoryMarker, MultiplexedServerBridge, ProtocolV2Error, sanitizeStepStatus, STEP_STATUS_FIELD, STEP_STATUS_MAX_LENGTH, SURVIVAL_SIGNAL_VALUES, THREAT_SIGNAL_VALUES, validateProtocolV2Envelope, validateProtocolV2Payload, WAITING_FIELD, WAITING_VALUES } from '../src/protocol-v2.mjs';
 import { goalSpecFingerprint } from '../src/goal-spec.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
 import { AgentRegistry } from '../src/agent-registry.mjs';
+import { waitUntil } from './helpers/wait-until.mjs';
 import { createDynamicCoordinator, FakeProvider, FakePlanner, NativeLifecycleClock, eventually, factToWireObservation } from './fixtures/dynamic-main-fixture.mjs';
 
 const SECRET = 's'.repeat(32);
@@ -2772,6 +2774,168 @@ test('validates strict targeted conversation events with Unicode code-point limi
 	assert.throws(() => validateProtocolV2Envelope(serverEnvelope('conversation_event', 'agent-a', 'server-2', { ...payload, recipientId: 'agent-b' }), { direction: 'server_to_coordinator' }), /recipientId/);
 });
 
+// The list in AgentConversationRouterVerification.java, character for character: both sides refuse the same blank text.
+const BLANK_CODE_POINTS = [0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0xa0, 0x1680,
+	0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a,
+	0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff];
+
+function conversationPayload(changes = {}) {
+	return { sequence: 1, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
+		text: 'Meet at spawn.', goalRevision: 4, observedAtEpochMs: 1_787_184_000_000, ...changes };
+}
+
+test('a conversation text is blank by the same characters as in Minecraft', () => {
+	const refused = [];
+	for (let codePoint = 0; codePoint <= 0xffff; codePoint++) {
+		try {
+			validateProtocolV2Payload('conversation_event', conversationPayload({ text: String.fromCodePoint(codePoint) }));
+		} catch { refused.push(codePoint); }
+	}
+	assert.deepEqual(refused, BLANK_CODE_POINTS);
+	assert.throws(() => validateProtocolV2Payload('conversation_event', conversationPayload({ text: String.fromCodePoint(...BLANK_CODE_POINTS) })), /blank/);
+});
+
+test('a refused message costs only itself', async (t) => {
+	const refused = [
+		['blank', { text: '\ufeff' }],
+		['too long', { text: 'x'.repeat(513) }],
+		['no text', { text: undefined }],
+		['text of the wrong shape', { text: { say: 'hello' } }],
+		['unknown field', { extra: true }],
+		['blank sender name', { sourceName: '\u00a0' }],
+		['unknown kind', { kind: 'shout' }],
+		['another agent as recipient', { recipientId: 'agent-b' }],
+		['no goal revision', { goalRevision: undefined }],
+		['goal revision of the wrong shape', { goalRevision: 'now' }],
+		['an earlier goal', { goalRevision: 3 }],
+	];
+	for (const [name, changes] of refused) {
+		const fixture = await readyBridgeFixture(t);
+		const delivered = [];
+		fixture.bridge.on('conversation_event', (envelope) => delivered.push(envelope.payload.text));
+		// More in a row than the bad snapshots that close the link.
+		for (let index = 0; index < 20; index++) {
+			fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `refused-${index}`, conversationPayload(changes)))}\n`);
+		}
+		fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', 'good-message', conversationPayload({ sequence: 2 })))}\n`);
+		fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('observation', 'agent-a', 'good-look', readyServerObservation(4)))}\n`);
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(fixture.socket.destroyed, false, name);
+		assert.equal(fixture.reconnects(), 0, name);
+		assert.deepEqual(fixture.protocolErrors, [], name);
+		assert.deepEqual(delivered, ['Meet at spawn.'], `${name}: the next message still arrives, the refused one never does`);
+		assert.deepEqual(fixture.observations.map((envelope) => envelope.messageId), ['good-look'], name);
+		assert.deepEqual(fixture.rejections.map((rejection) => [rejection.type, rejection.count]),
+			[1, 2, 4, 8, 16].map((count) => ['conversation_event', count]), `${name}: reported without a line for each`);
+	}
+});
+
+test('messages that pile up leave room for everything else on the link', async (t) => {
+	const fixture = await readyBridgeFixture(t);
+	const handled = [];
+	const release = [];
+	fixture.bridge.on('conversation_event', (envelope) => {
+		handled.push(envelope.payload.sequence);
+		envelope.waitUntil(new Promise((resolve) => release.push(resolve)));
+	});
+	const message = (sequence, operator = false) => `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence, operator })))}\n`;
+	const say = (sequence, operator) => fixture.socket.emit('data', message(sequence, operator));
+	const crowd = Array.from({ length: 40 }, (_, index) => message(index + 1)).join('');
+	fixture.socket.emit('data', `${crowd}${JSON.stringify(serverEnvelope('observation', 'agent-a', 'look-while-busy', readyServerObservation(4)))}\n`);
+	await waitUntil(() => fixture.observations.length > 0, 'the observation behind the crowd');
+	assert.equal(fixture.socket.destroyed, false);
+	assert.deepEqual(fixture.protocolErrors, []);
+	assert.deepEqual(handled, Array.from({ length: 16 }, (_, index) => index + 1), 'the first ones are kept, in order');
+	assert.deepEqual(fixture.observations.map((envelope) => envelope.messageId), ['look-while-busy']);
+	assert.deepEqual(fixture.rejections.map((rejection) => rejection.count), [1, 2, 4, 8, 16]);
+	assert.equal(fixture.rejections[0].error.cause.code, 'CONVERSATION_BACKPRESSURE');
+	say(41, true);
+	await waitUntil(() => handled.length > 16, 'the operator behind the crowd');
+	assert.deepEqual(handled.slice(16), [41], 'an operator is heard while a crowd waits');
+	for (const resolve of release) resolve();
+	await new Promise((resolve) => setImmediate(resolve));
+	say(42);
+	await waitUntil(() => handled.length > 17, 'the next message');
+	assert.deepEqual(handled.slice(17), [42], 'there is room again once the waiting ones are handled');
+});
+
+test('a crowd around many bots never keeps the link unread', async (t) => {
+	const crowded = Array.from({ length: 20 }, (_, index) => `agent-${index}`);
+	const fixture = await readyBridgeFixture(t, ['agent-a', ...crowded].map((agentId) => registeredRecord(agentId)));
+	const handled = [];
+	const release = [];
+	fixture.bridge.on('conversation_event', (envelope) => {
+		handled.push(envelope.agentId);
+		envelope.waitUntil(new Promise((resolve) => release.push(resolve)));
+	});
+	let sequence = 0;
+	const say = (agentId, operator = false) => {
+		sequence++;
+		return `${JSON.stringify(serverEnvelope('conversation_event', agentId, `message-${sequence}`, conversationPayload({ sequence, operator, recipientId: agentId })))}\n`;
+	};
+	const crowd = (operator) => Array.from({ length: 200 }, (_, index) => say(crowded[index % 20], operator)).join('');
+	const look = (messageId) => `${JSON.stringify(serverEnvelope('observation', 'agent-a', messageId, readyServerObservation(4)))}\n`;
+	fixture.bridge.on('observation', (envelope) => envelope.waitUntil(new Promise((resolve) => release.push(resolve))));
+	fixture.socket.emit('data', `${look('look-first')}${crowd(false)}${look('look-behind')}`);
+	await waitUntil(() => fixture.observations.length === 2, 'the observation behind the crowd');
+	assert.equal(handled.length, 128, 'half of the link at most');
+	await waitUntil(() => !fixture.socket.paused, 'reading goes on while every message still waits');
+	fixture.socket.emit('data', `${crowd(true)}${look('look-again')}`);
+	await waitUntil(() => fixture.observations.length === 3, 'the observation behind the operators');
+	assert.equal(handled.length, 160, 'operators have some room more');
+	await waitUntil(() => !fixture.socket.paused, 'reading goes on also then');
+	assert.equal(fixture.socket.destroyed, false);
+	assert.deepEqual(fixture.protocolErrors, []);
+	for (const resolve of release) resolve();
+	await new Promise((resolve) => setImmediate(resolve));
+	fixture.socket.emit('data', crowd(false));
+	await waitUntil(() => handled.length === 288, 'the same room again once they are handled');
+});
+
+test('a burst of messages in one go all arrives when they are handled at once', async (t) => {
+	const fixture = await readyBridgeFixture(t);
+	const handled = [];
+	fixture.bridge.on('conversation_event', (envelope) => {
+		handled.push(envelope.payload.sequence);
+		envelope.waitUntil(Promise.resolve());
+	});
+	const sequences = Array.from({ length: 32 }, (_, index) => index + 1);
+	fixture.socket.emit('data', sequences.map((sequence) => `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence })))}\n`).join(''));
+	await waitUntil(() => handled.length >= 32, 'every message of the burst');
+	assert.deepEqual(handled, sequences);
+	assert.deepEqual(fixture.rejections, []);
+});
+
+test('a refused goal costs only itself, also when it is sent again after a reconnect', async (t) => {
+	const goal = { requestId: '00000000-0000-4000-8000-000000000123', originalRequest: 'collect wood', candidateIds: ['minecraft:oak_log'] };
+	const refused = [
+		['blank', { originalRequest: '\u00a0' }],
+		['too long', { originalRequest: 'x'.repeat(4_097) }],
+		['no text', { originalRequest: undefined }],
+		['text of the wrong shape', { originalRequest: ['collect wood'] }],
+		['unknown field', { extra: true }],
+		['a request number that is none', { requestId: 'first' }],
+		['an item name that is none', { candidateIds: ['Oak Log'] }],
+	];
+	for (const [name, changes] of refused) {
+		const fixture = await readyBridgeFixture(t);
+		const delivered = [];
+		fixture.bridge.on('goal_spec_request', (envelope) => delivered.push(envelope.payload.originalRequest));
+		// More in a row than the bad snapshots that close the link: a saved goal comes again at every reconnect.
+		for (let index = 0; index < 20; index++) {
+			fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('goal_spec_request', 'agent-a', `refused-${index}`, { ...goal, ...changes }))}\n`);
+		}
+		fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('goal_spec_request', 'agent-a', 'good-goal', goal))}\n`);
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(fixture.socket.destroyed, false, name);
+		assert.equal(fixture.reconnects(), 0, name);
+		assert.deepEqual(fixture.protocolErrors, [], name);
+		assert.deepEqual(delivered, ['collect wood'], `${name}: the next goal still arrives, the refused one never does`);
+		assert.deepEqual(fixture.rejections.map((rejection) => [rejection.type, rejection.count]),
+			[1, 2, 4, 8, 16].map((count) => ['goal_spec_request', count]), `${name}: reported without a line for each`);
+	}
+});
+
 test('delivers a conversation event once through an authenticated bridge', async () => {
 	const socket = new FakeSocket();
 	const bridge = new MultiplexedServerBridge(
@@ -3177,6 +3341,18 @@ test('an old jar can send legacy goal requests to a new coordinator without prog
 	assert.equal(socket.destroyed, false);
 });
 
+test('a refused goal in the same delivery as the end of the handshake costs only itself', (t) => {
+	const { bridge, socket, hello, emit } = framingFixture(t);
+	const received = [];
+	bridge.on('goal_spec_request', (event) => received.push(event.payload.originalRequest));
+	const goal = (originalRequest) => ({ requestId: '00000000-0000-4000-8000-000000000123', originalRequest, candidateIds: [] });
+	emit([serverEnvelope('hello_ack', 'server', 'framing-ready', { replyTo: hello.messageId, authenticated: true, registry: [registeredRecord()] }),
+		serverEnvelope('goal_spec_request', 'agent-a', 'saved-goal', goal('\u00a0')), serverEnvelope('goal_spec_request', 'agent-a', 'next-goal', goal('collect wood'))]);
+	assert.deepEqual(received, ['collect wood']);
+	assert.equal(bridge.ready, true);
+	assert.equal(socket.destroyed, false);
+});
+
 const JAVA_PERCEPTION = new URL('../../src/main/java/dev/agaminggod/mineagen/server/perception/', import.meta.url);
 
 /** The string values of a Java class's `SIGNALS = List.of(CONST, ...)`, resolved through its String constants. */
@@ -3268,7 +3444,7 @@ test('every threat and survival signal the Java mod can emit passes the coordina
 	}
 });
 
-async function readyBridgeFixture(t) {
+async function readyBridgeFixture(t, registry = [registeredRecord()]) {
 	const socket = new FakeSocket();
 	let reconnects = 0;
 	const bridge = new MultiplexedServerBridge({ port: 25570, secret: SECRET }, {
@@ -3286,7 +3462,7 @@ async function readyBridgeFixture(t) {
 	const hello = JSON.parse(socket.writes[0]);
 	const ready = once(bridge, 'ready');
 	socket.emit('data', `${JSON.stringify(serverEnvelope('hello_ack', 'server', 'server-1', {
-		replyTo: hello.messageId, authenticated: true, registry: [registeredRecord()],
+		replyTo: hello.messageId, authenticated: true, registry,
 	}))}\n`);
 	await ready;
 	return { socket, bridge, protocolErrors, rejections, observations, reconnects: () => reconnects };
@@ -3342,6 +3518,49 @@ test('payload rejection stays contained only for authenticated snapshots; corrup
 	await new Promise((resolve) => setImmediate(resolve));
 	assert.equal(fixture.socket.destroyed, true);
 	assert.deepEqual(fixture.rejections, []);
+});
+
+test('a finished action whose result has an unreadable detail counts once with its outcome, and the bridge stays', async (t) => {
+	const details = [
+		['blank reason', { reasonCode: ' ' }, { reasonCode: 'RESULT_UNREADABLE' }],
+		['missing trace', { traceId: null }, { traceId: 'a-1' }],
+		['unknown field', { futureField: true }, {}],
+		['unknown observation', { actionObservation: { observedAtEpochMs: 1, mood: 'grim' } }, {}],
+		['wrong time', { observedAtEpochMs: -1, elapsedMs: 'soon' }, { observedAtEpochMs: 0, elapsedMs: 0 }],
+		['work without a start', { executionStarted: false, physicalAttempted: true }, {}],
+	];
+	const send = async (fixture, id, change) => {
+		const { clientNonce } = JSON.parse(fixture.socket.authenticationWrites[0]).payload, serverNonce = Buffer.alloc(32, 7).toString('base64url');
+		const payload = { traceId: TRACE_ID, goalRevision: 4, actionId: 'a-1', commandId: 'a-1', actionType: 'wait', state: 'SUCCEEDED', reasonCode: 'WAITED', message: 'ok', elapsedMs: 5, observedAtEpochMs: 7,
+			replayProof: createActionResultReplayProof(SECRET, { clientNonce, serverNonce, serverInstanceId: 'server-instance', agentId: 'agent-a', goalRevision: 4, actionId: 'a-1' }), ...change };
+		fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('action_result', 'agent-a', id, payload))}\n`);
+		await new Promise((resolve) => setImmediate(resolve));
+	};
+	for (const [name, change, kept] of details) {
+		const fixture = await readyBridgeFixture(t), results = [];
+		fixture.bridge.on('action_result', ({ payload }) => results.push(payload));
+		for (const id of ['first', 'again']) await send(fixture, id, change);
+		assert.deepEqual([fixture.socket.destroyed, fixture.protocolErrors, results.length > 0], [false, [], true], name);
+		const { replayProof, ...result } = results[0];
+		assert.deepEqual(result, { traceId: TRACE_ID, goalRevision: 4, actionId: 'a-1', commandId: 'a-1', actionType: 'wait', state: 'SUCCEEDED', reasonCode: 'WAITED', message: 'ok', elapsedMs: 5, observedAtEpochMs: 7, ...kept }, name);
+		assert.deepEqual(fixture.rejections.map(({ count }) => count), [1, 2], name);
+		assert.match(fixture.rejections[0].error.message, /^Kept only the outcome of one action_result, connection kept/, name);
+		await fixture.bridge.acknowledgeActionResult('agent-a', results[0]);
+	}
+	// Facts that can be read stay, and a result reads the same after the server has dropped its timing.
+	const fixture = await readyBridgeFixture(t), results = [], good = { executionStarted: true, physicalAttempted: true, actionObservation: { observedAtEpochMs: 7 } };
+	fixture.bridge.on('action_result', ({ payload }) => results.push(payload));
+	await send(fixture, 'clocks', { ...good, timing: { mood: 1 } });
+	await send(fixture, 'no-clocks', good);
+	assert.deepEqual([fixture.socket.destroyed, fixture.protocolErrors], [false, []]);
+	const { replayProof: _proof, ...clocks } = results[0];
+	assert.deepEqual([clocks.executionStarted, clocks.physicalAttempted, clocks.actionObservation?.observedAtEpochMs, 'timing' in clocks], [true, true, 7, false]);
+	// Which action, how it ended and the proof are never guessed.
+	for (const change of [{ state: 'DONE' }, { goalRevision: -1 }, { actionId: 'a-2' }, { replayProof: 'x'.repeat(43) }, { replayProof: undefined }]) {
+		const fixture = await readyBridgeFixture(t);
+		await send(fixture, 'first', { reasonCode: ' ', ...change });
+		assert.equal(fixture.socket.destroyed, true, JSON.stringify(change));
+	}
 });
 
 test('snapshot schema drift never bypasses revision validation', async (t) => {
@@ -3537,7 +3756,8 @@ test('well-formed snapshot drift is contained for action progress, signals and c
 });
 
 test('protocol source contains no literal NUL bytes', () => {
-	assert.equal(readFileSync(new URL('../src/protocol-v2.mjs', import.meta.url)).includes(0), false);
+	assert.ok(PROTOCOL_FILES.length >= 6);
+	for (const name of PROTOCOL_FILES) assert.equal(readFileSync(new URL(`../src/${name}`, import.meta.url)).includes(0), false, name);
 });
 
 test('break exposure evidence is optional, bounded, and available only on successful break receipts', () => {

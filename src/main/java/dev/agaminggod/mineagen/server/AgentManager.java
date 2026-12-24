@@ -723,7 +723,7 @@ public final class AgentManager {
 	public AgentTransition steer(String selector, String prompt) {
 		AgentRecord record = resolve(selector);
 		AgentControlReservations.requireUnreserved(server, record.agentId());
-		return savedData.registry().steer(record.agentId(), prompt, System.currentTimeMillis());
+		return savedData.registry().steer(record.agentId(), GoalCompiler.requireWords(prompt), System.currentTimeMillis());
 	}
 
 	private VanillaRespawnAttempt beginVanillaRespawn(AgentId agentId) {

@@ -14,6 +14,8 @@
 // Without --card or --valid, a comparison plays copy 1 of every room first and stops playing a room once its answer is
 // clear: the same on every arm in its first 3 valid copies, or cleanly different in its first 7 (lib/settle.mjs).
 // --play-all plays every copy listed.
+// A batch without --card stops when its first rooms gave some arm no valid run at all (its AI never started, say): at
+// least 8 rooms, and all those in play by then. Exit code 5. --play-all plays on.
 // ROOMS.txt, one line per room (see parseCommands in lib/room-batch-core.mjs):
 //   @carve-hidden-lava BUILD_ONLY=carve-hidden-lava node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive
 // A line without FIXTURE_TICK_RATE plays at 60 where its fixture is known to play the same game (lib/play-rate.mjs).
@@ -35,7 +37,7 @@
 // ROOM_BATCH_WINDOWS names (<sshHost>:<slots>:<slotBase>[@HH:MM[-HH:MM]],...; see lib/windows-pool.mjs), one room per
 // slot; @HH:MM[-HH:MM] is a PC's cutoff (and reopen time) on this machine's clock; --vms defaults to every slot.
 // Output: OUT/rooms/ROOM/{ARM/,ARM.log,done.json}, OUT/ARM/result.json and
-// result-summary.json from finishRun, OUT/batch.json (identity, outcomes, machine usage) and OUT/summary.txt.
+// result-summary.json from finishRun, OUT/batch.json (identity, outcomes, machine usage, the batch's cost) and OUT/summary.txt.
 // A room comes home without the server template copies and Fabric's .fabric cache, and an arm that passed without its
 // saved worlds' region files (PACK_EXCLUDES in lib/room-batch-core.mjs, lib/room-worlds.mjs); --keep-worlds
 // brings every arm's region files home.
@@ -62,6 +64,7 @@ import { fileURLToPath } from 'node:url';
 import { freezeRoomRules, parseCommands, repeatGroup } from './lib/room-batch-core.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
 import { AI_ARM, SCRIPT_ARM, aiRoomCommands, findRefreshedSignIn, selectAiRooms } from './lib/ai-room-lines.mjs';
+import { refuseRetiredArmSwitches } from './lib/retired-switches.mjs';
 import { runBatch } from './lib/room-batch-run.mjs';
 import { DIFFERENT_AFTER, SAME_AFTER, settlesRooms } from './lib/settle.mjs';
 import { cardLine, cardWatch, interleaveCopies, roomCardProblems } from './lib/room-card.mjs';
@@ -153,6 +156,9 @@ if (!Number.isInteger(startsPerMinute) || startsPerMinute < 1) fail('ROOM_BATCH_
 const extraStarts = extraStartsWanted(flags.extraStarts);
 commandsText ??= await readFile(flags.commands, 'utf8');
 const parsedRooms = parseCommands(commandsText, flags.arms.map(arm => arm.name));
+for (const { room, lines } of parsedRooms) for (const { arm, env } of lines) {
+	try { refuseRetiredArmSwitches({ env }); } catch (error) { fail(`Room ${room} arm ${arm}: ${error.message}`); }
+}
 // The real model's rooms play at 20: its timeouts are wall time.
 const { sped: spedUp, uneven } = flags.player === undefined ? applyPlayRate(parsedRooms) : { sped: [], uneven: [] };
 const out = path.resolve(flags.out);
@@ -211,65 +217,67 @@ await writeFile(path.join(out, 'commands.txt'), commandsText);
 await writeFile(path.join(out, 'code.txt'), `${code}\n`);
 if (card) await writeFile(path.join(out, 'card.json'), `${JSON.stringify(card.json, null, 1)}\n`);
 
+let signInWatch;
 const work = await mkdtemp(path.join(os.tmpdir(), 'room-batch-'));
-const jars = Object.fromEntries(flags.arms.map(arm => [arm.name, path.resolve(arm.jar)]));
-const helper = path.join(root, 'scripts/quality/lib/room-batch-remote.mjs');
-let bundle;
-if (windowsHosts) {
-	// A Windows PC unpacks with its own tar, which has no zstd: the code goes up as a gzip tar, the helper, jars and inputs
-	// as their own files (windows-pool.mjs).
-	const codeTar = path.join(work, 'code.tar');
-	const present = execFileSync('git', ['-C', root, 'ls-tree', '--name-only', code, '--', ...BUNDLE_PATHS], { encoding: 'utf8' })
-		.split('\n').map(line => line.trim()).filter(Boolean);
-	execFileSync('git', ['-C', root, 'archive', '--format=tar', '-o', codeTar, code, ...present]);
-	execFileSync('tar', ['-C', root, '-rf', codeTar, 'coordinator/node_modules']);
-	execFileSync('gzip', ['-1', codeTar]);
-	bundle = { codeTar: `${codeTar}.gz`, helper, jars, inputs };
-	console.log(`code ${(statSync(bundle.codeTar).size / 2 ** 20).toFixed(1)} MB (gzip)`);
-} else {
-	bundle = await buildBundle({ root, ref: code, jars, inputs, helper, work });
-	console.log(`bundle ${(statSync(bundle.file).size / 2 ** 20).toFixed(1)} MB (${bundle.unpack.split(' ')[0]})`);
-}
-
-const controller = new AbortController();
-let stopping = false;
-for (const name of ['SIGINT', 'SIGTERM']) process.on(name, () => {
-	if (stopping) return;
-	stopping = true;
-	console.log(`${name}: stopping, ${windowsHosts ? 'killing every room of this batch' : warmPool ? 'killing every room and giving the machines back to the warm pool' : 'deleting every machine of this batch'}`);
-	controller.abort();
-});
-
-const logFile = path.join(out, 'batch.log');
-// A failed log write (a full disk) must never end the process before the machines are deleted.
-const log = async message => { const line = `${new Date().toISOString()} ${message}`; console.log(line); await writeFile(logFile, line + '\n', { flag: 'a' }).catch(() => {}); };
-const pool = windowsHosts ? windowsPool({ hosts: windowsHosts, batchName: batch.name, bundle, log })
-	: warmPool ? warmBoatPool({ snapshot, type, ttlSeconds: 7200, idleTtlSeconds: Math.round(idleTtlMinutes * 60), startsPerMinute, extraStarts, deleteStarted, machines: machines.length ? machines : null, batch: batch.name, bundle, log })
-	: boatPool({ snapshot, type, ttlSeconds: 7200, namePrefix: batch.name, bundle, log });
-const began = new Date().toISOString();
-// A model batch stops at the first fetched room whose Codex sign-in was refreshed: the rotation can sign out every other
-// copy, so no further room may play on it. The rooms that had not finished read LOST (batch stopped).
-let signInStop = null;
-const signInWatch = flags.player === 'model' ? setInterval(async () => {
-	if (signInStop || controller.signal.aborted) return;
-	const room = await findRefreshedSignIn(path.join(out, 'rooms'));
-	if (!room) return;
-	signInStop = room;
-	await log(`room ${room}: Codex refreshed its sign-in; stopping the batch`);
-	controller.abort();
-}, 5_000) : null;
 try {
+	const jars = Object.fromEntries(flags.arms.map(arm => [arm.name, path.resolve(arm.jar)]));
+	const helper = path.join(root, 'scripts/quality/lib/room-batch-remote.mjs');
+	let bundle;
+	if (windowsHosts) {
+		// A Windows PC unpacks with its own tar, which has no zstd: the code goes up as a gzip tar, the helper, jars and inputs
+		// as their own files (windows-pool.mjs).
+		const codeTar = path.join(work, 'code.tar');
+		const present = execFileSync('git', ['-C', root, 'ls-tree', '--name-only', code, '--', ...BUNDLE_PATHS], { encoding: 'utf8' })
+			.split('\n').map(line => line.trim()).filter(Boolean);
+		execFileSync('git', ['-C', root, 'archive', '--format=tar', '-o', codeTar, code, ...present]);
+		execFileSync('tar', ['-C', root, '-rf', codeTar, 'coordinator/node_modules']);
+		execFileSync('gzip', ['-1', codeTar]);
+		bundle = { codeTar: `${codeTar}.gz`, helper, jars, inputs };
+		console.log(`code ${(statSync(bundle.codeTar).size / 2 ** 20).toFixed(1)} MB (gzip)`);
+	} else {
+		bundle = await buildBundle({ root, ref: code, jars, inputs, helper, work });
+		console.log(`bundle ${(statSync(bundle.file).size / 2 ** 20).toFixed(1)} MB (${bundle.unpack.split(' ')[0]})`);
+	}
+
+	const controller = new AbortController();
+	let stopping = false;
+	for (const name of ['SIGINT', 'SIGTERM']) process.on(name, () => {
+		if (stopping) return;
+		stopping = true;
+		console.log(`${name}: stopping, ${windowsHosts ? 'killing every room of this batch' : warmPool ? 'killing every room and giving the machines back to the warm pool' : 'deleting every machine of this batch'}`);
+		controller.abort();
+	});
+
+	const logFile = path.join(out, 'batch.log');
+	// A failed log write (a full disk) must never end the process before the machines are deleted.
+	const log = async message => { const line = `${new Date().toISOString()} ${message}`; console.log(line); await writeFile(logFile, line + '\n', { flag: 'a' }).catch(() => {}); };
+	const pool = windowsHosts ? windowsPool({ hosts: windowsHosts, batchName: batch.name, bundle, log })
+		: warmPool ? warmBoatPool({ snapshot, type, ttlSeconds: 7200, idleTtlSeconds: Math.round(idleTtlMinutes * 60), startsPerMinute, extraStarts, deleteStarted, machines: machines.length ? machines : null, batch: batch.name, bundle, log })
+		: boatPool({ snapshot, type, ttlSeconds: 7200, namePrefix: batch.name, bundle, log });
+	const began = new Date().toISOString();
+	// A model batch stops at the first fetched room whose Codex sign-in was refreshed: the rotation can sign out every other
+	// copy, so no further room may play on it. The rooms that had not finished read LOST (batch stopped).
+	let signInStop = null;
+	signInWatch = flags.player === 'model' ? setInterval(async () => {
+		if (signInStop || controller.signal.aborted) return;
+		const room = await findRefreshedSignIn(path.join(out, 'rooms'));
+		if (!room) return;
+		signInStop = room;
+		await log(`room ${room}: Codex refreshed its sign-in; stopping the batch`);
+		controller.abort();
+	}, 5_000) : null;
 	// The boat poll waits for the room's end itself; a Windows poll answers at once, so it gets a pause between asks.
 	const cardRun = card ? { watch: cardWatch({ card: card.json, newArm: card.newArm, oldArm: card.oldArm, out, log }), line: report => cardLine(report, card.json) } : null;
-	const result = await runBatch({ batch, rooms, arms: flags.arms, pool, vms, out, roomTimeoutMs, log, rewrite, signal: controller.signal, valid, keepWorlds: flags.keepWorlds === true, serverMods, card: cardRun, settle, ...(windowsHosts ? { pollMs: 10_000 } : {}) });
+	const result = await runBatch({ batch, rooms, arms: flags.arms, pool, vms, out, roomTimeoutMs, log, rewrite, signal: controller.signal, valid, keepWorlds: flags.keepWorlds === true, serverMods, card: cardRun, settle, ...(flags.playAll ? { barrenAfter: null } : {}), ...(windowsHosts ? { pollMs: 10_000 } : {}) });
 	if (result.verdict) await writeFile(path.join(out, 'verdict.json'), `${JSON.stringify(result.verdict, null, 1)}\n`);
 	await writeFile(path.join(out, 'batch.json'), JSON.stringify({ ...batch, began, ended: new Date().toISOString(), wallSeconds: result.wallSeconds,
-		switches: Object.fromEntries(Object.entries(result.merged ?? {}).map(([arm, entry]) => [arm, entry.summary?.switches ?? null])), outcomes: result.outcomes, verdict: result.verdict, settled: result.settled, topUps: result.topUps, machines: result.machines }, null, 2) + '\n');
+		switches: Object.fromEntries(Object.entries(result.merged ?? {}).map(([arm, entry]) => [arm, entry.summary?.switches ?? null])), outcomes: result.outcomes, verdict: result.verdict, settled: result.settled, barren: result.barren, topUps: result.topUps, cost: result.cost, machines: result.machines }, null, 2) + '\n');
 	await writeFile(path.join(out, 'summary.txt'), result.text + '\n');
 	console.log(result.text);
 	const leftover = result.machines.filter(vm => !vm.destroyed && !vm.returned);
 	const reused = result.machines.filter(vm => vm.reused).length;
 	if (warmPool) console.log(`machines: ${reused} reused from the warm pool, ${result.machines.length - reused} started; ${result.machines.filter(vm => vm.returned).length} back in the pool, ${result.machines.filter(vm => vm.destroyed).length} deleted`);
+	if (result.barren) process.exitCode = 5;
 	if (controller.signal.aborted) process.exitCode = 130;
 	if (signInStop) { console.error(`STOPPED: Codex refreshed the sign-in in room ${signInStop}; check the account before another model batch`); process.exitCode = 4; }
 	if (leftover.length) { console.error(`NOT DELETED: ${leftover.map(vm => vm.id).join(', ')} (${windowsHosts ? `kill its room and delete C:/aa-runs/batches/${batch.name} on that PC` : 'delete them with boat delete ID --yes'})`); process.exitCode = 3; }

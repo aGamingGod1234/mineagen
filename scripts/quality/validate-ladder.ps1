@@ -9,6 +9,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = [IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..\..'))
+& node (Join-Path $PSScriptRoot 'lib/retired-switches.mjs')
+if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 $Out = [IO.Path]::GetFullPath($Out)
 if (Test-Path -LiteralPath $Out) { throw 'Use a new output directory for disposable fixture validation' }
 if ($PortBase -lt 1024 -or $PortBase -gt 65533) { throw 'Invalid port block' }

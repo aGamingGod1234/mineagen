@@ -7,6 +7,7 @@ import path from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { processGroupIsRunning } from "../src/posix-process-group.mjs";
+import { waitUntil as waitFor } from "./helpers/wait-until.mjs";
 
 const coordinatorRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const wrapper = path.join(coordinatorRoot, "src", "posix-process-wrapper.mjs");
@@ -179,12 +180,6 @@ function processAlive(pid) {
     if (error?.code === "ESRCH") return false;
     throw error;
   }
-}
-
-async function waitFor(condition, label) {
-  const deadline = Date.now() + 5_000;
-  while (!condition() && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 10));
-  assert.equal(condition(), true, `${label} timed out`);
 }
 
 test("POSIX wrapper exits with the coordinator's exit code so the supervisor can attribute a death", {
