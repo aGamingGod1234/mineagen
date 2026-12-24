@@ -59,13 +59,18 @@ final class PickaxeKit implements ServerController {
 	private float health;
 
 	/** Null when the bag cannot make a pickaxe that mines {@code block}, or already holds a sound one. */
-	static PickaxeKit forBlock(ServerPlayer player, BlockState block, ServerRestController.Environment environment, Predicate<ServerPlayer> mayDrop, Set<String> keep) {
+	static PickaxeKit forBlock(ServerPlayer player, BlockState block, ServerRestController.Environment environment, Predicate<ServerPlayer> mayDrop, Set<String> keep, BlockPos leftTable) {
 		if (!block.requiresCorrectToolForDrops() || carries(player, block)) return null;
 		boolean table = ServerRestController.tableInReach(player) != null;
 		for (Item item : List.of(Items.STONE_PICKAXE, Items.WOODEN_PICKAXE)) {
 			if (!new ItemStack(item).isCorrectToolForDrops(block)) continue;
 			String recipe = BuiltInRegistries.ITEM.getKey(item).toString();
-			if (CarryOnRules.next(bag(player), recipe, table) != null) return new PickaxeKit(player, block, environment, recipe, mayDrop, keep);
+			if (CarryOnRules.next(bag(player), recipe, table) != null) {
+				PickaxeKit kit = new PickaxeKit(player, block, environment, recipe, mayDrop, keep);
+				// Its own table from a kit that was broken off is taken along this time.
+				if (leftTable != null && leftTable.equals(ServerRestController.tableInReach(player))) kit.ownTable = leftTable;
+				return kit;
+			}
 		}
 		return null;
 	}
@@ -79,14 +84,18 @@ final class PickaxeKit implements ServerController {
 		this.health = player.getHealth();
 	}
 
+	/** The table this kit put down, or null. */
+	BlockPos table() {
+		return ownTable;
+	}
+
 	boolean made() {
 		return made;
 	}
 
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
-		// Hurt with the pickaxe in hand: it is made, and the order's own stops judge the hit.
-		if (player.getHealth() < health - 0.01F) return made ? finish(player, tableLeft(player)) : fail(player, "DAMAGE_TAKEN", "hurt while making it");
+		if (player.getHealth() < health - 0.01F) return fail(player, "DAMAGE_TAKEN", "hurt while making it");
 		health = player.getHealth();
 		return switch (phase) {
 			case NEXT -> next(player);
@@ -130,9 +139,13 @@ final class PickaxeKit implements ServerController {
 			thrown.addAll(KillDropCollector.throwJunk(player, new ItemStack(made), 1, KillDropCollector.junkBut(BuiltInRegistries.ITEM.getKey(made).toString(), keep), true, ItemDropLedger.Cause.DIG));
 	}
 
+	private String thrownAway() {
+		return thrown.isEmpty() ? "" : ", threw away " + String.join(" and ", thrown);
+	}
+
 	/** What was made, and what it cost the bag. */
 	private String done(String more) {
-		return "made " + recipe + more + (thrown.isEmpty() ? "" : ", threw away " + String.join(" and ", thrown));
+		return "made " + recipe + more + thrownAway();
 	}
 
 	private TickResult finish(ServerPlayer player, String table) {
@@ -142,7 +155,7 @@ final class PickaxeKit implements ServerController {
 
 	/** For an order that breaks off here. */
 	String soFar(ServerPlayer player) {
-		return made ? done(tableLeft(player)) : "making a pickaxe was broken off" + tableLeft(player);
+		return made ? done(tableLeft(player)) : "making a pickaxe was broken off" + thrownAway() + tableLeft(player);
 	}
 
 	private String tableLeft(ServerPlayer player) {
@@ -234,7 +247,7 @@ final class PickaxeKit implements ServerController {
 
 	private TickResult fail(ServerPlayer player, String code, String why) {
 		cancel(player);
-		return TickResult.failed(code, why + tableLeft(player), 0.0D);
+		return TickResult.failed(code, why + thrownAway() + tableLeft(player), 0.0D);
 	}
 
 	@Override

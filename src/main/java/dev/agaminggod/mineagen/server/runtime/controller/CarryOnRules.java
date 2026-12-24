@@ -42,6 +42,8 @@ public final class CarryOnRules {
 	static final double CRAFT_CLOSE = 5.0D;
 	/** A mob the body could not get at is fought after all once it stands this near. */
 	static final double IN_REACH = 3.5D;
+	/** Bows reach 15 blocks and tridents 20. */
+	static final double SHOT_RANGE = 20.0D;
 	/** Mobs counted as in the same fight are within this many blocks. */
 	static final double PACK_RANGE = 12.0D;
 	static final int MAX_PACK = 3;
@@ -69,8 +71,18 @@ public final class CarryOnRules {
 	 * them, a sword or axe in the bag, and health for {@link TravelStops#SAFE_HITS} hits from each.
 	 */
 	static boolean fights(java.util.List<String> pack, double hitsTogether, boolean weapon, float health, float minHealth) {
-		return !pack.isEmpty() && pack.size() <= MAX_PACK && weapon && FIGHTABLE.containsAll(pack)
-				&& health >= FIGHT_HEALTH && health > minHealth && health > TravelStops.SAFE_HITS * hitsTogether;
+		return refuses(pack, hitsTogether, weapon, health, minHealth) == null;
+	}
+
+	/** Why the body does not fight now, for the model that takes over, or null. */
+	static String refuses(java.util.List<String> pack, double hitsTogether, boolean weapon, float health, float minHealth) {
+		if (pack.isEmpty()) return "nobody to fight";
+		for (String mob : pack) if (!FIGHTABLE.contains(mob)) return "a " + mob.replace("minecraft:", "") + " is near";
+		if (pack.size() > MAX_PACK) return pack.size() + " hostiles are near";
+		if (!weapon) return "no sword or axe";
+		if (health < FIGHT_HEALTH || health <= minHealth || health <= TravelStops.SAFE_HITS * hitsTogether)
+			return String.format(Locale.ROOT, "health %.1f is too low for it", health);
+		return null;
 	}
 
 	/**
@@ -81,10 +93,14 @@ public final class CarryOnRules {
 		return pack.size() == 1 && !charged && !dig && instincts && roomToRun && health >= FIGHT_HEALTH && health > minHealth;
 	}
 
-	/** Whether a walk goes on though a mob is after the body: one that walks, further than a fight reaches. Shooters of fire, flyers and the like are the model's call. */
-	static boolean walksOn(String mob, double distance, int passes, float health, float minHealth) {
-		return distance > PACK_RANGE && passes < MAX_PASSES && (FIGHTABLE.contains(mob) || mob.equals("minecraft:creeper"))
-				&& health >= FIGHT_HEALTH && health > minHealth;
+	/** Mobs a walk may go on past while they are far: they walk. Shooters of fire, witches, flyers and the like are the model's call. */
+	static boolean walker(String mob) {
+		return FIGHTABLE.contains(mob) || mob.equals("minecraft:creeper");
+	}
+
+	/** Whether a walk goes on though a mob is after the body: further than a fight reaches, and one that shoots further than its shot. */
+	static boolean walksOn(String mob, boolean shoots, double distance, int passes, float health, float minHealth) {
+		return distance > (shoots ? SHOT_RANGE : PACK_RANGE) && passes < MAX_PASSES && walker(mob) && health >= FIGHT_HEALTH && health > minHealth;
 	}
 
 	/** Whether a fight that has begun is still the one it began as: no creeper, witch or fourth mob joined. */
@@ -132,7 +148,7 @@ public final class CarryOnRules {
 		int blocks = (order.has("maxBlocks") ? order.get("maxBlocks").getAsInt() : DIG_BLOCKS) - dug.blocks();
 		if (blocks <= 0) return null;
 		left.addProperty("maxBlocks", blocks);
-		boolean headed = order.has("pattern") && !order.get("pattern").getAsString().equals("shaft");
+		boolean headed = !order.has("pattern") || !order.get("pattern").getAsString().equals("shaft");
 		if (headed && dug.heading() != null && !order.has("heading") && !order.has("x") && !order.has("z")) left.addProperty("heading", dug.heading());
 		return left;
 	}
