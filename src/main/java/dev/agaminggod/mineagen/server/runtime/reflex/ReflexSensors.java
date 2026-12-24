@@ -9,6 +9,7 @@ import dev.agaminggod.mineagen.server.perception.ProjectilePerception;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.runtime.controller.HazardExits;
 import dev.agaminggod.mineagen.server.runtime.controller.SafeStep;
+import dev.agaminggod.mineagen.world.LoadedKinds;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -357,7 +358,7 @@ public final class ReflexSensors {
 		Set<String> types = condition.ids("projectiles");
 		Projectile soonest = null;
 		double best = Double.POSITIVE_INFINITY;
-		for (Projectile projectile : player.level().getEntitiesOfClass(Projectile.class,
+		for (Projectile projectile : LoadedKinds.near(player.level(), Projectile.class,
 				player.getBoundingBox().inflate(ProjectilePerception.RANGE), Projectile::isAlive)) {
 			String type = BuiltInRegistries.ENTITY_TYPE.getKey(projectile.getType()).toString();
 			if (types.isEmpty() ? !ProjectilePerception.supported(type) : !types.contains(type)) continue;
@@ -500,7 +501,7 @@ public final class ReflexSensors {
 		boolean deflectable = condition.flag("deflectable");
 		Projectile soonest = null;
 		double best = Double.POSITIVE_INFINITY;
-		for (AbstractHurtingProjectile projectile : player.level().getEntitiesOfClass(AbstractHurtingProjectile.class,
+		for (AbstractHurtingProjectile projectile : LoadedKinds.near(player.level(), AbstractHurtingProjectile.class,
 				player.getBoundingBox().inflate(ProjectilePerception.RANGE), Projectile::isAlive)) {
 			if (projectile.getOwner() == player) continue;
 			if (deflectable && !ReflexSensors.redirectable(projectile)) continue;
@@ -596,7 +597,7 @@ public final class ReflexSensors {
 		Projectile soonest = null, second = null;
 		double best = Double.POSITIVE_INFINITY, next = Double.POSITIVE_INFINITY;
 		ObservationVisibility.Frame frame = null;
-		for (Projectile projectile : player.level().getEntitiesOfClass(Projectile.class,
+		for (Projectile projectile : LoadedKinds.near(player.level(), Projectile.class,
 				player.getBoundingBox().inflate(ProjectilePerception.RANGE), Projectile::isAlive)) {
 			if (projectile.getOwner() == player) continue;
 			String type = BuiltInRegistries.ENTITY_TYPE.getKey(projectile.getType()).toString();
@@ -719,7 +720,7 @@ public final class ReflexSensors {
 	private static Reading creeperFusing(ServerPlayer player, double within, ObservationVisibility.Frame frame) {
 		Creeper nearest = null;
 		double best = Double.POSITIVE_INFINITY;
-		for (Creeper creeper : player.level().getEntitiesOfClass(Creeper.class, player.getBoundingBox().inflate(within), Creeper::isAlive)) {
+		for (Creeper creeper : LoadedKinds.near(player.level(), Creeper.class, player.getBoundingBox().inflate(within), Creeper::isAlive)) {
 			if (!fusing(creeper)) continue;
 			double distance = player.distanceTo(creeper);
 			if (distance > within || distance >= best) continue;
@@ -744,7 +745,7 @@ public final class ReflexSensors {
 		if (gaze && !LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM.test(player)) return Reading.FALSE;
 		Monster nearest = null;
 		double best = Double.POSITIVE_INFINITY;
-		for (Monster enderman : player.level().getEntitiesOfClass(McCompat.ENDERMAN, player.getBoundingBox().inflate(within), Monster::isAlive)) {
+		for (Monster enderman : LoadedKinds.near(player.level(), McCompat.ENDERMAN, player.getBoundingBox().inflate(within), Monster::isAlive)) {
 			double distance = player.distanceTo(enderman);
 			if (distance > within || distance >= best) continue;
 			if (gaze ? enderman.getTarget() == player || !enderman.isLookingAtMe(player, GAZE_TOLERANCE, true, false, enderman.getEyeY())

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.world.LevelReads;
 import dev.agaminggod.mineagen.world.ReadyChunks;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import java.util.Objects;
@@ -89,6 +90,7 @@ public final class ObservationVisibility {
 	public static final class Frame {
 		private final ServerLevel level;
 		private final ServerPlayer observer;
+		private final LevelReads reads;
 		private final Vec3 eye;
 		private final Vec3 normalizedView;
 		private CollisionContext context;
@@ -98,6 +100,7 @@ public final class ObservationVisibility {
 		private Frame(ServerLevel level, ServerPlayer observer) {
 			this.level = Objects.requireNonNull(level, "level must not be null");
 			this.observer = Objects.requireNonNull(observer, "observer must not be null");
+			this.reads = new LevelReads(level);
 			this.eye = observer.getEyePosition();
 			Vec3 view = observer.getViewVector(1.0F);
 			double lenSq = view.lengthSqr();
@@ -129,10 +132,11 @@ public final class ObservationVisibility {
 			if (entity instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon && anyPart(dragon, this::hasLineOfSight)) return true;
 			CollisionContext context = context();
 			Blockers blockers = new Blockers();
+			reads.start();
 			return EntityHitboxSight.point(eye, entity.getBoundingBox(), point -> {
 				Vec3 hit = EntityHitboxSight.intersection(eye, point, entity.getBoundingBox());
 				return hit != null && hasLoadedSightPath(level, eye, hit.x, hit.y, hit.z)
-						&& clearOfBlocksAndLava(level, context, eye, hit, blockers);
+						&& clearOfBlocksAndLava(reads, context, eye, hit, blockers);
 			}) != null;
 		}
 
@@ -176,7 +180,7 @@ public final class ObservationVisibility {
 
 		private boolean traceBlock(BlockPos position) {
 			if (!hasLoadedSightPath(level, eye, position.getX() + 0.5D, position.getY() + 0.5D, position.getZ() + 0.5D)) return false;
-			return ObservationVisibility.traceBlock(level, context(), eye, position);
+			return ObservationVisibility.traceBlock(reads.start(), context(), eye, position);
 		}
 
 		/** {@link ObservationVisibility#seesCell} from this eye; open air counts, lava hides what is behind it. */
@@ -201,8 +205,12 @@ public final class ObservationVisibility {
 		}
 
 		private boolean traceCell(BlockPos cell) {
+			// One question for all its rays; a shape reaches at most one block out of its cell.
+			if (loadedAround(eye.x, eye.z, cell.getX() - 1, cell.getZ() - 1, cell.getX() + 2, cell.getZ() + 2, (x, z) -> ReadyChunks.ready(level, x, z))) {
+				return ObservationVisibility.seesCell(reads.startLoaded(), context(), eye, normalizedView, cell);
+			}
 			return hasLoadedSightPath(level, eye, cell.getX() + 0.5D, cell.getY() + 0.5D, cell.getZ() + 0.5D)
-					&& ObservationVisibility.seesCell(level, context(), eye, normalizedView, cell);
+					&& ObservationVisibility.seesCell(reads.start(), context(), eye, normalizedView, cell);
 		}
 	}
 
@@ -245,7 +253,7 @@ public final class ObservationVisibility {
 		if (cubeOutsideCone) {
 			BlockState state = level.getBlockState(position);
 			if (state.isAir()) return false;
-			var shape = state.getShape(level, position, context);
+			var shape = state.getShape(LevelReads.level(level), position, context);
 			if (shape.isEmpty() || shape == net.minecraft.world.phys.shapes.Shapes.block()) return false;
 			BlockPos cell = position.immutable();
 			Blockers blockers = new Blockers();
@@ -263,6 +271,7 @@ public final class ObservationVisibility {
 			if (dot > 0.0D && dot * dot >= MINIMUM_VIEW_DOT_SQUARED * dSqCenter
 					&& seesPoint(level, context, eye, cell, new Vec3(cx, cy, cz), blockers)) return true;
 		}
+		blockers.noteCover(level, context, eye, cell);
 		// A nearby opening can be in view at its lower interior while its centre is above the view cone.
 		for (double dy : CELL_SAMPLE_HEIGHTS) {
 			double sy = py + dy;
@@ -278,7 +287,7 @@ public final class ObservationVisibility {
 		BlockState state = level.getBlockState(cell);
 		// A glimpse at an empty cell's near boundary does not establish the depth of that opening.
 		if (state.isAir()) return false;
-		var shape = state.getShape(level, cell, context);
+		var shape = state.getShape(LevelReads.level(level), cell, context);
 		if (shape.isEmpty()) return false;
 		if (shape == net.minecraft.world.phys.shapes.Shapes.block()) {
 			return seesShapeBox(level, context, eye, normalizedView, cell, new AABB(px, py, pz, px + 1.0D, py + 1.0D, pz + 1.0D), blockers);
@@ -367,7 +376,7 @@ public final class ObservationVisibility {
 	}
 
 	/**
-	 * Full blocks that already stopped a ray during one {@link #seesCell} or {@link Frame#hasLineOfSight} call. A later ray
+	 * Full blocks that already stopped a ray, or cover the cell, during one {@link #seesCell} or {@link Frame#hasLineOfSight} call. A later ray
 	 * through the inside of one (a {@link #MARGIN} clear of its faces) would fail too, since the trace visits every cell
 	 * the ray crosses; a cell ray is skipped only when it ends inside the target's own cell.
 	 * <p>Not kept: a block the eye is in or touches. Not skipped: rays under about 1e-3 blocks (vanilla misses very short
@@ -389,12 +398,28 @@ public final class ObservationVisibility {
 			int z = hit.getZ();
 			for (int index = 0; index < size; index += 3) if (cells[index] == x && cells[index + 1] == y && cells[index + 2] == z) return;
 			BlockPos cell = hit.immutable();
-			if (cellSightShape(level.getBlockState(cell), level, cell, context, position) != net.minecraft.world.phys.shapes.Shapes.block()) return;
+			if (cellSightShape(level.getBlockState(cell), LevelReads.level(level), cell, context, position) != net.minecraft.world.phys.shapes.Shapes.block()) return;
 			if (cells == null) cells = new int[12];
 			else if (size == cells.length) cells = java.util.Arrays.copyOf(cells, size * 2);
 			cells[size++] = x;
 			cells[size++] = y;
 			cells[size++] = z;
+		}
+
+		/**
+		 * The full blocks on this cell's sides toward the eye: a buried cell is settled without a ray. Only from the
+		 * cell's own chunk, the one the caller knows can be read.
+		 */
+		void noteCover(BlockGetter level, CollisionContext context, Vec3 eye, BlockPos cell) {
+			int x = cell.getX(), y = cell.getY(), z = cell.getZ();
+			if (eye.y < y) note(level, context, eye, cell, cell.below());
+			else if (eye.y > y + 1.0D) note(level, context, eye, cell, cell.above());
+			if (eye.x < x) {
+				if ((x & 15) != 0) note(level, context, eye, cell, cell.west());
+			} else if (eye.x > x + 1.0D && (x & 15) != 15) note(level, context, eye, cell, cell.east());
+			if (eye.z < z) {
+				if ((z & 15) != 0) note(level, context, eye, cell, cell.north());
+			} else if (eye.z > z + 1.0D && (z & 15) != 15) note(level, context, eye, cell, cell.south());
 		}
 
 		private static boolean near(double eye, int low) {
@@ -447,7 +472,7 @@ public final class ObservationVisibility {
 
 	/** Every ray of a cell is asked, not only the one to its centre: near a chunk corner they cross different chunks. */
 	static boolean hasLoadedSightPath(BlockGetter level, Vec3 origin, Vec3 target) {
-		return !(level instanceof ServerLevel server) || hasLoadedSightPath(server, origin, target.x, target.y, target.z);
+		return level instanceof LevelReads reads && reads.loadedAround() || !(LevelReads.level(level) instanceof ServerLevel server) || hasLoadedSightPath(server, origin, target.x, target.y, target.z);
 	}
 
 	private static boolean hasLoadedSightPath(ServerLevel level, Vec3 origin, double tx, double ty, double tz) {
@@ -465,8 +490,13 @@ public final class ObservationVisibility {
 	 * following it; false decides nothing. The margin covers the ends vanilla clipping adds and ties at a chunk corner.
 	 */
 	static boolean touchesOnlyLoaded(Vec3 origin, double tx, double tz, ChunkTest loaded) {
-		int west = Mth.floor(Math.min(origin.x, tx) - 1.0E-3D) >> 4, east = Mth.floor(Math.max(origin.x, tx) + 1.0E-3D) >> 4;
-		int north = Mth.floor(Math.min(origin.z, tz) - 1.0E-3D) >> 4, south = Mth.floor(Math.max(origin.z, tz) + 1.0E-3D) >> 4;
+		return loadedAround(origin.x, origin.z, tx, tz, tx, tz, loaded);
+	}
+
+	/** {@link #touchesOnlyLoaded} for every ray from this column into the box. */
+	private static boolean loadedAround(double x0, double z0, double minX, double minZ, double maxX, double maxZ, ChunkTest loaded) {
+		int west = Mth.floor(Math.min(x0, minX) - 1.0E-3D) >> 4, east = Mth.floor(Math.max(x0, maxX) + 1.0E-3D) >> 4;
+		int north = Mth.floor(Math.min(z0, minZ) - 1.0E-3D) >> 4, south = Mth.floor(Math.max(z0, maxZ) + 1.0E-3D) >> 4;
 		if (east - west > 1 || south - north > 1) return false;
 		for (int x = west; x <= east; x++) for (int z = north; z <= south; z++) if (!loaded.test(x, z)) return false;
 		return true;

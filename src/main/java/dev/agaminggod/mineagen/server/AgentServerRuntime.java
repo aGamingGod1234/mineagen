@@ -20,6 +20,8 @@ import dev.agaminggod.mineagen.server.goal.GoalSubmission;
 import dev.agaminggod.mineagen.server.perception.ServerObservationCollector;
 import dev.agaminggod.mineagen.server.pov.PovSessionRuntime;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime;
+import dev.agaminggod.mineagen.world.LoadedKinds;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.Map;
 import java.util.HashMap;
 import java.util.List;
@@ -128,8 +130,10 @@ public final class AgentServerRuntime {
 		ServerLifecycleEvents.SERVER_STARTED.register(AgentServerRuntime::start);
 		ServerChunkEvents.CHUNK_LOAD.register((level, chunk, newChunk) ->
 				((WorldMutationRevisionAccess) level).mineagen$recordWorldMutation(chunk.getPos().getWorldPosition()));
-		ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) ->
-				((WorldMutationRevisionAccess) level).mineagen$recordWorldMutation(chunk.getPos().getWorldPosition()));
+		ServerChunkEvents.CHUNK_UNLOAD.register((level, chunk) -> {
+			((WorldMutationRevisionAccess) level).mineagen$recordWorldMutation(chunk.getPos().getWorldPosition());
+			ReadyChunks.demoted(level, chunk.getPos().pack());
+		});
 		ServerTickEvents.START_SERVER_TICK.register(AgentServerRuntime::startTick);
 		ServerTickEvents.END_SERVER_TICK.register(AgentServerRuntime::endTick);
 		dev.agaminggod.mineagen.server.perception.EyeFlightObservation.register();
@@ -174,6 +178,7 @@ public final class AgentServerRuntime {
 		});
 		ServerLivingEntityEvents.AFTER_DEATH.register(AgentServerRuntime::recordAttributedKill);
 		PovSessionRuntime.registerEvents();
+		LoadedKinds.register();
 		net.fabricmc.fabric.api.event.lifecycle.v1.ServerEntityEvents.ENTITY_UNLOAD.register((entity, level) -> {
 			if (!(entity instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon)) return;
 			var reason = dragon.getRemovalReason();
