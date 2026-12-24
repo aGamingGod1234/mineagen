@@ -30,7 +30,9 @@ final class EdgeLean implements ServerController {
 	/** Clear of the ladder's rim, and never farther out than this while its feet are still on something. */
 	private static final double RIM_OUT = 0.08D, RIM_FAR = 0.5D;
 	private static final double BACK = 0.1D, MIDDLE = 0.17D;
-	private static final int MOVE_TICKS = 60, AIM_TICKS = 60, RIM = 3;
+	private static final int MOVE_TICKS = 60, AIM_TICKS = 60, RIM = 3, OVER = 4;
+	/** Fallen this far it is over the edge and not on the lower half of a stair. */
+	private static final double FALLEN = 1.5D;
 
 	private final BlockPos spot, at;
 	private final Direction way;
@@ -72,6 +74,13 @@ final class EdgeLean implements ServerController {
 		return lean;
 	}
 
+	/** Over the edge of the block it stands on, to come down in the cells beside it. */
+	static EdgeLean over(BlockPos spot, Direction way) {
+		EdgeLean lean = new EdgeLean(spot, way, 0.0D, spot, "", null, 0.0D, null);
+		lean.stage = OVER;
+		return lean;
+	}
+
 	static boolean offMiddle(ServerPlayer player, BlockPos spot) {
 		return Math.max(Math.abs(player.getX() - spot.getX() - 0.5D), Math.abs(player.getZ() - spot.getZ() - 0.5D)) > MIDDLE;
 	}
@@ -90,6 +99,7 @@ final class EdgeLean implements ServerController {
 	public TickResult tick(ServerPlayer player, long now) {
 		ticks++;
 		if (stage == RIM) return offRim(player, now);
+		if (stage == OVER) return over(player, now);
 		if (player.getY() < spot.getY() - 0.6D) return end(player, TickResult.failed("FELL", "it slipped off the edge at " + spot.toShortString(), 0.0D));
 		return switch (stage) {
 			case 0 -> {
@@ -119,6 +129,19 @@ final class EdgeLean implements ServerController {
 		double dz = spot.getZ() + 0.5D + way.getStepZ() * RIM_OUT - player.getZ() - ahead * player.getDeltaMovement().z;
 		if (dx * dx + dz * dz < 0.0009D) hold(player, now);
 		else apply(player, new AgentInputStates.MotorTarget(TravelBuilder.yaw(way.getOpposite()), 75.0F, true, false, false, (float) Math.toDegrees(Math.atan2(-dx, dz))), now);
+		return TickResult.running(0.5D);
+	}
+
+	/** Walks out over the edge looking down, then keeps to the middle of the cells it falls through. */
+	private TickResult over(ServerPlayer player, long now) {
+		boolean ground = player.onGround();
+		if (ground && spot.getY() - player.getY() >= FALLEN) return end(player, TickResult.succeeded("DOWN", "stepped off the edge"));
+		if (ticks > 2 * MOVE_TICKS) return end(player, TickResult.failed("BUILD_BLOCKED", "it could not step off the edge", 0.0D));
+		double ahead = ground ? 1.2D : 4.0D;
+		double dx = spot.getX() + 0.5D + way.getStepX() - player.getX() - ahead * player.getDeltaMovement().x;
+		double dz = spot.getZ() + 0.5D + way.getStepZ() - player.getZ() - ahead * player.getDeltaMovement().z;
+		if (dx * dx + dz * dz < 0.0009D) hold(player, now);
+		else apply(player, new AgentInputStates.MotorTarget(TravelBuilder.yaw(way), 75.0F, true, false, false, (float) Math.toDegrees(Math.atan2(-dx, dz))), now);
 		return TickResult.running(0.5D);
 	}
 
@@ -169,7 +192,7 @@ final class EdgeLean implements ServerController {
 			input = AgentInputRuntime.controller(player);
 			lease = input.acquire(AgentInputRuntime.requireAgentId(player), InputOwner.NAVIGATION, 100);
 		}
-		input.apply(lease, new AgentInputState(step.forward(), step.strafe(), step.jump(), stage != RIM, false, false, false,
+		input.apply(lease, new AgentInputState(step.forward(), step.strafe(), step.jump(), stage < RIM, false, false, false,
 				step.state().yaw(), step.state().pitch(), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 	}
 

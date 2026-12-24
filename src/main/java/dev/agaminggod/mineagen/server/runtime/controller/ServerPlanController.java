@@ -48,7 +48,7 @@ public final class ServerPlanController implements ServerController {
 	static final int MAX_START_DISTANCE = 24;
 	private static final int SITE_RADIUS = 10;
 	/** Without a place in sight it walks to look from others: so many, no nearer to each other, no farther from the first. */
-	private static final int MAX_SCOUTS = 6, SCOUT_APART = 7, SCOUT_RADIUS = 28;
+	private static final int MAX_SCOUTS = 6, MAX_SITE_LOOKS = 12, SCOUT_APART = 7, SCOUT_RADIUS = 28;
 	/** Ground this uneven under the plan, on average in blocks a column, is no site to choose unasked. */
 	private static final double MAX_SITE_COST = 1.5D;
 	private static final int WALKABLE_NODES = 2_500, NODES_A_TICK = 80, SIGHT_CHECKS_A_TICK = 24, COLUMNS_A_TICK = 120;
@@ -153,6 +153,8 @@ public final class ServerPlanController implements ServerController {
 	/** Where a way that bends round a wall is walked through, spot by spot: a walk of its own only heads for its end. */
 	private final ArrayDeque<BlockPos> legs = new ArrayDeque<>();
 	private BlockPos lastLeg;
+	/** The way it walks as it last saw it: a walk by itself forgets in seconds the ground behind a door or under a floor. */
+	private Map<BlockPos, BlockState> trail = Map.of();
 	private int pause;
 
 	private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<BlockState> lastSeen = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
@@ -162,7 +164,7 @@ public final class ServerPlanController implements ServerController {
 	private long laidAt;
 	private static final int LOOK_AFTER_TICKS = 4;
 	private int glanced;
-	private int look, surveys, lookedAgainAt = -1;
+	private int look, surveys, siteLooks, jumps, freedAt = -1, lookedAgainAt = -1;
 	private long surveyedAt = Long.MIN_VALUE / 2, tick;
 	private boolean lookOnly, rechecked;
 
@@ -217,7 +219,8 @@ public final class ServerPlanController implements ServerController {
 	private final Set<BlockPos> fromMemory = new HashSet<>(), reopened = new HashSet<>();
 	/** So many blocks of somebody's in the drawing's place are a stray torch or fence; more are a building. */
 	private static final int MAX_FOREIGN = 3;
-	private final Set<BlockPos> cutRound = new HashSet<>();
+	/** Leaves cut for a cell they hide, with the count of blocks laid then: from a wall or roof laid since, they are tried again. */
+	private final Map<BlockPos, Integer> cutRound = new HashMap<>(), cutBare = new HashMap<>();
 	/** Holes under doors and carpets, filled so that they stand. */
 	private final Set<BlockPos> footed = new HashSet<>();
 
@@ -435,7 +438,8 @@ public final class ServerPlanController implements ServerController {
 			noSite = String.format(Locale.ROOT, "No level open ground of %d by %d blocks within %d blocks, looked at from %d spots: from the last, of the places tried %d stood on water, lava or something built, %d were too uneven, %d were not in sight."
 					+ " Travel to open ground, or give at to build here anyway. Nothing was touched", sizeX, sizeZ, SITE_RADIUS, scouted.size(), taken, uneven, unseen);
 			LOGGER.info("[plan] {} finds no place from {}: {} taken, {} uneven, {} unseen", name(player), xyz(feet), taken, uneven, unseen);
-			if (scouted.size() > MAX_SCOUTS) return fail(player, "BUILD_NO_SITE", noSite);
+			// A walk to another spot that never left this one ends too.
+			if (scouted.size() > MAX_SCOUTS || ++siteLooks >= MAX_SITE_LOOKS) return fail(player, "BUILD_NO_SITE", noSite);
 			search = null;
 			phase = Phase.SCOUT;
 			return running();
@@ -776,11 +780,16 @@ public final class ServerPlanController implements ServerController {
 		BlockPos middle = work.kind.look() == null ? work.at : work.at.relative(work.kind.look().getOpposite());
 		for (BlockPos at : BlockPos.betweenClosed(middle.offset(-2, -3, -2), middle.offset(2, 1, 2))) {
 			BlockState state = known(player, at);
-			if (state == null || !state.is(BlockTags.LEAVES) || drawn.contains(at) || state.getValue(net.minecraft.world.level.block.LeavesBlock.PERSISTENT) || !cutRound.add(at.immutable())) continue;
+			if (state == null || !state.is(BlockTags.LEAVES) || drawn.contains(at) || state.getValue(net.minecraft.world.level.block.LeavesBlock.PERSISTENT) || !again(cutRound, at)) continue;
 			Work leaf = new Work(at.immutable(), null);
 			leaf.trim = true;
 			left.add(leaf);
 		}
+	}
+
+	private boolean again(Map<BlockPos, Integer> cut, BlockPos at) {
+		Integer last = cut.put(at.immutable(), placed);
+		return last == null || last != placed;
 	}
 
 	/** Where the ground drops away under a door, a carpet or a post and nothing is drawn there, a block of its own goes in; under a post it comes away again. */
@@ -1199,7 +1208,7 @@ public final class ServerPlanController implements ServerController {
 	}
 
 	private static final String DONE = "done";
-	private static final int MAX_LOOKS_A_CELL = 4, MAX_LOOKS = 8, WAYS_BACK_CHECKED = 4;
+	private static final int MAX_LOOKS_A_CELL = 4, MAX_LOOKS = 8, WAYS_BACK_CHECKED = 4, WAYS_BACK_A_TICK = 2, MAX_JUMPS = 8;
 	private static final double LOOK_RANGE = 14.0D;
 	/** Props waiting at once: more of them without one that found a spot means it is the spot that lacks. */
 	private static final int MAX_PROPS = 4;
@@ -1259,7 +1268,7 @@ public final class ServerPlanController implements ServerController {
 		final ArrayDeque<Node> open = new ArrayDeque<>();
 		final Set<BlockPos> seen = new HashSet<>();
 		final List<Node> spots = new ArrayList<>();
-		final Map<BlockPos, Boolean> holds = new HashMap<>();
+		final Map<BlockPos, Boolean> holds = new HashMap<>(), leads = new HashMap<>();
 		List<Work> active = List.of();
 		BlockPos best;
 		double bestScore;
@@ -1312,7 +1321,7 @@ public final class ServerPlanController implements ServerController {
 			phase = Phase.WORK;
 			return running();
 		}
-		if (barren >= MAX_BARREN_WALKS && pillarFoot == null) return giveUpNearest(player);
+		if (barren >= MAX_BARREN_WALKS && pillarFoot == null) return freeWay(player, s, now) ? running() : giveUpNearest(player);
 		if (!s.pillars) {
 			for (int i = 0; i < NODES_A_TICK && s.next < s.spots.size() && System.nanoTime() < until; i++) {
 				Node node = s.spots.get(s.next++);
@@ -1380,6 +1389,7 @@ public final class ServerPlanController implements ServerController {
 		}
 		// With no spot ruled out there is none for any of them.
 		if (s.allOpen) {
+			if (freeWay(player, s, now)) return running();
 			for (Work work : List.copyOf(s.active)) { if (work.why.isEmpty()) work.why = noSpot(player, work); drop(work); }
 			triedSpots.clear();
 			search = null;
@@ -1396,13 +1406,22 @@ public final class ServerPlanController implements ServerController {
 	/** The ground round a cell without a spot was never seen, behind the house or below the bank: it walks to the edge of what it knows nearest there and looks round. */
 	private boolean goAndLook(ServerPlayer player, Search s, long now) {
 		if (pillarFoot != null) return false;
+		int asked = 0;
 		for (Work work : s.active) {
 			if (work.kind == null || lookedFrom.size() >= MAX_LOOKS || wentToLook.getOrDefault(work.at, 0) >= MAX_LOOKS_A_CELL || !groundUnseen(player, work.at)) continue;
 			List<BlockPos> edges = new ArrayList<>();
 			for (Node node : s.spots) if (node.at().distSqr(work.at) < LOOK_RANGE * LOOK_RANGE && !lookedFrom.contains(node.at()) && !hangs(player, node.at()) && edgeOfSeen(player, node.at())) edges.add(node.at());
 			edges.sort(Comparator.comparingDouble(at -> at.distSqr(work.at)));
 			BlockPos best = null;
-			for (BlockPos at : edges.subList(0, Math.min(WAYS_BACK_CHECKED, edges.size()))) if (leadsTo(player, at, player.blockPosition())) { best = at; break; }
+			for (BlockPos at : edges.subList(0, Math.min(WAYS_BACK_CHECKED, edges.size()))) {
+				Boolean back = s.leads.get(at);
+				if (back == null) {
+					// The rest is asked the next tick.
+					if (asked++ >= WAYS_BACK_A_TICK) return true;
+					s.leads.put(at, back = leadsTo(player, at, player.blockPosition()));
+				}
+				if (back) { best = at; break; }
+			}
 			if (best == null) continue;
 			wentToLook.merge(work.at, 1, Integer::sum);
 			lookedFrom.add(best);
@@ -1413,6 +1432,64 @@ public final class ServerPlanController implements ServerController {
 			if (best.equals(player.blockPosition())) { search = null; return true; }
 			walkTo(player, best, now);
 			barren--;
+			return true;
+		}
+		return false;
+	}
+
+	/**
+	 * Before it gives cells up, what shuts it off from them goes: its own pillars, which may stand in a doorway or where the
+	 * block goes, and a roof or deck it has no way down from, which it leaves by a short fall.
+	 */
+	private boolean freeWay(ServerPlayer player, Search s, long now) {
+		if (pillarFoot != null) return false;
+		if (towers.isEmpty()) return jumpDown(player, s, now);
+		// Once for the blocks that stand now: up and down again without one more laid, it gives up as before.
+		if (freedAt == placed) return false;
+		freedAt = placed;
+		trace(player, "takes its " + towers.size() + " pillars away before it gives up");
+		List.copyOf(towers).forEach(this::takeAway);
+		towers.clear();
+		otherWays();
+		return true;
+	}
+
+	private void otherWays() {
+		triedSpots.clear();
+		unreachable.clear();
+		barren = 0;
+		search = null;
+		phase = Phase.WORK;
+		newSpot();
+	}
+
+	/** Off the edge of a roof or deck with no way down, where the fall is one it stands and ground with a way on lies below. */
+	private boolean jumpDown(ServerPlayer player, Search s, long now) {
+		if (jumps >= MAX_JUMPS || player.getHealth() - ThreatPerception.BUILD_SMALL_FALL < ThreatPerception.BUILD_FALL_HEALTH || !wayOut(player, player.blockPosition(), null).isEmpty()) return false;
+		record Edge(BlockPos spot, Direction way, BlockPos land, double cost) { }
+		int free = dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_DROP_BLOCKS;
+		List<Edge> edges = new ArrayList<>();
+		for (Node node : s.spots) {
+			if (unreachable.contains(node.at())) continue;
+			for (Direction way : Direction.Plane.HORIZONTAL) {
+				BlockPos out = node.at().relative(way);
+				if (!open(player, out) || !open(player, out.above())) continue;
+				for (int down = 1; down <= free + (int) ThreatPerception.BUILD_SMALL_FALL; down++) {
+					BlockPos land = out.below(down);
+					if (standable(player, land)) { if (down > free) edges.add(new Edge(node.at(), way, land, 4.0D * down + node.walked())); break; }
+					if (!open(player, land)) break;
+				}
+			}
+		}
+		edges.sort(Comparator.comparingDouble(Edge::cost));
+		for (Edge edge : edges.subList(0, Math.min(WAYS_BACK_CHECKED, edges.size()))) {
+			if (wayOut(player, edge.land(), null).isEmpty()) continue;
+			jumps++;
+			if (!edge.spot().equals(player.blockPosition())) { walkTo(player, edge.spot(), now); return true; }
+			trace(player, "steps off " + edge.way().getSerializedName() + " down to " + xyz(edge.land()));
+			otherWays();
+			childFor = null;
+			child = EdgeLean.over(edge.spot(), edge.way());
 			return true;
 		}
 		return false;
@@ -1584,7 +1661,7 @@ public final class ServerPlanController implements ServerController {
 			if (work.kind == null || digs(player, work)) continue;
 			for (BlockPos at : BlockPos.betweenClosed(work.at.offset(-3, -2, -3), work.at.offset(3, 2, 3))) {
 				BlockState state = lastSeen.get(at.asLong());
-				if (state == null || !state.is(BlockTags.LEAVES) || drawn.contains(at) || !uncovered.add(at.immutable())) continue;
+				if (state == null || !state.is(BlockTags.LEAVES) || drawn.contains(at) || !again(cutBare, at)) continue;
 				Work trim = new Work(at.immutable(), null);
 				trim.trim = true;
 				left.add(trim);
@@ -1671,8 +1748,10 @@ public final class ServerPlanController implements ServerController {
 
 	private TickResult walkTo(ServerPlayer player, BlockPos spot, long now) {
 		legs.clear();
+		trail = Map.of();
 		if (search != null) for (Node node : search.spots) {
 			if (!node.at().equals(spot)) continue;
+			trail = trail(node);
 			boolean straight = node.walked() <= 3.0D + 1.5D * Math.sqrt(spot.distSqr(player.blockPosition()));
 			int n = 0;
 			// Walking forgets in seconds what it does not see, a builder knows the wall it laid: up there it goes step by step, each one in sight from the last.
@@ -1695,10 +1774,26 @@ public final class ServerPlanController implements ServerController {
 		return running();
 	}
 
+	/** What it last saw of the cells along this way, the drops in it and one to each side. */
+	private Map<BlockPos, BlockState> trail(Node end) {
+		Map<BlockPos, BlockState> out = new HashMap<>();
+		for (Node node = end; node != null; node = node.from()) {
+			int from = node.from() == null ? node.at().getY() : node.from().at().getY(), low = Math.min(from, node.at().getY()) - 1, high = Math.max(from, node.at().getY()) + 2;
+			for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++) for (int y = low; y <= high; y++) {
+				BlockPos at = new BlockPos(node.at().getX() + x, y, node.at().getZ() + z);
+				BlockState state = note == null ? null : note.laidUnseen.get(at.asLong());
+				if (state == null) state = lastSeen.get(at.asLong());
+				if (state == null && note != null) state = note.saw.get(at.asLong());
+				if (state != null) out.put(at, state);
+			}
+		}
+		return out;
+	}
+
 	private void nextLeg(long now) {
 		BlockPos to = legs.isEmpty() ? walkTo : legs.poll();
 		lastLeg = to;
-		walk = new ServerNavigationController(Vec3.atBottomCenterOf(to), to == walkTo ? 0.35D : 0.6D, false, now, 20_000L);
+		walk = new ServerNavigationController(Vec3.atBottomCenterOf(to), to == walkTo ? 0.35D : 0.6D, false, now, 20_000L).withWalkedGround(trail);
 	}
 
 	private TickResult climb(ServerPlayer player, Search s, long now) {
