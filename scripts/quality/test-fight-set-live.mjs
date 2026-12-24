@@ -23,8 +23,9 @@
 //                              as most real fight deaths came under a travel or a walk.
 //                       flee   the model's other answer: flee_from the nearest of the mobs (14 blocks, 8 s), again and again.
 //                       escape the model asks to be brought to safety: escape, then THINK_S (default 6) seconds of thought, and again.
-//                              Each answer is kept with whether the nearest mob then had a clear line to the body (line). After the
-//                              fight or the window it orders a 15-block walk back (row.exit): a body that cannot leave its box fails there.
+//                              Each answer is kept with whether any of the mobs then had a clear line to the body (line). After the
+//                              fight or the window it orders a 15-block walk back (row.exit): a body that cannot leave its box fails there. It carries a pickaxe
+//                              besides the kit, as a body in the Nether does. The walk has room on open and bridge only.
 // Every fight arms the default reflexes as the coordinator arms them (ReflexBook), with night set so drowned and the rest
 // hunt the body, natural spawning off, the mob persistent and, for the neutral ones (piglin, zombified piglin), angered
 // at the body by a 0.5 hit from it. A fight ends when the mob is dead, the body is dead, or WINDOW_S game seconds pass.
@@ -116,16 +117,25 @@ const alive = async () => {
 const spot = async what => /\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/.exec(String(await s.command(what).catch(() => '')))?.slice(1).map(Number) ?? null;
 // Eye heights of the mobs an escape is staged with, and of the body.
 const EYES = { magma_cube: 0.65, big_magma_cube: 1.3, blaze: 1.53, ghast: 2.6, zombie: 1.74, skeleton: 1.74 };
-// Whether nothing solid stands between the nearest mob's eyes and the body's, read from the blocks themselves and not from
-// the mod: true, false, or null when one of the two is gone.
+// Whether any mob of the fight can come or shoot: nothing solid between its eyes and the body's, and near enough (16 blocks,
+// blazes and ghasts 40). Read from the blocks themselves and not from the mod: true, false, or null when it cannot be read.
 async function clearLine(mob) {
-	const from = await spot(`execute at Probe run data get entity @e[type=minecraft:${typeOf(mob)},limit=1,sort=nearest] Pos`), to = await spot('data get entity Probe Pos');
-	if (!from || !to) return null;
-	from[1] += EYES[mob] ?? 1.5; to[1] += 1.62;
-	const steps = Math.ceil(Math.hypot(...from.map((v, i) => to[i] - v)) * 4), cells = new Set();
-	for (let i = 1; i < steps; i++) cells.add(from.map((v, k) => Math.floor(v + (to[k] - v) * i / steps)).join(' '));
-	for (const cell of cells) if (!/passed/i.test(String(await s.command(`execute if block ${cell} #minecraft:replaceable`)))) return false;
-	return true;
+	const to = await spot('data get entity Probe Pos'), reply = String(await s.command('execute as @e[tag=fightset] run data get entity @s Pos').catch(() => ''));
+	if (!to) return null;
+	const mobs = [...reply.matchAll(/\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/g)].map(m => m.slice(1).map(Number));
+	if (!mobs.length) return (await alive()) === 0 ? false : null;
+	to[1] += 1.62;
+	const open = new Map(), reach = ['blaze', 'ghast', 'skeleton'].includes(mob) ? 40 : 16;
+	const clear = async cell => { if (!open.has(cell)) open.set(cell, /passed/i.test(String(await s.command(`execute if block ${cell} #minecraft:replaceable`)))); return open.get(cell); };
+	for (const from of mobs) {
+		from[1] += EYES[mob] ?? 1.5;
+		const far = Math.hypot(...from.map((v, i) => to[i] - v)), steps = Math.ceil(far * 4);
+		if (far > reach) continue;
+		let line = true;
+		for (let i = 1; line && i < steps; i++) line = await clear(from.map((v, k) => Math.floor(v + (to[k] - v) * i / steps)).join(' '));
+		if (line) return true;
+	}
+	return false;
 }
 const WALK_BACK = 15;
 const feetY = async () => number(await s.command('data get entity Probe Pos[1]'));
@@ -265,6 +275,7 @@ try {
 			await build(place);
 			if (await s.command('execute if entity Probe[gamemode=spectator]').then(t => /passed/.test(t)).catch(() => false)) await s.command('gamemode survival Probe');
 			await kit(kitName);
+			if (standIn === 'escape') await s.command('item replace entity Probe hotbar.3 with minecraft:iron_pickaxe');
 			if (place === 'bridge') {
 				// Walked in along the bridge from behind, looking ahead, as a real body arrives at a fight.
 				await s.command(`tp Probe ${X0 - WALK_IN_FROM + 0.5} ${FEET} ${Z0 + 0.5} -90 0`);

@@ -30,6 +30,7 @@ public final class EscapeWallsVerification {
 		Function<BlockPos, Seen> deck = at -> at.getY() == 63 && Math.abs(at.getZ()) <= 1 ? Seen.SOLID : Seen.OPEN;
 		check(EscapeWalls.blocks(spot, deck) == 10 && EscapeWalls.blocks(spot.south(), deck) == -1, "the middle of a narrow bridge, never its edge");
 		check(EscapeWalls.blocks(spot, at -> at.getY() < (at.getX() == 1 ? 62 : 64) ? Seen.SOLID : Seen.OPEN) == 12, "a drop of two is footed up");
+		check(EscapeWalls.blocks(spot, at -> at.getY() < 64 ? at.getX() == 1 ? Seen.UNKNOWN : Seen.SOLID : Seen.OPEN) == -1, "ground nobody looked at is not built on");
 		check(EscapeWalls.acting(ordinary) == ordinary && EscapeWalls.acting(new EscapeWalls(ordinary, null, 0L, false, true)) == ordinary, "the fire rule looks at the escape itself");
 		return assertions;
 	}
