@@ -2507,7 +2507,8 @@ export class NativeToolRuntime {
 
 	/** portal.bagReady: build nether_portal with no lava at hand searches for it first, as one job (portal-bag.mjs). */
 	#portalErrand(tool, record) {
-		return portalErrand(tool, this.#observations.get(record.agentId)?.observation);
+		const observation = this.#observations.get(record.agentId)?.observation, dimension = observation?.world?.dimension ?? null;
+		return portalErrand(tool, observation, process.env, (this.#missedPlaces.get(record.agentId) ?? []).filter(row => row.dimension === dimension));
 	}
 
 	/**
@@ -2523,7 +2524,7 @@ export class NativeToolRuntime {
 		try {
 			return await runErrand(tool, { find: () => searchFor(target, body, { timeoutMs, within }),
 				act: (type, args) => { blockingRun.searching = false; return body.act(type, args); }, observe: body.observe,
-				interrupted: () => blockingRun.interruptedBy !== null, missPlace: body.missPlace, extendLease: ms => request.extendLease?.(ms) });
+				interrupted: () => blockingRun.interruptedBy !== null, missPlace: body.missPlace, missed: body.missedPlaces, extendLease: ms => request.extendLease?.(ms) });
 		}
 		finally { blockingRun.searching = false; }
 	}

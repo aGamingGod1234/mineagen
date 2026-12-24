@@ -100,12 +100,15 @@ test('build nether_portal with no pool in view and in reach looks for lava first
 	assert.deepEqual(errand, { kind: 'find', arguments: { block: 'minecraft:lava', within: 512, timeoutMs: 420000 }, thenBuild: { structure: 'nether_portal', timeoutMs: 200000 } });
 	assert.equal(portalErrand(build({ timeoutMs: 900000 }), sample(), ON).thenBuild.timeoutMs, 300000);
 	const with_ = blocks => portalErrand(build(), sample(READY, { blocks }), ON);
-	assert.equal(with_(pool(10, 60)), null);
+	// At a pool in view it only builds, unless that pool was left out before.
+	assert.equal(with_(pool(10, 60)).atPool, true);
+	assert.equal(portalErrand(build(), sample(READY, { blocks: pool(10, 60) }), ON, [{ x: 8, y: 60, z: 2, why: 'unreachable' }]).atPool, undefined);
+	assert.equal(portalErrand(build(), sample(READY, { blocks: pool(10, 60) }), ON, [{ x: 60, y: 60, z: 2, why: 'unreachable' }]).atPool, true);
 	// What the build itself cannot start from: too far, too deep, a spill, one source, a pocket, or only remembered.
 	for (const blocks of [pool(100, 60), pool(10, 40), pool(10, 60).map(b => ({ ...b, state: { level: '3' } })), pool(10, 60).slice(0, 1), pool(10, 60).map(b => ({ ...b, small: true })), pool(10, 60).map(b => ({ ...b, remembered: true }))])
-		assert.notEqual(with_(blocks), null);
+		assert.equal(with_(blocks).atPool, undefined);
 	// A landmark does not say whether its lava flows.
-	assert.notEqual(portalErrand(build(), { ...sample(), landmarks: [{ blockId: 'minecraft:lava', x: 30, y: 62, z: 0 }] }, ON), null);
+	assert.equal(portalErrand(build(), { ...sample(), landmarks: [{ blockId: 'minecraft:lava', x: 30, y: 62, z: 0 }] }, ON).atPool, undefined);
 });
 
 test('any other build order is left as it was given', () => {
@@ -119,9 +122,9 @@ test('any other build order is left as it was given', () => {
 
 test('the errand walks to lava seen far off, builds there, and hands back a miss, a failed walk or a danger', async () => {
 	const tool = portalErrand(build(), sample(), ON);
-	const run = async ({ found, walk = { state: 'SUCCEEDED' }, reaches = true, dangerAfter = Infinity, blocks = [], built = 'PORTAL_LIT' }) => {
+	const run = async ({ found, atPool, walk = { state: 'SUCCEEDED' }, reaches = true, dangerAfter = Infinity, blocks = [], built = 'PORTAL_LIT' }) => {
 		const calls = [], missed = []; let at = { x: 0, y: 64, z: 0 };
-		const result = await runErrand(tool, { find: async () => { calls.push('find'); return found; }, observe: async () => ({ position: at, blocks }), missPlace: (place, why) => missed.push([place.x, why]), interrupted: () => calls.length >= dangerAfter,
+		const result = await runErrand({ ...tool, ...(atPool ? { atPool } : {}) }, { find: async () => { calls.push('find'); return found; }, observe: async () => ({ position: at, blocks }), missPlace: (place, why) => missed.push([place.x, why]), interrupted: () => calls.length >= dangerAfter,
 			act: async (type, args) => { calls.push(type); if (type === 'travel_to') { if (reaches) at = { x: args.x - 4, y: args.y, z: args.z }; return walk; } return { state: built === 'PORTAL_LIT' ? 'SUCCEEDED' : 'FAILED', reasonCode: built, message: built }; } });
 		return { result, calls, missed };
 	};
@@ -131,7 +134,11 @@ test('the errand walks to lava seen far off, builds there, and hands back a miss
 	// Lava in reach that shows no pool from here is walked to; if there is no site beside it either, the next search leaves it out.
 	r = await run({ found: seen(20, 60), built: 'BUILD_NO_SITE' });
 	assert.deepEqual(r.calls, ['find', 'travel_to', 'build']); assert.deepEqual(r.missed, [[20, 'unreachable']]);
-	r = await run({ found: seen(20, 60), blocks: pool(20, 60), built: 'BUILD_NO_SITE' }); assert.deepEqual(r.missed, []);
+	// A pool with no site beside it is left out too, whether the search found it or it was in view from the start.
+	r = await run({ found: seen(20, 60), blocks: pool(20, 60), built: 'BUILD_NO_SITE' }); assert.deepEqual(r.missed.map(row => row[0]), [20, 21, 22, 23]);
+	r = await run({ atPool: true, blocks: pool(20, 60), built: 'BUILD_NO_SITE' });
+	assert.deepEqual(r.calls, ['build']); assert.deepEqual(r.missed.map(row => row[0]), [20, 21, 22, 23]); assert.match(r.result.message, /looks for other lava/);
+	r = await run({ atPool: true, blocks: pool(20, 60) }); assert.equal(r.result.reasonCode, 'PORTAL_LIT'); assert.deepEqual(r.missed, []);
 	// Lava in reach still gets its build when the walk stops; a mob or the clock says nothing about the lava.
 	for (const [reasonCode, missed] of [['TIMED_OUT', []], ['HOSTILE_NEAR', []], ['NO_ROUTE', [[20, 'unreachable']]]]) {
 		r = await run({ found: seen(20, 60), walk: { state: 'FAILED', reasonCode }, reaches: false, built: 'BUILD_NO_SITE' });
