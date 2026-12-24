@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -30,6 +31,7 @@ public final class VeinPlanVerification {
 		verifyTree();
 		verifyTallTree();
 		verifyVein();
+		verifyLookAfterRetreat();
 		return assertions;
 	}
 
@@ -110,6 +112,29 @@ public final class VeinPlanVerification {
 		check(VeinPlan.outOfReach(seven, RANGE, VeinPlan.eyeAt(stance), column).isEmpty(), "a 7-log trunk is felled whole");
 		List<BlockPos> floating = VeinPlan.outOfReach(eight, RANGE, VeinPlan.eyeAt(stance), column);
 		check(floating.equals(List.of(base.above(7))), "an 8-log trunk is refused: its seen top log would float: " + floating);
+	}
+
+	private static void verifyLookAfterRetreat() {
+		Vec3 eye = new Vec3(0.5D, 65.62D, 0.5D);
+		for (BlockPos cell : List.of(new BlockPos(0, 64, -4), new BlockPos(-3, 65, 2),
+				new BlockPos(3, 64, 2), new BlockPos(0, 68, 0))) {
+			float yaw = 0, pitch = 10;
+			for (int tick = 0; tick < ServerVeinController.LOOK_TICKS; tick++) {
+				var step = ServerVeinController.turnToTarget(eye, cell, RANGE, yaw, pitch, 2, tick);
+				check(step != null && step.selectedSlot() == 2 && !step.attack() && !step.use() && step.forward() == 0
+						&& step.strafe() == 0 && !step.jump() && !step.sprint(), "a look cannot swing, walk or swap tools");
+				check(Math.abs(AgentInputStates.shortestAngleDelta(yaw, step.yaw())) <= AgentInputStates.MAX_TURN_STEP_DEGREES
+						&& Math.abs(step.pitch() - pitch) <= AgentInputStates.MAX_TURN_STEP_DEGREES, "a look respects turn speed");
+				yaw = step.yaw();
+				pitch = step.pitch();
+			}
+			check(Vec3.directionFromRotation(pitch, yaw).dot(Vec3.atCenterOf(cell).subtract(eye).normalize()) > 0.999D,
+					"faces the named block within one turn");
+			check(ServerVeinController.turnToTarget(eye, cell, RANGE, yaw, pitch, 2, ServerVeinController.LOOK_TICKS) == null,
+					"an occluded target cannot keep turning the player");
+		}
+		check(ServerVeinController.turnToTarget(eye, new BlockPos(0, 64, 6), RANGE, 0, 0, 0, 0) == null,
+				"an unseen block outside reach cannot move the player");
 	}
 
 	private static void verifyVein() {
