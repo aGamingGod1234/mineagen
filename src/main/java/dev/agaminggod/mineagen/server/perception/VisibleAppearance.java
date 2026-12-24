@@ -12,6 +12,8 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.AreaEffectCloud;
 import net.minecraft.world.entity.Crackiness;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.golem.IronGolem;
 import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.core.particles.ParticleTypes;
@@ -99,7 +101,16 @@ final class VisibleAppearance {
 			if (beam != null && viewer.getEyePosition().distanceToSqr(Vec3.atCenterOf(beam)) <= 128.0D * 128.0D
 					&& visibility.seesCell(beam)) look.addProperty("beamTarget", beam.getX() + "," + beam.getY() + "," + beam.getZ());
 		}
+		if (entity instanceof Mob mob && !(entity instanceof Monster) && dev.agaminggod.mineagen.server.Switches.get("work.animals")) animal(mob, look);
 		return look.size() == 0 ? null : look;
+	}
+
+	/** What tells a player whose an animal is: a collar or a sitting pose, a saddle, a lead. */
+	private static void animal(Mob mob, JsonObject look) {
+		if (mob instanceof TamableAnimal pet && pet.isTame()) look.addProperty("tame", true);
+		if (mob instanceof TamableAnimal pet && pet.isInSittingPose()) look.addProperty("sitting", true);
+		if (mob.isSaddled()) look.addProperty("saddled", true);
+		if (mob.isLeashed()) look.addProperty("leashed", true);
 	}
 
 	static JsonObject block(Level level, BlockPos position, BlockState state) {

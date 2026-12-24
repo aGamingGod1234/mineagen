@@ -651,6 +651,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'do_step farm gets one job more, pick: gathers a number of sugar cane, bamboo, melons, pumpkins or sweet berries near, leaving roots and bushes to grow again, and farm crops takes sugar_cane: cuts what is tall and plants along water. Needs work.farm. Off, no tool names it and the body refuses it.',
 		readers: ['native-minecraft-tools.mjs FARM_PICK (once at start)', 'schema.mjs FARM_JOBS (once at start)', 'FarmJobs.java start (per order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'At least 40 picking and cane planting requests at unseen places finish more often with it on than with single clicks (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
+	entry({ name: 'work.animals', env: 'MINEAGEN_WORK_ANIMALS', property: 'mineagen.work.animals', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'do_step animal: one order tames a wolf, cat, parrot or horse, brings animals to a place on leads or after their food, saddles and rides a horse, donkey, mule or camel to a place, or tells the bot\'s own pets to stay or follow. An animal with a name, a lead, a saddle or a fence round it is left alone until its owner agreed. Also shows tame, saddled, leashed and sitting on animals in view. Off, no tool names it, the body refuses it and views stay as they were.',
+		readers: ['native-minecraft-tools.mjs ANIMALS_ON (once at start)', 'ServerActionExecutor.java animalController (per order)', 'VisibleAppearance.java animal (per view)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'At least 40 requests for a tame, led or ridden animal at unseen places finish more often with it on than with single clicks (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

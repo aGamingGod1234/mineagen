@@ -29,6 +29,7 @@ public enum ActionType {
 	CAST_OBSIDIAN("cast_obsidian"),
 	BARTER_UNTIL("barter_until"),
 	FARM("farm"),
+	ANIMAL("animal"),
 	REST("rest"),
 	ESCAPE("escape"),
 	BUILD("build"),

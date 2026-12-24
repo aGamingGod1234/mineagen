@@ -194,6 +194,15 @@ export function validateAction(value) {
 			if (action.radius !== undefined) requireIntRange(action.radius, 'action.radius', 4, 16);
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
+		case 'animal':
+			requireOneOf(action.job, 'action.job', ['tame', 'lead', 'ride', 'stay', 'follow']);
+			if (action.what !== undefined) requireText(action.what, 'action.what', 64);
+			if (action.count !== undefined) requireIntRange(action.count, 'action.count', 1, 16);
+			if (action.x !== undefined || action.y !== undefined || action.z !== undefined) requireCoordinates(action, true, 'action');
+			if (action.radius !== undefined) requireIntRange(action.radius, 'action.radius', 4, 32);
+			if (action.allowed !== undefined) requireBoolean(action.allowed, 'action.allowed');
+			requireDuration(action.timeoutMs, 'action.timeoutMs');
+			break;
 		case 'attack':
 			requireTargetId(action.targetId, 'action.targetId');
 			requireDuration(action.timeoutMs, 'action.timeoutMs');

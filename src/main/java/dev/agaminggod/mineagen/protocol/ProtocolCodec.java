@@ -171,6 +171,15 @@ public final class ProtocolCodec {
 				if (present(arguments, "radius")) requireIntegralRange(arguments, "radius", 4, 16);
 				requireDuration(arguments, FIELD_TIMEOUT_MS);
 			}
+			case ANIMAL -> {
+				requireOneOf(arguments, "job", List.of("tame", "lead", "ride", "stay", "follow"));
+				if (present(arguments, "what")) requireBoundedText(arguments, "what", 64, false);
+				if (present(arguments, FIELD_COUNT)) requireIntegralRange(arguments, FIELD_COUNT, 1, 16);
+				if (present(arguments, FIELD_X) || present(arguments, FIELD_Y) || present(arguments, FIELD_Z)) validateCoordinates(arguments, true);
+				if (present(arguments, "radius")) requireIntegralRange(arguments, "radius", 4, 32);
+				if (present(arguments, "allowed")) requireBoolean(arguments, "allowed");
+				requireDuration(arguments, FIELD_TIMEOUT_MS);
+			}
 			case TRAVEL_TO -> validateTravelTo(arguments);
 			case FIGHT_TARGET -> validateFightTarget(arguments);
 			case FIGHT_UNTIL -> validateFightUntil(arguments);
@@ -940,6 +949,7 @@ public final class ProtocolCodec {
 		fields.put(ActionType.CAST_OBSIDIAN, List.of(FIELD_X, FIELD_Y, FIELD_Z, "axis", "frame", "resume", FIELD_COUNT, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.BARTER_UNTIL, List.of(FIELD_ITEM_ID, FIELD_COUNT, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.FARM, List.of("job", "what", FIELD_COUNT, FIELD_X, FIELD_Y, FIELD_Z, "radius", FIELD_TIMEOUT_MS));
+		fields.put(ActionType.ANIMAL, List.of("job", "what", FIELD_COUNT, FIELD_X, FIELD_Y, FIELD_Z, "radius", "allowed", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.REST, List.of(FIELD_TIMEOUT_MS));
 		fields.put(ActionType.ESCAPE, List.of(FIELD_TIMEOUT_MS));
 		fields.put(ActionType.BUILD, List.of("structure", FIELD_X, FIELD_Y, FIELD_Z, FIELD_ITEM_ID, "size", FIELD_TIMEOUT_MS));
