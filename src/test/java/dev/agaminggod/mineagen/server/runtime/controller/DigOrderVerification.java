@@ -41,18 +41,7 @@ import net.minecraft.world.phys.Vec3;
  * On {@link EndermanHuntTickVerification}'s level and body.
  */
 public final class DigOrderVerification {
-	private static final java.lang.reflect.Method LAVA_BEHIND;
 	private static int assertions;
-
-	static {
-		try {
-			// The game's own rule for lava beside a block, as an order gets it.
-			LAVA_BEHIND = dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.class.getDeclaredMethod("lavaBehind", ServerPlayer.class, BlockPos.class);
-			LAVA_BEHIND.setAccessible(true);
-		} catch (NoSuchMethodException missing) {
-			throw new ExceptionInInitializerError(missing);
-		}
-	}
 
 	private DigOrderVerification() {
 	}
@@ -416,11 +405,16 @@ public final class DigOrderVerification {
 
 		@Override
 		public String lavaBehind(ServerPlayer body, BlockPos cell) {
-			try {
-				return (String) LAVA_BEHIND.invoke(null, body, cell);
-			} catch (ReflectiveOperationException failure) {
-				throw new AssertionError(failure);
+			// Seen lava only: the simulated world makes no sounds to hear it by.
+			SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(body);
+			for (Direction side : Direction.values()) {
+				BlockPos next = cell.relative(side);
+				if (seen.eyeSeesNow(next.getX(), next.getY(), next.getZ())
+						&& seen.known(next.getX(), next.getY(), next.getZ()).getFluidState().is(net.minecraft.tags.FluidTags.LAVA)) {
+					return "seen beside this block at " + next.toShortString();
+				}
 			}
+			return null;
 		}
 
 		@Override
