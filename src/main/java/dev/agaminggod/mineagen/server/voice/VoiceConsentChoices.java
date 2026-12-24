@@ -50,6 +50,11 @@ public final class VoiceConsentChoices extends SavedData {
 		server.overworld().getDataStorage().scheduleSave();
 	}
 
+	/** Back to never asked. */
+	public void forget(UUID playerId) {
+		if (choices.remove(playerId) != null) setDirty();
+	}
+
 	void set(UUID playerId, boolean on, SpeechReceiver receiver) {
 		Objects.requireNonNull(playerId, "playerId must not be null");
 		String answer = on ? receiver.name() : OFF;

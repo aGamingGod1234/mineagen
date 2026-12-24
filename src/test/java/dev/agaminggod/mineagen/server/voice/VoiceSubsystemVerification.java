@@ -36,8 +36,9 @@ public final class VoiceSubsystemVerification {
 		VoiceConsentRegistry.apply(null, player, choices.of(player, SpeechReceiver.DEEPGRAM_OR_LOCAL));
 		check(!VoiceConsentRegistry.granted(null, player), "a yes to one receiver does not count for another");
 		check(VoiceConsentRegistry.takeUntold(null, id -> true).equals(List.of(player)), "the player is told that it is off again");
+		choices.forget(player);
 		VoiceConsentRegistry.apply(null, player, choices.of(player, SpeechReceiver.OPENAI));
-		check(VoiceConsentRegistry.granted(null, player), "the yes counts again once its receiver is back");
+		check(!VoiceConsentRegistry.granted(null, player), "once told, it stays off, also when the first receiver is back");
 		VoiceConsentRegistry.playerDisconnected(null, player);
 		check(!VoiceConsentRegistry.granted(null, player), "speech still on its way is dropped once the player leaves");
 

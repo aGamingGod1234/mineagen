@@ -463,7 +463,8 @@ public final class AgentServerRuntime {
 		AgentChatReporter.tick(manager);
 		manager.maintainChunkTickets();
 		VoiceSubsystemRuntime.tick(server);
-		if (server.getTickCount() % 20 == 0) maintainMicrophones(server);
+		followSpeechReceiver(server);
+		if (server.getTickCount() % 20 == 0) tellMicrophoneIsOff(server);
 		maintainPlanningProgress(manager);
 		if (activeBridge != null) activeBridge.endTick();
 		verifyGoals(server, manager);
@@ -479,20 +480,23 @@ public final class AgentServerRuntime {
 		VoiceConsentRegistry.apply(server, player.getUUID(), VoiceConsentChoices.get(server).of(player.getUUID(), speechReceiver(server)));
 	}
 
-	/**
-	 * A yes counts for the receiver it was given for, so a new receiver turns microphones off until their players choose again.
-	 * The line about it waits for voice chat to connect, which is after the join. A player without voice chat is told nothing.
-	 */
-	private static void maintainMicrophones(MinecraftServer server) {
+	/** A yes counts for the receiver it was given for, so a new receiver turns microphones off. Every tick, to be ahead of the new one starting. */
+	private static void followSpeechReceiver(MinecraftServer server) {
 		SpeechReceiver receiver = speechReceiver(server);
-		if (APPLIED_RECEIVERS.put(server, receiver) != receiver) {
-			for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-				if (!(player instanceof carpet.patches.EntityPlayerMPFake)) applyMicrophoneChoice(server, player);
-			}
+		if (APPLIED_RECEIVERS.put(server, receiver) == receiver) return;
+		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+			if (!(player instanceof carpet.patches.EntityPlayerMPFake)) applyMicrophoneChoice(server, player);
 		}
+	}
+
+	/** Waits for voice chat to connect, which is after the join. A player without voice chat is told nothing. */
+	private static void tellMicrophoneIsOff(MinecraftServer server) {
 		for (UUID playerId : VoiceConsentRegistry.takeUntold(server, id -> VoiceSubsystemRuntime.canReceive(server, id))) {
 			ServerPlayer player = server.getPlayerList().getPlayer(playerId);
-			if (player != null) player.sendSystemMessage(net.minecraft.network.chat.Component.literal(AgentCommands.MICROPHONE_OFF_NOTICE));
+			if (player == null) continue;
+			// Told that it is off, so it stays off: an older yes must not come back with its receiver.
+			VoiceConsentChoices.get(server).forget(playerId);
+			player.sendSystemMessage(net.minecraft.network.chat.Component.literal(AgentCommands.MICROPHONE_OFF_NOTICE));
 		}
 	}
 
