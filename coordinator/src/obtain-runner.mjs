@@ -11,6 +11,7 @@ import { lootChest } from './loot-step.mjs';
 import { kitLeft } from './skill-fits.mjs';
 import { getSwitch } from './switches.mjs';
 import { cellKey, directBlockEvidence } from './fact-provenance.mjs';
+import { catchFish, fishTooOn, isFish } from './fish-meal.mjs';
 import { mealOf } from './meal-rule.mjs';
 
 export const OBTAIN_DEFAULT_TIMEOUT_MS = 900_000;
@@ -1264,7 +1265,8 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			}
 			const underCover = fresh.player?.skyOpen === false;
 			step(`hunt ${bare(mob.mob)} for ${need.count} ${need.accept[0]}`);
-			const fought = await act('fight_until', { mob: mob.mob, untilItem: id(need.accept[0]), untilCount: total, radius: 24, timeoutMs: meal === null ? 180_000 : Math.max(20_000, Math.min(180_000, meal.time(counts, left()))), ...flee });
+			const fight = { mob: mob.mob, untilItem: id(need.accept[0]), untilCount: total, radius: 24, timeoutMs: meal === null ? 180_000 : Math.max(20_000, Math.min(180_000, meal.time(counts, left()))), ...flee };
+			const fought = await (isFish(mob.mob) && fishTooOn() ? catchFish({ ...body, act }, mob, fight, now) : act('fight_until', fight));
 			// A hunt under cover that ended without the item, not for danger: the next round climbs out instead of trying the same mob again.
 			if (underCover && fought?.state !== 'SUCCEEDED' && fought?.state !== 'INTERRUPTED' && !body.interrupted()) budget.herds.push({ x: mob.x, z: mob.z, y: mob.y });
 			return fought?.state === 'SUCCEEDED' ? null : `fight_until ${bare(mob.mob)}: ${fought?.reasonCode ?? 'failed'}`;

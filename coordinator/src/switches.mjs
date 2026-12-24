@@ -187,6 +187,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'An order for one land meat takes any grown cow, pig, sheep or chicken on its way and ends with a trip\'s food: four steaks\' worth, eight while one is in view. Not hungry, it looks four minutes at most. In 36 recorded games food orders took 18.8 min a game, 81 of 375 finished and 258 began with a full hunger bar.',
 		readers: ['coordinator/src/meal-rule.mjs anyMeatOn (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Default on once at least 40 recorded food moments nobody picked, played from the same place each way, bring a trip\'s food more often and no more deaths than off; else drop it.' } }),
+	// coordinator/src/fish-meal.mjs fishTooOn(environment): per call.
+	entry({ name: 'food.fishToo', env: 'MINEAGEN_FOOD_FISH_TOO', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A hungry bot sent for land meat (food.anyMeat) that sees no grown land animal but a salmon or cod within 32 blocks has the fish for dinner. Every obtain hunt for these fish goes in dives with a full breath between them and is not ended by the drowning call while over 5 s of air are left. In 36 recorded games the bot was hungry with nothing to eat 12 min a game, 7.4 of them after fish were near and no land animal; 5 of its 8 fish hunts were ended with over 14 of 15 s of air.',
+		readers: ['coordinator/src/fish-meal.mjs fishTooOn (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Default on once recorded hungry moments nobody picked, with fish near and no land animal, are fed more often with it than without, played from the same place each way, with no more deaths or drownings; else drop it.' } }),
 	// coordinator/src/system1/habits.mjs #portalStockGate: per call.
 	entry({ name: 'stock.portalGate', env: 'MINEAGEN_PORTAL_STOCK_GATE', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A walk into a lit Overworld portal while the route still asks for the surface food or wood minimum runs that obtain instead (twice per life at most); a refusal the model could repeat was walked past 16 of 17 times (#268); off leaves the minimum as route advice.',

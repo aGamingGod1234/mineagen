@@ -76,14 +76,17 @@ export function dipCallAir(player) {
  * whose air is unknown, keeps its fact. After a held one the call is owed: every such sample raises the fact until the
  * obtain is really stopped or the head is out, because a mob in the same sample outranks it and a search may hold that
  * wake. A held dip that lasts into the kit trip is called at once, as a dip that starts there is.
+ * While obtain hunts fish (run.diving, fish-meal.mjs catchFish, with or without the switch) it comes up for air by itself:
+ * the call waits for the air at which obtain hands back anyway.
  */
 export function orderDip(payload, player, run) {
 	const same = { payload, held: false };
-	if (run === undefined || run === null || payload == null || player == null || !getSwitch('skills.orderKeepsDip').value) return same;
+	if (run === undefined || run === null || payload == null || player == null || run.diving !== true && !getSwitch('skills.orderKeepsDip').value) return same;
 	if (player.underWater !== true || run.interruptedBy != null) { run.dipHeld = false; return same; }
 	const facts = Array.isArray(payload.changedFacts) ? payload.changedFacts : [];
 	const raised = facts.includes(AIR_FACT);
-	if (run.ownOrder === true && Number.isFinite(player.airSecondsLeft) && player.airSecondsLeft > dipCallAir(player)) {
+	const callAir = run.diving === true ? BODY_RISE_S : run.ownOrder === true ? dipCallAir(player) : Infinity;
+	if (Number.isFinite(player.airSecondsLeft) && player.airSecondsLeft > callAir) {
 		if (!raised) return same;
 		run.dipHeld = true;
 		const changedFacts = facts.filter((fact) => fact !== AIR_FACT);

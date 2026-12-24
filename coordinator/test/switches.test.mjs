@@ -168,6 +168,7 @@ const READS = [
 	['stock.foodFloor', 'coordinator/src/skill-fits.mjs', "getSwitch('stock.foodFloor', environment)"],
 	['stock.foodFloor', 'coordinator/src/obtain-runner.mjs', "getSwitch('stock.foodFloor').value"],
 	['food.anyMeat', 'coordinator/src/meal-rule.mjs', "getSwitch('food.anyMeat', environment)"],
+	['food.fishToo', 'coordinator/src/fish-meal.mjs', "getSwitch('food.fishToo', environment)"],
 	['stock.portalGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.portalGate', this.#environment).value"],
 	['stock.descentGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentGate', this.#environment).value"],
 	['stock.descentDayOnly', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentDayOnly').value"],

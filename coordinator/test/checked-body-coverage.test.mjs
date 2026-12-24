@@ -8,7 +8,7 @@ import { checkedObtainBody, checkedSearchBody } from './helpers/checked-body.mjs
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // The helpers that take a body and send it moves, by the module a test imports them from.
-const BODY_MODULES = ['find-search', 'obtain-runner', 'kit-habit', 'loot-step', 'find-eyes', 'find-portal-room', 'inventory-repair', 'eye-pickup'];
+const BODY_MODULES = ['find-search', 'obtain-runner', 'kit-habit', 'loot-step', 'find-eyes', 'find-portal-room', 'inventory-repair', 'eye-pickup', 'fish-meal'];
 const EXEMPT = new Map([
 	['test/inventory-repair.test.mjs', 'drives repair through the real NativeToolRuntime with a fake bridge, so production normalization runs; its one direct runInventoryRepair fake must refuse before any move (act is assert.fail)'],
 ]);

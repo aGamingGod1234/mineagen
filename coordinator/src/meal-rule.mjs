@@ -1,11 +1,15 @@
 // food.anyMeat: an order for the meat of one land animal is an order for a meal. Any grown cow, pig, sheep or chicken on
 // the way serves, and the order ends once the bag holds what was asked, or a trip's food. A bot that is not hungry looks a few
 // minutes for the first animal, no longer: the bar and one steak last over an hour.
+import { FISH, fishTooOn, isFish } from './fish-meal.mjs';
 import { getSwitch } from './switches.mjs';
 
 /** Hunger plus saturation of each land meat once cooked (skill-fits.mjs FOOD_POINTS). */
 const WORTH = Object.freeze({ beef: 15.8, porkchop: 15.8, mutton: 12.6, chicken: 10.2, rabbit: 9 });
 const MEATS = Object.freeze(Object.keys(WORTH));
+/** The meats a meal counts: the fish too with food.fishToo on. */
+const mealMeats = (environment) => fishTooOn(environment) ? [...MEATS, ...Object.keys(FISH)] : MEATS;
+const worth = (meat) => WORTH[meat] ?? FISH[meat] ?? 0;
 /** The animals a hunt takes when it was sent for another. Rabbits outrun it for one small piece, so only when asked for. */
 const HERDS = Object.freeze({ cow: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken' });
 /** Eight steaks, enough with any number of animals in view. 48 of 50 recorded Overworld stays ate less. */
@@ -29,7 +33,7 @@ const LAST_HUNT = 9_000;
 const bare = (id) => String(id ?? '').replace(/^minecraft:/, '');
 const held = (counts, id) => counts?.get(id) ?? 0;
 const remembered = (o) => (o?.continuity?.rememberedSections ?? []).includes('entities');
-const pieces = (points, meat) => Math.ceil(points / WORTH[meat] - 1e-6);
+const pieces = (points, meat) => Math.ceil(points / worth(meat) - 1e-6);
 const young = (row) => row?.baby === true || row?.appearance?.baby === true;
 
 export function anyMeatOn(environment) {
@@ -41,10 +45,10 @@ export function foodForTrip(points, animalInView) {
 	return points >= (animalInView ? MEAL_POINTS : TRIP_POINTS);
 }
 
-/** Whether a hunt may take the place of the AI's own order: by day, short of a trip's food, a grown animal in view. */
-export function huntFirst(o, points) {
+/** Whether a hunt may take the place of the AI's own order: by day, short of a trip's food, a grown animal in view, or a fish when hungry. */
+export function huntFirst(o, points, environment) {
 	const day = Number(o?.world?.dayTime) % 24_000;
-	return points < TRIP_POINTS && day < LAST_HUNT && grownNear(o, new Set(Object.keys(HERDS)), IN_VIEW) !== null;
+	return points < TRIP_POINTS && day < LAST_HUNT && (grownNear(o, new Set(Object.keys(HERDS)), IN_VIEW) !== null || fishDinner(o, environment) !== null);
 }
 
 /** The nearest grown animal of these kinds seen within reach, or null. */
@@ -56,28 +60,34 @@ function grownNear(o, herds, reach) {
 		.map((row) => ({ row, d: Math.hypot(row.x - at.x, row.z - at.z) })).filter(({ d }) => d <= reach).sort((a, b) => a.d - b.d)[0]?.row ?? null;
 }
 
+/** The fish a hungry bot has for dinner: the nearest in view while no grown land animal is, or null. */
+function fishDinner(o, environment) {
+	if (!fishTooOn(environment) || !(o?.player?.foodLevel < HUNGRY) || grownNear(o, new Set(Object.keys(HERDS)), Infinity) !== null) return null;
+	return grownNear(o, new Set(Object.keys(FISH)), IN_VIEW);
+}
+
 /** The land meat an id names and whether it is raw, or null. */
 function meatOf(name) {
 	const meat = bare(name).replace(/^cooked_/, '');
 	return Object.hasOwn(WORTH, meat) ? { meat, raw: !bare(name).startsWith('cooked_') } : null;
 }
 
-/** The bag's land meats as it is worth cooked; ready leaves out what is still raw. */
-function worthOf(counts, ready) {
-	return MEATS.reduce((sum, meat) => sum + WORTH[meat] * (held(counts, `cooked_${meat}`) + (ready ? 0 : held(counts, meat))), 0);
+/** The bag's meats as they are worth cooked; ready leaves out what is still raw. */
+function worthOf(counts, ready, meats) {
+	return meats.reduce((sum, meat) => sum + worth(meat) * (held(counts, `cooked_${meat}`) + (ready ? 0 : held(counts, meat))), 0);
 }
 
 /** The meal an obtain target stands for, or null: the switch is off, or it is not the meat of one land animal. loads: what obtain has in furnaces. */
 export function mealOf(ids, count, { loads = [], now = Date.now, environment = undefined } = {}) {
 	const asked = ids.length === 1 && anyMeatOn(environment) ? meatOf(ids[0]) : null;
-	return asked === null ? null : new Meal(asked.meat, asked.raw, count, loads, now);
+	return asked === null ? null : new Meal(asked.meat, asked.raw, count, loads, now, environment);
 }
 
 /** How many of the meat an order named the bag stands for, any land meat counted by its worth; enough for a trip meets every order. 0 with the switch off. */
 export function mealHeld(name, asked, counts, environment) {
 	const wanted = anyMeatOn(environment) ? meatOf(name) : null;
 	if (wanted === null) return 0;
-	const points = worthOf(counts, !wanted.raw);
+	const points = worthOf(counts, !wanted.raw, mealMeats(environment));
 	return Math.max(points >= TRIP_POINTS - 0.01 ? asked : 0, Math.floor(points / WORTH[wanted.meat] + 1e-6));
 }
 
@@ -95,15 +105,22 @@ class Meal {
 	#had = 0;
 	#empty = 0;
 	#before = null;
+	#meats;
+	#environment;
+	/** The hunt under way is for fish; one that brought none is the order's last. */
+	#fishing = false;
+	#noFish = false;
 
-	constructor(meat, raw, count, loads, now) {
+	constructor(meat, raw, count, loads, now, environment) {
+		this.#meats = mealMeats(environment);
+		this.#environment = environment;
 		this.#asked = meat;
 		this.#raw = raw;
 		this.#count = count;
 		this.#loads = loads;
 		this.#now = now;
 		/** What counts as held: the meat asked for first, then every other. */
-		const kinds = [meat, ...MEATS.filter((other) => other !== meat)];
+		const kinds = [meat, ...this.#meats.filter((other) => other !== meat)];
 		this.ids = raw ? [...kinds, ...kinds.map((kind) => `cooked_${kind}`)] : kinds.map((kind) => `cooked_${kind}`);
 	}
 
@@ -117,12 +134,17 @@ class Meal {
 
 	/** What the order can count now: an order for cooked meat still has to cook the raw. */
 	#ready(counts) {
-		return worthOf(counts, !this.#raw);
+		return worthOf(counts, !this.#raw, this.#meats);
 	}
 
 	/** Meat in the bag and in the furnace, as it is worth cooked. */
 	#points(counts) {
-		return worthOf(counts, false) + this.#loads.reduce((sum, load) => sum + (WORTH[meatOf(load.output)?.meat] ?? 0) * load.want, 0);
+		return worthOf(counts, false, this.#meats) + this.#loads.reduce((sum, load) => sum + this.#loadWorth(load), 0);
+	}
+
+	#loadWorth(load) {
+		const meat = bare(load.output).replace(/^cooked_/, '');
+		return this.#meats.includes(meat) ? worth(meat) * load.want : 0;
 	}
 
 	/** The bag holds what was asked, or enough to leave with. */
@@ -150,7 +172,7 @@ class Meal {
 
 	/** Time to keep back for cooking what is raw. */
 	#kitchen(counts) {
-		const raw = this.#raw ? 0 : MEATS.reduce((sum, meat) => sum + held(counts, meat), 0);
+		const raw = this.#raw ? 0 : this.#meats.reduce((sum, meat) => sum + held(counts, meat), 0);
 		return raw === 0 ? 0 : KITCHEN_MS + raw * COOK_MS;
 	}
 
@@ -169,7 +191,7 @@ class Meal {
 	}
 
 	#meatOf(type) {
-		return bare(type) === 'rabbit' ? 'rabbit' : HERDS[bare(type)] ?? null;
+		return bare(type) === 'rabbit' || isFish(type) ? bare(type) : HERDS[bare(type)] ?? null;
 	}
 
 	#near(o, reach = IN_VIEW) {
@@ -180,7 +202,7 @@ class Meal {
 	goal(counts, o, left = Infinity) {
 		this.#open(counts);
 		const short = this.#short(counts, o);
-		const kinds = MEATS.filter((meat) => held(counts, meat) > 0);
+		const kinds = this.#meats.filter((meat) => held(counts, meat) > 0);
 		if (short > 0 && !this.over && (kinds.length === 0 || this.time(counts, left) > KITCHEN_MS / 2)) {
 			const meat = this.#meatOf(this.#near(o, 48)?.type) ?? this.#asked;
 			return { ids: [this.#name(meat)], count: this.#total(counts, meat) + pieces(short, meat) };
@@ -209,7 +231,18 @@ class Meal {
 			return Array.isArray(o?.entities) ? { ...o, entities: o.entities.filter((row) => !young(row)) } : o;
 		};
 		const search = typeof body.search === 'function' ? (target, rest) => body.search({ ...target, also: herds.slice(1), grown: true }, rest) : undefined;
-		const hungry = !((await body.observe())?.player?.foodLevel >= HUNGRY);
+		const o = await body.observe();
+		this.#fishing = !this.#noFish && fishDinner(o, this.#environment) !== null;
+		if (this.#fishing) {
+			const fish = async () => { const seen = await body.observe(); return { ...seen, entities: (seen?.entities ?? []).filter((row) => isFish(row?.type)) }; };
+			const caught = await find({ ...need, mobs: Object.keys(FISH) }, { ...body, observe: fish, search: undefined }, options);
+			this.#fishing = Boolean(caught);
+			if (caught) {
+				body.note?.(`food.fishToo: hungry (bar ${o.player.foodLevel}), no land animal in view: ${bare(caught.mob)} for dinner`);
+				return caught;
+			}
+		}
+		const hungry = !(o?.player?.foodLevel >= HUNGRY);
 		const timeoutMs = hungry ? options.timeoutMs : Math.min(options.timeoutMs, Math.max(5_000, LOOK_MS - this.#looked));
 		const from = this.#now();
 		const found = await find({ ...need, mobs: herds }, { ...body, observe: grown, search }, { ...options, timeoutMs });
@@ -234,6 +267,7 @@ class Meal {
 	brought(counts) {
 		const more = this.#before !== null && this.#points(counts) > this.#before;
 		this.#before = null;
+		if (this.#fishing) { this.#fishing = false; this.#noFish = !more; return more; }
 		this.#empty = more ? 0 : this.#empty + 1;
 		if (more) this.#looked = 0;
 		return more;
@@ -245,7 +279,7 @@ class Meal {
 
 	/** The raw kinds obtain keeps its tries under: over ends them all, whichever animal the last hunt was for. */
 	get meats() {
-		return MEATS;
+		return this.#meats;
 	}
 
 	/** What is held, in words: "5 cooked_beef, 4 cooked_mutton". */

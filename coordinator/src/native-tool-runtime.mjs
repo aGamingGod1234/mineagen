@@ -2237,6 +2237,7 @@ export class NativeToolRuntime {
 			// The fork that stopped this run ({reasonCode, message}), or null for danger: obtain ends with its code.
 			forkStop: () => blockingRun.forkStop,
 			recovering: (state) => { blockingRun.recovering = state; },
+			diving: (on) => { blockingRun.diving = on; if (on) blockingRun.dipHeld = false; },
 			note: (text) => {
 				blockingRun.obtain = { step: steps, label: text };
 				this.#trace('native_obtain_step', { agentId: record.agentId, goalRevision: record.goalRevision, step: steps, text });
