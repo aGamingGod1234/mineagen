@@ -91,6 +91,12 @@ public final class ServerRetraceController implements ServerController {
    double arrival=verticalNext && !p.onClimbable()?0.3:1.15;
    double d=Math.sqrt(Math.pow(p.getX()-(next.x()+0.5),2)+Math.pow(p.getY()-next.y(),2)+Math.pow(p.getZ()-(next.z()+0.5),2));
    if(shortcut==null && (leg==null || legEnd==index) && reachedWaypoint(d,arrival,p.getY()-next.y(),p.onGround() || p.isInWater() || p.onClimbable())) { if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_AT {}/{} {} y={} ground={} d={} leg={}",index,path.points().size(),next,String.format(java.util.Locale.ROOT,"%.2f",p.getY()),p.onGround(),String.format(java.util.Locale.ROOT,"%.2f",d),leg!=null); if(leg!=null) leg.cancel(p);leg=null;ownWay=false;lookedOut=false;index++;continue; }
+   if(own!=null && shortcut==null && (leg==null || legEnd==index) && p.isInWater()
+     && BackOnTrail.sameWater(Math.hypot(p.getX()-(next.x()+0.5),p.getZ()-(next.z()+0.5)),p.getY()-next.y(),1.15) && atSurface(p,next)) {
+    LOGGER.info("[back on trail] at {} passes {}: it swam there, now it stands in the same water",RouteMemory.point(p),next);
+    if(leg!=null) leg.cancel(p);
+    leg=null;ownWay=false;lookedOut=false;index++;continue;
+   }
    if(leg==null && shortcut==null && !lookedOut && skipBuriedEnabled() && buried(p,next)) {
     if(ServerTravelController.DEBUG) LOGGER.info("RETRACE_BURIED {}/{} {} is filled in; heading for the next footstep",index,path.points().size(),next);
     index++;continue;
@@ -195,6 +201,16 @@ public final class ServerRetraceController implements ServerController {
  /** Near, level and on its feet: mid-jump up a stair the body is level with the step while still over the one below. */
  static boolean reachedWaypoint(double distance,double arrival,double aboveWaypoint,boolean onFeet) {
   return onFeet && distance<=arrival && Math.abs(aboveWaypoint)<=0.6;
+ }
+ /**
+  * A footstep left by swimming: a body at the surface floats at y 62.6 and is remembered at 63, over the water, where
+  * nobody can stand.
+  */
+ private static boolean atSurface(ServerPlayer p,WalkedRoute.Point at) {
+  MinecraftNavigationWorld seen=new MinecraftNavigationWorld(p.level(),p);
+  net.minecraft.world.level.block.state.BlockState feet=seen.stateAt(new BlockPos(at.x(),at.y(),at.z())),under=seen.stateAt(new BlockPos(at.x(),at.y()-1,at.z()));
+  return feet!=null && under!=null && feet.getFluidState().isEmpty() && under.getFluidState().is(net.minecraft.tags.FluidTags.WATER)
+   && under.getCollisionShape(p.level(),new BlockPos(at.x(),at.y()-1,at.z())).isEmpty();
  }
  /**
   * A remembered footstep now seen filled by a full block (own stairs, gravel): nobody can stand there, so retrace goes
