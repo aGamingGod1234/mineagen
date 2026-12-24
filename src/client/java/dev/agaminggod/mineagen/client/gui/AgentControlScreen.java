@@ -879,6 +879,11 @@ public final class AgentControlScreen extends Screen {
 			String place = tr("screen.mineagen.board.coords", body.x(), body.y(), body.z());
 			String dimension = body.dimensionLabel();
 			lines.add(dimension.isEmpty() ? place : place + "  " + dimension);
+			BoardLiveView.Event doing = news.doing();
+			if (doing != null && !doing.spot().isEmpty()
+					&& AgentControlPresentation.stateCue(agent.state()) == AgentControlPresentation.StateCue.WORKING) {
+				lines.add(tr("screen.mineagen.board.going", doing.spot()));
+			}
 			String level = body.level() > 0 ? tr("screen.mineagen.board.level", body.level()) : "";
 			String armor = body.armor() > 0 ? tr("screen.mineagen.board.armor", body.armor()) : "";
 			if (!level.isEmpty() || !armor.isEmpty()) lines.add((level + "  " + armor).strip());

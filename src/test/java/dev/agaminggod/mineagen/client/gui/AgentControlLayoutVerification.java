@@ -193,9 +193,13 @@ public final class AgentControlLayoutVerification {
 		assertEquals("screen.mineagen.state.died.detail", BoardState.of(stateAgent("DEAD", false), null, 0L).detail(), "a dead bot names the way back");
 		assertEquals("screen.mineagen.state.died", BoardState.of(stateAgent("DEAD", true), null, 0L).word(), "an old finished flag never hides a death");
 		assertEquals("", BoardState.of(stateAgent("PAUSED", false), null, 0L).detail(), "a paused bot with nothing to carry on names no button");
+		BoardNews walk = BoardNews.read(com.google.gson.JsonParser.parseString("""
+				{"events":[{"stage":"live_tool","at":1,"message":"do_step {\\"verb\\":\\"travel_to\\",\\"target\\":{\\"x\\":4,\\"z\\":9},\\"why\\":\\"Head home.\\"}"}]}""").getAsJsonObject());
+		BoardState walking = BoardState.of(stateAgent("ACTING", false), walk, 0L);
+		assertEquals("Walking Head home.", walking.word() + " " + walking.detail(), "a walking bot says so, and why");
 		assertEquals("start", AgentControlScreen.sendOperation(stateAgent("IDLE", false)), "Send starts a bot that has no task");
 		assertEquals("steer", AgentControlScreen.sendOperation(stateAgent("ACTING", false)), "Send steers a bot at work");
-		return 11;
+		return 12;
 	}
 
 	private static dev.agaminggod.mineagen.control.AgentControlAgent stateAgent(String state, boolean finished) {

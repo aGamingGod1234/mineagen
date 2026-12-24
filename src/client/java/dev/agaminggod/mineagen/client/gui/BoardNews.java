@@ -20,9 +20,9 @@ record BoardNews(JsonObject source, List<BoardLiveView.Step> steps, List<BoardRo
 		return live == source ? this : read(live);
 	}
 
-	/** The words of the newest thing the bot did; empty when it is not known. */
-	String doing() {
-		for (BoardLiveView.Event event : events) if (event.kind() == ActivityText.Kind.ACTION) return event.message();
-		return "";
+	/** The newest thing the bot did; null when it is not known. */
+	BoardLiveView.Event doing() {
+		for (BoardLiveView.Event event : events) if (event.kind() == ActivityText.Kind.ACTION) return event;
+		return null;
 	}
 }

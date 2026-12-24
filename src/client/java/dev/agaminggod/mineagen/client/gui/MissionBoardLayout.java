@@ -17,8 +17,8 @@ public record MissionBoardLayout(
 	public static final int TABS = 28;
 	public static final int PAD = 8;
 	public static final int ROW = 20;
-	/** Name over state, beside hearts over the hotbar. */
-	public static final int WHO = 34;
+	/** Name over state, beside hearts over the hotbar, and a row for what the state says when it is long. */
+	public static final int WHO = 44;
 	private static final int WHO_GAP = 6;
 	private static final int LOWER_GAP = 9;
 	/** What the lower part keeps before the window gets its height. */

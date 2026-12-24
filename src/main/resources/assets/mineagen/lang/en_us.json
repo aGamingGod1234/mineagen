@@ -63,6 +63,7 @@
   "screen.mineagen.board.usage": "%s in  %s out",
   "screen.mineagen.board.more_steps": "+%s more",
   "screen.mineagen.board.coords": "X %s  Y %s  Z %s",
+  "screen.mineagen.board.going": "Going to %s",
   "screen.mineagen.board.level": "Level %s",
   "screen.mineagen.board.task_hint": "Tell %s what to do next",
   "screen.mineagen.board.task_hint_none": "Pick an agent to give it a task",

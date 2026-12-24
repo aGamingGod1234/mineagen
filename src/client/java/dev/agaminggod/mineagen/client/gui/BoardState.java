@@ -19,7 +19,7 @@ public record BoardState(ConsoleDraw.StateMark mark, String word, String detail)
 		return switch (cue) {
 			case STARTING -> new BoardState(mark, tr("waking"), tr("waking.detail"));
 			case THINKING -> new BoardState(mark, tr("thinking"), elapsedMs < 1_000L ? "" : soFar(elapsedMs));
-			case WORKING -> new BoardState(mark, action(news), "");
+			case WORKING -> working(mark, news == null ? null : news.doing());
 			case PAUSED -> new BoardState(mark, tr("paused"), AgentControlActions.supports(agent, "resume") ? tr("paused.detail") : "");
 			case DONE -> new BoardState(mark, tr("done"), "");
 			case DEAD -> new BoardState(mark, tr("died"), tr("died.detail"));
@@ -29,9 +29,9 @@ public record BoardState(ConsoleDraw.StateMark mark, String word, String detail)
 		};
 	}
 
-	private static String action(BoardNews news) {
-		String doing = news == null ? "" : news.doing();
-		return doing.isEmpty() ? tr("working") : doing;
+	private static BoardState working(ConsoleDraw.StateMark mark, BoardLiveView.Event doing) {
+		if (doing == null) return new BoardState(mark, tr("working"), "");
+		return new BoardState(mark, doing.job(), doing.job().equals(doing.message()) ? "" : doing.message());
 	}
 
 	private static String soFar(long elapsedMs) {

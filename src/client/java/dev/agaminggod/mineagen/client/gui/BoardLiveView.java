@@ -186,8 +186,8 @@ final class BoardLiveView {
 		if (detailLeft + ConsoleText.width(font, state.detail()) <= right) {
 			ConsoleText.text(graphics, font, state.detail(), detailLeft, stateY, ConsoleTheme.MUTED);
 		} else {
-			// Under the hotbar's lower edge, so it has the whole width.
-			ConsoleText.text(graphics, font, ConsoleText.fit(font, state.detail(), who.right() - textLeft), textLeft, stateY + 11, ConsoleTheme.MUTED);
+			// Its own row under the hotbar, with the whole width.
+			ConsoleText.text(graphics, font, ConsoleText.fit(font, state.detail(), who.right() - textLeft), textLeft, who.top() + MissionBoardLayout.WHO - 9, ConsoleTheme.MUTED);
 		}
 	}
 
@@ -334,16 +334,22 @@ final class BoardLiveView {
 		}
 		long now = System.currentTimeMillis();
 		boolean newest = next.isEmpty();
-		for (Event event : events.subList(0, Math.min(events.size(), Math.max(0, capacity)))) {
+		for (Event event : events) {
+			if (capacity <= 0) return;
 			String when = event.at() > 0 ? now - event.at() < 5_000L ? tr("screen.mineagen.board.just_now") : since(now - event.at()) : "";
 			ConsoleText.text(graphics, font, when, left + TIMES - 8 - ConsoleText.width(font, when), y, ConsoleTheme.MUTED);
 			String repeats = event.repeats() > 1 ? " x" + event.repeats() : "";
-			String message = ConsoleText.fit(font, event.message(), width - TIMES - ConsoleText.width(font, repeats));
+			int room = width - TIMES - ConsoleText.width(font, repeats);
+			// The newest may take a second row; the rest are cut to one.
+			List<String> rows = newest && capacity > 1 ? wrap(event.message(), room, 2) : List.of(ConsoleText.fit(font, event.message(), room));
 			boolean trouble = event.kind() == ActivityText.Kind.ERROR || event.kind() == ActivityText.Kind.WARNING;
-			ConsoleText.text(graphics, font, message, left + TIMES, y, trouble ? event.color() : newest ? ConsoleTheme.TEXT : ConsoleTheme.MUTED);
-			ConsoleText.text(graphics, font, repeats, left + TIMES + ConsoleText.width(font, message), y, ConsoleTheme.MUTED);
+			for (String row : rows) {
+				ConsoleText.text(graphics, font, row, left + TIMES, y, trouble ? event.color() : newest ? ConsoleTheme.TEXT : ConsoleTheme.MUTED);
+				y += LINE;
+				capacity--;
+			}
+			ConsoleText.text(graphics, font, repeats, left + TIMES + ConsoleText.width(font, rows.getLast()), y - LINE, ConsoleTheme.MUTED);
 			newest = false;
-			y += LINE;
 		}
 	}
 
@@ -370,7 +376,7 @@ final class BoardLiveView {
 		return steps;
 	}
 
-	record Event(ActivityText.Kind kind, String message, int color, long at, int repeats) {
+	record Event(ActivityText.Kind kind, String message, String job, String spot, int color, long at, int repeats) {
 		boolean thought() {
 			return kind == ActivityText.Kind.THOUGHT;
 		}
@@ -388,10 +394,10 @@ final class BoardLiveView {
 					? event.get("at").getAsLong() : 0L;
 			if (!events.isEmpty() && events.getLast().message().equals(line.text())) {
 				Event last = events.removeLast();
-				events.add(new Event(last.kind(), last.message(), last.color(), Math.max(at, last.at()), last.repeats() + 1));
+				events.add(new Event(line.kind(), line.text(), line.job(), line.spot(), last.color(), Math.max(at, last.at()), last.repeats() + 1));
 				continue;
 			}
-			events.add(new Event(line.kind(), line.text(), kindColor(line.kind()), at, 1));
+			events.add(new Event(line.kind(), line.text(), line.job(), line.spot(), kindColor(line.kind()), at, 1));
 		}
 		java.util.Collections.reverse(events);
 		return events;
