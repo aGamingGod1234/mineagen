@@ -2035,6 +2035,9 @@ public final class ServerTravelController implements ServerController {
 				if (plugged == null) return null;
 				if (plugged) return fail(player, "TUNNEL_LAVA_PLUGGED", "Lava flowed into the opened tunnel at " + cell(flooded)
 						+ "; plugged it with a block and did not go on this way");
+			} else {
+				TickResult through = throughWater(player, nowEpochMs);
+				if (through != null) return through;
 			}
 			releaseInput(player);
 			return retreat(player, nowEpochMs, "TUNNEL_FLOODED", "Fluid flowed into the opened tunnel at " + cell(flooded) + "; not entered");
