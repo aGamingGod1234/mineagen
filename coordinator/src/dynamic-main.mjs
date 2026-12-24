@@ -1293,6 +1293,7 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#inspections.cancel(undefined, 'BRIDGE_DISCONNECTED');
 			void this.#playerMemory.markUnknown(undefined, 'BRIDGE_DISCONNECTED').catch((error) => this.#emitRuntimeError(error));
 			this.#connected = false;
+			this.#dropWaitingAgentOperations();
 			this.#retireReceiptReconciliations();
 			this.#verboseTransitions.clearAll();
 			this.#cancelGoalSpecRequests();
@@ -3022,12 +3023,13 @@ export class DynamicCoordinator extends EventEmitter {
 		let reject;
 		const promise = new Promise((resolveValue, rejectValue) => { resolve = resolveValue; reject = rejectValue; });
 		const waiter = {
+			releaseCapacity,
 			resolve: (value) => { releaseCapacity(); resolve(value); },
 			reject: (error) => { releaseCapacity(); reject(error); },
 		};
 		let queue = this.#agentOperations.get(agentId);
 		if (queue === undefined) {
-			queue = { items: [], drainPromise: null };
+			queue = { items: [], running: null, drainPromise: null };
 			this.#agentOperations.set(agentId, queue);
 		}
 		const tail = queue.items.at(-1);
@@ -3064,7 +3066,7 @@ export class DynamicCoordinator extends EventEmitter {
 			} catch (error) {
 				waiter.reject(error);
 				promise.catch((caught) => this.#reportAgentError(agentId, caught, connectionEpoch));
-				if (queue.items.length === 0 && this.#agentOperations.get(agentId) === queue) this.#agentOperations.delete(agentId);
+				if (queue.drainPromise === null) this.#agentOperations.delete(agentId);
 				return promise;
 			}
 			queue.items.push({ operation, waitForReconciliation, connectionEpoch, coalesceKey, terminal, terminalKey, transactional, waiters: [waiter] });
@@ -3077,6 +3079,7 @@ export class DynamicCoordinator extends EventEmitter {
 	async #drainAgentOperations(agentId, queue) {
 		while (queue.items.length > 0) {
 			const item = queue.items.shift();
+			queue.running = item;
 			try {
 				if (this.#isConnectionEpochCurrent(item.connectionEpoch) && item.waitForReconciliation) await this.#reconciliation;
 				const value = this.#isConnectionEpochCurrent(item.connectionEpoch) ? await item.operation() : undefined;
@@ -3085,7 +3088,17 @@ export class DynamicCoordinator extends EventEmitter {
 				for (const waiter of item.waiters) waiter.reject(error);
 			}
 		}
+		queue.running = null;
 		if (this.#agentOperations.get(agentId) === queue) this.#agentOperations.delete(agentId);
+	}
+
+	/** What waited for a closed link never runs. Without this it keeps its places on a slow disk, and the next link's messages, an operator's too, find none. */
+	#dropWaitingAgentOperations() {
+		for (const queue of this.#agentOperations.values()) {
+			for (const item of queue.items.splice(0)) for (const waiter of item.waiters) waiter.resolve(undefined);
+			// One may be in the middle of a disk write: it ends by itself, but its place belongs to the next link.
+			for (const waiter of queue.running?.waiters ?? []) waiter.releaseCapacity();
+		}
 	}
 
 	#reserveAgentOperation(agentId) {
