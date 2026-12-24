@@ -5,7 +5,7 @@
 import { mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boot } from './watch-replay.mjs';
+import { boot, unshownTickRate } from './watch-replay.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 
@@ -28,7 +28,7 @@ const SCENES = [
 	{ name: 'a person is awake, the bot sleeps', people: 1, asleep: [BOT], share: 100, passes: false },
 	{ name: 'the bot is alone and sleeps', people: 0, asleep: [BOT], share: 100, passes: true },
 ];
-const s = await boot(out, { jar: path.resolve(jarArg ?? path.join(root, MOD_JAR)), template, port, world: null, seed: 11 });
+const s = await boot(out, { jar: path.resolve(jarArg ?? path.join(root, MOD_JAR)), template, port, world: null, seed: 11, tickRate: unshownTickRate('never played in a 20 vs 60 TPS comparison') });
 const PLACE = { Ann: 2, Ben: 5, [BOT]: 8 };
 const inBed = async (who) => /has the following entity data/.test(await s.command(`data get entity ${who} sleeping_pos`));
 try {
