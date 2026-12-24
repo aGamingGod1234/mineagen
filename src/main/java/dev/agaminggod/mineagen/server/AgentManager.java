@@ -669,7 +669,7 @@ public final class AgentManager {
 			return ModelTaskAdoption.Outcome.accepted("TASK_STOPPED", "Stopped the task; it can be resumed.", stopped.after().goalRevision());
 		}
 		if (operation == ModelTaskAdoption.Operation.CORRECT) {
-			AgentTransition corrected = steer(agentId.toString(), task);
+			AgentTransition corrected = savedData.registry().correct(agentId, task, System.currentTimeMillis());
 			spokenRequests().consume(agentId, request.conversationSequence());
 			return ModelTaskAdoption.Outcome.accepted("TASK_CORRECTED", "Added to the task; it goes on.", corrected.after().goalRevision());
 		}

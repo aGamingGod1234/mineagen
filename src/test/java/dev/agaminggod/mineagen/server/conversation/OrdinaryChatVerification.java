@@ -2,8 +2,11 @@ package dev.agaminggod.mineagen.server.conversation;
 
 import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.agent.AgentGoal;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentLifecycleState;
+import dev.agaminggod.mineagen.agent.goal.GoalPredicate;
+import dev.agaminggod.mineagen.agent.goal.GoalSpec;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoption.Change;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoption.Operation;
 import java.util.List;
@@ -20,7 +23,7 @@ public final class OrdinaryChatVerification {
 	}
 
 	public static int verify() {
-		return verifyNames() + verifyMeantFor() + verifyChanges();
+		return verifyNames() + verifyMeantFor() + verifyChanges() + verifyCorrection();
 	}
 
 	private static int verifyNames() {
@@ -65,6 +68,21 @@ public final class OrdinaryChatVerification {
 		refused("NOTHING_TO_STOP", AgentLifecycleState.IDLE, Change.STOP, true, false);
 		refused("NOTHING_TO_STOP", AgentLifecycleState.IDLE, Change.CORRECT, true, false);
 		return assertions + 3;
+	}
+
+	private static int verifyCorrection() {
+		GoalPredicate sand = new GoalPredicate.InventoryContains("minecraft:sand", 64);
+		AgentGoal goal = AgentGoal.create("collect a stack of sand", GoalSpec.create("collect a stack of sand", sand, 5L), 1_000L);
+		AgentGoal corrected = goal.correct("make it 2 stacks instead", 2_000L);
+		assertEquals(goal.goalId(), corrected.goalId(), "it is still the same goal");
+		assertEquals(true, corrected.plannerPrompt().startsWith("collect a stack of sand"), "with its own words");
+		assertEquals(List.of("make it 2 stacks instead"), corrected.steeringInstructions(), "and the correction");
+		assertEquals(new GoalPredicate.OperatorConfirmed(), corrected.spec().completion(), "one stack no longer ends it");
+		assertEquals(sand, goal.steer("dig faster", 2_000L).spec().completion(), "a plain steer keeps the check");
+		GoalPredicate dragon = new GoalPredicate.EntityKilledByAgent("minecraft:ender_dragon", true);
+		AgentGoal game = AgentGoal.create("beat the game", GoalSpec.create("beat the game", dragon, 5L), 1_000L);
+		assertEquals(dragon, game.correct("no beds, use a bow", 2_000L).spec().completion(), "beating the game still ends at the dragon");
+		return 6;
 	}
 
 	private static void refused(String code, AgentLifecycleState state, Change change, boolean operator, boolean reserved) {
