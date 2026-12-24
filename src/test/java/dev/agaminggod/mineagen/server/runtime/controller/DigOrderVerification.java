@@ -153,12 +153,13 @@ public final class DigOrderVerification {
 			int far = 6 + random.nextInt(8);
 			World world = new World(fixture, random, heading);
 			world.caves(random, pattern, heading, far, way);
+			world.plugs = random.nextBoolean();
 			fixture.player.getInventory().setItem(3, way == Way.NO_BLOCKS ? ItemStack.EMPTY : new ItemStack(Items.COBBLESTONE, 64));
 			BlockPos start = world.start, goal = start.relative(heading, far);
 			var dig = new ServerDigController(pattern, pattern == Pattern.TUNNEL ? null : pattern.down() ? Integer.valueOf(start.getY() - far) : Integer.valueOf(start.getY() + far),
 					pattern == Pattern.TUNNEL ? Integer.valueOf(goal.getX()) : null, pattern == Pattern.TUNNEL ? Integer.valueOf(goal.getZ()) : null,
 					pattern == Pattern.TUNNEL ? null : heading, 300, 240_000L, fixture.now, world)
-					.continuationOptions("small", random.nextBoolean(), List.of()).climbsInTheOpen(true);
+					.continuationOptions("small", world.plugs, List.of()).climbsInTheOpen(true);
 			var result = world.run(dig, 5_000);
 			String where = "order " + order + " " + way + ", " + pattern.wireName() + " " + heading.getName() + " by " + far + " from " + start.toShortString() + ", " + world.ticks + " ticks: " + result;
 			String end = result.reasonCode();
@@ -201,6 +202,8 @@ public final class DigOrderVerification {
 		/** What no player would do. */
 		final List<String> faults = new ArrayList<>();
 		int ticks;
+		/** The order may open a block beside water and plug it. */
+		boolean plugs;
 
 		World(EndermanHuntTickVerification.Fixture fixture, Random random, Direction facing) throws Exception {
 			this(fixture, random, facing, new BlockPos(random.nextInt(60) - 30, 30 + random.nextInt(10), random.nextInt(60) - 30));
@@ -281,7 +284,7 @@ public final class DigOrderVerification {
 			for (Direction side : Direction.values()) {
 				BlockPos beside = aimed.relative(side);
 				BlockState known = seen.known(beside.getX(), beside.getY(), beside.getZ()), there = fixture.level.getBlockState(beside);
-				if (known != null && known.equals(there) && !there.getFluidState().isEmpty()) faults.add("opens " + aimed.toShortString() + " beside the " + there.getBlock() + " it saw at " + beside.toShortString());
+				if (known != null && known.equals(there) && (there.is(Blocks.LAVA) || there.is(Blocks.WATER) && !plugs)) faults.add("opens " + aimed.toShortString() + " beside the " + there.getBlock() + " it saw at " + beside.toShortString());
 			}
 			boolean stood = !free(at.add(0.0D, -0.01D, 0.0D));
 			set(aimed, Blocks.AIR);
