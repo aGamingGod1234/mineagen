@@ -75,6 +75,8 @@ export function compileBuildPlan({ parts, layers, key }) {
 	for (const axis of ['x', 'y', 'z']) {
 		const values = [...cells.values()].map((cell) => cell[axis]);
 		from[axis] = Math.min(...values);
+		// The ground row is always there, empty or not: the body counts the layers from it.
+		if (axis === 'y') from.y = Math.min(from.y, 0);
 		size[axis] = Math.max(...values) - from[axis] + 1;
 		if (size[axis] > MAX_PLAN_SIDE) bad(`the plan is ${size[axis]} long along ${axis}; at most ${MAX_PLAN_SIDE}`);
 	}
@@ -98,7 +100,7 @@ export function compileBuildPlan({ parts, layers, key }) {
 	}
 	const wire = rows.map((layer) => layer.map((row) => row.join('').trimEnd()));
 	const compiled = { palette, layers: wire, ground: 0 - from.y, from, size, blocks: Object.fromEntries(amounts) };
-	if (compiled.ground < 0 || compiled.ground >= MAX_PLAN_SIDE) bad('y 0 is the ground row (the floor, set into the ground): start the plan at y 0 or 1');
+	if (compiled.ground >= size.y) bad('y 0 is the ground row (the floor, set into the ground): the plan must reach it');
 	if (Buffer.byteLength(JSON.stringify({ palette, layers: wire }), 'utf8') > MAX_PLAN_BYTES) bad('the plan is too long to send in one order; build it in parts');
 	return compiled;
 }
@@ -173,6 +175,7 @@ function roof(part, block, where, put) {
 	if (ridge !== 'x' && ridge !== 'z') bad(`${where}.ridge must be "x" or "z"`);
 	const fill = part.fill === undefined ? null : planBlock(part.fill, `${where}.fill`);
 	const top = part.top === undefined ? fill : planBlock(part.top, `${where}.top`);
+	if (fill === null && (ridge === 'x' ? z2 - z1 : x2 - x1) >= 2) bad(`${where}: a roof this wide needs fill, the block that closes the two gable ends: its upper rows rest on them`);
 	const alongX = ridge === 'x';
 	const [a1, a2, b1, b2] = alongX ? [x1, x2, z1, z2] : [z1, z2, x1, x2];
 	const set = (a, y, b, what) => (alongX ? put(a, y, b, what) : put(b, y, a, what));

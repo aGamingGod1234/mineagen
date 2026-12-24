@@ -38,13 +38,19 @@ test('layers and key read as drawn, south rows last, a space leaves the cell', (
 });
 
 test('a roof of odd width has one ridge row, and shapes below y 0 move the ground row', () => {
-	const roof = compileBuildPlan({ parts: [{ roof: [0, 0, 0, 2, 8], block: 'spruce_stairs', top: 'spruce_slab' }] });
+	const roof = compileBuildPlan({ parts: [{ roof: [0, 0, 0, 2, 8], block: 'spruce_stairs', top: 'spruce_slab', fill: 'spruce_planks' }] });
 	assert.equal(at(roof, 0, 0, 4), 'spruce_stairs[facing=east]');
 	assert.equal(at(roof, 2, 0, 4), 'spruce_stairs[facing=west]');
 	assert.equal(at(roof, 1, 1, 4), 'spruce_slab');
 	const cellar = compileBuildPlan({ parts: [{ shell: [0, -4, 0, 5, 0, 5], block: 'cobblestone' }] });
 	assert.equal(cellar.ground, 4);
 	assert.equal(at(cellar, 2, -2, 2), 'leave');
+});
+
+test('a wall that starts on the ground, at y 1, keeps an empty ground row under it', () => {
+	const wall = compileBuildPlan({ parts: [{ box: [0, 1, 0, 3, 2, 0], block: 'cobblestone' }] });
+	assert.equal(wall.ground, 0);
+	assert.deepEqual(wall.layers, [[''], ['AAAA'], ['AAAA']]);
 });
 
 test('a bed clears the cell its head comes into and a door the one its top half does', () => {
@@ -65,8 +71,9 @@ test('what cannot be built is refused with the reason', () => {
 		[{ parts: [{ dome: [0, 0, 0], block: 'dirt' }] }, /exactly one of/],
 		[{ parts: [{ box: [0, 0, 0, 1, 1, 1], block: 'dirt', hollow: true }] }, /hollow is not known/],
 		[{ parts: [{ roof: [0, 0, 0, 4, 4], block: 'oak_planks' }] }, /kind of stairs/],
+		[{ parts: [{ roof: [0, 0, 0, 4, 4], block: 'oak_stairs' }] }, /needs fill/],
 		[{ layers: [['#']], key: {} }, /key does not name/],
-		[{ parts: [{ box: [0, 3, 0, 1, 4, 1], block: 'dirt' }] }, /y 0 is the ground row/],
+		[{ parts: [{ box: [0, -4, 0, 1, -3, 1], block: 'dirt' }] }, /y 0 is the ground row/],
 	]) assert.throws(() => compileBuildPlan(plan), (error) => error instanceof BuildPlanError && reason.test(error.message), JSON.stringify(plan));
 });
 

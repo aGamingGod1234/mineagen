@@ -1,0 +1,89 @@
+// What a build structure:"plan" really left behind, read by operator commands and never shown to the body: every cell of the
+// plan against the drawing, and every cell round it against a copy of the ground taken before the play.
+import { compileBuildPlan } from '../../../coordinator/src/build-plan.mjs';
+
+const SYMBOLS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
+/** Two slabs of 48 x 14 x 48 (a clone holds 32,768 blocks) round the start, copied this far east. */
+const HALF = 24, SLAB = 14, SLABS = 2, BELOW = 8, AWAY = 512;
+const passed = reply => /passed/i.test(String(reply));
+const all = async (list, work, width = 24) => {
+	const out = [];
+	for (let i = 0; i < list.length; i += width) out.push(...await Promise.all(list.slice(i, i + width).map(work)));
+	return out;
+};
+
+/** The ground before the play: null when it could not be copied (then nothing is said about what was broken round it). */
+export async function copyGround(command, [x, y, z]) {
+	const low = [x - HALF, y - BELOW, z - HALF];
+	await command(`forceload add ${low[0]} ${low[2]} ${low[0] + 47} ${low[2] + 47}`);
+	await command(`forceload add ${low[0] + AWAY} ${low[2]} ${low[0] + AWAY + 47} ${low[2] + 47}`);
+	for (let i = 0; i < 200; i++) {
+		const loaded = await all([0, 16, 32, 47].flatMap(dx => [0, 16, 32, 47].flatMap(dz => [0, AWAY].map(far => [low[0] + far + dx, low[2] + dz]))),
+			([cx, cz]) => command(`execute if loaded ${cx} ${y} ${cz}`));
+		if (loaded.every(passed)) break;
+		if (i === 199) return null;
+		await new Promise(done => setTimeout(done, 100));
+	}
+	for (let i = 0; i < SLABS; i++) {
+		const a = low[1] + i * SLAB;
+		const reply = await command(`clone ${low[0]} ${a} ${low[2]} ${low[0] + 47} ${a + SLAB - 1} ${low[2] + 47} ${low[0] + AWAY} ${a} ${low[2]}`);
+		if (!/cloned/i.test(String(reply)) && !/no blocks/i.test(String(reply))) return null;
+	}
+	return { low, high: [low[0] + 47, low[1] + SLABS * SLAB - 1, low[2] + 47] };
+}
+
+/** The drawing's cells in the world: what each should be, or null for open. */
+export function planCells(target, at) {
+	const plan = compileBuildPlan(target), cells = [];
+	plan.layers.forEach((layer, y) => layer.forEach((row, z) => [...row].forEach((symbol, x) => {
+		if (symbol === ' ') return;
+		cells.push({ at: [at[0] + plan.from.x + x, at[1] + plan.from.y + y, at[2] + plan.from.z + z], block: symbol === '.' ? null : plan.palette[SYMBOLS.indexOf(symbol)] });
+	})));
+	return { cells, low: ['x', 'y', 'z'].map((axis, i) => at[i] + plan.from[axis]), high: ['x', 'y', 'z'].map((axis, i) => at[i] + plan.from[axis] + plan.size[axis] - 1) };
+}
+
+/** { blocks, asDrawn, open, opened, wrong, outside }: outside lists changed cells beyond the plan's box, null when unknown. */
+export async function planTruth(command, target, at, ground) {
+	const { cells, low, high } = planCells(target, at);
+	// A torch asked for as "torch" stands on a wall as wall_torch.
+	const wants = block => /^minecraft:(soul_|redstone_)?torch$/.test(block) ? [block, block.replace(/torch$/, 'wall_torch')] : [block];
+	const half = cell => cells.some(other => other.block && /_(door|bed)\b/.test(other.block) && (other.block.includes('_door')
+		? other.at[0] === cell.at[0] && other.at[2] === cell.at[2] && other.at[1] === cell.at[1] - 1
+		: other.at[1] === cell.at[1] && Math.abs(other.at[0] - cell.at[0]) + Math.abs(other.at[2] - cell.at[2]) === 1));
+	const right = await all(cells, async cell => {
+		if (cell.block === null) return half(cell) || passed(await command(`execute if block ${cell.at.join(' ')} #minecraft:air`)) || passed(await command(`execute if block ${cell.at.join(' ')} #minecraft:replaceable`));
+		for (const want of wants(cell.block)) if (passed(await command(`execute if block ${cell.at.join(' ')} ${want}`))) return true;
+		return false;
+	});
+	const blocks = cells.filter(cell => cell.block !== null).length;
+	const wrong = cells.filter((_, i) => !right[i]);
+	const out = { blocks, asDrawn: cells.filter((cell, i) => cell.block !== null && right[i]).length, open: cells.length - blocks,
+		opened: cells.filter((cell, i) => cell.block === null && right[i]).length, wrong: wrong.slice(0, 40).map(cell => `${cell.block?.replace('minecraft:', '') ?? 'open'} at ${cell.at.join(',')}`), outside: null };
+	if (ground) out.outside = await changed(command, ground, cell => cell.every((v, i) => v >= low[i] && v <= high[i]));
+	return out;
+}
+
+/** Cells that differ from the copy, by halving the boxes that differ; at most 200. */
+async function changed(command, ground, inside) {
+	const found = [];
+	let boxes = [];
+	for (let i = 0; i < SLABS; i++) boxes.push([[ground.low[0], ground.low[1] + i * SLAB, ground.low[2]], [ground.high[0], ground.low[1] + (i + 1) * SLAB - 1, ground.high[2]]]);
+	while (boxes.length > 0 && found.length < 200) {
+		const same = await all(boxes, async ([a, b]) => passed(await command(`execute if blocks ${a.join(' ')} ${b.join(' ')} ${a[0] + AWAY} ${a[1]} ${a[2]} all`)));
+		const next = [];
+		boxes.forEach(([a, b], i) => {
+			if (same[i]) return;
+			const size = a.map((v, axis) => b[axis] - v), axis = size.indexOf(Math.max(...size));
+			if (size[axis] === 0) { if (!inside(a)) found.push(a); return; }
+			// A box wholly inside the plan is the plan's own business.
+			if (inside(a) && inside(b)) return;
+			const middle = a[axis] + Math.floor(size[axis] / 2);
+			next.push([a, b.map((v, i2) => i2 === axis ? middle : v)], [a.map((v, i2) => i2 === axis ? middle + 1 : v), b]);
+		});
+		boxes = next;
+	}
+	return all(found, async cell => {
+		const now = passed(await command(`execute if block ${cell.join(' ')} #minecraft:air`)) ? 'gone' : 'placed or changed';
+		return `${now} at ${cell.join(',')}`;
+	});
+}

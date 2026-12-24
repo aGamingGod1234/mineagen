@@ -74,7 +74,7 @@ public final class ServerPlanController implements ServerController {
 		ServerBuildController.Environment building();
 	}
 
-	private enum Phase { SURVEY, SITE, CHECK, WORK, SEARCH, CLIMB, DESCEND }
+	private enum Phase { SURVEY, SITE, CHECK, WORK, SEARCH, DESCEND }
 
 	/** A plan cell in the world. */
 	private static final class Work {
@@ -185,7 +185,7 @@ public final class ServerPlanController implements ServerController {
 			case CHECK -> check(player);
 			case WORK -> work(player, now);
 			case SEARCH -> searchTick(player, now);
-			case CLIMB, DESCEND -> descend(player, now);
+			case DESCEND -> descend(player, now);
 		};
 	}
 

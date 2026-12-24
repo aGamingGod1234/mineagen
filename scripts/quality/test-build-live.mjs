@@ -21,6 +21,8 @@
 // expect "water" (water-underground-spots.json): the body holds a water bucket within waterSeconds (default 180) of the
 // first obtain water_bucket call, the model's retries included, with no death and no drowning (the sampler's Air never
 // reaches 0, and at least one Air sample was read; row.waterHurt is the health lost from the first water call on, any cause).
+// expect "plan" (build structure:"plan", MINEAGEN_BUILD_PLAN=on and -Dmineagen.build.plan=true in REPLAY_JAVA_OPTS): every cell
+// is read against the drawing and the ground round it against a copy taken before (row.truth); met when all blocks stand.
 // Launch under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME. BUILD_ONLY=a,b runs only those spots.
 // CHAIN_TOTAL_MS=5400000 gives each chain 90 minutes instead of its totalMs. CHAIN_STEP_MS (default 25 minutes for a
 // chain) ends a run whose one step, its retries and recovery calls included, runs longer: row.ended 'stuck at <step>'.
@@ -45,6 +47,7 @@ import { warmBoots } from './fixture-servers.mjs';
 import { liveRecord } from './watch-replay.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { damageCounter, damageEvidence, replyNumber, deathCounter, deathEvidence } from './lib/damage-counter.mjs';
+import { copyGround, planTruth } from './lib/plan-truth.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -202,6 +205,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 		for (const text of spot.commands ?? []) row.setup = [...(row.setup ?? []), String(await s.command(`execute as ${AGENT} at @s run ${text}`)).slice(0, 120)];
 		if (spot.commands?.length) await s.idleSleep(1500);
 		const startCell = row.start.map(Math.floor);
+		const ground = spot.expect === 'plan' ? await copyGround(text => s.command(text), startCell) : null;
 		const resolveAt = at => at === undefined ? undefined : Object.fromEntries(['x', 'y', 'z'].map((k, i) => [k, typeof at[k] === 'string' && at[k].startsWith('~') ? startCell[i] + Number(at[k].slice(1) || 0) : at[k]]));
 		const readDamage = await damageCounter(text => s.command(text), AGENT);
 		const damageBefore = await readDamage();
@@ -663,6 +667,12 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			row.lit = row.built && last.reasonCode === 'PORTAL_LIT' && row.portalBlock;
 		}
 		if (spot.expect === 'nether') { await s.clock.sleep(3000); row.dimension = await dimension(); row.inNether = row.dimension === 'minecraft:the_nether'; }
+		if (spot.expect === 'plan') {
+			const origin = [...row.calls].reverse().map(call => / at (-?\d+),(-?\d+),(-?\d+) \(the plan's 0,0,0/.exec(call.message ?? '')).find(Boolean)?.slice(1).map(Number);
+			const target = row.sent?.at(-1)?.target;
+			row.truth = origin && target ? await planTruth(text => s.command(text), target, origin, ground) : null;
+			console.log(`[${spot.name}] TRUTH ${row.truth ? `${row.truth.asDrawn} of ${row.truth.blocks} blocks as drawn, ${row.truth.opened} of ${row.truth.open} open; outside ${row.truth.outside === null ? 'unknown' : row.truth.outside.length}` : 'no place named'} ${JSON.stringify(row.truth?.wrong ?? [])} ${JSON.stringify(row.truth?.outside?.slice(0, 30) ?? [])}`);
+		}
 		const endCell = (await pos())?.map(Math.floor);
 		row.endCell = endCell;
 		row.rose = endCell ? endCell[1] - startCell[1] : null;
@@ -701,6 +711,7 @@ for await (const { item: [, spot], dir, server, error: bootError } of warmBoots(
 			: spot.expect === 'pillar' ? row.built && row.rose === (spot.calls.at(-1).arguments.target.size ?? 4)
 			: spot.expect === 'bridge' ? row.built && row.leftToGoal <= 1
 			: spot.expect === 'noharm' ? true
+			: spot.expect === 'plan' ? row.truth !== null && row.truth.asDrawn === row.truth.blocks && row.truth.opened === row.truth.open
 			// The build dug into the hidden fluid and sealed it: a refusal before digging never meets it.
 			: spot.expect === 'plugged' ? row.calls.some(call => /plugged [1-9]/.test(call.message ?? ''))
 			: spot.expect === 'water' ? row.waterSeconds !== undefined && row.waterSeconds <= (spot.waterSeconds ?? 180)
