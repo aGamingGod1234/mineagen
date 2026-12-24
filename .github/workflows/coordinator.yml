@@ -182,35 +182,55 @@ jobs:
 
   java-targets:
     name: Mod on Minecraft ${{ matrix.mc }}
-    needs: gate
-    if: needs.gate.outputs.run_java_targets == 'true'
+    # These are the slowest jobs, so they start beside the gate instead of after it. Each finds out for itself, with the
+    # gate's own script, whether the diff needs its Minecraft version, and skips its steps when not. Coordinator (Linux)
+    # still requires the gate, and compares the versions that ran with the versions the gate asked for.
+    if: github.event_name != 'pull_request' || !github.event.pull_request.draft
+    outputs:
+      ran_26_1: ${{ steps.done.outputs.ran_26_1 }}
+      ran_26_2: ${{ steps.done.outputs.ran_26_2 }}
+      ran_26_3: ${{ steps.done.outputs.ran_26_3 }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        mc: ${{ fromJSON(needs.gate.outputs.mc_matrix) }}
+        mc: ['26.1', '26.2', '26.3']
     steps:
       - uses: actions/checkout@v5
         with:
+          # As in the gate: the merge commit and its base parent.
+          fetch-depth: 2
           persist-credentials: false
+      - name: Detect whether the diff needs ${{ matrix.mc }}
+        id: changes
+        env:
+          PUSH_BEFORE: ${{ github.event.before || '' }}
+        run: |
+          node scripts/ci-changes.mjs --event "$GITHUB_EVENT_NAME" --draft false --base "$PUSH_BEFORE" \
+            --target ${{ matrix.mc }} --github-output "$GITHUB_OUTPUT"
       - uses: actions/setup-java@v5
+        if: steps.changes.outputs.run_target == 'true'
         with:
           distribution: temurin
           java-version: '25'
       - uses: actions/setup-node@v5
+        if: steps.changes.outputs.run_target == 'true'
         with:
           node-version: '22'
           cache: npm
           cache-dependency-path: coordinator/package-lock.json
       - uses: actions/setup-python@v6
+        if: steps.changes.outputs.run_target == 'true'
         with:
           python-version: '3.13'
       - name: Compute Gradle cache key
+        if: steps.changes.outputs.run_target == 'true'
         id: cache-key
         run: echo "hash=$(node scripts/gradle-cache-key.mjs ${{ matrix.mc }})" >> "$GITHUB_OUTPUT"
       # Only GitHub-owned actions are allowed; each target restores its own cache and only main saves it.
       - name: Restore the Gradle cache
+        if: steps.changes.outputs.run_target == 'true'
         id: gradle-cache
         uses: actions/cache/restore@v5
         with:
@@ -220,18 +240,21 @@ jobs:
           key: gradle-${{ runner.os }}-mc${{ matrix.mc }}-${{ steps.cache-key.outputs.hash }}
           restore-keys: gradle-${{ runner.os }}-mc${{ matrix.mc }}-
       - name: Fetch third-party mod JARs for ${{ matrix.mc }}
+        if: steps.changes.outputs.run_target == 'true'
         run: ./scripts/fetch-libs.sh ${{ matrix.mc }}
       # The daemon stays, so the checks below start at once in the same Gradle.
       - name: Build the mod and its test server for ${{ matrix.mc }}
+        if: steps.changes.outputs.run_target == 'true'
         run: ./gradlew -Pmc=${{ matrix.mc }} assemble testClasses writeServerLaunch --console=plain -x sourcesJar
       # Side by side, because the servers mostly wait. Every lane runs to its end, and one failure fails the step.
       # Gradle's build depends on check, which runs verifyCore. --from-build starts the server writeServerLaunch described.
       # The scripted game plays a fixed script through the real coordinator, bridge and server: no model or account is used.
       - name: Check ${{ matrix.mc }}, boot a live server and play the scripted game
+        if: steps.changes.outputs.run_target == 'true'
         timeout-minutes: 15
         env:
           MC: ${{ matrix.mc }}
-          SCRIPT_TESTS: ${{ needs.gate.outputs.run_python_script_tests }}
+          SCRIPT_TESTS: ${{ steps.changes.outputs.run_python_script_tests }}
         run: |
           lanes=(--lane "Java checks and mixin targets" "./gradlew -Pmc=$MC build verifyMixinTargets $([ "$MC" = 26.3 ] || echo verifyPovPorts) --console=plain -x sourcesJar")
           boot="python3 -B scripts/live-server.py --target $MC --from-build"
@@ -243,13 +266,13 @@ jobs:
           fi
           python3 -B scripts/side-by-side.py "${lanes[@]}" --lane "Server boot and script tests" "$boot"
       - name: Prune transient Gradle cache locks
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        if: steps.changes.outputs.run_target == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         run: |
           ./gradlew --stop
           rm -rf ~/.gradle/caches/journal-1
           find ~/.gradle/caches \( -name '*.lock' -o -name 'gc.properties' \) -delete
       - name: Save the Gradle cache
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
+        if: steps.changes.outputs.run_target == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: |
@@ -258,7 +281,7 @@ jobs:
           key: ${{ steps.gradle-cache.outputs.cache-primary-key }}
       - name: Upload the ${{ matrix.mc }} mod JAR
         # Only main keeps a JAR. Artifact storage can run out, and that must not fail a tested build.
-        if: github.event_name == 'push'
+        if: steps.changes.outputs.run_target == 'true' && github.event_name == 'push'
         continue-on-error: true
         uses: actions/upload-artifact@v6
         with:
@@ -270,6 +293,12 @@ jobs:
             !voice-addon/build/libs/*-sources.jar
           if-no-files-found: error
           retention-days: 3
+      - name: Say that ${{ matrix.mc }} was built and checked
+        id: done
+        if: steps.changes.outputs.run_target == 'true'
+        env:
+          MC: ${{ matrix.mc }}
+        run: echo "ran_${MC/./_}=true" >> "$GITHUB_OUTPUT"
 
   # The check main requires. Fails unless every upstream job ended in the exact state expected for this event.
   coordinator-linux:
@@ -290,6 +319,9 @@ jobs:
           NODE_TESTS: ${{ needs.node-tests.result }}
           JAVA_CORE: ${{ needs.java-core.result }}
           JAVA_TARGETS: ${{ needs.java-targets.result }}
+          WANT_VERSIONS: ${{ needs.gate.outputs.mc_matrix }}
+          RAN: ${{ toJSON(needs.java-targets.outputs) }}
+          TARGETS_START: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
         run: |
           echo "Privacy gate: $GATE | node=$NODE_TESTS (want $RUN_NODE), core=$JAVA_CORE (want $RUN_CORE), targets=$JAVA_TARGETS (want $RUN_TARGETS)"
           [ "$GATE" = success ] || { echo "Privacy gate did not succeed"; exit 1; }
@@ -308,5 +340,11 @@ jobs:
           status=0
           check_job "Coordinator tests" "$RUN_NODE" "$NODE_TESTS" || status=1
           check_job "Java core" "$RUN_CORE" "$JAVA_CORE" || status=1
-          check_job "Mod builds" "$RUN_TARGETS" "$JAVA_TARGETS" || status=1
+          # The mod jobs always start for a ready pull request, so their own success is not enough: every version the gate
+          # asked for must say that it ran.
+          check_job "Mod builds" "$TARGETS_START" "$JAVA_TARGETS" || status=1
+          [[ "$RUN_TARGETS" =~ ^(true|false)$ ]] || { echo "Mod builds: missing gate output"; status=1; }
+          want=$([ "$RUN_TARGETS" = true ] && jq -r 'sort | join(" ")' <<< "$WANT_VERSIONS" || true)
+          ran=$(jq -r 'to_entries | map(select(.value == "true") | .key | ltrimstr("ran_") | sub("_"; ".")) | sort | join(" ")' <<< "$RAN")
+          [ "$ran" = "$want" ] || { echo "Mod builds: expected '$want' to be built and checked, got '$ran'"; status=1; }
           exit "$status"
