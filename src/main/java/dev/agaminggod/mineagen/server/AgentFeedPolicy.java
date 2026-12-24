@@ -14,7 +14,6 @@ final class AgentFeedPolicy {
 	static final long STATUS_STALE_MS = 30_000L;
 	/** The body moving this far (squared, in blocks) from where progress was last seen counts as progress. */
 	static final double PROGRESS_MOVE_SQUARED = 1.0;
-	static final String STEP_SEPARATOR = " · ";
 	static final long OVERLAY_REFRESH_MS = 2_500L;
 	static final long EXTERNAL_OVERLAY_MS = 3_000L;
 	static final Set<String> IMPORTANT_ITEMS = Set.of("minecraft:raw_iron", "minecraft:iron_ingot",
@@ -175,28 +174,15 @@ final class AgentFeedPolicy {
 		return agent.activity + (agent.count > 0 ? " ×" + agent.count : "");
 	}
 
-	/** The action bar line: the running action, else "Thinking... 40 s" while it plans, then the coordinator's step line. */
-	String line(String id, String stepStatus, boolean planning, long now) {
-		return line(id, stepStatus, planning, false, now);
-	}
-
-	/** A finished goal awaiting the operator's confirmation leads with {@link #WAITING_FOR_CONFIRMATION}, not a thinking timer. */
+	/** The action bar line: the running action, else what the agent waits on or how long it has been thinking, else its plan's step. */
 	String line(String id, String stepStatus, boolean planning, boolean awaitingConfirmation, long now) {
 		Agent agent = agent(id);
 		if (!planning || awaitingConfirmation) agent.planningSince = -1;
 		else if (agent.planningSince < 0) agent.planningSince = now;
-		String step = stepStatus == null ? "" : stepStatus.strip();
 		String action = status(id, now);
-		String lead = !action.isEmpty() ? action : awaitingConfirmation ? WAITING_FOR_CONFIRMATION : planning ? thinking(now - agent.planningSince) : "";
-		if (lead.isEmpty()) return step;
-		return step.isEmpty() ? lead : lead + STEP_SEPARATOR + step;
-	}
-
-	static final String WAITING_FOR_CONFIRMATION = "Waiting for your confirmation";
-
-	static String thinking(long elapsedMs) {
-		long seconds = Math.max(0, elapsedMs) / 1_000L;
-		return "Thinking... " + (seconds < 60 ? seconds + " s" : seconds / 60 + " min " + seconds % 60 + " s");
+		if (!action.isEmpty()) return action;
+		if (awaitingConfirmation) return "Needs you";
+		return planning ? AgentVoice.thinking(now - agent.planningSince) : AgentVoice.planStep(stepStatus);
 	}
 
 	List<String> items(String id, Set<String> inventory) {
