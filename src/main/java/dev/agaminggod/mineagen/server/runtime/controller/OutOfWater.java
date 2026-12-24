@@ -16,11 +16,11 @@ import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.material.FluidState;
+import net.minecraft.world.level.material.Fluids;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
@@ -139,19 +139,24 @@ final class OutOfWater {
 		for (BlockPos own : List.of(feet.above(), feet)) if (fluid.apply(own).isSource()) return null;
 		for (BlockPos own : List.of(feet.above(), feet)) {
 			FluidState in = fluid.apply(own);
-			if (!in.is(FluidTags.WATER)) continue;
+			if (!water(in)) continue;
 			BlockPos from = null;
 			int sides = 0;
 			for (Direction side : Direction.Plane.HORIZONTAL) {
 				BlockPos beside = own.relative(side);
 				FluidState there = fluid.apply(beside);
-				if (!there.is(FluidTags.WATER) || !open.test(beside) || !feeds(in, there)) continue;
+				if (!water(there) || !open.test(beside) || !feeds(in, there)) continue;
 				if (from == null) from = beside;
 				sides++;
 			}
 			if (from != null) return sides > LEAK_SIDES ? null : from.immutable();
 		}
 		return null;
+	}
+
+	/** By its kind, not its tag: the rule holds before any tags are loaded. */
+	private static boolean water(FluidState state) {
+		return Fluids.WATER.isSame(state.getType());
 	}
 
 	private static boolean feeds(FluidState in, FluidState there) {
