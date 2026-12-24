@@ -561,7 +561,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 
 	#tellLostOrder(agentId, lost, connectionEpoch) {
 		const payload = lost === 'queue'
-			? { severity: 'error', code: 'QUEUE_UNREADABLE', message: "I can't read the orders that were waiting for me. I'll go on with the one I have, so give me the others again." }
+			? { severity: 'error', code: 'QUEUE_UNREADABLE', message: "I can't read all the orders waiting for me. I'll still try each one when its turn comes, and tell you if I can't read it." }
 			: { severity: 'error', code: 'ORDER_UNREADABLE', message: "I can't read the order I had, so I'm standing still. Give me a new one." };
 		void this.send('agent_notice', agentId, payload, { connectionEpoch }).catch(() => {});
 	}

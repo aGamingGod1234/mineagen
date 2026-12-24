@@ -53,8 +53,8 @@ export function readableGoalControl(value) {
 	const candidate = { ...kept, ...Object.fromEntries(fields.map((field) => [field, value[field]])) };
 	if (reads('goal_control', candidate)) return { payload: candidate, lost: 'details' };
 	if (['start', 'replace', 'steer'].includes(operation)) return { payload: { ...kept, operation: 'fail' }, lost: 'order' };
-	// The bot goes on with what it has; the order that should have waited behind it is the one that is lost.
-	if (operation === 'queue' || operation === 'dequeue') return { payload: null, lost: 'queue' };
+	// The bot goes on with what it has. Minecraft keeps the waiting order and gives it out when its turn comes.
+	if (operation === 'queue' || operation === 'dequeue') return { payload: null, lost: operation === 'queue' ? 'queue' : 'details' };
 	return null;
 }
 
