@@ -13,9 +13,13 @@ export const script = path.join(repo, 'scripts/quality/checkpoint-batch.mjs');
 export const FAKE_BOAT = `#!/bin/bash
 F=$FAKE_BOAT_ROOT; [ "$1" = --no-update ] && shift; cmd=$1; shift
 # An OUTAGE file makes boat unreachable from this side; a VANISH file in a machine's home makes boat forget the machine.
-# With an OUTAGE_ENDS_AT_UPLOAD file, the outage ends as it refuses a sign-in upload: boat is back while that launch fails.
+# An OUTAGE_BETWEEN_UPLOADS file starts an outage at the first sign-in upload after two games began and ends it as boat
+# refuses one at least 0.4 s later: boat is back while that launch fails. The refused game always comes back to upload.
+signin=; [ "$cmd" = scp ] && case $2 in *:.codex/auth.json) signin=yes;; esac
+if [ "$signin" ] && [ -f "$F/OUTAGE_BETWEEN_UPLOADS" ] && [ "$(cat "$F/launches.log" 2>/dev/null | wc -l)" -ge 2 ] && mv "$F/OUTAGE_BETWEEN_UPLOADS" "$F/OUTAGE" 2>/dev/null; then
+  (sleep 0.4; : > "$F/OUTAGE_ENDS_AT_UPLOAD") > /dev/null 2>&1 < /dev/null & fi
 if [ -f "$F/OUTAGE" ]; then
-  [ "$cmd" = scp ] && [ -f "$F/OUTAGE_ENDS_AT_UPLOAD" ] && case $2 in *:.codex/auth.json) rm -f "$F/OUTAGE" "$F/OUTAGE_ENDS_AT_UPLOAD";; esac
+  [ "$signin" ] && [ -f "$F/OUTAGE_ENDS_AT_UPLOAD" ] && rm -f "$F/OUTAGE" "$F/OUTAGE_ENDS_AT_UPLOAD"
   echo "connection refused" >&2; exit 1; fi
 [ -f "$F/$1/VANISH" ] && { echo "sandbox not found: $1" >&2; exit 1; }
 seed() { mkdir -p "$1/rooms/jdk/bin" "$1/rooms/template-26.3/mods" "$1/.local/bin"; : > "$1/rooms/jdk/bin/java"; printf '#!/bin/bash\\necho codex-cli 0.1.0\\n' > "$1/.local/bin/codex"; printf '#!/bin/bash\\necho 2.1.0 \\(Claude Code\\)\\n' > "$1/.local/bin/claude"; chmod +x "$1/rooms/jdk/bin/java" "$1/.local/bin/codex" "$1/.local/bin/claude"; }
