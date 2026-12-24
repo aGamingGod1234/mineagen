@@ -18,7 +18,7 @@ const place = (key) => ({ kind: 'place', key, label: key, summary: key, position
 const keys = async (store, where) => (await store.query(where, { kind: 'place', limit: 64 })).entries.map(({ key }) => key).sort();
 async function folder(t) {
 	const directory = await mkdtemp(join(tmpdir(), 'rough-disk-'));
-	t.after(async () => { disks.delete(diskName(directory)); await rm(directory, { recursive: true, force: true }); });
+	t.after(async () => { disks.delete(diskName(directory)); await rm(directory, { recursive: true, force: true, maxRetries: 10 }); });
 	/** The disk refuses the files that match `only`. */
 	return { directory, refuse: (mode, only) => disks.set(diskName(directory), { mode, only, armedAt: 0, writes: 0, hits: 0, every: true }), work: () => disks.delete(diskName(directory)) };
 }
