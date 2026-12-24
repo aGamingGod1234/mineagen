@@ -266,6 +266,31 @@ const READS = [
 	['body.carryOnMob', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("body.carryOnMob")'],
 	['players.followGive', 'coordinator/src/player-orders.mjs', "getSwitch('players.followGive').value"],
 	['players.followGive', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("players.followGive")'],
+	['body.fasterHands', 'src/main/java/dev/agaminggod/mineagen/server/runtime/input/HeldDigKey.java', 'Switches.get("body.fasterHands")'],
+	['travel.tunnelPace', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TunnelPace.java', 'Switches.get("travel.tunnelPace")'],
+	['body.digPauseKept', 'src/main/java/dev/agaminggod/mineagen/server/runtime/input/DigPause.java', 'Switches.get("body.digPauseKept")'],
+	['dig.stepPace', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/DigPace.java', 'Switches.get("dig.stepPace")'],
+	['dig.longTime', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/DigOvertime.java', 'Switches.get("dig.longTime")'],
+	['dig.longTime', 'coordinator/src/dynamic-main.mjs', "getSwitch('dig.longTime', coordinatorEnvironment)"],
+	['body.passMob', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TravelStops.java', 'Switches.get("body.passMob")'],
+	['body.loneMob', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("body.loneMob")'],
+	['body.loneMob', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TravelStops.java', 'Switches.get("body.loneMob")'],
+	['body.timeBack', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TimeBack.java', 'Switches.get("body.timeBack")'],
+	['body.timeBack', 'coordinator/src/dynamic-main.mjs', "getSwitch('body.timeBack', coordinatorEnvironment)"],
+	['reflex.airFirst', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/AirFirst.java', 'Switches.get("reflex.airFirst")'],
+	['fight.bagSword', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/HotbarWeapons.java', 'Switches.get("fight.bagSword")'],
+	['orders.clearWording', 'coordinator/src/clear-wording-repairs.mjs', "getSwitch('orders.clearWording').value"],
+	['players.spareMates', 'src/main/java/dev/agaminggod/mineagen/server/runtime/input/SpareMates.java', 'Switches.get("players.spareMates")'],
+	['travel.lowRoofSwim', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/LowRoofSwim.java', 'Switches.get("travel.lowRoofSwim")'],
+	['food.anyMeat', 'coordinator/src/meal-rule.mjs', "getSwitch('food.anyMeat', environment)"],
+	['portal.bagReady', 'coordinator/src/portal-bag.mjs', "getSwitch('portal.bagReady', environment)"],
+	['chat.hearsName', 'src/main/java/dev/agaminggod/mineagen/server/conversation/HeardName.java', 'Switches.get("chat.hearsName")'],
+	['chat.sideJobs', 'coordinator/src/chat-lines.mjs', "getSwitch('chat.sideJobs', environment).value"],
+	['chat.sideJobs', 'src/main/java/dev/agaminggod/mineagen/server/conversation/ServerAgentConversationRouter.java', 'Switches.get("chat.sideJobs")'],
+	['chat.sideJobs', 'src/main/java/dev/agaminggod/mineagen/server/bridge/ModelTaskRequestHandler.java', 'Switches.get("chat.sideJobs")'],
+	['find.skipClimb', 'coordinator/src/find-search.mjs', "getSwitch('find.skipClimb', environment)"],
+	['travel.boat', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.boat")'],
+	['dig.throughWater', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/WaterCrossing.java', 'Switches.get("dig.throughWater")'],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {
@@ -359,6 +384,38 @@ test('every reader reads its switch through the registry, and no switch variable
 			properties: [[undefined, true], ['false', false], ['TRUE', true], ['on', false]] },
 		'frame.clearLine': { env: 'MINEAGEN_FRAME_CLEAR_LINE', property: 'mineagen.frame.clearLine', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], ['on', false]] },
+		'body.fasterHands': { env: 'MINEAGEN_BODY_FASTER_HANDS', property: 'mineagen.body.fasterHands', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'travel.tunnelPace': { env: 'MINEAGEN_TRAVEL_TUNNEL_PACE', property: 'mineagen.travel.tunnelPace', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'body.digPauseKept': { env: 'MINEAGEN_BODY_DIG_PAUSE_KEPT', property: 'mineagen.body.digPauseKept', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'dig.stepPace': { env: 'MINEAGEN_DIG_STEP_PACE', property: 'mineagen.dig.stepPace', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'dig.longTime': { env: 'MINEAGEN_DIG_LONG_TIME', property: 'mineagen.dig.longTime', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'body.passMob': { env: 'MINEAGEN_PASS_MOB', property: 'mineagen.body.passMob', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'body.loneMob': { env: 'MINEAGEN_LONE_MOB', property: 'mineagen.body.loneMob', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'body.timeBack': { env: 'MINEAGEN_TIME_BACK', property: 'mineagen.body.timeBack', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'reflex.airFirst': { env: 'MINEAGEN_AIR_FIRST', property: 'mineagen.reflex.airFirst', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'fight.bagSword': { env: 'MINEAGEN_BAG_SWORD', property: 'mineagen.fight.bagSword', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'players.spareMates': { env: 'MINEAGEN_PLAYERS_SPARE_MATES', property: 'mineagen.players.spareMates', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'travel.lowRoofSwim': { env: 'MINEAGEN_TRAVEL_LOW_ROOF_SWIM', property: 'mineagen.travel.lowRoofSwim', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['TRUE', true], ['on', false]] },
+		'chat.hearsName': { env: 'MINEAGEN_CHAT_HEARS_NAME', property: 'mineagen.chat.hearsName', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'chat.sideJobs': { env: 'MINEAGEN_CHAT_SIDE_JOBS', property: 'mineagen.chat.sideJobs', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'travel.boat': { env: 'MINEAGEN_TRAVEL_BOAT', property: 'mineagen.travel.boat', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['TRUE', true], ['on', false]] },
+		'dig.throughWater': { env: 'MINEAGEN_DIG_THROUGH_WATER', property: 'mineagen.dig.throughWater', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
 	};
 	for (const [name, { env, property, table = [], properties = [] }] of Object.entries(cases)) {
 		for (const [value, expected] of table) {
@@ -565,9 +622,41 @@ public class SwitchesParity {
 				"true".equalsIgnoreCase(p.get("mineagen.body.carryOnTool")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_CARRY_ON_TOOL")).trim()),
 				"true".equalsIgnoreCase(p.get("mineagen.body.carryOnMob")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_CARRY_ON_MOB")).trim()),
 				// players.followGive is new (no old reader): property true or env on.
-				"true".equalsIgnoreCase(p.get("mineagen.players.followGive")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_PLAYERS_FOLLOW_GIVE")).trim()) };
+				"true".equalsIgnoreCase(p.get("mineagen.players.followGive")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_PLAYERS_FOLLOW_GIVE")).trim()),
+				// body.fasterHands is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.body.fasterHands")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_BODY_FASTER_HANDS")).trim()),
+				// travel.tunnelPace is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.travel.tunnelPace")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_TUNNEL_PACE")).trim()),
+				// body.digPauseKept is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.body.digPauseKept")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_BODY_DIG_PAUSE_KEPT")).trim()),
+				// dig.stepPace is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.dig.stepPace")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_STEP_PACE")).trim()),
+				// dig.longTime is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.dig.longTime")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_LONG_TIME")).trim()),
+				// body.passMob is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.body.passMob")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_PASS_MOB")).trim()),
+				// body.loneMob is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.body.loneMob")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_LONE_MOB")).trim()),
+				// body.timeBack is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.body.timeBack")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TIME_BACK")).trim()),
+				// reflex.airFirst is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.reflex.airFirst")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_AIR_FIRST")).trim()),
+				// fight.bagSword is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.fight.bagSword")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_BAG_SWORD")).trim()),
+				// players.spareMates is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.players.spareMates")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_PLAYERS_SPARE_MATES")).trim()),
+				// travel.lowRoofSwim is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.travel.lowRoofSwim")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_LOW_ROOF_SWIM")).trim()),
+				// chat.hearsName is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.chat.hearsName")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_CHAT_HEARS_NAME")).trim()),
+				// chat.sideJobs is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.chat.sideJobs")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_CHAT_SIDE_JOBS")).trim()),
+				// travel.boat is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.travel.boat")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_BOAT")).trim()),
+				// dig.throughWater is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.dig.throughWater")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_THROUGH_WATER")).trim()) };
 		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "players.followGive" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "players.followGive", "body.fasterHands", "travel.tunnelPace", "body.digPauseKept", "dig.stepPace", "dig.longTime", "body.passMob", "body.loneMob", "body.timeBack", "reflex.airFirst", "fight.bagSword", "players.spareMates", "travel.lowRoofSwim", "chat.hearsName", "chat.sideJobs", "travel.boat", "dig.throughWater" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

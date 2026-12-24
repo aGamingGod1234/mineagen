@@ -40,6 +40,7 @@ import { runInventoryRepair } from './inventory-repair.mjs';
 import { portalNextStage } from './skill-fits.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { ReflexBook, STANCE_SETTINGS } from './reflexes.mjs';
+import { LeftPools, portalErrand, runErrand, skipsIronTrip } from './portal-bag.mjs';
 import { hostileIsDanger, searchFor } from './find-search.mjs';
 import { groundOfView, mergeSurveys, sweepKey, sweepSightings, sweepView, wrapDegrees } from './camera-sweep.mjs';
 export { groundOfView, mergeSurveys } from './camera-sweep.mjs';
@@ -145,6 +146,7 @@ export class NativeToolRuntime {
 	#lastSweeps = new Map();
 	// Remembered places a search went to and did not see its target at, or could not reach: later searches skip them.
 	#missedPlaces = new Map();
+	#leftPools = new Map();
 	// The last spot each body stood on under open sky: the way up out of a wet hole or a flooded chamber ends there.
 	#openSky = new Map();
 	// Open-sky spots stood on near the last one (SKY_TOP_NEAR blocks across): the highest is the ground a stair was cut down from.
@@ -1097,6 +1099,8 @@ export class NativeToolRuntime {
 		if (request.tool.keepGoing === true) return this.#executeKeepGoing(request, record, lifecycleGeneration);
 		if (this.#sequenceFinishReservations.has(record.agentId)) throw codedError('NATIVE_ACTION_IN_PROGRESS', 'A finishing native sequence owns the player until its fresh sample and goal verification settle');
 		if (this.#sweeps.has(record.agentId)) throw codedError('NATIVE_ACTION_IN_PROGRESS', 'A camera sweep owns this player until sampling completes');
+		const errand = this.#portalErrand(request.tool, record);
+		if (errand !== null) request = { ...request, tool: errand };
 		if (request.tool.kind === 'start_action') return this.#executeAction(request, record, { ...request.tool, kind: 'action' }, null, false);
 		if (request.tool.kind === 'finish') return this.#finish(request, record, lifecycleGeneration);
 		if (request.tool.kind === 'explore_frontier') return this.#exploreFrontier(request, record);
@@ -1159,7 +1163,8 @@ export class NativeToolRuntime {
 	 * started after its predecessor, leaves the running step's intent alone. gather, craft and smelt end inside this call.
 	 */
 	async #executeStep(request, record, lifecycleGeneration) {
-		const { step, reflexes: entries, ...tool } = request.tool;
+		const { step, reflexes: entries, ...asked } = request.tool;
+		const tool = this.#portalErrand(asked, record) ?? asked;
 		const originalMine = step.mineOnArrival ? mineTarget(tool.arguments, this.#observations.get(record.agentId)?.observation ?? {}) : undefined;
 		const reflexes = entries === undefined ? null : await this.#setReflexes(record, entries);
 		const background = tool.kind === 'start_action';
@@ -1178,7 +1183,7 @@ export class NativeToolRuntime {
 			if (!TERMINAL_ACTION_STATES.has(cancelled.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'escape needs the running step to be stopped first');
 			replaced = replacementReceipt(cancelled, running.actionId);
 		}
-		entry.orderId = this.#orders.beginStep(record.agentId, { goalRevision: record.goalRevision, verb: step.verb, target: tool.arguments ?? null, why: step.why });
+		entry.orderId = this.#orders.beginStep(record.agentId, { goalRevision: record.goalRevision, verb: step.verb, target: asked.arguments ?? null, why: step.why });
 		let result;
 		try { result = await this.#executeTool({ ...request, tool, planStep: step, originalMine }, record, lifecycleGeneration); }
 		catch (error) { this.#orders.end(record.agentId, entry.orderId, { error }); throw reflexes === null ? error : Object.assign(error, { reflexes }); }
@@ -2274,7 +2279,8 @@ export class NativeToolRuntime {
 			const lastTopUp = this.#ironTopUps.get(record.agentId);
 			const item = String(tool.arguments?.item ?? '');
 			const fullTrip = netherKitEnabled() && /^(?:minecraft:)?iron_(?:chestplate|leggings|boots|helmet)$/.test(item);
-			const eligible = (IRON_KIT_ITEMS.test(item) || fullTrip) && (lastTopUp === undefined || this.#stepNow() - lastTopUp >= IRON_TOPUP_SPACING_MS);
+			const eligible = (IRON_KIT_ITEMS.test(item) || fullTrip) && (lastTopUp === undefined || this.#stepNow() - lastTopUp >= IRON_TOPUP_SPACING_MS)
+				&& !skipsIronTrip(this.#observations.get(record.agentId)?.observation);
 			// kit.tripOverrule: the model's ironTrip:false skips the trip this once (the habit's crafts and equips still run).
 			skipped = eligible && tool.arguments?.ironTrip === false && tripOverruleEnabled();
 			if (skipped) this.#trace('native_iron_trip_skipped', { agentId: record.agentId, goalRevision: record.goalRevision, after: item });
@@ -2500,6 +2506,12 @@ export class NativeToolRuntime {
 		}
 	}
 
+	/** portal.bagReady: build nether_portal with no lava at hand searches for it first, as one job (portal-bag.mjs). */
+	#portalErrand(tool, record) {
+		const observation = this.#observations.get(record.agentId)?.observation;
+		return portalErrand(tool, observation, process.env, this.#leftPools.get(record.agentId)?.left(observation?.world?.dimension));
+	}
+
 	/**
 	 * find: search for a block, biome, mob or structure as a player does and stop the moment it is seen (find-search.mjs
 	 * decides how). Every move is an ordinary body action (lookAround, travel_to, dig_to, fight_target) from a fresh
@@ -2509,7 +2521,19 @@ export class NativeToolRuntime {
 	async #executeFind(request, record, tool, executionEpoch, blockingRun) {
 		const { timeoutMs, within, ...target } = tool.arguments;
 		blockingRun.searching = true;
-		try { return await searchFor(target, this.#searchBody(request, record, executionEpoch, blockingRun, 'find'), { timeoutMs, within }); }
+		const body = this.#searchBody(request, record, executionEpoch, blockingRun, 'find');
+		let pools;
+		if (tool.thenBuild !== undefined) {
+			pools = this.#leftPools.get(record.agentId) ?? new LeftPools(() => this.#clock.now());
+			this.#leftPools.set(record.agentId, pools);
+			const missed = body.missedPlaces;
+			body.missedPlaces = () => [...missed(), ...pools.left('minecraft:overworld')];
+		}
+		try {
+			return await runErrand(tool, { find: () => searchFor(target, body, { timeoutMs, within }),
+				body, moving: () => { blockingRun.searching = false; },
+				interrupted: () => blockingRun.interruptedBy !== null, pools, extendLease: ms => request.extendLease?.(ms) });
+		}
 		finally { blockingRun.searching = false; }
 	}
 
@@ -3259,6 +3283,7 @@ export class NativeToolRuntime {
 			this.#placedWorkstations.clear(agentId);
 			this.#lastSweeps.delete(agentId);
 			this.#missedPlaces.delete(agentId);
+			this.#leftPools.delete(agentId);
 			this.#resources.delete(agentId);
 			this.#dugStairs.clear(agentId);
 			this.#lastLive.delete(agentId);

@@ -39,6 +39,7 @@ import { parseGoalSpec, parseGoalSpecProposal, parseGoalSpecRequest } from './go
 import { assertProviderServiceTier, normalizeProviderId } from './provider-identity.mjs';
 import { validateRegisteredAgentContract } from './registered-agent-contract.mjs';
 import { validateTaskPlan } from './live-task-view.mjs';
+import { TASK_CHANGES } from './chat-lines.mjs';
 
 const MAX_COORDINATOR_CIRCUITS = 32;
 
@@ -493,7 +494,7 @@ function normalizeProtocolV2Payload(type, value) {
 		}
 		case 'task_request':
 			// The model chose to adopt a player's conversational request; Minecraft decides whether it may start.
-			exactKeys(value, ['requestId', 'goalRevision', 'requesterId', 'conversationSequence', 'request', 'resume'], ['requestId', 'goalRevision', 'requesterId', 'conversationSequence', 'request', 'resume'], type);
+			exactKeys(value, ['requestId', 'goalRevision', 'requesterId', 'conversationSequence', 'request', 'resume', 'change'], ['requestId', 'goalRevision', 'requesterId', 'conversationSequence', 'request', 'resume'], type);
 			if (typeof value.requesterId !== 'string' || !UUID_PATTERN.test(value.requesterId)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'task_request.requesterId must be a player UUID');
 			return {
 				requestId: requireIdentifier(value.requestId, 'requestId'),
@@ -502,6 +503,7 @@ function normalizeProtocolV2Payload(type, value) {
 				conversationSequence: nonnegativeInteger(value.conversationSequence, 'conversationSequence'),
 				request: boundedText(value.request, 'request', 512),
 				resume: boolean(value.resume, 'resume'),
+				...(value.change === undefined ? {} : { change: taskChange(value.change) }),
 			};
 		case 'task_request_result': {
 			exactKeys(value, ['requestId', 'status', 'reasonCode', 'message', 'goalRevision'], ['requestId', 'status', 'reasonCode', 'message', 'goalRevision'], type);
@@ -2150,15 +2152,23 @@ function normalizeDeath(value) {
 	});
 }
 
+function taskChange(value) {
+	if (value === 'first' || !TASK_CHANGES.includes(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'task_request.change must be one of after, correct, instead, stop');
+	return value;
+}
+
 function normalizeConversationEvent(value) {
 	exactKeys(
 		value,
-		['sequence', 'kind', 'sourceId', 'sourceName', 'operator', 'recipientId', 'scope', 'text', 'goalRevision', 'observedAtEpochMs'],
+		['sequence', 'kind', 'sourceId', 'sourceName', 'operator', 'recipientId', 'scope', 'text', 'goalRevision', 'observedAtEpochMs', 'wakes'],
 		['sequence', 'kind', 'sourceId', 'recipientId', 'scope', 'text', 'goalRevision', 'observedAtEpochMs'],
 		'conversation_event',
 	);
 	if (value.operator !== undefined && typeof value.operator !== 'boolean') {
 		throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.operator must be boolean');
+	}
+	if (value.wakes !== undefined && typeof value.wakes !== 'boolean') {
+		throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.wakes must be boolean');
 	}
 	const kind = requireIdentifier(value.kind, 'conversation_event.kind');
 	if (!['agent_message', 'player_message', 'player_steer', 'proximity_speech'].includes(kind)) {
@@ -2179,6 +2189,7 @@ function normalizeConversationEvent(value) {
 		text: boundedCodePointText(value.text, 'conversation_event.text', MAX_CONVERSATION_LENGTH),
 		goalRevision: revision(value.goalRevision, 'conversation_event.goalRevision'),
 		observedAtEpochMs: nonnegativeInteger(value.observedAtEpochMs, 'conversation_event.observedAtEpochMs'),
+		...(value.wakes === undefined ? {} : { wakes: value.wakes }),
 	};
 }
 
