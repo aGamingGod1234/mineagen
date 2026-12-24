@@ -32,7 +32,7 @@ Staged starts begin a game partway along the route, for example already in the E
 
 Counts come from each game's milestone timeline and death records. A missing record counts as unknown, not as a pass.
 
-## Status of full rounds (last round 2026-12-22)
+## Status of full rounds (last round 2026-12-24)
 
 Two 4-game nightly rounds ran on 22 Dec, first on main as of #516 and then in the evening on main as of #575. Two earlier rounds ran on 20 Dec, on main as of #455 and #458. Before those, a round ran on 6 Dec (issue #346). Shorter games and save-point games played between 19 Nov and 6 Dec are in [Evidence since 19 Nov](#evidence-since-19-nov); they do not add rows to this table.
 
@@ -53,6 +53,16 @@ Full games from a fresh world:
 | 20 Dec evening, main as of #458, low effort, at 180 minutes, 6 valid of 10 | 2026-12-20 | 6 | 4 | 166 | 1 | 0 | 1 | 1.0 |
 | 22 Dec nightly, main as of #516, low effort, at 180 minutes, 4 valid of 4 | 2026-12-22 | 4 | 1 | 132 | 0 | 0 | 0 | 0.8 |
 | 22 Dec evening nightly, main as of #575, low effort, at 180 minutes, 2 valid of 4 (2 excluded for slow model responses) | 2026-12-22 | 2 | 1 | 95.7 | 0 | 0 | 0 | 1.5 |
+| 24 Dec, first comparison, earlier build, stopped near 172 minutes | 2026-12-24 | 2 | 0 | | 0 | 0 | 0 | 1.5 |
+| 24 Dec, first comparison, revised build, stopped near 172 minutes, 1 valid of 2 | 2026-12-24 | 1 | 0 | | 0 | 0 | 0 | 2.0 |
+| 24 Dec, second comparison, earlier build, 180 minutes | 2026-12-24 | 2 | 0 | | 0 | 0 | 0 | 2.5 |
+| 24 Dec, second comparison, revised build, 180 minutes | 2026-12-24 | 2 | 2 | 122.3 | 1 | 0 | 0 | 1.0 |
+
+On 24 Dec each comparison used two new random worlds. Both sides started empty on each seed with GPT-6.2 Sol at low effort and the same launch fix. The first comparison reached its shared call limit early. One revised game crossed into the Nether but failed the model response time check. The only eligible pair had no crossing.
+
+In the second comparison the revised bot entered at minutes 76 and 168. One found a fortress by minute 122. Neither got a rod. Deaths fell from five to two. The two paired wins on Nether entry are inconclusive (two-sided sign test p = 0.50). The table uses recorded inventory, dimension, advancement and death milestones. One earlier game had a twelve-second sampling gap. Both revised games omitted the start time of a respawn. No pair met the stricter standard for continuous action timing.
+
+A separate 48-minute check on a later revision measured buckets. The earlier bot made one in both worlds. The revised bot had just loaded iron into a furnace at the cutoff in its only game with normal model response times. It still had no bucket. That game also lacked a respawn start time. The second revised game had slow model responses. The shorter check is outside the table. These comparisons used different revisions and seeds, and none tested the final set of changes together.
 
 Round 3 changed the test tooling and played no games. Round 6 dropped the two seeds that had not reached the Nether in rounds 4 or 5. Every game in rounds 4 to 6 got the iron pickaxe and the shield. The median time to the iron pickaxe was 8 minutes in round 5. Single-seed experiments after round 6 and games started from a Nether save point are not in this table.
 

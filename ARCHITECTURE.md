@@ -410,6 +410,7 @@ flowchart LR
 | Coordinator tests | `coordinator/test/` | `npm test` in `coordinator/`, through `coordinator/scripts/run-public-suite.mjs` |
 | Contract tests | `coordinator/test/` | `npm run test:contracts` in `coordinator/` |
 | Script tests | `scripts/tests/`, `src/test/python/` | Node and Python tests for the publication gate, change selection, private inputs and the live-server harness |
+| Live Survival check | `scripts/live-survival-check.mjs` | `python3 scripts/live-server.py --survival`. A fixed script gathers a log, mines ore it turned away from, is refused ore behind a wall, dies and respawns, through the real coordinator and server. No model or account is used. CI runs it on 26.3 |
 | Live gameplay tests | `scripts/quality/test-*-live.mjs` | One mechanic on a real server; see [Benchmarks and quality tooling](#benchmarks-and-quality-tooling) |
 
 ## Distribution
