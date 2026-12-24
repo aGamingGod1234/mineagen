@@ -520,7 +520,7 @@ public final class ServerPlanController implements ServerController {
 
 	/** What only a hand makes or lays: a wall, a window, furniture, a field. */
 	private static boolean made(BlockState state) {
-		Block block = state.getBlock();
+		net.minecraft.world.level.block.Block block = state.getBlock();
 		if (natural(state) || state.is(BlockTags.LOGS) || state.is(BlockTags.LEAVES)) return false;
 		if (state.hasBlockEntity() || block instanceof net.minecraft.world.level.block.StairBlock || block instanceof net.minecraft.world.level.block.SlabBlock || block instanceof net.minecraft.world.level.block.DoorBlock
 				|| block instanceof net.minecraft.world.level.block.FenceBlock || block instanceof net.minecraft.world.level.block.FenceGateBlock || block instanceof net.minecraft.world.level.block.WallBlock
