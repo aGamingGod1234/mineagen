@@ -211,5 +211,8 @@ public final class WaterPlanVerification {
 		check(way(lid, upTo(45), true, 0) == null, "no mining afloat and under water for longer than the breath");
 		check(ServerDigController.crossingLeft(50_000L, Long.MAX_VALUE, 1_000L) == 50_000L, "a dig of its own crosses within its own time");
 		check(ServerDigController.crossingLeft(50_000L, 31_000L, 1_000L) == 30_000L && ServerDigController.crossingLeft(20_000L, 31_000L, 41_000L) < 0L, "a walk's crossing does not count on the walk's extra time");
+		check(ServerDigController.givesUp(true, false, true, true) && !ServerDigController.givesUp(true, false, false, true), "short of time afloat it gets out, while it may");
+		check(ServerDigController.givesUp(false, true, true, true) && !ServerDigController.givesUp(false, true, true, false), "short of time on the bank it swims no more, but walks on");
+		check(!ServerDigController.givesUp(false, false, true, true), "in the air it lands first");
 	}
 }

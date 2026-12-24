@@ -499,13 +499,18 @@ public final class ServerDigController implements ServerController {
 		return crossingLeft(timeoutMs - (nowEpochMs - startedAt), crossesUntil, nowEpochMs);
 	}
 
+	/** Short of time: out of the water, or not into it from a dry stand; in the air between the two it lands first. */
+	static boolean givesUp(boolean afloat, boolean dryStand, boolean mayLeave, boolean swimsNext) {
+		return afloat ? mayLeave : dryStand && swimsNext;
+	}
+
 	static long crossingLeft(long digLeftMs, long crossesUntil, long nowEpochMs) {
 		return Math.min(digLeftMs, crossesUntil - nowEpochMs);
 	}
 
 	private TickResult crossTick(ServerPlayer player, long nowEpochMs) {
 		// Out of the water while there is still time for it, and not off the bank any more.
-		boolean late = timeLeft(nowEpochMs) < CROSSING_MS && (afloat(player) ? waterExit.more() : crossing.swimsNext());
+		boolean late = timeLeft(nowEpochMs) < CROSSING_MS && givesUp(afloat(player), player.onGround() && !player.isInWater(), waterExit.more(), crossing.swimsNext());
 		if (late) crossing.giveUp(player, "no time left for it");
 		WaterCrossing.State state = late ? WaterCrossing.State.FAILED : crossing.tick(player);
 		blocksMined += crossing.mined() - crossingMined;
