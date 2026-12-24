@@ -88,7 +88,7 @@ test('every lost message is in exactly one line, also when the link is down for 
 	let linked = true;
 	const known = new Set(['a', 'b']);
 	const intake = new MessageIntake({ known: (id) => known.has(id), setTimer: (run) => { timers.push(run); return timers.length; }, clearTimer() {},
-		tell: async (agentId, line) => { if (!linked) throw loss('STALE_CONNECTION_EPOCH'); told.push([agentId, line]); } });
+		tell: async (agentId, { message: line }) => { if (!linked) throw loss('STALE_CONNECTION_EPOCH'); told.push([agentId, line]); } });
 	const tick = async () => { await new Promise((resolve) => setImmediate(resolve)); for (const run of timers.splice(0)) run(); await new Promise((resolve) => setImmediate(resolve)); };
 	const full = loss('CONVERSATION_BACKPRESSURE'), disk = loss('CONVERSATION_STORAGE_FAILED');
 	for (let n = 0; n < 4; n++) intake.lost('a', full);

@@ -2841,7 +2841,7 @@ test('messages that pile up leave room for everything else on the link', async (
 	const message = (sequence, operator = false) => `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence, operator })))}\n`;
 	const say = (sequence, operator) => fixture.socket.emit('data', message(sequence, operator));
 	const dropped = [];
-	fixture.bridge.on('conversationDropped', ({ agentId, error }) => dropped.push([agentId, error.code]));
+	fixture.bridge.on('conversationDropped', ({ agentId, error }) => dropped.push([agentId, error?.code]));
 	const crowd = Array.from({ length: 40 }, (_, index) => message(index + 1)).join('');
 	fixture.socket.emit('data', `${crowd}${JSON.stringify(serverEnvelope('observation', 'agent-a', 'look-while-busy', readyServerObservation(4)))}\n`);
 	await waitUntil(() => fixture.observations.length > 0, 'the observation behind the crowd');
@@ -2860,6 +2860,22 @@ test('messages that pile up leave room for everything else on the link', async (
 	say(42);
 	await waitUntil(() => handled.length > 17, 'the next message');
 	assert.deepEqual(handled.slice(17), [42], 'there is room again once the waiting ones are handled');
+});
+
+test('messages read but not handed on when the link closes are named', async (t) => {
+	const bots = Array.from({ length: 5 }, (_, index) => `agent-${index}`);
+	const fixture = await readyBridgeFixture(t, bots.map((agentId) => registeredRecord(agentId)));
+	const handled = [];
+	const dropped = [];
+	fixture.bridge.on('conversation_event', (envelope) => handled.push(envelope.messageId));
+	fixture.bridge.on('conversationDropped', ({ agentId, error }) => dropped.push([agentId, error]));
+	fixture.socket.emit('data', Array.from({ length: 50 }, (_, index) => `${JSON.stringify(serverEnvelope('conversation_event', bots[index % 5], `message-${index}`,
+		conversationPayload({ sequence: index + 1, recipientId: bots[index % 5] })))}\n`).join(''));
+	fixture.socket.destroy();
+	fixture.socket.emit('close');
+	assert.ok(handled.length > 0 && handled.length < 50, `${handled.length} handed on before the link closed`);
+	assert.equal(handled.length + dropped.length, 50, 'the game sends none of them again, so each is handed on or named');
+	assert.ok(dropped.every(([agentId, error]) => bots.includes(agentId) && error === null));
 });
 
 test('a crowd around many bots never keeps the link unread', async (t) => {

@@ -12,6 +12,9 @@ import { ModelNotebook } from '../src/model-notebook.mjs';
 import { PendingConversationInbox } from '../src/pending-conversation-inbox.mjs';
 import { bodyTurn, createDynamicCoordinator, FakeBridge, FakeProvider, FakePlanner, RecordingGoalSupervisor, record, DEATH, immutableGoalSpec, eventually, start, resolveNativeSteerInput } from './fixtures/dynamic-main-fixture.mjs';
 
+// Messages that wait in the bot's queue until the one before is saved. Saved together they do not wait there (message-intake.test.mjs).
+const ONE_BY_ONE = { ...process.env, MINEAGEN_MESSAGES_SAVED_TOGETHER: 'off' };
+
 test('acknowledges and idempotently replays one composite conversation wake', async () => {
 	const run = await start();
 	const runtimeErrors = [];
@@ -59,7 +62,7 @@ test('messages that waited for a closed link leave their places to the next link
 		return true;
 	});
 	const registry = [record('agent-a'), record('agent-b')];
-	const run = await start({ initialRegistry: registry, connectionOperationCap: 4, agentOperationCap: 3 });
+	const run = await start({ initialRegistry: registry, connectionOperationCap: 4, agentOperationCap: 3, env: ONE_BY_ONE });
 	const runtimeErrors = [];
 	run.coordinator.on('runtimeError', (error) => runtimeErrors.push(error.code));
 	const operations = [];
@@ -100,7 +103,7 @@ test('a refused goal change does not let the next message pass the one being sav
 		await disk;
 		return true;
 	});
-	const run = await start();
+	const run = await start({ env: ONE_BY_ONE });
 	run.coordinator.on('runtimeError', () => {});
 	const say = (sequence) => run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: {
 		sequence, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',

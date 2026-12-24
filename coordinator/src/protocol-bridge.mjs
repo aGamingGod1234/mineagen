@@ -818,7 +818,11 @@ export class MultiplexedServerBridge extends EventEmitter {
 	#clearInboundQueue() {
 		this.#registryTransfer = null;
 		this.#registryFragment = null;
-		for (const entry of this.#inboundEntries) entry.released = true;
+		for (const entry of this.#inboundEntries) {
+			entry.released = true;
+			// Read but not handed on: it goes with the link, and the game does not say it again.
+			if (!entry.dispatched && entry.event.type === 'conversation_event') this.#emitSafely('conversationDropped', { agentId: entry.event.agentId, error: null, connectionEpoch: entry.connectionEpoch });
+		}
 		this.#inboundQueue = [];
 		this.#inboundEntries.clear();
 		this.#inboundQueuedByAgent.clear();

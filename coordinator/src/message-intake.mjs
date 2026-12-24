@@ -1,7 +1,6 @@
 /** How long further lost messages are counted before the game is told of them together. */
 const TELL_EVERY_MS = 5_000;
 const TOO_MANY = /BACKPRESSURE$/;
-const NOT_LOST = new Set(['STALE_PLAN', 'STALE_CONNECTION_EPOCH']);
 
 /** What the players read under the bot's name. Every lost message is in exactly one of these lines. */
 export function lostMessagesLine(count, codes) {
@@ -18,13 +17,14 @@ export function lostMessagesLine(count, codes) {
  * No message is lost in silence: the first is told at once, those after it are counted and told together.
  */
 export class MessageIntake {
-	#admit; #heard; #enqueue; #mustWait; #report; #tell; #known; #setTimer; #clearTimer; #lost = new Map(); #closed = false;
+	#admit; #heard; #enqueue; #queues; #report; #tell; #known; #setTimer; #clearTimer; #lost = new Map(); #closed = false;
 	/**
 	 * admit(message, epoch): asks for the save before it returns, and settles when it is done. heard(message, admitted): the rest.
-	 * mustWait(agentId): something queued has to reach the mailbox first. tell(agentId, line): settles when the game was told.
+	 * queues: agent id to its waiting work, where holdsMessages marks what has to reach the mailbox before any later message.
+	 * tell(agentId, notice): settles when the game was told.
 	 */
-	constructor({ admit, heard, enqueue, mustWait, report, tell, known, setTimer = setTimeout, clearTimer = clearTimeout }) {
-		this.#admit = admit; this.#heard = heard; this.#enqueue = enqueue; this.#mustWait = mustWait; this.#report = report;
+	constructor({ admit, heard, enqueue, queues, report, tell, known, setTimer = setTimeout, clearTimer = clearTimeout }) {
+		this.#admit = admit; this.#heard = heard; this.#enqueue = enqueue; this.#queues = queues; this.#report = report;
 		this.#tell = tell; this.#known = known; this.#setTimer = setTimer; this.#clearTimer = clearTimer;
 	}
 	async take(message, connectionEpoch) {
@@ -34,12 +34,16 @@ export class MessageIntake {
 			// Behind what waits, its place is in the queue, and whatever comes later is behind it; only the saving runs beside it.
 			if (this.#mustWait(agentId)) await this.#inTurn(agentId, connectionEpoch, () => { saving = this.#save(message, connectionEpoch); }, true);
 			else saving = this.#save(message, connectionEpoch);
-			// The link closed before its turn came.
-			if (saving === null) return;
+			// The link closed before its turn came, and the game does not say it again.
+			if (saving === null) { this.lost(agentId, null); return; }
 			admitted = await saving;
 		} catch (error) { this.lost(agentId, error); return; }
 		// Saved. A full queue now costs the bot the wake, not the message: it comes with the next turn.
 		await this.#inTurn(agentId, connectionEpoch, () => this.#heard(message, admitted, connectionEpoch)).catch(() => {});
+	}
+	#mustWait(agentId) {
+		const queue = this.#queues.get(agentId);
+		return queue !== undefined && (queue.running?.holdsMessages === true || queue.items.some((item) => item.holdsMessages));
 	}
 	#save(message, connectionEpoch) {
 		const saving = this.#admit(message, connectionEpoch);
@@ -55,7 +59,8 @@ export class MessageIntake {
 	}
 	/** A message the bot will never read. */
 	lost(agentId, error) {
-		if (this.#closed || NOT_LOST.has(error?.code)) return;
+		// STALE_PLAN: saved, but the link closed meanwhile. It is read on the next one.
+		if (this.#closed || error?.code === 'STALE_PLAN') return;
 		let entry = this.#lost.get(agentId);
 		if (entry === undefined) this.#lost.set(agentId, entry = { count: 0, codes: new Set(), timer: null, telling: false });
 		entry.count++;
@@ -69,7 +74,7 @@ export class MessageIntake {
 		entry.telling = true;
 		entry.count = 0;
 		entry.codes = new Set();
-		try { await this.#tell(agentId, lostMessagesLine(count, codes)); }
+		try { await this.#tell(agentId, { severity: 'warning', code: 'MESSAGES_NOT_TAKEN', message: lostMessagesLine(count, codes) }); }
 		catch {
 			// Not told, for example while the link is down: they are told with the next ones.
 			entry.count += count;

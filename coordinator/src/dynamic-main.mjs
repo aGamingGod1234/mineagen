@@ -198,8 +198,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#goalSpecRequests = new Map();
 	#goalStartsBeforePlan;
 	#clockFollowsGame;
-	/** Null: each message is saved in the agent's queue, one by one (switch messages.savedTogether off). */
-	#messageIntake = null;
+	#messageIntake = null; // Null: each message is saved in the agent's queue, one by one (switch messages.savedTogether off).
 	/** The lease of each body order that runs on without a call waiting for it, and whose it is. */
 	#bodyLeases = new Map();
 	#beforePlans;
@@ -263,16 +262,11 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#goalStartsBeforePlan = goalStartsBeforePlan;
 		this.#clockFollowsGame = clockFollowsGame;
 		if (messagesSavedTogether) this.#messageIntake = new MessageIntake({
-			admit: (message, connectionEpoch) => {
-				this.#publishConversationReceived(message, connectionEpoch);
-				return this.#admitConversation(message.agentId, message.payload, connectionEpoch);
-			},
-			heard: (message, admitted) => this.#heardConversation(message, admitted),
+			queues: this.#agentOperations, known: (agentId) => this.#registry.has(agentId), heard: (message, admitted) => this.#heardConversation(message, admitted),
+			admit: (message, connectionEpoch) => this.#receiveConversation(message, connectionEpoch),
 			enqueue: (agentId, operation, connectionEpoch, holdsMessages) => this.#enqueueAgent(agentId, operation, { waitForReconciliation: false, connectionEpoch, transactional: true, holdsMessages }),
-			mustWait: (agentId) => { const queue = this.#agentOperations.get(agentId); return queue !== undefined && (queue.running?.holdsMessages === true || queue.items.some((item) => item.holdsMessages)); },
 			report: (agentId, error, connectionEpoch) => void this.#reportAgentError(agentId, error, connectionEpoch),
-			tell: (agentId, message) => this.#sendForEpoch(this.#connectionEpoch, 'agent_notice', agentId, { severity: 'warning', code: 'MESSAGES_NOT_TAKEN', message }),
-			known: (agentId) => this.#registry.has(agentId),
+			tell: (agentId, notice) => this.#sendForEpoch(this.#connectionEpoch, 'agent_notice', agentId, notice),
 		});
 		this.#dangerSteerIntervalMs = dangerSteerIntervalMs;
 		this.#memoryDirectory = memoryDirectory;
@@ -925,10 +919,8 @@ export class DynamicCoordinator extends EventEmitter {
 		});
 		this.#listen('conversation_event', (message, connectionEpoch) => {
 			if (this.#messageIntake !== null) return this.#messageIntake.take(message, connectionEpoch);
-			return this.#enqueueAgent(message.agentId, async () => {
-				this.#publishConversationReceived(message, connectionEpoch);
-				this.#heardConversation(message, await this.#admitConversation(message.agentId, message.payload, connectionEpoch));
-			}, { waitForReconciliation: false, connectionEpoch, transactional: true });
+			return this.#enqueueAgent(message.agentId, async () => this.#heardConversation(message, await this.#receiveConversation(message, connectionEpoch)),
+				{ waitForReconciliation: false, connectionEpoch, transactional: true });
 		});
 		this.#listen('conversationDropped', ({ agentId, error }) => this.#messageIntake?.lost(agentId, error), { lifecycle: true });
 		this.#listen('conversation_wake', (message, connectionEpoch) => {
@@ -3761,19 +3753,18 @@ export class DynamicCoordinator extends EventEmitter {
 		return inbox;
 	}
 
-	#publishConversationReceived(message, connectionEpoch) {
+	#receiveConversation(message, connectionEpoch) {
 		this.#publishVerbose(message.agentId, message.payload.goalRevision, 'conversation', `Conversation event '${message.payload.kind}' received from '${message.payload.sourceId}'.`, connectionEpoch);
+		return this.#admitConversation(message.agentId, message.payload, connectionEpoch);
 	}
 
 	#heardConversation(message, ingested) {
 		const record = this.#registry.get(message.agentId);
 		// Recipient-side evidence for harnesses: this runtime accepted the message (and whether it wakes the agent).
-		if (ingested && record !== null) {
-			this.emit('conversationAdmitted', { agentId: record.agentId, goalRevision: record.goalRevision, sequence: message.payload.sequence,
-				sourceId: message.payload.sourceId, wakes: conversationWakes(message.payload) });
-		}
+		const wakes = conversationWakes(message.payload), admitted = ingested && record !== null;
+		if (admitted) this.emit('conversationAdmitted', { agentId: record.agentId, goalRevision: record.goalRevision, sequence: message.payload.sequence, sourceId: message.payload.sourceId, wakes });
 		// Context-only chat stays unread in the inbox and rides the next wake.
-		if (ingested && record !== null && conversationWakes(message.payload)) {
+		if (admitted && wakes) {
 			this.#rememberPendingAttention(record.agentId, record.goalRevision, { priority: 'urgent', trigger: 'conversation' });
 			this.#scheduleNativeConversation(record, message.payload, 'conversation');
 		}
