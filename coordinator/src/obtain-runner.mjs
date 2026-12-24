@@ -571,6 +571,9 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	const bodyMakesRoom = getSwitch('body.junkRoom').value === true;
 	let stoneKept = [];
 	const keeping = (args) => stoneKept.length === 0 ? args : { ...args, keep: stoneKept };
+	// With dig.fullBag on, a dig is also told what the order collects: with a full bag it leaves every other drop behind.
+	let collected = [];
+	const collecting = (args) => collected.length === 0 ? args : { ...args, keep: collected };
 	// The mine tool does not offer keep, so a vein goes as the mine_vein action it becomes anyway.
 	const mineKeeping = (args) => {
 		if (args?.vein !== true || stoneKept.length === 0) return rawBody.mine(cap(args));
@@ -662,7 +665,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		return result;
 	};
 	const body = { ...rawBody, observe, interrupted: () => danger !== null || rawBody.interrupted(), stopped: () => rawBody.stopped() || left() <= 0 || fillToolStop !== null || capacityStop !== null || nightStop !== null || cleanupObservationFailed,
-		act: (type, args) => type === 'dig_to' ? withMiningRoom(() => guard(() => rawBody.act(type, cap(keeping(args))), true, type, args)) : guard(() => rawBody.act(type, cap(ROOM_MAKERS.has(type) ? keeping(args) : args)), ['travel_to', 'navigate_to', 'dig_to', 'mine_vein'].includes(type), type, args),
+		act: (type, args) => type === 'dig_to' ? withMiningRoom(() => guard(() => rawBody.act(type, cap(collecting(keeping(args)))), true, type, args)) : guard(() => rawBody.act(type, cap(ROOM_MAKERS.has(type) ? keeping(args) : args)), ['travel_to', 'navigate_to', 'dig_to', 'mine_vein'].includes(type), type, args),
 		mine: (args) => withMiningRoom(() => guard(() => mineKeeping(args))),
 		// Night check for these too: gather's own walks can reach the whole gather radius (32 blocks) on open ground.
 		moveTo: (args) => guard(() => rawBody.moveTo(cap(args)), true, 'travel_to', args),
@@ -2141,6 +2144,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		materialsKeep = new Set([...target.ids, ...plan.needs.flatMap((n) => n.accept),
 			...plan.ops.flatMap((op) => op.inputs.flatMap((input) => fuelMembers(input.spec.startsWith('#') ? input.spec : input.spec.split('|'))))].map(bare));
 		if (bodyMakesRoom) stoneKept = orderStone(target.ids, plan, counts, (spec) => fuelMembers(spec.startsWith('#') ? spec : spec.split('|')));
+		if (getSwitch('dig.fullBag').value === true) collected = [...new Set([...stoneKept, ...target.ids, ...plan.needs.flatMap((need) => need.accept)])].slice(0, 36);
 
 		if (plan.unreachable.length > 0) return end('FAILED', 'NO_WAY', `No way the body can make ${plan.unreachable.join(', ')} from the game data (no recipe at a table or furnace, block in this dimension or supported mob)`);
 		// Surface sources (trees, gravel, animals) before stone, stone before ore: the body is on the surface first.

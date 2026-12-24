@@ -2283,6 +2283,7 @@ public final class ServerActionExecutor {
 					.acceptUnseenBelow(arguments.has("throughCaves") && arguments.get("throughCaves").getAsJsonPrimitive().isBoolean() && bool(arguments, "throughCaves"))
 					.inferDirection(nullableString(arguments, "pattern") == null)
 					.leavesWater((escapeMs, now) -> new dev.agaminggod.mineagen.server.runtime.controller.ServerEscapeController(escapeMs, now, escapeEnvironment(parent)));
+			dig.collects(KillDropCollector.kept(arguments));
 			return arguments.has("discard") || !KillDropCollector.junkRoom() ? dig : dig.ownRoomRule(KillDropCollector.kept(arguments));
 		} catch (IllegalArgumentException invalid) {
 			throw new AgentDomainException("INVALID_DIG_GOAL", invalid.getMessage());

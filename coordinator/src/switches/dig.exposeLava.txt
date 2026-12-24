@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A dig that looks for lava and hears it behind the next block opens that block with a plug in hand when the lava is not over the head, else digs on another way (with dig.roundWater). Once it sees a pool it closes the hole lava would run out of and ends TARGET_SEEN. Before, it ended LAVA_AHEAD at the first lava it heard, without having seen any.
+reader: DigExposeLava.java enabled (per dig)
+retire by: 2027-01-31
+retire test: The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.

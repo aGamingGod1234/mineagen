@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: Stairs down that open over a cave go back into the rock on the same level, by what the eye has seen, to the nearest place where the next steps have a floor, and go on down there; a climb with gravel over the body or no place for its next step goes on level or turns. Before, they went 12 steps straight out over the cave and ended CAVE_OPENING, and the climb ended FALLING_BLOCKS.
+reader: DigOverCave.java enabled (per dig)
+retire by: 2027-01-31
+retire test: The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.

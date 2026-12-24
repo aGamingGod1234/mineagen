@@ -30,6 +30,7 @@ final class DigRoundWater {
 	private final ArrayDeque<Step> trail = new ArrayDeque<>();
 	private final Map<BlockPos, Set<Direction>> tried = new HashMap<>();
 	private final Set<BlockPos> plugs = new HashSet<>();
+	private final Set<BlockPos> lavaPlugs = new HashSet<>();
 	private int meets;
 	private int nearest;
 	private long gainedAt;
@@ -76,6 +77,16 @@ final class DigRoundWater {
 
 	void plugged(BlockPos at) {
 		plugs.add(at.immutable());
+	}
+
+	void pluggedLava(BlockPos at) {
+		plugged(at);
+		lavaPlugs.add(at.immutable());
+	}
+
+	/** Whether that plug holds lava rather than water. */
+	boolean holdsLava(BlockPos at) {
+		return lavaPlugs.contains(at);
 	}
 
 	/** Whether the dig put that block there against water, so breaking it lets the water in again. */

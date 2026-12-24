@@ -698,6 +698,9 @@ public final class ReflexEngine {
 				if (!until) break;
 				until = ReflexSensors.sense(player, condition, frame, agent.memory, now).truth();
 			}
+			// Nobody digs now, but lava comes down the way the last dig came (dig.closeBehind).
+			if (!truth && active == null && "default-lava-flow".equals(rule.id())
+					&& !dev.agaminggod.mineagen.server.runtime.controller.DigCloseBehind.whileIdle(player).isEmpty()) truth = true;
 			truth = gatedTruth(rule, truth, activeType, escapingShooter);
 			ReflexScheduler.Firing headRun = agent.scheduler.current();
 			if (!truth && (activeType == null || STRIKE_TAKES_FROM.contains(activeType)) && strikeHoldsThroughTakeoff(rule,
@@ -775,6 +778,15 @@ public final class ReflexEngine {
 			return true;
 		}
 		if (agent.scheduler.current() == null) {
+			// Nobody digs now: a look up the way the last dig came, for lava running down it (dig.closeBehind).
+			float[] glance = active != null ? dev.agaminggod.mineagen.server.runtime.controller.DigCloseBehind.lookBack(player)
+					: dev.agaminggod.mineagen.server.runtime.controller.DigCloseBehind.glance(player);
+			if (glance != null) {
+				if (agent.controller == null) agent.controller = AgentInputRuntime.controller(player);
+				agent.lease = holdStill(agent.controller, agentId, agent.lease, glance[0], glance[1], player.getInventory().getSelectedSlot());
+				agent.controller.renew(agentId);
+				return true;
+			}
 			// Between breath runs the reflex lease holds still input, so the command's last keys do not replay into the cloud.
 			if (agent.controller == null && agent.lease == null && !holdsCommandBetweenFirings(agent.scheduler, active != null)) return false;
 			if (agent.controller == null) agent.controller = AgentInputRuntime.controller(player);
