@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { notNow, toolWoodStops, treesAtHand, woodWorth } from '../src/tool-wood.mjs';
+import { notNow, toolWoodStops, treesAtHand, tripLogs, woodWorth } from '../src/tool-wood.mjs';
 
+const ON = { MINEAGEN_KIT_TOOL_WOOD: 'on' };
 const TREE = [{ blockId: 'minecraft:oak_log', x: 5, y: 65, z: 0 }, { blockId: 'minecraft:oak_leaves', x: 5, y: 68, z: 1 }];
 const look = (over = {}) => ({ world: { dimension: 'minecraft:overworld', dayTime: 3_000, worldId: 'w', ...over.world },
 	player: { x: 0.5, y: 65, z: 0.5, skyOpen: true, foodLevel: 18, armor: 0, ...over.player }, blocks: over.blocks ?? TREE });
@@ -16,8 +17,11 @@ const stops = (result = { state: 'SUCCEEDED', broken: 7 }, missed = new Map(), c
 	return { calls, steps, cut: toolWoodStops({ gather: async (args) => { calls.push(args); return result; }, step: (text) => steps.push(text), now: clock, missed }) };
 };
 
-test('wood is counted in logs', () => {
+test('wood is counted in logs, and a stop at the trees fills to twelve only with the switch on', () => {
 	assert.equal(woodWorth(bag({ oak_log: 2, birch_planks: 6, stick: 4, cobblestone: 64 })), 4);
+	assert.equal(tripLogs(bag({ oak_log: 3 }), ON), 9);
+	assert.equal(tripLogs(bag({ oak_log: 20 }), ON), 0);
+	assert.equal(tripLogs(bag({}), {}), 0);
 });
 
 test('a tree is a known log in walking distance, seen now or before; none in a village or in another dimension', () => {

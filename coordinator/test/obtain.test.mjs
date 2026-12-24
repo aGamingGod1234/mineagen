@@ -2577,3 +2577,14 @@ test('kit.toolWood: an order in the open with little wood cuts the tree beside i
 		assert.equal(body.inv.get('oak_log') ?? 0, on ? 7 : 0);
 	}
 });
+
+test('kit.toolWood: a stop at the trees brings twelve logs, eight without it, and is one stop', async () => {
+	for (const [value, logs] of [['off', 8], ['on', 12]]) {
+		const body = simulatedBody();
+		process.env.MINEAGEN_KIT_TOOL_WOOD = value;
+		try { assert.equal((await runObtain({ item: 'oak_log', count: 4 }, body, { now: ticking() })).state, 'SUCCEEDED'); }
+		finally { delete process.env.MINEAGEN_KIT_TOOL_WOOD; }
+		assert.equal(body.inv.get('oak_log'), logs);
+		assert.equal(body.calls.filter(([type]) => type === 'gather').length, 1);
+	}
+});
