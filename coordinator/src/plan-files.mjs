@@ -1,6 +1,6 @@
 import { readdir, readFile, stat, unlink } from 'node:fs/promises';
 import path from 'node:path';
-import { fileTurn, readFileInTurn, replaceFile } from './file-turns.mjs';
+import { changeFile, fileTurn } from './file-turns.mjs';
 
 // Every order text gets its own plan file, so a player who gives orders for months would collect them without end.
 const KEEP_NEWEST = 512;
@@ -9,10 +9,10 @@ const PLAN_FILE = /^[0-9a-f]{64}\.json$/;
 
 /** Marks the plan of an order that a newer order replaced. Only such a plan may ever be removed. */
 export async function closePlan(file) {
-	let saved;
-	try { saved = JSON.parse(await readFileInTurn(file, 'utf8')); } catch { return; }
-	if (saved === null || typeof saved !== 'object' || saved.closed === true) return;
-	await replaceFile(file, JSON.stringify({ ...saved, closed: true }), 'utf8');
+	await changeFile(file, (content) => {
+		const saved = JSON.parse(content);
+		return saved === null || typeof saved !== 'object' || saved.closed === true ? null : JSON.stringify({ ...saved, closed: true });
+	}, 'utf8').catch(() => {});
 }
 
 /**

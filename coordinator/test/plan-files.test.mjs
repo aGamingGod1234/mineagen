@@ -1,10 +1,11 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
-import { removeOldPlans } from '../src/plan-files.mjs';
+import { replaceFile } from '../src/file-turns.mjs';
+import { closePlan, removeOldPlans } from '../src/plan-files.mjs';
 
 const DAY = 24 * 60 * 60 * 1000, NOW = Date.UTC(2026, 0, 100);
 const plan = (n) => `${String(n).padStart(64, '0')}.json`;
@@ -80,6 +81,13 @@ test('an order given again is open again', async (t) => {
 	await again.observe(order('a', 3, 'mine iron'), standing);
 	await again.flush();
 	assert.equal((await readdir(directory)).length, 1, 'the plan left is the one of the open order');
+});
+
+test('a save made while an older plan is being closed is never lost', async (t) => {
+	const directory = await folder(t, [1], () => ({ version: 1, revision: 1 }));
+	const file = path.join(directory, plan(0));
+	await Promise.all([closePlan(file), replaceFile(file, '{"version":1,"revision":2}', 'utf8')]);
+	assert.deepEqual(JSON.parse(await readFile(file, 'utf8')), { version: 1, revision: 2 });
 });
 
 test('a bot that saves its plan tidies the folder', async (t) => {
