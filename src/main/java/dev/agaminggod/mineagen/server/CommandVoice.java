@@ -104,7 +104,7 @@ final class CommandVoice {
 			case "queue" -> "That's on " + name + "'s list now, with " + tasks(waiting) + " waiting.";
 			case "replace" -> name + " is dropping its old task for this one.";
 			case "steer" -> name + " got that and is changing its plan.";
-			case "stop" -> changed ? name + " is paused." : who.state() == AgentLifecycleState.PAUSED ? name + " is already paused." : name + " has stopped. It had no task to pause.";
+			case "stop" -> changed ? name + " is paused." : who.state() == AgentLifecycleState.PAUSED ? name + " is already paused." : name + " has stopped. There was nothing to pause.";
 			case "resume" -> name + " is picking its task back up.";
 			default -> name + "'s task has changed.";
 		};
@@ -115,7 +115,8 @@ final class CommandVoice {
 		return who.name() + " is reading your task first, then it'll " + (operation.equals("queue") ? "go on its list." : "get going.");
 	}
 
-	static String confirmed(Who who) { return who.name() + "'s task is done."; }
+	/** The player's OK is only part of some tasks, and the server still checks the rest. */
+	static String confirmed(Who who) { return "You've agreed that " + who.name() + " is done. If part of the task is still missing, it keeps going."; }
 
 	static String removed(Who who) { return who.name() + " has left your world."; }
 
