@@ -2296,6 +2296,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			values.add(fileStamp(root.resolve("runtime/bridge-secret.txt")));
 			values.add(fileStamp(root.resolve("runtime/voice-secret.txt")));
 			values.add(fileStamp(bundledNode(root)));
+			for (Path place : NodeRuntimeLocator.placesInUse(root)) values.add(fileStamp(place) + SystemOwnedFile.standing(place));
 			String explicit = System.getProperty(NodeRuntimeLocator.PROPERTY);
 			if (explicit != null && !explicit.isBlank()) {
 				try {
@@ -2333,6 +2334,10 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			appendFingerprintValue(token, fileStamp(monitoredRoot.resolve("runtime/bridge-secret.txt")));
 			appendFingerprintValue(token, fileStamp(monitoredRoot.resolve("runtime/voice-secret.txt")));
 			appendFingerprintValue(token, fileStamp(bundledNode(monitoredRoot)));
+			// Who may change it counts too: rights can change without the file changing, and a restart after a crash asks nothing else.
+			for (Path place : NodeRuntimeLocator.placesInUse(monitoredRoot)) {
+				appendFingerprintValue(token, fileStamp(place) + SystemOwnedFile.standing(place));
+			}
 			if (!explicitNode.isBlank()) {
 				try {
 					appendFingerprintValue(token, fileStamp(Path.of(explicitNode)));

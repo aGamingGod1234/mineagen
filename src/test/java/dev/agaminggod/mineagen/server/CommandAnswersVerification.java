@@ -163,6 +163,8 @@ public final class CommandAnswersVerification {
 		for (String operation : List.of("stop", "steer")) {
 			says("Rook is dead. Type /mineagen respawn Rook to bring it back.", CommandVoice.transition(operation, dead, true, 0));
 		}
+		says("Your agents can't think right now. Node.js 22+ not found. Put it in the folder.", CommandVoice.refusal("AUTOMATION_UNAVAILABLE",
+				"Automation is offline: Node.js 22+ not found. Put it in the folder.", working));
 		says("Your agents can't think right now, because Minecraft is set not to start their AI.", CommandVoice.refusal("AUTOMATION_UNAVAILABLE",
 				"Automation is offline. Minecraft is set not to start the coordinator, and none is connected.", working));
 		says("Your agents can't think, because Mineagen's settings file has a mistake: limits.agentCap must not exceed 16. Correct it in"

@@ -592,6 +592,12 @@ public final class AgentServerRuntime {
 	}
 
 	private static String startupFailureStatus(String code) {
+		if ("NODE_RUNTIME_VERSION_UNSUPPORTED".equals(code)) {
+			return "Automation is offline: this computer's Node.js is older than 22. Install Node.js 22+ or set -Dmineagen.nodePath to a newer one, then restart Minecraft.";
+		}
+		if ("NODE_RUNTIME_EXPLICIT_INVALID".equals(code)) {
+			return "Automation is offline: -Dmineagen.nodePath does not lead to a working Node.js 22+. Correct its full path, then restart Minecraft.";
+		}
 		if (code.startsWith("NODE_RUNTIME")) {
 			// The control snapshot rejects a status over 160 characters, which leaves the control center stuck on "Syncing".
 			return "Automation is offline: Node.js 22+ not found. Put it in mineagen-runtime/runtime/toolchains/node or set -Dmineagen.nodePath, then restart Minecraft.";
