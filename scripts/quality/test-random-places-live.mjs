@@ -1,0 +1,327 @@
+#!/usr/bin/env node
+// Random places: the body alone (no model call) gets walk and dig orders recorded in full games, each somewhere it has
+// never been, and the count of orders not finished says how it plays. Scored with the full games' own rule
+// (lib/breakdowns.mjs classifyMove). Three steps:
+//   --draw POOL.jsonl --batch NAME --places N [--per-world 8] --out DRAW.json
+//       draws the orders and new worlds (lib/random-places.mjs). A new batch name is a new set of worlds.
+//   DRAW.json OUT_DIR JAR --world wNNN --survey
+//       puts the body down in each place and freezes the start cell and the order as absolute numbers
+//       (OUT_DIR/result.json rows, .place). A place with no fitting start (deep sea, lava in the walls) is dropped here,
+//       before any arm plays it. --freeze DRAW.json BATCH_OUT/ARM/result.json --out PLACES.json joins them.
+//   PLACES.json OUT_DIR JAR --world wNNN
+//       plays the frozen places: every arm gets the same world, start, bag, health, food, hour, mobs and order.
+//   --compare A/result.json B/result.json
+//       pairs two arms place by place.
+// Launch the middle two under slot.sh live (SLOT_PORT_BASE) with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME.
+// FIXTURE_TICK_RATE sets the clock while the body plays; setup runs at 20.
+import { readFile, writeFile, mkdir, readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counter.mjs';
+import { finishRun } from './lib/fixture-run.mjs';
+import { classifyMove } from './lib/breakdowns.mjs';
+import { aim, aimsAtSeen, bagCommands, drawPlaces, mcnemar, placedOrder, randomFrom, rankSeen, stairCommands } from './lib/random-places.mjs';
+
+const argv = process.argv.slice(2);
+const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
+const has = name => argv.includes(name);
+const json = async file => JSON.parse(await readFile(file, 'utf8'));
+const USAGE = 'Usage: test-random-places-live.mjs PLACES.json OUT_DIR JAR --world wNNN [--survey] | --draw POOL.jsonl --batch NAME --places N --out FILE | --freeze DRAW.json RESULT.json --out FILE | --compare A.json B.json';
+if (has('--help')) { console.log(USAGE); process.exit(0); }
+
+if (has('--draw')) {
+	const pool = (await readFile(flag('--draw'), 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
+	const worlds = drawPlaces({ pool, batch: flag('--batch'), places: Number(flag('--places')), perWorld: Number(flag('--per-world', 8)) });
+	await writeFile(flag('--out'), JSON.stringify({ batch: flag('--batch'), worlds }));
+	const kinds = {};
+	for (const place of worlds.flatMap(world => world.places)) { const key = `${place.from.type} ${place.kind}`; kinds[key] = (kinds[key] ?? 0) + 1; }
+	console.log(JSON.stringify({ worlds: worlds.length, kinds }));
+	process.exit(0);
+}
+if (has('--freeze')) {
+	const at = argv.indexOf('--freeze'), draw = await json(argv[at + 1]), rows = new Map((await json(argv[at + 2])).map(row => [row.name, row]));
+	const dropped = {};
+	for (const world of draw.worlds) world.places = world.places.flatMap(place => {
+		const row = rows.get(place.id);
+		if (row?.place) return [{ ...place, ...row.place }];
+		const why = String(row?.dropped ?? row?.error ?? 'never surveyed').split('\n')[0].slice(0, 80);
+		dropped[why] = (dropped[why] ?? 0) + 1;
+		return [];
+	});
+	draw.worlds = draw.worlds.filter(world => world.places.length);
+	await writeFile(flag('--out'), JSON.stringify(draw));
+	console.log(JSON.stringify({ worlds: draw.worlds.length, places: draw.worlds.reduce((n, world) => n + world.places.length, 0), dropped }));
+	process.exit(0);
+}
+if (has('--compare')) {
+	const at = argv.indexOf('--compare'), [a, b] = [await json(argv[at + 1]), await json(argv[at + 2])], other = new Map(b.map(row => [row.name, row]));
+	const usable = row => row && !row.error && !row.integrity?.length && typeof row.pass === 'boolean';
+	const count = { pairs: 0, unpaired: 0, bothDone: 0, neither: 0, onlyA: 0, onlyB: 0 };
+	for (const row of a) {
+		const twin = other.get(row.name);
+		if (!usable(row) || !usable(twin)) { count.unpaired++; continue; }
+		count.pairs++;
+		count[row.pass ? twin.pass ? 'bothDone' : 'onlyA' : twin.pass ? 'onlyB' : 'neither']++;
+	}
+	const rate = n => count.pairs ? Math.round(1000 * n / count.pairs) / 10 : null;
+	console.log(JSON.stringify({ ...count, doneA: rate(count.bothDone + count.onlyA), doneB: rate(count.bothDone + count.onlyB), p: Number(mcnemar(count.onlyA, count.onlyB).toPrecision(3)) }));
+	process.exit(0);
+}
+
+const { boot, fixtureTickRate } = await import('./watch-replay.mjs');
+const { DEFAULT_REFLEXES } = await import('../../coordinator/src/reflexes.mjs');
+const [placesFile, outArg, jarArg] = argv.filter((value, i) => !value.startsWith('--') && argv[i - 1] !== '--world');
+const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(process.env.SLOT_PORT_BASE);
+if (!placesFile || !outArg || !jarArg || !flag('--world') || !template || !port || !process.env.JAVA_HOME) { console.error(USAGE); process.exit(2); }
+const surveying = has('--survey');
+const world = (await json(placesFile)).worlds.find(row => row.world === flag('--world'));
+if (!world) { console.error(`no world ${flag('--world')}`); process.exit(2); }
+const out = path.resolve(outArg);
+await mkdir(out, { recursive: true });
+if ((await readdir(out)).length) { console.error('Use a fresh output directory'); process.exit(2); }
+
+const AGENT = 'Probe', OVERWORLD = 'minecraft:overworld';
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const round = (value, digits = 2) => Math.round(value * 10 ** digits) / 10 ** digits;
+const number = text => Number((/(-?\d+(?:\.\d+)?)[fdbs]?\s*$/.exec(String(text).trim()) ?? [])[1]);
+const rows = [];
+const s = await boot(path.join(out, 'run'), { jar: path.resolve(jarArg), template, port, world: null, seed: world.seed, tickRate: fixtureTickRate(), spawnMonsters: true, readyTimeoutMs: 60_000, discardOnStop: true });
+const stop = signal => { try { s.child?.kill('SIGKILL'); } catch { /* already gone */ } process.exit(signal); };
+process.on('SIGTERM', () => stop(143));
+process.on('SIGINT', () => stop(130));
+process.on('unhandledRejection', error => console.error(`unhandled: ${error?.message ?? error}`));
+
+const command = text => s.command(text);
+const passes = async text => /passed/i.test(String(await command(text)));
+const position = async () => String(await command(`data get entity ${AGENT} Pos`)).match(/\[\s*(-?[\d.E-]+)d?,\s*(-?[\d.E-]+)d?,\s*(-?[\d.E-]+)d?\]/)?.slice(1).map(Number) ?? null;
+const health = async () => number(await command(`data get entity ${AGENT} Health`));
+const deaths = () => deathCounter(command, AGENT, { objective: 'deaths', unsetIsZero: true });
+
+async function register() {
+	let event = null;
+	await command('forceload add 0 0');
+	for (let attempt = 0; attempt < 3 && !event; attempt++) {
+		const registered = s.inbox.wait('agent_registered', () => true, 45_000).catch(() => null);
+		await command(`execute positioned 0 0 0 positioned over motion_blocking_no_leaves run mineagen summon gpt-6.1-sol low ${AGENT}`);
+		event = await registered;
+	}
+	if (!event) throw new Error('agent never registered');
+	s.record = { ...(event.payload.record ?? event.payload), agentId: event.agentId };
+	await s.bridge.send('agent_ready', s.record.agentId, { goalRevision: s.record.goalRevision, reconciled: false });
+	const started = s.inbox.wait('goal_control', e => e.payload.operation === 'start', 60_000);
+	// Longer than any world's play, so no place is cut short by the goal ending.
+	await command(`mineagen start ${AGENT} Survive for 100000 seconds.`);
+	s.record.goalRevision = (await started).payload.goalRevision;
+	await s.bridge.send('agent_ready', s.record.agentId, { goalRevision: s.record.goalRevision, reconciled: false });
+	await command(`gamemode survival ${AGENT}`);
+}
+
+/** Generates the ground around a column and waits for it, so an arm never plays against missing chunks. */
+async function loadGround(dim, x, z) {
+	const box = [x - 40, z - 40, x + 40, z + 40].map(Math.floor);
+	await command(`execute in ${dim} run forceload add ${box.join(' ')}`);
+	const corners = [[box[0], box[1]], [box[0], box[3]], [box[2], box[1]], [box[2], box[3]], [Math.floor(x), Math.floor(z)]];
+	const until = Date.now() + 90_000;
+	for (const [cx, cz] of corners) while (!await passes(`execute in ${dim} if loaded ${cx} 0 ${cz}`)) {
+		if (Date.now() > until) throw new Error('the ground never loaded');
+		await sleep(50);
+	}
+}
+const freeGround = dim => command(`execute in ${dim} run forceload remove all`);
+/** Holds the body unhurt while the ground is made ready. */
+const hold = () => command(`effect give ${AGENT} minecraft:resistance 600 5 true`);
+
+/** A start of the drawn kind near the place's centre: { start: [x, y, z] } or { dropped: why }. */
+async function findStart(place) {
+	const { from, kind } = place, dim = from.start.dim, random = randomFrom(`${place.id}/start`), wantY = Math.round(from.start.at[1]);
+	let [x, z] = place.center;
+	if (dim !== OVERWORLD) { x = Math.round(x / 2); z = Math.round(z / 2); }
+	if (kind === 'surface' || kind === 'water') {
+		const biome = kind === 'water' && !/ocean|river/.test(from.start.biome ?? '') ? 'minecraft:river' : from.start.biome;
+		const found = biome ? /\[(-?\d+), ~?(-?\d+|~), (-?\d+)\]/.exec(String(await command(`execute positioned ${x} 70 ${z} run locate biome ${biome}`))) : null;
+		if (found) { x = Number(found[1]); z = Number(found[3]); }
+	}
+	await loadGround(dim, x, z);
+	const at = `execute in ${dim}`;
+	if (kind === 'tunnel') {
+		for (let i = 0; i < 6; i++) {
+			const cell = [x + Math.round((random() - 0.5) * 48), Math.max(-58, wantY), z + Math.round((random() - 0.5) * 48)];
+			const box = [cell[0] - 9, cell[1] - 2, cell[2] - 9, cell[0] + 9, cell[1] + 11, cell[2] + 9].join(' ');
+			// Water or lava in the walls would pour into the carved stair. The fill is a count: a place it changes is not used.
+			let wet = false;
+			for (const fluid of ['lava', 'water']) wet ||= /Successfully filled/i.test(String(await command(`${at} run fill ${box} minecraft:stone replace minecraft:${fluid}`)));
+			if (wet) { x += 24; await loadGround(dim, x, z); continue; }
+			return { start: [cell[0] + 0.5, cell[1], cell[2] + 0.5] };
+		}
+		return { dropped: 'water or lava beside every tunnel tried' };
+	}
+	let best = null;
+	for (let i = 0; i < 14; i++) {
+		const [cx, cz] = [x + Math.round((random() - 0.5) * 56), z + Math.round((random() - 0.5) * 56)];
+		if (kind === 'cave') {
+			const reply = String(await command(`${at} run spreadplayers ${cx} ${cz} 0 6 under ${Math.max(-56, wantY + 3)} false ${AGENT}`));
+			if (/could not|unable|invalid/i.test(reply)) continue;
+			const spot = await position();
+			if (!spot) continue;
+			const miss = Math.abs(spot[1] - wantY);
+			if (spot[1] > (dim === OVERWORLD ? -60 : 5) && (!best || miss < best.miss)) best = { miss, start: [Math.floor(spot[0]) + 0.5, Math.round(spot[1]), Math.floor(spot[2]) + 0.5] };
+			if (best?.miss <= 3) break;
+			continue;
+		}
+		const spot = `${at} positioned ${cx} 0 ${cz} positioned over motion_blocking_no_leaves`;
+		const water = await passes(`${spot} if block ~ ~-1 ~ minecraft:water`);
+		const open = !await passes(`${spot} if block ~ ~-1 ~ #minecraft:logs`) && !await passes(`${spot} if block ~ ~-1 ~ minecraft:lava`);
+		if (!open || water !== (kind === 'water')) continue;
+		await command(`${spot} run tp ${AGENT} ~ ~ ~`);
+		const feet = await position();
+		if (feet) return { start: [cx + 0.5, Math.round(feet[1]) - (water ? 1 : 0), cz + 0.5] };
+	}
+	if (best && best.miss <= 24) return { start: best.start };
+	return { dropped: kind === 'cave' ? 'no cave near that height' : kind === 'water' ? 'no water nearby' : 'no dry ground nearby' };
+}
+
+/** The body as it was when the order was given: bag, worn tools, armour, hour, weather, then place. */
+async function dress(place) {
+	const { start: from } = place.from, [x, y, z] = place.start;
+	await command(`clear ${AGENT}`);
+	await command(`effect clear ${AGENT}`);
+	await hold();
+	for (const text of bagCommands(AGENT, from)) {
+		const reply = String(await command(text));
+		if (/unknown|expected|invalid|incorrect/i.test(reply)) throw new Error(`bag: ${text}: ${reply.slice(0, 120)}`);
+	}
+	await command(`time set ${from.day}`);
+	await command(`weather ${from.rain ? 'rain' : 'clear'}`);
+	if (place.kind === 'tunnel') for (const text of stairCommands([Math.floor(x), y, Math.floor(z)], place.stairs)) await command(`execute in ${from.dim} run ${text}`);
+	await command(`execute in ${from.dim} run tp ${AGENT} ${x} ${y} ${z}`);
+	// A change of dimension leaves the body unhurtable for 60 ticks.
+	await s.idleSleep(3500);
+}
+
+/** Turns once on the spot, as the bot has already looked about where it gets an order, and returns what it saw. */
+async function lookRound([x, y, z]) {
+	const seen = [];
+	for (const [dx, dz] of [[0, 1], [-1, 0], [0, -1], [1, 0]]) {
+		await s.act('look_at', { x: x + dx * 12, y: y + 0.6, z: z + dz * 12 }).catch(() => null);
+		const o = await s.observe();
+		seen.push(...(o.landmarks ?? []), ...(o.blocks ?? []));
+	}
+	return seen;
+}
+
+/** Health and hunger as recorded, set last so nothing regrows before the order. */
+async function bodyState(from) {
+	await command(`effect give ${AGENT} minecraft:instant_health 1 5 true`);
+	const food = number(await command(`data get entity ${AGENT} foodLevel`));
+	if (from.food > food) await command(`effect give ${AGENT} minecraft:saturation 1 ${Math.max(0, Math.ceil((from.food - food) / 20) - 1)} true`);
+	else if (from.food < food) {
+		const spare = number(await command(`data get entity ${AGENT} foodSaturationLevel`));
+		// Hunger costs 0.005 exhaustion a tick per level and 4 exhaustion a point, saturation first; three seconds of it.
+		await command(`effect give ${AGENT} minecraft:hunger 3 ${Math.min(255, Math.max(0, Math.round(4 * (spare + food - from.food) / 0.3) - 1))} true`);
+		await s.idleSleep(3300);
+		await command(`effect clear ${AGENT} minecraft:hunger`);
+	}
+	await command(`effect clear ${AGENT} minecraft:resistance`);
+	const now = await health();
+	if (Number.isFinite(now) && now > from.hp) await command(`damage ${AGENT} ${round(now - from.hp)} minecraft:generic`);
+}
+
+/** The recorded hostile mobs, at their recorded distances on whatever ground is there. */
+async function summonMobs(place) {
+	const { start: from } = place.from, [x, y, z] = place.start, random = randomFrom(`${place.id}/mobs`), summoned = [];
+	for (const [type, distance] of (from.mobs ?? []).slice(0, 6)) {
+		const angle = random() * 2 * Math.PI, d = Math.max(3, Math.min(16, distance)), [mx, mz] = [x + Math.cos(angle) * d, z + Math.sin(angle) * d].map(Math.floor);
+		if (place.kind === 'surface' || place.kind === 'water') { await command(`execute in ${from.dim} positioned ${mx} 0 ${mz} positioned over motion_blocking_no_leaves run summon ${type} ~ ~ ~`); summoned.push(type); continue; }
+		// Underground: the nearest open two-high cell of that column, else the top of the carved stair.
+		let placed = false;
+		for (const dy of [0, 1, -1, 2, -2, 3, -3, 4, -4]) if (await passes(`execute in ${from.dim} positioned ${mx} ${y + dy} ${mz} if block ~ ~ ~ #minecraft:air if block ~ ~1 ~ #minecraft:air unless block ~ ~-1 ~ #minecraft:air`)) {
+			await command(`execute in ${from.dim} run summon ${type} ${mx + 0.5} ${y + dy} ${mz + 0.5}`); summoned.push(type); placed = true; break;
+		}
+		if (!placed) summoned.push(`${type} (no room)`);
+	}
+	return summoned;
+}
+
+async function survey(place) {
+	const found = await findStart(place);
+	if (found.dropped) return { dropped: found.dropped };
+	await dress({ ...place, start: found.start });
+	const feet = await position();
+	if (!feet || Math.hypot(feet[0] - found.start[0], feet[2] - found.start[2]) > 1.5 || Math.abs(feet[1] - found.start[1]) > 3) return { dropped: 'the body did not stay at the start' };
+	const start = [found.start[0], place.kind === 'water' ? found.start[1] : round(feet[1]), found.start[2]], want = aim(place);
+	let target = null;
+	if (place.from.type === 'travel_to' && aimsAtSeen(want)) {
+		const ranked = rankSeen(await lookRound(start), start, want);
+		if (!ranked.length) return { dropped: 'nothing in view to walk to' };
+		target = ranked[0];
+		// The top of a floor block is where the body stands; a wall block or an ore is aimed at itself.
+		if (await passes(`execute in ${place.from.start.dim} if block ${target.x} ${target.y + 1} ${target.z} #minecraft:air`)) target = { ...target, y: target.y + 1 };
+	}
+	return { place: { start, target, order: placedOrder(place, start, target) } };
+}
+
+async function play(place, row) {
+	const { from, start, order } = place;
+	await loadGround(from.start.dim, start[0], start[2]);
+	await dress(place);
+	await s.setReflexes(DEFAULT_REFLEXES);
+	await lookRound(start);
+	await bodyState(from.start);
+	row.mobs = await summonMobs(place);
+	const before = await s.observe(), at = [before.position.x, before.position.y, before.position.z];
+	row.startedFrom = { at: at.map(v => round(v)), hp: before.player?.health, food: before.player?.food ?? before.player?.foodLevel, dim: before.world?.dimension };
+	if (Math.hypot(at[0] - start[0], at[2] - start[2]) > 3 || Math.abs(at[1] - start[1]) > 4) throw new Error(`not at the start: ${row.startedFrom.at} for ${start}`);
+	const readDamage = await damageCounter(command, AGENT), damageBefore = await readDamage(), deathsBefore = await deaths();
+	await s.fastRate();
+	const timer = await s.gameTimer({ worldTicks: true }), wall = Date.now(), limit = (order.timeoutMs ?? 120_000) + 60_000;
+	let result;
+	try { result = await s.act(from.type, order, limit * Math.max(1, 20 / s.tickRate)); } finally {
+		row.rates = await timer.rates().catch(() => null);
+		await s.normalRate();
+	}
+	row.gameSeconds = Number.isFinite(result.elapsedMs) ? round(result.elapsedMs / 1000, 1) : null;
+	row.wallSeconds = round((Date.now() - wall) / 1000, 1);
+	const outcome = classifyMove({ actionType: from.type, state: result.state, reasonCode: result.reasonCode, message: result.message, args: order });
+	const deathsAfter = await deaths();
+	Object.assign(row, { state: result.state, code: result.reasonCode, message: String(result.message ?? '').slice(0, 600), outcome, end: (await position())?.map(v => round(v)) ?? null,
+		deaths: deathsAfter === null || deathsBefore === null ? null : deathsAfter - deathsBefore, ...damageEvidence(damageBefore, await readDamage()) });
+	if (row.deaths === null) row.integrity = [{ file: 'scoreboard', error: 'death counter unreadable' }];
+	if (outcome === 'unknown') throw new Error(`no rule for ${result.state} ${result.reasonCode}`);
+	row.pass = outcome === 'done' && row.deaths === 0;
+	row[row.pass ? 'passReason' : 'failReason'] = `${outcome} ${result.reasonCode}`;
+}
+
+const results = path.join(out, 'result.json');
+try {
+	await register();
+	await hold();
+	for (const place of world.places) {
+		const { from } = place, row = { name: place.id, world: world.world, kind: place.kind, type: from.type, dim: from.start.dim, startedAt: Date.now(), recorded: { game: from.game, id: from.id, state: from.state, code: from.code } };
+		rows.push(row);
+		try {
+			await s.normalRate();
+			if (Number(await deaths()) > 0 && !(await health() > 0)) { await s.act('respawn', {}, 30_000).catch(() => null); await s.idleSleep(1500); }
+			await hold();
+			if (surveying) {
+				const found = await survey(place);
+				Object.assign(row, found);
+				if (found.dropped) row.skipped = found.dropped; else row.pass = true;
+			} else {
+				Object.assign(row, { start: place.start, target: place.target, order: place.order });
+				await play(place, row);
+			}
+		} catch (error) { row.error = String(error?.stack ?? error).slice(0, 1200); delete row.pass; }
+		row.finishedAt = Date.now();
+		await freeGround(from.start.dim).catch(() => null);
+		console.log(`[${row.name}] ${row.kind} ${row.type} ${row.error ? `error ${row.error.split('\n')[0]}` : row.dropped ? `dropped: ${row.dropped}` : row.failReason ?? row.passReason ?? JSON.stringify(row.place)} ${round((row.finishedAt - row.startedAt) / 1000, 1)} s`);
+		await writeFile(results, JSON.stringify(rows, null, 2));
+	}
+} catch (error) {
+	console.log(`world ${world.world}: ${error?.stack ?? error}`);
+	for (const place of world.places) if (!rows.some(row => row.name === place.id)) rows.push({ name: place.id, world: world.world, startedAt: Date.now(), error: String(error?.message ?? error) });
+} finally {
+	await s.stop().catch(error => console.log(`stop: ${error.message}`));
+}
+const report = await finishRun(rows, { file: results, planned: world.places.length, strict: false });
+console.log(report.line);
+process.exit(report.exitCode);
