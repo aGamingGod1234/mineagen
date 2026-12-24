@@ -59,7 +59,7 @@ final class BoatTrip {
 	/** The boat each bot put down and has not taken up again, by the bot's id: the only one it breaks up, in whichever order it lands. */
 	private static final Map<UUID, UUID> OWN = WorldMemory.perWorld(new java.util.concurrent.ConcurrentHashMap<>());
 	private static final int REPLAN_TICKS = 20, AIM_TICKS = 4, REMEMBER_TICKS = 60, MAX_LAUNCH_TICKS = 60, MAX_BOARD_TICKS = 80, MAX_LAND_TICKS = 80,
-			MAX_BREAK_TICKS = 80, MAX_NO_COURSE = 3, MAX_FETCHES = 3;
+			MAX_BREAK_TICKS = 80, MAX_NO_COURSE = 3, MAX_FETCHES = 2, REST_TICKS = 20;
 	private static final long COLLECT_MS = 6_000L, FETCH_MS = 12_000L, SLICE_NANOS = 1_500_000L;
 	// All bots' courses share one slice of a server tick.
 	private static int slicedTick;
@@ -380,7 +380,7 @@ final class BoatTrip {
 		if (!there && fetch.tick(player, nowEpochMs).state() == ServerController.State.RUNNING) return Result.RUNNING;
 		fetch.cancel(player);
 		fetch = null;
-		if (!there && !player.isWithinEntityInteractionRange(boat, 0.0D)) return leftBehind(player, body);
+		// A mob on the way stops the walk; the trip deals with it, and the boat is tried for again.
 		go(Step.BREAK);
 		return Result.RUNNING;
 	}
@@ -411,6 +411,7 @@ final class BoatTrip {
 		}
 		if (stepTicks > MAX_BREAK_TICKS) return leftBehind(player, body);
 		if (!player.isWithinEntityInteractionRange(boat, 0.0D)) {
+			if (fetches > 0 && stepTicks < REST_TICKS) return Result.RUNNING;
 			if (own(player) != boat) return leftBehind(player, body);
 			fetches++;
 			body.stop();

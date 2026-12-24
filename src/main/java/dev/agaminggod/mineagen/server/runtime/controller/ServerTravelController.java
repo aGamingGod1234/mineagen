@@ -680,6 +680,12 @@ public final class ServerTravelController implements ServerController {
 		return null;
 	}
 
+	/** A trip told to fight its way through rows on from a hit out of arm's length: out of the boat it would swim at a shooter on the bank. */
+	private boolean rowsOnFrom(ServerPlayer player, float health) {
+		return boat != null && fightThrough && health > minHealth && BoatTrip.rows(player) && player.getLastDamageSource() != null
+				&& player.getLastDamageSource().getEntity() instanceof Mob attacker && attacker.distanceTo(player) > HOSTILE_CLOSE;
+	}
+
 	private TickResult stopCheck(ServerPlayer player, long nowEpochMs) {
 		float health = player.getHealth();
 		// Short of breath, the staircase is already on its way out: stopping the trip would leave the body under water.
@@ -688,7 +694,7 @@ public final class ServerTravelController implements ServerController {
 			lastHealth = health;
 			return null;
 		}
-		if (health < lastHealth - 1.0E-3F) {
+		if (health < lastHealth - 1.0E-3F && !rowsOnFrom(player, health)) {
 			var source = player.getLastDamageSource();
 			String cause = source == null ? "unknown" : source.getMsgId()
 					+ (source.getEntity() == null ? "" : " from " + BuiltInRegistries.ENTITY_TYPE.getKey(source.getEntity().getType()));
