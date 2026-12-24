@@ -86,7 +86,7 @@ public final class DigOrderVerification {
 	/** Every shape in every direction: the body ends where the shape leads and only the shape's blocks are gone. */
 	private static void verifySolidRock(EndermanHuntTickVerification.Fixture fixture) throws Exception {
 		Random random = new Random(26L);
-		for (int order = 0; order < 10; order++) {
+		for (int order = 0; order < 10; order++) try {
 			Pattern pattern = Pattern.values()[order % Pattern.values().length];
 			Direction heading = Direction.from2DDataValue(random.nextInt(4));
 			int far = 3 + random.nextInt(3);
@@ -128,14 +128,24 @@ public final class DigOrderVerification {
 			check(result.message().contains(shape.size() + " blocks mined in " + steps + " steps"), "tells what it dug, " + shape.size() + " in " + steps + ", " + where);
 			check(world.keysUp(), "lets go of the keys, " + where);
 			check(world.hurt == 0.0F, "comes to no harm, " + where);
+		} catch (AssertionError | RuntimeException failure) {
+			failures.add(describe(failure));
 		}
+	}
+
+	private static final List<String> failures = new ArrayList<>();
+
+	private static String describe(Throwable failure) {
+		StringBuilder text = new StringBuilder(failure.toString());
+		if (!(failure instanceof AssertionError)) for (int depth = 0; depth < Math.min(9, failure.getStackTrace().length); depth++) text.append(" < ").append(failure.getStackTrace()[depth]);
+		return text.toString();
 	}
 
 	private static void verifyCaves(EndermanHuntTickVerification.Fixture fixture) throws Exception {
 		Random random = new Random(27L);
 		Map<String, Integer> ends = new TreeMap<>();
 		List<String> stuck = new ArrayList<>();
-		for (int order = 0; order < 40; order++) {
+		for (int order = 0; order < 40; order++) try {
 			Pattern pattern = Pattern.values()[order % Pattern.values().length];
 			Direction heading = Direction.from2DDataValue(random.nextInt(4));
 			int far = 5 + random.nextInt(5);
@@ -161,9 +171,14 @@ public final class DigOrderVerification {
 				check(pattern == Pattern.TUNNEL ? at.getX() == goal.getX() && at.getZ() == goal.getZ()
 						: pattern.down() ? at.getY() <= start.getY() - far : at.getY() >= start.getY() + far, "is where it says, " + at + ", " + where);
 			}
+		} catch (AssertionError | RuntimeException failure) {
+			failures.add(describe(failure));
 		}
-		check(stuck.isEmpty(), "ends " + ends + ", stuck " + stuck.size() + ": " + String.join("\n", stuck));
-		check(false, "TRIAL ends " + ends);
+		List<String> lines = new ArrayList<>(List.of("ends " + ends));
+		for (String failure : failures) lines.add("failure " + failure);
+		for (String failure : stuck) lines.add("stuck " + failure);
+		if (java.nio.file.Files.isDirectory(java.nio.file.Path.of("break-out/java"))) java.nio.file.Files.write(java.nio.file.Path.of("break-out/java/dig-" + System.nanoTime() + ".txt"), lines);
+		check(false, "TRIAL ends " + ends + " failures " + failures.size() + " stuck " + stuck.size());
 	}
 
 	private static void check(boolean condition, String what) {
@@ -244,7 +259,7 @@ public final class DigOrderVerification {
 				if (result.state() != ServerController.State.RUNNING) return result;
 				AgentInputState keys = AgentInputRuntime.controller(player).currentState(AgentInputRuntime.requireAgentId(player)).orElse(null);
 				if (trail.size() > 12) trail.removeFirst();
-				trail.add(String.format(java.util.Locale.ROOT, "%n  %d: %.2f %.2f %.2f %s", tick, at.x, at.y, at.z, keys));
+				trail.add(String.format(java.util.Locale.ROOT, " | %d: %.2f %.2f %.2f %s", tick, at.x, at.y, at.z, keys));
 				live(keys);
 			}
 			return result;
