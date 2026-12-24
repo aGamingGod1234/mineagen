@@ -865,7 +865,7 @@ public final class AgentControlScreen extends Screen {
 			boolean chosen = tab.index() == selected;
 			String state = BoardState.of(agent, null, -1L).word();
 			addRenderableWidget(new BoardTab(font, tab.x(), frameTop, tab.width(),
-					dev.agaminggod.mineagen.client.render.AgentRenderer.textureFor(
+					dev.agaminggod.mineagen.client.render.AgentPlayerSkins.textureFor(
 							AgentVisualIdentity.resolve(agent.provider(), agent.model(), agent.skinVariant())),
 					agentMark(agent), tab.named() ? agent.displayName() : "", chosen, agent.displayName() + ", " + state, agent.agentId(), () -> {
 						selectAgent(agent.agentId());
