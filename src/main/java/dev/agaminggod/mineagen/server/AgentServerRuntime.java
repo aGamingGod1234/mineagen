@@ -548,6 +548,15 @@ public final class AgentServerRuntime {
 		return bridge == null ? List.of() : bridge.catalogModels();
 	}
 
+	/**
+	 * The coordinator's own rows, not the shared catalog's: a single-player host's client puts what its player may see there.
+	 */
+	static List<dev.agaminggod.mineagen.control.AgentControlProvider> providerRows(MinecraftServer server) {
+		MultiplexedServerBridge bridge = bridge(server);
+		return bridge == null ? List.of() : bridge.catalogProviders().stream()
+				.filter(row -> dev.agaminggod.mineagen.agent.AgentValidators.providerEnabled(row.id())).toList();
+	}
+
 	public static void reloadProviderCredentials(MinecraftServer server) {
 		CoordinatorProcessSupervisor supervisor = COORDINATORS.get(server);
 		if (supervisor != null) supervisor.requestCredentialReload();

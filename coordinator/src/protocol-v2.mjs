@@ -103,10 +103,11 @@ const TERMINAL_ACTION_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIM
 // is dropped and reported instead of closing the session: a reconnect cannot cure an emitter and schema that disagree.
 const SUPERSEDED_INBOUND_TYPES = new Set(['observation', 'action_progress']);
 const MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS = 8;
-// Its content comes from whoever is talking, so a refused payload costs only itself, however many are refused in a row,
-// and the link every agent shares stays up. A conversation_wake stays strict: it moves the goal revision in Minecraft, so
-// dropping one would leave the two sides on different goals.
-const CONVERSATION_EVENT = 'conversation_event';
+// Their content comes from whoever is talking or typed the goal, so a refused payload costs only itself, however many are
+// refused in a row, and the link every agent shares stays up. A conversation_wake stays strict: it moves the goal revision
+// in Minecraft, so dropping one would leave the two sides on different goals. A goal_spec_request moves nothing: it only asks
+// for a goal to be worked out.
+const COSTS_ONLY_ITSELF = new Set(['conversation_event', 'goal_spec_request']);
 // The same blank characters as ConversationEvent.isBlank in Java, so neither side accepts what the other refuses.
 const BLANK_CONVERSATION_TEXT = /^[\s\u001c-\u001f]*$/u;
 // Only these errors supply a repair that removes schema drift from a private validation copy.
@@ -914,7 +915,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		} catch (error) {
 			if (!this.#ready) throw error;
 			const header = validateEnvelopeHeader(value, 'server_to_coordinator');
-			if (!SUPERSEDED_INBOUND_TYPES.has(header.type) && header.type !== CONVERSATION_EVENT) throw error;
+			if (!SUPERSEDED_INBOUND_TYPES.has(header.type) && !COSTS_ONLY_ITSELF.has(header.type)) throw error;
 			payloadError = error;
 			if (SCHEMA_DRIFT_REPAIRS.has(error)) {
 				// This copy is never delivered: the whole snapshot is rejected below.
@@ -933,7 +934,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 			}
 			if (envelope === undefined) {
 				// The guards below still need a valid goal revision, so a snapshot's missing or bad revision stays fatal.
-				corruptSnapshot = header.type !== CONVERSATION_EVENT;
+				corruptSnapshot = !COSTS_ONLY_ITSELF.has(header.type);
 				envelope = { ...header, payload: { goalRevision: value.payload.goalRevision } };
 			}
 		}
@@ -963,7 +964,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		try {
 			this.#assertRevision(envelope, REVISION_GUARDED_INBOUND_TYPES);
 		} catch (error) {
-			if (envelope.type !== CONVERSATION_EVENT) throw error;
+			if (!COSTS_ONLY_ITSELF.has(envelope.type)) throw error;
 			payloadError ??= error;
 		}
 		if (this.#trackTerminalResult(envelope)) {
