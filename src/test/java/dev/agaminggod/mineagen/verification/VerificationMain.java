@@ -484,6 +484,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(VoiceSubsystemVerification.class, VoiceSubsystemVerification::verify);
 		passedAssertions += VoiceDirectorVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.VoiceCommandVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.CommandAnswersVerification.verify();
 		passedAssertions += ServerPathPlannerVerification.verify();
 		passedAssertions += runSuite(MinecraftNavigationWorldVerification.class, MinecraftNavigationWorldVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.SeenNavigationVerification.verify();
