@@ -888,7 +888,7 @@ export class LiveTaskViews {
   if (!progressionGoal(record.currentGoal) && !progressionGoal(state.goal)) return null;
   if (deadSample(o) || o?.ready !== true || !Array.isArray(o.inventory?.items) || o.continuity?.rememberedSections?.includes('inventory')) return null;
   const tier = pickaxeTier(o.inventory.items);
-  return tier === null ? null : needOptions({ ...tier, position, known, placed });
+  return tier === null ? null : needOptions({ ...tier, position, known, placed, observation: o });
  }
  /**
   * The bed-by-the-portal option while the plan's next dimension is still ahead: the Nether once a portal is at hand,

@@ -247,3 +247,83 @@ test('a record write that starts while the same record is being read still repla
 	assert.equal((await store.read('agent')).round, 39);
 	assert.deepEqual((await readdir(directory)).filter(name => name.endsWith('.tmp')), []);
 });
+
+test('live feet withdraw spent ore from durable blocks and search until a newer sighting', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'spent-ore-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const memory = new ObservedMemoryStore({ directory });
+	const ore = { blockId: 'minecraft:coal_ore', x: 7, y: 64, z: 0 };
+	const other = { ...ore, x: 8 };
+	const seen = { veins: [{ ...ore, visible: 1 }, { ...other, visible: 1 }] };
+	const sample = (tick, x, blocks = []) => ({ ...view('one', 'minecraft:overworld', tick, x, blocks), ready: true,
+		player: { health: 20, gameMode: 'survival', pose: 'standing', onGround: true, passenger: false,
+			suffocating: false, horizontalCollision: false, verticalCollision: true } });
+	const check = (store, expected) => {
+		const known = store.knownSources('a', sample(12, 0), /_ore$/);
+		assert.deepEqual(known.blocks.map((row) => row.x).sort(), expected);
+		assert.deepEqual(known.sightings.filter((row) => row.kind === 'vein').map((row) => row.x).sort(), expected);
+	};
+	memory.ingest('a', { ...sample(10, 1, [ore, other]), sighted: seen });
+	check(memory, [7, 8]);
+	memory.ingest('a', { ...sample(11, 7.3), sighted: seen });
+	check(memory, [8]);
+	memory.ingest('a', { ...sample(12, 6.5, [{ ...ore, lastSeenTick: 10 }]), sighted: seen });
+	check(memory, [8]);
+	assert.equal(memory.query('a').blocks.length, 1, 'no invented replacement');
+	await memory.flush('a');
+	const restored = new ObservedMemoryStore({ directory });
+	await restored.load('a');
+	check(restored, [8]);
+	restored.ingest('a', { ...sample(13, 6.5, [ore]), sighted: seen });
+	check(restored, [7, 8]);
+});
+
+test('live feet leave unrelated sightings alone and remove a vein even without a local block row', () => {
+	const memory = new ObservedMemoryStore();
+	const ore = { blockId: 'minecraft:deepslate_iron_ore', x: 7, y: 64, z: 0, visible: 2 };
+	const player = { health: 20, gameMode: 'survival', pose: 'crouching', onGround: true, passenger: false,
+		suffocating: false, horizontalCollision: false, verticalCollision: true };
+	const o = { ...view('one', 'minecraft:overworld', 10, 1), ready: true, player,
+		sighted: { veins: [ore], structures: [{ x: 7, y: 64, z: 0, structure: 'village' }] } };
+	const sightings = () => memory.knownSources('a', o).sightings.map((row) => row.kind).sort();
+	memory.ingest('a', o);
+	memory.ingest('a', { ...o, ...view('one', 'minecraft:overworld', 11, 7.4), player: { ...player, passenger: true } });
+	assert.deepEqual(sightings(), ['structure', 'vein']);
+	memory.ingest('a', { ...o, ...view('one', 'minecraft:overworld', 12, 7.4) });
+	assert.deepEqual(sightings(), ['structure']);
+});
+
+test('live feet preserve the ore below, even after a dimension or life change', () => {
+	const memory = new ObservedMemoryStore();
+	const ore = { blockId: 'minecraft:diamond_ore', x: 7, y: 64, z: 0 };
+	const player = { health: 20, gameMode: 'survival', pose: 'standing', onGround: true, passenger: false,
+		suffocating: false, horizontalCollision: false, verticalCollision: true };
+	const sample = (tick, y, extra) => ({ ...view('one', 'minecraft:overworld', tick), position: { x: 7.3, y, z: 0.5 }, ready: true, player, ...extra });
+	memory.ingest('a', sample(10, 65, { blocks: [ore] }));
+	const other = view('one', 'minecraft:the_nether', 11).world;
+	memory.ingest('a', sample(11, 64, { world: other }));
+	memory.ingest('a', sample(12, 64, { death: {}, ready: false }));
+	memory.ingest('a', sample(13, 64, { continuity: { rememberedSections: ['position'] } }));
+	memory.ingest('a', sample(14, 65));
+	assert.equal(memory.query('a').blocks[0]?.blockId, ore.blockId);
+	memory.ingest('a', sample(15, 64, { blocks: [ore] }));
+	assert.equal(memory.query('a').blocks[0]?.lastSeenTick, 15);
+	memory.ingest('a', sample(16, 64));
+	assert.deepEqual(memory.query('a').blocks, []);
+});
+
+test('live feet update a same-tick ore and its sighting together, respecting the observation clock', () => {
+	const ore = { blockId: 'minecraft:iron_ore', x: 7, y: 64, z: 0 };
+	const player = { health: 20, gameMode: 'survival', pose: 'standing', onGround: true, passenger: false,
+		suffocating: false, horizontalCollision: false, verticalCollision: true };
+	const memory = new ObservedMemoryStore();
+	const viewAt = (x, observedAtEpochMs) => ({ ...view('one', 'minecraft:overworld', 10, x), ready: true, player, observedAtEpochMs });
+	memory.ingest('a', { ...viewAt(0, 500), blocks: [ore], sighted: { veins: [{ ...ore, visible: 1 }] } });
+	for (const [time, expected] of [[499, 1], [501, 0]]) {
+		const o = viewAt(7.5, time);
+		memory.ingest('a', o);
+		const known = memory.knownSources('a', o, /_ore$/);
+		assert.equal(known.blocks.length, expected);
+		assert.equal(known.sightings.length, expected);
+	}
+});
