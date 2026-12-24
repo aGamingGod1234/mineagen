@@ -823,7 +823,7 @@ Ends: CLEARED, CLEAR_PARTLY (says what stays and why), CLEAR_NOTHING_DONE, CLEAR
 
 Stays beside a player, or at a place, fights the mobs that come within 14 blocks of them and goes back; run it as `do_step guard` with `target` `{"player":"<name or uuid>"}` or `{"at":[x,y,z]}`, when your do_step lists that verb. You need a sword or axe. It goes no further than 18 blocks from them for a fight, and digs and builds nothing. Cancel it for "stop".
 
-Fields: `targetSelector` (do_step: `player`) or `x`,`y`,`z` (do_step: `at`), `timeoutMs` (do_step default 600000).
+Fields: `targetSelector` optional (do_step: `player`), `x` optional, `y` optional, `z` optional (do_step: `at`), `timeoutMs` (do_step default 600000). Name the player or the place, not both.
 
 Ends: GUARDED (time up; counts what it beat), GUARD_OUTMATCHED (names the mob it does not take on: warn them), GUARD_UNARMED, LOW_HEALTH_BAILOUT, NO_ROUTE (no way back to the place), and the ends of follow_entity.
 
