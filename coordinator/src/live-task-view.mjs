@@ -25,6 +25,7 @@ import { routeIronShort } from './kit-habit.mjs';
 import { deathSiteSight, dropLoss, recoveryRoute } from './respawn-recovery.mjs';
 import { lightLine, upLine, toolsLine, picksLine, sleepLine, spawnLine, castingLine, frameLine } from './wake-body-facts.mjs';
 import { noteAttempt, noteIntent, progressFacts, resetProgress, takeProgressWake, trackProgress } from './step-progress.mjs';
+import { isStationOrder } from './station-order.mjs';
 
 // The material a tool or armour tier is made of, as a need-sources resource name.
 const TIER_RESOURCE = Object.freeze({ stone: 'cobblestone', iron: 'iron', golden: 'gold', diamond: 'diamond' });
@@ -298,6 +299,7 @@ export class LiveTaskViews {
  }
  /** An obtain of an End kit or portal kit item that came back failed (not a danger stop) releases that fix on the route line this life. */
  #noteKitHandback(record, tool, result) {
+  if (isStationOrder(tool)) return;
   if (!beatsTheGame(record.currentGoalSpec) || tool?.kind !== 'obtain' || !['FAILED', 'TIMED_OUT'].includes(result?.state) || result.reasonCode === 'OBSERVATION_UNAVAILABLE'
    || /DANGER|HEALTH|CANCEL|INTERRUPT/.test(result.reasonCode ?? '')) return;
   const raw = typeof result.item === 'string' ? result.item : tool.arguments?.item;

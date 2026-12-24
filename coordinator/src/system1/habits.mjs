@@ -11,6 +11,7 @@ import { crossingEnabled, leavingPortal } from '../portal-readiness.mjs';
 import { completeInventory } from '../order-evidence.mjs';
 import { crossingPlan, doorOn, foodPoints, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
 import { anyMeatOn, huntFirst } from '../meal-rule.mjs';
+import { isStationOrder } from '../station-order.mjs';
 
 /**
  * Habits: the steps System 1 adds before the model's order runs, as a player checks the kit before a portal or rests
@@ -468,7 +469,8 @@ export class Habits {
 			&& (!Number.isFinite(here) || target.y < here - 2)
 			&& (actionType === 'dig_to' || (['travel_to', 'move_to', 'navigate_to', 'cast_obsidian'].includes(actionType)
 				&& (target.dimension === undefined || target.dimension === 'minecraft:overworld'))));
-		const mines = tool?.kind === 'obtain' && DESCENT_ITEMS.test(String(tool.arguments?.item ?? ''));
+		// An enchant, brew or anvil order runs as an obtain and goes down no mine.
+		const mines = tool?.kind === 'obtain' && !isStationOrder(tool) && DESCENT_ITEMS.test(String(tool.arguments?.item ?? ''));
 		const seeks = tool?.kind === 'find' && DESCENT_FINDS.test(String(tool.arguments?.block ?? ''));
 		if (!down && !mines && !seeks) return null;
 		if (getSwitch('stock.descentDayOnly').value && getSwitch('night.cover').value && nightFor(latest) !== null) return null;

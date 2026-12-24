@@ -6,6 +6,7 @@ import { STALL_STOP_CODE } from './wake-filter.mjs';
 import { SEARCH_LOW_HEALTH } from './search-danger.mjs';
 import { LAVA_FLOW_TRIGGER, placeHurt } from './observation-facts.mjs';
 import { MAX_TOOL_RESULT_BYTES, toolResultContent } from './native-minecraft-tools.mjs';
+import { isStationOrder } from './station-order.mjs';
 
 /**
  * Background obtain and find (switch skills.backgroundJobs). The call starts the skill and returns RUNNING at once, so
@@ -108,6 +109,8 @@ export class SkillJobs {
 	 */
 	async start(request, record, tool, operation) {
 		const deps = this.#deps;
+		// An enchant, brew or anvil order is a short errand the AI waits for (skills.enchant, skills.brew, skills.anvil).
+		if (isStationOrder(tool)) return deps.blockingRun(record, (run) => operation(run, request));
 		if (!getSwitch('skills.backgroundJobs').value || !JOB_KINDS.has(tool.kind) || request.habitTurned === true) return deps.blockingRun(record, (run) => operation(run, request));
 		const owns = getSwitch('skills.modelOwnsJobStops').value === true;
 		const { agentId } = record;

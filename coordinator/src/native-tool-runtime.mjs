@@ -30,6 +30,8 @@ import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
 import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget, gatherSide, refusedGatherFloor } from './gather-targets.mjs';
+import { runStationOrder } from './station-run.mjs';
+import { isStationOrder } from './station-order.mjs';
 import { SkillJobs, mobSteer } from './skill-jobs.mjs';
 export { gatherStepTimeout } from './gather-targets.mjs';
 // Slots per menu page obtain's loot step asks for: one chest row.
@@ -390,7 +392,7 @@ export class NativeToolRuntime {
 
 	/** Per-agent memory obtain keeps across calls: stations placed, furnace loads, flooded approaches, loot. */
 	#obtainMemory(agentId, observation = null) {
-		if (!this.#obtainPlaced.has(agentId)) this.#obtainPlaced.set(agentId, { placed: [], loads: [], approaches: [] });
+		if (!this.#obtainPlaced.has(agentId)) this.#obtainPlaced.set(agentId, { placed: [], loads: [], approaches: [], brewing: [] });
 		const kept = this.#obtainPlaced.get(agentId);
 		// The loot ledger is one world's: a replacement world's chests and villages are new (as #108's resource memory).
 		kept.looted = lootLedger(kept.looted, observation ? observationWorldId(observation) ?? null : null);
@@ -2149,6 +2151,11 @@ export class NativeToolRuntime {
 		};
 		// The look after a move takes the sample the server publishes with that move's result, not one more collect.
 		let lastResult = null;
+		const always = async (actionType, args) => {
+			if (!current()) return { state: 'CANCELLED', reasonCode: 'NATIVE_ACTION_CANCELLED' };
+			try { return await this.#executeAction(request, record, normalizeMinecraftToolCall('act', { actionType, arguments: args }), steps); }
+			catch (error) { return { state: 'FAILED', reasonCode: error?.code ?? 'ACTION_ERROR', message: String(error?.message ?? error).slice(0, 300) }; }
+		};
 		const body = {
 			observe: async () => {
 				if (!current()) throw codedError('NATIVE_ACTION_CANCELLED', 'obtain cancelled');
@@ -2162,11 +2169,9 @@ export class NativeToolRuntime {
 			act: (actionType, args) => run('act', { actionType, arguments: args }),
 			// Closing a screen obtain opened (a looted chest) goes out even once danger has latched: run() refuses every other
 			// move then, and an open chest screen would be left in front of the reflexes.
-			closeMenu: async (args) => {
-				if (!current()) return { state: 'CANCELLED', reasonCode: 'NATIVE_ACTION_CANCELLED' };
-				try { return await this.#executeAction(request, record, normalizeMinecraftToolCall('act', { actionType: 'menu_close', arguments: args }), steps); }
-				catch (error) { return { state: 'FAILED', reasonCode: error?.code ?? 'ACTION_ERROR', message: String(error?.message ?? error).slice(0, 300) }; }
-			},
+			closeMenu: (args) => always('menu_close', args),
+			// So does putting back on a piece of armour an enchant order took off: a fight is no time to be without it.
+			wearAgain: (args) => always('equip_item', args),
 			mine: (args) => run('mine', args),
 			moveTo: (args) => run('moveTo', args),
 			gather: async ({ itemIds, keep, ...args }) => {
@@ -2251,7 +2256,12 @@ export class NativeToolRuntime {
 		// furnace loads it left smelting are this call's to take out. Flooded approaches share this per-agent ledger.
 		// Chests opened and structures searched for loot (loot-sources.mjs) are kept the same way, so no call loots twice.
 		const kept = this.#obtainMemory(record.agentId, this.#observations.get(record.agentId)?.observation ?? null);
-		const stations = { now: this.#stepNow, placed: kept.placed, loads: kept.loads, approaches: kept.approaches, looted: kept.looted };
+		const stations = { now: this.#stepNow, placed: kept.placed, loads: kept.loads, approaches: kept.approaches, looted: kept.looted, brewing: kept.brewing };
+		// skills.enchant, skills.brew, skills.anvil: an obtain that ends at a table, a stand or an anvil; no kit trip after it.
+		if (isStationOrder(tool)) {
+			blockingRun.ownOrder = request.habitTurned !== true;
+			return runStationOrder(tool.arguments, body, stations, (query) => this.#inspect({ kind: 'inspect', ...query }, record, { withSearch: false })).finally(() => { blockingRun.ownOrder = false; });
+		}
 		const held = inventoryKey(this.#observations.get(record.agentId)?.observation);
 		// Until the item is in hand the order is the AI's own (order-stops.mjs); the kit trip after it is the habit's.
 		blockingRun.ownOrder = request.habitTurned !== true;
