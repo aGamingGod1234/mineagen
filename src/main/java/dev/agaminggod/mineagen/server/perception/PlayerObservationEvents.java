@@ -214,7 +214,8 @@ public final class PlayerObservationEvents {
 		private final ArrayDeque<PublicChat> unreadChat = new ArrayDeque<>();
 
 		void publicChat(String sourceId, String text, long tick, String dimension) {
-			String bounded = ObservationDetails.bounded(text.strip(), 512);
+			// The conversation's own rule: a line it would refuse must not wait here in front of every later message.
+			String bounded = ObservationDetails.bounded(dev.agaminggod.mineagen.server.conversation.ConversationEvent.stripBlank(text), 512);
 			if (bounded.isEmpty()) return;
 			unreadChat.addLast(new PublicChat(sourceId, bounded));
 			while (unreadChat.size() > MAX_UNREAD_CHAT) unreadChat.removeFirst();
