@@ -3526,7 +3526,7 @@ test('a finished action whose result has an unreadable detail counts once with i
 		['unknown field', { futureField: true }, {}],
 		['unknown observation', { actionObservation: { observedAtEpochMs: 1, mood: 'grim' } }, {}],
 		['wrong time', { observedAtEpochMs: -1, elapsedMs: 'soon' }, { observedAtEpochMs: 0, elapsedMs: 0 }],
-		['work without a start', { executionStarted: false, physicalAttempted: true }, { executionStarted: false }],
+		['work without a start', { executionStarted: false, physicalAttempted: true }, {}],
 	];
 	const send = async (fixture, id, change) => {
 		const { clientNonce } = JSON.parse(fixture.socket.authenticationWrites[0]).payload, serverNonce = Buffer.alloc(32, 7).toString('base64url');

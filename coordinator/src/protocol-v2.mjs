@@ -3049,7 +3049,9 @@ function readableActionResult(value) {
 		observedAtEpochMs: usable(() => nonnegativeInteger(value.observedAtEpochMs, 'observedAtEpochMs'), 0),
 	}), null);
 	if (kept === null) return null;
-	for (const fact of ['executionStarted', 'physicalAttempted', 'timing', 'actionObservation', 'breakOutcome', 'cause', 'pausedBy']) {
+	// "Never started" beside "did something" is no evidence for either: saying nothing leaves the bot to look for itself.
+	const started = value.physicalAttempted === true && value.executionStarted !== true ? [] : ['executionStarted', 'physicalAttempted'];
+	for (const fact of [...started, 'timing', 'actionObservation', 'breakOutcome', 'cause', 'pausedBy']) {
 		if (value[fact] !== undefined) kept = usable(() => normalizeActionResult({ ...kept, [fact]: value[fact] }), kept);
 	}
 	return kept;
