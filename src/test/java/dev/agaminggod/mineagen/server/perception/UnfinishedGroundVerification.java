@@ -168,7 +168,13 @@ public final class UnfinishedGroundVerification {
 		ObservationVisibility.ReadyLine cutShort = ObservationVisibility.readyLine(level, new Vec3(0.5D, 65.0D, 0.5D), new Vec3(1, 0, 0), 96.0D);
 		assertTrue(cutShort.pending() && !cutShort.whole() && cutShort.end().x < 16.0D && cutShort.end().x > 15.9D, "a line ends at the border of unfinished ground");
 		assertTrue(ObservationVisibility.readyLine(level, new Vec3(20.5D, 65.0D, 0.5D), new Vec3(1, 0, 0), 96.0D).end() == null, "and has no end when it starts there");
-		return 37;
+
+		// A dig's look round a cave: the level throws if any of its lines is read across the border.
+		look(player, new Vec3(0.5D, 64.0D, 0.5D), -90.0F);
+		assertTrue(caveCut(unsafe, player), "a look round a cave stops at unfinished ground and knows it");
+		level.pendingFromChunkX = Integer.MAX_VALUE;
+		assertFalse(caveCut(unsafe, player), "and misses nothing once the ground is ready");
+		return 39;
 	}
 
 	private static Object escape(String question, ServerLevel level, BlockPos at) throws ReflectiveOperationException {
@@ -176,6 +182,17 @@ public final class UnfinishedGroundVerification {
 				net.minecraft.world.level.Level.class, BlockPos.class);
 		method.setAccessible(true);
 		return method.invoke(null, level, at);
+	}
+
+	private static boolean caveCut(sun.misc.Unsafe unsafe, ServerPlayer player) throws ReflectiveOperationException {
+		Class<?> type = dev.agaminggod.mineagen.server.runtime.controller.ServerDigController.class;
+		Object dig = unsafe.allocateInstance(type);
+		var scan = type.getDeclaredMethod("scanCave", ServerPlayer.class);
+		scan.setAccessible(true);
+		scan.invoke(dig, player);
+		Field cut = type.getDeclaredField("caveCut");
+		cut.setAccessible(true);
+		return cut.getBoolean(dig);
 	}
 
 	private static net.minecraft.world.phys.AABB body(double x) {

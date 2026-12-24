@@ -1379,8 +1379,9 @@ public final class ServerObservationCollector {
 			var outline = ObservationDetails.block(json, agent, position, state, geometry);
 			json.add("tags", tags(state.typeHolder()));
 			JsonArray placeableFaces = new JsonArray();
-			placeableFaces(agent, position, outline, terrain, basis)
-					.forEach(face -> placeableFaces.add(face.getSerializedName()));
+			// The placement rule reads the cells round the one filled; no face is offered while any of them is still being made.
+			if (ReadyChunks.ready(level, new net.minecraft.world.phys.AABB(position).inflate(1.0D)))
+				placeableFaces(agent, position, outline, terrain, basis).forEach(face -> placeableFaces.add(face.getSerializedName()));
 			json.add("placeableFaces", placeableFaces);
 			values.add(json);
 		}
