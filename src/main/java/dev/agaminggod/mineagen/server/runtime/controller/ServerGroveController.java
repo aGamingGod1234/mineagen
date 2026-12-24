@@ -32,6 +32,7 @@ public final class ServerGroveController extends ServerChoreController {
 	private static final int DEFAULT_TREES = 3;
 	/** Leaves cut by hand at most after one tree for its sapling; one in twenty drops one. */
 	private static final int MOST_LEAVES = 24;
+	private static final int PEEK_TICKS = 20, HIDDEN_LOGS = 8;
 	private static final Set<String> SOIL = Set.of("minecraft:grass_block", "minecraft:dirt", "minecraft:podzol", "minecraft:coarse_dirt", "minecraft:rooted_dirt", "minecraft:moss_block");
 
 	private static final Set<String> ENDS_JOB = Set.of("AGENT_DEAD", "DAMAGE_TAKEN", "HOSTILE_NEAR", "LAVA_AHEAD", "LAVA_OPENED", "INVENTORY_FULL");
@@ -52,6 +53,9 @@ public final class ServerGroveController extends ServerChoreController {
 	private Vec3 stood;
 	private int backWalks;
 	private boolean strayed;
+	private boolean treeSeen;
+	/** Looks at the hidden foot of a trunk, in ticks. */
+	private final java.util.Map<BlockPos, Integer> peeks = new java.util.HashMap<>();
 	private int felled, planted, leavesCut;
 	/** The felled tree's place still to be planted, and its species. */
 	private BlockPos stump;
@@ -125,7 +129,10 @@ public final class ServerGroveController extends ServerChoreController {
 		int most = asked > 0 ? asked : DEFAULT_TREES;
 		if (felled < most) {
 			BlockPos tree = nearestTree(player);
-			if (tree != null) return start(player, tree, now);
+			if (tree != null) {
+				treeSeen = true;
+				return start(player, tree, now);
+			}
 		}
 		// Saplings left over make the grove bigger, up to the asked number of trees standing or planted.
 		if (planted < most) {
@@ -161,13 +168,23 @@ public final class ServerGroveController extends ServerChoreController {
 	}
 
 	private TickResult start(ServerPlayer player, BlockPos tree, long now) {
+		// Grass or leaves often hide the lowest logs until the body looks down at them from nearby.
+		if (known(player, tree.below()) == null && Vec3.atCenterOf(tree).subtract(player.position()).horizontalDistance() <= 4.0D) {
+			int ticks = peeks.merge(tree, 1, Integer::sum);
+			if (ticks <= PEEK_TICKS) {
+				ServerLookController.turnToward(player, Vec3.atCenterOf(tree.below()));
+				if (ticks % 5 == 0) scan(player);
+				return running();
+			}
+		}
 		if (!VeinPlan.reachable(player.getEyePosition(), tree, player.blockInteractionRange()) || sight(player, tree, null) == null) {
 			int tries = walksFor(tree);
 			if (tries >= 3) {
 				skip(tree, "not in reach from beside it");
 				return running();
 			}
-			return walkTo(player, tree, Vec3.atBottomCenterOf(tree), 2.5D - tries * 0.5D, now);
+			Vec3 ground = beside(player, tree, tries);
+			return ground != null ? walkTo(player, tree, ground, 0.6D, now) : walkTo(player, tree, Vec3.atBottomCenterOf(tree), 2.5D - tries * 0.5D, now);
 		}
 		// Known to stand on the ground, not on a wall.
 		BlockState soil = known(player, tree.below());
@@ -183,6 +200,26 @@ public final class ServerGroveController extends ServerChoreController {
 				.flatMap(at -> itemsNear(player, at).stream()).map(net.minecraft.world.entity.Entity::getUUID).collect(Collectors.toSet());
 		felling = new ServerVeinController(tree, VeinPlan.MAX_BLOCKS, remaining(now), now, hands::breakBlock);
 		return fell(player, now);
+	}
+
+	/** Seen ground to stand on beside a trunk, whose lowest seen log can hang well above it; the {@code next}-best on a retry. */
+	private static Vec3 beside(ServerPlayer player, BlockPos tree, int next) {
+		List<BlockPos> stands = new ArrayList<>();
+		for (int dy = 1; dy >= -HIDDEN_LOGS; dy--) for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
+			if (dx == 0 && dz == 0) continue;
+			BlockPos feet = tree.offset(dx, dy, dz);
+			BlockState floor = known(player, feet.below());
+			if (floor == null || !floor.isFaceSturdy(player.level(), feet.below(), Direction.UP)) continue;
+			if (open(player, feet) && open(player, feet.above())) stands.add(feet);
+		}
+		stands.sort(Comparator.comparingDouble(feet -> 3.0D * (Math.abs(feet.getX() - tree.getX()) + Math.abs(feet.getZ() - tree.getZ()))
+				+ Math.sqrt(feet.distToCenterSqr(player.position()))));
+		return stands.isEmpty() ? null : Vec3.atBottomCenterOf(stands.get(Math.min(next * 2, stands.size() - 1)));
+	}
+
+	private static boolean open(ServerPlayer player, BlockPos at) {
+		BlockState state = known(player, at);
+		return state != null && state.getFluidState().isEmpty() && state.getCollisionShape(player.level(), at).isEmpty();
 	}
 
 	private TickResult fell(ServerPlayer player, long now) {
@@ -356,8 +393,10 @@ public final class ServerGroveController extends ServerChoreController {
 		if (felled == 0 && planted == 0) return TickResult.failed("NO_TREES", "No grown " + (species == null ? "tree" : species)
 				+ " to fell and no sapling to plant within " + radius + " blocks of " + cell(center) + leftAlone(), 0.0D);
 		String text = facts(player) + String.format(Locale.ROOT, " in %.0f s; %d sapling(s) growing here", seconds(now), saplings.size()) + leftAlone();
-		return asked > felled && felled > 0 || asked > 0 && felled == 0 && planted < asked
-				? TickResult.failed("NO_TREES", "Only " + Math.max(felled, planted) + " of " + asked + "; " + text, progress())
+		if (felled == 0 && !treeSeen) text += "; no grown tree seen here to fell";
+		// Trees that stand here but were not felled are not made up for by saplings planted beside them.
+		return asked > felled && (felled > 0 || treeSeen || planted < asked)
+				? TickResult.failed("NO_TREES", "Felled " + felled + " of " + asked + "; " + text, progress())
 				: TickResult.succeeded("FARM_TENDED", text);
 	}
 

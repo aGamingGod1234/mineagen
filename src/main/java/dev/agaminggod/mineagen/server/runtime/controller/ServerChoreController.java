@@ -352,7 +352,7 @@ abstract class ServerChoreController implements ServerController {
 			collect(player, left, false, now);
 			return running();
 		}
-		for (String part : summary.split("; ")) if (part.startsWith("left ")) skip("drop " + part, part);
+		for (String part : summary.split("; ")) if (part.startsWith("left ") && left.stream().anyMatch(id -> part.contains(id.toString()))) skip("drop " + part, part);
 		return running();
 	}
 

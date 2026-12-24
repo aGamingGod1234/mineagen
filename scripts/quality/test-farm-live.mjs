@@ -38,6 +38,13 @@ try {
 	const passed = async text => /passed|count/i.test(await run(`execute if ${text}`));
 	const number = text => Number((/(\d+)/.exec(text) ?? [])[1] ?? 0);
 	const changed = async text => { const reply = await run(text); return /no blocks/i.test(reply) ? 0 : /filled/i.test(reply) ? number(reply) : Promise.reject(new Error(`fill: ${reply}`)); };
+	/** How many blocks of a kind stand in a box: copied high into the sky, counted, and taken away again. */
+	const cloned = async (from, tx, tz, kind) => {
+		const [ax, ay, az, bx, by, bz] = from.split(' ').map(Number);
+		const reply = await run(`clone ${from} ${tx} 290 ${tz} filtered ${kind}`);
+		await run(`fill ${tx} 290 ${tz} ${tx + bx - ax} ${290 + by - ay} ${tz + bz - az} minecraft:air`);
+		return /no blocks/i.test(reply) ? 0 : /cloned/i.test(reply) ? number(reply) : Promise.reject(new Error(`clone: ${reply}`));
+	};
 	const held = async item => { const reply = await run(`clear Probe minecraft:${item} 0`); return /no items/i.test(reply) ? 0 : number(reply); };
 	for (const rule of ['difficulty peaceful', 'gamerule minecraft:spawn_mobs false', 'gamerule minecraft:advance_time false', 'gamerule minecraft:advance_weather false', 'time set 1000', 'weather clear']) await run(rule);
 	const surface = (x, z, command) => run(`execute positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves run ${command}`);
@@ -158,8 +165,19 @@ try {
 		await back();
 		const feet = await y();
 		const box = (up = 10) => `${x - 20} ${feet - 9} ${z - 20} ${x + 20} ${feet + up - 1} ${z + 20}`;
+		// The world's own count, never the bot's word: no order is asked where no player could do it.
+		const land = { biome: '', ground: 0, logs: 0 };
+		const columns = [];
+		for (let dx = -9; dx <= 9; dx += 3) for (let dz = -9; dz <= 9; dz += 3) for (const block of ['grass_block', 'dirt'])
+			columns.push(surface(x + dx, z + dz, `execute if block ~ ~-1 ~ minecraft:${block} run time query gametime`));
+		land.ground = (await Promise.all(columns)).filter(reply => /time is/i.test(reply)).length;
+		land.logs = await cloned(`${x - 10} ${feet - 4} ${z - 10} ${x + 10} ${feet + 9} ${z + 10}`, x - 10, z - 10, '#minecraft:logs');
+		for (const biome of ['desert', 'beach', 'snowy_beach', 'stony_shore', 'stony_peaks', 'jagged_peaks', 'frozen_peaks', 'snowy_slopes', 'badlands', 'wooded_badlands', 'eroded_badlands', 'mangrove_swamp', 'mushroom_fields', 'grove', 'windswept_gravelly_hills'])
+			if (/time is/i.test(await run(`execute if biome ${x} ${feet} ${z} minecraft:${biome} run time query gametime`))) land.biome = biome;
+		(results.land ??= []).push({ place: id, x, z, ...land });
+		console.log(`${id} ${x} ${feet} ${z} ${land.biome || 'other biome'}: open grass or dirt at ${land.ground} of 49 columns, ${land.logs} logs`);
 		let wheat = 0;
-		await guarded('new-field', async row => {
+		if (land.ground >= 10) await guarded('new-field', async row => {
 			await kit(['stone_hoe 1', 'wheat_seeds 8', 'water_bucket 1']);
 			// Wheat that stood here before (a village's) is taken out, so every plant counted afterwards is the order's.
 			const old = await changed(`fill ${box()} minecraft:air replace minecraft:wheat`);
@@ -195,7 +213,7 @@ try {
 		let woods = false;
 		const pale = /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} minecraft:dark_forest run time query gametime`)) || /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} minecraft:pale_garden run time query gametime`));
 		for (const tag of ['is_forest', 'is_taiga', 'is_jungle']) woods ||= /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} #minecraft:${tag} run time query gametime`));
-		if (woods && !pale) await guarded('two-trees', async row => {
+		if (woods && !pale && land.logs >= 12) await guarded('two-trees', async row => {
 			await back(); await kit(['stone_axe 1', ...SAPLINGS.slice(0, 6).map(kind => `${kind}_sapling 2`)]);
 			await order(row, { job: 'trees', count: 2 });
 			let saplings = 0;
