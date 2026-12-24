@@ -66,10 +66,13 @@ public final class DigPastWaterVerification {
 		lake.plugged(wet);
 		check(lake.holdsWater(new BlockPos(0, 40, 0)) && !lake.holdsWater(dry), "its own plugs stay in");
 		for (int meet = 1; meet <= DigRoundWater.MAX_MEETS; meet++) {
-			check(lake.another(), "a bounded number of turns for water");
+			check(lake.another(20 - meet, meet * 2_000L), "a bounded number of turns for water, however long, while it comes nearer");
 			check(lake.detour(4) == (meet < 3 ? 4 : meet < 6 ? 8 : 16), "a longer way along the water each few times");
 		}
-		check(!lake.another(), "then it stops");
+		check(!lake.another(1, 30_000L), "then it stops");
+		DigRoundWater endless = new DigRoundWater();
+		check(endless.another(20, 5_000L) && endless.another(20, 5_000L + DigRoundWater.NO_GAIN_TICKS), "a detour has its time");
+		check(!endless.another(21, 5_001L + DigRoundWater.NO_GAIN_TICKS), "a dig that came no nearer along the water stops");
 
 		var air = Blocks.AIR.defaultBlockState();
 		var stone = Blocks.STONE.defaultBlockState();

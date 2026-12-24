@@ -20,6 +20,8 @@ final class DigRoundWater {
 	static final int LEVEL_STEPS = 4;
 	/** Times one dig turns for water before it stops: water met this often has no end the dig can find. */
 	static final int MAX_MEETS = 10;
+	/** Game ticks a dig may go round water without coming nearer its goal, counted when it meets water again. */
+	static final int NO_GAIN_TICKS = 900;
 	static final long BACK_MS = 8_000L;
 
 	/** One step dug: the feet it left and the heading it took. */
@@ -29,6 +31,8 @@ final class DigRoundWater {
 	private final Map<BlockPos, Set<Direction>> tried = new HashMap<>();
 	private final Set<BlockPos> plugs = new HashSet<>();
 	private int meets;
+	private int nearest;
+	private long gainedAt;
 	private int backs;
 	private int level;
 	private int levels;
@@ -66,9 +70,20 @@ final class DigRoundWater {
 		return plugs.contains(at);
 	}
 
-	/** Counts one more meeting with water; false once there were too many. */
-	boolean another() {
-		return ++meets <= MAX_MEETS;
+	/**
+	 * Counts one more meeting with water, {@code left} blocks short of the goal; false once there were too many, or the
+	 * dig came no nearer for {@link #NO_GAIN_TICKS}: it is wearing out the pickaxe along water that has no end.
+	 */
+	boolean another(int left, long tick) {
+		if (meets++ == 0 || left < nearest) {
+			nearest = left;
+			gainedAt = tick;
+		}
+		return meets <= MAX_MEETS && tick - gainedAt <= NO_GAIN_TICKS;
+	}
+
+	int meets() {
+		return meets;
 	}
 
 	/** Steps to go along the water before turning to the target again: longer the more often it was met. */

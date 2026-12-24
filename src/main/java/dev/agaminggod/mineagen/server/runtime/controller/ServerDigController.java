@@ -126,6 +126,7 @@ public final class ServerDigController implements ServerController {
 	/** Ticks a cut beside loose blocks waits before its floor is judged: vanilla's 2-tick fall delay and a margin. */
 	private static final int LOOSE_SETTLE_TICKS = 4;
 	private static final int PLACE_ATTEMPTS = 3;
+	private static final int SWIMMER_ATTEMPTS = 60;
 	/** A crouched lean to a block's edge: the eye is past its side face within about a second. */
 	private static final int EYE_LEAN_TICKS = 30;
 	private static final int STEP_OUT_TICKS = 20;
@@ -320,6 +321,7 @@ public final class ServerDigController implements ServerController {
 	private int leanTicks;
 	private int stepOutTicks;
 	private String placeRefusal;
+	private int replans;
 	private String afterPlace;
 	private String afterPlaceCode;
 	private int startY;
@@ -1782,7 +1784,15 @@ public final class ServerDigController implements ServerController {
 			placeRefusal = environment.place(player, placeAt, placeFace, placeItem);
 			placed = placeRefusal == null;
 		}
-		if (!placed && ++placeAttempts < PLACE_ATTEMPTS) return TickResult.running(progress(player));
+		// A fish or squid that came in with the water swims on: wait for it before giving the plug up.
+		boolean swimmer = !placed && sealing && round != null && placeRefusal.contains("another entity");
+		if (!placed && ++placeAttempts < (swimmer ? SWIMMER_ATTEMPTS : PLACE_ATTEMPTS)) return TickResult.running(progress(player));
+		// Knocked away from the edge it builds from: plan again from where the body stands.
+		if (!placed && !sealing && afterPlaceCode == null && DigLayFloor.enabled() && feet != null
+				&& player.position().distanceTo(Vec3.atBottomCenterOf(feet)) > 1.5D && replans++ < 2) {
+			restartHere();
+			return TickResult.running(progress(player));
+		}
 		if (placed && placeAt.equals(lavaAtStop)) {
 			lavaPlugged = lavaAtStop;
 			lavaAtStop = null;
@@ -2429,6 +2439,9 @@ public final class ServerDigController implements ServerController {
 			Direction face = supportFace(player, at);
 			if (face != null) return sealAndTurn(player, at, face, filler, what + "; walled it off");
 		}
+		// The water is in the body's own cell, where no block goes: get out of it first.
+		if (isBody(player, water) && player.isInWater() && waterExit != null && waterExit.more())
+			return leaveWater(player, dev.agaminggod.mineagen.server.runtime.GameClock.nowMs());
 		return null;
 	}
 
@@ -2475,9 +2488,17 @@ public final class ServerDigController implements ServerController {
 		return turnFrom(player, blockId(ore) + " it cannot harvest");
 	}
 
+	/** Blocks still to go: in height for a dig to a level, along the floor for one to a column, else along the ordered heading. */
+	private int left(BlockPos at) {
+		if (pattern != Pattern.TUNNEL && targetY != null) return Math.abs(targetY - at.getY());
+		if (targetX != null || targetZ != null) return (targetX == null ? 0 : Math.abs(targetX - at.getX())) + (targetZ == null ? 0 : Math.abs(targetZ - at.getZ()));
+		return ordered == null ? 0 : -(at.getX() * ordered.getStepX() + at.getZ() * ordered.getStepZ());
+	}
+
 	/** After walling off a cell that let water in: dig on along another heading (never back up the cut), else stop. */
 	private TickResult turnFromWater(ServerPlayer player) {
-		if (round != null && !round.another()) return stop(player, "WATER_AHEAD", afterPlace + "; met water " + DigRoundWater.MAX_MEETS + " times and found no way round it");
+		if (round != null && !round.another(left(feet == null ? player.blockPosition() : feet), player.level().getGameTime()))
+			return stop(player, "WATER_AHEAD", afterPlace + "; met water " + round.meets() + " times and found no way round it");
 		TickResult turned = turnFrom(player, null);
 		if (turned != null) return turned;
 		TickResult back = turns < MAX_TURNS ? stepBack(player) : null;

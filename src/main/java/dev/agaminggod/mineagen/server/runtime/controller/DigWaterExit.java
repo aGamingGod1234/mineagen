@@ -39,7 +39,11 @@ final class DigWaterExit {
 
 	/** Whether the dig handles this tick by getting out, instead of stopping for the eyes under water. */
 	boolean handles(ServerPlayer player) {
-		return running() || player.isUnderWater() && exits < MAX_EXITS;
+		return running() || player.isUnderWater() && more();
+	}
+
+	boolean more() {
+		return exits < MAX_EXITS;
 	}
 
 	State tick(ServerPlayer player, long now, long leftMs) {
