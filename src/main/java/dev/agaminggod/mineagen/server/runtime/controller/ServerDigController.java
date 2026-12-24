@@ -1231,6 +1231,11 @@ public final class ServerDigController implements ServerController {
 		BlockPos cell = cells.get(cellIndex);
 		BlockState state = level.getBlockState(cell);
 		if (mining == null) {
+			if (round != null && round.holdsWater(cell)) {
+				afterPlace = "The block at " + cell(cell) + " holds water back";
+				blockedCell = cell;
+				return turnFromWater(player);
+			}
 			// What a player checks before swinging at the next cell: lava seen or heard beside it, water seen beside it.
 			String lava = environment.lavaBehind(player, cell);
 			if (lava != null && sealFluids) {
@@ -1790,6 +1795,7 @@ public final class ServerDigController implements ServerController {
 			if (!placed) return stop(player, sealingCode, afterPlace + "; sealing it with " + what + " failed");
 			seals++;
 			sealsThisStep++;
+			if (round != null && "WATER_AHEAD".equals(sealingCode)) round.plugged(placeAt);
 			if (turn) return turnFromWater(player);
 			cellIndex = 0;
 			mining = null;
@@ -2408,10 +2414,11 @@ public final class ServerDigController implements ServerController {
 		// A shaft has no other heading, and its landing looks at every wall before it goes on.
 		if (active == Pattern.SHAFT) return null;
 		BlockState inOpening = opening == null ? null : player.level().getBlockState(opening);
-		// Not mined yet, or water that stood there before the dig: nothing was opened, so nothing needs a block. A cell that
+		// Not mined yet, or open, dry or wet, before the step: nothing was opened, so nothing needs a block. A cell that
 		// flooded as it broke is still the one being mined.
 		boolean opened = opening != null && (cut.contains(opening) || mining != null && cellIndex < cells.size() && opening.equals(cells.get(cellIndex)));
-		if (opening != null && !isBody(player, opening) && (!inOpening.canBeReplaced() || !opened && inOpening.getFluidState().is(FluidTags.WATER))) {
+		if (opening != null && !isBody(player, opening) && (!inOpening.canBeReplaced() || !opened && inOpening.getFluidState().is(FluidTags.WATER)
+				|| openBefore.contains(opening) && inOpening.getFluidState().isEmpty())) {
 			afterPlace = what + "; left " + cell(opening) + " as it was";
 			return turnFromWater(player);
 		}
@@ -2470,6 +2477,7 @@ public final class ServerDigController implements ServerController {
 
 	/** After walling off a cell that let water in: dig on along another heading (never back up the cut), else stop. */
 	private TickResult turnFromWater(ServerPlayer player) {
+		if (round != null && !round.another()) return stop(player, "WATER_AHEAD", afterPlace + "; met water " + DigRoundWater.MAX_MEETS + " times and found no way round it");
 		TickResult turned = turnFrom(player, null);
 		if (turned != null) return turned;
 		TickResult back = turns < MAX_TURNS ? stepBack(player) : null;
@@ -2494,7 +2502,6 @@ public final class ServerDigController implements ServerController {
 			turns++;
 			round.levelOff();
 			if (notes.size() < 8) notes.add("went on level under " + (ore == null ? "water" : ore) + " at y" + feet.getY());
-			detourSteps = DETOUR_STEPS;
 			phase = Phase.START;
 			phaseTicks = 0;
 			mining = null;
@@ -2513,7 +2520,7 @@ public final class ServerDigController implements ServerController {
 			heading = side;
 			offCourse = round != null || ore != null;
 			mining = ore == null ? mining : null;
-			detourSteps = DETOUR_STEPS;
+			detourSteps = round != null && ore == null ? round.detour(DETOUR_STEPS) : DETOUR_STEPS;
 			phase = Phase.START;
 			phaseTicks = 0;
 			return TickResult.running(progress(player));

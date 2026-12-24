@@ -62,6 +62,15 @@ public final class DigPastWaterVerification {
 			check(went == run, "further level each time the climb meets the lake again");
 		}
 
+		DigRoundWater lake = new DigRoundWater();
+		lake.plugged(wet);
+		check(lake.holdsWater(new BlockPos(0, 40, 0)) && !lake.holdsWater(dry), "its own plugs stay in");
+		for (int meet = 1; meet <= DigRoundWater.MAX_MEETS; meet++) {
+			check(lake.another(), "a bounded number of turns for water");
+			check(lake.detour(4) == (meet < 3 ? 4 : meet < 6 ? 8 : 16), "a longer way along the water each few times");
+		}
+		check(!lake.another(), "then it stops");
+
 		var air = Blocks.AIR.defaultBlockState();
 		var stone = Blocks.STONE.defaultBlockState();
 		check(DigLayFloor.lavaUnder(wet, at -> at.getY() > 30 ? air : Blocks.LAVA.defaultBlockState()), "lava under the gap refuses the floor");

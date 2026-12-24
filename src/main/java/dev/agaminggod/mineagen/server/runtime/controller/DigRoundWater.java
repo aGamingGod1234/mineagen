@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import java.util.ArrayDeque;
 import java.util.EnumSet;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
@@ -17,6 +18,8 @@ final class DigRoundWater {
 	static final int MAX_BACKS = 6;
 	/** Level steps a climb takes from under the water before it goes up again: twice as many each next time, up to four times. */
 	static final int LEVEL_STEPS = 4;
+	/** Times one dig turns for water before it stops: water met this often has no end the dig can find. */
+	static final int MAX_MEETS = 10;
 	static final long BACK_MS = 8_000L;
 
 	/** One step dug: the feet it left and the heading it took. */
@@ -24,6 +27,8 @@ final class DigRoundWater {
 
 	private final ArrayDeque<Step> trail = new ArrayDeque<>();
 	private final Map<BlockPos, Set<Direction>> tried = new HashMap<>();
+	private final Set<BlockPos> plugs = new HashSet<>();
+	private int meets;
 	private int backs;
 	private int level;
 	private int levels;
@@ -50,6 +55,25 @@ final class DigRoundWater {
 
 	boolean level() {
 		return level > 0;
+	}
+
+	void plugged(BlockPos at) {
+		plugs.add(at.immutable());
+	}
+
+	/** Whether the dig put that block there against water, so breaking it lets the water in again. */
+	boolean holdsWater(BlockPos at) {
+		return plugs.contains(at);
+	}
+
+	/** Counts one more meeting with water; false once there were too many. */
+	boolean another() {
+		return ++meets <= MAX_MEETS;
+	}
+
+	/** Steps to go along the water before turning to the target again: longer the more often it was met. */
+	int detour(int steps) {
+		return steps << Math.min(meets / 3, 2);
 	}
 
 	/** The headings already found wet from a cell, for the whole dig: coming back to it tries another. */
