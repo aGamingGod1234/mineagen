@@ -206,3 +206,15 @@ test('a broken cage stays broken through a save, and still counts as seen', () =
 	assert.deepEqual(blazeCages(nether([]), restored.structuresSeen, null), []);
 	assert.equal(evaluatePlanCheck('seen:minecraft:spawner', nether([]), restored).ok, true);
 });
+
+test('a blaze spawner found at a second fortress stays found after two minutes in cover', async () => {
+	const v = new LiveTaskViews();
+	v.suggest(player.agentId, player.currentGoal, plan);
+	const y = 64, at = (ms, x, seen = {}) => { const o = sample(ms, seen); o.position = { x, y, z: 0 }; Object.assign(o.player, o.position); return o; };
+	await v.observe(player, at(1_000, 0, { sighted: { structures: [{ ...sight, y }] } }));
+	const cage = { blockId: 'minecraft:spawner', x: 603, y, z: 4, appearance: { mob: 'minecraft:blaze' } };
+	await v.observe(player, at(200_000, 600, { sighted: { structures: [{ ...sight, x: 610, y }], blocks: [cage] } }));
+	assert.match(v.goalLine(player), /next: supply/);
+	await v.observe(player, at(330_000, 600));
+	assert.match(v.goalLine(player), /next: supply/, 'the far first fortress cannot reopen the spawner step');
+});
