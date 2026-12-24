@@ -203,6 +203,7 @@ public final class ServerPlanController implements ServerController {
 	/** Its own props, each with the cell it was set for, and the cells a prop was tried for. */
 	private final Map<BlockPos, Work> props = new HashMap<>();
 	private final Set<BlockPos> propped = new HashSet<>();
+	private final Set<BlockPos> cutRound = new HashSet<>();
 	/** Holes under doors and carpets, filled so that they stand. */
 	private final Set<BlockPos> footed = new HashSet<>();
 
@@ -620,8 +621,10 @@ public final class ServerPlanController implements ServerController {
 				// Blocks placed since may hold up what found no hold before.
 				retriedAt = placed + opened;
 				for (Work work : failed) work.tries = 0;
-				left.addAll(failed);
+				List<Work> again = List.copyOf(failed);
 				failed.clear();
+				left.addAll(again);
+				for (Work work : again) if (work.kind != null) clearRound(player, work);
 				triedSpots.clear();
 				newSpot();
 				return running();
@@ -683,6 +686,18 @@ public final class ServerPlanController implements ServerController {
 			any = true;
 		}
 		return any;
+	}
+
+	/** A tree beside the building hides where a block goes, or the spot to lay it from: before that cell is tried again its leaves near there are cut. */
+	private void clearRound(ServerPlayer player, Work work) {
+		BlockPos middle = work.kind.look() == null ? work.at : work.at.relative(work.kind.look().getOpposite());
+		for (BlockPos at : BlockPos.betweenClosed(middle.offset(-2, -3, -2), middle.offset(2, 1, 2))) {
+			BlockState state = known(player, at);
+			if (state == null || !state.is(BlockTags.LEAVES) || drawn.contains(at) || state.getValue(net.minecraft.world.level.block.LeavesBlock.PERSISTENT) || !cutRound.add(at.immutable())) continue;
+			Work leaf = new Work(at.immutable(), null);
+			leaf.trim = true;
+			left.add(leaf);
+		}
 	}
 
 	/** Where the ground drops away under a door or a carpet and nothing is drawn there, a block of its own goes in, and stays. */
