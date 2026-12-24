@@ -13,7 +13,7 @@ import net.minecraft.core.BlockPos;
  */
 final class ShelterHere {
 	/** Farther than this from the asked cell it is another place, and the order ends as before. */
-	static final double NEAR = 3.0D;
+	static final double OFF_ASKED = 3.0D;
 	/** Looks at a wall cell before its missing floor is laid. */
 	static final int LAY_AFTER = 20;
 	static final long LAY_MS = 20_000L;
@@ -36,7 +36,7 @@ final class ShelterHere {
 	/** Where to stand instead of {@code asked}: the nearest cell to the body with a whole floor and room for it, or null. */
 	static BlockPos cell(BlockPos asked, double x, double y, double z, Predicate<BlockPos> floor, Predicate<BlockPos> free) {
 		double dx = x - asked.getX() - 0.5D, dy = y - asked.getY(), dz = z - asked.getZ() - 0.5D;
-		if (dx * dx + dy * dy + dz * dz > NEAR * NEAR) return null;
+		if (dx * dx + dy * dy + dz * dz > OFF_ASKED * OFF_ASKED) return null;
 		BlockPos feet = BlockPos.containing(x, y + 0.2D, z), best = null;
 		double nearest = Double.MAX_VALUE;
 		for (BlockPos at : BlockPos.betweenClosed(feet.offset(-1, -1, -1), feet.offset(1, 1, 1))) {
