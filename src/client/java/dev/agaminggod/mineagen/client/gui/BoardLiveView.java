@@ -83,7 +83,7 @@ final class BoardLiveView {
 			int x = Math.min((who.left() + who.right() - HOTBAR_WIDTH) / 2, limit - HOTBAR_WIDTH);
 			if (x - who.left() >= NAME_ROOM) return new Vitals(x, true);
 		}
-		int x = Math.min((who.left() + who.right() - HOTBAR_WIDTH) / 2, limit - BAR_WIDTH);
+		int x = Math.min(Math.max((who.left() + who.right() - HOTBAR_WIDTH) / 2, who.left() + NAME_ROOM), limit - BAR_WIDTH);
 		return x - who.left() >= NAME_ROOM ? new Vitals(x, false) : null;
 	}
 

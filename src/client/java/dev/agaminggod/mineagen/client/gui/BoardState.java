@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.client.gui;
 
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.control.AgentControlActions;
 import dev.agaminggod.mineagen.control.AgentControlAgent;
 import dev.agaminggod.mineagen.control.AgentControlPresentation;
 import net.minecraft.network.chat.Component;
@@ -11,7 +12,8 @@ public record BoardState(ConsoleDraw.StateMark mark, String word, String detail)
 	static BoardState of(AgentControlAgent agent, JsonObject live, long elapsedMs) {
 		AgentControlPresentation.StateCue cue = AgentControlPresentation.stateCue(agent.state());
 		ConsoleDraw.StateMark mark = ConsoleDraw.stateMark(cue);
-		if (agent.awaitingConfirmation()) {
+		// The server keeps the last answer until the next one, so it counts only while the bot is still deciding.
+		if (agent.awaitingConfirmation() && (cue == AgentControlPresentation.StateCue.THINKING || cue == AgentControlPresentation.StateCue.STARTING)) {
 			return new BoardState(ConsoleDraw.stateMark(AgentControlPresentation.StateCue.NEEDS_ATTENTION),
 					tr("needs_you"), tr("finished.detail"));
 		}
@@ -19,7 +21,7 @@ public record BoardState(ConsoleDraw.StateMark mark, String word, String detail)
 			case STARTING -> new BoardState(mark, tr("waking"), tr("waking.detail"));
 			case THINKING -> new BoardState(mark, tr("thinking"), elapsedMs < 1_000L ? "" : soFar(elapsedMs));
 			case WORKING -> new BoardState(mark, action(live), "");
-			case PAUSED -> new BoardState(mark, tr("paused"), tr("paused.detail"));
+			case PAUSED -> new BoardState(mark, tr("paused"), AgentControlActions.supports(agent, "resume") ? tr("paused.detail") : "");
 			case DONE -> new BoardState(mark, tr("done"), "");
 			case DEAD -> new BoardState(mark, tr("died"), tr("died.detail"));
 			case READY -> new BoardState(mark, tr("ready"), tr("ready.detail"));

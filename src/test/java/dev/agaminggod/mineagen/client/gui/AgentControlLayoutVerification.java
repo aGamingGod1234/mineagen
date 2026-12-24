@@ -156,15 +156,17 @@ public final class AgentControlLayoutVerification {
 		BoardState ready = BoardState.of(stateAgent("IDLE", false), null, 90_000L);
 		assertEquals("screen.mineagen.state.ready", ready.word(), "an idle bot is ready");
 		assertEquals("screen.mineagen.state.ready.detail", ready.detail(), "and says what to do next");
-		BoardState finished = BoardState.of(stateAgent("COMPLETED", true), null, 0L);
+		BoardState finished = BoardState.of(stateAgent("PLANNING", true), null, 0L);
 		assertEquals("screen.mineagen.state.needs_you", finished.word(), "a bot that thinks it is done asks for a look");
 		assertEquals(PixelMark.BANG, finished.mark().shape(), "with the mark that asks for attention");
 		assertEquals("", BoardState.of(stateAgent("PLANNING", false), null, -1L).detail(), "no thinking time is made up when it is not known");
 		assertEquals("screen.mineagen.state.away", BoardState.of(stateAgent("DISCONNECTED", false), null, 0L).word(), "a lost link reads as away");
 		assertEquals("screen.mineagen.state.died.detail", BoardState.of(stateAgent("DEAD", false), null, 0L).detail(), "a dead bot names the way back");
+		assertEquals("screen.mineagen.state.died", BoardState.of(stateAgent("DEAD", true), null, 0L).word(), "an old finished flag never hides a death");
+		assertEquals("", BoardState.of(stateAgent("PAUSED", false), null, 0L).detail(), "a paused bot with nothing to carry on names no button");
 		assertEquals("start", AgentControlScreen.sendOperation(stateAgent("IDLE", false)), "Send starts a bot that has no task");
 		assertEquals("steer", AgentControlScreen.sendOperation(stateAgent("ACTING", false)), "Send steers a bot at work");
-		return 9;
+		return 11;
 	}
 
 	private static dev.agaminggod.mineagen.control.AgentControlAgent stateAgent(String state, boolean finished) {
