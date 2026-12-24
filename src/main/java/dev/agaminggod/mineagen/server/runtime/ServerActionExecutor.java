@@ -387,6 +387,8 @@ public final class ServerActionExecutor {
 			pathfindingRoundRobinCursor++;
 			for (int offset = 0; offset < actions.size(); offset++) {
 				ActiveAction action = actions.get((start + offset) % actions.size());
+				// Another body's action ended this one earlier in the tick (its blast killed this body): its result is out.
+				if (active.get(action.request().agentId()) != action) continue;
 				long sinceLastLoop = action.lastLoopMs == 0L ? 0L : Math.max(0L, now - action.lastLoopMs);
 				action.lastLoopMs = now;
 				if (paused.contains(action.request().agentId())) {
@@ -430,6 +432,16 @@ public final class ServerActionExecutor {
 							LOGGER.warn("Action {} {} failed with ACTION_EXCEPTION", action.request().type().wireName(), action.request().actionId(), exception);
 						result = action.result(ServerActionState.FAILED, failureReason(exception), safeMessage(exception), now)
 							.withCause(placementCause(action.request(), exception));
+					}
+					// The action's own blow ended it (a bed blast or thorns killed the body, and the death cancelled the action):
+					// that result is out. A second, different one is refused for ever and would block every later order, respawn too.
+					if (active.get(action.request().agentId()) != action) {
+						try {
+							action.cleanup();
+						} catch (RuntimeException exception) {
+							LOGGER.warn("Action {} ended inside its own tick and its cleanup failed", action.request().actionId(), exception);
+						}
+						continue;
 					}
 					if (result != null) {
 						finish(action, result);
