@@ -656,10 +656,13 @@ public final class ReflexSensors {
 	/** The dragon seen perched on the fountain, the body on the ground about level with it; the focus is its head. */
 	private static Reading dragonPerched(ServerPlayer player, double within, ObservationVisibility.Frame frame) {
 		if (!player.onGround() && !inStep(player.getDeltaMovement().y, player.fallDistance)) return Reading.FALSE;
+		boolean meets = dev.agaminggod.mineagen.server.runtime.controller.DragonLanding.on();
 		for (net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon : player.level().getEntitiesOfClass(
-				net.minecraft.world.entity.boss.enderdragon.EnderDragon.class, player.getBoundingBox().inflate(within),
+				net.minecraft.world.entity.boss.enderdragon.EnderDragon.class,
+				player.getBoundingBox().inflate(meets ? within + dev.agaminggod.mineagen.server.runtime.controller.DragonLanding.FURTHER : within),
 				net.minecraft.world.entity.boss.enderdragon.EnderDragon::isAlive)) {
-			if (!perchedOnFountain(dragon, player, within)) continue;
+			if (!perchedOnFountain(dragon, player, within)
+					&& !(meets && dev.agaminggod.mineagen.server.runtime.controller.DragonLanding.worthMeeting(player, dragon, frame))) continue;
 			net.minecraft.world.entity.boss.enderdragon.EnderDragonPart head = null;
 			boolean seen = false;
 			for (var part : dragon.getSubEntities()) {
