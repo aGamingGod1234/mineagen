@@ -852,8 +852,20 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	public void onServerStopping() {
 		JsonObject payload = new JsonObject();
 		payload.addProperty("reason", "server_stopping");
-		send("shutdown", "server", payload);
-		close();
+		// Closes the bridge even when the notice fails.
+		try (MultiplexedServerBridge closing = this) {
+			try {
+				closing.send("shutdown", "server", payload);
+			} catch (BridgeProtocolException exception) {
+				// A missed notice must not interrupt Minecraft before it saves the world.
+				switch (exception.code()) {
+					case "COORDINATOR_DISCONNECTED" -> LOGGER.debug("Coordinator disconnected before the shutdown notice");
+					case "AGENT_BACKPRESSURE", "CONNECTION_BACKPRESSURE" ->
+							LOGGER.warn("Could not queue the coordinator shutdown notice ({})", exception.code());
+					default -> throw exception;
+				}
+			}
+		}
 	}
 
 	@Override
@@ -2992,6 +3004,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		payload.addProperty("text", event.text());
 		payload.addProperty("goalRevision", event.goalRevision());
 		payload.addProperty("observedAtEpochMs", event.observedAtEpochMs());
+		// Sent only for a message the usual rule would let wake the bot and its sender's limit does not.
+		if (event.wake() == ConversationEvent.Wake.CONTEXT) payload.addProperty("wakes", false);
 		return payload;
 	}
 
@@ -3027,7 +3041,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			observationPublication.retainConversationSource(event.agentId(), event.sourceId());
 		}
 		// Public chat and others' nearby speech ride the next wake as context; they never wake the agent.
-		if (!ConversationWakePolicy.wakesRecipient(event.kind(), event.audience(), conversationRouter.isOperatorPlayer(event))) return;
+		if (!ConversationWakePolicy.wakes(event, conversationRouter.isOperatorPlayer(event))) return;
 		observationPublication.markAttention(event.agentId());
 		queueUrgentObservation(event.agentId());
 	}

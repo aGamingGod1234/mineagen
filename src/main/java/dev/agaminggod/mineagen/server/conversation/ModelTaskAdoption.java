@@ -5,11 +5,12 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentLifecycleState;
 import java.util.ArrayDeque;
 import java.util.HashMap;
-import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Stream;
 
 /**
  * Server rules for a model's takeTask call. Only an operator gives tasks; active work is never replaced here (the
@@ -100,6 +101,8 @@ public final class ModelTaskAdoption {
 	public static final class SpokenRequests {
 		static final int PER_AGENT = 32;
 		private final Map<AgentId, ArrayDeque<SpokenRequest>> byAgent = new HashMap<>();
+		// Operators' requests, apart from everyone else's so that a flood cannot push them out.
+		private final Map<AgentId, ArrayDeque<SpokenRequest>> byOperators = new HashMap<>();
 
 		public synchronized void record(ConversationEvent event) {
 			Objects.requireNonNull(event, "event must not be null");
@@ -110,23 +113,21 @@ public final class ModelTaskAdoption {
 			} catch (IllegalArgumentException exception) {
 				return;
 			}
-			ArrayDeque<SpokenRequest> recent = byAgent.computeIfAbsent(event.agentId(), ignored -> new ArrayDeque<>());
+			ArrayDeque<SpokenRequest> recent = (event.operator() ? byOperators : byAgent).computeIfAbsent(event.agentId(), ignored -> new ArrayDeque<>());
 			recent.addLast(new SpokenRequest(event.sequence(), sourceId, event.goalRevision(), event.text()));
 			while (recent.size() > PER_AGENT) recent.removeFirst();
 		}
 
 		public synchronized Optional<SpokenRequest> find(AgentId agentId, long sequence) {
-			ArrayDeque<SpokenRequest> recent = byAgent.get(agentId);
-			if (recent == null) return Optional.empty();
-			return recent.stream().filter(entry -> entry.sequence() == sequence).findFirst();
+			return Stream.of(byOperators, byAgent).map(kept -> kept.get(agentId)).filter(Objects::nonNull)
+					.flatMap(ArrayDeque::stream).filter(entry -> entry.sequence() == sequence).findFirst();
 		}
 
 		/** One message adopts at most one task. */
 		public synchronized void consume(AgentId agentId, long sequence) {
-			ArrayDeque<SpokenRequest> recent = byAgent.get(agentId);
-			if (recent == null) return;
-			for (Iterator<SpokenRequest> iterator = recent.iterator(); iterator.hasNext();) {
-				if (iterator.next().sequence() == sequence) iterator.remove();
+			for (Map<AgentId, ArrayDeque<SpokenRequest>> kept : List.of(byOperators, byAgent)) {
+				ArrayDeque<SpokenRequest> recent = kept.get(agentId);
+				if (recent != null) recent.removeIf(entry -> entry.sequence() == sequence);
 			}
 		}
 	}

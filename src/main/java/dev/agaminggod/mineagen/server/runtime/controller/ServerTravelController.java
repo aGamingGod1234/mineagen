@@ -73,7 +73,6 @@ public final class ServerTravelController implements ServerController {
 	static final long STALL_MS = 60_000L;
 	/** Cells marched in one straight build run before seen legs are tried again. */
 	static final int BUILD_RUN = 10;
-	static final double DEFAULT_TOLERANCE = 3.0D;
 	public static final long DEFAULT_TIMEOUT_MS = 600_000L;
 	static final float DEFAULT_MIN_HEALTH = ThreatPerception.TRAVEL_LOW_HEALTH;
 	static final int SPRINT_FOOD = ThreatPerception.TRAVEL_LOW_FOOD;
@@ -192,7 +191,6 @@ public final class ServerTravelController implements ServerController {
 	// A basalt block takes 125 ticks by hand; slower conditions (mining in midair) are refused.
 	private static final int HAND_PASSAGE_TICKS = 130;
 	private final Set<GridPosition> tunnelDug = new HashSet<>();
-	private GridPosition retreatFrom;
 	/** The standing cells walked, oldest first, for backing out the way the body came. */
 	private final java.util.ArrayDeque<GridPosition> trail = new java.util.ArrayDeque<>();
 	static final int TRAIL_CELLS = 48;
@@ -1607,7 +1605,6 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (best == null) return fail(player, retreatCode, retreatWhy + "; no seen standing cell beside it is clear of the lava");
 		if (DEBUG) LOGGER.info("TRAVEL_LAVA_RETREAT from={} to={}", cell(here), cell(best));
-		retreatFrom = here;
 		move = new TravelBuilder.Plan(TravelBuilder.Kind.STEP, bestDirection, bestRise, null, null);
 		moveFeet = here;
 		moveTicks = 0;
