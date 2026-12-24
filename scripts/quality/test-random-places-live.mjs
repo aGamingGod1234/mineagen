@@ -412,7 +412,7 @@ async function play(place, row) {
 		const asked = nth === 1 ? { from, order, start } : await following(place, nth, last);
 		if (nth > 1) await followReflexes();
 		const ruled = sideOrder(side.orders, asked.from.type, asked.order);
-		const given = asWritten ? asWritten({ game: asked.from.game, id: asked.from.id, type: asked.from.type, order: ruled, o: await s.observe() }) : ruled, ended = await ask(asked.from.type, given);
+		const given = asWritten ? await asWritten({ game: asked.from.game, id: asked.from.id, type: asked.from.type, order: ruled, o: await s.observe() }) : ruled, ended = await ask(asked.from.type, given);
 		if (ended.outcome === 'unknown') throw new Error(`no rule for ${ended.state} ${ended.code}`);
 		const died = await deaths() !== deathsBefore, done = ended.outcome === 'done' && !died;
 		const end = (await position())?.map(v => round(v)) ?? null, outside = cameOut({ code: ended.code, died, end }, before.world?.dimension);
