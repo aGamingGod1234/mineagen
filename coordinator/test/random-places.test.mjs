@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, cameOut, causesOf, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withoutTurnedBack, withWholeTimes } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, asCounted, askedAgain, bagCommands, cameOut, causesOf, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withoutTurnedBack, withWholeTimes } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -172,6 +172,10 @@ test('a side is kept when it clearly finishes more at no cost in deaths or time,
 	assert.deepEqual(better.minutes, { both: { orders: 40, main: 20, side: 20 }, shared: { orders: 40, main: 20, side: 20 }, lost: { main: 20, side: 0 }, only: { main: 0, side: 20 } });
 	assert.deepEqual(judge(side(1), side(2, { seconds: null })).missed, ['game time unknown']);
 	assert.equal(judge(side(1), side(2, { blocksPlaced: null })).costs.side.blocksPlaced, null);
+	// A place whose blocks were never counted is left out on both sides, not the whole number.
+	const hole = judge(side(1), new Map([...side(2)].map(([name, row], i) => [name, i ? row : { ...row, blocksPlaced: undefined }])));
+	assert.deepEqual([hole.costs.main.blocksPlaced, hole.costs.side.blocksPlaced], [195, 195]);
+	assert.match(sideLines('wade', hole).join('\n'), /blocks placed 195 to 195 \(counted at 39 of 40 places\)/);
 	assert.match(sideLines('wade', judge(side(1), new Map()), { look: true })[0], /INVALID/);
 });
 
@@ -274,15 +278,17 @@ test('every side plays every world once, near the others, and takes each turn eq
 test('a body killed in the pause between two orders is a death, any other failure is a fault of the test', async () => {
 	const run = async (killedBefore, failsAt) => {
 		let died = 0; const given = [];
-		await orderAfterOrder({ planned: 4, deaths: async () => died, give: async nth => { if (nth === killedBefore) died = 1; if (nth === failsAt) throw new Error('TIMEOUT observation'); given.push(nth); } });
-		return given;
+		const hidden = await orderAfterOrder({ planned: 4, before: 0, deaths: async () => died, give: async nth => { if (nth === killedBefore) died = 1; if (nth === failsAt) throw new Error('TIMEOUT observation'); given.push(nth); } });
+		return [given, hidden];
 	};
-	assert.deepEqual(await run(), [1, 2, 3, 4]);
-	assert.deepEqual(await run(3, 3), [1, 2]);
-	assert.deepEqual(await run(3), [1, 2, 3]);
+	assert.deepEqual(await run(), [[1, 2, 3, 4], null]);
+	assert.deepEqual(await run(3, 3), [[1, 2], 'Error: TIMEOUT observation']);
+	assert.deepEqual(await run(3), [[1, 2, 3], null]);
+	// Killed while the place was made ready, after the count was read: no order is given to a dead body.
+	assert.equal(await orderAfterOrder({ planned: 4, before: 0, deaths: async () => 1, give: async () => assert.fail('gave an order') }), null);
 	await assert.rejects(run(null, 3), /TIMEOUT/);
 	let reads = 0;
-	await assert.rejects(orderAfterOrder({ planned: 4, deaths: async () => reads++ < 2 ? 0 : null, give: async () => { throw new Error('counter gone'); } }), /counter gone/);
+	await assert.rejects(orderAfterOrder({ planned: 4, before: 0, deaths: async () => reads++ < 1 ? 0 : null, give: async () => { throw new Error('counter gone'); } }), /counter gone/);
 });
 
 test('a place given up because the bot had died comes home with its death; one the test broke stays lost', () => {
@@ -291,6 +297,7 @@ test('a place given up because the bot had died comes home with its death; one t
 	assert.deepEqual([home.error, home.deaths, home.finished, home.planned, causesOf(home)], [undefined, 1, 1, 4, ['creeper']]);
 	assert.deepEqual(stopsOf([home]), { HOSTILE_NEAR: 1, DIED: 2 });
 	for (const row of [{ ...dead, hits: hits(0) }, { ...dead, hits: undefined }, { ...dead, orders: undefined }, { ...dead, error: undefined, deaths: 1 }]) assert.equal(withHiddenDeath(row), row);
+	assert.deepEqual([asCounted(dead).deaths, asCounted({ ...dead, orders: [{ gameSeconds: 1, rates: { gameTicks: 60 } }] }).orders[0].gameSeconds], [1, 3]);
 	const lived = { name: 'p', planned: 4, orders: [], finished: 0, deaths: 0 }, seen = comparePlaces(['p'], new Map([['p', lived]]), new Map([['p', home]]));
 	assert.deepEqual([seen.deathsA, seen.deathsB, seen.lostB], [0, 1, 0]);
 });

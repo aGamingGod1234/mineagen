@@ -372,21 +372,26 @@ export function stopsOf(rows) {
 
 /**
  * Gives a place its orders one after another until a death ends it. A body killed in the pause before an order makes that order
- * fail in odd ways (refused, no body to look at): that is the death, not a fault of the test. Any other failure is thrown on.
+ * fail in odd ways (refused, no body to look at): that is the death, not a fault of the test, and the failure is handed back
+ * in one line for the record. Any other failure is thrown on. `before` is the death count when the body was put there.
  */
-export async function orderAfterOrder({ planned, deaths, give }) {
-	const before = await deaths();
+export async function orderAfterOrder({ planned, before, deaths, give }) {
 	for (let nth = 1; nth <= planned && await deaths() === before; nth++) {
-		try { await give(nth); } catch (error) { const now = await deaths(); if (now === null || now === before) throw error; return; }
+		try { await give(nth); } catch (error) { const now = await deaths(); if (now === null || now === before) throw error; return firstLine(error); }
 	}
+	return null;
 }
+const firstLine = error => String(error).split('\n')[0];
 
-/** A place an older run gave up with an error because the bot had died between two orders: home again, with its death; any other row as it is. */
+/** A place an older run gave up with an error because the bot had died while no order ran: home again, with its death; any other row as it is. */
 export const withHiddenDeath = row => {
 	if (!row.error || !row.orders || causesOf(row)[0] === 'unknown') return row;
 	const { error, ...rest } = row;
-	return { ...rest, planned: row.planned ?? 4, finished: row.orders.filter(order => order.done).length, deaths: 1, hiddenDeath: String(error).split('\n')[0] };
+	return { ...rest, planned: row.planned ?? 4, finished: row.orders.filter(order => order.done).length, deaths: 1, hiddenDeath: firstLine(error) };
 };
+
+/** A played place as every reader counts it. */
+export const asCounted = row => withoutTurnedBack(withWholeTimes(withHiddenDeath(row)));
 
 /** What killed the bot in a place: the attackers of its last hits (fall, lava and drowning count as one), or ['unknown']. */
 export const causesOf = row => { const lethal = Object.entries(row.hits?.byAttacker ?? {}).filter(([, hit]) => hit.lethal > 0).map(([name]) => name.replace('minecraft:', '')); return lethal.length ? lethal : ['unknown']; };
@@ -438,12 +443,14 @@ export function minutesOf(pairs) {
 export function judgeSide(names, main, side, { combined = false, mainDiedOf = [] } = {}) {
 	const result = comparePlaces(names, main, side), home = row => Boolean(row) && !row.error && !row.integrity?.length && Number.isInteger(row.finished);
 	const both = names.filter(name => home(main.get(name)) && home(side.get(name)));
+	// A place that ended with a hidden death never had its blocks counted: left out on both sides.
+	const blocksKnown = both.filter(name => [main, side].every(rows => Number.isInteger(rows.get(name).blocksPlaced)));
 	const cost = rows => {
 		const played = both.map(name => rows.get(name)), orders = played.flatMap(row => row.orders), finished = played.reduce((sum, row) => sum + row.finished, 0);
-		const known = orders.every(order => Number.isFinite(order.gameSeconds)), blocks = played.every(row => Number.isInteger(row.blocksPlaced));
+		const known = orders.every(order => Number.isFinite(order.gameSeconds));
 		const later = stopsOf(played.map(row => ({ planned: row.planned - 1, orders: row.orders.slice(1) }))), tool = TOOL_STOPS.reduce((sum, code) => sum + (later[code] ?? 0), 0);
 		return { finished, cameOut: orders.filter(order => order.cameOut).length, turnedBack: orders.filter(order => order.turnedBack).length, minutesPerFinished: known && finished ? Math.round(orders.reduce((sum, order) => sum + order.gameSeconds, 0) / 0.06 / finished) / 1000 : null,
-			blocksPlaced: blocks ? played.reduce((sum, row) => sum + row.blocksPlaced, 0) : null, stops: stopsOf(played), later: { tool, other: Object.values(later).reduce((x, y) => x + y, 0) - tool },
+			blocksPlaced: blocksKnown.length ? blocksKnown.reduce((sum, name) => sum + rows.get(name).blocksPlaced, 0) : null, blocksCounted: blocksKnown.length, stops: stopsOf(played), later: { tool, other: Object.values(later).reduce((x, y) => x + y, 0) - tool },
 			// Breath read while an order ran, 300 when full; at 0 the bot is drowning.
 			outOfAir: orders.every(order => Number.isFinite(order.lowestAir)) ? played.filter(row => row.orders.some(order => order.lowestAir <= 0)).length : null,
 			causes: played.filter(row => row.deaths > 0).map(row => ({ place: row.name, cause: causesOf(row) })) };
@@ -474,7 +481,7 @@ export function sideLines(name, { costs, minutes, extra, lostLimit, firstOrders,
 		minutes ? `  game-minutes: the ${minutes.both.orders} same orders both finish ${min(minutes.both.main)} to ${min(minutes.both.side)}; lost in unfinished orders ${min(minutes.lost.main)} to ${min(minutes.lost.side)}, for ${extra} more orders finished (limit ${min(lostLimit)} more); in the other finished orders ${min(minutes.only.main)} and ${min(minutes.only.side)} (no limit)` : '  game-minutes: unknown for an order',
 		...(minutes ? [`  for reading only: ${minutes.shared.orders - minutes.both.orders} of the ${minutes.shared.orders} orders both finished were not the same order from the same spot and are left out of the time limit${minutes.both.orders < minutes.shared.orders * LIMITS.sameShare ? ' (more than a third: the limit could not be judged)' : ''}; all ${minutes.shared.orders} took ${min(minutes.shared.main)} to ${min(minutes.shared.side)} minutes`] : []),
 		`  climbs that came out on open ground, counted as finished: ${costs.main.cameOut} and ${costs.side.cameOut} (without them ${strict(costs.main, result.finishedA)} and ${strict(costs.side, result.finishedB)}); tunnels that turned back, counted as unfinished: ${costs.main.turnedBack} and ${costs.side.turnedBack}`,
-		`  deaths ${result.deathsA} to ${result.deathsB}; game-minutes per finished order ${costs.main.minutesPerFinished ?? 'unknown'} to ${costs.side.minutesPerFinished ?? 'unknown'}; blocks placed ${costs.main.blocksPlaced ?? 'unknown'} to ${costs.side.blocksPlaced ?? 'unknown'}; places lost ${result.lostA} and ${result.lostB} of ${result.planned}`,
+		`  deaths ${result.deathsA} to ${result.deathsB}; game-minutes per finished order ${costs.main.minutesPerFinished ?? 'unknown'} to ${costs.side.minutesPerFinished ?? 'unknown'}; blocks placed ${costs.main.blocksPlaced ?? 'unknown'} to ${costs.side.blocksPlaced ?? 'unknown'}${costs.main.blocksCounted < firstOrders.places ? ` (counted at ${costs.main.blocksCounted} of ${firstOrders.places} places)` : ''}; places lost ${result.lostA} and ${result.lostB} of ${result.planned}`,
 		`  drownings ${drowned(costs.main)} to ${drowned(costs.side)}; places where the breath ran out ${costs.main.outOfAir ?? 'unknown'} to ${costs.side.outOfAir ?? 'unknown'}`,
 		`  walks: ${share(byType.main.travel_to)} to ${share(byType.side.travel_to)}; digs: ${share(byType.main.dig_to)} to ${share(byType.side.dig_to)}`,
 		`  what stopped them, main to ${name}: ${stops.slice(0, 8).map(([code, x, y]) => `${code} ${x} to ${y}`).join(', ')}`,

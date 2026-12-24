@@ -23,7 +23,7 @@ import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counte
 import { FIXTURE_OUTCOME_HELP, finishRun } from './lib/fixture-run.mjs';
 import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, bagCommands, cameOut, comparePlaces, drawPlaces, nextOrder, orderAfterOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, sideOrder, tunnelBox, tunnelCells, tunnelCommands, withoutTurnedBack } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, asCounted, bagCommands, cameOut, comparePlaces, drawPlaces, nextOrder, orderAfterOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, sideOrder, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
@@ -57,7 +57,7 @@ if (has('--freeze')) {
 	process.exit(0);
 }
 if (has('--compare')) {
-	const at = argv.indexOf('--compare'), [a, b] = [await json(argv[at + 1]), await json(argv[at + 2])].map(rows => new Map(rows.map(row => [row.name, withoutTurnedBack(row)])));
+	const at = argv.indexOf('--compare'), [a, b] = [await json(argv[at + 1]), await json(argv[at + 2])].map(rows => new Map(rows.map(row => [row.name, asCounted(row)])));
 	// Against the places file a room that never came home counts as lost too.
 	const names = has('--planned') ? (await json(flag('--planned'))).worlds.flatMap(world => world.places.map(place => place.id)) : [...new Set([...a.keys(), ...b.keys()])];
 	console.log(JSON.stringify(comparePlaces(names, a, b)));
@@ -319,7 +319,7 @@ async function play(place, row) {
 	// One after another with nothing reset: the ground, bag, health and hunger are what the last order left. A death ends
 	// the place, and the orders it never got to count as not finished.
 	let last = null;
-	await orderAfterOrder({ planned, deaths, give: async nth => {
+	const hidden = await orderAfterOrder({ planned, before: deathsBefore, deaths, give: async nth => {
 		const asked = nth === 1 ? { from, order, start } : await following(place, nth, last);
 		const given = sideOrder(side.orders, asked.from.type, asked.order), ended = await ask(asked.from.type, given);
 		if (ended.outcome === 'unknown') throw new Error(`no rule for ${ended.state} ${ended.code}`);
@@ -329,6 +329,7 @@ async function play(place, row) {
 		// What follows is still drawn as the games went on after such a stop.
 		last = { type: asked.from.type, code: ended.code, done, order: asked.order, start: asked.start };
 	} });
+	if (hidden) row.hiddenDeath = hidden;
 	const deathsAfter = await deaths();
 	const placedAfter = await blocksPlaced();
 	row.blocksPlaced = placedBefore === null || placedAfter === null ? null : placedAfter - placedBefore;
