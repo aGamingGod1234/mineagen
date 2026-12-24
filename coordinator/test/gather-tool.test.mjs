@@ -213,3 +213,28 @@ test('gather keeps an adjacent wanted block ahead of a walk and never follows a 
 	} });
 	assert.equal(mismatch.walks, 0);
 });
+
+for (const [name, near] of [
+	['lava heard', (o) => { o.player.heardLava = { distance: 11 }; }],
+	['lava seen a moment ago', (o) => { o.player.lavaSeen = { distance: 9 }; }],
+	['a recent hit', (o) => { o.player.recentDamage = { source: 'fall' }; }],
+	['a zombie close by', (o) => { o.player.threats = [{ type: 'minecraft:zombie', distance: 3 }]; }],
+]) test(`${name} does not end a gather while another wanted block is in reach`, async () => {
+	const { result, commands, walks } = await floorGather({ change: ({ digs, o }) => {
+		if (digs === 1) o.blocks[1].blockId = 'minecraft:stone';
+		near(o);
+	} });
+	assert.equal(walks, 0);
+	assert.equal(commands.at(-1).arguments.x, -1);
+	assert.equal(result.reasonCode, 'GATHER_DONE');
+});
+
+test('a failed step aside goes on to the next wanted block', async () => {
+	const { result, commands } = await floorGather({ walk: false, change: ({ actionType, o, result }) => {
+		if (actionType !== 'navigate_to') return;
+		Object.assign(result, { state: 'FAILED', reasonCode: 'NO_PATH' });
+		o.blocks.push({ ...o.blocks[0], x: -2, z: 2 });
+	} });
+	assert.deepEqual([commands.at(-1).arguments.x, commands.at(-1).arguments.z], [-2, 2]);
+	assert.equal(result.reasonCode, 'GATHER_DONE');
+});
