@@ -1,0 +1,8 @@
+side: server
+default: on
+status: default-on
+env: MINEAGEN_EAT_THROUGH
+property: none
+reads: off-if:off/trim/any-case
+why: The eat stance keeps eating under a model command instead of sleeping through it; in 8 fresh games on main 069e471 about 19 of 31 deaths read had no food eaten, several with food carried. off is the A/B off arm.
+reader: ReflexScheduler.java eatThrough (class load)

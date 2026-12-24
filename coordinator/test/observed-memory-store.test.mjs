@@ -143,6 +143,27 @@ test('atomic observed-memory save survives a new instance and excludes arbitrary
 	assert.doesNotMatch(await readFile(join(directory, files[0]), 'utf8'), /hidden-seed|do-not-copy/);
 });
 
+test('blocks of one kind share one saved tag list, and files that hold a list per block still load', async (t) => {
+	const directory = await mkdtemp(join(tmpdir(), 'tag-lists-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const logTags = ['#minecraft:logs', '#minecraft:mineable/axe'], scope = { worldId: 'one', dimension: 'minecraft:overworld' };
+	const block = (x, blockId, tags) => ({ key: `${x},64,0`, x, y: 64, z: 0, blockId, ...(tags ? { tags } : {}), firstSeenTick: 10, lastSeenTick: 10 });
+	const blocks = [block(1, 'minecraft:oak_log', logTags), block(2, 'minecraft:oak_log', logTags), block(3, 'minecraft:oak_log', ['#other:logs']), block(4, 'minecraft:stone', []), block(5, 'minecraft:dirt')];
+	const disk = new AtomicAgentStore({ directory, namespace: 'observed' });
+	await disk.write('a', { version: 1, scopes: [{ ...scope, tick: 10, position: null, cells: [], blocks }] });
+	const resave = async () => {
+		const memory = new ObservedMemoryStore({ directory });
+		await memory.load('a');
+		await memory.flush('a');
+		return disk.read('a');
+	};
+	// The second save comes from what the first one wrote, so it also shows that every list is read back.
+	for (const saved of [await resave(), await resave()]) {
+		assert.deepEqual(saved.tagSets, [logTags, ['#other:logs'], []]);
+		assert.deepEqual(saved.scopes[0].blocks, blocks.map(({ tags, ...rest }, index) => ({ ...rest, ...(tags ? { tags: [0, 0, 1, 2][index] } : {}) })));
+	}
+});
+
 test('unidentified session memory is not reused by a later process', async (t) => {
 	const directory = await mkdtemp(join(tmpdir(), 'session-memory-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));

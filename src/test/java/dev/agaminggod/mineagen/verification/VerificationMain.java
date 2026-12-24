@@ -282,6 +282,8 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.perception.LavaFlowVerification.class, dev.agaminggod.mineagen.server.perception.LavaFlowVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.EdgesAndEyesVerification.class, dev.agaminggod.mineagen.server.runtime.controller.EdgesAndEyesVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.ThreatRowsVerification.class, dev.agaminggod.mineagen.server.runtime.controller.ThreatRowsVerification::verify);
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.SafeStepSearchVerification.class, dev.agaminggod.mineagen.server.runtime.controller.SafeStepSearchVerification::verify);
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.CorneredStandVerification.class, dev.agaminggod.mineagen.server.runtime.controller.CorneredStandVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LavaStepVerification.verify();
 		passedAssertions += runSuite(VeinPickupLavaGapVerification.class, VeinPickupLavaGapVerification::verify);
 		passedAssertions += runSuite(GoalControlVerification.class, GoalControlVerification::verify);
@@ -344,6 +346,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.agent.AgentVisualIdentityVerification.verify();
 		passedAssertions += AgentControlVerification.verify();
 		passedAssertions += runSuite(LiveTaskViewVerification.class, LiveTaskViewVerification::verify);
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.LiveTaskViewRepeatVerification.class, dev.agaminggod.mineagen.server.LiveTaskViewRepeatVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.control.PlanItemIconsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.control.LiveTaskUsageVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.control.UsageCardsRenderVerification.verify();

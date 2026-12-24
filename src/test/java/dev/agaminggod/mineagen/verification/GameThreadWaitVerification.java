@@ -51,22 +51,19 @@ public final class GameThreadWaitVerification {
 			Map.entry("VoiceDirectorSavedData.get", SAVED),
 			Map.entry("WorldPlayerNames.get", SAVED),
 			Map.entry("AgentVisualIdentity.loadManifest", "once, at the first use of the class: a small file out of the mod's own jar"),
+			Map.entry("Switches.load", "once, at the first use of the class: a small file out of the mod's own jar"),
 			Map.entry("PlayerTextInteraction.FilteredEdit.tick", "asked only once the answer is there")
 	);
 	private static final String BRIDGE = "when the link to the AI side is set up: at the start, when its port or secret changed, and at each new try after a failed one: ";
 	/** Not right, but known, with how often it happens. Take a mended one off; one that no longer waits does not fail here. */
 	private static final Map<String, String> KNOWN = Map.ofEntries(
 			Map.entry("CoordinatorProcessOwnership.sameStart", "every tick, except on Windows: asks the system when the AI side's process began"),
-			Map.entry("ProviderApiKeyStore.read", "both key files at every refresh of an open control menu"),
-			Map.entry("ProviderApiKeyStore.update", "a player saves or clears a key in the menu"),
-			Map.entry("BoatControl.handle", "a player uses the Boat page of the menu: settings files, and starting a browser"),
-			Map.entry("BoatAccount.settings", "a sign-in or a machine of Boat is done"),
-			Map.entry("CoordinatorProcessSupervisor.isPackageRoot", "at every refresh of an open control menu"),
 			Map.entry("RouteMemory.awaitWrites", "after 'save-all flush': up to 30 s for the walked ways of every player"),
 			Map.entry("RouteMemory.load", "a player's first tick on this server start: reads their walked ways"),
 			Map.entry("Watcher.appendRaw", "with the watch switch on, which only tests use: at every episode and danger row"),
 			Map.entry("AgentServerRuntime.explicitSecretObservation", "a server whose AI side is started by hand: every tick asks for the date of the secret's file"),
 			Map.entry("VoiceSubsystemRuntime.legacyConfiguration", "the voice side starts, and again at growing pauses while its secret is missing"),
+			Map.entry("CoordinatorProcessSupervisor.isPackageRoot", "each time the AI side's settings are looked over: where it is installed"),
 			Map.entry("CoordinatorProcessSupervisor.configureSharedVoiceEndpoint", "the AI side's settings were read anew"),
 			Map.entry("CoordinatorProcessSupervisor.acceptOwnedDependencyFingerprint", "a new AI side was found good, or was rolled back"),
 			Map.entry("AgentPlayerNameReservations.hasArtifacts", "somebody makes a bot: asks for up to 14 files"),

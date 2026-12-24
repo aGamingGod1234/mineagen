@@ -1,0 +1,7 @@
+side: coordinator
+default: off
+status: experimental
+why: The eye search's swim hops from a bank aim up to 8 blocks below the feet, not 2, so a body stopped on its own bridge high over a lake with no blocks drops into the water and swims on. In eye room g6 main stalled at that gap in 6 of 10 runs (about 650 refusals in 15 min).
+reader: coordinator/src/find-eyes.mjs swimDrop (per call)
+retire by: 2027-01-15
+retire test: Eye room g6, 10 runs a arm: runs that stall at a lake gap main 6/10 v branch 0/10, room passes no worse, and two water rooms no worse; then default on.

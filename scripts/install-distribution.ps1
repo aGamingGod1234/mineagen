@@ -111,7 +111,7 @@ try { $javaProcesses = @(Get-CimInstance Win32_Process -Filter "Name = 'java.exe
 catch { throw "Unable to inspect Java process command lines; refusing to install: $($_.Exception.Message)" }
 foreach ($process in $javaProcesses) {
     if (Test-UnsafeJavaProcess ([string] $process.Name) ([string] $process.CommandLine)) {
-        throw "A Minecraft/Fabric Java process is active (PID $($process.ProcessId)); close it before installing Mineagen."
+        throw "A Minecraft/Fabric Java process is active (PID $($process.ProcessId)); close it before installing Mineagen. If Minecraft is closed, end $($process.Name) with that number in Task Manager."
     }
 }
 if ([string]::IsNullOrWhiteSpace($JavaPath)) {
@@ -123,7 +123,7 @@ if ([string]::IsNullOrWhiteSpace($JavaPath)) {
     }
 }
 if ([string]::IsNullOrWhiteSpace($JavaPath) -or -not (Test-Path -LiteralPath $JavaPath -PathType Leaf)) {
-    throw 'Java 25 javaw.exe was not found. Set JAVA_HOME or pass -JavaPath explicitly.'
+    throw 'Java 25 was not found (javaw.exe). Install Java 25 and set JAVA_HOME to its folder, open a new PowerShell window and run this again. Or add -JavaPath with the full path of javaw.exe.'
 }
 $ResolvedJava = (Resolve-Path -LiteralPath $JavaPath).Path
 $savedErrorPreference = $ErrorActionPreference
@@ -135,7 +135,10 @@ try {
 }
 if ($LASTEXITCODE -ne 0) { throw "Java version check failed with code $LASTEXITCODE." }
 if ($javaVersion -notmatch 'version "25(\.|")') {
-    throw "Mineagen requires Java 25. Detected: $($javaVersion.Trim())"
+    throw "Mineagen requires Java 25, but $ResolvedJava is another version. If you have Java 25, set JAVA_HOME to its folder or add -JavaPath with the full path of its javaw.exe. Detected: $($javaVersion.Trim())"
+}
+if (-not (Test-Path -LiteralPath $VersionMetadata)) {
+    throw "Fabric Loader $LoaderVersion for Minecraft $MinecraftVersion is not installed. Run the Fabric installer, pick exactly these two versions, then run this again. Missing: $VersionMetadata"
 }
 foreach ($required in @($LauncherProfiles, $VersionMetadata, $ModsSource, $PackageMetadataPath, $RuntimeDeploymentHelper, $StartupPackagingPreflight)) {
 	if (-not (Test-Path -LiteralPath $required)) { throw "Missing installation prerequisite: $required" }

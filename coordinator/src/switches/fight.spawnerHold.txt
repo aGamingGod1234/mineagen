@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+env: none
+reads: off-if:false
+why: Holds a blaze spawner from a roofed cell; staged fortress runs lost 12 of 28 deaths to wither skeletons on open decks (#89).
+reader: SpawnerHold.java ENABLED (class load)

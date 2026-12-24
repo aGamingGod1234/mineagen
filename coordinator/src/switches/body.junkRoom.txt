@@ -1,0 +1,10 @@
+side: both
+default: on
+status: default-on
+env: MINEAGEN_JUNK_ROOM
+why: With a full bag, dig_to and travel_to without a discard list leave dug stone, dirt and gravel on the ground, and dig_to, travel_to, mine_vein and pick_up_item throw up to two stacks of those for a drop worth having, as loot pickup already does; an ore vein throws them on its walk to the drops. 16 building blocks, 64 cobblestone or cobbled deepslate, and 16 gravel until there is flint always stay, and so does the stone an obtain order is collecting (its keep list), also on the searches inside the order. One spare stack is promised to one drop only, and a dig that ends beside a promised drop waits up to 2 s for it. In 24 full games on main (18 to 22 Dec) 180 orders ended on a full bag, about 7 a game, while the bag held stacks of plain stone.
+reader: KillDropCollector.java junkRoom (per call)
+reader: coordinator/src/obtain-runner.mjs (per obtain: names the stone its order collects)
+reader: coordinator/src/find-search.mjs (per dig or walk of a search: leaves the choice to the body)
+retire by: 2027-01-31
+retire test: On by default since 22 Dec. Keep it if full games end fewer orders on a full bag than the 7 a game before, with none short of stone it threw; then drop the switch.

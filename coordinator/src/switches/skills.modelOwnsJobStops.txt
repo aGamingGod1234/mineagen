@@ -1,0 +1,7 @@
+side: coordinator
+default: off
+status: default-off
+why: With skills.backgroundJobs on, a background obtain or find no longer ends itself for a mob or for night (and the danger steer for a mob no longer cuts it): the model is woken once per episode with what happened (danger urgent, night ordinary) and decides whether to stop it, fight, flee or let it run. Lava, fire, air, falls, clouds, low-health and reflex-hold stops, and their steers, still end it. 10 recorded games: obtain and find stopped themselves 80 times for danger and 61 times for night, choices the model never made.
+reader: coordinator/src/skill-jobs.mjs SkillJobs.start (per obtain or find call)
+retire by: 2027-01-31
+retire test: Paired full games with skills.backgroundJobs on, this on against off: deaths to mobs and at night no higher and obtain and find time per item no worse; then default on.
