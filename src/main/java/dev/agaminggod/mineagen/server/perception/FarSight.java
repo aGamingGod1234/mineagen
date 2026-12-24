@@ -7,6 +7,7 @@ import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.SightedFeatures.Cell;
 import dev.agaminggod.mineagen.world.ChunkDemotionHook;
 import dev.agaminggod.mineagen.world.ChunkMutationRevisionAccess;
+import dev.agaminggod.mineagen.world.LevelReads;
 import dev.agaminggod.mineagen.world.ReadyChunks;
 import it.unimi.dsi.fastutil.doubles.DoubleArrayList;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
@@ -727,6 +728,7 @@ public final class FarSight {
 
 	static final class Sight {
 		private final ServerLevel level;
+		private final LevelReads reads;
 		private final Vec3 eye;
 		private final Vec3 view;
 		private final double range;
@@ -744,6 +746,7 @@ public final class FarSight {
 
 		Sight(ServerLevel level, Vec3 eye, Vec3 view, double range, CollisionContext context, SightCache cache, int budget) {
 			this.level = level;
+			this.reads = new LevelReads(level);
 			this.eye = eye;
 			this.view = view;
 			this.range = range;
@@ -805,8 +808,10 @@ public final class FarSight {
 			clips++;
 			BlockPos end = null;
 			if (loadedPath(point)) {
+				reads.start();
 				end = BlockGetter.traverseBlocks(eye, point, clip, (context, position) -> {
-					BlockState state = level.getBlockState(position);
+					BlockState state = reads.getBlockState(position);
+					if (state.isAir()) return null;
 					if (state.getFluidState().is(FluidTags.LAVA)) return position.immutable();
 					BlockHitResult hit = level.clipWithInteractionOverride(eye, point, position, context.getBlockShape(state, level, position), state);
 					return hit == null || hit.getType() == HitResult.Type.MISS ? null : hit.getBlockPos().immutable();

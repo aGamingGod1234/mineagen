@@ -56,8 +56,27 @@ final class ShelterHold {
 	}
 
 	static boolean shooterSees(ServerPlayer player) {
-		return !shooters(player).isEmpty();
+		return hunted(player) && !shooters(player).isEmpty();
 	}
+
+	/** Whether any ranged mob in the level is after the body: one pass over the level a tick, instead of a search round every body. */
+	private static boolean hunted(ServerPlayer player) {
+		long tick = player.level().getGameTime();
+		Hunted known = HUNTED.get(player.level());
+		if (known == null || known.tick() != tick) {
+			Set<LivingEntity> bodies = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+			for (net.minecraft.world.entity.Entity entity : player.level().getAllEntities()) {
+				if (entity instanceof Mob mob && mob.getTarget() instanceof ServerPlayer target && ThreatPerception.isRanged(mob)) bodies.add(target);
+			}
+			HUNTED.put(player.level(), known = new Hunted(tick, bodies));
+		}
+		return known.bodies().contains(player);
+	}
+
+	private record Hunted(long tick, Set<LivingEntity> bodies) { }
+
+	private static final java.util.Map<net.minecraft.server.level.ServerLevel, Hunted> HUNTED =
+			dev.agaminggod.mineagen.server.WorldMemory.perWorld(new java.util.IdentityHashMap<>());
 
 	/** The ranged hostiles within {@link #SHOOTER_RANGE} after the body with it in sight, nearest first. */
 	static List<Mob> shooters(ServerPlayer player) {

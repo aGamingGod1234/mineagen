@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.perception;
 
+import dev.agaminggod.mineagen.world.LevelReads;
 import dev.agaminggod.mineagen.world.ReadyChunks;
 import it.unimi.dsi.fastutil.longs.Long2ByteOpenHashMap;
 import java.util.Objects;
@@ -89,6 +90,7 @@ public final class ObservationVisibility {
 	public static final class Frame {
 		private final ServerLevel level;
 		private final ServerPlayer observer;
+		private final LevelReads reads;
 		private final Vec3 eye;
 		private final Vec3 normalizedView;
 		private CollisionContext context;
@@ -98,6 +100,7 @@ public final class ObservationVisibility {
 		private Frame(ServerLevel level, ServerPlayer observer) {
 			this.level = Objects.requireNonNull(level, "level must not be null");
 			this.observer = Objects.requireNonNull(observer, "observer must not be null");
+			this.reads = new LevelReads(level);
 			this.eye = observer.getEyePosition();
 			Vec3 view = observer.getViewVector(1.0F);
 			double lenSq = view.lengthSqr();
@@ -129,10 +132,11 @@ public final class ObservationVisibility {
 			if (entity instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon && anyPart(dragon, this::hasLineOfSight)) return true;
 			CollisionContext context = context();
 			Blockers blockers = new Blockers();
+			reads.start();
 			return EntityHitboxSight.point(eye, entity.getBoundingBox(), point -> {
 				Vec3 hit = EntityHitboxSight.intersection(eye, point, entity.getBoundingBox());
 				return hit != null && hasLoadedSightPath(level, eye, hit.x, hit.y, hit.z)
-						&& clearOfBlocksAndLava(level, context, eye, hit, blockers);
+						&& clearOfBlocksAndLava(reads, context, eye, hit, blockers);
 			}) != null;
 		}
 
@@ -176,7 +180,7 @@ public final class ObservationVisibility {
 
 		private boolean traceBlock(BlockPos position) {
 			if (!hasLoadedSightPath(level, eye, position.getX() + 0.5D, position.getY() + 0.5D, position.getZ() + 0.5D)) return false;
-			return ObservationVisibility.traceBlock(level, context(), eye, position);
+			return ObservationVisibility.traceBlock(reads.start(), context(), eye, position);
 		}
 
 		/** {@link ObservationVisibility#seesCell} from this eye; open air counts, lava hides what is behind it. */
@@ -202,7 +206,7 @@ public final class ObservationVisibility {
 
 		private boolean traceCell(BlockPos cell) {
 			return hasLoadedSightPath(level, eye, cell.getX() + 0.5D, cell.getY() + 0.5D, cell.getZ() + 0.5D)
-					&& ObservationVisibility.seesCell(level, context(), eye, normalizedView, cell);
+					&& ObservationVisibility.seesCell(reads.start(), context(), eye, normalizedView, cell);
 		}
 	}
 
@@ -245,7 +249,7 @@ public final class ObservationVisibility {
 		if (cubeOutsideCone) {
 			BlockState state = level.getBlockState(position);
 			if (state.isAir()) return false;
-			var shape = state.getShape(level, position, context);
+			var shape = state.getShape(LevelReads.level(level), position, context);
 			if (shape.isEmpty() || shape == net.minecraft.world.phys.shapes.Shapes.block()) return false;
 			BlockPos cell = position.immutable();
 			Blockers blockers = new Blockers();
@@ -278,7 +282,7 @@ public final class ObservationVisibility {
 		BlockState state = level.getBlockState(cell);
 		// A glimpse at an empty cell's near boundary does not establish the depth of that opening.
 		if (state.isAir()) return false;
-		var shape = state.getShape(level, cell, context);
+		var shape = state.getShape(LevelReads.level(level), cell, context);
 		if (shape.isEmpty()) return false;
 		if (shape == net.minecraft.world.phys.shapes.Shapes.block()) {
 			return seesShapeBox(level, context, eye, normalizedView, cell, new AABB(px, py, pz, px + 1.0D, py + 1.0D, pz + 1.0D), blockers);
@@ -389,7 +393,7 @@ public final class ObservationVisibility {
 			int z = hit.getZ();
 			for (int index = 0; index < size; index += 3) if (cells[index] == x && cells[index + 1] == y && cells[index + 2] == z) return;
 			BlockPos cell = hit.immutable();
-			if (cellSightShape(level.getBlockState(cell), level, cell, context, position) != net.minecraft.world.phys.shapes.Shapes.block()) return;
+			if (cellSightShape(level.getBlockState(cell), LevelReads.level(level), cell, context, position) != net.minecraft.world.phys.shapes.Shapes.block()) return;
 			if (cells == null) cells = new int[12];
 			else if (size == cells.length) cells = java.util.Arrays.copyOf(cells, size * 2);
 			cells[size++] = x;
@@ -447,7 +451,7 @@ public final class ObservationVisibility {
 
 	/** Every ray of a cell is asked, not only the one to its centre: near a chunk corner they cross different chunks. */
 	static boolean hasLoadedSightPath(BlockGetter level, Vec3 origin, Vec3 target) {
-		return !(level instanceof ServerLevel server) || hasLoadedSightPath(server, origin, target.x, target.y, target.z);
+		return !(LevelReads.level(level) instanceof ServerLevel server) || hasLoadedSightPath(server, origin, target.x, target.y, target.z);
 	}
 
 	private static boolean hasLoadedSightPath(ServerLevel level, Vec3 origin, double tx, double ty, double tz) {

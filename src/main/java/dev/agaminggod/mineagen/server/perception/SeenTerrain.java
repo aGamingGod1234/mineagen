@@ -677,8 +677,7 @@ public final class SeenTerrain {
 
 			@Override
 			public BlockState live(int x, int y, int z) {
-				if (level.isOutsideBuildHeight(y) || !ReadyChunks.ready(level, x >> 4, z >> 4)) return null;
-				return level.getBlockState(cursor.set(x, y, z));
+				return level.isOutsideBuildHeight(y) ? null : ReadyChunks.state(level, cursor.set(x, y, z));
 			}
 
 			@Override
