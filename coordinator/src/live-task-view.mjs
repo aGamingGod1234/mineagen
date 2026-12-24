@@ -12,10 +12,11 @@ import { strategyHints } from './minecraft-strategy-reference.mjs';
 import { composeContinuityHeader, dependentChain, inventoryEffect, rememberResult, validateIntent } from './continuity-header.mjs';
 import { boundPlacements, functionalPlacement, placementAt, placementCellsInDimension, placementsForItems, prunePlacements, relevantPlacement, samePlacementBlock } from './plan-placement-memory.mjs';
 import { armorMaterialNeed, chainText, howtoChain, howtoHeldRecipe, howtoHoldings, howtoTopic } from './howto.mjs';
+import { localSpawner, rememberFortress, stepCheck } from './fortress-focus.mjs';
 import { fortressSearchOption } from './nether-regions.mjs';
 import { NETHER_OPTIONS_BYTES, SOURCE_BLOCKS, bedSpawnOption, descentRespawnFact, framesInView, knownLine, needOptions, needResources, netherReadiness, netherRouteOption, pearlHuntLine, pearlOptions, pearlSourceInView, pearlTarget, pearlsWanted, pickaxeTier, portalAtHand, progressionGoal, rememberedFrames, routeGoal, textResources } from './need-sources.mjs';
 import { VILLAGE_POI, headingOf, sightingKind } from './search-coverage.mjs';
-import { FOOD_FLOOR_DESCENT, foodStockHandback, portalDeathMark, portalSearchStock, routeLine, skillFitsLine, woodStockHandback } from './skill-fits.mjs';
+import { FOOD_FLOOR_DESCENT, blazeSpawnerDistance, foodStockHandback, portalDeathMark, portalSearchStock, routeLine, skillFitsLine, woodStockHandback } from './skill-fits.mjs';
 import { KIT_ITEMS } from './end-readiness.mjs';
 import { beatsTheGame } from './goal-spec-translator.mjs';
 import { routeIronShort } from './kit-habit.mjs';
@@ -127,7 +128,7 @@ export class LiveTaskViews {
    state = this.#newState(record);
    this.#states.set(record.agentId, state);
   }
-  if (state.goalRevision !== record.goalRevision) { state.usage = null; state.usageSample = null; }
+  if (state.goalRevision !== record.goalRevision) { state.fortress = null; state.usage = null; state.usageSample = null; }
   state.goalRevision = record.goalRevision;
   return state;
  }
@@ -232,6 +233,7 @@ export class LiveTaskViews {
   const lifeEnded = invalidated('life', life) && Object.keys(state.presenceProof).length > 0;
   if (lifeEnded) state.presenceProof = {};
   const knownChanged = rememberPlanFacts(state.known, observation);
+  state.fortress = beatsTheGame(record.currentGoalSpec) ? rememberFortress(state.fortress, observation) : null;
   // The death count at the portal stage (skill-fits portalDeathMark): a later death brings the route's kit rows back.
   if (!dead && observation.ready === true) state.portalDeaths = portalDeathMark(state.portalDeaths, state.deaths, observation, state.known);
   const placementChanged = this.#invalidatePlacements(state, observation);
@@ -383,7 +385,7 @@ export class LiveTaskViews {
   for (const step of steps) {
    let status = step.status;
    if (step.check !== null) {
-    const result = evaluatePlanCheck(step.check, o, state.known);
+    const result = stepCheck(step, state, o);
     if (result.ok === true && result.presenceOnly) unproven.set(step.id, step);
     else if (result.ok === true) { status = 'complete'; strong.add(step.id); }
     else if (result.ok === false) status = step.status === 'complete' ? 'lost' : step.status === 'active' && dead ? 'pending' : step.status;
@@ -499,7 +501,7 @@ export class LiveTaskViews {
   // Every read re-checks each step against the current inventory, armour, dimension and placements (plan-drop credit included).
   if (tool.operation === 'read' && this.#reconcile(state)) { state.revision++; this.#save(state); }
   const checked = planEvidence(state.plan, authored);
-  const facts = planProgress(state.plan), open = facts ? openOrder(state.plan, facts, state.observation, state.known, state.liveInventory, state.liveDimension) : [];
+  const facts = planProgress(state.plan), open = facts ? orderedSteps(state, state.plan, facts) : [];
   const first = state.plan?.steps.find(s => s.id === state.intent?.step && s.status !== 'complete') ?? state.plan?.steps.find(s => s.id === open[0]);
   // The whole requirement chain, uncut, for the step the wake line abbreviates.
   const found = first ? requirementChain(first, state) : null;
@@ -564,7 +566,7 @@ export class LiveTaskViews {
   for (const step of steps) {
    if (!step || typeof step.check !== 'string') continue;
    let result;
-   try { result = evaluatePlanCheck(step.check, state.observation, state.known); } catch { continue; }
+   try { result = stepCheck(step, state); } catch { continue; }
    // An either-or check (rods | powder | eyes) counts its first item, the one the plan leads with, until any one is met.
    if (result.any && result.ok === true) continue;
    for (const term of result.any ? result.terms.slice(0, 1) : result.terms) {
@@ -579,6 +581,7 @@ export class LiveTaskViews {
  }
  /** One goal skill whose preconditions hold now (skill-fits.mjs), from the plan's open counted needs; null otherwise. */
  skillLine(record) {
+  if (approachingFortress(this.#state(record))) return null;
   const needs = this.openNeeds(record, { frame: true }).map(need => beatsTheGame(record.currentGoalSpec)
    && need.id === 'minecraft:blaze_rod' && need.need === 6 ? { ...need, need: 7 } : need);
   const state = this.#state(record), { known } = this.#memory(record, state);
@@ -588,7 +591,7 @@ export class LiveTaskViews {
    if (result.ok === false) needs.unshift({ id: 'minecraft:iron_ingot', have: 0, need: 3, step: step.id });
   }
   if (!needs.length) return null;
-  return skillFitsLine({ observation: state.observation, needs, sightings: (known?.sightings ?? []).map(row => ({ ...row, kind: sightingKind(row) })), lavaPools: state.known.lavaPools ?? [] });
+  return skillFitsLine({ observation: state.observation, needs, fortress: state.fortress, structures: state.known.structuresSeen, sightings: (known?.sightings ?? []).map(row => ({ ...row, kind: sightingKind(row) })), lavaPools: state.known.lavaPools ?? [] });
  }
  /**
   * Base resources (need-sources names) the goal still needs, for the ore sighting wake (dynamic-main): the plan's open
@@ -603,7 +606,7 @@ export class LiveTaskViews {
   for (const step of state.plan?.steps ?? []) {
    if (step.status === 'complete' || typeof step.check !== 'string') continue;
    let result;
-   try { result = evaluatePlanCheck(step.check, o, state.known); } catch { continue; }
+   try { result = stepCheck(step, state, o); } catch { continue; }
    for (const term of result.terms) if (['tool', 'worn'].includes(term.type) && term.ok === false) add(TIER_RESOURCE[term.tier]);
   }
   if (!state.plan) for (const name of textResources(record.currentGoal ?? '')) add(name);
@@ -625,7 +628,7 @@ export class LiveTaskViews {
   for (const step of [next, ...state.plan.steps.filter(s => s !== next && s.status !== 'complete' && !facts.skipped[s.id])]) {
    if (!step || typeof step.check !== 'string') continue;
    let result;
-   try { result = evaluatePlanCheck(step.check, state.observation, state.known); } catch { continue; }
+   try { result = stepCheck(step, state); } catch { continue; }
    if (result.any && result.ok === true) continue;
    for (const term of result.any ? result.terms.slice(0, 1) : result.terms) {
     if (term.type === 'has' && term.ok === false && Number.isFinite(term.metric)) needs.push({ id: term.ids[0], have: term.metric, need: term.count, step: step.id, label: step.label });
@@ -655,7 +658,7 @@ export class LiveTaskViews {
   const add = (text, ids = []) => pieces.push({ text, ids });
   // The model's intent step stays first whatever its state; no other step is singled out as next.
   const intendedId = state.intent?.step, intended = byId.get(intendedId);
-  const open = openOrder(plan, facts, state.observation, state.known, state.liveInventory, state.liveDimension);
+  const open = orderedSteps(state, plan, facts);
   const first = intended && intended.status !== 'complete' ? intended : byId.get(open[0]);
   const needs = first ? stepNeeds(first, state).filter(Boolean).map(need => need.id) : [];
   const found = first ? requirementChain(first, state) : null;
@@ -681,7 +684,7 @@ export class LiveTaskViews {
   for (const id of open) if (id !== intendedId) {
    add(`open ${id}[${requirement(byId.get(id))}]`, [id]); if (chain && !pieces.some(piece => piece.chain)) pieces.at(-1).chain = chain;
    // A count already partly gathered (6 of 12 pearls) is the need a player keeps working on; it keeps its place on the line.
-   const step = byId.get(id), result = step.check === null ? null : evaluatePlanCheck(step.check, state.observation, state.known);
+   const step = byId.get(id), result = step.check === null ? null : stepCheck(step, state);
    if (result?.ok === false && result.terms.some(t => t.type === 'has' && t.ok === false && t.metric > 0)) pieces.at(-1).started = true;
   }
   const reported = plan.steps.filter(s => s.id !== intendedId && s.status === 'complete' && s.check === null && !['inventory', 'world'].includes(s.kind));
@@ -707,7 +710,7 @@ export class LiveTaskViews {
   if (strategy) add(`strategy:${strategy.topics[0]}`);
   for (const step of plan.steps) {
    if (step.id === intendedId || step.status === 'complete' || facts.open.includes(step.id) || early.has(step.id) || facts.skipped[step.id]) continue;
-   const result = step.check === null ? null : evaluatePlanCheck(step.check, state.observation, state.known);
+   const result = step.check === null ? null : stepCheck(step, state);
    if (result?.partial || result?.terms.length > 1) add(`partial ${step.id}[${result.reason}]`, [step.id]);
   }
   const skippedGroups = new Map();
@@ -774,7 +777,7 @@ export class LiveTaskViews {
   const foodHandedBack = released(food, false) && near, woodHandedBack = released(current.woodHandback);
   const kitHandedBack = new Set((current.kitHandbacks ?? []).filter(row => row.worldId === current.worldId && row.deaths === state.deaths).map(row => row.item));
   const diedSincePortal = Number.isSafeInteger(state.portalDeaths) && state.deaths > state.portalDeaths;
-  return routeLine({ observation: state.observation, known: state.known, memory: this.#memory(record, state, ROUTE_SOURCE_BLOCKS), foodHandedBack, woodHandedBack, kitHandedBack, diedSincePortal, evaluate: evaluatePlanCheck, instincts: this.#instincts });
+  return routeLine({ observation: state.observation, approach: approachingFortress(state), fortress: state.fortress, known: state.known, memory: this.#memory(record, state, ROUTE_SOURCE_BLOCKS), foodHandedBack, woodHandedBack, kitHandedBack, diedSincePortal, evaluate: evaluatePlanCheck, instincts: this.#instincts });
  }
  /**
   * The surface stock the route still asks for at a lit Overworld portal (stock.portalGate), with the lit portals the
@@ -840,7 +843,7 @@ export class LiveTaskViews {
   // for the authored requirement; the model still chooses its route and preparation.
   const nether = (candidate) => {
    if (!candidate?.check || state.observation?.world?.dimension !== 'minecraft:overworld') return null;
-   const check = evaluatePlanCheck(candidate.check, state.observation, state.known);
+   const check = stepCheck(candidate, state);
    if (check.any || !check.terms.some(t => t.ok === false && ['in', 'visited'].includes(t.type) && t.id === 'minecraft:the_nether')) return null;
    // A frame also needs a light: without flint and steel or a fire charge, flint is the missing ingredient.
    const lit = (state.observation?.inventory?.items ?? []).some(item => ['minecraft:flint_and_steel', 'minecraft:fire_charge'].includes(item?.itemId) && item.count > 0);
@@ -878,7 +881,7 @@ export class LiveTaskViews {
   if (step?.check) return null;
   // An unchecked first step (a manual preparation) leaves the plan's open Nether milestone the next checked
   // outcome: its sources, not the next pickaxe tier, which would make diamonds look like the route.
-  const facts = planProgress(state.plan), open = facts ? openOrder(state.plan, facts, state.observation, state.known, state.liveInventory, state.liveDimension) : [];
+  const facts = planProgress(state.plan), open = facts ? orderedSteps(state, state.plan, facts) : [];
   for (const id of open) {
    const later = state.plan.steps.find(s => s.id === id);
    const options = later && later !== step ? nether(later) : null;
@@ -908,7 +911,7 @@ export class LiveTaskViews {
    if (step.status === 'complete' || !step.check) continue;
    const target = /\b(?:in|visited):minecraft:the_(nether|end)\b/.exec(step.check)?.[1];
    if (!target) continue;
-   const check = evaluatePlanCheck(step.check, o, state.known);
+   const check = stepCheck(step, state, o);
    if (check.any || !check.terms.some(t => t.ok === false && ['in', 'visited'].includes(t.type))) continue;
    const near = target === 'nether' ? portalAtHand(o, state.known) : endNear();
    return near ? option(target) : null;
@@ -942,15 +945,17 @@ export class LiveTaskViews {
   // Rods or pearls still open in the plan, or a progression goal without one.
   const open = state.plan ? state.plan.steps.filter(s => s.status !== 'complete').map(s => `${s.check ?? ''} ${s.label} ${s.detail}`).join('\n')
    : progressionGoal(record.currentGoal) ? 'ender_pearl blaze_rod' : '';
-  const route = deadSample(state.observation) ? null : netherRouteOption({ observation: state.observation, known: memory.known, position: memory.position, open });
-  const search = deadSample(state.observation) ? null : fortressSearchOption({ observation: state.observation, known: memory.known, position: memory.position, open });
+  const localSearch = approachingFortress(state) !== null || /has:minecraft:blaze_rod\*/.test(unmet?.check ?? '')
+   && blazeSpawnerDistance(state.observation, [...(memory.known?.sightings ?? []), ...state.known.structuresSeen], state.fortress) !== null;
+  const route = localSearch || deadSample(state.observation) ? null : netherRouteOption({ observation: state.observation, known: memory.known, position: memory.position, open });
+  const search = localSearch || deadSample(state.observation) ? null : fortressSearchOption({ observation: state.observation, known: memory.known, position: memory.position, open });
   // Without a plan, a goal that names pearls ("get 4 ender pearls") is the open need.
-  const pearls = needs?.includes('ender_pearl:') ? null : this.#pearlOptions(state, memory, open || (state.plan ? '' : record.currentGoal ?? ''));
+  const pearls = localSearch || needs?.includes('ender_pearl:') ? null : this.#pearlOptions(state, memory, open || (state.plan ? '' : record.currentGoal ?? ''));
   // The pearl sources come before the general route and search lines, and before the first step's own needs while one
   // is in view now (an enderman, or calm piglins with gold held).
   const order = pearls !== null && pearlSourceInView(state.observation) ? [drops, pearls, needs, spawn, route, search] : [drops, needs, spawn, pearls, route, search];
   const options = order.filter(part => part !== null).join(' | ') || null;
-  const hunt = deadSample(state.observation) ? null : pearlHuntLine({ observation: state.observation, position: memory.position, open: open || (state.plan ? '' : record.currentGoal ?? '') });
+  const hunt = localSearch || deadSample(state.observation) ? null : pearlHuntLine({ observation: state.observation, position: memory.position, open: open || (state.plan ? '' : record.currentGoal ?? '') });
   let mining = miningYield(state, Number.isFinite(state.observation?.observedAtEpochMs) ? state.observation.observedAtEpochMs : this.#now());
   const picks = mining === null ? null : picksLine(observation);
   if (picks !== null) mining += `; picks now: ${picks}`;
@@ -1045,7 +1050,7 @@ export class LiveTaskViews {
 function progressRequirement(step, state, withStall = false, now = null) {
  let requirement;
  if (step.check !== null) {
-  const result = evaluatePlanCheck(step.check, state.observation, state.known);
+  const result = stepCheck(step, state);
   const unmet = result.terms.filter(t => t.ok !== true);
   // One unmet item names its howto topic in place of the unmet: label, at no extra bytes.
   const label = result.ok === false && unmet.length === 1 && unmet[0].type === 'has' && unmet[0].ok === false && howtoTopic(unmet[0].ids) ? 'howto' : result.ok === null ? 'unknown' : result.ok ? 'met' : 'unmet';
@@ -1120,7 +1125,7 @@ function wayBackShort(death, observation) {
 function stepNeeds(step, state) {
  const items = deadSample(state.observation) ? [] : state.observation?.inventory?.items ?? [];
  if (step.check !== null) {
-  const result = evaluatePlanCheck(step.check, state.observation, state.known);
+  const result = stepCheck(step, state);
   const unmet = result.terms.filter(t => t.ok !== true);
   return result.ok === false && (!result.any || unmet.length === 1) ? unmet.map(term => requirementItem(term, items)) : [];
  }
@@ -1134,7 +1139,7 @@ function affordableCrafts(step, state) {
  const placedStations = (state.known?.placements ?? []).filter(p => p.available !== false && functionalPlacement(p.itemId));
  const holdings = howtoHoldings({ observation: o, placedStations });
  if (!holdings.known) return null;
- const check = step.check === null ? null : evaluatePlanCheck(step.check, o, state.known);
+ const check = step.check === null ? null : stepCheck(step, state, o);
  if (check?.ok === true) return null;
  const ids = check ? check.terms.filter(term => term.ok === false).flatMap(term => term.type === 'has' ? term.ids : [requirementItem(term, o.inventory.items)?.id])
   : stepNeeds(step, state).filter(Boolean).map(need => need.id);
@@ -1257,16 +1262,24 @@ function progressFocus(state) {
  const intended = plan?.steps.find(s => s.id === state.intent?.step && s.status !== 'complete' && !early.has(s.id));
  if (intended || !early.size) return intended ?? firstUnfinished(state);
  const reached = { steps: plan.steps.map(s => early.has(s.id) ? { ...s, status: 'complete' } : s) }, facts = planProgress(reached);
- const open = facts ? openOrder(reached, facts, state.observation, state.known, state.liveInventory, state.liveDimension) : [];
+ const open = facts ? orderedSteps(state, reached, facts) : [];
  return plan.steps.find(s => s.id === open[0]) ?? firstUnfinished(state);
 }
 /** The intent's step while unfinished, else the first open step: the step the wake line and stall clock follow. */
 // The portal kit a Nether frame needs besides its obsidian: the water bucket that casts it and the light.
 const PORTAL_KIT = new Set(['minecraft:water_bucket', 'minecraft:flint_and_steel', 'minecraft:fire_charge']);
+function orderedSteps(state, plan, facts) {
+ const open = openOrder(plan, facts, state.observation, state.known, state.liveInventory, state.liveDimension);
+ const lead = localSpawner(state, facts);
+ return lead ? [lead, ...open.filter(id => id !== lead)] : open;
+}
+function approachingFortress(state) {
+ return state.fortress && localSpawner(state, planProgress(state.plan)) ? state.fortress : null;
+}
 function firstUnfinished(state) {
  const plan = state.plan, facts = planProgress(plan);
  const intended = plan?.steps.find(s => s.id === state.intent?.step && s.status !== 'complete');
- return intended ?? plan?.steps.find(s => s.id === state.planFocus && s.status !== 'complete') ?? plan?.steps.find(s => s.status === 'active') ?? (facts ? plan.steps.find(s => s.id === openOrder(plan, facts, state.observation, state.known, state.liveInventory, state.liveDimension)[0]) : undefined);
+ return intended ?? plan?.steps.find(s => s.id === state.planFocus && s.status !== 'complete') ?? plan?.steps.find(s => s.status === 'active') ?? (facts ? plan.steps.find(s => s.id === orderedSteps(state, plan, facts)[0]) : undefined);
 }
 // With an eye in hand outside the Nether and the End, the open stronghold and End steps come first: a player follows
 // the eye they hold. Without this the first open step was a lost Nether-prep step (lava depth, portal frame, pearl or
@@ -1442,7 +1455,7 @@ function planEvidence(plan, authored) {
 }
 // Placements that satisfy a completed step (plan-drop credit), nearest first.
 function placementRows(step, state) {
- return step.check !== null ? evaluatePlanCheck(step.check, state.observation, state.known).terms.filter(t => t.ok === true).flatMap(t => t.placements ?? [])
+ return step.check !== null ? stepCheck(step, state).terms.filter(t => t.ok === true).flatMap(t => t.placements ?? [])
   : step.kind === 'inventory' ? placedItems(state.known, step.evidence.itemIds, state.observation)
   : step.kind === 'world' ? [placementAt(state.known, step.evidence)].filter(p => p && p.available !== false && p.blockId === step.evidence.blockId) : [];
 }
@@ -1460,14 +1473,14 @@ function intentEvidence(state) {
  const live = o?.ready === true && o.player?.dead !== true && !o.continuity?.rememberedSections?.includes('inventory');
  let known;
  if (!live) known = false;
- else if (step.check !== null) known = evaluatePlanCheck(step.check, o, state.known).ok !== null;
+ else if (step.check !== null) known = stepCheck(step, state, o).ok !== null;
  else if (step.kind === 'inventory') known = true;
  else if (step.kind === 'world') known = step.status === 'complete' || o?.world?.dimension === step.evidence.dimension && observedBlocks(o ?? {}).some(b => b.x === step.evidence.x && b.y === step.evidence.y && b.z === step.evidence.z);
  else known = false;
  // A loss inferred at death is confirmed only when this sample can read the requirement and it is unmet.
  const lost = [];
  for (const s of closure.filter(row => row.status === 'lost')) {
-  const readable = !live ? null : s.check !== null ? evaluatePlanCheck(s.check, o, state.known).ok
+  const readable = !live ? null : s.check !== null ? stepCheck(s, state, o).ok
    : s.kind === 'inventory' ? (o.inventory?.items ?? []).filter(v => s.evidence.itemIds.includes(v.itemId)).reduce((n, v) => n + v.count, 0) + placedItems(state.known, s.evidence.itemIds, o).length >= s.evidence.count
    : s.kind === 'world' ? worldReadable(s, state, o)
    : null;
@@ -1492,12 +1505,12 @@ const SAMPLE_HISTORY = 8;
 function rememberSample(state, observation) {
  if (!Number.isFinite(observation?.observedAtEpochMs)) return;
  state.samples.push({ at: observation.observedAtEpochMs, observation, statuses: new Map((state.plan?.steps ?? []).map(s => [s.id, s.status])),
-  early: [...(state.early ?? [])], results: [...state.results], effect: state.effect, deaths: state.deaths, portalDeaths: state.portalDeaths ?? null, openSky: state.openSky ?? null });
+  fortress: state.fortress, early: [...(state.early ?? [])], results: [...state.results], effect: state.effect, deaths: state.deaths, portalDeaths: state.portalDeaths ?? null, openSky: state.openSky ?? null });
  if (state.samples.length > SAMPLE_HISTORY) state.samples.splice(0, state.samples.length - SAMPLE_HISTORY);
 }
 function sampleView(state, sample) {
  const plan = state.plan ? { steps: state.plan.steps.map(s => sample.statuses.has(s.id) ? { ...s, status: sample.statuses.get(s.id) } : s) } : null;
- return { ...state, plan, observation: sample.observation, early: sample.early, results: sample.results, effect: sample.effect, deaths: sample.deaths, portalDeaths: sample.portalDeaths ?? null, openSky: sample.openSky };
+ return { ...state, plan, observation: sample.observation, fortress: sample.fortress, early: sample.early, results: sample.results, effect: sample.effect, deaths: sample.deaths, portalDeaths: sample.portalDeaths ?? null, openSky: sample.openSky };
 }
 function intentFacts(f) {
  return { ...(typeof f.inPlan === 'boolean' ? { inPlan: f.inPlan } : {}), ...(Number.isSafeInteger(f.deaths) && f.deaths >= 0 ? { deaths: f.deaths } : {}), ...(identifier(f.dimension) ? { dimension: f.dimension } : {}), ...(Number.isSafeInteger(f.at) ? { at: f.at } : {}) };

@@ -1,0 +1,76 @@
+import { bodyDanger } from './fork-rule.mjs';
+import { deadSample, evidenceClock, freshEvidence } from './fact-provenance.mjs';
+import { completeInventory } from './order-evidence.mjs';
+import { evaluatePlanCheck } from './plan-checks.mjs';
+import { threatRows } from './search-danger.mjs';
+import { blazeCages, currentLandmark } from './spawner-evidence.mjs';
+
+// Keep one local lead while a shield, retreat or shelter interrupts the search. This is
+// deliberately shorter lived than the plan's "seen fortress" fact, which survives death.
+const LOCAL_BLOCKS = 64;
+const SEARCH_WINDOW_MS = 120_000;
+const NETHER = 'minecraft:the_nether';
+
+export function rememberFortress(previous, o) {
+	const world = o?.world, at = o?.observedAtEpochMs, here = o?.position ?? o?.player?.position ?? o?.player;
+	const carried = o?.continuity?.rememberedSections ?? [];
+	if (!world?.worldId || world.dimension !== NETHER || o.ready !== true || deadSample(o)
+		|| carried.some(k => ['world', 'player', 'position'].includes(k))
+		|| ![at, here?.x, here?.y, here?.z].every(Number.isFinite)) return null;
+	const clock = evidenceClock(null, o);
+	const distance = p => Math.hypot(p.x - here.x, p.y - here.y, p.z - here.z);
+	const visible = key => carried.includes(key) || !Array.isArray(o[key]) ? [] : o[key];
+	const rows = [
+		...(carried.includes('sighted') ? [] : o.sighted?.structures ?? []),
+		...(carried.includes('survey') ? [] : o.survey?.structures ?? []),
+		...visible('landmarks'),
+	];
+	const seen = rows.filter(r => ['nether fortress', 'minecraft:fortress', 'fortress'].includes(r?.structure)
+		&& currentLandmark(o, r) && [r.x, r.y, r.z].every(Number.isSafeInteger)
+		&& distance(r) <= LOCAL_BLOCKS).sort((a, b) => distance(a) - distance(b))[0];
+	if (seen) return { x: seen.x, y: seen.y, z: seen.z, world: world.worldId, ...clock };
+	return previous?.world === world.worldId && freshEvidence(previous, clock)
+		&& at - previous.observedAtEpochMs <= SEARCH_WINDOW_MS && distance(previous) <= LOCAL_BLOCKS ? previous : null;
+}
+
+// Scope only a fortress-dependent spawner step. A task to visit a dungeon or
+// find any cage keeps the ordinary seen:minecraft:spawner semantics.
+function needsFortress(step, plan, seen = new Set()) {
+	if (!step || seen.has(step.id)) return false;
+	seen.add(step.id);
+	return step.check?.split(' ').includes('seen:minecraft:fortress') ||
+		step.dependsOn?.some(id => needsFortress(plan?.steps.find(s => s.id === id), plan, seen));
+}
+
+export function stepCheck(step, state, o = state.observation) {
+	const { known, plan, fortress } = state;
+	if (!step.check?.split(' ').includes('seen:minecraft:spawner') || !needsFortress(step, plan))
+		return evaluatePlanCheck(step.check, o, known);
+	const at = fortress ?? known.structuresSeen.find(r => r.id === 'minecraft:fortress' && r.dimension === NETHER);
+	const cages = blazeCages(o, known.structuresSeen, at);
+	const structuresSeen = known.structuresSeen.filter(r => r.id !== 'minecraft:spawner' || cages.includes(r));
+	return evaluatePlanCheck(step.check, o, { ...known, structuresSeen });
+}
+
+// Only the plan's existing, open spawner check can lead. Never add a task, replay a
+// cancelled walk or infer that the player can stand at the sighted block.
+export function localSpawner(state, facts) {
+	const { plan, fortress, observation: o, intent, planFocus } = state;
+	if (!fortress || !facts || !completeInventory(o) || !o.ready) return null;
+	const step = plan.steps.find(s => s.check === 'seen:minecraft:spawner' && facts.open.includes(s.id) && needsFortress(s, plan));
+	if (!step || (intent && intent.step !== step.id) || (planFocus && planFocus !== step.id)) return null;
+	const needsRods = plan.steps.some(s => s.status !== 'complete' && !facts.skipped[s.id]
+		&& /(?:^| )has:minecraft:blaze_rod\*/.test(s.check ?? '')
+		&& evaluatePlanCheck(s.check, o, state.known).ok === false);
+	return needsRods ? step.id : null;
+}
+
+export function fortressDanger(o) {
+	return Boolean(bodyDanger(o) || !(o.player?.health >= 16) || o.reflexes?.firing?.id
+		|| threatRows(o)?.some(t => t.alive !== false && (t.targeting || t.swelling || t.signals?.includes('attacked'))));
+}
+
+export function approachAdvice({ x, y, z }, o) {
+	const first = fortressDanger(o) ? 'take cover, retreat or heal first. Once safe, ' : '';
+	return `${first}fortress seen at ${x},${y},${z}. Search a covered branch for a blaze spawner before more pearls. Leave if unsafe`;
+}

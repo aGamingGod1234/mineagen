@@ -1,4 +1,5 @@
 // The Nether fortress legs of a find search (searchFor in find-search.mjs).
+import { SOUND_YAW } from './sound-direction.mjs';
 import { corridorFloor, witherOnLeg, withersSeen } from './fortress-approach.mjs';
 
 // Masonry alone would send compass building legs through rock and away from the fortress.
@@ -30,11 +31,30 @@ export const FAR_FLOOR_LEG = 48;
 const BRICK = 'minecraft:nether_bricks';
 const BLAZE = 'minecraft:blaze';
 
-/** Blazes the body saw or heard: they spawn at the spawner, so a player walks toward them to find it. */
+/** Only a sighting can give a blaze position. An unseen attacker may still trigger a warning. */
 export function blazesSeen(observation, sweepHostiles = []) {
-	const rows = [...(observation?.entities ?? []), ...sweepHostiles];
-	return rows.filter(row => (row?.type ?? row?.entityType) === BLAZE)
+	const current = observation?.continuity?.rememberedSections?.includes('entities') ? [] : observation?.entities ?? [];
+	return [...current, ...sweepHostiles].filter(row => (row?.type ?? row?.entityType) === BLAZE
+		&& row.alive !== false && row.visible !== false && row.perceivedBy !== 'sound' && !row.remembered && !row.stale)
 		.map(row => row.position ?? row).filter(at => [at?.x, at?.z].every(Number.isFinite));
+}
+
+// No visible blaze. Use the bearing of a recent live blaze to rank already visible
+// floors. The rounded sound position is never an entity target or a destination.
+function blazeBearings(observation) {
+	const player = observation?.player;
+	if (![player?.x, player?.z, player?.yaw].every(Number.isFinite)
+		|| !Array.isArray(player.heard) || observation.continuity?.rememberedSections?.includes('player')) return [];
+	const cues = [];
+	for (const row of player.heard) {
+		const offset = SOUND_YAW[row?.direction];
+		if (offset === undefined || !/^(?:minecraft:)?entity\.blaze\.(?:ambient|burn|hurt|shoot)$/.test(row.sound)
+			|| !Number.isSafeInteger(row.distance) || row.distance <= 0
+			|| !Number.isSafeInteger(row.secondsAgo ?? 0) || (row.secondsAgo ?? 0) < 0 || row.secondsAgo > 5) continue;
+		const angle = (player.yaw + offset) * Math.PI / 180;
+		cues.push({ x: player.x - Math.sin(angle) * row.distance, z: player.z + Math.cos(angle) * row.distance });
+	}
+	return cues;
 }
 
 /** `search.observation()` reads the search's current observation, which each leg and look replaces. */
@@ -78,7 +98,8 @@ export async function walkFortressFloor(search) {
 		// No floor leg past a seen wither skeleton (they kill on open walkways).
 		const withers = withersSeen(observation());
 		// Toward the blazes when any were seen or heard (the floor nearest one first), else the farthest new floor.
-		const blazes = blazesSeen(observation(), sweepHostiles());
+		const seen = blazesSeen(observation(), sweepHostiles());
+		const blazes = seen.length ? seen : blazeBearings(observation());
 		const toBlaze = row => Math.min(...blazes.map(b => Math.hypot(b.x - row.x, b.z - row.z)));
 		const floors = reachable.filter(row => witherOnLeg(at, row, withers) === null)
 			.sort((a, b) => (blazes.length ? toBlaze(a) - toBlaze(b) : 0) || Math.hypot(b.x - at.x, b.z - at.z) - Math.hypot(a.x - at.x, a.z - at.z));

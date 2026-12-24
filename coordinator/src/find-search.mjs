@@ -665,6 +665,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		lastSurvey = result?.survey ?? null;
 		// Every heading of the sweep: the last frame alone misses one beside a cave seen earlier in the turn.
 		sweepHostiles = (Array.isArray(result?.samples) ? result.samples : []).flatMap((sample) => Array.isArray(sample?.entities) ? sample.entities : [])
+			.filter(row => row?.alive !== false && row?.visible !== false && row?.perceivedBy !== 'sound' && !row?.remembered && !row?.stale)
 			.map((row) => ({ type: row?.entityType ?? row?.type, ...(row?.position ?? row) })).filter((row) => HOSTILE_TYPE(row.type) && [row.x, row.y, row.z].every(Number.isFinite));
 		// The fortress floor walk reads its distant walkways from these.
 		sweepLandmarks = (Array.isArray(result?.samples) ? result.samples : []).flatMap((sample) => Array.isArray(sample?.landmarks) ? sample.landmarks : [])
