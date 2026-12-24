@@ -1,10 +1,16 @@
 package dev.agaminggod.mineagen.client.gui.ground;
 
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.SectionPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 
@@ -14,11 +20,13 @@ import net.minecraft.world.level.block.state.BlockState;
  * neither be seen nor guessed from its glow. Built on a worker.
  */
 final class RealGroundBlocks {
-	static final int REACH = 24;
-	static final int LOW = -6;
-	static final int HIGH = 8;
+	static final int REACH = GroundBuilder.SPAN;
+	static final int LOW = GroundBuilder.BOTTOM;
+	static final int HIGH = GroundBuilder.TOP;
 	private static final int SIDE = 2 * REACH + 1;
 	private static final BlockState AIR = Blocks.AIR.defaultBlockState();
+	/** A cave mouth the bot has not looked into. */
+	private static final BlockState MOUTH = BuiltInRegistries.BLOCK.getOptional(Identifier.withDefaultNamespace("black_concrete")).orElse(Blocks.COAL_BLOCK).defaultBlockState();
 	/** Light on what the cut lays bare, at least; the game has none there. */
 	private static final int CUT_LIGHT = 6;
 
@@ -27,6 +35,9 @@ final class RealGroundBlocks {
 	private static final byte ROCK = 2;
 
 	final GroundCells cells;
+	private final GroundCamera camera;
+	/** The land far below a high place, null when these cells hold all there is to see. */
+	final GroundFar far;
 	private final BlockState[] states = new BlockState[SIDE * SIDE * (HIGH - LOW + 1)];
 	private final byte[] kinds = new byte[states.length];
 	private final byte[] sky = new byte[states.length];
@@ -34,8 +45,10 @@ final class RealGroundBlocks {
 	/** Chests, beds, signs and the like that show: the game draws these apart from the blocks. */
 	final List<BlockPos> things = new ArrayList<>();
 
-	RealGroundBlocks(GroundBuilder builder, GroundCells cells, GroundCamera camera) {
+	RealGroundBlocks(GroundBuilder builder, GroundCells cells, GroundCamera camera, GroundFar far) {
 		this.cells = cells;
+		this.camera = camera;
+		this.far = far;
 		Arrays.fill(states, AIR);
 		for (int dy = LOW; dy <= HIGH; dy++) for (int a = -REACH; a <= REACH; a++) for (int b = -REACH; b <= REACH; b++) {
 			int dx = camera.x(a, b), dz = camera.z(a, b), at = index(dx, dy, dz);
@@ -43,7 +56,7 @@ final class RealGroundBlocks {
 			if (open) kinds[at] = OPEN;
 			if (!builder.keep(a, b, dy)) continue;
 			BlockState real = cells.state(dx, dy, dz);
-			states[at] = open ? real : builder.shown(real, dx, dy, dz);
+			states[at] = open ? real : !cells.indoors && builder.hole(dx, dy, dz) ? MOUTH : builder.shown(real, dx, dy, dz);
 			if (!open) kinds[at] = ROCK;
 			if (GroundSight.thing(cells, dx, dy, dz)) things.add(new BlockPos(cells.x + dx, cells.y + dy, cells.z + dz));
 		}
@@ -77,8 +90,16 @@ final class RealGroundBlocks {
 		return dx < -REACH || dx > REACH || dz < -REACH || dz > REACH || dy < LOW || dy > HIGH ? -1 : ((dy - LOW) * SIDE + dz + REACH) * SIDE + dx + REACH;
 	}
 
-	/** Whether nothing of this section of the world is in the picture. */
-	boolean empty(int sectionX, int sectionY, int sectionZ) {
+	/** The world's 16 block cubes with anything to draw. */
+	LongSet sections() {
+		LongSet sections = far == null ? new LongOpenHashSet() : far.sections();
+		for (int sy = cells.y + LOW >> 4; sy <= cells.y + HIGH >> 4; sy++) for (int sz = cells.z - REACH >> 4; sz <= cells.z + REACH >> 4; sz++) {
+			for (int sx = cells.x - REACH >> 4; sx <= cells.x + REACH >> 4; sx++) if (!empty(sx, sy, sz)) sections.add(SectionPos.asLong(sx, sy, sz));
+		}
+		return sections;
+	}
+
+	private boolean empty(int sectionX, int sectionY, int sectionZ) {
 		int x0 = Math.max((sectionX << 4) - cells.x, -REACH), x1 = Math.min((sectionX << 4) + 15 - cells.x, REACH);
 		int y0 = Math.max((sectionY << 4) - cells.y, LOW), y1 = Math.min((sectionY << 4) + 15 - cells.y, HIGH);
 		int z0 = Math.max((sectionZ << 4) - cells.z, -REACH), z1 = Math.min((sectionZ << 4) + 15 - cells.z, REACH);
@@ -86,17 +107,24 @@ final class RealGroundBlocks {
 		return true;
 	}
 
+	private boolean isFar(int dx, int dy, int dz) {
+		return far != null && !GroundBuilder.inBox(dx * (camera.ax + camera.bx) + dz * (camera.az + camera.bz), dy);
+	}
+
 	BlockState state(int dx, int dy, int dz) {
+		if (isFar(dx, dy, dz)) return far.state(dx, dy, dz);
 		int at = index(dx, dy, dz);
 		return at < 0 ? AIR : states[at];
 	}
 
 	int sky(int dx, int dy, int dz) {
+		if (isFar(dx, dy, dz)) return far.getBrightness(LightLayer.SKY, new BlockPos(cells.x + dx, cells.y + dy, cells.z + dz));
 		int at = index(dx, dy, dz);
 		return at < 0 ? 0 : sky[at];
 	}
 
 	int block(int dx, int dy, int dz) {
+		if (isFar(dx, dy, dz)) return far.getBrightness(LightLayer.BLOCK, new BlockPos(cells.x + dx, cells.y + dy, cells.z + dz));
 		int at = index(dx, dy, dz);
 		return at < 0 ? 0 : block[at];
 	}

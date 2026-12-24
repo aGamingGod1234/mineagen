@@ -39,21 +39,17 @@ public final class RealGroundMesh {
 		Map<ChunkSectionLayer, List<byte[]>> parts = new EnumMap<>(ChunkSectionLayer.class);
 		Map<ChunkSectionLayer, Integer> vertices = new EnumMap<>(ChunkSectionLayer.class);
 		try (SectionBufferBuilderPack pack = new SectionBufferBuilderPack()) {
-			for (int sy = cells.y + RealGroundBlocks.LOW >> 4; sy <= cells.y + RealGroundBlocks.HIGH >> 4; sy++) {
-				for (int sz = cells.z - RealGroundBlocks.REACH >> 4; sz <= cells.z + RealGroundBlocks.REACH >> 4; sz++) {
-					for (int sx = cells.x - RealGroundBlocks.REACH >> 4; sx <= cells.x + RealGroundBlocks.REACH >> 4; sx++) {
-						if (blocks.empty(sx, sy, sz)) continue;
-						SectionCompiler.Results made = compiler.compile(SectionPos.of(sx, sy, sz), region, VertexSorting.DISTANCE_TO_ORIGIN, pack);
-						for (Map.Entry<ChunkSectionLayer, MeshData> part : made.renderedLayers.entrySet()) {
-							int count = part.getValue().drawState().vertexCount();
-							parts.computeIfAbsent(part.getKey(), any -> new ArrayList<>())
-									.add(moved(part.getValue().vertexBuffer(), count, (sx << 4) - cells.x, (sy << 4) - cells.y, (sz << 4) - cells.z));
-							vertices.merge(part.getKey(), count, Integer::sum);
-						}
-						made.release();
-						pack.clearAll();
-					}
+			for (long at : blocks.sections()) {
+				SectionPos section = SectionPos.of(at);
+				SectionCompiler.Results made = compiler.compile(section, region, VertexSorting.DISTANCE_TO_ORIGIN, pack);
+				for (Map.Entry<ChunkSectionLayer, MeshData> part : made.renderedLayers.entrySet()) {
+					int count = part.getValue().drawState().vertexCount();
+					parts.computeIfAbsent(part.getKey(), any -> new ArrayList<>()).add(moved(part.getValue().vertexBuffer(), count,
+							section.minBlockX() - cells.x, section.minBlockY() - cells.y, section.minBlockZ() - cells.z));
+					vertices.merge(part.getKey(), count, Integer::sum);
 				}
+				made.release();
+				pack.clearAll();
 			}
 		}
 		Matrix4f view = view(camera);

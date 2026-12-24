@@ -17,6 +17,7 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
 
 /**
  * The blocks round one block, copied on the client thread and read on a worker. Open is what the bot's eyes have had a
@@ -25,7 +26,7 @@ import net.minecraft.world.level.chunk.status.ChunkStatus;
  */
 final class GroundCells {
 	static final int REACH = 26;
-	static final int LOW = -8;
+	static final int LOW = -12;
 	static final int HIGH = 10;
 	private static final int SIDE = 2 * REACH + 1;
 	private static final int LAYER = SIDE * SIDE;
@@ -57,6 +58,8 @@ final class GroundCells {
 	private final boolean[] joined = new boolean[SIZE];
 	private final byte[] blockLight = new byte[SIZE];
 	private final byte[] skyLight = new byte[SIZE];
+	/** Per column, whether everything above the copied blocks is air and leaves. */
+	private final boolean[] underSky = new boolean[LAYER];
 	boolean indoors;
 
 	/** Client thread: copies the sections that hold blocks, nothing else. */
@@ -82,6 +85,10 @@ final class GroundCells {
 					if (!section.hasOnlyAir()) sections[slot] = section.getStates().copy();
 				}
 			}
+			if (chunk == null) continue;
+			int left = firstChunkX + cx << 4, back = firstChunkZ + cz << 4;
+			for (int wz = Math.max(back, z - REACH); wz <= Math.min(back + 15, z + REACH); wz++) for (int wx = Math.max(left, x - REACH); wx <= Math.min(left + 15, x + REACH); wx++)
+				underSky[(wz - z + REACH) * SIDE + wx - x + REACH] = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, wx & 15, wz & 15) < y + HIGH;
 		}
 	}
 
@@ -145,7 +152,7 @@ final class GroundCells {
 	/** Air with nothing but leaves and glass between it and the sky; a slab, a stair or a closed trapdoor is a roof. */
 	private void openSky() {
 		for (int dz = -FLOOD; dz <= FLOOD; dz++) for (int dx = -FLOOD; dx <= FLOOD; dx++) {
-			if (sky(dx, HIGH - 1, dz) < SKY) continue;
+			if (!underSky[(dz + REACH) * SIDE + dx + REACH] && sky(dx, HIGH - 1, dz) < SKY) continue;
 			for (int dy = HIGH - 1; dy > LOW; dy--) {
 				int at = index(dx, dy, dz);
 				if (states[at] == null || states[at].isSolidRender() || walled(states[at], Direction.UP)) break;
@@ -278,6 +285,17 @@ final class GroundCells {
 
 	int block(int dx, int dy, int dz) {
 		return light(dx, dy, dz) >> 4;
+	}
+
+	/** The game's light coordinates for one cell, with the soft light a cave gets round the bot, to draw a thing standing there. */
+	int packedLight(int dx, int dy, int dz, GroundLight light) {
+		int lamp = Math.max(block(dx, dy, dz), light.lampFor(lift(Math.sqrt(dx * dx + dy * dy + dz * dz))));
+		return lamp << 4 | sky(dx, dy, dz) << 20;
+	}
+
+	/** The least light in a cave this many blocks from the bot, or a dark one would be a black window. */
+	float lift(double away) {
+		return indoors ? .16F + .34F * (float) Math.max(0, 1 - away / 14) : 0F;
 	}
 
 	private int light(int dx, int dy, int dz) {
