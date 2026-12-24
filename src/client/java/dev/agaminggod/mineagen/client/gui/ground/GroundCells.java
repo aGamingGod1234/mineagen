@@ -280,6 +280,17 @@ final class GroundCells {
 		return light(dx, dy, dz) >> 4;
 	}
 
+	/** The game's light coordinates for one cell, with the soft light a cave gets round the bot, to draw a thing standing there. */
+	int packedLight(int dx, int dy, int dz, GroundLight light) {
+		int lamp = Math.max(block(dx, dy, dz), light.lampFor(lift(Math.sqrt(dx * dx + dy * dy + dz * dz))));
+		return lamp << 4 | sky(dx, dy, dz) << 20;
+	}
+
+	/** The least light in a cave this many blocks from the bot, or a dark one would be a black window. */
+	float lift(double away) {
+		return indoors ? .16F + .34F * (float) Math.max(0, 1 - away / 14) : 0F;
+	}
+
 	private int light(int dx, int dy, int dz) {
 		if (!inside(dx, dy, dz)) return 0;
 		int at = index(dx, dy, dz);

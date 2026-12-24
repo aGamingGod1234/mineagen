@@ -75,6 +75,7 @@ public final class GroundWindow {
 		}
 		look(entity, at, edge);
 		if (shown == null) return;
+		backdrop(graphics, x0, y0, x1, y1);
 		last = at;
 		place(graphics, x0, y0, x1, y1, scale, at);
 		body(graphics, x0, y0, x1, y1, (float) edge / scale, (float) (at.y - cameraY), entity, partial);
@@ -86,10 +87,21 @@ public final class GroundWindow {
 		int scale = minecraft.getWindow().getGuiScale();
 		// A picture belongs to one world and one window size.
 		if (shown == null || last == null || level != minecraft.level || shown.edge != edge(x1 - x0, y1 - y0, scale)) return false;
-		graphics.fill(x0, y0, x1, y1, BACKGROUND);
+		backdrop(graphics, x0, y0, x1, y1);
 		place(graphics, x0, y0, x1, y1, scale, last);
 		graphics.fill(x0, y0, x1, y1, STILL);
 		return true;
+	}
+
+	/** What shows where the ground ends: the haze and above it the sky, or in a cave the dark. */
+	private void backdrop(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1) {
+		if (shown.dark()) {
+			graphics.fill(x0, y0, x1, y1, BACKGROUND);
+			return;
+		}
+		Vector3f sky = shown.light.sky, haze = shown.light.haze;
+		graphics.fillGradient(x0, y0, x1, y0 + Math.round((y1 - y0) * FEET), GroundLight.pack(sky.x, sky.y, sky.z), GroundLight.pack(haze.x, haze.y, haze.z));
+		graphics.fill(x0, y0 + Math.round((y1 - y0) * FEET), x1, y1, GroundLight.pack(haze.x, haze.y, haze.z));
 	}
 
 	private static float edge(int width, int height, int scale) {
@@ -126,18 +138,18 @@ public final class GroundWindow {
 		GroundCells cells = new GroundCells(level, centre);
 		GroundMesh before = shown;
 		GroundBuilder using = builder;
-		int day = level.getSkyDarken();
 		Vec3 eye = entity.getEyePosition();
+		GroundLight light = GroundLight.at(level, eye);
 		float yaw = entity.getYRot();
 		BlockStateModelSet models = Minecraft.getInstance().getModelManager().getBlockStateModelSet();
 		boolean mayTurn = System.nanoTime() - turnedAt > TURN_AFTER_NANOS;
 		working = true;
 		Util.backgroundExecutor().execute(() -> {
 			try {
-				boolean same = before != null && before.edge == edge && before.day == day && before.models == models;
+				boolean same = before != null && before.edge == edge && before.light.look == light.look && before.models == models;
 				boolean changed = cells.unpack(same ? before.cells : null);
 				if (!changed) return;
-				GroundMesh made = using.build(cells, edge, day, eye, yaw, before, models, mayTurn);
+				GroundMesh made = using.build(cells, edge, light, eye, yaw, before, models, mayTurn);
 				if (using == builder) finished.set(made);
 			} catch (RuntimeException | Error error) {
 				if (failedAt == 0) LOGGER.warn("The control center's window on the bot could not build its picture; it tries again every few seconds", error);

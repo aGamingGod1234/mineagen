@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.gui.ground;
 
+import com.mojang.blaze3d.vertex.QuadInstance;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -9,9 +10,12 @@ import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.model.geom.builders.UVPair;
+import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.FluidModel;
+import net.minecraft.client.renderer.block.FluidRenderer;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
+import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.texture.TextureAtlasSprite;
 import net.minecraft.client.resources.model.geometry.BakedQuad;
 import net.minecraft.core.BlockPos;
@@ -19,6 +23,8 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.util.ARGB;
+import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.RandomSource;
 import net.minecraft.world.level.EmptyBlockGetter;
 import net.minecraft.world.level.Level;
@@ -43,6 +49,11 @@ final class GroundBuilder {
 	private static final int SPAN = 24;
 	private static final int WIDE = 2 * SPAN + 1;
 	private static final int NO_COLUMN = Integer.MIN_VALUE;
+	/** How far above and below the feet the picture reaches, in block edges on the screen, its margin included. */
+	private static final float ABOVE = 6.3F;
+	private static final float BELOW = 3.6F;
+	/** Blocks nearer to the camera for one step along {@code a} or {@code b}. */
+	private static final float NEAR = .61237F;
 	/** A corner must be this much better before the window turns, or it would swing with every glance of the bot. */
 	private static final double TURN_MARGIN = 20;
 
@@ -58,26 +69,45 @@ final class GroundBuilder {
 	private GroundCells cells;
 	private GroundCamera camera;
 	private GroundMesh mesh;
-	private float day;
-	private boolean night;
+	private GroundLight light;
+	private GroundView view;
+	private BlockModelLighter lighter;
+	private FluidRenderer fluids;
+	private boolean cornerShade;
+	/** Brightness of rock the window cuts through; it follows the sky, or it would shine at night. */
+	private float cutLight;
 	private final int[] floors = new int[WIDE * WIDE];
 	private final int[] ceilings = new int[WIDE * WIDE];
 	private final byte[] kept = new byte[WIDE * WIDE * (TOP - BOTTOM + 3)];
-	private final float[] shades = new float[4];
-	private boolean warm;
+	private final RandomSource random = RandomSource.create(42L);
+	private final List<BlockStateModelPart> parts = new ArrayList<>();
+	private final QuadInstance shade = new QuadInstance();
+	private final float[] lit = new float[3];
+	private final float[] faceA = new float[4];
+	private final float[] faceB = new float[4];
+	private final float[] faceY = new float[4];
+	private final float[] faceU = new float[4];
+	private final float[] faceV = new float[4];
+	private final int[] faceColour = new int[4];
 
 	/** {@code before} is the last picture, null for the first. */
-	GroundMesh build(GroundCells cells, float edge, int dayStep, Vec3 eye, float yaw, GroundMesh before, BlockStateModelSet set, boolean mayTurn) {
+	GroundMesh build(GroundCells cells, float edge, GroundLight light, Vec3 eye, float yaw, GroundMesh before, BlockStateModelSet set, boolean mayTurn) {
 		GroundCamera current = before == null ? null : before.camera;
 		if (set != modelSet) {
 			modelSet = set;
 			models.clear();
 		}
-		day = cells.level.dimensionType().hasSkyLight() ? 1F - .58F * dayStep / 11F : 0F;
-		night = day > 0F && dayStep > 5;
+		this.light = light;
 		findWhatIsSeen(cells, before == null ? null : before.cells, eye);
 		camera = current == null || mayTurn ? choose(yaw, current) : current;
-		mesh = new GroundMesh(cells, camera, edge, dayStep, set);
+		mesh = new GroundMesh(cells, camera, edge, light, set);
+		Minecraft minecraft = Minecraft.getInstance();
+		view = new GroundView(this, cells);
+		lighter = new BlockModelLighter();
+		fluids = new FluidRenderer(minecraft.getModelManager().getFluidStateModelSet());
+		cornerShade = minecraft.options.ambientOcclusion().get();
+		light.read(LightCoordsUtil.FULL_SKY, lit);
+		cutLight = cells.indoors ? 1F : Math.max(.3F, Math.max(lit[0], Math.max(lit[1], lit[2])));
 		columns();
 		draw();
 		return mesh;
@@ -254,19 +284,15 @@ final class GroundBuilder {
 
 	// ---- Drawing ----
 
+	/** From the far corner to the near one, so that water and glass blend over what lies behind them. */
 	private void draw() {
-		for (int row = FIRST_ROW; row <= LAST_ROW; row++) for (int y = BOTTOM; y <= TOP; y++) for (int a = -SPAN; a <= SPAN; a++) {
-			int b = row - a;
-			if (b < -SPAN || b > SPAN || !inRegion(a, b) || !keep(a, b, y)) continue;
-			double height = Math.max(0, Math.abs(y) - 2);
-			double away = Math.sqrt(a * a + b * b + height * height);
-			float fade = (float) (1 - Math.clamp(cells.indoors ? (away - 10) / 12 : (away - 13) / 10, 0, 1));
-			fade = fade * fade * (3 - 2 * fade);
-			if (fade > .02F) cell(a, b, y, fade);
+		for (int row = FIRST_ROW; row <= LAST_ROW; row++) for (int y = BOTTOM; y <= TOP; y++) {
+			if (down(row, 2, y) < -ABOVE || down(row, 0, y + 1) > BELOW) continue;
+			for (int a = -SPAN; a <= SPAN; a++) {
+				int b = row - a;
+				if (b >= -SPAN && b <= SPAN && inRegion(a, b) && keep(a, b, y) && fade(a + .5F, b + .5F, y + .5F) > 0) cell(a, b, y);
+			}
 		}
-	}
-
-	private record Face(float[] a, float[] b, float[] y, long[] uv, int kind, int tint, float order) {
 	}
 
 	private static final int TOP_FACE = 0;
@@ -274,26 +300,35 @@ final class GroundBuilder {
 	private static final int B_FACE = 2;
 	private static final int LOOSE = 3;
 
-	private void cell(int a, int b, int y, float fade) {
+	private void cell(int a, int b, int y) {
 		int dx = camera.x(a, b), dz = camera.z(a, b);
 		boolean open = cells.open(dx, y, dz);
+		// Rock with rock on all three sides that face the window.
+		if (!open && solid(a + 1, b, y) && solid(a, b + 1, y) && solid(a, b, y + 1)) return;
 		BlockState real = cells.state(dx, y, dz);
 		BlockState state = open ? real : shown(real, dx, y, dz);
 		BlockPos pos = new BlockPos(cells.x + dx, cells.y + y, cells.z + dz);
 		// The game draws the End's portals in a way of their own and marks them invisible.
-		if (state.getRenderShape() != RenderShape.INVISIBLE || state.is(Blocks.END_PORTAL) || state.is(Blocks.END_GATEWAY)) {
-			Model model = models.computeIfAbsent(state, this::model);
-			List<Face> faces = new ArrayList<>(model.quads.length);
-			for (BakedQuad quad : model.quads) {
-				Face face = face(quad, model.box, state, pos);
-				if (face != null) faces.add(face);
-			}
-			// Parts of a many-part block overlap; a full cube's faces don't.
-			if (faces.size() > 3) faces.sort((left, right) -> Float.compare(left.order, right.order));
-			float glow = state.getLightEmission() > 7 ? .95F : 0F;
-			for (Face face : faces) paint(face, a, b, y, state, open, fade, glow);
+		if (state.getRenderShape() != RenderShape.INVISIBLE || state.is(Blocks.END_PORTAL) || state.is(Blocks.END_GATEWAY)) block(a, b, y, state, open, pos);
+		if (open && !real.getFluidState().isEmpty()) fluid(a, b, y, real, pos);
+	}
+
+	private void block(int a, int b, int y, BlockState state, boolean open, BlockPos pos) {
+		Model moving = state.getBlock() instanceof EntityBlock ? models.computeIfAbsent(state, this::model) : null;
+		if (moving != null && moving.box != WHOLE) {
+			for (BakedQuad quad : moving.quads) paint(quad, moving.box, Vec3.ZERO, false, a, b, y, state, open, pos);
+			return;
 		}
-		if (open && !real.getFluidState().isEmpty()) fluid(a, b, y, real, pos, fade);
+		parts.clear();
+		random.setSeed(state.getSeed(pos));
+		modelSet.get(state).collectParts(random, parts);
+		if (parts.isEmpty()) return;
+		Vec3 offset = state.getOffset(pos);
+		boolean corners = cornerShade && state.getLightEmission() == 0 && parts.getFirst().useAmbientOcclusion();
+		for (BlockStateModelPart part : parts) {
+			for (Direction side : Direction.values()) for (BakedQuad quad : part.getQuads(side)) paint(quad, WHOLE, offset, corners, a, b, y, state, open, pos);
+			for (BakedQuad quad : part.getQuads(null)) paint(quad, WHOLE, offset, corners, a, b, y, state, open, pos);
+		}
 	}
 
 	private Model model(BlockState state) {
@@ -334,30 +369,6 @@ final class GroundBuilder {
 		return quads.toArray(BakedQuad[]::new);
 	}
 
-	/** The quad in the camera's own directions, or null when it faces away. */
-	private Face face(BakedQuad quad, AABB box, BlockState state, BlockPos pos) {
-		float[] a = new float[4], b = new float[4], y = new float[4];
-		long[] uv = new long[4];
-		float order = 0;
-		for (int i = 0; i < 4; i++) {
-			var place = quad.position(i);
-			float px = within(place.x(), box.minX, box.maxX) - .5F, pz = within(place.z(), box.minZ, box.maxZ) - .5F;
-			a[i] = camera.a(px, pz) + .5F;
-			b[i] = camera.b(px, pz) + .5F;
-			y[i] = within(place.y(), box.minY, box.maxY);
-			uv[i] = quad.packedUV(i);
-			order += (a[i] + b[i]) * .612F + y[i] * .5F;
-		}
-		if (area(a, b, y) >= -.001F) return null;
-		int kind = flat(y) ? TOP_FACE : flat(a) ? A_FACE : flat(b) ? B_FACE : LOOSE;
-		int tint = 0xFFFFFF;
-		if (quad.materialInfo().isTinted()) {
-			BlockTintSource source = Minecraft.getInstance().getBlockColors().getTintSource(state, quad.materialInfo().tintIndex());
-			if (source != null) tint = source.colorInWorld(state, cells.level, pos);
-		}
-		return new Face(a, b, y, uv, kind, tint, order);
-	}
-
 	private static float within(float value, double low, double high) {
 		return (float) (low + value * (high - low));
 	}
@@ -376,95 +387,121 @@ final class GroundBuilder {
 
 	/** Negative when the corners run the way the game draws a front side. */
 	private static float area(float[] a, float[] b, float[] y) {
-		float x0 = across(a[0], b[0]), y0 = down(a[0], b[0], y[0]);
-		return (across(a[1], b[1]) - x0) * (down(a[2], b[2], y[2]) - y0) - (down(a[1], b[1], y[1]) - y0) * (across(a[2], b[2]) - x0);
+		float x0 = across(a[0], b[0]), y0 = down(a[0], b[0], y[0]), x2 = across(a[2], b[2]), y2 = down(a[2], b[2], y[2]);
+		float x1 = across(a[1], b[1]), y1 = down(a[1], b[1], y[1]), x3 = across(a[3], b[3]), y3 = down(a[3], b[3], y[3]);
+		return (x2 - x0) * (y3 - y1) - (y2 - y0) * (x3 - x1);
 	}
 
-	/** Whether the side between these two is hidden or, as in leaves and glass panes, not drawn; a low slab leaves one of a high slab bare. */
+	/** Whether the side between these two is not drawn, as between two panes; a low slab leaves one of a high slab bare, and leaves show through each other. */
 	static boolean joined(BlockState state, BlockState beside) {
-		return beside == state || beside.is(state.getBlock()) && (state.getBlock() instanceof LeavesBlock || state.getBlock() instanceof IronBarsBlock);
+		return !(state.getBlock() instanceof LeavesBlock) && (beside == state || beside.is(state.getBlock()) && state.getBlock() instanceof IronBarsBlock);
 	}
 
-	private void paint(Face face, int a, int b, int y, BlockState state, boolean open, float fade, float glow) {
-		int kind = face.kind;
-		if (kind == LOOSE) {
-			float light = Math.max(glow, light(a, b, y)) * fade;
-			emit(face, a, b, y, light, light, light, light, face.tint, 1F, 1F, 1.03F);
-			return;
+	/** One face of a block, if it looks at the window and nothing hides it, in the light the game would give it. */
+	private void paint(BakedQuad quad, AABB box, Vec3 offset, boolean corners, int a, int b, int y, BlockState state, boolean open, BlockPos pos) {
+		for (int i = 0; i < 4; i++) {
+			var place = quad.position(i);
+			float px = within(place.x(), box.minX, box.maxX) - .5F + (float) offset.x, pz = within(place.z(), box.minZ, box.maxZ) - .5F + (float) offset.z;
+			faceA[i] = camera.a(px, pz) + .5F;
+			faceB[i] = camera.b(px, pz) + .5F;
+			faceY[i] = within(place.y(), box.minY, box.maxY) + (float) offset.y;
+			faceU[i] = UVPair.unpackU(quad.packedUV(i));
+			faceV[i] = UVPair.unpackV(quad.packedUV(i));
 		}
-		float[] along = kind == TOP_FACE ? face.y : kind == A_FACE ? face.a : face.b;
-		boolean edge = along[0] > .99F;
-		int na = a + (edge && kind == A_FACE ? 1 : 0), nb = b + (edge && kind == B_FACE ? 1 : 0), ny = y + (edge && kind == TOP_FACE ? 1 : 0);
-		if (edge) {
+		if (area(faceA, faceB, faceY) >= -.001F) return;
+		int kind = flat(faceY) ? TOP_FACE : flat(faceA) ? A_FACE : flat(faceB) ? B_FACE : LOOSE;
+		int tint = -1;
+		if (quad.materialInfo().isTinted()) {
+			BlockTintSource source = Minecraft.getInstance().getBlockColors().getTintSource(state, quad.materialInfo().tintIndex());
+			if (source != null) tint = source.colorInWorld(state, view, pos);
+		}
+		if (kind != LOOSE && (kind == TOP_FACE ? faceY : kind == A_FACE ? faceA : faceB)[0] > .99F) {
+			int na = a + (kind == A_FACE ? 1 : 0), nb = b + (kind == B_FACE ? 1 : 0), ny = y + (kind == TOP_FACE ? 1 : 0);
 			if (solid(na, nb, ny)) return;
 			BlockState beside = open ? stateAt(na, nb, ny) : null;
 			if (beside != null && joined(state, beside) && keep(na, nb, ny)) return;
+			if (!openAt(na, nb, ny)) {
+				cut(kind, a, b, y, na, nb, ny, tint);
+				return;
+			}
 		}
-		if (edge && !openAt(na, nb, ny)) {
-			cut(face, a, b, y, na, nb, ny, fade);
-			return;
-		}
-		float base = kind == TOP_FACE ? 1F : kind == A_FACE ? .70F : .86F;
-		if (!open && ore(state)) base *= 1.35F;
-		float[] first = kind == A_FACE ? face.b : face.a, second = kind == TOP_FACE ? face.b : face.y;
-		float middle1 = (first[0] + first[2]) / 2, middle2 = (second[0] + second[2]) / 2;
-		warm = false;
-		for (int i = 0; i < 4; i++) {
-			int s1 = first[i] > middle1 ? 1 : -1, s2 = second[i] > middle2 ? 1 : -1;
-			int a1 = na + (kind == A_FACE ? 0 : s1), b1 = nb + (kind == A_FACE ? s1 : 0);
-			int b2 = nb + (kind == TOP_FACE ? s2 : 0), y2 = ny + (kind == TOP_FACE ? 0 : s2);
-			boolean one = openAt(a1, b1, ny), two = openAt(na, b2, y2);
-			float sum = light(na, nb, ny);
-			int count = 1;
-			if (one) { sum += light(a1, b1, ny); count++; }
-			if (two) { sum += light(na, b2, y2); count++; }
-			int a3 = a1, b3 = kind == TOP_FACE ? b2 : b1;
-			if ((one || two) && openAt(a3, b3, y2)) { sum += light(a3, b3, y2); count++; }
-			float corner = count == 4 ? 1F : count == 3 ? .80F : count == 2 ? .64F : .50F;
-			shades[i] = Math.max(glow, sum / count * corner * base) * fade;
-		}
-		light(na, nb, ny);
-		boolean cold = night && !cells.indoors;
-		emit(face, a, b, y, shades[0], shades[1], shades[2], shades[3], face.tint,
-				warm ? 1.06F : cold ? .80F : 1F, warm ? .99F : cold ? .88F : 1F, warm ? .86F : cold ? 1.2F : 1.03F);
+		if (corners) lighter.prepareQuadAmbientOcclusion(view, state, pos, quad, shade);
+		else lighter.prepareQuadFlat(view, state, pos, -1, quad, shade);
+		for (int i = 0; i < 4; i++) faceColour[i] = lit(shade.getColor(i), tint, shade.getLightCoordsWithEmission(i, quad.materialInfo().lightEmission()), a, b, y);
+		emit(quad.materialInfo().layer() == ChunkSectionLayer.TRANSLUCENT ? mesh.clear : mesh.solid, a, b, y);
+	}
+
+	/** What {@code shade} and {@code tint} look like in this light. */
+	private int lit(int shade, int tint, int packed, int a, int b, int y) {
+		light.read(packed, lit);
+		float least = cells.lift(Math.sqrt(a * a + b * b + (y - 1) * (y - 1)));
+		return GroundLight.pack(ARGB.red(shade) * ARGB.red(tint) / 65025F * Math.max(least, lit[0]),
+				ARGB.green(shade) * ARGB.green(tint) / 65025F * Math.max(least, lit[1]), ARGB.blue(shade) * ARGB.blue(tint) / 65025F * Math.max(least, lit[2]));
 	}
 
 	/** Rock the window cuts through: dark, a little lighter next to open space, with a pale rim along the cut. */
-	private void cut(Face face, int a, int b, int y, int na, int nb, int ny, float fade) {
+	private void cut(int kind, int a, int b, int y, int na, int nb, int ny, int tint) {
 		boolean near = false;
 		for (int i = -1; i <= 1 && !near; i++) for (int j = -1; j <= 1 && !near; j++) for (int k = -1; k <= 1 && !near; k++) near = openAt(na + i, nb + j, ny + k);
-		float shade = (near ? .60F : .36F) * fade;
-		emit(face, a, b, y, shade, shade, shade, shade, face.tint, 1F, .97F, 1.08F);
-		if (!near || face.kind != TOP_FACE) return;
-		if (openAt(a + 1, b, y)) rim(a + 1, b, a + 1, b + 1, y + 1, fade);
-		if (openAt(a, b + 1, y)) rim(a, b + 1, a + 1, b + 1, y + 1, fade);
-		if (openAt(a - 1, b, y)) rim(a, b, a, b + 1, y + 1, fade);
-		if (openAt(a, b - 1, y)) rim(a, b, a + 1, b, y + 1, fade);
+		float dark = (near ? .60F : .36F) * cutLight / 255F;
+		Arrays.fill(faceColour, GroundLight.pack(ARGB.red(tint) * dark, ARGB.green(tint) * dark * .97F, ARGB.blue(tint) * dark * 1.08F));
+		emit(mesh.solid, a, b, y);
+		if (!near || kind != TOP_FACE) return;
+		if (openAt(a + 1, b, y)) rim(a + 1, b, a + 1, b + 1, y + 1);
+		if (openAt(a, b + 1, y)) rim(a, b + 1, a + 1, b + 1, y + 1);
+		if (openAt(a - 1, b, y)) rim(a, b, a, b + 1, y + 1);
+		if (openAt(a, b - 1, y)) rim(a, b, a + 1, b, y + 1);
 	}
 
-	private void rim(float a0, float b0, float a1, float b1, float y, float fade) {
+	private void rim(float a0, float b0, float a1, float b1, float y) {
 		TextureAtlasSprite plain = modelSet.getParticleMaterial(Blocks.SNOW_BLOCK.defaultBlockState()).sprite();
 		float u = (plain.getU0() + plain.getU1()) / 2, v = (plain.getV0() + plain.getV1()) / 2;
+		if (across(a0, b0) > across(a1, b1)) {
+			float swap = a0; a0 = a1; a1 = swap;
+			swap = b0; b0 = b1; b1 = swap;
+		}
+		int colour = GroundLight.pack(.82F * cutLight, .77F * cutLight, .85F * cutLight);
 		float x0 = across(a0, b0) * mesh.edge, y0 = down(a0, b0, y) * mesh.edge, x1 = across(a1, b1) * mesh.edge, y1 = down(a1, b1, y) * mesh.edge;
-		if (x0 > x1) { float swap = x0; x0 = x1; x1 = swap; swap = y0; y0 = y1; y1 = swap; }
-		int colour = colour(fade, 0xD2C5DA, 1F, 1F, 1F);
-		mesh.vertex(x0, y0 - .75F, u, v, colour);
-		mesh.vertex(x0, y0 + .75F, u, v, colour);
-		mesh.vertex(x1, y1 + .75F, u, v, colour);
-		mesh.vertex(x1, y1 - .75F, u, v, colour);
+		// A little nearer than the edge it lies on.
+		float near0 = near(a0, b0, y) + .03F * mesh.edge, near1 = near(a1, b1, y) + .03F * mesh.edge, fade0 = fade(a0, b0, y), fade1 = fade(a1, b1, y);
+		mesh.solid.corner(x0, y0 - .75F, near0, u, v, faded(colour, fade0));
+		mesh.solid.corner(x0, y0 + .75F, near0, u, v, faded(colour, fade0));
+		mesh.solid.corner(x1, y1 + .75F, near1, u, v, faded(colour, fade1));
+		mesh.solid.corner(x1, y1 - .75F, near1, u, v, faded(colour, fade1));
 	}
 
-	private void fluid(int a, int b, int y, BlockState state, BlockPos pos, float fade) {
+	/** Water and lava as the game shapes them, and a plain side where the window cuts through them. */
+	private void fluid(int a, int b, int y, BlockState state, BlockPos pos) {
 		FluidState fluid = state.getFluidState();
+		GroundMesh.Part[] into = new GroundMesh.Part[1];
+		GroundWater faces = new GroundWater((x, height, z, u, v, colour, packed) -> {
+			for (int i = 0; i < 4; i++) {
+				float px = x[i] - (pos.getX() & 15) - .5F, pz = z[i] - (pos.getZ() & 15) - .5F;
+				faceA[i] = camera.a(px, pz) + .5F;
+				faceB[i] = camera.b(px, pz) + .5F;
+				faceY[i] = height[i] - (pos.getY() & 15);
+				faceU[i] = u[i];
+				faceV[i] = v[i];
+				faceColour[i] = lit(colour[i], -1, packed[i], a, b, y);
+			}
+			if (area(faceA, faceB, faceY) < -.001F) emit(into[0], a, b, y);
+		});
+		fluids.tesselate(view, pos, layer -> {
+			into[0] = layer == ChunkSectionLayer.TRANSLUCENT ? mesh.clear : mesh.solid;
+			return faces;
+		}, state, fluid);
+		faces.finish();
 		FluidModel model = Minecraft.getInstance().getModelManager().getFluidStateModelSet().get(fluid);
-		TextureAtlasSprite still = model.stillMaterial().sprite();
-		int tint = model.tintSource() == null ? 0xFFFFFF : model.tintSource().colorInWorld(state, cells.level, pos);
-		boolean lava = state.getLightEmission() > 7;
 		boolean under = sameFluid(a, b, y + 1, fluid);
+		if (under && !keep(a, b, y + 1)) wet(a, b, y, 1F, TOP_FACE, model, state, pos);
 		float height = under ? 1F : fluid.getOwnHeight();
-		if (!(under && keep(a, b, y + 1))) wet(a, b, y, height, TOP_FACE, still, tint, lava, fade);
-		if (!sameFluid(a + 1, b, y, fluid) && !solid(a + 1, b, y)) wet(a, b, y, height, A_FACE, still, tint, lava, fade);
-		if (!sameFluid(a, b + 1, y, fluid) && !solid(a, b + 1, y)) wet(a, b, y, height, B_FACE, still, tint, lava, fade);
+		if (cutBeside(a + 1, b, y, fluid)) wet(a, b, y, height, A_FACE, model, state, pos);
+		if (cutBeside(a, b + 1, y, fluid)) wet(a, b, y, height, B_FACE, model, state, pos);
+	}
+
+	/** Whether the window has cut away what lies there and so bared the side of the fluid beside it. */
+	private boolean cutBeside(int a, int b, int y, FluidState fluid) {
+		return !keep(a, b, y) && (!openAt(a, b, y) || sameFluid(a, b, y, fluid));
 	}
 
 	private boolean sameFluid(int a, int b, int y, FluidState fluid) {
@@ -472,44 +509,47 @@ final class GroundBuilder {
 		return state != null && state.getFluidState().getType().isSame(fluid.getType());
 	}
 
-	private void wet(int a, int b, int y, float height, int kind, TextureAtlasSprite sprite, int tint, boolean lava, float fade) {
-		float[] as = kind == TOP_FACE ? new float[]{0, 0, 1, 1} : kind == A_FACE ? new float[]{1, 1, 1, 1} : new float[]{0, 0, 1, 1};
-		float[] bs = kind == TOP_FACE ? new float[]{0, 1, 1, 0} : kind == A_FACE ? new float[]{1, 1, 0, 0} : new float[]{1, 1, 1, 1};
-		float[] ys = kind == TOP_FACE ? new float[]{height, height, height, height} : new float[]{height, 0, 0, height};
-		float shade = lava ? kind == TOP_FACE ? 1F : .85F : light(a, b, y) * (kind == TOP_FACE ? 1F : kind == A_FACE ? .70F : .86F);
-		int colour = colour(shade * fade, tint, 1F, 1F, 1F);
-		if (!lava) colour = colour & 0xFFFFFF | 0xD8000000;
+	private void wet(int a, int b, int y, float height, int kind, FluidModel model, BlockState state, BlockPos pos) {
+		TextureAtlasSprite sprite = model.stillMaterial().sprite();
+		int tint = model.tintSource() == null ? -1 : model.tintSource().colorInWorld(state, view, pos);
+		int white = ARGB.gray(kind == TOP_FACE ? 1F : kind == A_FACE ? .6F : .8F);
+		int colour = lit(white, tint, lighter.getLightCoords(state, view, pos), a, b, y);
 		for (int i = 0; i < 4; i++) {
-			float u = i < 2 ? 0F : 1F, v = kind == TOP_FACE ? bs[i] : 1 - ys[i];
-			mesh.vertex(across(a + as[i], b + bs[i]) * mesh.edge, down(a + as[i], b + bs[i], y + ys[i]) * mesh.edge, sprite.getU(u), sprite.getV(v), colour);
+			boolean second = i > 1, low = i == 1 || i == 2;
+			faceA[i] = kind == A_FACE || second ? 1F : 0F;
+			faceB[i] = kind == B_FACE || (kind == A_FACE ? !second : low) ? 1F : 0F;
+			faceY[i] = kind == TOP_FACE || !low ? height : 0F;
+			faceU[i] = sprite.getU(second ? 1F : 0F);
+			faceV[i] = sprite.getV(kind == TOP_FACE ? faceB[i] : 1F - faceY[i]);
+			faceColour[i] = colour;
 		}
+		emit(model.layer() == ChunkSectionLayer.TRANSLUCENT ? mesh.clear : mesh.solid, a, b, y);
 	}
 
-	/** Brightness of one cell; also notes whether a torch rather than the sky lights it. */
-	private float light(int a, int b, int y) {
-		int dx = camera.x(a, b), dz = camera.z(a, b);
-		int block = cells.block(dx, y, dz);
-		float sun = cells.sky(dx, y, dz) / 15F * day, lamp = block / 15F;
-		warm = lamp > sun && block > 0;
-		float light = Math.max((float) Math.pow(lamp, 1.1), sun);
-		if (!cells.indoors) return .52F + .50F * light;
-		// A soft lift round the bot, or a dark cave would be a black window.
-		light = Math.max(light, 1.25F - (float) Math.sqrt(a * a + b * b + (y - 1) * (y - 1)) / 13F);
-		return .80F + .72F * Math.max(0F, light);
+	/** Blocks towards the camera, in screen pixels. */
+	private float near(float a, float b, float y) {
+		return ((a + b) * NEAR + y * .5F) * mesh.edge;
 	}
 
-	private static int colour(float shade, int tint, float red, float green, float blue) {
-		int r = Math.clamp((int) ((tint >> 16 & 255) * shade * red), 0, 255);
-		int g = Math.clamp((int) ((tint >> 8 & 255) * shade * green), 0, 255);
-		int b = Math.clamp((int) ((tint & 255) * shade * blue), 0, 255);
-		return 0xFF000000 | r << 16 | g << 8 | b;
+	/** How much of a place is left: the ground ends softly, in the sky's haze outdoors and in the dark of a cave. */
+	private float fade(float a, float b, float y) {
+		float height = Math.max(0F, Math.abs(y) - 2F), away = (float) Math.sqrt((a - .5F) * (a - .5F) + (b - .5F) * (b - .5F) + height * height);
+		float lost = Math.clamp(cells.indoors ? (away - 14F) / 9F : (away - 18F) / 7F, 0F, 1F);
+		lost = lost * lost * (3F - 2F * lost);
+		return 1F - (mesh.dark() ? lost : Math.max(lost, light.haze(away)));
 	}
 
-	private void emit(Face face, int a, int b, int y, float s0, float s1, float s2, float s3, int tint, float red, float green, float blue) {
+	/** A colour of which only this part is left, multiplied by its own alpha. */
+	private static int faded(int colour, float left) {
+		int part = Math.round(left * 255F);
+		return part << 24 | ARGB.red(colour) * part / 255 << 16 | ARGB.green(colour) * part / 255 << 8 | ARGB.blue(colour) * part / 255;
+	}
+
+	private void emit(GroundMesh.Part part, int a, int b, int y) {
 		for (int i = 0; i < 4; i++) {
-			float shade = i == 0 ? s0 : i == 1 ? s1 : i == 2 ? s2 : s3;
-			mesh.vertex(across(a + face.a[i], b + face.b[i]) * mesh.edge, down(a + face.a[i], b + face.b[i], y + face.y[i]) * mesh.edge,
-					UVPair.unpackU(face.uv[i]), UVPair.unpackV(face.uv[i]), colour(shade, tint, red, green, blue));
+			float pa = a + faceA[i], pb = b + faceB[i], py = y + faceY[i], left = fade(pa, pb, py);
+			int colour = part == mesh.solid ? faded(faceColour[i], left) : faceColour[i] & 0xFFFFFF | Math.round(left * 255F) << 24;
+			part.corner(across(pa, pb) * mesh.edge, down(pa, pb, py) * mesh.edge, near(pa, pb, py), faceU[i], faceV[i], colour);
 		}
 	}
 }

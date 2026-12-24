@@ -174,8 +174,8 @@ public final class GroundSightVerification {
 		BlockState leaves = Blocks.OAK_LEAVES.defaultBlockState(), pane = Blocks.GLASS_PANE.defaultBlockState();
 		check(GroundBuilder.joined(slab, slab) && !GroundBuilder.joined(slab, high), "a low slab beside a high one keeps its side");
 		check(!GroundBuilder.joined(slab, Blocks.BIRCH_SLAB.defaultBlockState()), "so do slabs of two woods");
-		check(GroundBuilder.joined(leaves, leaves.setValue(BlockStateProperties.DISTANCE, 3)) && GroundBuilder.joined(pane, pane.setValue(BlockStateProperties.EAST, true)),
-				"leaves and panes stay without inner sides");
+		check(GroundBuilder.joined(pane, pane.setValue(BlockStateProperties.EAST, true)), "panes stay without inner sides");
+		check(!GroundBuilder.joined(leaves, leaves) && !GroundBuilder.joined(leaves, leaves.setValue(BlockStateProperties.DISTANCE, 3)), "leaves show through each other, as in the game");
 	}
 
 	private static void standIns() {
