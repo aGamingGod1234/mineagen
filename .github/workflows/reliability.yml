@@ -194,17 +194,18 @@ jobs:
           key: gradle-${{ runner.os }}-mc26.3-${{ steps.cache-key.outputs.hash263 }}
       - name: Verify package contents and Windows installers
         shell: powershell
-        # The runner's own temp folder is on the faster disk. On one machine, three times each: updater test 31-35 s there,
-        # 42-47 s in the user's temp folder; installer test 17-18 s, 22-35 s.
-        env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
         run: |
           $ProgressPreference = 'SilentlyContinue'
           $builtMod = ".\build\libs\mineagen-$env:MOD_VERSION.jar"
           $archive = ".\build\distributions\$env:DISTRIBUTION_NAME.zip"
-          # The slow normal-profile updater test runs beside everything else here: each works in its own temp folder. No
-          # Minecraft server may run until it ends, because both installers refuse to work beside one.
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            # The runner's own temp folder is on the faster disk. On one machine, three times each: updater test 31-35 s
+            # there, 42-47 s in the user's temp folder; installer test 17-18 s, 22-35 s. The name makes the path as long as
+            # the user's. Pushes to main keep the user's folder, which is on another drive than the checkout.
+            $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'AppData-Local-Temp-of-runner')).FullName
+          }
+          # The slow normal-profile updater test runs beside the checks that start no Java: it refuses to work beside any
+          # javaw.exe, even the installer's own "javaw -version".
           $start = [Diagnostics.ProcessStartInfo]::new()
           $start.FileName = (Get-Process -Id $PID).Path
           $start.Arguments = '-NoProfile -NonInteractive -File ./scripts/test-install-normal-profile-update.ps1 -ProjectRoot .'
@@ -224,8 +225,6 @@ jobs:
             # SHA-256 equality guarantees identical contents to $builtMod, already checked above.
             .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
             .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
-            .\scripts\test-install-distribution.ps1 -PackageRoot $unpacked -JavaPath (Join-Path $env:JAVA_HOME 'bin\javaw.exe')
-            .\scripts\prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula
           } finally {
             $updater.WaitForExit()
             $status = $updater.ExitCode
@@ -233,6 +232,8 @@ jobs:
             Write-Host "Normal-profile updater test exited with $status"
           }
           if ($status -ne 0) { throw "Normal-profile updater test failed with exit code $status." }
+          .\scripts\test-install-distribution.ps1 -PackageRoot $unpacked -JavaPath (Join-Path $env:JAVA_HOME 'bin\javaw.exe')
+          .\scripts\prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula
       - name: Boot exact staged Fabric mod set
         shell: powershell
         env:
