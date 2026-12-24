@@ -139,7 +139,7 @@ public final class GroundWindow {
 				if (!changed) return;
 				GroundMesh made = using.build(cells, edge, day, eye, yaw, before, models, mayTurn);
 				if (using == builder) finished.set(made);
-			} catch (RuntimeException | LinkageError error) {
+			} catch (RuntimeException | Error error) {
 				if (failedAt == 0) LOGGER.warn("The control center's window on the bot could not build its picture; it tries again every few seconds", error);
 				failedAt = System.nanoTime();
 			} finally {

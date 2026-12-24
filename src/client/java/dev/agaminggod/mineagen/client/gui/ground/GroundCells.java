@@ -12,6 +12,7 @@ import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.TrapDoorBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.BlockStateProperties;
+import net.minecraft.world.level.block.state.properties.Half;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.LevelChunkSection;
 import net.minecraft.world.level.chunk.PalettedContainer;
@@ -200,7 +201,7 @@ final class GroundCells {
 		return level == now.level && inside(hx, hy, hz) && seen[index(hx, hy, hz)];
 	}
 
-	/** A clear line between two points: through air, water and glass, not through rock, leaves, lava, a closed door or a slab's flat side. */
+	/** A clear line between two points: through air, water and glass, not through rock, leaves, lava, powder snow, a closed door or a slab's flat side. */
 	boolean inView(double x0, double y0, double z0, double x1, double y1, double z1) {
 		int cx = (int) Math.floor(x0), cy = (int) Math.floor(y0), cz = (int) Math.floor(z0);
 		int ex = (int) Math.floor(x1), ey = (int) Math.floor(y1), ez = (int) Math.floor(z1);
@@ -226,7 +227,7 @@ final class GroundCells {
 			}
 			if (!lets(cx, cy, cz)) return false;
 			BlockState to = states[index(cx, cy, cz)];
-			if (left > 1 && blocksView(to) || walled(from, way) || walled(to, way.getOpposite())) return false;
+			if (left > 1 && blocksView(to) || walled(from, way) || walled(to, way.getOpposite()) || shutAt(from, way)) return false;
 		}
 		return true;
 	}
@@ -241,8 +242,18 @@ final class GroundCells {
 	}
 
 	static boolean blocksView(BlockState state) {
-		if (state == null || state.is(Blocks.LAVA) || state.getBlock() instanceof LeavesBlock) return true;
+		return state == null || state.is(Blocks.LAVA) || state.is(Blocks.POWDER_SNOW) || state.getBlock() instanceof LeavesBlock || shut(state);
+	}
+
+	private static boolean shut(BlockState state) {
 		return (state.getBlock() instanceof DoorBlock || state.getBlock() instanceof TrapDoorBlock) && !state.getValue(BlockStateProperties.OPEN);
+	}
+
+	/** A closed door or hatch fills only one side of its block, so the bot's eyes can be in the same block, in front of it. */
+	private static boolean shutAt(BlockState state, Direction side) {
+		if (state == null || !shut(state)) return false;
+		return side == (state.getBlock() instanceof DoorBlock ? state.getValue(BlockStateProperties.HORIZONTAL_FACING).getOpposite()
+				: state.getValue(BlockStateProperties.HALF) == Half.TOP ? Direction.UP : Direction.DOWN);
 	}
 
 	/** A side that hides everything behind it although the block itself isn't full, such as the bottom of a path block. */

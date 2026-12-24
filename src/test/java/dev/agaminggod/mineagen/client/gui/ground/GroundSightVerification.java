@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.client.gui.ground;
 import java.util.HashMap;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -71,11 +72,28 @@ public final class GroundSightVerification {
 		dug.put(new BlockPos(0, 0, -4), door.setValue(BlockStateProperties.OPEN, true));
 		dug.put(new BlockPos(0, 1, -4), door.setValue(BlockStateProperties.OPEN, true));
 		check(shown(dug, 0, 1, -9).is(Blocks.IRON_ORE), "the ore shows through the open door");
-		for (Block block : new Block[] {Blocks.LAVA, Blocks.OAK_LEAVES}) {
+		for (Block block : new Block[] {Blocks.LAVA, Blocks.OAK_LEAVES, Blocks.POWDER_SNOW}) {
 			dug.put(new BlockPos(0, 0, -4), block.defaultBlockState());
 			dug.put(new BlockPos(0, 1, -4), block.defaultBlockState());
-			check(!shown(dug, 0, 1, -9).is(Blocks.IRON_ORE), "lava and leaves hide what lies behind them");
+			check(!shown(dug, 0, 1, -9).is(Blocks.IRON_ORE), block + " hides what lies behind it");
 		}
+		// The passage runs north; the bot stands in the doorway, the shut door on either side of its block.
+		for (Direction facing : new Direction[] {Direction.SOUTH, Direction.NORTH}) {
+			BlockState shut = door.setValue(BlockStateProperties.HORIZONTAL_FACING, facing);
+			dug.put(new BlockPos(0, 0, -4), shut);
+			dug.put(new BlockPos(0, 1, -4), shut);
+			boolean ahead = facing == Direction.SOUTH;
+			GroundCells inDoor = look(dug, 0, null, new Vec3(.5, 1.62, -3.5));
+			check(inDoor.open(0, 1, -8) != ahead && inDoor.open(0, 2, 2) == ahead, "a shut door hides one side from a bot in its doorway, door facing " + facing);
+		}
+		// A ladder shaft under a hatch.
+		Map<BlockPos, BlockState> shaft = new HashMap<>();
+		dig(shaft, 0, 0, 0, 0, 8, 0);
+		BlockState hatch = Blocks.IRON_TRAPDOOR.defaultBlockState().setValue(BlockStateProperties.HALF, net.minecraft.world.level.block.state.properties.Half.TOP);
+		shaft.put(new BlockPos(0, 1, 0), hatch);
+		check(!look(shaft, 0, null, EYE).open(0, 7, 0), "a closed hatch hides the shaft above a bot whose head is in its block");
+		shaft.put(new BlockPos(0, 1, 0), hatch.setValue(BlockStateProperties.OPEN, true));
+		check(look(shaft, 0, null, EYE).open(0, 7, 0), "an open one shows it");
 	}
 
 	/** Flat ground with a hill in the east whose cave opens on its far side. */
@@ -106,7 +124,7 @@ public final class GroundSightVerification {
 	private static void roofsAndFloors() {
 		BlockState slab = Blocks.OAK_SLAB.defaultBlockState(), hatch = Blocks.OAK_TRAPDOOR.defaultBlockState();
 		BlockState high = slab.setValue(BlockStateProperties.SLAB_TYPE, net.minecraft.world.level.block.state.properties.SlabType.TOP);
-		for (BlockState roof : new BlockState[] {slab, high, Blocks.OAK_STAIRS.defaultBlockState(), hatch, Blocks.LAVA.defaultBlockState()}) {
+		for (BlockState roof : new BlockState[] {slab, high, Blocks.OAK_STAIRS.defaultBlockState(), hatch, Blocks.LAVA.defaultBlockState(), Blocks.POWDER_SNOW.defaultBlockState()}) {
 			Map<BlockPos, BlockState> dug = new HashMap<>();
 			dig(dug, -26, 0, -26, 26, 10, 26);
 			// A house without windows, 8 blocks wide, and a shaft under one lid of the same stuff.
