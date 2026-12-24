@@ -185,6 +185,7 @@ public final class CreeperGuardVerification {
 		fixture.creeper.swelling = 21.0F / 28.0F;
 		ReflexActions.SprintAway run = new ReflexActions.SprintAway(8.0D);
 		run.blockBlast = true;
+		run.blast.behind = (player, yaw) -> false;
 		for (int tick = 0; tick < 5; tick++) {
 			ReflexActions.Step step = fixture.tick(run);
 			check(step.status() == RUNNING && step.detail().contains("shield raised"), "the shield comes up at once: " + step);
@@ -197,11 +198,22 @@ public final class CreeperGuardVerification {
 
 		Fixture bare = Fixture.create(2.5D);
 		bare.creeper.swelling = 21.0F / 28.0F;
-		check(new BlastShield().due(bare.player, bare.creeper) == null, "with no shield in hand the run goes on");
+		BlastShield level = new BlastShield();
+		level.behind = (player, yaw) -> false;
+		check(level.due(bare.player, bare.creeper) == null, "with no shield in hand the run goes on");
 		bare.player.getInventory().setItem(Inventory.SLOT_OFFHAND, new ItemStack(Items.SHIELD));
-		check(new BlastShield().due(bare.player, bare.creeper) != null, "with one it stops");
+		check(level.due(bare.player, bare.creeper) != null, "with one it stops");
+		bare.player.airborne = true;
+		check(level.due(bare.player, bare.creeper) == null, "in the middle of a hop it doesn't let the keys go");
+		bare.player.airborne = false;
+		float[] thrown = {Float.NaN};
+		level.behind = (player, yaw) -> { thrown[0] = yaw; return true; };
+		check(level.due(bare.player, bare.creeper) == null, "with a deadly drop or lava behind it runs on");
+		check(Math.abs(net.minecraft.util.Mth.wrapDegrees(thrown[0] - bare.yawToCreeper() - 180.0F)) < 1.0F,
+				"behind is straight away from the creeper: " + thrown[0]);
+		level.behind = (player, yaw) -> false;
 		bare.creeper.swellDir = -1;
-		check(new BlastShield().due(bare.player, bare.creeper) == null, "a fuse going out needs no shield");
+		check(level.due(bare.player, bare.creeper) == null, "a fuse going out needs no shield");
 	}
 
 	private static final class Fixture {
@@ -398,6 +410,7 @@ public final class CreeperGuardVerification {
 		private GuardLevel fixtureLevel;
 		private float charge = 1.0F;
 		private List<Entity> attacks;
+		private boolean airborne;
 
 		private GuardPlayer() {
 			super(null, null, null, null);
@@ -408,7 +421,7 @@ public final class CreeperGuardVerification {
 		@Override public boolean isUsingItem() { return false; }
 		@Override public boolean isSpectator() { return false; }
 		@Override public boolean isCreative() { return false; }
-		@Override public boolean onGround() { return true; }
+		@Override public boolean onGround() { return !airborne; }
 		@Override public boolean isInWater() { return false; }
 		@Override public boolean isUnderWater() { return false; }
 		@Override public boolean isInLava() { return false; }

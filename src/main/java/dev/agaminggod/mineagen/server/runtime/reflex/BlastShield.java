@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.reflex;
 
+import dev.agaminggod.mineagen.server.runtime.controller.SafeStep;
 import java.util.Locale;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
@@ -27,6 +28,13 @@ final class BlastShield {
 	/** A sprinting body gains about this much a tick; a push or a fall gains more, for one tick only. */
 	static final double MOST_GAIN = 0.29D;
 
+	/** A blocked blast does no harm but still throws the body away from the creeper, about this many blocks. */
+	private static final int THROWN_BLOCKS = 3;
+
+	/** Whether being thrown along a yaw ends in lava or a damaging fall. Tests set it. */
+	interface Behind { boolean unsafe(ServerPlayer player, float yaw); }
+	Behind behind = (player, yaw) -> SafeStep.edgeWithin(player, yaw, THROWN_BLOCKS);
+
 	private Creeper watched;
 	private double lastDistance = Double.NaN;
 
@@ -43,6 +51,10 @@ final class BlastShield {
 		if (!creeper.isAlive() || creeper.getSwellDir() <= 0) return null;
 		int left = ticksLeft(creeper.getSwelling(1.0F));
 		if (!due(left, distance, gain, creeper.isPowered()) || !shieldReady(player)) return null;
+		// Letting the keys go in the air would cut a hop over a gap short: the next tick on the ground decides.
+		if (!player.onGround() && !player.isInWater()) return null;
+		float away = (float) Math.toDegrees(Math.atan2(creeper.getX() - player.getX(), player.getZ() - creeper.getZ()));
+		if (behind.unsafe(player, away)) return null;
 		LOGGER.info("BLOCK_BLAST shield up at {} at health {}: the creeper is {} blocks away with {} ticks of fuse left",
 				player.blockPosition().toShortString(), String.format(Locale.ROOT, "%.1f", player.getHealth()),
 				String.format(Locale.ROOT, "%.1f", distance), left);

@@ -3182,7 +3182,7 @@ final class ReflexActions {
 		static boolean creeperGuard = dev.agaminggod.mineagen.server.Switches.get("creeper.guard");
 		/** Tests set it. */
 		boolean blockBlast = BlastShield.enabled();
-		private final BlastShield blast = new BlastShield();
+		final BlastShield blast = new BlastShield();
 		private String guardNote;
 		private Shield guardShield;
 
