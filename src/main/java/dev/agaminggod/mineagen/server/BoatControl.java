@@ -16,7 +16,7 @@ final class BoatControl {
 
 	static void handle(MinecraftServer server, ServerPlayer player, String action, boolean allowed) {
 		if (!allowed) {
-			say(player, "Boat settings belong to the player hosting this world on their own computer.");
+			refuse(player, "Only the player hosting this world can change this, and cheats have to be on.");
 			return;
 		}
 		Path root = ProviderApiKeyStore.runtimeRoot();
@@ -43,7 +43,8 @@ final class BoatControl {
 							: BoatAccount.BoatCli.login();
 					say(player, "Opening boat sign-in in your browser...");
 					signIn.whenComplete((ignored, failure) -> server.execute(() -> {
-						say(player, failure == null ? "Signed in to boat." : "Boat sign-in did not finish.");
+						if (failure == null) say(player, "Signed in to boat.");
+						else refuse(player, "You're not signed in to boat yet. Press Sign in with boat to try again.");
 						if (failure == null && BoatAccount.settings(root).runsOnBoat()) AgentServerRuntime.reloadProviderCredentials(server);
 					}));
 				}
@@ -61,15 +62,21 @@ final class BoatControl {
 						}
 						BoatAccount.signOut(root);
 					}).whenComplete((ignored, failure) -> server.execute(() -> {
-						say(player, failure == null ? "Signed out of boat." : "Boat sign-out did not finish.");
+						if (failure == null) say(player, "Signed out of boat.");
+						else refuse(player, "You're still signed in to boat. Try signing out again.");
 						AgentControlSync.requestSnapshot(player);
 					}));
 				}
 				case "sign_in:codex", "sign_in:claude" -> {
 					String provider = action.substring("sign_in:".length());
-					say(player, "Opening " + (provider.equals("codex") ? "Codex" : "Claude") + " sign-in...");
+					String tool = provider.equals("codex") ? "Codex" : "Claude";
+					String command = String.join(" ", loginCommand(provider));
+					say(player, "Your browser should open now to sign in to " + tool + ". If nothing opens, open a terminal, type " + command
+							+ ", then press Rescan under New agent.");
+					long started = System.nanoTime();
 					providerLogin(provider).whenComplete((ignored, failure) -> server.execute(() -> {
-						say(player, failure == null ? "Signed in. Scanning model CLIs..." : "Sign-in did not finish.");
+						if (failure == null) say(player, "Signed in to " + tool + ". It's ready to use in a moment.");
+						else refuse(player, notSignedIn(tool, command, TimeUnit.NANOSECONDS.toSeconds(System.nanoTime() - started)));
 						// On boat the machine holds the sign-in copied at start, so a new sign-in needs a coordinator restart.
 						if (failure == null && BoatAccount.settings(root).runsOnBoat()) AgentServerRuntime.reloadProviderCredentials(server);
 						else AgentServerRuntime.requestProviderRescan(server);
@@ -78,7 +85,7 @@ final class BoatControl {
 				default -> throw new IllegalArgumentException("Unknown boat action");
 			}
 		} catch (IOException | RuntimeException failure) {
-			say(player, "Could not change the boat settings; check the game folder's file access.");
+			refuse(player, "That couldn't be saved. Check that Minecraft can write to its own folder.");
 		}
 		AgentControlSync.requestSnapshot(player);
 	}
@@ -92,9 +99,19 @@ final class BoatControl {
 		catch (IOException failure) { throw new IllegalStateException("could not open the browser"); }
 	}
 
+	/** No one closes a browser page within a few seconds, so a sign-in that ends sooner never opened one. */
+	static String notSignedIn(String tool, String command, long seconds) {
+		return seconds < 4 ? tool + "'s sign-in didn't start. Open a terminal, type " + command + ", then press Rescan under New agent."
+				: "You're not signed in to " + tool + " yet. Press Sign in with " + tool + " to try again.";
+	}
+
+	private static List<String> loginCommand(String provider) {
+		return provider.equals("codex") ? List.of("codex", "login") : List.of("claude", "auth", "login");
+	}
+
 	/** Runs the provider's own sign-in command (it opens the browser), then the caller rescans. */
 	static CompletableFuture<Void> providerLogin(String provider) {
-		List<String> login = provider.equals("codex") ? List.of("codex", "login") : List.of("claude", "auth", "login");
+		List<String> login = loginCommand(provider);
 		boolean windows = System.getProperty("os.name", "").startsWith("Windows");
 		List<String> command = windows ? java.util.stream.Stream.concat(java.util.stream.Stream.of("cmd.exe", "/c"), login.stream()).toList() : login;
 		return CompletableFuture.runAsync(() -> {
@@ -110,7 +127,15 @@ final class BoatControl {
 	}
 
 	private static void say(ServerPlayer player, String message) {
+		answer(player, true, message);
+	}
+
+	private static void refuse(ServerPlayer player, String message) {
+		answer(player, false, message);
+	}
+
+	private static void answer(ServerPlayer player, boolean done, String message) {
 		player.sendSystemMessage(Component.literal(message));
-		AgentControlSync.storeResult(player.getUUID(), true, message);
+		AgentControlSync.storeResult(player.getUUID(), done, message);
 	}
 }

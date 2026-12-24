@@ -66,14 +66,21 @@ public final class AgentControlSync {
 								isLocalKeyHost(context.server(), context.player()),
 								ProviderApiKeyStore.runtimeRoot(), payload.provider(), payload.key());
 						AgentServerRuntime.reloadProviderCredentials(context.server());
-						context.player().sendSystemMessage(Component.literal("Provider API key updated. Scanning model CLIs..."));
-						storeResult(context.player().getUUID(), true, "Provider API key updated. Scanning model CLIs...");
+						// Nothing tries the key here, so this must not read as proof that it works.
+						String saved = payload.key().isEmpty() ? "API key removed."
+								: "API key saved. You'll know it works when your agent answers.";
+						context.player().sendSystemMessage(Component.literal(saved));
+						storeResult(context.player().getUUID(), true, saved);
 					} catch (ProviderApiKeyStore.LocalOnlyException refused) {
 						context.player().sendSystemMessage(Component.literal(ProviderApiKeyStore.LOCAL_ONLY_MESSAGE));
 						storeResult(context.player().getUUID(), false, ProviderApiKeyStore.LOCAL_ONLY_MESSAGE);
 					} catch (RuntimeException failure) {
 						// Never attach the exception or payload: neither diagnostics nor chat may echo credentials.
-						String rejected = "API key change rejected. Operator permission and a valid key are required; check server file access.";
+						String rejected = !GoalControl.mayControl(context.player().createCommandSourceStack())
+								? "The API key wasn't changed. Cheats have to be on in this world."
+								: failure instanceof IllegalArgumentException
+								? "That doesn't look like an API key. Copy it again and paste all of it."
+								: "The API key couldn't be saved. Check that Minecraft can write to its own folder.";
 						context.player().sendSystemMessage(Component.literal(rejected));
 						storeResult(context.player().getUUID(), false, rejected);
 					}
