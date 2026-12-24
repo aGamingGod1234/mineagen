@@ -125,7 +125,7 @@ public final class GroundWindow {
 			show(graphics, picture.at(x0, y0, x1, y1, new Matrix3x2f(graphics.pose())));
 		} else if (shown.real != null) {
 			try {
-				real(graphics, x0, y0, x1, y1, scale, edge, at, partial, life.life(entity, shown.cells, shown.real.blocks.things, shown.camera, partial));
+				real(graphics, x0, y0, x1, y1, scale, edge, at, partial, life.life(entity, shown.cells, shown.real.blocks.far, shown.real.blocks.things, shown.camera, partial));
 			} catch (RuntimeException | LinkageError error) {
 				RealGroundRenderer.fail(error);
 				return;
