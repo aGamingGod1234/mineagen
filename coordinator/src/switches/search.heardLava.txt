@@ -1,0 +1,9 @@
+side: server
+default: on
+status: default-on
+reads: off-if:false/trim/any-case
+property reads: off-if:false
+why: A dig_to that stops on seeing lava turns toward lava it has heard within 24 blocks, level with or below the feet: level, it tunnels; lower, it takes stairs down. It drops a heard source once it stands within 2 blocks of it or stops closing on it. In 6 of 12 fresh games of 6 Dec the pool the bot later used was heard first, 1.5 to 28 min before it was found, while the dig went another way. Heard-lava rooms (11 Dec, 10 runs each, five recorded spots): lava reached 0 of 50 off v 30 of 50 on (three spots 0/10 v 10/10), deaths 0 v 0, lava contact 0 v 0. Three spots again on 18 Dec, twice: 0 of 30 off v 30 of 30 and 0 of 30 v 29 of 30 on; one death on (lava flowed into the search tunnel while it stood for a zombie, and the lava reflex saw no dry footing to step to). Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. false is the A/B off arm.
+reader: ServerDigController.java heardLavaEnabled (per call)
+retire by: 2027-01-31
+retire test: On by default since 19 Dec. Keep it if a paired fresh-game check shows no rise in lava deaths and the heard-lava rooms stay at 1 death or fewer in 40; then drop this label.

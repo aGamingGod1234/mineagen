@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+property: none
+reads: off-if:off/trim/any-case
+why: Retreat, cover and defend finish their run (10 s at most) before any model command takes the body, as lava, air and creeper do. In 21 of 42 deaths of 8 fresh games on main 069e471 the next command ended one mid-run; off is the A/B off arm.
+reader: ReflexEngine.java holdRun (class load)

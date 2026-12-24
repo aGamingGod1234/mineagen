@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+reads: off-if:false/trim/any-case
+property reads: off-if:false
+why: A coordinator default reflex rests 60 s after the loop limits switch it off instead of staying off for the game; the End edge step-away was lost in 14 of 24 End games.
+reader: ReflexScheduler.java rearmTicks (per disable)

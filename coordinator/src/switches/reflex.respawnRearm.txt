@@ -1,0 +1,6 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off
+why: The book never saw a dead sample (not ready), so an AI switch-off of a default reflex outlived the death: 2 of 7 recorded drownings had the air reflex off in a later life. On by default: it restores the re-arm the book already does after a death.
+reader: coordinator/src/native-tool-runtime.mjs #considerReflexes (per sample)

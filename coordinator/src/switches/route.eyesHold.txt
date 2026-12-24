@@ -1,0 +1,8 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_EYES_HOLD
+reads: off-if:0|off
+why: With an eye in hand the route and the plan lead to the stronghold and its portal before any trip back to the Nether (8 eyes-to-dragon games: 4 went back with 9-11 eyes, 3 died there); 0 or off is the A/B off arm.
+reader: coordinator/src/skill-fits.mjs routeLine (per call)
+reader: coordinator/src/live-task-view.mjs openOrder (per call)

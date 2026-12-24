@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+why: A walk that has stalled (feet moved under a block in 10 s, nothing placed or mined) with bamboo stalks on its path breaks those stalks at their base one at a time, aiming at the stalk itself, then plans again, as a player cuts through a bamboo jungle; nothing else about the walk changes. A stalk stands off the middle of its block, and the tunnel step aimed at the block middle and never swung. Bamboo crossing room (10 Dec, 10 runs each): main stood still in 9 of 10, on crossed 10 of 10, deaths 0 v 0. Again on 22 Dec against that day's main: 10 of 10 stood still, 10 of 10 crossed, deaths 0 v 0.
+reader: ServerTravelController.java cutBambooEnabled (per call)
+retire by: 2027-01-10
+retire test: On by default since 22 Dec on the crossing room alone. Keep it if paired fresh games show no drop in progress or rise in deaths, then remove the switch.

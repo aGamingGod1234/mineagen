@@ -1,0 +1,8 @@
+side: server
+default: on
+status: default-on
+env: MINEAGEN_HOLD_BAIL_RETREAT
+property: none
+reads: off-if:off/trim/any-case
+why: A hold-ground fight (pursue:false) that bails out at low health backs away on open ground outside the End instead of standing still in reach until the next model turn (why-deaths report on 8 fresh games). off is the A/B off arm.
+reader: CombatBailout.java holdRetreat (class load)

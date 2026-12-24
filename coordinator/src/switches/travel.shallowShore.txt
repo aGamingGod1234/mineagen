@@ -1,0 +1,8 @@
+side: server
+default: on
+status: default-on
+reads: off-if:false/trim/any-case
+property reads: off-if:false
+why: In one-deep water the body stands and walks on the bed instead of holding jump and bobbing: the swim out stops over a shallow bank, and navigation jumps only at a step up or against the bank. In 8 fresh games 40 of 47 travel water timeouts (NO_ROUTE, about 39 min) ended bobbing over such a bank; false keeps the held jump.
+reader: ServerTravelController.java shallowShoreEnabled (per call)
+reader: ServerNavigationController.java jumpPending via shallowShoreEnabled (per call)
