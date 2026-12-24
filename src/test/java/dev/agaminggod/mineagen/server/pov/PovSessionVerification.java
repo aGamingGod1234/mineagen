@@ -105,6 +105,8 @@ public final class PovSessionVerification {
 		for (PovExitReason reason : PovExitReason.values()) {
 			check(!reason.message().matches(".*(?:[a-z]_|[A-Z]_|:[a-z]|session|scenario).*") && reason.message().endsWith("."), "plain exit reason: " + reason);
 		}
+		check(PovCommands.viewRangeWarning("Alex", true).isEmpty(), "a view that follows the agent carries no range warning");
+		check(PovCommands.viewRangeWarning("Alex", false).contains("stay near Alex"), "a view another mod keeps on the body says to stay near");
 		check(!PovCommands.startMessage(PovMode.SPECTATE, "Alex", false).contains("vanilla"), "the start message carries no vanilla disclaimer");
 	}
 
