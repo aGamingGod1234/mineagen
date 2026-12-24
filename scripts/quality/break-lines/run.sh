@@ -9,6 +9,11 @@ start=$(date +%s)
 if [[ $JAVA_MINUTES -gt 0 ]]; then
 	./gradlew -I $here/classpath.gradle printTestClasspath --no-daemon --console=plain -x sourcesJar -q || exit 1
 	cp=$(cat build/break-classpath.txt)
+	if [[ -n ${TRY_SUITES:-} ]]; then
+		mkdir -p build/break "$out/java" && javac -nowarn -cp "$cp" -d build/break $here/TrySuites.java || exit 1
+		timeout 300 java -Xmx2500m --enable-native-access=ALL-UNNAMED -cp "build/break:$cp" TrySuites "$out/java" $TRY_SUITES > "$out/java/try-log.txt" 2>&1
+		cat "$out/java/try.txt" | cut -c1-2000; tail -n 20 "$out/java/try-log.txt" | cut -c1-500; exit 0
+	fi
 	mkdir -p build/break && javac -nowarn -cp "$cp" -d build/break $here/Hits.java $here/BreakLines.java || exit 1
 	java_run() { java -Xmx2500m -XX:TieredStopAtLevel=1 --enable-native-access=ALL-UNNAMED -cp "build/break:$cp" BreakLines "$@"; }
 	java_run plan "$out/java" "$SEED" "$JAVA_PER_CLASS" "$JAVA_CLASSES" 2>&1 | tail -60 || exit 1
