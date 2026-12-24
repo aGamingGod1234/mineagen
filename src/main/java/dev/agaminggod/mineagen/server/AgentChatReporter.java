@@ -202,18 +202,24 @@ public final class AgentChatReporter {
 		if (defer(manager.server(), () -> acting(manager, record, request))) return;
 		// Speech can run alongside a body action and must not replace its status.
 		if (request.type() != dev.agaminggod.mineagen.protocol.ActionType.CHAT) {
-			feed(manager).acting(record.agentId().toString(), request.actionId(), AgentVoice.doing(request.type(), request.arguments(), targetBlock(manager, record, request.arguments())), System.currentTimeMillis());
+			feed(manager).acting(record.agentId().toString(), request.actionId(), AgentVoice.doing(request.type(), request.arguments(), targetBlock(manager, record, request)), System.currentTimeMillis());
 		}
 	}
 
-	/** The id of the block an action points at, for the action bar only; "" when it names none or nothing is there. */
-	private static String targetBlock(AgentManager manager, AgentRecord record, com.google.gson.JsonObject arguments) {
+	/** The id of the block a job works on, for the action bar only; "" when it names none, or its chunk isn't there: never wait for one here. */
+	private static String targetBlock(AgentManager manager, AgentRecord record, ServerActionRequest request) {
+		switch (request.type()) {
+			case MINE_VEIN, BREAK_BLOCK, INTERACT_BLOCK -> { }
+			default -> { return ""; }
+		}
+		var arguments = request.arguments();
 		try {
 			if (!arguments.has("x") || !arguments.has("y") || !arguments.has("z")) return "";
 			var position = net.minecraft.core.BlockPos.containing(arguments.get("x").getAsDouble(), arguments.get("y").getAsDouble(), arguments.get("z").getAsDouble());
-			return manager.findAgentPlayer(record.agentId()).map(net.minecraft.server.level.ServerPlayer::level)
-					.filter(level -> level.isLoaded(position)).map(level -> level.getBlockState(position)).filter(state -> !state.isAir())
-					.map(state -> net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString()).orElse("");
+			var player = manager.findAgentPlayer(record.agentId()).orElse(null);
+			var chunk = player == null ? null : player.level().getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+			var state = chunk == null ? null : chunk.getBlockState(position);
+			return state == null || state.isAir() ? "" : net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
 		} catch (RuntimeException notABlock) {
 			return "";
 		}

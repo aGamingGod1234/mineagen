@@ -236,8 +236,8 @@ final class AgentVoice {
 			case EQUIP_ITEM -> "Putting on gear";
 			case BLOCK_WITH_SHIELD -> "Blocking with a shield";
 			case USE_RANGED -> "Shooting";
-			case INTERACT_BLOCK -> named("Using", target, " a ", " a block");
-			case INTERACT_ENTITY -> "Using an item on a mob";
+			case INTERACT_BLOCK -> named("Using", USABLE.matcher(name(target)).matches() ? target : "", " a ", " a block");
+			case INTERACT_ENTITY -> "Using something nearby";
 			case DISMOUNT -> "Getting off";
 			case START_FALL_FLYING -> "Taking off";
 			case SET_FLIGHT -> "Flying";
@@ -252,9 +252,14 @@ final class AgentVoice {
 		};
 	}
 
+	/** Blocks a player would say they use. The bot also points this action at the ground and at water, to fill or empty a bucket. */
+	private static final Pattern USABLE = Pattern.compile("(?:.* )?(?:chest|barrel|furnace|smoker|table|anvil|shulker box|lever|button|door|trapdoor"
+			+ "|gate|bed|hopper|dispenser|dropper|crafter|loom|stonecutter|grindstone|beacon|brewing stand|lectern|composter|cauldron|bell"
+			+ "|respawn anchor|jukebox|campfire|cake)");
+
 	private static String mining(String id) {
 		String block = name(id);
-		if (block.matches(".+ (?:log|stem|wood|hyphae)")) return "Chopping " + block.substring(0, block.lastIndexOf(' ')).replaceFirst("^stripped ", "");
+		if (block.matches(".+ (?:log|wood|hyphae)|(?:stripped )?(?:crimson|warped) stem")) return "Chopping " + block.substring(0, block.lastIndexOf(' ')).replaceFirst("^stripped ", "");
 		return block.isEmpty() ? "Mining" : "Mining " + block;
 	}
 

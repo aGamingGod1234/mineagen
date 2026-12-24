@@ -88,6 +88,12 @@ public final class AgentVoiceVerification {
 		says("Building a nether portal", AgentVoice.doing(ActionType.BUILD, with("structure", "nether_portal"), ""));
 		says("Fighting an enderman", AgentVoice.doing(ActionType.FIGHT_UNTIL, with("mob", "minecraft:enderman"), ""));
 		says("Using a crafting table", AgentVoice.doing(ActionType.INTERACT_BLOCK, none, "minecraft:crafting_table"));
+		says("Using a spruce trapdoor", AgentVoice.doing(ActionType.INTERACT_BLOCK, none, "minecraft:spruce_trapdoor"));
+		for (String ground : new String[] {"minecraft:stone", "minecraft:lava", "minecraft:bedrock", ""}) {
+			says("Using a block", AgentVoice.doing(ActionType.INTERACT_BLOCK, none, ground)); // filling or emptying a bucket
+		}
+		says("Chopping crimson", AgentVoice.doing(ActionType.MINE_VEIN, none, "minecraft:crimson_stem"));
+		says("Mining pumpkin stem", AgentVoice.doing(ActionType.BREAK_BLOCK, none, "minecraft:pumpkin_stem"));
 		says("Placing a block", AgentVoice.doing(ActionType.PLACE_BLOCK, none, ""));
 		for (ActionType type : ActionType.values()) {
 			String words = AgentVoice.doing(type, none, "");
