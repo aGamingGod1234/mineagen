@@ -641,6 +641,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A travel_to or dig_to that stops for a mob near or a hit from one fights it and goes on with the same order (a dig walks back to where it stopped first), its own time still counting; at most four fights an order. It fights only with a sword or axe in the bag, 12 health, health for three hits from every mob near, and up to three mobs near that it can all beat on foot (zombies, skeletons, spiders, drowned, silverfish, slimes); it stays within 10 blocks of where it stopped and breaks off at 9 health. On a walk with room to run it lets a lone creeper come and steps out of the blast. A walk goes on past a walking mob more than 12 blocks off (20 when it holds a bow or trident) and stops for it only up close (176 of 435 recorded mob stops were for a mob that far). Witches, endermen and flyers still stop the order, and so does fightThrough:false. A mob it cannot get at is passed once, and fought if it comes within 3.5 blocks. In 24 full games on main (18 to 22 Dec) 308 walks and digs ended for a mob near.',
 		readers: ['ServerActionExecutor.java carriesOn (per travel_to and dig_to)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths and no more health lost for each finished order; then default on and drop the switch.' } }),
+	// BackOnTrail.java enabled(): per travel_to with retrace.
+	entry({ name: 'travel.backOnTrail', env: 'MINEAGEN_TRAVEL_BACK_ON_TRAIL', property: 'mineagen.travel.backOnTrail', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A walk back along its own footsteps that cannot walk to the next one digs stairs to its height, then builds or tunnels there, then takes another part of the trail (at most six such ways a walk, 90 s each); a leg that comes no nearer for 25 s ends. Before, the leg onto the trail could only walk, the order ended there, and a leg that paced took 60 s.',
+		readers: ['BackOnTrail.java enabled (per walk back)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same walks back with it on against off: more arrive, no more deaths, no more game-minutes per walk back; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
