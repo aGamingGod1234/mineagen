@@ -236,10 +236,6 @@ final class WaterCrossing {
 	private State step(ServerPlayer player, Step step) {
 		ServerLevel level = player.level();
 		if (++stepTicks > STEP_TICKS) return refuse(step.to());
-		if (moveTicks == 0 && player.isInWater() && !player.isUnderWater() && player.getAirSupply() < FULL_AIR) {
-			idle(player);
-			return State.RUNNING;
-		}
 		if (stepTicks % 5 == 0) look(player, 2);
 		boolean arrived = arrived(player, step);
 		if (!arrived && moveTicks == 0 && !near(player, step.from())) return again();
@@ -262,6 +258,7 @@ final class WaterCrossing {
 			lava = true;
 			return fail(player, "lava came into the cut at " + text(cell));
 		}
+		boolean breathes = moveTicks == 0 && !player.isUnderWater() && player.getAirSupply() < FULL_AIR;
 		if (step.move() != Move.SWIM && step.move() != Move.RISE) {
 			BlockPos leak = leak(player, step, arrived);
 			// A water plant has to go before a block fits in its place.
@@ -269,6 +266,11 @@ final class WaterCrossing {
 			if (!arrived && moveTicks == 0 && floods(player, step)) return State.RUNNING;
 		}
 		if (arrived) return next(player, step);
+		// Leaks and lava first, then the breath, then the next cell.
+		if (breathes) {
+			idle(player);
+			return State.RUNNING;
+		}
 		if (moveTicks == 0) {
 			for (BlockPos cell : step.cut()) {
 				if (!known(sight, cell)) return lookAt(player, cell, step);
@@ -322,6 +324,7 @@ final class WaterCrossing {
 		at++;
 		stepTicks = moveTicks = 0;
 		aimedAt = null;
+		edge = null;
 		boolean wetter = look(player, LOOK_REACH);
 		// More of the water it swims in changes nothing.
 		if (step.floor() == null) wetter = false;

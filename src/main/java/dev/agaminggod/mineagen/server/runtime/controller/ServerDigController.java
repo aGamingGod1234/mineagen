@@ -425,7 +425,7 @@ public final class ServerDigController implements ServerController {
 
 	/** dig.throughWater: past the water a walk met, then done; false when this dig doesn't take it on. {@code before}: the walk's last one. */
 	boolean crossesFor(ServerPlayer player, WaterPlan.Goal goal, ServerDigController before) {
-		if (crossing == null || waterExit == null || !waterExit.more() || !sealFluids) return false;
+		if (crossing == null || waterExit == null || !waterExit.more() || !sealFluids || timeLeft(dev.agaminggod.mineagen.server.runtime.GameClock.nowMs()) < CROSSING_MS) return false;
 		sharesWater(before);
 		walksOver = true;
 		return crossing.start(player, goal);
@@ -461,7 +461,7 @@ public final class ServerDigController implements ServerController {
 		if (crossing == null || waterExit == null || !waterExit.more() || noCrossing || walksOver || !sealFluids || heldEnd != null || active == Pattern.SHAFT || !"WATER_AHEAD".equals(code) || goalReached(player.blockPosition())) return null;
 		if (maxBlocks > 0 && blocksMined >= maxBlocks) return null;
 		// Out of time halfway it would be left in the water.
-		if (timeoutMs - (dev.agaminggod.mineagen.server.runtime.GameClock.nowMs() - startedAt) < CROSSING_MS) return null;
+		if (timeLeft(dev.agaminggod.mineagen.server.runtime.GameClock.nowMs()) < CROSSING_MS) return null;
 		boolean level = pattern == Pattern.TUNNEL;
 		crossingY = feet != null ? feet.getY() : tunnelY != null ? tunnelY : player.blockPosition().getY();
 		int from = left(player.blockPosition()), height = crossingY;
@@ -488,8 +488,15 @@ public final class ServerDigController implements ServerController {
 	private static final int STAIR_COST = 350, LEVEL_COST = 240;
 	private static final long CROSSING_MS = 10_000L;
 
+	private long timeLeft(long nowEpochMs) {
+		return timeoutMs - (nowEpochMs - startedAt);
+	}
+
 	private TickResult crossTick(ServerPlayer player, long nowEpochMs) {
-		WaterCrossing.State state = crossing.tick(player);
+		// Out of the water while there is still time for it.
+		boolean late = afloat(player) && waterExit.more() && timeLeft(nowEpochMs) < CROSSING_MS;
+		if (late) crossing.giveUp(player, "no time left for it");
+		WaterCrossing.State state = late ? WaterCrossing.State.FAILED : crossing.tick(player);
 		blocksMined += crossing.mined() - crossingMined;
 		crossingMined = crossing.mined();
 		if (state == WaterCrossing.State.RUNNING) return TickResult.running(progress(player));
@@ -947,6 +954,8 @@ public final class ServerDigController implements ServerController {
 		BlockPos dry = player.blockPosition();
 		if (crosses() && !waterExit.more()) crossing.giveUp(player, "short of breath too often");
 		if (crosses()) return TickResult.running(progress(player));
+		if (crossing != null && crossing.metLava()) return walksOver ? TickResult.failed("LAVA_AHEAD", "Lava beside the water: " + crossing.why(), progress(player))
+				: stop(player, "LAVA_AHEAD", "Going through water, " + crossing.why());
 		if (walksOver) return TickResult.failed("TUNNEL_FLOODED", "no way through the water from " + cell(crossing.began()) + ": " + crossing.why()
 				+ "; got out of it at " + cell(dry), progress(player));
 		// A tunnel has one height, and its goal does not look at it: from another height it would be another tunnel.
