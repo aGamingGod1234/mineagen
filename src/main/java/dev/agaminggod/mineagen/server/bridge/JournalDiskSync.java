@@ -42,6 +42,8 @@ final class JournalDiskSync {
 	private boolean owed;
 	private boolean closed;
 	private boolean failing;
+	/** After a refused force a later one can report success without the refused bytes: nothing more counts as confirmed in this file. */
+	private boolean doubtful;
 	private long writtenBytes;
 	private long forcedBytes;
 	private long begunAt = System.nanoTime() - SPACING_NANOS;
@@ -81,6 +83,7 @@ final class JournalDiskSync {
 			synchronized (this) {
 				writtenBytes = forcedBytes = length;
 				owed = false;
+				doubtful = false;
 			}
 		}
 	}
@@ -111,11 +114,12 @@ final class JournalDiskSync {
 				force.force(path);
 				failing = false;
 				synchronized (this) {
-					forcedBytes = Math.max(forcedBytes, written);
+					if (!doubtful) forcedBytes = Math.max(forcedBytes, written);
 				}
 			} catch (IOException | RuntimeException failure) {
 				if (!failing) LOGGER.warn("Could not force the action journal to the disk, trying again every second; a power cut may lose its newest actions: {}", failure.toString());
 				failing = true;
+				doubtful = true;
 				schedule();
 			}
 		}

@@ -723,11 +723,11 @@ final class DurableActionJournal implements AutoCloseable {
 				if (onlyZerosFrom(bytes, frameStart)) break;
 				offset += FRAME_HEADER_BYTES;
 				if (payloadLength <= 0 || payloadLength > MAX_FRAME_BYTES) {
-					offset = cutAt(path, bytes, frameStart, forcedBytes, "invalid event frame length");
+					offset = cutAt(path, bytes, frameStart, "invalid event frame length");
 					break;
 				}
 				if (bytes.length - offset < payloadLength) {
-					offset = frameStart;
+					offset = cutAt(path, bytes, frameStart, "event frame ends after the file");
 					break;
 				}
 				CRC32C checksum = new CRC32C();
@@ -737,7 +737,7 @@ final class DurableActionJournal implements AutoCloseable {
 						offset = frameStart;
 						break;
 					}
-					offset = cutAt(path, bytes, frameStart, forcedBytes, "event frame checksum mismatch");
+					offset = cutAt(path, bytes, frameStart, "event frame checksum mismatch");
 					break;
 				}
 				JsonObject event = eventObject(bytes, offset, payloadLength);
@@ -758,10 +758,9 @@ final class DurableActionJournal implements AutoCloseable {
 
 	/**
 	 * Damage where the disk never confirmed the bytes is what a power cut leaves: later pages may be there while an earlier
-	 * one is not. The record ends before it then. Damage in confirmed bytes is refused.
+	 * one is not. The record ends before it then. Damage that a later frame says was confirmed is refused.
 	 */
-	private static int cutAt(Path path, byte[] bytes, int damagedFrame, long forcedBytes, String damage) {
-		if (forcedBytes > damagedFrame) throw corrupt(damage);
+	private static int cutAt(Path path, byte[] bytes, int damagedFrame, String damage) {
 		for (int start = damagedFrame + 1; start < bytes.length - FRAME_HEADER_BYTES; start++) {
 			if (bytes[start + FRAME_HEADER_BYTES] != '{') continue;
 			ByteBuffer header = ByteBuffer.wrap(bytes, start, FRAME_HEADER_BYTES);

@@ -104,6 +104,18 @@ public final class JournalPowerCutVerification {
 			tick(hiccup, 0); // makes the file, forced as a whole
 			tick(hiccup, 1);
 			assertTrue(retried.await(10L, TimeUnit.SECONDS), "a refused force is tried again");
+			// The disk may have dropped the refused bytes for good, so no later order may call them confirmed.
+			hiccup.worldSaving();
+			tick(hiccup, 2);
+			tick(hiccup, 3);
+		}
+		byte[] dropped = Files.readAllBytes(path);
+		int second = 8 + 8 + java.nio.ByteBuffer.wrap(dropped, 8, 4).getInt();
+		Arrays.fill(dropped, second, second + 64, (byte) 0);
+		Path left = directory.resolve("hiccup-dropped.journal");
+		Files.write(left, dropped);
+		try (DurableActionJournal reopened = DurableActionJournal.open(left)) {
+			assertEquals(1, reopened.snapshot().size(), "bytes the disk once refused and then lost end the record there");
 		}
 
 		AtomicInteger refused = new AtomicInteger();
@@ -117,7 +129,7 @@ public final class JournalPowerCutVerification {
 		int before = refused.get();
 		closing.close();
 		assertTrue(refused.get() > before, "a close tries once more what the disk refused, and ends all the same");
-		return 3;
+		return 4;
 	}
 
 	/** Orders in every phase, cut after every byte of the last second, with the rest missing or left as zeros. */
@@ -226,7 +238,9 @@ public final class JournalPowerCutVerification {
 		Arrays.fill(zeroed, 8, 24, (byte) 0);
 		byte[] flipped = bytes.clone();
 		flipped[40] ^= 1;
-		for (byte[] damaged : List.of(zeroed, flipped)) {
+		byte[] length = bytes.clone();
+		length[9] ^= 1; // the first order now seems longer than the file
+		for (byte[] damaged : List.of(zeroed, flipped, length)) {
 			Files.write(path, damaged);
 			boolean refused = false;
 			try {
@@ -237,7 +251,7 @@ public final class JournalPowerCutVerification {
 			assertTrue(refused, "damage in what the disk had confirmed is no power cut");
 		}
 		assertFalse(Arrays.equals(zeroed, bytes), "the damage was real");
-		return 3;
+		return 4;
 	}
 
 	private static void mark(Path path, DurableActionJournal journal, List<Integer> ends, List<List<DurableActionJournal.Entry>> states) throws IOException {
