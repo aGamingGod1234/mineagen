@@ -1,0 +1,5 @@
+# #636 and #637 The AI side does about 30% less work with 8 bots
+
+- **Problem:** A bot remembers up to 1,024 blocks it has seen, and at every look during a get-item order it picks the few that matter for what it is after. To do that it took the name of every remembered block apart into words again, although those blocks share only a few hundred names. It also copied and checked its whole bag at every look, about three times a second, even when nothing in the bag had changed.
+- **Solution:** Each block name is taken apart once and kept. A bag is checked once and that answer is used until the bag changes. The bot picks the same blocks in the same order as before.
+- **Result:** Measured with 8 bots on one machine, three runs each way in turn within about an hour: the AI side used 30, 26 and 33% of a processor core before, and 19, 21 and 23% after, so about 30% less work. Most of the saving is the search through the memory: 3.6, 4.4 and 4.6 seconds of work in each minute before, 0.35, 0.47 and 0.54 after. The numbers were counted a second time from the raw timings. This is the AI side only, not the Minecraft server, and a single bot gains little.
