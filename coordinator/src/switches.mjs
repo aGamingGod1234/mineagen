@@ -743,6 +743,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A surface search whose highest footing in sight is 12 blocks up or more goes straight to its walks; that climb is tried once, later, when every heading is shut. Lower hills are climbed first, as before. In 36 recorded games 91 climbs of 12 and more arrived 6 times and found no way up 53 times (the rest were broken off or got stuck), and those searches saw their target within a minute no more often than ones that began with a walk (36 of 88 against 138 of 307); lower climbs did at least as well as a walk (85 of 146).',
 		readers: ['find-search.mjs skipClimb (per search)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Full games on against off on one build: surface searches see their target no later and no less often; then the climb is deleted.' } }),
+	// ServerTravelController.java boatEnabled(): per tick of a trip.
+	entry({ name: 'travel.boat', env: 'MINEAGEN_TRAVEL_BOAT', property: 'mineagen.travel.boat', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A trip with a boat in the bag puts it down at wide water where that saves time, rows, gets out at the best landing and takes the boat along; a trip ordered from a boat rows on. Before, no order could ride a boat: travel_to refused as soon as the body was seated. A job players ask for; in 29 recorded games it would have saved at most about 0.2 minutes a game.',
+		readers: ['ServerTravelController.java boatEnabled (per tick of a trip)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Sea crossings on places nobody picked, on against off on one build: more crossings finished, faster, no more deaths, boat still in the bag; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

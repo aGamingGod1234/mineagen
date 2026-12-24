@@ -2235,6 +2235,7 @@ public final class ServerActionExecutor {
 				.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
 				.keepsKnockbackMargin()
 				.mayTakeLonger()
+				.mayRow()
 				.descend((y, x, z, digTimeoutMs) -> digController(request, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
 						arguments, y, x, z, digTimeoutMs, player.blockPosition().getY())));
 	}

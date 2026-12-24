@@ -14,6 +14,7 @@ import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
 import dev.agaminggod.mineagen.server.runtime.input.InputLease;
 import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
 import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
+import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
@@ -271,6 +272,17 @@ public final class ServerTravelController implements ServerController {
 		return Boolean.TRUE.equals(dev.agaminggod.mineagen.server.Switches.get("travel.wayOn"));
 	}
 
+	/** travel.boat, off: a trip with a boat in the bag, or seated in one, rows over wide water ({@link BoatTrip}). */
+	private BoatTrip boat;
+	private boolean noBoat;
+	private int boatLaunches;
+	private static final int MAX_BOAT_LAUNCHES = 3;
+	private final List<String> boatNotes = new ArrayList<>();
+
+	static boolean boatEnabled() {
+		return Boolean.TRUE.equals(dev.agaminggod.mineagen.server.Switches.get("travel.boat"));
+	}
+
 	public ServerTravelController(double targetX, double targetY, double targetZ, double tolerance, long timeoutMs,
 			boolean build, String stopWhenSeen, Float minHealth, BiPredicate<ServerPlayer, BlockPos> mayModify, long startedAt) {
 		if (!Double.isFinite(targetX) || !Double.isFinite(targetZ) || Double.isInfinite(targetY)) throw new IllegalArgumentException("travel target must be finite");
@@ -296,6 +308,9 @@ public final class ServerTravelController implements ServerController {
 	boolean takesLonger() { return takesLonger; }
 
 	/** A remembered route leg needs its actual height, including a shaft's next standing level. */
+ /** A trip the player asked for, which may take a boat; walks inside other orders stay on foot. */
+	public ServerTravelController mayRow() { mayRow = boatEnabled(); return this; }
+	private boolean mayRow;
  ServerTravelController routeLeg() { this.routeLeg=true; return this; }
 
 	/** The staircase this trip last dug that did not get through; the next trip of the same order goes on from it. */
@@ -315,6 +330,11 @@ public final class ServerTravelController implements ServerController {
 		if (!(before instanceof ServerTravelController trip)) return;
 		extraLeftMs = Math.max(0L, trip.startedAt + trip.timeoutMs + trip.extraMs() - startedAt - timeoutMs);
 		digBefore = trip.stoppedDig != null ? trip.stoppedDig : trip.digBefore;
+		if (boatEnabled() && trip.boat != null) {
+			boat = trip.boat;
+			noBoat = trip.noBoat;
+			boatLaunches = trip.boatLaunches;
+		}
 		if (!wayOnEnabled()) return;
 		tripGround = trip.tripGround;
 		wayGone = trip.wayGone + (trip.way == null ? 0.0D : trip.way.gone());
@@ -458,7 +478,7 @@ public final class ServerTravelController implements ServerController {
 		ticks++;
 		if (!player.isAlive()) return fail(player, "AGENT_DEAD", "Agent player died");
 		if (!ServerNavigationController.remainsInDimension(dimension, player.level().dimension())) return fail(player, "ACTION_DIMENSION_CHANGED", "Agent player changed dimension during travel");
-		if (player.isPassenger() || player.isFallFlying()) return fail(player, "UNSUPPORTED_NAVIGATION_MODE", "Mounted travel and gliding require player control inputs");
+		if (player.isPassenger() && !(mayRow && BoatTrip.rows(player)) || player.isFallFlying()) return fail(player, "UNSUPPORTED_NAVIGATION_MODE", "Mounted travel and gliding require player control inputs");
 		Vec3 position = player.position();
 		travelled += Math.hypot(position.x - lastPosition.x, position.z - lastPosition.z);
 		lastPosition = position;
@@ -479,13 +499,15 @@ public final class ServerTravelController implements ServerController {
 		if (phase == Phase.FIGHT) return fightTick(player, nowEpochMs);
 		double left = left(position);
 		if (left < bestLeft - PROGRESS_STEP || bestLeft == Double.POSITIVE_INFINITY) { bestLeft = left; bestAt = nowEpochMs; }
-		if (portalLeg || arrived(player)) {
+		// At the boat the trip arrives when the boat says so: landed, and the boat back in the bag.
+		if (portalLeg || !(boat != null && boat.started()) && arrived(player)) {
 			TickResult entering = enterPortal(player, nowEpochMs);
 			if (entering != null) return entering;
 			if (!portalLeg) return finish(player, ServerController.State.SUCCEEDED, "ARRIVED", "Arrived within " + format(tolerance) + " blocks of the target");
 		}
 		TickResult stop = stopOrTimeout(player, nowEpochMs);
 		if (stop != null) return stop;
+		if (startsBoat(player)) return boatTick(player, nowEpochMs);
 		// The staircase's way out of water has its own limit: its time is not time without getting closer.
 		if (phase == Phase.DIG && gettingOut()) bestAt = Math.min(nowEpochMs, bestAt + 50L);
 		if (goesOnWay && (player.onGround() || player.isInWater())) {
@@ -668,6 +690,12 @@ public final class ServerTravelController implements ServerController {
 		return null;
 	}
 
+	/** A trip told to fight its way through rows on from a hit out of arm's length: out of the boat it would swim at a shooter on the bank. */
+	private boolean rowsOnFrom(ServerPlayer player, float health) {
+		return boat != null && fightThrough && health > minHealth && BoatTrip.rows(player) && player.getLastDamageSource() != null
+				&& player.getLastDamageSource().getEntity() instanceof Mob attacker && attacker.distanceTo(player) > HOSTILE_CLOSE;
+	}
+
 	private TickResult stopCheck(ServerPlayer player, long nowEpochMs) {
 		float health = player.getHealth();
 		// Short of breath, the staircase is already on its way out: stopping the trip would leave the body under water.
@@ -679,7 +707,7 @@ public final class ServerTravelController implements ServerController {
 		// reflex.airFirst: the defence left the swim running, so the hit is taken as a firing of it would take it. Low health still stops the walk.
 		if (health < lastHealth - 1.0E-3F && health > minHealth && player.getLastDamageSource() != null && player.getLastDamageSource().getEntity() instanceof Mob
 				&& dev.agaminggod.mineagen.server.runtime.reflex.AirFirst.swimsOn(player)) lastHealth = health;
-		if (health < lastHealth - 1.0E-3F) {
+		if (health < lastHealth - 1.0E-3F && !rowsOnFrom(player, health)) {
 			var source = player.getLastDamageSource();
 			String cause = source == null ? "unknown" : source.getMsgId()
 					+ (source.getEntity() == null ? "" : " from " + BuiltInRegistries.ENTITY_TYPE.getKey(source.getEntity().getType()));
@@ -707,6 +735,8 @@ public final class ServerTravelController implements ServerController {
 				boolean targeting = mob.getTarget() == player;
 				boolean known = knownHostiles.contains(mob.getUUID());
 				Double previous = hostileDistances.put(mob.getUUID(), distance);
+				// A boat outruns whatever has to come close; what shoots still stops the trip.
+				if (boat != null && boat.rowing() && BoatTrip.rows(player) && TravelStops.outrunByBoat(mob)) { passedHostiles.add(mob.getUUID()); continue; }
 				// One already in view when the trip began stops it only up close (or by a hit).
 				if (known && distance > HOSTILE_CLOSE) continue;
 				// One that cannot get to the body (a zombie under the ledge) is passed.
@@ -720,6 +750,8 @@ public final class ServerTravelController implements ServerController {
 				// With body.passMob, one that would stop it but has no way here. Asked last: it costs a path search.
 				if (!fightThrough && TravelStops.passes(player, mob, true, false)) { passedHostiles.add(mob.getUUID()); continue; }
 				if (fightThrough || fightsBeatable && beatableNow(player, mob, seen) || fightsEndermanNow(player, mob)) {
+					// Fought on land: in the seat the keys of a fight are the paddles.
+					if (boat != null && BoatTrip.rows(player)) continue;
 					// Fought once it closes in or hits. One only beatable is judged again each sample, so a pack still stops the trip.
 					if (distance > HOSTILE_CLOSE) { if (fightThrough) knownHostiles.add(mob.getUUID()); continue; }
 					return engage(player, mob, String.format(Locale.ROOT, "%.1f blocks away%s", distance, targeting ? ", targeting you" : ""), nowEpochMs);
@@ -1212,6 +1244,78 @@ public final class ServerTravelController implements ServerController {
 			return startDig(player, nowEpochMs);
 		if (buildRefusal != null) return fail(player, buildRefusalCode, "No seen way on toward the target, and building cannot continue: " + buildRefusal + lastFailureText());
 		return startBuild(player, world, nowEpochMs);
+	}
+
+	private BoatTrip newBoat() {
+		return new BoatTrip(targetX, targetZ, tolerance, mayModify);
+	}
+
+	/** Whether the boat has the body from here on: it is seated, or a boat put down here saves time. The trip walks on while it looks. */
+	private boolean startsBoat(ServerPlayer player) {
+		if (boat != null && boat.started()) return true;
+		if (!mayRow || portalLeg || inSafetyRecovery() || phase != Phase.PLAN && phase != Phase.LOOK && phase != Phase.LEG && phase != Phase.SWIM && phase != Phase.WAY) return false;
+		if (!BoatTrip.rows(player) && (noBoat || boatLaunches >= MAX_BOAT_LAUNCHES)) return false;
+		if (boat == null) boat = newBoat();
+		if (!boat.scouts(player)) return false;
+		if (!BoatTrip.rows(player)) boatLaunches++;
+		if (leg != null) leg.cancel(player);
+		leg = null;
+		if (way != null) {
+			wayGone += way.gone();
+			dropWay(player);
+		}
+		checkpointSearch = null;
+		wading = false;
+		crossFromLeft = Double.NaN;
+		releaseInput(player);
+		bestAt = dev.agaminggod.mineagen.server.runtime.GameClock.nowMs();
+		return true;
+	}
+
+	private TickResult boatTick(ServerPlayer player, long nowEpochMs) {
+		BoatTrip.Body body = new BoatTrip.Body() {
+			@Override public void look(float yaw, float pitch) {
+				apply(player, new AgentInputStates.MotorTarget(yaw, pitch, false, player.isInWater(), false), false, false, false, nowEpochMs);
+			}
+			@Override public void row(float yaw, float pitch, boolean forward, int turn) { paddle(player, yaw, pitch, forward, turn, nowEpochMs); }
+			@Override public boolean hold(int slot) {
+				digSlot.switching(player.getInventory());
+				return select(player, slot, nowEpochMs) >= 0;
+			}
+			@Override public void stop() { releaseInput(player); }
+			@Override public boolean levelWithTarget() { return !Double.isFinite(targetY) || Math.abs(player.getY() - targetY) <= heightTolerance(); }
+		};
+		boolean stalled = nowEpochMs - bestAt >= STALL_MS;
+		if (stalled) bestAt = nowEpochMs;
+		BoatTrip.Result result = stalled ? boat.quit(player, body) : boat.tick(player, body, nowEpochMs);
+		if (result == BoatTrip.Result.RUNNING) return TickResult.running(progress(player));
+		if (result == BoatTrip.Result.ARRIVED)
+			return finish(player, ServerController.State.SUCCEEDED, "ARRIVED", "Arrived within " + format(tolerance) + " blocks of the target");
+		if (!boat.why().isEmpty()) boatNotes.add(boat.why());
+		if (DEBUG) LOGGER.info("TRAVEL_BOAT {} at={} left={} {}", result, cell(feet(player)), format(left(player.position())), boat.why());
+		noBoat = boat.quits() || result != BoatTrip.Result.DONE;
+		boat.ends(player);
+		releaseInput(player);
+		phase = Phase.PLAN;
+		failedLegs = 0;
+		looks = 0;
+		refused.clear();
+		buildRefusal = null;
+		stallWatch.reset();
+		bestAt = nowEpochMs;
+		return TickResult.running(progress(player));
+	}
+
+	/** Turns the head as {@link #apply} does and presses the paddles: they steer the boat, not the view. */
+	private void paddle(ServerPlayer player, float yaw, float pitch, boolean forward, int turn, long nowEpochMs) {
+		if (lease == null) {
+			input = AgentInputRuntime.controller(player);
+			lease = input.acquire(AgentInputRuntime.requireAgentId(player), InputOwner.NAVIGATION, 100);
+		}
+		motor = AgentInputStates.stepMotor(AgentInputStates.MotorState.initial(player.getYRot(), player.getXRot()),
+				new AgentInputStates.MotorTarget(yaw, pitch, false, false, false), nowEpochMs).state();
+		input.apply(lease, new AgentInputState(forward ? 1.0F : 0.0F, -turn, false, false, false, false, false, motor.yaw(), motor.pitch(),
+				digSlot.inputSlot(player.getInventory()), InteractionHand.MAIN_HAND));
 	}
 
 	/** Turns the trip to {@link WayOn}. Every way it takes ends closer than the trip has been, inside one budget of blocks; after it found none it is not asked again. */
@@ -2547,6 +2651,7 @@ public final class ServerTravelController implements ServerController {
 
 	@Override
 	public void cancel(ServerPlayer player) {
+		if (boat != null) boat.cancel(player);
 		if (way != null) way.cancel(player);
 		if (leg != null) leg.cancel(player);
 		leg = null;
@@ -2570,6 +2675,10 @@ public final class ServerTravelController implements ServerController {
 		stallWatch.reset();
 		lastHealth = player.getHealth();
 		bestAt = dev.agaminggod.mineagen.server.runtime.GameClock.nowMs();
+		if (boat != null) {
+			boat.cancel(player);
+			releaseInput(player);
+		}
 		if (phase == Phase.LEG || phase == Phase.BUILD || phase == Phase.LOOK || phase == Phase.WAY) {
 			if (way != null) way.cancel(player);
 			if (leg != null) leg.cancel(player);
@@ -2589,6 +2698,10 @@ public final class ServerTravelController implements ServerController {
 		leg = null;
 		move = null;
 		releaseInput(player);
+		if (boat != null) {
+			boat.cancel(player);
+			if (BoatTrip.rows(player)) player.stopRiding();
+		}
 		long remaining = timeoutMs + (inOvertime ? extraMs() : 0L) - (nowEpochMs - startedAt);
 		fight = new ServerFightController(mob, null, minHealth,
 				CombatPlanning.followThrough(null, CombatPlanning.TargetPolicy.NAMED), CombatPlanning.TargetPolicy.NAMED,
@@ -2652,10 +2765,13 @@ public final class ServerTravelController implements ServerController {
 		return String.format(Locale.ROOT, "; at %.1f,%.1f,%.1f; %.0f blocks left to the target (yaw %.0f)%s; covered %.0f blocks toward it in %.0f s (%.0f blocks/min, %.0f walked); %d legs, bridged %d, pillared %d, tunnelled %d; %d plain blocks carried",
 				at.x, at.y, at.z, left(at), bearing, Double.isFinite(targetY) ? String.format(Locale.ROOT, ", %.0f above", targetY - at.y) : "",
 				gained, seconds, gained / seconds * 60.0D, travelled, legs, bridged, pillared, tunnelled, TravelBuilder.blocksOnHotbar(player) + TravelBuilder.blocksOffHotbar(player))
+				+ (boat == null || boat.report(player).isEmpty() ? "" : "; " + boat.report(player))
 				+ (fightLog.isEmpty() ? "" : "; fought through " + String.join(", ", fightLog))
 				+ (reflexResumes == 0 ? "" : "; replanned after " + reflexResumes + " reflex firing(s)")
 				+ (passedHostiles.isEmpty() ? "" : "; passed " + passedHostiles.size() + " hostile(s) not coming for you")
 				+ (shrugNotes.isEmpty() ? "" : "; shrugged off " + String.join(", ", shrugNotes) + " damage")
+				+ (boat != null && player.getVehicle() instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ? "; seated in a boat: travel_to rows on from here, dismount gets out" : "")
+				+ (boatNotes.isEmpty() ? "" : "; boat: " + String.join(", ", boatNotes))
 				+ (dugDown == 0 ? "" : "; dug " + dugDown + " dig_to staircase(s) toward the target's level")
 				+ (stairsRefused == null ? "" : "; a staircase up met rock it could not mine (" + stairsRefused + "), so it built up instead")
 				+ underTarget(at);

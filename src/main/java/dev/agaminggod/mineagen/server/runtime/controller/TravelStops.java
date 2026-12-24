@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.Set;
+import net.minecraft.world.entity.Mob;
 
 /**
  * Which hostiles and which damage end a travel_to trip and hand it back to the model. Like a player, the trip passes a mob
@@ -177,6 +178,12 @@ public final class TravelStops {
 		if (known || !targeting) return false;
 		if (RANGED.contains(typeId)) return true;
 		return previous != null && previous - distance >= CLOSING_STEP;
+	}
+
+	/** A mob that has to come close to hurt; a rowed boat (8 blocks a second) leaves it behind. */
+	static boolean outrunByBoat(Mob mob) {
+		String type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
+		return !RANGED.contains(type) && !type.endsWith("guardian") && !dev.agaminggod.mineagen.server.perception.ThreatPerception.isRanged(mob);
 	}
 
 	/** Terrain damage with no attacker, at most {@link #MINOR_HIT} and {@link #MINOR_TOTAL} per trip, above minHealth. */
