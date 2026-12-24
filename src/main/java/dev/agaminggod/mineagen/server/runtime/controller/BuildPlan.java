@@ -30,7 +30,7 @@ public final class BuildPlan {
 	static final int MAX_BLOCKS = 4_096;
 
 	/**
-	 * One kind of block of the plan. {@code late}: 0 stands by itself, 1 hangs on or stands on the rest, 2 is a door.
+	 * One kind of block of the plan. {@code late}: 0 stands by itself, 1 hangs on or stands on the rest, 2 is a torch or the like, which hides what is behind it, 3 is a door.
 	 * {@code look}: the way the body must look to turn it as drawn, null when any will do.
 	 */
 	record Kind(String item, String block, DesiredBlockState desired, int late, Direction partner, Direction look) {
@@ -155,7 +155,8 @@ public final class BuildPlan {
 		}
 		Direction partner = block instanceof DoorBlock ? Direction.UP
 				: block instanceof BedBlock ? Direction.byName(desired.properties().getOrDefault("facing", "north")) : null;
-		int late = block instanceof DoorBlock ? 2 : partner != null || leans(block) ? 1 : 0;
+		boolean thin = block.defaultBlockState().getCollisionShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
+		int late = block instanceof DoorBlock ? 3 : thin ? 2 : partner != null || leans(block) ? 1 : 0;
 		return new Kind(itemId.contains(":") ? itemId : "minecraft:" + itemId, blockId, desired, late, partner, look(block, desired));
 	}
 

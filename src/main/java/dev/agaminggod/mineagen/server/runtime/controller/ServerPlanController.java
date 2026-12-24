@@ -95,6 +95,8 @@ public final class ServerPlanController implements ServerController {
 		boolean cover;
 		/** A block of its own set beside a drawn one that has nothing to be clicked on, and taken away after. */
 		boolean prop;
+		/** The trunk of a tree in the way. */
+		boolean tree;
 		int tries;
 		String why = "";
 		Work(BlockPos at, BuildPlan.Kind kind) { this.at = at; this.kind = kind; }
@@ -530,6 +532,24 @@ public final class ServerPlanController implements ServerController {
 			trim.trim = true;
 			left.add(trim);
 		}
+		// A tree that stands in the building is felled, drawn there or not; trunks with no leaves near are somebody's.
+		Set<BlockPos> trunks = new HashSet<>(), crown = new HashSet<>();
+		for (BlockPos at : BlockPos.betweenClosed(origin.offset(plan.low.getX(), 1, plan.low.getZ()), origin.offset(plan.high))) {
+			BlockState state = known(player, at);
+			if (state == null) continue;
+			if (state.is(BlockTags.LEAVES)) crown.add(at.immutable());
+			else if (state.is(BlockTags.LOGS)) trunks.add(at.immutable());
+		}
+		for (BlockPos at : trunks) if (!cells.contains(at) && crown.stream().anyMatch(leaf -> Math.abs(leaf.getX() - at.getX()) <= 2 && Math.abs(leaf.getZ() - at.getZ()) <= 2)) {
+			Work trunk = new Work(at, null);
+			trunk.trim = trunk.tree = true;
+			left.add(trunk);
+		}
+		for (BlockPos at : crown) if (!cells.contains(at) && at.getY() > origin.getY() + 3) {
+			Work leaf = new Work(at, null);
+			leaf.trim = true;
+			left.add(leaf);
+		}
 		// A door that opens onto earth is no door: the two cells before and behind it are dug free.
 		for (BuildPlan.Cell cell : plan.cells) {
 			if (cell.kind() == null || cell.kind().partner() != Direction.UP || cell.kind().look() == null) continue;
@@ -587,7 +607,7 @@ public final class ServerPlanController implements ServerController {
 		if (!player.onGround()) return running();
 		if (!props.isEmpty()) releaseProps();
 		// Doors close the way in: what found no spot before is tried again first.
-		boolean onlyDoors = left.stream().allMatch(work -> work.kind != null && work.kind.late() == 2);
+		boolean onlyDoors = left.stream().allMatch(work -> work.kind != null && work.kind.late() == 3);
 		if (left.isEmpty() || onlyDoors && !failed.isEmpty() && retriedAt != placed + opened) {
 			if (pillarFoot != null) { phase = Phase.DESCEND; return running(); }
 			if (!failed.isEmpty() && retriedAt != placed + opened) {
@@ -847,7 +867,7 @@ public final class ServerPlanController implements ServerController {
 			return drop(work);
 		}
 		// Not seen before, and somebody's after all.
-		if (work.trim && !work.own && !natural(state) && !state.is(BlockTags.LEAVES) && !state.canBeReplaced()) return drop(work);
+		if (work.trim && !work.own && !work.tree && !natural(state) && !state.is(BlockTags.LEAVES) && !state.canBeReplaced()) return drop(work);
 		if (work.kind == null || !state.canBeReplaced()) {
 			String kept = TravelBuilder.unmineable(state);
 			if (kept != null) { work.why = "not taken away: " + kept; return drop(work); }
