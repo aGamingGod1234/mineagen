@@ -116,7 +116,7 @@ const alive = async () => {
 };
 const spot = async what => /\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/.exec(String(await s.command(what).catch(() => '')))?.slice(1).map(Number) ?? null;
 // Eye heights of the mobs an escape is staged with, and of the body.
-const EYES = { magma_cube: 0.65, big_magma_cube: 1.3, blaze: 1.53, ghast: 2.6, zombie: 1.74, skeleton: 1.74 };
+const EYES = { blaze: 1.53, ghast: 2.6, zombie: 1.74, skeleton: 1.74 };
 // Whether any mob of the fight can come or shoot: nothing solid between its eyes and the body's, and near enough (16 blocks,
 // blazes and ghasts 40). Read from the blocks themselves and not from the mod: true, false, or null when it cannot be read.
 async function clearLine(mob) {
@@ -125,11 +125,14 @@ async function clearLine(mob) {
 	const mobs = [...reply.matchAll(/\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/g)].map(m => m.slice(1).map(Number));
 	if (!mobs.length) return (await alive()) === 0 ? false : null;
 	to[1] += 1.62;
+	// A cube's eyes are at 0.325 a size; it splits into smaller ones under the same tag.
+	const cube = typeOf(mob) === 'magma_cube';
+	const sizes = cube ? [...String(await s.command('execute as @e[tag=fightset] run data get entity @s Size').catch(() => '')).matchAll(/data: (\d+)/g)].map(m => Number(m[1])) : [];
 	const open = new Map(), reach = ['blaze', 'ghast', 'skeleton'].includes(mob) ? 40 : 16;
 	const clear = async cell => { if (!open.has(cell)) open.set(cell, /passed/i.test(String(await s.command(`execute if block ${cell} #minecraft:replaceable`)))); return open.get(cell); };
-	for (const from of mobs) {
-		from[1] += EYES[mob] ?? 1.5;
-		const far = Math.hypot(...from.map((v, i) => to[i] - v)), steps = Math.ceil(far * 4);
+	for (const [n, from] of mobs.entries()) {
+		from[1] += cube ? 0.325 * ((sizes.length === mobs.length ? sizes[n] : MOBS[mob].nbt.includes('Size:3') ? 3 : 1) + 1) : EYES[mob] ?? 1.5;
+		const far = Math.hypot(...from.map((v, i) => to[i] - v)), steps = Math.ceil(far * 50);
 		if (far > reach) continue;
 		let line = true;
 		for (let i = 1; line && i < steps; i++) line = await clear(from.map((v, k) => Math.floor(v + (to[k] - v) * i / steps)).join(' '));
@@ -414,6 +417,8 @@ try {
 						const r = await s.act('flee_from', { targetId: target.uuid, distance: 14, timeoutMs: left }, left + 15000).catch(error => ({ state: 'ERROR', message: String(error?.message ?? error) }));
 						row.calls.push({ state: r.state, reasonCode: r.reasonCode, message: String(r.message ?? '').slice(0, 300) });
 					} else if (standIn === 'escape') {
+						// The mobs need about a second to pick the body as their target; the model asks once they come.
+						if (!row.calls.length) await s.clock.sleep(1000);
 						const left = Math.min(30000, WINDOW_S * 1000 - (s.clock.now() - t0));
 						if (left < 1000) { await s.clock.sleep(Math.max(0, left)); continue; }
 						const askedAt = s.clock.now();

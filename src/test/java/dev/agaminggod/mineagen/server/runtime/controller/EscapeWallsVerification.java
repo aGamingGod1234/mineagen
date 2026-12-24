@@ -17,8 +17,8 @@ public final class EscapeWallsVerification {
 		check(!EscapeWalls.builds() && !EscapeWalls.honest(), "both off by default");
 		ServerController ordinary = (player, now) -> ServerController.TickResult.running(0.5D);
 		check(EscapeWalls.around(60_000L, 0L, () -> { throw new AssertionError("off asks for no hands"); }, ordinary) == ordinary, "off is the ordinary escape itself");
-		check(EscapeWalls.checks("ESCAPED") && EscapeWalls.checks("ESCAPE_EXPOSED"), "both answers about danger are checked");
-		for (String own : new String[] {"ESCAPE_NO_WAY", "ESCAPE_BURNING", "ESCAPE_TIMEOUT", "HOSTILE_NEAR", "AGENT_DEAD"}) check(!EscapeWalls.checks(own), own + " stays as it is");
+		check(EscapeWalls.checks("ESCAPED") && EscapeWalls.checks("ESCAPE_EXPOSED") && EscapeWalls.checks("ESCAPE_TIMEOUT"), "all answers about danger are checked");
+		for (String own : new String[] {"ESCAPE_NO_WAY", "ESCAPE_BURNING", "HOSTILE_NEAR", "AGENT_DEAD"}) check(!EscapeWalls.checks(own), own + " stays as it is");
 		check(EscapeWalls.awayFrom(3.0D, 1.0D) == Direction.EAST && EscapeWalls.awayFrom(-3.0D, 1.0D) == Direction.WEST, "a mob to the west leaves the east side for last");
 		check(EscapeWalls.awayFrom(1.0D, 3.0D) == Direction.SOUTH && EscapeWalls.awayFrom(1.0D, -3.0D) == Direction.NORTH, "the same north and south");
 		var cells = ServerShelterController.plan(new net.minecraft.core.BlockPos(0, 64, 0), EscapeWalls.awayFrom(3.0D, 0.0D), true, true);

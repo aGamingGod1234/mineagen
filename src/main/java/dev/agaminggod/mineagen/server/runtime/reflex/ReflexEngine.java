@@ -650,7 +650,8 @@ public final class ReflexEngine {
 		if (player.tickCount % 20 == 0) dev.agaminggod.mineagen.server.runtime.controller.ServerSpawnerHoldController.notice(player);
 		// A stand inside a flee, or inside an escape whose climb a mob blocked: running or taking cover there only hands
 		// the attackers free hits, so the back-off rules wait; hazard flinches still interrupt.
-		boolean cornered = active != null && (active.type() == ActionType.FLEE_FROM || active.type() == ActionType.ESCAPE)
+		boolean wallsGoUp = activeType == ActionType.ESCAPE && dev.agaminggod.mineagen.server.runtime.controller.EscapeWalls.building(player);
+		boolean cornered = wallsGoUp || active != null && (active.type() == ActionType.FLEE_FROM || active.type() == ActionType.ESCAPE)
 				&& dev.agaminggod.mineagen.server.runtime.controller.CorneredStand.standing(player)
 				// A blaze spawner hold owns the body for its whole run: its roofed cell is the cover, and the fortress floor kills.
 				|| active != null && (active.type() == ActionType.FIGHT_UNTIL || active.type() == ActionType.FIGHT_TARGET)
@@ -666,7 +667,7 @@ public final class ReflexEngine {
 				|| ReflexActions.WallIn.sheltered(player);
 		// Defend also stands aside while a cast is half done (lava not yet cooled, water not yet scooped back), or the lava
 		// flows onto the body.
-		boolean escapingShooter = activeType == ActionType.ESCAPE && !EscapeMoves.shooters(player).isEmpty()
+		boolean escapingShooter = wallsGoUp || activeType == ActionType.ESCAPE && !EscapeMoves.shooters(player).isEmpty()
 				|| activeType == ActionType.BUILD && dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.castCellOpen(player);
 		AirFirst.Call water = AirFirst.call(player, activeType, agent.memory,
 				agent.scheduler.activeRules().stream().anyMatch(ReflexEngine::ownAir));
