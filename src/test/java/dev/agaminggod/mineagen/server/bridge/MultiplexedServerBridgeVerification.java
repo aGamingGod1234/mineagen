@@ -103,7 +103,7 @@ public final class MultiplexedServerBridgeVerification {
 			System.out.println("MultiplexedServerBridgeVerification preauth-overflow assertions=13");
 			return;
 		}
-		System.out.println("MultiplexedServerBridgeVerification assertions=" + (verify() + verifyHandshakeSnapshotDeadline()));
+		System.out.println("MultiplexedServerBridgeVerification assertions=" + (verify() + verifyHandshakeDeadline()));
 	}
 
 	public static int verify() {
@@ -2941,8 +2941,8 @@ public final class MultiplexedServerBridgeVerification {
 		verifyTransitionDuringHandshakePublishesOnce();
 	}
 
-	/** Waits out the bridge's real five-second handshake limit, so VerificationMain runs it beside the other checks. */
-	public static int verifyHandshakeSnapshotDeadline() {
+	/** Takes the full handshake limit, so the core verification runs it beside its other checks. */
+	public static int verifyHandshakeDeadline() {
 		MultiplexedServerBridge bridge = null;
 		Path secretFile = null;
 		try {
@@ -2968,13 +2968,13 @@ public final class MultiplexedServerBridgeVerification {
 				assertTrue(snapshots.get() > 1, "snapshot churn retried before the handshake deadline");
 			}
 			awaitCondition(() -> !activeBridge.authenticated(), "expired handshake releases the bridge session");
+			return 3;
 		} catch (Exception exception) {
 			throw new AssertionError("handshake snapshot deadline verification failed", exception);
 		} finally {
 			if (bridge != null) bridge.close();
 			deleteIfExists(secretFile);
 		}
-		return 3;
 	}
 
 	private static void verifyRemovalDuringHandshakeResnapshots() {

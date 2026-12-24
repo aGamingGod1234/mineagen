@@ -211,7 +211,9 @@ public final class VerificationMain {
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(InterventionAuditVerification.class, InterventionAuditVerification::verify)));
 			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.runtime.controller.NavigationMotionVerification::verify));
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(ProgramActionLedgerVerification.class, ProgramActionLedgerVerification::verify)));
-			pendingChecks.add(parallelChecks.submit(MultiplexedServerBridgeVerification::verifyHandshakeSnapshotDeadline));
+			// Both are slow on their own and share nothing with the checks below: the first waits out the real handshake limit.
+			pendingChecks.add(parallelChecks.submit(MultiplexedServerBridgeVerification::verifyHandshakeDeadline));
+			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.runtime.ExplicitFrameResumeVerification::verify));
 			String strategyJar = System.getProperty("mineagen.verify.strategyKnowledgeJar");
 			String strategyGuide = System.getProperty("mineagen.verify.strategyKnowledgeGuide");
 			if (strategyJar != null && strategyGuide != null) {
