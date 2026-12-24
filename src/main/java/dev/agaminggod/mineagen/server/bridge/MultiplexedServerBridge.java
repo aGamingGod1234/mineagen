@@ -2587,6 +2587,10 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		result.addProperty("observedAtEpochMs", System.currentTimeMillis());
 		result.addProperty("executionStarted", false);
 		result.addProperty("physicalAttempted", false);
+		Session target = session;
+		// A new order can pass this command on its way here, and the coordinator then no longer knows the old order's steps.
+		if (target != null && target.authenticated.get()) result.addProperty("replayProof", actionResultReplayProof(
+				secret, target.clientNonce, target.serverNonce, serverInstanceId, identity.agentId(), identity.goalRevision(), identity.actionId()));
 		send("action_result", identity.agentId(), result);
 		BridgeTap.result(AgentId.parse(identity.agentId()), identity.actionType(), "FAILED", result.get("reasonCode").getAsString());
 		return true;

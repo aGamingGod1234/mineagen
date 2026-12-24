@@ -348,6 +348,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 			boolean initial,
 			boolean orphanCleanupSucceeded,
 			List<Path> orphanRootsReaped,
+			List<Path> orphanRoots,
 			long submittedWakeGeneration
 	) implements MaintenanceResult {
 	}
@@ -1004,22 +1005,23 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 		if (!force && orphanCleanupComplete && now() < nextDependencyCheckEpochMs) {
 			return;
 		}
-		List<Path> cleanupRoots = orphanRuntimeRoots();
 		Set<Path> rootsAlreadyReaped = Set.copyOf(reapedOrphanRoots);
-		boolean reapRequired = !orphanCleanupComplete
-				|| cleanupRoots.stream().anyMatch(root -> !rootsAlreadyReaped.contains(root));
+		boolean cleanupComplete = orphanCleanupComplete;
 		maintenancePending = true;
 		String previousFingerprint = dependencyFingerprint;
 		long scheduledCheck = nextDependencyCheckEpochMs;
 		long submittedWakeGeneration = dependencyWakeGeneration.get();
 		submitMaintenance(() -> {
+			List<Path> cleanupRoots = ownershipRoots(gameDirectory);
+			boolean reapRequired = !cleanupComplete
+					|| cleanupRoots.stream().anyMatch(root -> !rootsAlreadyReaped.contains(root));
 			String currentFingerprint = safeFingerprint();
 			dependencyChangeMonitor.observeSubmittedFingerprint(safeMonitorFingerprint(currentFingerprint));
 			boolean changed = !Objects.equals(previousFingerprint, currentFingerprint);
 			long checkedAt = now();
 			if (!force && !reapRequired && !changed && checkedAt < scheduledCheck) {
 				publishMaintenanceResult(new DependencyMaintenanceResult(
-						currentFingerprint, null, false, initial, false, List.of(), submittedWakeGeneration
+						currentFingerprint, null, false, initial, false, List.of(), List.of(), submittedWakeGeneration
 				));
 				return;
 			}
@@ -1047,14 +1049,17 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 								initial,
 								false,
 								List.of(),
+								List.of(),
 								submittedWakeGeneration
 							));
 					return;
 				}
 			}
+			DependencyResolution resolution = resolveDependencies(currentFingerprint);
+			// Asked again: getting the settings ready can have installed the AI side in a new place.
 			publishMaintenanceResult(new DependencyMaintenanceResult(
-				currentFingerprint, resolveDependencies(currentFingerprint), changed, initial, reaped,
-				reaped ? List.copyOf(cleanupRoots) : List.of(), submittedWakeGeneration
+				currentFingerprint, resolution, changed, initial, reaped,
+				reaped ? List.copyOf(cleanupRoots) : List.of(), ownershipRoots(gameDirectory), submittedWakeGeneration
 			));
 		});
 	}
@@ -1185,7 +1190,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 				dependencyFingerprint = dependency.fingerprint();
 				if (dependency.orphanCleanupSucceeded()) {
 					reapedOrphanRoots.addAll(dependency.orphanRootsReaped());
-					orphanCleanupComplete = orphanRuntimeRoots().stream().allMatch(reapedOrphanRoots::contains);
+					orphanCleanupComplete = reapedOrphanRoots.containsAll(dependency.orphanRoots());
 				}
 				if (dependency.resolution() != null) {
 					applyDependencyResolution(
@@ -1297,10 +1302,6 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	}
 
 	/** Every known runtime root that may hold this server's ownership record; cleanup never goes beyond them. */
-	private synchronized List<Path> orphanRuntimeRoots() {
-		return ownershipRoots(gameDirectory);
-	}
-
 	static List<Path> ownershipRoots(Path gameDirectory) {
 		LinkedHashSet<Path> roots = new LinkedHashSet<>();
 		String configured = System.getProperty("mineagen.packageRoot");
@@ -2093,7 +2094,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 
 		@Override
 		public boolean isAlive() {
-			return started.rootIdentity().isAlive();
+			return started.rootAlive();
 		}
 
 		@Override
