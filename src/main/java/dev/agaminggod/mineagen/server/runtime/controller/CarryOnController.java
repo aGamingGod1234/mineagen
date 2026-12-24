@@ -46,9 +46,9 @@ public final class CarryOnController implements ServerController {
 
 	private static final long FIGHT_MS = 30_000L;
 	private static final long BACK_MS = 30_000L;
-	private static final int LOW_FOOD = 6;
+	private static final int LOW_FOOD = ThreatPerception.TRAVEL_LOW_FOOD;
 	/** As far as a walk itself looks for mobs after the body. */
-	private static final double STRANGER_RANGE = 48.0D;
+	private static final double STRANGER_RANGE = ThreatPerception.ORDER_STRANGER_RANGE;
 
 	private final Function<JsonObject, ServerController> maker;
 	private final Hands hands;
