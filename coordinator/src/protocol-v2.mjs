@@ -972,7 +972,10 @@ export class MultiplexedServerBridge extends EventEmitter {
 			if (!COSTS_ONLY_ITSELF.has(envelope.type)) throw error;
 			payloadError ??= error;
 		}
-		if (this.#trackTerminalResult(envelope)) {
+		let known;
+		try { known = this.#trackTerminalResult(envelope); }
+		catch (error) { throw resultError ?? error; }
+		if (known) {
 			void this.acknowledgeActionResult(envelope.agentId, envelope.payload, { connectionEpoch }).catch(() => {});
 			return;
 		}
