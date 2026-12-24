@@ -13,15 +13,14 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Predicate;
-import java.util.stream.Collectors;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
-import net.minecraft.world.entity.Entity;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
@@ -36,8 +35,10 @@ public final class ServerPickController extends ServerChoreController {
 	/** A patch begun from nothing with no number asked for. */
 	private static final int STARTER_PLANTS = 8;
 	private static final int BUSH_RIPE_AGE = 2;
-	/** What stood on a cut stalk falls one block a tick later. */
-	private static final int FALL_TICKS = 4;
+	/** What stood on a cut stalk breaks one block a tick later and falls from there. */
+	private static final int FALL_TICKS = 4, FALL_TICKS_PER_BLOCK = 2;
+	/** Picked with no number asked for: a stack, or less where less is grown. */
+	private static final int SOME = 64;
 	/** This near farmland the body goes crouched, on walks this short. */
 	private static final int FIELD_EDGE = 2, CROUCHED_WALK = 8;
 	private static final String OUT_OF_SIGHT = "not in reach and sight from beside it";
@@ -49,7 +50,8 @@ public final class ServerPickController extends ServerChoreController {
 	private final Set<BlockPos> ready = new HashSet<>(), standing = new HashSet<>(), banks = new HashSet<>(), farmland = new HashSet<>();
 	private int before = -1, wanted = -1, picked, planted;
 	private BlockPos cut;
-	private int cutAt;
+	private int cutAt, tall;
+	private boolean full;
 	private Set<UUID> lay = Set.of();
 	private String shortCode, shortWhy;
 
@@ -70,7 +72,7 @@ public final class ServerPickController extends ServerChoreController {
 			for (int y = center.getY() - DOWN; y <= center.getY() + UP; y++) {
 				cursor.set(x, y, z);
 				// The live block only saves sight checks on cells this job does not care about; what counts is what was seen.
-				if (!matters(level.getBlockState(cursor)) && !remembered(cursor)) continue;
+				if (!matters(level, cursor) && !remembered(cursor)) continue;
 				BlockPos at = cursor.immutable();
 				BlockState seen = known(player, at);
 				if (seen != null) take(player, at, seen);
@@ -82,10 +84,13 @@ public final class ServerPickController extends ServerChoreController {
 		return ready.contains(at) || standing.contains(at) || banks.contains(at) || farmland.contains(at);
 	}
 
-	private boolean matters(BlockState live) {
+	private boolean matters(Level level, BlockPos at) {
+		BlockState live = level.getBlockState(at);
 		if (live.isAir()) return false;
 		String id = blockId(live);
-		return id.equals(plant.block) || patch && PickPlan.CANE_SOIL.contains(id) || plant.way == Way.FRUIT && live.is(Blocks.FARMLAND);
+		if (id.equals(plant.block) || live.is(Blocks.FARMLAND)) return true;
+		return patch && PickPlan.CANE_SOIL.contains(id) && clearable(level.getBlockState(at.above()))
+				&& Direction.Plane.HORIZONTAL.stream().anyMatch(side -> level.getFluidState(at.relative(side)).is(FluidTags.WATER));
 	}
 
 	private void take(ServerPlayer player, BlockPos at, BlockState seen) {
@@ -97,13 +102,17 @@ public final class ServerPickController extends ServerChoreController {
 			switch (plant.way) {
 				// Only the second cell of a stalk: the root grows on, and all above it falls.
 				case STALK -> {
-					if (!isPlant(player, at.below())) standing.add(at);
-					else if (!isPlant(player, at.below(2))) ready.add(at);
+					standing.remove(at.above());
+					// Lower cells come first in a scan; a root out of sight now is where it was seen.
+					BlockPos foot = at.below();
+					BlockState below = known(player, foot);
+					boolean onPlant = below == null ? standing.contains(foot) || ready.contains(foot) : blockId(below).equals(plant.block);
+					if (!onPlant) standing.add(at);
+					else if (standing.contains(foot) || !ready.contains(foot) && seenOther(player, foot.below())) ready.add(at);
 				}
 				case FRUIT -> {
-					BlockState under = known(player, at.below());
 					standing.add(at);
-					if (under != null && PickPlan.GROUND.contains(blockId(under))) ready.add(at);
+					if (onEarth(player, at)) ready.add(at);
 				}
 				case BUSH -> {
 					standing.add(at);
@@ -135,6 +144,18 @@ public final class ServerPickController extends ServerChoreController {
 		return state != null && blockId(state).equals(plant.block);
 	}
 
+	private boolean seenOther(ServerPlayer player, BlockPos at) {
+		return known(player, at) != null && !isPlant(player, at);
+	}
+
+	/** A melon on flat ground hides what it lies on: then the ground right beside it tells. */
+	private static boolean onEarth(ServerPlayer player, BlockPos at) {
+		BlockState under = known(player, at.below());
+		if (under != null) return PickPlan.GROUND.contains(blockId(under));
+		return Direction.Plane.HORIZONTAL.stream().map(side -> known(player, at.below().relative(side)))
+				.anyMatch(beside -> beside != null && PickPlan.GROUND.contains(blockId(beside)));
+	}
+
 	/** Air, or grass and the like that a hit clears; no water. */
 	private static boolean clearable(BlockState state) {
 		return state.isAir() || state.canBeReplaced() && state.getFluidState().isEmpty();
@@ -163,13 +184,13 @@ public final class ServerPickController extends ServerChoreController {
 	@Override
 	TickResult next(ServerPlayer player, long now) {
 		if (cut != null) {
-			if (player.tickCount < cutAt + FALL_TICKS) return running();
-			for (int up = 0; up <= (plant.way == Way.STALK ? 4 : 0); up += 2) witness(player, cut.above(up), lay);
+			if (player.tickCount < cutAt + FALL_TICKS + FALL_TICKS_PER_BLOCK * tall) return running();
+			for (int up = 0; up <= tall + 1; up += 2) witness(player, cut.above(up), lay);
 			cut = null;
 			scan(player);
 		}
 		if (wanted < 0) wanted = !patch ? asked : asked > 0 ? asked : !standing.isEmpty() ? standing.size() : Math.min(STARTER_PLANTS, bag(player));
-		boolean enough = !patch && asked > 0 && gained(player) + lying(player) >= asked;
+		boolean enough = full || !patch && gained(player) + lying(player) >= (asked > 0 ? asked : SOME);
 		BlockPos at = enough ? null : nearest(player, ready);
 		if ((at == null || !within(player, at) && drops.size() >= 8) && collectDrops(player, now)) return running();
 		if (at != null) return plant.way == Way.BUSH ? click(player, at, now) : cut(player, at, now);
@@ -188,29 +209,33 @@ public final class ServerPickController extends ServerChoreController {
 	}
 
 	private TickResult cut(ServerPlayer player, BlockPos at, long now) {
-		TickResult first = come(player, at, now);
+		TickResult first = comeCloser(player, at, at, null, now);
+		if (first == null) first = check(player, at);
 		if (first != null) return first;
 		remember(player, at);
 		return startBreak(player, at, now);
 	}
 
-	/** Null once the plant is in reach, seen as it was, and there is room for what it gives. */
-	private TickResult come(ServerPlayer player, BlockPos at, long now) {
-		TickResult closer = comeCloser(player, at, at, null, now);
-		if (closer != null) return closer;
+	/** Null while the plant is seen as it was and there is room for what it gives. */
+	private TickResult check(ServerPlayer player, BlockPos at) {
 		scan(player);
 		// Cut, picked or eaten by somebody else since it was seen.
 		if (!ready.contains(at)) return running();
 		ItemStack gives = new ItemStack(BuiltInRegistries.ITEM.getValue(Identifier.parse(plant.item)));
-		if (!player.isCreative() && !InventoryRoom.canTake(player, gives))
-			return stop(player, "INVENTORY_FULL", "No room for " + plant.item + "; put things in a chest first");
-		return null;
+		if (player.isCreative() || InventoryRoom.canTake(player, gives)) return null;
+		if (asked > 0 || picked == 0) return stop(player, "INVENTORY_FULL", "No room for " + plant.item + "; put things in a chest first");
+		// No number was asked for: a full bag is enough.
+		full = true;
+		drops.clear();
+		return running();
 	}
 
 	/** What lies round the plant already is not what this cut gives. */
 	private void remember(ServerPlayer player, BlockPos at) {
-		lay = itemsNear(player, at).stream().map(Entity::getUUID).collect(Collectors.toCollection(HashSet::new));
-		for (int up = 2; up <= 4; up += 2) itemsNear(player, at.above(up)).forEach(item -> lay.add(item.getUUID()));
+		tall = 0;
+		while (plant.way == Way.STALK && isPlant(player, at.above(tall + 1))) tall++;
+		lay = new HashSet<>();
+		for (int up = 0; up <= tall + 1; up += 2) itemsNear(player, at.above(up)).forEach(item -> lay.add(item.getUUID()));
 		lay.removeAll(drops);
 	}
 
@@ -231,17 +256,18 @@ public final class ServerPickController extends ServerChoreController {
 
 	/** One right click empties the bush; it is never walked into. */
 	private TickResult click(ServerPlayer player, BlockPos at, long now) {
-		TickResult first = come(player, at, now);
-		if (first != null) return first;
 		// Bone meal in the hand would be spent on the bush.
 		if (item("minecraft:bone_meal").test(player.getMainHandItem()) && !freeHand(player)) {
 			skip(at, "bone meal in the hand would be spent on it");
 			return running();
 		}
+		// One point to look at from the first tick on: turning to the bush and to its face by turns never comes to rest.
 		for (Direction face : Direction.values()) {
-			Vec3 aim = sight(player, at, face);
+			Vec3 aim = within(player, at) ? sight(player, at, face) : null;
 			if (aim == null) continue;
 			if (!readyToClick(player, aim)) return running();
+			TickResult gone = check(player, at);
+			if (gone != null) return gone;
 			remember(player, at);
 			String refused = click(player, at, face);
 			if (age(player.level().getBlockState(at)) >= BUSH_RIPE_AGE) {
@@ -252,6 +278,8 @@ public final class ServerPickController extends ServerChoreController {
 			pickedOne(player, at);
 			return running();
 		}
+		TickResult closer = comeCloser(player, at, at, null, now);
+		if (closer != null) return closer;
 		skip(at, OUT_OF_SIGHT);
 		return running();
 	}
@@ -337,7 +365,8 @@ public final class ServerPickController extends ServerChoreController {
 	@Override
 	TickResult finish(ServerPlayer player, long now) {
 		int got = gained(player);
-		String text = facts(player) + String.format(Locale.ROOT, " in %.0f s", seconds(now)) + again() + leftAlone();
+		String text = facts(player) + String.format(Locale.ROOT, " in %.0f s", seconds(now)) + (full ? "; no room for more" : "")
+				+ (!patch && asked == 0 && !ready.isEmpty() ? "; " + ready.size() + " more ready here" : "") + again() + leftAlone();
 		if (patch) {
 			if (picked == 0 && planted == 0 && standing.size() >= Math.max(1, asked)) return TickResult.succeeded("NOTHING_RIPE", standing.size() + " " + plant.label()
 					+ " stand here, none tall enough to cut yet" + again() + leftAlone());
@@ -345,7 +374,7 @@ public final class ServerPickController extends ServerChoreController {
 					? "No " + plant.label() + " seen within " + radius + " blocks of " + cell(center) + " and none carried to plant" : shortWhy + leftAlone(), 0.0D);
 			if (standing.size() < asked) return TickResult.failed(shortCode == null ? "NO_SOIL" : shortCode, "Only " + standing.size() + " of " + asked + " stand: "
 					+ (shortWhy == null ? "no more could be planted" : shortWhy) + "; " + text, progress());
-			return TickResult.succeeded("FARM_TENDED", text);
+			return TickResult.succeeded("FARM_TENDED", standing.size() < wanted && shortWhy != null ? text + "; no more planted: " + shortWhy : text);
 		}
 		if (got == 0) return TickResult.failed("NOTHING_TO_FARM", (picked > 0 ? "Picked from " + picked + " plant(s) but none of it was reached" : "No grown " + plant.label()
 				+ " seen within " + radius + " blocks of " + cell(center)) + (standing.isEmpty() ? "" : "; " + standing.size() + " stand here, not grown yet" + again()) + leftAlone(), 0.0D);

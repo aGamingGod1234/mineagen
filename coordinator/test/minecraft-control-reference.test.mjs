@@ -91,7 +91,8 @@ test('reference fields stay scoped, bounded and explicitly read-only', () => {
 test('each narrow action topic names every field the action accepts, optional ones marked', async () => {
 	const { ACTION_FIELDS, OPTIONAL_ACTION_FIELDS } = await import('../src/constants.mjs');
 	// act.actionType is generated from the validation field table (contracts), not a schema enum.
-	const actions = Object.keys(ACTION_FIELDS);
+	const { SWITCHED_OFF_ACTIONS } = await import('../src/native-minecraft-tools.mjs');
+	const actions = Object.keys(ACTION_FIELDS).filter(type => !SWITCHED_OFF_ACTIONS.has(type));
 	for (const action of actions) {
 		const reference = minecraftCapabilities({ section: 'control', topic: `action:${action}` }).reference;
 		const declared = parseFieldDeclaration(reference.match(/^Fields:.*$/m)?.[0] ?? '');

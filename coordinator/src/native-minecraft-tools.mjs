@@ -41,6 +41,8 @@ const COMPACT_ROW_FIELDS = ['uuid', 'stableId', 'type', 'typeId', 'name', 'slot'
 // work.farm: off, no tool, enum or capability names farm, and a farm call is refused as an unknown verb.
 const FARM_ON = getSwitch('work.farm').value;
 const NATIVE_ACTION_TYPES = Object.freeze(Object.keys(ACTION_FIELDS).filter(type => type !== 'farm' || FARM_ON));
+/** Actions the body knows whose switch is off: named nowhere the AI can see, refused if called. */
+export const SWITCHED_OFF_ACTIONS = Object.freeze(new Set(Object.keys(ACTION_FIELDS).filter(type => !NATIVE_ACTION_TYPES.includes(type))));
 // Generated from the validated field table, so the first call can be well-formed without a reference read.
 // escape runs only as do_step escape: one way in keeps the action enum (embedded four times in the tool list) short.
 export const STEP_ONLY_ACTIONS = Object.freeze(new Set(['escape', ...(FARM_ON ? ['farm'] : [])]));
