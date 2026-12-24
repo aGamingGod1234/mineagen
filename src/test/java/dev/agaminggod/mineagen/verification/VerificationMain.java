@@ -434,6 +434,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(WaterAirFactsVerification.class, WaterAirFactsVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.NavigationBreathingVerification.verify();
 		passedAssertions += runSuite(EscapeVerification.class, EscapeVerification::verify);
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.EscapeWallsVerification.verify();
 		passedAssertions += runSuite(ProjectilePerceptionVerification.class, ProjectilePerceptionVerification::verify);
 		passedAssertions += runSuite(ThreatAttentionVerification.class, ThreatAttentionVerification::verify);
 		passedAssertions += runSuite(CombatPlanningVerification.class, CombatPlanningVerification::verify);

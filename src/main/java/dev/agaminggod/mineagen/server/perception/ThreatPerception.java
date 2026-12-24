@@ -44,6 +44,8 @@ import net.minecraft.world.phys.Vec3;
  */
 public final class ThreatPerception {
 	public static final double RANGE = 16.0D;
+	/** An escape is not over while a shooter this near still has a line to the body: blazes and ghasts shoot from beyond {@link #RANGE}. */
+	public static final double ESCAPE_SHOT_RANGE = 40.0D;
 	/** A latched threat is kept while it stays alive within this range, so pacing at 16 blocks cannot re-raise it. */
 	public static final double RELEASE_RANGE = 20.0D;
 	public static final double CREEPER_CLOSE = 5.0D;

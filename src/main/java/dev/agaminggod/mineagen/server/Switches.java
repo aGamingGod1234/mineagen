@@ -120,6 +120,7 @@ public final class Switches {
 		new Switch("body.loneMob", "MINEAGEN_LONE_MOB", "mineagen.body.loneMob", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.timeBack", "MINEAGEN_TIME_BACK", "mineagen.body.timeBack", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("reflex.airFirst", "MINEAGEN_AIR_FIRST", "mineagen.reflex.airFirst", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("body.escapeWalls", "MINEAGEN_BODY_ESCAPE_WALLS", "mineagen.body.escapeWalls", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("fight.bagSword", "MINEAGEN_BAG_SWORD", "mineagen.fight.bagSword", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("players.spareMates", "MINEAGEN_PLAYERS_SPARE_MATES", "mineagen.players.spareMates", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("travel.lowRoofSwim", "MINEAGEN_TRAVEL_LOW_ROOF_SWIM", "mineagen.travel.lowRoofSwim", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
