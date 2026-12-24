@@ -146,6 +146,9 @@ export const RESUME_MS = 600_000;
 const N = '(-?[\\d.]+)';
 const WALK_AT = new RegExp(`; at ${N},${N},${N}; (\\d+) blocks left to the target \\(yaw (-?\\d+)\\)(?:, (-?\\d+) above)?`);
 const DIG_AT = new RegExp(`(?:^|[.;] )At ${N},${N},${N}, (\\w+)`);
+// The short walks: not counted as jobs here, but arriving with one can finish a stopped job.
+export const SHORT_WALKS = Object.freeze(['move_to', 'navigate_to']);
+const STOPPED_AT = new RegExp(`; stopped at ${N},${N},${N}`);
 const RETRACED = new RegExp(`^Retraced .*?; target ${N},${N},${N}`);
 // A remembered-path walk that stops names its next waypoint and the distance to that, not the place it was sent to.
 const RETRACE_STOP = /^Retrace /;
@@ -157,8 +160,8 @@ const point = (m, i = 1) => ({ x: Number(m[i]), y: Number(m[i + 1]), z: Number(m
  */
 export function movePlaces({ message = '', args = null } = {}) {
 	const text = message ?? '';
-	const walk = WALK_AT.exec(text), dig = DIG_AT.exec(text), retraced = RETRACED.exec(text);
-	const end = walk ? point(walk) : retraced ? point(retraced) : dig ? point(dig) : null;
+	const walk = WALK_AT.exec(text), dig = DIG_AT.exec(text), retraced = RETRACED.exec(text), short = STOPPED_AT.exec(text);
+	const end = walk ? point(walk) : retraced ? point(retraced) : dig ? point(dig) : short ? point(short) : null;
 	const given = {};
 	for (const axis of ['x', 'y', 'z']) if (Number.isFinite(args?.[axis])) given[axis] = args[axis];
 	let target = null, slack = 0;
@@ -178,7 +181,7 @@ function reaches(stop, end) {
 	const { target, slack } = stop, tolerance = Math.max(PLACE_BLOCKS, stop.tolerance ?? 0);
 	if (target.x !== undefined && target.z !== undefined) {
 		if (Math.hypot(end.x - target.x, end.z - target.z) > tolerance + slack) return false;
-		return target.y === undefined || Math.abs(end.y - target.y) <= Math.max(HEIGHT_BLOCKS, tolerance) + slack;
+		return target.y === undefined || Math.abs(end.y - target.y) <= Math.max(HEIGHT_BLOCKS, stop.tolerance ?? 0) + slack;
 	}
 	// A height alone: at it, or past it in the direction the dig was going.
 	if (Math.abs(end.y - target.y) <= HEIGHT_BLOCKS) return true;
@@ -196,7 +199,8 @@ export function laterFinished(stop, later, { withinMs = RESUME_MS } = {}) {
 	const open = { ...places, tolerance: stop.args?.tolerance };
 	return later.some((row) => {
 		if (row.at !== undefined && stop.at !== undefined && (row.at <= stop.at || row.at - stop.at > withinMs)) return false;
-		if (classifyMove(row) !== DONE) return false;
+		const arrived = SHORT_WALKS.includes(row.actionType) && row.state === 'SUCCEEDED' && row.reasonCode === 'DESTINATION_REACHED';
+		if (!arrived && classifyMove(row) !== DONE) return false;
 		const { end } = movePlaces(row);
 		return end !== null && reaches(open, end);
 	});

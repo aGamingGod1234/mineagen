@@ -1,0 +1,64 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { aim, aimsAtSeen, bagCommands, drawPlaces, mcnemar, placedOrder, playable, rankSeen, stairCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
+
+const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
+const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
+
+test('one batch name always draws the same places, and another name shares no world', () => {
+	const pool = [order({ x: 110, z: -20 }), order({ yaw: 0, distance: 20 }), order({ x: 100, y: 12, z: -20 }, { at: [100.5, 20, -20.5], sky: false })];
+	const [one, again, other] = ['a', 'a', 'b'].map(batch => drawPlaces({ pool, batch, places: 20 }));
+	assert.deepEqual(one, again);
+	assert.equal(one.length, 3);
+	assert.equal(one.flatMap(world => world.places).length, 20);
+	assert.equal(new Set([...one, ...other].map(world => world.seed)).size, 6);
+	for (const world of one) for (const [i, a] of world.places.entries()) for (const b of world.places.slice(i + 1)) assert.ok(Math.hypot(a.center[0] - b.center[0], a.center[1] - b.center[1]) > 600);
+});
+
+test('orders that need the old game are left out', () => {
+	assert.equal(playable(order({ x: 1, z: 1 })), true);
+	assert.equal(playable(order({ x: 1, z: 1, retrace: true })), false);
+	assert.equal(playable(order({ x: 1, z: 1, dimension: 'minecraft:the_nether' })), false);
+	assert.equal(playable(order({ x: 1, z: 1 }, { hp: 0 })), false);
+});
+
+test('a turned order keeps its distance, and yaw, heading and offset turn the same way', () => {
+	// Yaw 0 is south (+z); one quarter turn is west (-x), yaw 90.
+	assert.deepEqual(turned([0, 10], 1).map(v => v + 0), [-10, 0]);
+	assert.equal(turnedYaw(0, 1), 90);
+	assert.equal(turnedYaw(90, 3), 0);
+	assert.equal(turnedHeading('south', 1), 'west');
+	assert.equal(turnedHeading('east', 1), 'south');
+	assert.equal(turnedHeading('auto', 1), 'auto');
+	const place = { turn: 1, from: order({ x: 100.5, y: 60, z: -10.5, boundaryX: 100, boundaryZ: -21, boundaryRadius: 30 }) };
+	const out = placedOrder(place, [0.5, 80, 0.5]);
+	assert.deepEqual([out.x, out.y, out.z], [-9.5, 76, 0.5]);
+	assert.equal(out.boundaryRadius, 30);
+});
+
+test('a near target becomes the seen block most like it, a far one keeps its offset', () => {
+	const place = { turn: 0, from: order({ x: 110.5, y: 65, z: -20.5 }) }, want = aim(place);
+	assert.equal(aimsAtSeen(want), true);
+	assert.equal(aimsAtSeen({ dx: 90, dz: 0, dy: 0 }), false);
+	assert.equal(aimsAtSeen({ dx: 9, dz: 0, dy: null }), false);
+	const seen = [{ x: 2, y: 70, z: 0, blockId: 'stone' }, { x: 0, y: 70, z: 10, blockId: 'dirt' }, { x: 0, y: 70, z: 10, blockId: 'dirt' }, { x: 0, y: 69, z: 10, blockId: 'minecraft:lava' }];
+	const ranked = rankSeen(seen, [0.5, 70, 0.5], want);
+	assert.deepEqual(ranked.map(row => row.blockId), ['dirt', 'stone']);
+	assert.deepEqual(placedOrder(place, [0.5, 70, 0.5], { ...ranked[0], y: 71 }), { x: 0.5, y: 71, z: 10.5 });
+});
+
+test('the bag goes back slot by slot with its wear', () => {
+	assert.deepEqual(bagCommands('Probe', { sel: 6, bag: [['mainhand', 'stone_pickaxe', 1, 40], [0, 'dirt', 12, 0], [9, 'coal', 3, 0], ['offhand', 'shield', 1, 0], ['chest', 'iron_chestplate', 1, 5]] }), [
+		'item replace entity Probe hotbar.6 with minecraft:stone_pickaxe[minecraft:damage=40] 1', 'item replace entity Probe hotbar.0 with minecraft:dirt 12',
+		'item replace entity Probe inventory.0 with minecraft:coal 3', 'item replace entity Probe weapon.offhand with minecraft:shield 1',
+		'item replace entity Probe armor.chest with minecraft:iron_chestplate[minecraft:damage=5] 1']);
+	assert.equal(stairCommands([0, 10, 0], 0, 2).length, 6);
+});
+
+test('the paired test matches exact values', () => {
+	assert.equal(mcnemar(0, 0), 1);
+	assert.equal(mcnemar(5, 5), 1);
+	assert.ok(Math.abs(mcnemar(0, 6) - 0.03125) < 1e-12);
+	assert.ok(Math.abs(mcnemar(3, 12) - 0.03515625) < 1e-12);
+	assert.ok(mcnemar(20, 60) < 1e-4);
+});
