@@ -2,6 +2,7 @@
 // is watched to where it drops and picked up, as a player walks over to a dropped eye.
 import { eyesHeld, DROP_SEARCH_BLOCKS, EYE_FLIGHT_BLOCKS, EYE_WATCH_BLOCKS, NO_WAY_CODES } from './find-eyes.mjs';
 import { hostileIsDanger } from './find-search.mjs';
+import { addLine, eyeLine, eyeSpot, eyeSpots, knownSpot, spotsLine } from './eye-lines.mjs';
 
 const EYE = 'minecraft:ender_eye';
 // The whole pickup, watch included, from the throw's hand-back: past this the eye is left and the call hands back.
@@ -46,7 +47,16 @@ export async function pickUpThrownEye(body, { eyesBefore, flightsBefore }) {
 		.some(r => r?.blockId === 'minecraft:end_portal_frame' && point(r)
 		&& Math.hypot(r.x + 0.5 - o.player.x, r.z + 0.5 - o.player.z) <= 6);
 	if (!(eyesHeld(o) < eyesBefore) || (!newFlight() && !eyeEntity() && frameNear())) return null;
-	const done = (outcome, extra = {}) => ({ outcome, seconds: seconds(), eyesHeld: eyesHeld(o), ...extra });
+	// find.eyeSpot: what this eye and the earlier ones say together, kept for the find that follows and told with the pickup.
+	const told = () => {
+		if (!eyeSpot() || !body.eyeSearchState) return {};
+		const lines = body.eyeSearchState.lines ??= [], seen = newFlight();
+		if (!seen) return {};
+		addLine(lines, eyeLine(seen));
+		const spots = eyeSpots(lines, body.eyeSearchState.rejected), line = spotsLine(spots, knownSpot(spots, seen));
+		return line ? { spots: line } : {};
+	};
+	const done = (outcome, extra = {}) => ({ outcome, seconds: seconds(), eyesHeld: eyesHeld(o), ...extra, ...told() });
 	const act = async (type, args) => {
 		const stop = unsafe(o);
 		if (stop) return { stop };
@@ -172,5 +182,5 @@ export function eyePickupLine(summary) {
 		not_picked_up: 'the dropped eye was not picked up', no_drop: 'the eye did not drop', flight_not_seen: 'the eye\'s flight was not seen',
 		stopped: `stopped fetching the eye (${summary.stoppedBy})`,
 	}[summary.outcome] ?? summary.outcome;
-	return `eye pickup (${summary.seconds} s): ${what}; eyes held ${summary.eyesHeld}`;
+	return `eye pickup (${summary.seconds} s): ${what}; eyes held ${summary.eyesHeld}${summary.spots ? `; ${summary.spots}` : ''}`;
 }
