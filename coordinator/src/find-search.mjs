@@ -185,6 +185,10 @@ export const dryFlood = (environment = process.env) => getSwitch('find.dryFlood'
 // Blocks a dig_to may be given (schema.mjs maxBlocks) and the cells one step cuts per pattern.
 const MAX_DIG_BLOCKS = 4_096;
 const STEP_CELLS = Object.freeze({ tunnel: 2, stairs_down: 3, stairs_up: 3, steep_down: 4 });
+/** Steps a dig to a known place gets on top of its distance, for a turn, fallen gravel or a wall it goes round. */
+export const SPARE_STEPS = 4;
+/** maxBlocks for a dig that has `steps` to go. */
+export const digBlocks = (pattern, steps) => Math.min(MAX_DIG_BLOCKS, STEP_CELLS[pattern] * steps);
 // Water under a dig down above the target's band: walk WET_WALK blocks clear of it before the next dig down, at most this many times;
 // inside the band, the search stays at that level.
 const MAX_WET_TUNNELS = 3;
@@ -1299,13 +1303,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			if (up.seen || up.interrupted || !SHUT_WAY.has(up.result?.reasonCode) || observation?.player?.underWater === true || at === null || at.y >= top.y - 3) return settle(up);
 			const rise = Math.ceil(top.y - at.y);
 			const stair = await leg(`stairs up ${away.name} out of the flooded way`, 'dig_to', { pattern: 'stairs_up', y: Math.floor(top.y), heading: away.name,
-				maxBlocks: Math.min(MAX_DIG_BLOCKS, STEP_CELLS.stairs_up * (rise + 4)), stopWhenSeen: profile.stopId, discard: DISCARD });
+				maxBlocks: digBlocks('stairs_up', rise + SPARE_STEPS), stopWhenSeen: profile.stopId, discard: DISCARD });
 			const ended = await settle(stair);
 			if (ended !== null || stair.seen || stair.interrupted) return ended;
 			// A stair top under cover is a 1-wide cut no walk gets out of: on up until out in the open.
 			if (top === origin || stair.result?.reasonCode !== 'DIG_GOAL_REACHED' || observation?.player?.skyOpen !== false || afloat()) return null;
 			return settle(await leg(`stairs on up ${away.name} to the open sky`, 'dig_to', { pattern: 'stairs_up', y: Math.floor(top.y) + SKY_CLIMB, heading: away.name,
-				maxBlocks: Math.min(MAX_DIG_BLOCKS, STEP_CELLS.stairs_up * (SKY_CLIMB + 4)), stopWhenSeen: profile.stopId, discard: DISCARD }));
+				maxBlocks: digBlocks('stairs_up', SKY_CLIMB + SPARE_STEPS), stopWhenSeen: profile.stopId, discard: DISCARD }));
 		};
 		const wetHeadings = new Set();
 		// Given back to the wet digs once a dig down has begun, so a later dig that meets water still has its ways off.
@@ -1335,7 +1339,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		};
 		let reversals = 0;
 		const exhausted = () => reversals >= 2 || stepsLeft(heading) < 1;
-		const cap = (pattern) => pattern === 'shaft' ? {} : { maxBlocks: Math.min(MAX_DIG_BLOCKS, STEP_CELLS[pattern] * stepsLeft(heading)) };
+		const cap = (pattern) => pattern === 'shaft' ? {} : { maxBlocks: digBlocks(pattern, stepsLeft(heading)) };
 		const tunnelBlocks = () => cap('tunnel').maxBlocks;
 		const descentCap = (pattern) => cap(pattern);
 		// Ores only: lava keeps its own band and rock searches have no depth.
@@ -1417,7 +1421,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 							wetHeadings.add(side.name);
 							heading = side; base = heading; turns = 0;
 							const out = await leg(`tunnel ${side.name} off the wet spot`, 'dig_to', { pattern: 'tunnel', heading: side.name,
-								maxBlocks: STEP_CELLS.tunnel * Math.min(WET_SIDE_TUNNEL, stepsLeft(side)), stopWhenSeen: profile.stopId, discard: DISCARD });
+								maxBlocks: digBlocks('tunnel', Math.min(WET_SIDE_TUNNEL, stepsLeft(side))), stopWhenSeen: profile.stopId, discard: DISCARD });
 							const sided = await settle(out);
 							if (sided !== null) return sided;
 							counted = legs.length;
@@ -1472,7 +1476,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 					if (!afloat() && stepped !== null && stepped.y < wetSky.y - 3) {
 						const up = await leg('stairs up out of the flooded shaft', 'dig_to', { pattern: 'stairs_up', y: Math.floor(wetSky.y),
 							heading: nearestCardinal(Number.isFinite(observation?.player?.yaw) ? observation.player.yaw : 0).name,
-							maxBlocks: Math.min(MAX_DIG_BLOCKS, STEP_CELLS.stairs_up * (Math.ceil(wetSky.y - stepped.y) + 4)), stopWhenSeen: profile.stopId, discard: DISCARD });
+							maxBlocks: digBlocks('stairs_up', Math.ceil(wetSky.y - stepped.y) + SPARE_STEPS), stopWhenSeen: profile.stopId, discard: DISCARD });
 						ended = await settle(up);
 						if (ended !== null) return ended;
 					}

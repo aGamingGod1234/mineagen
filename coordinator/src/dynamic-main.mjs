@@ -67,7 +67,6 @@ import { heldToolBreak } from './held-tool-break.mjs';
 import { SituationChangeTracker } from './situation-changes.mjs';
 import { ContextEntryTracker, uncoveredDangers } from './danger-contexts.mjs';
 import { STALL_STOP_CODE, WakeFilter, countSkillKinds } from './wake-filter.mjs';
-import { withoutOrderDip } from './order-stops.mjs';
 import { routeStepWake } from './step-wake-routing.mjs';
 import { normalizeMinecraftToolCall } from './native-minecraft-tools.mjs';
 import { searchHoldsSteer } from './search-danger.mjs';
@@ -987,7 +986,6 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#listen('observation', (message, connectionEpoch) => {
 			// On arrival, before the agent's queue: a death's trace row carries the last 10 s of live samples, whatever the goal state.
 			this.#deathRecorder.observe(message.agentId, message.payload?.observation ?? message.payload);
-			const receiptMonotonicMs = safeClockRead(this.#controlNow);
 			const lifecycleGeneration = this.#lifecycleGeneration(message.agentId);
 			return this.#enqueueAgent(message.agentId, async () => {
 				if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
@@ -1030,8 +1028,7 @@ export class DynamicCoordinator extends EventEmitter {
 				if (!noTask && observation.ready === true) this.#askLostPlanAgain(record);
 				this.#stepStatus.update(record, connectionEpoch);
 				const heard = this.#withoutSoundOnlyAttention(record.agentId, message.payload, wireObservation);
-				const dipped = withoutOrderDip(heard, { record, observation, player: wireObservation?.player, runtime: this.#nativeRuntime, wakeFilter: this.#wakeFilter, trace: (row) => this.#writeTrace('native_wake_filtered', row) });
-				const classified = classifyObservationTrigger(this.#withoutOwnSightings(record.agentId, dipped, wireObservation), wireObservation, worldSignals);
+				const classified = classifyObservationTrigger(this.#withoutOwnSightings(record.agentId, heard, wireObservation), wireObservation, worldSignals);
 				let pendingAttention = this.#pendingAttention.get(record.agentId);
 				if (pendingAttention?.goalRevision === record.goalRevision && pendingAttention.trigger === 'movement_loop') {
 					pendingAttention = this.#settleProvisionalLoopAttention(record, pendingAttention, worldSignals, classified);
@@ -2546,6 +2543,8 @@ export class DynamicCoordinator extends EventEmitter {
 		}
 		// A model tool invocation proves this turn input was consumed, even if the provider fails later.
 		this.#settleFailureDelivery(work.request, true);
+		// A saved plan counts as seen only from the input its turn began with: a reply already on its way may not know a steer.
+		if (work.request?.planToShow) this.#taskViews.planShown(work.request.planToShow);
 		if (toolRequest.tool.kind === 'take_task') return this.#taskRequests.adopt(work, toolRequest.tool);
 		let deliveredConfirmationAuthority = false;
 		if (sameSupervisionKey(this.#nativeConfirmationWaits.get(work.agentId), work.supervisionKey)) {
@@ -3780,6 +3779,7 @@ export class DynamicCoordinator extends EventEmitter {
 		if (!isCurrent()) throw Object.assign(new Error('Native input belongs to an obsolete lifecycle'), { code: 'STALE_PLAN' });
 		this.#settleMovementLoopDelivery(request, false);
 		this.#settleFailureDelivery(request, false);
+		delete request.planToShow;
 		delete request.nativeConversationDelivery;
 		request.deliveredPlayerRequests = [];
 		const inbox = this.#pendingConversationInbox(record.agentId);
@@ -3839,6 +3839,7 @@ export class DynamicCoordinator extends EventEmitter {
 			});
 			const builtPayload = JSON.parse(input.slice(input.indexOf('\n') + 1));
 			request.survivalFacts = builtPayload;
+			if (builtPayload.now?.plan !== undefined || builtPayload.progress !== undefined) request.planToShow = this.#taskViews.planToShow(record);
 			this.#noteAssessmentBuilt(record, request, input, builtPayload);
 			if (movementLoop && (builtPayload.movementLoop === true || builtPayload.trigger === 'movement_loop')) {
 				loopState.movementLoopDelivery = { version: loopState.movementLoopVersion };
