@@ -33,6 +33,8 @@ try {
 
 Push-Location $Coordinator
 try {
+    & npm.cmd ci --ignore-scripts --no-audit --no-fund --prefer-offline
+    if ($LASTEXITCODE -ne 0) { throw "npm ci failed with code $LASTEXITCODE" }
     & npm.cmd test
     if ($LASTEXITCODE -ne 0) { throw "Incremental coordinator tests failed with code $LASTEXITCODE" }
 } finally {

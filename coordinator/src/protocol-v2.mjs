@@ -103,6 +103,13 @@ const TERMINAL_ACTION_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIM
 // is dropped and reported instead of closing the session: a reconnect cannot cure an emitter and schema that disagree.
 const SUPERSEDED_INBOUND_TYPES = new Set(['observation', 'action_progress']);
 const MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS = 8;
+// Their content comes from whoever is talking or typed the goal, so a refused payload costs only itself, however many are
+// refused in a row, and the link every agent shares stays up. A conversation_wake stays strict: it moves the goal revision
+// in Minecraft, so dropping one would leave the two sides on different goals. A goal_spec_request moves nothing: it only asks
+// for a goal to be worked out.
+const COSTS_ONLY_ITSELF = new Set(['conversation_event', 'goal_spec_request']);
+// The same blank characters as ConversationEvent.isBlank in Java, so neither side accepts what the other refuses.
+const BLANK_CONVERSATION_TEXT = /^[\s\u001c-\u001f]*$/u;
 // Only these errors supply a repair that removes schema drift from a private validation copy.
 // Missing or mistyped facts, bad numbers/identifiers and oversized arrays never supply a repair.
 const SCHEMA_DRIFT_REPAIRS = new WeakMap();
@@ -908,7 +915,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		} catch (error) {
 			if (!this.#ready) throw error;
 			const header = validateEnvelopeHeader(value, 'server_to_coordinator');
-			if (!SUPERSEDED_INBOUND_TYPES.has(header.type)) throw error;
+			if (!SUPERSEDED_INBOUND_TYPES.has(header.type) && !COSTS_ONLY_ITSELF.has(header.type)) throw error;
 			payloadError = error;
 			if (SCHEMA_DRIFT_REPAIRS.has(error)) {
 				// This copy is never delivered: the whole snapshot is rejected below.
@@ -926,8 +933,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 				}
 			}
 			if (envelope === undefined) {
-				// The guards below still need a valid goal revision, so a missing or bad revision stays fatal.
-				corruptSnapshot = true;
+				// The guards below still need a valid goal revision, so a snapshot's missing or bad revision stays fatal.
+				corruptSnapshot = !COSTS_ONLY_ITSELF.has(header.type);
 				envelope = { ...header, payload: { goalRevision: value.payload.goalRevision } };
 			}
 		}
@@ -954,7 +961,12 @@ export class MultiplexedServerBridge extends EventEmitter {
 		}
 		if (envelope.serverInstanceId !== this.#serverInstanceId) throw new ProtocolV2Error('SERVER_INSTANCE_MISMATCH', 'Server instance changed during an authenticated session');
 		this.#trackInboundRevision(envelope);
-		this.#assertRevision(envelope, REVISION_GUARDED_INBOUND_TYPES);
+		try {
+			this.#assertRevision(envelope, REVISION_GUARDED_INBOUND_TYPES);
+		} catch (error) {
+			if (!COSTS_ONLY_ITSELF.has(envelope.type)) throw error;
+			payloadError ??= error;
+		}
 		if (this.#trackTerminalResult(envelope)) {
 			void this.acknowledgeActionResult(envelope.agentId, envelope.payload, { connectionEpoch }).catch(() => {});
 			return;
@@ -2168,6 +2180,8 @@ function normalizeConversationEvent(value) {
 	if (!['public', 'direct', 'proximity'].includes(scope)) {
 		throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.scope is invalid');
 	}
+	const text = boundedCodePointText(value.text, 'conversation_event.text', MAX_CONVERSATION_LENGTH);
+	if (BLANK_CONVERSATION_TEXT.test(text)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.text must not be blank');
 	return {
 		sequence: nonnegativeInteger(value.sequence, 'conversation_event.sequence'),
 		kind,
@@ -2176,7 +2190,7 @@ function normalizeConversationEvent(value) {
 		...(value.operator === true ? { operator: true } : {}),
 		recipientId: boundedText(value.recipientId, 'conversation_event.recipientId', MAX_IDENTIFIER_LENGTH),
 		scope,
-		text: boundedCodePointText(value.text, 'conversation_event.text', MAX_CONVERSATION_LENGTH),
+		text,
 		goalRevision: revision(value.goalRevision, 'conversation_event.goalRevision'),
 		observedAtEpochMs: nonnegativeInteger(value.observedAtEpochMs, 'conversation_event.observedAtEpochMs'),
 	};
@@ -3087,6 +3101,9 @@ function isInventoryMarker(value) {
 	return isPlainObject(value) && Object.keys(value).length === 1 && typeof value.unchanged === 'string';
 }
 
+// The inventories kept for markers, each with its checked, frozen form once it has one. They come from the wire and nothing writes to them.
+const KEPT_INVENTORIES = new WeakMap();
+
 /**
  * Expands an observation's {unchanged: hash} inventory from the last full one kept for the agent. Returns null when the
  * marker names an inventory not kept; malformed values pass through so the strict observation schema rejects them.
@@ -3097,16 +3114,19 @@ export function expandInventoryMarker(baselines, agentId, payload) {
 		if (typeof inventoryHash !== 'string' || !isPlainObject(rest.inventory) || isInventoryMarker(rest.inventory)) return payload;
 		baselines.delete(agentId);
 		if (baselines.size >= MAX_REGISTRY_SNAPSHOT_AGENTS) baselines.delete(baselines.keys().next().value);
-		baselines.set(agentId, { hash: inventoryHash, inventory: structuredClone(rest.inventory) });
+		KEPT_INVENTORIES.set(rest.inventory, null);
+		baselines.set(agentId, { hash: inventoryHash, inventory: rest.inventory });
 		return rest;
 	}
 	if (!isInventoryMarker(payload.inventory)) return payload;
 	const baseline = baselines.get(agentId);
 	if (baseline?.hash !== payload.inventory.unchanged) return null;
-	return { ...payload, inventory: structuredClone(baseline.inventory) };
+	return { ...payload, inventory: baseline.inventory };
 }
 
 function inventoryObservation(value) {
+	const kept = KEPT_INVENTORIES.get(value);
+	if (kept) return kept;
 	if (!isPlainObject(value)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'inventory must be an object');
 	exactKeys(value, INVENTORY_ALLOWED, INVENTORY_REQUIRED, 'inventory');
 	const normalizedInventory = {
@@ -3132,6 +3152,7 @@ function inventoryObservation(value) {
 	};
 	if (value.tagCounts !== undefined) normalizedInventory.tagCounts = observationTagCounts(value.tagCounts, 'inventory.tagCounts');
 	if (value.food !== undefined) normalizedInventory.food = inventoryFoodObservation(value.food);
+	if (kept === null) KEPT_INVENTORIES.set(value, deepFreeze(normalizedInventory));
 	return normalizedInventory;
 }
 

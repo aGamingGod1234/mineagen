@@ -2,80 +2,45 @@ package dev.agaminggod.mineagen.client.gui;
 
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.network.chat.FontDescription;
 import net.minecraft.network.chat.Component;
-import net.minecraft.network.chat.MutableComponent;
 
-/** Text primitives for the product UI, without Minecraft's default shadow. */
+/** Text in the game's own font with its own shadow, at its own size. */
 public final class ConsoleText {
-	private static final FontDescription CONSOLE_FONT = new FontDescription.Resource(ConsoleFont.ID);
-	private static final FontDescription CONSOLE_MEDIUM = new FontDescription.Resource(ConsoleFont.MEDIUM_ID);
-
 	private ConsoleText() {
 	}
 
-	public static MutableComponent component(String message) {
-		return component(Component.literal(message));
-	}
-
-	public static MutableComponent component(Component message) {
-		return message.copy().withStyle(style -> style.withFont(CONSOLE_FONT).withoutShadow());
-	}
-
-	public static MutableComponent strong(String message) {
-		return Component.literal(message).withStyle(style -> style.withFont(CONSOLE_MEDIUM).withoutShadow());
-	}
-
-	public static int strongWidth(Font font, String message) {
-		return font.width(strong(message));
+	public static Component component(String message) {
+		return Component.literal(message);
 	}
 
 	public static int width(Font font, String message) {
-		return font.width(component(message));
+		return font.width(message);
 	}
 
-	public static void text(
-			GuiGraphicsExtractor graphics,
-			Font font,
-			Component message,
-			int x,
-			int y,
-			int color
-	) {
-		graphics.text(font, component(message), x, y, color, false);
+	/** Shortened with "..." to fit; empty when not even one letter does. */
+	public static String fit(Font font, String value, int available) {
+		if (font.width(value) <= available) return value;
+		String kept = atWord(value, font.plainSubstrByWidth(value, Math.max(0, available - font.width("..."))).length());
+		return kept.isEmpty() ? "" : kept + "...";
 	}
 
-	public static void text(
-			GuiGraphicsExtractor graphics,
-			Font font,
-			String message,
-			int x,
-			int y,
-			int color
-	) {
-		text(graphics, font, Component.literal(message), x, y, color);
+	/** The first {@code length} letters of {@code value} up to the last whole word; a word that takes up more than half of it is cut inside. */
+	static String atWord(String value, int length) {
+		String kept = value.substring(0, length);
+		int space = kept.lastIndexOf(' ');
+		if (length < value.length() && value.charAt(length) != ' ' && space * 2 >= length) kept = kept.substring(0, space);
+		return kept.replaceFirst("[ ,;:]+$", "");
 	}
 
-	public static void centered(
-			GuiGraphicsExtractor graphics,
-			Font font,
-			Component message,
-			int centerX,
-			int y,
-			int color
-	) {
-		Component styled = component(message);
-		graphics.text(font, styled, centerX - font.width(styled) / 2, y, color, false);
+	public static void text(GuiGraphicsExtractor graphics, Font font, Component message, int x, int y, int color) {
+		graphics.text(font, message, x, y, color, true);
 	}
 
-	public static void centered(
-			GuiGraphicsExtractor graphics,
-			Font font,
-			String message,
-			int centerX,
-			int y,
-			int color
-	) {
-		centered(graphics, font, Component.literal(message), centerX, y, color);
+	public static void text(GuiGraphicsExtractor graphics, Font font, String message, int x, int y, int color) {
+		graphics.text(font, message, x, y, color, true);
+	}
+
+	public static void centered(GuiGraphicsExtractor graphics, Font font, String message, int centerX, int y, int color) {
+		graphics.text(font, message, centerX - font.width(message) / 2, y, color, true);
 	}
 }

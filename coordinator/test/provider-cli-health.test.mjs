@@ -66,7 +66,7 @@ test('reports a missing Codex CLI with provider-specific install hints', async (
 test('reports a configured executable path that does not exist', async () => {
 	const { health } = await probe('claude', { files: [], config: { executable: 'D:\\apps\\claude.exe' } });
 	assert.equal(health.status, 'missing');
-	assert.match(health.message, /configured path 'D:\\apps\\claude\.exe' does not exist/);
+	assert.match(health.message, /the configured program 'claude\.exe' does not exist/);
 });
 
 test('reports a broken CLI when --version exits non-zero, including a sanitized stderr excerpt', async () => {
@@ -80,7 +80,7 @@ test('reports a broken CLI when --version exits non-zero, including a sanitized 
 	assert.deepEqual(calls[0].args, ['--version']);
 	assert.equal(calls[0].options.windowsHide, true);
 	assert.equal(calls[0].options.timeout, 15_000);
-	assert.match(health.message, new RegExp(`^Claude Code CLI is installed at ${escapeRegExp(claudeExe)} but is not working: 'claude --version' failed with exit code 1: Error: Cannot find module \\[location redacted\\]`));
+	assert.match(health.message, new RegExp(`^Claude Code CLI is installed \\(claude\\.exe\\) but is not working: 'claude --version' failed with exit code 1: Error: Cannot find module \\[location redacted\\]`));
 	assert.match(health.message, /Reinstall or update it, then relaunch this agent\. This agent cannot think until that is fixed\.$/);
 	assert.doesNotMatch(health.message, /sk-ant-private/);
 	assert.doesNotMatch(health.details, /sk-ant-private/);
@@ -117,11 +117,11 @@ test('an npm .cmd shim without the package beside it gets install advice instead
 	assert.equal(health.code, 'PROVIDER_CLI_BROKEN');
 	assert.equal(health.executable, shim);
 	assert.equal(calls.length, 0, 'the shim is never spawned');
-	assert.equal(health.message, `Claude Code CLI was found only as the script shim ${shim}, which the coordinator cannot start without a shell. Install Claude Code with its native installer, or run 'npm install -g @anthropic-ai/claude-code' with the default npm prefix, then restart Minecraft and relaunch this agent. This agent cannot think until that is fixed.`);
+	assert.equal(health.message, `Claude Code CLI was found only as the script shim claude.cmd, which the coordinator cannot start without a shell. Install Claude Code with its native installer, or run 'npm install -g @anthropic-ai/claude-code' with the default npm prefix, then restart Minecraft and relaunch this agent. This agent cannot think until that is fixed.`);
 	// The PowerShell stub names a package that does not exist so no real WindowsApps scan or copy happens.
 	const codex = await probe('codex', { files: [path.join(TOOLS, 'codex.cmd')], spawnSync: () => { throw new Error('must not run'); }, script: () => ({ stdout: 'C:\\fake\\WindowsApps\\OpenAI.Codex_1.2.3.4_x64__2p2nqsd0c76g0' }) });
 	assert.equal(codex.health.code, 'PROVIDER_CLI_BROKEN');
-	assert.match(codex.health.message, new RegExp(`^Codex CLI was found only as the script shim ${escapeRegExp(path.join(TOOLS, 'codex.cmd'))}, .* Install Codex with 'npm install -g @openai\/codex' using the default npm prefix, or install the Codex desktop app, then restart Minecraft`));
+	assert.match(codex.health.message, new RegExp(`^Codex CLI was found only as the script shim codex\\.cmd, .* Install Codex with 'npm install -g @openai\/codex' using the default npm prefix, or install the Codex desktop app, then restart Minecraft`));
 });
 
 test('custom npm prefixes: the package beside a .cmd shim is run through Node for Claude and Codex', async () => {

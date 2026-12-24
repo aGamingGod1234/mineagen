@@ -74,6 +74,12 @@ public final class PovCommands {
 		return "Viewing " + agentName + ". Type " + exitCommand + " to return.";
 	}
 
+	static String viewRangeWarning(String agentName, boolean chunkViewFollows) {
+		if (chunkViewFollows) return "";
+		return " Another mod on this server only sends you the land around your own body, so stay near " + agentName
+				+ " to see its surroundings.";
+	}
+
 	private static int start(CommandContext<CommandSourceStack> context, PovMode mode) throws CommandSyntaxException {
 		ServerPlayer operator = context.getSource().getPlayerOrException();
 		try {
@@ -88,7 +94,8 @@ public final class PovCommands {
 					.filter(session -> session.agentId().equals(record.agentId()) && session.mode() == mode)
 					.isPresent();
 			PovSession session = PovSessionRuntime.start(operator, record.agentId(), mode, selector);
-			String message = startMessage(mode, session.agentName(), alreadyActive);
+			String message = startMessage(mode, session.agentName(), alreadyActive)
+					+ viewRangeWarning(session.agentName(), PovViewRedirect.chunkViewFollows());
 			context.getSource().sendSuccess(() -> Component.literal(message), false);
 			return 1;
 		} catch (AgentDomainException exception) {
