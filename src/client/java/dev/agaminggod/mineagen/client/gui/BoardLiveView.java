@@ -168,8 +168,12 @@ final class BoardLiveView {
 		String word = ConsoleText.fit(font, state.word(), right - textLeft);
 		ConsoleText.text(graphics, font, word, textLeft, stateY, state.mark().color());
 		int detailLeft = textLeft + ConsoleText.width(font, word) + 6;
-		if (!state.detail().isEmpty() && detailLeft + ConsoleText.width(font, state.detail()) <= right) {
+		if (state.detail().isEmpty()) return;
+		if (detailLeft + ConsoleText.width(font, state.detail()) <= right) {
 			ConsoleText.text(graphics, font, state.detail(), detailLeft, stateY, ConsoleTheme.MUTED);
+		} else {
+			// Under the hotbar's lower edge, so it has the whole width.
+			ConsoleText.text(graphics, font, ConsoleText.fit(font, state.detail(), who.right() - textLeft), textLeft, stateY + 11, ConsoleTheme.MUTED);
 		}
 	}
 

@@ -689,8 +689,8 @@ public final class AgentControlScreen extends Screen {
 		AgentControlLayout.Bounds frameBounds = layout.frame();
 		int tabsLeft = frameBounds.left() + 6;
 		int facesRoom = agents.isEmpty() ? BoardTabs.PLUS : BoardTabs.FACE * 2 + BoardTabs.MORE + BoardTabs.PLUS + 60;
-		computePill = new ComputePill(font, frameBounds.right() - 4, frameBounds.top() - 22, 16,
-				Math.max(0, frameBounds.width() - 10 - Math.max(facesRoom, tabsWidth(agents))), this::pillLook, () -> computeOpen, () -> {
+		computePill = new ComputePill(font, frameBounds.right(), frameBounds.top() - 18, 16,
+				Math.max(0, frameBounds.width() - 6 - Math.max(facesRoom, tabsWidth(agents))), this::pillLook, () -> computeOpen, () -> {
 			computeOpen = !computeOpen;
 			menuOpen = false;
 			railScroll = 0;
