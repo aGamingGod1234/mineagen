@@ -177,7 +177,7 @@ test('the view asks only for the food row on the surface with a stone pickaxe, a
 });
 
 test('food.anyMeat: the hunt takes the order\'s place only by day, hungry, with a grown animal in view', async (t) => {
-	setEnv(t, { MINEAGEN_FOOD_ANYMEAT: 'on' });
+	setEnv(t, { MINEAGEN_FOOD_ANY_MEAT: 'on' });
 	const cow = { stableId: 'cow', type: 'minecraft:cow', distance: 8, alive: true, visible: true, x: 18.5, y: 64, z: 20.5 };
 	const at = (dayTime, entities = [cow], steaks = 2) => sample({ world: { worldId: 'w', dimension: 'minecraft:overworld', dayTime }, entities,
 		inventory: { selectedSlot: 0, items: [{ itemId: 'minecraft:stone_pickaxe', slot: 0, count: 1 }, { itemId: 'minecraft:cooked_beef', slot: 1, count: steaks }] } });

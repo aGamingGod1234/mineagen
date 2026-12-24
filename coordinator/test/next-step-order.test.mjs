@@ -5,7 +5,7 @@ import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
 
 // The next-step line where food.anyMeat and portal.bagReady meet: one order between them, whichever switches are on.
 
-const FOOD = { MINEAGEN_FOOD_ANYMEAT: 'on' }, PORTAL = { MINEAGEN_PORTAL_BAG_READY: 'on' }, BOTH = { ...FOOD, ...PORTAL };
+const FOOD = { MINEAGEN_FOOD_ANY_MEAT: 'on' }, PORTAL = { MINEAGEN_PORTAL_BAG_READY: 'on' }, BOTH = { ...FOOD, ...PORTAL };
 const item = (id, count = 1, slot) => ({ itemId: `minecraft:${id}`, count, ...(slot ? { slot } : {}) });
 const TOOLS = [item('stone_pickaxe', 2), item('stone_sword'), item('crafting_table'), item('furnace'), item('cobblestone', 64), item('oak_log', 16), item('coal', 8)];
 const READY = [...TOOLS, item('iron_pickaxe'), item('flint_and_steel'), item('water_bucket'), item('bucket'), item('shield', 1, 'offhand')];
