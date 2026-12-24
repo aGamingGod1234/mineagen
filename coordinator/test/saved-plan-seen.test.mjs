@@ -29,6 +29,7 @@ async function save(plans, plan = OLD) {
 async function saved(plans) {
 	const views = new LiveTaskViews({ directory: plans });
 	await views.observe(playing(), look());
+	await views.flush();
 	return ids(views.snapshot(playing()).plan);
 }
 
