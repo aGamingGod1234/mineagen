@@ -205,18 +205,23 @@ async function dress(place) {
 		const reply = String(await command(text));
 		if (/unknown|expected|invalid|incorrect/i.test(reply)) throw new Error(`bag: ${text}: ${reply.slice(0, 120)}`);
 	}
-	// Only the body can turn to a slot; without this it holds whatever slot the last place left. An empty hand borrows a stick for it.
-	const slot = from.sel ?? 0, inHand = from.bag?.find(([at, item, count]) => at === 'mainhand' && item && item !== 'air' && count > 0)?.[1];
-	if (!inHand) await command(`item replace entity ${AGENT} hotbar.${slot} with minecraft:stick`);
-	const held = await s.act('select_tool', { sourceSlot: slot, hotbarSlot: slot, expectedItemId: `minecraft:${inHand ?? 'stick'}`, minRemainingDurability: 0 });
-	if (held.state !== 'SUCCEEDED') throw new Error(`could not hold ${inHand ?? 'an empty hand'}: ${held.reasonCode}`);
-	if (!inHand) await command(`item replace entity ${AGENT} hotbar.${slot} with minecraft:air`);
 	await command(`time set ${from.day}`);
 	await command(`weather ${from.rain ? 'rain' : 'clear'}`);
 	if (place.kind === 'tunnel') for (const text of tunnelCommands(tunnelCells(place, place.start).cells)) await command(`execute in ${from.dim} run ${text}`);
 	await command(`execute in ${from.dim} run tp ${AGENT} ${x} ${y} ${z}`);
 	// A change of dimension leaves the body unhurtable for 60 ticks.
 	await s.idleSleep(3500);
+	// Only the body can turn to a slot; without this it holds whatever slot the last place left. An empty hand borrows a stick for
+	// it. Done away from the last place's mobs, and asked again when something of that place still had the body.
+	const slot = from.sel ?? 0, inHand = from.bag?.find(([at, item, count]) => at === 'mainhand' && item && item !== 'air' && count > 0)?.[1];
+	if (!inHand) await command(`item replace entity ${AGENT} hotbar.${slot} with minecraft:stick`);
+	for (let sent = 1; ; sent++) {
+		const held = await s.act('select_tool', { sourceSlot: slot, hotbarSlot: slot, expectedItemId: `minecraft:${inHand ?? 'stick'}`, minRemainingDurability: 0 });
+		if (held.state === 'SUCCEEDED') break;
+		if (sent === 3) throw new Error(`could not hold ${inHand ?? 'an empty hand'}: ${held.reasonCode}`);
+		await s.idleSleep(500);
+	}
+	if (!inHand) await command(`item replace entity ${AGENT} hotbar.${slot} with minecraft:air`);
 }
 
 /** Turns once on the spot, as the bot has already looked about where it gets an order, and returns what it saw. */

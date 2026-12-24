@@ -30,7 +30,7 @@ export const OPEN_WAY_SHARE = 0.86;
  * walk back over the bot's own trail (retrace), as a body put down somewhere new has no trail.
  */
 export const playable = row => Boolean(!row.args?.retrace && row.state && row.start?.at && row.start.dim && (row.type === 'travel_to' || row.type === 'dig_to')
-	// No recorded order names only one of x and z; the turn and the shift need both.
+	// The turn and the shift need both x and z or neither; the few tunnels recorded with one of them are left out.
 	&& Number.isFinite(row.args.x) === Number.isFinite(row.args.z)
 	&& (row.args.dimension === undefined || row.args.dimension === row.start.dim) && row.start.dim !== 'minecraft:the_end' && (row.start.hp ?? 20) > 0);
 
