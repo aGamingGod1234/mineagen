@@ -302,6 +302,8 @@ public final class ServerRetraceController implements ServerController {
  }
  /** The order's own stops, which a bare staircase does not know: its health, its food and the block it looks for. */
  private TickResult stairsStop(ServerPlayer p) {
+  // Stopping on the way out of the water would leave the body in it.
+  if(leg instanceof ServerDigController wet && wet.gettingOut()) return null;
   if(health!=null && p.getHealth()<=health && stairsHealth>health) return TickResult.failed("LOW_HEALTH",String.format(java.util.Locale.ROOT,"Health fell to %.1f (minHealth %.1f)",p.getHealth(),health),progress());
   int food=p.getFoodData().getFoodLevel();
   if(food<=ServerTravelController.SPRINT_FOOD && stairsFood>ServerTravelController.SPRINT_FOOD) return TickResult.failed("LOW_FOOD","Food fell to "+food+"; sprinting needs more than "+ServerTravelController.SPRINT_FOOD,progress());
