@@ -26,7 +26,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 import { BUNDLE_PATHS } from './lib/boat-pool.mjs';
-import { asCounted, judgeSide, lostServers, orderRuleProblem, ordersByType, seatPlan, sideLines } from './lib/random-places.mjs';
+import { asCounted, judgeSide, lostServers, orderRuleProblem, ordersByType, seatPlan, sideLines, switchesNotTaken } from './lib/random-places.mjs';
 import { mergeSwitchRecords } from './lib/switch-record.mjs';
 import { SWITCHES as HERE } from '../../coordinator/src/switches.mjs';
 
@@ -184,10 +184,12 @@ const places = (await json(frozen)).worlds.flatMap(world => world.places.map(pla
 for (const name of names) {
 	const differs = [...switchesOf(name)].filter(word => !mainSwitches.has(word)), unseen = places.filter(id => !builtOn[name]?.has(id)), judged = judgeSide(look ? places : unseen, rows.main, rows[name], { combined: round.combined === true, mainDiedOf: round.mainDiedOf ?? [] });
 	// A side whose switch never took is another bot than the one asked about.
-	// Asked of every server that came home, each by its own record: one that says nothing, or says main's value, counts against it.
-	const seated = records[name].map(record => switchesOf(name, [record])), took = (words, key) => [...words].filter(word => word.startsWith(`${key}=`)), values = key => new Set(seated.flatMap(words => took(words, key)));
-	const unset = Object.keys(sides[name].switches).filter(key => values(key).size !== 1 || seated.some(words => !took(words, key).length || took(words, key).some(word => mainSwitches.has(word))));
+	// Asked of every server that came home, each by its own record.
+	const unset = switchesNotTaken(sides[name].switches, records[name].map(record => switchesOf(name, [record])), mainSwitches);
 	if (unset.length) Object.assign(judged, { invalid: `not every server played with ${unset.join(', ')} changed`, verdict: 'INVALID' });
+	// "Unlike main's" means nothing when main's own servers do not say how theirs stood; a switch main's build does not have yet is not reported.
+	const silent = records.main.filter(record => ![...switchesOf('main', [record])].some(word => !ownWord(word))).length;
+	if (silent) Object.assign(judged, { invalid: `${silent} of main's servers did not say how their switches stood`, verdict: 'INVALID' });
 	const crashed = lostServers(lostFirst.main, lostFirst[name]);
 	if (crashed) Object.assign(judged, { invalid: crashed, verdict: 'INVALID' });
 	// Nor is one whose rule changed no order.

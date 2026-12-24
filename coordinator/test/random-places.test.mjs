@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, asCounted, askedAgain, bagCommands, cameOut, causesOf, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withoutTurnedBack, withWholeTimes } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, asCounted, askedAgain, bagCommands, cameOut, causesOf, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, switchesNotTaken, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withoutTurnedBack, withWholeTimes } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -177,6 +177,18 @@ test('a side is kept when it clearly finishes more at no cost in deaths or time,
 	assert.deepEqual([hole.costs.main.blocksPlaced, hole.costs.side.blocksPlaced], [195, 195]);
 	assert.match(sideLines('wade', hole).join('\n'), /blocks placed 195 to 195 \(counted at 39 of 40 places\)/);
 	assert.match(sideLines('wade', judge(side(1), new Map()), { look: true })[0], /INVALID/);
+});
+
+test('a switch counts as taken only when every server of the side reports the value asked for and main does not', () => {
+	const asked = { 'travel.wayOn': 'on', 'travel.tries': 80 }, right = new Set(['travel.wayOn=on', 'travel.tries=80', 'dig.other=off']), main = new Set(['dig.other=off']);
+	const missed = (servers, of = main) => switchesNotTaken(asked, servers, of);
+	assert.deepEqual(missed([right, right]), [], 'a switch main has not heard of yet');
+	assert.deepEqual(missed([right], new Set(['travel.wayOn=off', 'travel.tries=32'])), []);
+	assert.deepEqual(missed([right, new Set(['travel.wayOn=off', 'travel.tries=80'])]), ['travel.wayOn'], 'one server');
+	assert.deepEqual(missed([new Set(['travel.wayOn=off', 'travel.tries=32'])]), ['travel.wayOn', 'travel.tries'], 'all servers alike, but not as asked');
+	assert.deepEqual(missed([right, new Set()]), ['travel.wayOn', 'travel.tries'], 'a server that says nothing');
+	assert.deepEqual(missed([]), ['travel.wayOn', 'travel.tries']);
+	assert.deepEqual(missed([right], new Set(['travel.wayOn=on'])), ['travel.wayOn'], 'main had it on as well');
 });
 
 test('time lost in unfinished orders may grow by half a minute for each extra order finished, or by luck', () => {

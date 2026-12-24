@@ -467,6 +467,17 @@ export function judgeSide(names, main, side, { combined = false, mainDiedOf = []
 		verdict: result.invalid ? 'INVALID' : over.length ? 'NOT KEPT' : gains ? 'KEEP' : joins ? 'MAY JOIN' : 'NOT KEPT' };
 }
 
+/**
+ * The asked switches that did not take: some server that came home does not report exactly the value asked for, or a server of main reports that
+ * value too. asked: name to value; servers: what each of the side's servers reported, a Set of name=value; main: the same of all main's servers together.
+ */
+export function switchesNotTaken(asked, servers, main) {
+	return Object.entries(asked).filter(([name, value]) => {
+		const wanted = word => word.startsWith(`${name}=`) && (word === `${name}=${value}` || Number(word.slice(name.length + 1)) === Number(value));
+		return !servers.length || [...main].some(wanted) || servers.some(words => { const said = [...words].filter(word => word.startsWith(`${name}=`)); return said.length !== 1 || !wanted(said[0]); });
+	}).map(([name]) => name);
+}
+
 /** What compare-places.mjs prints for one side: the verdict first, in words. `look` is a first look, which gives none. */
 export function sideLines(name, { costs, minutes, extra, lostLimit, firstOrders, missed, verdict, newCauses, byType, ...result }, { look = false } = {}) {
 	const share = ({ asked = 0, done = 0 } = {}) => asked ? `${Math.round(100 * done / asked)}% of ${asked}` : 'none', word = look && verdict !== 'INVALID' ? 'FIRST LOOK, no verdict' : verdict;
