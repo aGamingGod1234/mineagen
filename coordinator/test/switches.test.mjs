@@ -272,6 +272,8 @@ test('every reader reads its switch through the registry, and no switch variable
 	}
 	// A switch without a row above is looked for in all of the code: it needs a reader there, and no row here.
 	const code = codeFiles();
+	const named = code.flatMap(({ path, text }) => [...text.matchAll(/(?:Switches\.get|getSwitch)\(\s*['"]([\w.]+)['"]/g)].map(([, name]) => ({ path, name })));
+	assert.deepEqual(named.filter(({ name }) => !switchEntry(name)), [], 'the code reads a switch that has no file in coordinator/src/switches/');
 	for (const item of SWITCHES.filter(({ name }) => !READS.some(([read]) => read === name))) {
 		const files = code.filter(({ text }) => text.includes(`getSwitch('${item.name}'`) || text.includes(`Switches.get("${item.name}")`));
 		assert.ok(files.length > 0, `nothing reads ${item.name}`);

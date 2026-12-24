@@ -59,9 +59,9 @@ export function plan(base, old, current) {
 export function leftOver(diff, names) {
 	const bare = (line) => line.slice(1).trim().replace(/(,| \};?)$/, '');
 	const lines = diff.split('\n').filter((line) => /^[+-](?![+-]{2} )/.test(line) && line.slice(1).trim());
-	const added = new Set(lines.filter((line) => line[0] === '+').map(bare)), gone = new Set(lines.filter((line) => line[0] === '-').map(bare));
+	const kept = (line) => lines.some((other) => other[0] !== line[0] && other.includes(bare(line)));
 	const words = names.flatMap((name) => [`'${name}'`, `"${name}"`, `mineagen.${name}"`]);
-	return lines.filter((line) => !(added.has(bare(line)) && gone.has(bare(line)))
+	return lines.filter((line) => !kept(line)
 		&& !/^(\/\/|propertyParser:|status:|reason:|readers:|temporary:|properties: \[\[)/.test(bare(line))
 		&& !(line.match(/"[\w.]+",/g)?.length > 5)
 		&& !words.some((word) => line.includes(word)));

@@ -3,6 +3,8 @@ package dev.agaminggod.mineagen.server;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -13,6 +15,7 @@ import java.util.Properties;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * The server's gameplay switches: every server or both-side file in coordinator/src/switches/, which the build joins into
@@ -58,6 +61,8 @@ public final class Switches {
 	private static final Pattern LINE = Pattern.compile("([a-z ]+): (.*\\S)\\s*");
 	private static final Set<String> KEYS = Set.of("side", "default", "status", "env", "property", "reads", "property reads", "why", "reader",
 			"retire by", "retire test");
+	private static final List<String> NEEDED = List.of("side", "default", "status", "why", "reader");
+	private static final Pattern READ = Pattern.compile("(?:Switches\\.get|getSwitch)\\(\\s*[\"']([\\w.]+)[\"']");
 	private static final Pattern HEADER = Pattern.compile("\\[([\\w.]+)]");
 
 	/** Server and both-side switches by name; the reason, numbers and readers for each are in its file. */
@@ -73,7 +78,7 @@ public final class Switches {
 	}
 
 	/** The joined switch files: a [name] line before the lines of each file. */
-	static List<Switch> parseAll(String text) {
+	private static Map<String, Map<String, String>> files(String text) {
 		Map<String, Map<String, String>> files = new LinkedHashMap<>();
 		Map<String, String> lines = null;
 		String name = null;
@@ -92,8 +97,15 @@ public final class Switches {
 				throw new IllegalStateException("switch " + name + ": two lines for " + row.group(1));
 			}
 		}
+		files.forEach((file, rows) -> {
+			for (String key : NEEDED) needed(file, rows, key);
+		});
+		return files;
+	}
+
+	static List<Switch> parseAll(String text) {
 		List<Switch> all = new ArrayList<>();
-		for (Map.Entry<String, Map<String, String>> file : files.entrySet()) {
+		for (Map.Entry<String, Map<String, String>> file : files(text).entrySet()) {
 			String side = needed(file.getKey(), file.getValue(), "side");
 			if (side.equals("server") || side.equals("both")) all.add(parse(file.getKey(), side, file.getValue()));
 			else if (!side.equals("coordinator")) throw new IllegalStateException("switch " + file.getKey() + ": side " + side);
@@ -190,5 +202,24 @@ public final class Switches {
 
 	public static String describe() {
 		return describe(current());
+	}
+
+	/** The build's check (checkSwitchFiles in build.gradle): every file can be read, and every switch the code names has one. */
+	public static void main(String[] sourceFolders) throws IOException {
+		Set<String> names;
+		try (InputStream in = Switches.class.getResourceAsStream(RESOURCE)) {
+			names = files(new String(in.readAllBytes(), StandardCharsets.UTF_8)).keySet();
+		}
+		List<String> missing = new ArrayList<>();
+		for (String folder : sourceFolders) {
+			try (Stream<Path> paths = Files.walk(Path.of(folder))) {
+				for (Path path : (Iterable<Path>) paths.filter(file -> file.toString().matches(".*\\.(java|mjs)"))::iterator) {
+					Matcher read = READ.matcher(Files.readString(path));
+					while (read.find()) if (!names.contains(read.group(1))) missing.add(read.group(1) + " (" + path.getFileName() + ")");
+				}
+			}
+		}
+		if (!missing.isEmpty()) throw new IllegalStateException("no file in coordinator/src/switches/ for " + String.join(", ", missing));
+		System.out.println("Switch files read: " + names.size());
 	}
 }

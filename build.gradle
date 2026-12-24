@@ -411,6 +411,15 @@ def coreVerificationClassFile = layout.buildDirectory.file(
 	"classes/java/test/${coreVerificationMainClass.replace('.', '/')}.class"
 )
 
+// A switch file that is missing or cannot be read stops the build here, so no such jar is made.
+def checkSwitchFiles = tasks.register('checkSwitchFiles', JavaExec) {
+	dependsOn tasks.named('compileJava'), joinSwitchFiles
+	classpath = files(sourceSets.main.java.classesDirectory, layout.buildDirectory.dir('generated/switches'))
+	mainClass = 'dev.agaminggod.mineagen.server.Switches'
+	args 'src/main/java', 'src/client/java', 'coordinator/src'
+}
+tasks.named('jar') { dependsOn checkSwitchFiles }
+
 tasks.register('verifyShippingCore', JavaExec) {
 	group = 'verification'
 	description = 'Runs controller/reflex contracts with production classes loaded from the shipping jar.'
@@ -429,7 +438,7 @@ tasks.register('verifyCore', JavaExec) {
 	group = 'verification'
 	description = 'Runs core verification, including the coordinator startup smoke test.'
 	// The startup fixture stages node_modules/acorn even when verifyCore runs before assemble.
-	dependsOn tasks.named('testClasses'), tasks.named('installCoordinatorProductionDependencies')
+	dependsOn tasks.named('testClasses'), tasks.named('installCoordinatorProductionDependencies'), checkSwitchFiles
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass.set(coreVerificationMainClass)
 	jvmArgs '-XX:TieredStopAtLevel=1', '--enable-native-access=ALL-UNNAMED'
