@@ -171,12 +171,14 @@ test('a side is kept when it clearly finishes more at no cost in deaths or time,
 	assert.match(sideLines('wade', judge(side(1), new Map()), { look: true })[0], /INVALID/);
 });
 
-test('time lost in unfinished orders may grow by half a minute for each extra order finished', () => {
+test('time lost in unfinished orders may grow by half a minute for each extra order finished, or by luck', () => {
 	const names = Array.from({ length: 40 }, (_, i) => `p${i}`), order = (done, gameSeconds) => ({ type: 'dig_to', done, died: false, code: done ? 'ARRIVED' : 'NO_ROUTE', gameSeconds });
 	const side = (...orders) => new Map(names.map(name => [name, { name, planned: 3, finished: orders.filter(o => o.done).length, deaths: 0, orders }]));
 	const main = side(order(true, 30), order(false, 10), order(false, 10));
 	assert.deepEqual(judgeSide(names, main, side(order(true, 30), order(true, 500), order(false, 49))).missed, []);
 	assert.deepEqual(judgeSide(names, main, side(order(true, 30), order(true, 500), order(false, 51))).missed, ['more time lost in unfinished orders']);
+	// With no extra orders, 40 places have a tenth of the 15 minutes that luck moves on 400.
+	assert.deepEqual([12, 13].map(seconds => judgeSide(names, main, side(order(true, 30), order(false, seconds), order(false, 10))).missed.length), [1, 2]);
 });
 
 test('a side that finishes more first orders but wears its tool out sooner may join, except as the combined version', () => {

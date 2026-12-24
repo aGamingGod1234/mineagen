@@ -277,11 +277,11 @@ The verdict for each side:
 | Line | Means |
 |---|---|
 | KEEP | It finishes more orders than main (p under 0.05), within the limits below. |
-| MAY JOIN | Not shown to finish more orders, but it finishes more first orders (p under 0.05), no fewer orders in all, and its later orders stop no more often than main's except for a worn or missing tool. Within the same limits. Such a change may only go into the round of everything kept together (`"combined": true`), which is judged over all orders. |
+| MAY JOIN | Not shown to finish more orders, but it finishes more first orders (p under 0.05), no fewer orders in all, and its later orders stop at most 5% more often than main's for anything but a worn or missing tool. Within the same limits. Such a change may only go into the round of everything kept together (`"combined": true`), which is judged over all orders. |
 | NOT KEPT | One of those failed; the line says which. "Not shown to finish more" is not "no gain": a small gain needs more places. |
 | INVALID | More than 5% of places lost on a side, clearly more lost on one side than the other, or a switch that never took. Never a pass. |
 
-The limits: at most 4 more deaths; at most 5% more game-minutes in the orders both finish; and at most half a game-minute more lost in unfinished orders for each extra order finished. Minutes in orders only the change finishes are printed and have no limit: that is the work main dropped.
+The limits: at most 4 more deaths; at most 5% more game-minutes in the orders both finish; and, in unfinished orders, at most 15 more game-minutes lost on 400 places (scaled to the number played, about what luck alone gives) or half a minute for each extra order finished, whichever is larger. Minutes in orders only the change finishes are printed and have no limit: that is the work main dropped.
 
 **When not to use it.** It judges walking and digging only. It cannot judge:
 

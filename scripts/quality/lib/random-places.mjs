@@ -348,10 +348,11 @@ export const causesOf = row => { const lethal = Object.entries(row.hits?.byAttac
 
 /**
  * What a side may cost and still be kept: deaths more than main's; game-minutes over main's in the orders both finish; and
- * game-minutes more lost in unfinished orders, for each extra order finished. Minutes in orders only the side finishes are
- * the work itself, so they are printed and have no limit.
+ * game-minutes more lost in unfinished orders, for each extra order finished or by luck on 400 places, whichever is larger.
+ * Minutes in orders only the side finishes are the work itself, so they are printed and have no limit. `laterStops` is for
+ * a side that may join: its later stops for anything but a tool, over main's.
  */
-export const LIMITS = { deaths: 4, sameOrders: 1.05, lostPerExtra: 0.5 };
+export const LIMITS = { deaths: 4, sameOrders: 1.05, lostPerExtra: 0.5, lostPer400: 15, laterStops: 1.05 };
 /** Stops for a worn or missing tool: a side that digs on for longer wears its pickaxe out sooner, and no place hands out another. */
 const TOOL_STOPS = ['NO_TOOL', 'TOOL_WORN'];
 
@@ -373,7 +374,7 @@ export function minutesOf(pairs) {
 /**
  * One side against main under the shared rounds' rule. KEEP: more orders finished with p under 0.05, within LIMITS. MAY JOIN
  * (only the combined version, and never as a verdict on that version, `combined`): more first orders finished with p under
- * 0.05, no fewer orders in all, and no more later stops than main's but for a worn or missing tool, within LIMITS. All but
+ * 0.05, no fewer orders in all, and later stops for anything but a worn or missing tool about as rare as main's, within LIMITS. All but
  * the first count are over the places both sides brought home.
  */
 export function judgeSide(names, main, side, { combined = false } = {}) {
@@ -392,17 +393,17 @@ export function judgeSide(names, main, side, { combined = false } = {}) {
 	// The first order alone: nothing an earlier one did to the ground or the tools is in it.
 	const first = both.map(name => [main, side].map(rows => Boolean(rows.get(name).orders[0]?.done))), only = (x, y) => first.filter(([a, b]) => a === x && b === y).length;
 	const firstOrders = { places: both.length, main: only(true, true) + only(true, false), side: only(true, true) + only(false, true), p: Number(mcnemar(only(true, false), only(false, true)).toPrecision(3)) };
-	const costs = { main: cost(main), side: cost(side) }, minutes = minutesOf(both.map(name => [main.get(name), side.get(name)])), extra = costs.side.finished - costs.main.finished;
+	const costs = { main: cost(main), side: cost(side) }, minutes = minutesOf(both.map(name => [main.get(name), side.get(name)])), extra = costs.side.finished - costs.main.finished, lostLimit = Math.max(LIMITS.lostPer400 * both.length / 400, LIMITS.lostPerExtra * extra);
 	const over = [result.deathsB > result.deathsA + LIMITS.deaths ? 'more deaths' : null, ...(minutes ? [minutes.both.side > minutes.both.main * LIMITS.sameOrders ? 'slower at orders both finish' : null,
-		minutes.lost.side - minutes.lost.main > LIMITS.lostPerExtra * Math.max(0, extra) ? 'more time lost in unfinished orders' : null] : ['game time unknown'])].filter(Boolean);
-	const gains = result.gap > 0 && result.p < 0.05, joins = !combined && firstOrders.side > firstOrders.main && firstOrders.p < 0.05 && extra >= 0 && costs.side.later.other <= costs.main.later.other;
+		minutes.lost.side - minutes.lost.main > lostLimit ? 'more time lost in unfinished orders' : null] : ['game time unknown'])].filter(Boolean);
+	const gains = result.gap > 0 && result.p < 0.05, joins = !combined && firstOrders.side > firstOrders.main && firstOrders.p < 0.05 && extra >= 0 && costs.side.later.other <= costs.main.later.other * LIMITS.laterStops;
 	const known = new Set(costs.main.causes.flatMap(death => death.cause));
-	return { ...result, costs, minutes, extra, firstOrders, missed: [...(gains ? [] : ['not shown to finish more']), ...over], newCauses: [...new Set(costs.side.causes.flatMap(death => death.cause))].filter(cause => cause === 'unknown' || !known.has(cause)),
+	return { ...result, costs, minutes, extra, lostLimit, firstOrders, missed: [...(gains ? [] : ['not shown to finish more']), ...over], newCauses: [...new Set(costs.side.causes.flatMap(death => death.cause))].filter(cause => cause === 'unknown' || !known.has(cause)),
 		verdict: result.invalid ? 'INVALID' : over.length ? 'NOT KEPT' : gains ? 'KEEP' : joins ? 'MAY JOIN' : 'NOT KEPT' };
 }
 
 /** What compare-places.mjs prints for one side: the verdict first, in words. `look` is a first look, which gives none. */
-export function sideLines(name, { costs, minutes, extra, firstOrders, missed, verdict, newCauses, byType, ...result }, { look = false } = {}) {
+export function sideLines(name, { costs, minutes, extra, lostLimit, firstOrders, missed, verdict, newCauses, byType, ...result }, { look = false } = {}) {
 	const share = ({ asked = 0, done = 0 } = {}) => asked ? `${Math.round(100 * done / asked)}% of ${asked}` : 'none', word = look && verdict !== 'INVALID' ? 'FIRST LOOK, no verdict' : verdict;
 	const stops = Object.keys({ ...costs.main.stops, ...costs.side.stops }).map(code => [code, costs.main.stops[code] ?? 0, costs.side.stops[code] ?? 0]).sort((x, y) => Math.abs(y[2] - y[1]) - Math.abs(x[2] - x[1]) || y[1] - x[1]);
 	const drowned = ({ causes }) => causes.filter(death => death.cause.includes('drown')).length;
@@ -412,7 +413,7 @@ export function sideLines(name, { costs, minutes, extra, firstOrders, missed, ve
 	return [`${name}: ${word}${result.invalid ? ` (${result.invalid})` : !look && missed.length ? ` (${missed.join('; ')})` : ''}`,
 		`  orders finished: main ${result.finishedA}%, ${name} ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places; finished more in ${result.placesBWon}, fewer in ${result.placesAWon}`,
 		`  first orders alone: ${firstOrders.main} to ${firstOrders.side} of ${firstOrders.places} finished (p ${firstOrders.p}); orders lost to a missing or worn-out tool: ${noTool(costs.main)} to ${noTool(costs.side)}; later orders stopped by anything else: ${costs.main.later.other} to ${costs.side.later.other}`,
-		minutes ? `  game-minutes: the ${minutes.both.orders} orders both finish ${min(minutes.both.main)} to ${min(minutes.both.side)}; lost in unfinished orders ${min(minutes.lost.main)} to ${min(minutes.lost.side)}, for ${extra} more orders finished; in orders only one finishes ${min(minutes.only.main)} and ${min(minutes.only.side)} (no limit)` : '  game-minutes: unknown for an order',
+		minutes ? `  game-minutes: the ${minutes.both.orders} orders both finish ${min(minutes.both.main)} to ${min(minutes.both.side)}; lost in unfinished orders ${min(minutes.lost.main)} to ${min(minutes.lost.side)}, for ${extra} more orders finished (limit ${min(lostLimit)} more); in orders only one finishes ${min(minutes.only.main)} and ${min(minutes.only.side)} (no limit)` : '  game-minutes: unknown for an order',
 		`  climbs that came out on open ground, counted as finished: ${costs.main.cameOut} and ${costs.side.cameOut} (without them ${strict(costs.main, result.finishedA)} and ${strict(costs.side, result.finishedB)})`,
 		`  deaths ${result.deathsA} to ${result.deathsB}; game-minutes per finished order ${costs.main.minutesPerFinished ?? 'unknown'} to ${costs.side.minutesPerFinished ?? 'unknown'}; blocks placed ${costs.main.blocksPlaced ?? 'unknown'} to ${costs.side.blocksPlaced ?? 'unknown'}; places lost ${result.lostA} and ${result.lostB} of ${result.planned}`,
 		`  drownings ${drowned(costs.main)} to ${drowned(costs.side)}; places where the breath ran out ${costs.main.outOfAir ?? 'unknown'} to ${costs.side.outOfAir ?? 'unknown'}`,
