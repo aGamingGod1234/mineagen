@@ -189,7 +189,7 @@ public final class ServerPlanController implements ServerController {
 	private final List<Tower> towers = new ArrayList<>();
 	private Tower goingDown;
 	private int leftStanding;
-	private int descendTries;
+	private int descendTries, middled = Integer.MIN_VALUE;
 	/** Cells leaned out for in vain, or being leaned out for. */
 	private final Set<BlockPos> leaned = new HashSet<>();
 	private boolean leaning;
@@ -918,6 +918,12 @@ public final class ServerPlanController implements ServerController {
 		return false;
 	}
 
+	/** On earth that lies on earth, not on a pillar, a wall or a tree. */
+	private boolean onGround(ServerPlayer player, BlockPos at) {
+		BlockState below = known(player, at.below()), under = known(player, at.below(2));
+		return below != null && natural(below) && (at.getY() <= origin.getY() + 1 || under == null || natural(under));
+	}
+
 	/** The spots from {@code feet} to a pillar's top or out of the plan's box, with a block thought into {@code shut}; empty when there is no such way. */
 	private List<BlockPos> wayOut(ServerPlayer player, BlockPos feet, BlockPos shut) {
 		this.shut = shut;
@@ -928,7 +934,7 @@ public final class ServerPlanController implements ServerController {
 			while (!open.isEmpty() && seen.size() < WAY_NODES) {
 				Node node = open.poll();
 				BlockPos at = node.at();
-				boolean beside = at.getX() < low.getX() || at.getX() > high.getX() || at.getZ() < low.getZ() || at.getZ() > high.getZ();
+				boolean beside = (at.getX() < low.getX() || at.getX() > high.getX() || at.getZ() < low.getZ() || at.getZ() > high.getZ()) && onGround(player, at);
 				if (beside || towers.stream().anyMatch(tower -> tower.top().equals(at))) {
 					List<BlockPos> way = new ArrayList<>();
 					for (Node back = node; back != null; back = back.from()) way.add(back.at());
@@ -1089,6 +1095,16 @@ public final class ServerPlanController implements ServerController {
 				if (s.best == null || barren >= MAX_BARREN_WALKS) { search = null; phase = Phase.DESCEND; return running(); }
 				towers.add(new Tower(pillarFoot, player.blockPosition().immutable()));
 				pillarFoot = null;
+			}
+			// Down a drop it could not climb again, off a wall or roof with no pillar there: not that way.
+			if (s.best != null && wayOut(player, s.best, null).isEmpty() && !wayOut(player, player.blockPosition(), null).isEmpty()) {
+				trace(player, "no way back from " + xyz(s.best));
+				triedSpots.add(s.best);
+				unreachable.add(s.best);
+				s.best = null;
+				s.bestScore = 0.0D;
+				s.next = 0;
+				return running();
 			}
 			if (s.best != null) return walkTo(player, s.best, now);
 			// Leaves and plants beside the plan are not worth a pillar.
@@ -1442,6 +1458,13 @@ public final class ServerPlanController implements ServerController {
 			return running();
 		}
 		descendTries++;
+		// Off the middle, a foot stays on what stands beside the pillar.
+		if (EdgeLean.offMiddle(player, feet) && middled != feet.getY()) {
+			middled = feet.getY();
+			childFor = null;
+			child = EdgeLean.middle(feet.immutable());
+			return running();
+		}
 		try {
 			childFor = null;
 			child = hands.clear(player, feet.below(), Math.min(DIG_TIMEOUT_MS, Math.max(1L, deadline - now)));

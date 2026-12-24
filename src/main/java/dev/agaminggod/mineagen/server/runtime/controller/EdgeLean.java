@@ -27,7 +27,7 @@ final class EdgeLean implements ServerController {
 	static final double STAND_BACK = 0.25D;
 	/** Stepped back beside a block to come, this near to it, so that the look goes past its side. */
 	static final double CLOSE_BY = 0.17D;
-	private static final double BACK = 0.1D;
+	private static final double BACK = 0.1D, MIDDLE = 0.17D;
 	private static final int MOVE_TICKS = 60, AIM_TICKS = 60;
 
 	private final BlockPos spot, at;
@@ -55,6 +55,18 @@ final class EdgeLean implements ServerController {
 		this.hands = hands;
 	}
 
+	/** Back to the middle of the block it stands on, so that it falls straight down when that is dug. */
+	static EdgeLean middle(BlockPos spot) {
+		EdgeLean lean = new EdgeLean(spot, Direction.NORTH, 0.0D, spot, "", null, 0.0D, null);
+		lean.stage = 2;
+		lean.stands = true;
+		return lean;
+	}
+
+	static boolean offMiddle(ServerPlayer player, BlockPos spot) {
+		return Math.max(Math.abs(player.getX() - spot.getX() - 0.5D), Math.abs(player.getZ() - spot.getZ() - 0.5D)) > MIDDLE;
+	}
+
 	/** How far the body's middle is from the middle of its block, toward the edge. */
 	private double out(ServerPlayer player) {
 		return (player.getX() - spot.getX() - 0.5D) * way.getStepX() + (player.getZ() - spot.getZ() - 0.5D) * way.getStepZ();
@@ -78,8 +90,8 @@ final class EdgeLean implements ServerController {
 			}
 			case 1 -> aim(player, now);
 			default -> {
-				if (Math.abs(out(player)) <= BACK || ticks > MOVE_TICKS) yield end(player, stands ? TickResult.succeeded("LAID", "laid over the edge") : TickResult.failed("LEAN_FAILED", why, 0.0D));
-				move(player, out(player) > 0.0D ? -1 : 1, now);
+				if (Math.abs(out(player)) <= BACK && (item.isEmpty() ? Math.abs(side(player)) <= BACK : true) || ticks > MOVE_TICKS) yield end(player, stands ? TickResult.succeeded("LAID", "laid over the edge") : TickResult.failed("LEAN_FAILED", why, 0.0D));
+				move(player, Math.abs(out(player)) <= BACK ? 0 : out(player) > 0.0D ? -1 : 1, now);
 				yield TickResult.running(0.9D);
 			}
 		};
