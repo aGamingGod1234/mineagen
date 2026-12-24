@@ -3034,21 +3034,25 @@ function normalizeActionTiming(value) {
 /**
  * What can still be used of a terminal result that fails validation, or null. The server sends a result again on every
  * connection until it is acknowledged, so refusing one for a detail would close the link for ever. Which action it is, how
- * it ended and the proof must be right; the facts beside them are left out. The same result always reads the same.
+ * it ended and the proof must be right; of the rest, each fact that can be read stays. The same result always reads the
+ * same, also when the server has dropped its timing meanwhile.
  */
 function readableActionResult(value) {
-	const { goalRevision, actionId, commandId, actionType, state, replayProof, executionStarted, physicalAttempted } = value;
+	const { goalRevision, actionId, commandId, actionType, state, replayProof } = value;
 	const usable = (read, otherwise) => { try { return read(); } catch { return otherwise; } };
-	return usable(() => normalizeActionResult({
+	let kept = usable(() => normalizeActionResult({
 		goalRevision, actionId, commandId, actionType, state, ...(replayProof === undefined ? {} : { replayProof }),
 		traceId: usable(() => requireTraceId(value.traceId), actionId),
 		reasonCode: usable(() => boundedText(value.reasonCode, 'reasonCode', MAX_REASON_CODE_LENGTH), 'RESULT_UNREADABLE'),
 		message: usable(() => boundedText(value.message, 'message', MAX_RESULT_MESSAGE_LENGTH, 0), ''),
 		elapsedMs: usable(() => nonnegativeInteger(value.elapsedMs, 'elapsedMs'), 0),
 		observedAtEpochMs: usable(() => nonnegativeInteger(value.observedAtEpochMs, 'observedAtEpochMs'), 0),
-		...(typeof executionStarted === 'boolean' ? { executionStarted } : {}),
-		...(typeof physicalAttempted === 'boolean' && (executionStarted === true || !physicalAttempted) ? { physicalAttempted } : {}),
 	}), null);
+	if (kept === null) return null;
+	for (const fact of ['executionStarted', 'physicalAttempted', 'timing', 'actionObservation', 'breakOutcome', 'cause', 'pausedBy']) {
+		if (value[fact] !== undefined) kept = usable(() => normalizeActionResult({ ...kept, [fact]: value[fact] }), kept);
+	}
+	return kept;
 }
 
 function terminalResultFingerprint(payload) {

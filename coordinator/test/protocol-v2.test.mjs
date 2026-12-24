@@ -3546,6 +3546,14 @@ test('a finished action whose result has an unreadable detail counts once with i
 		assert.match(fixture.rejections[0].error.message, /^Kept only the outcome of one action_result, connection kept/, name);
 		await fixture.bridge.acknowledgeActionResult('agent-a', results[0]);
 	}
+	// Facts that can be read stay, and a result reads the same after the server has dropped its timing.
+	const fixture = await readyBridgeFixture(t), results = [], good = { executionStarted: true, physicalAttempted: true, actionObservation: { observedAtEpochMs: 7 } };
+	fixture.bridge.on('action_result', ({ payload }) => results.push(payload));
+	await send(fixture, 'clocks', { ...good, timing: { mood: 1 } });
+	await send(fixture, 'no-clocks', good);
+	assert.deepEqual([fixture.socket.destroyed, fixture.protocolErrors], [false, []]);
+	const { replayProof: _proof, ...clocks } = results[0];
+	assert.deepEqual([clocks.executionStarted, clocks.physicalAttempted, clocks.actionObservation?.observedAtEpochMs, 'timing' in clocks], [true, true, 7, false]);
 	// Which action, how it ended and the proof are never guessed.
 	for (const change of [{ state: 'DONE' }, { goalRevision: -1 }, { actionId: 'a-2' }, { replayProof: 'x'.repeat(43) }, { replayProof: undefined }]) {
 		const fixture = await readyBridgeFixture(t);
