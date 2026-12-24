@@ -52,7 +52,12 @@ public final class AgentControlSubmissionVerification {
 		assertTrue(automationStatus(AgentControlSnapshot.STATUS_CONNECTING).text().equals("Starting"), "a starting coordinator reads as starting");
 		assertTrue(automationStatus("Automation is offline. Restart Minecraft after checking the coordinator setup.").danger(),
 				"a failed coordinator is an error");
-		return 10;
+		assertTrue(automationStatus("Automation is offline. Restart Minecraft after checking the coordinator setup.").text()
+				.equals("Your agents can't think right now. Restart Minecraft to wake them up; if that doesn't help, the reason is in logs/mineagen-coordinator-error.log."),
+				"a failure without a known reason says what to do");
+		assertTrue(automationStatus("Automation is offline: Node.js 22+ not found. Put it in the runtime folder.").text()
+				.equals("Your agents can't think right now. Node.js 22+ not found. Put it in the runtime folder."), "a known reason stays");
+		return 12;
 	}
 
 	private static AgentControlScreen.Status automationStatus(String status) {

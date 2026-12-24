@@ -59,13 +59,13 @@ public final class AgentControlLayoutVerification {
 			assertEquals("gpt-future", normalized.model(), "catalog refresh replaces a removed model");
 			assertEquals("medium", normalized.reasoning(), "catalog refresh replaces removed reasoning");
 			assertEquals("default", normalized.serviceTier(), "catalog refresh replaces removed speed mode");
-			assertEquals("Create an agent, scanning for providers", AgentControlScreen.createNarration("", ""),
+			assertEquals("New agent, still looking for Codex and Claude Code", AgentControlScreen.createNarration("", ""),
 					"create narration before the provider scan names no provider instead of throwing");
-			assertEquals("Create an agent, scanning for providers", AgentControlScreen.createNarration(null, null),
+			assertEquals("New agent, still looking for Codex and Claude Code", AgentControlScreen.createNarration(null, null),
 					"create narration with no remembered choice does not throw");
-			assertEquals("Create an agent, Codex, GPT Future", AgentControlScreen.createNarration("codex", "gpt-future"),
+			assertEquals("New agent, Codex, GPT Future", AgentControlScreen.createNarration("codex", "gpt-future"),
 					"create narration names a discovered provider and model");
-			assertEquals("Create an agent, Codex", AgentControlScreen.createNarration("codex", "gpt-removed"),
+			assertEquals("New agent, Codex", AgentControlScreen.createNarration("codex", "gpt-removed"),
 					"create narration survives a model the catalog no longer offers");
 		} finally {
 			dev.agaminggod.mineagen.control.TestCatalog.install();
