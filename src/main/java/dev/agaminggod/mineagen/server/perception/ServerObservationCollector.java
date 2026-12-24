@@ -1115,14 +1115,15 @@ public final class ServerObservationCollector {
 		return new EntityRows(values, observed.visibilityChecksLimited());
 	}
 
-	/** Hostile mobs hunting the agent (targeting it or hurt it in the last 5 s) within 16 blocks. */
+	/** Non-silent hunters can be heard. Silent entities still participate in ordinary sight,
+	 * and the separate threat tracker retains attack and damage warnings. */
 	private static List<Entity> huntingThreats(ServerLevel level, ServerPlayer agent) {
 		List<Entity> hunting = new ArrayList<>();
 		for (net.minecraft.world.entity.Mob mob : level.getEntitiesOfClass(net.minecraft.world.entity.Mob.class,
 				agent.getBoundingBox().inflate(ThreatPerception.RANGE), mob -> ThreatPerception.isHostileTo(mob, agent) && mob.isAlive())) {
 			if (agent.distanceTo(mob) > ThreatPerception.RANGE) continue;
 			boolean hurtRecently = agent.getLastHurtByMob() == mob && agent.tickCount - agent.getLastHurtByMobTimestamp() <= 100;
-			if (mob.getTarget() == agent || hurtRecently) hunting.add(mob);
+			if (hearsThreat(mob.getTarget() == agent, hurtRecently, mob.isSilent())) hunting.add(mob);
 		}
 		return hunting;
 	}
@@ -1218,12 +1219,12 @@ public final class ServerObservationCollector {
 		if (!(entity instanceof net.minecraft.world.entity.Mob mob) || !ThreatPerception.isHostileTo(mob, agent)
 				|| agent.distanceTo(mob) > ThreatPerception.RANGE) return false;
 		boolean hurtRecently = agent.getLastHurtByMob() == mob && agent.tickCount - agent.getLastHurtByMobTimestamp() <= 100;
-		return hearsThreat(mob.getTarget() == agent, hurtRecently, false);
+		return hearsThreat(mob.getTarget() == agent, hurtRecently, mob.isSilent());
 	}
 
-	/** A hunting hostile the agent cannot see is still perceived (by sound); a visible one is reported by sight. */
-	static boolean hearsThreat(boolean targetingAgent, boolean hurtAgentRecently, boolean visible) {
-		return !visible && (targetingAgent || hurtAgentRecently);
+	/** Threat warnings use a proximity approximation, distinct from the individual sound packets. */
+	static boolean hearsThreat(boolean targetingAgent, boolean hurtAgentRecently, boolean silent) {
+		return !silent && (targetingAgent || hurtAgentRecently);
 	}
 
 	static <T> List<T> selectNearestVisible(

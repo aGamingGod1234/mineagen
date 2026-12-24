@@ -134,6 +134,7 @@ import dev.agaminggod.mineagen.server.runtime.controller.TravelVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.VeinPickupLavaGapVerification;
 import dev.agaminggod.mineagen.server.runtime.input.VanillaMoveInputVerification;
 import dev.agaminggod.mineagen.server.runtime.reflex.ArrowDodgeVerification;
+import dev.agaminggod.mineagen.server.runtime.reflex.CoverFootingVerification;
 import dev.agaminggod.mineagen.server.runtime.reflex.CreeperGuardVerification;
 import dev.agaminggod.mineagen.server.runtime.reflex.DefaultEatRearmingVerification;
 import dev.agaminggod.mineagen.server.runtime.reflex.DrawnBowShieldVerification;
@@ -420,6 +421,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(CombatPlanningVerification.class, CombatPlanningVerification::verify);
 		passedAssertions += runSuite(FightWeaponBreakVerification.class, FightWeaponBreakVerification::verify);
 		passedAssertions += runSuite(CreeperGuardVerification.class, CreeperGuardVerification::verify);
+		passedAssertions += runSuite(CoverFootingVerification.class, CoverFootingVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.CombatBailoutVerification.class, dev.agaminggod.mineagen.server.runtime.controller.CombatBailoutVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.HazardExitsVerification.class, dev.agaminggod.mineagen.server.runtime.controller.HazardExitsVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.SeenHazardAdoptionVerification.verify();

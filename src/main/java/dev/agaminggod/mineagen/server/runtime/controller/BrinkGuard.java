@@ -708,7 +708,7 @@ public final class BrinkGuard {
 	}
 
 	/** Vanilla's Player.canFallAtLeast for the body's box shifted by (dx, dz): nothing under it within a step. */
-	static boolean unsupported(ServerPlayer player, double dx, double dz) {
+	public static boolean unsupported(ServerPlayer player, double dx, double dz) {
 		return unsupportedAt(player, player.getBoundingBox().move(dx, 0.0D, dz));
 	}
 

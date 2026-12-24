@@ -522,12 +522,25 @@ public final class ReflexSensors {
 	 * (bright and loud, as for {@code fireball_incoming}), any other projectile in view (as for {@code incoming_projectile}).
 	 */
 	static Projectile incomingShot(ServerPlayer player, double withinS) {
-		return incoming(player, withinS, true);
+		return incoming(player, withinS, true, false).first();
 	}
 
 	/** {@link #incomingShot} for actions: the soonest perceived shot a raised shield stops, landing within {@code withinS}. */
 	public static Projectile blockableShot(ServerPlayer player, double withinS) {
-		return incoming(player, withinS, true);
+		return incomingShot(player, withinS);
+	}
+
+	/** Two arrows can touch opposite edges of the body before a shield can turn again. */
+	record ShieldShots(Projectile first, Projectile second) {
+		static final ShieldShots NONE = new ShieldShots(null, null);
+	}
+
+	static ShieldShots shieldShots(ServerPlayer player, double withinS) {
+		return incoming(player, withinS, true, true);
+	}
+
+	static boolean arriveTogether(double first, double second) {
+		return first >= 0 && Double.isFinite(second) && second >= first && second <= first + 0.10D;
 	}
 
 	/**
@@ -576,12 +589,12 @@ public final class ReflexSensors {
 
 	/** The soonest perceived projectile (dragon fireballs too) hitting the body within {@code withinS}: what a fight side-steps. */
 	public static Projectile incomingProjectile(ServerPlayer player, double withinS) {
-		return incoming(player, withinS, false);
+		return incoming(player, withinS, false, false).first();
 	}
 
-	private static Projectile incoming(ServerPlayer player, double withinS, boolean blockableOnly) {
-		Projectile soonest = null;
-		double best = Double.POSITIVE_INFINITY;
+	private static ShieldShots incoming(ServerPlayer player, double withinS, boolean blockableOnly, boolean pair) {
+		Projectile soonest = null, second = null;
+		double best = Double.POSITIVE_INFINITY, next = Double.POSITIVE_INFINITY;
 		ObservationVisibility.Frame frame = null;
 		for (Projectile projectile : player.level().getEntitiesOfClass(Projectile.class,
 				player.getBoundingBox().inflate(ProjectilePerception.RANGE), Projectile::isAlive)) {
@@ -593,13 +606,22 @@ public final class ReflexSensors {
 			boolean grounded = arrow && ((AbstractArrowInvoker) projectile).mineagen$isInGround();
 			if (!ProjectilePerception.flying(grounded, projectile.getDeltaMovement())) continue;
 			double eta = shotSeconds(player, projectile, type.contains("fireball"));
-			if (!Double.isFinite(eta) || eta > withinS || eta >= best) continue;
+			if (!Double.isFinite(eta) || eta > withinS || eta >= (pair ? next : best)) continue;
 			if (frame == null) frame = ObservationVisibility.frame(player.level(), player);
 			if (!(projectile instanceof AbstractHurtingProjectile ? frame.hasLineOfSight(projectile) : frame.canSeeEntity(projectile))) continue;
-			best = eta;
-			soonest = projectile;
+			if (eta < best) {
+				next = best;
+				second = soonest;
+				best = eta;
+				soonest = projectile;
+			} else {
+				next = eta;
+				second = projectile;
+			}
 		}
-		return soonest;
+		if (soonest == null) return ShieldShots.NONE;
+		boolean both = pair && soonest instanceof AbstractArrow && second instanceof AbstractArrow && arriveTogether(best, next);
+		return new ShieldShots(soonest, both ? second : null);
 	}
 
 	/** Default range of {@code dragon_charging}: the dragon covers it in about 3 s. */
