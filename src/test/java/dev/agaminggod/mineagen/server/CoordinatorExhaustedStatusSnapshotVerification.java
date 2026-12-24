@@ -45,7 +45,18 @@ public final class CoordinatorExhaustedStatusSnapshotVerification {
 		}
 		String node = (String) statusMethod.invoke(null, "NODE_RUNTIME_NOT_FOUND");
 		assertTrue(node.contains("Node.js 22+") && node.contains("mineagen.nodePath"), "Node status keeps its fix");
-		return assertions + 1;
+		assertions++;
+		String starting = AgentControlSnapshot.STATUS_CONNECTING;
+		assertTrue(AgentServerRuntime.waitingStatus(CoordinatorRecoveryState.STARTING, false, false).equals(starting),
+				"preparing the runtime, before the bridge exists, is starting");
+		assertTrue(AgentServerRuntime.waitingStatus(CoordinatorRecoveryState.AUTHENTICATING, true, true).equals(starting),
+				"a launched coordinator that has not connected yet is starting");
+		assertTrue(!AgentServerRuntime.waitingStatus(CoordinatorRecoveryState.STARTING, true, false).equals(starting),
+				"a prepared runtime whose bridge port did not open is a failure");
+		assertTrue(!AgentServerRuntime.waitingStatus(CoordinatorRecoveryState.STOPPED, false, true).equals(starting),
+				"a coordinator Minecraft will not start is never shown as starting");
+		assertTrue(!AgentServerRuntime.waitingStatus(null, false, false).equals(starting), "no supervisor is offline");
+		return assertions + 5;
 	}
 
 }

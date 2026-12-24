@@ -497,10 +497,20 @@ public final class AgentServerRuntime {
 			return startupFailureStatus(supervisor.failureCode());
 		}
 		MultiplexedServerBridge bridge = bridge(server);
-		if (bridge == null) {
-			return "Automation is offline. Restart Minecraft after checking the bridge setup.";
+		if (bridge != null && bridge.authenticated()) return "Automation ready";
+		return waitingStatus(supervisor == null ? null : supervisor.snapshot().state(),
+				supervisor != null && supervisor.bridgeSecret() != null, bridge != null);
+	}
+
+	/** The status with no recorded failure and no authenticated coordinator: still starting, or something that needs the player. */
+	static String waitingStatus(CoordinatorRecoveryState state, boolean runtimePrepared, boolean bridgeListening) {
+		boolean ownsCoordinator = state != null && state != CoordinatorRecoveryState.STOPPED;
+		// The bridge opens only once the runtime is prepared. A prepared runtime without a bridge means its port could not open.
+		if (ownsCoordinator && (bridgeListening || !runtimePrepared)) return AgentControlSnapshot.STATUS_CONNECTING;
+		if (bridgeListening) {
+			return "Automation is offline. Minecraft is set not to start the coordinator, and none has connected.";
 		}
-		return bridge.authenticated() ? "Automation ready" : AgentControlSnapshot.STATUS_CONNECTING;
+		return "Automation is offline. Restart Minecraft after checking the bridge setup.";
 	}
 
 	private static String startupFailureStatus(String code) {

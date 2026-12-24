@@ -49,7 +49,7 @@ public final class AgentControlSubmissionVerification {
 		assertEquals(2, retryCommands.get(), "retry dispatches only after the failed transport");
 		assertEquals(1, retryCloses.get(), "only an accepted retry closes the UI");
 		assertTrue(!automationStatus(AgentControlSnapshot.STATUS_CONNECTING).danger(), "a coordinator that is still starting is not an error");
-		assertTrue(automationStatus(AgentControlSnapshot.STATUS_CONNECTING).shortText().equals("Starting"), "a starting coordinator reads as starting");
+		assertTrue(automationStatus(AgentControlSnapshot.STATUS_CONNECTING).text().equals("Starting"), "a starting coordinator reads as starting");
 		assertTrue(automationStatus("Automation is offline. Restart Minecraft after checking the coordinator setup.").danger(),
 				"a failed coordinator is an error");
 		return 10;

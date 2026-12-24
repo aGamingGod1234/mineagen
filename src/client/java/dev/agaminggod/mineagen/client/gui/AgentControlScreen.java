@@ -2221,7 +2221,7 @@ public final class AgentControlScreen extends Screen {
 	/** Red only when automation has failed; while it starts, the same tone as connecting to the server. */
 	static Status automationStatus(AgentControlSnapshot snapshot) {
 		return snapshot.automationStarting()
-				? new Status(snapshot.automationStatus(), ConsoleTheme.WARNING, "Starting", false)
+				? new Status("Starting", ConsoleTheme.WARNING, "Starting", false)
 				: new Status(snapshot.automationStatus(), ERROR, "Automation offline", true);
 	}
 

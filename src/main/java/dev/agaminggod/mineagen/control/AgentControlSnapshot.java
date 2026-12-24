@@ -22,7 +22,7 @@ public record AgentControlSnapshot(
 ) {
 	public static final int SCHEMA_VERSION = 8;
 	public static final int MAX_AGENTS = AgentConstants.DEFAULT_AGENT_LIMIT;
-	/** The server's status while the coordinator is still connecting and nothing has failed. */
+	/** The server's status while it prepares, starts and connects to the coordinator, and nothing has failed. */
 	public static final String STATUS_CONNECTING = "Waiting for the agent coordinator...";
 
 	public AgentControlSnapshot(boolean canControl, long generatedAtEpochMs, List<AgentControlAgent> agents) {
