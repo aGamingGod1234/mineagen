@@ -100,6 +100,11 @@ public final class CommandVoice {
 				+ " logs/mineagen-coordinator-error.log.";
 	}
 
+	static String spawnProtected(String name) {
+		return name + " is inside this server's spawn protection, so it can't dig or build here. Send it further out, or set spawn-protection=0"
+				+ " in server.properties and restart the server.";
+	}
+
 	static String creating(Who who) { return who.name() + " is on the way. You can give it a task as soon as it joins."; }
 
 	static String transition(String operation, Who who, boolean changed, int waiting) {

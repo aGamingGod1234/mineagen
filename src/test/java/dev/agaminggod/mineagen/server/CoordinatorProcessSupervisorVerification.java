@@ -77,8 +77,12 @@ public final class CoordinatorProcessSupervisorVerification {
 		verifyEightCrashesStillRecover();
 		int budgetAssertions = verifyCrashLoopSpendsRestartBudget();
 		budgetAssertions += verifyChangedRuntimeRetriesSpentBudget();
-		verifySettingsMistakeWaitsForTheOwner();
-		verifySettingsFileIsReadInTheOwnersWords();
+		try {
+			verifySettingsMistakeWaitsForTheOwner();
+			verifySettingsFileIsReadInTheOwnersWords();
+		} catch (IOException failure) {
+			throw new java.io.UncheckedIOException(failure);
+		}
 		verifySupervisorIdentityLifecycle();
 		verifyHungAuthenticationIsReplaced();
 		verifyStaleLaunchAuthenticationIsRejected();

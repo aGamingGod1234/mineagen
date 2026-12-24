@@ -291,6 +291,21 @@ public final class AgentManager {
 		}
 	}
 
+	/** A dedicated server guards the ground around its spawn point from everyone but operators, and nothing else tells its owner. */
+	private void tellAboutSpawnProtection(ServerPlayer agent) {
+		if (spawnProtectionTold || !server.isUnderSpawnProtection(agent.level(), agent.blockPosition(), agent)) return;
+		spawnProtectionTold = true;
+		String told = CommandVoice.spawnProtected(agent.getGameProfile().name());
+		LOGGER.warn("{}", told);
+		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+			if (!(player instanceof carpet.patches.EntityPlayerMPFake) && GoalControl.mayControl(player.createCommandSourceStack())) {
+				player.sendSystemMessage(net.minecraft.network.chat.Component.literal(told));
+			}
+		}
+	}
+
+	private boolean spawnProtectionTold;
+
 	boolean hasPendingPlayerName(String name) {
 		return cancelledPlayerSpawns.active(System.currentTimeMillis()).stream().anyMatch(entry ->
 				dev.agaminggod.mineagen.agent.AgentIdentity.playerName(entry.agentId(), entry.profile()).equalsIgnoreCase(name));
@@ -1037,7 +1052,7 @@ public final class AgentManager {
 			}
 			if (player.isPresent() && player.get().isAlive()) {
 				pendingPlayerSpawns.remove(record.agentId());
-				seenPlayers.add(record.agentId());
+				if (seenPlayers.add(record.agentId())) tellAboutSpawnProtection(player.get());
 				AgentRecord attached = record;
 				if (record.entityUuid().filter(player.get().getUUID()::equals).isEmpty()
 						|| record.entityLocation().isEmpty()) {
