@@ -21,6 +21,7 @@ public final class FarmPlanVerification {
 	public static int verify() {
 		assertions = 0;
 		verifyNames();
+		verifyPicks();
 		verifyWater();
 		verifyNextSoil();
 		verifyGrowth();
@@ -44,6 +45,17 @@ public final class FarmPlanVerification {
 		check(FarmPlan.knows(Job.MILK, "goat") && !FarmPlan.knows(Job.MILK, "pig") && !FarmPlan.knows(Job.MILK, "zombie"), "who gives milk");
 		for (Job job : Job.values()) check(FarmPlan.knows(job, null) && Job.parse(job.wireName()) == job, job + " needs no name and keeps its own");
 		check(Job.parse("fishing") == null, "an unknown job");
+	}
+
+	private static void verifyPicks() {
+		for (String word : List.of("sugar_cane", "sugar cane", "Sugarcane", "canes", "minecraft:sugar_cane")) check(PickPlan.plant(word) == PickPlan.Plant.SUGAR_CANE, word + " is sugar cane");
+		for (String word : List.of("sweet_berries", "berries", "sweet berry", "minecraft:sweet_berry_bush")) check(PickPlan.plant(word) == PickPlan.Plant.SWEET_BERRIES, word + " are sweet berries");
+		check(PickPlan.plant("melons") == PickPlan.Plant.MELON && PickPlan.plant("melon_slices") == PickPlan.Plant.MELON, "melons by fruit and slice");
+		check(PickPlan.plant("pumpkins") == PickPlan.Plant.PUMPKIN && PickPlan.plant("bamboo") == PickPlan.Plant.BAMBOO, "pumpkins and bamboo");
+		for (String word : List.of("wheat", "oak_log", "carved_pumpkin", "cactus", "")) check(PickPlan.plant(word) == null, word + " is not picked");
+		check(PickPlan.plant(null) == null && !FarmPlan.knows(Job.PICK, "wheat"), "pick needs one of its own plants");
+		check(Math.abs(PickPlan.Plant.SUGAR_CANE.minutes - 18.2D) < 0.1D, "sugar cane grows one block in about 18 minutes");
+		check(!PickPlan.GROUND.contains("minecraft:oak_planks") && !PickPlan.CANE_SOIL.contains("minecraft:farmland"), "decoration is left, cane does not stand on farmland");
 	}
 
 	private static void verifyWater() {

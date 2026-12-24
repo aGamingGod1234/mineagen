@@ -15,7 +15,7 @@ public final class FarmPlan {
 	private FarmPlan() {
 	}
 
-	public enum Job { CROPS, BREED, SHEAR, MILK, TREES;
+	public enum Job { CROPS, BREED, SHEAR, MILK, TREES, PICK;
 		public String wireName() { return name().toLowerCase(Locale.ROOT); }
 
 		public static Job parse(String name) {
@@ -107,6 +107,7 @@ public final class FarmPlan {
 			case SHEAR -> "minecraft:sheep".equals(animal(what));
 			case MILK -> Set.of("minecraft:cow", "minecraft:mooshroom", "minecraft:goat").contains(String.valueOf(animal(what)));
 			case TREES -> species(what) != null;
+			case PICK -> PickPlan.plant(what) != null;
 		};
 	}
 

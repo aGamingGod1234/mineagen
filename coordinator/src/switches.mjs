@@ -646,6 +646,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'do_step farm: one order tends what a player would tend in one visit (harvest ripe crops and replant, till, water and plant a field; breed, shear or milk the animals near; fell trees and replant them) and says when to come back. Off, no tool names it and the body refuses it.',
 		readers: ['native-minecraft-tools.mjs FARM_ON (once at start)', 'ServerActionExecutor.java farmController (per order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'At least 40 farming requests at unseen places finish more often with it on than with single clicks (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
+	entry({ name: 'work.farmPick', env: 'MINEAGEN_WORK_FARM_PICK', property: 'mineagen.work.farmPick', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'do_step farm gets one job more, pick: gathers a number of sugar cane, bamboo, melons, pumpkins or sweet berries near, leaving roots and bushes to grow again, and farm crops takes sugar_cane: cuts what is tall and plants along water. Needs work.farm. Off, no tool names it and the body refuses it.',
+		readers: ['native-minecraft-tools.mjs FARM_PICK (once at start)', 'schema.mjs FARM_JOBS (once at start)', 'FarmJobs.java start (per order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'At least 40 picking and cane planting requests at unseen places finish more often with it on than with single clicks (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

@@ -6,12 +6,16 @@
 // the biome is woods, two trees felled and replanted with carried saplings. --rooms first plays five built rooms: a fenced
 // pen with a gate (--room NAME plays one of them, --rounds N the acacias N times), a fenced field beside a melon stem, a raised bed, leaning acacias, an oak beside a hedge. Results are read from the world and the bag, not from the order's words:
 // wheat standing, animals counted, wool, milk and saplings. Peaceful by day: it tests the work, not fights.
+// --picks N plays the pick job (switch work.farmPick) at N natural places instead: a biome where the plant grows wild is looked up
+// from a drawn point, every plant within 12 blocks of one of them is read from the world, and the order asks for what
+// a player could gather there without digging up roots, at most 12; every third place asks for a cane patch of 8 on a river bank.
 // Needs ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, SLOT_PORT_BASE. FIXTURE_TICK_RATE runs the orders faster.
 // Exit: 0 every order did its work, 1 one did not, 2 something could not be measured.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 
 process.env.MINEAGEN_WORK_FARM ??= 'on';
+process.env.MINEAGEN_WORK_FARM_PICK ??= 'on';
 const { boot, fixtureTickRate } = await import('./watch-replay.mjs');
 const { damageCounter, deathCounter } = await import('./lib/damage-counter.mjs');
 
@@ -204,10 +208,125 @@ try {
 			row.world = { hedge: await changed(`fill ${hedge} minecraft:stone replace minecraft:oak_leaves[persistent=true]`), ...await felledPlaces(row.message) };
 			await push(row, row.world.hedge === 14 && row.world.trees === 1 && row.world.hanging === 0);
 		});
+		const canal = () => run(`fill ${at(-8, -1, 0)} ${at(8, -1, 0)} minecraft:water`);
+		await room('cane', async () => {
+			await canal();
+			await run(`fill ${at(-5, 0, 1)} ${at(4, 2, 1)} minecraft:sugar_cane`); await kit([]);
+		}, async row => {
+			await order(row, { job: 'pick', what: 'sugar_cane', count: 12 });
+			row.world = { bag: await held('sugar_cane'), roots: await changed(`fill ${at(-5, 0, 1)} ${at(4, 0, 1)} minecraft:stone replace minecraft:sugar_cane`) };
+			await push(row, row.state === 'SUCCEEDED' && row.world.bag >= 12 && row.world.roots === 10);
+		});
+		await room('cane-patch', async () => { await canal(); await kit(['sugar_cane 12']); }, async row => {
+			await order(row, { job: 'crops', what: 'sugar_cane', count: 10 });
+			row.world = { standing: await changed(`fill ${at(-9, 0, -2)} ${at(9, 0, 2)} minecraft:stone replace minecraft:sugar_cane`) };
+			await push(row, row.state === 'SUCCEEDED' && row.world.standing >= 10);
+		});
+		const BUSHES = [[0, 0], [1, 0], [0, 1], [1, 1], [4, 3], [-4, 2]];
+		await room('berries', async () => { for (const [dx, dz] of BUSHES) await run(`setblock ${at(dx, 0, dz)} minecraft:sweet_berry_bush[age=3]`); await kit(['bone_meal 3']); }, async row => {
+			await order(row, { job: 'pick', what: 'berries', count: 8 });
+			let bushes = 0;
+			for (const [dx, dz] of BUSHES) if (await holds(at(dx, 0, dz), 'sweet_berry_bush')) bushes++;
+			row.world = { bag: await held('sweet_berries'), bushes, boneMeal: await held('bone_meal') };
+			await push(row, row.state === 'SUCCEEDED' && row.world.bag >= 8 && bushes === BUSHES.length && row.world.boneMeal === 3 && row.hurt === 0);
+		});
+		await room('pumpkins', async () => {
+			for (const [dx, dz] of [[-3, 0], [2, 1], [5, 4]]) await run(`setblock ${at(dx, 0, dz)} minecraft:pumpkin`);
+			await run(`fill ${at(-1, 0, 5)} ${at(1, 0, 5)} minecraft:oak_planks`); await run(`fill ${at(-1, 1, 5)} ${at(1, 1, 5)} minecraft:pumpkin`);
+			await kit([]);
+		}, async row => {
+			await order(row, { job: 'pick', what: 'pumpkins' });
+			row.world = { bag: await held('pumpkin'), decoration: await changed(`fill ${at(-1, 1, 5)} ${at(1, 1, 5)} minecraft:stone replace minecraft:pumpkin`) };
+			await push(row, row.state === 'SUCCEEDED' && row.world.bag === 3 && row.world.decoration === 3);
+		});
+		await room('bamboo', async () => { for (const [dx, dz] of [[-3, 0], [0, 1], [3, 0], [1, 4]]) await run(`fill ${at(dx, 0, dz)} ${at(dx, 7, dz)} minecraft:bamboo`); await kit([]); }, async row => {
+			await order(row, { job: 'pick', what: 'bamboo', count: 16 });
+			row.world = { bag: await held('bamboo') };
+			await push(row, row.state === 'SUCCEEDED' && row.world.bag >= 16);
+		});
 		await run('gamerule minecraft:random_tick_speed 3');
 		await run('forceload remove all');
 	}
-	for (let index = 0; index < places; index++) {
+	const WILD = [
+		{ what: 'sugar_cane', biomes: ['river', 'swamp', 'beach'] }, { patch: true, what: 'sugar_cane', biomes: ['river'] }, { what: 'sweet_berries', block: 'sweet_berry_bush', biomes: ['taiga', 'old_growth_spruce_taiga'] },
+		{ what: 'sugar_cane', biomes: ['swamp', 'river', 'desert'] }, { patch: true, what: 'sugar_cane', biomes: ['river'] }, { what: 'pumpkin', biomes: ['plains', 'forest', 'taiga'] },
+		{ what: 'sugar_cane', biomes: ['river', 'beach', 'swamp'] }, { patch: true, what: 'sugar_cane', biomes: ['swamp', 'river'] }, { what: 'melon', biomes: ['jungle', 'sparse_jungle'] },
+		{ what: 'sugar_cane', biomes: ['desert', 'river'] }, { patch: true, what: 'sugar_cane', biomes: ['river'] }, { what: 'bamboo', biomes: ['bamboo_jungle'] },
+	];
+	/** Every cell of a kind in a box, by halving it wherever some stand. */
+	const cells = async ([ax, ay, az, bx, by, bz], kind) => {
+		const n = await cloned(`${ax} ${ay} ${az} ${bx} ${by} ${bz}`, ax, az, kind);
+		if (n === 0) return [];
+		const size = [bx - ax, by - ay, bz - az], long = size.indexOf(Math.max(...size));
+		if (size[long] === 0) return [[ax, ay, az]];
+		const mid = [ax, ay, az][long] + Math.floor(size[long] / 2), left = [ax, ay, az, bx, by, bz], right = [...left];
+		left[3 + long] = mid; right[long] = mid + 1;
+		return [...await cells(left, kind), ...await cells(right, kind)];
+	};
+	const picks = option('--picks', 0);
+	for (let index = 0; index < picks; index++) {
+		const wild = WILD[index % WILD.length], id = `w${String(index).padStart(2, '0')}`, row = { place: id, order: wild.patch ? 'cane-patch' : `pick-${wild.what}` }, kind = `minecraft:${wild.block ?? wild.what}`;
+		try {
+			let spot = null;
+			for (let draw = 0; !spot && draw < 40; draw++) {
+				const near = /\[(-?\d+), (?:~|-?\d+), (-?\d+)\]/.exec(await run(`execute positioned ${between(-9000, 9000)} 64 ${between(-9000, 9000)} run locate biome minecraft:${wild.biomes[draw % wild.biomes.length]}`));
+				if (!near) continue;
+				await run('forceload remove all');
+				const [x, z] = near.slice(1).map(Number);
+				await load(x, z);
+				const found = await cells([x - 15, 60, z - 15, x + 16, 90, z + 16], wild.patch ? 'minecraft:water' : kind).catch(() => []);
+				const at = wild.patch ? found.find(cell => cell[1] === 62) : found[Math.floor(random() * found.length)];
+				// The body starts on dry ground a short walk off, never in the water or in a tree.
+				for (let step = 0; at && !spot && step < 24; step++) {
+					const angle = random() * Math.PI * 2, far = 4 + random() * 6, sx = Math.round(at[0] + Math.cos(angle) * far), sz = Math.round(at[2] + Math.sin(angle) * far);
+					const ground = await Promise.all(['grass_block', 'dirt', 'sand', 'podzol', 'coarse_dirt'].map(block => surface(sx, sz, `execute if block ~ ~-1 ~ minecraft:${block} if block ~ ~ ~ #minecraft:air run time query gametime`)));
+					if (ground.some(reply => /time is/i.test(reply))) spot = { x: sx, z: sz, at };
+				}
+				if (!spot) results.thrownAgain++;
+			}
+			if (!spot) throw new Error(`no wild ${wild.what} found in 40 draws`);
+			const { x, z } = spot;
+			Object.assign(row, { x, z });
+			if (!agent) await join1(x, z);
+			await run(`kill @e[type=!player,x=${x},y=64,z=${z},distance=..64]`);
+			await surface(x, z, 'tp Probe ~ ~ ~ 0 20'); await run('execute as Probe at @s run tp @s ~ ~ ~');
+			await sleep(1500);
+			const feet = Math.floor(Number(/\[\s*[-\d.]+d?,\s*([-\d.]+)/.exec(await run('data get entity Probe Pos'))[1]));
+			const box = [x - 12, feet - 5, z - 12, x + 12, feet + 6, z + 12];
+			if (wild.patch) {
+				await kit(['sugar_cane 8']);
+				const before = await cells(box, kind);
+				// A bank: soil level with water beside it, open above.
+				let banks = 0;
+				for (const [wx, wy, wz] of await cells([x - 8, feet - 3, z - 8, x + 8, feet - 1, z + 8], 'minecraft:water'))
+					for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (const soil of ['grass_block', 'dirt', 'sand']) if (/time is/i.test(await run(`execute if block ${wx + dx} ${wy} ${wz + dz} minecraft:${soil} if block ${wx + dx} ${wy + 1} ${wz + dz} #minecraft:air run time query gametime`))) banks++;
+				await order(row, { job: 'crops', what: 'sugar_cane', count: 8, radius: 12 });
+				const roots = list => list.filter(([cx, cy, cz]) => !list.some(cell => cell[0] === cx && cell[1] === cy - 1 && cell[2] === cz)).length;
+				row.world = { rootsBefore: roots(before), banks, roots: roots(await cells(box, kind)) };
+				if (banks < 8) throw new Error(`only ${banks} bank cells here`);
+				await push(row, row.state === 'SUCCEEDED' && row.world.roots >= 8 && row.world.roots >= row.world.rootsBefore);
+			} else {
+				await kit([]);
+				const grown = await cells(box, kind), has = (cx, cy, cz) => grown.some(cell => cell[0] === cx && cell[1] === cy && cell[2] === cz);
+				let able = 0;
+				for (const [cx, cy, cz] of grown) {
+					if (wild.what === 'sweet_berries') able += /time is/i.test(await run(`execute if block ${cx} ${cy} ${cz} ${kind}[age=3] run time query gametime`)) ? 2 : /time is/i.test(await run(`execute if block ${cx} ${cy} ${cz} ${kind}[age=2] run time query gametime`)) ? 1 : 0;
+					else if (wild.what === 'melon') able += 3;
+					else if (wild.what === 'pumpkin') able += 1;
+					else if (has(cx, cy - 1, cz)) able += 1;
+				}
+				const count = Math.min(12, able);
+				Object.assign(row, { able, count });
+				if (count === 0) { results.thrownAgain++; index--; console.log(`${id} nothing grown here, drawn again`); continue; }
+				await order(row, { job: 'pick', what: wild.what, count, radius: 12 });
+				const after = await cells(box, kind);
+				const roots = grown.filter(([cx, cy, cz]) => !has(cx, cy - 1, cz)), left = roots.filter(root => after.some(cell => cell.join() === root.join())).length;
+				row.world = { able, bag: await held(wild.what === 'melon' ? 'melon_slice' : wild.what), roots: roots.length, rootsLeft: left };
+				await push(row, row.state === 'SUCCEEDED' && row.world.bag >= count && (['melon', 'pumpkin'].includes(wild.what) || left === roots.length));
+			}
+		} catch (error) { row.error = String(error?.stack ?? error).slice(0, 600); results.rows.push(row); await save(); console.log(`${id} ${row.order} INVALID ${row.error.split('\n')[0]}`); }
+	}
+	for (let index = 0; index < (picks ? 0 : places); index++) {
 		const { x, z } = await place(), id = `p${String(index).padStart(2, '0')}`;
 		if (!agent) await join1(x, z);
 		const back = async () => { await surface(x, z, 'tp Probe ~ ~ ~ 0 20'); await run('execute as Probe at @s run tp @s ~ ~ ~'); await run('kill @e[type=item]'); await sleep(1000); };

@@ -122,6 +122,21 @@ abstract class ServerChoreController implements ServerController {
 		return !lookedAll && wantsMore(player);
 	}
 
+	/** Whether a sensed hostile near ends this job; damage always does. */
+	boolean stopsForMobs(ServerPlayer player) {
+		return true;
+	}
+
+	/** Whether a gate a walk left open may be shut now; false while something is still to come through it. */
+	boolean mayShutGates(ServerPlayer player) {
+		return true;
+	}
+
+	/** Whether the walk under way ends here; it does not count as a failed one. */
+	boolean breaksOffWalk(ServerPlayer player) {
+		return false;
+	}
+
 	/** The result code when the time runs out. */
 	String timeoutCode() {
 		return "FARM_TIMEOUT";
@@ -159,7 +174,7 @@ abstract class ServerChoreController implements ServerController {
 			TickResult walked = walkTick(player, now);
 			if (walked != null) return walked;
 		}
-		if (!gates.isEmpty() && shutGate(player, now)) return running();
+		if (!gates.isEmpty() && mayShutGates(player) && shutGate(player, now)) return running();
 		if (!arrived) {
 			if (named != null && player.position().distanceTo(Vec3.atBottomCenterOf(center)) > Math.max(3.0D, radius / 2.0D)) {
 				if (walks.getOrDefault(center, 0) >= 3) return stop(player, "NO_WAY_THERE", "No walkable way to " + cell(center) + " ("
@@ -196,7 +211,7 @@ abstract class ServerChoreController implements ServerController {
 			if (upright.contains("lookout " + lookouts)) upright.add("lookout " + (lookouts + 1));
 			return walkTo(player, "lookout " + ++lookouts, spot, 1.0D, now);
 		}
-		if (!gates.isEmpty() && leaveGateway(player, now)) return running();
+		if (!gates.isEmpty() && mayShutGates(player) && leaveGateway(player, now)) return running();
 		for (BlockPos gate : gates) skip("gate " + cell(gate), "the gate at " + cell(gate) + " still stands open");
 		TickResult result = finish(player, now);
 		cancel(player);
@@ -345,12 +360,14 @@ abstract class ServerChoreController implements ServerController {
 			nextScan = player.tickCount + SCAN_TICKS;
 			scan(player);
 		}
-		TickResult result = walk.tick(player, now);
-		if (result.state() == State.RUNNING) return running();
+		boolean brokenOff = breaksOffWalk(player);
+		TickResult result = brokenOff ? null : walk.tick(player, now);
+		if (!brokenOff && result.state() == State.RUNNING) return running();
 		BlockPos open = walk.doorLeftOpen();
 		if (open != null) gates.add(open.immutable());
 		walk.cancel(player);
 		walk = null;
+		if (brokenOff) return null;
 		if (result.state() != State.SUCCEEDED && walkCrouched) upright.add(walkFor);
 		else if (result.state() != State.SUCCEEDED && failedWalks.merge(walkFor, 1, Integer::sum) >= 2) skip(walkFor, "no way to it (" + result.reasonCode() + ")");
 		return null;
@@ -472,6 +489,38 @@ abstract class ServerChoreController implements ServerController {
 		return BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
 	}
 
+	protected static boolean within(ServerPlayer player, BlockPos at) {
+		return VeinPlan.reachable(player.getEyePosition(), at, player.blockInteractionRange());
+	}
+
+	/** Null once {@code aimAt} is in reach and sight, and for a break (no face) looked at; three walks, each nearer, before it is left alone. */
+	protected final TickResult comeCloser(ServerPlayer player, BlockPos standBy, BlockPos aimAt, Direction face, long now) {
+		Vec3 aim = within(player, aimAt) ? sight(player, aimAt, face) : null;
+		if (aim != null) return face != null || ServerLookController.turnToward(player, aim) ? null : running();
+		int tries = walksFor(aimAt);
+		if (tries >= 3) {
+			skip(aimAt, "not in reach and sight from beside it");
+			return running();
+		}
+		return walkTo(player, aimAt, Vec3.atBottomCenterOf(standBy), tries == 0 ? 2.5D : tries == 1 ? 1.5D : 1.0D, now);
+	}
+
+	protected static Vec3 sight(ServerPlayer player, BlockPos at, Direction face) {
+		return TargetSightline.block(player.level(), CollisionContext.of(player), player.getEyePosition(), at, player.blockInteractionRange(), face);
+	}
+
+	/** One right click; the refusal's words, or null. */
+	protected final String click(ServerPlayer player, BlockPos at, Direction face) {
+		try {
+			hands.useBlock(player, at, face);
+			clicked(player, true);
+			return null;
+		} catch (AgentDomainException refused) {
+			clicked(player, false);
+			return refused.code();
+		}
+	}
+
 	/** Turns to the point; true on the tick the view rests on it and the button may be pressed again. */
 	protected final boolean readyToClick(ServerPlayer player, Vec3 point) {
 		return ServerLookController.turnToward(player, point) && player.tickCount >= nextClick;
@@ -490,7 +539,7 @@ abstract class ServerChoreController implements ServerController {
 			return stop(player, "DAMAGE_TAKEN", String.format(Locale.ROOT, "Took %.1f damage (%s); health %.1f", lastHealth - health, source, health));
 		}
 		lastHealth = health;
-		if (player.tickCount % 5 != 0) return null;
+		if (player.tickCount % 5 != 0 || !stopsForMobs(player)) return null;
 		Mob nearest = null;
 		double range = ThreatPerception.VEIN_MOB_RANGE;
 		for (Mob mob : player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(range),

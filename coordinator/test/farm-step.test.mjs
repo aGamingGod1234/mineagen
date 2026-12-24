@@ -10,8 +10,8 @@ import { STEP_ACTIONS } from '../src/wake-filter.mjs';
 const TOOLS = fileURLToPath(new URL('../src/native-minecraft-tools.mjs', import.meta.url));
 
 /** What a coordinator started with work.farm on or off makes of a farm call and shows the model. */
-function started(value) {
-	const env = { ...process.env, MINEAGEN_WORK_FARM: value };
+function started(value, pick = 'off') {
+	const env = { ...process.env, MINEAGEN_WORK_FARM: value, MINEAGEN_WORK_FARM_PICK: pick };
 	return JSON.parse(execFileSync(process.execPath, ['--input-type=module', '-e', `
 		const tools = await import(${JSON.stringify(`file://${TOOLS}`)});
 		const call = (args) => { try { const { actionType, kind, arguments: a, after } = tools.normalizeMinecraftToolCall('do_step', args); return { kind, actionType, arguments: a, after }; } catch (error) { return { code: error.code, message: error.message }; } };
@@ -21,6 +21,7 @@ function started(value) {
 			timed: call({ verb: 'farm', target: { job: 'milk', timeoutMs: 60000 }, why: 'cake' }),
 			badJob: call({ verb: 'farm', target: { job: 'fish' }, why: 'x' }),
 			wide: call({ verb: 'farm', target: { job: 'trees', radius: 40 }, why: 'x' }),
+			pick: call({ verb: 'farm', target: { job: 'pick', what: 'sugar_cane', count: 20 }, why: 'paper' }),
 			raw: (() => { try { tools.normalizeMinecraftToolCall('act', { actionType: 'farm', arguments: { job: 'crops' } }); return 'accepted'; } catch { return 'refused'; } })(),
 		}));`], { env, encoding: 'utf8' }));
 }
@@ -52,6 +53,16 @@ test('with work.farm on do_step farm is one background order with a ten minute l
 	for (const name of ['act', 'startAction', 'replaceAction']) {
 		assert.ok(!JSON.parse(on.text).find((tool) => tool.name === name).inputSchema.properties.actionType.enum.includes('farm'), `${name}: one way in, as for escape`);
 	}
+});
+
+test('work.farmPick adds one job; off nothing names it and it is refused', () => {
+	const off = started('on'), on = started('on', 'on');
+	assert.doesNotMatch(off.text, /pick gathers|\|pick/);
+	assert.match(off.pick.message, /job/);
+	assert.match(on.text, /milk\|trees\|pick,what/);
+	assert.match(on.text, /pick gathers count of what sugar_cane\|bamboo\|melon\|pumpkin\|sweet_berries/);
+	assert.deepEqual(on.pick.arguments, { timeoutMs: 600_000, job: 'pick', what: 'sugar_cane', count: 20 });
+	assert.doesNotMatch(started('off', 'on').text, /\bfarm\b/, 'it needs work.farm');
 });
 
 test('farm arguments keep the bounds the body checks, and a running farm order is a step', () => {

@@ -1,8 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
-import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.runtime.InventoryRoom;
-import dev.agaminggod.mineagen.server.runtime.TargetSightline;
 import dev.agaminggod.mineagen.server.runtime.controller.FarmPlan.Crop;
 import java.util.ArrayList;
 import java.util.Collection;
@@ -28,7 +26,6 @@ import net.minecraft.world.level.block.FarmlandBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.block.state.properties.Property;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
  * farm job crops: tends a field as a player does. Ripe plants are cut and planted again, empty farmland is planted, and
@@ -219,10 +216,6 @@ public final class ServerFarmController extends ServerChoreController {
 		Vec3 feet = player.position();
 		return cells.stream().filter(at -> !skipped.containsKey(at) && !skipped.containsKey(at.below()))
 				.min(Comparator.comparingDouble(at -> Vec3.atBottomCenterOf(at).distanceToSqr(feet))).orElse(null);
-	}
-
-	private static boolean within(ServerPlayer player, BlockPos at) {
-		return VeinPlan.reachable(player.getEyePosition(), at, player.blockInteractionRange());
 	}
 
 	private TickResult harvest(ServerPlayer player, BlockPos at, long now) {
@@ -442,34 +435,6 @@ public final class ServerFarmController extends ServerChoreController {
 		}
 		TickResult closer = comeCloser(player, at, at, null, now);
 		return closer != null ? closer : startBreak(player, at, now);
-	}
-
-	/** Null once {@code aimAt} is in reach and sight, and for a break (no face) looked at; three walks, each nearer, before it is left alone. */
-	private TickResult comeCloser(ServerPlayer player, BlockPos standBy, BlockPos aimAt, Direction face, long now) {
-		Vec3 aim = within(player, aimAt) ? sight(player, aimAt, face) : null;
-		if (aim != null) return face != null || ServerLookController.turnToward(player, aim) ? null : running();
-		int tries = walksFor(aimAt);
-		if (tries >= 3) {
-			skip(aimAt, "not in reach and sight from beside it");
-			return running();
-		}
-		return walkTo(player, aimAt, Vec3.atBottomCenterOf(standBy), tries == 0 ? 2.5D : tries == 1 ? 1.5D : 1.0D, now);
-	}
-
-	private static Vec3 sight(ServerPlayer player, BlockPos at, Direction face) {
-		return TargetSightline.block(player.level(), CollisionContext.of(player), player.getEyePosition(), at, player.blockInteractionRange(), face);
-	}
-
-	/** One right click; the refusal's words, or null. */
-	private String click(ServerPlayer player, BlockPos at, Direction face) {
-		try {
-			hands.useBlock(player, at, face);
-			clicked(player, true);
-			return null;
-		} catch (AgentDomainException refused) {
-			clicked(player, false);
-			return refused.code();
-		}
 	}
 
 	/** What to plant in a bed: what grew there, else what was asked for, else the field's own crop, else the most seeds. */

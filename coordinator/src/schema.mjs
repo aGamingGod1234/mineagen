@@ -21,7 +21,7 @@ import {
 import { getSwitch } from './switches.mjs';
 
 const ACTION_TYPES = new Set(Object.keys(ACTION_FIELDS));
-const FARM_JOBS = ['crops', 'breed', 'shear', 'milk', 'trees'];
+const FARM_JOBS = ['crops', 'breed', 'shear', 'milk', 'trees', ...(getSwitch('work.farmPick').value ? ['pick'] : [])];
 const FACES = new Set(BLOCK_FACES);
 const TRUSTED_ACTIONS = new WeakSet();
 export const MAX_ACTION_ARGUMENT_BYTES = 32_768;

@@ -1,7 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
-import dev.agaminggod.mineagen.server.runtime.TargetSightline;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -23,7 +22,6 @@ import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.CollisionContext;
 
 /**
  * farm job trees: fells grown trees near the middle by mine_vein, plants a sapling where each stood, and plants the
@@ -762,10 +760,6 @@ public final class ServerGroveController extends ServerChoreController {
 
 	private static String sapling(String species) {
 		return "minecraft:" + species + "_sapling";
-	}
-
-	private static Vec3 sight(ServerPlayer player, BlockPos at, Direction face) {
-		return TargetSightline.block(player.level(), CollisionContext.of(player), player.getEyePosition(), at, player.blockInteractionRange(), face);
 	}
 
 	@Override

@@ -54,7 +54,9 @@ const KEEP_GOING_SCHEMA = Object.freeze({ type: 'boolean' });
 // call it runs; the background ones return a handle at once, the rest their result.
 export const STEP_VERBS = Object.freeze({ travel_to: 'travel_to', dig_to: 'dig_to', mine: 'mine_vein', cast_obsidian: 'cast_obsidian', fight_until: 'fight_until',
 	build: 'build', build_shelter: 'build_shelter', barter_until: 'barter_until', rest: 'rest', gather: 'gather', find: 'find', craft: 'craft', smelt: 'furnace_transaction', obtain: 'obtain', repair_inventory: 'repair_inventory', escape: 'escape', ...(FARM_ON ? { farm: 'farm' } : {}) });
-const FARM_HELP = ', farm {job:crops|breed|shear|milk|trees,what?,count?,x?,y?,z?,radius?} (background: tends what is near, or near x,y,z, once and says when to come back; crops harvests ripe, replants, tills and waters: what wheat|carrots|potatoes|beetroots|nether_wart, count plots; breed count pairs of what animal; trees fells and replants. Only when asked, or on what you planted or bred yourself: a field, herd or grove may be a player\'s)';
+// work.farmPick: one job more; off, nothing names it.
+const FARM_PICK = getSwitch('work.farmPick').value;
+const FARM_HELP = ', farm {job:crops|breed|shear|milk|trees' + (FARM_PICK ? '|pick' : '') + ',what?,count?,x?,y?,z?,radius?} (background: tends what is near, or near x,y,z, once and says when to come back; crops harvests ripe, replants, tills and waters: what wheat|carrots|potatoes|beetroots|nether_wart, count plots; breed count pairs of what animal; trees fells and replants' + (FARM_PICK ? '; pick gathers count of what sugar_cane|bamboo|melon|pumpkin|sweet_berries, leaving roots; crops what sugar_cane also plants cane along water' : '') + '. Only when asked, or on what you planted or bred yourself: a field, herd or grove may be a player\'s)';
 const FOREGROUND_VERBS = new Set(['gather', 'find', 'craft', 'smelt', 'obtain', 'repair_inventory']);
 export const STEP_WHY_LENGTH = 100;
 export const STEP_SEEN_PATTERN = /^seen:((?:[a-z0-9_.-]+:)?[a-z0-9_./-]+)$/;
