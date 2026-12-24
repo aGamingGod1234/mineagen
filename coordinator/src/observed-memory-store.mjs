@@ -279,7 +279,7 @@ export class ObservedMemoryStore {
 			if (typeof scope.worldId !== 'string' || typeof scope.dimension !== 'string' || !Array.isArray(scope.cells) || !Array.isArray(scope.blocks) || !Number.isSafeInteger(scope.tick)) throw new Error('INVALID_OBSERVED_MEMORY');
 			if (scope.worldId.startsWith('session:') || scope.dimension === UNKNOWN_DIMENSION) continue;
 			const cells = new Map(scope.cells.filter(validCell).slice(-this.#maximumCells).map((cell) => [cell.key, projectCell(cell)]));
-			const blocks = new Map(scope.blocks.filter(validBlock).slice(-this.#maximumBlocks).map((block) => [block.key, projectBlock(block)]));
+			const blocks = new Map(scope.blocks.filter(validBlock).slice(-this.#maximumBlocks).map((block) => [block.key, projectBlock(unpackTags(block, saved.tagSets))]));
 			const search = restoreSearch(scope.search);
 			// A saved surface that saved blocks disprove is dropped now, before those block records can be evicted.
 			for (const block of blocks.values()) if (search.surfaceCells.size > 0) contradictSurface(search, block.key, block.blockId);
@@ -293,7 +293,9 @@ export class ObservedMemoryStore {
 		if ((this.#epochs.get(agentId) ?? 0) !== epoch) return;
 		const agent = this.#agents.get(agentId);
 		// Drops may move or despawn while offline, so only durable block sightings are restored.
-		return this.#disk.write(agentId, { version: 1, scopes: agent ? [...agent.scopes.values()].filter((scope) => !scope.worldId.startsWith('session:') && scope.dimension !== UNKNOWN_DIMENSION).map(({ items: _transientDrops, rayDisproofs: _sessionDisproofs, sampleWallMs: _sessionWall, ...scope }) => ({ ...scope, cells: [...scope.cells.values()], blocks: [...scope.blocks.values()], search: serializeSearch(scope.search) })) : [] });
+		const tags = tagTable();
+		const scopes = agent ? [...agent.scopes.values()].filter((scope) => !scope.worldId.startsWith('session:') && scope.dimension !== UNKNOWN_DIMENSION).map(({ items: _transientDrops, rayDisproofs: _sessionDisproofs, sampleWallMs: _sessionWall, ...scope }) => ({ ...scope, cells: [...scope.cells.values()], blocks: [...scope.blocks.values()].map(tags.pack), search: serializeSearch(scope.search) })) : [];
+		return this.#disk.write(agentId, { version: 1, tagSets: tags.sets, scopes });
 	}
 	ingest(agentId, observation, { snapshot = true, admitted = false } = {}) {
 		const worldId = observationWorldId(observation), dimension = observationDimension(observation);
@@ -627,6 +629,23 @@ function validBlock(block) { return block && typeof block.key === 'string' && [b
 function projectCell(cell) {
 	return Object.fromEntries(['key', 'seen', 'visited', 'firstObservedTick', 'lastObservedTick', 'lastSeenTick', 'lastVisitedTick', 'blockedAtTick', 'blockedUntilTick', 'reasonCode'].filter((field) => cell[field] !== undefined).map((field) => [field, cell[field]]));
 }
+/**
+ * Blocks of one kind share one tag list, and the lists were three quarters of a file that is written after every action.
+ * On disk each list is saved once in tagSets and a block names its place there; files from before hold the lists themselves.
+ */
+function tagTable() {
+	const sets = [], byBlock = new Map();
+	const pack = (block) => {
+		if (!Array.isArray(block.tags)) return block;
+		let known = byBlock.get(block.blockId);
+		if (known === undefined) { known = []; byBlock.set(block.blockId, known); }
+		let at = known.find((index) => sets[index] === block.tags || sets[index].length === block.tags.length && sets[index].every((tag, i) => tag === block.tags[i]));
+		if (at === undefined) { at = sets.push(block.tags) - 1; known.push(at); }
+		return { ...block, tags: at };
+	};
+	return { sets, pack };
+}
+const unpackTags = (block, sets) => Number.isSafeInteger(block.tags) ? { ...block, tags: sets?.[block.tags] } : block;
 function projectBlock(block) {
 	return { key: block.key, x: block.x, y: block.y, z: block.z, blockId: block.blockId, ...(typeof block.fullCube === 'boolean' ? { fullCube: block.fullCube } : {}), ...(Array.isArray(block.tags) ? { tags: block.tags.filter(tag => typeof tag === 'string').slice(0, 32) } : {}), ...(Number.isFinite(block.seenAtEpochMs) ? { seenAtEpochMs: block.seenAtEpochMs } : {}), ...(typeof block.blockState === 'string' ? { blockState: block.blockState.slice(0, 1024), blockStateObservedTick: Number.isSafeInteger(block.blockStateObservedTick) && block.blockStateObservedTick >= 0 && block.blockStateObservedTick <= block.lastSeenTick ? block.blockStateObservedTick : block.lastSeenTick } : {}), firstSeenTick: block.firstSeenTick, lastSeenTick: block.lastSeenTick };
 }

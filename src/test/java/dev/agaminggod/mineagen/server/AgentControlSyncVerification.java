@@ -33,7 +33,25 @@ public final class AgentControlSyncVerification {
 
 	public static int verify() {
 		return  verifyObservedPresence() + verifySnapshotRequestLimit() + verifySnapshotRedaction() + verifyAccountDetails() + verifyCommandResults()
-				+ verifyRosterTileWhileAwaitingConfirmation();
+				+ verifyRosterTileWhileAwaitingConfirmation() + verifyMenuFilesKeepTheirOrder();
+	}
+
+	/** The client pairs each snapshot with its oldest request, so the menu's file work must be done in the order it was asked for, and never by the asker. */
+	private static int verifyMenuFilesKeepTheirOrder() {
+		Thread asker = Thread.currentThread();
+		List<Integer> done = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+		java.util.Set<Thread> workers = java.util.concurrent.ConcurrentHashMap.newKeySet();
+		List<Integer> asked = java.util.stream.IntStream.range(0, 200).boxed().toList();
+		for (int each : asked) MenuFiles.thread().execute(() -> {
+			if (each % 50 == 0) java.util.concurrent.locks.LockSupport.parkNanos(2_000_000L);
+			workers.add(Thread.currentThread());
+			done.add(each);
+		});
+		try { MenuFiles.thread().submit(() -> { }).get(10, java.util.concurrent.TimeUnit.SECONDS); }
+		catch (Exception failure) { throw new AssertionError("the menu's file work did not finish", failure); }
+		assertEquals(asked, done, "the menu's file work is done in the order it was asked for");
+		assertTrue(!workers.contains(asker), "and never on the thread that asked");
+		return 2;
 	}
 
 	/** One roster label for every view: an agent whose finished goal awaits confirmation says so, not "Thinking...", after the codec. */
