@@ -27,10 +27,6 @@ const goal = 'Collect the log and iron safely';
 const name = 'Probe';
 
 class SurvivalPlanner extends ScriptedPlanner {
-	catalog() {
-		return { refreshedAtEpochMs: Date.now(), models: [{ provider: 'codex', model, id: model, displayName: 'Survival check',
-			reasoningEfforts: ['low'], serviceTiers: ['default'] }] };
-	}
 	async requestGoalSpec({ request }) {
 		return { requestId: request.requestId, summary: goal, predicate: { type: 'operator_confirmed' } };
 	}
@@ -60,7 +56,7 @@ const coordinator = createDynamicCoordinator({ bridge: connection,
 	traceWriter: { write() {} } });
 
 const commands = [], terminals = [], acknowledgements = [], errors = [], lifecycle = [];
-coordinator.on('runtimeError', error => errors.push(error.message));
+coordinator.on('runtimeError', error => errors.push(`${bridge.ready ? 'connected' : 'not connected'}: ${error.message}`));
 bridge.on('goal_control', event => lifecycle.push(event));
 const send = bridge.send.bind(bridge);
 bridge.send = async (type, agentId, payload, ...rest) => {
@@ -235,6 +231,10 @@ async function checkRespawn(agentId) {
 
 try {
 	await rcon.connect();
+	// The console accepts logins while the server is still starting. The mod opens its bridge port at the end of that
+	// start, and only then does the server answer a command, so an answer means the port is open. Connecting earlier
+	// is refused once and retried, which this check would count as an error.
+	await gameTick();
 	await Promise.all([
 		once(bridge, 'ready', { signal: AbortSignal.timeout(30000) }),
 		coordinator.start(),

@@ -857,7 +857,7 @@ test('the room launch writes its job file in the same call', { skip: process.pla
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'room-batch-job-'));
 	try {
 		const helper = path.join(dir, 'helper.mjs');
-		await writeFile(helper, `import { readFileSync, writeFileSync } from 'node:fs'; writeFileSync(process.argv[2] + '.seen', JSON.parse(readFileSync(process.argv[2], 'utf8')).room);\n`);
+		await writeFile(helper, `import { readFileSync, renameSync, writeFileSync } from 'node:fs'; writeFileSync(process.argv[2] + '.part', JSON.parse(readFileSync(process.argv[2], 'utf8')).room); renameSync(process.argv[2] + '.part', process.argv[2] + '.seen');\n`);
 		const job = { room: "it's", lines: [{ args: ['$OUT', 'a "quoted" word'] }] };
 		const jobFile = path.join(dir, 'jobs', 'r.json');
 		const script = launchScript({ outDir: path.join(dir, 'out', 'r'), code: dir, helper, jobFile, log: path.join(dir, 'job.log'), node: process.execPath, job });
@@ -1785,8 +1785,7 @@ test('a stop during prepare gives a machine back to the pool only once its uploa
 		const controller = new AbortController();
 		const pool = {
 			async create() { return { id: 'vm1' }; },
-			// The stop comes once the upload is under way, however long the disk took to get there.
-			async prepare() { setTimeout(() => controller.abort(), 0); await new Promise(done => setTimeout(done, 300)); events.push('prepare ended'); return { code: '/c', out: '/o', jars: {}, inputs: {}, javaHome: '/jdk', template: '/t' }; },
+			async prepare() { controller.abort(); await new Promise(done => setTimeout(done, 300)); events.push('prepare ended'); return { code: '/c', out: '/o', jars: {}, inputs: {}, javaHome: '/jdk', template: '/t' }; },
 			async start() {}, async poll() { return 'done'; }, async alive() { return true; }, async fetch() { return {}; },
 			async keepAlive() {}, async usage() { return {}; },
 			async release() { events.push('release'); return true; },
@@ -1919,7 +1918,7 @@ test('review fixes: a stuck upload is set aside, a never-written mutex is broken
 		const controller = new AbortController();
 		const pool = {
 			async create() { return { id: 'vm1' }; },
-			prepare() { setTimeout(() => controller.abort(), 0); return new Promise(() => {}); },
+			prepare: () => { controller.abort(); return new Promise(() => {}); },
 			async start() {}, async poll() { return 'done'; }, async alive() { return true; }, async fetch() { return {}; },
 			async keepAlive() {}, async usage() { return {}; },
 			async release() { events.push('release'); return true; },

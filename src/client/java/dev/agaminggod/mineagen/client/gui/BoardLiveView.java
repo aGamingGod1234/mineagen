@@ -2,13 +2,17 @@ package dev.agaminggod.mineagen.client.gui;
 
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
-import dev.agaminggod.mineagen.client.compat.McClientCompat;
+import dev.agaminggod.mineagen.agent.AgentModelNames;
+import dev.agaminggod.mineagen.client.control.PlanItemIcons;
+import dev.agaminggod.mineagen.client.gui.ground.GroundWindow;
 import dev.agaminggod.mineagen.control.AgentControlAgent;
 import dev.agaminggod.mineagen.control.AgentControlPresentation;
 import dev.agaminggod.mineagen.control.AgentControlResult;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.renderer.RenderPipelines;
@@ -17,28 +21,17 @@ import net.minecraft.resources.Identifier;
 import net.minecraft.world.item.ItemStack;
 
 /**
- * The mission board's centre: the agent's body with name, state, vitals and hotbar, then Mission and Activity columns.
- * Every value comes from {@link AgentBody} or the coordinator's live view; a part with no data is left out.
+ * What the first page shows of the chosen bot: the window on it, its name and state, hearts and hotbar, then plan and
+ * activity. Every value comes from {@link AgentBody} or the coordinator's live view; a part with no data is left out.
  */
 final class BoardLiveView {
-	static final int HERO = 100;
-	static final int GAP = 14;
-	/** Centres at least this wide put Mission and Activity side by side. */
-	static final int SIDE_BY_SIDE = 360;
-	static final int SIDE_PANELS = 118;
-	static final int STACK_MISSION = 96;
-	static final int STACK_ACTIVITY = 112;
-	/** With room to spare the hero grows (a bigger body) instead of blank panels. */
-	static final int HERO_MAX = 150;
-	/** Taller for an idle agent, which has nothing else to show. */
-	static final int IDLE_HERO_MAX = 190;
-	/** An agent with no task or activity gets one line and task ideas instead of two empty panels. */
-	static final int IDLE_STRIP = 44;
-	/** With and without a loaded body. */
-	static final int INFO_HEIGHT = 92;
-	static final int INFO_HEIGHT_NO_BODY = 64;
-	private static final int STEP_ROW = 12;
-	private static final int EVENT_ROW = 12;
+	static final int GAP = 16;
+	static final int HOTBAR_WIDTH = 182;
+	private static final int BAR_WIDTH = 81;
+	/** Less room than this left of the hearts and hotbar cuts names off. */
+	private static final int NAME_ROOM = 88;
+	private static final int VITALS_GAP = 8;
+	private static final int LINE = 11;
 
 	private static final Identifier HEART_CONTAINER = Identifier.withDefaultNamespace("hud/heart/container");
 	private static final Identifier HEART_FULL = Identifier.withDefaultNamespace("hud/heart/full");
@@ -53,12 +46,20 @@ final class BoardLiveView {
 	private static final Identifier HOTBAR_SELECTION = Identifier.withDefaultNamespace("hud/hotbar_selection");
 	private static final Identifier SLOT = Identifier.withDefaultNamespace("container/slot");
 
-	record Parts(AgentControlLayout.Bounds hero, AgentControlLayout.Bounds mission, AgentControlLayout.Bounds activity) {
+	record Parts(AgentControlLayout.Bounds mission, AgentControlLayout.Bounds activity) {
 	}
 
-	/** Read once per frame by the screen, so drawing reads no game state; {@code actionsWidth} is the hero's button room. */
-	record Frame(AgentControlAgent agent, AgentBody body, JsonObject live, String inState, String attention,
-			int attentionColor, int actionsWidth, float mouseX, float mouseY) {
+	/** Read once per frame by the screen, so drawing reads no game state; {@code buttonsLeft} is where its buttons start. */
+	record Frame(AgentControlAgent agent, AgentBody body, BoardNews news, BoardState state, String attention,
+			int attentionColor, int buttonsLeft, List<BoardRoad.Stop> road) {
+		/** Its body is close enough to be drawn, and alive. */
+		boolean inSight() {
+			return body != null && body.entity() != null && !dead();
+		}
+
+		boolean dead() {
+			return AgentControlPresentation.stateCue(agent.state()) == AgentControlPresentation.StateCue.DEAD;
+		}
 	}
 
 	private final Font font;
@@ -67,190 +68,161 @@ final class BoardLiveView {
 		this.font = font;
 	}
 
-	/** Every part at its smallest; a shorter column scrolls. */
-	static int naturalHeight(int width) {
-		int panels = width >= SIDE_BY_SIDE ? SIDE_PANELS : STACK_MISSION + GAP + STACK_ACTIVITY;
-		return HERO + GAP + panels;
+	static Parts parts(AgentControlLayout.Bounds lower) {
+		int split = lower.left() + Math.max(0, (lower.width() - GAP) * 40 / 100);
+		return new Parts(new AgentControlLayout.Bounds(lower.left(), lower.top(), split, lower.bottom()),
+				new AgentControlLayout.Bounds(Math.min(lower.right(), split + GAP), lower.top(), lower.right(), lower.bottom()));
 	}
 
-	static Parts parts(AgentControlLayout.Bounds live, boolean idle) {
-		int left = live.left(), right = live.right();
-		int room = live.height() - GAP;
-		if (idle) {
-			// Hero and strip sit as one block a little above the middle, so a quiet agent reads as a scene.
-			int heroHeight = Math.clamp(room - IDLE_STRIP, HERO, IDLE_HERO_MAX);
-			int block = heroHeight + GAP + IDLE_STRIP;
-			int top = live.top() + Math.max(0, (live.height() - block) * 2 / 5);
-			AgentControlLayout.Bounds hero = new AgentControlLayout.Bounds(left, top, right, top + heroHeight);
-			int stripTop = hero.bottom() + GAP;
-			return new Parts(hero, new AgentControlLayout.Bounds(left, stripTop, right, stripTop + IDLE_STRIP),
-					new AgentControlLayout.Bounds(left, live.bottom(), right, live.bottom()));
+	/** Where hearts and hotbar go; {@code hotbar} false leaves only the hearts, null leaves nothing. */
+	record Vitals(int x, boolean hotbar) {
+	}
+
+	/** In the middle, pushed left by the buttons, and never so far that the name has no room. */
+	static Vitals vitals(AgentControlLayout.Bounds who, int buttonsLeft, boolean hotbar) {
+		int limit = buttonsLeft - VITALS_GAP;
+		if (hotbar) {
+			int x = Math.min((who.left() + who.right() - HOTBAR_WIDTH) / 2, limit - HOTBAR_WIDTH);
+			if (x - who.left() >= NAME_ROOM) return new Vitals(x, true);
 		}
-		int heroHeight = Math.clamp(room * 40 / 100, HERO, HERO_MAX);
-		AgentControlLayout.Bounds hero = new AgentControlLayout.Bounds(left, live.top(), right, live.top() + heroHeight);
-		int top = hero.bottom() + GAP;
-		int bottom = Math.max(top, live.bottom());
-		if (live.width() >= SIDE_BY_SIDE) {
-			int split = left + (live.width() - GAP) * 42 / 100;
-			return new Parts(hero, new AgentControlLayout.Bounds(left, top, split, bottom),
-					new AgentControlLayout.Bounds(split + GAP, top, right, bottom));
+		int x = Math.min(Math.max((who.left() + who.right() - HOTBAR_WIDTH) / 2, who.left() + NAME_ROOM), limit - BAR_WIDTH);
+		return x - who.left() >= NAME_ROOM ? new Vitals(x, false) : null;
+	}
+
+	void render(GuiGraphicsExtractor graphics, MissionBoardLayout layout, Frame frame) {
+		if (layout.window().height() > 0) window(graphics, layout.window(), frame);
+		who(graphics, layout.who(), frame);
+		AgentControlLayout.Bounds lower = layout.lower();
+		if (lower.height() < 12) return;
+		if (idle(frame)) {
+			String line = tr("screen.mineagen.board.ready", frame.agent().displayName());
+			ConsoleText.text(graphics, font, ConsoleText.fit(font, line, lower.width()), lower.left(), lower.top() + 4, ConsoleTheme.MUTED);
+			return;
 		}
-		int missionBottom = Math.min(bottom, top + Math.max(STACK_MISSION, (bottom - top - GAP) * 45 / 100));
-		return new Parts(hero, new AgentControlLayout.Bounds(left, top, right, missionBottom),
-				new AgentControlLayout.Bounds(left, Math.min(bottom, missionBottom + GAP), right, bottom));
-	}
-
-	static int stageWidth(AgentControlLayout.Bounds hero) {
-		return Math.clamp(hero.height() * 6 / 10, 56, Math.max(56, hero.width() / 4));
-	}
-
-	static int infoLeft(AgentControlLayout.Bounds hero) {
-		return hero.left() + stageWidth(hero) + 14;
-	}
-
-	/** The info block is centred on the body; the screen lines its buttons up with it. */
-	static int infoTop(AgentControlLayout.Bounds hero, boolean body) {
-		int height = body ? INFO_HEIGHT : INFO_HEIGHT_NO_BODY;
-		return hero.top() + Math.max(2, (hero.height() - height) / 2);
-	}
-
-	void render(GuiGraphicsExtractor graphics, AgentControlLayout.Bounds view, AgentControlLayout.Bounds live, Frame frame) {
-		boolean idle = idle(frame);
-		Parts parts = parts(live, idle);
-		graphics.enableScissor(view.left(), view.top(), view.right(), view.bottom());
-		try {
-			hero(graphics, parts.hero(), frame);
-			if (idle) {
-				ready(graphics, parts.mission(), frame);
-				return;
-			}
-			int divider = parts.hero().bottom() + GAP / 2;
-			ConsoleDraw.hairline(graphics, live.left(), live.right(), divider, ConsoleTheme.HAIRLINE);
-			mission(graphics, parts.mission(), frame);
-			activity(graphics, parts.activity(), frame);
-			if (parts.activity().left() > parts.mission().right()) {
-				int x = (parts.mission().right() + parts.activity().left()) / 2;
-				ConsoleDraw.vhairline(graphics, x, parts.mission().top() + 2, parts.mission().bottom() - 4, ConsoleTheme.HAIRLINE);
-			} else if (parts.activity().top() > parts.mission().bottom()) {
-				int y = (parts.mission().bottom() + parts.activity().top()) / 2;
-				ConsoleDraw.hairline(graphics, live.left(), live.right(), y, ConsoleTheme.HAIRLINE);
-			}
-		} finally {
-			graphics.disableScissor();
+		List<BoardRoad.Stop> stops = frame.road();
+		if (!stops.isEmpty() && lower.height() >= BoardRoad.HEIGHT + 2 * LINE) {
+			BoardRoad.draw(graphics, font, lower, stops);
+			lower = new AgentControlLayout.Bounds(lower.left(), lower.top() + BoardRoad.HEIGHT, lower.right(), lower.bottom());
 		}
+		divider(graphics, lower.left(), lower.right(), lower.top() - 1);
+		Parts parts = parts(lower);
+		int x = parts.activity().left() - GAP / 2 - 1;
+		graphics.fill(x, lower.top() + 6, x + 1, lower.bottom() - 2, LINE_DARK);
+		graphics.fill(x + 1, lower.top() + 6, x + 2, lower.bottom() - 2, LINE_LIGHT);
+		plan(graphics, below(parts.mission()), frame);
+		activity(graphics, below(parts.activity()), frame);
+	}
+
+	private static AgentControlLayout.Bounds below(AgentControlLayout.Bounds part) {
+		return new AgentControlLayout.Bounds(part.left(), Math.min(part.bottom(), part.top() + 6), part.right(), part.bottom());
+	}
+
+	private static final int LINE_DARK = 0xFF18171B;
+	private static final int LINE_LIGHT = 0xFF34333A;
+
+	private static void divider(GuiGraphicsExtractor graphics, int left, int right, int y) {
+		graphics.fill(left, y, right, y + 1, LINE_DARK);
+		graphics.fill(left, y + 1, right, y + 2, LINE_LIGHT);
 	}
 
 	/** No task, plan, decision, events, error or summary. */
 	static boolean idle(Frame frame) {
 		return frame.agent().currentGoal().isBlank() && frame.agent().lastSummary().isBlank() && frame.attention().isEmpty()
-				&& steps(frame.live()).isEmpty() && events(frame.live()).isEmpty() && decision(frame.live()).isEmpty();
+				&& !frame.dead() && frame.news().steps().isEmpty() && frame.news().events().isEmpty() && frame.news().doing() == null;
 	}
 
-	/** The screen puts task ideas under this line as buttons. */
-	private void ready(GuiGraphicsExtractor graphics, AgentControlLayout.Bounds strip, Frame frame) {
-		String line = tr("screen.mineagen.board.ready", frame.agent().displayName());
-		graphics.text(font, ConsoleText.component(fit(line, strip.width(), false)), strip.left(), strip.top() + 2, ConsoleTheme.MUTED, false);
+	/** Under the idle bot's line. */
+	static int ideasTop(AgentControlLayout.Bounds lower) {
+		return lower.top() + 19;
 	}
 
-	static int ideasTop(AgentControlLayout.Bounds strip) {
-		return strip.top() + 16;
-	}
+	private GroundWindow ground;
+	private String groundOf = "";
 
-	private void hero(GuiGraphicsExtractor graphics, AgentControlLayout.Bounds hero, Frame frame) {
-		AgentControlAgent agent = frame.agent();
-		AgentBody body = frame.body();
-		int sw = stageWidth(hero);
-		int sx = hero.left(), sy = hero.top(), sh = hero.height();
-		int floorY = sy + sh - 6;
-		ConsoleDraw.hairline(graphics, sx + sw / 2 - sw * 3 / 10, sx + sw / 2 + sw * 3 / 10, floorY + 1, 0x24FFFFFF);
-		if (body != null && body.entity() != null) {
-			int boxTop = sy + 2, boxBottom = floorY + 1;
-			int size = (boxBottom - boxTop) * 30 / 66;
-			McClientCompat.entityPreview(graphics, sx, boxTop, sx + sw, boxBottom, size, 0.0625F, frame.mouseX(), frame.mouseY(), body.entity());
-		} else {
-			// The provider's mark where the body would stand.
-			int tile = BrandMarks.LARGE;
-			BrandMarks.Mark mark = BrandMarks.forProvider(agent.provider());
-			int fx = sx + (sw - BrandMarks.width(mark, tile)) / 2, fy = sy + (sh - tile) / 2 - 8;
-			BrandMarks.draw(graphics, mark, fx, fy, tile);
-			String away = tr("screen.mineagen.board.out_of_view");
-			ConsoleDraw.label(graphics, font, away, sx + (sw - ConsoleDraw.labelWidth(font, away)) / 2, fy + tile + 7, ConsoleTheme.SUBTLE);
+	private void window(GuiGraphicsExtractor graphics, AgentControlLayout.Bounds well, Frame frame) {
+		ConsoleDraw.well(graphics, well.left(), well.top(), well.width(), well.height(), ConsoleTheme.TRACK);
+		if (!frame.agent().agentId().equals(groundOf)) {
+			ground = new GroundWindow();
+			groundOf = frame.agent().agentId();
 		}
-
-		int ix = infoLeft(hero);
-		int right = hero.right();
-		int y = infoTop(hero, body != null);
-		int nameRoom = (int) ((right - frame.actionsWidth() - 10 - ix) / ConsoleDraw.TITLE_SIZE);
-		ConsoleDraw.title(graphics, font, fitStrong(agent.displayName(), nameRoom), ix, y, ConsoleTheme.TEXT);
-		y += 19;
-		AgentControlPresentation.StateCue cue = AgentControlPresentation.stateCue(agent.state());
-		int stateColor = ConsoleTheme.stateColor(cue.tone());
-		ConsoleDraw.surface(graphics, ix, y + 2, 5, 5, ConsoleDraw.RADIUS_SMALL, stateColor);
-		String state = AgentControlPresentation.stateLabel(agent);
-		graphics.text(font, ConsoleText.strong(state), ix + 9, y, stateColor, false);
-		if (!frame.inState().isEmpty()) {
-			int after = ix + 9 + ConsoleText.strongWidth(font, state) + 8;
-			ConsoleDraw.label(graphics, font, fitLabel(frame.inState(), right - after), after, y + 1, ConsoleTheme.SUBTLE);
-		}
-		y += 13;
-		int x = ix;
-		int brand = BrandMarks.draw(graphics, BrandMarks.forProvider(agent.provider()), x, y - 1, BrandMarks.SMALL);
-		if (brand > 0) x += brand + 5;
-		ConsoleDraw.label(graphics, font, fitLabel(AgentControlPresentation.profileLabel(agent), right - x), x, y + 1, ConsoleTheme.MUTED);
-		y += 15;
-		if (body == null) {
-			for (String line : wrap(tr("screen.mineagen.board.no_body"), right - ix, 2)) {
-				graphics.text(font, ConsoleText.component(line), ix, y, ConsoleTheme.SUBTLE, false);
-				y += 10;
-			}
+		int x0 = well.left() + 1, y0 = well.top() + 1, x1 = well.right() - 1, y1 = well.bottom() - 1;
+		if (frame.inSight()) {
+			ground.draw(graphics, x0, y0, x1, y1, frame.body().entity());
 			return;
 		}
-		// As the game's own HUD draws them.
-		x = ix;
-		x = hearts(graphics, x, y, body.health(), body.maxHealth()) + 6;
-		if (body.knowsFood() && x + 81 <= right) x = food(graphics, x, y, body.food()) + 6;
-		if (body.armor() > 0 && x + 81 <= right) armor(graphics, x, y, body.armor());
-		y += 13;
-		String place = tr("screen.mineagen.board.coords", body.x(), body.y(), body.z());
-		ConsoleDraw.label(graphics, font, place, ix, y, ConsoleTheme.MUTED);
-		int px = ix + ConsoleDraw.labelWidth(font, place);
-		String dimension = body.dimensionLabel();
-		if (!dimension.isEmpty() && px + 14 + ConsoleDraw.labelWidth(font, dimension) <= right) {
-			ConsoleDraw.label(graphics, font, "·", px + 4, y, ConsoleTheme.SUBTLE);
-			ConsoleDraw.label(graphics, font, dimension, px + 10, y, dimensionColor(body.dimension()));
-			px += 10 + ConsoleDraw.labelWidth(font, dimension);
-		}
-		if (body.level() > 0) {
-			String level = tr("screen.mineagen.board.level", body.level());
-			if (px + 14 + ConsoleDraw.labelWidth(font, level) <= right) {
-				ConsoleDraw.label(graphics, font, "·", px + 4, y, ConsoleTheme.SUBTLE);
-				ConsoleDraw.label(graphics, font, level, px + 10, y, 0xFF80FF20);
+		if (frame.dead() && ground.drawStill(graphics, x0, y0, x1, y1)) return;
+		int middle = (well.left() + well.right()) / 2;
+		String line = tr(frame.dead() ? "screen.mineagen.state.died" : "screen.mineagen.board.too_far");
+		ConsoleText.centered(graphics, font, ConsoleText.fit(font, line, well.width() - 8), middle, (well.top() + well.bottom()) / 2 - 4,
+				frame.dead() ? ConsoleTheme.ERROR : ConsoleTheme.MUTED);
+	}
+
+	private void who(GuiGraphicsExtractor graphics, AgentControlLayout.Bounds who, Frame frame) {
+		AgentControlAgent agent = frame.agent();
+		AgentBody body = frame.body();
+		int left = who.left(), y = who.top() + 1;
+		int right = frame.buttonsLeft() - VITALS_GAP;
+		if (body != null && !frame.dead()) {
+			Vitals vitals = vitals(who, frame.buttonsLeft(), body.knowsHotbar() || body.hasEquipment());
+			if (vitals != null) {
+				vitals(graphics, vitals, y - 1, body);
+				right = vitals.x() - VITALS_GAP;
 			}
 		}
-		y += 12;
-		// The hotbar when this client runs the world, else what it is sent: armour and both hands.
-		if (body.knowsHotbar() && right - ix >= 182) {
-			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HOTBAR, ix, y, 182, 22);
-			if (body.selectedSlot() >= 0 && body.selectedSlot() < 9) {
-				graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HOTBAR_SELECTION, ix - 1 + body.selectedSlot() * 20, y - 1, 24, 23);
-			}
-			for (int slot = 0; slot < 9; slot++) item(graphics, body.hotbar().get(slot), ix + 3 + slot * 20, y + 3);
-		} else if (body.hasEquipment()) {
-			int slots = Math.min(body.equipment().size(), Math.max(0, (right - ix) / 18));
-			for (int index = 0; index < slots; index++) {
-				int slotX = ix + index * 18;
-				graphics.blitSprite(RenderPipelines.GUI_TEXTURED, SLOT, slotX, y + 2, 18, 18);
-				item(graphics, body.equipment().get(index), slotX + 1, y + 3);
-			}
+		String name = ConsoleText.fit(font, agent.displayName(), (right - left) / ConsoleDraw.TITLE_SIZE);
+		ConsoleDraw.title(graphics, font, name, left, y, ConsoleTheme.TEXT);
+		int after = left + ConsoleText.width(font, name) * ConsoleDraw.TITLE_SIZE + 6;
+		String model = AgentModelNames.displayName(agent.provider(), agent.model());
+		if (after + ConsoleText.width(font, model) <= right) ConsoleText.text(graphics, font, model, after, y + 7, ConsoleTheme.MUTED);
+		BoardState state = frame.state();
+		int stateY = y + 21;
+		PixelMark shape = state.mark().shape();
+		shape.draw(graphics, left + 1, stateY + (7 - shape.height()) / 2, state.mark().color());
+		int textLeft = left + 11;
+		String word = ConsoleText.fit(font, state.word(), right - textLeft);
+		ConsoleText.text(graphics, font, word, textLeft, stateY, state.mark().color());
+		int detailLeft = textLeft + ConsoleText.width(font, word) + 6;
+		if (state.detail().isEmpty()) return;
+		if (detailLeft + ConsoleText.width(font, state.detail()) <= right) {
+			ConsoleText.text(graphics, font, state.detail(), detailLeft, stateY, ConsoleTheme.MUTED);
+		} else {
+			// Its own row under the hotbar, with the whole width.
+			ConsoleText.text(graphics, font, ConsoleText.fit(font, state.detail(), who.right() - textLeft), textLeft, who.top() + MissionBoardLayout.WHO - 9, ConsoleTheme.MUTED);
 		}
 	}
+
+	/** As the game's own screen draws them. */
+	private void vitals(GuiGraphicsExtractor graphics, Vitals vitals, int y, AgentBody body) {
+		int x = vitals.x(), right = x + HOTBAR_WIDTH;
+		hearts(graphics, x, y, body.health(), body.maxHealth());
+		if (!vitals.hotbar()) return;
+		if (body.knowsFood()) food(graphics, right - 9, y, body.food());
+		else if (body.armor() > 0) armor(graphics, right - BAR_WIDTH, y, body.armor());
+		int bar = y + 11;
+		// The hotbar when this client runs the world, else what it is sent: armour and both hands.
+		if (body.knowsHotbar()) {
+			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HOTBAR, x, bar, HOTBAR_WIDTH, 22);
+			if (body.selectedSlot() >= 0 && body.selectedSlot() < 9) {
+				graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HOTBAR_SELECTION, x - 1 + body.selectedSlot() * 20, bar - 1, 24, 23);
+			}
+			for (int slot = 0; slot < 9; slot++) item(graphics, body.hotbar().get(slot), x + 3 + slot * 20, bar + 3);
+			return;
+		}
+		int slots = body.equipment().size();
+		int first = x + (HOTBAR_WIDTH - slots * 18) / 2;
+		for (int index = 0; index < slots; index++) {
+			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, SLOT, first + index * 18, bar + 2, 18, 18);
+			item(graphics, body.equipment().get(index), first + index * 18 + 1, bar + 3);
+		}
+	}
+
 	private void item(GuiGraphicsExtractor graphics, ItemStack stack, int x, int y) {
 		if (stack == null || stack.isEmpty()) return;
 		graphics.item(stack, x, y);
 		graphics.itemDecorations(font, stack, x, y);
 	}
 
-	private static int hearts(GuiGraphicsExtractor graphics, int x, int y, float health, float maxHealth) {
+	private static void hearts(GuiGraphicsExtractor graphics, int x, int y, float health, float maxHealth) {
 		int containers = Math.clamp((int) Math.ceil(maxHealth / 2F), 1, 10);
 		int halves = Math.round(health);
 		for (int index = 0; index < containers; index++) {
@@ -259,68 +231,42 @@ final class BoardLiveView {
 			if (halves >= index * 2 + 2) graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HEART_FULL, hx, y, 9, 9);
 			else if (halves == index * 2 + 1) graphics.blitSprite(RenderPipelines.GUI_TEXTURED, HEART_HALF, hx, y, 9, 9);
 		}
-		return x + containers * 8 + 1;
 	}
 
-	private static int food(GuiGraphicsExtractor graphics, int x, int y, int food) {
+	/** Fills from the right, as in the game; {@code last} is the rightmost one's left edge. */
+	private static void food(GuiGraphicsExtractor graphics, int last, int y, int food) {
 		for (int index = 0; index < 10; index++) {
-			int fx = x + index * 8;
+			int fx = last - index * 8;
 			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, FOOD_EMPTY, fx, y, 9, 9);
 			if (food >= index * 2 + 2) graphics.blitSprite(RenderPipelines.GUI_TEXTURED, FOOD_FULL, fx, y, 9, 9);
 			else if (food == index * 2 + 1) graphics.blitSprite(RenderPipelines.GUI_TEXTURED, FOOD_HALF, fx, y, 9, 9);
 		}
-		return x + 81;
 	}
 
-	private static int armor(GuiGraphicsExtractor graphics, int x, int y, int armor) {
+	private static void armor(GuiGraphicsExtractor graphics, int x, int y, int armor) {
 		for (int index = 0; index < 10; index++) {
 			int ax = x + index * 8;
 			Identifier sprite = armor >= index * 2 + 2 ? ARMOR_FULL : armor == index * 2 + 1 ? ARMOR_HALF : ARMOR_EMPTY;
 			graphics.blitSprite(RenderPipelines.GUI_TEXTURED, sprite, ax, y, 9, 9);
 		}
-		return x + 81;
 	}
 
-	static int dimensionColor(String id) {
-		String path = id == null ? "" : id.substring(id.indexOf(':') + 1);
-		return switch (path) {
-			case "the_nether" -> 0xFFFF7A5C;
-			case "the_end" -> 0xFFC79BFF;
-			default -> ConsoleTheme.SUCCESS;
-		};
-	}
-
-	private void heading(GuiGraphicsExtractor graphics, String text, String aside, int left, int right, int y) {
-		ConsoleDraw.label(graphics, font, text, left, y, ConsoleTheme.SUBTLE);
-		if (!aside.isEmpty()) ConsoleDraw.label(graphics, font, aside, right - ConsoleDraw.labelWidth(font, aside), y, ConsoleTheme.SUBTLE);
-	}
-
-	private void mission(GuiGraphicsExtractor graphics, AgentControlLayout.Bounds panel, Frame frame) {
-		if (panel.height() < 24) return;
-		int left = panel.left(), right = panel.right(), width = right - left;
-		int y = panel.top();
-		List<Step> steps = steps(frame.live());
-		int done = (int) steps.stream().filter(step -> step.status().equals("complete")).count();
-		heading(graphics, tr("screen.mineagen.board.mission"), steps.isEmpty() ? "" : tr("screen.mineagen.board.plan_progress", done, steps.size()),
-				left, right, y);
-		y += 13;
-		AgentControlAgent agent = frame.agent();
-		boolean noTask = agent.currentGoal().isBlank();
-		List<String> goal = wrap(noTask ? tr("screen.mineagen.board.no_task") : agent.currentGoal(), width, 2);
-		for (String line : goal) {
-			graphics.text(font, noTask ? ConsoleText.component(line) : ConsoleText.strong(line), left, y, noTask ? ConsoleTheme.MUTED : ConsoleTheme.TEXT, false);
-			y += 10;
-		}
-		y += 4;
+	/** Its steps with a tick, an arrow at the one under way, and boxes for what is left; its task while it has no plan. */
+	private void plan(GuiGraphicsExtractor graphics, AgentControlLayout.Bounds panel, Frame frame) {
+		int left = panel.left(), width = panel.width(), y = panel.top();
+		int capacity = (panel.height() + 2) / LINE;
+		if (capacity <= 0) return;
+		List<Step> steps = frame.news().steps();
 		if (steps.isEmpty()) {
-			if (!noTask) graphics.text(font, ConsoleText.component(tr("screen.mineagen.board.no_plan")), left, y, ConsoleTheme.SUBTLE, false);
+			String goal = frame.agent().currentGoal();
+			List<String> lines = wrap(goal.isBlank() ? tr("screen.mineagen.board.no_task") : goal, width, Math.max(1, capacity - 1));
+			for (String line : lines) {
+				ConsoleText.text(graphics, font, line, left, y, goal.isBlank() ? ConsoleTheme.MUTED : ConsoleTheme.TEXT);
+				y += LINE;
+			}
+			if (!goal.isBlank() && lines.size() < capacity) ConsoleText.text(graphics, font, tr("screen.mineagen.board.no_plan"), left, y, ConsoleTheme.MUTED);
 			return;
 		}
-		graphics.fill(left, y, right, y + 2, 0x14FFFFFF);
-		if (done > 0) graphics.fill(left, y, left + Math.max(2, width * done / steps.size()), y + 2, ConsoleTheme.ACCENT);
-		y += 9;
-		int capacity = Math.max(0, (panel.bottom() - 2 - y) / STEP_ROW);
-		if (capacity == 0) return;
 		int active = 0;
 		for (int index = 0; index < steps.size(); index++) {
 			if (steps.get(index).status().equals("active")) {
@@ -329,90 +275,82 @@ final class BoardLiveView {
 			}
 			if (steps.get(index).status().equals("complete")) active = Math.min(steps.size() - 1, index + 1);
 		}
-		boolean overflow = steps.size() > capacity;
-		int shown = overflow ? Math.max(1, capacity - 1) : steps.size();
-		int start = overflow ? Math.clamp(active - shown / 3, 0, steps.size() - shown) : 0;
+		int shown = Math.min(capacity, steps.size());
+		int start = Math.clamp(active - Math.min(1, shown - 1), 0, steps.size() - shown);
 		for (int index = start; index < start + shown; index++) {
 			Step step = steps.get(index);
-			boolean current = step.status().equals("active");
 			int color = switch (step.status()) {
-				case "complete" -> ConsoleTheme.SUBTLE;
-				case "active" -> ConsoleTheme.TEXT;
+				case "complete" -> ConsoleTheme.MUTED;
+				case "active" -> ConsoleTheme.WARNING;
 				case "lost" -> ConsoleTheme.ERROR;
-				default -> ConsoleTheme.MUTED;
+				default -> ConsoleTheme.TEXT;
 			};
 			switch (step.status()) {
-				case "complete" -> ConsoleDraw.icon(graphics, ConsoleDraw.Icon.CHECK, left, y - 1, 9, ConsoleTheme.SUBTLE);
-				case "active" -> ConsoleDraw.surface(graphics, left + 2, y + 1, 5, 5, ConsoleDraw.RADIUS_SMALL, ConsoleTheme.ACCENT);
-				case "lost" -> ConsoleDraw.surface(graphics, left + 2, y + 1, 5, 5, ConsoleDraw.RADIUS_SMALL, ConsoleTheme.ERROR);
-				default -> ConsoleDraw.ring(graphics, left + 2, y + 1, 5, 5, ConsoleDraw.RADIUS_SMALL, ConsoleDraw.withAlpha(ConsoleTheme.SUBTLE, 0.8F));
+				case "complete" -> PixelMark.TICK.draw(graphics, left + 1, y + 1, ConsoleTheme.ACCENT);
+				case "active" -> PixelMark.ARROW.draw(graphics, left + 1, y, ConsoleTheme.WARNING);
+				case "lost" -> PixelMark.BANG.draw(graphics, left + 2, y, ConsoleTheme.ERROR);
+				default -> ConsoleDraw.ring(graphics, left + 2, y + 2, 4, 4, ConsoleTheme.SUBTLE);
 			}
-			String label = fit(step.label(), width - 14, current);
-			graphics.text(font, current ? ConsoleText.strong(label) : ConsoleText.component(label), left + 14, y, color, false);
-			y += STEP_ROW;
-		}
-		if (overflow) {
-			int hidden = steps.size() - shown;
-			ConsoleDraw.label(graphics, font, tr("screen.mineagen.board.more_steps", hidden), left + 14, y + 1, ConsoleTheme.SUBTLE);
+			// The last row says how many more there are, beside its own step.
+			int hidden = index == start + shown - 1 ? steps.size() - start - shown : 0;
+			String more = hidden > 0 ? tr("screen.mineagen.board.more_steps", hidden) : "";
+			int moreWidth = more.isEmpty() ? 0 : ConsoleText.width(font, more) + 6;
+			ConsoleText.text(graphics, font, ConsoleText.fit(font, step.label(), width - 13 - moreWidth), left + 13, y, color);
+			if (hidden > 0) ConsoleText.text(graphics, font, more, left + width - moreWidth + 6, y, ConsoleTheme.MUTED);
+			y += LINE;
 		}
 	}
 
+	/** Newest first, each with how long ago; trouble stands above it all. */
 	private void activity(GuiGraphicsExtractor graphics, AgentControlLayout.Bounds panel, Frame frame) {
-		if (panel.height() < 24) return;
-		int left = panel.left(), right = panel.right(), width = right - left;
-		int bottom = panel.bottom();
-		int y = panel.top();
-		JsonObject live = frame.live();
-		heading(graphics, tr("screen.mineagen.board.activity"), usage(live), left, right, y);
-		y += 13;
+		int left = panel.left(), width = panel.width(), y = panel.top();
+		int capacity = (panel.height() + 2) / LINE;
+		if (capacity <= 0) return;
 		if (!frame.attention().isEmpty()) {
-			List<String> lines = wrap(frame.attention(), width - 8, 2);
-			graphics.fill(left, y - 1, left + 2, y - 3 + lines.size() * 10 + 2, frame.attentionColor());
-			for (String line : lines) {
-				graphics.text(font, ConsoleText.component(line), left + 8, y, frame.attentionColor(), false);
-				y += 10;
+			for (String line : wrap(frame.attention(), width - TIMES, Math.min(2, capacity))) {
+				ConsoleText.text(graphics, font, line, left + TIMES, y, frame.attentionColor());
+				y += LINE;
+				capacity--;
 			}
-			y += 6;
+			PixelMark.BANG.draw(graphics, left + TIMES - 11, panel.top(), frame.attentionColor());
 		}
-		long now = System.currentTimeMillis();
-		int timeColumn = ConsoleDraw.labelWidth(font, "59m") + 8;
-		String next = decision(live);
-		if (!next.isEmpty() && y + 20 <= bottom) {
-			ConsoleDraw.label(graphics, font, tr("screen.mineagen.board.next"), left, y + 1, ConsoleTheme.ACCENT);
-			List<String> lines = wrap(next, width - timeColumn, 2);
-			for (String line : lines) {
-				graphics.text(font, ConsoleText.component(line), left + timeColumn, y, ConsoleTheme.TEXT, false);
-				y += 10;
-			}
-			y += 4;
-		}
-		List<Event> events = events(live);
+		List<Event> events = frame.news().events();
 		if (events.isEmpty()) {
-			if (next.isEmpty()) {
-				String summary = frame.agent().lastSummary();
-				boolean none = summary.isBlank();
-				for (String line : wrap(none ? tr("screen.mineagen.board.no_activity") : summary, width, Math.max(1, (bottom - y) / 10))) {
-					graphics.text(font, ConsoleText.component(line), left, y, none ? ConsoleTheme.SUBTLE : ConsoleTheme.MUTED, false);
-					y += 10;
-				}
+			if (capacity <= 0) return;
+			String summary = frame.agent().lastSummary();
+			for (String line : wrap(summary.isBlank() ? tr("screen.mineagen.board.no_activity") : summary, width, capacity)) {
+				ConsoleText.text(graphics, font, line, left, y, ConsoleTheme.MUTED);
+				y += LINE;
 			}
 			return;
 		}
+		long now = System.currentTimeMillis();
+		boolean newest = true;
 		for (Event event : events) {
-			if (y + EVENT_ROW > bottom + 2) break;
-			String when = event.at() > 0 ? since(now - event.at()) : "";
-			if (!when.isEmpty()) ConsoleDraw.label(graphics, font, when, left, y + 1, ConsoleTheme.SUBTLE);
-			String repeats = event.repeats() > 1 ? "  x" + event.repeats() : "";
-			int repeatsWidth = repeats.isEmpty() ? 0 : ConsoleDraw.labelWidth(font, repeats);
-			String message = fit(event.message(), width - timeColumn - repeatsWidth, false);
-			graphics.text(font, ConsoleText.component(message), left + timeColumn, y, event.color(), false);
-			if (!repeats.isEmpty()) {
-				ConsoleDraw.label(graphics, font, repeats, left + timeColumn + ConsoleText.width(font, message), y + 1, ConsoleTheme.SUBTLE);
+			if (capacity <= 0) return;
+			String when = event.at() > 0 ? now - event.at() < 5_000L ? tr("screen.mineagen.board.just_now") : since(now - event.at()) : "";
+			ConsoleText.text(graphics, font, when, left + TIMES - 8 - ConsoleText.width(font, when), y, ConsoleTheme.MUTED);
+			String repeats = event.repeats() > 1 ? " x" + event.repeats() : "";
+			int room = width - TIMES - ConsoleText.width(font, repeats);
+			// The newest may take a second row; the rest are cut to one.
+			List<String> rows = newest && capacity > 1 ? wrap(event.message(), room, 2) : List.of(ConsoleText.fit(font, event.message(), room));
+			if (rows.isEmpty()) continue;
+			boolean trouble = event.kind() == ActivityText.Kind.ERROR || event.kind() == ActivityText.Kind.WARNING;
+			for (String row : rows) {
+				ConsoleText.text(graphics, font, row, left + TIMES, y, trouble ? event.color() : newest ? ConsoleTheme.TEXT : ConsoleTheme.MUTED);
+				y += LINE;
+				capacity--;
 			}
-			y += EVENT_ROW;
+			ConsoleText.text(graphics, font, repeats, left + TIMES + ConsoleText.width(font, rows.getLast()), y - LINE, ConsoleTheme.MUTED);
+			newest = false;
 		}
 	}
-	record Step(String label, String status) {
+
+	/** Room for how long ago, right-aligned before each line. */
+	private static final int TIMES = 30;
+
+	/** {@code item} is the id of the item that stands for it. */
+	record Step(String label, String status, String item) {
 	}
 
 	static List<Step> steps(JsonObject live) {
@@ -425,12 +363,13 @@ final class BoardLiveView {
 			if (label.isEmpty()) label = string(step, "id");
 			if (label.isEmpty()) continue;
 			String status = string(step, "status");
-			steps.add(new Step(label, status.isEmpty() ? "pending" : status.toLowerCase(Locale.ROOT)));
+			steps.add(new Step(label, status.isEmpty() ? "pending" : status.toLowerCase(Locale.ROOT),
+					PlanItemIcons.itemId(step)));
 		}
 		return steps;
 	}
 
-	record Event(ActivityText.Kind kind, String message, int color, long at, int repeats) {
+	record Event(ActivityText.Kind kind, String message, String job, String spot, int color, long at, int repeats) {
 		boolean thought() {
 			return kind == ActivityText.Kind.THOUGHT;
 		}
@@ -448,10 +387,10 @@ final class BoardLiveView {
 					? event.get("at").getAsLong() : 0L;
 			if (!events.isEmpty() && events.getLast().message().equals(line.text())) {
 				Event last = events.removeLast();
-				events.add(new Event(last.kind(), last.message(), last.color(), Math.max(at, last.at()), last.repeats() + 1));
+				events.add(new Event(line.kind(), line.text(), line.job(), line.spot(), last.color(), Math.max(at, last.at()), last.repeats() + 1));
 				continue;
 			}
-			events.add(new Event(line.kind(), line.text(), kindColor(line.kind()), at, 1));
+			events.add(new Event(line.kind(), line.text(), line.job(), line.spot(), kindColor(line.kind()), at, 1));
 		}
 		java.util.Collections.reverse(events);
 		return events;
@@ -467,13 +406,11 @@ final class BoardLiveView {
 		};
 	}
 
-	/** The coordinator's next action and why; empty when it has none. */
-	static String decision(JsonObject live) {
-		if (live == null || !(live.get("decision") instanceof JsonObject decision)) return "";
-		String action = string(decision, "action");
-		String purpose = string(decision, "purpose");
-		if (action.isEmpty()) return purpose;
-		return purpose.isEmpty() ? action : action + ": " + purpose;
+	/** The call the bot is in, or its last one, in words; null when there is none a player would know. */
+	static Event call(JsonObject live) {
+		if (live == null || !(live.get("decision") instanceof JsonObject decision)) return null;
+		ActivityText.Line line = ActivityText.of("tool", string(decision, "action"));
+		return line == null ? null : new Event(line.kind(), line.text(), line.job(), line.spot(), kindColor(line.kind()), 0L, 1);
 	}
 
 	/** Thread token totals ("12.4k in  3.1k out"); empty with no usage. */
@@ -511,33 +448,24 @@ final class BoardLiveView {
 		return Component.translatable(key, args).getString();
 	}
 
+	private record Paragraph(String text, int width, int maxLines) {
+	}
+
+	/** Wrapped once per text and place; what is no longer shown goes when a new view brings new text. */
+	private final Map<Paragraph, List<String>> wrapped = new HashMap<>();
+
 	private List<String> wrap(String text, int width, int maxLines) {
+		if (wrapped.size() > 32) wrapped.clear();
+		return wrapped.computeIfAbsent(new Paragraph(text, width, maxLines), this::wrapNow);
+	}
+
+	private List<String> wrapNow(Paragraph paragraph) {
+		String text = paragraph.text();
+		int width = paragraph.width(), maxLines = paragraph.maxLines();
 		List<String> lines = AgentControlResult.wrap(text, Math.max(8, width), value -> ConsoleText.width(font, value));
 		if (lines.size() <= maxLines) return lines;
 		List<String> capped = new ArrayList<>(lines.subList(0, maxLines));
-		capped.set(maxLines - 1, fit(capped.get(maxLines - 1) + " " + lines.get(maxLines), width, false));
+		capped.set(maxLines - 1, ConsoleText.fit(font, capped.get(maxLines - 1) + " " + lines.get(maxLines), width));
 		return capped;
-	}
-
-	private String fit(String value, int available, boolean strong) {
-		if (width(value, strong) <= available) return value;
-		int end = value.length();
-		while (end > 0 && width(value.substring(0, end) + "...", strong) > available) end--;
-		return end == 0 ? "" : value.substring(0, end).stripTrailing() + "...";
-	}
-
-	private String fitStrong(String value, int available) {
-		return fit(value, available, true);
-	}
-
-	private String fitLabel(String value, int available) {
-		if (ConsoleDraw.labelWidth(font, value) <= available) return value;
-		int end = value.length();
-		while (end > 0 && ConsoleDraw.labelWidth(font, value.substring(0, end) + "...") > available) end--;
-		return end == 0 ? "" : value.substring(0, end) + "...";
-	}
-
-	private int width(String value, boolean strong) {
-		return strong ? ConsoleText.strongWidth(font, value) : ConsoleText.width(font, value);
 	}
 }

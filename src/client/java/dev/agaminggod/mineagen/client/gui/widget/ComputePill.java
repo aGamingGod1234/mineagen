@@ -2,9 +2,9 @@ package dev.agaminggod.mineagen.client.gui.widget;
 
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleFocusTarget;
-import dev.agaminggod.mineagen.client.gui.ConsoleMotion;
 import dev.agaminggod.mineagen.client.gui.ConsoleText;
 import dev.agaminggod.mineagen.client.gui.ConsoleTheme;
+import dev.agaminggod.mineagen.client.gui.PixelMark;
 import com.mojang.blaze3d.platform.InputConstants;
 import java.util.Objects;
 import java.util.function.BooleanSupplier;
@@ -17,60 +17,49 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 
-/** The header pill showing where agents run; it reads its text every frame so the cost ticks without a rebuild. */
+/** Where agents run, as quiet text beside the tabs; it reads its text every frame so the cost ticks without a rebuild. */
 public final class ComputePill extends AbstractWidget implements ConsoleFocusTarget {
-	public record Look(String text, int color, boolean attention) {
+	/** {@code brief} is shown where the full text has no room. */
+	public record Look(String text, String brief, int color, boolean attention) {
 	}
 
 	private final Font font;
 	private final Supplier<Look> look;
 	private final BooleanSupplier open;
 	private final Runnable onPress;
-	private final ConsoleMotion hover = new ConsoleMotion();
 
-	public ComputePill(Font font, int right, int y, int height, Supplier<Look> look, BooleanSupplier open, Runnable onPress) {
+	public ComputePill(Font font, int right, int y, int height, int room, Supplier<Look> look, BooleanSupplier open, Runnable onPress) {
 		super(right, y, 0, height, Component.translatable("screen.mineagen.board.compute"));
 		this.font = Objects.requireNonNull(font, "font must not be null");
 		this.look = Objects.requireNonNull(look, "look must not be null");
 		this.open = Objects.requireNonNull(open, "open must not be null");
 		this.onPress = Objects.requireNonNull(onPress, "onPress must not be null");
-		setWidth(preferredWidth(font, look.get()));
+		Look now = look.get();
+		int full = width(font, now.text(), now.attention()), brief = width(font, now.brief(), now.attention());
+		setWidth(full <= room ? full : brief <= room ? brief : width(font, "", now.attention()));
 		setX(right - getWidth());
 	}
 
-	/** Dot, text, optional sign-in dot and chevron, with even padding. */
-	public static int preferredWidth(Font font, Look look) {
-		return 8 + 5 + 6 + ConsoleText.strongWidth(font, look.text()) + (look.attention() ? 9 : 0) + 4 + 10 + 4;
+	private static int width(Font font, String text, boolean attention) {
+		return PAD + SQUARE + 3 + ConsoleText.width(font, text) + (attention ? 6 : 0) + PAD;
 	}
+
+	private static final int PAD = 4;
+	private static final int SQUARE = 5;
 
 	@Override
 	protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
 		Look current = look.get();
-		boolean opened = open.getAsBoolean();
-		float lift = ConsoleMotion.smooth(hover.toward(active && (isHovered() || isFocused() || opened) ? 1F : 0F, 120));
-		int x = getX(), y = getY(), w = getWidth(), h = getHeight();
-		ConsoleDraw.surface(graphics, x, y, w, h, ConsoleDraw.RADIUS_CONTROL, ConsoleDraw.mix(0x0FFFFFFF, 0x1FFFFFFF, lift));
-		if (isFocused()) ConsoleDraw.ring(graphics, x, y, w, h, ConsoleDraw.RADIUS_CONTROL, ConsoleTheme.FOCUS);
-		int middle = y + h / 2;
-		int cx = x + 8;
-		ConsoleDraw.surface(graphics, cx, middle - 2, 5, 5, ConsoleDraw.RADIUS_SMALL, current.color());
-		cx += 11;
-		int room = x + w - 18 - (current.attention() ? 9 : 0) - cx;
-		String text = fit(current.text(), room);
-		graphics.text(font, ConsoleText.strong(text), cx, middle - 4, ConsoleDraw.mix(ConsoleTheme.MUTED, ConsoleTheme.TEXT, lift), false);
-		cx += ConsoleText.strongWidth(font, text) + 4;
-		if (current.attention()) {
-			ConsoleDraw.surface(graphics, cx + 1, middle - 2, 4, 4, ConsoleDraw.RADIUS_SMALL, ConsoleTheme.WARNING);
-		}
-		ConsoleDraw.icon(graphics, ConsoleDraw.Icon.CHEVRON_DOWN, x + w - 15, middle - 5, 10,
-				ConsoleDraw.mix(ConsoleTheme.SUBTLE, ConsoleTheme.TEXT, lift));
-	}
-
-	private String fit(String value, int available) {
-		if (ConsoleText.strongWidth(font, value) <= available) return value;
-		int end = value.length();
-		while (end > 0 && ConsoleText.strongWidth(font, value.substring(0, end) + "...") > available) end--;
-		return end == 0 ? "" : value.substring(0, end) + "...";
+		boolean lit = active && (isHovered() || isFocused() || open.getAsBoolean());
+		int x = getX(), y = getY(), textY = y + (getHeight() - 8) / 2;
+		graphics.fill(x + PAD + 1, textY + 2, x + PAD + 1 + SQUARE, textY + 2 + SQUARE, ConsoleTheme.EDGE_DARK);
+		ConsoleDraw.surface(graphics, x + PAD, textY + 1, SQUARE, SQUARE, current.color());
+		int left = x + PAD + SQUARE + 3;
+		int room = getRight() - PAD - (current.attention() ? 6 : 0) - left;
+		String text = ConsoleText.width(font, current.text()) <= room ? current.text() : ConsoleText.fit(font, current.brief(), room);
+		ConsoleText.text(graphics, font, text, left, textY, lit ? ConsoleTheme.TEXT : ConsoleTheme.MUTED);
+		if (current.attention()) PixelMark.BANG.draw(graphics, getRight() - PAD - 3, textY, ConsoleTheme.WARNING);
+		if (isFocused()) ConsoleDraw.ring(graphics, x, y, getWidth(), getHeight(), ConsoleTheme.FOCUS);
 	}
 
 	@Override
