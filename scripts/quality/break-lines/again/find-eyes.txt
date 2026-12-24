@@ -1,3 +1,47 @@
+find-eyes.mjs|34989|/
+find-eyes.mjs|18978|((r.itemId === EYE && point(r) )||( r.stableId))
+find-eyes.mjs|8618|;
+find-eyes.mjs|12406|+
+find-eyes.mjs|34963|(4*2)
+find-eyes.mjs|20246|!(Number.isFinite(last.eyesAfter) && eyesHeld(o) > last.eyesAfter)
+find-eyes.mjs|8442|(([true, 'true'].includes(r.state?.eye) )&&( /["\[]eye["=:\s]+(?:"?true)/.test(r.blockState ?? '')))
+find-eyes.mjs|32426|((discard )||( { discard }))
+find-eyes.mjs|8395|((r.blockId === 'minecraft:end_portal_frame' )||( ([true, 'true'].includes(r.state?.eye) || /["\[]eye["=:\s]+(?:"?true)/
+find-eyes.mjs|29260|/
+find-eyes.mjs|20293|<=
+find-eyes.mjs|3707|(360*2)
+find-eyes.mjs|31161|+
+find-eyes.mjs|31837|(6*2)
+find-eyes.mjs|36551|(250*2)
+find-eyes.mjs|30828|((discard )||( { discard }))
+find-eyes.mjs|3615|+
+find-eyes.mjs|3465|((!Number.isFinite(a?.yaw) || !Number.isFinite(b?.yaw) || !point(a.from) )&&( !point(b.from)))
+find-eyes.mjs|24121|((failed )||( eyesHeld(o) <= last.eyesAfter))
+find-eyes.mjs|3787|+
+find-eyes.mjs|19985|(4*2)
+find-eyes.mjs|35594|(360*2)
+find-eyes.mjs|30738|(8*2)
+find-eyes.mjs|16789|+
+find-eyes.mjs|5666|((point({ ...flight.cross, y: 0 }) )||( Number.isFinite(flight.crossBlocks)))
+find-eyes.mjs|17306|+
+find-eyes.mjs|21047|(4*2)
+find-eyes.mjs|1360|+
+find-eyes.mjs|13317|((soft )||( SOFT_LEG_CODES.has(result?.reasonCode)))
+find-eyes.mjs|30451|<=
+find-eyes.mjs|5953|((Number.isFinite(previous?.yaw) && angleBetween(previous.yaw, flight.yaw) <= SAME_BEARING_DEGREES )||( Number.isFinite(
+find-eyes.mjs|20777|!(current)
+find-eyes.mjs|1533|*
+find-eyes.mjs|30356|((state.digWest === undefined )||( Number.isFinite(state.digCentre?.x)))
+find-eyes.mjs|11927|+
+find-eyes.mjs|16665|((r.type === 'minecraft:eye_of_ender' )||( point(r)))
+find-eyes.mjs|32168|+
+find-eyes.mjs|33852|((unseenHeading() )||( hiddenThrows().length > 0))
+find-eyes.mjs|30356|!(state.digWest === undefined && Number.isFinite(state.digCentre?.x))
+find-eyes.mjs|20491|((!current )||( last.searchedDrop))
+find-eyes.mjs|3783|(180*2)
+find-eyes.mjs|27218|(270*2)
+find-eyes.mjs|8395|!(r.blockId === 'minecraft:end_portal_frame' && ([true, 'true'].includes(r.state?.eye) || /["\[]eye["=:\s]+(?:"?true)/.t
+find-eyes.mjs|25551|!==
 find-eyes.mjs|3562|true
 find-eyes.mjs|11115|((p.air < 60 )&&( p.airSecondsLeft < 3))
 find-eyes.mjs|11121|>=

@@ -1,3 +1,37 @@
+need-sources.mjs|24700|(60*2)
+need-sources.mjs|58054|!==
+need-sources.mjs|3615|((kind === 'cave' )||( row.y < 0))
+need-sources.mjs|45811|((item?.count > 0 )||( item.itemId !== 'minecraft:wheat'))
+need-sources.mjs|34372|*
+need-sources.mjs|27643|((row.kind === 'structure' )||( /^ruined portal/.test(row.what)))
+need-sources.mjs|28208|((row && row.x === frame.x && row.y === frame.y && row.z === frame.z )||( row.axis === frame.axis))
+need-sources.mjs|29807|(16*2)
+need-sources.mjs|28263|!==
+need-sources.mjs|14394|(64*2)
+need-sources.mjs|20210|+
+need-sources.mjs|49683|+
+need-sources.mjs|10081|+
+need-sources.mjs|58308|(48*2)
+need-sources.mjs|58189|!==
+need-sources.mjs|37818|(15*2)
+need-sources.mjs|43273|(8*2)
+need-sources.mjs|52877|(13000*2)
+need-sources.mjs|21911|(8*2)
+need-sources.mjs|48683|((row.type === 'minecraft:piglin' && row.baby !== true && !row.targetingAgent && Number.isFinite(row.distance) )||( row.
+need-sources.mjs|52694|(23000*2)
+need-sources.mjs|31068|/
+need-sources.mjs|46889|/
+need-sources.mjs|18713|(8*2)
+need-sources.mjs|50467|!==
+need-sources.mjs|31000|+
+need-sources.mjs|25283|+
+need-sources.mjs|50120|((row.kind === 'structure' )||( /^bastion/.test(row.what ?? '')))
+need-sources.mjs|29166|(5*2)
+need-sources.mjs|28287|!==
+need-sources.mjs|49705|(100*2)
+need-sources.mjs|18699|+
+need-sources.mjs|48683|((row.type === 'minecraft:piglin' )||( row.baby !== true))
+need-sources.mjs|3640|>=
 need-sources.mjs|4072|((kind === 'lava' || kind === 'portal' )&&( kind === 'structure' && /^ruined portal/.test(row.what)))
 need-sources.mjs|4072|((kind === 'lava' )&&( kind === 'portal'))
 need-sources.mjs|4077|!==
