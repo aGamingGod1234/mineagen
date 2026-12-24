@@ -419,3 +419,33 @@ test('pending inbox: a damaged wake is delivered when the server sends it again 
 	assert.equal(await reload.append('one', entry(1), wake), false, 'once read it stays read');
 	await reload.close();
 });
+
+for (const refused of ['page', 'receipt', 'index']) for (const restart of [false, true]) {
+	test(`pending inbox: a lost wake is still delivered when the disk refuses its ${refused} once${restart ? ' and the program starts again' : ''}`, async (t) => {
+		const wake = { transactionId: 'wake-1', fingerprint: 'f' };
+		let refuse = false;
+		const kind = (key, value) => (key === 'index' ? (value.staged ? 'staged' : 'index') : value.entry ? 'page' : 'receipt');
+		const { create, directory } = await fixture(t, (options) => {
+			const store = new AtomicAgentStore(options), write = store.write.bind(store);
+			store.write = async (key, value) => {
+				if (refuse && kind(key, value) === refused) { refuse = false; throw Object.assign(new Error('refused'), { code: 'EIO' }); }
+				return write(key, value);
+			};
+			return store;
+		});
+		let inbox = create();
+		await inbox.append('one', entry(1), wake); await inbox.append('one', entry(2)); await inbox.close();
+		const { folder, read } = await mailboxFiles(directory);
+		await writeFile(saved(folder, `${(await read()).generation}:0`), '{"entry":');
+		const reports = [], onDamaged = (damage) => reports.push(damage);
+		inbox = create({ onDamaged }); await inbox.open('one');
+		assert.deepEqual(await drain(inbox), [entry(2)]);
+		refuse = true;
+		await assert.rejects(inbox.append('one', entry(1), wake), { code: 'CONVERSATION_STORAGE_FAILED' });
+		if (restart) { inbox = create({ onDamaged }); await inbox.open('one'); }
+		assert.equal(await inbox.append('one', entry(1), wake), true);
+		assert.deepEqual(await drain(inbox), [entry(1)]);
+		assert.equal(reports.length, 1, 'only the damaged page is told of');
+		await inbox.close();
+	});
+}

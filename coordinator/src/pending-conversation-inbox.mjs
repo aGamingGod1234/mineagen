@@ -42,7 +42,8 @@ function validIndex(saved) {
 			&& saved.wake.transactionId.length <= MAX_IDENTIFIER_LENGTH && position(saved.wake.sequence) && digest(saved.wake.digest)
 			&& digest(saved.wake.eventDigest) && saved.last && saved.wake.sequence <= saved.last.sequence)
 		&& (saved.staged == null || position(saved.staged.position) && saved.staged.position === saved.tail
-			&& position(saved.staged.sequence) && (saved.rebuilt === true || saved.doubt != null || !saved.last || saved.staged.sequence > saved.last.sequence))
+			&& position(saved.staged.sequence) && (saved.staged.receipt == null || position(saved.staged.receipt.position) && digest(saved.staged.receipt.digest))
+			&& (saved.staged.receipt != null || saved.rebuilt === true || saved.doubt != null || !saved.last || saved.staged.sequence > saved.last.sequence))
 		&& (saved.garbage === null || range(saved.garbage)
 			&& (saved.garbage.generation !== saved.generation || saved.garbage.tail <= saved.head));
 }
@@ -174,7 +175,9 @@ export class PendingConversationInbox {
 	async #staged() {
 		const staged = this.#index?.staged;
 		if (!staged) return;
-		await this.#delete(`${this.#index.generation}:sequence:${staged.sequence}`);
+		const receipt = `${this.#index.generation}:sequence:${staged.sequence}`;
+		// The receipt of a lost message is what lets the server send it again.
+		if (staged.receipt) await this.#records.write(receipt, staged.receipt); else await this.#delete(receipt);
 		await this.#delete(this.#key(staged.position));
 		await this.#save({ ...this.#index, staged: null });
 	}
@@ -214,13 +217,13 @@ export class PendingConversationInbox {
 			digest: hash(wake.fingerprint), eventDigest: digest };
 		return this.#run(async () => {
 			await this.#scope(scope);
-			let late = false;
+			let late = false, lost = null;
 			if (this.#matchWake(entry, wake)) {
 				const receipt = await this.#receipt(entry.sequence);
 				if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry)) return true;
 				// A read page takes its receipt along when it is cleared away. A receipt left behind the head is of a lost one.
 				if (receipt?.digest !== digest || receipt.position >= this.#index.head) return false;
-				late = true;
+				late = true; lost = receipt;
 			}
 			const last = this.#index.last, doubt = this.#index.doubt;
 			if (!late && last && entry.sequence <= last.sequence) {
@@ -238,7 +241,7 @@ export class PendingConversationInbox {
 			}
 			if (!Number.isSafeInteger(this.#index.tail + 1)) throw failure('INBOX_POSITION_EXHAUSTED');
 			// A bounded staging receipt lets recovery remove a partially appended page/index.
-			await this.#save({ ...this.#index, staged: { position: this.#index.tail, sequence: entry.sequence } });
+			await this.#save({ ...this.#index, staged: { position: this.#index.tail, sequence: entry.sequence, ...(lost === null ? {} : { receipt: lost }) } });
 			await this.#records.write(this.#key(this.#index.tail), { entry, delivered: false, scope });
 			await this.#records.write(`${this.#index.generation}:sequence:${entry.sequence}`, { position: this.#index.tail, digest });
 			// A doubted last message that would refuse this one was wrong: this one is the newest known.

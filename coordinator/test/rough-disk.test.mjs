@@ -1,0 +1,82 @@
+import assert from 'node:assert/strict';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { join } from 'node:path';
+import { tmpdir } from 'node:os';
+import test from 'node:test';
+import { ModelNotebook } from '../src/model-notebook.mjs';
+import { PendingConversationInbox } from '../src/pending-conversation-inbox.mjs';
+import { diskName, disks, installDiskFaults } from './fixtures/disk-faults.mjs';
+import { drain, entry } from './fixtures/pending-inbox-fixture.mjs';
+import { runDiskCases } from './fixtures/rough-disk.mjs';
+
+installDiskFaults();
+async function folder(t) {
+	const directory = await mkdtemp(join(tmpdir(), 'rough-disk-')), name = diskName(directory);
+	t.after(async () => { disks.delete(name); await rm(directory, { recursive: true, force: true }); });
+	return { directory, refuse: (mode, armedAt = 0) => disks.set(name, { mode, armedAt, writes: 0, hits: 0 }), work: () => disks.delete(name) };
+}
+const action = (n) => ({ worldId: 'world-one', actionId: `action-${n}`, actionType: 'wait', goalRevision: 0, arguments: { durationMs: 1 } });
+const note = (key) => ({ worldId: 'world-one', key, text: key });
+const MODES = ['full', 'half', 'gone', 'locked', 'readonly'];
+
+for (const mode of MODES) test(`mailbox: messages that arrive while the disk refuses (${mode}) are read once and saved when it works again`, async (t) => {
+	const { directory, refuse, work } = await folder(t), told = [];
+	const create = () => new PendingConversationInbox({ directory, agentId: 'a', onHeld: (error) => told.push(error?.code ?? null) });
+	for (let armedAt = 0; armedAt < 12; armedAt++) {
+		const inbox = create(), scope = `session-${armedAt}`;
+		await inbox.append(scope, entry(1));
+		refuse(mode, armedAt);
+		for (const n of [2, 3]) assert.equal(await inbox.append(scope, entry(n)), true);
+		const first = await inbox.reserve(); inbox.trim(first.token, 2); await inbox.commit(first.token);
+		await inbox.append(scope, entry(4));
+		assert.deepEqual([first.conversation.entries.length, await inbox.hasUnreadWake()], [3, true]);
+		work();
+		await inbox.close();
+		const again = create(); await again.open(scope);
+		assert.deepEqual((await drain(again)).map(({ sequence }) => sequence), [3, 4], `refused after ${armedAt} writes`);
+		await again.close();
+	}
+	assert.ok(told.length > 0 && told.length % 2 === 0 && told.every((code, at) => (code === null) === (at % 2 === 1)), 'every hold is told of once, and its end');
+});
+
+test('mailbox: held messages are saved by themselves once the disk works again', { timeout: 20_000 }, async (t) => {
+	const { directory, refuse, work } = await folder(t), saved = Promise.withResolvers();
+	const inbox = new PendingConversationInbox({ directory, agentId: 'a', onHeld: (error) => { if (error === null) saved.resolve(); } });
+	await inbox.append('one', entry(1)); refuse('full'); await inbox.append('one', entry(2)); work();
+	const alive = setInterval(() => {}, 1_000);
+	await saved.promise; clearInterval(alive);
+	const killed = new PendingConversationInbox({ directory, agentId: 'a' }); await killed.open('one');
+	assert.deepEqual(await drain(killed), [entry(1), entry(2)], 'the first program never closed its mailbox');
+	await Promise.all([killed.close(), inbox.close()]);
+});
+
+for (const mode of MODES) test(`notebook: the bot acts while the disk refuses (${mode}); a server result is not taken before it is saved`, async (t) => {
+	const { directory, refuse, work } = await folder(t);
+	for (let armedAt = 0; armedAt < 3; armedAt++) {
+		const agentId = `bot-${armedAt}`, notebook = new ModelNotebook({ directory });
+		await notebook.recordDispatch(agentId, action(1));
+		refuse(mode, armedAt);
+		for (const n of [2, 3, 4]) {
+			const sent = Promise.withResolvers();
+			await notebook.recordDispatch(agentId, action(n), { onWritten: sent.resolve });
+			await sent.promise;
+		}
+		await notebook.writeNote(agentId, note('held'));
+		const receipt = { ...action(4), state: 'SUCCEEDED', reasonCode: 'WAITED' };
+		const refused = await notebook.recordReceipt(agentId, receipt).then(() => false, () => true);
+		assert.equal((await notebook.findReceipt(agentId, { actionId: 'action-4' })).state, refused ? 'DISPATCHED' : 'SUCCEEDED');
+		work();
+		await notebook.recordReceipt(agentId, receipt);
+		const after = new ModelNotebook({ directory }), entries = (await after.query(agentId, { worldId: 'world-one', limit: 64 })).entries;
+		assert.deepEqual(entries.map(({ key, actionId, state }) => key ?? `${actionId} ${state}`).sort(), ['action-1 DISPATCHED', 'action-2 DISPATCHED', 'action-3 DISPATCHED', 'action-4 SUCCEEDED', 'held']);
+		await after.recordDispatch(agentId, action(5));
+		assert.equal((await new ModelNotebook({ directory }).findReceipt(agentId, { actionId: 'action-5' })).state, 'DISPATCHED');
+	}
+});
+
+test('a bot whose disk refuses goes on hearing and acting, and loses and repeats nothing', { timeout: 300_000 }, async () => {
+	const results = await runDiskCases({ cases: 60, seed: 1 });
+	assert.ok(results.filter(({ hits }) => hits > 0).length > 40, 'the disk really refuses');
+	const wrong = results.filter((row) => row.lost.length > 0 || row.twice.length > 0 || row.repeatedCommand || [row.during, row.after, row.restarted].some((phase) => !phase?.heard || !phase.acted));
+	assert.deepEqual(wrong, []);
+});
