@@ -49,6 +49,8 @@ A new world: choose **Allow Cheats: ON** while you create it. A world you alread
 - 26.2: **Options**, **World Options**, then **Allow Cheats**.
 - 26.1: **Open to LAN**, **Allow Cheats: ON**, then **Start LAN World**. It lasts until you leave the world.
 
+A hardcore world can't have cheats in 26.2 and 26.3, so use another world there.
+
 ### Set it up by hand (Linux, Mac, or without the package)
 
 1. Install Java 25, Fabric Loader 0.20.1 or newer for your Minecraft version, and Node.js 22 or newer.
