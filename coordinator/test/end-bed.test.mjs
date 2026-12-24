@@ -68,6 +68,11 @@ test('in the room as the game builds it a bed goes down beside every stand on th
 			for (const [bx, bz] of [[c.x, c.z], head]) assert.ok(bx !== 5 || ![-1, 0, 1].includes(bz), `the doorway shut from ${x},${z} by ${JSON.stringify(c)}`);
 		}
 	}
+	const besideSteps = [[3.5, 2.5], [3.5, 4.5], [7.5, 2.5], [2.5, 5.5]].flatMap(([x, z]) => cells(x, z)).filter(c => c.x >= 3 && c.x <= 7 && c.z >= 3);
+	assert.deepEqual(besideSteps, [], 'nothing against the steps or under the frame');
+	// A gap beyond a wall is floor too, but not the body's.
+	const walled = bedCells(sample(undefined, room({ wall: (x, z) => x === 1 && z <= 3 })), []);
+	assert.ok(walled.length > 0 && walled.every(c => c.x < 1), JSON.stringify(walled));
 	assert.deepEqual(cells(5.5, 3.5), [], 'at the foot of the steps: the next stand will do');
 });
 
