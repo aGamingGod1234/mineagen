@@ -1,11 +1,15 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
 import dev.agaminggod.mineagen.server.runtime.reflex.EscapeMoves;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -15,6 +19,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.FluidTags;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Mob;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -42,6 +47,10 @@ final class OutOfWater {
 	private boolean noLand;
 	private final Set<Direction> cutWays = EnumSet.noneOf(Direction.class);
 	private final List<BlockPos> refusedLand = new ArrayList<>();
+	/** Cells that took no block (a waterlogged rail, kelp behind a corner): not tried again. */
+	private final Set<BlockPos> refusedPlugs = new HashSet<>();
+	private final Set<BlockPos> plugged = new HashSet<>();
+	private final Map<java.util.UUID, double[]> mobDistances = new HashMap<>();
 
 	/** Off unless -Dmineagen.body.outOfWater=true. */
 	static boolean enabled() {
@@ -75,6 +84,20 @@ final class OutOfWater {
 		LOGGER.info("OUT_OF_WATER blocks the leak at {}", at.toShortString());
 	}
 
+	/** A reflex broke into the move: the block was not refused. */
+	void plugInterrupted() {
+		plugs--;
+	}
+
+	boolean plugRefused(BlockPos cell) {
+		return refusedPlugs.contains(cell);
+	}
+
+	/** The cells its blocks hold water back in: whoever digs on leaves them be. */
+	Set<BlockPos> plugged() {
+		return plugged;
+	}
+
 	void cutting(BlockPos from, Direction way) {
 		cuts++;
 		cutWays.add(way);
@@ -93,23 +116,32 @@ final class OutOfWater {
 		if (!swim.swims()) noLand = true;
 	}
 
-	/** A cut starts from the floor: a second to sink onto it. */
+	/** The nearest mob a player stops swimming for, looked for four times a second with the head up; or null. */
+	Mob mobNear(ServerPlayer player) {
+		if (player.isUnderWater() || player.tickCount % 5 != 0) return null;
+		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(ServerDigController.HOSTILE_RANGE),
+				mob -> player.distanceTo(mob) <= ServerDigController.HOSTILE_RANGE && ThreatPerception.isSensedThreat(player, mob)
+						&& ServerDigController.stopsDig(player, mob, mobDistances, false))
+				.stream().min((a, b) -> Double.compare(player.distanceTo(a), player.distanceTo(b))).orElse(null);
+	}
+
+	/** A cut starts from the floor: a second to sink onto it, where one is right under the body. */
 	boolean waitsToSink(boolean onGround) {
 		return !onGround && sinkTicks++ < SINK_TICKS;
 	}
 
 	/**
-	 * The cell the water in the body's own cell (or the one at its head) comes from: the one above, or a side with more
-	 * water in it. Null in still water, and where it comes from too many sides to be a leak.
+	 * The cell the water in the body's own cell (or the one at its head) runs in from: a side with more water in it. Null in
+	 * still water, which no block drains, where it comes from too many sides to be a leak, and for water falling on the head,
+	 * whose cell a body afloat reaches into.
 	 */
 	static BlockPos leak(BlockPos feet, Function<BlockPos, FluidState> fluid, Predicate<BlockPos> open) {
+		for (BlockPos own : List.of(feet.above(), feet)) if (fluid.apply(own).isSource()) return null;
 		for (BlockPos own : List.of(feet.above(), feet)) {
 			FluidState in = fluid.apply(own);
 			if (!in.is(FluidTags.WATER)) continue;
 			BlockPos from = null;
 			int sides = 0;
-			BlockPos above = own.above();
-			if (!own.equals(feet) && fluid.apply(above).is(FluidTags.WATER) && open.test(above)) { from = above; sides++; }
 			for (Direction side : Direction.Plane.HORIZONTAL) {
 				BlockPos beside = own.relative(side);
 				FluidState there = fluid.apply(beside);
@@ -123,11 +155,13 @@ final class OutOfWater {
 	}
 
 	private static boolean feeds(FluidState in, FluidState there) {
-		return there.isSource() || !in.isSource() && there.getAmount() > in.getAmount();
+		return there.isSource() || there.getAmount() > in.getAmount();
 	}
 
-	/** A side to cut stairs into: rock at the step and its headroom, no water beside them, and not tried before. */
+	/** A side to cut stairs into: rock at the step and its headroom, no water beside them or at the head, and not tried before. */
 	Direction cutWay(BlockPos feet, Predicate<BlockPos> rock, Predicate<BlockPos> water, Predicate<Direction> digs) {
+		// The first cell a stair opens is at the head's height: water there runs straight into it.
+		if (water.test(feet.above())) return null;
 		for (Direction way : Direction.Plane.HORIZONTAL) {
 			if (cutWays.contains(way)) continue;
 			BlockPos step = feet.relative(way);
@@ -146,16 +180,20 @@ final class OutOfWater {
 	 * A block into {@code cell} against whichever solid neighbour can be aimed at, then time for the cut to run dry. Done
 	 * once it is placed, failed when no side of it takes a block in 3 s.
 	 */
-	static EscapeMoves.Move plug(ServerEscapeController.Environment hands, String item, BlockPos cell) {
+	EscapeMoves.Move plug(ServerEscapeController.Environment hands, String item, BlockPos cell) {
 		int[] ticks = {0, 0};
 		return (player, input) -> {
 			boolean placed = !player.level().getBlockState(cell).getCollisionShape(player.level(), cell).isEmpty();
 			if (placed) {
+				plugged.add(cell);
 				if (!player.isInWater() || ++ticks[1] > DRAIN_TICKS) return new EscapeMoves.Result(EscapeMoves.Status.DONE, "blocked the water at " + cell.toShortString());
 				input.accept(keys(player, 0.0F, player.isUnderWater(), player.getYRot(), player.getXRot()));
 				return new EscapeMoves.Result(EscapeMoves.Status.RUNNING, "waiting for the cut to run dry");
 			}
-			if (++ticks[0] > LOOK_TICKS) return new EscapeMoves.Result(EscapeMoves.Status.FAILED, "could not place a block into " + cell.toShortString() + " in 3 s");
+			if (++ticks[0] > LOOK_TICKS) {
+				refusedPlugs.add(cell);
+				return new EscapeMoves.Result(EscapeMoves.Status.FAILED, "could not place a block into " + cell.toShortString() + " in 3 s");
+			}
 			// The body reaches into the cell: back to the middle of its own first.
 			if (player.getBoundingBox().intersects(new AABB(cell))) {
 				double dx = player.getBlockX() + 0.5D - player.getX(), dz = player.getBlockZ() + 0.5D - player.getZ();

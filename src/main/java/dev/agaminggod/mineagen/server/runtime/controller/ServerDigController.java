@@ -1029,6 +1029,7 @@ public final class ServerDigController implements ServerController {
 	/** Whether the first step that way opens onto water the eye has seen. */
 	private boolean wetStep(ServerPlayer player, BlockPos from, Direction way) {
 		SeenTerrain.Reader<BlockState> seen = SeenTerrain.of(player);
+		for (BlockPos cell : stepCells(active, from, way)) if (waterExit != null && waterExit.holdsBack(cell)) return true;
 		for (BlockPos cell : stepCells(active, from, way)) for (Direction side : Direction.values()) {
 			BlockPos beside = cell.relative(side);
 			BlockState known = seen.known(beside.getX(), beside.getY(), beside.getZ());

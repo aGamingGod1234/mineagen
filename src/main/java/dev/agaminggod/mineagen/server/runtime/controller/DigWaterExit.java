@@ -30,6 +30,7 @@ final class DigWaterExit {
 	private boolean swam;
 	private BlockPos column;
 	private final List<BlockPos> refusedLand = new java.util.ArrayList<>();
+	private final java.util.Set<BlockPos> plugged = new java.util.HashSet<>();
 
 	DigWaterExit(Escapes escapes) {
 		this.escapes = escapes;
@@ -140,7 +141,13 @@ final class DigWaterExit {
 		return wentUnder;
 	}
 
+	/** Whether a way out put a block there against the water. */
+	boolean holdsBack(BlockPos cell) {
+		return plugged.contains(cell);
+	}
+
 	void cancel(ServerPlayer player) {
+		if (child instanceof ServerEscapeController escape) plugged.addAll(escape.plugged());
 		if (child != null) child.cancel(player);
 		child = null;
 	}

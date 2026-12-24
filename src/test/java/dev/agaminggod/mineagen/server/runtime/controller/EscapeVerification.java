@@ -34,11 +34,13 @@ public final class EscapeVerification {
 		check(OutOfWater.leak(feet, fluid, cell -> !cell.equals(feet.east())) == null, "a waterlogged block there takes no block");
 		water.put(feet.above(), 8);
 		water.put(feet.above(2), 0);
-		check(feet.above(2).equals(OutOfWater.leak(feet, fluid, cell -> true)), "water falling on the head is blocked over it first");
+		check(OutOfWater.leak(feet, fluid, cell -> !cell.equals(feet.east())) == null, "water falling on the head: the body reaches into that cell, no block goes there");
 		water.clear();
 		water.put(feet, 0);
 		check(OutOfWater.leak(feet, fluid, cell -> true) == null, "still water of its own has no leak");
 		water.put(feet.north(), 0);
+		check(OutOfWater.leak(feet, fluid, cell -> true) == null, "a block beside a source cell dries nothing and only walls the body in");
+		water.put(feet, 1);
 		check(feet.north().equals(OutOfWater.leak(feet, fluid, cell -> true)), "a pool on one side is blocked off");
 		water.put(feet.east(), 0);
 		water.put(feet.south(), 0);
@@ -50,8 +52,9 @@ public final class EscapeVerification {
 		cut.cutting(feet, Direction.EAST);
 		check(cut.cutWay(feet, cell -> !cell.equals(feet.south()), lake::equals, way -> true) == Direction.WEST, "nor where they were cut before, nor where there is no rock to step on");
 		check(cut.cutWay(feet, cell -> true, lake::equals, way -> false) == null, "nor into rock no tool digs");
+		check(cut.cutWay(feet, cell -> true, feet.above()::equals, way -> true) == null, "nor with water at the head, where the first cell opens");
 		check(cut.waitsToSink(false) && !cut.waitsToSink(true), "a cut starts from the floor");
-		return 13;
+		return 15;
 	}
 
 	/** Terrain: solid at or below {@code ground}, except the cells {@code hole} opens. */
