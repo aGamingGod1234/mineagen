@@ -16,6 +16,7 @@ import dev.agaminggod.mineagen.server.runtime.menu.AgentInventoryView;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuCapabilityRegistry;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuInspection;
 import dev.agaminggod.mineagen.server.runtime.menu.MenuStackIdentity;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashMap;
@@ -2231,7 +2232,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 
 	private static void requireBlockPreflight(ServerPlayer player, BlockPos position) {
 		ServerLevel level = player.level();
-		if (!level.hasChunkAt(position)) {
+		if (!ReadyChunks.ready(level, position)) {
 			throw new AgentDomainException("TARGET_NOT_LOADED", "Target chunk is not loaded");
 		}
 		if (!player.isWithinBlockInteractionRange(position, 0.0D)) {

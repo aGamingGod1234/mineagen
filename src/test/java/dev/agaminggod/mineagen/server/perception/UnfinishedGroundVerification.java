@@ -145,7 +145,21 @@ public final class UnfinishedGroundVerification {
 		level.pendingFromChunkX = Integer.MAX_VALUE;
 		assertTrue(LavaSpread.spreadable(level.chunks, level.chunks.resident, 15, 64, 5, at), "lava runs into the open cell once the ground is ready");
 		assertFalse(CastLava.usable(level, lava, 10), "and the pool is small once all of it is read");
-		return 29;
+
+		// The way out of a hole: no wall and no footing is claimed on unfinished ground.
+		level.pendingFromChunkX = 1;
+		assertEquals(false, escape("solid", level, lava.east().above()), "no wall is claimed on ground still being made");
+		assertEquals(false, escape("standable", level, lava.east()), "and no place to stand");
+		level.pendingFromChunkX = Integer.MAX_VALUE;
+		assertEquals(true, escape("solid", level, lava.east().above()), "and the wall is there once it is ready");
+		return 32;
+	}
+
+	private static Object escape(String question, ServerLevel level, BlockPos at) throws ReflectiveOperationException {
+		var method = dev.agaminggod.mineagen.server.runtime.controller.ServerEscapeController.class.getDeclaredMethod(question,
+				net.minecraft.world.level.Level.class, BlockPos.class);
+		method.setAccessible(true);
+		return method.invoke(null, level, at);
 	}
 
 	private static net.minecraft.world.phys.AABB body(double x) {

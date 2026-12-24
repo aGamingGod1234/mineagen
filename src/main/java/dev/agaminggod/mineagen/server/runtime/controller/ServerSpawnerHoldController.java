@@ -11,6 +11,7 @@ import dev.agaminggod.mineagen.server.runtime.ElapsedTimeAccumulator;
 import dev.agaminggod.mineagen.server.runtime.ServerProtectionPolicy;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import dev.agaminggod.mineagen.server.runtime.reflex.ReflexSensors;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -287,7 +288,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	/** A supplied fighting spot can identify a seen spawner just beyond the usual scan from the body. */
 	public static BlockPos seenFortressSpawner(ServerPlayer player, BlockPos spot) {
 		BlockPos now = inViewFortressSpawner(player);
-		if (now == null && spot != null && player.level().hasChunkAt(spot))
+		if (now == null && spot != null && ReadyChunks.ready(player.level(), spot))
 			now = inViewFortressSpawner(player, spot);
 		if (now != null) {
 			NOTICED.put(player.getUUID(), new Noticed(now, player.level().getGameTime()));
@@ -332,7 +333,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 			at.set(center.getX() + dx, center.getY() + dy, center.getZ() + dz);
 			double distance = at.distSqr(center);
 			if (distance > SpawnerHold.SCAN * SpawnerHold.SCAN || distance >= bestDistance) continue;
-			if (!player.level().hasChunkAt(at) || !player.level().getBlockState(at).is(Blocks.SPAWNER)) continue;
+			if (!ReadyChunks.ready(player.level(), at) || !player.level().getBlockState(at).is(Blocks.SPAWNER)) continue;
 			BlockState known = seen.known(at.getX(), at.getY(), at.getZ());
 			if (known == null || !known.is(Blocks.SPAWNER) || !fortress(player.level(), at)) continue;
 			bestDistance = distance;
