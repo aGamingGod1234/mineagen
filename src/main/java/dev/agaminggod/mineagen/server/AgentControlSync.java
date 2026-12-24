@@ -176,7 +176,7 @@ public final class AgentControlSync {
 					id -> AgentServerRuntime.awaitingConfirmation(server, id)
 			);
 			if (ServerPlayNetworking.canSend(player, AgentControlSnapshotPayload.TYPE)) {
-				ServerPlayNetworking.send(player, outgoing(snapshot, ProviderApiKeyStore.runtimeRoot(), LATEST_RESULTS.get(player.getUUID())));
+				ServerPlayNetworking.send(player, outgoing(snapshot.withProviders(AgentServerRuntime.providerRows(server)), ProviderApiKeyStore.runtimeRoot(), LATEST_RESULTS.get(player.getUUID())));
 			}
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not send Mineagen control snapshot to {}", player.getScoreboardName(), exception);

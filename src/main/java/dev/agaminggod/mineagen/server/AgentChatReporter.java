@@ -135,7 +135,13 @@ public final class AgentChatReporter {
 		return safe.endsWith("redacted.") || safe.equals("Technical details hidden.") || safe.equals("No details.") ? null : safe;
 	}
 
-	/** Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. */
+	/** What a player who cannot control agents reads when an agent cannot think: the reason names the server's tools and folders. */
+	private static final String NOTICE_FOR_OTHERS = "The AI tool this agent uses needs an operator's attention.";
+
+	/**
+	 * Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. Only
+	 * those who can control agents read the reason.
+	 */
 	public static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message) {
 		Objects.requireNonNull(manager, "manager must not be null");
 		if (manager.server() != null && defer(manager.server(), () -> notice(manager, record, severity, code, message))) return;
@@ -150,11 +156,19 @@ public final class AgentChatReporter {
 		MinecraftServer server = manager.server();
 		if (server == null) return;
 		try {
-			PlayerObservationEvents.activityLine(noticeLine(displayName, record.profile().provider(), level, body),
-					line -> server.getPlayerList().broadcastSystemMessage(line, false));
+			for (var player : server.getPlayerList().getPlayers()) {
+				PlayerObservationEvents.activityLine(noticeFor(GoalControl.mayControl(player.createCommandSourceStack()),
+						displayName, record.profile().provider(), level, body), player::sendSystemMessage);
+			}
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not broadcast agent notice {} for {}", code, record.agentId(), exception);
 		}
+	}
+
+	/** One player's line for a notice, live or on joining. Home folders name the machine's user, so nobody's line has them. */
+	public static Component noticeFor(boolean canControl, String displayName, String provider, String severity, String message) {
+		return noticeLine(displayName, provider, severity, canControl
+				? dev.agaminggod.mineagen.control.AgentControlRedaction.redactText(message, MAX_NOTICE_LENGTH) : NOTICE_FOR_OTHERS);
 	}
 
 	public static Component noticeLine(String displayName, String provider, String severity, String message) {
