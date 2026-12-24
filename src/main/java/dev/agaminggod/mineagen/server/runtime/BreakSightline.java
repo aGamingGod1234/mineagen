@@ -20,7 +20,7 @@ import net.minecraft.world.phys.shapes.VoxelShape;
  * hidden or not, and may turn to any such point. Rays ignore fluids; moving entities still need the live crosshair check.
  */
 final class BreakSightline {
-	/** A line to a block thousands of blocks away would load every chunk on it and stop the server for minutes. */
+	/** A line to a block thousands of blocks away would load every chunk on it and hold the server for seconds. */
 	private static final double LONGEST_LINE = 16.0D;
 	/** Face samples: the face center first, then points 0.15 in from each edge. */
 	private static final double[] FACE_STEPS = {0.5D, 0.15D, 0.85D};
