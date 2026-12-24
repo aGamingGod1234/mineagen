@@ -17,6 +17,7 @@ import com.mojang.renderpearl.api.textures.GpuSampler;
 import com.mojang.renderpearl.api.textures.GpuTexture;
 import com.mojang.renderpearl.api.textures.GpuTextureView;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundMesh;
+import dev.agaminggod.mineagen.client.gui.ground.RealGroundRain;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundSky;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundSmoke;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundState;
@@ -43,6 +44,7 @@ import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.WeatherEffectRenderer;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModelPart;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
@@ -56,6 +58,7 @@ import net.minecraft.client.renderer.state.LightmapRenderState;
 import net.minecraft.client.renderer.state.gui.BlitRenderState;
 import net.minecraft.client.renderer.state.gui.GuiRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.state.level.WeatherRenderState;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.RandomSource;
@@ -99,6 +102,8 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	private GpuBuffer indices;
 	private GlobalSettingsUniform globals;
 	private Lightmap cave;
+	/** The game's own drawing of rain and snow, with strips of our own. */
+	private WeatherEffectRenderer weather;
 	private GpuBuffer fog;
 	private GpuBuffer place;
 	private GpuSampler sampler;
@@ -212,6 +217,8 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 
 			GpuTextureView atlas = minecraft.getTextureManager().getTexture(TextureAtlas.LOCATION_BLOCKS).getTextureView();
 			ChunkSectionsToRender ground = ground(state, atlas);
+			WeatherRenderState rain = rain(state, minecraft);
+			if (weather != null) weather.prepare(state.camera(), rain);
 			try (FeatureRenderDispatcher.PreparedFrame frame = features(minecraft).prepareFrame(bodies)) {
 				RenderSystem.resizeAllAutoStorageIndexBuffers();
 				try (RenderPass pass = device.createCommandEncoder().createRenderPass(() -> "mineagen window", colourView, Optional.empty(), depthView, OptionalDouble.empty())) {
@@ -221,6 +228,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 					frame.executeTranslucent(pass);
 					ground.renderGroup(ChunkSectionLayerGroup.TRANSLUCENT, pass, sampler, atlas, false);
 					frame.executeTranslucentAfterTerrain(pass);
+					if (weather != null) weather.render(rain, pass);
 				}
 			}
 			buffers.endFrame();
@@ -232,6 +240,16 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			RenderSystem.setShaderLights(oldLights);
 			RenderSystem.setGlobalSettingsUniform(oldGlobals);
 		}
+	}
+
+	/** The strips of rain and snow round the window's camera; none while it is dry. */
+	private WeatherRenderState rain(RealGroundState state, Minecraft minecraft) {
+		WeatherRenderState rain = new WeatherRenderState();
+		if (minecraft.level == null || minecraft.level.getRainLevel(state.partial()) <= 0) return rain;
+		if (weather == null) weather = new WeatherEffectRenderer();
+		weather.extractRenderState(minecraft.level, state.partial(), state.camera(), rain);
+		RealGroundRain.fit(state, rain);
+		return rain;
 	}
 
 	private FeatureRenderDispatcher features(Minecraft minecraft) {
@@ -406,6 +424,8 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		buffers = null;
 		if (makers != null) makers.close();
 		if (memory != null) memory.close();
+		if (weather != null) weather.close();
+		weather = null;
 		staging = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
 	}
 

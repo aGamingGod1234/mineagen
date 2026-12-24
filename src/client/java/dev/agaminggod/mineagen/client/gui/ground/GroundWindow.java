@@ -14,6 +14,7 @@ import net.minecraft.client.renderer.entity.EntityRenderer;
 import net.minecraft.client.renderer.entity.state.EntityRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.util.Mth;
+import net.minecraft.util.RandomSource;
 import net.minecraft.util.Util;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.level.block.RenderShape;
@@ -55,6 +56,9 @@ public final class GroundWindow {
 	/** At most 30 pictures a second by the game's own renderer; the frames between show the last one again. */
 	private static final long PICTURE_NANOS = 1_000_000_000L / 30;
 	private static final float ROOF_FADE = 20F;
+	private static final double EYES = 1.6;
+	/** Ticks after which a player sees under water as well as it ever will. */
+	private static final long USED_TO_WATER = 600;
 
 	private final AtomicReference<GroundMesh> finished = new AtomicReference<>();
 	private volatile boolean working;
@@ -67,7 +71,9 @@ public final class GroundWindow {
 	private volatile long failedAt;
 	/** How many builds for the game's own renderer have failed since the last good one: land that the game is just replacing can fail once. */
 	private volatile int failedBuilds;
+	/** Rain over the plain picture; the game's own renderer has it in the picture. */
 	private final GroundWeather weather = new GroundWeather();
+	private final RealGroundAir air = new RealGroundAir(RandomSource.create());
 	private GroundBuilder builder = new GroundBuilder();
 	private GroundMesh shown;
 	private LivingEntity body;
@@ -84,6 +90,8 @@ public final class GroundWindow {
 	/** Where the picture's middle block lies now, seen from the bot, in interface pixels. */
 	private float movedRight;
 	private float movedDown;
+	/** The game time at which the bot's eyes came under water, long ago when the window opened on them there; {@link #NOT_YET} while they are out of it. */
+	private long wetSince = NOT_YET;
 	/** The light at the last look; a picture by the game's own renderer takes it as it changes. */
 	private GroundLight lightNow;
 	/** The last picture by the game's own renderer, its size in real pixels, and when the next one may be drawn. */
@@ -112,7 +120,7 @@ public final class GroundWindow {
 		float edge = edge(x1 - x0, y1 - y0, scale);
 		follow(entity, at.y);
 		boolean again = again(x0, y0, x1, y1, scale);
-		// New ground waits for the next picture, so that the rain never falls beside it.
+		// New ground waits for the next picture.
 		GroundMesh fresh = again ? null : finished.getAndSet(null);
 		if (fresh != null) {
 			if (shown == null || shown.camera != fresh.camera) turnedAt = System.nanoTime();
@@ -140,6 +148,7 @@ public final class GroundWindow {
 			place(graphics, x0, y0, x1, y1, scale, at);
 			body(graphics, x0, y0, x1, y1, (float) edge / scale, (float) (at.y - cameraY), entity, partial);
 		}
+		if (shown.real != null) return;
 		weather.draw(((GuiGraphicsExtractorAccessor) (Object) graphics).mineagen$guiRenderState(), new Matrix3x2f(graphics.pose()), new ScreenRectangle(x0, y0, x1 - x0, y1 - y0),
 				level, shown, (x0 + x1) / 2F + movedRight, y0 + (y1 - y0) * FEET + movedDown, edge / scale, partial);
 	}
@@ -190,6 +199,8 @@ public final class GroundWindow {
 		centre = null;
 		lookedAt = NOT_YET;
 		picture = null;
+		lightNow = null;
+		wetSince = NOT_YET;
 		finished.set(null);
 		life.forget();
 	}
@@ -218,7 +229,7 @@ public final class GroundWindow {
 		GroundMesh before = shown;
 		GroundBuilder using = builder;
 		Vec3 eye = entity.getEyePosition();
-		GroundLight light = GroundLight.at(level, eye);
+		GroundLight light = GroundLight.at(level, eye, wetTicks(eye, now));
 		lightNow = light;
 		float yaw = entity.getYRot();
 		boolean lookFar = failedBuilds > 0 || now < farAt || now - farAt > FAR_EVERY;
@@ -255,6 +266,13 @@ public final class GroundWindow {
 				working = false;
 			}
 		});
+	}
+
+	/** How long the bot's eyes have been in water, below 0 when they are not. */
+	private long wetTicks(Vec3 eye, long now) {
+		if (!GroundLight.inWater(level, eye)) wetSince = NOT_YET;
+		else if (wetSince == NOT_YET) wetSince = lightNow == null ? now - USED_TO_WATER : now;
+		return wetSince == NOT_YET ? -1 : Math.max(0, now - wetSince);
 	}
 
 	private void built() {
@@ -295,9 +313,6 @@ public final class GroundWindow {
 		right = (Math.rint(right) - right) / edge;
 		up = (Math.rint(up) - up) / edge;
 		Vec3 camera = new Vec3(at.x + rx * right + ux * up, cameraY + uy * up, at.z + rz * right + uz * up);
-		double dx = shown.cells.x + .5 - camera.x, dy = shown.cells.y - camera.y, dz = shown.cells.z + .5 - camera.z;
-		movedRight = (float) (rx * dx + rz * dz) * edge / scale;
-		movedDown = (float) -(ux * dx + uy * dy + uz * dz) * edge / scale;
 		float width = (x1 - x0) * scale / edge, height = (y1 - y0) * scale / edge;
 		Matrix4f flat = RealGroundRenderer.flat(-width / 2, width / 2, -height * (1 - FEET), height * FEET, BEFORE, BEHIND);
 		float yaw = (float) Math.toDegrees(Math.atan2(corner.ax + corner.bx, -(corner.az + corner.bz)));
@@ -305,13 +320,14 @@ public final class GroundWindow {
 		// As the window shows it: nothing while the block is cut away.
 		BlockState crackedBlock = cracked == null ? null : shown.real.blocks.state(cracked.getX() - shown.cells.x, cracked.getY() - shown.cells.y, cracked.getZ() - shown.cells.z);
 		if (crackedBlock != null && crackedBlock.getRenderShape() != RenderShape.MODEL) cracked = null;
+		air.follow(level, BlockPos.containing(at.x, at.y + EYES, at.z));
 		long now = System.nanoTime();
 		// In step with the last one, so that frames that come a little early or late still make 30 a second.
 		pictureDue = Math.max(pictureDue, now - PICTURE_NANOS / 2) + PICTURE_NANOS;
 		pictureWidth = (x1 - x0) * scale;
 		pictureHeight = (y1 - y0) * scale;
 		picture = new RealGroundState(now, shown.real, camera, RealGroundMesh.view(corner), flat, yaw,
-				shown.dark(), haze(), RealGroundSky.over(shown, lightNow == null ? shown.light : lightNow, camera.y, pictureHeight, pictureHeight * (1 - FEET), edge), level.getGameTime(), partial, life.bodies(), life.chests(), cracked, crackedBlock, life.crack(), x0, y0, x1, y1,
+				shown.dark(), haze(), RealGroundSky.over(shown, lightNow == null ? shown.light : lightNow, camera.y, pictureHeight, pictureHeight * (1 - FEET), edge), level.getGameTime(), partial, life.bodies(), life.chests(), cracked, crackedBlock, life.crack(), air.puffs(shown.cells, partial), x0, y0, x1, y1,
 				new Matrix3x2f(graphics.pose()), new ScreenRectangle(x0, y0, x1 - x0, y1 - y0));
 		show(graphics, picture);
 	}
@@ -319,8 +335,9 @@ public final class GroundWindow {
 	/** Under a roof the ground fades out just before the window's own reach ends, past the corners of the picture; under the sky it meets the game's haze. */
 	private RealGroundState.Haze haze() {
 		GroundLight light = lightNow == null ? shown.light : lightNow;
-		Vector4f colour = shown.dark() ? DARK : new Vector4f(light.haze, 1F);
-		if (shown.dark()) return new RealGroundState.Haze(colour, ROOF_FADE, GroundBuilder.SPAN, NEVER, NEVER + 1);
+		boolean dark = shown.dark() && !light.inWater;
+		Vector4f colour = dark ? DARK : new Vector4f(light.haze, 1F);
+		if (dark) return new RealGroundState.Haze(colour, ROOF_FADE, GroundBuilder.SPAN, NEVER, NEVER + 1);
 		if (shown.cells.indoors) return new RealGroundState.Haze(colour, light.hazeStart, light.hazeEnd, ROOF_FADE, GroundBuilder.SPAN);
 		return new RealGroundState.Haze(colour, light.hazeStart, light.hazeEnd, light.land - light.landEdge(), light.land);
 	}

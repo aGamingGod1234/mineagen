@@ -5,10 +5,14 @@ import dev.agaminggod.mineagen.client.compat.McClientCompat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.attribute.EnvironmentAttributeSystem;
 import net.minecraft.world.attribute.EnvironmentAttributes;
+import net.minecraft.world.attribute.GaussianSampler;
+import net.minecraft.world.attribute.SpatialAttributeInterpolator;
 import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
@@ -28,10 +32,13 @@ public final class GroundLight {
 	final float hazeEnd;
 	/** Where the land the client has ends, in blocks; the game hides that end in haze too. */
 	final float land;
+	/** Whether the bot's eyes are in water, whose haze is then all round it, roof or no roof. */
+	final boolean inWater;
 	/** Two moments with the same number look the same. */
 	final int look;
 
-	private GroundLight(Vector3f lampColour, Vector3f skyLight, Vector3f ambient, float skyFactor, float gamma, Vector3f sky, Vector3f haze, float hazeStart, float hazeEnd, float land) {
+	private GroundLight(Vector3f lampColour, Vector3f skyLight, Vector3f ambient, float skyFactor, float gamma, Vector3f sky, Vector3f haze, float hazeStart, float hazeEnd, float land, boolean inWater) {
+		this.inWater = inWater;
 		this.sky = sky;
 		this.haze = haze;
 		this.hazeStart = hazeStart;
@@ -55,24 +62,60 @@ public final class GroundLight {
 		look = seen;
 	}
 
-	/** Client thread: the light at the bot's eyes now. */
-	static GroundLight at(ClientLevel level, Vec3 eyes) {
+	/** Whether these eyes are in water, by the rule for the game's camera. */
+	static boolean inWater(ClientLevel level, Vec3 eyes) {
+		BlockPos head = BlockPos.containing(eyes);
+		FluidState fluid = level.getFluidState(head);
+		return fluid.is(FluidTags.WATER) && eyes.y < head.getY() + fluid.getHeight(level, head);
+	}
+
+	/** How well a player sees in water after this many ticks in it, 0 to 1. */
+	static float waterVision(long ticks) {
+		return ticks >= 600 ? 1F : clamp(ticks / 100F) * .6F + clamp((ticks - 100) / 500F) * .4F;
+	}
+
+	/** What is left of the haze's colour this many blocks above the bottom of the world: the game darkens it where the void is near. */
+	static float voidDark(float above, float range) {
+		float light = 1 - clamp((range - above) / range);
+		return light * light;
+	}
+
+	/** The water's own colour, brighter the better the eyes see in it. */
+	static Vector3f waterHaze(Vector3f colour, float vision) {
+		float most = Math.max(colour.x, Math.max(colour.y, colour.z));
+		return colour.x == 0 || colour.y == 0 || colour.z == 0 ? colour : colour.mul(1 + vision * (1 / most - 1));
+	}
+
+	/** Client thread: the light at the bot's eyes now, which have been in water for {@code wetTicks}, or are not when that is below 0. */
+	static GroundLight at(ClientLevel level, Vec3 eyes, long wetTicks) {
 		EnvironmentAttributeSystem here = level.environmentAttributes();
+		// Each value blended from the biomes round the eyes, as the game's own camera does it, so that no border jumps.
+		SpatialAttributeInterpolator biomes = new SpatialAttributeInterpolator();
+		GaussianSampler.sample(eyes.scale(.25), level.getBiomeManager()::getNoiseBiomeAtQuart, (weight, biome) -> biomes.accumulate(weight, biome.value().getAttributes()));
+		float dark = voidDark((float) eyes.y - level.getMinY(), level.getLevelData().voidDarknessOnsetRange());
 		float rain = level.getRainLevel(1F), thunder = level.getThunderLevel(1F);
-		Vector3f sky = EnvironmentColours.read(here, EnvironmentAttributes.SKY_COLOR, eyes);
+		Vector3f sky = EnvironmentColours.read(here, EnvironmentAttributes.SKY_COLOR, eyes, biomes);
 		Vector3f wetSky = new Vector3f(sky).mul(1 - rain * .5F, 1 - rain * .5F, 1 - rain * .4F).mul(1 - thunder * .5F);
 		// The game mixes a little sky into the haze, less the further the player can see.
-		float clear = Math.clamp(Math.min(here.getValue(EnvironmentAttributes.SKY_FOG_END_DISTANCE, eyes) / 16F, Minecraft.getInstance().options.getEffectiveRenderDistance()) / 32F, 0F, 1F);
-		Vector3f haze = EnvironmentColours.read(here, EnvironmentAttributes.FOG_COLOR, eyes).lerp(wetSky, 1 - (float) Math.pow(.25F + .75F * clear, .25));
+		float clear = Math.clamp(Math.min(here.getValue(EnvironmentAttributes.SKY_FOG_END_DISTANCE, eyes, biomes) / 16F, Minecraft.getInstance().options.getEffectiveRenderDistance()) / 32F, 0F, 1F);
+		Vector3f haze = EnvironmentColours.read(here, EnvironmentAttributes.FOG_COLOR, eyes, biomes).lerp(wetSky, 1 - (float) Math.pow(.25F + .75F * clear, .25));
 		BlockPos head = BlockPos.containing(eyes);
 		float wet = wet(rain, level.getBrightness(LightLayer.SKY, head), level.getBiome(head).value().hasPrecipitation());
 		boolean boss = McClientCompat.bossHaze(Minecraft.getInstance());
-		float hazeStart = here.getValue(EnvironmentAttributes.FOG_START_DISTANCE, eyes), hazeEnd = here.getValue(EnvironmentAttributes.FOG_END_DISTANCE, eyes);
-		return new GroundLight(EnvironmentColours.read(here, EnvironmentAttributes.BLOCK_LIGHT_TINT, eyes), EnvironmentColours.read(here, EnvironmentAttributes.SKY_LIGHT_COLOR, eyes),
-				EnvironmentColours.read(here, EnvironmentAttributes.AMBIENT_LIGHT_COLOR, eyes), here.getValue(EnvironmentAttributes.SKY_LIGHT_FACTOR, eyes),
+		float hazeStart = here.getValue(EnvironmentAttributes.FOG_START_DISTANCE, eyes, biomes), hazeEnd = here.getValue(EnvironmentAttributes.FOG_END_DISTANCE, eyes, biomes);
+		haze.mul(dark);
+		hazeStart = hazeStart(hazeStart, wet, boss);
+		hazeEnd = hazeEnd(hazeEnd, wet, boss);
+		if (wetTicks >= 0) {
+			float vision = waterVision(wetTicks);
+			sky = haze = waterHaze(EnvironmentColours.read(here, EnvironmentAttributes.WATER_FOG_COLOR, eyes, biomes).mul(dark), vision);
+			hazeStart = here.getValue(EnvironmentAttributes.WATER_FOG_START_DISTANCE, eyes, biomes);
+			hazeEnd = here.getValue(EnvironmentAttributes.WATER_FOG_END_DISTANCE, eyes, biomes) * Math.max(.25F, vision);
+		}
+		return new GroundLight(EnvironmentColours.read(here, EnvironmentAttributes.BLOCK_LIGHT_TINT, eyes, biomes), EnvironmentColours.read(here, EnvironmentAttributes.SKY_LIGHT_COLOR, eyes, biomes),
+				EnvironmentColours.read(here, EnvironmentAttributes.AMBIENT_LIGHT_COLOR, eyes, biomes), here.getValue(EnvironmentAttributes.SKY_LIGHT_FACTOR, eyes, biomes),
 				Minecraft.getInstance().options.gamma().get().floatValue(), sky, haze,
-				hazeStart(hazeStart, wet, boss), hazeEnd(hazeEnd, wet, boss),
-				Minecraft.getInstance().options.getEffectiveRenderDistance() * 16F);
+				hazeStart, hazeEnd, Minecraft.getInstance().options.getEffectiveRenderDistance() * 16F, wetTicks >= 0);
 	}
 
 	/** How much of the rain's own haze the game shows, 0 to 1: none deep under a roof, half where it stays dry. */
@@ -92,7 +135,7 @@ public final class GroundLight {
 
 	/** Plain white light everywhere, for checks without a world. */
 	static GroundLight plain(float skyFactor) {
-		return new GroundLight(new Vector3f(1, .85F, .6F), new Vector3f(1), new Vector3f(.04F), skyFactor, .5F, new Vector3f(.47F, .65F, 1), new Vector3f(.75F, .85F, 1), 0, 1024, 128);
+		return new GroundLight(new Vector3f(1, .85F, .6F), new Vector3f(1), new Vector3f(.04F), skyFactor, .5F, new Vector3f(.47F, .65F, 1), new Vector3f(.75F, .85F, 1), 0, 1024, 128, false);
 	}
 
 	private static float brightness(float level) {

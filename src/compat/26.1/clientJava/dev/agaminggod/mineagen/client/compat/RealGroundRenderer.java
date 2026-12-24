@@ -3,6 +3,10 @@ package dev.agaminggod.mineagen.client.compat;
 import com.mojang.blaze3d.ProjectionType;
 import com.mojang.blaze3d.platform.Lighting;
 import com.mojang.blaze3d.systems.RenderSystem;
+import com.mojang.blaze3d.vertex.BufferBuilder;
+import com.mojang.blaze3d.vertex.ByteBufferBuilder;
+import com.mojang.blaze3d.vertex.DefaultVertexFormat;
+import com.mojang.blaze3d.vertex.MeshData;
 import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexFormat;
 import com.mojang.blaze3d.buffers.GpuBuffer;
@@ -16,6 +20,7 @@ import com.mojang.blaze3d.textures.GpuTexture;
 import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.textures.TextureFormat;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundMesh;
+import dev.agaminggod.mineagen.client.gui.ground.RealGroundRain;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundSky;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundSmoke;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundState;
@@ -41,6 +46,7 @@ import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.SubmitNodeStorage;
+import net.minecraft.client.renderer.WeatherEffectRenderer;
 import net.minecraft.client.renderer.block.dispatch.BlockStateModel;
 import net.minecraft.client.renderer.blockentity.state.BlockEntityRenderState;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
@@ -51,13 +57,18 @@ import net.minecraft.client.renderer.state.LightmapRenderState;
 import net.minecraft.client.renderer.state.gui.BlitRenderState;
 import net.minecraft.client.renderer.state.gui.GuiRenderState;
 import net.minecraft.client.renderer.state.level.CameraRenderState;
+import net.minecraft.client.renderer.state.level.WeatherRenderState;
+import net.minecraft.client.renderer.texture.AbstractTexture;
 import net.minecraft.client.renderer.texture.TextureAtlas;
 import net.minecraft.core.BlockPos;
+import net.minecraft.resources.Identifier;
 import net.minecraft.util.ARGB;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Quaternionf;
+import org.joml.Vector3f;
+import org.joml.Vector4f;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -93,6 +104,8 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	private GpuBuffer indices;
 	private GlobalSettingsUniform globals;
 	private Lightmap cave;
+	private WeatherEffectRenderer weather;
+	private GpuBuffer falling;
 	private GpuBuffer fog;
 	private GpuSampler sampler;
 	private GpuTexture colour;
@@ -235,6 +248,49 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	}
 
 	/** Kept as long as the game runs, since this version has no way to give the buffers back. */
+	/** The strips of rain and snow round the window's camera; none while it is dry. */
+	private WeatherRenderState rain(RealGroundState state, Minecraft minecraft) {
+		WeatherRenderState rain = new WeatherRenderState();
+		if (minecraft.level == null || minecraft.level.getRainLevel(state.partial()) <= 0) return rain;
+		if (weather == null) weather = new WeatherEffectRenderer();
+		weather.extractRenderState(minecraft.level, (int) state.time(), state.partial(), state.camera(), rain);
+		RealGroundRain.fit(state, rain);
+		return rain;
+	}
+
+	/** After the water, as in the game, whose own drawing would put it on the player's screen. */
+	private void draw(WeatherRenderState rain, RealGroundState state, Minecraft minecraft, GpuDevice device) {
+		int wet = rain.rainColumns.size(), white = rain.snowColumns.size();
+		if (wet + white == 0) return;
+		RenderSystem.AutoStorageIndexBuffer quads = RenderSystem.getSequentialBuffer(VertexFormat.Mode.QUADS);
+		try (ByteBufferBuilder memory = ByteBufferBuilder.exactlySized((wet + white) * 4 * DefaultVertexFormat.PARTICLE.getVertexSize())) {
+			BufferBuilder builder = new BufferBuilder(memory, VertexFormat.Mode.QUADS, DefaultVertexFormat.PARTICLE);
+			RealGroundRain.write(builder, rain, state.camera());
+			try (MeshData strips = builder.buildOrThrow()) {
+				if (falling != null) falling.close();
+				falling = device.createBuffer(() -> "mineagen window rain", GpuBuffer.USAGE_VERTEX, strips.vertexBuffer());
+			}
+		}
+		GpuBufferSlice transforms = RenderSystem.getDynamicUniforms().writeTransform(RenderSystem.getModelViewMatrix(), new Vector4f(1), new Vector3f(), new Matrix4f());
+		try (RenderPass pass = device.createCommandEncoder().createRenderPass(() -> "mineagen window rain", colourView, OptionalInt.empty(), depthView, OptionalDouble.empty())) {
+			pass.setPipeline(RenderPipelines.WEATHER_NO_DEPTH_WRITE);
+			RenderSystem.bindDefaultUniforms(pass);
+			pass.setUniform("DynamicTransforms", transforms);
+			pass.bindTexture("Sampler2", light, RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+			pass.setIndexBuffer(quads.getBuffer((wet + white) * 6), quads.type());
+			pass.setVertexBuffer(0, falling);
+			draw(pass, minecraft, "rain", 0, wet);
+			draw(pass, minecraft, "snow", wet, white);
+		}
+	}
+
+	private static void draw(RenderPass pass, Minecraft minecraft, String kind, int from, int count) {
+		if (count == 0) return;
+		AbstractTexture texture = minecraft.getTextureManager().getTexture(Identifier.withDefaultNamespace("textures/environment/" + kind + ".png"));
+		pass.bindTexture("Sampler0", texture.getTextureView(), texture.getSampler());
+		pass.drawIndexed(0, from * 6, count * 6, 1);
+	}
+
 	private void features(Minecraft minecraft) {
 		buffers = new RenderBuffers(1);
 		// Only for building chunks.
@@ -390,6 +446,9 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 
 	/** The memory of a window nobody looks at; the few small parts left over are kept for the next one. */
 	private void letGo() {
+		weather = null;
+		if (falling != null) falling.close();
+		falling = null;
 		dropGround();
 		dropPicture();
 		staging = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());

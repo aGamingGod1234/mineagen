@@ -5,7 +5,11 @@ import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.particles.ParticleOptions;
+import net.minecraft.core.particles.ParticleTypes;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.util.RandomSource;
+import net.minecraft.world.attribute.AmbientParticle;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EntityBlock;
@@ -48,6 +52,9 @@ public final class GroundSightVerification {
 		sky();
 		nearHaze();
 		smokeAndFlames();
+		inTheAir();
+		rain();
+		underWater();
 		return checks;
 	}
 
@@ -747,6 +754,100 @@ public final class GroundSightVerification {
 			RealGroundBlocks blaze = blocks(dug, sky, camera);
 			check(RealGroundSmoke.puffs(blaze.smoke, blaze.cells, 24_000).size() <= RealGroundSmoke.MOST, "a blaze has an end");
 		}
+	}
+
+	/** Ash, spores, specks in water and splashes: as many as the game's own numbers give, and only where the bot has seen. */
+	private static void inTheAir() {
+		Map<BlockPos, BlockState> dug = cave();
+		GroundCells cells = look(dug, 0, null, EYE);
+		BlockPos eyes = BlockPos.containing(EYE);
+		record Biome(ParticleOptions speck, float chance, RealGroundSmoke.Kind kind, int least, int most) {
+		}
+		for (Biome biome : new Biome[] {new Biome(ParticleTypes.WHITE_ASH, .118093334F, RealGroundSmoke.Kind.WHITE_ASH, 4_500, 8_500), new Biome(ParticleTypes.ASH, .00625F, RealGroundSmoke.Kind.ASH, 200, 500),
+				new Biome(ParticleTypes.CRIMSON_SPORE, .025F, RealGroundSmoke.Kind.CRIMSON_SPORE, 600, 1_400), new Biome(ParticleTypes.WARPED_SPORE, .01428F, RealGroundSmoke.Kind.WARPED_SPORE, 330, 850), new Biome(null, .1F, RealGroundSmoke.Kind.UNDERWATER, 2_800, 5_200)}) {
+			RealGroundAir air = new RealGroundAir(RandomSource.create(7));
+			RealGroundAir.Place place = place(biome.speck == null ? List.of() : List.of(new AmbientParticle(biome.speck, biome.chance)), biome.speck == null, Double.NaN, false);
+			for (int tick = 0; tick < RealGroundAir.FULL; tick++) air.tick(place, eyes, 10, 99, 1F);
+			int full = air.count();
+			check(full >= biome.least && full <= biome.most, "the air holds as much as the game's: " + biome + ", " + full);
+			for (int tick = 0; tick < RealGroundAir.FULL; tick++) air.tick(place, eyes, 10, 99, 1F);
+			check(Math.abs(air.count() - full) < full / 3F, "and stays so: " + biome + ", " + full + " then " + air.count());
+			int seen = 0;
+			for (int tick = 0; tick < 100; tick++) {
+				air.tick(place, eyes, 10, 99, 1F);
+				for (RealGroundSmoke.Puff puff : air.puffs(cells, .5F)) {
+					seen++;
+					check(puff.kind() == biome.kind, "nothing but what this biome has");
+					fits(puff, cells);
+				}
+			}
+			check(seen > 0 && seen < 100 * full / 20, "a few of them drift in the bot's room, none of those in the rock round it show: " + biome + ", " + seen);
+			for (int tick = 0; tick < 2 * RealGroundAir.FULL; tick++) air.tick(place(List.of(), false, Double.NaN, false), eyes, 10, 0, 1F);
+			check(air.count() == 0, "all gone once the bot has left the biome: " + biome);
+			for (int tick = 0; tick < RealGroundAir.FULL; tick++) air.tick(place, eyes, 10, 99, 0F);
+			check(air.count() == 0, "none for a player who turned particles down to the fewest");
+		}
+		for (boolean hot : new boolean[] {false, true}) {
+			RealGroundAir air = new RealGroundAir(RandomSource.create(7));
+			int seen = 0;
+			for (int tick = 0; tick < 200; tick++) {
+				air.tick(place(List.of(), false, 0, hot), eyes, 10, 99, 1F);
+				for (RealGroundSmoke.Puff puff : air.puffs(cells, .5F)) {
+					seen++;
+					check(puff.kind() == (hot ? RealGroundSmoke.Kind.SMOKE : RealGroundSmoke.Kind.SPLASH), "rain splashes, and smokes on what is hot");
+					check(puff.y() >= 0, "never through the floor");
+					fits(puff, cells);
+				}
+			}
+			check(seen > 0, "where rain comes down it shows, hot " + hot);
+			for (int tick = 0; tick < 50; tick++) air.tick(place(List.of(), false, 40, hot), eyes, 10, 99, 1F);
+			check(air.count() == 0, "not where it lands far above or below the bot");
+		}
+	}
+
+	private static void rain() {
+		GroundCells room = look(cave(), 0, null, EYE);
+		check(RealGroundRain.top(room, 1, 1, 0, 20) == 3, "rain in the bot's room ends at its roof");
+		check(RealGroundRain.top(room, -7, 0, 0, 20) == 0 && RealGroundRain.top(room, 8, 6, 0, 20) == 0, "none shows in a cave the bot has not seen");
+		Map<BlockPos, BlockState> plain = new HashMap<>();
+		dig(plain, -26, 0, -26, 26, 10, 26);
+		check(RealGroundRain.top(look(plain, 15, null, EYE), 4, 4, 0, 20) == 20, "under the sky it fills the window to its edge");
+	}
+
+	private static void fits(RealGroundSmoke.Puff puff, GroundCells cells) {
+		check(cells.open((int) Math.floor(puff.x()), (int) Math.floor(puff.y()), (int) Math.floor(puff.z())), "only in the air the bot has seen: " + puff);
+		check(puff.size() >= 0 && puff.size() <= puff.kind().largest && puff.shade() >= 0 && puff.shade() <= 1 && puff.alpha() == 1, "no larger than the game's: " + puff);
+		check(puff.picture() >= 0 && puff.picture() < (puff.kind() == RealGroundSmoke.Kind.SPLASH ? 4 : puff.kind() == RealGroundSmoke.Kind.SMOKE ? 8 : 1), "with a picture the game has: " + puff);
+	}
+
+	private static RealGroundAir.Place place(List<AmbientParticle> ambient, boolean water, double lands, boolean hot) {
+		return new RealGroundAir.Place() {
+			@Override
+			public List<AmbientParticle> ambient(BlockPos at) {
+				return ambient;
+			}
+
+			@Override
+			public boolean specks(BlockPos at) {
+				return water;
+			}
+
+			@Override
+			public double lands(int x, int z, double across, double along) {
+				return lands;
+			}
+
+			@Override
+			public boolean hot(int x, double y, int z) {
+				return hot;
+			}
+		};
+	}
+
+	private static void underWater() {
+		check(GroundLight.waterVision(0) == 0 && Math.abs(GroundLight.waterVision(100) - .6F) < .001F && GroundLight.waterVision(600) == 1 && GroundLight.waterVision(9_000) == 1, "eyes get used to water as the game's do");
+		for (int ticks = 1; ticks < 700; ticks++) check(GroundLight.waterVision(ticks) >= GroundLight.waterVision(ticks - 1), "never the other way");
+		check(GroundLight.voidDark(320, 32) == 1 && GroundLight.voidDark(0, 32) == 0, "the haze is black only at the bottom of the world");
 	}
 
 	private static RealGroundBlocks blocks(Map<BlockPos, BlockState> dug, int sky, GroundCamera camera) {

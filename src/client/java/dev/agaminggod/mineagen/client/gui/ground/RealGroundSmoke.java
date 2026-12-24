@@ -17,6 +17,7 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.data.AtlasIds;
 import net.minecraft.resources.Identifier;
+import net.minecraft.util.ARGB;
 import net.minecraft.world.level.block.BaseFireBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
@@ -42,19 +43,27 @@ public final class RealGroundSmoke {
 
 	enum Kind {
 		SMOKE("generic_", 8, 40, .15F), LARGE_SMOKE("generic_", 8, 100, .375F), FLAME("flame", 0, 44, .2F), SOUL_FLAME("soul_fire_flame", 0, 44, .2F),
-		COPPER_FLAME("copper_fire_flame", 0, 44, .2F), SPARK("lava", 0, 80, .44F), CAMPFIRE("big_smoke_", 12, 130, .6F), SIGNAL("big_smoke_", 12, 330, .6F);
+		COPPER_FLAME("copper_fire_flame", 0, 44, .2F), SPARK("lava", 0, 80, .44F), CAMPFIRE("big_smoke_", 12, 130, .6F), SIGNAL("big_smoke_", 12, 330, .6F),
+		WHITE_ASH("generic_0", 0, 100, .15F, 0xBAB1C2), ASH("generic_0", 0, 100, .15F), CRIMSON_SPORE("generic_0", 0, 80, .24F, 0xE66680), WARPED_SPORE("generic_0", 0, 80, .24F, 0x1A1A4D),
+		UNDERWATER("generic_0", 0, 80, .16F, 0x6666B3), SPLASH("splash_", 4, 40, .2F);
 
 		private final Identifier[] pictures;
 		/** The most ticks one lasts. */
 		final int longest;
 		/** Half the side of the largest. */
 		final float largest;
+		private final int colour;
 
 		Kind(String picture, int count, int longest, float largest) {
+			this(picture, count, longest, largest, 0xFFFFFF);
+		}
+
+		Kind(String picture, int count, int longest, float largest, int colour) {
 			pictures = new Identifier[Math.max(1, count)];
 			for (int i = 0; i < pictures.length; i++) pictures[i] = Identifier.withDefaultNamespace(count == 0 ? picture : picture + i);
 			this.longest = longest;
 			this.largest = largest;
+			this.colour = colour;
 		}
 
 		boolean seeThrough() {
@@ -66,7 +75,7 @@ public final class RealGroundSmoke {
 	record Source(Kind kind, double x, double y, double z, double wide, double high, double deep, double every, long seed) {
 	}
 
-	/** {@code size} is half the side, {@code picture} the number among the kind's own, {@code shade} the grey from 0 to 1. */
+	/** {@code size} is half the side, {@code picture} the number among the kind's own, {@code shade} how light it is from 0 to 1. */
 	record Puff(Kind kind, float x, float y, float z, float size, int picture, float shade, float alpha) {
 	}
 
@@ -162,6 +171,7 @@ public final class RealGroundSmoke {
 			case SPARK -> (int) (16 / quick);
 			case CAMPFIRE -> 80 + (int) (dice.next() * 50);
 			case SIGNAL -> 280 + (int) (dice.next() * 50);
+			default -> 0;
 		};
 		if (age >= life) return null;
 		double x = source.x + dice.next() * source.wide, y = source.y + dice.next() * source.high, z = source.z + dice.next() * source.deep;
@@ -196,6 +206,7 @@ public final class RealGroundSmoke {
 				picture = (int) (dice.next() * 12);
 				alpha = (kind == Kind.CAMPFIRE ? .9F : .95F) - .015F * (float) Math.max(0, age - (life - 60));
 			}
+			default -> throw new IllegalArgumentException("No block gives this off: " + kind);
 		}
 		return alpha <= 0F ? null : new Puff(kind, (float) x, (float) y, (float) z, size, picture, shade, alpha);
 	}
@@ -203,8 +214,8 @@ public final class RealGroundSmoke {
 	/** Client thread, once for each picture of the window. */
 	public static void submit(RealGroundState state, CameraRenderState eye, PoseStack pose, SubmitNodeCollector to) {
 		RealGroundBlocks blocks = state.mesh().blocks;
-		if (blocks.smoke.isEmpty()) return;
-		List<Puff> solid = new ArrayList<>(), seeThrough = new ArrayList<>();
+		if (blocks.smoke.isEmpty() && state.air().isEmpty()) return;
+		List<Puff> solid = new ArrayList<>(state.air()), seeThrough = new ArrayList<>();
 		for (Puff puff : puffs(blocks.smoke, blocks.cells, (double) state.time() + state.partial())) (puff.kind.seeThrough() ? seeThrough : solid).add(puff);
 		Vector3f into = eye.orientation.transform(new Vector3f(0, 0, 1));
 		// From the far end to the near one.
@@ -223,11 +234,12 @@ public final class RealGroundSmoke {
 		to.submitCustomGeometry(pose, type, (at, buffer) -> {
 			for (Puff puff : puffs) {
 				Identifier[] pictures = puff.kind.pictures;
-				TextureAtlasSprite[] own = sprites[puff.kind.ordinal()];
-				if (own == null) own = sprites[puff.kind.ordinal()] = new TextureAtlasSprite[pictures.length];
-				TextureAtlasSprite sprite = own[puff.picture];
-				if (sprite == null) sprite = own[puff.picture] = atlas.getSprite(pictures[puff.picture]);
-				int light = light(puff, blocks), grey = (int) (puff.shade * 255), colour = (int) (puff.alpha * 255) << 24 | grey << 16 | grey << 8 | grey;
+				TextureAtlasSprite[] kind = sprites[puff.kind.ordinal()];
+				if (kind == null) kind = sprites[puff.kind.ordinal()] = new TextureAtlasSprite[pictures.length];
+				TextureAtlasSprite sprite = kind[puff.picture];
+				if (sprite == null) sprite = kind[puff.picture] = atlas.getSprite(pictures[puff.picture]);
+				int light = light(puff, blocks), own = puff.kind.colour;
+				int colour = ARGB.color((int) (puff.alpha * 255), (int) (puff.shade * ARGB.red(own)), (int) (puff.shade * ARGB.green(own)), (int) (puff.shade * ARGB.blue(own)));
 				corner(at, buffer, puff, right, up, 1, -1, sprite.getU1(), sprite.getV1(), colour, light);
 				corner(at, buffer, puff, right, up, 1, 1, sprite.getU1(), sprite.getV0(), colour, light);
 				corner(at, buffer, puff, right, up, -1, 1, sprite.getU0(), sprite.getV0(), colour, light);
@@ -243,11 +255,11 @@ public final class RealGroundSmoke {
 		return (glows ? 15 : blocks.block(x, y, z)) << 4 | blocks.sky(x, y, z) << 20;
 	}
 
-	/** Lit as from straight above, which is the game's full light: particles have no shaded side. */
+	/** Turned to the game's lamp for the level, which gives its full light in every dimension: particles have no shaded side. */
 	private static void corner(PoseStack.Pose at, VertexConsumer buffer, Puff puff, Vector3f right, Vector3f up, int side, int high, float u, float v, int colour, int light) {
 		float across = side * puff.size, along = high * puff.size;
 		buffer.addVertex(at, puff.x + right.x * across + up.x * along, puff.y + right.y * across + up.y * along, puff.z + right.z * across + up.z * along)
-				.setColor(colour).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(at, 0, 1, 0);
+				.setColor(colour).setUv(u, v).setOverlay(OverlayTexture.NO_OVERLAY).setLight(light).setNormal(at, .1617F, .8085F, -.566F);
 	}
 
 	private static long mix(long seed) {
