@@ -1389,6 +1389,19 @@ public final class FarSight {
 	 * A structure is seen when a clear line toward one of its pieces ends on a built block of it that was there since
 	 * generation. Near ones are named; far ones list the built blocks seen and their extent ({@link #seenSpan}).
 	 */
+	/** The indices of the {@code count} smallest distances, nearest first and equal ones in list order: the head of a stable sort. */
+	static int[] nearest(double[] distances, int count) {
+		int[] head = new int[Math.min(count, distances.length)];
+		int size = 0;
+		for (int i = 0; i < distances.length; i++) {
+			if (size == head.length && (size == 0 || distances[i] >= distances[head[size - 1]])) continue;
+			int at = size < head.length ? size++ : size - 1;
+			while (at > 0 && distances[head[at - 1]] > distances[i]) head[at] = head[--at];
+			head[at] = i;
+		}
+		return head;
+	}
+
 	private static List<Row> structureRows(ServerLevel level, Sight sight, List<StartView> starts, int limit) {
 		List<Row> rows = new ArrayList<>();
 		int examined = 0;
@@ -1396,17 +1409,16 @@ public final class FarSight {
 			if (rows.size() >= limit || examined >= MAX_STARTS_TESTED) break;
 			if (view.distance() > sight.range) continue;
 			examined++;
-			List<StructurePiece> pieces = new ArrayList<>(view.start().getPieces());
-			pieces.sort(Comparator.comparingDouble(piece -> boxDistance(sight.eye, piece.getBoundingBox())));
+			// A mineshaft has hundreds of pieces and only the nearest few are tested.
+			List<StructurePiece> pieces = view.start().getPieces();
+			double[] distances = new double[pieces.size()];
+			for (int i = 0; i < distances.length; i++) distances[i] = boxDistance(sight.eye, pieces.get(i).getBoundingBox());
 			BlockPos nearest = null;
 			Set<String> seenBlocks = new java.util.LinkedHashSet<>();
 			List<BlockPos> seen = new ArrayList<>();
-			int tested = 0;
-			for (StructurePiece piece : pieces) {
-				if (tested >= 6) break;
-				BoundingBox box = piece.getBoundingBox();
-				if (boxDistance(sight.eye, box) > sight.range) break;
-				tested++;
+			for (int index : nearest(distances, 6)) {
+				BoundingBox box = pieces.get(index).getBoundingBox();
+				if (distances[index] > sight.range) break;
 				for (Vec3 aim : aimPoints(sight.eye, box)) {
 					if (!sight.inView(aim)) continue;
 					BlockPos end = sight.lineEnd(aim);
