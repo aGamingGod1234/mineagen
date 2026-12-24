@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.Map;
 import java.util.UUID;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.damagesource.DamageSource;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.OwnableEntity;
@@ -26,7 +27,8 @@ import net.minecraft.world.phys.Vec3;
  * one slip is one blow. Someone who means it presses again: a full swing charges in 12.5 ticks with a sword and at most 25
  * with an axe. So the second blow aimed at the body within 100 ticks (as long as the game itself remembers who hurt
  * someone last) is an attack, and stays one for 100 ticks after the last blow. A sweep that catches the body beside the
- * attacker's real target is not aimed at it, however often it lands.
+ * attacker's real target is not aimed at it, however often it lands. A shot always counts as aimed: from afar a bow points
+ * over the head, and at a walking body ahead of it, so where the shooter looks says nothing.
  */
 public final class SpareMates {
 	static final long REMEMBER_TICKS = 100L;
@@ -65,10 +67,10 @@ public final class SpareMates {
 	}
 
 	/** Notes a blow that landed; true when it was a slip, which makes nobody a threat. */
-	public static synchronized boolean slip(ServerPlayer victim, Entity attacker) {
-		if (!(attacker instanceof ServerPlayer striker) || !on()) return false;
+	public static synchronized boolean slip(ServerPlayer victim, DamageSource source) {
+		if (!(source.getEntity() instanceof ServerPlayer striker) || !on()) return false;
 		long now = victim.level().getGameTime();
-		if (aimedAt(striker, victim)) {
+		if (source.getDirectEntity() != striker || aimedAt(striker, victim)) {
 			Map<UUID, Blows> from = BLOWS.computeIfAbsent(victim.getUUID(), ignored -> new HashMap<>());
 			from.values().removeIf(blows -> now < blows.last() || now - blows.last() > REMEMBER_TICKS);
 			Blows before = from.get(striker.getUUID());

@@ -29,7 +29,7 @@ public final class AggressionLedger {
 		ServerLivingEntityEvents.AFTER_DAMAGE.register((entity, source, baseDamage, damageTaken, blocked) -> {
 			if (!(entity instanceof ServerPlayer victim)) return;
 			Entity attacker = source.getEntity();
-			if (attacker instanceof LivingEntity && attacker != victim && !dev.agaminggod.mineagen.server.runtime.input.SpareMates.slip(victim, attacker)) {
+			if (attacker instanceof LivingEntity && attacker != victim && !dev.agaminggod.mineagen.server.runtime.input.SpareMates.slip(victim, source)) {
 				SERVER.record(victim.getUUID(), attacker.getUUID(), victim.level().getGameTime());
 			}
 		});

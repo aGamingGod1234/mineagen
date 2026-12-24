@@ -6,6 +6,7 @@
 // Spared: another bot, a villager, an iron golem, a tamed wolf and horse, a calm zombified piglin. A cow nobody owns is the
 // control: it must be hit, or the dig never pointed at anybody.
 // Then the other half: a bot struck once by a mate must not strike back; struck twice within 5 s it must defend itself.
+// The same with arrows whose shooter does not look at the struck body.
 // Run it once with MINEAGEN_PLAYERS_SPARE_MATES=on and once with it off; off shows how often the hit happens at all.
 import { appendFile, mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
@@ -74,20 +75,22 @@ try {
 			} catch (error) { row.error = String(error?.message ?? error).slice(0, 200); }
 			await note(row);
 		}
-		for (const blows of [1, 2]) {
-			const row = { name: `${round}/blows/${blows}`, kind: `${blows} blow${blows > 1 ? 's' : ''}`, round, on };
+		// Arrows fall on Mate from above, shot by Digger, who looks the other way: a bow is aimed over the head or ahead of a walker.
+		for (const [weapon, blows] of [['blow', 1], ['blow', 2], ['arrow', 1], ['arrow', 2]]) {
+			const row = { name: `${round}/${weapon}s/${blows}`, kind: `${blows} ${weapon}${blows > 1 ? 's' : ''}`, round, on };
 			try {
 				await reset();
 				// A wall behind each: a blow would throw them out of the other's reach.
 				for (const x of [-1, 3]) await s.command(`fill ${x} ${Y} -1 ${x} ${Y + 2} 1 minecraft:stone`);
 				await s.command(`tp Mate 2.5 ${Y} 0.5 90 0`);
+				if (weapon === 'arrow') await s.command(`tp Digger 0.5 ${Y} 0.5 90 0`);
 				await sleep(1_500);
 				const own = await digger.health(), theirs = await mate.health(), low = { own, theirs };
 				// A fed body heals within seconds: the lowest reading counts, not the last.
 				let reading = true;
 				const watch = (async () => { while (reading) { low.own = Math.min(low.own, await digger.health()); low.theirs = Math.min(low.theirs, await mate.health()); await sleep(100); } })();
 				row.ends = [];
-				for (let i = 0; i < blows; i++) { if (i) await sleep(900); row.ends.push((await digger.start('attack', { targetId: ids.Mate, timeoutMs: 3_000 }, 3_000).done).code); }
+				for (let i = 0; i < blows; i++) { if (i) await sleep(900); row.ends.push(weapon === 'arrow' ? String(await s.command(`summon arrow 2.5 ${Y + 3} 0.5 {Owner:${owner},Motion:[0d,-1.5d,0d],damage:2d}`)).slice(0, 80) : (await digger.start('attack', { targetId: ids.Mate, timeoutMs: 3_000 }, 3_000).done).code); }
 				await sleep(5_000);
 				reading = false;
 				await watch;
@@ -100,6 +103,6 @@ try {
 		}
 	}
 } catch (error) { console.log(`ERROR ${String(error?.stack ?? error).split('\n').slice(0, 3).join(' ')}`); } finally { await s?.stop().catch(() => {}); }
-const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: rounds * (Object.keys(MOBS).length + 3), strict });
+const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: rounds * (Object.keys(MOBS).length + 5), strict });
 console.log(JSON.stringify(report));
 process.exit(report.exitCode);
