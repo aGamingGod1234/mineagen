@@ -870,8 +870,11 @@ test('the long poll says RUNNING while a room plays, the room folder as soon as 
 			await mkdir(path.dirname(path.join(dir, 'out/r/new', file)), { recursive: true });
 			await writeFile(path.join(dir, 'out/r/new', file), 'x');
 		}
+		// Stands in for the machine's sleep: notes each pause it is asked for, and the room ends during the third.
+		const pauses = path.join(dir, 'pauses'), end = path.join(dir, 'out/r/done.json');
+		const sleep = `sleep() { echo "$1" >> '${pauses}'; case $(wc -l < '${pauses}') in 1|2) ;; 3) echo '{"seconds":3}' > '${end}';; *) command sleep "$1";; esac; }\n`;
 		const waitFor = (seconds) => new Promise((resolve, reject) => {
-			const child = spawn('bash', ['-c', waitAndPackScript({ outDir: path.join(dir, 'out'), room: 'r', seconds })], { stdio: ['ignore', 'pipe', 'inherit'] });
+			const child = spawn('bash', ['-c', sleep + waitAndPackScript({ outDir: path.join(dir, 'out'), room: 'r', seconds })], { stdio: ['ignore', 'pipe', 'inherit'] });
 			const chunks = [];
 			child.stdout.on('data', chunk => chunks.push(chunk));
 			child.on('error', reject);
@@ -882,17 +885,16 @@ test('the long poll says RUNNING while a room plays, the room folder as soon as 
 		assert.equal(readWait('vm1', idle.data), 'running');
 		assert.throws(() => readWait('vm1', Buffer.alloc(0)), /no answer from vm1/);
 		assert.throws(() => readWait('vm1', Buffer.from('ssh: connection closed')), /no answer from vm1: ssh: connection closed/);
-		const began = Date.now();
-		setTimeout(() => writeFile(path.join(dir, 'out/r/done.json'), '{"seconds":3}'), 250);
 		const done = await waitFor(30);
-		const waited = Date.now() - began;
 		assert.equal(done.code, 0);
 		assert.ok(Buffer.isBuffer(readWait('vm1', done.data)));
-		assert.ok(waited < 1500, `the end was seen ${waited - 250} ms late`);
+		const asked = readFileSync(pauses, 'utf8').trim().split('\n').map(Number);
+		assert.equal(asked.length, 3, 'the end was seen at the first look after it');
+		assert.ok(asked.every((seconds) => seconds <= 0.5), `pauses between looks: ${asked.join(', ')} s`);
 		await mkdir(path.join(dir, 'back'));
 		const untar = spawnSync('tar', ['-xz', '-C', path.join(dir, 'back')], { input: done.data });
 		assert.equal(untar.status, 0);
-		assert.equal(readFileSync(path.join(dir, 'back/r/done.json'), 'utf8'), '{"seconds":3}');
+		assert.equal(readFileSync(path.join(dir, 'back/r/done.json'), 'utf8').trim(), '{"seconds":3}');
 		assert.ok(existsSync(path.join(dir, 'back/r/new/result.json')));
 		assert.ok(!existsSync(path.join(dir, 'back/r/new/secret.txt')), 'the RCON secret stays on the machine');
 		for (const gone of ['server/.fabric', 'server/libraries', 'server/mods', 'server/versions', 'server/server.jar']) assert.ok(!existsSync(path.join(dir, 'back/r/new', gone)), `${gone} stays on the machine`);
