@@ -4,9 +4,11 @@ import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.util.Mth;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.phys.AABB;
 
 /**
  * Whether a chunk can be read right now. {@code hasChunk} says yes as soon as a chunk is wanted, while it may still be
@@ -25,6 +27,14 @@ public final class ReadyChunks {
 	public static boolean ready(Level level, int chunkX, int chunkZ) {
 		ServerChunkCache source = askable(level);
 		return source == null ? level.hasChunk(chunkX, chunkZ) : source.getChunkNow(chunkX, chunkZ) != null;
+	}
+
+	/** Whether every chunk a collision check of {@code box} reads can be read right now: the game also asks one block around it. */
+	public static boolean ready(Level level, AABB box) {
+		int west = Mth.floor(box.minX - 1.0E-7D) - 1 >> 4, east = Mth.floor(box.maxX + 1.0E-7D) + 1 >> 4;
+		int north = Mth.floor(box.minZ - 1.0E-7D) - 1 >> 4, south = Mth.floor(box.maxZ + 1.0E-7D) + 1 >> 4;
+		for (int x = west; x <= east; x++) for (int z = north; z <= south; z++) if (!ready(level, x, z)) return false;
+		return true;
 	}
 
 	/** The block here now, or null when its chunk cannot be read right now. The position must be inside the build height. */
