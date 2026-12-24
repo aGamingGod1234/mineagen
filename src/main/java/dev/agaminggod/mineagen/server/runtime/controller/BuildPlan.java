@@ -54,6 +54,12 @@ public final class BuildPlan {
 			if (facing != null && (ladder || block.endsWith("_trapdoor")) && (ladder || side.getAxis().isHorizontal())) return side == Direction.byName(facing).getOpposite();
 			return true;
 		}
+
+		/** Which way the body must look when it clicks what lies to {@code side}, where only that side asks for it. */
+		Direction lookAt(Direction side) {
+			String facing = desired.properties().get("facing");
+			return facing != null && side.getAxis().isVertical() && block.endsWith("_trapdoor") ? Direction.byName(facing).getOpposite() : null;
+		}
 	}
 
 	/** True for the upper half, false for the lower, null when the drawn state names neither. */

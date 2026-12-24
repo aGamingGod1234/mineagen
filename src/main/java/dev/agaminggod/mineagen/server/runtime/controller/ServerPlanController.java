@@ -60,6 +60,7 @@ public final class ServerPlanController implements ServerController {
 	private static final int CELL_TRIES = 3, SCORE_CHECKS = 8;
 	private static final int CELLS_A_LOOK_TICK = 1_200, CELLS_A_WORK_TICK = 80;
 	private static final int MAX_BARREN_WALKS = 8;
+	private static final long DIG_TIMEOUT_MS = 12_000L;
 	private static final int SURVEY_AGAIN_TICKS = 600;
 	private static final long SEARCH_NANOS_A_TICK = 4_000_000L;
 	private static final float[][] LOOKS = looks();
@@ -717,7 +718,8 @@ public final class ServerPlanController implements ServerController {
 	private boolean workable(ServerPlayer player, Vec3 eye, Work work, BlockState state) {
 		if (underfoot(player, work.at)) return false;
 		boolean dig = work.kind == null || !state.canBeReplaced();
-		if (dig) return TargetSightline.block(player.level(), CollisionContext.of(player), eye, work.at, player.blockInteractionRange(), null) != null;
+		// At the very end of the arm's reach the dig starts and never gets done.
+		if (dig) return TargetSightline.block(player.level(), CollisionContext.of(player), eye, work.at, player.blockInteractionRange() - 0.3D, null) != null;
 		if (player.getBoundingBox().intersects(new AABB(work.at)) || !turnsAsDrawn(eye, work)) return false;
 		return sees(player, eye, work);
 	}
@@ -730,6 +732,12 @@ public final class ServerPlanController implements ServerController {
 		// The look goes to a face, not to the middle: a little room to both sides, and all of it where any point of the face will do.
 		if (work.kind.top() == null) return along > 0.2D && along + 0.4D >= Math.abs(work.kind.look().getStepX() == 0 ? x : z) - 0.4D;
 		return along > 0.2D && along * 1.15D >= Math.abs(work.kind.look().getStepX() == 0 ? x : z);
+	}
+
+	/** A trapdoor on a floor or ceiling turns its back to where the body looks. */
+	private static boolean turns(Vec3 eye, Work work, Direction side) {
+		Direction way = work.kind.lookAt(side);
+		return way == null || Direction.getApproximateNearest(work.at.getX() + 0.5D - eye.x, 0.0D, work.at.getZ() + 0.5D - eye.z) == way;
 	}
 
 	/** The block the body stands on, or one of the pillar under it. */
@@ -745,7 +753,7 @@ public final class ServerPlanController implements ServerController {
 		// The hand places only into a cell the eye looks into, not one it sees a sliver of.
 		if (work.kind != null && !ObservationVisibility.wouldSee(player, eye, cell)) return false;
 		for (Direction side : Direction.values()) {
-			if (work.kind != null && !work.kind.from(side)) continue;
+			if (work.kind != null && (!work.kind.from(side) || !turns(eye, work, side))) continue;
 			BlockPos support = cell.relative(side);
 			if (top != null) {
 				// The clicked half of a side decides the half that stands; a floor gives the lower one, a ceiling the upper.
@@ -800,7 +808,7 @@ public final class ServerPlanController implements ServerController {
 			if (kept != null) { work.why = "not taken away: " + kept; return drop(work); }
 			try {
 				childFor = work;
-				child = hands.clear(player, work.at, Math.min(20_000L, Math.max(1L, deadline - now)));
+				child = hands.clear(player, work.at, Math.min(DIG_TIMEOUT_MS, Math.max(1L, deadline - now)));
 			} catch (AgentDomainException refused) {
 				child = null;
 				if (work.kind == null && "TARGET_AIR".equals(refused.code())) { finished(work, false); left.remove(work); current = null; return running(); }
@@ -1096,7 +1104,7 @@ public final class ServerPlanController implements ServerController {
 	private boolean turnedTo(ServerPlayer player, Vec3 eye, Work work, double reach, Map<BlockPos, Boolean> cache) {
 		BlockPos cell = work.at;
 		for (Direction side : Direction.values()) {
-			if (!work.kind.from(side)) continue;
+			if (!work.kind.from(side) || !turns(eye, work, side)) continue;
 			double x = cell.getX() + 0.5D + side.getStepX() * 0.5D, y = cell.getY() + 0.5D + side.getStepY() * 0.5D, z = cell.getZ() + 0.5D + side.getStepZ() * 0.5D;
 			double outside = (x - eye.x) * side.getStepX() + (y - eye.y) * side.getStepY() + (z - eye.z) * side.getStepZ();
 			if (outside > 0.05D && eye.distanceToSqr(x, y, z) <= reach * reach && holds(player, cell.relative(side), cache)) return true;
@@ -1289,7 +1297,7 @@ public final class ServerPlanController implements ServerController {
 			BlockState state = known(player, plant);
 			if (state == null || state.isAir() || !state.getFluidState().isEmpty() || !clearedPlants.add(plant)) continue;
 			try {
-				child = hands.clear(player, plant, Math.min(20_000L, Math.max(1L, deadline - now)));
+				child = hands.clear(player, plant, Math.min(DIG_TIMEOUT_MS, Math.max(1L, deadline - now)));
 				childFor = null;
 				search = null;
 				phase = Phase.WORK;
@@ -1350,7 +1358,7 @@ public final class ServerPlanController implements ServerController {
 		descendTries++;
 		try {
 			childFor = null;
-			child = hands.clear(player, feet.below(), Math.min(20_000L, Math.max(1L, deadline - now)));
+			child = hands.clear(player, feet.below(), Math.min(DIG_TIMEOUT_MS, Math.max(1L, deadline - now)));
 		} catch (AgentDomainException refused) {
 			child = null;
 			ServerLookController.turnToward(player, Vec3.atCenterOf(feet.below()));
