@@ -194,6 +194,9 @@ export const SWITCHES = Object.freeze([
 		reason: 'From dusk to dawn, while night.cover keeps a lightly armoured body off open ground, stock.descentGate lets the descent go ahead and keeps its turns for daylight: the night hunt is refused as soon as it walks (22 night turns in 24 fresh games of 20-22 Dec: 19 ended within 8 s, none brought food). Off, descents are turned into the food obtain at night too.',
 		readers: ['coordinator/src/system1/habits.mjs #descentStockGate (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Off after the scripted night room of 22 Dec (bare bot, food bar 16, no food in the bag, 20 runs each way at 2 places): on, the dig began after 3 to 6 s in 20 of 20 against 21 to 29 s, but 3 of 20 runs were hurt (4 to 8 health, no deaths) against 0 of 20, all three by a skeleton at the same block of one cave the stairs cut into. With a food bar of 5 both ways are the same: the dig itself refuses. Default on once a night room at 5 or more other places shows no more hurt runs than off; else drop it.' } }),
+	entry({ name: 'portal.readyCrossing', env: 'MINEAGEN_READY_CROSSING', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'At a nearby lit portal keep a healthy, protected player on the route when food or outer armour is short. Require extra food with partial armour.',
+		readers: ['coordinator/src/skill-fits.mjs routeLine and portalNextStage (per call)', 'coordinator/src/system1/habits.mjs #prepareNetherKit (per walk)', 'coordinator/src/minecraft-agent-workspace.mjs agentInstructions (per workspace)'] }),
 	// coordinator/src/skill-fits.mjs doorOn(environment): per call (routeLine, the PORTAL_LIT hint).
 	// coordinator/src/system1/habits.mjs #netherKitGate, #portalStockGate: per call.
 	// coordinator/src/minecraft-agent-workspace.mjs and goal-spec-translator.mjs: per workspace and per goal.

@@ -96,14 +96,14 @@ function pendingPlan(plan) { const checked = validateTaskPlan(plan); for (const 
 
 /** A factual, persistent view of agent-authored plans; never chooses game actions. */
 export class LiveTaskViews {
- #directory; #states = new Map(); #advice = new Map(); #writes = Promise.resolve(); #now; #sources; #progressTiming; #instincts;
+ #directory; #states = new Map(); #advice = new Map(); #writes = Promise.resolve(); #now; #sources; #progressTiming; #instincts; #environment;
  /** sources(record, observation, blockPattern) returns remembered { sightings, blocks } of that world and dimension, or null. */
  /** progressTiming ({ noProgressMs, repeatCount }) overrides the recorded-game defaults, for replays only. */
  /** instincts: the instincts arm (MINEAGEN_INSTINCTS) adds the weapon and food-everywhere route steps. */
- constructor({ directory = null, now = Date.now, sources = null, progressTiming = {}, instincts = false } = {}) {
+ constructor({ directory = null, now = Date.now, sources = null, progressTiming = {}, instincts = false, environment = process.env } = {}) {
   if (typeof now !== 'function') throw new TypeError('Live task view clock must be a function');
   if (sources !== null && typeof sources !== 'function') throw new TypeError('Live task view sources must be a function');
-  this.#directory = directory; this.#now = now; this.#sources = sources; this.#progressTiming = progressTiming; this.#instincts = instincts === true;
+  this.#directory = directory; this.#now = now; this.#sources = sources; this.#progressTiming = progressTiming; this.#instincts = instincts === true; this.#environment = environment;
  }
  suggest(agentId, goal, plan) { this.#advice.set(`${agentId}:${goal}`, pendingPlan(plan)); }
  forgetSuggestion(agentId, goal) { this.#advice.delete(`${agentId}:${goal}`); }
@@ -777,7 +777,7 @@ export class LiveTaskViews {
   const foodHandedBack = released(food, false) && near, woodHandedBack = released(current.woodHandback);
   const kitHandedBack = new Set((current.kitHandbacks ?? []).filter(row => row.worldId === current.worldId && row.deaths === state.deaths).map(row => row.item));
   const diedSincePortal = Number.isSafeInteger(state.portalDeaths) && state.deaths > state.portalDeaths;
-  return routeLine({ observation: state.observation, approach: approachingFortress(state), fortress: state.fortress, known: state.known, memory: this.#memory(record, state, ROUTE_SOURCE_BLOCKS), foodHandedBack, woodHandedBack, kitHandedBack, diedSincePortal, evaluate: evaluatePlanCheck, instincts: this.#instincts });
+  return routeLine({ environment: this.#environment, observation: state.observation, approach: approachingFortress(state), fortress: state.fortress, known: state.known, memory: this.#memory(record, state, ROUTE_SOURCE_BLOCKS), foodHandedBack, woodHandedBack, kitHandedBack, diedSincePortal, evaluate: evaluatePlanCheck, instincts: this.#instincts });
  }
  /**
   * The surface stock the route still asks for at a lit Overworld portal (stock.portalGate), with the lit portals the

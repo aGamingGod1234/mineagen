@@ -35,7 +35,7 @@ const MENU_PAGE = 9;
 import { resolveObtainItem } from './obtain-plan.mjs';
 import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, netherKitEnabled, tripOverruleEnabled } from './kit-habit.mjs';
 import { runInventoryRepair } from './inventory-repair.mjs';
-import { PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
+import { portalNextStage } from './skill-fits.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { ReflexBook } from './reflexes.mjs';
 import { hostileIsDanger, searchFor } from './find-search.mjs';
@@ -122,6 +122,7 @@ export class NativeToolRuntime {
 	#holdCancelRefusals = new Map();
 	#actions = new Map();
 	#pendingRespawns = new Map();
+	#environment;
 	#completions = new Map();
 	#staleActions = new Map();
 	#occupancy;
@@ -233,6 +234,7 @@ export class NativeToolRuntime {
 	constructor({
 		// { now(), sleep(ms), setTimeout?, clearTimeout?, observe? } (game-clock.mjs); it is fed every stored sample.
 		clock = WALL_CLOCK,
+		environment = process.env,
 		bridge,
 		registry = null,
 		onFinish = async () => ({ state: 'FINISH_REQUESTED' }),
@@ -299,6 +301,7 @@ export class NativeToolRuntime {
 				if (completion !== undefined) Promise.resolve(completion).catch(() => {});
 			} catch { /* diagnostics cannot interrupt gameplay */ }
 		};
+		this.#environment = environment;
 		this.#decorateObservation = decorateObservation;
 		this.#requestObservation = requestObservation;
 		this.#inspectObservation = inspectObservation;
@@ -312,7 +315,7 @@ export class NativeToolRuntime {
 		this.#knownStations = knownStations;
 		if (planNeeds !== null && typeof planNeeds !== 'function') throw new TypeError('planNeeds must be a function');
 		this.#planNeeds = planNeeds;
-		this.#habits = new Habits({ portalStock, descentStock, body: {
+		this.#habits = new Habits({ environment, portalStock, descentStock, body: {
 			latest: (agentId) => this.#observations.get(agentId),
 			acting: (agentId) => this.#actions.has(agentId),
 			blocking: (agentId) => this.#blockingToolRuns.has(agentId),
@@ -2915,7 +2918,7 @@ export class NativeToolRuntime {
 		const rawMessage = payload.message === undefined ? undefined : String(payload.message).slice(0, 2_048);
 		let message = state === 'SUCCEEDED' && reasonCode === 'PORTAL_LIT' && (active.actionType === 'build' && active.arguments?.structure === 'nether_portal'
 			|| active.actionType === 'cast_obsidian' && active.arguments?.frame === true) && active.dimension === 'minecraft:overworld'
-			? `Next stage: ${PORTAL_ENTRY_NEXT}; ${portalEntryPrep()}.${rawMessage ? ` ${rawMessage}` : ''}`.slice(0, 2_048) : rawMessage;
+			? `Next stage: ${portalNextStage(this.#environment)}${rawMessage ? ` ${rawMessage}` : ''}`.slice(0, 2_048) : rawMessage;
 		const currentBody = this.#observations.get(record.agentId)?.observation;
 		const partialFrame = /; frame at (-?\d+),(-?\d+),(-?\d+) axis ([xz]): [1-9]\/10 cells seen cast\b/.exec(rawMessage ?? '');
 		if (state === 'FAILED' && ['NO_STAND_SPOT', 'FRAME_CELL_UNSEEN', 'FRAME_CELL_BLOCKED', 'NO_LAVA_IN_REACH'].includes(reasonCode)

@@ -23,7 +23,13 @@ test('a bed held at the lit portal: place it by the portal and use it, ahead of 
 	// A portal block and a lit frame in view hide the other bed presenters, but not this step.
 	const inView = sample([['red_bed', 1]], { blocks: [{ blockId: 'minecraft:nether_portal', x: 3, y: 61, z: 4 }], sighted: { portalFrames: [{ lit: true }] } });
 	assert.equal(quickBedSource(inView), null);
-	assert.match(route(inView), /^usual next step: place_block red_bed by the portal at 3,60,4/);
+	assert.match(route(inView), /take cover/, 'safe footing is unknown');
+	inView.player.onGround = true;
+	inView.inventory.items.push({ itemId: 'minecraft:stone_sword', count: 1 }, { itemId: 'minecraft:stone', count: 2 });
+	assert.match(route(inView), /^usual next step: place_block red_bed by the portal at 3,61,4/, 'prefer the visible portal block');
+	const strict = routeLine({ observation: inView, known: litKnown(), evaluate: evaluatePlanCheck,
+		environment: { MINEAGEN_READY_CROSSING: 'off', MINEAGEN_FOOD_FLOOR: 'off' } });
+	assert.match(strict, /^usual next step: place_block red_bed by the portal at 3,60,4/);
 });
 
 test('three matching wool held: craft the bed, then place and use it', () => {

@@ -195,7 +195,7 @@ test('a walk elsewhere, a met minimum and the off arm all walk as asked', async 
 test('the floor\'s look-for step at the portal gives the gate the meat held, and a short gate hunt lets the next walk in', async () => {
 	const spec = immutableGoalSpec('beat the game', { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon', afterGoalStart: true });
 	const r = { agentId: 'stock-view', currentGoal: 'beat the game', currentGoalSpec: spec, goalRevision: 1 };
-	const views = new LiveTaskViews();
+	const views = new LiveTaskViews({ environment: { MINEAGEN_READY_CROSSING: 'off' } });
 	const o = { ...sample(), observedAtEpochMs: 1000, entities: [],
 		inventory: { items: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }, { itemId: 'minecraft:cooked_beef', count: 11 }, { itemId: 'minecraft:oak_log', count: 15 }] },
 		sighted: { portalFrames: [{ x: 104, y: 64, z: 695, axis: 'x', obsidian: 10, needed: 10, lit: true }] } };
@@ -228,4 +228,73 @@ test('the re-kit after a death holds the walk back for food, not for the rest of
 	await views.observe(r, at(5000, [it('oak_log', 15), it('cooked_beef', 20)]));
 	assert.doesNotMatch(views.continuity(r).route, /obtain cooked_/);
 	assert.equal(views.portalStock(r), null);
+});
+
+for (const axis of ['x', 'z']) test(`the walk to a landing beside a remembered ${axis} portal keeps its destination and the next crossing checks supplies`, async t => {
+	const side = axis === 'x' ? 'z' : 'x';
+	const frame = { ...PORTAL, axis, interior: [2, 3] };
+	const o = sample();
+	if (axis === 'x') {
+		for (const [slot, item] of Object.entries({ head: 'iron_helmet', chest: 'iron_chestplate', legs: 'iron_leggings', feet: 'diamond_boots', offhand: 'shield' }))
+			o.inventory.items.push({ itemId: 'minecraft:' + item, count: 1, slot });
+		o.inventory.items[1].count = 2;
+	}
+	o.world.gameTime = 100;
+	o.blocks = [{ x: frame.x, y: frame.y, z: frame.z, blockId: 'minecraft:nether_portal', state: { axis } }];
+	o.sighted = { poi: [{ x: frame.x, y: frame.y, z: frame.z, blockId: 'minecraft:nether_portal' }] };
+	const h = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, portals: [frame] }) });
+	o.world.gameTime++;
+	o.blocks = [];
+	delete o.sighted;
+	o.position = { x: frame.x, y: frame.y + 12, z: frame.z, [side]: frame[side] - 5 };
+	Object.assign(o.player, o.position, { skyOpen: false });
+	h.publish();
+	await new Promise(resolve => setImmediate(resolve));
+	const target = { x: frame.x, y: frame.y + 3, z: frame.z, [side]: frame[side] - 1, retrace: true, tolerance: 1 };
+	const move = normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target, why: 'Return to the landing.' });
+	const result = await h.step(move);
+	assert.equal(result.stockedFirst, undefined);
+	assert.deepEqual(h.commands.filter(c => c.type === 'action_command').map(c => c.payload.arguments), [target]);
+	const crossing = await h.step(walk(104.5, 695.5));
+	assert.equal(crossing.stockedTool?.arguments.item, axis === 'x' ? 'cooked_beef' : 'minecraft:shield');
+});
+
+test('the portal stock check still catches a crossing after a same-side approach without a kit check', async t => {
+	const o = sample();
+	const h = await harness(t, { observation: () => structuredClone(o), stock: () => ({ ...STOCK, portals: [{ ...PORTAL, axis: 'z' }] }) });
+	assert.equal((await h.step(walk(106.5, 695.5))).stockedFirst, undefined);
+	assert.equal(h.walksToPortal(), 1);
+	assert.match((await h.step(walk(104.5, 695.5))).stockedFirst, /^Stock first/);
+});
+
+for (const [name, target] of [
+	['opposite side', { x: 103, y: 64, z: 695 }],
+	['other interior cell', { x: 104.5, y: 64, z: 696.5 }],
+	['unknown height', { x: 106, z: 695 }],
+	['explicit Nether trip', { x: 106, y: 64, z: 695, retrace: true, dimension: 'minecraft:the_nether' }],
+]) test(`a travel target with ${name} keeps the kit check`, async t => {
+	const o = sample();
+	o.sighted = { portalFrames: [{ ...PORTAL, axis: 'z', interior: [2, 3] }] };
+	const h = await harness(t, { observation: () => structuredClone(o), stock: () => null });
+	const move = normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target, why: 'Approach the portal.' });
+	assert.match((await h.step(move)).stockedFirst, /^Nether kit first/);
+	assert.equal(h.walksToPortal(), 0);
+});
+
+test('an ambiguous approach keeps the kit check even when one portal is beside the destination', async t => {
+	const frame = { ...PORTAL, axis: 'z' };
+	for (const change of [
+		{ sighted: { portalFrames: [PORTAL] } },
+		{ sighted: { portalFrames: [frame, { ...frame, x: 106 }] } },
+		{ continuity: { rememberedSections: ['position'] } },
+		{ continuity: { rememberedSections: ['sighted'] } },
+		{ sighted: { portalFrames: [frame], poi: [{ blockId: 'minecraft:nether_portal', x: 105, y: 64, z: 695 }] } },
+		{ sighted: { portalFrames: [{ ...frame, stale: true }] } },
+	]) {
+		const o = { ...sample(), sighted: { portalFrames: [frame] }, ...change };
+		const h = await harness(t, { observation: () => structuredClone(o), stock: () => null });
+		await new Promise(resolve => setImmediate(resolve));
+		assert.match((await h.step(walk(106.5, 695.5))).stockedFirst, /^Nether kit first/);
+		assert.equal(h.walksToPortal(), 0);
+	}
 });

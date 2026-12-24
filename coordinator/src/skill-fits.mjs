@@ -1,4 +1,5 @@
 import { completeInventory } from './order-evidence.mjs';
+import { crossingEnabled, portalReadiness } from './portal-readiness.mjs';
 import { approachAdvice, fortressDanger } from './fortress-focus.mjs';
 import { blazeCages } from './spawner-evidence.mjs';
 import { EYE_PLAN } from './eye-plan.mjs';
@@ -130,7 +131,10 @@ const ENTRY_DOOR_FOOD = 'cross with the food carried, no quota, no hunt';
 const entryText = (environment = process.env) => doorOn(environment) ? (netherKitEnabled(environment) ? ENTRY_DOOR : ENTRY_DOOR_FOOD)
 	: netherKitEnabled(environment) ? ENTRY_KIT : ENTRY_FOOD;
 // Also the PORTAL_LIT result's hint, which cannot see the inventory, so it names the bed step's condition.
-export const portalEntryPrep = () => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${entryText()}`;
+export const portalEntryPrep = (environment = process.env) => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${entryText(environment)}`;
+export const portalNextStage = (environment = process.env) => crossingEnabled(environment)
+	? 'Check the approach and now.route. If ready, cross and secure the exit. Avoid supply detours.'
+	: `${PORTAL_ENTRY_NEXT}; ${portalEntryPrep(environment)}.`;
 // A respawn set this close to the portal already brings a Nether death back to it.
 const BED_NEAR = 24;
 // Height counts: a surface bed above an underground portal is still a long way back from a Nether death.
@@ -203,6 +207,13 @@ export function netherFoodNeed(o, tried = 0) {
 	const short = Math.min(NETHER_FOOD_COUNT - portions, Math.ceil((NETHER_FOOD_POINTS - points) / FOOD_POINTS[item]));
 	return { item, count: count(item) + short, portions, points };
 }
+// Use the same prepared-food accounting for advice and the fresh check before dispatch.
+export function crossingPlan(o, environment = process.env) {
+	if (!crossingEnabled(environment) || !completeInventory(o)) return null;
+	const need = netherFoodNeed(o);
+	return portalReadiness(o, need);
+}
+
 // Adult meat animals in view within 32 blocks, per meat: each drops at least one.
 function meatInView(o) {
 	if (remembered(o, 'entities')) return {};
@@ -598,6 +609,14 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 			?? ownPortal(o, 'minecraft:the_nether');
 		return line(home ? `return home through the portal at ${home.x},${home.y},${home.z}` : 'return home through the portal', planFacts);
 	}
+	const crossing = crossingPlan(o, environment);
+	const atPortal = () => {
+		if (!crossing) return null;
+		if (!crossing.ready) return line(crossing.next, crossing.reason);
+		const bed = portalBed(o, known, { lit: true, frame: crossing.frame });
+		if (bed.step) return line(...bed.step);
+		return line(PORTAL_ENTRY_NEXT, 'kit ready. Secure the approach, cross, step clear and protect the exit. Skip extra supplies');
+	};
 	const visitedNether = ok('visited:minecraft:the_nether') || [...(known.advancements ?? []), ...(o.advancements ?? [])]
 		.some(id => /^(minecraft:)?story\/enter_the_nether$/.test(id));
 	if (visitedNether) {
@@ -631,6 +650,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 			const far = hold && [at?.x, at?.z].every(Number.isFinite) && Math.hypot(at.x - hold.x, at.z - hold.z) > 48;
 			return line(`${far ? `go to the stronghold seen at ${Math.round(hold.x)},${Math.round(hold.z)}, then ` : ''}find block end_portal_frame walks its passages to the portal room; set the eyes held, then count the set frames before going back${first}`, short);
 		}
+		if (crossing && (rodsMissing > 0 || pearlsMissing > 0)) return atPortal();
 		const portal = overworldPortal(o, memory);
 		if ((rodsMissing > 0 || pearlsMissing > 0) && portal) {
 			const stock = facts.door ? doorStock() : portalStock(true);
@@ -655,6 +675,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		return line(`find structure stronghold follows thrown eyes and digs down; then find block end_portal_frame walks passages; resume after danger${first}`, eyeFacts);
 	}
 	// After a lit portal, the portal bed is the one surface preparation step allowed, and only from what is in reach.
+	if (crossing && (!diedSincePortal || crossing.ready)) return atPortal();
 	if (ok('frame:lit')) {
 		const again = rekit();
 		if (again !== null) return again;
