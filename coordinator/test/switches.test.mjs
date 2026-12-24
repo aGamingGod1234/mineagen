@@ -232,6 +232,8 @@ const READS = [
 	['pool.sharedMemory', 'src/main/java/dev/agaminggod/mineagen/server/perception/PoolMemory.java', 'Switches.get("pool.sharedMemory")'],
 	['reflex.lavaCutStep', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.lavaCutStep")'],
 	['body.junkRoom', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/KillDropCollector.java', 'Switches.get("body.junkRoom")'],
+	['orders.enoughForTheWork', 'coordinator/src/obtain-runner.mjs', "getSwitch('orders.enoughForTheWork').value"],
+	['orders.enoughForTheWork', 'coordinator/src/kit-habit.mjs', "getSwitch('orders.enoughForTheWork').value"],
 	['orders.clockFollowsGame', 'coordinator/src/dynamic-main.mjs', "getSwitch('orders.clockFollowsGame', coordinatorEnvironment)"],
 	['orders.concurrentPlan', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.concurrentPlan', this.#environment)"],
 	['orders.newerTakesOver', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.newerTakesOver')"],

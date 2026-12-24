@@ -12,6 +12,7 @@ import { kitLeft } from './skill-fits.mjs';
 import { getSwitch } from './switches.mjs';
 import { cellKey, directBlockEvidence } from './fact-provenance.mjs';
 import { mealOf } from './meal-rule.mjs';
+import { enoughForTheWork } from './enough-work.mjs';
 
 export const OBTAIN_DEFAULT_TIMEOUT_MS = 900_000;
 export const OBTAIN_MAX_TIMEOUT_MS = 1_800_000;
@@ -547,6 +548,10 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	// With body.junkRoom on, the body makes its own room; it is told which stone and dirt this order still needs.
 	const bodyMakesRoom = getSwitch('body.junkRoom').value === true;
 	let stoneKept = [];
+	const followsWork = getSwitch('orders.enoughForTheWork').value === true;
+	// Read when the order goes out: errandStop has just looked.
+	let standsAt = null;
+	const enough = (type, args) => followsWork ? enoughForTheWork(type, args, standsAt) : args;
 	const keeping = (args) => stoneKept.length === 0 ? args : { ...args, keep: stoneKept };
 	// The mine tool does not offer keep, so a vein goes as the mine_vein action it becomes anyway.
 	const mineKeeping = (args) => {
@@ -595,6 +600,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		}
 		refreshApproaches(approaches, o, now());
 		const at = bodyAt(o);
+		standsAt = at;
 		if (at && o.player?.onGround !== false && o.player?.inWater !== true && o.player?.underWater !== true) { lastDry = at; dryBeforeSearch = false; }
 		if (at && o.player?.onGround !== false) {
 			const key = `${Math.floor(at.x)},${Math.floor(at.y + 0.01)},${Math.floor(at.z)}`;
@@ -639,7 +645,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		return result;
 	};
 	const body = { ...rawBody, observe, interrupted: () => danger !== null || rawBody.interrupted(), stopped: () => rawBody.stopped() || left() <= 0 || fillToolStop !== null || capacityStop !== null || nightStop !== null || cleanupObservationFailed,
-		act: (type, args) => type === 'dig_to' ? withMiningRoom(() => guard(() => rawBody.act(type, cap(keeping(args))), true, type, args)) : guard(() => rawBody.act(type, cap(ROOM_MAKERS.has(type) ? keeping(args) : args)), ['travel_to', 'navigate_to', 'dig_to', 'mine_vein'].includes(type), type, args),
+		act: (type, args) => type === 'dig_to' ? withMiningRoom(() => guard(() => rawBody.act(type, cap(enough(type, keeping(args)))), true, type, args)) : guard(() => rawBody.act(type, cap(enough(type, ROOM_MAKERS.has(type) ? keeping(args) : args))), ['travel_to', 'navigate_to', 'dig_to', 'mine_vein'].includes(type), type, args),
 		mine: (args) => withMiningRoom(() => guard(() => mineKeeping(args))),
 		// Night check for these too: gather's own walks can reach the whole gather radius (32 blocks) on open ground.
 		moveTo: (args) => guard(() => rawBody.moveTo(cap(args)), true, 'travel_to', args),
