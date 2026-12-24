@@ -712,6 +712,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A press of the attack key meant for digging no longer hits a player, villager, golem, owned animal or calm neutral mob standing in the crosshair, and one blow from a player or bot is not an attack: the second aimed one within 100 ticks is. A bot on exactly the same point as another player or bot takes a small step aside. Before, two bots digging in one place killed each other.',
 		readers: ['SpareMates.java on (per press, per blow and per server tick)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Pairs of bots on the same order at the same places: no bot killed by its mate with it on, no fewer orders finished; then default on and drop the switch.' } }),
+	// LowRoofSwim.java enabled(): per tick of a walk or swim in water.
+	entry({ name: 'travel.lowRoofSwim', env: 'MINEAGEN_TRAVEL_LOW_ROOF_SWIM', property: 'mineagen.travel.lowRoofSwim', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A swimmer inside a walk lets go of space to pass under a roof two blocks over the floor of the next cell. Before, space held its head against the rock until the walk ended with STALLED_IN_PLACE.',
+		readers: ['LowRoofSwim.java enabled (per tick in water)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The random-places round (test-random-places-live.mjs), on against off on one build: fewer STALLED_IN_PLACE stops in water, more orders finished and no more deaths; then default on.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
