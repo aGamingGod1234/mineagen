@@ -564,18 +564,19 @@ test('a batch that gives an arm no valid run stops after 8 rooms of several kind
 test('quick bad starts do not stop a batch while good plays are still under way', async () => {
 	const rooms = commands(['a', 'b', 'c', 'd', 'e'], 4);
 	const watch = good => {
-		const w = barrenWatch({ rooms, arms: ['new'], out: '/none', countValid: async dir => ({ valid: good(dir) ? 1 : 0 }) });
+		const w = barrenWatch({ rooms, arms: ['new'], out: '/none', countValid: async dir => ({ valid: good(path.basename(path.dirname(dir))) ? 1 : 0 }) });
 		return w;
 	};
-	const slow = name => name.includes('/e.');
+	// The watch asks by folder, so the room's name is its second last part on Windows too.
+	const slow = name => name.startsWith('e.');
 	const healthy = watch(slow), dead = watch(() => false);
 	for (const w of [healthy, dead]) {
 		for (const room of rooms) w.started(room);
-		for (const room of rooms.filter(room => !slow(`/${room.room}`))) await w.update(room, { arms: {} });
+		for (const room of rooms.filter(room => !slow(room.room))) await w.update(room, { arms: {} });
 		assert.equal(w.reached(), false);
 		// A room that starts later is not waited for.
 		w.started({ room: 'f.c1' });
-		for (const room of rooms.filter(room => slow(`/${room.room}`))) await w.update(room, { arms: {} });
+		for (const room of rooms.filter(room => slow(room.room))) await w.update(room, { arms: {} });
 	}
 	assert.deepEqual([healthy.reached(), dead.report()], [false, { arms: ['new'], rooms: 20 }]);
 });
