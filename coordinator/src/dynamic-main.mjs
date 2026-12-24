@@ -35,7 +35,7 @@ import { ProviderService } from './provider-service.mjs';
 import { ProviderTurnRecorder } from './provider-turn-recorder.mjs';
 import { DangerSteerCoalescer } from './danger-steer-coalescer.mjs';
 import { owedWakeEvents, protectedNativeWake, waitedWakeEvents, withWaitedSightings } from './native-wake-events.mjs';
-import { DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP, defaultServiceTier } from './constants.mjs';
+import { DEFAULT_AGENT_CAP, DEFAULT_GOAL_QUEUE_CAP, DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP, defaultServiceTier } from './constants.mjs';
 import { PlanningScheduler } from './planning-scheduler.mjs';
 import { MAX_VERBOSE_MESSAGE_LENGTH, MultiplexedServerBridge, ProtocolV2Error, VERBOSE_STAGES } from './protocol-v2.mjs';
 import { adaptObservation } from './observation-adapter.mjs';
@@ -86,7 +86,7 @@ import { ownThrows } from './find-search.mjs';
 import { killTraceFields } from './kill-trace.mjs';
 import { TaskRequests } from './task-requests.mjs';
 import { DeathRecorder } from './death-record.mjs';
-import { codedRuntimeError, loadDynamicConfig, normalizeDynamicConfig, parseDynamicCliArguments, positiveInteger, resolveDynamicCliRuntime } from './dynamic-config.mjs';
+import { SETTINGS_INVALID, SETTINGS_INVALID_EXIT_CODE, codedRuntimeError, loadDynamicConfig, normalizeDynamicConfig, parseDynamicCliArguments, positiveInteger, resolveDynamicCliRuntime } from './dynamic-config.mjs';
 import { createVoiceSupervisor } from './voice-worker.mjs';
 import { blockPosition, classifyObservationTrigger, dangerWakeRank, dangerWakeTrigger, DIMENSION_CHANGED_TRIGGER, factualProgressDetails, factualProgressSignature, finiteOrNull, imminentLavaFlow, inHazardContact, isHazardContactRequest, isSelfPreservationTool, isSurvivalReissueTool, KNOCKBACK_LEAD_MS, KNOCKBACK_SETTLE_MS, knockbackHurt, lavaFlowWakeDue, mergeAttentionTrigger, mergePlannerRequest, movementEvidence, nativeBlockPositionKey, nativeObservationSignature, NO_TASK_WAKE_TRIGGERS, rememberResources, routinePerceptionChange, agentLineNames, sampleMovement, settleOwnBreak, startOwnBreak, SURVIVAL_EPISODE_QUIET_MS, SURVIVAL_RESTART_MIN_CALL_AGE_MS, survivalDangerShown, survivalFactKeys, withdrawShovedSteps, withoutOwnSightings } from './observation-facts.mjs';
 import { burnFacts, DANGER_DECISION_TRIGGERS, fightSteerDecision, HEALING_EVENT_TRIGGERS, healingFacts, healNudgeVerdict, healWakeVerdict, isConfirmationContextTool, LOW_HEALTH_RECOVERY_TRIGGERS, rejectionTraceFields } from './danger-lines.mjs';
@@ -247,7 +247,8 @@ export class DynamicCoordinator extends EventEmitter {
 	#providerCliHealth;
 	#providerCliNotices = { connectionEpoch: null, agents: new Set() };
 	#troubleNotices = new TroubleNotices({
-		reaches: (agentId, connectionEpoch) => this.#isConnectionEpochCurrent(connectionEpoch) && this.#registry.get(agentId) !== null,
+		reaches: (agentId, connectionEpoch, provider) => this.#isConnectionEpochCurrent(connectionEpoch) && this.#registry.get(agentId) !== null
+			&& (provider === undefined || this.#registry.get(agentId).provider === provider),
 		send: (connectionEpoch, agentId, notice) => this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, notice),
 		now: () => safeClockRead(this.#epochNow) ?? Date.now(),
 	});
@@ -804,7 +805,7 @@ export class DynamicCoordinator extends EventEmitter {
 			let resolveCompletion;
 			const completion = new Promise((resolve) => { resolveCompletion = resolve; });
 			const entry = {
-				agentId: message.agentId, requestId: message.payload.requestId, request: this.#withGoalSpecContext(message.agentId, message.payload),
+				agentId: message.agentId, provider: this.#registry.get(message.agentId)?.provider, requestId: message.payload.requestId, request: this.#withGoalSpecContext(message.agentId, message.payload),
 				fingerprint, proposal: null, attempts: 0, rejectionAttempts: 0, correctiveFeedback: null, serverRejected: false,
 				translation: null, retryHandle: null, connectionEpoch, completion, resolveCompletion, releaseCapacity,
 			};
@@ -1932,6 +1933,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#goalSupervisor.activate(supervisionKey);
 		const work = {
 			agentId: record.agentId,
+			provider: record.provider,
 			goalRevision: record.goalRevision,
 			lifecycleGeneration: request.lifecycleGeneration,
 			connectionEpoch: request.connectionEpoch,
@@ -2764,7 +2766,7 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	async #failNativeTurn(work, error) {
-		this.#noteProviderBlocked(work.agentId, error);
+		this.#noteProviderBlocked(work, error);
 		let recovery = classifyRecoveryFailure(error);
 		let classification = recovery.retryable ? 'recoverable' : classifyNativeGoalError(error);
 		this.#writeTrace('native_turn_failed', { agentId: work.agentId, goalRevision: work.goalRevision,
@@ -2837,9 +2839,8 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	/** A used-up allowance or an expired login: the Usage view shows it, and recovery waits for the reset instead of 2 s. */
-	#noteProviderBlocked(agentId, error) {
+	#noteProviderBlocked({ agentId, provider, connectionEpoch }, error) {
 		if (!['RATE_LIMITED', 'PROVIDER_NOT_AUTHENTICATED'].includes(error?.code)) return;
-		const provider = this.#registry.get(agentId)?.provider;
 		const now = safeClockRead(this.#epochNow) ?? Date.now();
 		this.#usageLedger.recordBlocked(provider, error.code, now);
 		const retryAt = Number.isFinite(error.nextProbeAtEpochMs) ? error.nextProbeAtEpochMs : this.#usageLedger.blockedRetryAt(provider, error.code, now);
@@ -2856,7 +2857,7 @@ export class DynamicCoordinator extends EventEmitter {
 			...(failover.alreadySwitched ? { alreadySwitched: true } : {}) });
 		if (failover.switched || failover.alreadySwitched) return;
 		// With several sign-ins the earliest one back counts, and only its try will tell.
-		this.#troubleNotices.blocked(agentId, provider, error, (failover.sources ?? 1) > 1 ? null : this.#usageLedger.usedUpUntil(provider, now), this.#connectionEpoch);
+		this.#troubleNotices.blocked(agentId, provider, error, (failover.sources ?? 1) > 1 ? null : this.#usageLedger.usedUpUntil(provider, now), connectionEpoch);
 	}
 
 	#reschedulePendingNativeTurn(request, { released = false } = {}) {
@@ -3649,7 +3650,7 @@ export class DynamicCoordinator extends EventEmitter {
 			if (this.#goalSpecRequests.get(key) !== entry) return;
 			this.#emitRuntimeError(error);
 			// The translator runs on the same sign-in as the bot: a blocked account switches sign-ins here too.
-			this.#noteProviderBlocked(entry.agentId, error);
+			this.#noteProviderBlocked(entry, error);
 			if (error?.code === 'STRICT_SPEND_AUXILIARY_DISABLED') {
 				this.#forgetGoalSpecRequest(key, entry);
 				await this.#reportAgentError(entry.agentId, error, entry.connectionEpoch);
@@ -4115,13 +4116,13 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 			config.voice.provider === 'openai' ? { speechApiKeyEnvironmentVariable: config.voice.openaiApiKeyEnvironmentVariable } : {}),
 	]));
 	const registry = dependencies.registry ?? new AgentRegistry({
-		agentCap: config.limits.agentCap,
-		queueCap: config.limits.goalQueueCap,
+		// The game's own limits, not the owner's: refusing what the game already has would leave those agents without an AI.
+		agentCap: DEFAULT_AGENT_CAP, queueCap: DEFAULT_GOAL_QUEUE_CAP,
 		now: dependencies.now ?? Date.now,
 	});
 	const scheduler = dependencies.scheduler ?? new PlanningScheduler({
 		maxConcurrent: config.limits.planningConcurrency,
-		maxPending: Math.max(0, config.limits.agentCap - config.limits.planningConcurrency),
+		maxPending: DEFAULT_AGENT_CAP - config.limits.planningConcurrency,
 		planningMode: config.limits.planningMode,
 		minConcurrency: 4,
 		maxConcurrency: config.limits.agentCap,
@@ -4573,7 +4574,7 @@ if (process.argv[1] !== undefined && path.resolve(process.argv[1]) === fileURLTo
 		: runCli(reporter);
 	entry.catch((error) => {
 		reporter.report(error, { phase: 'startup' });
-		process.exitCode = 1;
+		process.exitCode = error?.code === SETTINGS_INVALID ? SETTINGS_INVALID_EXIT_CODE : 1;
 	});
 }
 
