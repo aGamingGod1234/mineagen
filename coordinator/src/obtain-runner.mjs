@@ -692,7 +692,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	const label = target.label;
 	const food = target.ids.length > 0 && target.ids.every((member) => FOODS.has(bare(member)));
 	// food.anyMeat: any meat serves an order for one, so all of it counts as held.
-	const meal = mealOf(target.ids, count);
+	const meal = mealOf(target.ids, count, loads);
 	if (meal !== null) target.ids = meal.ids;
 	// A non-food obtain recovers at low health itself; while it recovers (active) the coordinator folds the low-health wakes.
 	if (!food) rawBody.recovering?.('armed');
@@ -729,7 +729,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			await cleanup().catch(() => {});
 		}
 		const o = await rawBody.observe().catch(() => null);
-		if (o) { held = heldCounts(o); have = target.ids.reduce((sum, member) => sum + (held.get(member) ?? 0), 0); }
+		if (o) { held = heldCounts(o); have = meal?.count(held) ?? target.ids.reduce((sum, member) => sum + (held.get(member) ?? 0), 0); }
 		// The ending is decided after cleanup, from what is true now: danger, damage, low health or the item lost is never reported as obtained.
 		const health = o?.player?.health;
 		const hurt = (lowLeg ? null : danger) ?? bodyDanger(o) ?? (o?.player?.dead || Number.isFinite(health) && health <= 0 ? 'died'
@@ -762,7 +762,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (placed.length > 0) why += `; workstation recovery incomplete: ${placed.slice(0, 3).map((station) => `${station.kind} ${station.drop ? 'drop' : 'placed'} at ${station.x},${station.y},${station.z}`).join('; ')}`;
 		const seconds = Math.round((now() - startedAt) / 1000);
 		return { state, reasonCode, held: have, asked: count, item: label, seconds, rounds,
-			message: `${why}. Holding ${have} ${label} (asked ${count}) after ${seconds} s and ${rounds} round(s)`,
+			message: `${why}. Holding ${meal?.text(held) ?? `${have} ${label}`} (asked ${count}) after ${seconds} s and ${rounds} round(s)`,
 			steps: fuelDiagnostic === null ? log.slice(-12) : [...log.slice(-11), fuelDiagnostic], stations: { placed: everPlaced, left: placed.length, ...(placed.length ? { pending: placed.map(({ kind, x, y, z, drop }) => ({ kind, x, y, z, state: drop ? 'dropped' : 'placed' })) } : {}), ...(loads.length ? { loaded: loads.length } : {}) },
 			...(swimming ? { inWater: true } : {}), ...extra, ...handle() };
 	};
@@ -1202,6 +1202,12 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			await act('wait', { durationMs: 600 });
 		}
 	};
+	// A meal's hunt that did not end full: whether it was one. The meal counts the empty ones itself, over all the kinds.
+	const mealHunt = async (need) => {
+		if (meal === null || need.kind !== 'kill') return false;
+		if (!meal.brought(heldCounts(await body.observe())) && meal.over) for (const meat of meal.meats) failures.set(`need:${meat}`, 3);
+		return true;
+	};
 	const gatherNeed = async (need) => {
 		if (need.kind === 'loot') return lootNeed(need);
 		await offCanopy();
@@ -1223,9 +1229,9 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		const searched = () => budget.lastSearch ? `${budget.lastSearch.reasonCode ?? budget.lastSearch.state}: ${String(budget.lastSearch.message ?? '').slice(0, 200)}` : 'not in view and no search here';
 		if (need.kind === 'kill') {
 			budget.lastSearch = null;
-			const mob = await (meal === null ? find(need, body, { budget, timeoutMs: left() }) : meal.locate(find, need, body, { budget, timeoutMs: left() }));
+			const mob = await (meal === null ? find(need, body, { budget, timeoutMs: left() }) : meal.locate(find, need, body, { budget, timeoutMs: Math.max(5_000, meal.time(counts, left())) }));
 			if (!mob) return `no ${need.mobs.join('/')} found (${searched()})`;
-			if (meal !== null) ({ need, total } = meal.hunt(need, mob, counts, await body.observe()));
+			if (meal !== null) ({ need, total } = meal.hunt(need, mob, counts, await body.observe(), left()));
 			// fight_until chases a target only 32 blocks: walk up to the herd first, then fight where the body stands.
 			const o = await body.observe();
 			const at = bodyAt(o);
@@ -1258,7 +1264,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			}
 			const underCover = fresh.player?.skyOpen === false;
 			step(`hunt ${bare(mob.mob)} for ${need.count} ${need.accept[0]}`);
-			const fought = await act('fight_until', { mob: mob.mob, untilItem: id(need.accept[0]), untilCount: total, radius: 24, timeoutMs: 180_000, ...flee });
+			const fought = await act('fight_until', { mob: mob.mob, untilItem: id(need.accept[0]), untilCount: total, radius: 24, timeoutMs: meal === null ? 180_000 : Math.max(20_000, Math.min(180_000, meal.time(counts, left()))), ...flee });
 			// A hunt under cover that ended without the item, not for danger: the next round climbs out instead of trying the same mob again.
 			if (underCover && fought?.state !== 'SUCCEEDED' && fought?.state !== 'INTERRUPTED' && !body.interrupted()) budget.herds.push({ x: mob.x, z: mob.z, y: mob.y });
 			return fought?.state === 'SUCCEEDED' ? null : `fight_until ${bare(mob.mob)}: ${fought?.reasonCode ?? 'failed'}`;
@@ -2055,7 +2061,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (loads.length > 0) { await collectLoads(); continue; }
 		// A filled bucket: an empty one first (the plan below makes it), then a source to fill it at.
 		const goal = topUp ? { ids: ['raw_iron'], count: (counts.get('raw_iron') ?? 0) + kitShort }
-			: meal !== null ? meal.goal(counts, o) : fluid === null ? { ids: target.ids, count } : (held.get('bucket') ?? 0) > 0 ? null : { ids: ['bucket'], count: 1 };
+			: meal !== null ? meal.goal(counts, o, left()) : fluid === null ? { ids: target.ids, count } : (held.get('bucket') ?? 0) > 0 ? null : { ids: ['bucket'], count: 1 };
 		if (goal === null) {
 			if (placed.length > 0) await cleanup();
 			const why = await fillAt();
@@ -2149,7 +2155,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					counts = heldCounts(await body.observe());
 					ownedMine = false;
 					const why = await gatherNeed(rest);
-					if (why !== null && why !== 'stopped') { failures.set(`why:${rest.accept[0]}`, why); step(why); if (!ownedMine) fail(`need:${rest.accept[0]}`); }
+					if (why !== null && why !== 'stopped') { failures.set(`why:${rest.accept[0]}`, why); step(why); if (!await mealHunt(rest) && !ownedMine) fail(`need:${rest.accept[0]}`); }
 				}
 				continue;
 			}
@@ -2194,8 +2200,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			failures.set(`why:${need.accept[0]}`, why);
 			step(why);
 			// A mob the model owned stopped the mine: the ore is still a pick (seen above), and this round is no try at it.
-			if (meal !== null && need.kind === 'kill') { if (!meal.brought(heldCounts(await body.observe())) && meal.over) for (const meat of meal.meats) failures.set(`need:${meat}`, 3); }
-			else if (!ownedMine) fail(needKey(need));
+			if (!await mealHunt(need) && !ownedMine) fail(needKey(need));
 			if (!triesLeft(need)) for (const source of [...(need.blocks ?? []), ...(need.mobs ?? [])]) spent.add(source);
 		}
 	}

@@ -13,6 +13,9 @@ export const MEAL_POINTS = 128;
 const AT_HAND = 16;
 /** Hunts in a row that brought nothing before the order gives up. */
 const EMPTY_HUNTS = 3;
+/** A furnace takes this long a piece, and this long to be set up, loaded and emptied. */
+const COOK_MS = 10_000;
+const KITCHEN_MS = 60_000;
 
 /** Four steaks: what 73 of 79 recorded Overworld stays and 13 of 17 Nether stays ate at most. */
 const TRIP_POINTS = 64;
@@ -51,43 +54,98 @@ function grownNear(o, herds, reach) {
 		.map((row) => ({ row, d: Math.hypot(row.x - at.x, row.z - at.z) })).filter(({ d }) => d <= reach).sort((a, b) => a.d - b.d)[0]?.row ?? null;
 }
 
-/** The meal an obtain target stands for, or null: the switch is off, or it is not the meat of one land animal. */
-export function mealOf(ids, count, environment) {
-	if (!anyMeatOn(environment) || ids.length !== 1) return null;
-	const raw = !ids[0].startsWith('cooked_');
-	const meat = ids[0].replace(/^cooked_/, '');
-	return Object.hasOwn(WORTH, meat) ? new Meal(meat, raw, count) : null;
+/** The land meat an id names and whether it is raw, or null. */
+function meatOf(name) {
+	const meat = bare(name).replace(/^cooked_/, '');
+	return Object.hasOwn(WORTH, meat) ? { meat, raw: !bare(name).startsWith('cooked_') } : null;
+}
+
+/** The bag's land meats as it is worth cooked; ready leaves out what is still raw. */
+function worthOf(counts, ready) {
+	return MEATS.reduce((sum, meat) => sum + WORTH[meat] * (held(counts, `cooked_${meat}`) + (ready ? 0 : held(counts, meat))), 0);
+}
+
+/** The meal an obtain target stands for, or null: the switch is off, or it is not the meat of one land animal. loads: what obtain has in furnaces. */
+export function mealOf(ids, count, loads = [], environment = undefined) {
+	const asked = ids.length === 1 && anyMeatOn(environment) ? meatOf(ids[0]) : null;
+	return asked === null ? null : new Meal(asked.meat, asked.raw, count, loads);
+}
+
+/** How many of the meat an order named the bag stands for, any land meat counted by its worth; a trip's food meets every order. 0 with the switch off. */
+export function mealHeld(name, asked, counts, environment) {
+	const wanted = anyMeatOn(environment) ? meatOf(name) : null;
+	if (wanted === null) return 0;
+	const points = worthOf(counts, !wanted.raw);
+	return Math.max(points >= MEAL_POINTS - 0.01 ? asked : 0, Math.floor(points / WORTH[wanted.meat] + 1e-6));
 }
 
 class Meal {
 	#asked;
 	#raw;
-	#worth;
+	#count;
+	#loads;
+	/** What the bag is worth when the order is filled: what it held at the start, and the pieces the order was short of then. */
+	#worth = null;
+	#start = 0;
+	#had = 0;
 	#empty = 0;
 	#before = null;
 
-	constructor(meat, raw, count) {
+	constructor(meat, raw, count, loads) {
 		this.#asked = meat;
 		this.#raw = raw;
-		this.#worth = count * WORTH[meat];
+		this.#count = count;
+		this.#loads = loads;
 		/** What counts as held: the meat asked for first, then every other. */
 		const kinds = [meat, ...MEATS.filter((other) => other !== meat)];
 		this.ids = raw ? [...kinds, ...kinds.map((kind) => `cooked_${kind}`)] : kinds.map((kind) => `cooked_${kind}`);
 	}
 
-	/** Meat in the bag as it is worth cooked; ready only: without what an order for cooked meat still has to cook. */
-	#points(counts, ready = false) {
-		return MEATS.reduce((sum, meat) => sum + WORTH[meat] * (held(counts, `cooked_${meat}`) + (ready && !this.#raw ? 0 : held(counts, meat))), 0);
+	/** An order's count is a total of its own meat (every caller adds what it holds), so what it is short of is on top of the other meats held. */
+	#open(counts) {
+		if (this.#worth !== null) return;
+		this.#start = this.#ready(counts);
+		this.#had = held(counts, this.#name(this.#asked));
+		this.#worth = this.#start + Math.max(0, this.#count - this.#had) * WORTH[this.#asked];
+	}
+
+	/** What the order can count now: an order for cooked meat still has to cook the raw. */
+	#ready(counts) {
+		return worthOf(counts, !this.#raw);
+	}
+
+	/** Meat in the bag and in the furnace, as it is worth cooked. */
+	#points(counts) {
+		return worthOf(counts, false) + this.#loads.reduce((sum, load) => sum + (WORTH[meatOf(load.output)?.meat] ?? 0) * load.want, 0);
 	}
 
 	/** The bag holds what was asked, or a trip's food. */
 	fed(counts) {
-		return this.#points(counts, true) >= Math.min(this.#worth, MEAL_POINTS) - 0.01;
+		this.#open(counts);
+		return this.#ready(counts) >= Math.min(this.#worth, MEAL_POINTS) - 0.01;
 	}
 
-	/** Nothing is left to do: all of it cooked, and no more to hunt for. */
+	/** The order is filled, or it is a trip's food with no more to hunt for. Meat still raw then stays raw. */
 	done(counts, o) {
-		return this.fed(counts) && (this.over || this.#short(counts, o) <= 0) && (this.#raw || MEATS.every((meat) => held(counts, meat) === 0));
+		this.#open(counts);
+		return this.#ready(counts) >= this.#worth - 0.01 || this.fed(counts) && (this.over || this.#short(counts, o) <= 0);
+	}
+
+	/** The count the order can report: its own meat at the start and what came since, never the whole of it before it is fed. */
+	count(counts) {
+		const came = this.#had + Math.floor((this.#ready(counts) - this.#start) / WORTH[this.#asked] + 1e-6);
+		return this.fed(counts) ? Math.max(this.#count, came) : Math.max(0, Math.min(this.#count - 1, came));
+	}
+
+	/** Time to keep back for cooking what is raw. */
+	#kitchen(counts) {
+		const raw = this.#raw ? 0 : MEATS.reduce((sum, meat) => sum + held(counts, meat), 0);
+		return raw === 0 ? 0 : KITCHEN_MS + raw * COOK_MS;
+	}
+
+	/** Time a hunt may still take. */
+	time(counts, left) {
+		return left - this.#kitchen(counts);
 	}
 
 	#short(counts, o) {
@@ -107,11 +165,12 @@ class Meal {
 		return grownNear(o, this.#herds(), reach);
 	}
 
-	/** The next plan's target: the kind to hunt while something is short, else whatever is raw, to cook it. */
-	goal(counts, o) {
+	/** The next plan's target: the kind to hunt while something is short and there is time to cook it, else whatever is raw, to cook it. */
+	goal(counts, o, left = Infinity) {
+		this.#open(counts);
 		const short = this.#short(counts, o);
 		const kinds = MEATS.filter((meat) => held(counts, meat) > 0);
-		if (short > 0 && !this.over) {
+		if (short > 0 && !this.over && (kinds.length === 0 || this.time(counts, left) > KITCHEN_MS / 2)) {
 			const meat = this.#meatOf(this.#near(o, 48)?.type) ?? this.#asked;
 			return { ids: [this.#name(meat)], count: this.#total(counts, meat) + pieces(short, meat) };
 		}
@@ -138,17 +197,19 @@ class Meal {
 			const o = await body.observe();
 			return Array.isArray(o?.entities) ? { ...o, entities: o.entities.filter((row) => !young(row)) } : o;
 		};
-		const search = typeof body.search === 'function' ? (target, rest) => body.search({ ...target, also: herds.slice(1) }, rest) : undefined;
+		const search = typeof body.search === 'function' ? (target, rest) => body.search({ ...target, also: herds.slice(1), grown: true }, rest) : undefined;
 		return find({ ...need, mobs: herds }, { ...body, observe: grown, search }, options);
 	}
 
-	/** The hunt for the animal found: its own meat, as many pieces as are still short, and the total to hold after it. */
-	hunt(need, mob, counts, o) {
+	/** The hunt for the animal found: its own meat, as many pieces as are still short and there is time to cook, and the total to hold after it. */
+	hunt(need, mob, counts, o, left = Infinity) {
+		this.#open(counts);
 		// The last hunt ended full (brought was not asked).
 		if (this.#before !== null) this.#empty = 0;
 		this.#before = this.#points(counts);
 		const meat = this.#meatOf(mob.mob) ?? need.accept[0];
-		const count = Math.max(1, pieces(this.#short(counts, o), meat));
+		const time = this.#raw ? Infinity : Math.floor((this.time(counts, left) - KITCHEN_MS) / COOK_MS);
+		const count = Math.max(1, Math.min(time, pieces(this.#short(counts, o), meat)));
 		return { need: { ...need, accept: [meat], mobs: [bare(mob.mob)], count }, total: held(counts, meat) + count };
 	}
 

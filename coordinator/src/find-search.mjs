@@ -251,7 +251,7 @@ export function findProfile(target, dimension = 'minecraft:overworld') {
 		return { kind, label: name, ids: new Set([name]), depth: null, surface: true, sections: ['structures', 'poi'] };
 	}
 	const main = id(value);
-	if (kind === 'mob') return { kind, label: bare(main), ids: new Set([main, ...(Array.isArray(target.also) ? target.also.map((other) => id(other)) : [])]), depth: null, surface: true, sections: ['structures'] };
+	if (kind === 'mob') return { kind, label: bare(main), ids: new Set([main, ...(Array.isArray(target.also) ? target.also.map((other) => id(other)) : [])]), ...(target.grown === true ? { grown: true } : {}), depth: null, surface: true, sections: ['structures'] };
 	if (kind === 'biome') return { kind, label: bare(main), ids: new Set([main]), depth: null, surface: true, sections: ['biomes'] };
 	const ids = new Set([main]);
 	const name = bare(main);
@@ -319,7 +319,7 @@ export function sightingOf(profile, observation, survey = null, exclude = null) 
 	} else if (profile.kind === 'mob') {
 		if (!remembered.includes('entities')) {
 			for (const row of rows(observation, 'entities')) {
-				if (profile.ids.has(row.type) && row.alive !== false && row.perceivedBy !== 'sound') add(cellOf(row), row.type, 'sight');
+				if (profile.ids.has(row.type) && row.alive !== false && row.perceivedBy !== 'sound' && !(profile.grown && (row.baby === true || row.appearance?.baby === true))) add(cellOf(row), row.type, 'sight');
 			}
 		}
 	} else if (profile.kind === 'biome') {
