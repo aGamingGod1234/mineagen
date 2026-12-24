@@ -244,7 +244,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#lastRosterTraceAt = 0;
 	#dangerSteerIntervalMs;
 
-	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, paceEmptyTurns = false, goalStartsBeforePlan = false, clockFollowsGame = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
+	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, paceEmptyTurns = false, goalStartsBeforePlan = false, clockFollowsGame = false, environment = process.env, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
 		super();
 		if (thinkFreezeFactory !== null && typeof thinkFreezeFactory !== 'function') throw new TypeError('thinkFreezeFactory must be a function or null');
 		this.#thinkFreezeFactory = thinkFreezeFactory;
@@ -286,7 +286,7 @@ export class DynamicCoordinator extends EventEmitter {
 		// One observed memory serves the native tools and the plan's need options (remembered sightings and blocks).
 		const occupancy = new ExplorationOccupancy({ memoryStore: new ObservedMemoryStore({ directory: memoryDirectory }) });
 		this.#observedMemory = occupancy;
-		this.#taskViews = new LiveTaskViews({ directory: memoryDirectory ? path.join(memoryDirectory, 'plans') : null,
+		this.#taskViews = new LiveTaskViews({ environment, directory: memoryDirectory ? path.join(memoryDirectory, 'plans') : null,
 			sources: (record, observation, blockPattern) => occupancy.knownSources(record.agentId, observation, blockPattern), instincts: reflexInstincts });
 		// The player's action bar shows what the step is doing (planning_state.stepStatus); display only.
 		this.#stepStatus = new StepStatusPublisher({ send: (epoch, agentId, payload) => this.#sendForEpoch(epoch, 'planning_state', agentId, payload), line: (record) => this.#taskViews.doingLine(record),
@@ -324,6 +324,7 @@ export class DynamicCoordinator extends EventEmitter {
 			send: (type, agentId, payload) => this.#sendRuntimeMessage(type, agentId, payload),
 		};
 		this.#nativeRuntime = new NativeToolRuntime({
+			environment,
 			// A test's virtual clock (game-clock.mjs shape) for step budgets; production keeps wall time.
 			...(nativeClock === undefined ? {} : { clock: nativeClock }),
 			// The game's rule book arms the default survival rules (ruling 16); a bare runtime has the model's rules only.
@@ -4160,6 +4161,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		paceEmptyTurns,
 		goalStartsBeforePlan: getSwitch('goal.startBeforePlan', coordinatorEnvironment).value,
 		clockFollowsGame: getSwitch('orders.clockFollowsGame', coordinatorEnvironment).value,
+		environment: coordinatorEnvironment,
 		thinkFreezeFactory: thinkFreezeEnabled(coordinatorEnvironment) ? (options) => createServerThinkFreeze({ ...options, environment: coordinatorEnvironment }) : null,
 		clearWakeHoldTimeout: dependencies.clearWakeHoldTimeout,
 		...(dependencies.dangerSteerIntervalMs === undefined ? {} : { dangerSteerIntervalMs: dependencies.dangerSteerIntervalMs }),

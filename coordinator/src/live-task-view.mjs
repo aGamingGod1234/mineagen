@@ -17,6 +17,7 @@ import { localSpawner, rememberFortress, stepCheck } from './fortress-focus.mjs'
 import { fortressSearchOption } from './nether-regions.mjs';
 import { NETHER_OPTIONS_BYTES, SOURCE_BLOCKS, bedSpawnOption, descentRespawnFact, framesInView, knownLine, needOptions, needResources, netherReadiness, netherRouteOption, pearlHuntLine, pearlOptions, pearlSourceInView, pearlTarget, pearlsWanted, pickaxeTier, portalAtHand, progressionGoal, rememberedFrames, routeGoal, textResources } from './need-sources.mjs';
 import { VILLAGE_POI, headingOf, sightingKind } from './search-coverage.mjs';
+import { CROSSING_ITEMS } from './portal-readiness.mjs';
 import { FOOD_FLOOR_DESCENT, blazeSpawnerDistance, foodStockHandback, portalDeathMark, portalSearchStock, routeLine, skillFitsLine, woodStockHandback } from './skill-fits.mjs';
 import { KIT_ITEMS } from './end-readiness.mjs';
 import { beatsTheGame } from './goal-spec-translator.mjs';
@@ -97,14 +98,14 @@ function pendingPlan(plan) { const checked = validateTaskPlan(plan); for (const 
 
 /** A factual, persistent view of agent-authored plans; never chooses game actions. */
 export class LiveTaskViews {
- #directory; #states = new Map(); #advice = new Map(); #writes = Promise.resolve(); #now; #sources; #progressTiming; #instincts;
+ #directory; #states = new Map(); #advice = new Map(); #writes = Promise.resolve(); #now; #sources; #progressTiming; #instincts; #environment;
  /** sources(record, observation, blockPattern) returns remembered { sightings, blocks } of that world and dimension, or null. */
  /** progressTiming ({ noProgressMs, repeatCount }) overrides the recorded-game defaults, for replays only. */
  /** instincts: the instincts arm (MINEAGEN_INSTINCTS) adds the weapon and food-everywhere route steps. */
- constructor({ directory = null, now = Date.now, sources = null, progressTiming = {}, instincts = false } = {}) {
+ constructor({ directory = null, now = Date.now, sources = null, progressTiming = {}, instincts = false, environment = process.env } = {}) {
   if (typeof now !== 'function') throw new TypeError('Live task view clock must be a function');
   if (sources !== null && typeof sources !== 'function') throw new TypeError('Live task view sources must be a function');
-  this.#directory = directory; this.#now = now; this.#sources = sources; this.#progressTiming = progressTiming; this.#instincts = instincts === true;
+  this.#directory = directory; this.#now = now; this.#sources = sources; this.#progressTiming = progressTiming; this.#instincts = instincts === true; this.#environment = environment;
  }
  suggest(agentId, goal, plan) { this.#advice.set(`${agentId}:${goal}`, pendingPlan(plan)); }
  forgetSuggestion(agentId, goal) { this.#advice.delete(`${agentId}:${goal}`); }
@@ -295,13 +296,13 @@ export class LiveTaskViews {
    ...([at?.x, at?.z].every(Number.isFinite) ? { x: at.x, z: at.z, dimension: o.world?.dimension ?? null } : {}) };
   return true;
  }
- /** An obtain of an End kit item that came back failed (not a danger stop) releases that fix on the route line this life. */
+ /** An obtain of an End kit or portal kit item that came back failed (not a danger stop) releases that fix on the route line this life. */
  #noteKitHandback(record, tool, result) {
   if (!beatsTheGame(record.currentGoalSpec) || tool?.kind !== 'obtain' || !['FAILED', 'TIMED_OUT'].includes(result?.state) || result.reasonCode === 'OBSERVATION_UNAVAILABLE'
    || /DANGER|HEALTH|CANCEL|INTERRUPT/.test(result.reasonCode ?? '')) return;
   const raw = typeof result.item === 'string' ? result.item : tool.arguments?.item;
   const item = `minecraft:${String(raw ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_').replace(/^minecraft:/, '')}`;
-  if (!KIT_ITEMS.test(item)) return;
+  if (!KIT_ITEMS.test(item) && !CROSSING_ITEMS.test(item)) return;
   const state = this.#state(record);
   if (!state.worldId) return;
   state.kitHandbacks = [...(state.kitHandbacks ?? []).filter(row => row.item !== item), { item, worldId: state.worldId, deaths: state.deaths }];
@@ -779,7 +780,7 @@ export class LiveTaskViews {
   const foodHandedBack = released(food, false) && near, woodHandedBack = released(current.woodHandback);
   const kitHandedBack = new Set((current.kitHandbacks ?? []).filter(row => row.worldId === current.worldId && row.deaths === state.deaths).map(row => row.item));
   const diedSincePortal = Number.isSafeInteger(state.portalDeaths) && state.deaths > state.portalDeaths;
-  return routeLine({ observation: state.observation, approach: approachingFortress(state), fortress: state.fortress, known: state.known, memory: this.#memory(record, state, ROUTE_SOURCE_BLOCKS), foodHandedBack, woodHandedBack, kitHandedBack, diedSincePortal, evaluate: evaluatePlanCheck, instincts: this.#instincts });
+  return routeLine({ environment: this.#environment, observation: state.observation, approach: approachingFortress(state), fortress: state.fortress, known: state.known, memory: this.#memory(record, state, ROUTE_SOURCE_BLOCKS), foodHandedBack, woodHandedBack, kitHandedBack, diedSincePortal, evaluate: evaluatePlanCheck, instincts: this.#instincts });
  }
  /**
   * The surface stock the route still asks for at a lit Overworld portal (stock.portalGate), with the lit portals the

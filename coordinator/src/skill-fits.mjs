@@ -1,4 +1,5 @@
 import { completeInventory } from './order-evidence.mjs';
+import { crossingEnabled, portalReadiness } from './portal-readiness.mjs';
 import { approachAdvice, fortressDanger } from './fortress-focus.mjs';
 import { blazeCages } from './spawner-evidence.mjs';
 import { EYE_PLAN } from './eye-plan.mjs';
@@ -130,7 +131,10 @@ const ENTRY_DOOR_FOOD = 'cross with the food carried, no quota, no hunt';
 const entryText = (environment = process.env) => doorOn(environment) ? (netherKitEnabled(environment) ? ENTRY_DOOR : ENTRY_DOOR_FOOD)
 	: netherKitEnabled(environment) ? ENTRY_KIT : ENTRY_FOOD;
 // Also the PORTAL_LIT result's hint, which cannot see the inventory, so it names the bed step's condition.
-export const portalEntryPrep = () => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${entryText()}`;
+export const portalEntryPrep = (environment = process.env) => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${entryText(environment)}`;
+export const portalNextStage = (environment = process.env) => crossingEnabled(environment)
+	? 'Check the approach and now.route. If ready, cross and secure the exit. Avoid supply detours.'
+	: `${PORTAL_ENTRY_NEXT}; ${portalEntryPrep(environment)}.`;
 // A respawn set this close to the portal already brings a Nether death back to it.
 const BED_NEAR = 24;
 // Height counts: a surface bed above an underground portal is still a long way back from a Nether death.
@@ -203,6 +207,17 @@ export function netherFoodNeed(o, tried = 0) {
 	const short = Math.min(NETHER_FOOD_COUNT - portions, Math.ceil((NETHER_FOOD_POINTS - points) / FOOD_POINTS[item]));
 	return { item, count: count(item) + short, portions, points };
 }
+// Use the same prepared-food accounting for advice and the fresh check before dispatch.
+// A failed hunt with no animal left in view (foodReleased) lets the food go, as it does at every other gate; a piece
+// given up this life goes back to the ordinary route, which no longer asks for it.
+export function crossingPlan(o, environment = process.env, { foodReleased = false, givenUp } = {}) {
+	if (!crossingEnabled(environment) || !completeInventory(o)) return null;
+	// The eat reflex leaves raw chicken alone from hunger 14 up (ReflexActions.topUpLacks): waiting would never end.
+	const eaten = i => i.count > 0 && EDIBLE.test(i.itemId) && !(i.itemId === 'minecraft:chicken' && o.player?.foodLevel >= 14);
+	return portalReadiness(o, { foodNeed: foodReleased ? null : netherFoodNeed(o), foodHeld: o.inventory.items.some(eaten),
+		stored: storedFoodStep(o), givenUp });
+}
+
 // Adult meat animals in view within 32 blocks, per meat: each drops at least one.
 function meatInView(o) {
 	if (remembered(o, 'entities')) return {};
@@ -401,6 +416,19 @@ const REFLEX_FOOD = new RegExp(`${EDIBLE.source}|^minecraft:(golden_apple|enchan
 const reflexEats = (item, o) => !(o.player?.foodLevel >= 14
 	&& (TOP_UP_SKIPPED.test(item.itemId ?? '') || HEALING_FOOD.test(item.itemId ?? '') && !(o.player?.health <= 8)));
 
+// The step that brings food from the main inventory into the body's reach, null when it can eat already or has nothing.
+function storedFoodStep(o) {
+	const items = o.inventory.items.filter(i => i?.count > 0);
+	const eats = items.filter(i => REFLEX_FOOD.test(i.itemId ?? '') && reflexEats(i, o));
+	const stored = eats.filter(outOfReach);
+	const best = stored.find(i => FOOD.test(i.itemId) && Number.isInteger(i.slot)) ?? stored.find(i => Number.isInteger(i.slot));
+	if (stored.length !== eats.length || best === undefined) return null;
+	const taken = new Set(items.filter(i => Number.isInteger(i.slot) && i.slot >= 0 && i.slot <= 8).map(i => i.slot));
+	const hotbarSlot = [8, 7, 6, 5, 4, 3, 2, 1, 0].find(slot => !taken.has(slot)) ?? 8;
+	return [`select_tool sourceSlot:${best.slot} hotbarSlot:${hotbarSlot} expectedItemId:${best.itemId} minRemainingDurability:0`,
+		'food only in the main inventory; the eat reflex reads the hotbar and offhand'];
+}
+
 const HOGLIN_HEALTH = 10;
 
 function foodSource(o) {
@@ -533,18 +561,11 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 	let foodNote = '';
 	if (instincts === true) {
 		const food = items.filter(i => EDIBLE.test(i.itemId ?? ''));
-		const eats = items.filter(i => REFLEX_FOOD.test(i.itemId ?? '') && reflexEats(i, o));
-		const stored = eats.filter(outOfReach);
 		// Only while eating is due soon (the eat reflex fires below 18) or the body is hurt: at full hunger it would only
 		// crowd out the step that matters.
 		const eatingDue = !Number.isFinite(o.player?.foodLevel) || o.player.foodLevel < 18 || o.player?.health <= 14;
-		const best = stored.find(i => FOOD.test(i.itemId) && Number.isInteger(i.slot)) ?? stored.find(i => Number.isInteger(i.slot));
-		if (eatingDue && stored.length > 0 && stored.length === eats.length && best !== undefined) {
-			const taken = new Set(items.filter(i => Number.isInteger(i.slot) && i.slot >= 0 && i.slot <= 8).map(i => i.slot));
-			const hotbarSlot = [8, 7, 6, 5, 4, 3, 2, 1, 0].find(slot => !taken.has(slot)) ?? 8;
-			return line(`select_tool sourceSlot:${best.slot} hotbarSlot:${hotbarSlot} expectedItemId:${best.itemId} minRemainingDurability:0`,
-				'food only in the main inventory; the eat reflex reads the hotbar and offhand');
-		}
+		const step = eatingDue ? storedFoodStep(o) : null;
+		if (step) return line(...step);
 		if (food.length === 0 && foodAdviceNeeded(o)) {
 			const source = foodSource(o);
 			if (source) return line(source, 'no food held; health regrows only at hunger 18+');
@@ -598,6 +619,14 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 			?? ownPortal(o, 'minecraft:the_nether');
 		return line(home ? `return home through the portal at ${home.x},${home.y},${home.z}` : 'return home through the portal', planFacts);
 	}
+	const crossing = crossingPlan(o, environment, { foodReleased: facts.foodHandedBack && facts.nearbyMeat === null, givenUp: kitHandedBack });
+	const atPortal = () => {
+		if (!crossing) return null;
+		if (!crossing.ready) return line(crossing.next, crossing.reason);
+		const bed = portalBed(o, known, { lit: true, frame: crossing.frame });
+		if (bed.step) return line(...bed.step);
+		return line(PORTAL_ENTRY_NEXT, 'kit ready. Secure the approach, cross, step clear and protect the exit. Skip extra supplies');
+	};
 	const visitedNether = ok('visited:minecraft:the_nether') || [...(known.advancements ?? []), ...(o.advancements ?? [])]
 		.some(id => /^(minecraft:)?story\/enter_the_nether$/.test(id));
 	if (visitedNether) {
@@ -631,6 +660,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 			const far = hold && [at?.x, at?.z].every(Number.isFinite) && Math.hypot(at.x - hold.x, at.z - hold.z) > 48;
 			return line(`${far ? `go to the stronghold seen at ${Math.round(hold.x)},${Math.round(hold.z)}, then ` : ''}find block end_portal_frame walks its passages to the portal room; set the eyes held, then count the set frames before going back${first}`, short);
 		}
+		if (crossing && (rodsMissing > 0 || pearlsMissing > 0)) return atPortal();
 		const portal = overworldPortal(o, memory);
 		if ((rodsMissing > 0 || pearlsMissing > 0) && portal) {
 			const stock = facts.door ? doorStock() : portalStock(true);
@@ -655,6 +685,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		return line(`find structure stronghold follows thrown eyes and digs down; then find block end_portal_frame walks passages; resume after danger${first}`, eyeFacts);
 	}
 	// After a lit portal, the portal bed is the one surface preparation step allowed, and only from what is in reach.
+	if (crossing && (!diedSincePortal || crossing.ready)) return atPortal();
 	if (ok('frame:lit')) {
 		const again = rekit();
 		if (again !== null) return again;
