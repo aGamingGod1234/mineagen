@@ -62,16 +62,19 @@ public final class EdgeWalkVerification {
 
 	private static void verifyKeys(EndermanHuntTickVerification.Fixture fixture) throws Exception {
 		Random random = new Random(28L);
-		Map<String, Integer> seen = new TreeMap<>();
-		for (int scene = 0; scene < 80; scene++) try {
+		Map<String, Integer> seen = new TreeMap<>(), falls = new TreeMap<>();
+		for (int scene = 0; scene < 240; scene++) try {
 			Below below = Below.values()[scene % Below.values().length];
 			BlockPos start = new BlockPos(random.nextInt(60) - 30, FEET, random.nextInt(60) - 30);
 			Set<Long> deck = new HashSet<>();
 			BlockPos grown = start;
-			for (int cell = 20 + random.nextInt(100); cell > 0; cell--) {
-				deck.add(column(grown.getX(), grown.getZ()));
+			boolean ragged = scene / Below.values().length % 2 == 0;
+			if (ragged) for (int cell = 10 + random.nextInt(60); cell > 0; cell--) {
+				for (int side = 0; side < 4; side++) deck.add(column(grown.getX() + side % 2, grown.getZ() + side / 2));
 				grown = grown.relative(net.minecraft.core.Direction.from2DDataValue(random.nextInt(4)));
 			}
+			int west = random.nextInt(8), east = random.nextInt(8), north = random.nextInt(8), south = random.nextInt(8);
+			if (!ragged) for (int x = -west; x <= east; x++) for (int z = -north; z <= south; z++) deck.add(column(start.getX() + x, start.getZ() + z));
 			SimulatedBody body = new SimulatedBody(fixture, start);
 			BlockState floor = Blocks.WARPED_NYLIUM.defaultBlockState(), lava = Blocks.LAVA.defaultBlockState(), air = Blocks.AIR.defaultBlockState();
 			fixture.level.terrain = cell -> cell.getY() == FEET - 1 && deck.contains(column(cell.getX(), cell.getZ())) ? floor
@@ -79,6 +82,8 @@ public final class EdgeWalkVerification {
 			body.lookRound();
 			AgentInputState keys = null;
 			int left = 0;
+			Vec3 took = body.at, tookSpeed = body.speed;
+			boolean tookJump = false;
 			List<String> trail = new ArrayList<>();
 			for (int tick = 0; tick < 250; tick++) {
 				body.pass(1);
@@ -88,7 +93,12 @@ public final class EdgeWalkVerification {
 					keys = random.nextInt(6) == 0 ? null : new AgentInputState(random.nextInt(4) == 0 ? -1.0F : random.nextInt(4) == 0 ? 0.0F : 1.0F, random.nextInt(3) - 1.0F,
 							random.nextInt(4) == 0, random.nextInt(6) == 0, random.nextInt(2) == 0, false, false, random.nextInt(360) - 180.0F, random.nextInt(90) - 10.0F, 0, InteractionHand.MAIN_HAND);
 				}
-				Vec3 from = body.at;
+				Vec3 from = body.at, moving = body.speed;
+				if (body.ground) {
+					took = from;
+					tookSpeed = moving;
+					tookJump = keys != null && keys.jump();
+				}
 				boolean stood = body.ground;
 				body.live(keys);
 				if (trail.size() > 25) trail.removeFirst();
@@ -99,11 +109,24 @@ public final class EdgeWalkVerification {
 				if (below == Below.LOW) {
 					if (over) seen.merge("steps down", 1, Integer::sum);
 					if (over) break;
-				} else if (over) throw new AssertionError("goes over the edge above " + below + ":" + String.join("", trail));
+				} else if (over) {
+					String kind = (ragged ? "ragged " : "straight ") + (tookJump ? "jump" : keys == null ? "coast" : "step");
+					falls.merge(kind, 1, Integer::sum);
+					StringBuilder why = new StringBuilder();
+					double[] heading = keys == null ? new double[2] : BrinkGuard.worldHeading(keys.yaw(), keys.forward(), keys.strafe());
+					if (tookJump) for (int air = 8; air <= 15; air++) {
+						double[] shift = BrinkGuard.jumpDisplacement(tookSpeed.x, tookSpeed.z, heading, keys != null && keys.sprint() && !keys.sneak() && keys.forward() > 0.0F, air);
+						why.append(' ').append(air).append(footing(deck, took.x + shift[0], took.z + shift[1]) ? "=floor" : "=open");
+					} else for (int part = 0; part <= 10; part++) {
+						double x = took.x + (tookSpeed.x + heading[0] * 0.13D) * part / 5.0D, z = took.z + (tookSpeed.z + heading[1] * 0.13D) * part / 5.0D;
+						why.append(footing(deck, x, z) ? '#' : '.');
+					}
+					throw new AssertionError(kind + " goes over the edge above " + below + " " + why + ":" + String.join("", trail));
+				}
 				if (keys != null && body.guarded.sneak() != keys.sneak()) seen.merge(below + " crouches at the edge", 1, Integer::sum);
 				if (body.guarded.jumpRefused()) seen.merge(below + " jump refused", 1, Integer::sum);
 				if (stood && !body.ground) seen.merge(below + " jumps", 1, Integer::sum);
-				if (keys != null && stood && roomy(deck, from, keys.jump() ? 6 : 2)) {
+				if (keys != null && stood && roomy(deck, from, keys.jump() ? 5 : 1)) {
 					seen.merge("away from edges", 1, Integer::sum);
 					check(body.guarded.forward() == keys.forward() && body.guarded.strafe() == keys.strafe() && body.guarded.sneak() == keys.sneak() && !body.guarded.jumpRefused(),
 							"changes the keys with no edge near above " + below + ":" + String.join("", trail));
@@ -116,6 +139,7 @@ public final class EdgeWalkVerification {
 			lines.add(text.toString());
 		}
 		lines.add("seen " + seen);
+		lines.add("falls " + falls);
 	}
 
 	/** One hit toward a straight edge, at growing distances from it. */
@@ -152,6 +176,13 @@ public final class EdgeWalkVerification {
 		for (int x = -blocks; x <= blocks; x++) for (int z = -blocks; z <= blocks; z++)
 			if (!deck.contains(column((int) Math.floor(at.x) + x, (int) Math.floor(at.z) + z))) return false;
 		return true;
+	}
+
+	/** Any part of the body's feet is over deck. */
+	private static boolean footing(Set<Long> deck, double x, double z) {
+		for (int side = 0; side < 4; side++)
+			if (deck.contains(column((int) Math.floor(x + (side % 2 == 0 ? -0.3D : 0.3D)), (int) Math.floor(z + (side / 2 == 0 ? -0.3D : 0.3D))))) return true;
+		return false;
 	}
 
 	private static long column(int x, int z) {
