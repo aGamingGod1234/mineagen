@@ -65,6 +65,7 @@ public final class ServerGroveController extends ServerChoreController {
 	/** The tree whose trunk was cut: what still hangs above it comes down next. */
 	private BlockPos cut;
 	private int lookUps;
+	private int looksDown;
 	/** Whether the trunk's place was seen clear to the top from the highest stand; null until looked. */
 	private Boolean top;
 	private final TrunkLadder ladder = new TrunkLadder();
@@ -377,6 +378,7 @@ public final class ServerGroveController extends ServerChoreController {
 		}
 		cut = base;
 		lookUps = 0;
+		looksDown = 0;
 		top = null;
 		climbsFailed = 0;
 		fetched = false;
@@ -418,6 +420,11 @@ public final class ServerGroveController extends ServerChoreController {
 		Vec3 under = Vec3.atBottomCenterOf(cut);
 		boolean inPlace = player.position().subtract(under).horizontalDistance() <= 0.35D;
 		if (!up && !inPlace && backWalks < 2) {
+			// The trunk hid the ground it stood on: no walk goes there before it is seen.
+			if (known(player, cut.below()) == null && looksDown < LOOK_UP_TICKS) {
+				if (ServerLookController.turnToward(player, under)) looksDown++;
+				return running();
+			}
 			backWalks++;
 			// Its own logs may still stand there, left by a pause.
 			Vec3 beside = ladder.rungs.isEmpty() ? null : beside(player, cut, 0);
@@ -635,6 +642,7 @@ public final class ServerGroveController extends ServerChoreController {
 		top = null;
 		backWalks = 0;
 		lookUps = 0;
+		looksDown = 0;
 	}
 
 	@Override
