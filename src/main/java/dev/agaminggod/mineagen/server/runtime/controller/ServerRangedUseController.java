@@ -108,7 +108,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 		if (bowSlot >= 0) player.getInventory().setSelectedSlot(bowSlot);
 	}
 
-	private static boolean heldBow(ServerPlayer player) {
+	static boolean heldBow(ServerPlayer player) {
 		return player.getMainHandItem().getItem() instanceof BowItem || player.getOffhandItem().getItem() instanceof BowItem;
 	}
 
@@ -541,7 +541,7 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 		return result;
 	}
 
-	private static AbstractArrow newestOwnedArrow(ServerPlayer player, int baseline) {
+	static AbstractArrow newestOwnedArrow(ServerPlayer player, int baseline) {
 		AbstractArrow newest = null;
 		for (AbstractArrow arrow : player.level().getEntitiesOfClass(AbstractArrow.class,
 				player.getBoundingBox().inflate(PROJECTILE_OBSERVATION_RADIUS), Entity::isAlive)) {
@@ -684,18 +684,18 @@ public final class ServerRangedUseController implements ServerTransactionAdapter
 				pass <= scatter ? ", so this pass is within scatter" : "");
 	}
 
-	private static int globalEntityIdBaseline(ServerLevel level) {
+	static int globalEntityIdBaseline(ServerLevel level) {
 		// IDs only grow, so a never-spawned sentinel's ID is above every existing entity's, without loading chunks.
 		return new ItemEntity(level, 0.0D, 0.0D, 0.0D, ItemStack.EMPTY).getId();
 	}
 
-	private static InteractionHand bowHand(ServerPlayer player) {
+	static InteractionHand bowHand(ServerPlayer player) {
 		if (player.getMainHandItem().getItem() instanceof BowItem) return InteractionHand.MAIN_HAND;
 		if (player.getOffhandItem().getItem() instanceof BowItem) return InteractionHand.OFF_HAND;
 		throw new AgentDomainException("BOW_NOT_EQUIPPED", "A bow must be held in either hand");
 	}
 
-	private static Entity resolveRangedTarget(ServerPlayer player, String targetId) {
+	static Entity resolveRangedTarget(ServerPlayer player, String targetId) {
 		try {
 			return dev.agaminggod.mineagen.server.runtime.ObservedEntityTarget.resolveInSight(player, targetId);
 		} catch (AgentDomainException hidden) {

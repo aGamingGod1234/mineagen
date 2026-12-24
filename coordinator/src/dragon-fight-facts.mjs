@@ -150,6 +150,9 @@ export function rememberEndCrystals(state, observation, environment = process.en
 
 export const CAGED_CRYSTAL_FACTS = 'Caged: iron bars form side walls 2 blocks out, from crystal y-1 (lowest row) through y+2, and a barred roof. Side walls stop arrows. CAGE ACCESS: use a whole end_stone column: dragon block clearing spares it, unlike cobblestone. It is not blast-proof. Record column x/z and ground feet y. Stock one end_stone per block of rise; mine nearby end stone for a shortfall. With feet at crystal y on the column, open a ground-shot window at the side bars of crystal y and y+1, and LEAVE THE LOWEST ROW (crystal y-1) STANDING: once the descent drops you one block it is the only wall between your feet and the pillar top beside the crystal, and the spike top edge below it stops most rising shots through that row anyway. Angle and terrain matter: two bars or a fixed distance do not guarantee clearance. A pick takes about 1.3 s/bar, bare hand 25 s. Leave the crystal intact while adjacent: the blast is unsafe on the access pillar. DESCENT before shooting: avoid separate break-and-wait turns on the exposed pillar. First confirm a water_bucket in hotbar or offhand; inventory slots 9-35 do not count. If it is there, use select_tool to move that observed sourceSlot to a hotbarSlot, expectedItemId:"minecraft:water_bucket", minRemainingDurability:0, then confirm the slot in fresh inventory. Until confirmed, do not start this descent. With that bucket accessible and feet centred on the recorded complete end_stone column, and no evidence of blast damage or missing support, one existing act dig_to can descend continuously: pattern:"shaft", y:BASE_Y, maxShaftY:BASE_Y, throughCaves:true, where BASE_Y is the recorded ground FEET y, not a support-block y. This deliberately accepts the open sides of your own above-ground column; never use it to dig into unknown island ground. Keeping maxShaftY equal to y prevents an early change to sideways steep_down. Without a water bucket in hotbar/offhand, shaft changes to two-column digging, unsuitable for this one-block pillar: do not use this method. The lower support is INFERRED from confirmed whole-column placements minus prior breaks, not fresh sight; the floor occludes it. Missing history or contradictory evidence makes support UNKNOWN: stop and choose another evidenced descent. Keep the crystal intact. Let the action run; on failure, damage, displacement or a reflex interruption inspect current feet/support before choosing the next action. A receipt is not a safe landing: verify fresh onGround at the recorded base, with the island floor intact. Walking/jumping off or an armed water reflex is no safe descent guarantee. Only once grounded, choose a shot through the window with blast separation and a clear arc; obstruction may require repositioning or a wider opening. A crystal blast deals about 56 at 3 blocks, 33 at 6, 14 at 9 before armour and can destroy nearby ordinary blocks.';
 
+// MINEAGEN_END_CAGE_LOB=on (switch end.cageLob): the body shoots over the cage from the ground, so nobody climbs.
+export const CAGED_FROM_GROUND_FACTS = 'Caged: iron bars stand 2 blocks out on every side with a barred roof. Do not climb to it and do not break its bars. Stand still on the island floor in the open, 15 to 45 blocks from its pillar, with nothing overhead and about 8 arrows, and call use_ranged once with its uuid and no aim fields: the body shoots steeply over the cage so that the arrows fall through the barred roof. About half of them hit, each is about 3 seconds in the air, and the one order goes on until the crystal blows up. inspect shows as arrowFromHere how many of 10 would hit from where you stand.';
+
 function markCrystalGone(state, row) {
 	if (state.brokenTargets?.has(row.stableId)) return;
 	state.externallyBrokenTargets ??= new Set();
@@ -163,8 +166,9 @@ function markCrystalGone(state, row) {
 }
 
 /** One remembered crystal; a caged one adds where a player stands beside it to break its wall bars. */
-function crystalEntry(row, player) {
+function crystalEntry(row, player, fromGround) {
 	if (!row.caged) return `${row.x},${row.y},${row.z}`;
+	if (fromGround) return `${row.x},${row.y},${row.z} caged`;
 	const feet = Number.isFinite(player?.y) ? Math.floor(player.y + 1e-6) : null;
 	const above = feet === null ? '' : row.y > feet ? `, ${row.y - feet} above you` : row.y === feet ? ', your height' : `, ${feet - row.y} below you`;
 	return `${row.x},${row.y},${row.z} caged (beside it feet y=${row.y}${above}${row.open?.length ? `; open bars ${row.open.join(' ')}` : ''})`;
@@ -179,7 +183,8 @@ export const HIGH_DESCENT_FACTS = 'High above the island on a column you built: 
 export function endCrystalFact(tally, player = null, environment = process.env) {
 	if (tally == null) return null;
 	const high = Number.isFinite(player?.y) && player.y >= END_HIGH_FEET_Y && getSwitch('end.highDescent', environment).value ? ` ${HIGH_DESCENT_FACTS}` : '';
-	const standing = tally.standing.map(row => crystalEntry(row, player)).join('; ');
-	const caged = tally.standing.some(row => row.caged) ? ` ${CAGED_CRYSTAL_FACTS}` : '';
+	const fromGround = getSwitch('end.cageLob', environment).value;
+	const standing = tally.standing.map(row => crystalEntry(row, player, fromGround)).join('; ');
+	const caged = tally.standing.some(row => row.caged) ? ` ${fromGround ? CAGED_FROM_GROUND_FACTS : CAGED_CRYSTAL_FACTS}` : '';
 	return `End crystals you have seen: ${tally.standing.length} standing when last seen${standing ? ` (${standing})` : ''}, ${tally.broken} broken by your own hits${tally.external ? `, ${tally.external} destroyed by something else` : ''}. The 10 obsidian pillars each start with one; standing crystals heal the dragon, and each turn of its circling lands it on the fountain with chance 1/(crystals left + 3).${caged}${high}`;
 }
