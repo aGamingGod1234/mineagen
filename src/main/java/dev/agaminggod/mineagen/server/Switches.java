@@ -65,7 +65,6 @@ public final class Switches {
 		new Switch("fight.spawnerHold", null, "mineagen.fight.spawnerHold", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		new Switch("fight.spawnerKillBox", null, "mineagen.fight.spawnerKillBox", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		new Switch("fight.blazeSurvival", "MINEAGEN_BLAZE_SURVIVAL", "mineagen.fight.blazeSurvival", "both", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
-		new Switch("fight.forestHunt", null, "mineagen.fight.forestHunt", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
 		new Switch("fight.shelterStare", null, "mineagen.fight.shelterStare", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
 		new Switch("fight.huntHop", null, "mineagen.fight.huntHop", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
 		new Switch("fight.huntHopWide", null, "mineagen.fight.huntHopWide", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),

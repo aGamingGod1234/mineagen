@@ -101,8 +101,6 @@ public final class ThreatPerception {
 	public static final float OWED_LOW_HEALTH = 10.0F;
 	/** A water hold keeps its pour while an angry enderman is this close, whatever it targets. */
 	public static final double WATER_HOLD_MOB_CLOSE = 6.0D;
-	/** Warped forest walks keep this far from where a hostile or a hit stopped one. */
-	public static final double WARPED_MOB_KEEP = 24.0D;
 
 	public record Entry(String uuid, String type, double distance, double bearing, boolean targeting,
 			boolean swelling, boolean lineOfSight, List<String> signals, double risk, Map<String, Double> riskFactors,
