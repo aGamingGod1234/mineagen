@@ -104,6 +104,12 @@ public final class WorldMemoryVerification {
 				"the memory is filed under the new body, not under the dead one");
 		check(ownTicks.get(reborn) == null && "tick 7".equals(ownTicks.get(other)), "what counts in the body's own ticks starts again with a new body");
 		check(empty.isEmpty(), "nothing is made up for a body without memory");
+		ownTicks.put(reborn, "tick 1");
+		WorldMemory.left(reborn);
+		check("seen".equals(memory.get(reborn)) && "tick 1".equals(ownTicks.get(reborn)), "a body that leaves in the tick it respawned in keeps its memory to the end of it");
+		WorldMemory.forgetLeft();
+		check("other".equals(memory.get(other)) && memory.size() == 1 && "tick 7".equals(ownTicks.get(other)) && ownTicks.size() == 1,
+				"then nothing of the old or the new body is left, and others keep theirs");
 		WorldMemory.forgetAll();
 	}
 
