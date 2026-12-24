@@ -23,6 +23,7 @@ import net.minecraft.server.level.ServerPlayer;
 public final class WorldMemory {
 	private static final List<Runnable> AT_STOP = new CopyOnWriteArrayList<>();
 	private static final List<Map<ServerPlayer, ?>> BODIES = new CopyOnWriteArrayList<>();
+	private static final List<Map<ServerPlayer, ?>> LIVES = new CopyOnWriteArrayList<>();
 	/** Bodies that left this tick, kept to its end: what still runs for them until then finds their memory in place. */
 	private static final List<ServerPlayer> LEFT = new ArrayList<>();
 	private static boolean registered;
@@ -34,6 +35,13 @@ public final class WorldMemory {
 		Map<ServerPlayer, V> map = Collections.synchronizedMap(new WeakHashMap<>());
 		BODIES.add(map);
 		return perWorld(map);
+	}
+
+	/** {@link #perBody()} for memory that counts in the body's own ticks: a new body starts again at 0, so it starts empty. */
+	public static <V> Map<ServerPlayer, V> perLife() {
+		Map<ServerPlayer, V> map = perBody();
+		LIVES.add(map);
+		return map;
 	}
 
 	/** Forgotten when the server stops. Kept by id or name, it is still there for a player that leaves and comes back. */
@@ -56,6 +64,7 @@ public final class WorldMemory {
 	static synchronized void register() {
 		if (registered) return;
 		ServerPlayerEvents.LEAVE.register(WorldMemory::left);
+		ServerPlayerEvents.AFTER_RESPAWN.register((dead, body, alive) -> respawned(body));
 		ServerTickEvents.END_SERVER_TICK.register(server -> forgetLeft());
 		// The last event of a server: its players are gone and its world is saved. One server runs at a time in a game.
 		// A single-player world sends its bots away after its last tick; a dedicated server leaves them on its list.
@@ -65,6 +74,22 @@ public final class WorldMemory {
 			forgetAll();
 		});
 		registered = true;
+	}
+
+	/**
+	 * The new body has the id of the old one, so every map finds its memory, but still holds the old body as the weak key:
+	 * once that one is collected the memory would go with it. Filed again under the new body, it stays.
+	 */
+	static void respawned(ServerPlayer body) {
+		for (Map<ServerPlayer, ?> map : LIVES) map.remove(body);
+		for (Map<ServerPlayer, ?> map : BODIES) fileUnder(map, body);
+	}
+
+	private static <V> void fileUnder(Map<ServerPlayer, V> map, ServerPlayer body) {
+		synchronized (map) {
+			V value = map.remove(body);
+			if (value != null) map.put(body, value);
+		}
 	}
 
 	static void left(ServerPlayer player) {

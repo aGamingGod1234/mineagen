@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.perception;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.server.WorldMemory;
+import dev.agaminggod.mineagen.world.LoadedKinds;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -53,7 +54,7 @@ public final class EndCrystalWatch {
 		if (level.dimension() != Level.END) return List.of();
 		State state = STATES.computeIfAbsent(level, key -> new State());
 		long tick = level.getGameTime();
-		for (EndCrystal crystal : level.getEntitiesOfClass(EndCrystal.class, agent.getBoundingBox().inflate(WITNESS_RANGE), EndCrystal::isAlive)) {
+		for (EndCrystal crystal : LoadedKinds.near(level, EndCrystal.class, agent.getBoundingBox().inflate(WITNESS_RANGE), EndCrystal::isAlive)) {
 			// Alive again (a misread empty view, or the dragon fight reset): it is not gone.
 			state.gone.remove(crystal.getUUID());
 			if (state.stood.size() >= MAX_TRACKED && !state.stood.containsKey(crystal.getUUID())) continue;

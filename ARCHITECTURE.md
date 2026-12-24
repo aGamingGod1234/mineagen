@@ -300,7 +300,7 @@ Memory is its own layer, kept per agent under the coordinator's workspace. It le
 |---|---|---|
 | Notebook | `model-notebook.mjs`, `notebook-action-journal.mjs` | The model's own notes, kept apart from server receipts, saved as a checksummed log |
 | Task memory | `task-memory-store.mjs` | Places, routes, progress, lessons, deaths and trails, through the `taskMemory` tool |
-| Observed memory | `observed-memory-store.mjs` | Where things were seen, in 8-block cells |
+| Observed memory | `observed-memory-store.mjs`, `seen-save.mjs` | Where things were seen, in 8-block cells; each save adds only what changed |
 | Chat | `conversation-memory.mjs` | Chat history, and which messages wake the agent |
 | Experience | `experience-runtime.mjs`, `experience-lessons.mjs`, `experience-store.mjs` | **Flag-gated: `MINEAGEN_EXPERIENCE=lessons`**, off by default. Lessons from death and failure reviews, as rule ids with fixed-vocabulary slots, kept per player profile outside the checkout and carried into later games on other seeds |
 
