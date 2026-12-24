@@ -2222,9 +2222,9 @@ export class NativeToolRuntime {
 			},
 			// The open menu (a chest obtain opened to loot): its identity and slots, one page.
 			// The open menu's identity and the container's own slots (all before the player's 36), page by page.
-			menu: async () => {
+			menu: async ({ title = false } = {}) => {
 				const rows = (page) => Array.isArray(page?.entries) ? page.entries : page?.entries?.$rows ? page.entries.$rows.rows.map((row) => Object.fromEntries(page.entries.$rows.columns.map((column, index) => [column, row[index]]))) : [];
-				const first = await this.#inspect({ kind: 'inspect', section: 'menu', offset: 0, limit: MENU_PAGE }, record, { withSearch: false });
+				const first = await this.#inspect({ kind: 'inspect', section: 'menu', offset: 0, limit: MENU_PAGE, ...(title ? { title: true } : {}) }, record, { withSearch: false });
 				const size = first?.menu?.slotCount;
 				const container = Number.isSafeInteger(size) ? Math.max(0, size - 36) : 0;
 				const entries = rows(first);
@@ -2239,6 +2239,21 @@ export class NativeToolRuntime {
 					offset = Number.isSafeInteger(page?.coverage?.nextOffset) ? page.coverage.nextOffset : offset + more.length;
 				}
 				return { ...first, entries };
+			},
+			// The lines on a sign in view and in reach (the chest order names a chest by them), or null.
+			sign: async ({ x, y, z }) => {
+				try { return (await this.#inspect({ kind: 'inspect', section: 'block', x, y, z, offset: 0, limit: 1 }, record, { withSearch: false }))?.block?.text ?? null; } catch { return null; }
+			},
+			// give is a step the model starts with do_step, hidden from its act: the chest order runs the same body action.
+			give: async (args) => {
+				if (!current()) throw codedError('NATIVE_ACTION_CANCELLED', 'chest cancelled before its next step');
+				if (interrupted()) return halted();
+				steps += 1;
+				try { return lastResult = await this.#executeAction(request, record, { kind: 'action', actionType: 'give_item', arguments: args }, steps); }
+				catch (error) {
+					if (!current()) throw error;
+					return { state: 'FAILED', reasonCode: error?.code ?? 'ACTION_ERROR', message: String(error?.message ?? error).slice(0, 300) };
+				}
 			},
 			stopped: () => !current(), ownStop: blockingRun.ownStop,
 			interrupted,

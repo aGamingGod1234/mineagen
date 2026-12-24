@@ -28,6 +28,7 @@ function check(name, args, call, allowed) {
 	try {
 		// The search body sends escape without the act tool; the bridge checks it against the action schema on the way out.
 		if (name === 'escape') return validateAction({ type: 'escape', timeoutMs: 60_000, ...args });
+		if (name === 'give') return validateAction({ type: 'give_item', ...args });
 		const normalized = normalizeMinecraftToolCall(name, args);
 		if (name === 'act' && normalized.kind !== 'action') throw new Error(`expected one body action, got ${normalized.kind}`);
 		return normalized;
@@ -104,6 +105,7 @@ export function checkedObtainBody(body, { allowRefusals = false } = {}) {
 	wrap(body, 'moveTo', 'moveTo', (args) => check('moveTo', args, describe('moveTo', args), allowRefusals));
 	// keep goes past the tool to gather's own pickups, as the runtime's obtain body sends it.
 	wrap(body, 'gather', 'gather', ({ itemIds, keep: _keep, ...args } = {}) => check('gather', { itemId: itemIds?.[0], ...args }, describe('gather', { itemIds, ...args }), allowRefusals));
+	wrap(body, 'give', 'give', (args) => check('give', args, describe('give', args), allowRefusals));
 	wrap(body, 'closeMenu', 'closeMenu', (args) => check('act', { actionType: 'menu_close', arguments: args }, describe('menu_close', args), allowRefusals));
 	wrap(body, 'look', 'look', (args) => checkLook(args, allowRefusals));
 	return mark(body);

@@ -24,7 +24,7 @@ import { validateToolSchema } from './tool-schema-contract.mjs';
 import { OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS } from './obtain-runner.mjs';
 import { MAX_REFLEXES, normalizeReflexEntries } from './reflexes.mjs';
 import { getSwitch } from './switches.mjs';
-import { CHEST_DEFAULT_TIMEOUT_MS, CHEST_JOBS, CHEST_MAX_TIMEOUT_MS, CHEST_MIN_TIMEOUT_MS } from './chest-orders.mjs';
+import { CHEST_DEFAULT_TIMEOUT_MS, CHEST_FETCH_TIMEOUT_MS, CHEST_JOBS, CHEST_MAX_TIMEOUT_MS, CHEST_MIN_TIMEOUT_MS } from './chest-orders.mjs';
 import { PLAYER_ACTIONS, PLAYER_TARGET_HELP, PLAYER_VERBS, isPlayerVerb, playerOrder, playerVerbs } from './player-orders.mjs';
 import { sideJobs, TASK_CHANGES } from './chat-lines.mjs';
 
@@ -114,7 +114,7 @@ export const MINECRAFT_DYNAMIC_TOOLS = Object.freeze([
 	tool('do_step', { ...objectSchema({
 		verb: { type: 'string', enum: [...Object.keys(STEP_VERBS), ...Object.keys(playerVerbs())] },
 		mineOnArrival: { type: 'boolean', description: 'travel_to: mine the visible ore or log at target after safe arrival.' },
-		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' + (CHEST_VERB ? ' chest {do:put|take|tidy|look,items?:[id or id*count, "log" is any log],at?:{x,y,z}}: walks to a chest or barrel in view, near or remembered, does it and closes it; put without items keeps tools, armour and food.' : '') + (isPlayerVerb('follow') ? PLAYER_TARGET_HELP : '') },
+		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' + (CHEST_VERB ? ' chest {do:put|take|tidy|look,items?:[id or id*count, "log" is any log, "pickaxe" one pickaxe],called?,at?:{x,y,z}' + (isPlayerVerb('give') ? ',to?' : '') + '}: walks to a chest or barrel in view, near or remembered, does it and closes it; put without items keeps tools, armour and food. called:"Storage" is the chest with that name or sign, found by it; without the item there nothing is taken.' + (isPlayerVerb('give') ? ' to:"player" carries what was taken to that player, all as one order.' : '') : '') + (isPlayerVerb('follow') ? PLAYER_TARGET_HELP : '') },
 		why: { type: 'string', minLength: 1, maxLength: STEP_WHY_LENGTH },
 		until: { type: 'string', minLength: 1, maxLength: INTENT_FIELDS.until },
 		after: AFTER_SCHEMA,
@@ -908,9 +908,9 @@ function normalizeObtain(target) {
 		...(overrule && args.ironTrip === false ? { ironTrip: false } : {}) } };
 }
 
-/** chest's target: { do, items?, at?, timeoutMs? }; runs as an obtain whose chest field sends it to chest-orders.mjs. */
+/** chest's target: { do, items?, called?, at?, to?, timeoutMs? }; runs as an obtain whose chest field sends it to chest-orders.mjs. */
 function normalizeChest(target) {
-	requireExactKeys(target, ['do', 'items', 'at', 'timeoutMs']);
+	requireExactKeys(target, ['do', 'items', 'called', 'at', ...(isPlayerVerb('give') ? ['to'] : []), 'timeoutMs']);
 	if (!CHEST_JOBS.includes(target.do)) invalid(`chest do must be one of ${CHEST_JOBS.join(', ')}`);
 	const rows = target.items === undefined ? [] : Array.isArray(target.items) ? target.items : [target.items];
 	if (rows.length > 16) invalid('chest items must list at most 16 items');
@@ -925,8 +925,12 @@ function normalizeChest(target) {
 		requireExactKeys(requireObject(target.at), ['x', 'y', 'z']);
 		at = Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, integer(target.at[axis], `at.${axis}`, -COORDINATE_LIMIT, COORDINATE_LIMIT)]));
 	}
-	return { kind: 'obtain', arguments: { chest: { job: target.do, items, ...(at === undefined ? {} : { at }) },
-		timeoutMs: Math.min(CHEST_MAX_TIMEOUT_MS, Math.max(CHEST_MIN_TIMEOUT_MS, optionalInteger(target.timeoutMs, CHEST_DEFAULT_TIMEOUT_MS, 'timeoutMs', 1, Number.MAX_SAFE_INTEGER))) } };
+	const name = (key) => { const text = boundedText(target[key], key, MAX_IDENTIFIER_LENGTH).trim(); if (text === '') invalid(`chest ${key} must not be empty`); return text; };
+	const named = target.called === undefined ? undefined : name('called');
+	const to = target.to === undefined ? undefined : name('to');
+	if (to !== undefined && target.do !== 'take') invalid('chest to goes with take');
+	return { kind: 'obtain', arguments: { chest: { job: target.do, items, ...(at === undefined ? {} : { at }), ...(named === undefined ? {} : { named }), ...(to === undefined ? {} : { to }) },
+		timeoutMs: Math.min(CHEST_MAX_TIMEOUT_MS, Math.max(CHEST_MIN_TIMEOUT_MS, optionalInteger(target.timeoutMs, named === undefined && to === undefined ? CHEST_DEFAULT_TIMEOUT_MS : CHEST_FETCH_TIMEOUT_MS, 'timeoutMs', 1, Number.MAX_SAFE_INTEGER))) } };
 }
 
 /**

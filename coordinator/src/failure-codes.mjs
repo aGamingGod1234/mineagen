@@ -35,6 +35,7 @@ export const FAILURE_CODES = Object.freeze({
 	// do_step chest (chest-orders.mjs): the first four are the goal; the rest say why the things did not move.
 	PUT_IN_CHEST: ['ok'],
 	TAKEN_FROM_CHEST: ['ok'],
+	HANDED_OVER: ['ok'],
 	CHEST_TIDIED: ['ok'],
 	CHEST_READ: ['ok'],
 	CHEST_TIMED_OUT: ['body', null],
@@ -45,6 +46,9 @@ export const FAILURE_CODES = Object.freeze({
 	NO_CHEST: ['cell', null],
 	NOTHING_TO_PUT: ['item', null],
 	NOT_IN_CHEST: ['item', null],
+	NO_CHEST_NAMED: ['cell', null],
+	WHICH_ONE: ['item', null],
+	NOT_HANDED_OVER: ['body', null],
 	BAG_FULL: ['item', null],
 	// ServerActionExecutor: a reflex held the running action paused past REFLEX_HOLD_LIMIT_MS.
 	HELD_BY_REFLEX: ['body', null],

@@ -4,9 +4,13 @@
 import { facesToward, pageRows } from './loot-step.mjs';
 import { nightMoveStop } from './night-cover.mjs';
 import { hostileOn, isDanger } from './obtain-runner.mjs';
+import { labelOf, namedChestSearch } from './chest-names.mjs';
 
 export const CHEST_JOBS = Object.freeze(['put', 'take', 'tidy', 'look']);
 export const CHEST_DEFAULT_TIMEOUT_MS = 180_000;
+// Finding a chest by its name and carrying things to somebody take longer than one known chest.
+export const CHEST_FETCH_TIMEOUT_MS = 420_000;
+const MIN_GIVE_MS = 45_000;
 export const CHEST_MIN_TIMEOUT_MS = 15_000;
 export const CHEST_MAX_TIMEOUT_MS = 600_000;
 const PLAYER_SLOTS = 36;
@@ -25,6 +29,8 @@ const PLAIN = /^(chest|barrel)$/;
 const SCREEN = /generic_9x|shulker_box/;
 // A word for a whole kind: "log" is any log. Everything else must be the item's own name.
 const FAMILY = /^(log|planks|wool|sapling|ore|dye|seeds|leaves|slab|stairs|carpet|terracotta|flower)$/;
+// "My pickaxe" is any pickaxe, and one of them: these words serve a take only, so a put never gives away the bot's own by kind.
+const TOOL = /^(pickaxe|axe|shovel|hoe|sword|spear|helmet|chestplate|leggings|boots|bed|boat|bucket|potion|bundle|shulker_box)$/;
 // What a player keeps on it when it puts "its things" away and nothing is named.
 const KEPT = /(_pickaxe|_axe|_sword|_shovel|_hoe|_helmet|_chestplate|_leggings|_boots|_bed|_boat|_raft|bucket|_arrow|potion|shulker_box)$|^(cooked_.*|shield|bow|crossbow|trident|mace|.*_?spear|arrow|torch|bread|apple|golden_apple|enchanted_golden_apple|carrot|golden_carrot|baked_potato|potato|beetroot|flint_and_steel|shears|fishing_rod|compass|recovery_compass|clock|spyglass|filled_map|map|totem_of_undying|elytra|firework_rocket|ender_pearl|ender_eye|blaze_rod|blaze_powder|crafting_table)$/;
 // Of these one stack stays too: what a player bridges, pillars and walls itself in with.
@@ -45,6 +51,7 @@ const eyeDistance = (at, cell) => Math.hypot(cell.x + 0.5 - at.x, cell.y + 0.5 -
 const listed = (counts) => [...counts].filter(([, n]) => n > 0).map(([id, n]) => `${n} ${id}`).join(', ');
 const total = (counts) => [...counts.values()].reduce((sum, n) => sum + n, 0);
 const matches = (want, id) => id === want || FAMILY.test(want) && id.endsWith(`_${want}`);
+const oneOfKind = (want, id) => id === want || TOOL.test(want) && id.endsWith(`_${want}`);
 const sameStack = (a, b) => a.id === b.id && a.fingerprint === b.fingerprint;
 
 function countsOf(rows) {
@@ -134,22 +141,26 @@ export function tidyMoves(rows, size) {
 }
 
 /**
- * job: put, take, tidy or look; items: [{ id, count|null }] (empty: put what is spare, take all); at: the chest's cell.
- * chests: the ledger kept between orders. Returns { state, reasonCode, message, moved, chests }.
+ * job: put, take, tidy or look; items: [{ id, count|null }] (empty: put what is spare, take all); at: the chest's cell;
+ * named: what the chest is called; to: the player a take is carried to. chests: the ledger kept between orders.
+ * Returns { state, reasonCode, message, moved, chests }.
  */
-export async function runChest({ chest: { job, items = [], at = null }, timeoutMs = CHEST_DEFAULT_TIMEOUT_MS }, body, { now = Date.now, chests: ledger = chestLedger(null, null) } = {}) {
+export async function runChest({ chest: { job, items = [], at = null, named = null, to = null }, timeoutMs = CHEST_DEFAULT_TIMEOUT_MS }, body, { now = Date.now, chests: ledger = chestLedger(null, null) } = {}) {
 	const deadline = now() + timeoutMs;
 	const left = () => deadline - now();
 	const step = (text) => body.note?.(text);
 	const wants = items.map((row) => ({ id: bare(row.id), count: row.count ?? null, got: 0 }));
-	const wantOf = (id) => wants.find((want) => matches(want.id, id) && (want.count === null || want.got < want.count)) ?? null;
+	const fits = (want, id) => matches(want.id, id) || job === 'take' && oneOfKind(want.id, id);
+	const wantOf = (id) => wants.find((want) => fits(want, id) && (want.count === null || want.got < want.count)) ?? null;
 	const moved = new Map();
 	const used = [];
 	const tried = new Set();
-	let stop = null, running = null, lastWhy = null, full = false, bagFull = false, unsure = false, looked = false, tidied = 0;
+	let stop = null, running = null, lastWhy = null, full = false, bagFull = false, unsure = false, looked = false, tidied = 0, search = null, found = null, which = null, given = 0;
+	const gifts = new Map();
 
 	const known = () => [...ledger.chests.values()].reverse();
-	const told = (row) => `${cellText(row)}: ${listed(row.items) || 'empty'} (${row.size - row.free} of ${row.size} slots used)`;
+	const nameOf = (row) => { const label = labelOf(ledger, row); return label === null ? '' : `"${label.text.slice(0, 60)}" `; };
+	const told = (row) => `${nameOf(row)}${cellText(row)}: ${listed(row.items) || 'empty'} (${row.size - row.free} of ${row.size} slots used)`;
 	const end = (state, reasonCode, message) => ({ state, reasonCode, ...(running === null ? {} : { running: { actionId: running.actionId, ...(running.recoveryHint === undefined ? {} : { recoveryHint: running.recoveryHint }) } }),
 		moved: Object.fromEntries(moved), chests: used.map((row) => ({ x: row.x, y: row.y, z: row.z, items: Object.fromEntries(row.items), freeSlots: row.free })),
 		message: `${message}` });
@@ -157,7 +168,8 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 	const over = () => stop !== null || body.interrupted?.() === true || body.stopped?.() === true;
 	const halted = () => {
 		const fork = body.forkStop?.() ?? null;
-		return end('INTERRUPTED', fork?.reasonCode ?? stop?.code ?? 'DANGER', `${fork?.message ?? stop?.why ?? 'Danger stopped the chest order'}; ${done()} so far.`);
+		const held = to !== null && total(moved) > given ? ` ${total(moved) - given} of it still in your bag for ${to}: do_step give hands it over.` : '';
+		return end('INTERRUPTED', fork?.reasonCode ?? stop?.code ?? 'DANGER', `${fork?.message ?? stop?.why ?? 'Danger stopped the chest order'}; ${done()} so far.${held}`);
 	};
 
 	const walk = async (type, args, o, ms) => {
@@ -194,14 +206,15 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 	const read = async () => {
 		for (let tries = 0; tries < 2; tries++) {
 			let page;
-			try { page = await body.menu(); } catch { continue; }
+			try { page = await body.menu(named === null ? undefined : { title: true }); } catch { continue; }
 			const menuId = page?.menu?.menuId ?? page?.menu?.type;
 			if (!SCREEN.test(String(menuId ?? ''))) return null;
 			const size = page.menu.slotCount - PLAYER_SLOTS;
 			const rows = pageRows(page).filter((row) => Number.isSafeInteger(row.slot) && row.slot >= 0 && row.slot < size);
 			const menu = { menuId, containerId: page.menu.containerId, stateId: page.menu.stateId };
-			if (page.coverage !== undefined && new Set(rows.map((row) => row.slot)).size !== size) { if (tries === 0) continue; return { menu, size, rows: null }; }
-			return { menu, size, rows: rows.filter((row) => row.count > 0 && bare(row.itemId) !== 'air')
+			const title = page.menu.title ?? '';
+			if (page.coverage !== undefined && new Set(rows.map((row) => row.slot)).size !== size) { if (tries === 0) continue; return { menu, size, title, rows: null }; }
+			return { menu, size, title, rows: rows.filter((row) => row.count > 0 && bare(row.itemId) !== 'air')
 				.map((row) => ({ slot: row.slot, id: bare(row.itemId), itemId: row.itemId, count: row.count, max: row.maxStackSize ?? 64, fingerprint: row.fingerprint })) };
 		}
 		return null;
@@ -230,7 +243,15 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 	/** Moves what is wanted between the bag and the open chest, and says what the chest gained or lost by reading it before and after. */
 	const moveStacks = async (open) => {
 		const before = countsOf(open.rows);
-		const putting = job === 'put';
+		// "My pickaxe" with two kinds in the chest: none is taken, the person says which.
+		if (job === 'take') for (const want of wants) {
+			if (!TOOL.test(want.id) || want.got > 0) continue;
+			const kinds = [...before.keys()].filter((id) => oneOfKind(want.id, id));
+			if (kinds.length > 1) { which = { want: want.id, kinds }; return { open, noRoom: false }; }
+			if (kinds.length === 1) want.count ??= 1;
+		}
+		const printed = (rows) => { const counts = new Map(); for (const row of rows) { const key = `${row.itemId}|${row.fingerprint ?? ''}`; counts.set(key, (counts.get(key) ?? 0) + row.count); } return counts; };
+		const prints = printed(open.rows);		const putting = job === 'put';
 		const base = new Map(wants.map((want) => [want, want.got]));
 		const settle = (rows) => {
 			const after = countsOf(rows);
@@ -242,7 +263,7 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 			for (const want of wants) want.got = base.get(want);
 			for (const [id, n] of delta) {
 				let rest = n;
-				for (const want of wants.filter((row) => matches(row.id, id))) { const part = want.count === null ? rest : Math.min(rest, want.count - want.got); want.got += part; rest -= part; }
+				for (const want of wants.filter((row) => fits(row, id))) { const part = want.count === null ? rest : Math.min(rest, want.count - want.got); want.got += part; rest -= part; }
 			}
 			return delta;
 		};
@@ -296,6 +317,10 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 		const last = settled ? null : await read();
 		if (last?.rows) { current = last; delta = settle(last.rows); } else if (!settled) { unsure = true; for (const want of wants) want.got = base.get(want); }
 		for (const [id, n] of delta) moved.set(id, (moved.get(id) ?? 0) + n);
+		if (to !== null && !unsure) {
+			const after = printed(current.rows);
+			for (const [key, n] of prints) { const gone = n - (after.get(key) ?? 0); if (gone > 0) gifts.set(key, (gifts.get(key) ?? 0) + gone); }
+		}
 		return { open: current, noRoom };
 	};
 	const tidy = async (open) => {
@@ -307,10 +332,10 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 		return (await read()) ?? open;
 	};
 
-	/** Opens the chest at a cell, does the job there and closes it. */
-	const visit = async (cell) => {
-		tried.add(cellText(cell));
-		step(`${job}: go to the ${cell.id ?? 'chest'} at ${cellText(cell)}`);
+	/** Opens the chest at a cell, does the job there and closes it. nameOnly: only reads what it holds and gives its own name. */
+	const visit = async (cell, nameOnly = false) => {
+		if (!nameOnly) tried.add(cellText(cell));
+		step(`${nameOnly ? 'read' : job}: go to the ${cell.id ?? 'chest'} at ${cellText(cell)}`);
 		if (!(await goTo(cell))) return;
 		let open = null;
 		for (const close of [false, true]) {
@@ -336,7 +361,7 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 		if (open === null) return;
 		try {
 			if (open.rows === null) { lastWhy = `the chest at ${cellText(cell)} could not be read whole`; return; }
-			if (job === 'put' || job === 'take') {
+			if (nameOnly) { /* read above */ } else if (job === 'put' || job === 'take') {
 				const result = await moveStacks(open);
 				open = result.open;
 				if (job === 'put') full = result.noRoom; else bagFull = result.noRoom;
@@ -345,6 +370,7 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 			else if (open.rows !== null) {
 				const entry = { x: cell.x, y: cell.y, z: cell.z, dimension: cell.dimension, id: cell.id, size: open.size, free: open.size - open.rows.length, items: countsOf(open.rows) };
 				rememberChest(ledger, entry);
+				if (nameOnly) return open.title;
 				used.push(entry);
 			}
 		} finally { await close(open.menu); }
@@ -354,6 +380,7 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 	const next = (o) => {
 		const here = bodyAt(o), dimension = o.world?.dimension ?? 'minecraft:overworld';
 		if (at !== null) return tried.has(cellText(at)) ? null : { ...at, dimension };
+		if (found !== null) return found.chests.find((row) => !tried.has(cellText(row))) ?? null;
 		if (tried.size >= MAX_CHESTS || here === null) return null;
 		const rows = new Map();
 		for (const row of [...(o.seenResources ?? []).filter((one) => one.kind === 'container' && one.enclosed !== true), ...(o.blocks ?? []), ...(o.nearbyContainers ?? [])]) {
@@ -372,7 +399,7 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 	};
 	/** Whether another chest should be opened after the ones so far. */
 	const unfinished = async () => {
-		if (unsure) return false;
+		if (unsure || which !== null) return false;
 		if (used.length === 0) return true;
 		if (job === 'put') return full;
 		if (job !== 'take' || wants.length === 0 || bagFull) return false;
@@ -387,10 +414,22 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 		if (have.length === 0) return end('FAILED', 'NOTHING_TO_PUT', wants.length === 0 ? 'Nothing spare in the bag: tools, armour, food, torches and one stack to build with stay. Name items to put them away too.'
 			: `Not in the bag: ${wants.map((want) => want.id).join(', ')}. Worn armour and the off hand are not put away by this.`);
 	}
+	if (named !== null && at === null) {
+		search = await namedChestSearch(named, { body, ledger, goTo, over, left, step, walk: async (type, args, ms) => walk(type, args, await body.observe(), ms),
+			openForName: async (cell) => (await visit(cell, true)) ?? null });
+		found = await search();
+		if (over()) return halted();
+	}
 	while (!over() && left() > 0 && await unfinished()) {
 		const o = await body.observe();
 		const cell = next(o);
 		if (cell === null) {
+			if (found !== null) {
+				if (used.length === 0 && tried.size === 0 || job !== 'take') break;
+				found = { ...found, ...await search(tried) };
+				if (found.chests.length === 0) break;
+				continue;
+			}
 			if (looked || at !== null || used.length > 0 && job !== 'take') break;
 			looked = true;
 			step('look round for a chest');
@@ -401,11 +440,33 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 	}
 	if (over()) return halted();
 
+	/** Carries what the chest gave to the player who asked: each thing by its own mark, so the bot's own like it stays. */
+	let handed = null;
+	if (to !== null && gifts.size > 0) {
+		for (const [key, count] of gifts) {
+			const [itemId, print] = key.split('|');
+			step(`bring ${count} ${bare(itemId)} to ${to}`);
+			const result = await body.give({ targetSelector: to, itemId, count, ...(print === '' ? {} : { expectedFingerprint: print }), timeoutMs: Math.max(MIN_GIVE_MS, left()) });
+			if (result?.reasonCode === 'GIVEN') { given += count; continue; }
+			if (result?.state === 'RUNNING' && typeof result.actionId === 'string') running = result;
+			if (body.interrupted?.() !== true && isDanger(result, result?.reasonCode === 'HOSTILE_NEAR' ? await body.observe() : null)) stop = { code: 'DANGER', why: `${result.reasonCode}: ${String(result.message ?? '').slice(0, 160)}` };
+			if (over()) return halted();
+			handed = `${count} ${bare(itemId)} not handed to ${to}: ${result?.reasonCode ?? 'failed'}${result?.message ? `, ${String(result.message).slice(0, 200)}` : ''}`;
+			break;
+		}
+	}
+
 	const why = lastWhy === null ? '' : ` Last: ${lastWhy}.`;
 	const now1 = used.length === 0 ? '' : ` Now in the chest at ${used.map(told).join('; ')}.`;
 	const others = known().filter((row) => !used.some((one) => cellText(one) === cellText(row) && one.dimension === row.dimension)).slice(0, 4);
 	const rest = others.length === 0 ? '' : ` Other chests as last seen: ${others.map(told).join('; ')}.`;
 	if (unsure) return end('FAILED', 'CHEST_UNREAD', `The chest could not be read after the moves: some may have been made. Look into it before relying on it.${now1}`);
+	if (used.length === 0 && found !== null && tried.size === 0 && left() > 0) {
+		const names = found.choices.slice(0, 8).map((row) => `${nameOf(row)}${cellText(row)}`).join('; ');
+		if (found.several) return end('FAILED', 'WHICH_ONE', `More than one chest fits "${named}": ${names}. Nothing opened for it; ask which, or name its place with at.`);
+		return end('FAILED', 'NO_CHEST_NAMED', `No chest called "${named}" found within ${SEARCH} blocks or behind the doors near. ${names === '' ? 'No chest met has a sign or a name.' : `Chests met: ${names}.`} Nothing taken; ask where it stands.${rest}`);
+	}
+	if (which !== null) return end('FAILED', 'WHICH_ONE', `The chest holds more than one ${which.want}: ${which.kinds.join(', ')}. ${done()[0].toUpperCase()}${done().slice(1)}; ask which one, then take it by its full id.${now1}`);
 	if (used.length === 0) {
 		if (left() <= 0) return end('TIMED_OUT', 'CHEST_TIMED_OUT', `Time ran out before a chest was open.${why}`);
 		if (tried.size > 0) return end('FAILED', 'CHEST_NOT_OPENED', `No chest opened.${why}${rest}`);
@@ -415,13 +476,15 @@ export async function runChest({ chest: { job, items = [], at = null }, timeoutM
 	if (job === 'tidy') return end(lastWhy === null && left() > 0 ? 'SUCCEEDED' : 'FAILED', lastWhy === null && left() > 0 ? 'CHEST_TIDIED' : 'CHEST_NOT_TIDIED', `${tidied} moves.${why}${now1}`);
 	const short = wants.filter((want) => (want.count === null ? want.got === 0 : want.got < want.count)).map((want) => `${want.id} ${want.got}${want.count === null ? '' : ` of ${want.count}`}`);
 	const did = `${done()[0].toUpperCase()}${done().slice(1)}.`;
-	if (left() <= 0) return end('TIMED_OUT', 'CHEST_TIMED_OUT', `Time ran out. ${did}${now1}`);
+	if (handed !== null) return end('FAILED', 'NOT_HANDED_OVER', `${did} ${handed}.${now1}`);
+	const gave = given === 0 ? '' : ` ${to} has ${given === total(moved) ? 'all of it' : `${given} of it`} now.`;
+	if (left() <= 0 && (given === 0 || short.length > 0)) return end('TIMED_OUT', 'CHEST_TIMED_OUT', `Time ran out. ${did}${gave}${now1}`);
 	if (job === 'put') {
 		if (full) return end('FAILED', 'CHEST_FULL', `${did} The rest did not fit: place another chest or tidy this one.${now1}`);
 		if (total(moved) === 0) return end('FAILED', 'NOTHING_TO_PUT', `${did}${why}${now1}`);
 		return end('SUCCEEDED', 'PUT_IN_CHEST', `${did}${short.length > 0 ? ` The bag held no more: ${short.join(', ')}.` : ''}${now1}`);
 	}
-	if (bagFull) return end('FAILED', 'BAG_FULL', `${did} No room in the bag for the rest: put something away first.${now1}`);
-	if (short.length > 0) return end('FAILED', 'NOT_IN_CHEST', `${did} Not found: ${short.join(', ')}; opened ${used.length} ${used.length === 1 ? 'chest' : 'chests'}.${why}${now1}${rest}`);
-	return total(moved) === 0 ? end('FAILED', 'NOT_IN_CHEST', `The chest is empty.${now1}${rest}`) : end('SUCCEEDED', 'TAKEN_FROM_CHEST', `${did}${now1}`);
+	if (bagFull) return end('FAILED', 'BAG_FULL', `${did}${gave} No room in the bag for the rest: put something away first.${now1}`);
+	if (short.length > 0) return end('FAILED', 'NOT_IN_CHEST', `${did}${gave} Not found: ${short.join(', ')}; opened ${used.length} ${used.length === 1 ? 'chest' : 'chests'}.${why}${now1}${rest}`);
+	return total(moved) === 0 ? end('FAILED', 'NOT_IN_CHEST', `The chest is empty.${now1}${rest}`) : end('SUCCEEDED', given > 0 ? 'HANDED_OVER' : 'TAKEN_FROM_CHEST', `${did}${gave}${now1}`);
 }

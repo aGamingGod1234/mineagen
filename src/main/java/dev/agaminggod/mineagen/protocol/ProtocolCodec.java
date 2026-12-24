@@ -448,6 +448,7 @@ public final class ProtocolCodec {
 			long count = requireIntegralLong(command, FIELD_COUNT);
 			if (count < 1L || count > 2304L) throw invalidField("Field 'count' must be between 1 and 2304");
 		}
+		if (present(command, "expectedFingerprint")) requireBoundedText(command, "expectedFingerprint", 256, false);
 		requireDuration(command, FIELD_TIMEOUT_MS);
 	}
 
@@ -960,7 +961,7 @@ public final class ProtocolCodec {
 		));
 		fields.put(ActionType.FLEE_FROM, List.of(FIELD_TARGET_ID, FIELD_DISTANCE, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.FOLLOW_ENTITY, List.of(FIELD_TARGET_SELECTOR, FIELD_DISTANCE, FIELD_TIMEOUT_MS));
-		fields.put(ActionType.GIVE_ITEM, List.of(FIELD_TARGET_SELECTOR, FIELD_ITEM_ID, FIELD_COUNT, FIELD_TIMEOUT_MS));
+		fields.put(ActionType.GIVE_ITEM, List.of(FIELD_TARGET_SELECTOR, FIELD_ITEM_ID, FIELD_COUNT, "expectedFingerprint", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.TRANSFER_CONTAINER, List.of(
 				FIELD_X, FIELD_Y, FIELD_Z, FIELD_SOURCE_KIND, FIELD_SOURCE_SLOT,
 				FIELD_DESTINATION_KIND, FIELD_DESTINATION_SLOT, FIELD_COUNT, FIELD_EXPECTED_ITEM_ID, FIELD_TIMEOUT_MS

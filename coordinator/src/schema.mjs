@@ -241,6 +241,7 @@ export function validateAction(value) {
 			requireText(action.targetSelector, 'action.targetSelector', MAX_IDENTIFIER_LENGTH);
 			requireText(action.itemId, 'action.itemId', MAX_IDENTIFIER_LENGTH);
 			if (action.count !== undefined) requireIntRange(action.count, 'action.count', 1, 2304);
+			if (action.expectedFingerprint !== undefined) requireText(action.expectedFingerprint, 'action.expectedFingerprint', 256);
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		case 'transfer_container':
