@@ -115,6 +115,8 @@ public final class ServerPlanController implements ServerController {
 		final Map<Long, BlockState> laidUnseen = new ConcurrentHashMap<>();
 		/** Pillars it was stopped on or walked off, still to be taken away. */
 		final List<Tower> towers = new java.util.concurrent.CopyOnWriteArrayList<>();
+		/** The place as the last order saw it, for the one that goes on. */
+		final Map<Long, BlockState> saw = new ConcurrentHashMap<>();
 		Note(ResourceKey<Level> dimension, int hash, BlockPos at) { this.dimension = dimension; this.hash = hash; this.at = at; }
 	}
 	/** The last plans of each body, newest first. */
@@ -208,7 +210,7 @@ public final class ServerPlanController implements ServerController {
 	/** Cells left open until the block that is laid from there stands. */
 	private final Map<BlockPos, Work> held = new HashMap<>();
 	/** Blocks laid by an earlier order and not seen again since. */
-	private final Set<BlockPos> fromMemory = new HashSet<>();
+	private final Set<BlockPos> fromMemory = new HashSet<>(), reopened = new HashSet<>();
 	/** So many blocks of somebody's in the drawing's place are a stray torch or fence; more are a building. */
 	private static final int MAX_FOREIGN = 3;
 	private final Set<BlockPos> cutRound = new HashSet<>();
@@ -293,6 +295,7 @@ public final class ServerPlanController implements ServerController {
 		if (walk != null) walk.cancel(player);
 		walk = null;
 		if (note == null) return;
+		note.saw.putAll(lastSeen);
 		for (Tower tower : towers) if (!note.towers.contains(tower)) note.towers.add(tower);
 		towers.clear();
 		if (pillarFoot != null && pillarTop > pillarFoot.getY()) note.towers.add(new Tower(pillarFoot, pillarFoot.atY(pillarTop)));
@@ -559,7 +562,7 @@ public final class ServerPlanController implements ServerController {
 			Work work = new Work(at, cell.kind());
 			if (done(player, work)) {
 				if (cell.kind() != null) standing++;
-				if (known(player, at) != null) note.done.add(at); else if (cell.kind() != null) fromMemory.add(at);
+				if (known(player, at) != null && lastSeen.containsKey(at.asLong())) note.done.add(at); else if (cell.kind() != null) fromMemory.add(at);
 				continue;
 			}
 			left.add(work);
@@ -810,6 +813,34 @@ public final class ServerPlanController implements ServerController {
 			props.put(spot, work);
 			left.add(prop);
 			trace(player, "props " + xyz(work.at) + " with one at " + xyz(spot));
+			return true;
+		}
+		return false;
+	}
+
+	/** Shut in on all sides, a cell is reached as anyone would: one laid block beside it comes out, and goes back in after it. */
+	private boolean reopen(ServerPlayer player, List<Work> active) {
+		for (Work work : active) {
+			if (work.kind == null || work.prop || digs(player, work) || reopened.contains(work.at)) continue;
+			BlockPos lid = null;
+			boolean shutIn = true;
+			for (Direction side : List.of(Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, Direction.DOWN)) {
+				BlockPos beside = work.at.relative(side);
+				if (known(player, beside) != null && !holds(player, beside, null)) { shutIn = false; break; }
+				if (lid == null && side != Direction.DOWN && solidPlan.contains(beside) && note.done.contains(beside) && left.stream().noneMatch(other -> other.at.equals(beside))) lid = beside;
+			}
+			if (!shutIn || lid == null) continue;
+			BlockPos out = lid;
+			BuildPlan.Cell cell = plan.cells.stream().filter(one -> one.kind() != null && origin.offset(one.offset()).equals(out)).findFirst().orElse(null);
+			if (cell == null) continue;
+			reopened.add(work.at);
+			Work open = new Work(out, null);
+			open.trim = open.tree = true;
+			left.add(open);
+			left.add(new Work(out, cell.kind()));
+			held.put(out, work);
+			standing--;
+			trace(player, "takes out " + xyz(out) + " to reach " + xyz(work.at));
 			return true;
 		}
 		return false;
@@ -1275,7 +1306,7 @@ public final class ServerPlanController implements ServerController {
 			newSpot();
 			return running();
 		}
-		if (bare(player, s.active) || prop(player, s.active)) {
+		if (bare(player, s.active) || prop(player, s.active) || reopen(player, s.active)) {
 			triedSpots.clear();
 			search = null;
 			phase = Phase.WORK;
@@ -1848,7 +1879,10 @@ public final class ServerPlanController implements ServerController {
 			if (laidThere != null) note.laidUnseen.remove(at.asLong());
 		}
 		BlockState state = terrain.known(at.getX(), at.getY(), at.getZ());
-		if (state == null) return lastSeen.get(at.asLong());
+		if (state == null) {
+			state = lastSeen.get(at.asLong());
+			return state == null && note != null ? note.saw.get(at.asLong()) : state;
+		}
 		lastSeen.put(at.asLong(), state);
 		return state;
 	}

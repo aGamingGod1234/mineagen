@@ -106,8 +106,8 @@ async function changed(command, ground, drawn, allowed, within) {
 		for (const plant of ['#minecraft:flowers', '#minecraft:replaceable']) if (passed(await command(`execute if block ${cell.join(' ')} ${plant}`))) return null;
 		// Cactus and cane grow, mushrooms and vines spread by themselves.
 		for (const grown of ['minecraft:cactus', 'minecraft:sugar_cane', 'minecraft:brown_mushroom', 'minecraft:red_mushroom', 'minecraft:bamboo', 'minecraft:vine']) if (passed(await command(`execute if block ${cell.join(' ')} ${grown}`))) return null;
-		// Covered grass turns to dirt, grass spreads, leaves count their distance to a trunk.
-		for (const live of ['#minecraft:leaves', '#minecraft:replaceable']) if (passed(await command(`execute if block ${was} ${live}`)) && passed(await command(`execute if block ${cell.join(' ')} ${live}`))) return null;
+		// Covered grass turns to dirt, grass spreads, leaves count their distance to a trunk, a nest its honey.
+		for (const live of ['#minecraft:leaves', '#minecraft:replaceable', '#minecraft:beehives']) if (passed(await command(`execute if block ${was} ${live}`)) && passed(await command(`execute if block ${cell.join(' ')} ${live}`))) return null;
 		const soil = async at => { for (const kind of SOIL) if (passed(await command(`execute if block ${at} ${kind}`))) return true; return false; };
 		if (await soil(was) && await soil(cell.join(' '))) return null;
 		return `placed or changed at ${cell.join(',')}`;
