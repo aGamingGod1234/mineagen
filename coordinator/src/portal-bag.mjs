@@ -1,3 +1,4 @@
+import { UNREACHED } from './find-search.mjs';
 import { nightFor } from './night-cover.mjs';
 import { getSwitch } from './switches.mjs';
 
@@ -17,7 +18,7 @@ const CRAFT_LOGS = 2;
 // Hungry or hurt with less than two meals held, by day on the surface: food first, by the ordinary route.
 const MEAL_POINTS = 16;
 // A whole unlit frame this near is lit rather than another one built.
-const FRAME_NEAR = 128;
+const FRAME_NEAR = 48;
 const CHESTPLATE_IRON = 8;
 const PICKAXE = /^minecraft:(stone|copper|iron|diamond|netherite)_pickaxe$/;
 const GOOD_PICKAXE = /^minecraft:(iron|diamond|netherite)_pickaxe$/;
@@ -32,6 +33,8 @@ const POOL_ROWS = 4;
 export const LAVA_TRIP_MS = 420_000;
 export const LAVA_WALK_MS = 90_000;
 export const PORTAL_BUILD_MS = 300_000;
+// A walk that ended because there is no way, not because it ran out of time or was stopped.
+const NO_WAY = new Set(['NO_ROUTE', 'NO_PATH', 'NO_STANDABLE_PATH', 'NO_SEEN_ROUTE', 'PATH_BLOCKED', 'STALLED_IN_PLACE', 'NO_PROGRESS']);
 
 export const bagReadyOn = (environment = process.env) => getSwitch('portal.bagReady', environment).value === true;
 
@@ -56,7 +59,10 @@ export function bagReadyStep(f, o, environment = process.env, known = null) {
 	const starving = f.foodNeeded && f.foodPoints < MEAL_POINTS;
 	if (starving && daySurface && !f.foodHandedBack) return null;
 	const frame = count(/^minecraft:(flint_and_steel|fire_charge)$/) > 0 ? unlitFrame(o, known) : null;
-	if (frame) return [`light the frame at ${frame.x},${frame.y},${frame.z}: walk there, interact_block the top of its bottom row with ${count(/^minecraft:flint_and_steel$/) ? 'flint_and_steel' : 'fire_charge'}`, `whole and unlit, ${frame.obsidian}/${frame.needed} obsidian`];
+	const hungry = !f.foodNeeded ? '' : f.food === 0 ? '; no food held: take an animal met on the way' : '; low hunger/health: eat first';
+	// The remembered place is the lowest cell inside the opening; the obsidian to click is the one under it.
+	if (frame) return [`light the frame: walk to ${frame.x},${frame.y},${frame.z}, clear its opening, interact_block the top of ${frame.x},${frame.y - 1},${frame.z} with ${count(/^minecraft:flint_and_steel$/) ? 'flint_and_steel' : 'fire_charge'}${f.foodNeeded ? '; eat first' : ''}`,
+		'it stands whole; if that fails build nether_portal elsewhere'];
 	if (!canBuildPortal(count)) return null;
 	const has = re => count(re) > 0;
 	const framed = count(/^minecraft:obsidian$/) >= 10;
@@ -77,7 +83,6 @@ export function bagReadyStep(f, o, environment = process.env, known = null) {
 		return [`obtain cooked_${f.nearbyMeat} count ${count(new RegExp(`^minecraft:cooked_${f.nearbyMeat}$`)) + 4} from the animals in view`, `food ${f.foodPoints}/${PORTAL_KIT.food} points; then build nether_portal`];
 	if (daySurface && f.woodLogs < CRAFT_LOGS && !f.woodHandedBack)
 		return [`obtain log count ${f.logs + Math.ceil(PORTAL_KIT.logs - f.woodLogs)}`, `wood ${Math.floor(f.woodLogs)}/${PORTAL_KIT.logs} logs for spare tools; then build nether_portal`];
-	const hungry = !f.foodNeeded ? '' : f.food === 0 ? '; no food held: take an animal met on the way' : '; low hunger/health: eat first';
 	if (framed) return [`build nether_portal${hungry}`, 'the bag is ready: ten obsidian and a lighter'];
 	if (!has(/^minecraft:water_bucket$/)) return [`obtain water_bucket, then build nether_portal${hungry}`, 'the bag is ready but for water'];
 	return [`build nether_portal: it finds lava, casts the frame and lights it${hungry}`, 'the bag is ready; make armour from iron met on the way, no trip for it'];
@@ -101,13 +106,13 @@ const lavaSource = row => LAVA.test(row?.blockId ?? '') && row.visible !== false
 
 /**
  * A pool the build order can start from: in view now and inside its box. Lava only remembered, a spill or a single source is
- * not: the search walks back to remembered lava, and ends at its first look where a pool is in view.
+ * not, nor a landmark, which does not say whether its lava flows: the search ends at its first look at one, and the errand
+ * walks there.
  */
 function poolInView(o) {
 	const at = placeOf(o);
 	if (at === null || o.continuity?.rememberedSections?.includes('blocks')) return false;
-	const near = rows => (rows ?? []).filter(row => lavaSource(row) && inBuildBox(at, row));
-	return near(o.blocks).length >= POOL_ROWS || near(o.landmarks).length > 0;
+	return (o.blocks ?? []).filter(row => lavaSource(row) && inBuildBox(at, row)).length >= POOL_ROWS;
 }
 
 /** An order that may become the errand. It blocks its turn as a search does, so a danger stops it as it stops a search. */
@@ -137,9 +142,10 @@ export const skipsIronTrip = (o, environment = process.env) => bagReadyOn(enviro
 
 /**
  * One find; for a portal errand also the walk to the lava seen (a search ends at its first sight, which can be 100 blocks
- * off) and the build there. Each part asks for its own time. A search, a walk or a danger that ends it hands back.
+ * off) and the build there. Each part asks for its own time. A search, a walk or a danger that ends it hands back. Lava with
+ * no way to it, or that shows no pool and no site from beside it, is left out of the next search.
  */
-export async function runErrand(tool, { find, act, observe, interrupted = () => false, extendLease }) {
+export async function runErrand(tool, { find, act, observe, interrupted = () => false, missPlace, extendLease }) {
 	const extend = ms => { try { extendLease?.(ms); } catch { /* the lease is the planner's */ } };
 	if (tool.thenBuild === undefined) return find();
 	extend(tool.arguments.timeoutMs);
@@ -148,17 +154,22 @@ export async function runErrand(tool, { find, act, observe, interrupted = () => 
 	const seen = found.find?.seen, where = placed(seen) ? `Lava seen at ${seen.x},${seen.y},${seen.z}` : 'Lava seen';
 	const stop = () => ({ state: 'INTERRUPTED', reasonCode: 'DANGER', message: `${where}; stopped for danger before the build. Deal with it, then order build nether_portal again` });
 	if (interrupted()) return stop();
-	const at = placeOf(await observe());
-	if (placed(seen) && (at === null || !inBuildBox(at, seen))) {
+	const leaveOut = () => { if (placed(seen)) missPlace?.({ x: seen.x, y: seen.y, z: seen.z, blockId: 'minecraft:lava' }, UNREACHED); };
+	let pool = poolInView(await observe());
+	if (placed(seen) && !pool) {
 		extend(LAVA_WALK_MS);
 		const walk = await act('travel_to', { x: seen.x + 0.5, y: seen.y + 1, z: seen.z + 0.5, tolerance: 5, build: true, timeoutMs: LAVA_WALK_MS });
 		if (interrupted()) return stop();
-		const there = placeOf(await observe());
-		if (walk?.state !== 'SUCCEEDED' && (there === null || !inBuildBox(there, seen)))
-			return { ...walk, message: `${where}, but the walk to it ended: ${walk?.message ?? walk?.reasonCode ?? walk?.state}. Get there another way, then build nether_portal` };
+		const now = await observe(), there = placeOf(now);
+		pool = poolInView(now);
+		if (walk?.state !== 'SUCCEEDED' && !pool && (there === null || !inBuildBox(there, seen) || NO_WAY.has(walk?.reasonCode))) {
+			if (NO_WAY.has(walk?.reasonCode)) leaveOut();
+			return { ...walk, message: `${where}, but the walk to it ended: ${walk?.message ?? walk?.reasonCode ?? walk?.state}. ${NO_WAY.has(walk?.reasonCode) ? 'The next build nether_portal looks for other lava' : 'Order build nether_portal again to go on'}` };
+		}
 	}
 	extend(tool.thenBuild.timeoutMs ?? PORTAL_BUILD_MS);
 	const built = await act('build', tool.thenBuild);
+	if (built?.reasonCode === 'BUILD_NO_SITE' && !pool) leaveOut();
 	return { ...built, message: `${where}, then build nether_portal: ${built?.message ?? built?.reasonCode ?? built?.state}` };
 }
 
