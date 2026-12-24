@@ -4,6 +4,7 @@ import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 
 /** The escape job's choices (way out of water, way out of a hole) and its hole test, over synthetic terrain. */
 public final class EscapeVerification {
