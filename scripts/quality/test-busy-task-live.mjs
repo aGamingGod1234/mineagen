@@ -6,7 +6,7 @@
 import { mkdir, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { boot } from './watch-replay.mjs';
+import { boot, unshownTickRate } from './watch-replay.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 
@@ -21,7 +21,7 @@ await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) throw new Error('Use a fresh output directory');
 const AGENT = 'Probe', FREE = 'beat the game', rows = [], startedAt = Date.now();
 const planned = process.env.OLD === '1' ? 1 : 4;
-const s = await boot(out, { jar: path.resolve(jarArg ?? path.join(root, MOD_JAR)), template, port, world: null, seed: 11 });
+const s = await boot(out, { jar: path.resolve(jarArg ?? path.join(root, MOD_JAR)), template, port, world: null, seed: 11, tickRate: unshownTickRate('never played in a 20 vs 60 TPS comparison') });
 const none = () => null, soon = (type, match = () => true, ms = 4_000) => s.inbox.wait(type, match, ms).catch(none);
 /** Gives the free task and plays the coordinator's part until Minecraft has answered. */
 async function give(name, verb, { read, status }) {
