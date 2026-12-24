@@ -341,7 +341,7 @@ function repairToolArguments(name, value) {
 	const repairAction = (type, input, prefix = '') => {
 		// A left-out arguments object is {} for every act, startAction, replaceAction and sequence step: respawn, dismount,
 		// wake_up and start_fall_flying take no fields. Actions with required fields still fail naming the missing field.
-		const repaired = repairActionArguments(type, input === undefined ? {} : input), clear = repairClearAction(type, repaired.arguments, input);
+		const repaired = repairActionArguments(type, input === undefined ? {} : input), clear = repairClearAction(type, repaired.arguments);
 		for (const [key, note] of Object.entries({ ...repaired.adjusted, ...clear.adjusted })) adjusted[`${prefix}${key}`] = note;
 		return clear.arguments;
 	};

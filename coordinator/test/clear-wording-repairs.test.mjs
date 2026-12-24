@@ -31,6 +31,9 @@ test('with orders.clearWording on, a slip runs as exactly the order it means and
 	}
 	const action = args => normalizeMinecraftToolCall('startAction', { actionType: 'dig_to', arguments: args });
 	assert.deepEqual(action({ x: 3.5, z: 4 }), action({ pattern: 'tunnel', x: 3, z: 4 }), 'the same dig outside a step');
+	const chain = args => normalizeMinecraftToolCall('sequence', { actions: [{ actionType: 'look_at', arguments: { x: 1, y: 2, z: 3 } }, { actionType: 'dig_to', arguments: { timeoutMs: 60_000, ...args } }] });
+	assert.deepEqual(chain({ x: 3.5, z: 4 }), chain({ pattern: 'tunnel', x: 3, z: 4 }), 'the same dig in a sequence');
+	assert.match(toolAdjustments(chain({ x: 3, z: 4 }))['actions[1].arguments.pattern'], /^tunnel/);
 }));
 
 test('off, every slip is refused as before', () => withSwitch('off', () => {
@@ -57,7 +60,11 @@ test('orders that could mean something else, or that the bot cannot do as asked,
 	];
 	for (const order of refused) assert.throws(() => step(...order), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' }, JSON.stringify(order));
 	assert.throws(() => step('travel_to', { ...ore, mineOnArrival: true, stopWhenSeen: 'minecraft:lava' }), /needs a plain travel_to/, 'the refusal says what it cannot go with');
-	assert.throws(() => normalizeMinecraftToolCall('act', { actionType: 'dig_to', arguments: { pattern: 'stairs', x: 1, z: 2 } }), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' }, 'stairs outside a step');
+	const digs = [{ pattern: 'stairs', x: 1, z: 2 }, { pattern: 'Staircase', x: 1, z: 2 }, { x: 1, z: 2, maxShaftY: -50 }];
+	for (const dig of digs.map(args => ({ actionType: 'dig_to', arguments: args }))) {
+		for (const [name, call] of [['act', dig], ['startAction', dig], ['sequence', { actions: [{ actionType: 'look_at', arguments: { x: 1, y: 2, z: 3 } }, dig] }]])
+			assert.throws(() => normalizeMinecraftToolCall(name, call), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' }, `${name} ${JSON.stringify(dig)}`);
+	}
 }));
 
 test('the caller\'s arguments are left as they were', () => withSwitch('on', () => {

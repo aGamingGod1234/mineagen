@@ -5,19 +5,19 @@ const isPlainObject = (value) => value !== null && typeof value === 'object' && 
 const rename = (target, from, to) => { target[to] = target[from]; delete target[from]; };
 
 /**
- * Slips in one dig whose meaning is clear from the order itself. asked is the dig as the AI wrote it, before other
- * repairs; the caller shows the notes. Not here on purpose: a walk to closer than 1 block and a retrace with
- * fightThrough. Two readers found the order the bot can run does less than the AI asked for in those.
+ * Slips in one dig whose meaning is clear from the order itself; the caller shows the notes. Not here on purpose: a
+ * walk to closer than 1 block and a retrace with fightThrough. Two readers found the order the bot can run does less
+ * than the AI asked for in those.
  */
-export function repairClearAction(type, input, asked = input) {
+export function repairClearAction(type, input) {
 	if (type !== 'dig_to' || !isPlainObject(input) || !on()) return { arguments: input };
 	const args = { ...input }, adjusted = {};
 	for (const key of ['x', 'z']) if (Number.isFinite(args[key]) && !Number.isInteger(args[key])) {
 		adjusted[key] = `${Math.floor(args[key])} (the block holding ${args[key]})`;
 		args[key] = Math.floor(args[key]);
 	}
-	// Without y only a tunnel can run. A named pattern, stairs included, or a shaft limit asks for another dig.
-	if (asked?.pattern === undefined && args.pattern === undefined && args.y === undefined && args.maxShaftY === undefined && (args.x !== undefined || args.z !== undefined)) {
+	// Without y only a tunnel can run. A named pattern or a shaft limit asks for another dig.
+	if (args.pattern === undefined && args.y === undefined && args.maxShaftY === undefined && (args.x !== undefined || args.z !== undefined)) {
 		args.pattern = 'tunnel';
 		adjusted.pattern = 'tunnel (no y given)';
 	}
