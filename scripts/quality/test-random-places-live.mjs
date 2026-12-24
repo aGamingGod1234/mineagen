@@ -205,9 +205,12 @@ async function dress(place) {
 		const reply = String(await command(text));
 		if (/unknown|expected|invalid|incorrect/i.test(reply)) throw new Error(`bag: ${text}: ${reply.slice(0, 120)}`);
 	}
-	// The bag names the thing in hand, but only the body can hold it out; without this it holds whatever slot the last place left.
-	const inHand = from.bag?.find(([slot, item, count]) => slot === 'mainhand' && item && item !== 'air' && count > 0)?.[1];
-	if (inHand) { const held = await s.act('select_item', { itemId: `minecraft:${inHand}` }); if (held.state !== 'SUCCEEDED') throw new Error(`could not hold ${inHand}: ${held.reasonCode}`); }
+	// Only the body can turn to a slot; without this it holds whatever slot the last place left. An empty hand borrows a stick for it.
+	const slot = from.sel ?? 0, inHand = from.bag?.find(([at, item, count]) => at === 'mainhand' && item && item !== 'air' && count > 0)?.[1];
+	if (!inHand) await command(`item replace entity ${AGENT} hotbar.${slot} with minecraft:stick`);
+	const held = await s.act('select_tool', { sourceSlot: slot, hotbarSlot: slot, expectedItemId: `minecraft:${inHand ?? 'stick'}`, minRemainingDurability: 0 });
+	if (held.state !== 'SUCCEEDED') throw new Error(`could not hold ${inHand ?? 'an empty hand'}: ${held.reasonCode}`);
+	if (!inHand) await command(`item replace entity ${AGENT} hotbar.${slot} with minecraft:air`);
 	await command(`time set ${from.day}`);
 	await command(`weather ${from.rain ? 'rain' : 'clear'}`);
 	if (place.kind === 'tunnel') for (const text of tunnelCommands(tunnelCells(place, place.start).cells)) await command(`execute in ${from.dim} run ${text}`);
