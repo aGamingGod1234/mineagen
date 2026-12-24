@@ -76,7 +76,7 @@ try {
 			await note(row);
 		}
 		// Arrows fall on Mate from above, shot by Digger, who looks the other way: a bow is aimed over the head or ahead of a walker.
-		for (const [weapon, blows] of [['blow', 1], ['blow', 2], ['arrow', 1], ['arrow', 2]]) {
+		for (const [weapon, blows] of [['blow', 1], ['blow', 2], ['blow', 6], ['arrow', 1], ['arrow', 2]]) {
 			const row = { name: `${round}/${weapon}s/${blows}`, kind: `${blows} ${weapon}${blows > 1 ? 's' : ''}`, round, on };
 			try {
 				await reset();
@@ -103,6 +103,6 @@ try {
 		}
 	}
 } catch (error) { console.log(`ERROR ${String(error?.stack ?? error).split('\n').slice(0, 3).join(' ')}`); } finally { await s?.stop().catch(() => {}); }
-const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: rounds * (Object.keys(MOBS).length + 5), strict });
+const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: rounds * (Object.keys(MOBS).length + 6), strict });
 console.log(JSON.stringify(report));
 process.exit(report.exitCode);
