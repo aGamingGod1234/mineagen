@@ -553,7 +553,7 @@ export const SWITCHES = Object.freeze([
 	// ServerTravelController.java mayTakeLonger(): per travel_to.
 	entry({ name: 'travel.overtime', env: 'MINEAGEN_TRAVEL_OVERTIME', property: 'mineagen.travel.overtime', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'A travel_to whose timeoutMs runs out goes on for 20 to 40 s more, only while its pace of the last 15 s gets it to the target inside that time. A walk inside a rest, an escape, a cast or a hunt keeps to its limit. In 24 full games on main 124 trips ran out of time with their distance known; 62 would have arrived within the same time again.',
+		reason: 'A travel_to whose timeoutMs runs out goes on for 20 to 40 s more, only while its pace of the last 15 s gets it to the target inside that time, or while it is within 6 blocks and came closer in those 15 s. A retrace, and a walk inside a rest, an escape, a cast or a hunt, keeps to its limit. In 24 full games on main 124 trips ran out of time with their distance known; 62 would have arrived within the same time again.',
 		readers: ['ServerTravelController.java overtimeEnabled (per travel_to)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The random-places round (test-random-places-live.mjs), on against off on one build: more orders finished, no more deaths and no more game time per finished order; then default on.' } }),
 	// ServerBuildController.java castsInstead() and ServerActionExecutor.java CAST_OBSIDIAN: per call.
