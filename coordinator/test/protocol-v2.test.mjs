@@ -2890,6 +2890,18 @@ test('messages behind a line that closes the link are named', async (t) => {
 	assert.equal(handled.length + dropped.length, 4, `handed on ${handled}, named ${dropped.length}`);
 });
 
+for (const [what, bad] of [['cannot be read', () => '{"broken'], ['is too long', (limit) => `{"long":"${'x'.repeat(limit)}"}`]]) test(`messages that arrive together with a line that ${what} are named`, async (t) => {
+	const fixture = await readyBridgeFixture(t), handled = [], dropped = [];
+	fixture.bridge.on('conversation_event', (envelope) => handled.push(envelope.payload.sequence));
+	fixture.bridge.on('conversationDropped', ({ agentId, payload }) => dropped.push([agentId, payload.sequence]));
+	const say = (sequence) => JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence })));
+	fixture.socket.emit('data', `${[say(1), say(2), bad(65_536), say(3), bad(10), say(4)].join('\n')}\n`);
+	assert.equal(fixture.socket.destroyed, true);
+	assert.deepEqual(handled, []);
+	// Behind a line that is too long the rest of the bytes is thrown away unread.
+	assert.deepEqual(dropped, (what === 'is too long' ? [1, 2] : [1, 2, 3, 4]).map((n) => ['agent-a', n]));
+});
+
 test('a crowd around many bots never keeps the link unread', async (t) => {
 	const crowded = Array.from({ length: 20 }, (_, index) => `agent-${index}`);
 	const fixture = await readyBridgeFixture(t, ['agent-a', ...crowded].map((agentId) => registeredRecord(agentId)));

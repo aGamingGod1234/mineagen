@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { AtomicAgentStore, isDiskFault } from './observed-memory-store.mjs';
 import { HeldRecords } from './held-records.mjs';
-import { canonicalConversationEntry, conversationWakes } from './conversation-memory.mjs';
+import { canonicalConversationEntry, conversationWakes, saidToBot } from './conversation-memory.mjs';
 import { MAX_IDENTIFIER_LENGTH } from './constants.mjs';
 import { getSwitch } from './switches.mjs';
 
@@ -65,12 +65,13 @@ function storageFailure(error) {
  * While the disk refuses, messages are taken, delivered and marked in memory and saved once it works again (HeldRecords).
  * together (switch messages.savedTogether): messages that wait for the disk are saved in one go, and so is the mark that a
  * turn has heard them; a message still counts as taken only once it and the index are saved.
- * onUnread(count) hears how many messages nobody had read when a new session takes over the mailbox: they go with the old one.
+ * onUnread(count) hears of messages to the bot that it will never read: those a new session leaves behind in the old one, and
+ * those whose text is damaged. A message counts as read once the model's program accepted the turn that carried it.
  * A null directory uses isolated temporary disk pages, deleted on close and written without sync.
  */
 export class PendingConversationInbox {
 	#directory; #temporary; #disk; #records; #index; #onDamaged; #onHeld; #onUnread; #lane = Promise.resolve();
-	#epoch = 0; #reservations = new Map(); #scan = 0; #closed = false; #together; #gathering = null;
+	#epoch = 0; #reservations = new Map(); #scan = 0; #accepted = new Set(); #closed = false; #together; #gathering = null;
 	constructor({ directory = null, agentId, onDamaged = null, onHeld = null, onUnread = null, together = getSwitch('messages.savedTogether').value, storeFactory = (options) => new AtomicAgentStore(options) }) {
 		this.#directory = directory === null ? null : join(directory, `pending-${hash(agentId)}`);
 		this.#temporary = directory === null;
@@ -218,13 +219,17 @@ export class PendingConversationInbox {
 		await this.#save({ version: 1, scope, generation: randomUUID(), head: 0, tail: 0, last: null,
 			garbage: old ? { generation: old.generation, head: old.head, tail: old.tail } : null });
 		this.#scan = 0;
+		this.#accepted.clear();
 		if (unread > 0) this.#onUnread(unread);
 		await this.#garbage();
 	}
 	async #countUnread() {
 		let count = 0;
-		// A page that cannot be read now was not read by the bot either.
-		for (let at = this.#index.head; at < this.#index.tail; at++) if (!(await this.#page(at).catch(() => null))?.delivered) count++;
+		for (let at = this.#index.head; at < this.#index.tail; at++) {
+			// A page that cannot be read now was not read by the bot either. One marked as lost was told of then.
+			const page = (await this.#records.recover(this.#key(at), usablePage).catch(() => null))?.value;
+			if (page ? !page.delivered && saidToBot(page.entry) && !this.#accepted.has(page.entry.sequence) : true) count++;
+		}
 		return count;
 	}
 	open(scope) { return this.#run(() => this.#scope(scope)); }
@@ -366,6 +371,7 @@ export class PendingConversationInbox {
 		// The text is gone. A page that says so lets everything behind it through.
 		if (!damaged) this.#onDamaged?.({ store: 'pending', file: 'page', reason: 'missing' });
 		await this.#records.write(this.#key(at), LOST);
+		this.#onUnread?.(1);
 		return LOST;
 	}
 	/** The server sent a lost message again: its page gets its text back and is unread. */
@@ -394,7 +400,7 @@ export class PendingConversationInbox {
 			if (epoch !== this.#epoch) throw failure('STALE_PLAN');
 			if (this.#reservations.size >= 2) throw failure('INBOX_RESERVATION_BUSY');
 			// A fence may reset scan before an accepted commit advances the head.
-			const token = { id: randomUUID(), epoch, positions: [], entries: [], next: Math.max(this.#scan, this.#index.head), returned: Infinity };
+			const token = { id: randomUUID(), epoch, positions: [], entries: [], next: Math.max(this.#scan, this.#index.head), returned: Infinity, generation: this.#index.generation };
 			this.#reservations.set(token.id, token);
 			try {
 				let inspected = 0;
@@ -432,12 +438,12 @@ export class PendingConversationInbox {
 	fence() { this.#epoch++; this.#reservations.clear(); this.#scan = this.#index?.head ?? 0; }
 	commit(token) {
 		return this.#run(async () => {
-			if (this.#reservations.get(token?.id) !== token) return false;
+			if (this.#reservations.get(token?.id) !== token) return this.#acceptedLate(token);
 			await this.#load();
 			try {
 				if (this.#together && await this.#passAll(token)) return true;
 				for (let i = 0; i < token.positions.length; i++) {
-					if (token.epoch !== this.#epoch) return false;
+					if (token.epoch !== this.#epoch) return this.#acceptedLate(token);
 					await this.#records.write(this.#key(token.positions[i]), { entry: token.entries[i], delivered: true, scope: this.#index.scope });
 				}
 				this.#reservations.delete(token.id);
@@ -445,6 +451,11 @@ export class PendingConversationInbox {
 				return true;
 			} catch (error) { this.rollback(token); throw error; }
 		});
+	}
+	/** The link closed before the mark was saved: this session offers them again, but if there is none any more the bot has read them all the same. */
+	#acceptedLate(token) {
+		if (token !== undefined && token.generation === this.#index?.generation) for (const { sequence } of token.entries) this.#accepted.add(sequence);
+		return false;
 	}
 	/** Heard messages at the front leave with one save: the index moves past them all, then their files go. */
 	async #passAll(token) {

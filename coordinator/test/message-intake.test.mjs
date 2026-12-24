@@ -122,11 +122,32 @@ for (const together of [true, false]) test(`a message the bot cannot take is ${t
 	const { say, bridge } = await bot(t, together);
 	await say(5);
 	await say(4).catch((error) => assert.equal(error.code, 'CONVERSATION_OUT_OF_ORDER'));
-	bridge.emit('conversationDropped', { agentId: 'agent-a', error: Object.assign(new Error('full'), { code: 'CONVERSATION_BACKPRESSURE' }), connectionEpoch: 1 });
+	bridge.emit('conversationDropped', { agentId: 'agent-a', payload: event(6, false), error: Object.assign(new Error('full'), { code: 'CONVERSATION_BACKPRESSURE' }), connectionEpoch: 1 });
 	await new Promise((resolve) => setTimeout(resolve, 20));
 	const notices = bridge.sent.filter(({ type }) => type === 'agent_notice');
 	// The second loss waits to be told with those after it.
 	assert.deepEqual(notices.map(({ agentId, payload }) => [agentId, payload]), together ? [['agent-a', { severity: 'warning', code: 'MESSAGES_NOT_TAKEN', message: 'A message to me was lost. Please say it again.' }]] : []);
+});
+
+test('a loss counted before the bot is listed again is told once it is, one of a bot that is gone is dropped, and one only overheard is none', async () => {
+	const told = [], known = new Set(), timers = [];
+	const intake = new MessageIntake({ known: (id) => known.has(id), setTimer: (run) => { timers.push(run); return timers.length; }, clearTimer() {}, tell: async (agentId, { message: line }) => told.push([agentId, line]) });
+	const tick = async () => { for (const run of timers.splice(0)) run(); await new Promise((resolve) => setImmediate(resolve)); };
+	intake.missed({ agentId: 'a', payload: { ...event(1, false), scope: 'public' } }, null);
+	assert.equal(timers.length, 0, 'nobody said it to the bot');
+	intake.lost('a', null, 2);
+	await tick();
+	intake.missed({ agentId: 'a', payload: { ...event(2, false), wakes: false } }, null);
+	assert.deepEqual(told, []);
+	known.add('a');
+	await tick();
+	assert.deepEqual(told.splice(0), [['a', '3 messages to me were lost. Please say them again.']]);
+	known.delete('a');
+	intake.lost('a', null);
+	for (let n = 0; n < 20; n++) await tick();
+	known.add('a');
+	await tick();
+	assert.deepEqual([told, timers.length], [[], 0]);
 });
 
 test('every lost message is in exactly one line, also when the link is down for a while', async () => {

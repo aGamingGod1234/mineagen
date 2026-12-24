@@ -1,7 +1,11 @@
+import { saidToBot } from './conversation-memory.mjs';
+
 /** How long further lost messages are counted before the game is told of them together. */
 const TELL_EVERY_MS = 5_000;
 /** How soon a full queue is first asked again to let the bot hear a saved message. */
 const ASK_AGAIN_MS = 250;
+/** How often a bot that is not listed is looked for before its count is dropped: after a restart the list can come later than the loss. */
+const LOOKS = 12;
 const TOO_MANY = /BACKPRESSURE$/;
 
 /** What the players read under the bot's name. Every lost message is in exactly one of these lines. */
@@ -37,9 +41,9 @@ export class MessageIntake {
 			if (this.#mustWait(agentId)) await this.#inTurn(agentId, connectionEpoch, () => { saving = this.#save(message, connectionEpoch); }, true);
 			else saving = this.#save(message, connectionEpoch);
 			// The link closed before its turn came, and the game does not say it again.
-			if (saving === null) { this.lost(agentId, null); return; }
+			if (saving === null) { this.missed(message, null); return; }
 			admitted = await saving;
-		} catch (error) { this.lost(agentId, error); return; }
+		} catch (error) { this.missed(message, error); return; }
 		// Saved, so from here on only the waking can fail.
 		const item = { message, admitted, connectionEpoch }, unheard = this.#unheard.get(agentId);
 		if (unheard !== undefined) { unheard.items.push(item); return; }
@@ -88,19 +92,23 @@ export class MessageIntake {
 		catch (error) { this.#report(agentId, error, connectionEpoch); throw error; }
 		await turn;
 	}
-	/** Messages the bot will never read. */
+	/** One message the bot will never read. What it only would have overheard is nobody's loss. */
+	missed({ agentId, payload }, error) { if (saidToBot(payload)) this.lost(agentId, error); }
+	/** Messages to the bot that it will never read. */
 	lost(agentId, error, count = 1) {
 		// STALE_PLAN: saved, but the link closed meanwhile. It is read on the next one, or counted there if the game started anew.
 		if (this.#closed || error?.code === 'STALE_PLAN') return;
 		let entry = this.#lost.get(agentId);
-		if (entry === undefined) this.#lost.set(agentId, entry = { count: 0, codes: new Set(), timer: null, telling: false });
+		if (entry === undefined) this.#lost.set(agentId, entry = { count: 0, codes: new Set(), timer: null, telling: false, looks: 0 });
 		entry.count += count;
 		entry.codes.add(String(error?.code ?? 'UNKNOWN'));
 		if (!entry.telling) void this.#say(agentId, entry);
 	}
 	async #say(agentId, entry) {
 		entry.timer = null;
+		if (!this.#closed && entry.count > 0 && !this.#known(agentId) && ++entry.looks < LOOKS) { entry.telling = true; this.#sayLater(agentId, entry); return; }
 		if (this.#closed || entry.count === 0 || !this.#known(agentId)) { this.#lost.delete(agentId); return; }
+		entry.looks = 0;
 		const { count, codes } = entry;
 		entry.telling = true;
 		entry.count = 0;
@@ -111,7 +119,9 @@ export class MessageIntake {
 			entry.count += count;
 			for (const code of codes) entry.codes.add(code);
 		}
-		if (this.#closed) return;
+		if (!this.#closed) this.#sayLater(agentId, entry);
+	}
+	#sayLater(agentId, entry) {
 		entry.timer = this.#setTimer(() => this.#say(agentId, entry), TELL_EVERY_MS);
 		entry.timer?.unref?.();
 	}

@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readdir, rm, truncate } from 'node:fs/promises';
+import { cp, mkdtemp, readdir, readFile, rm, truncate } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import test from 'node:test';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
@@ -82,6 +82,42 @@ test('a new session tells how many messages nobody had read, a removed bot tells
 	await inbox.remove();
 	await inbox.open('three');
 	assert.deepEqual(unread, [3]);
+	await inbox.close();
+});
+
+test('of what a new session leaves behind, only messages to the bot that no turn was accepted with are told', DISK_BOUND, async (t) => {
+	const { directory } = await mailbox(t), unread = [], inbox = new PendingConversationInbox({ directory, agentId: 'fixture-agent', together: true, onUnread: (count) => unread.push(count) });
+	const said = [entry(1), entry(2), { ...entry(3), scope: 'public' }, { ...entry(4), wakes: false }, entry(5)];
+	await Promise.all(said.map((message) => inbox.append('one', message)));
+	const { token } = await inbox.reserve();
+	inbox.trim(token, 2);
+	inbox.fence();
+	assert.equal(await inbox.commit(token), false, 'the link closed before the mark');
+	await inbox.open('two');
+	assert.deepEqual(unread, [2], 'not the two that were read, nor what was only overheard');
+	await Promise.all([1, 2].map((n) => inbox.append('two', entry(n))));
+	await inbox.commit(token);
+	await inbox.open('three');
+	assert.deepEqual(unread, [2, 2], 'a late mark of an old session says nothing about the same numbers in a new one');
+	await inbox.close();
+});
+
+for (const session of ['one', 'two']) test(`a message whose text is damaged is told once, ${session === 'one' ? 'when a turn comes to it' : 'also when the session is new'}`, DISK_BOUND, async (t) => {
+	const { directory } = await mailbox(t), unread = [], create = () => new PendingConversationInbox({ directory, agentId: 'fixture-agent', together: true, onUnread: (count) => unread.push(count) });
+	const first = create();
+	await Promise.all(upTo(3).map((n) => first.append('one', entry(n))));
+	await first.close();
+	const [folder] = await readdir(directory);
+	for (const name of await readdir(join(directory, folder))) {
+		const file = join(directory, folder, name);
+		if ((await readFile(file, 'utf8')).includes('Instruction 2:')) await truncate(file);
+	}
+	const inbox = create();
+	await inbox.open(session);
+	const read = numbers(await drain(inbox));
+	assert.deepEqual([read, unread], session === 'one' ? [[1, 3], [1]] : [[], [3]]);
+	await inbox.open('three');
+	assert.equal(unread.length, 1);
 	await inbox.close();
 });
 

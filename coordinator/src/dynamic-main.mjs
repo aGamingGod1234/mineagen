@@ -920,7 +920,7 @@ export class DynamicCoordinator extends EventEmitter {
 			return this.#enqueueAgent(message.agentId, async () => this.#heardConversation(message, await this.#receiveConversation(message, connectionEpoch)),
 				{ waitForReconciliation: false, connectionEpoch, transactional: true });
 		});
-		this.#listen('conversationDropped', ({ agentId, error }) => this.#messageIntake?.lost(agentId, error), { lifecycle: true });
+		this.#listen('conversationDropped', (message) => this.#messageIntake?.missed(message, message.error), { lifecycle: true });
 		this.#listen('conversation_wake', (message, connectionEpoch) => {
 			return this.#enqueueAgent(message.agentId, async () => {
 				this.#publishVerbose(message.agentId, message.payload.event.goalRevision, 'conversation', `Conversation wake '${message.payload.event.kind}' received.`, connectionEpoch);
