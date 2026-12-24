@@ -23,6 +23,7 @@ import { validateToolSchema } from './tool-schema-contract.mjs';
 import { OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS } from './obtain-runner.mjs';
 import { MAX_REFLEXES, normalizeReflexEntries } from './reflexes.mjs';
 import { getSwitch } from './switches.mjs';
+import { CHEST_DEFAULT_TIMEOUT_MS, CHEST_JOBS, CHEST_MAX_TIMEOUT_MS, CHEST_MIN_TIMEOUT_MS } from './chest-orders.mjs';
 
 export const MAX_TOOL_RESULT_BYTES = 16_384;
 const COORDINATE_LIMIT = 30_000_000;
@@ -50,9 +51,11 @@ const AFTER_SCHEMA = Object.freeze({ type: 'string', minLength: 1, maxLength: 12
 const KEEP_GOING_SCHEMA = Object.freeze({ type: 'boolean' });
 // do_step verbs: the long body actions that run as one step on their own, plus crafting and smelting. Each maps to the
 // call it runs; the background ones return a handle at once, the rest their result.
+// players.chests: with it off neither the verb nor its line is in the tool the model reads.
+const CHEST_VERB = getSwitch('players.chests').value;
 export const STEP_VERBS = Object.freeze({ travel_to: 'travel_to', dig_to: 'dig_to', mine: 'mine_vein', cast_obsidian: 'cast_obsidian', fight_until: 'fight_until',
-	build: 'build', build_shelter: 'build_shelter', barter_until: 'barter_until', rest: 'rest', gather: 'gather', find: 'find', craft: 'craft', smelt: 'furnace_transaction', obtain: 'obtain', repair_inventory: 'repair_inventory', escape: 'escape' });
-const FOREGROUND_VERBS = new Set(['gather', 'find', 'craft', 'smelt', 'obtain', 'repair_inventory']);
+	build: 'build', build_shelter: 'build_shelter', barter_until: 'barter_until', rest: 'rest', gather: 'gather', find: 'find', craft: 'craft', smelt: 'furnace_transaction', obtain: 'obtain', repair_inventory: 'repair_inventory', escape: 'escape', ...(CHEST_VERB ? { chest: 'chest' } : {}) });
+const FOREGROUND_VERBS = new Set(['gather', 'find', 'craft', 'smelt', 'obtain', 'repair_inventory', 'chest']);
 export const STEP_WHY_LENGTH = 100;
 export const STEP_SEEN_PATTERN = /^seen:((?:[a-z0-9_.-]+:)?[a-z0-9_./-]+)$/;
 // The verbs whose body stops itself when a named block comes into view (stopWhenSeen ends them with TARGET_SEEN).
@@ -107,7 +110,7 @@ export const MINECRAFT_DYNAMIC_TOOLS = Object.freeze([
 	tool('do_step', { ...objectSchema({
 		verb: { type: 'string', enum: Object.keys(STEP_VERBS) },
 		mineOnArrival: { type: 'boolean', description: 'travel_to: mine the visible ore or log at target after safe arrival.' },
-		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' },
+		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' + (CHEST_VERB ? ' chest {do:put|take|tidy|look,items?:[id or id*count, "log" is any log],at?:{x,y,z}}: walks to a chest or barrel in view, near or remembered, does it and closes it; put without items keeps tools, armour and food.' : '') },
 		why: { type: 'string', minLength: 1, maxLength: STEP_WHY_LENGTH },
 		until: { type: 'string', minLength: 1, maxLength: INTENT_FIELDS.until },
 		after: AFTER_SCHEMA,
@@ -844,6 +847,7 @@ function normalizeStep(args) {
 	if (args.verb === 'gather') body = normalizeMinecraftToolCall('gather', target);
 	else if (args.verb === 'find') body = normalizeFind(target);
 	else if (args.verb === 'obtain') body = normalizeObtain(target);
+	else if (args.verb === 'chest') body = normalizeChest(target);
 	else if (args.verb === 'repair_inventory') {
 		requireExactKeys(target, ['menuId', 'containerId', 'stateId', 'itemId', 'inputs', 'allowComponentLoss']);
 		if (target.allowComponentLoss !== true) invalid('repair_inventory requires allowComponentLoss:true: vanilla repair may discard names, non-curse enchantments and other components');
@@ -891,6 +895,27 @@ function normalizeObtain(target) {
 	return { kind: 'obtain', arguments: { item, count: optionalInteger(args.count, 1, 'count', 1, 64),
 		timeoutMs: optionalInteger(args.timeoutMs, OBTAIN_DEFAULT_TIMEOUT_MS, 'timeoutMs', OBTAIN_MIN_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS),
 		...(overrule && args.ironTrip === false ? { ironTrip: false } : {}) } };
+}
+
+/** chest's target: { do, items?, at?, timeoutMs? }; runs as an obtain whose chest field sends it to chest-orders.mjs. */
+function normalizeChest(target) {
+	requireExactKeys(target, ['do', 'items', 'at', 'timeoutMs']);
+	if (!CHEST_JOBS.includes(target.do)) invalid(`chest do must be one of ${CHEST_JOBS.join(', ')}`);
+	const rows = target.items === undefined ? [] : Array.isArray(target.items) ? target.items : [target.items];
+	if (rows.length > 16) invalid('chest items must list at most 16 items');
+	if (rows.length > 0 && !['put', 'take'].includes(target.do)) invalid(`chest ${target.do} takes no items`);
+	const items = rows.map((row) => {
+		const parts = /^(?:minecraft:)?([a-z0-9_]+)(?:\*([1-9][0-9]{0,3}))?$/.exec(boundedText(row, 'items', MAX_IDENTIFIER_LENGTH).trim().toLowerCase());
+		if (parts === null) invalid('chest items are ids such as iron_ingot, or iron_ingot*20 for a count');
+		return { id: parts[1], count: parts[2] === undefined ? null : Number(parts[2]) };
+	});
+	let at;
+	if (target.at !== undefined) {
+		requireExactKeys(requireObject(target.at), ['x', 'y', 'z']);
+		at = Object.fromEntries(['x', 'y', 'z'].map((axis) => [axis, integer(target.at[axis], `at.${axis}`, -COORDINATE_LIMIT, COORDINATE_LIMIT)]));
+	}
+	return { kind: 'obtain', arguments: { chest: { job: target.do, items, ...(at === undefined ? {} : { at }) },
+		timeoutMs: Math.min(CHEST_MAX_TIMEOUT_MS, Math.max(CHEST_MIN_TIMEOUT_MS, optionalInteger(target.timeoutMs, CHEST_DEFAULT_TIMEOUT_MS, 'timeoutMs', 1, Number.MAX_SAFE_INTEGER))) } };
 }
 
 /**
