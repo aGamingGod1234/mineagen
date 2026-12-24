@@ -110,6 +110,7 @@ public final class Switches {
 		new Switch("dig.layFloor", "MINEAGEN_DIG_LAY_FLOOR", "mineagen.dig.layFloor", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("dig.roundOre", "MINEAGEN_DIG_ROUND_ORE", "mineagen.dig.roundOre", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("dig.swimAshore", "MINEAGEN_DIG_SWIM_ASHORE", "mineagen.dig.swimAshore", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("body.outOfWater", "MINEAGEN_BODY_OUT_OF_WATER", "mineagen.body.outOfWater", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.carryOnTool", "MINEAGEN_CARRY_ON_TOOL", "mineagen.body.carryOnTool", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.carryOnMob", "MINEAGEN_CARRY_ON_MOB", "mineagen.body.carryOnMob", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);

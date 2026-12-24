@@ -10,6 +10,49 @@ public final class EscapeVerification {
 	private EscapeVerification() {
 	}
 
+	/** body.outOfWater: which flooded step counts as climbed, where a leak is blocked, and where stairs go beside the water. */
+	private static int outOfWater() {
+		BlockPos step = new BlockPos(-39, 55, -82);
+		check(OutOfWater.onStep(-38.4, 55.3, -81.5, step), "afloat over the step at its height is on it (s10b-r4)");
+		check(!OutOfWater.onStep(-38.4, 54.7, -81.5, step) && !OutOfWater.onStep(-37.9, 55.3, -81.5, step), "under its height or beside its column is not");
+		OutOfWater count = new OutOfWater();
+		int climbed = 0;
+		while (count.climbed()) climbed++;
+		check(climbed == OutOfWater.MAX_STEPS - 1, "climbed steps run out in the end: " + climbed);
+
+		BlockPos feet = new BlockPos(0, 40, 0);
+		java.util.Map<BlockPos, Integer> water = new java.util.HashMap<>();
+		java.util.function.Function<BlockPos, net.minecraft.world.level.material.FluidState> fluid = cell -> (water.containsKey(cell)
+				? net.minecraft.world.level.block.Blocks.WATER.defaultBlockState().setValue(net.minecraft.world.level.block.LiquidBlock.LEVEL, water.get(cell))
+				: net.minecraft.world.level.block.Blocks.AIR.defaultBlockState()).getFluidState();
+		// Level 0 is a source, 1 the water beside it, 7 the thinnest.
+		water.put(feet, 2);
+		water.put(feet.east(), 1);
+		water.put(feet.west(), 3);
+		check(feet.east().equals(OutOfWater.leak(feet, fluid, cell -> true)), "the side with more water in it is where it comes in");
+		check(OutOfWater.leak(feet, fluid, cell -> !cell.equals(feet.east())) == null, "a waterlogged block there takes no block");
+		water.put(feet.above(), 8);
+		water.put(feet.above(2), 0);
+		check(feet.above(2).equals(OutOfWater.leak(feet, fluid, cell -> true)), "water falling on the head is blocked over it first");
+		water.clear();
+		water.put(feet, 0);
+		check(OutOfWater.leak(feet, fluid, cell -> true) == null, "still water of its own has no leak");
+		water.put(feet.north(), 0);
+		check(feet.north().equals(OutOfWater.leak(feet, fluid, cell -> true)), "a pool on one side is blocked off");
+		water.put(feet.east(), 0);
+		water.put(feet.south(), 0);
+		check(OutOfWater.leak(feet, fluid, cell -> true) == null, "water on three sides is a lake, not a leak");
+
+		OutOfWater cut = new OutOfWater();
+		BlockPos lake = feet.north(2).above();
+		check(cut.cutWay(feet, cell -> true, lake::equals, way -> true) != Direction.NORTH, "no stairs into the water");
+		cut.cutting(feet, Direction.EAST);
+		check(cut.cutWay(feet, cell -> !cell.equals(feet.south()), lake::equals, way -> true) == Direction.WEST, "nor where they were cut before, nor where there is no rock to step on");
+		check(cut.cutWay(feet, cell -> true, lake::equals, way -> false) == null, "nor into rock no tool digs");
+		check(cut.waitsToSink(false) && !cut.waitsToSink(true), "a cut starts from the floor");
+		return 13;
+	}
+
 	/** Terrain: solid at or below {@code ground}, except the cells {@code hole} opens. */
 	private interface Solid {
 		boolean at(int x, int y, int z);
@@ -134,6 +177,7 @@ public final class EscapeVerification {
 		check(!ServerEscapeController.climbFirst(false, 0, false, 300) && !ServerEscapeController.climbFirst(true, ServerEscapeController.MAX_TRIES, false, 300),
 				"no bank in reach, or the climbs spent: no push");
 		assertions += 10;
+		assertions += outOfWater();
 		assertions += 5;
 		return assertions;
 	}

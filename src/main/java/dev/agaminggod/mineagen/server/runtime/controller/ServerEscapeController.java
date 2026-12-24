@@ -86,6 +86,15 @@ public final class ServerEscapeController implements ServerController {
 	private final Map<BlockPos, Integer> bankTries = new java.util.HashMap<>();
 	private final Set<BlockPos> stairedBanks = new HashSet<>();
 	private BlockPos travelBank;
+	/** body.outOfWater, else null. */
+	private final OutOfWater outOfWater = OutOfWater.enabled() ? new OutOfWater() : null;
+	private boolean swimsAshore;
+
+	/** For the order itself: over open water it swims to land in sight. A dig has its own way to do that. */
+	public ServerEscapeController swimsAshore() {
+		swimsAshore = true;
+		return this;
+	}
 
 	public ServerEscapeController(long timeoutMs, long now, Environment environment) {
 		if (timeoutMs <= 0L) throw new IllegalArgumentException("escape needs a positive timeout");
@@ -191,7 +200,7 @@ public final class ServerEscapeController implements ServerController {
 		if (ledge != null) {
 			wades++;
 			refund = () -> wades--;
-			return startMove(player, wadeUp(ledge.immutable()), "wade up onto the flooded step at " + ledge.toShortString());
+			return startMove(player, outOfWater == null ? wadeUp(ledge.immutable()) : floatUp(ledge.immutable()), "wade up onto the flooded step at " + ledge.toShortString());
 		}
 		// A sealed pocket past the air search's reach: a player swims back the way they came. A bank seen from there is no way
 		// out (travel stops BREATH_NOT_COVERED with no seen way up).
@@ -204,6 +213,10 @@ public final class ServerEscapeController implements ServerController {
 			swims++;
 			refund = () -> swims--;
 			return startMove(player, EscapeMoves.swimUp(), "swim back to where it last breathed");
+		}
+		if (outOfWater != null && !player.isUnderWater() && (bank == null || bankTries.getOrDefault(bank, 0) > 0)) {
+			TickResult made = makeDryGround(player, now);
+			if (made != null) return made;
 		}
 		int tries = bank == null ? 0 : bankTries.merge(bank, 1, Integer::sum);
 		boolean bankAbove = bank != null && bank.getY() > player.getBlockY();
@@ -222,7 +235,8 @@ public final class ServerEscapeController implements ServerController {
 				yield startMove(player, EscapeMoves.swimUp(), "swim to air");
 			}
 			// Afloat and breathing with nowhere dry in reach: a safe stop; the way on is the model's choice.
-			case NO_SHORE -> finish(player, TickResult.failed("ESCAPE_NO_SHORE", "Afloat with air, but no dry footing within " + SHORE_RADIUS
+			case NO_SHORE -> outOfWater != null && swimsAshore && outOfWater.maySwim()
+					? startChild(player, outOfWater.swimming(player.blockPosition(), deadline - now), "swim to land in sight") : finish(player, TickResult.failed("ESCAPE_NO_SHORE", "Afloat with air, but no dry footing within " + SHORE_RADIUS
 					+ " blocks; choose a direction or build (released input sinks)" + done() + facts(player), 0.4D));
 			case NO_WAY -> finish(player, TickResult.failed("ESCAPE_NO_WAY", (bank == null
 					? "Under water with no breathable air reached after " + swims + " swims and no dry footing within " + SHORE_RADIUS + " blocks"
@@ -248,6 +262,46 @@ public final class ServerEscapeController implements ServerController {
 				travelBank = bank.immutable();
 				yield startChild(player, environment.travel(player, bank, childMs(now)), "out of the water to the bank at " + bank.toShortString());
 			}
+		};
+	}
+
+	/** body.outOfWater: no bank, or one a walk did not get onto: blocks the water that runs in, else cuts stairs beside it; null for neither. */
+	private TickResult makeDryGround(ServerPlayer player, long now) {
+		Level level = player.level();
+		// Bobbing at the top of the water the feet are in the air over it.
+		BlockPos feet = level.getFluidState(player.blockPosition()).isEmpty() ? player.blockPosition().below() : player.blockPosition();
+		// Under the open sky this is a river or a sea, not a cut of the body's own.
+		if (level.canSeeSky(feet.above())) return null;
+		String block = plainBlock(player);
+		if (block != null && outOfWater.mayPlug()) {
+			BlockPos leak = OutOfWater.leak(feet, level::getFluidState, cell -> !solid(level, cell));
+			if (leak != null) {
+				outOfWater.plugging(leak);
+				return startMove(player, OutOfWater.plug(environment, block, leak), "block the water at " + leak.toShortString());
+			}
+		}
+		if (!outOfWater.mayCut()) return null;
+		Direction way = outOfWater.cutWay(feet, cell -> solid(level, cell), cell -> level.getFluidState(cell).is(net.minecraft.tags.FluidTags.WATER), side -> canDig(player, side));
+		if (way == null) return null;
+		if (outOfWater.waitsToSink(player.onGround())) {
+			input.release();
+			return TickResult.running(0.5D);
+		}
+		if (!player.onGround()) return null;
+		outOfWater.cutting(feet, way);
+		int top = feet.getY() + OutOfWater.CUT_RISE;
+		return startChild(player, environment.stairsUp(player, top, way, childMs(now)), "cut dry stairs beside the water to y" + top + " heading " + way.getName());
+	}
+
+	/** {@link #wadeUp}, done too once the body floats at the step's height; a climbed step gives its try back. */
+	private EscapeMoves.Move floatUp(BlockPos cell) {
+		EscapeMoves.Move wade = wadeUp(cell);
+		return (player, input) -> {
+			if (OutOfWater.onStep(player.getX(), player.getY(), player.getZ(), cell)) {
+				if (outOfWater.climbed()) wades--;
+				return new EscapeMoves.Result(EscapeMoves.Status.DONE, "at the height of the flooded step at " + cell.toShortString());
+			}
+			return wade.tick(player, input);
 		};
 	}
 
@@ -617,6 +671,10 @@ public final class ServerEscapeController implements ServerController {
 		// A failed child may still hold keys under its own lease.
 		if (result.state() != State.SUCCEEDED) child.cancel(player);
 		note(childLabel + (result.state() == State.SUCCEEDED ? ": " : " (" + result.reasonCode() + "): ") + shortMessage(result.message()));
+		if (child instanceof ShoreSwim swim) {
+			outOfWater.swam(swim);
+			child.cancel(player);
+		}
 		// A hostile stopped the step: it is the threat, not an obstacle. Retrying leaves the body in a hole beside a skeleton,
 		// so the agent's rules answer the mob (CommandFollower hands an escape ending on HOSTILE_NEAR to them).
 		if (result.state() != State.SUCCEEDED && "HOSTILE_NEAR".equals(result.reasonCode())) {
