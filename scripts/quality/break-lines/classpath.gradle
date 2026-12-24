@@ -1,0 +1,8 @@
+rootProject {
+	afterEvaluate {
+		tasks.register('printTestClasspath') {
+			dependsOn 'testClasses', 'clientClasses', 'installCoordinatorProductionDependencies'
+			doLast { file('build/break-classpath.txt').text = sourceSets.test.runtimeClasspath.asPath }
+		}
+	}
+}

@@ -1,0 +1,46 @@
+# Throwaway branch only, never for main: one job breaks lines on purpose and records which check notices.
+name: Break lines
+on:
+  push:
+    branches: [work/empty-tests-runs]
+permissions:
+  contents: read
+concurrency:
+  group: break-lines
+  cancel-in-progress: true
+jobs:
+  break:
+    name: Break lines
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '25'
+      - uses: actions/setup-node@v5
+        with:
+          node-version: '22'
+          cache: npm
+          cache-dependency-path: coordinator/package-lock.json
+      - id: cache-key
+        run: echo "hash=$(node scripts/gradle-cache-key.mjs 26.3)" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-mc26.3-${{ steps.cache-key.outputs.hash }}
+          restore-keys: gradle-${{ runner.os }}-mc26.3-
+      - run: ./scripts/fetch-libs.sh
+      - run: cd coordinator && npm ci --ignore-scripts --omit=dev --no-audit --no-fund --prefer-offline
+      - name: Break lines
+        run: bash scripts/quality/break-lines/run.sh
+      - uses: actions/upload-artifact@v6
+        if: always()
+        with:
+          name: break-lines
+          path: break-out
