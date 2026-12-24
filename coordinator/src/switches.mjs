@@ -695,6 +695,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'In water, air and the way out come before the stand against a mob. Attacked under water with less than 10 s of air left and a way to air known, the body swims up at once, whatever the order is (default-air alone waits for 3 bubbles). On a walk that swims, default-defend and the arrow dodge leave the walk running while no mob is in sword reach, and a hit does not end that walk above its minHealth. On practice place 0131 a drowned held a swimming body 31 times for 50 s while its air ran down, and it died; the same place had 33 pauses in an earlier look.',
 		readers: ['AirFirst.java on (per reflex tick, and per hit on a walk)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The swimming places with a drowned near, on against off: fewer deaths and less time held in water, and no more health lost on the shared round; then default on and drop the switch.' } }),
+	// TridentBeat.java throwing(): per drowned with a lifted trident, whenever the reflexes look for a shot being prepared.
+	entry({ name: 'body.tridentBeat', env: 'MINEAGEN_TRIDENT_BEAT', property: 'mineagen.body.tridentBeat', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A body with a shield in hand raises it 12 ticks before a drowned throws its trident, as for a drawn bow. The drowned keeps its arm up and throws every 40 ticks. In 30 recorded full games the shield stopped 31 of 31 tridents when default-arrow had begun 3 or more ticks before the hit, and 3 of 19 when it began later or not at all: 88 health and 3 deaths.',
+		readers: ['TridentBeat.java throwing (per drowned about to throw)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Staged trident throwers, on against off: less health lost and no more deaths, and no harm on the shared places; then default on and drop the switch.' } }),
 	// HotbarWeapons.java takeFromBag(): when a fight picks its weapon, and each tick of the defence.
 	entry({ name: 'fight.bagSword', env: 'MINEAGEN_BAG_SWORD', property: 'mineagen.fight.bagSword', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
