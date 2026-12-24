@@ -28,8 +28,8 @@ final class WayOn {
 		void stop();
 		/** Stands still while thinking: afloat it keeps the head up, on magma it stays crouched. */
 		void idle();
-		/** Creeps to the brink of the block the body stands on, eyes down; crouching holds it there. */
-		void lean(float yaw);
+		/** Crouched with eyes down; {@code creep}: out to the brink, where crouching holds the body, else on the spot. */
+		void lean(float yaw, boolean creep);
 	}
 	/** SURFACE: the head stays under water, so the trip swims up to air first. STOPPED: a leg ended on {@link #stopCode()}. */
 	enum Result { RUNNING, CLOSER, NO_WAY, SURFACE, STOPPED }
@@ -43,13 +43,13 @@ final class WayOn {
 	static final double GAIN = 4.0D;
 	/** The longest way round, in blocks of level walking: this many times the trip left, and a bit for short trips. */
 	static final double MAX_ROUND = 3.0D, SPARE = 60.0D;
-	static final int LEG_CELLS = 20, MAX_WAYS = 16, MAX_FAILED_LEGS = 4, MAX_LOOKS = 5;
+	static final int LEG_CELLS = 20, MAX_WAYS = 16, MAX_FAILED_LEGS = 4, MAX_LOOKS = 5, MAX_NARROW_WAYS = 4;
 	static final double TRIED_RADIUS = 3.0D;
 	private static final float LOOKED = 45.0F;
 	private static final long SLICE_NANOS = 3_000_000L;
 	private static final int REMEMBER_TICKS = 60, REMEMBERED_CELLS = 200_000, REMEMBERED_REACH = 96;
 	/** Looks and searches in one spot, and the head under water before a search, end after this many ticks. */
-	private static final int MAX_LEAN_TICKS = 30, MAX_THINK_TICKS = 200, MAX_UNDER_TICKS = 20, MAX_WAIT_TICKS = 400;
+	private static final int MAX_LEAN_TICKS = 50, BLOCKED_LEAN_TICKS = 15, MAX_SETTLE_TICKS = 30, MAX_THINK_TICKS = 200, MAX_UNDER_TICKS = 20, MAX_WAIT_TICKS = 400;
 	// All bots' searches share one slice of a server tick.
 	private static int slicedTick;
 	private static long slicedNanos;
@@ -64,20 +64,20 @@ final class WayOn {
 	private int searchTicks;
 	private long searchNanos;
 	private WayOnSearch.Way way;
-	private int cursor, ways, failedLegs, ticks, lookTicks, thinkTicks, waitTicks, underTicks;
+	private int cursor, ways, narrowWays, failedLegs, ticks, lookTicks, thinkTicks, waitTicks, underTicks;
 	private boolean looking;
 	/** Nothing was left beyond the tried ends' surroundings: only the tried cells themselves are out now, as in a tunnel. */
 	private boolean narrow;
 	// The open cell over the brink being looked down from.
 	private GridPosition brink;
-	private float leanYaw;
-	private int leanTicks;
+	private int leanTicks, leanStill, settleTicks;
+	private boolean settling;
 	private float lookYaw, lookPitch;
 	private ServerNavigationController leg;
 	private final KnockbackHolds knockbackHolds;
 	private String stopCode;
 	private Vec3 last;
-	private double gone;
+	private double gone, moved;
 	private String why = "no way round is known";
 
 	/** The blocks one trip may go round in all, over every stop of it. */
@@ -127,19 +127,13 @@ final class WayOn {
 
 	Result tick(ServerPlayer player, Body body, long nowEpochMs) {
 		Vec3 position = player.position();
-		if (last != null) gone += Math.hypot(position.x - last.x, position.z - last.z);
+		moved = last == null ? 0.0D : Math.hypot(position.x - last.x, position.z - last.z);
+		gone += moved;
 		last = position;
 		if (ticks++ % REMEMBER_TICKS == 0) remember(player, ground);
 		if (leg != null) return walk(player, body, nowEpochMs);
 		if (brink != null) {
-			thinkTicks++;
-			if (!player.onGround() || floorSeen(player) || ++leanTicks > MAX_LEAN_TICKS) {
-				if (ServerTravelController.DEBUG) LOGGER.info("WAY_ON_LEAN at={} over={} ticks={} seen={}", feet(player), brink, leanTicks, floorSeen(player));
-				brink = null;
-				remember(player, ground);
-				return Result.RUNNING;
-			}
-			body.lean(leanYaw);
+			leanTick(player, body);
 			return Result.RUNNING;
 		}
 		if (looking) {
@@ -185,11 +179,12 @@ final class WayOn {
 		search = null;
 		if (ServerTravelController.DEBUG) LOGGER.info("WAY_ON at={} left={} cells={} ticks={} ms={} way={}", feet(player), Math.round(left(player.position())), cells, searchTicks, searchNanos / 1_000_000L,
 				found == null ? "none" : found.end() + (found.arrives() ? " arrives" : " unseen " + found.unseen()) + " cost " + Math.round(found.cost()) + " rest " + Math.round(found.rest()));
-		if (found == null && !narrow && !tried.isEmpty()) {
+		if (found == null) {
+			if (looksRound(player, body)) return Result.RUNNING;
+			if (narrow || tried.isEmpty() || narrowWays >= MAX_NARROW_WAYS) return noWay("the ground seen here is closed in");
 			narrow = true;
 			return Result.RUNNING;
 		}
-		if (found == null) return lookOrStop(body, player, "the ground seen here is closed in");
 		if (!found.arrives() && looked.size() <= MAX_LOOKS && looksToward(player, body, found.unseen())) return Result.RUNNING;
 		if (gone + found.cost() + found.rest() > allowed) return noWay("the way round is about " + Math.round(found.cost() + found.rest()) + " blocks for " + Math.round(stuckLeft));
 		if (found.cells().size() < 2 && !found.arrives()) {
@@ -199,6 +194,7 @@ final class WayOn {
 			return Result.RUNNING;
 		}
 		way = found;
+		if (narrow) narrowWays++;
 		narrow = false;
 		cursor = 0;
 		ways++;
@@ -221,8 +217,34 @@ final class WayOn {
 		MinecraftNavigationWorld now = new MinecraftNavigationWorld(player.level(), player).withWalkedGround(ground);
 		if (now.cellAt(over.x(), over.y(), over.z()) != WalkabilityView.Cell.CLEAR) return;
 		brink = over;
-		leanYaw = (float) Math.toDegrees(Math.atan2(end.x() - over.x(), over.z() - end.z()));
 		leanTicks = 0;
+		leanStill = 0;
+		settleTicks = 0;
+		settling = false;
+	}
+
+	private void leanTick(ServerPlayer player, Body body) {
+		thinkTicks++;
+		// From where the body is, not from the middle of the way's last cell: a leg may end almost a block beside it.
+		float yaw = (float) Math.toDegrees(Math.atan2(player.getX() - brink.x() - 0.5D, brink.z() + 0.5D - player.getZ()));
+		if (!settling) {
+			leanStill = moved < 0.005D && Math.abs(Mth.wrapDegrees(player.getYRot() - yaw)) < 20.0F ? leanStill + 1 : 0;
+			boolean seen = floorSeen(player);
+			if (player.onGround() && !seen && leanStill <= BLOCKED_LEAN_TICKS && ++leanTicks <= MAX_LEAN_TICKS) {
+				body.lean(yaw, true);
+				return;
+			}
+			if (ServerTravelController.DEBUG) LOGGER.info("WAY_ON_LEAN at={} over={} ticks={} seen={}", feet(player), brink, leanTicks, seen);
+			settling = true;
+		}
+		// Upright with speed left, the next leg's first step could carry the body over the lip. A lip clips the step, not the speed.
+		Vec3 motion = player.getDeltaMovement();
+		if (leanTicks > 0 && player.onGround() && Math.hypot(motion.x, motion.z) > 0.003D && ++settleTicks <= MAX_SETTLE_TICKS) {
+			body.lean(yaw, false);
+			return;
+		}
+		brink = null;
+		remember(player, ground);
 	}
 
 	/** Whether every cell from the brink down to the first floor or water within a safe drop is seen now. */
@@ -247,9 +269,9 @@ final class WayOn {
 		return true;
 	}
 
-	private Result lookOrStop(Body body, ServerPlayer player, String reason) {
-		for (int turn = 0; turn < 4 && looked.size() <= MAX_LOOKS; turn++) if (look(player, body, player.getYRot() + turn * 90.0F, 10.0F)) return Result.RUNNING;
-		return noWay(reason);
+	private boolean looksRound(ServerPlayer player, Body body) {
+		for (int turn = 0; turn < 4 && looked.size() <= MAX_LOOKS; turn++) if (look(player, body, player.getYRot() + turn * 90.0F, 10.0F)) return true;
+		return false;
 	}
 
 	private Result noWay(String reason) {

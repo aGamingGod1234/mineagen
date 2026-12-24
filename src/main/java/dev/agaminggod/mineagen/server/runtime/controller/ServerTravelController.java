@@ -1163,6 +1163,11 @@ public final class ServerTravelController implements ServerController {
 		wading = false;
 		crossFromLeft = Double.NaN;
 		releaseInput(player);
+		if (way != null) {
+			// Cutting plants on a way round leaves it open.
+			wayGone += way.gone();
+			way.cancel(player);
+		}
 		if (tripGround == null) tripGround = new java.util.HashMap<>();
 		double best = Math.min(bestLeft, left(player.position()));
 		if (Double.isNaN(wayBudget)) wayBudget = WayOn.budget(best);
@@ -1182,8 +1187,9 @@ public final class ServerTravelController implements ServerController {
 				if (player.isInWater() || onMagma(player)) look(player.getYRot(), player.getXRot());
 				else releaseInput(player);
 			}
-			@Override public void lean(float yaw) {
-				apply(player, new AgentInputStates.MotorTarget(yaw, 75.0F, true, false, false), true, false, false, nowEpochMs);
+			@Override public void lean(float yaw, boolean creep) {
+				BrinkGuard.leansOut(player);
+				apply(player, new AgentInputStates.MotorTarget(yaw, 75.0F, creep, false, false), true, false, false, nowEpochMs);
 			}
 		}, nowEpochMs);
 		if (result == WayOn.Result.RUNNING) return TickResult.running(progress(player));

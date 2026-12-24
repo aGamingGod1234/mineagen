@@ -99,6 +99,7 @@ public final class BrinkGuard {
 		private int actionTick = -1000;
 		/** Last tick a brace reflex rule held (see braceArmed); the walk-back after a shove then runs in any stance. */
 		private int braceTick = -1000;
+		private int leansOutTick = -1000;
 		private final java.util.Set<Object> levelHolders = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 		private final java.util.Set<Object> bracingHolders = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
 		/** The lava cell the guard last refused a step into, and when (see lavaRefusal). */
@@ -199,6 +200,11 @@ public final class BrinkGuard {
 	private static boolean inStance(ServerPlayer player, Memory memory) {
 		return !memory.levelHolders.isEmpty() || player.isUsingItem() || player.tickCount - memory.actionTick <= 2
 				|| commandedMove(player, memory) || player.tickCount - memory.braceTick <= BRACE_HOLD_TICKS;
+	}
+
+	/** The trip leans over a lip on purpose this tick, crouched: holding it there is no rescue to report. */
+	static synchronized void leansOut(ServerPlayer player) {
+		MEMORY.computeIfAbsent(player, ignored -> new Memory()).leansOutTick = player.tickCount;
 	}
 
 	/** What the guard did for this body since game time {@code since}, so the action's result can say why. */
@@ -454,7 +460,7 @@ public final class BrinkGuard {
 				boolean refused = drop != null && (!drop.unknown() || !unseenDropAllowed(player, memory));
 				hold = keepLevel || refused;
 				// The move learns why its keys stopped (savedSince is appended to the action's result).
-				if (refused && !guardKeys) saved(player, memory, "stopped at an edge", drop);
+				if (refused && !guardKeys && player.tickCount - memory.leansOutTick > 2) saved(player, memory, "stopped at an edge", drop);
 			}
 		}
 		// A supported step whose box would touch lava before its coast ends (LavaStep.refused) is not taken, whoever sent the
