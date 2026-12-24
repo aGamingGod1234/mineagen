@@ -18,6 +18,7 @@ public final class TravelStopsVerification {
 		verifyDamage();
 		verifyNightTrip();
 		verifyBeatable();
+		verifyPasses();
 		return assertions;
 	}
 
@@ -88,6 +89,23 @@ public final class TravelStopsVerification {
 		}
 		check(before == 10, "the old rule handed this night trip back 10 times: " + before);
 		check(after == 2, "the new rule hands it back twice (the skeleton and the creeper): " + after);
+	}
+
+	/** body.passMob: what stops the order even for a mob with no way here, and which mobs need a way at all. */
+	private static void verifyPasses() {
+		check(TravelStops.mayPass("minecraft:zombie", 4.1D, false, false, 20.0F), "a zombie behind a wall over 4 blocks off may be passed");
+		check(!TravelStops.mayPass("minecraft:zombie", 4.0D, false, false, 20.0F), "one within 4 stops it, way or not");
+		check(TravelStops.mayPass("minecraft:creeper", 5.1D, false, false, 20.0F), "a creeper over 5 blocks off cannot light");
+		check(!TravelStops.mayPass("minecraft:creeper", 5.0D, false, false, 20.0F), "a creeper within 5 stops it");
+		check(!TravelStops.mayPass("minecraft:piglin", 11.0D, true, false, 20.0F), "a crossbow stops it");
+		check(!TravelStops.mayPass("minecraft:zombie", 11.0D, false, true, 20.0F), "one that has just hit the body stops it");
+		check(!TravelStops.mayPass("minecraft:zombie", 11.0D, false, false, 9.5F), "low health stops it");
+		check(TravelStops.farOff("minecraft:creeper", 12.1D, true) && !TravelStops.farOff("minecraft:creeper", 12.0D, true), "a walk goes on while a walker is over 12 blocks off");
+		check(!TravelStops.farOff("minecraft:zombie", 15.0D, false), "a dig has no far mobs: it looks 12 blocks around");
+		for (String type : List.of("minecraft:phantom", "minecraft:enderman", "minecraft:warden", "minecraft:skeleton", "minecraft:witch", "minecraft:blaze"))
+			check(!TravelStops.farOff(type, 15.0D, true) && !TravelStops.ON_FOOT.contains(type), type + " is never passed");
+		check(!TravelStops.ON_FOOT.contains("minecraft:spider") && !TravelStops.ON_FOOT.contains("minecraft:slime") && !TravelStops.ON_FOOT.contains("minecraft:drowned"),
+				"climbers, hoppers and swimmers have ways the path search does not see");
 	}
 
 	private static void check(boolean value, String reason) {

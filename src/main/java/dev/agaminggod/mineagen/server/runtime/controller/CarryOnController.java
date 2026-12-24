@@ -206,11 +206,12 @@ public final class CarryOnController implements ServerController {
 		return BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
 	}
 
-	/** Every hostile the body senses near enough to join in; {@code named} counts sensed or not, while it lives. */
+	/** Every hostile the body senses near enough to join in, but for one with no way here (body.passMob); {@code named} counts sensed or not, while it lives. */
 	private static List<Mob> pack(ServerPlayer player, Mob named) {
 		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(CarryOnRules.PACK_RANGE),
 				near -> near.isAlive() && player.distanceTo(near) <= CarryOnRules.PACK_RANGE
-						&& (near == named || ThreatPerception.isHostileTo(near, player) && ThreatPerception.isSensedThreat(player, near)));
+						&& (near == named || ThreatPerception.isHostileTo(near, player) && ThreatPerception.isSensedThreat(player, near)
+						&& !TravelStops.passes(player, near, false)));
 	}
 
 	private static List<String> types(List<Mob> pack) {
