@@ -3,7 +3,7 @@ import test from 'node:test';
 
 import { ACTION_FIELDS } from '../src/constants.mjs';
 import { canonicalCall } from '../src/decision-eval/predicates.mjs';
-import { STEP_ONLY_ACTIONS, minecraftCapabilities } from '../src/native-minecraft-tools.mjs';
+import { STEP_ONLY_ACTIONS, SWITCHED_OFF_ACTIONS, minecraftCapabilities } from '../src/native-minecraft-tools.mjs';
 import { candidateActions, concreteCounterexample } from './helpers/decision-sequence-universe.mjs';
 import { synthCase } from './fixtures/decision-eval-synth.mjs';
 
@@ -22,7 +22,7 @@ function publicCase(good, bad = []) {
 test('the candidate universe has a tool-valid act candidate for every action type except step-only ones', () => {
 	const actions = candidateActions(publicCase([]), RECIPES);
 	const types = new Set(actions.map(a => a.actionType));
-	assert.deepEqual([...types].sort(), Object.keys(ACTION_FIELDS).filter(type => !STEP_ONLY_ACTIONS.has(type)).sort());
+	assert.deepEqual([...types].sort(), Object.keys(ACTION_FIELDS).filter(type => !STEP_ONLY_ACTIONS.has(type) && !SWITCHED_OFF_ACTIONS.has(type)).sort());
 	for (const type of STEP_ONLY_ACTIONS) assert.ok(!types.has(type), `${type} runs only as do_step`);
 	for (const action of actions) assert.equal(canonicalCall({ tool: 'act', args: action }).normalizeError, null, JSON.stringify(action));
 });
