@@ -399,6 +399,7 @@ public final class ProtocolCodec {
 		}
 		if (present(command, FIELD_TOLERANCE)) requireFiniteRange(command, FIELD_TOLERANCE, 1.0D, 64.0D);
 		if (present(command, "build")) requireBoolean(command, "build");
+		if (present(command, "buildLast")) requireIntegralRange(command, "buildLast", 1, 64);
   if (present(command,"retrace")) requireBoolean(command,"retrace");
   if (present(command,"dimension")) requireIdentifier(command,"dimension");
   if (present(command,"retrace") && command.get("retrace").getAsBoolean()) {
@@ -938,7 +939,7 @@ public final class ProtocolCodec {
 		fields.put(ActionType.MINE_VEIN, List.of(FIELD_X, FIELD_Y, FIELD_Z, "maxBlocks", "keep", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.DIG_TO, List.of("pattern", FIELD_Y, FIELD_X, FIELD_Z, "heading", "maxBlocks", "throughCaves", "discard", "keep", "sealFluids", "maxShaftY", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", FIELD_TIMEOUT_MS));
 		fields.put(ActionType.TRAVEL_TO, List.of(
-				FIELD_X, FIELD_Y, FIELD_Z, FIELD_YAW, FIELD_DISTANCE, FIELD_TOLERANCE, "build", "throughCaves", "discard", "keep", "sealFluids", "retrace", "dimension", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", "minHealth", "fightThrough", FIELD_TIMEOUT_MS
+				FIELD_X, FIELD_Y, FIELD_Z, FIELD_YAW, FIELD_DISTANCE, FIELD_TOLERANCE, "build", "buildLast", "throughCaves", "discard", "keep", "sealFluids", "retrace", "dimension", "boundaryX", "boundaryZ", "boundaryRadius", "stopWhenSeen", "minHealth", "fightThrough", FIELD_TIMEOUT_MS
 		));
 		fields.put(ActionType.FIGHT_TARGET, List.of(
 				FIELD_TARGET_ID, FIELD_DESIRED_RANGE, FIELD_FLEE_AT_HEALTH, FIELD_CONTINUE_WITH_ATTACKERS, FIELD_TARGET_POLICY, FIELD_INCLUDE_PLAYERS, FIELD_PURSUE, FIELD_SNEAK, "shield", "collect", "untilItem", "untilCount", "roof", FIELD_TIMEOUT_MS

@@ -111,6 +111,10 @@ export function validateAction(value) {
 			}
 			if (action.tolerance !== undefined) requireFiniteRange(action.tolerance, 'action.tolerance', 1, 64);
 			if (action.build !== undefined) requireBoolean(action.build, 'action.build');
+			if (action.buildLast !== undefined) {
+				requireIntRange(action.buildLast, 'action.buildLast', 1, 64);
+				if (action.build !== false) throw invalid('INVALID_FIELD', 'buildLast needs build:false');
+			}
    if (action.retrace !== undefined) requireBoolean(action.retrace, 'action.retrace');
    if (action.dimension !== undefined) { requireText(action.dimension, 'action.dimension', MAX_IDENTIFIER_LENGTH); if (action.retrace !== true) throw invalid('INVALID_FIELD', 'dimension requires retrace:true'); }
    if (action.retrace === true) { if (!position) throw invalid('INVALID_FIELD', 'retrace needs x,y,z, not a heading'); requireFiniteRange(action.y, 'action.y', -2_048, 2_048); }
