@@ -220,7 +220,7 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 			packaging = true;
 			continue;
 		}
-		if (file === 'LICENSE' || file === 'NOTICE-FONTS.md') {
+		if (file === 'LICENSE') {
 			java263 = true;
 			packaging = true;
 			continue;
