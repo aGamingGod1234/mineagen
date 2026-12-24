@@ -396,6 +396,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'dig.landingCheck', env: 'MINEAGEN_DIG_LANDING_CHECK', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Breaking the only block under the feet needs a landing that is seen and survivable, in every dimension; off asks only where water evaporates, as main did before.',
 		readers: ['ServerActionExecutor.java LANDING_CHECK (class load)'] }),
+	// ReflexActions.java RETREAT_SHIELD: static, class load.
+	entry({ name: 'reflex.retreatShield', env: 'MINEAGEN_RETREAT_SHIELD', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'The low-health retreat opens behind a held shield while an archer can hit it, then runs; off turns and runs at once, as main did before.',
+		readers: ['ReflexActions.java RETREAT_SHIELD (class load)'] }),
 	// ServerTravelController.java DIRECT_PILLAR: static, class load.
 	entry({ name: 'travel.directPillar', env: 'MINEAGEN_TRAVEL_DIRECT_PILLAR', side: 'server', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A travel_to goal straight overhead pillars or digs a staircase up on the spot; off picks a horizontal build direction first, as main did before.',
