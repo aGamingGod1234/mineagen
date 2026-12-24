@@ -41,7 +41,18 @@ import net.minecraft.world.phys.Vec3;
  * On {@link EndermanHuntTickVerification}'s level and body.
  */
 public final class DigOrderVerification {
+	private static final java.lang.reflect.Method LAVA_BEHIND;
 	private static int assertions;
+
+	static {
+		try {
+			// The game's own rule for lava beside a block, as an order gets it.
+			LAVA_BEHIND = dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.class.getDeclaredMethod("lavaBehind", ServerPlayer.class, BlockPos.class);
+			LAVA_BEHIND.setAccessible(true);
+		} catch (NoSuchMethodException missing) {
+			throw new ExceptionInInitializerError(missing);
+		}
+	}
 
 	private DigOrderVerification() {
 	}
@@ -141,44 +152,51 @@ public final class DigOrderVerification {
 		return text.toString();
 	}
 
+	/** What lies in the way of an order through caves. */
+	private enum Way { DRY, NO_BLOCKS, LAVA, WATER }
+
 	private static void verifyCaves(EndermanHuntTickVerification.Fixture fixture) throws Exception {
 		Random random = new Random(27L);
 		Map<String, Integer> ends = new TreeMap<>();
-		List<String> stuck = new ArrayList<>();
-		for (int order = 0; order < 40; order++) try {
+		List<String> stops = new ArrayList<>();
+		for (int order = 0; order < 100; order++) try {
 			Pattern pattern = Pattern.values()[order % Pattern.values().length];
+			Way way = Way.values()[order / Pattern.values().length % Way.values().length];
 			Direction heading = Direction.from2DDataValue(random.nextInt(4));
-			int far = 5 + random.nextInt(5);
+			int far = 6 + random.nextInt(8);
 			World world = new World(fixture, random, heading);
-			world.caves(random, order % 3);
-			boolean blocks = random.nextInt(4) > 0;
-			fixture.player.getInventory().setItem(3, blocks ? new ItemStack(Items.COBBLESTONE, 32) : ItemStack.EMPTY);
+			world.caves(random, pattern, heading, far, way);
+			fixture.player.getInventory().setItem(3, way == Way.NO_BLOCKS ? ItemStack.EMPTY : new ItemStack(Items.COBBLESTONE, 64));
 			BlockPos start = world.start, goal = start.relative(heading, far);
 			var dig = new ServerDigController(pattern, pattern == Pattern.TUNNEL ? null : pattern.down() ? Integer.valueOf(start.getY() - far) : Integer.valueOf(start.getY() + far),
 					pattern == Pattern.TUNNEL ? Integer.valueOf(goal.getX()) : null, pattern == Pattern.TUNNEL ? Integer.valueOf(goal.getZ()) : null,
-					pattern == Pattern.TUNNEL ? null : heading, 200, 120_000L, fixture.now, world)
+					pattern == Pattern.TUNNEL ? null : heading, 300, 240_000L, fixture.now, world)
 					.continuationOptions("small", random.nextBoolean(), List.of()).climbsInTheOpen(true);
-			var result = world.run(dig, 3_000);
-			String where = "caves " + order + ", " + pattern.wireName() + " " + heading.getName() + " by " + far + " from " + start.toShortString() + ": " + result;
-			ends.merge(result.reasonCode(), 1, Integer::sum);
-			if (result.state() == ServerController.State.RUNNING || result.state() == ServerController.State.TIMED_OUT || result.reasonCode().equals("DIG_STUCK"))
-				stuck.add(where + world.trail());
-			check(!world.burned, "never touches lava, " + where + world.trail());
-			check(world.hurt <= 1.0F, "never falls more than four blocks: " + world.hurt + " health, " + where + world.trail());
-			check(result.state() == ServerController.State.RUNNING || world.keysUp(), "lets go of the keys, " + where);
-			if (result.reasonCode().equals("DIG_GOAL_REACHED")) {
+			var result = world.run(dig, 5_000);
+			String where = "order " + order + " " + way + ", " + pattern.wireName() + " " + heading.getName() + " by " + far + " from " + start.toShortString() + ", " + world.ticks + " ticks: " + result;
+			String end = result.reasonCode();
+			ends.merge(way + " " + pattern.wireName() + " " + end, 1, Integer::sum);
+			boolean there = end.equals("DIG_GOAL_REACHED");
+			if (!there) stops.add(where + world.trail());
+			world.rest(20);
+			check(world.faults.isEmpty(), world.faults + ", " + where + world.trail());
+			check(!world.burned, "touches lava, " + where + world.trail());
+			check(world.hurt <= 1.0F, "falls more than four blocks: " + world.hurt + " health, " + where + world.trail());
+			check(result.state() != ServerController.State.RUNNING && world.keysUp(), "ends and lets go of the keys, " + where);
+			if (there) {
 				BlockPos at = fixture.player.blockPosition();
 				check(pattern == Pattern.TUNNEL ? at.getX() == goal.getX() && at.getZ() == goal.getZ()
-						: pattern.down() ? at.getY() <= start.getY() - far : at.getY() >= start.getY() + far, "is where it says, " + at + ", " + where);
+						: pattern.down() ? at.getY() <= start.getY() - far : at.getY() >= start.getY() + far, "is not where it says, " + at + ", " + where);
 			}
+			check(there || way != Way.DRY, "a player with 64 blocks gets through dry caves, " + where + world.trail());
 		} catch (AssertionError | RuntimeException failure) {
-			failures.add(describe(failure));
+			failures.add("order " + order + " " + describe(failure));
 		}
 		List<String> lines = new ArrayList<>(List.of("ends " + ends));
 		for (String failure : failures) lines.add("failure " + failure);
-		for (String failure : stuck) lines.add("stuck " + failure);
+		for (String stop : stops) lines.add("stop " + stop);
 		if (java.nio.file.Files.isDirectory(java.nio.file.Path.of("break-out/java"))) java.nio.file.Files.write(java.nio.file.Path.of("break-out/java/dig-" + System.nanoTime() + ".txt"), lines);
-		check(false, "TRIAL ends " + ends + " failures " + failures.size() + " stuck " + stuck.size());
+		check(false, "TRIAL ends " + ends + " failures " + failures.size());
 	}
 
 	private static void check(boolean condition, String what) {
@@ -199,6 +217,9 @@ public final class DigOrderVerification {
 		private double fell;
 		private BlockPos hitting;
 		private int hits;
+		/** What no player would do. */
+		final List<String> faults = new ArrayList<>();
+		int ticks;
 		boolean burned;
 		float hurt;
 
@@ -225,16 +246,19 @@ public final class DigOrderVerification {
 			SeenTerrain.of(player);
 		}
 
-		/** Rooms of air near the way, and with {@code wet} lava (1) or water (2) on the floor of some. */
-		void caves(Random random, int wet) {
-			for (int room = 4 + random.nextInt(5); room > 0; room--) {
-				BlockPos low = start.offset(random.nextInt(17) - 8, random.nextInt(17) - 9, random.nextInt(17) - 8);
-				BlockPos high = low.offset(random.nextInt(5), random.nextInt(4), random.nextInt(5));
-				boolean pool = wet > 0 && random.nextInt(3) == 0;
+		/** Rooms of air on and beside the way, some with a pool of lava or water on the floor. */
+		void caves(Random random, Pattern pattern, Direction heading, int far, Way way) {
+			int slope = pattern == Pattern.TUNNEL ? 0 : pattern.down() ? -1 : 1;
+			for (int room = 2 + random.nextInt(4); room > 0; room--) {
+				int along = 2 + random.nextInt(far);
+				BlockPos middle = (pattern == Pattern.SHAFT ? start : start.relative(heading, pattern == Pattern.STEEP_DOWN ? along / 2 : along)).above(along * slope);
+				BlockPos low = middle.offset(-random.nextInt(5), -random.nextInt(5), -random.nextInt(5));
+				BlockPos high = low.offset(1 + random.nextInt(6), 1 + random.nextInt(5), 1 + random.nextInt(6));
+				boolean pool = (way == Way.LAVA || way == Way.WATER) && random.nextInt(2) == 0;
 				for (BlockPos cell : BlockPos.betweenClosed(low, high)) {
 					// The pocket keeps its walls and floor.
 					if (Math.abs(cell.getX() - start.getX()) + Math.abs(cell.getZ() - start.getZ()) <= 1 && Math.abs(cell.getY() - start.getY()) <= 2) continue;
-					set(cell.immutable(), pool && cell.getY() == low.getY() ? wet == 1 ? Blocks.LAVA : Blocks.WATER : Blocks.AIR);
+					set(cell.immutable(), pool && cell.getY() == low.getY() ? way == Way.LAVA ? Blocks.LAVA : Blocks.WATER : Blocks.AIR);
 				}
 			}
 			SeenTerrain.forget(player);
@@ -255,6 +279,7 @@ public final class DigOrderVerification {
 				fixture.level.time++;
 				fixture.now += 50L;
 				player.tickCount++;
+				ticks++;
 				result = dig.tick(player, fixture.now);
 				if (result.state() != ServerController.State.RUNNING) return result;
 				AgentInputState keys = AgentInputRuntime.controller(player).currentState(AgentInputRuntime.requireAgentId(player)).orElse(null);
@@ -264,6 +289,11 @@ public final class DigOrderVerification {
 				live(keys);
 			}
 			return result;
+		}
+
+		/** Stands with no key held: an order that ended on an edge or in the air shows here. */
+		void rest(int ticks) throws Exception {
+			for (int tick = 0; tick < ticks; tick++) live(null);
 		}
 
 		boolean keysUp() {
@@ -371,20 +401,26 @@ public final class DigOrderVerification {
 			hits = aimed != null && aimed.equals(hitting) ? hits + 1 : 0;
 			hitting = aimed;
 			if (aimed == null || hits < 4) return;
+			var seen = SeenTerrain.of(player);
+			for (Direction side : Direction.values()) {
+				BlockPos beside = aimed.relative(side);
+				BlockState known = seen.known(beside.getX(), beside.getY(), beside.getZ()), there = fixture.level.getBlockState(beside);
+				if (known != null && known.equals(there) && !there.getFluidState().isEmpty()) faults.add("opens " + aimed.toShortString() + " beside the " + there.getBlock() + " it saw at " + beside.toShortString());
+			}
+			boolean stood = !free(at.add(0.0D, -0.01D, 0.0D));
 			set(aimed, Blocks.AIR);
+			if (stood && free(at.add(0.0D, -0.01D, 0.0D))) faults.add("digs out the block it stands on at " + aimed.toShortString());
 			mined.add(aimed);
 			hitting = null;
 		}
 
 		@Override
 		public String lavaBehind(ServerPlayer body, BlockPos cell) {
-			var seen = SeenTerrain.of(body);
-			for (Direction side : Direction.values()) {
-				BlockPos beside = cell.relative(side);
-				BlockState known = seen.known(beside.getX(), beside.getY(), beside.getZ());
-				if (known != null && known.is(Blocks.LAVA)) return "seen at " + beside.toShortString();
+			try {
+				return (String) LAVA_BEHIND.invoke(null, body, cell);
+			} catch (ReflectiveOperationException failure) {
+				throw new AssertionError(failure);
 			}
-			return null;
 		}
 
 		@Override
