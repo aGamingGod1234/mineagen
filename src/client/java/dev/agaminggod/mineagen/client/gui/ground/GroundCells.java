@@ -58,8 +58,13 @@ final class GroundCells {
 	private final boolean[] joined = new boolean[SIZE];
 	private final byte[] blockLight = new byte[SIZE];
 	private final byte[] skyLight = new byte[SIZE];
-	/** Per column, whether everything above the copied blocks is air and leaves. */
-	private final boolean[] underSky = new boolean[LAYER];
+	/** Per column, the highest block that is neither air nor leaves; none known counts as a roof. */
+	private final int[] highest = new int[LAYER];
+
+	{
+		Arrays.fill(highest, HIGH);
+	}
+
 	boolean indoors;
 
 	/** Client thread: copies the sections that hold blocks, nothing else. */
@@ -88,7 +93,7 @@ final class GroundCells {
 			if (chunk == null) continue;
 			int left = firstChunkX + cx << 4, back = firstChunkZ + cz << 4;
 			for (int wz = Math.max(back, z - REACH); wz <= Math.min(back + 15, z + REACH); wz++) for (int wx = Math.max(left, x - REACH); wx <= Math.min(left + 15, x + REACH); wx++)
-				underSky[(wz - z + REACH) * SIDE + wx - x + REACH] = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, wx & 15, wz & 15) < y + HIGH;
+				highest[(wz - z + REACH) * SIDE + wx - x + REACH] = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, wx & 15, wz & 15) - y;
 		}
 	}
 
@@ -152,7 +157,7 @@ final class GroundCells {
 	/** Air with nothing but leaves and glass between it and the sky; a slab, a stair or a closed trapdoor is a roof. */
 	private void openSky() {
 		for (int dz = -FLOOD; dz <= FLOOD; dz++) for (int dx = -FLOOD; dx <= FLOOD; dx++) {
-			if (!underSky[(dz + REACH) * SIDE + dx + REACH] && sky(dx, HIGH - 1, dz) < SKY) continue;
+			if (highest[(dz + REACH) * SIDE + dx + REACH] >= HIGH && sky(dx, HIGH - 1, dz) < SKY) continue;
 			for (int dy = HIGH - 1; dy > LOW; dy--) {
 				int at = index(dx, dy, dz);
 				if (states[at] == null || states[at].isSolidRender() || walled(states[at], Direction.UP)) break;
@@ -277,6 +282,12 @@ final class GroundCells {
 
 	boolean open(int dx, int dy, int dz) {
 		return inside(dx, dy, dz) && open[index(dx, dy, dz)];
+	}
+
+	/** Whether these blocks stop in the air of a hollow under a roof: what lies below is no surface of the land. */
+	boolean goesOnBelow(int dx, int dz) {
+		return !indoors && open(dx, GroundBuilder.BOTTOM, dz) && state(dx, GroundBuilder.BOTTOM, dz).getFluidState().isEmpty()
+				&& highest[(dz + REACH) * SIDE + dx + REACH] >= GroundBuilder.BOTTOM;
 	}
 
 	int sky(int dx, int dy, int dz) {

@@ -39,6 +39,7 @@ public final class GroundSightVerification {
 		chests();
 		frames();
 		secondCamera();
+		deepHollows();
 		return checks;
 	}
 
@@ -430,6 +431,28 @@ public final class GroundSightVerification {
 			check(same(rock, blocks(loud, sky, camera)), "and lava, a chest, a torch, water or an ore out of sight changes nothing, from " + camera);
 			check(!same(rock, blocks(open, sky, camera)), "while lava in the bot's own room does, from " + camera);
 			check(rock.sky(1, 1, 1) == sky && rock.sky(-7, 1, 0) < Math.max(sky, 7), "the room keeps its light, and the sealed cave's own never comes out");
+		}
+	}
+
+	/** A hollow under a roof that goes deeper than the picture ends in the dark, whatever lies down there. */
+	private static void deepHollows() {
+		int low = GroundBuilder.BOTTOM;
+		for (GroundCamera camera : GroundCamera.values()) {
+			int x = camera.x(-12, -12), z = camera.z(-12, -12);
+			Map<BlockPos, BlockState> hall = new HashMap<>();
+			dig(hall, Math.min(x, 0) - 1, 0, Math.min(z, 0) - 1, Math.max(x, 0) + 1, 3, Math.max(z, 0) + 1);
+			Map<BlockPos, BlockState> pit = new HashMap<>(hall), lake = new HashMap<>(hall);
+			int nearX = camera.x(-1, -1), nearZ = camera.z(-1, -1);
+			// Wide enough to look down into from the edge.
+			dig(pit, Math.min(x, nearX), low, Math.min(z, nearZ), Math.max(x, nearX), 0, Math.max(z, nearZ));
+			lake.putAll(pit);
+			for (BlockPos at : BlockPos.betweenClosed(x - 1, low, z - 1, x + 1, low, z + 1)) lake.put(at.immutable(), Blocks.WATER.defaultBlockState());
+			RealGroundBlocks dark = blocks(pit, 12, camera), shut = blocks(hall, 12, camera);
+			check(dark.cells.open(x, low, z) && !dark.state(x, low - 1, z).isAir() && dark.state(x, low - 1, z).isSolidRender(), "a hollow deeper than the picture ends in the dark, from " + camera);
+			check(dark.state(x, low - 2, z).isAir() && dark.sections().size() >= shut.sections().size(), "with nothing under it");
+			check(shut.state(x, low - 1, z).isAir() && dark.state(0, low - 1, 0).isAir(), "solid ground gets no dark floor");
+			check(blocks(pit, 0, camera).state(x, low - 1, z).isAir(), "nor does a cave, whose picture is dark behind");
+			check(blocks(lake, 12, camera).state(x, low - 1, z).isAir(), "nor water, whose floor the far land gives");
 		}
 	}
 
