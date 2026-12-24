@@ -139,8 +139,14 @@ final class GroundCells {
 		return false;
 	}
 
+	/** The bot's eyes when the open space was found. */
+	private double eyeX, eyeY, eyeZ;
+
 	/** Worker: finds the open space from the bot's eyes, given in this copy's own coordinates; {@code before} is the last copy. */
 	void findOpenSpace(GroundCells before, double eyeX, double eyeY, double eyeZ) {
+		this.eyeX = eyeX;
+		this.eyeY = eyeY;
+		this.eyeZ = eyeZ;
 		indoors = sky(0, 1, 0) < 6;
 		if (!indoors) openSky();
 		int[] queue = new int[SIZE];
@@ -223,6 +229,11 @@ final class GroundCells {
 	/** A clear line between two points: through air, water and glass, not through rock, leaves, lava, powder snow, a closed door or a slab's flat side. */
 	boolean inView(double x0, double y0, double z0, double x1, double y1, double z1) {
 		return inView(this::passable, x0, y0, z0, x1, y1, z1);
+	}
+
+	/** Whether the bot has a clear line to this point now; open space also holds places it saw before or could not see. */
+	boolean eyesSee(double x, double y, double z) {
+		return inView(eyeX, eyeY, eyeZ, x, y, z);
 	}
 
 	BlockState passable(int dx, int dy, int dz) {

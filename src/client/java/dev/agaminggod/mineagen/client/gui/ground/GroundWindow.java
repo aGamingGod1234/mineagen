@@ -231,7 +231,8 @@ public final class GroundWindow {
 			try {
 				boolean same = before != null && before.models == models && (before.real != null || before.edge == edge && before.light.look == light.look);
 				boolean changed = cells.unpack(same ? before.cells : null);
-				if (!changed && !(lookFar && GroundFar.changed(before))) {
+				// Land comes or goes at the far end when the player changes how far the game shows.
+				if (!changed && before.light.landEnd() == light.landEnd() && !(lookFar && GroundFar.changed(before))) {
 					if (lookFar) built();
 					return;
 				}

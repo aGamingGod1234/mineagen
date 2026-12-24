@@ -734,6 +734,14 @@ public final class GroundSightVerification {
 			check(blocks(dug, sky, camera).smoke.isEmpty(), "but not where its mouth is out of sight");
 			dug.put(new BlockPos(0, 0, side), furnace.setValue(BlockStateProperties.LIT, false).setValue(BlockStateProperties.HORIZONTAL_FACING, in));
 			check(blocks(dug, sky, camera).smoke.isEmpty(), "nor while it is out");
+			// Free in the room, with air on every side: its back to the bot, then its mouth.
+			Map<BlockPos, BlockState> free = cave();
+			BlockPos stands = new BlockPos(0, 0, side < 0 ? -1 : 1);
+			free.put(stands, furnace.setValue(BlockStateProperties.HORIZONTAL_FACING, in.getOpposite()));
+			RealGroundBlocks turned = blocks(free, sky, camera);
+			check(turned.cells.open(0, 0, stands.getZ() * 2) && turned.smoke.isEmpty(), "a furnace that turns its back to the bot does not tell that it burns, from " + camera);
+			free.put(stands, furnace.setValue(BlockStateProperties.HORIZONTAL_FACING, in));
+			check(blocks(free, sky, camera).smoke.size() == 2, "it does once it faces the bot, from " + camera);
 			// A burning floor: never more than the most, and the nearest first.
 			for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) for (int y = 0; y < 2; y++) dug.put(new BlockPos(x, y, z), Blocks.FIRE.defaultBlockState());
 			RealGroundBlocks blaze = blocks(dug, sky, camera);

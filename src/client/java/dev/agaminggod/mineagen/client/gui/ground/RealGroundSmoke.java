@@ -85,8 +85,8 @@ public final class RealGroundSmoke {
 				: state.is(Blocks.COPPER_TORCH) || state.is(Blocks.COPPER_WALL_TORCH) ? Kind.COPPER_FLAME : null;
 		if (state.is(Blocks.FURNACE) || state.is(Blocks.BLAST_FURNACE)) {
 			Direction front = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
-			// The mouth is on the front: seen from behind, the smoke would tell that it burns.
-			if (!lit || !cells.open(dx + front.getStepX(), dy, dz + front.getStepZ())) return;
+			// The mouth is on the front: seen from behind, the smoke would tell that it burns. The air before it can be open without the bot seeing it.
+			if (!lit || !cells.open(dx + front.getStepX(), dy, dz + front.getStepZ()) || !cells.eyesSee(x + front.getStepX() * .52, dy + .5, z + front.getStepZ() * .52)) return;
 			boolean alongX = front.getAxis() == Direction.Axis.Z;
 			for (Kind kind : flame == null ? new Kind[] {Kind.SMOKE} : new Kind[] {Kind.SMOKE, flame}) {
 				sources.add(new Source(kind, x + front.getStepX() * .52 - (alongX ? .3 : 0), dy, z + front.getStepZ() * .52 - (alongX ? 0 : .3),
