@@ -71,7 +71,7 @@ try {
 	rcon = await connectRcon(port + 1, secret);
 	bridge = new MultiplexedServerBridge({ port, secret }, {});
 	inbox = new Inbox(bridge);
-	bridge.on('protocolError', () => { linkClosed += 1; });
+	bridge.on('disconnected', () => { linkClosed += 1; });
 	bridge.on('goal_spec_request', (event) => { bridge.send('goal_spec_proposal', event.agentId, { requestId: event.payload.requestId,
 		summary: 'Controlled live mechanics fixture', predicate: { type: 'survive_duration', ticks: 24_000 } }).catch(() => {}); });
 	const ready = inbox.wait('ready');

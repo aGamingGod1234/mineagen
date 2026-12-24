@@ -103,8 +103,9 @@ const TERMINAL_ACTION_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIM
 // is dropped and reported instead of closing the session: a reconnect cannot cure an emitter and schema that disagree.
 const SUPERSEDED_INBOUND_TYPES = new Set(['observation', 'action_progress']);
 const MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS = 8;
-// Its content comes from whoever is talking, so a refused one costs only itself: it never closes the link every agent
-// shares, however many are refused in a row.
+// Its content comes from whoever is talking, so a refused payload costs only itself, however many are refused in a row,
+// and the link every agent shares stays up. A conversation_wake stays strict: it moves the goal revision in Minecraft, so
+// dropping one would leave the two sides on different goals.
 const CONVERSATION_EVENT = 'conversation_event';
 // The same blank characters as ConversationEvent.isBlank in Java, so neither side accepts what the other refuses.
 const BLANK_CONVERSATION_TEXT = /^[\s\u001c-\u001f]*$/u;
