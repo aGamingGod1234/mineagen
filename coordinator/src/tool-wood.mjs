@@ -2,7 +2,6 @@
 // beside the path before going down; the bot went down with the last planks and climbed back at night for two logs.
 import { getSwitch } from './switches.mjs';
 import { shortId } from './obtain-plan.mjs';
-import { WOOD_FLOOR } from './skill-fits.mjs';
 import { nightFor } from './night-cover.mjs';
 import { isNightTime } from './danger-contexts.mjs';
 
@@ -26,11 +25,6 @@ export const toolWoodEnabled = (environment = process.env) => getSwitch('kit.too
 /** Logs' worth of wood held: whole logs, four planks, or eight sticks each. */
 export function woodWorth(counts) {
 	return [...counts].reduce((sum, [id, n]) => sum + (WOOD.test(id) ? n : /_planks$/.test(id) ? n / 4 : shortId(id) === 'stick' ? n / 8 : 0), 0);
-}
-
-/** Logs a stop at the trees brings so that the bag holds the trip's wood; 0 with the switch off. */
-export function tripLogs(counts, environment = process.env) {
-	return toolWoodEnabled(environment) ? Math.max(0, Math.ceil(WOOD_FLOOR - woodWorth(counts))) : 0;
 }
 
 /** Known logs in walking distance, nearest first: the same sources a gather picks from (gather-targets.mjs). None where a village lives. */

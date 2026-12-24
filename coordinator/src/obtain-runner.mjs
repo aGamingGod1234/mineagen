@@ -12,7 +12,7 @@ import { kitLeft } from './skill-fits.mjs';
 import { getSwitch } from './switches.mjs';
 import { cellKey, directBlockEvidence } from './fact-provenance.mjs';
 import { mealOf } from './meal-rule.mjs';
-import { toolWoodStops, tripLogs } from './tool-wood.mjs';
+import { toolWoodStops } from './tool-wood.mjs';
 
 export const OBTAIN_DEFAULT_TIMEOUT_MS = 900_000;
 export const OBTAIN_MAX_TIMEOUT_MS = 1_800_000;
@@ -1226,7 +1226,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			if (roomy(await body.observe()) === false) await makeRoom(new Set([...materialsKeep, ...need.accept.map(bare), ...OBTAIN_STATIONS]), roomy);
 			if (body.interrupted() || body.stopped()) return 'stopped';
 		}
-		let total = heldOf(need.accept.join('|'), counts, index) + (logs ? Math.max(need.count, LOGS_PER_TRIP, tripLogs(counts)) : need.count);
+		let total = heldOf(need.accept.join('|'), counts, index) + (logs ? Math.max(need.count, LOGS_PER_TRIP) : need.count);
 		const searched = () => budget.lastSearch ? `${budget.lastSearch.reasonCode ?? budget.lastSearch.state}: ${String(budget.lastSearch.message ?? '').slice(0, 200)}` : 'not in view and no search here';
 		if (need.kind === 'kill') {
 			budget.lastSearch = null;
