@@ -6,6 +6,7 @@ import { approachAdvice, fortressDanger } from './fortress-focus.mjs';
 import { blazeCages } from './spawner-evidence.mjs';
 import { EYE_PLAN, eyeTarget } from './eye-plan.mjs';
 import { frameHeld } from './frame-count.mjs';
+import { bedStandsByPortal } from './end-bed.mjs';
 import { NETHER, NOTHING, fullestNear, haulHeld, haulShort, haulStored, haulText, haulTotal } from './haul-facts.mjs';
 import { getSwitch } from './switches.mjs';
 import { endKit } from './end-readiness.mjs';
@@ -660,7 +661,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		.some(id => /^(minecraft:)?story\/enter_the_nether$/.test(id));
 	if (visitedNether) {
 		// End readiness (end-readiness.mjs): a note behind the head, never the head; fixes only from what is in reach.
-		const kit = endKit(o, { handedBack: kitHandedBack });
+		const kit = endKit(o, { handedBack: kitHandedBack, bedSet: bedStandsByPortal(o, known, environment) });
 		const first = kit?.fixes.length ? `; in reach first: ${kit.fixes.join(', ')}` : '';
 		const lacks = kit?.missing.length ? `; End kit lacks ${kit.missing.join(', ')}` : '';
 		// end.bedByPortal: woken by the portal with everything carried lying in the End, whose clock stands still meanwhile.

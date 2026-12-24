@@ -133,6 +133,18 @@ test('through plan memory: a used bed is known, and after the death the route li
 	}
 });
 
+test('the bed standing by the portal is not asked for again', async () => {
+	const goal = { agentId: 'bed', goalRevision: 1, currentGoal: 'beat the game', currentGoalSpec: immutableGoalSpec('beat the game', { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon', afterGoalStart: true }) };
+	for (const [environment, asked] of [[ON, false], [{}, true]]) {
+		const views = new LiveTaskViews({ environment, now: () => 5000 });
+		await views.observe(goal, sample([], undefined, { observedAtEpochMs: 500, world: { worldId: 'w', dimension: 'minecraft:the_nether' }, blocks: [] }));
+		await views.observe(goal, sample([it('iron_pickaxe'), it('cooked_beef', 20, 1)], [...room(), { x: 0, y: 66, z: 8, blockId: 'minecraft:end_portal' }, { x: 2, y: 64, z: 0, blockId: 'minecraft:white_bed' }], { perception: { events: [{ type: 'system_message', text: 'Respawn point set', observedAtEpochMs: 900 }] } }));
+		const route = views.continuity(goal).route;
+		assert.match(route, /enter the End portal/);
+		assert.equal(/lacks[^)]*\bbed\b/.test(route), asked, route);
+	}
+});
+
 test('through the runtime, in the room as the game builds it and lists it: the bed first, then the order as it was; off, only the order', async t => {
 	const rows = portalRoom({ lit: 3 }), stand = { x: 5.5, y: 1, z: 3.5 };
 	const record = { agentId: 'bed', provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', goalRevision: 1 };

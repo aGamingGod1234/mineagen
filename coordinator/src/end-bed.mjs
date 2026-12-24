@@ -147,14 +147,20 @@ export async function runBed(plan, body) {
 /** One sentence for the model once the respawn is set. */
 export const bedNote = done => done.ok ? `Set the bed at ${done.at.x},${done.at.y},${done.at.z} and used it first: a death in the End now wakes you here, beside the portal. Leave it there.` : null;
 
+/** Whether the respawn is set by the End portal the body stands at: the bed belongs there, not in the bag. */
+export function bedStandsByPortal(o, known, environment = process.env) {
+	const spawn = known?.spawn, at = placeOf(o);
+	return bedByPortalOn(environment) && o?.world?.dimension === OVERWORLD && at !== null && spawn?.kind === 'set' && spawn.dimension === OVERWORLD && near(spawn, at, SPAWN_NEAR)
+		&& [...(o.blocks ?? []), ...(o.landmarks ?? [])].some(b => [FRAME, PORTAL].includes(b?.blockId));
+}
+
 /** Worth going back in for with an empty bag; without such a thing the route makes tools first, as after any death. */
 const GEAR = /_(pickaxe|sword|chestplate)$|^minecraft:bow$/;
 /** Why a body woken by its bed at the End portal goes straight back in: its things lie in the End. Null when they do not, or it woke elsewhere. */
 export function endDropsBy(o, known, environment = process.env) {
 	if (!bedByPortalOn(environment) || o?.world?.dimension !== OVERWORLD) return null;
-	const death = o.recovery?.lastDeath, spawn = known?.spawn, at = placeOf(o);
+	const death = o.recovery?.lastDeath;
 	if (death?.dimensionId !== 'minecraft:the_end' || ![death.x, death.z].every(Number.isFinite) || !(o.recovery.lastLostInventory ?? []).some(i => i?.count > 0 && GEAR.test(i.itemId ?? '')) || dropLoss(death) === 'void') return null;
-	if (o.recovery.dropTicking?.tickedSeconds >= 300 || spawn?.kind !== 'set' || spawn.dimension !== OVERWORLD || at === null || !near(spawn, at, SPAWN_NEAR)) return null;
-	if (![...(o.blocks ?? []), ...(o.landmarks ?? [])].some(b => [FRAME, PORTAL].includes(b?.blockId))) return null;
+	if (o.recovery.dropTicking?.tickedSeconds >= 300 || !bedStandsByPortal(o, known, environment)) return null;
 	return `what you carried lies in the End, ${Math.round(Math.hypot(death.x - END_ARRIVAL.x, death.z - END_ARRIVAL.z))} blocks from where the portal puts you`;
 }
