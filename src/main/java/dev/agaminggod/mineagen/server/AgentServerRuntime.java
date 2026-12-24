@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentLifecycleState;
 import dev.agaminggod.mineagen.control.AgentControlModelOption;
+import dev.agaminggod.mineagen.control.AgentControlSnapshot;
 import dev.agaminggod.mineagen.server.bridge.MultiplexedServerBridge;
 import dev.agaminggod.mineagen.server.bridge.BridgeProtocolException;
 import dev.agaminggod.mineagen.server.bridge.CoordinatorStatusSnapshot;
@@ -499,7 +500,7 @@ public final class AgentServerRuntime {
 		if (bridge == null) {
 			return "Automation is offline. Restart Minecraft after checking the bridge setup.";
 		}
-		return bridge.authenticated() ? "Automation ready" : "Waiting for the agent coordinator...";
+		return bridge.authenticated() ? "Automation ready" : AgentControlSnapshot.STATUS_CONNECTING;
 	}
 
 	private static String startupFailureStatus(String code) {

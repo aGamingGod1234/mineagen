@@ -1,6 +1,8 @@
 package dev.agaminggod.mineagen.client.gui;
 
 import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
+import dev.agaminggod.mineagen.control.AgentControlSnapshot;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public final class AgentControlSubmissionVerification {
@@ -46,7 +48,16 @@ public final class AgentControlSubmissionVerification {
 		), "failed transport releases the gate for one real retry");
 		assertEquals(2, retryCommands.get(), "retry dispatches only after the failed transport");
 		assertEquals(1, retryCloses.get(), "only an accepted retry closes the UI");
-		return 7;
+		assertTrue(!automationStatus(AgentControlSnapshot.STATUS_CONNECTING).danger(), "a coordinator that is still starting is not an error");
+		assertTrue(automationStatus(AgentControlSnapshot.STATUS_CONNECTING).shortText().equals("Starting"), "a starting coordinator reads as starting");
+		assertTrue(automationStatus("Automation is offline. Restart Minecraft after checking the coordinator setup.").danger(),
+				"a failed coordinator is an error");
+		return 10;
+	}
+
+	private static AgentControlScreen.Status automationStatus(String status) {
+		return AgentControlScreen.automationStatus(new AgentControlSnapshot(AgentControlSnapshot.SCHEMA_VERSION, true, false,
+				status, 1L, List.of(), List.of(), List.of()));
 	}
 
 	private static void assertEquals(int expected, int actual, String label) {
