@@ -70,7 +70,7 @@ public final class ConsoleThemeVerification {
 				"wrapping selectors loop from the last value to the first");
 		assertTrue(ConsoleCycleButton.step(0, -1, 3, true) == 2,
 				"wrapping selectors loop from the first value to the last");
-		return 41;
+		return 28;
 	}
 
 }
