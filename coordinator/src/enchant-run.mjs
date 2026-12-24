@@ -17,9 +17,6 @@ const MENU_MS = 5_000;
 // What the end of the order keeps for itself: the walk to the table, the screen and picking the table up.
 const TABLE_MS = 60_000;
 const MATERIALS = ['netherite', 'diamond', 'iron', 'golden', 'chainmail', 'copper', 'turtle', 'stone', 'leather', 'wooden'];
-const WORN = { helmet: 'head', chestplate: 'chest', leggings: 'legs', boots: 'feet' };
-/** InventoryMenu's armour slots, by the name a worn piece's row carries. */
-const ARMOUR_SLOT = { head: 5, chest: 6, legs: 7, feet: 8 };
 
 const material = (itemId) => { const at = MATERIALS.findIndex((name) => itemId.startsWith(`${name}_`)); return at < 0 ? MATERIALS.length : at; };
 
@@ -57,7 +54,7 @@ export function enchantmentsOf(row) {
  */
 export async function runEnchant({ item, enchant = {}, timeoutMs = ENCHANT_DEFAULT_TIMEOUT_MS }, body, { now = Date.now, obtain, placed = [], level = async () => null } = {}) {
 	const most = enchant.levels ?? 3;
-	let offers = [], current = null, off = null, offRow = null, laid = null;
+	let offers = [], current = null, laid = null;
 	// The item goes back in its own slot first; the game itself puts whatever is left on the table back in the bag.
 	const beforeShut = async (visit) => {
 		const back = laid;
@@ -81,24 +78,10 @@ export async function runEnchant({ item, enchant = {}, timeoutMs = ENCHANT_DEFAU
 		return need < most;
 	};
 	const inBag = (sample, itemId) => rowsOf(sample).filter((one) => one.itemId === itemId && one.slot !== null);
-	/** A worn piece comes off first, never with danger near; the table takes only what is in the bag. Returns its bag row, or null. */
-	const takeOff = async (row) => {
-		const before = await visit.unsafe(`before taking off the ${row.itemId}`);
-		if (before === null || !await visit.quickMove(ARMOUR_SLOT[row.name], row.itemId, 1, 'minecraft:inventory')) return null;
-		// A spare of the same kind may lie in the bag: ours is the one in a slot that held none.
-		const had = new Set(inBag(before, row.itemId).map((one) => one.slot));
-		off = row;
-		return offRow = inBag(await body.observe(), row.itemId).find((one) => !had.has(one.slot)) ?? null;
-	};
-	const putOn = async (row) => {
-		const kind = Object.keys(WORN).find((name) => row.itemId.endsWith(`_${name}`));
-		const bag = inBag(await body.observe(), row.itemId), own = bag.find((one) => one.slot === offRow?.slot) ?? bag[0];
-		return own !== undefined && (await body.wearAgain({ sourceSlot: own.slot, targetSlot: WORN[kind], expectedItemId: id(row.itemId) }))?.state === 'SUCCEEDED';
-	};
 
 	const o = await body.observe();
 	const all = enchantCandidates(o, item);
-	const usable = (rows) => rows.filter((row) => row.slot !== null || Object.hasOwn(ARMOUR_SLOT, row.name)).slice(0, MAX_ITEMS);
+	const usable = (rows) => rows.filter((row) => row.slot !== null || visit.worn(row)).slice(0, MAX_ITEMS);
 	let candidates = usable(all);
 	if (candidates.length === 0) return end('FAILED', 'ITEM_NOT_HELD', all.length > 0 ? `The ${all[0].itemId} is in the off hand: put it in the bag first.` : `No ${bare(item)} in the bag to enchant.`);
 	const levelBefore = await level().catch(() => null);
@@ -137,8 +120,8 @@ export async function runEnchant({ item, enchant = {}, timeoutMs = ENCHANT_DEFAU
 			current = row;
 			let from = row;
 			if (row.slot === null) {
-				from = await takeOff(row) ?? undefined;
-				if (from === undefined) { if (over()) return halted(); visit.lastWhy = `the worn ${row.itemId} did not come off (${visit.lastWhy ?? 'no room in the bag'})`; if (off === null) continue; }
+				from = await visit.takeOff(row) ?? undefined;
+				if (from === undefined) { if (over()) return halted(); visit.lastWhy = `the worn ${row.itemId} did not come off (${visit.lastWhy ?? 'no room in the bag'})`; if (visit.off === null) continue; }
 			}
 			while (from !== undefined && !await visit.open()) {
 				if (over()) return halted();
@@ -177,7 +160,7 @@ export async function runEnchant({ item, enchant = {}, timeoutMs = ENCHANT_DEFAU
 				refused = true;
 			}
 			if (!await visit.shut()) break;
-			if (off !== null && await putOn(off)) off = null;
+			if (visit.off !== null) await visit.putOn();
 		}
 		if (over()) return halted();
 		return refused ? end('FAILED', 'NOT_ENCHANTABLE', `The table makes no offer for ${[...new Set(candidates.map((row) => row.itemId))].join(', ')}: already enchanted, or not a thing a table enchants.`)
@@ -186,7 +169,7 @@ export async function runEnchant({ item, enchant = {}, timeoutMs = ENCHANT_DEFAU
 	let result;
 	try { result = await work(); }
 	finally { if (!await visit.shut()) step('the enchanting screen may still be open'); }
-	if (off !== null && (body.stopped?.() === true || !await putOn(off))) result.message += ` The ${off.itemId} is in the bag, not worn.`;
+	if (visit.off !== null && (body.stopped?.() === true || !await visit.putOn())) result.message += ` The ${visit.off.itemId} is in the bag, not worn.`;
 	result.message += await visit.pickUp(obtain);
 	if (visit.running !== null) result.running = visit.running;
 	return result;

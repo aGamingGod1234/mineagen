@@ -11,6 +11,9 @@ export const REACH = 4.4;
 const STATION_VIEW = 48;
 const NEAR = 24;
 const MENU_MS = 5_000;
+const WORN = { helmet: 'head', chestplate: 'chest', leggings: 'legs', boots: 'feet' };
+/** InventoryMenu's armour slots, by the name a worn piece's row carries. */
+const ARMOUR_SLOT = { head: 5, chest: 6, legs: 7, feet: 8 };
 
 export const bare = (value) => String(value ?? '').replace(/^minecraft:/, '');
 export const id = (value) => `minecraft:${bare(value)}`;
@@ -19,25 +22,25 @@ export const bodyAt = (o) => (finite(o?.position) ? o.position : finite(o?.playe
 export const eyeDistance = (body, cell) => Math.hypot(cell.x + 0.5 - body.x, cell.y + 0.5 - body.y - 1.62, cell.z + 0.5 - body.z);
 export const cellKey = (cell) => `${cell.x},${cell.y},${cell.z}`;
 
-/** Bag and armour rows with a real inventory slot number (null for a worn or offhand piece). */
+/** Bag and armour rows with a real inventory slot number (null for a worn or offhand piece), and their wear where it is known. */
 export function rowsOf(o) {
 	const selected = o?.inventory?.selectedSlot;
-	return (o?.inventory?.items ?? []).filter((row) => row?.count > 0).map((row) => ({ itemId: bare(row.itemId), count: row.count, name: row.slot,
+	return (o?.inventory?.items ?? []).filter((row) => row?.count > 0).map((row) => ({ itemId: bare(row.itemId), count: row.count, name: row.slot, ...(row.maxDamage > 0 ? { damage: row.damage ?? 0, maxDamage: row.maxDamage } : {}),
 		slot: Number.isSafeInteger(row.slot) && row.slot >= 0 && row.slot < 36 ? row.slot : row.slot === 'mainhand' && Number.isSafeInteger(selected) ? selected : null }));
 }
 export const heldOf = (o, itemId) => rowsOf(o).filter((row) => row.itemId === itemId).reduce((n, row) => n + row.count, 0);
 
 /**
- * kind: the block ('enchanting_table'); menuId: its screen; named: { x, y, z } the order knows, or anything else;
+ * kind: the block ('enchanting_table'), kinds: all it goes by (a chipped anvil is an anvil); menuId: its screen; named: { x, y, z } the order knows, or anything else;
  * placed: the ledger of stations to pick up again; beforeShut(visit): what goes back where before the screen shuts.
  */
-export function stationVisit({ kind, menuId, named = null, placed = [], beforeShut = null }, body, { now = Date.now, deadline }) {
+export function stationVisit({ kind, kinds = [kind], menuId, named = null, placed = [], beforeShut = null }, body, { now = Date.now, deadline }) {
 	const name = kind.replaceAll('_', ' ');
 	const passed = new Set();
 	const left = () => deadline - now();
 	const step = (text) => body.note?.(text);
 	const session = (menu) => ({ menuId: menu.type, containerId: menu.containerId, stateId: menu.stateId });
-	const visit = { stop: null, running: null, screen: null, lastWhy: null, at: null, left, step };
+	const visit = { stop: null, running: null, screen: null, lastWhy: null, at: null, off: null, left, step };
 	const over = visit.over = () => visit.stop !== null || body.interrupted?.() === true || body.stopped?.() === true || left() <= 0;
 
 	/** Why the order ends now that over() holds: { state, why } and the code, null when only the time is up. */
@@ -93,6 +96,27 @@ export function stationVisit({ kind, menuId, named = null, placed = [], beforeSh
 		return visit.screen === null;
 	};
 
+	const inBag = (sample, itemId) => rowsOf(sample).filter((one) => one.itemId === itemId && one.slot !== null);
+	let offRow = null;
+	visit.worn = (row) => Object.hasOwn(ARMOUR_SLOT, row.name);
+	/** A worn piece comes off first, never with danger near; a station takes only what is in the bag. Returns its bag row, or null; visit.off is what to put on again. */
+	visit.takeOff = async (row) => {
+		const before = await visit.unsafe(`before taking off the ${row.itemId}`);
+		if (before === null || !await visit.quickMove(ARMOUR_SLOT[row.name], row.itemId, 1, 'minecraft:inventory')) return null;
+		// A spare of the same kind may lie in the bag: ours is the one in a slot that held none.
+		const had = new Set(inBag(before, row.itemId).map((one) => one.slot));
+		visit.off = row;
+		return offRow = inBag(await body.observe(), row.itemId).find((one) => !had.has(one.slot)) ?? null;
+	};
+	/** Puts it on again, also once danger has latched. */
+	visit.putOn = async () => {
+		const row = visit.off, piece = Object.keys(WORN).find((one) => row.itemId.endsWith(`_${one}`));
+		const bag = inBag(await body.observe(), row.itemId), own = bag.find((one) => one.slot === offRow?.slot) ?? bag[0];
+		if (own === undefined || (await body.wearAgain({ sourceSlot: own.slot, targetSlot: WORN[piece], expectedItemId: id(row.itemId) }))?.state !== 'SUCCEEDED') return false;
+		visit.off = null;
+		return true;
+	};
+
 	/** Stands the body within reach of a cell. */
 	const walkTo = visit.walkTo = async (cell) => {
 		let o = await body.observe(), at = bodyAt(o);
@@ -116,7 +140,7 @@ export function stationVisit({ kind, menuId, named = null, placed = [], beforeSh
 	const seen = visit.seen = (o) => {
 		const at = bodyAt(o);
 		if (at === null) return null;
-		const inView = (o.continuity?.rememberedSections ?? []).includes('blocks') ? [] : (o.blocks ?? []).filter((row) => bare(row?.blockId) === kind && finite(row) && eyeDistance(at, row) <= STATION_VIEW)
+		const inView = (o.continuity?.rememberedSections ?? []).includes('blocks') ? [] : (o.blocks ?? []).filter((row) => kinds.includes(bare(row?.blockId)) && finite(row) && eyeDistance(at, row) <= STATION_VIEW)
 			.sort((a, b) => eyeDistance(at, a) - eyeDistance(at, b));
 		const cell = [...(finite(named) ? [named] : []), ...inView].find((one) => !passed.has(cellKey(one)));
 		return cell === undefined ? null : { x: cell.x, y: cell.y, z: cell.z };
@@ -124,12 +148,12 @@ export function stationVisit({ kind, menuId, named = null, placed = [], beforeSh
 	visit.giveUp = () => { if (visit.at !== null) passed.add(cellKey(visit.at)); };
 	/** A carried one is set down beside the body. */
 	const place = async () => {
-		const o = await body.observe();
+		const o = await body.observe(), carried = kinds.find((one) => heldOf(o, one) > 0) ?? kind;
 		const near = typeof body.blocksNear === 'function' ? await body.blocksNear() : [];
 		for (const cell of placementCells({ ...o, blocks: [...near, ...(o.blocks ?? [])] }).slice(0, 8)) {
-			const result = await act('place_block', { x: cell.x, y: cell.y, z: cell.z, face: cell.face, itemId: id(kind) });
+			const result = await act('place_block', { x: cell.x, y: cell.y, z: cell.z, face: cell.face, itemId: id(carried) });
 			if (result?.state === 'SUCCEEDED') {
-				placed.push({ kind, x: cell.x, y: cell.y, z: cell.z, dimension: o.world?.dimension ?? null });
+				placed.push({ kind: carried, x: cell.x, y: cell.y, z: cell.z, dimension: o.world?.dimension ?? null });
 				step(`placed the ${name} at ${cellKey(cell)}`);
 				return { x: cell.x, y: cell.y, z: cell.z };
 			}
@@ -143,7 +167,7 @@ export function stationVisit({ kind, menuId, named = null, placed = [], beforeSh
 			const o = await body.observe();
 			if (visit.at === null || passed.has(cellKey(visit.at))) visit.at = seen(o);
 			if (visit.at === null) {
-				if (heldOf(o, kind) === 0) return `No ${name} could be used${visit.lastWhy === null ? '' : `; last: ${visit.lastWhy}`}.`;
+				if (!kinds.some((one) => heldOf(o, one) > 0)) return `No ${name} could be used${visit.lastWhy === null ? '' : `; last: ${visit.lastWhy}`}.`;
 				visit.at = await place();
 				if (over()) return null;
 				if (visit.at === null) return `The carried ${name} found no place here (${visit.lastWhy ?? 'no free cell'}): stand on open ground.`;
@@ -162,7 +186,7 @@ export function stationVisit({ kind, menuId, named = null, placed = [], beforeSh
 		if (o === null) return false;
 		const cell = visit.at, here = (rows) => rows.find((row) => row?.x === cell.x && row.y === cell.y && row.z === cell.z);
 		const there = here(o.blocks ?? []) ?? here(typeof body.blocksNear === 'function' ? await body.blocksNear() : []);
-		if (bare(there?.blockId) !== kind) { visit.lastWhy = `no ${name} seen at ${cellKey(cell)}${there ? ` (${bare(there.blockId)})` : ''}`; return false; }
+		if (!kinds.includes(bare(there?.blockId))) { visit.lastWhy = `no ${name} seen at ${cellKey(cell)}${there ? ` (${bare(there.blockId)})` : ''}`; return false; }
 		const hand = id(rowsOf(o).find((row) => row.slot !== null && row.slot === o.inventory?.selectedSlot)?.itemId ?? 'air');
 		for (const face of facesToward(cell, bodyAt(o))) {
 			const opened = await act('interact_block', { ...cell, face, hand: 'main', expectedItemId: hand });
@@ -179,10 +203,10 @@ export function stationVisit({ kind, menuId, named = null, placed = [], beforeSh
 	 * cleanup does the breaking. Returns what to add to the answer.
 	 */
 	visit.pickUp = async (obtain) => {
-		const ours = () => placed.some((station) => station.kind === kind);
+		const ours = () => placed.some((station) => kinds.includes(station.kind));
 		if (!ours()) return '';
 		// The ledger forgets a station out of walking reach, so a stopped order says where its own one stands.
-		if (over()) return ` The ${name} still stands at ${placed.filter((station) => station.kind === kind).map(cellKey).join(' and ')}.`;
+		if (over()) return ` The ${name} still stands at ${placed.filter((station) => kinds.includes(station.kind)).map(cellKey).join(' and ')}.`;
 		const pickaxe = rowsOf(await body.observe()).find((row) => row.itemId.endsWith('_pickaxe'));
 		const cleaned = pickaxe === undefined ? null : await obtain(pickaxe.itemId, 1, Math.max(30_000, left()));
 		if (cleaned?.running) visit.running = cleaned.running;

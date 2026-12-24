@@ -1,14 +1,14 @@
-// Provider-free check of the enchant and brew orders: node scripts/quality/test-station-live.mjs PLAN.json OUT_DIR [JAR]
-// PLAN.json: { seeds: [<seed>...], from: [[x, z]...], orders: [{ name, verb: 'enchant'|'brew', target, kit: [[itemId, count]...],
-//   level?, wear?: [[slot, itemId]...], station?, pond?: true, want: [[slots, item predicate, count or [least, most]]...], code?, timeoutMs? }] }.
+// Provider-free check of the enchant, brew and anvil orders: node scripts/quality/test-station-live.mjs PLAN.json OUT_DIR [JAR]
+// PLAN.json: { seeds: [<seed>...], from: [[x, z]...], orders: [{ name, verb: 'enchant'|'brew'|'anvil', target, kit: [[itemId, count]...],
+//   level?, wear?: [[slot, itemId]...], station?, pond?: true, want: [[slots, item predicate, count or [least, most]]...], levelAfter?, code?, timeoutMs? }] }.
 // One fresh normal server per seed, monsters on, by day. Every order starts anew on open land at each point: its own bag and
 // level, the station (when named) on open land about 14 blocks off and a one-block pond about 8 blocks off when asked for.
 // No model call. What happened is asked of the game, never read from the order's own answer:
-//   done    every `want` is held (an order meant to be refused: the code it names, and the bag as it was)
+//   done    every `want` is held and the level is levelAfter where one is named (an order meant to be refused: the code it names, and the bag as it was)
 //   missed  anything else, and any death
 // left: what still lies in a station of the order's kind near the start; it must be nothing. false: SUCCEEDED said, not so.
 // A place that cannot be set up is INVALID, never a pass.
-// Launch under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, MINEAGEN_SKILLS_ENCHANT=on and MINEAGEN_SKILLS_BREW=on.
+// Launch under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, and MINEAGEN_SKILLS_ENCHANT, _BREW or _ANVIL=on for each verb in the plan.
 import { readFile, mkdir, readdir, appendFile } from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -26,21 +26,23 @@ import { openLand, placeBody } from './lib/place-body.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
-const USAGE = 'Usage: MINEAGEN_SKILLS_ENCHANT=on MINEAGEN_SKILLS_BREW=on test-station-live.mjs PLAN.json OUT_DIR [JAR] under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME';
+const USAGE = 'Usage: MINEAGEN_SKILLS_<VERB>=on test-station-live.mjs PLAN.json OUT_DIR [JAR] under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME';
 if (process.argv.includes('--help')) { console.log(`${USAGE}\n${EDIT_LOOP_HELP}\n${FIXTURE_OUTCOME_HELP}`); process.exit(0); }
 const [planFile, outArg, jarArg] = process.argv.slice(2);
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(process.env.SLOT_PORT_BASE);
-if (!planFile || !outArg || !template || !port || !process.env.JAVA_HOME || process.env.MINEAGEN_SKILLS_ENCHANT !== 'on' || process.env.MINEAGEN_SKILLS_BREW !== 'on') {
+if (!planFile || !outArg || !template || !port || !process.env.JAVA_HOME) {
 	console.error(USAGE);
 	process.exit(2);
 }
 const plan = JSON.parse(await readFile(planFile, 'utf8'));
+const off = [...new Set(plan.orders.map((order) => `MINEAGEN_SKILLS_${order.verb.toUpperCase()}`))].filter((name) => process.env[name] !== 'on');
+if (off.length > 0) { console.error(`${off.join(', ')} must be on for this plan\n${USAGE}`); process.exit(2); }
 const out = path.resolve(outArg);
 await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) { console.error('Use a fresh output directory'); process.exit(2); }
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 const NAME = 'Brewer';
-const STATIONS = { enchant: 'enchanting_table', brew: 'brewing_stand' };
+const STATIONS = { enchant: 'enchanting_table', brew: 'brewing_stand', anvil: 'anvil' };
 const number = (text) => Number((/(-?\d+(?:\.\d+)?)[fdb]?\s*$/.exec(String(text).trim()) ?? [])[1]);
 /** How many the game counts, by `execute if`: 0 when the test fails. */
 const counted = async (s, test) => { const text = await s.command(`execute if ${test}`); return /passed/i.test(text) ? number(text) || 1 : 0; };
@@ -59,7 +61,7 @@ for (const [seedIndex, seed] of plan.seeds.entries()) {
 	let s = null;
 	const todo = plan.from.flatMap((from, index) => plan.orders.map((order) => ({ from, index, order, name: `${seed}-${index}-${order.name}` })));
 	try {
-		s = current = await boot(dir, { jar: path.resolve(jarArg ?? path.join(root, MOD_JAR)), template, port, world: null, seed: String(seed), spawnMonsters: true, goalTicks: 2_000_000, extraProperties: 'max-tick-time=-1\n', tickRate: unshownTickRate('enchanting and brewing were never compared at 20 and 60 TPS') });
+		s = current = await boot(dir, { jar: path.resolve(jarArg ?? path.join(root, MOD_JAR)), template, port, world: null, seed: String(seed), spawnMonsters: true, goalTicks: 2_000_000, extraProperties: 'max-tick-time=-1\n', tickRate: unshownTickRate('enchanting, brewing and anvils were never compared at 20 and 60 TPS') });
 		await s.command('difficulty normal');
 		const agent = await join(s);
 		for (const item of todo) {
@@ -167,18 +169,19 @@ async function play(s, agent, seed, { from: [x, z], index, order, name }) {
 				tool: normalizeMinecraftToolCall('do_step', { verb: order.verb, target: { ...order.target, ...(order.timeoutMs ? { timeoutMs: order.timeoutMs } : {}) }, why: 'station check' }) }, record);
 		} catch (error) { result = { state: 'ERROR', reasonCode: error?.code ?? 'ERROR', message: String(error?.message ?? error) }; }
 		row.seconds = Math.round((s.clock.now() - agent.since) / 1000);
-		row.result = { state: result?.state, reasonCode: result?.reasonCode, message: String(result?.message ?? '').slice(0, 700), offers: result?.offers };
+		row.result = { state: result?.state, reasonCode: result?.reasonCode, message: String(result?.message ?? '').slice(0, 700), offers: result?.offers, price: result?.price };
 		row.deaths = (await health()) > 0 ? 0 : 1;
 		row.damage = (await damage()) - before;
 		row.has = [];
 		for (const [slots, item, n] of order.want) row.has.push([slots, item, n, await counted(s, `items entity ${NAME} ${slots} ${item}`)]);
-		const held = row.has.every(([, , n, has]) => (Array.isArray(n) ? has >= n[0] && has <= n[1] : has === n));
+		if (order.levelAfter !== undefined) row.level = number((await s.command(`experience query ${NAME} levels`)).replace(/ experience levels?.*$/i, ''));
+		const held = (order.levelAfter === undefined || row.level === order.levelAfter) && row.has.every(([, , n, has]) => (Array.isArray(n) ? has >= n[0] && has <= n[1] : has === n));
 		// What an open or forgotten station still holds: the stand keeps things, the table drops them when it is shut.
 		if (row.station && station === 'brewing_stand') { const text = await s.command(`data get block ${row.station} Items`); row.left = /\{/.test(text) ? text.slice(0, 300) : null; }
 		row.outcome = !row.deaths && held && !row.left && (order.code === undefined ? result?.state === 'SUCCEEDED' : result?.reasonCode === order.code) ? 'done' : 'missed';
 		row.false = result?.state === 'SUCCEEDED' && !held;
 		row.log = [...agent.log]; row.actions = [...agent.actions];
-		console.log(`[${name}] ${row.outcome} ${result?.state} ${result?.reasonCode} ${row.seconds}s has=${row.has.map(([, , n, has]) => `${has}/${Array.isArray(n) ? n.join('-') : n}`).join(' ')} damage=${row.damage}${row.left ? ` LEFT ${row.left}` : ''} ${row.outcome === 'done' ? '' : row.result.message}`);
+		console.log(`[${name}] ${row.outcome} ${result?.state} ${result?.reasonCode} ${row.seconds}s has=${row.has.map(([, , n, has]) => `${has}/${Array.isArray(n) ? n.join('-') : n}`).join(' ')} damage=${row.damage}${order.levelAfter === undefined ? '' : ` level=${row.level}/${order.levelAfter}`}${row.left ? ` LEFT ${row.left}` : ''} ${row.outcome === 'done' ? '' : row.result.message}`);
 		await add(row);
 		if (row.station) await s.command(`setblock ${row.station} minecraft:air`);
 		if (row.pond) await s.command(`setblock ${row.pond} minecraft:dirt`);

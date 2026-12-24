@@ -2257,7 +2257,7 @@ export class NativeToolRuntime {
 		// Chests opened and structures searched for loot (loot-sources.mjs) are kept the same way, so no call loots twice.
 		const kept = this.#obtainMemory(record.agentId, this.#observations.get(record.agentId)?.observation ?? null);
 		const stations = { now: this.#stepNow, placed: kept.placed, loads: kept.loads, approaches: kept.approaches, looted: kept.looted, brewing: kept.brewing };
-		// skills.enchant, skills.brew: an obtain that ends at an enchanting table or a brewing stand; no kit trip after it.
+		// skills.enchant, skills.brew, skills.anvil: an obtain that ends at a table, a stand or an anvil; no kit trip after it.
 		if (isStationOrder(tool)) {
 			blockingRun.ownOrder = request.habitTurned !== true;
 			return runStationOrder(tool.arguments, body, stations, (query) => this.#inspect({ kind: 'inspect', ...query }, record, { withSearch: false })).finally(() => { blockingRun.ownOrder = false; });

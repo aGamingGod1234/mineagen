@@ -1,5 +1,6 @@
-// Runs do_step enchant and brew (skills.enchant, skills.brew) on the body of an obtain: an errand that ends at an
-// enchanting table or a brewing stand. inspect(query) reads one page of what the body sees or carries.
+// Runs do_step enchant, brew and anvil (skills.enchant, skills.brew, skills.anvil) on the body of an obtain: an errand
+// that ends at an enchanting table, a brewing stand or an anvil. inspect(query) reads one page of what the body sees or carries.
+import { runAnvil } from './anvil-run.mjs';
 import { runBrew } from './brew-run.mjs';
 import { runEnchant } from './enchant-run.mjs';
 import { pageRows } from './loot-step.mjs';
@@ -22,6 +23,8 @@ export async function bagTooltips(inspect) {
 /** args: the order's own arguments; stations: obtain's memory of stations set down and stands left with bottles, its clock among it. */
 export function runStationOrder(args, body, stations, inspect) {
 	const errand = { now: stations.now, placed: stations.placed, obtain: (item, count, timeoutMs) => runObtain({ item, count, timeoutMs }, body, stations) };
-	return args.brew !== undefined ? runBrew(args, body, { ...errand, brewing: stations.brewing, names: () => bagTooltips(inspect) })
-		: runEnchant(args, body, { ...errand, level: async () => (await inspect({ section: 'hud' }))?.vitals?.xpLevel ?? null });
+	const level = async () => (await inspect({ section: 'hud' }))?.vitals?.xpLevel ?? null, names = () => bagTooltips(inspect);
+	if (args.anvil !== undefined) return runAnvil(args, body, { ...errand, level, names });
+	return args.brew !== undefined ? runBrew(args, body, { ...errand, brewing: stations.brewing, names })
+		: runEnchant(args, body, { ...errand, level });
 }

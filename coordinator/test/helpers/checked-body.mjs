@@ -1,6 +1,6 @@
 // A fake body checks every move the way the production body does (coordinator/src/native-tool-runtime.mjs), so a move
 // the game refuses fails its unit test instead of failing in a game. The wrap only checks: the fake still gets the raw arguments.
-// Tests import searchFor, runObtain, keepKit, lootChest, followEyes, findPortalRoom, pickUpThrownEye, runErrand, runEnchant and runBrew from here, not from src.
+// Tests import searchFor, runObtain, keepKit, lootChest, followEyes, findPortalRoom, pickUpThrownEye, runErrand, runEnchant, runBrew and runAnvil from here, not from src.
 import { after } from 'node:test';
 import { normalizeMinecraftToolCall } from '../../src/native-minecraft-tools.mjs';
 import { validateAction } from '../../src/schema.mjs';
@@ -10,6 +10,7 @@ import { keepKit as keepKitUnchecked } from '../../src/kit-habit.mjs';
 import { lootChest as lootChestUnchecked } from '../../src/loot-step.mjs';
 import { runEnchant as runEnchantUnchecked } from '../../src/enchant-run.mjs';
 import { runBrew as runBrewUnchecked } from '../../src/brew-run.mjs';
+import { runAnvil as runAnvilUnchecked } from '../../src/anvil-run.mjs';
 import { followEyes as followEyesUnchecked } from '../../src/find-eyes.mjs';
 import { findPortalRoom as findPortalRoomUnchecked } from '../../src/find-portal-room.mjs';
 import { pickUpThrownEye as pickUpThrownEyeUnchecked } from '../../src/eye-pickup.mjs';
@@ -119,6 +120,7 @@ export const searchFor = checkedSearchFor(searchForUnchecked);
 export const runObtain = checkedRunObtain(runObtainUnchecked);
 export const keepKit = (body, craft, options) => keepKitUnchecked(checkedObtainBody(body), craft, options);
 export const lootChest = (body, cell, options) => lootChestUnchecked(checkedObtainBody(body), cell, options);
+export const runAnvil = (args, body, options) => runAnvilUnchecked(args, checkedObtainBody(body), options);
 export const runEnchant = (args, body, options) => runEnchantUnchecked(args, checkedObtainBody(body), options);
 export const runBrew = (args, body, options) => runBrewUnchecked(args, checkedObtainBody(body), options);
 export const followEyes = (target, body, options) => followEyesUnchecked(target, checkedSearchBody(body), options);

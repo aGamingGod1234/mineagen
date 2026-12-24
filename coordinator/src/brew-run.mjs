@@ -274,6 +274,8 @@ export async function runBrew({ brew, count = BREW_MOST, timeoutMs = BREW_DEFAUL
 		if (open === null) return over() ? halted() : end('FAILED', 'NOT_BREWED', `The brewing stand could not be read (${visit.lastWhy ?? 'the screen closed'}).`);
 		// Somebody may have used the stand meanwhile, or this is another one than the one looked at first.
 		const still = lying(open, goOn && cellKey(inside.at) === cellKey(visit.at) ? own : undefined);
+		// Taken out by somebody meanwhile: there is nothing of ours to come back to.
+		if (still === null && inside !== null && cellKey(inside.at) === cellKey(visit.at)) inside = null;
 		if (still !== stage) return still === null ? end('FAILED', 'NOT_BREWED', `The stand at ${cellKey(visit.at)} is empty.${where()}`) : busy(open);
 		if (!goOn) {
 			if (from.short > 0) return end('FAILED', 'NO_BOTTLES', `${from.slots.length} of ${wanted} bottles are still in the bag at the stand.`);

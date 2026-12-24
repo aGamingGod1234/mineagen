@@ -469,7 +469,7 @@ export class Habits {
 			&& (!Number.isFinite(here) || target.y < here - 2)
 			&& (actionType === 'dig_to' || (['travel_to', 'move_to', 'navigate_to', 'cast_obsidian'].includes(actionType)
 				&& (target.dimension === undefined || target.dimension === 'minecraft:overworld'))));
-		// An enchant or brew order runs as an obtain and goes down no mine.
+		// An enchant, brew or anvil order runs as an obtain and goes down no mine.
 		const mines = tool?.kind === 'obtain' && !isStationOrder(tool) && DESCENT_ITEMS.test(String(tool.arguments?.item ?? ''));
 		const seeks = tool?.kind === 'find' && DESCENT_FINDS.test(String(tool.arguments?.block ?? ''));
 		if (!down && !mines && !seeks) return null;

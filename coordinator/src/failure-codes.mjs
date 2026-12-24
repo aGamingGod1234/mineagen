@@ -40,6 +40,18 @@ export const FAILURE_CODES = Object.freeze({
 	NO_WATER: ['item', null],
 	NO_BOTTLES: ['item', null],
 	NOT_BREWED: ['item', null],
+	// do_step anvil (anvil-run.mjs): ANVIL_DONE is the goal, ANVIL_PRICE a price asked for; the rest say what was short.
+	ANVIL_DONE: ['ok'],
+	ANVIL_PRICE: ['ok'],
+	ALREADY_NAMED: ['ok'],
+	ANVIL_TIMED_OUT: ['body', null],
+	NO_ANVIL: ['item', null],
+	NO_MATERIAL: ['item', null],
+	NOT_WORN: ['item', null],
+	NOT_REPAIRABLE: ['item', null],
+	OVER_PRICE: ['item', null],
+	TOO_EXPENSIVE: ['item', null],
+	ANVIL_NOT_DONE: ['item', null],
 	// ServerActionExecutor: a reflex held the running action paused past REFLEX_HOLD_LIMIT_MS.
 	HELD_BY_REFLEX: ['body', null],
 	UNDERGROUND: ['ok'],
