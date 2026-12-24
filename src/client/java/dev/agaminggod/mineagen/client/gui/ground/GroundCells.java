@@ -139,8 +139,14 @@ final class GroundCells {
 		return false;
 	}
 
+	/** The bot's eyes when the open space was found. */
+	private double eyeX, eyeY, eyeZ;
+
 	/** Worker: finds the open space from the bot's eyes, given in this copy's own coordinates; {@code before} is the last copy. */
 	void findOpenSpace(GroundCells before, double eyeX, double eyeY, double eyeZ) {
+		this.eyeX = eyeX;
+		this.eyeY = eyeY;
+		this.eyeZ = eyeZ;
 		indoors = sky(0, 1, 0) < 6;
 		if (!indoors) openSky();
 		int[] queue = new int[SIZE];
@@ -214,19 +220,40 @@ final class GroundCells {
 		return level == now.level && inside(hx, hy, hz) && seen[index(hx, hy, hz)];
 	}
 
+	/** Blocks a line of sight runs through, by their place from the centre. */
+	interface Sightline {
+		/** Null where nobody can look: solid rock, a place nothing leads to, land the client does not have. */
+		BlockState passable(int dx, int dy, int dz);
+	}
+
 	/** A clear line between two points: through air, water and glass, not through rock, leaves, lava, powder snow, a closed door or a slab's flat side. */
 	boolean inView(double x0, double y0, double z0, double x1, double y1, double z1) {
+		return inView(this::passable, x0, y0, z0, x1, y1, z1);
+	}
+
+	/** Whether the bot has a clear line to this point now; open space also holds places it saw before or could not see. */
+	boolean eyesSee(double x, double y, double z) {
+		return inView(eyeX, eyeY, eyeZ, x, y, z);
+	}
+
+	BlockState passable(int dx, int dy, int dz) {
+		if (!inside(dx, dy, dz)) return null;
+		int at = index(dx, dy, dz);
+		return joined[at] || open[at] ? states[at] : null;
+	}
+
+	static boolean inView(Sightline blocks, double x0, double y0, double z0, double x1, double y1, double z1) {
 		int cx = (int) Math.floor(x0), cy = (int) Math.floor(y0), cz = (int) Math.floor(z0);
 		int ex = (int) Math.floor(x1), ey = (int) Math.floor(y1), ez = (int) Math.floor(z1);
-		if (!inside(cx, cy, cz) || !inside(ex, ey, ez) || !lets(cx, cy, cz)) return false;
-		BlockState around = states[index(cx, cy, cz)];
+		BlockState around = blocks.passable(cx, cy, cz);
+		if (around == null || blocks.passable(ex, ey, ez) == null) return false;
 		// With its head in powder snow or leaves the bot sees only those.
 		if (blocksView(around) && !shut(around) && (cx != ex || cy != ey || cz != ez)) return false;
 		double dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
 		// From block to block: how far along the line the next side of each kind lies, the whole line being 1.
 		double nextX = next(x0, dx), nextY = next(y0, dy), nextZ = next(z0, dz);
+		BlockState from = around;
 		for (int left = Math.abs(ex - cx) + Math.abs(ey - cy) + Math.abs(ez - cz); left > 0; left--) {
-			BlockState from = states[index(cx, cy, cz)];
 			Direction way;
 			if (cx != ex && nextX <= nextY && nextX <= nextZ || cy == ey && cz == ez) {
 				cx += dx > 0 ? 1 : -1;
@@ -241,20 +268,15 @@ final class GroundCells {
 				way = dz > 0 ? Direction.SOUTH : Direction.NORTH;
 				nextZ = cz == ez ? Double.MAX_VALUE : nextZ + Math.abs(1 / dz);
 			}
-			if (!lets(cx, cy, cz)) return false;
-			BlockState to = states[index(cx, cy, cz)];
-			if (left > 1 && blocksView(to) || walled(from, way) || walled(to, way.getOpposite()) || shutAt(from, way)) return false;
+			BlockState to = blocks.passable(cx, cy, cz);
+			if (to == null || left > 1 && blocksView(to) || walled(from, way) || walled(to, way.getOpposite()) || shutAt(from, way)) return false;
+			from = to;
 		}
 		return true;
 	}
 
 	private static double next(double from, double by) {
 		return Math.abs(by) < 1e-9 ? Double.MAX_VALUE : ((by > 0 ? Math.floor(from) + 1 : Math.floor(from)) - from) / by;
-	}
-
-	private boolean lets(int dx, int dy, int dz) {
-		int at = index(dx, dy, dz);
-		return joined[at] || open[at];
 	}
 
 	static boolean blocksView(BlockState state) {

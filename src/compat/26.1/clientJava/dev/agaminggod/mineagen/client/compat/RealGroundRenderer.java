@@ -17,6 +17,7 @@ import com.mojang.blaze3d.textures.GpuTextureView;
 import com.mojang.blaze3d.textures.TextureFormat;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundMesh;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundSky;
+import dev.agaminggod.mineagen.client.gui.ground.RealGroundSmoke;
 import dev.agaminggod.mineagen.client.gui.ground.RealGroundState;
 import java.lang.ref.WeakReference;
 import java.nio.ByteBuffer;
@@ -318,6 +319,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			minecraft.getBlockEntityRenderDispatcher().submit(chest, pose, bodies, eye);
 			pose.popPose();
 		}
+		RealGroundSmoke.submit(state, eye, pose, bodies);
 		if (state.cracked() == null) return;
 		BlockStateModel model = minecraft.getModelManager().getBlockStateModelSet().get(state.crackedBlock());
 		pose.pushPose();
