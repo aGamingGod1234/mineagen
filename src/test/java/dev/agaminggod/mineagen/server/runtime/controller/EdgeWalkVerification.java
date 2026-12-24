@@ -44,7 +44,12 @@ public final class EdgeWalkVerification {
 		var bare = SpawnerHoldTickVerification.bindBareItems();
 		try (var fixture = EndermanHuntTickVerification.Fixture.create()) {
 			fixture.player.setId(30_006);
-			verifyKeys(fixture);
+			for (int mends : new int[] {0, 1, 2, 4, 3, 7}) {
+				BrinkGuard.mends = mends;
+				lines.add("MENDS " + mends);
+				verifyKeys(fixture);
+			}
+			BrinkGuard.mends = 0;
 			verifyHits(fixture);
 			if (java.nio.file.Files.isDirectory(java.nio.file.Path.of("break-out/java")))
 				java.nio.file.Files.write(java.nio.file.Path.of("break-out/java/edge-" + System.nanoTime() + ".txt"), lines);

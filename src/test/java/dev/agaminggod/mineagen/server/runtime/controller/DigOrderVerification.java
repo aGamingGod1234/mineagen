@@ -166,6 +166,12 @@ public final class DigOrderVerification {
 			ends.merge(way + " " + pattern.wireName() + " " + end, 1, Integer::sum);
 			boolean there = end.equals("DIG_GOAL_REACHED");
 			if (!there) stops.add(where + world.trail());
+			if (way == Way.DRY) {
+				Set<BlockPos> wasted = new HashSet<>(world.placed);
+				wasted.removeAll(world.stood);
+				wasted.removeIf(cell -> world.stood.contains(cell.above()));
+				stops.add("used " + world.placed.size() + " unused " + wasted + " mined " + world.mined.size() + " " + pattern + " by " + far + (wasted.isEmpty() ? "" : ": " + where + world.trail()));
+			}
 			world.rest(20);
 			check(world.faults.isEmpty(), world.faults + ", " + where + world.trail());
 			check(!world.burned, "touches lava, " + where + world.trail());
@@ -195,7 +201,7 @@ public final class DigOrderVerification {
 	/** Rock round a two-high pocket the body stands in, and its hands. */
 	private static final class World extends SimulatedBody implements ServerDigController.Environment {
 		final BlockPos start;
-		final Set<BlockPos> mined = new HashSet<>();
+		final Set<BlockPos> mined = new HashSet<>(), placed = new HashSet<>(), stood = new HashSet<>();
 		private final List<String> trail = new ArrayList<>();
 		private BlockPos hitting;
 		private int hits;
@@ -224,7 +230,7 @@ public final class DigOrderVerification {
 		}
 
 		/** Rooms of air on and beside the way, some with a pool of lava or water on the floor. */
-		void caves(Random random, Pattern pattern, Direction heading, int far, Way way) {
+		void caves(Random random, Pattern pattern, Direction heading, int far, Way way) throws Exception {
 			int slope = pattern == Pattern.TUNNEL ? 0 : pattern.down() ? -1 : 1;
 			for (int room = 2 + random.nextInt(4); room > 0; room--) {
 				int along = 2 + random.nextInt(far);
@@ -252,6 +258,7 @@ public final class DigOrderVerification {
 				trail.add(String.format(java.util.Locale.ROOT, " | %d: %.2f %.2f %.2f %s", ticks, at.x, at.y, at.z, keys == null ? "-" : "f" + keys.forward()
 						+ (keys.jump() ? " jump" : "") + (keys.sneak() ? " sneak" : "") + (keys.attack() ? " attack" : "") + " yaw " + Math.round(keys.yaw()) + " pitch " + Math.round(keys.pitch())));
 				live(keys);
+				if (ground) for (int side = 0; side < 4; side++) stood.add(BlockPos.containing(at.x + (side % 2 == 0 ? -0.3D : 0.3D), at.y - 0.5D, at.z + (side / 2 == 0 ? -0.3D : 0.3D)));
 			}
 			return result;
 		}
@@ -315,6 +322,7 @@ public final class DigOrderVerification {
 			if (!solid(cell.relative(face.getOpposite()))) return "nothing to place against";
 			if (body.getBoundingBox().deflate(1.0E-7D).intersects(new AABB(cell))) return "the body is in the way";
 			set(cell, Blocks.COBBLESTONE);
+			placed.add(cell.immutable());
 			held.shrink(1);
 			return null;
 		}

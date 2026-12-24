@@ -46,7 +46,6 @@ class SimulatedBody {
 		player.hurtTime = 0;
 		BrinkGuard.inputChanged(player);
 		put();
-		// Ticks apart from the last body's: what the guard kept of it is old by now.
 		pass(200);
 	}
 
@@ -195,9 +194,13 @@ class SimulatedBody {
 		return at.add(axis == 0 ? distance : 0.0D, axis == 1 ? distance : 0.0D, axis == 2 ? distance : 0.0D);
 	}
 
-	/** Looks afresh at a world just set up. */
-	void lookRound() {
+	/** Looks afresh at a world just set up, and stands in it until the guard has let go of the last one. */
+	void lookRound() throws Exception {
 		SeenTerrain.forget(player);
+		for (int tick = 0; tick < 15; tick++) {
+			pass(1);
+			live(null);
+		}
 		SeenTerrain.of(player);
 	}
 }
