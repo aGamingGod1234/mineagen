@@ -66,7 +66,7 @@ public final class LiveTaskWindowRenderVerification {
     if (!detail(outer).contains("Iron tools/armor")) throw new AssertionError("Graph click did not select the step");
     snapshot.getAsJsonObject("plan").getAsJsonArray("steps").get(3).getAsJsonObject().addProperty("status", "complete");
     setData.invoke(graph, snapshot);
-    if (!detail(outer).contains("State: complete")) throw new AssertionError("Selected detail did not refresh after revision");
+    if (!detail(outer).contains("State: In inventory")) throw new AssertionError("Selected detail did not refresh after revision");
     render(view, output.resolve("plan-selected.png"));
     snapshot.addProperty("goalRevision", 2); setData.invoke(graph, snapshot);
     if (!detail(outer).startsWith("Select a step")) throw new AssertionError("New task retained the previous selected step");

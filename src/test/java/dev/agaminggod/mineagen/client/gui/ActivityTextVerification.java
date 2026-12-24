@@ -17,6 +17,21 @@ final class ActivityTextVerification {
 		checks += line("live_tool", "lookAround {}", "Looking around");
 		checks += line("live_tool", "dig_down {\"depth\":4}", "Digging down");
 		checks += line("live_tool", "checkFurnace {}", "Check furnace");
+		// The wrapping tools name the job they carry, never "Working on the plan", "Start action" or "Dig to".
+		checks += line("live_tool", "do_step {\"verb\":\"obtain\",\"target\":{\"item\":\"iron_ingot\",\"count\":32},\"why\":\"Smelt one batch.\"}", "Getting 32 iron ingot");
+		checks += line("live_tool", "do_step {\"verb\":\"travel_to\",\"target\":{\"x\":-252,\"y\":34,\"z\":69,\"stopWhenSeen\":\"minecraft:iron_ore\"},\"why\":\"Go.\"}", "Walking to -252, 34, 69");
+		checks += line("live_tool", "do_step {\"verb\":\"dig_to\",\"target\":{\"y\":-45,\"heading\":180},\"why\":\"Go down.\"}", "Digging to height -45");
+		checks += line("live_tool", "do_step {\"verb\":\"dig_to\",\"target\":{\"pattern\":\"tunnel\",\"heading\":\"north\"},\"why\":\"Probe.\"}", "Digging a tunnel");
+		checks += line("live_tool", "do_step {\"verb\":\"fight_until\",\"target\":{\"mob\":\"minecraft:enderman\",\"untilItem\":\"minecraft:ender_pearl\"}}", "Fighting enderman");
+		checks += line("live_tool", "do_step {\"verb\":\"find\",\"target\":{\"structure\":\"fortress\",\"within\":300}}", "Looking for fortress");
+		checks += line("live_tool", "do_step {\"verb\":\"build\",\"target\":{\"structure\":\"nether_portal\",\"x\":46}}", "Building a nether portal");
+		checks += line("live_tool", "do_step {\"verb\":\"escape\",\"target\":{}}", "Getting out to safety");
+		checks += line("live_tool", "do_step {\"why\":\"cut off", "Working on the plan");
+		checks += line("live_tool", "startAction {\"actionType\":\"fight_target\",\"arguments\":{\"targetId\":\"d6bc0b47-89d1-4d3e-91db-b63b1d89ca96\"}}", "Fighting a mob");
+		checks += line("live_tool", "replaceAction {\"actionId\":\"native:1\",\"actionType\":\"flee_from\",\"arguments\":{\"distance\":35}}", "Moving to safety");
+		checks += line("live_tool", "sequence {\"actions\":[{\"actionType\":\"set_door\",\"arguments\":{\"x\":1}},{\"actionType\":\"equip_item\",\"arguments\":{\"itemId\":\"minecraft:shield\"}}]}", "Using a door");
+		if (ActivityText.of("live_tool", "act {\"actionType\":\"chat\",\"arguments\":{\"message\":\"hi\"}}") != null) throw new AssertionError("chat is shown by its message");
+		if (ActivityText.of("live_tool", "capabilities {\"section\":\"control\"}") != null) throw new AssertionError("reading the manual is not something the bot does in the world");
 		checks += line("agent_message", "Found a second iron vein", "Said: Found a second iron vein");
 		checks += line("lifecycle", "Goal lifecycle operation 'start' accepted.", "Started a new task");
 		checks += line("lifecycle", "Agent registered and ready.", "Joined the world");
@@ -36,7 +51,7 @@ final class ActivityTextVerification {
 		if (ActivityText.of("live_delta", "  ") != null) throw new AssertionError("an empty thought is dropped");
 		ActivityText.Line thought = ActivityText.of("live_delta", "Torches are low");
 		if (thought == null || thought.kind() != ActivityText.Kind.THOUGHT) throw new AssertionError("thinking reads as a thought");
-		return checks + 5;
+		return checks + 7;
 	}
 
 	private static int line(String stage, String message, String expected) {
