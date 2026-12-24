@@ -23,6 +23,8 @@ final class EdgeLean implements ServerController {
 	static final double OUT = 0.72D;
 	/** Back against a wall, so that a block set beside the body is looked at from behind. */
 	static final double STEP_BACK = 0.17D;
+	/** Leaned out sideways, this far back from the middle, so that the look goes along the edge. */
+	static final double STAND_BACK = 0.25D;
 	private static final double BACK = 0.1D;
 	private static final int MOVE_TICKS = 60, AIM_TICKS = 60;
 
@@ -31,7 +33,7 @@ final class EdgeLean implements ServerController {
 	private final String item;
 	private final DesiredBlockState desired;
 	private final ServerPlanController.Hands hands;
-	private final double far;
+	private final double far, aside;
 	private AgentInputStates.MotorState motor;
 	private InputLease lease;
 	private LeasedServerInputController input;
@@ -40,9 +42,10 @@ final class EdgeLean implements ServerController {
 	private String why = "";
 	private boolean stands;
 
-	EdgeLean(BlockPos spot, Direction way, BlockPos at, String item, DesiredBlockState desired, double far, ServerPlanController.Hands hands) {
+	EdgeLean(BlockPos spot, Direction way, double aside, BlockPos at, String item, DesiredBlockState desired, double far, ServerPlanController.Hands hands) {
 		this.spot = spot;
 		this.way = way;
+		this.aside = aside;
 		this.at = at;
 		this.item = item;
 		this.desired = desired;
@@ -55,13 +58,18 @@ final class EdgeLean implements ServerController {
 		return (player.getX() - spot.getX() - 0.5D) * way.getStepX() + (player.getZ() - spot.getZ() - 0.5D) * way.getStepZ();
 	}
 
+	/** How far it still has to go along the edge. */
+	private double side(ServerPlayer player) {
+		return way.getAxis() == Direction.Axis.X ? spot.getZ() + 0.5D + aside - player.getZ() : spot.getX() + 0.5D + aside - player.getX();
+	}
+
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
 		ticks++;
 		if (player.getY() < spot.getY() - 0.6D) return end(player, TickResult.failed("FELL", "it slipped off the edge at " + spot.toShortString(), 0.0D));
 		return switch (stage) {
 			case 0 -> {
-				if (out(player) >= far && player.onGround()) { stage = 1; ticks = 0; hold(player, now); yield TickResult.running(0.3D); }
+				if (out(player) >= far && player.onGround() && (aside == 0.0D || Math.abs(side(player)) < 0.1D || ticks > MOVE_TICKS / 2)) { stage = 1; ticks = 0; hold(player, now); yield TickResult.running(0.3D); }
 				if (ticks > MOVE_TICKS) { why = "it could not lean out past the edge"; back(); yield TickResult.running(0.3D); }
 				move(player, 1, now);
 				yield TickResult.running(0.1D);
@@ -105,7 +113,8 @@ final class EdgeLean implements ServerController {
 
 	/** Always crouched, looking back at the block it stands on, whichever way it goes. */
 	private void move(ServerPlayer player, int sign, long now) {
-		double side = way.getAxis() == Direction.Axis.X ? spot.getZ() + 0.5D - player.getZ() : spot.getX() + 0.5D - player.getX();
+		double side = side(player);
+		if (stage == 0 && aside != 0.0D && Math.abs(side) >= 0.1D && out(player) >= far) sign = 0;
 		double dx = way.getStepX() * sign, dz = way.getStepZ() * sign;
 		if (way.getAxis() == Direction.Axis.X) dz = side; else dx = side;
 		apply(player, new AgentInputStates.MotorTarget(TravelBuilder.yaw(way.getOpposite()), 75.0F, true, false, false, (float) Math.toDegrees(Math.atan2(-dx, dz))), now);

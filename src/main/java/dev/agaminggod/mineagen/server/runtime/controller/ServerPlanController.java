@@ -263,6 +263,8 @@ public final class ServerPlanController implements ServerController {
 		for (int yaw = 315; yaw >= 0; yaw -= 45) out.add(new float[] { yaw, yaw % 90 == 0 ? 55.0F : 15.0F });
 		return out.toArray(new float[0][]);
 	}
+	/** Looked round once more, it looks up too: a step up on a roof needs the sky over it known. */
+	private static final float[][] LOOKS_AGAIN = java.util.stream.Stream.concat(Arrays.stream(LOOKS), java.util.stream.IntStream.range(0, 8).mapToObj(i -> new float[] { i * 45, -30.0F })).toArray(float[][]::new);
 
 	private TickResult survey(ServerPlayer player) {
 		if (look == 0 && surveys == 0 && origin == null) {
@@ -277,8 +279,9 @@ public final class ServerPlanController implements ServerController {
 		if (origin != null && distanceTo(player, origin) > MAX_START_DISTANCE) return fail(player, "BUILD_NO_SITE", String.format(Locale.ROOT,
 				"The place for the plan, %s to %s, is %.0f blocks away; travel_to within %d blocks of it first. Nothing was touched",
 				xyz(origin.offset(plan.low)), xyz(origin.offset(plan.high)), distanceTo(player, origin), MAX_START_DISTANCE));
-		if (look < LOOKS.length) {
-			float[] angles = LOOKS[look];
+		float[][] looks = lookOnly ? LOOKS_AGAIN : LOOKS;
+		if (look < looks.length) {
+			float[] angles = looks[look];
 			double yaw = Math.toRadians(angles[0]), pitch = Math.toRadians(angles[1]);
 			Vec3 point = player.getEyePosition().add(-Math.sin(yaw) * Math.cos(pitch) * 8.0D, -Math.sin(pitch) * 8.0D, Math.cos(yaw) * Math.cos(pitch) * 8.0D);
 			if (lookTicks < 16) {
@@ -549,7 +552,7 @@ public final class ServerPlanController implements ServerController {
 	/** Nothing drawn or grown gives these cells a face to click: a block of its own is set beside one, and comes away after. */
 	private boolean prop(ServerPlayer player, List<Work> active) {
 		String item = stepBlock(player, 1, null);
-		if (item == null) return false;
+		if (item == null || props.size() >= MAX_PROPS) return false;
 		for (Work work : active) {
 			if (work.kind == null || work.prop || digs(player, work) || propped.contains(work.at)) continue;
 			Boolean top = work.kind.top();
@@ -795,6 +798,8 @@ public final class ServerPlanController implements ServerController {
 	}
 
 	private static final String DONE = "done";
+	/** Props waiting at once: more of them without one that found a spot means it is the spot that lacks. */
+	private static final int MAX_PROPS = 4;
 
 	private void finished(Work work, boolean byHand) {
 		work.why = DONE;
@@ -934,13 +939,6 @@ public final class ServerPlanController implements ServerController {
 		if (s.best != null) return climb(player, s, now);
 		// From a roof the rest may only be reached from the ground.
 		if (climbDown(player, s, now)) return running();
-		if (cutLeaves(player, s.active) || prop(player, s.active)) {
-			triedSpots.clear();
-			search = null;
-			phase = Phase.WORK;
-			newSpot();
-			return running();
-		}
 		// Nothing in reach of any known spot. Sight fades in half a minute: look round again before giving cells up.
 		if (tick - surveyedAt > SURVEY_AGAIN_TICKS && lookedAgainAt != placed + opened) {
 			lookedAgainAt = placed + opened;
@@ -949,6 +947,13 @@ public final class ServerPlanController implements ServerController {
 			search = null;
 			phase = Phase.SURVEY;
 			triedSpots.clear();
+			newSpot();
+			return running();
+		}
+		if (cutLeaves(player, s.active) || prop(player, s.active)) {
+			triedSpots.clear();
+			search = null;
+			phase = Phase.WORK;
 			newSpot();
 			return running();
 		}
@@ -1028,13 +1033,15 @@ public final class ServerPlanController implements ServerController {
 		for (Node node : s.spots) for (Direction way : Direction.Plane.HORIZONTAL) {
 			BlockPos spot = node.at(), out = spot.relative(way);
 			Work work = due.get(out.below());
-			if (work == null || leaned.contains(work.at) || unreachable.contains(spot) || work.kind.look() != null && work.kind.look() != way.getOpposite()) continue;
-			if (!holds(player, spot.below(), s.holds) || !open(player, out) || !open(player, out.above())) continue;
+			if (work == null || leaned.contains(work.at) || unreachable.contains(spot) || !leans(player, spot, way, work, s)) continue;
 			if (!spot.equals(player.blockPosition())) { walkTo(player, spot, now); return true; }
 			leaned.add(work.at);
 			childFor = work;
 			leaning = true;
-			child = new EdgeLean(spot, way, work.at, work.kind.item(), work.kind.desired(), EdgeLean.OUT, hands);
+			// Leaned out sideways it stands back a little, to look along the edge.
+			Direction look = work.kind.look();
+			child = new EdgeLean(spot, way, look == null || look.getAxis() == way.getAxis() ? 0.0D : look.getAxisDirection() == Direction.AxisDirection.POSITIVE ? -EdgeLean.STAND_BACK : EdgeLean.STAND_BACK,
+					work.at, work.kind.item(), work.kind.desired(), EdgeLean.OUT, hands);
 			trace(player, "leans out " + way.getSerializedName() + " for " + xyz(work.at));
 			search = null;
 			phase = Phase.WORK;
@@ -1050,7 +1057,7 @@ public final class ServerPlanController implements ServerController {
 				leaned.add(work.at);
 				childFor = work;
 				leaning = true;
-				child = new EdgeLean(spot, work.kind.look().getOpposite(), work.at, work.kind.item(), work.kind.desired(), EdgeLean.STEP_BACK, hands);
+				child = new EdgeLean(spot, work.kind.look().getOpposite(), 0.0D, work.at, work.kind.item(), work.kind.desired(), EdgeLean.STEP_BACK, hands);
 				trace(player, "steps back for " + xyz(work.at));
 				search = null;
 				phase = Phase.WORK;
@@ -1058,6 +1065,11 @@ public final class ServerPlanController implements ServerController {
 			}
 		}
 		return false;
+	}
+
+	/** Whether the block below and beyond the edge of {@code spot} goes in from there, turned as drawn. */
+	private boolean leans(ServerPlayer player, BlockPos spot, Direction way, Work work, Search s) {
+		return work.kind.look() != way && holds(player, spot.below(), s.holds) && open(player, spot.relative(way)) && open(player, spot.relative(way).above());
 	}
 
 	/** Leaves round the cells that found no spot hide them: they are cut. */
@@ -1119,6 +1131,8 @@ public final class ServerPlanController implements ServerController {
 			BlockPos at = open.poll();
 			if (best < 8.0D && !triedSpots.contains(at)) best = Math.max(best, reached(player, at, eyeAt(player, at), s));
 			for (Direction way : Direction.Plane.HORIZONTAL) {
+				BlockPos under = at.relative(way).below();
+				if (best == 0.0D) for (Work work : s.active) if (work.at.equals(under) && work.kind != null && !leaned.contains(under) && !digs(player, work) && leans(player, at, way, work, s)) best = 1.0D;
 				BlockPos to = step(player, at, way);
 				if (to != null && to.getY() >= start.getY() - 1 && !s.seen.contains(to) && inBounds(player, to) && roof.add(to)) open.add(to);
 			}
