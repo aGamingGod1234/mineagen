@@ -1,7 +1,7 @@
 // obtain {item, count}: each round reads a fresh observation, re-plans from what is held (obtain-plan.mjs) and makes one move.
 import { appendFileSync } from 'node:fs';
 import { howtoIndex } from './howto.mjs';
-import { DAMAGE_STOPS, FIGHT_STOPS, DISCARD, LIFE_SAFETY_STOPS, MAX_FIND_TIMEOUT_MS, UNREACHED, UNREACHED_SPOT, caveLog, findProfile, hostileIsDanger, localLivestock, sameVein } from './find-search.mjs';
+import { DAMAGE_STOPS, FIGHT_STOPS, DISCARD, LIFE_SAFETY_STOPS, MAX_FIND_TIMEOUT_MS, UNREACHED, UNREACHED_SPOT, caveLog, pickaxeUses, findProfile, hostileIsDanger, localLivestock, sameVein } from './find-search.mjs';
 import { threatRows, blazeBlocksErrand } from './search-danger.mjs';
 import { nightMoveStop } from './night-cover.mjs';
 import { REGEN_RESUME_HEALTH, bodyDanger, eatCalls, lowHealthFork } from './fork-rule.mjs';
@@ -10,6 +10,7 @@ import { JOB_BLOCK, canInspectRolledChest, houseYield, lootSources, structureRea
 import { lootChest } from './loot-step.mjs';
 import { kitLeft } from './skill-fits.mjs';
 import { getSwitch } from './switches.mjs';
+import { deepOre, goesDeep, tripPicks } from './deep-ore.mjs';
 import { cellKey, directBlockEvidence } from './fact-provenance.mjs';
 import { mealOf } from './meal-rule.mjs';
 
@@ -717,6 +718,9 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	// Smelt outputs whose held input was loaded early this call (once each: the rest then smelts as usual).
 	const overlapped = new Set();
 	let spareFirst = false;
+	// obtain.deepOre: making the stone pickaxes of a trip down now, and how often this order has.
+	let stocking = false, tripStocks = 0;
+	const triesOf = (need) => failures.get(`${need.kind === 'loot' ? 'loot-need' : 'need'}:${need.accept[0]}`) ?? 0;
 	const step = (text) => { log.push(text); if (log.length > 40) log.shift(); body.note(text); };
 	const end = async (state, reasonCode, why, extra = {}) => {
 		let before = null;
@@ -2112,6 +2116,17 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					plan = spare; held = counts;
 				}
 			}
+			// Stone pickaxes for the rock before a blind trip down to deep ore; under cover only from what is held.
+			const picks = deepOre() && goal !== null && !topUp && tripStocks < 2 && goesDeep(plan, seen) ? tripPicks(bodyAt(o)?.y, pickaxeUses(o)) : 0;
+			if (picks > 0) {
+				const stock = planObtain({ ids: ['stone_pickaxe'], count: (counts.get('stone_pickaxe') ?? 0) + picks }, { held: counts, seen, stations, index, dimension: o.world?.dimension, places });
+				const makes = stock.unreachable.length === 0 && stock.ops.length > 0 && !(failures.get('op:stone_pickaxe') >= 2);
+				if (makes && (stock.needs.length === 0 || (o.player?.skyOpen === true && stock.needs.every((need) => triesOf(need) < 2)))) {
+					if (!stocking) step(`${picks} stone pickaxe${picks > 1 ? 's' : ''} for the rock before the way down: the iron one is for the ore`);
+					stocking = true;
+					plan = stock; held = counts;
+				}
+			} else if (stocking) { stocking = false; tripStocks += 1; }
 		}
 		catch (error) { return end('FAILED', 'OBTAIN_STUCK', `The plan for ${label} could not be made (${String(error?.message ?? error).slice(0, 120)})`); }
 		lastPlan = plan;

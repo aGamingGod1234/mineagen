@@ -1562,13 +1562,15 @@ public final class ServerDigController implements ServerController {
 			return TickResult.running(progress(player));
 		}
 		// The best hotbar tool first: a stone pickaxe in hand must not stop the dig at diamond ore with an iron one carried.
-		int slot = toolSlot(player, state);
+		int slot = KeepOrePick.slot(player, state, stopWhenSeen);
 		String harvestStop = slot >= 0 ? null : dev.agaminggod.mineagen.server.runtime.OreHarvestFacts.stopReason(player, state, cell);
 		if (harvestStop != null) {
 			TickResult past = DigRoundOre.enabled() && !DigRoundOre.sameOre(blockId(state), stopWhenSeen) ? roundOre(player, cell, state, harvestStop) : null;
 			return past != null ? past : stop(player, "ORE_TOOL_REQUIRED", harvestStop);
 		}
 		if (slot == -2) return stop(player, "NO_TOOL", "No hotbar tool can harvest " + blockId(state) + " at " + cell(cell) + toolHint(player, state));
+		String kept = slot == -3 ? KeepOrePick.stop(player, state, stopWhenSeen) : null;
+		if (kept != null) return stop(player, "TOOL_WORN", kept);
 		if (slot == -3) return stop(player, "TOOL_WORN", "Every hotbar tool for " + blockId(state) + " has " + MiningTools.WORN_USES + " or fewer uses left" + toolHint(player, state));
 		if (slot >= 0) lastTool = itemId(player.getInventory().getItem(slot));
 		selected = slot >= 0 ? slot : slot == MiningTools.KEEP ? MiningTools.sparingSlot(player.getInventory(), state, selected) : selected;
@@ -3338,7 +3340,7 @@ public final class ServerDigController implements ServerController {
 		return pattern;
 	}
 
-	private static String blockId(BlockState state) {
+	static String blockId(BlockState state) {
 		return BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
 	}
 

@@ -58,9 +58,10 @@ final class PickaxeKit implements ServerController {
 	private boolean made;
 	private float health;
 
-	/** Null when the bag cannot make a pickaxe that mines {@code block}, or already holds a sound one. */
-	static PickaxeKit forBlock(ServerPlayer player, BlockState block, ServerRestController.Environment environment, Predicate<ServerPlayer> mayDrop, Set<String> keep, BlockPos leftTable) {
-		if (!block.requiresCorrectToolForDrops() || carries(player, block)) return null;
+	/** Null when the bag cannot make a pickaxe that mines {@code block}, or already holds a sound one that is not kept for the ore {@code wanted}. */
+	static PickaxeKit forBlock(ServerPlayer player, BlockState block, ServerRestController.Environment environment, Predicate<ServerPlayer> mayDrop, Set<String> keep, BlockPos leftTable, String wanted) {
+		if (!block.requiresCorrectToolForDrops()) return null;
+		if (carries(player, block) && !KeepOrePick.keeps(player.getInventory(), block, KeepOrePick.ore(wanted))) return null;
 		boolean table = ServerRestController.tableInReach(player) != null;
 		for (Item item : List.of(Items.STONE_PICKAXE, Items.WOODEN_PICKAXE)) {
 			if (!new ItemStack(item).isCorrectToolForDrops(block)) continue;

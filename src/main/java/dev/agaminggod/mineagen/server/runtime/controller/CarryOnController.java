@@ -215,7 +215,7 @@ public final class CarryOnController implements ServerController {
 				String id = CarryOnRules.block(result.message());
 				BlockState block = id == null ? null : BuiltInRegistries.BLOCK.getValue(Identifier.parse(id)).defaultBlockState();
 				doing = Between.PICKAXE;
-				yield block == null ? null : PickaxeKit.forBlock(player, block, hands.environment(), hands::mayDrop, KillDropCollector.kept(order), leftTable);
+				yield block == null ? null : PickaxeKit.forBlock(player, block, hands.environment(), hands::mayDrop, KillDropCollector.kept(order), leftTable, KeepOrePick.wanted(order));
 			}
 			case MOB -> mobs || comesAlone(player, blamed(player, result)) ? fight(player, result, now) : null;
 			case ASK -> null;

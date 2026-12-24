@@ -7,6 +7,7 @@ import { eyeTarget, eyesHeld, followEyes } from './find-eyes.mjs';
 import { portalTarget, strongholdNearby, findPortalRoom } from './find-portal-room.mjs';
 import { nightFor, nightMoveStop } from './night-cover.mjs';
 import { ENGAGE_CLOSE, SEARCH_LOW_HEALTH, creeperNear, pursuedByPack, searchDanger, threatRows } from './search-danger.mjs';
+import { oreLevel } from './deep-ore.mjs';
 import { getSwitch } from './switches.mjs';
 import { bucketHotbarMove } from './end-readiness.mjs';
 
@@ -267,7 +268,7 @@ export function findProfile(target, dimension = 'minecraft:overworld') {
 	// Blocks that serve as well (obtain's any log), seen and surveyed too.
 	for (const other of Array.isArray(target.also) ? target.also.slice(0, 8) : []) ids.add(id(String(other).trim().toLowerCase()));
 	const depths = dimension === 'minecraft:the_nether' ? NETHER_DEPTHS : dimension === 'minecraft:overworld' ? DEPTHS : {};
-	const depth = depths[name] ?? null;
+	const depth = oreLevel(name, depths[name] ?? null);
 	// A survey takes at most 4 blocks:<id> searches: the first four ids, the target's own first.
 	const trees = [...ids].every((one) => /_(log|stem)$/.test(one));
 	const sections = depth === null && ids.size > 1 ? ['blocks', ...[...ids].filter(SEARCHABLE).slice(0, 4).map((one) => `blocks:${one}`)]
@@ -825,7 +826,8 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			back.find.stopCode = code;
 			return back;
 		}
-		if ((code === 'TOOL_WORN' || code === 'NO_TOOL') && swaps < MAX_SWAPS) {
+		// A pickaxe the dig kept for the ore (dig.keepOrePick) is no spare for the rock.
+		if ((code === 'TOOL_WORN' || code === 'NO_TOOL') && swaps < MAX_SWAPS && !/kept for the ore/.test(result?.message ?? '')) {
 			const spare = sparePickaxe(observation);
 			if (spare !== null) {
 				swaps += 1;
