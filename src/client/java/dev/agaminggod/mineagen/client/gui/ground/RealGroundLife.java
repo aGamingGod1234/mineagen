@@ -16,6 +16,7 @@ import net.minecraft.server.level.BlockDestructionProgress;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.decoration.HangingEntity;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.RenderShape;
@@ -47,13 +48,15 @@ final class RealGroundLife {
 	private final GroundSight sight = new GroundSight();
 	private boolean warned;
 
-	/** {@code cells} and {@code things} belong to the picture on the screen; {@code things} are its cells where {@link GroundSight#thing} holds. */
-	Life life(LivingEntity bot, GroundCells cells, List<BlockPos> things, GroundCamera camera, float partial) {
+	/** {@code cells} and {@code things} belong to the picture on the screen; {@code things} are its cells where {@link GroundSight#thing} holds, {@code far} its land far below or null. */
+	Life life(LivingEntity bot, GroundCells cells, GroundFar far, List<BlockPos> things, GroundCamera camera, float partial) {
 		List<EntityRenderState> bodies = new ArrayList<>();
 		body(bodies, bot, cells.level, partial);
-		for (Entity entity : sight.seen(bot, cells)) {
+		for (Entity entity : sight.seen(bot, cells, far)) {
 			Direction front = entity instanceof HangingEntity ? entity.getDirection() : null;
-			if (shows(camera, (float) (entity.getX() - cells.x - .5), (float) (entity.getZ() - cells.z - .5), front)) body(bodies, entity, cells.level, partial);
+			boolean below = far != null && front == null && far.holds(entity.getX() - cells.x, entity.getY() - cells.y, entity.getZ() - cells.z);
+			// The dragon flies: it shows by its wing or tail with its middle past the land.
+			if (below || entity instanceof EnderDragon || shows(camera, (float) (entity.getX() - cells.x - .5), (float) (entity.getZ() - cells.z - .5), front)) body(bodies, entity, cells.level, partial);
 		}
 		List<BlockEntityRenderState> chests = new ArrayList<>();
 		for (BlockPos pos : things) chest(chests, cells.level.getBlockEntity(pos), partial);

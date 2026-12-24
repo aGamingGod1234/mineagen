@@ -46,6 +46,11 @@ final class GroundFar extends GroundView {
 
 		int top(int dx, int dz);
 
+		/** Whether the client has this column, be it only the void. */
+		default boolean known(int dx, int dz) {
+			return ground(dx, dz) != NONE;
+		}
+
 		BlockState state(int dx, int dy, int dz);
 
 		/** Sky light and lamp light together, 0 to 30. New land comes without its light, which follows a little later. */
@@ -67,19 +72,19 @@ final class GroundFar extends GroundView {
 	/** The glowing and lit places asked about so far: whether the bot's eyes have a free line to them. */
 	private final Long2BooleanOpenHashMap seen = new Long2BooleanOpenHashMap();
 
-	private GroundFar(ClientLevel level, BlockPos centre, GroundCamera camera, Land land) {
+	private GroundFar(ClientLevel level, BlockPos centre, GroundCamera camera, Land land, int end) {
 		super(level);
 		this.level = level;
 		this.centre = centre;
 		this.land = land;
 		this.camera = camera;
 		Arrays.fill(ground, NONE);
-		for (int row = FIRST_ROW; row <= LAST_ROW; row++) for (int side = first(row); side <= HALF_WIDTH; side += 2) {
+		for (int row = end; row <= LAST_ROW; row++) for (int side = first(row); side <= HALF_WIDTH; side += 2) {
 			int a = (row + side) / 2, b = (row - side) / 2;
 			ground[column(row, side)] = land.ground(camera.x(a, b), camera.z(a, b));
 		}
 		long mixed = 7;
-		for (int row = FIRST_ROW; row <= LAST_ROW; row++) for (int side = first(row); side <= HALF_WIDTH; side += 2) {
+		for (int row = end; row <= LAST_ROW; row++) for (int side = first(row); side <= HALF_WIDTH; side += 2) {
 			int at = ground[column(row, side)];
 			if (at == NONE) continue;
 			int a = (row + side) / 2, b = (row - side) / 2, x = camera.x(a, b), z = camera.z(a, b);
@@ -96,16 +101,17 @@ final class GroundFar extends GroundView {
 		key = blocks.isEmpty() ? 0 : mixed | 1;
 	}
 
-	/** Null when the box holds all the ground the window shows, as it does nearly everywhere. */
-	static GroundFar of(ClientLevel level, BlockPos centre, GroundCamera camera, Land land) {
-		for (int row = FIRST_ROW; row <= LAST_ROW; row += 3) for (int side = first(row) + 1; side < HALF_WIDTH; side += 6) {
+	/** Null when the box holds all the ground the window shows, as it does nearly everywhere. Land past {@code away} blocks is left out: the sky begins there. */
+	static GroundFar of(ClientLevel level, BlockPos centre, GroundCamera camera, Land land, float away) {
+		int end = end(away);
+		for (int row = end; row <= LAST_ROW; row += 3) for (int side = first(row) + 1; side < HALF_WIDTH; side += 6) {
 			int even = side + (row + side & 1), a = (row + even) / 2, b = (row - even) / 2, at = land.ground(camera.x(a, b), camera.z(a, b));
 			if (at == NONE) continue;
 			// Past the box, or in it but a sea that goes deeper than it.
 			int low = GroundBuilder.inBox(a, b, at) ? GroundBuilder.BOTTOM - 1 : at;
 			boolean deep = low < at && !land.state(camera.x(a, b), low, camera.z(a, b)).getFluidState().isEmpty();
 			if ((low == at || deep) && GroundBuilder.onScreen(row, low, low)) {
-				GroundFar far = new GroundFar(level, centre, camera, land);
+				GroundFar far = new GroundFar(level, centre, camera, land, end);
 				return far.key == 0 ? null : far;
 			}
 		}
@@ -113,10 +119,10 @@ final class GroundFar extends GroundView {
 	}
 
 	/** Worker: the land past these cells; none in a cave or under the Nether's roof. */
-	static GroundFar of(GroundCells cells, GroundCamera camera) {
+	static GroundFar of(GroundCells cells, GroundCamera camera, GroundLight light) {
 		if (cells.indoors || cells.level.dimensionType().hasCeiling()) return null;
 		BlockPos centre = new BlockPos(cells.x, cells.y, cells.z);
-		return of(cells.level, centre, camera, land(cells.level, centre));
+		return of(cells.level, centre, camera, land(cells.level, centre), light.landEnd());
 	}
 
 	/** Worker: how high the land lies where it ends under the open sky, seen from the middle of the box; not a number where no such sky is. */
@@ -127,7 +133,7 @@ final class GroundFar extends GroundView {
 
 	/** How high the land lies this many blocks away, or at its end where the client has less. */
 	static float heightAt(Land land, GroundCamera camera, float away) {
-		for (int row = Math.max(FIRST_ROW, -Math.round(away / .70711F)); row <= LAST_ROW; row++) {
+		for (int row = end(away); row <= LAST_ROW; row++) {
 			int columns = 0, sum = 0;
 			for (int side = first(row); side <= HALF_WIDTH; side += 2) {
 				int a = (row + side) / 2, b = (row - side) / 2, at = land.ground(camera.x(a, b), camera.z(a, b));
@@ -142,7 +148,7 @@ final class GroundFar extends GroundView {
 
 	/** Worker: whether the land far below has changed since this picture. */
 	static boolean changed(GroundMesh before) {
-		GroundFar now = of(before.cells, before.camera);
+		GroundFar now = of(before.cells, before.camera, before.light);
 		return (now == null ? 0 : now.key) != before.far;
 	}
 
@@ -174,6 +180,11 @@ final class GroundFar extends GroundView {
 			}
 
 			@Override
+			public boolean known(int dx, int dz) {
+				return chunk(centre.getX() + dx, centre.getZ() + dz) != null;
+			}
+
+			@Override
 			public BlockState state(int dx, int dy, int dz) {
 				BlockPos pos = centre.offset(dx, dy, dz);
 				LevelChunk chunk = chunk(pos.getX(), pos.getZ());
@@ -191,6 +202,11 @@ final class GroundFar extends GroundView {
 				return level.getBrightness(LightLayer.BLOCK, centre.offset(dx, dy, dz));
 			}
 		};
+	}
+
+	/** The last row this many blocks away. */
+	private static int end(float away) {
+		return Math.max(FIRST_ROW, -Math.round(away / .70711F));
 	}
 
 	/** Rows and sides are both odd or both even. */
@@ -232,6 +248,26 @@ final class GroundFar extends GroundView {
 		int x = camera.x(a, b), z = camera.z(a, b);
 		blocks.put(BlockPos.asLong(x, y, z), state == null ? GroundBuilder.rock(level, centre.getY() + y) : state);
 		return (x * 31 + y) * 31 + z ^ System.identityHashCode(state);
+	}
+
+	/** Whether something standing here, in blocks from the centre, stands on or over the land this draws, in the picture. */
+	boolean holds(double x, double y, double z) {
+		int dx = (int) Math.floor(x), dy = (int) Math.floor(y), dz = (int) Math.floor(z);
+		int a = dx * camera.ax + dz * camera.az, b = dx * camera.bx + dz * camera.bz, at = ground(a, b);
+		return at != NONE && dy >= at && !GroundBuilder.inBox(a, b, dy) && GroundBuilder.onScreen(a + b, dy, dy + 1);
+	}
+
+	/** The blocks of the client's own land, for the bot's line of sight past the copied box. */
+	static GroundCells.Sightline sightline(GroundCells cells) {
+		return sightline(land(cells.level, new BlockPos(cells.x, cells.y, cells.z)));
+	}
+
+	static GroundCells.Sightline sightline(Land land) {
+		return (dx, dy, dz) -> {
+			if (!land.known(dx, dz)) return null;
+			BlockState state = land.state(dx, dy, dz);
+			return state.isSolidRender() ? null : state;
+		};
 	}
 
 	/** What is drawn at a place past the box: the surface, plain rock under it, air over it and where the client has no land. */
