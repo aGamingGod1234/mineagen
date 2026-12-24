@@ -62,6 +62,7 @@ public final class GameThreadWaitVerification {
 			Map.entry("Watcher.appendRaw", "with the watch switch on, which only tests use: at every episode and danger row"),
 			Map.entry("AgentServerRuntime.explicitSecretObservation", "a server whose AI side is started by hand: every tick asks for the date of the secret's file"),
 			Map.entry("VoiceSubsystemRuntime.legacyConfiguration", "the voice side starts, and again at growing pauses while its secret is missing"),
+			Map.entry("CoordinatorProcessSupervisor.isPackageRoot", "each time the AI side's settings are looked over: where it is installed"),
 			Map.entry("CoordinatorProcessSupervisor.configureSharedVoiceEndpoint", "the AI side's settings were read anew"),
 			Map.entry("CoordinatorProcessSupervisor.acceptOwnedDependencyFingerprint", "a new AI side was found good, or was rolled back"),
 			Map.entry("AgentPlayerNameReservations.hasArtifacts", "somebody makes a bot: asks for up to 14 files"),
