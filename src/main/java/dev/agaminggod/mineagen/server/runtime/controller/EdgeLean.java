@@ -28,7 +28,7 @@ final class EdgeLean implements ServerController {
 	/** Stepped back beside a block to come, this near to it, so that the look goes past its side. */
 	static final double BED_SIDE = 0.13D;
 	private static final double BACK = 0.1D, MIDDLE = 0.17D;
-	private static final int MOVE_TICKS = 60, AIM_TICKS = 60;
+	private static final int MOVE_TICKS = 60, AIM_TICKS = 60, RIM = 3;
 
 	private final BlockPos spot, at;
 	private final Direction way;
@@ -63,6 +63,13 @@ final class EdgeLean implements ServerController {
 		return lean;
 	}
 
+	/** Off the rim of the ladder whose top it stands on, away from the wall, so that it goes down it. */
+	static EdgeLean offRim(BlockPos spot, Direction away) {
+		EdgeLean lean = new EdgeLean(spot, away, 0.0D, spot, "", null, 0.0D, null);
+		lean.stage = RIM;
+		return lean;
+	}
+
 	static boolean offMiddle(ServerPlayer player, BlockPos spot) {
 		return Math.max(Math.abs(player.getX() - spot.getX() - 0.5D), Math.abs(player.getZ() - spot.getZ() - 0.5D)) > MIDDLE;
 	}
@@ -80,6 +87,12 @@ final class EdgeLean implements ServerController {
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
 		ticks++;
+		if (stage == RIM) {
+			if (!player.onGround() || player.getY() < spot.getY() - 0.1D) return end(player, TickResult.succeeded("OFF_RIM", "off the top of the ladder"));
+			if (ticks > MOVE_TICKS) return end(player, TickResult.failed("BUILD_BLOCKED", "it could not step off the top of the ladder", 0.0D));
+			move(player, 1, now);
+			return TickResult.running(0.5D);
+		}
 		if (player.getY() < spot.getY() - 0.6D) return end(player, TickResult.failed("FELL", "it slipped off the edge at " + spot.toShortString(), 0.0D));
 		return switch (stage) {
 			case 0 -> {
@@ -125,7 +138,7 @@ final class EdgeLean implements ServerController {
 		apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), now);
 	}
 
-	/** Always crouched, looking back at the block it stands on, whichever way it goes. */
+	/** Crouched but on a ladder's rim, where that would hold it back, looking back at the block it stands on, whichever way it goes. */
 	private void move(ServerPlayer player, int sign, long now) {
 		double side = side(player);
 		if (stage == 0 && aside != 0.0D && Math.abs(side) >= 0.1D && out(player) >= far) sign = 0;
@@ -142,7 +155,7 @@ final class EdgeLean implements ServerController {
 			input = AgentInputRuntime.controller(player);
 			lease = input.acquire(AgentInputRuntime.requireAgentId(player), InputOwner.NAVIGATION, 100);
 		}
-		input.apply(lease, new AgentInputState(step.forward(), step.strafe(), step.jump(), true, false, false, false,
+		input.apply(lease, new AgentInputState(step.forward(), step.strafe(), step.jump(), stage != RIM, false, false, false,
 				step.state().yaw(), step.state().pitch(), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 	}
 

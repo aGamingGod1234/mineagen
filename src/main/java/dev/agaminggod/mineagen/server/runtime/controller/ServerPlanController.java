@@ -59,7 +59,7 @@ public final class ServerPlanController implements ServerController {
 	private static final int MAX_PILLAR = 12, ROOF_NODES = 80;
 	private static final int CELL_TRIES = 3, SCORE_CHECKS = 8;
 	private static final int CELLS_A_LOOK_TICK = 1_200, CELLS_A_WORK_TICK = 80;
-	private static final int MAX_BARREN_WALKS = 8;
+	private static final int MAX_BARREN_WALKS = 8, MAX_RIMS = 6;
 	private static final long DIG_TIMEOUT_MS = 12_000L;
 	private static final int SURVEY_AGAIN_TICKS = 600;
 	private static final long SEARCH_NANOS_A_TICK = 4_000_000L;
@@ -134,6 +134,7 @@ public final class ServerPlanController implements ServerController {
 	private ResourceKey<Level> dimension;
 	private float lastHealth;
 	private Note note;
+	private int rims;
 
 	private List<Work> left = new ArrayList<>();
 	private final List<Work> failed = new ArrayList<>();
@@ -266,6 +267,14 @@ public final class ServerPlanController implements ServerController {
 				towers.remove(tower);
 				if (player.blockPosition().equals(tower.top())) { pillarFoot = tower.foot(); pillarTop = tower.top().getY(); phase = Phase.DESCEND; return running(); }
 				takeAway(tower);
+			}
+			// On the top of a ladder its rim holds the feet up: the walk down it never starts.
+			BlockState under = moved.state() == State.SUCCEEDED || !player.onGround() ? null : known(player, player.blockPosition().below());
+			if (under != null && under.getBlock() instanceof net.minecraft.world.level.block.LadderBlock && rims++ < MAX_RIMS) {
+				trace(player, "steps off the top of the ladder");
+				childFor = null;
+				child = EdgeLean.offRim(player.blockPosition().immutable(), under.getValue(net.minecraft.world.level.block.LadderBlock.FACING));
+				return running();
 			}
 			if (moved.state() != State.SUCCEEDED) {
 				triedSpots.add(walkTo);
