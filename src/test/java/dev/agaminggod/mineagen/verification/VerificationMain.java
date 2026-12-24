@@ -336,6 +336,7 @@ public final class VerificationMain {
 		passedAssertions += ServerObservationRayTargetVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.UnfinishedGroundVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.world.LevelReadsVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.world.LoadedKindsVerification.verify();
 		passedAssertions += ServerObservationWireBudgetVerification.verify();
 		passedAssertions += runSuite(ObservationWirePipelineVerification.class, ObservationWirePipelineVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.perception.ObservationBlockTagsVerification.verify();
