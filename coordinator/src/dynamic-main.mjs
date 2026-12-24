@@ -49,7 +49,7 @@ import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpec
 import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
 import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor, programName } from './provider-cli-health.mjs';
-import { TroubleNotices, blockedNoticeText } from './provider-blocked-notice.mjs';
+import { TroubleNotices, blockedNoticeText, notStartedText } from './provider-blocked-notice.mjs';
 import { PROVIDER_IDS, TOOL_BOUNDARY_STEER_PROVIDERS } from './provider-identity.mjs';
 import { ProviderDiscovery, createAccountReaders } from './provider-discovery.mjs';
 import { registerDiscoveredPrice } from './call-cost.mjs';
@@ -1407,6 +1407,7 @@ export class DynamicCoordinator extends EventEmitter {
 			for (const invalid of providers.invalid) {
 				if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
 				const agentId = invalid.agentId ?? invalid.profile?.agentId;
+				if (this.#keepOrderUntilStarted(this.#registry.get(agentId), invalid, connectionEpoch)) continue;
 				await this.#sendForEpoch(connectionEpoch, 'agent_error', agentId, {
 					goalRevision: this.#registry.get(agentId)?.goalRevision ?? 0,
 					code: sanitizeDiagnosticCode(invalid.code, { fallback: 'INVALID_PROFILE' }),
@@ -1428,6 +1429,19 @@ export class DynamicCoordinator extends EventEmitter {
 			if (this.#isConnectionEpochCurrent(connectionEpoch)) this.#emitRuntimeError(error);
 			return null;
 		});
+	}
+
+	/**
+	 * An AI program that is slow to start is started again (#requestProviderRecovery), and agent_ready then takes the bot
+	 * up. An agent_error before that would end the bot's order in Minecraft for good.
+	 */
+	#keepOrderUntilStarted(record, failure, connectionEpoch) {
+		if (record === null || classifyRecoveryFailure(failure).kind !== 'infrastructure') return false;
+		if (![DynamicAgentState.STARTING, DynamicAgentState.PLANNING, DynamicAgentState.ACTING].includes(record.state)) return true;
+		this.#tellTrouble(record.agentId, 'NOT_STARTED', 'PROVIDER_BLOCKED', notStartedText(record.provider), connectionEpoch);
+		// A program that is not installed never starts, and this line says so.
+		this.#checkProviderCli(record, connectionEpoch);
+		return true;
 	}
 
 	#bindProviderRecovery() {

@@ -21,6 +21,10 @@ export function blockedNoticeText({ provider, code, errorInfo = null, backAt = n
 	return `${program} is turning me away for now. I'll keep trying by myself.`;
 }
 
+export function notStartedText(provider) {
+	return `${PROGRAM[provider] ?? 'My AI'} hasn't started yet. I'll keep trying and carry on by myself once it has.`;
+}
+
 function span(ms) {
 	const [size, name] = ms < 90 * MINUTE ? [MINUTE, 'minute'] : ms < 2 * DAY ? [HOUR, 'hour'] : [DAY, 'day'];
 	const count = Math.max(1, Math.round(ms / size));
