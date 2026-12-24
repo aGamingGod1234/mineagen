@@ -146,7 +146,7 @@ public final class BreakLines {
 	static String words(Throwable failure) {
 		String text = failure.getClass().getSimpleName() + ": " + failure.getMessage();
 		text = text.replaceAll("[\\t\\r\\n]+", " ");
-		return text.length() > 160 ? text.substring(0, 160) : text;
+		return text.length() > 6000 ? text.substring(0, 6000) : text;
 	}
 
 	// ---- breaks ----------------------------------------------------------------------------------------------------
