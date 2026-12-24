@@ -111,8 +111,8 @@ public final class WaterPlanVerification {
 		// The body stands with water on three sides and one block to its name.
 		Rock spot = new Rock().put(Kind.WATER, 1, 40, -1, 2, 41, 1).put(Kind.WATER, 0, 40, 1, 0, 41, 1).put(Kind.WATER, 0, 40, -1, 0, 41, -1).body();
 		List<Step> away = way(spot, tunnelTo(20), false, 1);
-		check(away == null || away.getFirst().to().getX() < 0 || away.stream().noneMatch(step -> step.to().getX() > 0 && step.to().getX() < 3 && Math.abs(step.to().getZ()) <= 1 && step.to().getY() == 40),
-				"one block does not fill six cells: " + away);
+		check(away != null && away.stream().flatMap(step -> step.cut().stream()).filter(cell -> spot.at(cell.getX(), cell.getY(), cell.getZ()) == Kind.WATER).count() <= 1,
+				"one block fills one cell; it wades or goes round instead: " + away);
 		Set<BlockPos> refused = new HashSet<>();
 		Rock pocket = new Rock().put(Kind.WATER, 2, 40, 0, 3, 41, 0).body();
 		refused.add(new BlockPos(1, 40, 0));

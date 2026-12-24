@@ -473,7 +473,7 @@ public final class ServerDigController implements ServerController {
 		BlockPos here = player.blockPosition();
 		if (walksOver) {
 			releaseInput();
-			return state == WaterCrossing.State.PAST ? TickResult.succeeded("PAST_WATER", "Went through water from " + cell(crossing.began()) + " to " + cell(here))
+			return state == WaterCrossing.State.PAST ? TickResult.succeeded("DIG_GOAL_REACHED", "Went through water from " + cell(crossing.began()) + " to " + cell(here))
 					: TickResult.failed("TUNNEL_FLOODED", "no way through the water from " + cell(crossing.began()) + ": " + crossing.why(), progress(player));
 		}
 		feet = null;

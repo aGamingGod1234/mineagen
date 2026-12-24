@@ -48,7 +48,7 @@ final class WaterPlan {
 	/** Water that runs carries the body along: never into it beside a fall longer than this. */
 	static final int SAFE_FALL = 3;
 	/** An end this near water is likely to meet it again at once. */
-	static final int NEAR_WATER = 600;
+	static final int WET_END = 600;
 
 	private static final class Node {
 		final int x, y, z;
@@ -134,8 +134,8 @@ final class WaterPlan {
 		if (rest > 0) {
 			int near = nearestWater(at);
 			if (near <= 1) return;
-			if (near == 2) total += NEAR_WATER;
-			else if (near == 3) total += NEAR_WATER / 3;
+			if (near == 2) total += WET_END;
+			else if (near == 3) total += WET_END / 3;
 		}
 		if (total >= bestTotal) return;
 		bestTotal = total;
