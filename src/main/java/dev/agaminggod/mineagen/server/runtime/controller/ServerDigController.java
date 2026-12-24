@@ -362,8 +362,36 @@ public final class ServerDigController implements ServerController {
 	/** dig.leaveWater: gets the body out when its eyes go under; null when off or when escape itself digs. */
 	private DigWaterExit waterExit;
 	/** dig.roundWater: the steps dug, to go back along when every side here is wet; null when off. */
-	private final DigRoundWater round = DigRoundWater.enabled() ? new DigRoundWater() : null;
+	private DigRoundWater round = DigRoundWater.enabled() ? new DigRoundWater() : null;
 	private ServerNavigationController backWalk;
+
+	/**
+	 * What the order learnt of water and ores still holds: its plugs, the sides found wet, its limits, and the direction it
+	 * was given, which the heading of a detour would take the place of.
+	 */
+	@Override
+	public void goesOnFrom(ServerController before) {
+		if (!(before instanceof ServerDigController dig)) return;
+		if (dig.round != null && round != null) {
+			round = dig.round;
+			lastStepHeading = dig.lastStepHeading;
+		}
+		if (dig.waterExit != null && waterExit != null) waterExit = dig.waterExit;
+		if (DigRoundOre.enabled()) leftOres.addAll(dig.leftOres);
+		if (dig.offCourse) detour(dig.ordered, dig.heading, dig.detourSteps);
+	}
+
+	/** Off its ordered direction, round water or an ore, for {@code steps} more. */
+	void detour(Direction order, Direction way, int steps) {
+		ordered = order;
+		offCourse = true;
+		heading = way;
+		detourSteps = steps;
+	}
+
+	String course() {
+		return "ordered " + ordered + ", heading " + heading + " for " + detourSteps + " steps";
+	}
 
 	ServerDigController leavesWater(DigWaterExit exit) {
 		this.waterExit = exit;
@@ -526,7 +554,7 @@ public final class ServerDigController implements ServerController {
 			startHealth = lastHealth;
 			// A same-column x/z goal has no bearing; plan() still steers toward any horizontal displacement.
 			if (heading == null) heading = player.getDirection();
-			if (pattern == Pattern.TUNNEL && targetX == null && targetZ == null) ordered = heading;
+			if (ordered == null && pattern == Pattern.TUNNEL && targetX == null && targetZ == null) ordered = heading;
 			// Already falling when the call starts: the landing is not this call's surprise.
 			if (!player.onGround() && player.fallDistance > 0.0F) plannedFall = player.getHealth();
 			// A 1x1 shaft drops through unseen floors, so a player digs one only with water in hand. Without a bucket it goes

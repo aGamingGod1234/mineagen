@@ -403,8 +403,10 @@ public final class CarryOnController implements ServerController {
 		JsonObject left = CarryOnRules.left(order, deadline - now, dug);
 		if (left == null) return report(TickResult.succeeded("DIG_LIMIT_REACHED", "Mined the maxBlocks limit before the goal; call dig_to again to go on"));
 		if (!dig) for (Mob mob : strangers(player)) if (!knownFromStart.contains(mob.getUUID())) return report(near(player, mob));
+		ServerController before = inner;
 		try {
 			inner = maker.apply(left);
+			inner.goesOnFrom(before);
 		} catch (AgentDomainException refused) {
 			return handBack(player, stopped, refused.code());
 		}

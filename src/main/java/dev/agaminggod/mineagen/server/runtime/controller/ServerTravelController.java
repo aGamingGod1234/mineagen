@@ -288,6 +288,17 @@ public final class ServerTravelController implements ServerController {
 	/** A remembered route leg needs its actual height, including a shaft's next standing level. */
  ServerTravelController routeLeg() { this.routeLeg=true; return this; }
 
+	/** The ground this trip has seen and what its ways round have used up hold for the whole order. */
+	@Override
+	public void goesOnFrom(ServerController before) {
+		if (!wayOnEnabled() || !(before instanceof ServerTravelController trip)) return;
+		tripGround = trip.tripGround;
+		wayGone = trip.wayGone;
+		wayBudget = trip.wayBudget;
+		noWayLeft = trip.noWayLeft;
+		surfacings = trip.surfacings;
+	}
+
 	/** Backing away from lava, watching after that, or fighting: a caller must let this finish rather than cut the leg. */
 	boolean inSafetyRecovery() { return retreatCode != null || phase == Phase.FIGHT || phase == Phase.WATCH; }
 

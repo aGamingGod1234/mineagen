@@ -87,6 +87,17 @@ public final class DigPastWaterVerification {
 		check(!DigLayFloor.lavaUnder(wet, at -> at.getY() > 30 ? air : at.getY() == 30 ? stone : Blocks.LAVA.defaultBlockState()), "a floor over the lava does not");
 		check(!DigLayFloor.lavaUnder(wet, at -> at.getY() > 38 ? air : Blocks.WATER.defaultBlockState()), "water is laid over");
 		check(!DigLayFloor.lavaUnder(wet, at -> null), "a gap whose bottom is out of sight is laid over crouched, as a cave crossing is");
+		// A fight or a new pickaxe came between: the tunnel goes on the way it was ordered, not the way its detour led.
+		ServerDigController first = tunnel(Direction.EAST), again = tunnel(Direction.NORTH), straight = tunnel(Direction.EAST);
+		first.detour(Direction.EAST, Direction.NORTH, 3);
+		again.goesOnFrom(first);
+		check(again.course().equals("ordered east, heading north for 3 steps"), "a dig begun again on a detour keeps its order: " + again.course());
+		straight.goesOnFrom(tunnel(Direction.EAST));
+		check(straight.course().equals("ordered null, heading east for 0 steps"), "off no detour it begins as ordered: " + straight.course());
 		return passed;
+	}
+
+	private static ServerDigController tunnel(Direction heading) {
+		return new ServerDigController(ServerDigController.Pattern.TUNNEL, null, null, null, heading, 100, 30_000L, 0L, null);
 	}
 }
