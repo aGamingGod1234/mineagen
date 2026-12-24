@@ -492,6 +492,7 @@ export const FAILURE_CODES = Object.freeze({
 	COORDINATOR_RECONNECT_TIMEOUT: ['internal', 'coordinator process lifecycle'],
 	COORDINATOR_RESTART_EXHAUSTED: ['internal', 'coordinator crash loop spent its restart budget'],
 	COORDINATOR_RUNTIME_INVALID: ['internal', 'coordinator runtime setup fault'],
+	COORDINATOR_SETTINGS_INVALID: ['internal', 'mistake in the owner settings file'],
 	COORDINATOR_STARTUP_INVALID: ['internal', 'coordinator startup dependency fault'],
 	COORDINATOR_START_FAILED: ['internal', 'coordinator process start fault'],
 	COORDINATOR_STATUS_STALE: ['internal', 'scenario preflight plumbing'],

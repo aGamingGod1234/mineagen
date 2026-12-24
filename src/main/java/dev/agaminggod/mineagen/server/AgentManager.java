@@ -242,7 +242,10 @@ public final class AgentManager {
 				.map(player -> player.getGameProfile().name())
 				.toList();
 		AgentRecord created;
+		int allowed = AgentServerRuntime.agentLimit(server);
 		synchronized (registry) {
+			// The owner's limit holds for new agents only; the ones already here stay.
+			if (registry.records().size() >= allowed) throw new AgentDomainException("AGENT_LIMIT_REACHED", "Agent limit reached: " + allowed);
 			created = allocatePlayerName(livePlayerNames, unavailableNames ->
 					runtimeHooks.withinPublicationBoundary(() -> {
 					AgentRecord record = registry.create(
@@ -297,6 +300,21 @@ public final class AgentManager {
 			throw exception;
 		}
 	}
+
+	/** A dedicated server guards the ground around its spawn point from everyone but operators, and nothing else tells its owner. */
+	private void tellAboutSpawnProtection(ServerPlayer agent) {
+		if (spawnProtectionTold || !server.isUnderSpawnProtection(agent.level(), agent.blockPosition(), agent)) return;
+		spawnProtectionTold = true;
+		String told = CommandVoice.spawnProtected(agent.getGameProfile().name());
+		LOGGER.warn("{}", told);
+		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+			if (!(player instanceof carpet.patches.EntityPlayerMPFake) && GoalControl.mayControl(player.createCommandSourceStack())) {
+				player.sendSystemMessage(net.minecraft.network.chat.Component.literal(told));
+			}
+		}
+	}
+
+	private boolean spawnProtectionTold;
 
 	boolean hasPendingPlayerName(String name) {
 		return cancelledPlayerSpawns.active(System.currentTimeMillis()).stream().anyMatch(entry ->
@@ -1045,7 +1063,7 @@ public final class AgentManager {
 			}
 			if (player.isPresent() && player.get().isAlive()) {
 				pendingPlayerSpawns.remove(record.agentId());
-				seenPlayers.add(record.agentId());
+				if (seenPlayers.add(record.agentId())) tellAboutSpawnProtection(player.get());
 				AgentRecord attached = record;
 				if (record.entityUuid().filter(player.get().getUUID()::equals).isEmpty()
 						|| record.entityLocation().isEmpty()) {

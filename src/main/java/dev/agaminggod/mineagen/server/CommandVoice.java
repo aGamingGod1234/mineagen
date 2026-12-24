@@ -88,8 +88,21 @@ public final class CommandVoice {
 			return "Your agents can't think without Node.js 22 or newer, and Mineagen can't find it on the computer running this world.";
 		}
 		if (message.contains("set not to start")) return "Your agents can't think right now, because Minecraft is set not to start their AI.";
+		int mistake = message.indexOf(AgentServerRuntime.SETTINGS_MISTAKE);
+		if (mistake >= 0) {
+			return "Your agents can't think, because Mineagen's settings file has a mistake: "
+					+ message.substring(mistake + AgentServerRuntime.SETTINGS_MISTAKE.length()).replace(". File: ", ". Correct it in ")
+					+ ". They wake up by themselves once it's saved.";
+		}
+		int port = message.indexOf(AgentServerRuntime.PORT_TAKEN);
+		if (port >= 0) return "Your agents can't think right now. " + message.substring(port);
 		return "Your agents can't think right now. Restart Minecraft to wake them up; if that doesn't help, the reason is in"
-				+ " logs/mineagen-coordinator-error.log.";
+				+ " logs/mineagen-coordinator-error.log or logs/latest.log.";
+	}
+
+	static String spawnProtected(String name) {
+		return name + " is inside this server's spawn protection, so it can't dig or build here. Send it further out, or set spawn-protection=0"
+				+ " in server.properties and restart the server.";
 	}
 
 	static String creating(Who who) { return who.name() + " is on the way. You can give it a task as soon as it joins."; }

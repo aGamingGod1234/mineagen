@@ -61,9 +61,28 @@ export function resolveDynamicCliRuntime(environment = process.env) {
 	};
 }
 
+// The mod knows this exit code: it names the mistake to the server's owner and waits for the file to change (CoordinatorProcessSupervisor).
+export const SETTINGS_INVALID_EXIT_CODE = 78;
+export const SETTINGS_INVALID = 'COORDINATOR_SETTINGS_INVALID';
+
 export async function loadDynamicConfig(configPath = DEFAULT_DYNAMIC_CONFIG_PATH) {
-	const document = JSON.parse(await readFile(configPath, 'utf8'));
-	return normalizeDynamicConfig(document, process.env);
+	const text = await readFile(configPath, 'utf8');
+	try {
+		return normalizeDynamicConfig(parseSettings(text), process.env);
+	} catch (error) {
+		throw codedRuntimeError(SETTINGS_INVALID, error.message);
+	}
+}
+
+function parseSettings(text) {
+	try {
+		// Some Windows editors put a byte order mark in front.
+		return JSON.parse(text.replace(/^\uFEFF/, ''));
+	} catch (error) {
+		// The engine's own message can quote the file, and the file can hold a secret: keep only the place.
+		const place = /\(line (\d+) column (\d+)\)/.exec(error.message);
+		throw new TypeError(`the file is not valid JSON${place === null ? '' : ` at line ${place[1]} column ${place[2]}`}`);
+	}
 }
 
 export function normalizeDynamicConfig(value, environment = process.env) {
@@ -94,14 +113,16 @@ export function normalizeDynamicConfig(value, environment = process.env) {
 		? path.join(PROJECT_DIRECTORY, 'runtime', 'minecraft-agent')
 		: path.resolve(PROJECT_DIRECTORY, value.minecraftAgentRoot);
 	const agentCap = positiveInteger(value.limits?.agentCap ?? DEFAULT_AGENT_CAP, 'limits.agentCap');
-	const planningConcurrency = positiveInteger(value.limits?.planningConcurrency ?? DEFAULT_PLANNING_CONCURRENCY, 'limits.planningConcurrency');
+	const configuredConcurrency = positiveInteger(value.limits?.planningConcurrency ?? DEFAULT_PLANNING_CONCURRENCY, 'limits.planningConcurrency');
 	const planningMode = value.limits?.planningMode ?? 'fixed';
 	if (planningMode !== 'fixed' && planningMode !== 'adaptive') throw new TypeError("limits.planningMode must be 'fixed' or 'adaptive'");
 	if (agentCap > 16) throw new TypeError('limits.agentCap must not exceed 16');
-	if (planningMode === 'adaptive' && (agentCap < 4 || planningConcurrency < 4 || planningConcurrency > 16 || planningConcurrency > agentCap)) {
+	if (planningMode === 'adaptive' && (agentCap < 4 || configuredConcurrency < 4 || configuredConcurrency > 16 || configuredConcurrency > agentCap)) {
 		throw new TypeError('adaptive planningConcurrency and agentCap must be in [4, 16]');
 	}
-	if (planningConcurrency > agentCap) throw new TypeError('limits.planningConcurrency must not exceed limits.agentCap');
+	if (configuredConcurrency > DEFAULT_AGENT_CAP) throw new TypeError(`limits.planningConcurrency must not exceed ${DEFAULT_AGENT_CAP}`);
+	// An owner who only lowers agentCap means fewer agents, not a broken file.
+	const planningConcurrency = Math.min(configuredConcurrency, agentCap);
 	const urgentReserve = value.limits?.urgentReserve ?? (agentCap >= 4 && planningConcurrency > 1 ? 1 : 0);
 	if (!Number.isSafeInteger(urgentReserve) || urgentReserve < 0 || urgentReserve > agentCap) throw new TypeError('limits.urgentReserve must be a non-negative safe integer within limits.agentCap');
 	if (urgentReserve >= (planningMode === 'adaptive' ? 4 : planningConcurrency)) throw new TypeError('limits.urgentReserve must leave at least one ordinary planning slot at every target');
