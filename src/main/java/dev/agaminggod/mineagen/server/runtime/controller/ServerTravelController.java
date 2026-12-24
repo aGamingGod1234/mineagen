@@ -311,8 +311,7 @@ public final class ServerTravelController implements ServerController {
 		wayBudget = trip.wayBudget;
 		noWayLeft = trip.noWayLeft;
 		surfacings = trip.surfacings;
-		digs = trip.digs;
-		if (trip.phase != Phase.WAY && !trip.stoppedOnWay) return;
+		if (trip.phase != Phase.WAY && !trip.stoppedOnWay && !trip.goesOnWay) return;
 		goesOnWay = true;
 		bestLeft = trip.bestLeft;
 	}

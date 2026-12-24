@@ -822,6 +822,7 @@ public final class ServerDigController implements ServerController {
 		heading = ways.stream().filter(way -> !wetStep(player, dry, way)).findFirst().orElse(ways.getFirst());
 		offCourse = true;
 		detourSteps = DETOUR_STEPS;
+		feet = dry;
 		restartHere();
 		return TickResult.running(progress(player));
 	}
