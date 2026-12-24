@@ -16,6 +16,13 @@ export const FAILURE_CODES = Object.freeze({
 	FOLLOWED: ['ok'],
 	FOLLOW_LOST: ['entity', null],
 	GIVEN: ['ok'],
+	// clear_box (ServerClearController).
+	CLEARED: ['ok'],
+	CLEAR_PARTLY: ['ok'],
+	CLEAR_NOTHING_DONE: ['cell', null],
+	CLEAR_TIMED_OUT: ['body', null],
+	CLEAR_TOO_BIG: ['cell', null],
+	CLEAR_TOO_FAR: ['cell', null],
 	GIVEN_NOT_TAKEN: ['ok'],
 	GIVE_TIMED_OUT: ['body', null],
 	GIVE_REFUSED: ['item', null],

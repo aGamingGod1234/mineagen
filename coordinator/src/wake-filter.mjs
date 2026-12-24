@@ -14,7 +14,7 @@ const ABSORBABLE = new Set(['damage', 'threat', 'projectile', 'fire']);
 // A creeper about to blow is a new danger whatever kinds the model has seen.
 const WAKING_SIGNALS = new Set(['swelling', 'creeper_close']);
 
-export const STEP_ACTIONS = new Set(['travel_to', 'dig_to', 'mine_vein', 'cast_obsidian', 'fight_until', 'build_shelter', 'barter_until', 'rest', 'build', 'escape', 'follow_entity', 'give_item']);
+export const STEP_ACTIONS = new Set(['travel_to', 'dig_to', 'mine_vein', 'cast_obsidian', 'fight_until', 'build_shelter', 'barter_until', 'rest', 'build', 'escape', 'follow_entity', 'give_item', 'clear_box']);
 export const STEP_FOLDED_TRIGGERS = new Set(['attention', 'observation', 'resource_discovery', 'structure_sighted', 'lava_heard', 'heal_opportunity',
 	'furnace_ready', 'context_entry', 'no_progress', 'repeated_result', 'movement_loop']);
 const FOLDED_LABELS = { resource_discovery: 'resource sighting', structure_sighted: 'structure sighting', lava_heard: 'lava heard', heal_opportunity: 'chance to eat',

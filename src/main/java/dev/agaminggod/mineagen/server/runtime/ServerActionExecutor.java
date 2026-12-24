@@ -117,7 +117,7 @@ public final class ServerActionExecutor {
 			ActionType.FURNACE_TRANSACTION, ActionType.EQUIP_ITEM, ActionType.SELECT_TOOL,
 			ActionType.BLOCK_WITH_SHIELD, ActionType.USE_RANGED, ActionType.RESPAWN,
 			ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL, ActionType.FLEE_FROM
-			, ActionType.FOLLOW_ENTITY, ActionType.GIVE_ITEM, ActionType.INTERACT_BLOCK, ActionType.INTERACT_ENTITY, ActionType.DISMOUNT,
+			, ActionType.FOLLOW_ENTITY, ActionType.GIVE_ITEM, ActionType.CLEAR_BOX, ActionType.INTERACT_BLOCK, ActionType.INTERACT_ENTITY, ActionType.DISMOUNT,
 			ActionType.START_FALL_FLYING, ActionType.MENU_TRANSFER, ActionType.MENU_BUTTON,
 			ActionType.ANVIL_RENAME, ActionType.MENU_CLICK, ActionType.MENU_CLOSE,
 			ActionType.WAKE_UP, ActionType.SET_FLIGHT, ActionType.WRITE_SIGN, ActionType.EDIT_BOOK, ActionType.BEACON_EFFECTS
@@ -904,6 +904,8 @@ public final class ServerActionExecutor {
 					number(arguments, "distance"), integer(arguments, "timeoutMs"), GameClock.nowMs()).cornered(roofing(request)));
 			// "Follow me" and "bring me that": one walk to a player who may move, with or without something to hand over.
 			case FOLLOW_ENTITY, GIVE_ITEM -> ActiveAction.controller(request, player, followController(request, player, arguments));
+			// "Dig a hole here", "tear that down", "flatten this".
+			case CLEAR_BOX -> ActiveAction.controller(request, player, clearController(request, player, arguments));
 			case SELECT_ITEM -> ActiveAction.immediate(request, player,
 					() -> selectItem(player, string(arguments, "itemId")));
 			case USE_ITEM -> {
@@ -2220,6 +2222,35 @@ public final class ServerActionExecutor {
        .fights(dev.agaminggod.mineagen.server.Switches.get("travel.retraceFightThrough"),arguments.has("fightThrough") && bool(arguments,"fightThrough"),
         !arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled(),
         arguments.has("fightThrough") && !bool(arguments,"fightThrough"));
+	}
+
+	private ServerController clearController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
+		if (!dev.agaminggod.mineagen.server.Switches.get("work.clear")) throw new AgentDomainException("UNSUPPORTED_ACTION", "Clearing a box is switched off");
+		java.util.Set<String> only = new java.util.HashSet<>();
+		if (arguments.has("only")) arguments.getAsJsonArray("only").forEach(id -> only.add(id.getAsString()));
+		var building = buildEnvironment(request);
+		return new dev.agaminggod.mineagen.server.runtime.controller.ServerClearController(blockPosition(arguments),
+				new BlockPos(integer(arguments, "toX"), integer(arguments, "toY"), integer(arguments, "toZ")), only,
+				integer(arguments, "timeoutMs"), GameClock.nowMs(), new dev.agaminggod.mineagen.server.runtime.controller.ServerClearController.Hands() {
+					@Override public ServerController walk(double x, double z, double tolerance, long timeoutMs) {
+						JsonObject trip = new JsonObject();
+						trip.addProperty("x", x);
+						trip.addProperty("z", z);
+						trip.addProperty("tolerance", tolerance);
+						trip.addProperty("build", false);
+						trip.addProperty("timeoutMs", timeoutMs);
+						return carriesOn(request, trip, false, timeoutMs, order -> travelController(request, player, order).descend(null));
+					}
+
+					@Override public ServerController dig(ServerPlayer body, BlockPos at, long timeoutMs) {
+						return building.clear(body, at, timeoutMs);
+					}
+
+					@Override public ServerController pillar(ServerPlayer body, String item, int height, long timeoutMs) {
+						return new dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController(
+								dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.Structure.PILLAR, null, item, height, timeoutMs, GameClock.nowMs(), building);
+					}
+				});
 	}
 
 	private ServerController followController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {

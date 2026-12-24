@@ -647,6 +647,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'Two more do_step verbs: follow walks after a named player and stays beside them, give walks to a player or bot and throws them the asked items, watching that they took them. Before, the AI steered both by hand, one short walk a thought.',
 		readers: ['player-orders.mjs playerVerbs (per process start)', 'ServerActionExecutor.java followController (per order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'At 40 places nobody picked, with a player who walks on, more items handed over and more time beside the player than the AI manages without it, and no more deaths; then default on and drop the switch.' } }),
+	// clear-orders.mjs clearOffered() at start; ServerActionExecutor.java clearController() per order.
+	entry({ name: 'work.clear', env: 'MINEAGEN_WORK_CLEAR', property: 'mineagen.work.clear', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'One more do_step verb: clear takes away every block in a box (a hole to dig, a wall or hut to tear down, a hill to flatten), top first, steps up a pillar of its own where the arm is too short, takes that away and climbs out of the hole. Before, no order did it: the AI broke blocks one call at a time.',
+		readers: ['clear-orders.mjs clearOffered (per process start)', 'ServerActionExecutor.java clearController (per order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'At 40 boxes nobody picked (holes, walls, huts, hills) at least nine in ten are cleared with the body out and unhurt, and more blocks a minute than single breaks; then default on and drop the switch.' } }),
 	// HeldDigKey.java enabled(): per tick, while a pause runs.
 	entry({ name: 'body.fasterHands', env: 'MINEAGEN_BODY_FASTER_HANDS', property: 'mineagen.body.fasterHands', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',

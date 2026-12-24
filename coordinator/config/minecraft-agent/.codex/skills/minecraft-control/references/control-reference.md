@@ -807,6 +807,18 @@ Ends: GIVEN (they have it), GIVEN_NOT_TAKEN (thrown; says how many they took and
 {"tool":"do_step","arguments":{"verb":"give","target":{"player":"Steve","item":"bread","count":3},"why":"Steve is hungry"}}
 ```
 
+### clear_box
+
+Takes away every block in a box: a hole to dig, a wall or hut to tear down, a hill to flatten. Run it as `do_step clear` with `target` `{"from":[x,y,z],"to":[x,y,z]}` (two opposite corners, both included), when your do_step lists that verb. It digs from the top down, steps up on its own pillar where the arm is too short (carry spare dirt or cobblestone), takes that pillar away and climbs out of the hole. It leaves chests, what lava or water would pour through, and what needs a better tool than you carry, and says so.
+
+Fields: `x`,`y`,`z`,`toX`,`toY`,`toZ` (do_step: `from`, `to`), `only` optional (just these block ids), `timeoutMs` (do_step default 600000). Sides up to 32, 4096 blocks in all.
+
+Ends: CLEARED, CLEAR_PARTLY (says what stays and why), CLEAR_NOTHING_DONE, CLEAR_TIMED_OUT, CLEAR_TOO_FAR, or the danger that stopped it. The same order goes on where it stopped.
+
+```json
+{"tool":"do_step","arguments":{"verb":"clear","target":{"from":[10,60,-4],"to":[14,63,0]},"why":"Steve wants a cellar here"}}
+```
+
 ### escape
 
 Gets you out of danger the way a player would and hands back once safe; run it as `do_step escape` with `target` `{}` (it is not an `act` actionType). It stops the running step first, so no cancel is needed.
