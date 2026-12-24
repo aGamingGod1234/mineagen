@@ -1,9 +1,10 @@
 #!/usr/bin/env node
-// Provider-free check of the animal order (switch work.animals) on natural ground nobody picked: node scripts/quality/test-animals-live.mjs OUT_DIR [--places N] [--seed S] [--only tame|told|lead|theirs|ride]
+// Provider-free check of the animal order (switch work.animals) on natural ground nobody picked: node scripts/quality/test-animals-live.mjs OUT_DIR [--places N] [--seed S] [--only tame|told|lead|theirs|beside|ride]
 // One server, one body, N places drawn from the seed (a draw on water, lava, ice or a tree top is thrown again and counted). At
 // each place, in this order: tame a wolf, cat, parrot or horse put down 5 to 12 blocks away (by turns) and tell the pet to stay
 // and to follow; lead a cow, two sheep or, by its food, a pig to ground 30 to 60 blocks off; a horse that is somebody's (a name,
-// a pen, a lead on a fence, a stable with an open front, by turns), which has to be left alone; and saddle and ride a horse, donkey or camel 80 to 200 blocks.
+// a pen, a lead on a fence, a stable with an open front, by turns), which has to be left alone; a horse on open ground beside a shut house, which is nobody's;
+// and saddle and ride a horse, donkey or camel 80 to 200 blocks.
 // Results are read from the world, not from the order's words: owner, sitting, where the animals and the body are at the end.
 // Peaceful by day: it tests the work, not fights. A ride that no way leads to is a miss like any other.
 // Needs ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, SLOT_PORT_BASE. FIXTURE_TICK_RATE runs the orders faster.
@@ -13,7 +14,7 @@ import { join, resolve } from 'node:path';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 
 const args = process.argv.slice(2);
-if (args.includes('--help')) { console.log('Usage: test-animals-live.mjs OUT_DIR [--places N] [--seed S] [--only tame|told|lead|theirs|ride]\n' + EDIT_LOOP_HELP + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
+if (args.includes('--help')) { console.log('Usage: test-animals-live.mjs OUT_DIR [--places N] [--seed S] [--only tame|told|lead|theirs|beside|ride]\n' + EDIT_LOOP_HELP + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
 if (!args[0] || !process.env.ARENA_JAR || !process.env.ARENA_HEADLESS_SERVER_TEMPLATE || !process.env.SLOT_PORT_BASE) {
 	console.error('needs OUT_DIR, ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE and SLOT_PORT_BASE: nothing can be measured');
 	process.exit(2);
@@ -189,6 +190,18 @@ try {
 			await push(row, row.code === 'ANIMAL_BELONGS' && !row.world.saddled);
 			await run(`execute positioned ${at.x} 0 ${at.z} positioned over motion_blocking_no_leaves run fill ~-4 ~-4 ~-4 ~4 ~4 ~4 minecraft:air replace minecraft:oak_fence`);
 			if (sign === 'stable') await run(`execute positioned ${at.x} 0 ${at.z} positioned over motion_blocking_no_leaves run fill ~-4 ~-6 ~-4 ~4 ~4 ~4 minecraft:air replace minecraft:oak_planks`);
+		});
+		await guarded('beside', 'beside-a-house', async row => {
+			const at = await put('horse', 'free', ',Tame:1b');
+			const floor = Math.floor((await pos('@e[tag=free,limit=1]'))[1]);
+			// A shut plank house on the horse's far side: nothing about the horse is somebody's.
+			const away = Math.abs(x - at.x) > Math.abs(z - at.z) ? [-Math.sign(x - at.x), 0] : [0, -Math.sign(z - at.z)], hx = at.x + away[0] * 4, hz = at.z + away[1] * 4;
+			await run(`fill ${hx - 2} ${floor - 1} ${hz - 2} ${hx + 2} ${floor + 3} ${hz + 2} minecraft:oak_planks hollow`);
+			await sleep(1000); await kit(['saddle 1']);
+			await order(row, { job: 'ride', what: 'horse' });
+			row.world = { saddled: await holds('data entity @e[tag=free,limit=1] equipment.saddle') };
+			await push(row, row.state === 'SUCCEEDED' && row.world.saddled);
+			await run(`fill ${hx - 2} ${floor - 1} ${hz - 2} ${hx + 2} ${floor + 3} ${hz + 2} minecraft:air replace minecraft:oak_planks`);
 		});
 		const mount = RIDES[index % RIDES.length];
 		await guarded('ride', `ride-${mount}`, async row => {
