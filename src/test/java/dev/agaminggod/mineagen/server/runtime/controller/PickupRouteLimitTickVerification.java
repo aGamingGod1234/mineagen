@@ -192,8 +192,9 @@ public final class PickupRouteLimitTickVerification {
 		check(ServerItemPickupController.settled(inTheAir, hole(20, true)).equals(inTheAir), "a shaft deeper than the limit is not followed down");
 		check(ServerItemPickupController.settled(landed, hole(1, true)).equals(landed), "a drop on the floor stays put");
 
-		check(ServerItemPickupController.fellSince(inTheAir, landed), "a fall of less than a block since the walk was planned asks for a new walk");
-		check(!ServerItemPickupController.fellSince(landed, landed) && !ServerItemPickupController.fellSince(null, landed), "a drop that lies still does not");
+		Vec3 overTheRim = new Vec3(1.05D, 64.5D, 0.5D), pastTheRim = new Vec3(1.13D, 64.5D, 0.5D);
+		check(ServerItemPickupController.settled(overTheRim, hole(1, true)).equals(new Vec3(1.05D, 64.0D, 0.5D)), "a drop whose edge is still over the rim rests on the rim");
+		check(ServerItemPickupController.settled(pastTheRim, hole(1, true)).equals(landed), "a drop clear of the rim falls to the floor");
 	}
 
 	private static AABB reach(Vec3 drop) {

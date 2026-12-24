@@ -41,7 +41,9 @@ class SurvivalPlanner extends ScriptedPlanner {
 		}
 		assert.equal(this.results[0]?.state, 'SUCCEEDED', JSON.stringify(this.results));
 		await until(() => commands.length && commands.length === acknowledgements.length, 'gather acknowledgements');
-		console.error('The log moved behind the lip:', await hidden);
+		const moved = await hidden;
+		console.error(/^Modified entity data/.test(moved) ? 'The log lay behind the lip.'
+			: `The log was gone before it could be moved, so this game does not test the lip: ${moved}`);
 		await world(1);
 		gathered(request.agentId, request.goalRevision);
 		await checkMining(request);
