@@ -12,17 +12,23 @@ import net.minecraft.server.level.ServerPlayer;
 final class DigWaterExit {
 	interface Escapes { ServerController start(long timeoutMs, long now); }
 
-	enum State { RUNNING, DRY, FAILED }
+	/** {@code THERE}: afloat over the place the order leads to, and nothing to dig there. */
+	enum State { RUNNING, DRY, THERE, FAILED }
 
 	/** Times one dig gets out and goes on: water met this often is a lake the order leads into. */
 	static final int MAX_EXITS = 4;
 	static final long EXIT_MS = 45_000L;
+	/** dig.swimAshore: times one dig swims off to land it sees. */
+	static final int MAX_SWIMS = 3;
 
 	private final Escapes escapes;
 	private ServerController child;
 	private BlockPos wentUnder;
 	private int exits;
-	private String how = "";
+	private String how = "", noShore = "";
+	private int swims;
+	private BlockPos column;
+	private final List<BlockPos> refusedLand = new java.util.ArrayList<>();
 
 	DigWaterExit(Escapes escapes) {
 		this.escapes = escapes;
@@ -46,6 +52,11 @@ final class DigWaterExit {
 		return exits < MAX_EXITS;
 	}
 
+	/** Where the order leads, when it began afloat and may end in open water there; null for none. */
+	void leadsTo(BlockPos column) {
+		this.column = column;
+	}
+
 	State tick(ServerPlayer player, long now, long leftMs) {
 		if (child == null) {
 			exits++;
@@ -58,9 +69,32 @@ final class DigWaterExit {
 		}
 		ServerController.TickResult result = child.tick(player, now);
 		if (result.state() == ServerController.State.RUNNING) return State.RUNNING;
+		ServerController ended = child;
 		cancel(player);
+		if (dry(player)) return State.DRY;
+		if (ended instanceof ShoreSwim swim) {
+			if (result.state() == ServerController.State.SUCCEEDED) {
+				if (swim.toColumn()) return State.THERE;
+				child = escapes.start(Math.max(1L, Math.min(EXIT_MS, leftMs)), now);
+				return State.RUNNING;
+			}
+			if (swim.swims() && swims < MAX_SWIMS) return swimAshore(player, leftMs);
+			how = noShore + "; " + result.message();
+			return State.FAILED;
+		}
 		how = result.reasonCode() + ": " + result.message();
-		return dry(player) ? State.DRY : State.FAILED;
+		if (!"ESCAPE_NO_SHORE".equals(result.reasonCode()) || !ShoreSwim.enabled() || swims >= MAX_SWIMS) return State.FAILED;
+		noShore = how;
+		return swimAshore(player, leftMs);
+	}
+
+	/** Out to land further off than the way out looks, or over open water to where the order leads. */
+	private State swimAshore(ServerPlayer player, long leftMs) {
+		swims++;
+		BlockPos over = column != null && ShoreSwim.openWater(player, column, leftMs) ? column : null;
+		column = null;
+		child = new ShoreSwim(over, refusedLand, leftMs);
+		return State.RUNNING;
 	}
 
 	private static boolean dry(ServerPlayer player) {

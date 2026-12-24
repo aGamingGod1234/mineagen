@@ -629,6 +629,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A dig that meets an ore no carried tool can harvest leaves it in the wall, notes it and digs round it. Before, it ended ORE_TOOL_REQUIRED there. The ore the order looks for still ends it.',
 		readers: ['DigRoundOre.java enabled (per dig)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// ShoreSwim.java enabled(): per dig.
+	entry({ name: 'dig.swimAshore', env: 'MINEAGEN_DIG_SWIM_ASHORE', property: 'mineagen.dig.swimAshore', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig afloat with no shore within 16 blocks comes up, looks once round, swims to the nearest land it sees within 64 blocks and digs on from there; a tunnel begun afloat takes its height from the bank, and one that leads to open water swims there (needs dig.leaveWater). Before, the order ended WATER_AHEAD after a second.',
+		readers: ['ShoreSwim.java enabled (per dig)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
 	// ServerActionExecutor.java carriesOn(): per walk or dig.
 	entry({ name: 'body.carryOnTool', env: 'MINEAGEN_CARRY_ON_TOOL', property: 'mineagen.body.carryOnTool', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',

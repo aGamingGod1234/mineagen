@@ -34,6 +34,20 @@ public final class DigPastWaterVerification {
 		check(DigWaterExit.ways(wet, dry, Direction.NORTH, null).equals(List.of(Direction.WEST, Direction.SOUTH, Direction.EAST)), "the other ways on from a wet shore, never back at the water");
 		check(DigWaterExit.ways(wet, wet.above(4), Direction.NORTH, null).size() == 4, "straight up out of the water, any way may be dry");
 
+		var columns = ShoreSwim.columns(90.0F);
+		check(columns.stream().allMatch(at -> { double away = Math.hypot(at.dx(), at.dz()); return away >= ShoreSwim.LEAST && away <= ShoreSwim.REACH; }), "looks for land from just past the bank out to its reach");
+		check(Math.abs(columns.getFirst().turn()) < 1.0F && columns.getFirst().dx() < 0, "what lies ahead first: yaw 90 is west");
+		check(columns.stream().anyMatch(at -> at.dx() == 0 && at.dz() < 0 && Math.abs(at.turn() - 90.0F) < 0.01F), "north is a quarter turn on");
+		for (int side = 0; side < 72; side++) {
+			// A beach three blocks wide shows whichever way it lies, near the end of the reach too.
+			double turn = Math.toRadians(side * 5.0D);
+			int x = (int) Math.round(58.0D * Math.cos(turn)), z = (int) Math.round(58.0D * Math.sin(turn));
+			check(columns.stream().anyMatch(at -> Math.abs(at.dx() - x) <= 1 && Math.abs(at.dz() - z) <= 1), "land three blocks wide is not missed at " + x + "," + z);
+		}
+		check(ShoreSwim.top(new BlockPos(0, 57, 0), at -> at.getY() <= 58) == 58 && ShoreSwim.top(new BlockPos(0, 63, 0), at -> at.getY() <= 62) == 62, "the top of the water from under it and from a bob over it");
+		check(ShoreSwim.refused(List.of(wet), new BlockPos(5, 60, 5)) && !ShoreSwim.refused(List.of(wet), new BlockPos(12, 40, 0)), "land that let no body out, and the land beside it");
+		check(ShoreSwim.inTime(16.0D, 15_100L) && !ShoreSwim.inTime(16.0D, 14_900L), "only to land it reaches in the time left, with some to climb out");
+
 		DigRoundWater round = new DigRoundWater();
 		check(round.back(40) == null && round.arrivedBy() == null, "no steps dug, none to go back");
 		round.levelOff(true);

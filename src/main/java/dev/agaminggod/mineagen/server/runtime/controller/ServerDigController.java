@@ -355,6 +355,8 @@ public final class ServerDigController implements ServerController {
 	private BlockPos blockedCell;
 	/** The height of the cut the water came into. */
 	private int floodedAt;
+	/** dig.swimAshore: begun with no floor underfoot, so its height is the one it first stands at. */
+	private boolean beganAfloat;
 	/** Breath (300 is full) above which a block on its way into a leak still goes in before the body gets out. */
 	private static final int SEAL_AIR = 200;
 	private String lastTool;
@@ -580,6 +582,8 @@ public final class ServerDigController implements ServerController {
 						+ (pattern.down() ? "stairs_up" : "stairs_down") + " or leave pattern out"), progress(player));
 			lastHealth = player.getHealth();
 			startHealth = lastHealth;
+			beganAfloat = waterExit != null && ShoreSwim.enabled() && (player.isUnderWater() || player.isInWater() && !player.onGround());
+			if (beganAfloat && pattern == Pattern.TUNNEL && targetX != null && targetZ != null) waterExit.leadsTo(new BlockPos(targetX, startY, targetZ));
 			// A same-column x/z goal has no bearing; plan() still steers toward any horizontal displacement.
 			if (heading == null) heading = player.getDirection();
 			if (ordered == null && pattern == Pattern.TUNNEL && targetX == null && targetZ == null) ordered = heading;
@@ -812,10 +816,15 @@ public final class ServerDigController implements ServerController {
 		if (state == DigWaterExit.State.RUNNING) return TickResult.running(progress(player));
 		if (state == DigWaterExit.State.FAILED) return stop(player, "WATER_AHEAD", "The body went under water at " + cell(waterExit.wentUnder())
 				+ " and found no way out (" + waterExit.how() + ")");
+		if (state == DigWaterExit.State.THERE) {
+			releaseInput();
+			return TickResult.succeeded("DIG_GOAL_REACHED", summary(player, "Swam to the tunnel goal: open water there, nothing to dig; afloat now"));
+		}
 		BlockPos dry = player.blockPosition();
 		// A tunnel has one height, and its goal does not look at it: from another height it would be another tunnel.
-		if (pattern == Pattern.TUNNEL && dry.getY() != floodedAt) return stop(player, "WATER_AHEAD", "The tunnel flooded at " + cell(waterExit.wentUnder())
+		if (pattern == Pattern.TUNNEL && !beganAfloat && dry.getY() != floodedAt) return stop(player, "WATER_AHEAD", "The tunnel flooded at " + cell(waterExit.wentUnder())
 				+ "; the body got out at y" + dry.getY() + ", not the tunnel's y" + floodedAt);
+		beganAfloat = false;
 		if (notes.size() < 8) notes.add("got out of water at " + cell(waterExit.wentUnder()) + " and dug on from " + cell(dry));
 		if (active == Pattern.SHAFT) { twoColumn = true; active = Pattern.STAIRS_DOWN; }
 		List<Direction> ways = DigWaterExit.ways(waterExit.wentUnder(), dry, heading, towardTarget(targetX, targetZ, dry));
