@@ -679,7 +679,7 @@ export class NativeToolRuntime {
 	 * interruptedBy 'fork' and obtain ends with the stop's own code and line instead of DANGER.
 	 */
 	interruptBlockingTool(agentId, { armNext = false, forkStop = null, steer } = {}) {
-		this.#plans.cancel(agentId);
+		this.#plans.cancel(agentId, 'danger came first');
 		if (forkStop === null) {
 			// Advice must yield to danger before the asynchronous action interruption marker catches up.
 			const action = this.#actions.get(agentId);
@@ -886,9 +886,9 @@ export class NativeToolRuntime {
 			chain.replied = true;
 			chain.release?.();
 		}
-		const plan = this.#plans.claim(request.tool.after === undefined ? request : this.#withLegChainHandle(record, request));
-		if (plan === false) return { state: 'NOT_STARTED', reasonCode: 'PLAN_SLOT_CLOSED', message: 'No further step queued. End your turn.' };
-		if (plan) return this.#executeAfter({ ...request, plan, tool: { ...request.tool, after: plan.after } }, record, lifecycleGeneration);
+		const plan = this.#plans.claim(request.tool.after === undefined ? request : this.#withLegChainHandle(record, request), this.#actions.get(record.agentId)?.actionId);
+		if (plan?.refused) return { state: 'NOT_STARTED', reasonCode: 'PLAN_SLOT_CLOSED', message: plan.refused };
+		if (plan) return this.#executePlanned(plan, request, request.tool, record, lifecycleGeneration);
 		const idleSince = STOOD_STILL_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat'
 			&& !this.#actions.has(record.agentId) ? this.#bodyIdleSince.get(record.agentId) : undefined;
 		const arrivedAt = Date.now();
@@ -1193,8 +1193,8 @@ export class NativeToolRuntime {
 		const suggestedStep = invitation && this.#plans.suggestedStep(record.agentId, result.actionId);
 		if (step.mineOnArrival && suggestedStep) {
 			const mine = normalizeMinecraftToolCall('do_step', suggestedStep);
-			const plan = this.#plans.claim({ ...request, tool: mine });
-			if (plan) return this.#executeAfter({ ...request, plan, tool: { ...mine, after: result.actionId } }, record, lifecycleGeneration);
+			const plan = this.#plans.claim({ ...request, tool: mine }, result.actionId);
+			if (plan && !plan.refused) return this.#executePlanned(plan, request, mine, record, lifecycleGeneration);
 		}
 		return { ...result, step: { ...shown, ...(suggestedStep ? { suggestedStep } : {}), ...(step.mineOnArrival ? { mineQueued: false } : {}), ...(admitted ? { started: true, next: invitation ?? STEP_RUNNING_NOTE } : {}) }, ...(reflexes === null ? {} : { reflexes }), ...(replaced === null ? {} : { replacedAction: replaced }) };
 	}
@@ -1414,6 +1414,11 @@ export class NativeToolRuntime {
 		this.#executionEpoch(record.agentId), resolved);
 	}
 
+	async #executePlanned(plan, request, tool, record, lifecycleGeneration) {
+		try { return await this.#executeAfter({ ...request, plan, tool: { ...tool, after: plan.after } }, record, lifecycleGeneration); }
+		finally { this.#plans.settle(plan); }
+	}
+
 	#planReady(plan, record, reserved = undefined) {
 		// A queued chat reserves the communications channel, leaving the body free.
 		const body = reserved?.actionType === 'chat' ? undefined : reserved;
@@ -1425,7 +1430,8 @@ export class NativeToolRuntime {
 		if (request.plan) await this.#plans.wait(request.plan);
 		const followUpReady = request.plan ? this.#planReady(request.plan, record)
 			: !getSwitch('orders.concurrentPlan', this.#environment).value || this.#plans.allowsUnclaimed(record.agentId, predecessor, request.tool);
-		if (!followUpReady) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor };
+		if (!followUpReady) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor,
+			message: `${request.tool.actionType} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
 		const result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration);
@@ -2724,7 +2730,8 @@ export class NativeToolRuntime {
 	}
 
 	async #executeAction(request, record, tool, sequenceIndex = null, waitForCompletion = true, sequenceFinishToken = null, { issued = null, issuer = null, checkLeg = null } = {}) {
-		if (request.plan && !this.#planReady(request.plan, record)) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED' };
+		if (request.plan && !this.#planReady(request.plan, record)) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED',
+			message: `${tool.actionType} was not started: ${this.#plans.lost(request.plan)}. Send it without after if it is still right.` };
 		// All native routes, including replacement, meet here.
 		tool = constrainNavigationAction(tool, record.currentGoalSpec);
 		// A fight the model called directly on a mob whose drop its plan counts runs to that count (plan-count.mjs).
