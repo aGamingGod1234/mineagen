@@ -330,6 +330,8 @@ try {
 			}
 		}
 		await sleep(1000 + drain);
+		// The water runs down the stair in game time, which a busy machine falls behind in: wait for it, not for the clock.
+		if (room === 'leakstair') for (let i = 0; i < 240 && !(await blockAt(Math.floor(start[0]), Math.floor(start[1]), Math.floor(start[2]), 'minecraft:water')); i++) await sleep(250);
 		const before = await health(), airBefore = await airLeft();
 		// The vanilla damage counter: regeneration between hits cannot hide damage the way lowest health does.
 		// Play starts here, after the settle: row.hits counts danger rows from this moment, like damageTaken does.
