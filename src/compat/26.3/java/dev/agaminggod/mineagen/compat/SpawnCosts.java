@@ -15,7 +15,6 @@ import net.minecraft.world.attribute.modifier.MobSpawnSettingsModifier;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.biome.MobSpawnSettings;
-import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.timeline.Timeline;
 
 /**
@@ -37,15 +36,15 @@ public final class SpawnCosts {
 	}
 
 	private static Set<EntityType<?>> kinds(ServerLevel level) {
-		return kinds(level.dimensionType(), level.registryAccess().lookupOrThrow(Registries.BIOME));
+		return kinds(level.dimensionType().attributes(), level.dimensionType().timelines(), level.registryAccess().lookupOrThrow(Registries.BIOME));
 	}
 
-	static Set<EntityType<?>> kinds(DimensionType dimension, Iterable<Biome> biomes) {
-		for (Holder<Timeline> timeline : dimension.timelines()) {
+	static Set<EntityType<?>> kinds(EnvironmentAttributeMap dimension, Iterable<Holder<Timeline>> timelines, Iterable<Biome> biomes) {
+		for (Holder<Timeline> timeline : timelines) {
 			if (timeline.value().attributes().contains(EnvironmentAttributes.NATURAL_MOB_SPAWNS)) return null;
 		}
 		Set<EntityType<?>> kinds = new HashSet<>(EnvironmentAttributes.NATURAL_MOB_SPAWNS.defaultValue().allSpawnCosts().keySet());
-		if (!add(dimension.attributes(), kinds)) return null;
+		if (!add(dimension, kinds)) return null;
 		for (Biome biome : biomes) if (!add(biome.getAttributes(), kinds)) return null;
 		return kinds;
 	}
