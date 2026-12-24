@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { mkdtemp, readdir, readFile, writeFile, rm, open } from 'node:fs/promises';
+import { mkdtemp, readdir, readFile, writeFile, rm, open, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { performance } from 'node:perf_hooks';
@@ -113,17 +113,55 @@ test('every tested torn final-record boundary recovers the dispatch and allows a
 	}
 });
 
-test('complete-record corruption and missing revisions fail closed rather than silently dropping results', async t => {
+test('complete-record corruption costs only that record, keeps the damaged log and reports it', async t => {
 	const directory = await fixture(t), notebook = new ModelNotebook({ directory });
 	await notebook.recordDispatch('a', identity());
 	await notebook.recordReceipt('a', terminal());
 	const path = await logPath(directory), original = await readFile(path, 'utf8');
 	const corrupt = original.replace('SUCCEEDED', 'CANCELLED');
-	await writeFile(path, corrupt);
-	await assert.rejects(new ModelNotebook({ directory }).query('a', query), /INVALID_ACTION_JOURNAL/);
-	assert.equal(await readFile(path, 'utf8'), corrupt);
-	await writeFile(path, original.split('\n')[1] + '\n');
-	await assert.rejects(new ModelNotebook({ directory }).query('a', query), /REVISION_GAP/);
+	const reopen = async bytes => {
+		for (const name of await readdir(directory)) await unlink(join(directory, name));
+		await writeFile(path, bytes);
+		const damages = [], reopened = new ModelNotebook({ directory, onDamaged: value => damages.push(value.reason) });
+		return { damages, reopened, receipt: await reopened.findReceipt('a', { actionId: 'action-1' }) };
+	};
+	const bad = await reopen(corrupt);
+	assert.equal(bad.receipt.state, 'DISPATCHED', 'an unproven result is never believed');
+	assert.deepEqual(bad.damages, ['INVALID_ACTION_JOURNAL']);
+	assert.equal(await readFile(`${path}.damaged`, 'utf8'), corrupt);
+	await bad.reopened.recordReceipt('a', terminal());
+	assert.equal((await new ModelNotebook({ directory, onDamaged: () => assert.fail('repaired once') }).findReceipt('a', { actionId: 'action-1' })).state, 'SUCCEEDED');
+	const gap = await reopen(original.split('\n')[1] + '\n');
+	assert.equal(gap.receipt.state, 'SUCCEEDED', 'a proven result survives the loss of what came before it');
+	assert.deepEqual(gap.damages, ['ACTION_JOURNAL_REVISION_GAP']);
+	const zeros = await reopen(Buffer.concat([Buffer.from(original), Buffer.alloc(200)]));
+	assert.equal(zeros.receipt.state, 'SUCCEEDED');
+	assert.deepEqual(zeros.damages, ['INVALID_ACTION_JOURNAL'], 'a zero-filled tail is no torn append');
+});
+
+test('a lost record in the middle leaves one entry per action, the newest', async t => {
+	const directory = await fixture(t), notebook = new ModelNotebook({ directory });
+	await notebook.recordDispatch('a', identity());
+	await notebook.recordUnknown('a', identity());
+	await notebook.recordReceipt('a', terminal());
+	const path = await logPath(directory), lines = (await readFile(path, 'utf8')).split('\n');
+	lines[1] = lines[1].replace('UNKNOWN', 'UNKNOWM');
+	await writeFile(path, lines.join('\n'));
+	const restored = new ModelNotebook({ directory });
+	assert.equal((await restored.findReceipt('a', { actionId: 'action-1' })).state, 'SUCCEEDED');
+	assert.equal((await restored.query('a', { ...query, kind: 'unresolved' })).total, 0);
+});
+
+test('a damaged checkpoint keeps every action still in the log', async t => {
+	const directory = await fixture(t, bulkTempRoot), notebook = new ModelNotebook({ directory });
+	for (let n = 0; n < 130; n++) await notebook.recordDispatch('a', identity(`action-${n}`));
+	const checkpoint = (await readdir(directory)).find(name => /^notebook-[0-9a-f]+\.json$/.test(name));
+	await writeFile(join(directory, checkpoint), '{"version":1,"revi');
+	const restored = new ModelNotebook({ directory });
+	assert.equal((await restored.findReceipt('a', { actionId: 'action-129' })).state, 'DISPATCHED');
+	assert.equal(await restored.findReceipt('a', { actionId: 'action-3' }), null, 'only the checkpoint held it');
+	await restored.recordDispatch('a', identity('after'));
+	assert.equal((await new ModelNotebook({ directory }).findReceipt('a', { actionId: 'after' })).state, 'DISPATCHED');
 });
 
 test('dispatch publication and terminal ACK eligibility await the actual file sync; failed sync is retryable', async t => {

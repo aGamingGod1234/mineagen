@@ -86,8 +86,8 @@ export class SkillJobs {
 
 	/**
 	 * deps: blockingRun(record, operation), epoch(agentId), latest(agentId) (the latest observation entry), steps (the
-	 * runtime's foreground step map), orders (order-ledger.mjs), action(agentId) (the running body action), cancel(record,
-	 * actionId, by), interrupt(agentId, options) (interruptBlockingTool), disarm(agentId), workStarted(record, kind,
+	 * runtime's foreground step map), action(agentId) (the running body action), cancel(record,
+	 * actionId), interrupt(agentId, options) (interruptBlockingTool), disarm(agentId), workStarted(record, kind,
 	 * options), onEvent(record, event), now(), trace(event, fields); stopWaitMs (optional, tests) replaces STOP_WAIT_MS.
 	 */
 	constructor(deps) { this.#deps = deps; }
@@ -191,13 +191,11 @@ export class SkillJobs {
 		job.stoppedBy ??= by;
 		const { agentId } = job.record;
 		const disposals = this.#disposals.get(agentId) ?? 0;
-		// The model's own order ended its step: the order ledger files it as changed, not as stopped by the lifecycle.
-		if (job.entry?.orderId != null) this.#deps.orders.stopping?.(agentId, job.entry.orderId, 'model');
 		const leg = this.#deps.action(agentId);
 		this.#deps.interrupt(agentId, { forkStop: { reasonCode: JOB_STOPPED_CODE, message: `stopped by ${by}` } });
 		// The leg in flight is ended too: the order replaces it.
 		if (leg !== undefined && leg.goalRevision === job.goalRevision) {
-			try { await this.#deps.cancel(job.record, leg.actionId, by === 'model' ? 'model' : null); } catch { /* it ended on its own */ }
+			try { await this.#deps.cancel(job.record, leg.actionId); } catch { /* it ended on its own */ }
 		}
 		let timer = null;
 		const settled = await Promise.race([job.done.then(() => true), new Promise((resolve) => { timer = setTimeout(() => resolve(false), this.#deps.stopWaitMs ?? STOP_WAIT_MS); timer.unref?.(); })]);
@@ -212,7 +210,7 @@ export class SkillJobs {
 		// A leg the stop left running (the runtime keeps one an interruption caught in flight) is cancelled as well.
 		const kept = job.result?.running?.actionId ?? (job.result?.state === 'RUNNING' ? job.result.actionId : undefined);
 		if (typeof kept === 'string' && this.#deps.action(agentId)?.actionId === kept) {
-			try { await this.#deps.cancel(job.record, kept, by === 'model' ? 'model' : null); } catch { /* it ended on its own */ }
+			try { await this.#deps.cancel(job.record, kept); } catch { /* it ended on its own */ }
 		}
 		if (stale()) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while stopping the background job');
 		return { jobId: job.jobId, verb: job.verb, target: job.target, result: jobResultView(this.#shown(job)) };
@@ -232,7 +230,6 @@ export class SkillJobs {
 		if (!job.returned) return;
 		const deps = this.#deps;
 		if (job.entry !== null && deps.steps.get(agentId) === job.entry) deps.steps.delete(agentId);
-		if (job.entry?.orderId != null) deps.orders.end(agentId, job.entry.orderId, job.error === undefined ? { result: job.result } : { error: job.error });
 		let result = this.#shown(job);
 		deps.trace('skill_job_ended', { agentId, goalRevision: job.goalRevision, jobId: job.jobId, verb: job.verb, state: result?.state ?? null, reasonCode: result?.reasonCode ?? null,
 			...(job.stoppedBy === null ? {} : { stoppedBy: job.stoppedBy }), ...(job.disposed ? { disposed: true } : {}) });
@@ -242,7 +239,7 @@ export class SkillJobs {
 		if (result?.reasonCode === STALL_STOP_CODE && typeof result.running?.actionId === 'string') {
 			const { running, ...rest } = result;
 			let cancelled;
-			try { cancelled = await deps.cancel(job.record, running.actionId, null); } catch (error) { cancelled = { state: 'FAILED', reasonCode: error?.code ?? 'ACTION_ERROR' }; }
+			try { cancelled = await deps.cancel(job.record, running.actionId); } catch (error) { cancelled = { state: 'FAILED', reasonCode: error?.code ?? 'ACTION_ERROR' }; }
 			result = cancelled?.state === 'CANCELLED' ? { ...rest, stoppedLeg: { actionId: running.actionId, cancel: 'CANCELLED' } }
 				: { ...result, stoppedLeg: { actionId: running.actionId, cancel: cancelled?.state ?? null } };
 		}

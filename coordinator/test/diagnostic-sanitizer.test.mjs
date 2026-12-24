@@ -68,6 +68,13 @@ test('sanitizer preserves URLs and operational token metrics while redacting onl
 	}
 });
 
+test('a Windows account name with a space is hidden with its path', () => {
+	for (const home of ['C:\\Users\\First Last\\', 'c:/users/First Last/']) {
+		assert.equal(sanitizeDiagnosticText(`cannot open ${home}tools\\cli.js: missing`), 'cannot open [location redacted] missing');
+	}
+	assert.equal(sanitizeDiagnosticText('C:\\Users is a folder; Last/ is not'), '[location redacted] is a folder; Last/ is not');
+});
+
 test('structured token metrics remain visible but actual token credentials are redacted', () => {
 	const sanitized = sanitizeDiagnosticValue({
 		inputTokens: 123,

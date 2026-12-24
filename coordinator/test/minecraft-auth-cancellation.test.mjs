@@ -21,7 +21,10 @@ const deferred = () => {
 const tick = () => new Promise(setImmediate);
 const outcome = promise => promise.then(() => 'prepared', error => error);
 
-async function fixture(t, { initial = true } = {}) {
+// On Windows each secured folder or login file starts PowerShell, most of this file's time there. The two plain
+// 'prepare' cancellations keep the real step; the rest check file order and ownership, which it does not change.
+// agent-workspace.test.mjs checks the step itself.
+async function fixture(t, { initial = true, realPermissions = false } = {}) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'arena-auth-cancellation-'));
   t.after(() => fs.rm(dir, { recursive: true, force: true }));
   const root = path.join(dir, 'runtime');
@@ -44,7 +47,7 @@ async function fixture(t, { initial = true } = {}) {
       hooks.delete(args[1]);
       if (hook) await hook();
     },
-  } };
+  }, ...(realPermissions ? {} : { secureWindowsPath: async target => { await fs.access(target); } }) };
   let workspace = new MinecraftAgentWorkspace(options, dependencies);
   const rotate = content => fs.writeFile(path.join(source, 'auth.json'), content);
   const snapshot = async (content, saved = content === null ? 'missing' : hash(content)) => {
@@ -81,7 +84,7 @@ async function recovery(f, restart, installed = auth('B')) {
 for (const entrypoint of ['prepare', 'startup deadline', 'service stop']) {
   for (const restart of [false, true]) {
     test(`auth commit survives ${entrypoint} cancellation with ${restart ? 'fresh' : 'same'} instance recovery`, async t => {
-      const f = await fixture(t);
+      const f = await fixture(t, { realPermissions: entrypoint === 'prepare' });
       const authEntered = deferred(), authRelease = deferred();
       const markerEntered = deferred(), markerRelease = deferred();
       let signal, preparation, timer, service;

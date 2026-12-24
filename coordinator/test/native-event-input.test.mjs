@@ -145,21 +145,20 @@ test('oversized native event input keeps death recovery instead of dropping it',
 	assert.ok(Buffer.byteLength(input, 'utf8') <= 20_000);
 });
 
-test('owed events keep the stopped order, whole and shortened', () => {
-	const stoppedOrder = { verb: 'travel_to', reasonCode: 'NO_ROUTE' };
+test('owed events keep their result, whole and shortened', () => {
 	const owed = (eventSequence, extra = {}) => ({ event: 'action_result', trigger: 'action_result', eventSequence,
-		observation: { eventSequence, lastResult: { actionId: `a${eventSequence}`, state: 'FAILED', reasonCode: 'NO_ROUTE' }, stoppedOrder, player: { x: 1, y: 64, z: 2 }, ...extra } });
+		observation: { eventSequence, lastResult: { actionId: `a${eventSequence}`, state: 'FAILED', reasonCode: 'NO_ROUTE' }, player: { x: 1, y: 64, z: 2 }, ...extra } });
 	const build = (mergedEvents) => payloadOf(buildNativeEventInput(record, {
 		event: 'observation', eventSequence: 100, mergedEvents,
 		observation: { eventSequence: 100, player: { x: 1, y: 64, z: 2 } },
 	}));
 	const whole = build([owed(1)]);
-	assert.deepEqual(whole.mergedEvents[0].observation.stoppedOrder, stoppedOrder, 'an owed event keeps its stopped order');
+	assert.equal(whole.mergedEvents[0].observation.lastResult.reasonCode, 'NO_ROUTE', 'an owed event keeps its result');
 	const padding = { player: { x: 1, y: 64, z: 2, effects: Array.from({ length: 12 }, (_, index) => ({ id: `minecraft:effect_${index}`, amplifier: index, durationTicks: 1_000 + index })) } };
 	const many = build(Array.from({ length: 40 }, (_, index) => owed(index + 1, padding)));
 	const shortened = many.mergedEvents.filter((entry) => entry.shortened === true);
 	assert.ok(shortened.length > 0, 'the owed list outgrew its budget and was shortened');
-	assert.ok(shortened.every((entry) => entry.observation?.stoppedOrder?.reasonCode === 'NO_ROUTE'), 'a shortened owed event keeps its stopped order');
+	assert.ok(shortened.every((entry) => entry.observation?.lastResult?.reasonCode === 'NO_ROUTE'), 'a shortened owed event keeps its result');
 });
 
 test('oversized task memory and observation context never leave a player message undeliverable', () => {
@@ -182,7 +181,6 @@ test('oversized task memory and observation context never leave a player message
 			blocks: Array.from({ length: 32 }, (_, index) => ({ blockId: 'minecraft:oak_leaves', x: index, y: 108, z: 1015, blockState: { distance: '3', persistent: 'false' } })),
 			exploration,
 			ownedPlacements: Array.from({ length: 40 }, (_, index) => ({ blockId: 'minecraft:crafting_table', x: index, y: 107, z: 1016, placedAtTick: 1_000 + index })),
-			stoppedOrder: { verb: 'travel_to', reasonCode: 'NO_ROUTE' },
 		},
 		conversation,
 	});
@@ -200,7 +198,6 @@ test('oversized task memory and observation context never leave a player message
 	assert.ok(payload.contextTrimmed.taskMemory > 16_384, 'the trimmed context names what outgrew the budget');
 	assert.equal(payload.observation.inventory.items.length, 8);
 	assert.equal(payload.observation.blocks, undefined);
-	assert.deepEqual(payload.observation.stoppedOrder, { verb: 'travel_to', reasonCode: 'NO_ROUTE' }, 'the stopped order survives minimal context');
 	assert.equal(payload.observation.snapshotCounts.inventory, 20);
 	assert.equal(payload.observation.omittedRows.inventory, 12, 'omission counts describe the rows minimal context keeps');
 	assert.equal(payload.observation.omittedRows.blocks, 32);
@@ -347,4 +344,32 @@ test('threat wakes offer supported cover after a blocked escape without choosing
  assert.match(input.split('\n')[0], /supported cover placement/);
  assert.match(input.split('\n')[0], /After blocked flight or a failed cover search, build cover or open a different exit/);
  assert.deepEqual(observation, before);
+});
+
+test('the AI is told once rows are no longer left out of its view', () => {
+	const views = new ModelObservationViews();
+	// Unchanging facts, so the second look is sent as a list of changes.
+	const steady = { world: { worldId: 'a-world', dimension: 'minecraft:overworld' }, continuity: { phase: 'alive' }, player: { health: 20 },
+		inventory: { items: Array.from({ length: 30 }, (_, slot) => ({ itemId: `minecraft:item_${slot}`, count: slot + 1, slot })) } };
+	const send = (entities) => decodeModelFacts(payloadOf(encodeNativeEventInput(buildNativeEventInput(record, { event: 'observation', observation: { ...steady, entities } }), views)));
+	const cows = Array.from({ length: 40 }, (_, x) => ({ type: 'minecraft:cow', uuid: `cow-${x}`, x, y: 64, z: 0 }));
+	assert.ok(send(cows).observation.omittedRows.entities > 0);
+	const { observationView } = send([]);
+	assert.ok(observationView.remove.includes('omittedRows'), 'the old omission count is taken back');
+});
+
+test('a chat-only wake opens with the same line while the bot is busy', () => {
+	const firstLine = (currentAction, extra) => buildNativeEventInput(record, { event: 'observation', conversationOnly: true, ...extra, observation: { player: { health: 20 }, currentAction } }).split('\n')[0];
+	for (const extra of [{}, { trigger: 'damage', dangerWake: true }, { trigger: 'damage', selfCareWake: true }]) {
+		assert.equal(firstLine({ active: true, actionId: 'a1', actionType: 'move_to' }, extra), firstLine({ active: false }, extra));
+	}
+});
+
+test('a wake named respawn opens with where the drops lie; a routine wake with the same facts does not', () => {
+ const observation = { player: { x: 0, y: 64, z: 0, health: 20 }, position: { x: 0, y: 64, z: 0 }, world: { dimension: 'minecraft:overworld' }, inventory: { items: [] }, observedAtEpochMs: 2_001,
+  recovery: { lastDeath: { x: 30, y: 64, z: 0, dimensionId: 'minecraft:overworld', cause: 'Probe was slain by Zombie', diedAtEpochMs: 1_000 },
+   lastLostInventory: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }], dropTicking: { tickedSeconds: 20, tickingNow: false, simulationDistance: 6 } } };
+ const input = (trigger) => buildNativeEventInput(record, { event: 'observation', trigger, newContext: true, observation });
+ assert.match(input('respawn'), /Respawned\. Your drops wait/);
+ assert.doesNotMatch(input('observation'), /Respawned\. Your drops wait/);
 });
