@@ -2840,6 +2840,8 @@ test('messages that pile up leave room for everything else on the link', async (
 	});
 	const message = (sequence, operator = false) => `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence, operator })))}\n`;
 	const say = (sequence, operator) => fixture.socket.emit('data', message(sequence, operator));
+	const dropped = [];
+	fixture.bridge.on('conversationDropped', ({ agentId, error }) => dropped.push([agentId, error?.code]));
 	const crowd = Array.from({ length: 40 }, (_, index) => message(index + 1)).join('');
 	fixture.socket.emit('data', `${crowd}${JSON.stringify(serverEnvelope('observation', 'agent-a', 'look-while-busy', readyServerObservation(4)))}\n`);
 	await waitUntil(() => fixture.observations.length > 0, 'the observation behind the crowd');
@@ -2849,6 +2851,7 @@ test('messages that pile up leave room for everything else on the link', async (
 	assert.deepEqual(fixture.observations.map((envelope) => envelope.messageId), ['look-while-busy']);
 	assert.deepEqual(fixture.rejections.map((rejection) => rejection.count), [1, 2, 4, 8, 16]);
 	assert.equal(fixture.rejections[0].error.cause.code, 'CONVERSATION_BACKPRESSURE');
+	assert.deepEqual(dropped, Array(24).fill(['agent-a', 'CONVERSATION_BACKPRESSURE']), 'every one that is lost is named, for the players');
 	say(41, true);
 	await waitUntil(() => handled.length > 16, 'the operator behind the crowd');
 	assert.deepEqual(handled.slice(16), [41], 'an operator is heard while a crowd waits');
@@ -2857,6 +2860,46 @@ test('messages that pile up leave room for everything else on the link', async (
 	say(42);
 	await waitUntil(() => handled.length > 17, 'the next message');
 	assert.deepEqual(handled.slice(17), [42], 'there is room again once the waiting ones are handled');
+});
+
+test('messages read but not handed on when the link closes are named', async (t) => {
+	const bots = Array.from({ length: 5 }, (_, index) => `agent-${index}`);
+	const fixture = await readyBridgeFixture(t, bots.map((agentId) => registeredRecord(agentId)));
+	const handled = [];
+	const dropped = [];
+	fixture.bridge.on('conversation_event', (envelope) => handled.push(envelope.messageId));
+	fixture.bridge.on('conversationDropped', ({ agentId, error }) => dropped.push([agentId, error]));
+	fixture.socket.emit('data', Array.from({ length: 50 }, (_, index) => `${JSON.stringify(serverEnvelope('conversation_event', bots[index % 5], `message-${index}`,
+		conversationPayload({ sequence: index + 1, recipientId: bots[index % 5] })))}\n`).join(''));
+	fixture.socket.destroy();
+	fixture.socket.emit('close');
+	assert.ok(handled.length > 0 && handled.length < 50, `${handled.length} handed on before the link closed`);
+	assert.equal(handled.length + dropped.length, 50, 'the game sends none of them again, so each is handed on or named');
+	assert.ok(dropped.every(([agentId, error]) => bots.includes(agentId) && error === null));
+});
+
+test('messages behind a line that closes the link are named', async (t) => {
+	const fixture = await readyBridgeFixture(t), handled = [], dropped = [];
+	fixture.bridge.on('conversation_event', (envelope) => handled.push(envelope.messageId));
+	fixture.bridge.on('conversationDropped', ({ agentId }) => dropped.push(agentId));
+	const say = (sequence) => JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence })));
+	fixture.socket.emit('data', `${[say(1), JSON.stringify(serverEnvelope('action_result', 'nobody', 'bad', {})), say(2), say(3), say(4)].join('\n')}\n`);
+	assert.equal(fixture.socket.destroyed, true);
+	fixture.socket.emit('close');
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(handled.length + dropped.length, 4, `handed on ${handled}, named ${dropped.length}`);
+});
+
+for (const [what, bad] of [['cannot be read', () => '{"broken'], ['is too long', (limit) => `{"long":"${'x'.repeat(limit)}"}`]]) test(`messages that arrive together with a line that ${what} are named`, async (t) => {
+	const fixture = await readyBridgeFixture(t), handled = [], dropped = [];
+	fixture.bridge.on('conversation_event', (envelope) => handled.push(envelope.payload.sequence));
+	fixture.bridge.on('conversationDropped', ({ agentId, payload }) => dropped.push([agentId, payload.sequence]));
+	const say = (sequence) => JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence })));
+	fixture.socket.emit('data', `${[say(1), say(2), bad(65_536), say(3), bad(10), say(4)].join('\n')}\n`);
+	assert.equal(fixture.socket.destroyed, true);
+	assert.deepEqual(handled, []);
+	// Behind a line that is too long the rest of the bytes is thrown away unread.
+	assert.deepEqual(dropped, (what === 'is too long' ? [1, 2] : [1, 2, 3, 4]).map((n) => ['agent-a', n]));
 });
 
 test('a crowd around many bots never keeps the link unread', async (t) => {
