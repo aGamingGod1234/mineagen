@@ -141,6 +141,10 @@ public final class ServerPlanController implements ServerController {
 	private int pause;
 
 	private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<BlockState> lastSeen = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
+	/** The block laid last: looked at once more at once, or the next order still remembers its cell empty. */
+	private BlockPos laid;
+	private long laidAt;
+	private static final int LOOK_AFTER_TICKS = 4;
 	private int glanced;
 	private int look, surveys, lookedAgainAt = -1;
 	private long surveyedAt = Long.MIN_VALUE / 2, tick;
@@ -206,6 +210,7 @@ public final class ServerPlanController implements ServerController {
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
 		if (phase != Phase.SURVEY) glance(player, CELLS_A_WORK_TICK);
+		if (laid != null) { known(player, laid); if (tick - laidAt > LOOK_AFTER_TICKS) laid = null; }
 		if (child != null) return childTick(player, now);
 		if (walk != null) {
 			TickResult moved = walk.tick(player, now);
@@ -809,7 +814,7 @@ public final class ServerPlanController implements ServerController {
 		work.why = DONE;
 		if (work.kind != null && !work.prop) {
 			standing++;
-			if (byHand) placed++;
+			if (byHand) { placed++; laid = work.at; laidAt = tick; }
 			note.done.add(work.at);
 		}
 		triedSpots.clear();
@@ -1061,7 +1066,7 @@ public final class ServerPlanController implements ServerController {
 				leaned.add(work.at);
 				childFor = work;
 				leaning = true;
-				child = new EdgeLean(spot, work.kind.look().getOpposite(), 0.0D, work.at, work.kind.item(), work.kind.desired(), EdgeLean.STEP_BACK, hands);
+				child = new EdgeLean(spot, work.kind.look().getOpposite(), EdgeLean.CLOSE_BY * (side.getStepX() + side.getStepZ()), work.at, work.kind.item(), work.kind.desired(), EdgeLean.STEP_BACK, hands);
 				trace(player, "steps back for " + xyz(work.at));
 				search = null;
 				phase = Phase.WORK;
