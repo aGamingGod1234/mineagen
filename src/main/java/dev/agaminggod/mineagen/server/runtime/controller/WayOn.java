@@ -31,7 +31,9 @@ final class WayOn {
 	enum Result { RUNNING, CLOSER, NO_WAY, SURFACE, STOPPED }
 	/** Leg endings that end the whole trip, on a way round as on its own legs. */
 	static final java.util.Set<String> TRIP_STOPS = java.util.Set.of("AGENT_DEAD", "ACTION_DIMENSION_CHANGED", "UNSUPPORTED_NAVIGATION_MODE",
-			"DISPLACED", "NAVIGATION_DAMAGED", "BREATH_LOW", "SURFACE_NOT_FOUND");
+			"DISPLACED", "NAVIGATION_DAMAGED");
+	/** A leg short of breath: up to air at once, before any thinking. */
+	private static final java.util.Set<String> AIR_STOPS = java.util.Set.of("AIR_RESERVE_REACHED", "BREATH_NOT_COVERED");
 
 	/** Closer than the stop by this much, the trip's own legs take over again (blocks). */
 	static final double GAIN = 4.0D;
@@ -43,7 +45,7 @@ final class WayOn {
 	private static final long SLICE_NANOS = 3_000_000L;
 	private static final int REMEMBER_TICKS = 60, REMEMBERED_CELLS = 200_000, REMEMBERED_REACH = 96;
 	/** Looks and searches in one spot, and the head under water before a search, end after this many ticks. */
-	private static final int MAX_THINK_TICKS = 200, MAX_UNDER_TICKS = 20;
+	private static final int MAX_THINK_TICKS = 200, MAX_UNDER_TICKS = 20, MAX_WAIT_TICKS = 400;
 	// All bots' searches share one slice of a server tick.
 	private static int slicedTick;
 	private static long slicedNanos;
@@ -58,7 +60,7 @@ final class WayOn {
 	private int searchTicks;
 	private long searchNanos;
 	private WayOnSearch.Way way;
-	private int cursor, ways, failedLegs, ticks, lookTicks, thinkTicks, underTicks;
+	private int cursor, ways, failedLegs, ticks, lookTicks, thinkTicks, waitTicks, underTicks;
 	private boolean looking;
 	private float lookYaw, lookPitch;
 	private ServerNavigationController leg;
@@ -148,7 +150,7 @@ final class WayOn {
 		int serverTick = player.level().getServer().getTickCount();
 		if (serverTick != slicedTick) { slicedTick = serverTick; slicedNanos = 0L; }
 		long room = SLICE_NANOS - slicedNanos, began = System.nanoTime();
-		if (room <= 0L) return Result.RUNNING;
+		if (room <= 0L) return ++waitTicks > MAX_WAIT_TICKS ? noWay("other bots kept the search waiting") : Result.RUNNING;
 		search.advance(world, () -> System.nanoTime() - began > room);
 		thinkTicks++;
 		searchTicks++;
@@ -207,6 +209,7 @@ final class WayOn {
 	private Result nextLeg(ServerPlayer player, Body body, long nowEpochMs) {
 		body.stop();
 		thinkTicks = 0;
+		waitTicks = 0;
 		int from = cursor;
 		cursor = Math.min(way.cells().size() - 1, cursor + LEG_CELLS);
 		GridPosition to = way.cells().get(cursor);
@@ -235,6 +238,10 @@ final class WayOn {
 				stopCode = result.reasonCode();
 				why = "Leg to " + way.cells().get(cursor) + " stopped: " + result.message();
 				return Result.STOPPED;
+			}
+			if (AIR_STOPS.contains(result.reasonCode())) {
+				why = "Leg to " + way.cells().get(cursor) + " stopped: " + result.message();
+				return Result.SURFACE;
 			}
 			if (++failedLegs >= MAX_FAILED_LEGS) return noWay(result.reasonCode() + " on the way round: " + result.message().split(";")[0]);
 			tried.add(way.end());

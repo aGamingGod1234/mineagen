@@ -249,7 +249,9 @@ public final class ServerTravelController implements ServerController {
 	/** travel.wayOn: the way round being taken, and the ground this trip has seen. */
 	private WayOn way;
 	private java.util.Map<BlockPos, BlockState> tripGround;
-	private boolean noWayOn;
+	/** No way was found with this much left; asked again only on footing after a swim, or once the trip is {@link WayOn#GAIN} closer. */
+	private double noWayLeft = Double.NaN;
+	private boolean noWayAfloat;
 	private TravelOvertime overtime;
 	private boolean inOvertime;
 	private double wayGone, wayBudget = Double.NaN;
@@ -526,6 +528,7 @@ public final class ServerTravelController implements ServerController {
 		if (portalCell == null) return null;
 		if (insidePortal(player)) {
 			if (leg != null) { leg.cancel(player); leg = null; }
+			dropWay(player);
 			releaseInput(player);
 			// Standing in the portal is still the trip: a hit, low health or a closing hostile hands it back as on any tick.
 			TickResult stop = stopOrTimeout(player, nowEpochMs);
@@ -564,6 +567,7 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (portalLeg) return phase == Phase.LEG && leg != null ? null : fail(player, "PORTAL_NOT_REACHED", "Could not step into the portal at " + cell(portalCell) + lastFailureText());
 		portalLeg = true;
+		dropWay(player);
 		releaseInput(player);
 		legTarget = portalCell;
 		legTicks = 0;
@@ -767,6 +771,7 @@ public final class ServerTravelController implements ServerController {
 			releaseInput(player);
 			phase = Phase.PLAN;
 			crossFromLeft = Double.NaN;
+			if (noWayAfloat) noWayAfloat = ++surfacings > MAX_SURFACINGS;
 			return TickResult.running(progress(player));
 		}
 		// Head out of the water: swim the way a swimmer would choose, not only to a bank beside the body.
@@ -1144,7 +1149,8 @@ public final class ServerTravelController implements ServerController {
 
 	/** Turns the trip to {@link WayOn}. Every way it takes ends closer than the trip has been, inside one budget of blocks; after it found none it is not asked again. */
 	private boolean startsWay(ServerPlayer player) {
-		if (!wayOnEnabled() || routeLeg || noWayOn || portalLeg || inSafetyRecovery() || onMagma(player) || !player.onGround() && !player.isInWater()) return false;
+		if (!wayOnEnabled() || routeLeg || noWayAfloat || portalLeg || inSafetyRecovery() || onMagma(player) || !player.onGround() && !player.isInWater()) return false;
+		if (!Double.isNaN(noWayLeft) && left(player.position()) > noWayLeft - WayOn.GAIN) return false;
 		if (leg != null) leg.cancel(player);
 		leg = null;
 		if (dig != null) dig.cancel(player);
@@ -1196,9 +1202,24 @@ public final class ServerTravelController implements ServerController {
 		}
 		// The time on the way does not count as standing still; everything else goes on from where it was, as without a way.
 		bestAt = Math.min(nowEpochMs, bestAt + nowEpochMs - wayStartedAt);
-		looks = 3;
-		noWayOn = result == WayOn.Result.NO_WAY || ++surfacings > MAX_SURFACINGS;
+		boolean over = result == WayOn.Result.NO_WAY || ++surfacings > MAX_SURFACINGS;
+		if (inDeepWater(player)) {
+			// What was missing afloat may be there from the bank: the swim goes first, then the trip looks again.
+			looks = 0;
+			noWayAfloat = over;
+		} else {
+			looks = 3;
+			if (over) noWayLeft = Math.min(bestLeft, left(player.position()));
+		}
 		return TickResult.running(progress(player));
+	}
+
+	/** The step into a portal takes over from a way round. */
+	private void dropWay(ServerPlayer player) {
+		if (way == null) return;
+		way.cancel(player);
+		way = null;
+		if (phase == Phase.WAY) phase = Phase.PLAN;
 	}
 
 	private String wayFailureText() { return wayWhy == null ? "" : "; " + wayWhy; }
