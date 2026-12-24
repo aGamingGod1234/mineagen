@@ -171,6 +171,10 @@ public final class ServerPlanController implements ServerController {
 	private Search search;
 	private Site site;
 	private String noSite = "";
+	private static final int CUT_RINGS = 3;
+	private final Set<BlockPos> cutLeaves = new HashSet<>();
+	private int cutRing;
+	private boolean cutAny;
 	/** Where it stood to look for a place, the first one first. */
 	private final List<BlockPos> scouted = new ArrayList<>();
 	/** The pillar the body stands on: its foot, or null. */
@@ -421,11 +425,40 @@ public final class ServerPlanController implements ServerController {
 			for (int y = -1; y <= 2; y++) for (Direction way : Direction.Plane.HORIZONTAL) for (int far = 0; far <= 2; far++) { BlockState there = known(player, feet.relative(way, far).above(y)); round.append(way.getName().charAt(0)).append(far).append('y').append(y).append('=').append(there == null ? "?" : describe(there)).append(' '); }
 			trace(player, "scouts " + search.spots.size() + " spots, " + lastSeen.size() + " cells seen; " + round);
 		}
-		if (best == null) return fail(player, "BUILD_NO_SITE", noSite);
+		if (best == null) return cutOut(player, now) ? running() : fail(player, "BUILD_NO_SITE", noSite);
 		LOGGER.info("[plan] {} walks from {} to {} to look for a place", name(player), xyz(player.blockPosition()), xyz(best));
 		walkTo(player, best, now);
 		phase = Phase.SURVEY;
 		return running();
+	}
+
+	/** Stuck in leaves, blind or shut in: cuts those it stands in, then those round it, ring by ring, and looks round after each ring. */
+	private boolean cutOut(ServerPlayer player, long now) {
+		BlockPos feet = player.blockPosition();
+		while (cutRing <= CUT_RINGS) {
+			for (int y : new int[] { 1, 0 }) for (int x = -cutRing; x <= cutRing; x++) for (int z = -cutRing; z <= cutRing; z++) {
+				if (Math.abs(x) + Math.abs(z) != cutRing) continue;
+				BlockPos at = feet.offset(x, y, z);
+				BlockState state = known(player, at);
+				if (state == null || !state.is(BlockTags.LEAVES) || !cutLeaves.add(at)) continue;
+				try {
+					child = hands.clear(player, at, DIG_TIMEOUT_MS);
+					childFor = null;
+					cutAny = true;
+					trace(player, "cuts itself out, leaves at " + xyz(at));
+					return true;
+				} catch (AgentDomainException refused) {
+					trace(player, "leaves at " + xyz(at) + " stay: " + refused.code());
+				}
+			}
+			cutRing++;
+			if (!cutAny) continue;
+			cutAny = false;
+			search = null;
+			phase = Phase.SURVEY;
+			return true;
+		}
+		return false;
 	}
 
 	/** The seen ground in this column near the body's height; trees count as work, water, lava and built blocks rule it out. */
