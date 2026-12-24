@@ -99,6 +99,10 @@ public final class ServerTravelController implements ServerController {
 	private static final java.util.Set<String> ROUND_THE_DIG = java.util.Set.of("WATER_AHEAD", "CAVE_OPENING", "DIG_STUCK");
 	private String stairsRefused;
 	private Descent descent;
+	/** dig.throughWater: the last crossing of water this trip met; it holds what the trip's crossings have learnt and used up. */
+	private ServerDigController lastCrossing;
+	/** The last dig that may have met water, a crossing or a staircase. */
+	private ServerDigController waterMet;
 	private ServerController dig;
 	private int digs;
 	/** Where a staircase up ended under open sky: no staircase up starts again within a block and a half of it. */
@@ -335,6 +339,7 @@ public final class ServerTravelController implements ServerController {
 			noBoat = trip.noBoat;
 			boatLaunches = trip.boatLaunches;
 		}
+		waterMet = trip.waterMet;
 		if (!wayOnEnabled()) return;
 		tripGround = trip.tripGround;
 		wayGone = trip.wayGone + (trip.way == null ? 0.0D : trip.way.gone());
@@ -509,7 +514,7 @@ public final class ServerTravelController implements ServerController {
 		if (stop != null) return stop;
 		if (startsBoat(player)) return boatTick(player, nowEpochMs);
 		// The staircase's way out of water has its own limit: its time is not time without getting closer.
-		if (phase == Phase.DIG && gettingOut()) bestAt = Math.min(nowEpochMs, bestAt + 50L);
+		if (phase == Phase.DIG && (gettingOut() || dig instanceof ServerDigController water && water.crosses())) bestAt = Math.min(nowEpochMs, bestAt + 50L);
 		if (goesOnWay && (player.onGround() || player.isInWater())) {
 			goesOnWay = false;
 			if (startsWay(player)) return wayTick(player, nowEpochMs);
@@ -699,7 +704,7 @@ public final class ServerTravelController implements ServerController {
 	private TickResult stopCheck(ServerPlayer player, long nowEpochMs) {
 		float health = player.getHealth();
 		// Short of breath, the staircase is already on its way out: stopping the trip would leave the body under water.
-		if (phase == Phase.DIG && gettingOut() && (health >= lastHealth - 1.0E-3F
+		if (phase == Phase.DIG && dig instanceof ServerDigController wet && wet.staysAfloat(player) && (health >= lastHealth - 1.0E-3F
 				|| player.getLastDamageSource() != null && "drown".equals(player.getLastDamageSource().getMsgId()))) {
 			lastHealth = health;
 			return null;
@@ -1412,17 +1417,66 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (digBefore != null) dig.goesOnFrom(digBefore);
 		digBefore = null;
+		if (dig instanceof ServerDigController stairs) {
+			stairs.sharesWater(waterMet);
+			waterMet = stairs;
+		}
 		digs++;
 		phase = Phase.DIG;
 		return digTick(player, nowEpochMs);
 	}
 
+	/** Hundredths of a second a block across and a block of height are worth to a walk past water. */
+	private static final int WATER_ACROSS = 240, WATER_HEIGHT = 350;
+
+	/** dig.throughWater: goes on past the water that ends the walk here; null when it doesn't. */
+	private TickResult throughWater(ServerPlayer player, long nowEpochMs) {
+		if (!WaterCrossing.enabled() || !build || routeLeg || descent == null || retreatCode != null) return null;
+		int feetY = player.blockPosition().getY();
+		ServerController made;
+		try {
+			made = descent.dig(feetY, (int) Math.floor(targetX), (int) Math.floor(targetZ), Math.max(1L, timeoutMs + (overtimeEnabled() ? extraMs() : 0L) - (nowEpochMs - startedAt)));
+		} catch (dev.agaminggod.mineagen.agent.AgentDomainException refusedDig) {
+			return null;
+		}
+		if (!(made instanceof ServerDigController water)) return null;
+		BlockPos from = player.blockPosition();
+		int worth = waterRest(from.getX(), from.getY(), from.getZ());
+		if (!water.crossesFor(player, new WaterPlan.Goal() {
+			@Override public int rest(int x, int y, int z) { return waterRest(x, y, z); }
+			@Override public boolean mayEnd(int x, int y, int z) { return waterRest(x, y, z) < worth; }
+		}, waterMet)) return null;
+		if (leg != null) leg.cancel(player);
+		leg = null;
+		move = null;
+		releaseInput(player);
+		lastCrossing = water;
+		waterMet = water;
+		dig = water;
+		phase = Phase.DIG;
+		return TickResult.running(progress(player));
+	}
+
+	private int waterRest(int x, int y, int z) {
+		double across = Math.max(0.0D, Math.hypot(targetX - x - 0.5D, targetZ - z - 0.5D) - tolerance);
+		double height = Double.isFinite(targetY) ? Math.max(0.0D, Math.abs(targetY - y) - heightTolerance()) : 0.0D;
+		return (int) (across * WATER_ACROSS + height * WATER_HEIGHT);
+	}
+
 	private TickResult digTick(ServerPlayer player, long nowEpochMs) {
 		TickResult result = dig.tick(player, nowEpochMs);
 		if (result.state() == State.RUNNING) return TickResult.running(progress(player));
-		stoppedDig = result.state() == State.SUCCEEDED ? null : dig;
+		boolean crossed = dig == lastCrossing;
+		stoppedDig = result.state() == State.SUCCEEDED || crossed ? null : dig;
 		dig = null;
-		dugDown++;
+		if (crossed && result.state() != State.SUCCEEDED) {
+			String why = "Water in the way: " + result.message();
+			if (!"TUNNEL_FLOODED".equals(result.reasonCode()) && !"LAVA_AHEAD".equals(result.reasonCode()) || !player.onGround() || player.isInWater()) return fail(player, result.reasonCode(), why);
+			// Null: it has a step to the next cell to take, from the next tick on.
+			TickResult back = retreat(player, nowEpochMs, result.reasonCode(), why);
+			return back != null ? back : TickResult.running(progress(player));
+		}
+		if (!crossed) dugDown++;
 		// Out under open sky: no staircase up starts again on this spot (it would end at once).
 		if (ServerDigController.OPEN_SKY_REACHED.equals(result.reasonCode())) surfacedAt = player.position();
 		// A staircase up refused by rock the carried pickaxes cannot mine: no more staircases this trip, and a pillar takes over.
@@ -2259,6 +2313,8 @@ public final class ServerTravelController implements ServerController {
 							return fail(player, "TUNNEL_LAVA_PLUGGED", "Lava flowed into the opened tunnel at " + cell(cell)
 									+ "; plugged it with a block and did not go on this way");
 					}
+					TickResult through = LavaStep.lava(player.level().getBlockState(cell)) ? null : throughWater(player, nowEpochMs);
+					if (through != null) return through;
 					return retreat(player, nowEpochMs, "TUNNEL_FLOODED", "Fluid flowed into the opened tunnel at " + cell(cell) + "; not entered");
 				}
 				if (!known.getCollisionShape(player.level(), cell).isEmpty()) {
@@ -2417,14 +2473,17 @@ public final class ServerTravelController implements ServerController {
 			return null;
 		}
 		if (state.getCollisionShape(player.level(), over).isEmpty()) {
-			if (!state.getFluidState().isEmpty()) return fail(player, "TUNNEL_FLOODED", "Fluid flowed in above the head at " + cell(over));
+			TickResult through = null;
+			if (!state.getFluidState().isEmpty()) return !LavaStep.lava(state) && (through = throughWater(player, nowEpochMs)) != null ? through
+					: fail(player, "TUNNEL_FLOODED", "Fluid flowed in above the head at " + cell(over));
 			if (shaftSettle >= 0) {
 				// Looking up through the opening, the body now sees the next cell: fluid or a falling block refuses the climb, and it
 				// watches long enough for lava to spread (every 30 ticks in the Overworld, 10 in the Nether) before pillaring in.
 				BlockPos next = over.above();
 				BlockState above = player.level().getBlockState(next);
 				// Lava there is plugged above; water only wets the climb, which ends here.
-				if (!above.getFluidState().isEmpty()) return fail(player, "TUNNEL_FLOODED", "Fluid above the mined headroom at " + cell(next));
+				if (!above.getFluidState().isEmpty()) return !LavaStep.lava(above) && (through = throughWater(player, nowEpochMs)) != null ? through
+						: fail(player, "TUNNEL_FLOODED", "Fluid above the mined headroom at " + cell(next));
 				if (above.getBlock() instanceof net.minecraft.world.level.block.Fallable)
 					return retreat(player, nowEpochMs, "NO_ROUTE", "Remembered shaft has " + BuiltInRegistries.BLOCK.getKey(above.getBlock()).getPath() + " above the mined headroom at " + cell(next) + "; backed out from under it");
 				if (++shaftSettle < SHAFT_SETTLE_TICKS) {
