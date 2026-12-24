@@ -58,15 +58,16 @@ Three moments show who should decide what. Each says what happens today and what
 
 ## Three decisions that span the layers
 
-**One next step ahead.** During a safe long walk, dig, mining or building step the model may name one follow-up. `concurrent-plan.mjs` starts it only after that exact step succeeded, a fresh update from the server agrees and nothing dangerous is near. It is used at most once. A walk to a visible ore or log can include the mining (`mineOnArrival`).
+**One next step ahead.** During a safe long walk, dig, mining or building step the model may name one follow-up. `concurrent-plan.mjs` starts it only after that exact step succeeded, a fresh update from the server agrees and nothing dangerous is near. It is used at most once. When danger or a stall cuts the wait short, the model may name the same step again while the first one runs. Orders that help in danger (fight, flee, shelter, rest, eat) skip the danger check when named with `after`, and take the place of an ordinary order that waits. A walk to a visible ore or log can include the mining (`mineOnArrival`).
 
-**Finishing a retreat.** When a mob is after the bot at low health, `retreat-recovery.mjs` refuses for up to 8 seconds the orders that would turn it back into the fight. Fleeing, shielding, eating and digging in stay allowed. One chase gets one such hold.
+**Finishing a retreat.** When a mob is after the bot at low health, `retreat-recovery.mjs` refuses for up to 8 seconds the orders that would turn it back into the fight. While it still sprints away it also refuses orders to find, gather or make things. Fleeing, shielding, eating and digging in stay allowed. One chase gets one such hold, and only while the bot can heal: with nothing to eat and no regeneration, waiting gains nothing.
 
 **Crossing a lit portal.** The route line and the check on the walk share `portal-readiness.mjs`. It covers a lit portal in view within 8 blocks. It asks for health and hunger of 18, an offhand shield, an iron or better chestplate and leggings, a pickaxe, a weapon, 32 blocks for cover and 60 food points, or the full food target without a helmet or boots. A failed food hunt with no animal in view lets the food go. Everywhere else the usual Nether preparation applies.
 
 | Switch | Set to `off` |
 |---|---|
 | `MINEAGEN_CONCURRENT_PLAN` | No follow-up is offered |
+| `MINEAGEN_RETREAT_FINISH` | No hold after a retreat, and the retreat and meal lines stay lower |
 | `MINEAGEN_READY_CROSSING` | The usual Nether preparation applies at the portal too |
 
 ## A body action through the server
