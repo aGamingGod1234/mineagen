@@ -1123,14 +1123,17 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		} else step(`up toward the surface for ${need.accept[0]}`);
 		for (let legs = 0; legs < CLIMB_LEGS; legs++) {
 			const from = bodyAt(o);
-			const climbed = await act('dig_to', { pattern: 'stairs_up', y: Math.floor(from.y) + CLIMB_LEG, maxBlocks: 80, throughCaves: 'small', timeoutMs: 120_000 });
+			// No higher than the open ground the body knows of; further only once it stands there and is still covered.
+			const ground = Math.floor((body.openSky?.() ?? origin)?.y ?? Infinity) - Math.floor(from.y);
+			const rise = ground > 2 ? Math.min(CLIMB_LEG, ground) : CLIMB_LEG;
+			const climbed = await act('dig_to', { pattern: 'stairs_up', y: Math.floor(from.y) + rise, maxBlocks: 80, throughCaves: 'small', timeoutMs: 120_000 });
 			if (body.interrupted() || body.stopped()) return null;
 			o = await body.observe();
 			if (up(o)) return null;
 			const at = bodyAt(o);
 			if (at === null || at.y < from.y + 2) return `the climb to the surface stopped at y ${Math.floor(at?.y ?? from.y)} under cover (${climbed?.reasonCode ?? climbed?.state ?? 'no move'}${climbed?.message ? `: ${String(climbed.message).slice(0, 120)}` : ''})`;
 		}
-		return `still under cover after climbing ${CLIMB_LEGS * CLIMB_LEG} blocks`;
+		return `still under cover after ${CLIMB_LEGS} climbs`;
 	};
 	// New ground before the next search: a tunnel leg underground (ore), a walk on the surface (trees, animals, gravel).
 	const moveOff = async (need) => {

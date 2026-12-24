@@ -580,6 +580,17 @@ test('re-check P2 4: logs from deep down with no surface origin: stairs up until
 	assert.ok(order.lastIndexOf('up') < order.indexOf('gather'), order.join(' '));
 });
 
+test('a climb asks for no more height than the open ground the body knows of, and for a full leg when it knows none', async () => {
+	for (const [openSky, asked] of [[{ x: 0, y: 61, z: 0 }, [61]], [null, [74]], [{ x: 0, y: 51, z: 0 }, [74]], [{ x: 0, y: 55, z: 0 }, [55, 79]]]) {
+		const body = simulatedBody();
+		body.openSky = () => openSky;
+		underground(body, { startY: 50, perLeg: 24 });
+		const result = await runObtain({ item: 'stick', count: 4 }, body, { now: ticking() });
+		assert.equal(result.state, 'SUCCEEDED', result.message);
+		assert.deepEqual(body.calls.filter(([type, args]) => type === 'dig_to' && args.pattern === 'stairs_up').map(([, args]) => args.y), asked);
+	}
+});
+
 test('re-check P2 4: a climb to the surface that cannot go on hands back NO_SOURCE saying why, with no sideways search', async () => {
 	const body = simulatedBody();
 	underground(body, { startY: -20, perLeg: 0 });
