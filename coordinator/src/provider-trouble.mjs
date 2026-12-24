@@ -3,6 +3,9 @@ import { TroubleNotices } from './provider-blocked-notice.mjs';
 import { ProviderWait } from './provider-wait.mjs';
 
 const FAILOVER_RESTART_DELAY_MS = 1_000;
+/** Someone may buy more or sign in long before the reset the provider named, so a blocked account is asked this often. */
+const BLOCKED_ASK_AGAIN_MS = 10 * 60_000;
+const ACCOUNT_TROUBLES = ['RATE_LIMITED', 'PROVIDER_NOT_AUTHENTICATED'];
 
 /**
  * What one server's bots do while their AI provider turns them away: when each bot asks again, the wake it keeps until
@@ -44,14 +47,21 @@ export class ProviderTrouble {
 	/** The request the bot may ask now, with what was kept for it; null when it has to wait, and then it is kept. */
 	admit(record, request) {
 		const { agentId, provider } = record;
-		const askAgainAt = this.#askAgainAt.get(agentId);
+		const wait = this.#askAgainAt.get(agentId), askAgainAt = wait?.at;
 		const now = this.#epochNow();
-		if (askAgainAt !== undefined && now !== null && now < askAgainAt) {
+		// No wait is longer than this, unless the computer's clock was set back: then the bot goes on.
+		// A player who speaks may just have bought more allowance: that is worth one try. The shared wait below still holds.
+		const worthATry = request.playerSpoke === true && wait?.account === true;
+		if (askAgainAt !== undefined && now !== null && now < askAgainAt && askAgainAt - now <= BLOCKED_ASK_AGAIN_MS && !worthATry) {
 			// Nothing else wakes a resting bot, so what was said to it keeps its own timer until the wait is over.
-			if (request.conversationOnly === true && !this.#hasKeptTalk(agentId)) this.#keep(record, request, askAgainAt);
-			else this.#kept.set(agentId, mergePlannerRequest(this.#kept.get(agentId), request));
+			if (request.conversationOnly === true && !this.#hasKeptTalk(agentId)) {
+				this.#keep(record, request, askAgainAt);
+				this.#askAgainAt.set(agentId, wait); // Still the same trouble.
+			} else this.#kept.set(agentId, mergePlannerRequest(this.#kept.get(agentId), request));
 			return null;
 		}
+		// One try for one message: kept for later, it waits like any other.
+		if (request.playerSpoke === true) request = { ...request, playerSpoke: false };
 		if (askAgainAt !== undefined) {
 			this.#askAgainAt.delete(agentId);
 			const kept = this.#kept.get(agentId);
@@ -86,7 +96,7 @@ export class ProviderTrouble {
 
 	/** A used-up allowance or an expired login: the Usage view shows it, and recovery waits for the reset instead of 2 s. */
 	blocked({ agentId, provider, connectionEpoch }, error) {
-		if (!['RATE_LIMITED', 'PROVIDER_NOT_AUTHENTICATED'].includes(error?.code)) return;
+		if (!ACCOUNT_TROUBLES.includes(error?.code)) return;
 		const now = this.#now(), ledger = this.#usageLedger();
 		ledger.recordBlocked(provider, error.code, now);
 		const retryAt = Number.isFinite(error.nextProbeAtEpochMs) ? error.nextProbeAtEpochMs : ledger.blockedRetryAt(provider, error.code, now);
@@ -97,7 +107,7 @@ export class ProviderTrouble {
 		if (failover.switched) ledger.accountChanged(provider);
 		error.nextProbeAtEpochMs = failover.switched || failover.alreadySwitched
 			? now + FAILOVER_RESTART_DELAY_MS
-			: Math.max(retryAt, Number.isFinite(failover.retryAtEpochMs) ? failover.retryAtEpochMs : retryAt);
+			: Math.min(now + BLOCKED_ASK_AGAIN_MS, Math.max(retryAt, Number.isFinite(failover.retryAtEpochMs) ? failover.retryAtEpochMs : retryAt));
 		this.#trace('provider_blocked', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs,
 			signIns: failover.sources ?? 1, ...(failover.switched ? { switchedFrom: failover.from, switchedTo: failover.to } : {}),
 			...(failover.alreadySwitched ? { alreadySwitched: true } : {}) });
@@ -106,10 +116,10 @@ export class ProviderTrouble {
 		this.notices.blocked(agentId, provider, error, (failover.sources ?? 1) > 1 ? null : ledger.usedUpUntil(provider, now), connectionEpoch);
 	}
 
-	/** The bot's next try waits until then; null lets it ask at once. */
-	setAskAgainAt(agentId, epochMs) {
+	/** The bot's next try waits until then because of `code`; null lets it ask at once. */
+	setAskAgainAt(agentId, epochMs, code) {
 		if (epochMs === null) this.#askAgainAt.delete(agentId);
-		else this.#askAgainAt.set(agentId, epochMs);
+		else this.#askAgainAt.set(agentId, { at: epochMs, account: ACCOUNT_TROUBLES.includes(code) });
 	}
 
 	/** Drops the bot's wait and what was kept for it. What its players were told stays. */

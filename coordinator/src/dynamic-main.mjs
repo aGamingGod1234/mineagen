@@ -1852,6 +1852,7 @@ export class DynamicCoordinator extends EventEmitter {
 			connectionEpoch,
 			preserveState: conversationOnly,
 			conversationOnly,
+			playerSpoke: event?.kind === 'player_message',
 			nativeEvent: {
 				event: event?.kind ?? 'conversation',
 				trigger,
@@ -2930,7 +2931,7 @@ export class DynamicCoordinator extends EventEmitter {
 
 	#recoveryDetails(agentId, { errorCode, recoveryKind, nextProbeAtEpochMs }) {
 		const deadline = Number.isFinite(nextProbeAtEpochMs) && nextProbeAtEpochMs >= 0 ? nextProbeAtEpochMs : null;
-		this.#providerTrouble.setAskAgainAt(agentId, deadline);
+		this.#providerTrouble.setAskAgainAt(agentId, deadline, errorCode);
 		const now = safeClockRead(this.#epochNow);
 		return {
 			errorCode,

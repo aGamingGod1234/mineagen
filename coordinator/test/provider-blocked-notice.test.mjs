@@ -146,3 +146,51 @@ test('when the AI program gave its own reason, that is the only line', async () 
 		assert.deepEqual(game.told().map(({ code }) => code), ['PROVIDER_ACCOUNT_PROBLEM']);
 	} finally { await game.stop(); }
 });
+
+test('allowance bought long before the reset is noticed within ten minutes, or at once when a player speaks', async () => {
+	for (const speaks of [false, true]) {
+		let bought = false;
+		const game = await play({ answer: () => (bought ? null : refused('usageLimitExceeded')), allowance: weekly(5) });
+		try {
+			await game.pass(MINUTE);
+			const before = game.turns();
+			assert.equal(before, 1);
+			bought = true;
+			if (speaks) {
+				game.run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: { sequence: 1, kind: 'player_message', sourceId: 'player-a', sourceName: 'Alex', operator: true,
+					recipientId: 'agent-a', scope: 'direct', text: 'I bought more, go on.', goalRevision: 1, observedAtEpochMs: 1_787_184_000_001 } });
+				await eventually(() => game.turns() > before);
+			} else {
+				await game.pass(5 * MINUTE);
+				assert.equal(game.turns(), before, 'it does not knock all the time');
+				await game.pass(5 * MINUTE);
+				assert.ok(game.turns() > before);
+			}
+		} finally { await game.stop(); }
+	}
+});
+
+test('messages sent while the allowance is out each get one try, and each is read once when the AI answers', async () => {
+	let bought = false;
+	const read = [];
+	const game = await play({ allowance: weekly(5), answer: (turn, request) => {
+		if (!bought) return refused('usageLimitExceeded');
+		read.push(...(JSON.parse(request.input.split('\n')[1]).conversation?.entries ?? []).map(({ sequence }) => sequence));
+		return null;
+	} });
+	const say = async (sequence) => {
+		game.run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: { sequence, kind: 'player_message', sourceId: 'player-a', sourceName: 'Alex', operator: true,
+			recipientId: 'agent-a', scope: 'direct', text: `Message ${sequence}`, goalRevision: 1, observedAtEpochMs: 1_787_184_000_000 + sequence } });
+		await eventually(() => game.turns() === sequence + 1); // The first turn, then one try for each message.
+		await game.pass(1_000);
+	};
+	try {
+		for (let sequence = 1; sequence <= 4; sequence += 1) await say(sequence);
+		assert.equal(game.turns(), 5);
+		bought = true;
+		await say(5);
+		await eventually(() => read.length >= 5);
+		await game.pass(MINUTE);
+		assert.deepEqual(read, [1, 2, 3, 4, 5]);
+	} finally { await game.stop(); }
+});
