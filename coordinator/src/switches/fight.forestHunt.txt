@@ -1,0 +1,7 @@
+side: server
+default: off
+status: default-off
+env: none
+reads: on-if:true/any-case
+why: Forest-walking pearl hunt: ended 22 of 40 forest hunts with a pearl against 13, but died in 9 against 4 (#78).
+reader: WarpedForestHunt.java enabled (class load)

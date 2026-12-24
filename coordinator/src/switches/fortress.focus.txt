@@ -1,0 +1,6 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off/trim/any-case
+why: With a fortress seen nearby and blaze rods still short, the search for its spawner leads the plan and the route for two minutes, through a retreat or a rest, and advice to fight waits while the body is in danger. Off leads as before.
+reader: coordinator/src/fortress-focus.mjs focusOn (per call)

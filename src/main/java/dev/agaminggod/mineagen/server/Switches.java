@@ -1,15 +1,24 @@
 package dev.agaminggod.mineagen.server;
 
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * The server's gameplay switches, mirroring coordinator/src/switches.mjs for every server or both-side entry; each parser
- * copies its reader's semantics. coordinator/test/switches.test.mjs parses this source, so keep one entry per line in
- * {@link #ALL} and one {@link Flag} per line. Java and JS trim and fold case alike for ASCII values only.
+ * The server's gameplay switches: every server or both-side file in coordinator/src/switches/, which the build joins into
+ * the jar as {@link #RESOURCE}. coordinator/src/switches.mjs reads the same files, and coordinator/test/switches.test.mjs
+ * checks that both give the same values. A missing or unreadable list stops the server: a switch never goes off quietly.
+ * Java and JS trim and fold case alike for ASCII values only.
  */
 public final class Switches {
 	private Switches() {
@@ -41,69 +50,84 @@ public final class Switches {
 	public record Resolved(boolean value, String source) {
 	}
 
-	// Reader shapes: Boolean.getBoolean (any case, no trim), !"false".equals, and the trimmed any-case forms.
-	static final Flag JAVA_GET_BOOLEAN = new Flag("true", true, false, true, false);
-	static final Flag JAVA_NOT_FALSE_EXACT = new Flag("false", false, false, false, false);
-	static final Flag TRUE_WORD = new Flag("true", true, true, true, false);
-	static final Flag NOT_FALSE_WORD = new Flag("false", false, true, true, false);
-	static final Flag ON_WORD = new Flag("on", true, true, true, false);
-	static final Flag OFF_WORD = new Flag("off", false, true, true, false);
-	static final Flag LIST_HAS_INSTINCTS = new Flag("instincts", true, false, false, true);
+	static final String RESOURCE = "/mineagen-switches.txt";
+	private static final String ON_WORD = "on-if:on/trim/any-case";
+	private static final String GET_BOOLEAN = "on-if:true/any-case";
+	private static final Pattern TWO_WAY = Pattern.compile("(on|off)-if:([^|/]+)(/trim)?(/any-case)?");
+	private static final Pattern LIST_HAS = Pattern.compile("list-has:(.+)");
+	private static final Pattern LINE = Pattern.compile("([a-z ]+): (.*\\S)\\s*");
+	private static final Set<String> KEYS = Set.of("side", "default", "status", "env", "property", "reads", "property reads", "why", "reader",
+			"retire by", "retire test");
+	private static final Pattern HEADER = Pattern.compile("\\[([\\w.]+)]");
 
-	/** Server and both-side switches; the reason, numbers and readers for each are in coordinator/src/switches.mjs. */
-	public static final List<Switch> ALL = List.of(
-		new Switch("instincts", "MINEAGEN_INSTINCTS", "mineagen.instincts", "both", true, LIST_HAS_INSTINCTS, JAVA_GET_BOOLEAN, "default-on"),
-		new Switch("travel.shallowShore", "MINEAGEN_TRAVEL_SHALLOW_SHORE", "mineagen.travel.shallowShore", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
-		new Switch("travel.skipBuried", null, "mineagen.travel.skipBuried", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("travel.gazeGuard", null, "mineagen.travel.gazeGuard", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("travel.endermanFight", null, "mineagen.travel.endermanFight", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("fight.chargeGuard", null, "mineagen.fight.chargeGuard", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("fight.recover", null, "mineagen.fight.recover", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("dig.floorLavaGuard", null, "mineagen.dig.floorLavaGuard", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("reflex.plugInflow", null, "mineagen.reflex.plugInflow", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("perception.spawnerPlatform", null, "mineagen.perception.spawnerPlatform", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("fight.spawnerHold", null, "mineagen.fight.spawnerHold", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("fight.spawnerHoldOpen", null, "mineagen.fight.spawnerHoldOpen", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("fight.spawnerKillBox", null, "mineagen.fight.spawnerKillBox", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("fight.blazeSurvival", "MINEAGEN_BLAZE_SURVIVAL", "mineagen.fight.blazeSurvival", "both", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
-		new Switch("fight.forestHunt", null, "mineagen.fight.forestHunt", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
-		new Switch("fight.shelterStare", null, "mineagen.fight.shelterStare", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
-		new Switch("fight.huntHop", null, "mineagen.fight.huntHop", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
-		new Switch("fight.huntHopWide", null, "mineagen.fight.huntHopWide", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
-		new Switch("fight.huntHopSound", null, "mineagen.fight.huntHopSound", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
-		new Switch("fight.hopShelterReturn", null, "mineagen.fight.hopShelterReturn", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
-		new Switch("fight.hopFirmSite", null, "mineagen.fight.hopFirmSite", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
-		new Switch("fight.fullIds", null, "mineagen.fight.fullIds", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("fight.skipUnreachable", null, "mineagen.fight.skipUnreachable", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("killPosition", null, "mineagen.killPosition", "server", true, NOT_FALSE_WORD, null, "default-on"),
-		new Switch("fight.holdBailRetreat", "MINEAGEN_HOLD_BAIL_RETREAT", null, "server", true, OFF_WORD, null, "default-on"),
-		new Switch("rest.softGround", "MINEAGEN_REST_SOFT_GROUND", null, "server", true, OFF_WORD, null, "default-on"),
-		new Switch("creeper.guard", "MINEAGEN_CREEPER_GUARD", null, "server", true, OFF_WORD, null, "default-on"),
-		new Switch("reflex.holdRun", "MINEAGEN_REFLEX_HOLD_RUN", null, "server", true, OFF_WORD, null, "default-on"),
-		new Switch("reflex.eatThrough", "MINEAGEN_EAT_THROUGH", null, "server", true, OFF_WORD, null, "default-on"),
-		new Switch("reflex.throwRoom", "MINEAGEN_THROW_ROOM", null, "server", true, OFF_WORD, null, "default-on"),
-		new Switch("dig.landingCheck", "MINEAGEN_DIG_LANDING_CHECK", null, "server", true, OFF_WORD, null, "default-on"),
-		new Switch("reflex.retreatShield", "MINEAGEN_RETREAT_SHIELD", null, "server", true, OFF_WORD, null, "default-on"),
-		new Switch("travel.directPillar", "MINEAGEN_TRAVEL_DIRECT_PILLAR", null, "server", true, OFF_WORD, null, "default-on"),
-		new Switch("pickup.rodStep", "MINEAGEN_ROD_STEP", null, "server", true, OFF_WORD, null, "default-on"),
-		new Switch("watch", null, "mineagen.watch", "server", false, TRUE_WORD, null, "diagnostic"),
-		new Switch("end.strikeRearm", "MINEAGEN_END_STRIKE_REARM", "mineagen.end.strikeRearm", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
-		new Switch("reflex.defaultRearm", "MINEAGEN_REFLEX_DEFAULT_REARM", "mineagen.reflex.defaultRearm", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
-		new Switch("reflex.airCeiling", "MINEAGEN_REFLEX_AIR_CEILING", "mineagen.reflex.airCeiling", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
-		new Switch("travel.retraceFightThrough", "MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH", "mineagen.travel.retraceFightThrough", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "default-off"),
-		new Switch("travel.cutBamboo", "MINEAGEN_TRAVEL_CUT_BAMBOO", "mineagen.travel.cutBamboo", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
-		new Switch("travel.handPassage", "MINEAGEN_TRAVEL_HAND_PASSAGE", "mineagen.travel.handPassage", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
-		new Switch("search.heardLava", "MINEAGEN_SEARCH_HEARD_LAVA", "mineagen.search.heardLava", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
-		new Switch("dig.heardLavaOpen", "MINEAGEN_DIG_HEARD_LAVA_OPEN", "mineagen.dig.heardLavaOpen", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
-		new Switch("pool.sharedMemory", "MINEAGEN_POOL_SHARED_MEMORY", "mineagen.pool.sharedMemory", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
-		new Switch("reflex.lavaCutStep", "MINEAGEN_REFLEX_LAVA_CUT_STEP", "mineagen.reflex.lavaCutStep", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
-		new Switch("body.junkRoom", "MINEAGEN_JUNK_ROOM", "mineagen.body.junkRoom", "both", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
-		new Switch("travel.digNearBelow", "MINEAGEN_TRAVEL_DIG_NEAR_BELOW", "mineagen.travel.digNearBelow", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
-		new Switch("build.castInstead", "MINEAGEN_BUILD_CAST_INSTEAD", "mineagen.build.castInstead", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
-		new Switch("travel.toolBeforeOre", "MINEAGEN_TRAVEL_TOOL_BEFORE_ORE", "mineagen.travel.toolBeforeOre", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
-		new Switch("frame.clearLine", "MINEAGEN_FRAME_CLEAR_LINE", "mineagen.frame.clearLine", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
-		new Switch("fight.ownShelter", "MINEAGEN_FIGHT_OWN_SHELTER", "mineagen.fight.ownShelter", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
-	);
+	/** Server and both-side switches by name; the reason, numbers and readers for each are in its file. */
+	public static final List<Switch> ALL = load();
+
+	private static List<Switch> load() {
+		try (InputStream in = Switches.class.getResourceAsStream(RESOURCE)) {
+			if (in == null) throw new IllegalStateException("the mod has no switch list " + RESOURCE);
+			return parseAll(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+		} catch (IOException error) {
+			throw new IllegalStateException("cannot read the switch list " + RESOURCE, error);
+		}
+	}
+
+	/** The joined switch files: a [name] line before the lines of each file. */
+	static List<Switch> parseAll(String text) {
+		Map<String, Map<String, String>> files = new LinkedHashMap<>();
+		Map<String, String> lines = null;
+		String name = null;
+		for (String line : text.split("\\r?\\n")) {
+			if (line.isBlank() || line.startsWith("#")) continue;
+			Matcher header = HEADER.matcher(line);
+			if (header.matches()) {
+				name = header.group(1);
+				lines = new LinkedHashMap<>();
+				if (files.put(name, lines) != null) throw new IllegalStateException("switch names must be unique: " + name);
+				continue;
+			}
+			Matcher row = LINE.matcher(line);
+			if (lines == null || !row.matches() || !KEYS.contains(row.group(1))) throw new IllegalStateException("switch " + name + ": cannot read the line " + line);
+			if (lines.put(row.group(1), row.group(2)) != null && !row.group(1).equals("reader")) {
+				throw new IllegalStateException("switch " + name + ": two lines for " + row.group(1));
+			}
+		}
+		List<Switch> all = new ArrayList<>();
+		for (Map.Entry<String, Map<String, String>> file : files.entrySet()) {
+			String side = needed(file.getKey(), file.getValue(), "side");
+			if (side.equals("server") || side.equals("both")) all.add(parse(file.getKey(), side, file.getValue()));
+			else if (!side.equals("coordinator")) throw new IllegalStateException("switch " + file.getKey() + ": side " + side);
+		}
+		if (all.isEmpty()) throw new IllegalStateException("the switch list is empty");
+		return List.copyOf(all);
+	}
+
+	private static Switch parse(String name, String side, Map<String, String> lines) {
+		String env = lines.getOrDefault("env", "MINEAGEN_" + name.replaceAll("([A-Z])", "_$1").replace('.', '_').toUpperCase(Locale.ROOT));
+		String property = lines.getOrDefault("property", "mineagen." + name);
+		if (env.equals("none")) env = null;
+		if (property.equals("none")) property = null;
+		if (env == null && property == null) throw new IllegalStateException("switch " + name + ": needs an env var or a property");
+		String value = needed(name, lines, "default");
+		if (!value.equals("on") && !value.equals("off")) throw new IllegalStateException("switch " + name + ": default must be on or off");
+		Flag parser = flag(name, lines.getOrDefault("reads", env == null ? GET_BOOLEAN : ON_WORD));
+		Flag propertyParser = env == null || property == null ? null : flag(name, lines.getOrDefault("property reads", GET_BOOLEAN));
+		return new Switch(name, env, property, side, value.equals("on"), parser, propertyParser, needed(name, lines, "status"));
+	}
+
+	private static String needed(String name, Map<String, String> lines, String key) {
+		String value = lines.get(key);
+		if (value == null) throw new IllegalStateException("switch " + name + ": no line for " + key);
+		return value;
+	}
+
+	private static Flag flag(String name, String id) {
+		Matcher twoWay = TWO_WAY.matcher(id);
+		if (twoWay.matches()) return new Flag(twoWay.group(2), twoWay.group(1).equals("on"), twoWay.group(3) != null, twoWay.group(4) != null, false);
+		Matcher listed = LIST_HAS.matcher(id);
+		if (listed.matches()) return new Flag(listed.group(1), true, false, false, true);
+		throw new IllegalStateException("switch " + name + ": the mod cannot read " + id);
+	}
 
 	private static final Map<String, Switch> BY_NAME = byName();
 

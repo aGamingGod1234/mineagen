@@ -124,7 +124,21 @@ tasks.register('verifyLocalDependencies') {
 	}
 }
 
+// One file per gameplay switch, joined into the jar for Switches.java in the order coordinator/src/switches.mjs uses.
+def joinSwitchFiles = tasks.register('joinSwitchFiles') {
+	def folder = layout.projectDirectory.dir('coordinator/src/switches')
+	def joined = layout.buildDirectory.file('generated/switches/mineagen-switches.txt')
+	inputs.dir(folder).withPathSensitivity(PathSensitivity.RELATIVE)
+	outputs.file(joined)
+	doLast {
+		def files = folder.asFile.listFiles().findAll { it.name.endsWith('.txt') }.sort { it.name[0..-5] }
+		if (files.isEmpty()) throw new GradleException("No switch files in ${folder.asFile}")
+		joined.get().asFile.setText(files.collect { "[${it.name[0..-5]}]\n${it.getText('UTF-8').trim()}\n" }.join('\n'), 'UTF-8')
+	}
+}
+
 processResources {
+	from(joinSwitchFiles)
 	def version = project.version
 	def minecraftRange = project.minecraft_dependency
 	def carpetRange = project.carpet_dependency
