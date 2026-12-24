@@ -83,6 +83,8 @@ public final class Switches {
 		new Switch("reflex.eatThrough", "MINEAGEN_EAT_THROUGH", null, "server", true, OFF_WORD, null, "default-on"),
 		new Switch("reflex.throwRoom", "MINEAGEN_THROW_ROOM", null, "server", true, OFF_WORD, null, "default-on"),
 		new Switch("dig.landingCheck", "MINEAGEN_DIG_LANDING_CHECK", null, "server", true, OFF_WORD, null, "default-on"),
+		new Switch("travel.directPillar", "MINEAGEN_TRAVEL_DIRECT_PILLAR", null, "server", true, OFF_WORD, null, "default-on"),
+		new Switch("pickup.rodStep", "MINEAGEN_ROD_STEP", null, "server", true, OFF_WORD, null, "default-on"),
 		new Switch("watch", null, "mineagen.watch", "server", false, TRUE_WORD, null, "diagnostic"),
 		new Switch("end.strikeRearm", "MINEAGEN_END_STRIKE_REARM", "mineagen.end.strikeRearm", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
 		new Switch("reflex.defaultRearm", "MINEAGEN_REFLEX_DEFAULT_REARM", "mineagen.reflex.defaultRearm", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
