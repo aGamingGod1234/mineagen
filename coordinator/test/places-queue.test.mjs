@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as pause } from 'node:timers/promises';
-import { answer, answerLines, deathsLogged, firstTries, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, requestProblem, switchesOf, trueChanges, unproven } from '../../scripts/quality/lib/places-queue.mjs';
+import { answer, answerLines, deathsLogged, dueLook, firstTries, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from '../../scripts/quality/lib/places-queue.mjs';
 import { switchesIn } from '../../scripts/quality/lib/places-side.mjs';
 
 const good = { name: 'fights-1', lane: 'fights', switch: 'body.closeIn', ref: 'a'.repeat(40), jar: '/x/a.jar', places: '/x/places.json' };
@@ -124,4 +124,22 @@ test('only the server\'s own line proves a switch the server reads', () => {
 	assert.deepEqual(unproven(asked, { coordinator, server: ['switches travel.shallowShore=on'] }, only), ['travel.shallowShore']);
 	assert.equal(unproven({}, { coordinator, server: [] }, only).length, 1);
 	assert.deepEqual(unproven(asked, { coordinator: [], server: ['switches travel.shallowShore=off retreat.finishFirst=on'] }, only), ['retreat.finishFirst']);
+});
+
+test('an early look goes by the first places of the lot, never by those that came home first', () => {
+	const places = Array.from({ length: 151 }, (_, i) => `p${i}`), upTo = n => place => Number(place.slice(1)) < n;
+	assert.equal(dueLook(places, place => place !== 'p0', 0), null);
+	assert.equal(dueLook(places, upTo(39), 0), null);
+	assert.equal(dueLook(places, upTo(45), 0), 40);
+	assert.equal(dueLook(places, upTo(45), 40), null);
+	assert.equal(dueLook(places, upTo(125), 40), 120);
+	assert.equal(dueLook(places, upTo(151), 0), null);
+	assert.equal(dueLook(places.slice(0, 40), upTo(40), 0), null);
+});
+
+test('a turn of a request changed since then says nothing about the new one', () => {
+	const sides = (base, own) => ({ sides: { base: { key: base }, with: { key: own } } });
+	assert.equal(playedFor(sides('a', 'b'), sides('a', 'b')), true);
+	assert.equal(playedFor(sides('a', 'b'), sides('a', 'c')), false);
+	assert.equal(playedFor(sides('a', 'b'), undefined), false);
 });

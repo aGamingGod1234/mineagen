@@ -54,6 +54,16 @@ export function nextTurn({ worlds, sides, plays, missing, limit = 80 }) {
 
 /** Places after which a request is looked at, to see whether it can still show a clear gain. */
 export const LOOKS = [40, 80, 120];
+/**
+ * How many places the next look goes by, or null while it is not due. It is always the first ones of the order drawn by lot, all home:
+ * those that merely came home first would be the quick ones, and a bot that dies is quick.
+ */
+export function dueLook(places, isHome, looked) {
+	const missing = places.findIndex(place => !isHome(place)), look = missing < 0 ? null : LOOKS.findLast(n => n <= missing);
+	return look && look > looked ? look : null;
+}
+/** Whether a turn was played for this very request: one changed since under the same name has other sides. */
+export const playedFor = (chunk, request) => ['base', 'with'].every(side => chunk.sides[side]?.key === request?.sides[side].key);
 /** The share of a normal curve below x (Abramowitz and Stegun 7.1.26, good to 1e-7). */
 function below(x) {
 	const t = 1 / (1 + 0.3275911 * Math.abs(x) / Math.SQRT2), tail = t * (0.254829592 + t * (-0.284496736 + t * (1.421413741 + t * (-1.453152027 + t * 1.061405429)))) * Math.exp(-x * x / 2) / 2;

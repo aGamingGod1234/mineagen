@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { boatPool, buildBundle, createMachine, destroyMachine, machineState, remote, upload, waitHydrated } from './lib/boat-pool.mjs';
 import { LIVE } from './lib/boat-warm.mjs';
-import { answer, answerLines, deathsLogged, firstTries, LOOKS, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, requestProblem, switchesOf, trueChanges, unproven } from './lib/places-queue.mjs';
+import { answer, answerLines, deathsLogged, dueLook, firstTries, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from './lib/places-queue.mjs';
 import { withHiddenDeath } from './lib/random-places.mjs';
 import { packCode, scriptsOf, switchesIn, TOOL } from './lib/places-side.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
@@ -174,11 +174,12 @@ async function finish(request) {
 }
 /** Ends a request that can no longer show a clear gain: its answer is made of the places both sides have played. */
 async function lookEarly(request) {
-	const planned = request.places.length, next = LOOKS.findLast(n => n < planned);
-	// Accepted before this rule was written down, wanted whole, or looked at for the last time.
-	if (!Number.isInteger(request.looked) || !next || request.looked >= next) return;
-	const files = place => ['base', 'with'].map(side => Array.from({ length: request.plays }, (_, i) => rowFile(request, side, place, i + 1))), home = request.places.filter(place => files(place).flat().every(existsSync)), look = LOOKS.findLast(n => n <= home.length && n < planned);
-	if (!look || look <= request.looked || home.length === planned) return;
+	// Accepted before this rule was written down, or wanted whole.
+	if (!Number.isInteger(request.looked)) return;
+	const planned = request.places.length;
+	const files = place => ['base', 'with'].map(side => Array.from({ length: request.plays }, (_, i) => rowFile(request, side, place, i + 1))), look = dueLook(request.places, place => files(place).flat().every(existsSync), request.looked);
+	if (!look) return;
+	const home = request.places.slice(0, look);
 	const all = await Promise.all(home.map(place => Promise.all(files(place).map(side => Promise.all(side.map(json)))))), rows = side => Object.fromEntries(home.flatMap((place, p) => all[p][side].map((row, i) => [`${place}#${i + 1}`, row])));
 	request.looked = look;
 	if (outOfSight(placeGains(home, request.plays, rows(0), rows(1)).filter(place => place.whole).map(place => place.gain), planned, 0.05 * request.orders * request.plays)) {
@@ -274,7 +275,7 @@ async function playTurn(id, vm, chunk) {
 	}
 }
 async function endTurn(chunk, room) {
-	const wrong = await harvest(chunk, room), request = requests.get(chunk.request);
+	const wrong = await harvest(chunk, room), asked = requests.get(chunk.request), request = playedFor(chunk, asked) ? asked : null;
 	chunks.delete(chunk.room);
 	await rename(path.join(store, 'chunks', `${chunk.room}.json`), path.join(store, 'chunks', `${chunk.room}.done`)).catch(() => {});
 	if (wrong && request) { await save(at('out', request.name, 'request.json'), request.raw); await save(at('out', request.name, 'refused.txt'), `INVALID: a server did not play with these switches: ${wrong.join('; ')}\n`); requests.delete(request.name); await tell(`${request.name} INVALID: a server did not play with ${wrong.join('; ')}`); }
