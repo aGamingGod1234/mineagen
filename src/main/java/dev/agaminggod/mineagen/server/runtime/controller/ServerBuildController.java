@@ -6,6 +6,7 @@ import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.BucketReach;
 import dev.agaminggod.mineagen.server.perception.CastLava;
+import dev.agaminggod.mineagen.server.perception.FarSight;
 import dev.agaminggod.mineagen.server.perception.PoolMemory;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
@@ -2602,8 +2603,7 @@ public final class ServerBuildController implements ServerController {
 		}
 		BlockPos head = new BlockPos(current.x(), current.y() + 2, current.z());
 		BlockState above = known(player, head);
-		// In the jump the cell over the head is the next step's: it is opened after the landing.
-		boolean opens = through != null && !player.onGround();
+		boolean opens = through != null && PillarThrough.midStep(moveStage, player.onGround());
 		if (above == null && !opens) {
 			if (lookTicks++ < 15) { apply(player, new AgentInputStates.MotorTarget(player.getYRot(), -90.0F, false, false, false), false, now); return running(); }
 			return fail(player, "BUILD_BLOCKED", "The cell over the head at " + xyz(head) + " is unseen; the pillar stopped at " + (current.y() - startY) + " blocks");
@@ -2649,7 +2649,7 @@ public final class ServerBuildController implements ServerController {
 
 	/** {@link PillarThrough}: to the middle of the block, then the block over the head out. Null when the step up may begin. */
 	private TickResult openHead(ServerPlayer player, GridPosition current, long now) {
-		if (moveStage != 0 || !player.onGround()) return null;
+		if (PillarThrough.midStep(moveStage, player.onGround())) return null;
 		through.at(current.y());
 		double dx = current.x() + 0.5D - player.getX(), dz = current.z() + 0.5D - player.getZ();
 		if (PillarThrough.offMiddle(dx, dz) && through.steps++ < PillarThrough.STEP_TICKS) {
@@ -2670,7 +2670,8 @@ public final class ServerBuildController implements ServerController {
 		boolean dug = head.equals(through.opened);
 		if (!over.getCollisionShape(player.level(), head).isEmpty()) {
 			String why = dug ? "it came down into the opening"
-					: PillarThrough.keeps(over, above, beside, TravelBuilder.mineTicks(player, over, over.getDestroySpeed(player.level(), head))[1]);
+					: PillarThrough.keeps(over, above, beside, FarSight.looksBuilt((ServerLevel) player.level(), over),
+							TravelBuilder.mineTicks(player, over, over.getDestroySpeed(player.level(), head))[1]);
 			if (why == null) {
 				through.opened = head;
 				try { return startChild(player, Child.OPEN_HEAD, environment.clear(player, head, Math.min(20_000L, Math.max(1L, deadline - now)))); }

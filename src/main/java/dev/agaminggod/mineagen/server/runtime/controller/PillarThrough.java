@@ -37,6 +37,11 @@ final class PillarThrough {
 		return Switches.get("build.pillarThrough") ? new PillarThrough() : null;
 	}
 
+	/** A jump is on its way until the body stands one higher: what is over the head by then is the next step's to open. */
+	static boolean midStep(int moveStage, boolean onGround) {
+		return moveStage != 0 || !onGround;
+	}
+
 	/** Each height has its own steps and looks. */
 	void at(int y) {
 		if (y == level) return;
@@ -50,12 +55,13 @@ final class PillarThrough {
 
 	/**
 	 * Why the block over the head stays, or null when it may go. {@code above} and {@code beside} are the cells round it as
-	 * seen, null where unseen; {@code ticks} is the time the best tool in the bag takes.
+	 * seen, null where unseen; {@code built} says somebody's building shows in it (a roof); {@code ticks} is the time the best tool in the bag takes.
 	 */
-	static String keeps(BlockState over, BlockState above, List<BlockState> beside, double ticks) {
+	static String keeps(BlockState over, BlockState above, List<BlockState> beside, boolean built, double ticks) {
 		if (!over.getFluidState().isEmpty()) return "it holds water";
 		String unmineable = TravelBuilder.unmineable(over);
 		if (unmineable != null) return unmineable;
+		if (built) return "it is part of something built";
 		if (wet(above)) return "a fluid stands on it";
 		for (BlockState side : beside) if (wet(side)) return "a fluid stands beside it";
 		if (falls(above)) return "what lies on it falls";
