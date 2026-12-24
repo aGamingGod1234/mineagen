@@ -172,7 +172,7 @@ export class TaskRequests {
 		this.#taken(work, asked);
 		if (change === 'after' && (work.request.conversationOnly !== true || result.reasonCode === 'TASK_QUEUED')) {
 			return { state: result.status === 'pending' ? 'PENDING' : 'SUCCEEDED', reasonCode: result.reasonCode, requesterId,
-				message: `${result.message} Tell the player briefly with say and go on with your current task.` };
+				message: `${result.message} Tell the player with say and go on with your current task.` };
 		}
 		if (change === 'stop') {
 			return { state: 'SUCCEEDED', reasonCode: result.reasonCode, requesterId,
