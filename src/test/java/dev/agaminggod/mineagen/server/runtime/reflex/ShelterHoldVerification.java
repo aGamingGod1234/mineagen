@@ -4,11 +4,11 @@ import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.protocol.ActionType;
 
 /** The shelter hold's timing: on under fire when weak, off once quiet, never past its cap, not again for the same fire. */
-final class ShelterHoldVerification {
+public final class ShelterHoldVerification {
 	private ShelterHoldVerification() {
 	}
 
-	static int verify() {
+	public static int verify() {
 		int checks = 0;
 		ShelterHold hold = new ShelterHold();
 		check(hold.tick(true, true, 1L), "weak under fire holds"); checks++;

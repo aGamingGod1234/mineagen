@@ -29,13 +29,13 @@ import { TaskMemoryStore } from './task-memory-store.mjs';
 import { experienceSettings } from './experience-store.mjs';
 import { createExperience } from './experience-runtime.mjs';
 import { LiveTaskViews, updateUsage } from './live-task-view.mjs';
-import { ObservedMemoryStore } from './observed-memory-store.mjs';
+import { ObservedMemoryStore, isDiskFault } from './observed-memory-store.mjs';
 import { ExplorationOccupancy } from './explore-frontier.mjs';
 import { ProviderService } from './provider-service.mjs';
 import { ProviderTurnRecorder } from './provider-turn-recorder.mjs';
 import { DangerSteerCoalescer } from './danger-steer-coalescer.mjs';
 import { owedWakeEvents, protectedNativeWake, waitedWakeEvents, withWaitedSightings } from './native-wake-events.mjs';
-import { defaultServiceTier } from './constants.mjs';
+import { DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP, defaultServiceTier } from './constants.mjs';
 import { PlanningScheduler } from './planning-scheduler.mjs';
 import { MAX_VERBOSE_MESSAGE_LENGTH, MultiplexedServerBridge, ProtocolV2Error, VERBOSE_STAGES } from './protocol-v2.mjs';
 import { adaptObservation } from './observation-adapter.mjs';
@@ -48,7 +48,7 @@ import { classifyNativeGoalError } from './native-goal-error-policy.mjs';
 import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpecContext, localGoalSpecFeedback } from './goal-spec-translator.mjs';
 import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
-import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor } from './provider-cli-health.mjs';
+import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor, programName } from './provider-cli-health.mjs';
 import { PROVIDER_IDS, TOOL_BOUNDARY_STEER_PROVIDERS } from './provider-identity.mjs';
 import { ProviderDiscovery, createAccountReaders } from './provider-discovery.mjs';
 import { registerDiscoveredPrice } from './call-cost.mjs';
@@ -112,11 +112,13 @@ const STEP_NAMED_TRIGGERS = new Set(['resource_discovery', 'structure_sighted', 
 // Longest an ordinary wake is held for the model's own running action. Long walks (navigate_to ran up to 37 s) must
 // still let the model change course, and the model's own decision p95 is about 8 s.
 const ORDINARY_WAKE_HOLD_MS = 15_000;
+const ACCOUNT_PROBLEM_REPEAT_MS = 10 * 60_000;
 const DEFAULT_CONNECTION_OPERATION_CAP = 256;
-const DEFAULT_AGENT_OPERATION_CAP = 32;
+const DEFAULT_AGENT_OPERATION_CAP = DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP;
 const MAX_PUBLIC_NARRATIVE_RAW_CHARS = 1_024;
 const DEFAULT_MAX_PENDING_AGENT_OPERATIONS = 64;
-const DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS = 16;
+// As many as the link queues for one agent, so a message the link took is never refused here.
+const DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS = DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP;
 
 export class DynamicCoordinator extends EventEmitter {
 	#registry;
@@ -151,6 +153,12 @@ export class DynamicCoordinator extends EventEmitter {
 	#conversationMemories = new Map();
 	#pendingConversationInboxes = new Map();
 	#memoryDirectory;
+	/** A saved file that could not be used was renamed to `<name>.damaged`; the bot plays on with the rest. */
+	#onDamagedSave = (damage) => this.#writeTrace('saved_file_damaged', damage);
+	#onHeldSave = (store) => (error) => {
+		this.#writeTrace(error === null ? 'held_saves_saved' : 'saves_held', { store, ...(error === null ? {} : { reason: error.code }) });
+		if (error !== null) this.#emitRuntimeError(codedRuntimeError('SAVES_HELD', `The disk refuses to save (${error.code}); the bot plays on and saves its ${store} when the disk works again`));
+	};
 	#nativeConversationRecoveries = new Map();
 	#nativeObservationSignatures = new Map();
 	#paceEmptyTurns;
@@ -237,6 +245,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#runtimeHooks;
 	#providerCliHealth;
 	#providerCliNotices = { connectionEpoch: null, agents: new Set() };
+	#accountProblemNotices = new Map();
 	#providerCliStartupLogged = false;
 	#providerDiscovery;
 	#usageLedger;
@@ -273,7 +282,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#planner = requireDependency(planner, 'planner');
 		this.#bridge = requireDependency(bridge, 'bridge');
 		this.#inspections = new InspectionClient({ send: (type, agentId, payload, options) => this.#sendForEpoch(options.connectionEpoch, type, agentId, payload) });
-		this.#playerMemory = new RuntimeMemoryContext({ notebook: new ModelNotebook({ directory: memoryDirectory }), taskMemory: new TaskMemoryStore({ directory: memoryDirectory }), sessionId: runtimeSessionId,
+		this.#playerMemory = new RuntimeMemoryContext({ notebook: new ModelNotebook({ directory: memoryDirectory, onDamaged: this.#onDamagedSave, onHeld: this.#onHeldSave('notes and actions') }), taskMemory: new TaskMemoryStore({ directory: memoryDirectory, onDamaged: this.#onDamagedSave }), sessionId: runtimeSessionId,
 			// MINEAGEN_EXPERIENCE (default off): lessons from this profile's earlier games and this game's own death review.
 			experience: createExperience(experience, { trace: (event, fields) => this.#writeTrace(event, fields) }),
 			onReceipt: async (identity, receipt) => {
@@ -284,7 +293,7 @@ export class DynamicCoordinator extends EventEmitter {
 				}
 			} });
 		// One observed memory serves the native tools and the plan's need options (remembered sightings and blocks).
-		const occupancy = new ExplorationOccupancy({ memoryStore: new ObservedMemoryStore({ directory: memoryDirectory }) });
+		const occupancy = new ExplorationOccupancy({ memoryStore: new ObservedMemoryStore({ directory: memoryDirectory, onDamaged: this.#onDamagedSave }) });
 		this.#observedMemory = occupancy;
 		this.#taskViews = new LiveTaskViews({ environment, directory: memoryDirectory ? path.join(memoryDirectory, 'plans') : null,
 			sources: (record, observation, blockPattern) => occupancy.knownSources(record.agentId, observation, blockPattern), instincts: reflexInstincts });
@@ -601,7 +610,7 @@ export class DynamicCoordinator extends EventEmitter {
 		const closeMemory = async () => {
 			await Promise.all([Promise.allSettled(receipts.map((receipt) => receipt.pending)), nativeDisposal]);
 			await this.#playerMemory.markUnknown(undefined, 'COORDINATOR_STOPPED');
-			await this.#playerMemory.flush();
+			await Promise.all([this.#playerMemory.flush(), this.#playerMemory.notebook.close?.()]);
 		};
 		// A stuck receipt write cannot hold shutdown forever. Unacknowledged
 		// terminals remain in the server journal for replay on the next session.
@@ -732,6 +741,7 @@ export class DynamicCoordinator extends EventEmitter {
 			if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
 			this.#lifecycleGenerations.delete(message.agentId);
 			this.#providerProbeDeadlines.delete(message.agentId);
+			this.#accountProblemNotices.delete(message.agentId);
 			this.#deferredProviderRecovery.delete(message.agentId);
 			this.#memorySummaries.delete(message.agentId);
 			this.#playerMemory.forget(message.agentId);
@@ -1731,7 +1741,7 @@ export class DynamicCoordinator extends EventEmitter {
 			void Promise.resolve().then(() => this.#providerCliHealth.check(provider)).then((health) => {
 				const display = PROVIDER_CLI[provider]?.display ?? provider;
 				const line = health.status === 'ok'
-					? `${display}${health.version ? ` ${health.version}` : ''} ready${health.executable ? ` (${health.executable})` : ''}`
+					? `${display}${health.version ? ` ${health.version}` : ''} ready${health.executable ? ` (${programName(health.executable)})` : ''}`
 					: `${health.status}: ${health.message ?? health.details ?? 'no details'}`;
 				try { console.error(`[provider-cli] ${provider}: ${line}`); } catch { /* console output is best effort */ }
 			}).catch(() => {});
@@ -3306,6 +3316,7 @@ export class DynamicCoordinator extends EventEmitter {
 		const reporter = (stage, message) => {
 			try {
 				if (stage === 'provider_event') { this.#traceProviderEvent(agentId, goalRevision, message); return; }
+				if (stage === 'account_problem') { this.#publishAccountProblem(agentId, message, connectionEpoch); return; }
 				// Usage statistics and account limits are per agent and per account, independent of the goal revision.
 				if (stage === 'live_allowance') {
 					const allowance = JSON.parse(message);
@@ -3345,6 +3356,25 @@ export class DynamicCoordinator extends EventEmitter {
 			} catch { /* verbose reporting is observational */ }
 		};
 		return reporter;
+	}
+
+	/**
+	 * Says why a bot stopped thinking, such as used-up credit or an expired login. Minecraft shows the reason to operators
+	 * and a plain line to everyone else. Failed turns are retried, so the same problem is repeated at most every ten minutes.
+	 */
+	#publishAccountProblem(agentId, reason, connectionEpoch) {
+		if (!this.#isConnectionEpochCurrent(connectionEpoch) || this.#registry.get(agentId) === null) return;
+		const message = sanitizeDiagnosticText(reason, { maxBytes: 400 });
+		if (message.length === 0) return;
+		// Request ids and times change from one failure to the next.
+		const problem = message.replace(/[^a-z ]+/gi, '').slice(0, 40);
+		const last = this.#accountProblemNotices.get(agentId);
+		const now = Date.now();
+		if (last?.connectionEpoch === connectionEpoch && last.problem === problem && now - last.at < ACCOUNT_PROBLEM_REPEAT_MS) return;
+		const notice = { connectionEpoch, problem, at: now };
+		this.#accountProblemNotices.set(agentId, notice);
+		void this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, { severity: 'warning', code: 'PROVIDER_ACCOUNT_PROBLEM', message })
+			.catch(() => { if (this.#accountProblemNotices.get(agentId) === notice) this.#accountProblemNotices.delete(agentId); });
 	}
 
 	/** Provider stage timestamps (turn sent, steer delivered) ride the verbose channel so providers need no trace dependency. */
@@ -3705,7 +3735,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#pendingConversationInbox(agentId) {
 		let inbox = this.#pendingConversationInboxes.get(agentId);
 		if (!inbox) {
-			inbox = new PendingConversationInbox({ directory: this.#memoryDirectory, agentId });
+			inbox = new PendingConversationInbox({ directory: this.#memoryDirectory, agentId, onDamaged: this.#onDamagedSave, onHeld: this.#onHeldSave('messages') });
 			this.#pendingConversationInboxes.set(agentId, inbox);
 		}
 		return inbox;
@@ -3727,7 +3757,12 @@ export class DynamicCoordinator extends EventEmitter {
 
 	async #nativeTurnInput(record, request, { deliverConversation = true, freshObservation = false } = {}) {
 		if (request.nativeEvent === undefined) return request.input;
-		const taskMemory = await this.#playerMemory.taskContext(record);
+		// Places it cannot read right now cost the bot those places, not the turn.
+		const taskMemory = await this.#playerMemory.taskContext(record).catch((error) => {
+			if (!isDiskFault(error)) throw error;
+			this.#emitRuntimeError(error);
+			return this.#playerMemory.peekTaskContext(record);
+		});
 		const isCurrent = () => this.#registry.get(record.agentId)?.goalRevision === record.goalRevision
 			&& this.#isConnectionEpochCurrent(request.connectionEpoch)
 			&& this.#isLifecycleGenerationCurrent(record.agentId, request.lifecycleGeneration);

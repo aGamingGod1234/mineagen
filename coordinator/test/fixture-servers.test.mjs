@@ -3,6 +3,7 @@ import test from 'node:test';
 import { mkdtemp, mkdir, writeFile, readFile, readlink, lstat, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
+import { waitUntil } from './helpers/wait-until.mjs';
 import { warmBoots, worldProperties, worldCacheKey, stageServer } from '../../scripts/quality/fixture-servers.mjs';
 
 // slot.sh hands out live slots as flock locks, and a self-sent SIGTERM ends a Windows process with code 1 before any
@@ -202,7 +203,7 @@ process.exit(0);
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 
-test('a server booted ahead holds a free live slot until its case takes it, and boots on demand when none is free', posixOnly, async () => {
+test('a server booted ahead holds a free live slot until its case takes it, and boots on demand when none is free', { ...posixOnly, timeout: 60_000 }, async () => {
 	const { spawn, spawnSync } = await import('node:child_process');
 	const root = await mkdtemp(path.join(tmpdir(), 'pool-'));
 	const pool = { dir: root, count: 2 };
@@ -211,10 +212,12 @@ test('a server booted ahead holds a free live slot until its case takes it, and 
 	// This harness's own slot, as slot.sh holds it.
 	const own = await hold(0);
 	try {
-		const { log, boot, replayPort } = fakeServers();
+		const { log, boot, bootBegun, replayPort } = fakeServers();
 		const seen = [];
 		for await (const { item, server } of warmBoots(['a', 'b'], (item) => ({ dir: path.join(root, item), options: { port: 28000 } }), { boot, replayPort, ahead: 1, minFreeMb: 0, keepWorld: true, pool })) {
-			await new Promise(done => setTimeout(done, 30));
+			// a plays until b's boot has begun; were that boot to wait for a to end, the time limit would end this test.
+			if (item === 'a') await bootBegun('b');
+			else await waitUntil(() => !busy(1), 'live slot 1 free again');
 			seen.push([item, busy(1)]);
 			await server.stop();
 		}
@@ -241,8 +244,9 @@ test('warmBoots reads the playing server tick time while the next case boots ahe
 		return s;
 	};
 	const servers = [];
-	for await (const { server } of warmBoots(['a', 'b'], (item) => ({ dir: path.join(root, item), options: { port: 28000 } }), { boot: timed, replayPort, ahead: 1, minFreeMb: 0, keepWorld: true, pool: null })) {
-		await new Promise(done => setTimeout(done, 30));
+	for await (const { item, server } of warmBoots(['a', 'b'], (item) => ({ dir: path.join(root, item), options: { port: 28000 } }), { boot: timed, replayPort, ahead: 1, minFreeMb: 0, keepWorld: true, pool: null })) {
+		if (item === 'a') await waitUntil(() => server.ticks.overlap, "a's tick time while b booted");
+		else await new Promise(done => setTimeout(done, 30));
 		servers.push(server); await server.stop();
 	}
 	assert.deepEqual(servers[0].ticks.overlap, { avgMs: 12.5, p95Ms: 31.2 });

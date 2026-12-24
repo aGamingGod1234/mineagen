@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import dev.agaminggod.mineagen.server.voice.SpeechReceiver;
 import com.google.gson.JsonParser;
 import com.google.gson.JsonObject;
 import net.fabricmc.loader.api.FabricLoader;
@@ -112,6 +113,7 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 	private boolean voiceEndpointExplicitOverride;
 	private String managedVoiceEndpoint;
 	private long voiceConfigurationRevision;
+	private SpeechReceiver speechReceiver = SpeechReceiver.UNKNOWN;
 	private boolean initialBridgeListenerObserved;
 	private String previousVoiceRequestTimeout;
 	private String derivedVoiceRequestTimeout;
@@ -584,6 +586,11 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 
 	synchronized long sharedSecretRevision() {
 		return sharedSecretRevision;
+	}
+
+	/** An address the owner set by hand can lead anywhere, whatever the coordinator's settings say. */
+	synchronized SpeechReceiver speechReceiver() {
+		return voiceEndpointExplicitOverride ? SpeechReceiver.UNKNOWN : speechReceiver;
 	}
 
 	synchronized long voiceConfigurationRevision() {
@@ -1541,6 +1548,11 @@ final class CoordinatorProcessSupervisor implements AutoCloseable {
 
 	void configureSharedVoiceEndpoint(Path configPath) {
 		configureDerivedVoiceRequestTimeout(configPath);
+		try {
+			speechReceiver = CoordinatorVoiceEndpoint.speechReceiver(configPath);
+		} catch (IOException | RuntimeException unreadable) {
+			speechReceiver = SpeechReceiver.UNKNOWN;
+		}
 		if (voiceEndpointExplicitOverride || !Files.isRegularFile(configPath)) return;
 		String configured = configuredProperty("mineagen.voiceUrl");
 		if (!Objects.equals(configured, managedVoiceEndpoint)) {
