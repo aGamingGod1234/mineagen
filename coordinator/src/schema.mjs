@@ -19,6 +19,7 @@ import {
 	MIN_MOVEMENT_TOLERANCE,
 } from './constants.mjs';
 import { boxProblem } from './clear-orders.mjs';
+import { LIGHT_MAX_RADIUS } from './light-orders.mjs';
 import { getSwitch } from './switches.mjs';
 
 const ACTION_TYPES = new Set(Object.keys(ACTION_FIELDS));
@@ -253,6 +254,11 @@ export function validateAction(value) {
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		}
+		case 'light_area':
+			requireCoordinates(action, true, 'action');
+			if (action.radius !== undefined) requireIntRange(action.radius, 'action.radius', 1, LIGHT_MAX_RADIUS);
+			requireDuration(action.timeoutMs, 'action.timeoutMs');
+			break;
 		case 'guard':
 			if ((action.targetSelector === undefined) === (action.x === undefined)) throw invalid('INVALID_FIELD', 'guard needs either targetSelector or x, y and z');
 			if (action.targetSelector !== undefined) requireText(action.targetSelector, 'action.targetSelector', MAX_IDENTIFIER_LENGTH);

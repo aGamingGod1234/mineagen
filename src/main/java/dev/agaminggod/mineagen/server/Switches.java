@@ -114,6 +114,7 @@ public final class Switches {
 		new Switch("players.followGive", "MINEAGEN_PLAYERS_FOLLOW_GIVE", "mineagen.players.followGive", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("work.clear", "MINEAGEN_WORK_CLEAR", "mineagen.work.clear", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("players.guard", "MINEAGEN_PLAYERS_GUARD", "mineagen.players.guard", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("work.light", "MINEAGEN_WORK_LIGHT", "mineagen.work.light", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.fasterHands", "MINEAGEN_BODY_FASTER_HANDS", "mineagen.body.fasterHands", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("travel.tunnelPace", "MINEAGEN_TRAVEL_TUNNEL_PACE", "mineagen.travel.tunnelPace", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("body.digPauseKept", "MINEAGEN_BODY_DIG_PAUSE_KEPT", "mineagen.body.digPauseKept", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),

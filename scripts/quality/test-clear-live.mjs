@@ -77,7 +77,7 @@ async function countOf(s, [from, to], block) {
 	return count;
 }
 
-const wider = ([from, to], side, down, up) => [[from[0] - side, from[1] - down, from[2] - side], [to[0] + side, to[1] + up, to[2] + side]];
+function wider([from, to], side, down, up) { return [[from[0] - side, from[1] - down, from[2] - side], [to[0] + side, to[1] + up, to[2] + side]]; }
 
 /** Draws a place and builds what is to be torn down there; null when the place does not suit. */
 async function lay(s, body, kind, roll) {

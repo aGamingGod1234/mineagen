@@ -23,6 +23,13 @@ export const FAILURE_CODES = Object.freeze({
 	CLEAR_TIMED_OUT: ['body', null],
 	CLEAR_TOO_BIG: ['cell', null],
 	CLEAR_TOO_FAR: ['cell', null],
+	// light_area (ServerLightController).
+	LIT: ['ok'],
+	LIT_PARTLY: ['ok'],
+	LIGHT_NO_TORCHES: ['item', null],
+	LIGHT_NOTHING_DONE: ['cell', null],
+	LIGHT_TIMED_OUT: ['body', null],
+	LIGHT_TOO_FAR: ['cell', null],
 	// guard (ServerGuardController).
 	GUARDED: ['ok'],
 	GUARD_OUTMATCHED: ['entity', null],

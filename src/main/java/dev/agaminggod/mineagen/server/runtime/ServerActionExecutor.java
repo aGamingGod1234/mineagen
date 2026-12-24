@@ -117,7 +117,7 @@ public final class ServerActionExecutor {
 			ActionType.FURNACE_TRANSACTION, ActionType.EQUIP_ITEM, ActionType.SELECT_TOOL,
 			ActionType.BLOCK_WITH_SHIELD, ActionType.USE_RANGED, ActionType.RESPAWN,
 			ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL, ActionType.FLEE_FROM
-			, ActionType.FOLLOW_ENTITY, ActionType.GIVE_ITEM, ActionType.CLEAR_BOX, ActionType.GUARD, ActionType.INTERACT_BLOCK, ActionType.INTERACT_ENTITY, ActionType.DISMOUNT,
+			, ActionType.FOLLOW_ENTITY, ActionType.GIVE_ITEM, ActionType.CLEAR_BOX, ActionType.GUARD, ActionType.LIGHT_AREA, ActionType.INTERACT_BLOCK, ActionType.INTERACT_ENTITY, ActionType.DISMOUNT,
 			ActionType.START_FALL_FLYING, ActionType.MENU_TRANSFER, ActionType.MENU_BUTTON,
 			ActionType.ANVIL_RENAME, ActionType.MENU_CLICK, ActionType.MENU_CLOSE,
 			ActionType.WAKE_UP, ActionType.SET_FLIGHT, ActionType.WRITE_SIGN, ActionType.EDIT_BOOK, ActionType.BEACON_EFFECTS
@@ -908,6 +908,8 @@ public final class ServerActionExecutor {
 			case CLEAR_BOX -> ActiveAction.controller(request, player, clearController(request, player, arguments));
 			// "Guard me", "guard this place".
 			case GUARD -> ActiveAction.controller(request, player, guardController(request, player, arguments));
+			// "Light this place up", "light the way there".
+			case LIGHT_AREA -> ActiveAction.controller(request, player, lightController(request, player, arguments));
 			case SELECT_ITEM -> ActiveAction.immediate(request, player,
 					() -> selectItem(player, string(arguments, "itemId")));
 			case USE_ITEM -> {
@@ -2295,6 +2297,26 @@ public final class ServerActionExecutor {
 		trip.addProperty("build", false);
 		trip.addProperty("timeoutMs", timeoutMs);
 		return carriesOn(request, trip, false, timeoutMs, order -> travelController(request, player, order).descend(null));
+	}
+
+	private ServerController lightController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
+		if (!dev.agaminggod.mineagen.server.Switches.get("work.light")) throw new AgentDomainException("UNSUPPORTED_ACTION", "Lighting a place is switched off");
+		var building = buildEnvironment(request);
+		boolean way = !arguments.has("radius");
+		return new dev.agaminggod.mineagen.server.runtime.controller.ServerLightController(Vec3.atBottomCenterOf(blockPosition(arguments)), way ? 1 : integer(arguments, "radius"), way,
+				integer(arguments, "timeoutMs"), GameClock.nowMs(), new dev.agaminggod.mineagen.server.runtime.controller.ServerLightController.Hands() {
+					@Override public ServerController walk(double x, double z, double tolerance, long timeoutMs) {
+						return plainWalk(request, player, x, Double.NaN, z, tolerance, timeoutMs);
+					}
+
+					@Override public Vec3 aim(ServerPlayer body, BlockPos at) {
+						return building.aim(body, at, Direction.UP, "minecraft:torch");
+					}
+
+					@Override public String place(ServerPlayer body, BlockPos at) {
+						return building.place(body, at, Direction.UP, "minecraft:torch");
+					}
+				});
 	}
 
 	private ServerController guardController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {

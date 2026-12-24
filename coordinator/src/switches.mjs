@@ -659,6 +659,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'One more do_step verb: guard stays beside a named player, or at a place, meets the mobs that come for them with the ordinary fight and goes back. It hands back when outmatched, hurt or without a sword or axe. Before, no order did it: the bot defended only itself.',
 		readers: ['guard-orders.mjs guardOffered (per process start)', 'ServerActionExecutor.java guardController (per order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On 40 night walks nobody picked, the guarded player takes at most half the damage they take with a follower that does not guard, and the guard dies no more often; then default on and drop the switch.' } }),
+	// light-orders.mjs lightOffered() at start; ServerActionExecutor.java lightController() per order.
+	entry({ name: 'work.light', env: 'MINEAGEN_WORK_LIGHT', property: 'mineagen.work.light', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'One more do_step verb: light goes over a round area, or along the way to a place, and sets torches on ground it sees that no lamp lights, so nothing spawns there. Before, no order did it: the AI placed torches one call at a time and nothing told it which ground was dark.',
+		readers: ['light-orders.mjs lightOffered (per process start)', 'ServerActionExecutor.java lightController (per order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'On 40 areas nobody picked, at most a tenth of the ground a mob can spawn on stays dark in at least 32, with no more deaths; then default on and drop the switch.' } }),
 	// HeldDigKey.java enabled(): per tick, while a pause runs.
 	entry({ name: 'body.fasterHands', env: 'MINEAGEN_BODY_FASTER_HANDS', property: 'mineagen.body.fasterHands', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',

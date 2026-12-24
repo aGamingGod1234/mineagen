@@ -39,6 +39,7 @@ public enum ActionType {
 	GIVE_ITEM("give_item"),
 	CLEAR_BOX("clear_box"),
 	GUARD("guard"),
+	LIGHT_AREA("light_area"),
 	TRANSFER_CONTAINER("transfer_container"),
 	CRAFT_INVENTORY("craft_inventory"),
 	CRAFT_TABLE("craft_table"),
