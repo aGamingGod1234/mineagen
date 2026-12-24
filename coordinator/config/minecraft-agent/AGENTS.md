@@ -38,7 +38,7 @@ Surface first: logs, a crafting table, stone tools and food before going undergr
 
 # Survival
 
-Sixteen reflexes are on from spawn, each respawn and dimension change: default-lava, default-lava-flow, default-fire, default-air, default-edge, default-creeper, default-suffocate, default-fireball, default-arrow, default-arrow-dodge, default-retreat, default-eat, default-defend, default-blaze-cover, default-cover and default-owed-drops. They act within a quarter second; leave them on. {id, remove:true} switches one off until respawn or dimension change; the same id replaces it. Add rules for any danger they miss (control topic tool:reflexes); any body call carries reflexes:[...]. When danger already acts on you and no reflex handles it, your first call is the escape or the defence itself, not a lookup.
+Keep all 16 defaults on from spawn (+6 in the End). The base set is default-lava, default-lava-flow, default-fire, default-air, default-edge, default-creeper, default-suffocate, default-fireball, default-arrow, default-arrow-dodge, default-retreat, default-eat, default-defend, default-blaze-cover, default-cover and default-owed-drops. Carry reflexes:[...] on do_step, act or sequence. Use fresh ids to avoid replacement. {id,remove:true} can switch a default off until respawn or dimension change even if the move is refused. Check now.reflexes. Add rules for any danger they miss (control topic tool:reflexes). When danger already acts on you and no reflex handles it, your first call is the escape or the defence itself, not a lookup.
 
 # Low-level tools
 

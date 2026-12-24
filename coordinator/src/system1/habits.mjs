@@ -1,3 +1,4 @@
+import { sampleRetreat, retreatInterruption } from '../retreat-recovery.mjs';
 import { observationWorldId } from '../explore-frontier.mjs';
 import { getSwitch } from '../switches.mjs';
 import { usesItem, flightKeys, pickUpThrownEye, eyePickupLine, EYE_PICKUP_MS } from '../eye-pickup.mjs';
@@ -102,6 +103,7 @@ export class Habits {
 	#descentStockTurns = new Map();
 	/** Agents that respawned and have not rested or seen day since (night-cover.mjs restsFirst). */
 	#nightRespawns = new Set();
+	#retreats = new Map();
 
 	constructor({ body, environment = process.env, portalStock = null, descentStock = null }) {
 		for (const port of BODY_PORTS) if (typeof body?.[port] !== 'function') throw new TypeError(`habits body.${port} must be a function`);
@@ -130,8 +132,26 @@ export class Habits {
 	}
 
 	/** A sample: a death or the Nether ends the kit check's tries for this life. */
-	onSample(agentId, { dead, nether }) {
+	onSample(agentId, { dead, nether, observation, goalRevision, retreatHealth }) {
+		if (dead) this.#retreats.delete(agentId);
+		else if (observation && this.#body.now) {
+			const next = sampleRetreat(this.#retreats.get(agentId), observation, goalRevision, this.#body.now(), retreatHealth);
+			if (next) this.#retreats.set(agentId, next);
+			else this.#retreats.delete(agentId);
+		}
 		if (dead || nether) this.#netherKitAttempts.delete(agentId);
+	}
+
+	/** Before a new order can make the mod yield its ongoing sprint, cover or meal. */
+	protectRetreat(request, record) {
+		const { agentId, goalRevision } = record;
+		const episode = this.#retreats.get(agentId);
+		if (!episode || episode.goalRevision !== goalRevision || !this.#body.instincts?.(agentId)) return null;
+		const latest = this.#body.latest(agentId);
+		if (latest?.goalRevision !== goalRevision) return null;
+		const result = retreatInterruption(episode, latest.observation, request.tool, this.#body.now());
+		if (result) this.#body.trace('native_retreat_recovery', { agentId, goalRevision, pressured: episode.pressured, kind: request.tool.kind });
+		return result;
 	}
 
 	/** The runtime disposed the agent's lifecycle for reason. */
@@ -139,11 +159,12 @@ export class Habits {
 		// Other disposals (a conversation wake, a failed turn) keep the flag: the body is still the fresh one.
 		if (reason === 'goal_respawn') this.#nightRespawns.add(agentId);
 		else if (reason === 'agent_removed') this.#nightRespawns.delete(agentId);
-		if (['goal_dead', 'goal_respawn', 'dead_registration_replaced'].includes(reason)) this.#netherKitAttempts.delete(agentId);
+		if (['goal_dead', 'goal_respawn', 'dead_registration_replaced', 'agent_removed'].includes(reason)) this.forget(agentId);
 	}
 
 	/** The agent's body and its spatial memory are forgotten. */
 	forget(agentId) {
+		this.#retreats.delete(agentId);
 		this.#netherKitAttempts.delete(agentId);
 	}
 

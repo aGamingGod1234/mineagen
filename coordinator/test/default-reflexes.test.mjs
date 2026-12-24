@@ -247,3 +247,35 @@ test('an unarmoured fight keeps the steady retreat and cover floors; armour or t
 	try { assert.equal(floor(retreat, 0), STANCE_SETTINGS['default-retreat'].fight); }
 	finally { if (saved === undefined) delete process.env.MINEAGEN_UNARMOURED_FLOOR; else process.env.MINEAGEN_UNARMOURED_FLOOR = saved; }
 });
+
+test('switched-off protection stays visible across wakes until replacement, respawn or a new dimension', () => {
+	const book = new ReflexBook();
+	book.observeContext('a', live());
+	const remove = id => book.apply('a', normalizeReflexEntries([{ id, remove: true }]));
+	remove('default-defend');
+	remove('default-air');
+	remove('authored');
+	for (let i = 0; i < 3; i++) {
+		book.observeContext('a', live());
+		const report = book.takeReport('a');
+		assert.match(report, /^switched off: default-air, default-defend; armed /);
+		assert.doesNotMatch(report, /authored/);
+	}
+	book.apply('a', normalizeReflexEntries([{ ...FIRE, id: 'default-defend' }]));
+	assert.match(book.takeReport('a'), /^switched off: default-air; armed /);
+	remove('default-defend');
+	book.observeContext('a', dead());
+	book.observeContext('a', live());
+	assert.doesNotMatch(book.takeReport('a'), /switched off/);
+	remove('default-retreat');
+	assert.match(book.takeReport('a'), /switched off: default-retreat/);
+	book.observeContext('a', live(NETHER));
+	assert.doesNotMatch(book.takeReport('a'), /switched off/);
+});
+
+test('the last default switched off remains visible even when no rules are left', () => {
+	const book = new ReflexBook({ defaults: DEFAULT_REFLEXES.filter(rule => rule.id === 'default-defend') });
+	book.observeContext('a', live());
+	book.apply('a', normalizeReflexEntries([{ id: 'default-defend', remove: true }]));
+	assert.equal(book.takeReport('a'), 'switched off: default-defend; none armed');
+});

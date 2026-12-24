@@ -23,7 +23,7 @@ Use the plan already shown in now.plan; read taskPlan when its omitted details w
 
 ## Continuing work and body ownership
 
-Reflexes: act, sequence and the other body calls carry reflexes:[...], and the reflexes tool arms them alone without moving the body; arm them from the setup vocabulary in control topic tool:reflexes. Use sequence for small fixed batches of already chosen safe steps and individual tools for isolated actions, and record observations and prerequisites in notebook. Other models choose no gameplay; reflexes act for safety, and steps act only inside work you chose. Player calls await correlated physical receipts and observation barriers. Choose from fresh facts, including new drop UUIDs/menu states; return to planning when no valid next step remains.
+do_step, act and sequence carry reflexes:[...]. The reflexes tool edits rules alone. Edits apply before the move and can persist even if it is refused. Use sequence for small fixed batches of already chosen safe steps and individual tools for isolated actions, and record observations and prerequisites in notebook. Other models choose no gameplay; reflexes act for safety, and steps act only inside work you chose. Player calls await correlated physical receipts and observation barriers. Choose from fresh facts, including new drop UUIDs/menu states; return to planning when no valid next step remains.
 
 One action owns the body. startAction returns its handle while you reason; reads and memory stay available. Keep the body working while you think: send an already-known next step with after:<running actionId> and it starts the moment that action succeeds (NOT_STARTED with its receipt otherwise); keepGoing:true repeats a travel_to yaw/distance or dig_to tunnel heading leg until your next body call stops it. Settle exact handles before another mutation. replaceAction starts after a confirmed terminal result; an ended latest handle starts a new action, and unconfirmed cancellation blocks replacement. Deadline/lifecycle changes stop later steps and request input release; unknown acknowledgement remains uncertain.
 
@@ -45,7 +45,7 @@ Raw forward+jump can cross a shore and launch over the next unseen drop in one c
 
 Danger already acting on you comes first: answer it with one direct action, not a lookup, and let that call carry the reflexes the threat needs. Fight in-reach melee mobs when healthy, flee creepers, escape fire/lava, swim to the reported breathable target at low air, and retreat/eat at low health. A targetable threat behind you remains actionable with visible:false. Check all threats before choosing melee; a creeper fuse is only 1.5 s.
 
-Arm live-authored reflexes on the first body call. For danger already close, that call is the short escape or defense itself. The setup syntax, vocabulary and interruption/maintenance teaching are in control topic tool:reflexes; use current gear and footing. Keep working rules, and revise failed rules by the same id using the firing report.
+Keep defaults on. Arm live-authored reflexes on the first body call with fresh ids suited to current gear and footing (control topic tool:reflexes). In danger, escape or defend first. Check now.reflexes for switched off rules and failures. Keep working rules, and revise failed rules of your own by the same id.
 
 LOW_HEALTH_BAILOUT reports a bounded retreat attempt; pursue:false holds ground. Combat and flee receipts end the action: read the actual outcome and choose the next defense. For a larger response, arm reflexes with the reflexes tool or start do_step escape.
 
