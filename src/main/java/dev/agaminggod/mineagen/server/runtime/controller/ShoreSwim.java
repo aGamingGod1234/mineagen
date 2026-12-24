@@ -24,7 +24,7 @@ import net.minecraft.world.level.block.state.BlockState;
  */
 final class ShoreSwim implements ServerController {
 	/** How far it looks for land, and how near it brings the body: well inside what the way out of the water searches. */
-	static final int REACH = 64, NEAR = 6;
+	static final int REACH = 64, STOPS_OFF = 6;
 	/** Land this close was there for the way out already. */
 	static final int LEAST = 8;
 	/** Land that let no body out is not swum to again, nor the land right beside it. */
@@ -135,7 +135,7 @@ final class ShoreSwim implements ServerController {
 
 	private TickResult swim(ServerPlayer player) {
 		double dx = land.getX() + 0.5D - player.getX(), dz = land.getZ() + 0.5D - player.getZ(), away = Math.hypot(dx, dz);
-		if (column == null ? away <= NEAR : player.blockPosition().getX() == column.getX() && player.blockPosition().getZ() == column.getZ()) {
+		if (column == null ? away <= STOPS_OFF : player.blockPosition().getX() == column.getX() && player.blockPosition().getZ() == column.getZ()) {
 			refused.add(land);
 			return TickResult.succeeded("SHORE_NEAR", "swam to " + text(land));
 		}
