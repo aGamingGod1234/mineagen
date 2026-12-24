@@ -1,5 +1,6 @@
 import { completeInventory } from './order-evidence.mjs';
 import { crossingEnabled, portalReadiness } from './portal-readiness.mjs';
+import { bagReadyStep } from './portal-bag.mjs';
 import { approachAdvice, fortressDanger } from './fortress-focus.mjs';
 import { blazeCages } from './spawner-evidence.mjs';
 import { EYE_PLAN } from './eye-plan.mjs';
@@ -697,6 +698,8 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		const held = facts.floorOn && portalFoodHeld(facts, back) ? `food ${facts.foodPoints}/${portalFloor(facts, back)} points held` : netherKit ? ENTRY_KIT : ENTRY_FOOD;
 		return portalStock(back) ?? line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${held}`);
 	}
+	const bagStep = bagReadyStep(facts, o, environment);
+	if (bagStep !== null) return line(...bagStep);
 	const stage = (instincts === true ? INSTINCT_ROUTE : ROUTE).find(row => !done(row));
 	if (stage !== undefined) {
 		// Checked before lighting too: the sheep or wool in view now may be gone once the portal is lit.

@@ -201,6 +201,11 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'portal.readyCrossing', env: 'MINEAGEN_READY_CROSSING', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'At a nearby lit portal keep a healthy, protected player on the route when food or outer armour is short. Require extra food with partial armour.',
 		readers: ['coordinator/src/skill-fits.mjs routeLine and portalNextStage (per call)', 'coordinator/src/system1/habits.mjs #prepareNetherKit (per walk)', 'coordinator/src/minecraft-agent-workspace.mjs agentInstructions (per workspace)'] }),
+	// coordinator/src/portal-bag.mjs bagReadyOn(environment): per call (routeLine, build orders) and per workspace.
+	entry({ name: 'portal.bagReady', env: 'MINEAGEN_PORTAL_BAG_READY', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'Once the bag can build a portal (flint and steel, two buckets, a pickaxe) the next step is the portal: food, wood, iron and armour only as quick steps where the body stands, and build nether_portal finds its own lava. In 29 recorded games the bag was ready a median 12 minutes after flint and steel, and the next step named the portal in 42 of the about 630 minutes it stayed ready.',
+		readers: ['coordinator/src/portal-bag.mjs bagReadyStep, portalErrand (per call)', 'coordinator/src/portal-bag.mjs bagReadyInstructions (per workspace)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'One AI decision at each of the 62 recorded ready-bag moments, then staged plays from saved moments, both ways: default on when the portal is lit within 30 minutes clearly more often and no more bots die within 15 minutes of entering the Nether; else delete.' } }),
 	// coordinator/src/skill-fits.mjs doorOn(environment): per call (routeLine, the PORTAL_LIT hint).
 	// coordinator/src/system1/habits.mjs #netherKitGate, #portalStockGate: per call.
 	// coordinator/src/minecraft-agent-workspace.mjs and goal-spec-translator.mjs: per workspace and per goal.

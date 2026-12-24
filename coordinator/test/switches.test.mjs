@@ -212,6 +212,7 @@ const READS = [
 	['kit.ironTripArmour', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.ironTripArmour', environment)"],
 	['kit.tripOverrule', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.tripOverrule', environment)"],
 	['portal.readyCrossing', 'coordinator/src/portal-readiness.mjs', "getSwitch('portal.readyCrossing', environment)"],
+	['portal.bagReady', 'coordinator/src/portal-bag.mjs', "getSwitch('portal.bagReady', environment)"],
 	['portal.door', 'coordinator/src/skill-fits.mjs', "getSwitch('portal.door', environment)"],
 	['prep.rulesOff', 'coordinator/src/minecraft-agent-workspace.mjs', "getSwitch('prep.rulesOff', environment)"],
 	['reflex.unarmouredFloor', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.unarmouredFloor')"],

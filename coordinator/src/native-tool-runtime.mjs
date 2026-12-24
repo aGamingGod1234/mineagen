@@ -40,6 +40,7 @@ import { runInventoryRepair } from './inventory-repair.mjs';
 import { portalNextStage } from './skill-fits.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { ReflexBook, STANCE_SETTINGS } from './reflexes.mjs';
+import { portalErrand, runErrand } from './portal-bag.mjs';
 import { hostileIsDanger, searchFor } from './find-search.mjs';
 import { groundOfView, mergeSurveys, sweepKey, sweepSightings, sweepView, wrapDegrees } from './camera-sweep.mjs';
 export { groundOfView, mergeSurveys } from './camera-sweep.mjs';
@@ -1097,6 +1098,8 @@ export class NativeToolRuntime {
 		if (request.tool.keepGoing === true) return this.#executeKeepGoing(request, record, lifecycleGeneration);
 		if (this.#sequenceFinishReservations.has(record.agentId)) throw codedError('NATIVE_ACTION_IN_PROGRESS', 'A finishing native sequence owns the player until its fresh sample and goal verification settle');
 		if (this.#sweeps.has(record.agentId)) throw codedError('NATIVE_ACTION_IN_PROGRESS', 'A camera sweep owns this player until sampling completes');
+		const errand = this.#portalErrand(request.tool, record);
+		if (errand !== null) request = { ...request, tool: errand };
 		if (request.tool.kind === 'start_action') return this.#executeAction(request, record, { ...request.tool, kind: 'action' }, null, false);
 		if (request.tool.kind === 'finish') return this.#finish(request, record, lifecycleGeneration);
 		if (request.tool.kind === 'explore_frontier') return this.#exploreFrontier(request, record);
@@ -1159,7 +1162,8 @@ export class NativeToolRuntime {
 	 * started after its predecessor, leaves the running step's intent alone. gather, craft and smelt end inside this call.
 	 */
 	async #executeStep(request, record, lifecycleGeneration) {
-		const { step, reflexes: entries, ...tool } = request.tool;
+		const { step, reflexes: entries, ...asked } = request.tool;
+		const tool = this.#portalErrand(asked, record) ?? asked;
 		const originalMine = step.mineOnArrival ? mineTarget(tool.arguments, this.#observations.get(record.agentId)?.observation ?? {}) : undefined;
 		const reflexes = entries === undefined ? null : await this.#setReflexes(record, entries);
 		const background = tool.kind === 'start_action';
@@ -2500,6 +2504,12 @@ export class NativeToolRuntime {
 		}
 	}
 
+	/** portal.bagReady: build nether_portal with no lava at hand searches for it first, as one job (portal-bag.mjs). */
+	#portalErrand(tool, record) {
+		const o = this.#observations.get(record.agentId)?.observation;
+		return portalErrand(tool, o, o && this.#occupancy?.knownSources?.(record.agentId, o, /^minecraft:lava$/));
+	}
+
 	/**
 	 * find: search for a block, biome, mob or structure as a player does and stop the moment it is seen (find-search.mjs
 	 * decides how). Every move is an ordinary body action (lookAround, travel_to, dig_to, fight_target) from a fresh
@@ -2509,7 +2519,11 @@ export class NativeToolRuntime {
 	async #executeFind(request, record, tool, executionEpoch, blockingRun) {
 		const { timeoutMs, within, ...target } = tool.arguments;
 		blockingRun.searching = true;
-		try { return await searchFor(target, this.#searchBody(request, record, executionEpoch, blockingRun, 'find'), { timeoutMs, within }); }
+		const body = this.#searchBody(request, record, executionEpoch, blockingRun, 'find');
+		try {
+			return await runErrand(tool, { find: () => searchFor(target, body, { timeoutMs, within }),
+				build: args => { blockingRun.searching = false; return body.act('build', args); }, extendLease: ms => request.extendLease?.(ms) });
+		}
 		finally { blockingRun.searching = false; }
 	}
 
