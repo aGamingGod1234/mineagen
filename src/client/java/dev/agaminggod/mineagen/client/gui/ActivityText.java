@@ -18,7 +18,6 @@ final class ActivityText {
 
 	private static final Pattern STRING_FIELD = Pattern.compile("\"(\\w+)\"\\s*:\\s*\"([^\"]*)\"");
 	private static final Pattern NUMBER_FIELD = Pattern.compile("\"(\\w+)\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)");
-	private static final Pattern ACTION_TYPE = Pattern.compile("\"actionType\"\\s*:\\s*\"([^\"]*)\"");
 	private static final Pattern FIRST_IN_ARRAY = Pattern.compile("\"(blockIds|ids|items|itemIds)\"\\s*:\\s*\\[\\s*\"([^\"]+)\"");
 	private static final int MAX = 160;
 
@@ -68,7 +67,7 @@ final class ActivityText {
 		String args = space < 0 ? "" : text.substring(space + 1);
 		String phrase = switch (key(name)) {
 			// These wrap a job: the verb or the first action type says which.
-			case "dostep", "step" -> wrapped(firstOf(args, "verb"), jobArguments(args), "Working on the plan");
+			case "dostep", "step" -> wrapped(firstOf(args, "verb"), target(args), "Working on the plan");
 			case "act", "startaction", "replaceaction", "sequence" -> firstAction(args);
 			case "observe", "inspect", "lookaround", "survey", "scan", "look" -> "Looking around";
 			case "wait", "sleep", "idle" -> "Waiting";
@@ -88,23 +87,41 @@ final class ActivityText {
 
 	/** A sequence reads as its first action, so a later action's item never lands in the first one's line. */
 	private static String firstAction(String args) {
-		args = jobArguments(args);
-		Matcher types = ACTION_TYPE.matcher(args);
-		String type = firstOf(args, "actionType", "type", "action");
-		if (types.find()) {
-			type = types.group(1);
-			int start = types.start();
-			if (types.find()) args = args.substring(start, types.start());
-		}
-		return wrapped(type, args, "Acting");
+		String action = withoutReflexes(args);
+		int actions = action.indexOf("\"actions\":[");
+		int first = actions < 0 ? -1 : action.indexOf('{', actions);
+		if (first >= 0) action = action.substring(first, closing(action, first));
+		return wrapped(firstOf(action, "actionType", "type", "action"), action, "Acting");
 	}
 
-	/** A do_step's target, without the reflex rules a call can carry: those name items for another moment. */
-	private static String jobArguments(String args) {
-		int target = args.indexOf("\"target\":{");
-		String job = target < 0 ? args : args.substring(target);
-		int reflexes = job.indexOf("\"reflexes\":[");
-		return reflexes < 0 ? job : job.substring(0, reflexes);
+	private static String target(String args) {
+		String job = withoutReflexes(args);
+		int target = job.indexOf("\"target\":{");
+		if (target < 0) return job;
+		int open = job.indexOf('{', target);
+		return job.substring(open, closing(job, open));
+	}
+
+	/** The reflex rules a call can carry name items for another moment. */
+	private static String withoutReflexes(String args) {
+		int reflexes = args.indexOf("\"reflexes\":[");
+		return reflexes < 0 ? args : args.substring(0, reflexes) + args.substring(closing(args, args.indexOf('[', reflexes)));
+	}
+
+	/** Just past the bracket that closes the one at {@code open}, or the end of text that was cut short. */
+	private static int closing(String text, int open) {
+		int depth = 0;
+		boolean quoted = false;
+		for (int index = open; index < text.length(); index++) {
+			char at = text.charAt(index);
+			if (quoted) {
+				if (at == '\\') index++;
+				else if (at == '"') quoted = false;
+			} else if (at == '"') quoted = true;
+			else if (at == '{' || at == '[') depth++;
+			else if ((at == '}' || at == ']') && --depth == 0) return index + 1;
+		}
+		return text.length();
 	}
 
 	private static String wrapped(String type, String args, String fallback) {
