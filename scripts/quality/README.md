@@ -148,7 +148,7 @@ The harness runs fixed-seed Minecraft scenarios against a real headless Fabric s
 
 Run from the repository root with:
 
-- Node 22 or newer
+- Node 22 or newer, with the packages in `coordinator/node_modules` (`node scripts/doctor.mjs --fix` or `npm ci` in `coordinator/`; the Gradle build does not install them)
 - Java 25
 - a built mod JAR (`./gradlew build`; `.\gradlew.bat build` on Windows)
 - a prepared Fabric server template: `node scripts/prepare-server-template.mjs --accept-minecraft-eula` on any OS (`scripts/prepare-headless-server-template.ps1` on Windows), then `export ARENA_HEADLESS_SERVER_TEMPLATE=<the folder it prints>`. `node scripts/doctor.mjs` checks all of these.
