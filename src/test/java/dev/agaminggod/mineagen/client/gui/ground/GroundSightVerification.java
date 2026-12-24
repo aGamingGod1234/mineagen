@@ -30,6 +30,8 @@ public final class GroundSightVerification {
 		sunkenFeet();
 		roofsAndFloors();
 		lowGround();
+		farGround();
+		holes();
 		shading();
 		sidesBetween();
 		standIns();
@@ -195,6 +197,99 @@ public final class GroundSightVerification {
 		check(!shown(deep, 0, -10, 0).is(Blocks.DIAMOND_ORE), "and so does the ore in its floor");
 	}
 
+	/** The land past the copied box is drawn from its surface alone, whatever lies behind it. */
+	private static void farGround() {
+		Map<BlockPos, BlockState> land = new HashMap<>();
+		BlockState ore = Blocks.DIAMOND_ORE.defaultBlockState(), chest = Blocks.CHEST.defaultBlockState(), sand = Blocks.SUSPICIOUS_SAND.defaultBlockState();
+		// A plain 30 below with a cliff whose face hides a cave mouth, an ore, a chest and buried treasure.
+		java.util.function.ToIntFunction<BlockPos> height = at -> Math.floorMod(at.getX() + at.getZ(), 12) < 6 ? -30 : -36;
+		GroundFar.Land plain = far(height, land);
+		for (GroundCamera camera : GroundCamera.values()) {
+			land.clear();
+			GroundFar whole = GroundFar.of(null, BlockPos.ZERO, camera, plain);
+			check(whole != null && !whole.blocks.isEmpty(), "land far below shows, from " + camera);
+			int faces = 0;
+			for (long at : whole.blocks.keySet()) {
+				BlockPos pos = BlockPos.of(at);
+				int row = pos.getX() * (camera.ax + camera.bx) + pos.getZ() * (camera.az + camera.bz);
+				check(!GroundBuilder.inBox(row, pos.getY()), "the copied box keeps its own rules at " + pos);
+				if (pos.getY() < height.applyAsInt(pos)) {
+					faces++;
+					land.put(pos, switch (faces % 4) {
+						case 0 -> ore;
+						case 1 -> chest;
+						case 2 -> sand;
+						default -> Blocks.AIR.defaultBlockState();
+					});
+				}
+			}
+			check(faces > 20, "the far cliffs have faces, from " + camera);
+			GroundFar hiding = GroundFar.of(null, BlockPos.ZERO, camera, plain);
+			check(hiding.blocks.equals(whole.blocks), "a cave mouth, an ore, a chest and buried treasure in a far cliff are drawn as rock, from " + camera);
+			for (long at : hiding.blocks.keySet()) for (Direction side : Direction.values()) {
+				BlockPos pos = BlockPos.of(at).relative(side);
+				check(hiding.getBlockState(pos) == whole.getBlockState(pos), "and the shading of the land gives none of it away at " + pos);
+			}
+			// Behind the faces nothing is even asked for.
+			land.clear();
+			for (BlockPos at : BlockPos.betweenClosed(-60, -44, -60, 60, -37, 60)) land.put(at.immutable(), Blocks.LAVA.defaultBlockState());
+			check(GroundFar.of(null, BlockPos.ZERO, camera, plain).key == whole.key, "a lava cave under the plain changes nothing, from " + camera);
+		}
+		land.clear();
+		check(GroundFar.of(null, BlockPos.ZERO, GroundCamera.values()[0], far(at -> -1, land)) == null, "flat land needs nothing past the box");
+	}
+
+	private static GroundFar.Land far(java.util.function.ToIntFunction<BlockPos> height, Map<BlockPos, BlockState> land) {
+		return new GroundFar.Land() {
+			@Override
+			public int ground(int dx, int dz) {
+				return height.applyAsInt(new BlockPos(dx, 0, dz));
+			}
+
+			@Override
+			public int top(int dx, int dz) {
+				return ground(dx, dz);
+			}
+
+			@Override
+			public BlockState state(int dx, int dy, int dz) {
+				return dy > ground(dx, dz) ? Blocks.AIR.defaultBlockState() : land.getOrDefault(new BlockPos(dx, dy, dz), Blocks.STONE.defaultBlockState());
+			}
+		};
+	}
+
+	/** A mouth the bot has not looked into is one flat dark, whatever is inside; a hollow that opens onto nothing known is rock. */
+	private static void holes() {
+		Map<BlockPos, BlockState> dug = new HashMap<>();
+		dig(dug, -3, 0, -3, 3, 3, 3);
+		// A passage that turns out of sight, and a sealed one beside it.
+		dig(dug, 4, 0, 3, 12, 1, 3);
+		dig(dug, 12, 0, -8, 12, 1, 3);
+		dig(dug, -12, 0, 0, -6, 1, 0);
+		Vec3 corner = new Vec3(-2.5, 1.62, -2.5);
+		GroundBuilder bare = seen(dug, corner), full;
+		int mouths = 0;
+		for (BlockPos at : BlockPos.betweenClosed(-14, -2, -10, 14, 4, 6)) {
+			boolean hole = bare.hole(at.getX(), at.getY(), at.getZ());
+			if (hole) mouths++;
+			check(!hole || at.getX() > 3, "only the passage from the room is a dark hole, not " + at);
+		}
+		check(mouths > 0, "the passage out of sight is a dark hole");
+		dug.put(new BlockPos(12, 0, -8), Blocks.CHEST.defaultBlockState());
+		dug.put(new BlockPos(12, 0, -7), Blocks.LAVA.defaultBlockState());
+		dug.put(new BlockPos(13, 1, -6), Blocks.DIAMOND_ORE.defaultBlockState());
+		full = seen(dug, corner);
+		for (BlockPos at : BlockPos.betweenClosed(-14, -2, -10, 14, 4, 6)) {
+			check(bare.hole(at.getX(), at.getY(), at.getZ()) == full.hole(at.getX(), at.getY(), at.getZ()), "what lies in the passage does not change its mouth at " + at);
+		}
+	}
+
+	private static GroundBuilder seen(Map<BlockPos, BlockState> dug, Vec3 eye) {
+		GroundBuilder builder = new GroundBuilder();
+		builder.findWhatIsSeen(new GroundCells(at -> dug.getOrDefault(at, Blocks.STONE.defaultBlockState()), 0), null, eye);
+		return builder;
+	}
+
 	/** The game's shading and water code asks about hidden blocks too; what it is told must not depend on a hidden hollow. */
 	private static void shading() {
 		Map<BlockPos, BlockState> dug = cave(), whole = cave();
@@ -214,7 +309,7 @@ public final class GroundSightVerification {
 		GroundCells cells = new GroundCells(at -> dug.getOrDefault(at, Blocks.STONE.defaultBlockState()), 4);
 		GroundBuilder builder = new GroundBuilder();
 		builder.findWhatIsSeen(cells, null, EYE);
-		return new GroundView(builder, cells);
+		return GroundView.of(builder, cells);
 	}
 
 	/** Which sides between two blocks of one kind are left out of the picture. */

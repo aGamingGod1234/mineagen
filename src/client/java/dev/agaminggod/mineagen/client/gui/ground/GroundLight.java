@@ -23,14 +23,17 @@ public final class GroundLight {
 	final Vector3f haze;
 	final float hazeStart;
 	final float hazeEnd;
+	/** Where the land the client has ends, in blocks; the game hides that end in haze too. */
+	private final float land;
 	/** Two moments with the same number look the same. */
 	final int look;
 
-	private GroundLight(Vector3f lampColour, Vector3f skyLight, Vector3f ambient, float skyFactor, float gamma, Vector3f sky, Vector3f haze, float hazeStart, float hazeEnd) {
+	private GroundLight(Vector3f lampColour, Vector3f skyLight, Vector3f ambient, float skyFactor, float gamma, Vector3f sky, Vector3f haze, float hazeStart, float hazeEnd, float land) {
 		this.sky = sky;
 		this.haze = haze;
 		this.hazeStart = hazeStart;
 		this.hazeEnd = hazeEnd;
+		this.land = land;
 		for (int up = 0, at = 0; up < LEVELS; up++) for (int lamp = 0; lamp < LEVELS; lamp++, at += 3) {
 			float sun = brightness(up / 15F) * skyFactor, glow = brightness(lamp / 15F) * LAMPS;
 			float white = .9F * (2 * lamp / 15F - 1) * (2 * lamp / 15F - 1);
@@ -61,12 +64,13 @@ public final class GroundLight {
 		return new GroundLight(EnvironmentColours.read(here, EnvironmentAttributes.BLOCK_LIGHT_TINT, eyes), EnvironmentColours.read(here, EnvironmentAttributes.SKY_LIGHT_COLOR, eyes),
 				EnvironmentColours.read(here, EnvironmentAttributes.AMBIENT_LIGHT_COLOR, eyes), here.getValue(EnvironmentAttributes.SKY_LIGHT_FACTOR, eyes),
 				Minecraft.getInstance().options.gamma().get().floatValue(), sky, haze,
-				here.getValue(EnvironmentAttributes.FOG_START_DISTANCE, eyes), here.getValue(EnvironmentAttributes.FOG_END_DISTANCE, eyes));
+				here.getValue(EnvironmentAttributes.FOG_START_DISTANCE, eyes), here.getValue(EnvironmentAttributes.FOG_END_DISTANCE, eyes),
+				Minecraft.getInstance().options.getEffectiveRenderDistance() * 16F);
 	}
 
 	/** Plain white light everywhere, for checks without a world. */
 	static GroundLight plain(float skyFactor) {
-		return new GroundLight(new Vector3f(1, .85F, .6F), new Vector3f(1), new Vector3f(.04F), skyFactor, .5F, new Vector3f(.47F, .65F, 1), new Vector3f(.75F, .85F, 1), 0, 1024);
+		return new GroundLight(new Vector3f(1, .85F, .6F), new Vector3f(1), new Vector3f(.04F), skyFactor, .5F, new Vector3f(.47F, .65F, 1), new Vector3f(.75F, .85F, 1), 0, 1024, 128);
 	}
 
 	private static float brightness(float level) {
@@ -109,6 +113,7 @@ public final class GroundLight {
 
 	/** How much of what lies this many blocks away is lost in the haze, 0 to 1. */
 	float haze(float away) {
-		return hazeEnd <= hazeStart ? 0F : clamp((away - hazeStart) / (hazeEnd - hazeStart));
+		float air = hazeEnd <= hazeStart ? 0F : clamp((away - hazeStart) / (hazeEnd - hazeStart)), edge = Math.clamp(land / 10F, 4F, 64F);
+		return Math.max(air, clamp((away - land + edge) / edge));
 	}
 }

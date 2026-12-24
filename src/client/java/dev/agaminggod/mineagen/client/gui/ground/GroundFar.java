@@ -1,0 +1,182 @@
+package dev.agaminggod.mineagen.client.gui.ground;
+
+import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import java.util.Arrays;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
+import net.minecraft.world.level.LightLayer;
+import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.chunk.LevelChunk;
+import net.minecraft.world.level.chunk.status.ChunkStatus;
+import net.minecraft.world.level.levelgen.Heightmap;
+
+/**
+ * The land far below a bot in a high place, past the copied box: the surface under the open sky and nothing else. A
+ * hollow behind a cliff's face, an ore in it and a chest under a ledge are all plain rock here.
+ */
+final class GroundFar extends GroundView {
+	/** The rows of the picture this can fill: nearer ones lie in the box, further ones past what a bot could stand above. */
+	private static final int LAST_ROW = -14;
+	private static final int FIRST_ROW = -170;
+	private static final int HALF_WIDTH = 23;
+	private static final int WIDE = 2 * HALF_WIDTH + 1;
+	private static final int NONE = Integer.MIN_VALUE;
+	/** The tallest piece of one cliff's face, and of the plants on top, that is drawn. */
+	private static final int FACE = 48;
+	private static final int PLANTS = 24;
+	/** How deep the water goes that still shows its floor. */
+	private static final int WATER = 32;
+
+	/** The land's surface, seen from the middle of the box: the highest block without leaves, the highest of all, and the blocks. */
+	interface Land {
+		/** {@link Integer#MIN_VALUE} where the client has no land. */
+		int ground(int dx, int dz);
+
+		int top(int dx, int dz);
+
+		BlockState state(int dx, int dy, int dz);
+	}
+
+	final GroundCamera camera;
+	/** Two far grounds with the same number look alike. */
+	final long key;
+	/** What is drawn, from the far end to the near one, by place in the box's own coordinates. */
+	final Long2ObjectLinkedOpenHashMap<BlockState> blocks = new Long2ObjectLinkedOpenHashMap<>();
+	private final int[] ground = new int[WIDE * (LAST_ROW - FIRST_ROW + 1)];
+	private final ClientLevel level;
+	private final BlockPos centre;
+
+	private GroundFar(ClientLevel level, BlockPos centre, GroundCamera camera, Land land) {
+		super(level);
+		this.level = level;
+		this.centre = centre;
+		this.camera = camera;
+		Arrays.fill(ground, NONE);
+		for (int row = FIRST_ROW; row <= LAST_ROW; row++) for (int side = first(row); side <= HALF_WIDTH; side += 2) {
+			int a = (row + side) / 2, b = (row - side) / 2;
+			ground[column(row, side)] = land.ground(camera.x(a, b), camera.z(a, b));
+		}
+		long mixed = 7;
+		for (int row = FIRST_ROW; row <= LAST_ROW; row++) for (int side = first(row); side <= HALF_WIDTH; side += 2) {
+			int at = ground[column(row, side)];
+			if (at == NONE) continue;
+			int a = (row + side) / 2, b = (row - side) / 2, x = camera.x(a, b), z = camera.z(a, b);
+			int low = Math.max(at - FACE, Math.min(at, Math.min(groundOr(a + 1, b, at), groundOr(a, b + 1, at)) + 1));
+			if (!GroundBuilder.onScreen(row, low - WATER, at + PLANTS)) continue;
+			for (int y = low; y <= at; y++) mixed = mixed * 31 + add(a, b, y, below(land.state(x, y, z)));
+			for (int y = low - 1; y > low - WATER && !land.state(x, y + 1, z).getFluidState().isEmpty(); y--) mixed = mixed * 31 + add(a, b, y, below(land.state(x, y, z)));
+			for (int y = at + 1, top = Math.min(land.top(x, z), at + PLANTS); y <= top; y++) {
+				BlockState state = land.state(x, y, z);
+				if (!state.isAir() && !(state.getBlock() instanceof EntityBlock)) mixed = mixed * 31 + add(a, b, y, state);
+			}
+		}
+		key = blocks.isEmpty() ? 0 : mixed | 1;
+	}
+
+	/** Null when the box holds all the ground the window shows, as it does nearly everywhere. */
+	static GroundFar of(ClientLevel level, BlockPos centre, GroundCamera camera, Land land) {
+		for (int row = FIRST_ROW; row <= LAST_ROW; row += 3) for (int side = first(row) + 1; side < HALF_WIDTH; side += 6) {
+			int even = side + (row + side & 1), a = (row + even) / 2, b = (row - even) / 2, at = land.ground(camera.x(a, b), camera.z(a, b));
+			if (at == NONE) continue;
+			// Past the box, or in it but a sea that goes deeper than it.
+			int low = GroundBuilder.inBox(row, at) ? GroundBuilder.BOTTOM - 1 : at;
+			boolean deep = low < at && !land.state(camera.x(a, b), low, camera.z(a, b)).getFluidState().isEmpty();
+			if ((low == at || deep) && GroundBuilder.onScreen(row, low, low)) {
+				GroundFar far = new GroundFar(level, centre, camera, land);
+				return far.key == 0 ? null : far;
+			}
+		}
+		return null;
+	}
+
+	/** Client thread: the land round the bot as the client knows it. */
+	static Land land(ClientLevel level, BlockPos centre) {
+		return new Land() {
+			private LevelChunk last;
+
+			private LevelChunk chunk(int x, int z) {
+				if (last == null || last.getPos().x() != x >> 4 || last.getPos().z() != z >> 4) last = level.getChunkSource().getChunk(x >> 4, z >> 4, ChunkStatus.FULL, false);
+				return last;
+			}
+
+			private int height(Heightmap.Types kind, int dx, int dz) {
+				int x = centre.getX() + dx, z = centre.getZ() + dz;
+				LevelChunk chunk = chunk(x, z);
+				int y = chunk == null ? NONE : chunk.getHeight(kind, x & 15, z & 15);
+				return chunk == null || y < level.getMinY() ? NONE : y - centre.getY();
+			}
+
+			@Override
+			public int ground(int dx, int dz) {
+				return height(Heightmap.Types.MOTION_BLOCKING_NO_LEAVES, dx, dz);
+			}
+
+			@Override
+			public int top(int dx, int dz) {
+				return height(Heightmap.Types.WORLD_SURFACE, dx, dz);
+			}
+
+			@Override
+			public BlockState state(int dx, int dy, int dz) {
+				BlockPos pos = centre.offset(dx, dy, dz);
+				LevelChunk chunk = chunk(pos.getX(), pos.getZ());
+				return chunk == null ? AIR : chunk.getBlockState(pos);
+			}
+		};
+	}
+
+	/** Rows and sides are both odd or both even. */
+	private static int first(int row) {
+		return -HALF_WIDTH + (row + HALF_WIDTH & 1);
+	}
+
+	private static int column(int row, int side) {
+		return (row - FIRST_ROW) * WIDE + side + HALF_WIDTH;
+	}
+
+	private int ground(int a, int b) {
+		int row = a + b, side = a - b;
+		return row < FIRST_ROW || row > LAST_ROW || Math.abs(side) > HALF_WIDTH ? NONE : ground[column(row, side)];
+	}
+
+	private int groundOr(int a, int b, int other) {
+		int at = ground(a, b);
+		return at == NONE ? other : at;
+	}
+
+	/** A block below the surface: only what makes up a cliff's face, never what somebody could look for. */
+	private static BlockState below(BlockState state) {
+		return state.isAir() || state.getBlock() instanceof EntityBlock || GroundBuilder.ore(state) || GroundBuilder.brushed(state) ? null : state;
+	}
+
+	private int add(int a, int b, int y, BlockState state) {
+		if (GroundBuilder.inBox(a + b, y) || !GroundBuilder.onScreen(a + b, y, y)) return 0;
+		int x = camera.x(a, b), z = camera.z(a, b);
+		blocks.put(BlockPos.asLong(x, y, z), state == null ? GroundBuilder.rock(level, centre.getY() + y) : state);
+		return (x * 31 + y) * 31 + z ^ System.identityHashCode(state);
+	}
+
+	BlockState at(int a, int b, int y) {
+		BlockState state = blocks.get(BlockPos.asLong(camera.x(a, b), y, camera.z(a, b)));
+		if (state != null) return state;
+		int at = ground(a, b);
+		return at != NONE && y <= at ? GroundBuilder.rock(level, centre.getY() + y) : AIR;
+	}
+
+	private BlockState at(BlockPos pos) {
+		int dx = pos.getX() - centre.getX(), dz = pos.getZ() - centre.getZ();
+		return at(dx * camera.ax + dz * camera.az, dx * camera.bx + dz * camera.bz, pos.getY() - centre.getY());
+	}
+
+	@Override
+	public BlockState getBlockState(BlockPos pos) {
+		return at(pos);
+	}
+
+	@Override
+	public int getBrightness(LightLayer layer, BlockPos pos) {
+		if (at(pos).isSolidRender()) return 0;
+		return level == null ? layer == LightLayer.SKY ? 15 : 0 : level.getBrightness(layer, pos);
+	}
+}

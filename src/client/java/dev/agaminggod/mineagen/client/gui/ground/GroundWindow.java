@@ -37,6 +37,7 @@ public final class GroundWindow {
 	/** Ticks between two looks at the same place, and between two pictures while the bot moves. */
 	private static final int LOOK_EVERY = 5;
 	private static final int MOVE_EVERY = 3;
+	private static final int FAR_EVERY = 100;
 	private static final long TURN_AFTER_NANOS = 4_000_000_000L;
 
 	private final AtomicReference<GroundMesh> finished = new AtomicReference<>();
@@ -52,6 +53,10 @@ public final class GroundWindow {
 	private ClientLevel level;
 	private BlockPos centre;
 	private long lookedAt;
+	private GroundFar farGround;
+	private BlockPos farFrom;
+	private GroundCamera farCamera;
+	private long farAt;
 	private long turnedAt;
 	/** Where the picture's middle block lies now, seen from the bot, in interface pixels. */
 	private float movedRight;
@@ -118,6 +123,8 @@ public final class GroundWindow {
 		builder = new GroundBuilder();
 		shown = null;
 		centre = null;
+		farFrom = null;
+		farGround = null;
 		finished.set(null);
 	}
 
@@ -147,15 +154,16 @@ public final class GroundWindow {
 		Vec3 eye = entity.getEyePosition();
 		GroundLight light = GroundLight.at(level, eye);
 		float yaw = entity.getYRot();
+		GroundFar far = far(before);
 		BlockStateModelSet models = Minecraft.getInstance().getModelManager().getBlockStateModelSet();
 		boolean mayTurn = System.nanoTime() - turnedAt > TURN_AFTER_NANOS;
 		working = true;
 		Util.backgroundExecutor().execute(() -> {
 			try {
-				boolean same = before != null && before.edge == edge && before.light.look == light.look && before.models == models;
+				boolean same = before != null && before.edge == edge && before.light.look == light.look && before.far == (far == null ? 0 : far.key) && before.models == models;
 				boolean changed = cells.unpack(same ? before.cells : null);
 				if (!changed) return;
-				GroundMesh made = using.build(cells, edge, light, eye, yaw, before, models, mayTurn);
+				GroundMesh made = using.build(cells, edge, light, far, eye, yaw, before, models, mayTurn);
 				if (using == builder) finished.set(made);
 			} catch (RuntimeException | Error error) {
 				if (failedAt == 0) LOGGER.warn("The control center's window on the bot could not build its picture; it tries again every few seconds", error);
@@ -164,6 +172,19 @@ public final class GroundWindow {
 				working = false;
 			}
 		});
+	}
+
+	/** The land below a high place, from the corner the window looks from; looked up anew when the bot has moved and every few seconds. */
+	private GroundFar far(GroundMesh before) {
+		if (before == null || before.cells.indoors) return null;
+		long now = level.getGameTime();
+		if (!centre.equals(farFrom) || farCamera != before.camera || now < farAt || now - farAt > FAR_EVERY) {
+			farFrom = centre;
+			farCamera = before.camera;
+			farAt = now;
+			farGround = GroundFar.of(level, centre, before.camera, GroundFar.land(level, centre));
+		}
+		return farGround;
 	}
 
 	private void place(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1, int scale, Vec3 at) {

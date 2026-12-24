@@ -10,6 +10,7 @@ import java.util.Map;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.color.block.BlockTintSource;
 import net.minecraft.client.model.geom.builders.UVPair;
+import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.client.renderer.block.BlockStateModelSet;
 import net.minecraft.client.renderer.block.FluidModel;
@@ -44,7 +45,7 @@ final class GroundBuilder {
 	private static final int FIRST_ROW = -36;
 	private static final int LAST_ROW = 9;
 	private static final int HALF_WIDTH = 22;
-	private static final int BOTTOM = -10;
+	static final int BOTTOM = -10;
 	private static final int TOP = 8;
 	private static final int SPAN = 24;
 	private static final int WIDE = 2 * SPAN + 1;
@@ -71,9 +72,13 @@ final class GroundBuilder {
 	private GroundMesh mesh;
 	private GroundLight light;
 	private GroundView view;
+	/** The land far below while that is drawn, else null. */
+	private GroundFar far;
 	private BlockModelLighter lighter;
 	private FluidRenderer fluids;
 	private boolean cornerShade;
+	/** Whether the block being drawn stands for a hollow the bot has not seen. */
+	private boolean hole;
 	/** Brightness of rock the window cuts through; it follows the sky, or it would shine at night. */
 	private float cutLight;
 	private final int[] floors = new int[WIDE * WIDE];
@@ -91,7 +96,7 @@ final class GroundBuilder {
 	private final int[] faceColour = new int[4];
 
 	/** {@code before} is the last picture, null for the first. */
-	GroundMesh build(GroundCells cells, float edge, GroundLight light, Vec3 eye, float yaw, GroundMesh before, BlockStateModelSet set, boolean mayTurn) {
+	GroundMesh build(GroundCells cells, float edge, GroundLight light, GroundFar below, Vec3 eye, float yaw, GroundMesh before, BlockStateModelSet set, boolean mayTurn) {
 		GroundCamera current = before == null ? null : before.camera;
 		if (set != modelSet) {
 			modelSet = set;
@@ -100,22 +105,24 @@ final class GroundBuilder {
 		this.light = light;
 		findWhatIsSeen(cells, before == null ? null : before.cells, eye);
 		camera = current == null || mayTurn ? choose(yaw, current) : current;
-		mesh = new GroundMesh(cells, camera, edge, light, set);
+		boolean high = below != null && below.camera == camera;
+		mesh = new GroundMesh(cells, camera, edge, light, high ? below.key : 0, set);
 		Minecraft minecraft = Minecraft.getInstance();
-		view = new GroundView(this, cells);
 		lighter = new BlockModelLighter();
 		fluids = new FluidRenderer(minecraft.getModelManager().getFluidStateModelSet());
 		cornerShade = minecraft.options.ambientOcclusion().get();
 		light.read(LightCoordsUtil.FULL_SKY, lit);
 		cutLight = cells.indoors ? 1F : Math.max(.3F, Math.max(lit[0], Math.max(lit[1], lit[2])));
 		columns();
+		if (high) drawFar(below);
+		view = GroundView.of(this, cells);
 		draw();
 		return mesh;
 	}
 
 	// ---- What the bot could have seen ----
 
-	private static boolean ore(BlockState state) {
+	static boolean ore(BlockState state) {
 		if (state == null || state.isAir()) return false;
 		if (state.is(Blocks.ANCIENT_DEBRIS)) return true;
 		return BuiltInRegistries.BLOCK.getKey(state.getBlock()).getPath().endsWith("_ore");
@@ -149,22 +156,45 @@ final class GroundBuilder {
 		boolean plain = false;
 		for (Direction side : Direction.values()) {
 			if (!plain) plain = cells.open(dx + side.getStepX(), dy + side.getStepY(), dz + side.getStepZ())
-					&& (state.isSolidRender() || GroundCells.walled(state, side));
+					&& (state.isSolidRender() || state.is(BlockTags.LEAVES) || GroundCells.walled(state, side));
 		}
-		if (ore(state)) return seenOres.contains(key(dx, dy, dz)) ? state : rock(dy);
+		if (ore(state)) return seenOres.contains(key(dx, dy, dz)) ? state : rock(cells.level, cells.y + dy);
 		if (plain) return state;
-		boolean ground = state.isSolidRender() && (state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER)
-				|| state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) && !state.is(Blocks.SUSPICIOUS_SAND) || state.is(BlockTags.TERRACOTTA) || state.is(BlockTags.LOGS)
-				|| state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.GRAVEL) || state.is(Blocks.SANDSTONE) || state.is(Blocks.END_STONE)
-				|| state.is(Blocks.SOUL_SOIL));
-		return ground ? state : rock(dy);
+		if (ground(state)) return state;
+		return rock(cells.level, cells.y + dy);
 	}
 
-	private BlockState rock(int dy) {
-		if (cells.level == null) return Blocks.STONE.defaultBlockState();
-		if (cells.level.dimension() == Level.NETHER) return Blocks.NETHERRACK.defaultBlockState();
-		if (cells.level.dimension() == Level.END) return Blocks.END_STONE.defaultBlockState();
-		return (cells.y + dy < 0 ? Blocks.DEEPSLATE : Blocks.STONE).defaultBlockState();
+	/**
+	 * Whether a hollow the bot has not seen opens onto the space it knows. It is drawn as darkness, the same for every
+	 * hollow whatever is in it; one that opens onto nothing known is rock like the rest.
+	 */
+	boolean hole(int dx, int dy, int dz) {
+		BlockState state = cells.state(dx, dy, dz);
+		if (state == null || cells.open(dx, dy, dz) || state.isSolidRender()) return false;
+		for (Direction side : Direction.values()) {
+			if (GroundCells.walled(state, side) || state.is(BlockTags.LEAVES)) return false;
+		}
+		for (Direction side : Direction.values()) if (cells.open(dx + side.getStepX(), dy + side.getStepY(), dz + side.getStepZ())) return true;
+		return false;
+	}
+
+	private static boolean ground(BlockState state) {
+		return state.isSolidRender() && (state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER)
+				|| state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) && !brushed(state) || state.is(BlockTags.TERRACOTTA) || state.is(BlockTags.LOGS)
+				|| state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.GRAVEL) || state.is(Blocks.SANDSTONE) || state.is(Blocks.END_STONE)
+				|| state.is(Blocks.SOUL_SOIL));
+	}
+
+	/** Sand and gravel with something hidden in it. */
+	static boolean brushed(BlockState state) {
+		return state.is(Blocks.SUSPICIOUS_SAND) || state.is(Blocks.SUSPICIOUS_GRAVEL);
+	}
+
+	static BlockState rock(ClientLevel level, int y) {
+		if (level == null) return Blocks.STONE.defaultBlockState();
+		if (level.dimension() == Level.NETHER) return Blocks.NETHERRACK.defaultBlockState();
+		if (level.dimension() == Level.END) return Blocks.END_STONE.defaultBlockState();
+		return (y < 0 ? Blocks.DEEPSLATE : Blocks.STONE).defaultBlockState();
 	}
 
 	// ---- Which corner to look from ----
@@ -287,7 +317,7 @@ final class GroundBuilder {
 	/** From the far corner to the near one, so that water and glass blend over what lies behind them. */
 	private void draw() {
 		for (int row = FIRST_ROW; row <= LAST_ROW; row++) for (int y = BOTTOM; y <= TOP; y++) {
-			if (down(row, 2, y) < -ABOVE || down(row, 0, y + 1) > BELOW) continue;
+			if (!onScreen(row, y, y)) continue;
 			for (int a = -SPAN; a <= SPAN; a++) {
 				int b = row - a;
 				if (b >= -SPAN && b <= SPAN && inRegion(a, b) && keep(a, b, y) && fade(a + .5F, b + .5F, y + .5F) > 0) cell(a, b, y);
@@ -295,6 +325,32 @@ final class GroundBuilder {
 		}
 	}
 
+	private void drawFar(GroundFar below) {
+		far = below;
+		hole = false;
+		view = below;
+		for (var block : below.blocks.long2ObjectEntrySet()) {
+			int dx = BlockPos.getX(block.getLongKey()), y = BlockPos.getY(block.getLongKey()), dz = BlockPos.getZ(block.getLongKey());
+			int a = dx * camera.ax + dz * camera.az, b = dx * camera.bx + dz * camera.bz;
+			BlockState state = block.getValue();
+			BlockPos pos = new BlockPos(cells.x + dx, cells.y + y, cells.z + dz);
+			if (state.getRenderShape() != RenderShape.INVISIBLE) block(a, b, y, state, true, pos);
+			if (!state.getFluidState().isEmpty()) fluid(a, b, y, state, pos);
+		}
+		far = null;
+	}
+
+	/** Whether any block of this row between these heights shows in the window. */
+	static boolean onScreen(int row, int low, int high) {
+		return down(row, 2, low) >= -ABOVE && down(row, 0, high + 1) <= BELOW;
+	}
+
+	/** Whether the copied box holds this height of this row, so that the land far below leaves it alone. */
+	static boolean inBox(int row, int y) {
+		return row >= FIRST_ROW && y >= BOTTOM;
+	}
+
+	private static final int HOLE = 0xFF080809;
 	private static final int TOP_FACE = 0;
 	private static final int A_FACE = 1;
 	private static final int B_FACE = 2;
@@ -307,6 +363,7 @@ final class GroundBuilder {
 		if (!open && solid(a + 1, b, y) && solid(a, b + 1, y) && solid(a, b, y + 1)) return;
 		BlockState real = cells.state(dx, y, dz);
 		BlockState state = open ? real : shown(real, dx, y, dz);
+		hole = !open && hole(dx, y, dz);
 		BlockPos pos = new BlockPos(cells.x + dx, cells.y + y, cells.z + dz);
 		// The game draws the End's portals in a way of their own and marks them invisible.
 		if (state.getRenderShape() != RenderShape.INVISIBLE || state.is(Blocks.END_PORTAL) || state.is(Blocks.END_GATEWAY)) block(a, b, y, state, open, pos);
@@ -417,13 +474,21 @@ final class GroundBuilder {
 		}
 		if (kind != LOOSE && (kind == TOP_FACE ? faceY : kind == A_FACE ? faceA : faceB)[0] > .99F) {
 			int na = a + (kind == A_FACE ? 1 : 0), nb = b + (kind == B_FACE ? 1 : 0), ny = y + (kind == TOP_FACE ? 1 : 0);
-			if (solid(na, nb, ny)) return;
-			BlockState beside = open ? stateAt(na, nb, ny) : null;
+			if (far != null) {
+				BlockState beside = far.at(na, nb, ny);
+				if (beside.isSolidRender() || joined(state, beside)) return;
+			} else if (solid(na, nb, ny)) return;
+			BlockState beside = far == null && open ? stateAt(na, nb, ny) : null;
 			if (beside != null && joined(state, beside) && keep(na, nb, ny)) return;
-			if (!openAt(na, nb, ny)) {
+			if (far == null && !openAt(na, nb, ny)) {
 				cut(kind, a, b, y, na, nb, ny, tint);
 				return;
 			}
+		}
+		if (hole) {
+			Arrays.fill(faceColour, HOLE);
+			emit(mesh.solid, a, b, y);
+			return;
 		}
 		if (corners) lighter.prepareQuadAmbientOcclusion(view, state, pos, quad, shade);
 		else lighter.prepareQuadFlat(view, state, pos, -1, quad, shade);
@@ -439,35 +504,13 @@ final class GroundBuilder {
 				ARGB.green(shade) * ARGB.green(tint) / 65025F * Math.max(least, lit[1]), ARGB.blue(shade) * ARGB.blue(tint) / 65025F * Math.max(least, lit[2]));
 	}
 
-	/** Rock the window cuts through: dark, a little lighter next to open space, with a pale rim along the cut. */
+	/** Rock the window cuts through: dark and a little lighter next to open space. */
 	private void cut(int kind, int a, int b, int y, int na, int nb, int ny, int tint) {
 		boolean near = false;
 		for (int i = -1; i <= 1 && !near; i++) for (int j = -1; j <= 1 && !near; j++) for (int k = -1; k <= 1 && !near; k++) near = openAt(na + i, nb + j, ny + k);
 		float dark = (near ? .60F : .36F) * cutLight / 255F;
 		Arrays.fill(faceColour, GroundLight.pack(ARGB.red(tint) * dark, ARGB.green(tint) * dark * .97F, ARGB.blue(tint) * dark * 1.08F));
 		emit(mesh.solid, a, b, y);
-		if (!near || kind != TOP_FACE) return;
-		if (openAt(a + 1, b, y)) rim(a + 1, b, a + 1, b + 1, y + 1);
-		if (openAt(a, b + 1, y)) rim(a, b + 1, a + 1, b + 1, y + 1);
-		if (openAt(a - 1, b, y)) rim(a, b, a, b + 1, y + 1);
-		if (openAt(a, b - 1, y)) rim(a, b, a + 1, b, y + 1);
-	}
-
-	private void rim(float a0, float b0, float a1, float b1, float y) {
-		TextureAtlasSprite plain = modelSet.getParticleMaterial(Blocks.SNOW_BLOCK.defaultBlockState()).sprite();
-		float u = (plain.getU0() + plain.getU1()) / 2, v = (plain.getV0() + plain.getV1()) / 2;
-		if (across(a0, b0) > across(a1, b1)) {
-			float swap = a0; a0 = a1; a1 = swap;
-			swap = b0; b0 = b1; b1 = swap;
-		}
-		int colour = GroundLight.pack(.82F * cutLight, .77F * cutLight, .85F * cutLight);
-		float x0 = across(a0, b0) * mesh.edge, y0 = down(a0, b0, y) * mesh.edge, x1 = across(a1, b1) * mesh.edge, y1 = down(a1, b1, y) * mesh.edge;
-		// A little nearer than the edge it lies on.
-		float near0 = near(a0, b0, y) + .03F * mesh.edge, near1 = near(a1, b1, y) + .03F * mesh.edge, fade0 = fade(a0, b0, y), fade1 = fade(a1, b1, y);
-		mesh.solid.corner(x0, y0 - .75F, near0, u, v, faded(colour, fade0));
-		mesh.solid.corner(x0, y0 + .75F, near0, u, v, faded(colour, fade0));
-		mesh.solid.corner(x1, y1 + .75F, near1, u, v, faded(colour, fade1));
-		mesh.solid.corner(x1, y1 - .75F, near1, u, v, faded(colour, fade1));
 	}
 
 	/** Water and lava as the game shapes them, and a plain side where the window cuts through them. */
@@ -491,6 +534,7 @@ final class GroundBuilder {
 			return faces;
 		}, state, fluid);
 		faces.finish();
+		if (far != null) return;
 		FluidModel model = Minecraft.getInstance().getModelManager().getFluidStateModelSet().get(fluid);
 		boolean under = sameFluid(a, b, y + 1, fluid);
 		if (under && !keep(a, b, y + 1)) wet(a, b, y, 1F, TOP_FACE, model, state, pos);
@@ -531,10 +575,11 @@ final class GroundBuilder {
 		return ((a + b) * NEAR + y * .5F) * mesh.edge;
 	}
 
-	/** How much of a place is left: the ground ends softly, in the sky's haze outdoors and in the dark of a cave. */
+	/** How much of a place is left: outdoors it goes over into the sky's haze where the game's would, in a cave into the dark. */
 	private float fade(float a, float b, float y) {
 		float height = Math.max(0F, Math.abs(y) - 2F), away = (float) Math.sqrt((a - .5F) * (a - .5F) + (b - .5F) * (b - .5F) + height * height);
-		float lost = Math.clamp(cells.indoors ? (away - 14F) / 9F : (away - 18F) / 7F, 0F, 1F);
+		if (!cells.indoors) return 1F - light.haze(away);
+		float lost = Math.clamp((away - 14F) / 9F, 0F, 1F);
 		lost = lost * lost * (3F - 2F * lost);
 		return 1F - (mesh.dark() ? lost : Math.max(lost, light.haze(away)));
 	}

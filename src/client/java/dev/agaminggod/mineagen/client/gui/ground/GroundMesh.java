@@ -44,6 +44,8 @@ public final class GroundMesh {
 	final GroundCamera camera;
 	final float edge;
 	final GroundLight light;
+	/** Which land far below it holds, 0 for none. */
+	final long far;
 	/** The block models it was drawn from; a resource pack brings new ones. */
 	final BlockStateModelSet models;
 	/** Full blocks and plants. Colours are already multiplied by their own alpha, which is what the far haze leaves of them. */
@@ -51,11 +53,12 @@ public final class GroundMesh {
 	/** Water, ice and coloured glass, back to front, to blend over the rest. */
 	public final Part clear = new Part(256);
 
-	GroundMesh(GroundCells cells, GroundCamera camera, float edge, GroundLight light, BlockStateModelSet models) {
+	GroundMesh(GroundCells cells, GroundCamera camera, float edge, GroundLight light, long far, BlockStateModelSet models) {
 		this.cells = cells;
 		this.camera = camera;
 		this.edge = edge;
 		this.light = light;
+		this.far = far;
 		this.models = models;
 	}
 
