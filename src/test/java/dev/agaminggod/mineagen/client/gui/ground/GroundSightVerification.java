@@ -385,6 +385,12 @@ public final class GroundSightVerification {
 			check(!GroundSight.sees(GroundFar.sightline(wall), EYE, box(crystal.getX() + .5, -29, crystal.getZ() + .5, 2)), "nor does one behind the next pillar");
 			GroundFar.Land unknown = far(at -> Math.abs(at.getX() - half.getX()) <= 2 && Math.abs(at.getZ() - half.getZ()) <= 2 ? Integer.MIN_VALUE : height.applyAsInt(at), none);
 			check(!GroundSight.sees(GroundFar.sightline(unknown), EYE, box(crystal.getX() + .5, -29, crystal.getZ() + .5, 2)), "nor across land the client does not have");
+			// The dragon by its wing alone, 40 blocks off and 15 above the bot, its middle behind the tall pillar next to it.
+			BlockPos away = new BlockPos(camera.x(-28, -28), 0, camera.z(-28, -28)), aside = new BlockPos(camera.x(-36, -20), 0, camera.z(-36, -20)), before = new BlockPos(away.getX() * 3 / 4, 0, away.getZ() * 3 / 4);
+			GroundFar.Land tall = far(at -> Math.abs(at.getX() - before.getX()) <= 1 && Math.abs(at.getZ() - before.getZ()) <= 1 ? 40 : height.applyAsInt(at), none);
+			AABB middle = box(away.getX() + .5, 15, away.getZ() + .5, 3), wing = box(aside.getX() + .5, 15, aside.getZ() + .5, 2);
+			check(!GroundSight.sees(GroundFar.sightline(tall), EYE, List.of(middle)), "the dragon high up behind a pillar does not show");
+			check(GroundSight.sees(GroundFar.sightline(tall), EYE, List.of(middle, wing)), "it does once a wing comes out beside it, from " + camera);
 		}
 	}
 

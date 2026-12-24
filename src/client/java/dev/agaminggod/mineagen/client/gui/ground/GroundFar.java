@@ -46,6 +46,11 @@ final class GroundFar extends GroundView {
 
 		int top(int dx, int dz);
 
+		/** Whether the client has this column, be it only the void. */
+		default boolean known(int dx, int dz) {
+			return ground(dx, dz) != NONE;
+		}
+
 		BlockState state(int dx, int dy, int dz);
 
 		/** Sky light and lamp light together, 0 to 30. New land comes without its light, which follows a little later. */
@@ -175,6 +180,11 @@ final class GroundFar extends GroundView {
 			}
 
 			@Override
+			public boolean known(int dx, int dz) {
+				return chunk(centre.getX() + dx, centre.getZ() + dz) != null;
+			}
+
+			@Override
 			public BlockState state(int dx, int dy, int dz) {
 				BlockPos pos = centre.offset(dx, dy, dz);
 				LevelChunk chunk = chunk(pos.getX(), pos.getZ());
@@ -248,13 +258,13 @@ final class GroundFar extends GroundView {
 	}
 
 	/** The blocks of the client's own land, for the bot's line of sight past the copied box. */
-	GroundCells.Sightline sightline() {
-		return sightline(land(level, centre));
+	static GroundCells.Sightline sightline(GroundCells cells) {
+		return sightline(land(cells.level, new BlockPos(cells.x, cells.y, cells.z)));
 	}
 
 	static GroundCells.Sightline sightline(Land land) {
 		return (dx, dy, dz) -> {
-			if (land.ground(dx, dz) == NONE) return null;
+			if (!land.known(dx, dz)) return null;
 			BlockState state = land.state(dx, dy, dz);
 			return state.isSolidRender() ? null : state;
 		};

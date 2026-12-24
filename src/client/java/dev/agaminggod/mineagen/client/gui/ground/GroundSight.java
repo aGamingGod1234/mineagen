@@ -7,6 +7,7 @@ import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragon;
 import net.minecraft.world.entity.boss.enderdragon.EnderDragonPart;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
@@ -51,39 +52,39 @@ final class GroundSight {
 		AABB copied = new AABB(cells.x - GroundCells.REACH, cells.y + GroundCells.LOW, cells.z - GroundCells.REACH,
 				cells.x + GroundCells.REACH + 1, cells.y + GroundCells.HIGH + 1, cells.z + GroundCells.REACH + 1);
 		for (Entity entity : cells.level.getEntities(bot, copied, GroundSight::shows)) {
-			if (sees(cells::passable, eye, boxes(entity, cells))) seen.add(entity);
+			if (sees(cells, eye, box(entity, cells))) seen.add(entity);
 		}
 		if (far != null) {
-			GroundCells.Sightline land = far.sightline();
-			AABB near = copied.move(-cells.x, -cells.y, -cells.z);
+			GroundCells.Sightline land = GroundFar.sightline(cells);
 			for (Entity entity : cells.level.getEntities(bot, copied.inflate(FAR - GroundCells.REACH, 0, FAR - GroundCells.REACH).expandTowards(0, -FAR, 0), GroundSight::shows)) {
-				if (entity instanceof EnderDragon && seen.contains(entity)) continue;
-				List<AABB> boxes = boxes(entity, cells);
-				boxes.removeIf(box -> near.intersects(box) || !far.holds((box.minX + box.maxX) / 2, box.minY, (box.minZ + box.maxZ) / 2));
-				if (sees(land, eye, boxes)) seen.add(entity);
+				if (copied.intersects(entity.getBoundingBox()) || !far.holds(entity.getX() - cells.x, entity.getY() - cells.y, entity.getZ() - cells.z)) continue;
+				if (sees(land, eye, box(entity, cells))) seen.add(entity);
 			}
+		}
+		// The dragon flies high over the bot and out over the void, where neither the copied blocks nor the land below reach.
+		for (EnderDragon dragon : cells.level.getEntitiesOfClass(EnderDragon.class, cells.level.dimension() == Level.END ? copied.inflate(FAR) : copied)) {
+			List<AABB> parts = new ArrayList<>();
+			for (EnderDragonPart part : dragon.getSubEntities()) parts.add(box(part, cells));
+			if (sees(GroundFar.sightline(cells), eye, parts)) seen.add(dragon);
 		}
 		if (seen.size() <= MOST) return;
 		seen.sort(Comparator.comparingDouble(entity -> entity.distanceToSqr(bot)));
 		seen.subList(MOST, seen.size()).clear();
 	}
 
-	/** What the bot can see of it: the whole, or each part of the dragon, 16 blocks wide, whose middle is often out of the picture. */
-	private static List<AABB> boxes(Entity entity, GroundCells cells) {
-		List<AABB> boxes = new ArrayList<>();
-		for (Entity part : entity instanceof EnderDragon dragon ? dragon.getSubEntities() : new Entity[] {entity}) boxes.add(part.getBoundingBox().move(-cells.x, -cells.y, -cells.z));
-		return boxes;
+	private static AABB box(Entity entity, GroundCells cells) {
+		return entity.getBoundingBox().move(-cells.x, -cells.y, -cells.z);
 	}
 
-	/** One part in sight is enough. */
+	/** One part of the dragon in sight is enough: it is 16 blocks wide, and its middle is often out of the picture. */
 	static boolean sees(GroundCells.Sightline blocks, Vec3 eye, List<AABB> boxes) {
 		for (AABB box : boxes) if (sees(blocks, eye, box)) return true;
 		return false;
 	}
 
-	/** A spectator is seen by nobody; the dragon's parts are drawn with the dragon. */
+	/** A spectator is seen by nobody; the dragon goes by its parts, apart from the others. */
 	private static boolean shows(Entity entity) {
-		return !entity.isSpectator() && !(entity instanceof EnderDragonPart);
+		return !entity.isSpectator() && !(entity instanceof EnderDragon) && !(entity instanceof EnderDragonPart);
 	}
 
 	/** Lets go of the world. */
