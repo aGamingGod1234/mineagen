@@ -29,6 +29,7 @@ public final class EdgesAndEyesVerification {
 	private static final int REACH = 6;
 	private static final String[] AROUND = {"S", "SW", "W", "NW", "N", "NE", "E", "SE"};
 	private static int assertions;
+	private static final List<String> WRONG = new ArrayList<>();
 
 	private EdgesAndEyesVerification() {
 	}
@@ -43,11 +44,17 @@ public final class EdgesAndEyesVerification {
 		Map<ServerPlayer, Object> savedPlayers = new IdentityHashMap<>(seenPlayers);
 		long savedSweptAt = sweptAt.getLong(null);
 		seenPlayers.clear();
+		var bare = SpawnerHoldTickVerification.bindBareItems();
 		try (var fixture = EndermanHuntTickVerification.Fixture.create()) {
 			fixture.player.setId(30_001);
+			long t0 = System.nanoTime();
 			verifyDrops(fixture);
+			long t1 = System.nanoTime();
 			verifyViewsPastEndermen(fixture);
+			WRONG.add(0, "ms " + (t1 - t0) / 1_000_000L + " " + (System.nanoTime() - t1) / 1_000_000L);
+			if (!WRONG.isEmpty()) throw new AssertionError(WRONG.size() + " wrong: " + String.join(" ## ", WRONG.stream().limit(14).toList()));
 		} finally {
+			SpawnerHoldTickVerification.unbind(bare);
 			seenPlayers.clear();
 			seenPlayers.putAll(savedPlayers);
 			sweptAt.setLong(null, savedSweptAt);
@@ -385,7 +392,7 @@ public final class EdgesAndEyesVerification {
 	}
 
 	private static void check(boolean condition, String label) {
-		if (!condition) throw new AssertionError(label);
+		if (!condition) WRONG.add(label);
 		assertions++;
 	}
 }
