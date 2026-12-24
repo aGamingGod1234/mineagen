@@ -26,7 +26,7 @@ The settings are in `mineagen-runtime/runtime/dynamic-agents.json` in the server
 | `bridge.port`, `voice.port` | The two ports the game and its AI use to talk to each other on this computer (25570 and 8766). They are not open to the network. |
 | `claude.models`, `claude.reasoningEfforts` | The Claude models and thinking levels people can pick. |
 
-The file is strict: a misspelled name, a comment or a number in quotes is refused. Then no agent can think until it is corrected. The server console says which entry is wrong, and so does `/mineagen start`.
+The file is strict: a misspelled name, a comment or a number in quotes is refused. Then no agent can think until it is corrected. (A file that is cut off or is no valid JSON is left alone while the agents play: they go on with the settings from before.) The server console says which entry is wrong, and so does `/mineagen start`.
 
 **Two servers on one computer** need different ports. Give the second one its own `bridge.port` and `voice.port`.
 
