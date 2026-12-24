@@ -3,7 +3,7 @@
 // One server, one body, N places drawn from the seed (a draw on water, lava, ice or a tree top is thrown again and counted). At
 // each place, in this order: tame a wolf, cat, parrot or horse put down 5 to 12 blocks away (by turns) and tell the pet to stay
 // and to follow; lead a cow, two sheep or, by its food, a pig to ground 30 to 60 blocks off; a horse that is somebody's (a name,
-// a pen, a lead on a fence, by turns), which has to be left alone; and saddle and ride a horse, donkey or camel 80 to 200 blocks.
+// a pen, a lead on a fence, a stable with an open front, by turns), which has to be left alone; and saddle and ride a horse, donkey or camel 80 to 200 blocks.
 // Results are read from the world, not from the order's words: owner, sitting, where the animals and the body are at the end.
 // Peaceful by day: it tests the work, not fights. A ride that no way leads to is a miss like any other.
 // Needs ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, SLOT_PORT_BASE. FIXTURE_TICK_RATE runs the orders faster.
@@ -31,7 +31,7 @@ const between = (low, high) => low + Math.floor(random() * (high - low + 1));
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const TAMES = [{ what: 'wolf', kit: ['bone 24'] }, { what: 'cat', kit: ['cod 24'] }, { what: 'horse', kit: [] }, { what: 'parrot', kit: ['wheat_seeds 64'] }];
 const LEADS = [{ what: 'cow', count: 1, kit: ['lead 2'] }, { what: 'sheep', count: 2, kit: ['lead 2'] }, { what: 'pig', count: 1, kit: ['carrot 4'], food: true }];
-const THEIRS = ['name', 'pen', 'lead'], RIDES = ['horse', 'camel', 'donkey'];
+const THEIRS = ['name', 'pen', 'lead', 'stable'], RIDES = ['horse', 'camel', 'donkey'];
 const results = { kind: 'provider-free animal orders on natural ground', seed, tickRate: fixtureTickRate(), thrownAgain: 0, rows: [] };
 const save = () => writeFile(join(out, 'animals.json'), JSON.stringify(results, null, 1));
 let s;
@@ -171,12 +171,24 @@ try {
 				const knot = await pos('@e[tag=knot,limit=1]');
 				if (knot) await run(`data merge entity @e[tag=theirs,limit=1] {leash:[I;${knot.map(Math.floor).join(',')}]}`);
 			}
+			if (sign === 'stable') {
+				const floor = Math.floor((await pos('@e[tag=theirs,limit=1]'))[1]);
+				const fill = (x1, y1, z1, x2, y2, z2, block) => run(`fill ${at.x + x1} ${floor + y1} ${at.z + z1} ${at.x + x2} ${floor + y2} ${at.z + z2} minecraft:${block}`);
+				await fill(-2, -1, -2, 2, -1, 2, 'dirt');
+				await fill(-2, 0, -2, 2, 3, 2, 'oak_planks');
+				await fill(-1, 0, -1, 1, 2, 1, 'air');
+				// The open front looks at the body.
+				const dx = x - at.x, dz = z - at.z, side = Math.abs(dx) > Math.abs(dz) ? [Math.sign(dx) * 2, 0] : [0, Math.sign(dz) * 2];
+				await fill(side[0] || -1, 0, side[1] || -1, side[0] || 1, 2, side[1] || 1, 'air');
+				await run(`tp @e[tag=theirs] ${at.x + 0.5} ${floor} ${at.z + 0.5}`);
+			}
 			await sleep(1000); await kit(['saddle 1', 'lead 1']);
 			await order(row, { job: 'ride', what: 'horse' });
 			row.world = { saddled: await holds('data entity @e[tag=theirs,limit=1] equipment.saddle'), sat: !/no vehicle|not riding|no entity|not found/i.test(await run('data get entity Probe RootVehicle')) };
 			// Some fences on a slope leave a way out: the row says what the order saw.
 			await push(row, row.code === 'ANIMAL_BELONGS' && !row.world.saddled);
 			await run(`execute positioned ${at.x} 0 ${at.z} positioned over motion_blocking_no_leaves run fill ~-4 ~-4 ~-4 ~4 ~4 ~4 minecraft:air replace minecraft:oak_fence`);
+			if (sign === 'stable') await run(`execute positioned ${at.x} 0 ${at.z} positioned over motion_blocking_no_leaves run fill ~-4 ~-6 ~-4 ~4 ~4 ~4 minecraft:air replace minecraft:oak_planks`);
 		});
 		const mount = RIDES[index % RIDES.length];
 		await guarded('ride', `ride-${mount}`, async row => {

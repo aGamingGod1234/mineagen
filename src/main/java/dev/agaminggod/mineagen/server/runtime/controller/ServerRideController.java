@@ -233,11 +233,7 @@ public final class ServerRideController extends ServerAnimalController {
 
 	private boolean penned() {
 		BlockPos at = mount.blockPosition();
-		return AnimalPlan.penned(at, cell -> {
-			BlockState state = ground.get(cell);
-			if (state == null) return AnimalPlan.Ground.UNKNOWN;
-			return fence(state) ? AnimalPlan.Ground.FENCE : state.getCollisionShape(mount.level(), cell).isEmpty() ? AnimalPlan.Ground.OPEN : AnimalPlan.Ground.SOLID;
-		});
+		return AnimalPlan.penned(at, cell -> ground(mount.level(), cell, ground.get(cell)));
 	}
 
 	private static double off(Vec3 at, GridPosition cell) {
@@ -303,7 +299,7 @@ public final class ServerRideController extends ServerAnimalController {
 	@Override
 	String facts(ServerPlayer player) {
 		if (riddenFrom == null) return broken && mount instanceof AbstractHorse horse && horse.isTamed() ? "tamed the " + name(mount) : "";
-		return (broken ? "tamed a " + name(mount) + " and " : "") + "rode " + Math.round(ridden) + " blocks on " + (broken ? "it" : "a " + name(mount)) + (player.isPassenger() ? ", still in the saddle" : "");
+		return (broken ? "tamed a " + name(mount) + " and " : "") + "rode " + Math.round(ridden) + " blocks on " + (broken ? "it" : "a " + name(mount)) + (player.isPassenger() ? ", still in the saddle (dismount gets off)" : "");
 	}
 
 	@Override

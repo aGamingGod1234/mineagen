@@ -62,17 +62,18 @@ public final class AnimalPlan {
 		};
 	}
 
-	/** What a cell is to a walking animal. */
-	enum Ground { OPEN, SOLID, FENCE, UNKNOWN }
+	/** What a cell is to a walking animal; BUILT is solid too, but made by somebody (planks, glass, a door). */
+	enum Ground { OPEN, SOLID, BUILT, FENCE, UNKNOWN }
 
 	/** An animal that got this far along seen open ground is in no pen; a bigger enclosure is a field, not a pen. */
 	static final int PEN_REACH = 14;
 	private static final int PEN_CELLS = 700;
 	/** This much fence round ground not wholly seen still makes a pen. */
 	private static final int PEN_FENCE = 4;
+	private static final int ROOF_REACH = 6;
 
 	/**
-	 * Whether fences, walls or gates close the ground round {@code start} in. Ground out of sight may close it too, so a few
+	 * Whether fences, gates or built walls close the ground round {@code start} in. Ground out of sight may close it too, so a few
 	 * fence posts with no seen way out count as a pen: it is better to ask than to take somebody's animal.
 	 */
 	static boolean penned(BlockPos start, Function<BlockPos, Ground> ground) {
@@ -97,6 +98,15 @@ public final class AnimalPlan {
 		return !fence.isEmpty() && (!unseen || fence.size() >= PEN_FENCE);
 	}
 
+	/** Whether the first thing seen over the animal's head was built: a barn or a stable may stand open and is still somebody's. */
+	static boolean roofed(BlockPos start, Function<BlockPos, Ground> ground) {
+		for (int up = 1; up <= ROOF_REACH; up++) {
+			Ground over = ground.apply(start.above(up));
+			if (over != Ground.OPEN) return over == Ground.BUILT;
+		}
+		return false;
+	}
+
 	/** Where an animal walking onto this column stands: a step up, level, or down a drop; null behind a fence, a wall of blocks or the edge of sight. */
 	private static BlockPos step(BlockPos beside, Function<BlockPos, Ground> ground, Set<BlockPos> fence) {
 		Ground here = ground.apply(beside);
@@ -105,10 +115,11 @@ public final class AnimalPlan {
 			return null;
 		}
 		if (here == Ground.UNKNOWN) return null;
-		if (here == Ground.SOLID) {
+		if (here == Ground.SOLID || here == Ground.BUILT) {
 			BlockPos up = beside.above();
 			Ground over = ground.apply(up);
-			if (over == Ground.FENCE) fence.add(up);
+			if (over == Ground.FENCE || over == Ground.BUILT) fence.add(up);
+			else if (here == Ground.BUILT && over != Ground.OPEN) fence.add(beside);
 			return over == Ground.OPEN ? up : null;
 		}
 		for (int down = 1; down <= 4; down++) {

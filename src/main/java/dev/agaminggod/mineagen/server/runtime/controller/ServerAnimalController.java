@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
+import dev.agaminggod.mineagen.server.perception.SightedFeatures;
 import dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService;
 import dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget;
 import java.util.Comparator;
@@ -25,13 +26,15 @@ import net.minecraft.world.entity.TamableAnimal;
 import net.minecraft.world.entity.animal.equine.AbstractHorse;
 import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
  * What the animal order's jobs share: which animals were seen, whose they are, and one right click on one of them.
- * An animal with a name, a lead, somebody's collar or saddle or a fence round it is a person's and is left alone,
+ * An animal with a name, a lead, somebody's collar or saddle, a fence or built walls round it or a built roof over it is
+ * a person's and is left alone,
  * unless the order says that person agreed.
  */
 abstract class ServerAnimalController extends ServerChoreController {
@@ -130,7 +133,8 @@ abstract class ServerAnimalController extends ServerChoreController {
 		if (animal.isLeashed()) return "is on a lead";
 		if (animal.isSaddled()) return "wears a saddle";
 		if (animal.isVehicle()) return "has a rider";
-		return AnimalPlan.penned(animal.blockPosition(), at -> ground(player, at)) ? "has a fence round it" : null;
+		if (AnimalPlan.penned(animal.blockPosition(), at -> ground(player, at))) return "is fenced or walled in";
+		return AnimalPlan.roofed(animal.blockPosition(), at -> ground(player, at)) ? "stands under a built roof" : null;
 	}
 
 	/** The bot's own: tamed by it, on its lead, or one it saddled or tied up before. */
@@ -156,10 +160,14 @@ abstract class ServerAnimalController extends ServerChoreController {
 	}
 
 	protected static AnimalPlan.Ground ground(ServerPlayer player, BlockPos at) {
-		BlockState state = known(player, at);
+		return ground(player.level(), at, known(player, at));
+	}
+
+	protected static AnimalPlan.Ground ground(BlockGetter level, BlockPos at, BlockState state) {
 		if (state == null) return AnimalPlan.Ground.UNKNOWN;
 		if (fence(state)) return AnimalPlan.Ground.FENCE;
-		return state.getCollisionShape(player.level(), at).isEmpty() ? AnimalPlan.Ground.OPEN : AnimalPlan.Ground.SOLID;
+		if (state.getCollisionShape(level, at).isEmpty()) return AnimalPlan.Ground.OPEN;
+		return SightedFeatures.built(state, null) ? AnimalPlan.Ground.BUILT : AnimalPlan.Ground.SOLID;
 	}
 
 	/** A fence, a wall or a gate, open or shut: a pen with its gate left open is still somebody's. */
@@ -269,6 +277,13 @@ abstract class ServerAnimalController extends ServerChoreController {
 
 	protected final String name() {
 		return order.type() == null ? "animal" : order.type().replace("minecraft:", "");
+	}
+
+	/** A horse not yet tame and saddled is no seat to be left on: the next walk, dig or flight would be refused. */
+	@Override
+	public void cancel(ServerPlayer player) {
+		if (player.getVehicle() instanceof AbstractHorse horse && (!horse.isSaddled() || order.job() == AnimalPlan.Job.TAME)) player.stopRiding();
+		super.cancel(player);
 	}
 
 	@Override

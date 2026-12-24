@@ -46,6 +46,18 @@ public final class AnimalPlanVerification {
 		// One step up beside the fence does not lead over it.
 		Function<BlockPos, Ground> stepped = at -> at.equals(new BlockPos(3, 64, 0)) ? Ground.SOLID : field(b -> ring(b, 4), 40).apply(at);
 		check(AnimalPlan.penned(cow, stepped), "a block beside the fence inside");
+		check(AnimalPlan.penned(cow, box(Ground.BUILT, 2)), "a barn of planks, glass and a door is a pen");
+		check(!AnimalPlan.penned(cow, box(Ground.SOLID, 2)), "a hollow in natural rock is none");
+		check(!AnimalPlan.penned(cow, box(Ground.BUILT, 1)), "a floor of planks one step up shuts nothing in");
+		check(!AnimalPlan.penned(cow, at -> at.getX() == 3 && at.getY() <= 66 ? Ground.BUILT : field(b -> false, 40).apply(at)), "the outside of a house wall is no pen");
+		check(AnimalPlan.roofed(cow, at -> at.getY() == 68 ? Ground.BUILT : field(b -> false, 40).apply(at)), "an open stable has a roof");
+		check(!AnimalPlan.roofed(cow, at -> at.getY() == 68 ? Ground.SOLID : field(b -> false, 40).apply(at)), "a rock overhang is no roof");
+		check(!AnimalPlan.roofed(cow, field(at -> false, 40)), "open sky is no roof");
+	}
+
+	/** Walls of one kind four cells out, this high, on flat ground. */
+	private static Function<BlockPos, Ground> box(Ground wall, int high) {
+		return at -> ring(at, 4) && at.getY() > 63 && at.getY() <= 63 + high ? wall : field(b -> false, 40).apply(at);
 	}
 
 	private static boolean ring(BlockPos at, int out) {

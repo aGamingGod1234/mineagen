@@ -396,7 +396,7 @@ public final class SightedFeatures {
 	}
 
 	/** Whether a seen block shows building: natural terrain inside a structure's box never identifies it. */
-	static boolean built(BlockState state, String structureLabel) {
+	public static boolean built(BlockState state, String structureLabel) {
 		if (state.isAir() || !state.getFluidState().isEmpty() && !state.hasProperty(
 				net.minecraft.world.level.block.state.properties.BlockStateProperties.WATERLOGGED)) return false;
 		if ("ruined portal".equals(structureLabel) && state.is(Blocks.OBSIDIAN)) return true;
