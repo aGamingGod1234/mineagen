@@ -116,7 +116,7 @@ export function noteRepeat(state, receipt, at, focus, { repeatCount = REPEAT_COU
 export const SEARCH_MS = 3 * 60_000;
 export const SEARCH_ACTIONS = 10;
 const LOOKING = new Set(['control', 'look_at']), MOVING = new Set(['navigate_to', 'move_to', 'travel_to']);
-const WORKING = /^(break_block|dig_to|craft_|place_block|furnace_|fight_|use_ranged|cast_obsidian|build$|barter_until|farm$|interact_|use_item)/;
+const WORKING = /^(break_block|dig_to|craft_|place_block|furnace_|fight_|use_ranged|cast_obsidian|build$|barter_until|farm$|animal$|interact_|use_item)/;
 
 export function noteSearch(state, receipt, at, focus, { searchMs = SEARCH_MS, searchActions = SEARCH_ACTIONS } = {}) {
  const type = receipt?.actionType;

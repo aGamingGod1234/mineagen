@@ -95,7 +95,7 @@ test('oversized recovery compaction retains remembered provenance and reports om
 
 test('every native actionType entry point advertises exactly the catalogue enum and admits the same set', () => {
 	const catalogue = Object.keys(ACTION_FIELDS).filter(type => !SWITCHED_OFF_ACTIONS.has(type));
-	assert.deepEqual([...SWITCHED_OFF_ACTIONS], ['farm']); // work.farm is off by default
+	assert.deepEqual([...SWITCHED_OFF_ACTIONS], ['farm', 'animal']); // work.farm and work.animals are off by default
 	const schemas = {
 		act: MINECRAFT_DYNAMIC_TOOLS.find(({ name }) => name === 'act').inputSchema.properties.actionType,
 		startAction: MINECRAFT_DYNAMIC_TOOLS.find(({ name }) => name === 'startAction').inputSchema.properties.actionType,

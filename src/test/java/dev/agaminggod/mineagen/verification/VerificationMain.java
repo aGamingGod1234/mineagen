@@ -398,6 +398,8 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.VeinPlanVerification.class, dev.agaminggod.mineagen.server.runtime.controller.VeinPlanVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.VeinSelectedToolInventoryVerification.class, dev.agaminggod.mineagen.server.runtime.controller.VeinSelectedToolInventoryVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.FarmPlanVerification.class, dev.agaminggod.mineagen.server.runtime.controller.FarmPlanVerification::verify);
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.AnimalPlanVerification.class, dev.agaminggod.mineagen.server.runtime.controller.AnimalPlanVerification::verify);
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.RideCourseVerification.class, dev.agaminggod.mineagen.server.runtime.controller.RideCourseVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.TravelStopsVerification.class, dev.agaminggod.mineagen.server.runtime.controller.TravelStopsVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelStallWatchVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.WayOnSearchVerification.verify();
@@ -547,6 +549,7 @@ public final class VerificationMain {
 				"cast_obsidian",
 				"barter_until",
 				"farm",
+				"animal",
 				"rest",
 				"escape",
 				"build",
@@ -632,6 +635,14 @@ public final class VerificationMain {
 				"OUT_OF_RANGE",
 				"maxBlocks",
 				"mine_vein maxBlocks is at most 64"
+		);
+		assertDecodedType("animal", "\"job\":\"tame\",\"what\":\"wolf\",\"timeoutMs\":600000", ActionType.ANIMAL);
+		assertDecodedType("animal", "\"job\":\"ride\",\"x\":4,\"y\":64,\"z\":-2,\"radius\":32,\"allowed\":true,\"timeoutMs\":600000", ActionType.ANIMAL);
+		expectProtocolException(
+				() -> decodeArguments("animal", "\"job\":\"lead\",\"what\":\"cow\",\"count\":17,\"timeoutMs\":600000"),
+				"OUT_OF_RANGE",
+				"count",
+				"animal count is at most 16"
 		);
 		assertDecodedType("farm", "\"job\":\"milk\",\"timeoutMs\":600000", ActionType.FARM);
 		assertDecodedType("farm", "\"job\":\"crops\",\"what\":\"wheat\",\"count\":12,\"x\":4,\"y\":64,\"z\":-2,\"radius\":12,\"timeoutMs\":600000", ActionType.FARM);
