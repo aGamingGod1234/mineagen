@@ -2525,7 +2525,7 @@ export class NativeToolRuntime {
 			act: async (actionType, args) => blockingRun.interruptedBy !== null ? { state: 'INTERRUPTED', reasonCode: 'DANGER' } : move(actionType, args),
 			closeMenu: args => move('menu_close', args),
 			menu: options => openMenu(this.#pages(record), options),
-			blocksNear: () => blocksNear(this.#pages(record)),
+			blocksNear: options => blocksNear(this.#pages(record), options),
 			interrupted: () => blockingRun.interruptedBy !== null,
 		});
 	}

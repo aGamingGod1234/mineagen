@@ -69,6 +69,8 @@ const HAUL_CHEST_TURNS = 2;
 const HAUL_CHEST_MS = 120_000;
 // end.bedByPortal: tries at a bed beside the End portal per life in a world.
 const END_BED_TRIES = 2;
+// Stands in that room looked over for a place; each costs a few block pages.
+const END_BED_LOOKS = 8;
 const TRAVEL_ACTIONS = new Set(['navigate_to', 'move_to', 'travel_to']);
 const BODY_PORTS = ['latest', 'acting', 'blocking', 'reflexFiring', 'epoch', 'observe', 'inspect', 'executeAction', 'withBlockingToolRun', 'searchBody', 'chestBody', 'knownSources', 'trace'];
 
@@ -335,13 +337,13 @@ export class Habits {
 		if (!view) return null;
 		const plan = bedStep(request.tool, latest.observation, view, this.#environment);
 		if (plan === null) return null;
-		const life = `${record.agentId}|${view.worldId}|${view.deaths}`, tries = this.#bedTries.get(life) ?? 0;
-		if (tries >= END_BED_TRIES) return null;
-		this.#bedTries.set(life, tries + 1);
-		return this.#endBedRun(request, record, plan);
+		const life = `${record.agentId}|${view.worldId}|${view.deaths}`, tried = this.#bedTries.get(life) ?? { moves: 0, stands: new Set() };
+		if (tried.moves >= END_BED_TRIES || tried.stands.size >= END_BED_LOOKS || tried.stands.has(plan.stand)) return null;
+		this.#bedTries.set(life, tried);
+		return this.#endBedRun(request, record, plan, tried);
 	}
 
-	async #endBedRun(request, record, plan) {
+	async #endBedRun(request, record, plan, tried) {
 		const epoch = this.#body.epoch(record.agentId);
 		let done;
 		try {
@@ -351,6 +353,8 @@ export class Habits {
 			if (this.#body.epoch(record.agentId) !== epoch) throw error;
 			done = { ok: false, at: null, why: error?.code ?? 'error' };
 		}
+		// A stand with no room for the bed costs no try: the next one may have it.
+		if (done.moved === false) tried.stands.add(plan.stand); else tried.moves += 1;
 		if (this.#body.epoch(record.agentId) !== epoch) throw codedError('STALE_NATIVE_TOOL', 'The bed by the End portal outlived its lifecycle');
 		this.#body.trace('native_end_bed', { agentId: record.agentId, goalRevision: record.goalRevision, ok: done.ok, at: done.at, why: done.why });
 		const note = bedNote(done);

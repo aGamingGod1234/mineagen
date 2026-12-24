@@ -8,19 +8,22 @@ import { getSwitch } from './switches.mjs';
  * end.bedByPortal: with the eyes to open the End portal in the bag, the body puts the bed it carries on the portal room's
  * floor and uses it once, so a death in the End wakes it beside the open portal. There is no other quick way back: in the
  * recorded games it woke 700 to 2,573 blocks away 20 times, and got back in 9 times, after 15 to 24 minutes. The body does not walk
- * for it: in 23 of 23 recorded visits it stood still on that floor before it stepped in.
+ * for it: in 23 of 23 recorded visits it stood still on that floor before it stepped in, in 21 of them where the bed fits.
  */
 
 const OVERWORLD = 'minecraft:overworld', EYE = 'minecraft:ender_eye', FRAME = 'minecraft:end_portal_frame', PORTAL = 'minecraft:end_portal';
 const BED = /^minecraft:[a-z_]+_bed$/;
 /** A frame this near is the room the body stands in. */
-const FRAME_NEAR = 12;
+const FRAME_NEAR = 12, FRAME_HIGH = 4;
 /** A respawn set this near needs no second bed. */
 const SPAWN_NEAR = 24;
 const FOOT_FAR = 2;
 // Vanilla sets no respawn from further than this off a bed's cell.
 const USE_FLAT = 3, USE_HIGH = 2;
-const LAVA_CLEAR = 2;
+// The room's own pools lie behind a rim one block wide: next to the rim is as near as the bed may stand.
+const LAVA_CLEAR = 1;
+/** How far round the body the bed may not cut one part of the floor off from another. */
+const WAY_FAR = 5;
 export const BED_MS = 20_000;
 const MAX_PLACES = 3;
 const SIDES = [[1, 0], [-1, 0], [0, 1], [0, -1]];
@@ -53,6 +56,18 @@ export function bedCells(o, blocks) {
 		&& !kept.some(b => Math.abs(b.x - x) <= 1 && Math.abs(b.z - z) <= 1 && Math.abs(b.y - y) <= 2);
 	const offBody = (x, z) => Math.abs(x + 0.5 - at.x) > 0.9 || Math.abs(z + 0.5 - at.z) > 0.9;
 	const feet = { x: Math.floor(at.x), y: Math.floor(at.y + 0.01), z: Math.floor(at.z) }, found = [];
+	// The floor that can be walked from the body's cell, round what a bed would cover.
+	const walked = (y, covered) => {
+		const seen = new Set([key(feet.x, y, feet.z)]), queue = [[feet.x, feet.z]];
+		for (const [x, z] of queue) for (const [sx, sz] of SIDES) {
+			const k = key(x + sx, y, z + sz);
+			if (seen.has(k) || covered.includes(k) || Math.max(Math.abs(x + sx - feet.x), Math.abs(z + sz - feet.z)) > WAY_FAR || !stands(x + sx, y, z + sz)) continue;
+			seen.add(k); queue.push([x + sx, z + sz]);
+		}
+		return seen;
+	};
+	const before = new Map([0, -1].map(dy => [feet.y + dy, walked(feet.y + dy, [])]));
+	const leavesWay = (y, covered) => { const after = walked(y, covered); return [...before.get(y)].every(k => after.has(k) || covered.includes(k)); };
 	for (let dx = -FOOT_FAR; dx <= FOOT_FAR; dx++) for (let dz = -FOOT_FAR; dz <= FOOT_FAR; dz++) for (const dy of [0, -1]) {
 		const x = feet.x + dx, y = feet.y + dy, z = feet.z + dz, ax = x + 0.5 - at.x, az = z + 0.5 - at.z;
 		// The head goes one further the way the body faces: that must be plain from where it stands.
@@ -61,6 +76,8 @@ export function bedCells(o, blocks) {
 		if (![[x, z], [hx, hz]].every(([cx, cz]) => stands(cx, y, cz) && clear(cx, y, cz) && offBody(cx, cz))) continue;
 		// Room to wake up on beside it.
 		if (!SIDES.some(([sx, sz]) => [[x + sx, z + sz], [hx + sx, hz + sz]].some(([cx, cz]) => !(cx === x && cz === z) && !(cx === hx && cz === hz) && stands(cx, y, cz) && clear(cx, y, cz)))) continue;
+		// On the body's own side of the wall; a bed in the room's only doorway, or right before it, would shut it.
+		if (![key(x, y, z), key(hx, y, hz)].every(k => before.get(y).has(k)) || !leavesWay(y, [key(x, y, z), key(hx, y, hz)])) continue;
 		found.push({ x, y, z, far: Math.hypot(ax, az) + Math.abs(dy) });
 	}
 	return found.sort((a, b) => a.far - b.far).map(({ x, y, z }) => ({ x, y, z }));
@@ -73,8 +90,9 @@ export function bedCells(o, blocks) {
 export function bedStep(tool, o, view, environment = process.env) {
 	if (!bedByPortalOn(environment) || o?.world?.dimension !== OVERWORLD || !Array.isArray(o.inventory?.items) || !placesNamed(tool)) return null;
 	if ([o.continuity?.rememberedSections].flat().some(section => ['inventory', 'blocks'].includes(section)) || notNow(o) !== null) return null;
-	const at = placeOf(o), rows = (o.blocks ?? []).filter(b => b?.visible !== false);
-	const frames = rows.filter(b => b.blockId === FRAME && near(b, at, FRAME_NEAR));
+	const at = placeOf(o), rows = [...(o.blocks ?? []), ...(o.landmarks ?? [])].filter(b => b?.visible !== false && b?.remembered !== true);
+	if (at === null) return null;
+	const frames = [...new Map(rows.filter(b => b.blockId === FRAME && near(b, at, FRAME_NEAR) && Math.abs(b.y - at.y) <= FRAME_HIGH).map(b => [key(b.x, b.y, b.z), b])).values()];
 	if (frames.length === 0) return null;
 	const spawn = view?.spawn;
 	if (spawn?.kind === 'set' && spawn.dimension === OVERWORLD && near(spawn, at, SPAWN_NEAR)) return null;
@@ -83,8 +101,9 @@ export function bedStep(tool, o, view, environment = process.env) {
 	if (eyes + set < FRAME_EYES && view?.frame?.open !== true && !rows.some(b => b.blockId === PORTAL)) return null;
 	const standing = rows.find(b => BED.test(b.blockId ?? '') && reaches(at, b)) ?? null;
 	const bed = held.find(i => BED.test(i.itemId))?.itemId ?? null;
-	if (standing === null && (bed === null || bedCells(o, []).length === 0)) return null;
-	return { bed, at: standing === null ? null : { x: standing.x, y: standing.y, z: standing.z } };
+	if (standing === null && bed === null) return null;
+	// Whether the bed fits is read page by page (runBed): a sample lists 8 blocks of a kind, never the floor.
+	return { bed, at: standing === null ? null : { x: standing.x, y: standing.y, z: standing.z }, stand: key(Math.floor(at.x), Math.floor(at.y + 0.01), Math.floor(at.z)) };
 }
 
 const handOf = o => o.inventory?.selectedItem ?? (o.inventory?.items ?? []).find(row => row.slot === 'mainhand' || row.slot === o.inventory?.selectedSlot)?.itemId ?? 'minecraft:air';
@@ -92,14 +111,16 @@ const respawnSet = (o, since) => (o.perception?.events ?? []).some(e => e?.type 
 
 /**
  * Puts the bed down, uses it, and takes back in hand what was held. body: the chest body (haul-chest.mjs). Returns
- * { ok, at, why }; the order goes on whatever comes of it.
+ * { ok, at, why, moved }; moved false: nothing was tried, a bed fits nowhere here. The order goes on whatever comes of it.
  */
 export async function runBed(plan, body) {
 	let o = await body.observe(), at = plan.at, why = notNow(o) ?? (body.interrupted() ? 'danger' : null);
-	if (why !== null) return { ok: false, at: null, why };
+	if (why !== null) return { ok: false, at: null, why, moved: false };
 	const hand = handOf(o);
 	if (at === null) {
-		for (const cell of bedCells(o, await body.blocksNear()).slice(0, MAX_PLACES)) {
+		const cells = bedCells(o, await body.blocksNear({ whole: true })).slice(0, MAX_PLACES);
+		if (cells.length === 0) return { ok: false, at: null, why: 'no place here takes the bed', moved: false };
+		for (const cell of cells) {
 			const placed = await body.act('place_block', { ...cell, face: 'up', itemId: plan.bed });
 			if (placed?.state === 'SUCCEEDED') { at = cell; break; }
 			why = placed?.reasonCode ?? 'not placed';
@@ -118,9 +139,9 @@ export async function runBed(plan, body) {
 		}
 		// By night the click lays the body down; the portal does not wait for the morning.
 		if (ok && !body.interrupted()) await body.act('wake_up', {});
-	} else why ??= 'no place here takes the bed';
+	}
 	if (hand !== 'minecraft:air' && handOf(await body.observe()) !== hand && !body.interrupted()) await body.act('select_item', { itemId: hand });
-	return { ok, at, why };
+	return { ok, at, why, moved: true };
 }
 
 /** One sentence for the model once the respawn is set. */
@@ -134,6 +155,6 @@ export function endDropsBy(o, known, environment = process.env) {
 	const death = o.recovery?.lastDeath, spawn = known?.spawn, at = placeOf(o);
 	if (death?.dimensionId !== 'minecraft:the_end' || ![death.x, death.z].every(Number.isFinite) || !(o.recovery.lastLostInventory ?? []).some(i => i?.count > 0 && GEAR.test(i.itemId ?? '')) || dropLoss(death) === 'void') return null;
 	if (o.recovery.dropTicking?.tickedSeconds >= 300 || spawn?.kind !== 'set' || spawn.dimension !== OVERWORLD || at === null || !near(spawn, at, SPAWN_NEAR)) return null;
-	if (!(o.blocks ?? []).some(b => [FRAME, PORTAL].includes(b?.blockId))) return null;
+	if (![...(o.blocks ?? []), ...(o.landmarks ?? [])].some(b => [FRAME, PORTAL].includes(b?.blockId))) return null;
 	return `what you carried lies in the End, ${Math.round(Math.hypot(death.x - END_ARRIVAL.x, death.z - END_ARRIVAL.z))} blocks from where the portal puts you`;
 }
