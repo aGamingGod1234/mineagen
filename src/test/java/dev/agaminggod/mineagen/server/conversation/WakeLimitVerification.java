@@ -21,13 +21,14 @@ public final class WakeLimitVerification {
 		WakeLimit limit = new WakeLimit();
 		for (int i = 0; i < WakeLimit.PER_PLAYER; i++) assertEquals(true, limit.allows(BOT, player(1), 1_000L + i), "an ordinary chat gets through");
 		assertEquals(false, limit.allows(BOT, player(1), 2_000L), "one player cannot keep the bot busy");
+		assertEquals("Rook has a lot of messages right now and will read this one later.", WakeLimit.waits("Rook"), "and is told so");
 		assertEquals(true, limit.allows(BOT, player(2), 2_000L), "another player still gets through");
 		assertEquals(true, limit.allows(OTHER_BOT, player(1), 2_000L), "each bot counts by itself");
 		int through = 0;
 		for (int i = 3; i < 13; i++) if (limit.allows(BOT, player(i), 3_000L)) through++;
 		assertEquals(WakeLimit.PER_BOT - WakeLimit.PER_PLAYER - 1, through, "ten players together cannot either");
 		assertEquals(true, limit.allows(BOT, player(1), 1_000L + WakeLimit.WINDOW_MS), "a minute later the first one gets through again");
-		return WakeLimit.PER_PLAYER + 5;
+		return WakeLimit.PER_PLAYER + 6;
 	}
 
 	private static int verifyWake() {

@@ -34,6 +34,11 @@ final class WakeLimit {
 		return true;
 	}
 
+	/** What the sender of a message over the limit is told. */
+	static String waits(String botName) {
+		return botName + " has a lot of messages right now and will read this one later.";
+	}
+
 	synchronized void removeAgent(AgentId agentId) {
 		byBot.remove(agentId);
 		byPlayer.keySet().removeIf(pair -> pair.agentId().equals(agentId));

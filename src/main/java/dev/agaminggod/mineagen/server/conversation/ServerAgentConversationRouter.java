@@ -167,6 +167,7 @@ public final class ServerAgentConversationRouter {
 		if (!vanillaAlreadyEchoed && !receipt.deliveredIds().contains(source.getUUID().toString())) {
 			source.sendSystemMessage(directComponent(source.getScoreboardName(), recipient.displayName(), event.text(), false));
 		}
+		if (!mayWake) source.sendSystemMessage(Component.literal(WakeLimit.waits(recipient.displayName())));
 		return receipt;
 	}
 
@@ -273,6 +274,7 @@ public final class ServerAgentConversationRouter {
 			boolean seenThroughBody = mirror && PovMessageRelay.relaysAnyTo(participant.player().getUUID(), agentBodies);
 			// The "[DM]" line on a bot's own screen wakes it too, so a message over the limit goes to its inbox only.
 			boolean inboxOnly = participant.agentRecord() != null && event.wake() == ConversationEvent.Wake.CONTEXT;
+			if (deliverToPlayers && inboxOnly) PovMessageRelay.show(participant.player(), component(event, sourceName, recipientName, mirror));
 			if (deliverToPlayers && !inboxOnly && !seenThroughBody && !suppressedPlayerIds.contains(participant.player().getUUID().toString())) {
 				if (event.audience() == ConversationAudience.DIRECT
 						&& !mirror
