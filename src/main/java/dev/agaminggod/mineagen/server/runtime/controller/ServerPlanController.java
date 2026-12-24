@@ -54,7 +54,7 @@ public final class ServerPlanController implements ServerController {
 	/** A line for every cell and phase, to read where the time goes: -Dmineagen.build.plan.trace=true. */
 	private static final boolean TRACE = Boolean.getBoolean("mineagen.build.plan.trace");
 	private static final int MAX_PILLAR = 12;
-	private static final int CELL_TRIES = 3;
+	private static final int CELL_TRIES = 3, SCORE_CHECKS = 8;
 	private static final int CELLS_A_LOOK_TICK = 1_200, CELLS_A_WORK_TICK = 80;
 	private static final int MAX_BARREN_WALKS = 8;
 	private static final int SURVEY_AGAIN_TICKS = 300;
@@ -82,6 +82,8 @@ public final class ServerPlanController implements ServerController {
 	private static final class Work {
 		final BlockPos at;
 		final BuildPlan.Kind kind;
+		/** Leaves beside the plan: cut for room to walk and see, no harm done when they stay. */
+		boolean trim;
 		int tries;
 		String why = "";
 		Work(BlockPos at, BuildPlan.Kind kind) { this.at = at; this.kind = kind; }
@@ -350,6 +352,13 @@ public final class ServerPlanController implements ServerController {
 		}
 		TickResult missing = missing(player, need);
 		if (missing != null) return missing;
+		for (BlockPos at : BlockPos.betweenClosed(origin.offset(plan.low.getX() - 1, 1, plan.low.getZ() - 1), origin.offset(plan.high.getX() + 1, 3, plan.high.getZ() + 1))) {
+			BlockState state = known(player, at);
+			if (state == null || !state.is(BlockTags.LEAVES) || left.stream().anyMatch(work -> work.at.equals(at))) continue;
+			Work trim = new Work(at.immutable(), null);
+			trim.trim = true;
+			left.add(trim);
+		}
 		// Only an order that goes ahead takes the place of the last one's memory.
 		NOTES.put(player.getUUID(), note);
 		LOGGER.info("[plan] {} builds {} blocks at {} ({} stand)", name(player), total, xyz(origin), standing);
@@ -446,7 +455,14 @@ public final class ServerPlanController implements ServerController {
 		return out;
 	}
 
-	private static int stage(Work work) { return work.kind == null ? 0 : 1 + work.kind.late(); }
+	/** What stands in the way above the ground row goes first too, whatever comes there: a trunk or leaves hide the floor. */
+	private int stage(Work work) { return work.kind == null || inTheWay(work) ? 0 : 1 + work.kind.late(); }
+
+	private boolean inTheWay(Work work) {
+		if (work.kind == null || work.at.getY() <= origin.getY()) return false;
+		BlockState state = lastSeen.get(work.at.asLong());
+		return state != null && !state.canBeReplaced() && !work.kind.stands(state);
+	}
 
 	private double order(ServerPlayer player, Vec3 eye, Work work) {
 		Vec3 to = Vec3.atCenterOf(work.at).subtract(eye);
@@ -553,7 +569,7 @@ public final class ServerPlanController implements ServerController {
 	private TickResult drop(Work work) {
 		current = null;
 		left.remove(work);
-		failed.add(work);
+		if (!work.trim) failed.add(work);
 		return running();
 	}
 
@@ -690,21 +706,26 @@ public final class ServerPlanController implements ServerController {
 	/** How many of the cells due an eye here could work, none unless one of them is truly in sight. */
 	private double reached(ServerPlayer player, BlockPos spot, Vec3 eye, Search s) {
 		double reach = player.blockInteractionRange() - 0.3D;
-		int count = 0, checked = 0, seen = 0;
+		List<Work> near = new ArrayList<>();
 		for (Work work : s.active) {
 			if (Vec3.atCenterOf(work.at).distanceToSqr(eye) > (reach + 0.4D) * (reach + 0.4D)) continue;
 			if (work.at.equals(spot) || work.at.equals(spot.above()) || work.at.equals(spot.below())) continue;
-			BlockState state = known(player, work.at);
-			boolean dig = state != null && (work.kind == null || !state.canBeReplaced());
-			if (!dig && work.kind != null && !turnedTo(player, eye, work.at, reach, s.holds)) continue;
-			count++;
-			if (checked < 5) {
-				checked++;
-				if (state == null && work.kind == null || (dig ? TargetSightline.block(player.level(), CollisionContext.of(player), eye, work.at, reach, null) != null : sees(player, eye, work.at))) seen++;
-			}
-			if (count >= 30) break;
+			if (!digs(player, work) && work.kind != null && !turnedTo(player, eye, work.at, reach, s.holds)) continue;
+			near.add(work);
+			if (near.size() >= 40) break;
 		}
-		return count == 0 || seen == 0 ? 0.0D : count * (double) seen / checked;
+		// A few of them spread over the lot stand for all: a trunk may hide the first ones and not the rest.
+		int checks = Math.min(SCORE_CHECKS, near.size()), seen = 0;
+		for (int i = 0; i < checks; i++) {
+			Work work = near.get(i * near.size() / checks);
+			if (known(player, work.at) == null && work.kind == null || (digs(player, work) ? TargetSightline.block(player.level(), CollisionContext.of(player), eye, work.at, reach, null) != null : sees(player, eye, work.at))) seen++;
+		}
+		return seen == 0 ? 0.0D : Math.min(30.0D, near.size() * (double) seen / checks);
+	}
+
+	private boolean digs(ServerPlayer player, Work work) {
+		BlockState state = known(player, work.at);
+		return state != null && (work.kind == null || !state.canBeReplaced());
 	}
 
 	/** Geometry only: the eye lies outside a face that borders the cell, in reach of it. */
@@ -842,6 +863,8 @@ public final class ServerPlanController implements ServerController {
 		if (result.state() != State.SUCCEEDED && current == work) return giveUpHere(work, result.reasonCode() + " " + result.message());
 		opened++;
 		trace(player, "cleared " + xyz(work.at));
+		// The next block waits for its turn: the rest in the way comes out first.
+		if (work.kind != null && work.at.getY() > origin.getY()) current = null;
 		return running();
 	}
 

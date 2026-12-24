@@ -87,8 +87,16 @@ async function changed(command, ground, inside) {
 		});
 		boxes = next;
 	}
-	return all(found, async cell => {
-		const now = passed(await command(`execute if block ${cell.join(' ')} #minecraft:air`)) ? 'gone' : 'placed or changed';
-		return `${now} at ${cell.join(',')}`;
+	// Leaves, grass and flowers round a new house are cut by anyone; the rest counts.
+	const rows = await all(found, async cell => {
+		const was = [cell[0] + AWAY, cell[1], cell[2]].join(' ');
+		if (passed(await command(`execute if block ${cell.join(' ')} #minecraft:air`))) {
+			for (const soft of ['#minecraft:leaves', '#minecraft:replaceable', '#minecraft:flowers', '#minecraft:saplings']) if (passed(await command(`execute if block ${was} ${soft}`))) return null;
+			return `${passed(await command(`execute if block ${was} #minecraft:logs`)) ? 'log ' : ''}gone at ${cell.join(',')}`;
+		}
+		// Covered grass turns to dirt, grass spreads, leaves count their distance to a trunk.
+		for (const live of ['#minecraft:leaves', '#minecraft:dirt', '#minecraft:replaceable']) if (passed(await command(`execute if block ${was} ${live}`)) && passed(await command(`execute if block ${cell.join(' ')} ${live}`))) return null;
+		return `placed or changed at ${cell.join(',')}`;
 	});
+	return rows.filter(Boolean);
 }
