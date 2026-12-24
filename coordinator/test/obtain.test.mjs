@@ -2556,3 +2556,24 @@ test('an ore lead withdrawn between locating and mining is replanned before the 
 	assert.equal(body.calls.some(([type]) => type === 'mine'), false);
 	assert.ok(body.calls.some(([type]) => type === 'gather'));
 });
+
+test('kit.toolWood: an order in the open with little wood cuts the tree beside it once, then does its work; off it does not', async () => {
+	for (const on of [false, true]) {
+		const body = simulatedBody({ start: { stone_pickaxe: 1, crafting_table: 1, oak_planks: 4, iron_ingot: 3 } });
+		const observe = body.observe;
+		body.observe = async () => {
+			const o = await observe();
+			o.blocks.push({ blockId: 'minecraft:oak_leaves', x: 3, y: 67, z: 3 });
+			o.player.skyOpen = true;
+			o.world = { dimension: 'minecraft:overworld', dayTime: 3_000 };
+			return o;
+		};
+		process.env.MINEAGEN_KIT_TOOL_WOOD = on ? 'on' : 'off';
+		try {
+			const result = await runObtain({ item: 'bucket', count: 1 }, body, { now: ticking() });
+			assert.equal(result.state, 'SUCCEEDED', result.message);
+		} finally { delete process.env.MINEAGEN_KIT_TOOL_WOOD; }
+		assert.equal(body.calls.filter(([type]) => type === 'gather').length, on ? 1 : 0);
+		assert.equal(body.inv.get('oak_log') ?? 0, on ? 7 : 0);
+	}
+});

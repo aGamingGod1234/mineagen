@@ -210,6 +210,7 @@ const READS = [
 	['pickup.rodStep', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerItemPickupController.java', 'Switches.get("pickup.rodStep")'],
 	['kit.rekit', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.rekit', environment)"],
 	['kit.ironTripArmour', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.ironTripArmour', environment)"],
+	['kit.toolWood', 'coordinator/src/tool-wood.mjs', "getSwitch('kit.toolWood', environment)"],
 	['kit.tripOverrule', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.tripOverrule', environment)"],
 	['portal.readyCrossing', 'coordinator/src/portal-readiness.mjs', "getSwitch('portal.readyCrossing', environment)"],
 	['portal.door', 'coordinator/src/skill-fits.mjs', "getSwitch('portal.door', environment)"],
