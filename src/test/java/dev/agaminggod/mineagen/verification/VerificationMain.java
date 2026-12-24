@@ -47,6 +47,7 @@ import dev.agaminggod.mineagen.server.CoordinatorProcessOwnershipVerification;
 import dev.agaminggod.mineagen.server.CoordinatorStartupSmokeVerification;
 import dev.agaminggod.mineagen.server.CoordinatorLogRotationVerification;
 import dev.agaminggod.mineagen.server.NodeRuntimeLocatorVerification;
+import dev.agaminggod.mineagen.server.SystemOwnedFileVerification;
 import dev.agaminggod.mineagen.server.CoordinatorLaunchPolicyVerification;
 import dev.agaminggod.mineagen.server.CoordinatorExhaustedStatusSnapshotVerification;
 import dev.agaminggod.mineagen.server.CoordinatorVoiceEndpointVerification;
@@ -125,6 +126,7 @@ import dev.agaminggod.mineagen.server.runtime.controller.CombatPlanningVerificat
 import dev.agaminggod.mineagen.server.runtime.controller.CombatResultContractVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.DigContinuationVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.DigPlanVerification;
+import dev.agaminggod.mineagen.server.runtime.controller.DigPastWaterVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.DragonPerchSafetyVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.EscapeVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.FightWeaponBreakVerification;
@@ -282,6 +284,8 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.perception.LavaFlowVerification.class, dev.agaminggod.mineagen.server.perception.LavaFlowVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.EdgesAndEyesVerification.class, dev.agaminggod.mineagen.server.runtime.controller.EdgesAndEyesVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.ThreatRowsVerification.class, dev.agaminggod.mineagen.server.runtime.controller.ThreatRowsVerification::verify);
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.SafeStepSearchVerification.class, dev.agaminggod.mineagen.server.runtime.controller.SafeStepSearchVerification::verify);
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.CorneredStandVerification.class, dev.agaminggod.mineagen.server.runtime.controller.CorneredStandVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LavaStepVerification.verify();
 		passedAssertions += runSuite(VeinPickupLavaGapVerification.class, VeinPickupLavaGapVerification::verify);
 		passedAssertions += runSuite(GoalControlVerification.class, GoalControlVerification::verify);
@@ -301,6 +305,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(CoordinatorRecoveryFaultMatrixVerification.class, CoordinatorRecoveryFaultMatrixVerification::verify);
 		passedAssertions += CoordinatorLogRotationVerification.verify();
 		passedAssertions += NodeRuntimeLocatorVerification.verify();
+		passedAssertions += SystemOwnedFileVerification.verify();
 		passedAssertions += CoordinatorLaunchPolicyVerification.verify();
 		passedAssertions += CoordinatorExhaustedStatusSnapshotVerification.verify();
 		passedAssertions += runSuite(RetreatEmergencyPriorityVerification.class, RetreatEmergencyPriorityVerification::verify);
@@ -425,10 +430,12 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.SkipUnreachableVerification.class, dev.agaminggod.mineagen.server.runtime.controller.SkipUnreachableVerification::verify);
 		passedAssertions += runSuite(ShelterPlanVerification.class, ShelterPlanVerification::verify);
 		passedAssertions += runSuite(RestSpotVerification.class, RestSpotVerification::verify);
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.CarryOnRulesVerification.verify();
 		passedAssertions += runSuite(PoolMemoryVerification.class, PoolMemoryVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.PoolRevisitVerification.verify();
 		passedAssertions += runSuite(BuildPlanVerification.class, BuildPlanVerification::verify);
 		passedAssertions += runSuite(DigPlanVerification.class, DigPlanVerification::verify);
+		passedAssertions += runSuite(DigPastWaterVerification.class, DigPastWaterVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification.class, dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.VerticalDescentHeadingVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.MiningToolsVerification.verify();
@@ -436,6 +443,8 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.VeinSelectedToolInventoryVerification.class, dev.agaminggod.mineagen.server.runtime.controller.VeinSelectedToolInventoryVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.TravelStopsVerification.class, dev.agaminggod.mineagen.server.runtime.controller.TravelStopsVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelStallWatchVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.WayOnSearchVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelOvertimeVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelStallTickVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.HandPassageCallVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.DigSlotVerification.verify();

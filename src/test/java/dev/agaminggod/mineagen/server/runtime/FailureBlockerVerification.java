@@ -34,11 +34,13 @@ public final class FailureBlockerVerification {
 		assertEquals("Navigation timed out", FailureBlocker.append("Navigation timed out", ""), "a family without a fact leaves the message unchanged");
 		assertEquals("destination 0.9m away", FailureBlocker.append("Navigation timed out", "destination 0.9m away"), "a timed-out walk says how far is left");
 		assertEquals("destination 3.0m away", FailureBlocker.append(null, "destination 3.0m away"), "a missing message becomes the fact");
+		assertEquals("Breaking 3,64,1 was denied; this server lets nobody but its operators dig, build or open anything within 16 blocks of x 0, z -8; it works further out",
+				FailureBlocker.append("Breaking 3,64,1 was denied", FailureBlocker.protectedFact(16, new BlockPos(0, 70, -8))), "protected ground says how far it reaches");
 		JsonObject entityTarget = new JsonObject();
 		entityTarget.addProperty("targetId", "uuid");
 		assertEquals("Attack target is out of reach", FailureBlocker.withBlocker(null, ActionType.ATTACK, entityTarget, "TARGET_TOO_FAR", "Attack target is out of reach"),
 				"without a player or block target nothing is read or invented");
-		return 9 + perception();
+		return 10 + perception();
 	}
 
 	private static int perception() {
