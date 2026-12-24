@@ -1,0 +1,5 @@
+# #639 The order record no longer holds up the game
+
+- **Problem:** The server writes down every order the AI gives, so that no order runs twice after a crash. It waited for the disk to confirm each entry in the middle of a game tick, and the whole world stood still until the disk answered, up to a third of a second.
+- **Solution:** Each entry is still written at once, but a helper beside the game confirms it on the disk, at most once a second and when the world saves. Each entry also says how much was confirmed before it, so after a power cut the record tells a torn last second, which it drops, from real damage, which it refuses.
+- **Result:** Measured with 8 bots: before, the server was caught waiting for the disk in 3 to 117 ticks in each of nine runs; with the change in none, in one run with 8 bots and one of 48 arrivals with 4. How long the disk takes depends on the machine. The record was cut or damaged at every byte of its last second and opened again each time (4,043 checks), and no order still in it ran twice.

@@ -168,8 +168,8 @@ jobs:
           .\scripts\test-minecraft-server-loopback-policy.ps1
           .\scripts\test-runtime-target-isolation.ps1
           # Gradle's build includes check. Linux runs check on PRs; Windows runs check on pushes to main.
-          $tasks = @('assemble', 'packageWindowsDistribution')
-          if ($env:GITHUB_EVENT_NAME -eq 'push') { $tasks = @('build', 'packageWindowsDistribution') }
+          $tasks = @('assemble', 'packageWindowsDistribution', 'packageLauncherPack')
+          if ($env:GITHUB_EVENT_NAME -eq 'push') { $tasks = @('build', 'packageWindowsDistribution', 'packageLauncherPack') }
           # Reuse the Gradle daemon when 26.1 and 26.2 will also be packaged in this job with a warm cache.
           $daemonArgs = @('--no-daemon')
           if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:WIN_ALL_TARGETS -eq 'true' -and $env:GRADLE_CACHE_HIT -eq 'true') {
@@ -198,9 +198,17 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           $builtMod = ".\build\libs\mineagen-$env:MOD_VERSION.jar"
           $archive = ".\build\distributions\$env:DISTRIBUTION_NAME.zip"
-          .\scripts\verify-coordinator-packaging.ps1 -JarPath $builtMod
-          .\scripts\verify-distribution-runtime.ps1
-          # Run the slow normal-profile updater test (uses an isolated temp directory) alongside ZIP inspection.
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') {
+            # The runner's own temp folder is on the faster disk. On one machine, three times each: updater test 31-35 s
+            # there, 42-47 s in the user's temp folder; installer test 17-18 s, 22-35 s. The name makes the path as long as
+            # the user's. Pushes to main keep the user's folder, which is on another drive than the checkout.
+            $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'AppData-Local-Temp-of-runner')).FullName
+          }
+          # Gradle's own Java may still be shutting down, and the updater refuses beside a Java process it cannot read.
+          try { Get-Process -Name java -ErrorAction SilentlyContinue | Wait-Process -Timeout 10 -ErrorAction SilentlyContinue }
+          catch { Write-Host "Java ended while it was being waited for: $_" }
+          # The slow normal-profile updater test runs beside the checks that start no Java: it refuses to work beside any
+          # javaw.exe, even the installer's own "javaw -version".
           $start = [Diagnostics.ProcessStartInfo]::new()
           $start.FileName = (Get-Process -Id $PID).Path
           $start.Arguments = '-NoProfile -NonInteractive -File ./scripts/test-install-normal-profile-update.ps1 -ProjectRoot .'
@@ -208,6 +216,8 @@ jobs:
           $start.WorkingDirectory = (Get-Location).ProviderPath
           $updater = [Diagnostics.Process]::Start($start)
           try {
+            .\scripts\verify-coordinator-packaging.ps1 -JarPath $builtMod
+            .\scripts\verify-distribution-runtime.ps1
             $unpacked = Join-Path $env:RUNNER_TEMP 'mineagen-standalone'
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $archive).Path, $unpacked)
@@ -217,7 +227,8 @@ jobs:
             }
             # SHA-256 equality guarantees identical contents to $builtMod, already checked above.
             .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
-            .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
+            .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod `
+              -LauncherPackPath ".\build\distributions\mineagen-$env:MOD_VERSION-windows.mrpack"
           } finally {
             $updater.WaitForExit()
             $status = $updater.ExitCode
@@ -226,11 +237,12 @@ jobs:
           }
           if ($status -ne 0) { throw "Normal-profile updater test failed with exit code $status." }
           .\scripts\test-install-distribution.ps1 -PackageRoot $unpacked -JavaPath (Join-Path $env:JAVA_HOME 'bin\javaw.exe')
+          .\scripts\prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula
       - name: Boot exact staged Fabric mod set
         shell: powershell
         run: |
-          $ProgressPreference = 'SilentlyContinue'
-          .\scripts\prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula
+          # As above: only pushes to main keep the test server on another drive than the package.
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
           .\scripts\verify-distribution-fabric-boot.ps1 `
             -PackageRoot (Join-Path $env:RUNNER_TEMP 'mineagen-standalone') `
             -ServerTemplate .\runtime\server-template `

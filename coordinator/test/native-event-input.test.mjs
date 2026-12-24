@@ -69,7 +69,7 @@ test('native death input keeps last live inventory, recovery, and empty current 
 			world: { dimension: 'minecraft:overworld' },
 		},
 	});
-	assert.equal(input.split('\n')[0], 'Died: lava. While dead only respawn acts. Respawn keeps the goal; then choose dropped-item recovery or re-kit from fresh inventory.', 'the death leads, not a generic update');
+	assert.equal(input.split('\n')[0], 'Died: "lava". While dead only respawn acts. Respawn keeps the goal; then choose dropped-item recovery or re-kit from fresh inventory.', 'the death leads, not a generic update');
 	assert.match(input, /"phase":"dead"/);
 	assert.match(input, /lastLostInventory/);
 	assert.match(input, /minecraft:stone_pickaxe/);
@@ -97,12 +97,12 @@ test('a death wake names the death and the hostiles at the respawn point, not th
 	] };
 	const named = { ...record, name: 'ha_q_ghbs7' };
 	const first = buildNativeEventInput(named, { event: 'player_death', trigger: 'player_death', observation, taskMemory }).split('\n')[0];
-	assert.equal(first, 'Died: slain by Zombie. While dead only respawn acts. Respawn keeps the goal; then choose dropped-item recovery or re-kit from fresh inventory. No bed set; last respawn -65,71,23: hostiles within 16 blocks of it now: zombie x2.');
+	assert.equal(first, 'Died: "slain by Zombie". While dead only respawn acts. Respawn keeps the goal; then choose dropped-item recovery or re-kit from fresh inventory. No bed set; last respawn -65,71,23: hostiles within 16 blocks of it now: zombie x2.');
 	const bed = buildNativeEventInput(named, { event: 'player_death', trigger: 'player_death', taskMemory,
 		observation: { ...observation, death: { ...observation.death, respawnDimensionId: 'minecraft:overworld', respawnX: -85, respawnY: 72, respawnZ: 30 } } }).split('\n')[0];
 	assert.match(bed, /Set respawn -85,72,30: hostiles within 16 blocks of it now: skeleton\.$/);
 	const unknown = buildNativeEventInput(named, { event: 'player_death', trigger: 'player_death', observation }).split('\n')[0];
-	assert.equal(unknown, 'Died: slain by Zombie. While dead only respawn acts. Respawn keeps the goal; then choose dropped-item recovery or re-kit from fresh inventory.', 'no respawn point known, no claim about it');
+	assert.equal(unknown, 'Died: "slain by Zombie". While dead only respawn acts. Respawn keeps the goal; then choose dropped-item recovery or re-kit from fresh inventory.', 'no respawn point known, no claim about it');
 	const atNight = buildNativeEventInput(named, { event: 'player_death', trigger: 'player_death', observation: { ...observation, world: { ...observation.world, dayTime: 14_000 } } }).split('\n')[0];
 	assert.match(atNight, /re-kit from fresh inventory\. It is night: after respawn, rest first \(with no blocks it digs a hole\), then recover or re-kit at dawn\.$/, 'game 13: 4 deaths in 3 minutes respawning into the pack at night');
 	const alive = buildNativeEventInput(record, { event: 'player_death', trigger: 'player_death', taskMemory,

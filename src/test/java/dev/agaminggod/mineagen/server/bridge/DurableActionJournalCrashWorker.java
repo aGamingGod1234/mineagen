@@ -24,20 +24,20 @@ public final class DurableActionJournalCrashWorker {
 		String mode = arguments[0];
 		Path journalPath = Path.of(arguments[1]);
 		Path markerPath = Path.of(arguments[2]);
-		DurableActionJournal.ForceHook hook = new DurableActionJournal.ForceHook() {
+		DurableActionJournal.AppendHook hook = new DurableActionJournal.AppendHook() {
 			@Override
-			public void beforeForce() {
+			public void written() {
 				if ("before-force".equals(mode)) Runtime.getRuntime().halt(BEFORE_FORCE_EXIT);
 			}
 
 			@Override
-			public void afterForce() {
+			public void recorded() {
 				if ("after-force".equals(mode)) Runtime.getRuntime().halt(AFTER_FORCE_EXIT);
 			}
 		};
 		try (DurableActionJournal journal = DurableActionJournal.open(
 				journalPath, DurableActionJournal.MAX_ENTRIES,
-				Math.max(128, DurableActionJournal.MAX_ENTRIES * 4), hook)) {
+				Math.max(128, DurableActionJournal.MAX_ENTRIES * 4), hook, JournalDiskSync.Force.DISK)) {
 			if ("before-force".equals(mode)) {
 				journal.acceptForTick(request(31L, "crash-accept", "crash-accept-step", 1L), GOAL_ID);
 				journal.flushTickGroup();
