@@ -63,6 +63,7 @@ public final class ServerVeinController implements ServerController {
 	private final long startedAt;
 	private final Environment environment;
 	private final CombatInputLease input = new CombatInputLease();
+	private boolean topTaken;
 
 	private Phase phase = Phase.PLAN;
 	private String family;
@@ -152,6 +153,11 @@ public final class ServerVeinController implements ServerController {
 	}
 
 
+	/** A tree whose top is out of reach is cut all the same: the caller takes the rest down (farm's tree job). */
+	void leavesTop() {
+		topTaken = true;
+	}
+
 	/** Something else held the body for a while: health is read afresh and the block in hand begun again (farm's tree job). */
 	void pausedBefore(ServerPlayer player) {
 		lastHealth = Float.NaN;
@@ -215,7 +221,7 @@ public final class ServerVeinController implements ServerController {
 		double range = player.blockInteractionRange();
 		List<BlockPos> out = column ? VeinPlan.outOfReach(logs, range, VeinPlan.eyeAt(stance), VeinPlan.columnEye(base))
 				: VeinPlan.outOfReach(logs, range, VeinPlan.eyeAt(stance));
-		if (!out.isEmpty()) {
+		if (!out.isEmpty() && !topTaken) {
 			BlockPos high = out.stream().max(java.util.Comparator.comparingInt(BlockPos::getY)).orElseThrow();
 			return fail(player, "TREE_OUT_OF_REACH", out.size() + " of " + logs.size() + " seen logs are out of reach from the trunk (highest at "
 					+ cell(high) + "); felling would leave them floating. Not swung; pillar up beside the trunk or mine the reachable logs one by one", now);

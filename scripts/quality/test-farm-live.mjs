@@ -209,7 +209,7 @@ try {
 			await order(row, { job: herd.job, what: herd.what, count: herd.count });
 			await sleep(4000);
 			row.world = { before, after: await count(), wool: herd.job === 'shear' ? await held('white_wool') + await held('black_wool') + await held('gray_wool') + await held('light_gray_wool') + await held('brown_wool') + await held('pink_wool') : undefined, milk: herd.job === 'milk' ? await held('milk_bucket') : undefined };
-			await push(row, (herd.job === 'breed' ? row.world.after >= before + herd.count : herd.job === 'shear' ? row.world.wool >= herd.count : row.world.milk >= herd.count));
+			await push(row, row.state === 'SUCCEEDED' && (herd.job === 'breed' ? row.world.after >= before + herd.count : herd.job === 'shear' ? row.world.wool >= herd.count : row.world.milk >= herd.count));
 		});
 		let woods = false;
 		const pale = /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} minecraft:dark_forest run time query gametime`)) || /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} minecraft:pale_garden run time query gametime`));

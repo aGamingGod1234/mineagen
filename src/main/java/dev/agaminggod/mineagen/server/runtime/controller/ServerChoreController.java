@@ -220,6 +220,12 @@ abstract class ServerChoreController implements ServerController {
 		breakingAt = null;
 	}
 
+	/** Turns once all round before the next step: something seen earlier is not where it was. */
+	protected final void lookRound(ServerPlayer player) {
+		heading = 0;
+		firstYaw = player.getYRot();
+	}
+
 	/** One slow turn round, looking a little down as over a field, taking in each quarter. */
 	private TickResult look(ServerPlayer player) {
 		double yaw = Math.toRadians(firstYaw + 90.0D * heading);

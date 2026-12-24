@@ -3,7 +3,6 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.runtime.InventoryRoom;
-import dev.agaminggod.mineagen.server.runtime.TargetSightline;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -24,16 +23,19 @@ import net.minecraft.world.entity.animal.Animal;
 import net.minecraft.world.entity.animal.sheep.Sheep;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.ClipContext;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.HitResult;
 import net.minecraft.world.phys.Vec3;
-import net.minecraft.world.phys.shapes.CollisionContext;
 
 /** farm jobs breed, shear and milk: walks up to seen grown animals and right-clicks each with the food, shears or bucket. */
 public final class ServerHerdController extends ServerChoreController {
 	/** Vanilla partners find each other within 8 blocks. */
 	private static final double PARTNER_WITHIN = 8.0D;
 	private static final double CLICK_FROM = 2.0D;
-	private static final int MOST_WALKS = 6, MOST_CLICKS = 4;
+	private static final int MOST_WALKS = 6, MOST_CLICKS = 4, MOST_LOOKS = 2, MOST_LEADS = 3;
+	/** Parts of an animal's box to aim at, its middle first. */
+	private static final double[] AIM_PARTS = { 0.5D, 0.75D, 0.25D, 0.95D, 0.05D };
 	/** Two fed animals walk together and need three seconds of courting. */
 	private static final long BIRTH_WAIT_MS = 12_000L;
 	private static final Set<String> TOO_GOOD_TO_FEED = Set.of("minecraft:golden_carrot", "minecraft:golden_apple", "minecraft:enchanted_golden_apple");
@@ -56,6 +58,11 @@ public final class ServerHerdController extends ServerChoreController {
 	/** Where the last fed animal stood: only one near it can be its partner. */
 	private Vec3 fedAt;
 	private final List<Vec3> fedPlaces = new ArrayList<>();
+	private final Map<UUID, Integer> looks = new HashMap<>();
+	/** Where an animal following the food is led to, and how often that was done. */
+	private Vec3 leadTo;
+	private boolean leadLook;
+	private int leads;
 	private String shortCode, shortWhy;
 
 	public ServerHerdController(FarmPlan.Job job, String what, Integer count, BlockPos at, int radius, long timeoutMs, long now, FarmJobs.Hands hands) {
@@ -112,6 +119,11 @@ public final class ServerHerdController extends ServerChoreController {
 		if (type == null) return shortOf("NO_ANIMALS", "no two grown farm animals of one kind seen that anything carried feeds");
 		if (target == null) {
 			if (asked > 0 && pairs >= asked) return awaitBirth(player, now);
+			if (leadLook && leadTo == null) {
+				leadLook = false;
+				lookRound(player);
+				return running();
+			}
 			List<UUID> free = free(player);
 			UUID first = null, second = null;
 			for (UUID one : free) {
@@ -124,6 +136,8 @@ public final class ServerHerdController extends ServerChoreController {
 				}
 			}
 			if (first == null) {
+				TickResult led = lead(player, free, now);
+				if (led != null) return led;
 				shortOf("NO_ANIMALS", grown.isEmpty() ? "no grown " + name() + " seen within " + radius + " blocks"
 						: "no two grown " + name() + " ready near each other (" + grown.size() + " seen; after a baby they rest 5 minutes)");
 				return awaitBirth(player, now);
@@ -232,20 +246,29 @@ public final class ServerHerdController extends ServerChoreController {
 	private TickResult click(ServerPlayer player, Animal animal, Predicate<ItemStack> with, long now, java.util.function.BooleanSupplier took, Runnable then) {
 		UUID id = animal.getUUID();
 		Vec3 last = grown.get(id).at();
-		Vec3 aim = TargetSightline.entity(player.level(), CollisionContext.of(player), player.getEyePosition(), animal.getBoundingBox(), player.entityInteractionRange() - 0.2D);
+		Vec3 aim = clearAim(player, animal);
 		if (aim == null) {
 			// No way to it, twice: the next one.
 			if (skipped.containsKey(id)) return lost();
 			int tries = walksFor(id);
 			if (tries >= MOST_WALKS) return give(id, "could not get to it");
-			return walkTo(player, id, last, tries % 2 == 0 ? CLICK_FROM : CLICK_FROM + 0.8D, now);
+			if (player.position().distanceTo(last) > CLICK_FROM + 0.8D) return walkTo(player, id, last, tries % 2 == 0 ? CLICK_FROM : CLICK_FROM + 0.8D, now);
+			if (!ObservationVisibility.canSeeEntity(player, animal)) {
+				// It walked off unseen: a look round finds it, else it is only an animal seen earlier.
+				if (looks.merge(id, 1, Integer::sum) > MOST_LOOKS) return lost();
+				lookRound(player);
+				return running();
+			}
+			// Another animal or a plant stands before it: from its other sides.
+			Vec3 side = besideAnimal(player, last, tries);
+			return walkTo(player, id, side == null ? last : side, side == null ? 1.0D : 0.4D, now);
 		}
 		if (!grown.get(id).ready()) return give(id, job == FarmPlan.Job.BREED ? "in love already" : "no wool on it");
 		if (!hold(player, with)) return give(id, "nothing to use on it in hand");
 		if (!readyToClick(player, aim)) return running();
 		String refused = null;
 		try {
-			hands.useEntity(player, animal);
+			hands.useEntity(player, animal, aim);
 		} catch (AgentDomainException no) {
 			refused = no.code();
 		}
@@ -261,6 +284,72 @@ public final class ServerHerdController extends ServerChoreController {
 		if (("TARGET_OBSTRUCTED".equals(refused) || "TARGET_TOO_FAR".equals(refused) || "TARGET_NOT_VISIBLE".equals(refused))
 				&& clicks.merge(id, 1, Integer::sum) < MOST_CLICKS) return running();
 		return give(id, "INTERACTION_REJECTED".equals(refused) || refused == null ? job == FarmPlan.Job.BREED ? "not ready to breed yet" : "it gave nothing" : refused);
+	}
+
+	/** A point of the animal the crosshair meets before any block, plant or other animal; null when all of it is hidden or too far. */
+	private static Vec3 clearAim(ServerPlayer player, Animal animal) {
+		Vec3 eye = player.getEyePosition();
+		double reach = player.entityInteractionRange() - 0.2D;
+		AABB box = animal.getBoundingBox();
+		if (box.distanceToSqr(eye) > reach * reach) return null;
+		List<AABB> others = player.level().getEntities(player, player.getBoundingBox().inflate(reach), other -> other != animal && other.isPickable())
+				.stream().map(other -> other.getBoundingBox().inflate(other.getPickRadius())).toList();
+		for (double up : AIM_PARTS) for (double x : AIM_PARTS) for (double z : AIM_PARTS) {
+			Vec3 at = new Vec3(box.minX + x * box.getXsize(), box.minY + up * box.getYsize(), box.minZ + z * box.getZsize());
+			Vec3 meets = box.clip(eye, at).orElse(at);
+			if (eye.distanceTo(meets) > reach || others.stream().anyMatch(other -> other.contains(eye) || other.clip(eye, meets).isPresent())) continue;
+			var block = player.level().clip(new ClipContext(eye, meets, ClipContext.Block.OUTLINE, ClipContext.Fluid.NONE, player));
+			if (block.getType() == HitResult.Type.MISS) return at;
+		}
+		return null;
+	}
+
+	/** Seen ground two blocks from the animal, another side with each try; null when none is seen. */
+	private static Vec3 besideAnimal(ServerPlayer player, Vec3 animal, int tries) {
+		List<Vec3> sides = new ArrayList<>();
+		BlockPos at = BlockPos.containing(animal);
+		for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) for (int dy = 1; dy >= -1; dy--) {
+			if (Math.max(Math.abs(dx), Math.abs(dz)) == 2 && Math.abs(dx) + Math.abs(dz) < 4 && stands(player, at.offset(dx, dy, dz))) sides.add(Vec3.atBottomCenterOf(at.offset(dx, dy, dz)));
+		}
+		sides.removeIf(side -> side.distanceTo(player.position()) < 1.0D);
+		sides.sort(Comparator.comparingDouble(side -> side.distanceToSqr(player.position())));
+		return sides.isEmpty() ? null : sides.get(Math.min(tries * 2, sides.size() - 1));
+	}
+
+	/**
+	 * Two grown ones too far apart to find each other: goes to the one with the food in hand, which animals follow, then to
+	 * the other. Null when there are no two, or it was tried often enough.
+	 */
+	private TickResult lead(ServerPlayer player, List<UUID> free, long now) {
+		if (leadTo != null) {
+			Vec3 to = leadTo;
+			leadTo = null;
+			leadLook = true;
+			return walkTo(player, "lead " + leads + " on", to, CLICK_FROM, now);
+		}
+		if (free.size() < 2 || leads >= MOST_LEADS) return null;
+		UUID one = null, other = null;
+		for (UUID a : free) for (UUID b : free) {
+			if (!a.equals(b) && (one == null || grown.get(a).at().distanceToSqr(grown.get(b).at()) < grown.get(one).at().distanceToSqr(grown.get(other).at()))) {
+				one = a;
+				other = b;
+			}
+		}
+		if (fenced(player, grown.get(one).at(), grown.get(other).at())) return null;
+		if (!(find(player, one) instanceof Animal kind) || carried(player, food(kind)) < 2 || !hold(player, food(kind))) return null;
+		leads++;
+		leadTo = grown.get(other).at();
+		return walkTo(player, "lead " + leads, grown.get(one).at(), CLICK_FROM, now);
+	}
+
+	/** Whether a seen fence, wall or gate stands between: nothing is led in or out of a pen. */
+	private static boolean fenced(ServerPlayer player, Vec3 from, Vec3 to) {
+		int steps = (int) Math.ceil(from.distanceTo(to) * 2.0D);
+		for (int step = 0; step <= steps; step++) for (int up = 0; up <= 1; up++) {
+			var state = known(player, BlockPos.containing(from.lerp(to, step / (double) Math.max(1, steps)).add(0.0D, up, 0.0D)));
+			if (state != null && List.of("_fence", "_fence_gate", "_wall").stream().anyMatch(blockId(state)::endsWith)) return true;
+		}
+		return false;
 	}
 
 	private TickResult give(UUID id, String why) {

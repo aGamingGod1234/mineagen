@@ -1972,8 +1972,12 @@ public final class ServerActionExecutor {
 					public void useBlock(ServerPlayer body, BlockPos at, Direction face) {
 						interactBlock(body, at, face, InteractionHand.MAIN_HAND, heldId(body), new JsonObject());
 					}
-					public void useEntity(ServerPlayer body, Entity target) {
-						interactEntity(body, target.getUUID().toString(), InteractionHand.MAIN_HAND, heldId(body), new JsonObject());
+					public void useEntity(ServerPlayer body, Entity target, Vec3 aim) {
+						JsonObject hit = new JsonObject();
+						hit.addProperty("hitX", aim.x - target.getX());
+						hit.addProperty("hitY", aim.y - target.getY());
+						hit.addProperty("hitZ", aim.z - target.getZ());
+						interactEntity(body, target.getUUID().toString(), InteractionHand.MAIN_HAND, heldId(body), hit);
 					}
 					public boolean mayTake(ServerPlayer body, Entity item) { return protection.mayTakeEntity(body, item); }
 				});

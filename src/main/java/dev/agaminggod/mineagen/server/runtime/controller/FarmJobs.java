@@ -20,7 +20,8 @@ public final class FarmJobs {
 		/** One right click with the held item. */
 		void useBlock(ServerPlayer body, BlockPos at, Direction face);
 
-		void useEntity(ServerPlayer body, Entity target);
+		/** One right click on the entity at the point aimed for. */
+		void useEntity(ServerPlayer body, Entity target, net.minecraft.world.phys.Vec3 aim);
 
 		boolean mayTake(ServerPlayer body, Entity item);
 	}

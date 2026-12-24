@@ -65,6 +65,11 @@ public final class ServerGroveController extends ServerChoreController {
 	/** The tree whose trunk was cut: what still hangs above it comes down next. */
 	private BlockPos cut;
 	private int lookUps;
+	/** Whether the trunk's place was seen clear to the top from the highest stand; null until looked. */
+	private Boolean top;
+	private final TrunkLadder ladder = new TrunkLadder();
+	private int climbsFailed;
+	private boolean fetched;
 	/** Leaves cut to get at one tree. */
 	private int opened;
 	private BlockPos openedFor;
@@ -254,7 +259,14 @@ public final class ServerGroveController extends ServerChoreController {
 		lying = java.util.stream.Stream.concat(java.util.stream.Stream.of(base), Direction.Plane.HORIZONTAL.stream().map(side -> base.relative(side, 2)))
 				.flatMap(at -> itemsNear(player, at).stream()).map(net.minecraft.world.entity.Entity::getUUID).collect(Collectors.toSet());
 		felling = new ServerVeinController(tree, VeinPlan.MAX_BLOCKS, remaining(now), now, hands::breakBlock);
+		if (climbable(tree)) felling.leavesTop();
 		return fell(player, now);
+	}
+
+	/** One slim trunk no higher than the ladder reaches: what mine_vein leaves hanging is taken from it. */
+	private boolean climbable(BlockPos foot) {
+		return VeinPlan.component(List.of(foot), VeinPlan.family(blockId(logs.get(foot))), at -> logs.containsKey(at) ? blockId(logs.get(at)) : null, VeinPlan.MAX_BLOCKS).stream()
+				.allMatch(log -> Math.max(Math.abs(log.getX() - foot.getX()), Math.abs(log.getZ() - foot.getZ())) <= 2 && log.getY() - foot.getY() <= 5 + TrunkLadder.MOST_RUNGS);
 	}
 
 	/** Seen ground in reach of a trunk, nearest to it first, whose lowest seen log can hang well above it; the {@code next}-best on a retry. */
@@ -350,63 +362,122 @@ public final class ServerGroveController extends ServerChoreController {
 		}
 		cut = base;
 		lookUps = 0;
+		top = null;
+		climbsFailed = 0;
+		fetched = false;
+		ladder.rungs.clear();
 		opened = 0;
 		backWalks = 0;
 		return running();
 	}
 
-	/** Logs the leaves hid during the cut: looks up the open trunk and takes them down, lowest first. */
+	/**
+	 * What still hangs over the cut trunk: looks up its place, takes down the logs in reach, lowest first, steps up on logs of
+	 * the tree for those higher, and takes these away again on the way down.
+	 */
 	private TickResult cutRest(ServerPlayer player, long now) {
+		if (ladder.climbing()) {
+			switch (ladder.climb(player, hands)) {
+				case UP -> { lookUps = 0; top = null; }
+				case FAILED -> climbsFailed++;
+				default -> { }
+			}
+			return running();
+		}
+		boolean up = ladder.carries(player);
+		if (up && !player.onGround()) return running();
 		List<BlockPos> hanging = hanging(player);
-		for (BlockPos log : hanging) {
-			if (skipped.containsKey(log) || !VeinPlan.reachable(player.getEyePosition(), log, player.blockInteractionRange())) continue;
+		List<BlockPos> toCut = new ArrayList<>(up ? List.of() : ladder.rungs);
+		toCut.addAll(hanging);
+		for (BlockPos log : toCut) {
+			if (skipped.containsKey(log) || !inReach(player, log)) continue;
 			Vec3 aim = sight(player, log, null);
 			BlockPos leaf = aim == null ? inTheWay(player, log) : null;
 			if (aim == null && leaf == null) continue;
 			lookUps = 0;
+			top = null;
 			if (leaf != null) return cutAway(player, leaf, now);
 			return ServerLookController.turnToward(player, aim) ? startBreak(player, log, now) : running();
 		}
 		Vec3 under = Vec3.atBottomCenterOf(cut);
-		if (player.position().subtract(under).horizontalDistance() > 0.6D && backWalks < 2) {
+		boolean inPlace = player.position().subtract(under).horizontalDistance() <= 0.35D;
+		if (!up && !inPlace && backWalks < 2) {
 			backWalks++;
-			return walkTo(player, "under " + cell(cut) + " " + backWalks, under, 0.4D, now);
+			return walkTo(player, "under " + cell(cut) + " " + backWalks, under, 0.3D, now);
+		}
+		// Once nothing more was found from the highest stand it only goes down.
+		if (top == null && inPlace && player.onGround() && climbsFailed < 2 && ladder.rungs.size() < TrunkLadder.MOST_RUNGS
+				&& hanging.stream().anyMatch(log -> !skipped.containsKey(log) && !inReach(player, log))) {
+			BlockPos over = player.blockPosition().above(2);
+			BlockState head = known(player, over);
+			if (head != null && head.is(BlockTags.LEAVES) && cutsFree(head) && !skipped.containsKey(over) && opened < MOST_LEAVES && sight(player, over, null) != null)
+				return cutAway(player, over, now);
+			if (open(player, over)) {
+				if (hold(player, item("minecraft:" + kind + "_log"))) {
+					ladder.climb(player, hands);
+					return running();
+				}
+				// The cut logs lie round the trunk.
+				if (!fetched) {
+					fetched = true;
+					backWalks = 0;
+					witnessFelled(player);
+					if (collectDrops(player, now)) return running();
+				}
+			}
 		}
 		if (lookUps < LOOK_UP_TICKS) {
-			if (ServerLookController.turnToward(player, Vec3.atCenterOf(cut.above(HIDDEN_LOGS))) && ++lookUps % 6 == 0) scan(player);
+			if (ServerLookController.turnToward(player, Vec3.atCenterOf(cut.above(HIDDEN_LOGS + ladder.rungs.size()))) && ++lookUps % 6 == 0) scan(player);
 			return running();
 		}
-		boolean clear = hanging.isEmpty() && topSeen(player);
+		if (top == null) top = hanging.isEmpty() && topSeen(player, up ? player.blockPosition() : cut);
+		if (up) {
+			BlockPos rung = ladder.rungs.getLast();
+			Vec3 aim = skipped.containsKey(rung) ? null : sight(player, rung, null);
+			if (aim != null) return ServerLookController.turnToward(player, aim) ? startBreak(player, rung, now) : running();
+		}
+		boolean clear = top && ladder.rungs.isEmpty();
+		int left = hanging.size() + ladder.rungs.size();
 		cut = null;
 		if (clear) return felledOne(player);
 		witnessFelled(player);
 		cutInPart++;
-		skip(base, hanging.isEmpty() ? "its trunk was cut, but not seen to the top" : "cut only in part, " + hanging.size() + " log(s) still hang at " + cell(hanging.getFirst()));
+		skip(base, left == 0 ? "its trunk was cut, but not seen to the top" : "cut only in part, " + left + " log(s) still stand or hang there");
 		return running();
 	}
 
-	/** Whether the trunk's place is seen open up to its crown or the sky. */
-	private boolean topSeen(ServerPlayer player) {
+	/** The crosshair's own reach, without mine_vein's margin: a seventh log hangs just inside it. */
+	private static boolean inReach(ServerPlayer player, BlockPos at) {
+		return VeinPlan.reachable(player.getEyePosition(), at, player.blockInteractionRange() + VeinPlan.REACH_MARGIN / 2.0D);
+	}
+
+	/** Whether the trunk's place is seen open from here up to its crown or the sky. */
+	private boolean topSeen(ServerPlayer player, BlockPos from) {
 		for (int up = 0; up <= UP; up++) {
-			BlockState state = known(player, cut.above(up));
+			BlockState state = known(player, from.above(up));
 			if (state == null || state.is(BlockTags.LOGS)) return false;
 			if (!state.canBeReplaced()) return true;
 		}
 		return true;
 	}
 
-	/** Seen logs that belonged to the cut trunk, lowest first; a tree beside it on its own foot is not one, nor is a beam no leaf hangs on. */
+	/** Seen logs that belonged to the cut trunk, lowest first; a tree beside it on its own foot is not one, nor is a beam off to the side no leaf hangs on. */
 	private List<BlockPos> hanging(ServerPlayer player) {
 		List<BlockPos> trunk = new ArrayList<>();
-		for (int up = 0; up <= HIDDEN_LOGS * 2; up++) trunk.add(cut.above(up));
-		return VeinPlan.component(trunk, VeinPlan.family("minecraft:" + kind + "_log"), at -> logs.containsKey(at) ? blockId(logs.get(at)) : null, VeinPlan.MAX_BLOCKS)
-				.stream().filter(log -> {
-					BlockPos foot = log;
-					while (logs.containsKey(foot.below())) foot = foot.below();
-					BlockState soil = known(player, foot.below());
-					if (!foot.equals(cut) && (foot.getY() <= cut.getY() + 1 || soil != null && SOIL.contains(blockId(soil)))) return false;
-					return leafy(VeinPlan.component(List.of(log), VeinPlan.family("minecraft:" + kind + "_log"), at -> logs.containsKey(at) ? blockId(logs.get(at)) : null, VeinPlan.MAX_BLOCKS), kind);
-				}).sorted(Comparator.comparingInt(BlockPos::getY)).toList();
+		for (int up = 0; up <= UP; up++) trunk.add(cut.above(up));
+		return joined(trunk).stream().filter(log -> !ladder.rungs.contains(log)).filter(log -> {
+			if (log.getX() == cut.getX() && log.getZ() == cut.getZ()) return true;
+			BlockPos foot = log;
+			while (logs.containsKey(foot.below())) foot = foot.below();
+			BlockState soil = known(player, foot.below());
+			if (foot.getY() <= cut.getY() + 1 || soil != null && SOIL.contains(blockId(soil))) return false;
+			List<BlockPos> part = joined(List.of(log));
+			return part.stream().anyMatch(at -> at.getX() == cut.getX() && at.getZ() == cut.getZ() && !ladder.rungs.contains(at)) || leafy(part, kind);
+		}).sorted(Comparator.comparingInt(BlockPos::getY)).toList();
+	}
+
+	private List<BlockPos> joined(Collection<BlockPos> from) {
+		return VeinPlan.component(from, VeinPlan.family("minecraft:" + kind + "_log"), at -> logs.containsKey(at) ? blockId(logs.get(at)) : null, VeinPlan.MAX_BLOCKS);
 	}
 
 	private void witnessFelled(ServerPlayer player) {
@@ -452,6 +523,7 @@ public final class ServerGroveController extends ServerChoreController {
 	@Override
 	void broke(ServerPlayer player, BlockPos at) {
 		logs.remove(at);
+		ladder.rungs.remove(at);
 		if (leaves.remove(at) != null && stump != null) leavesCut++;
 	}
 
@@ -533,6 +605,8 @@ public final class ServerGroveController extends ServerChoreController {
 		paused = felling != null;
 		if (cut == null) return;
 		dropBreak(player);
+		ladder.stop();
+		top = null;
 		backWalks = 0;
 		lookUps = 0;
 	}
@@ -541,6 +615,7 @@ public final class ServerGroveController extends ServerChoreController {
 	public void cancel(ServerPlayer player) {
 		if (felling != null) felling.cancel(player);
 		felling = null;
+		ladder.stop();
 		super.cancel(player);
 	}
 
