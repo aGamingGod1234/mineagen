@@ -1,11 +1,14 @@
 package dev.agaminggod.mineagen.client.gui.ground;
 
 import dev.agaminggod.mineagen.client.compat.EnvironmentColours;
+import dev.agaminggod.mineagen.client.compat.McClientCompat;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.core.BlockPos;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.world.attribute.EnvironmentAttributeSystem;
 import net.minecraft.world.attribute.EnvironmentAttributes;
+import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.phys.Vec3;
 import org.joml.Vector3f;
 
@@ -61,11 +64,30 @@ public final class GroundLight {
 		// The game mixes a little sky into the haze, less the further the player can see.
 		float clear = Math.clamp(Math.min(here.getValue(EnvironmentAttributes.SKY_FOG_END_DISTANCE, eyes) / 16F, Minecraft.getInstance().options.getEffectiveRenderDistance()) / 32F, 0F, 1F);
 		Vector3f haze = EnvironmentColours.read(here, EnvironmentAttributes.FOG_COLOR, eyes).lerp(wetSky, 1 - (float) Math.pow(.25F + .75F * clear, .25));
+		BlockPos head = BlockPos.containing(eyes);
+		float wet = wet(rain, level.getBrightness(LightLayer.SKY, head), level.getBiome(head).value().hasPrecipitation());
+		boolean boss = McClientCompat.bossHaze(Minecraft.getInstance());
+		float hazeStart = here.getValue(EnvironmentAttributes.FOG_START_DISTANCE, eyes), hazeEnd = here.getValue(EnvironmentAttributes.FOG_END_DISTANCE, eyes);
 		return new GroundLight(EnvironmentColours.read(here, EnvironmentAttributes.BLOCK_LIGHT_TINT, eyes), EnvironmentColours.read(here, EnvironmentAttributes.SKY_LIGHT_COLOR, eyes),
 				EnvironmentColours.read(here, EnvironmentAttributes.AMBIENT_LIGHT_COLOR, eyes), here.getValue(EnvironmentAttributes.SKY_LIGHT_FACTOR, eyes),
 				Minecraft.getInstance().options.gamma().get().floatValue(), sky, haze,
-				here.getValue(EnvironmentAttributes.FOG_START_DISTANCE, eyes), here.getValue(EnvironmentAttributes.FOG_END_DISTANCE, eyes),
+				hazeStart(hazeStart, wet, boss), hazeEnd(hazeEnd, wet, boss),
 				Minecraft.getInstance().options.getEffectiveRenderDistance() * 16F);
+	}
+
+	/** How much of the rain's own haze the game shows, 0 to 1: none deep under a roof, half where it stays dry. */
+	static float wet(float rain, int skyLight, boolean rainsHere) {
+		return rain * clamp((skyLight - 8) / 7F) * (rainsHere ? 1F : .5F);
+	}
+
+	/** Where the haze begins, in blocks; rain draws it in until it lies on everything near, as in the game, and so does the dragon's fight. */
+	static float hazeStart(float dry, float wet, boolean boss) {
+		float start = dry - 160 * wet;
+		return boss ? Math.min(start, 10) : start;
+	}
+
+	static float hazeEnd(float dry, float wet, boolean boss) {
+		return boss ? Math.min(96, dry) : Math.max(Math.min(96, dry), dry - 256 * wet);
 	}
 
 	/** Plain white light everywhere, for checks without a world. */
