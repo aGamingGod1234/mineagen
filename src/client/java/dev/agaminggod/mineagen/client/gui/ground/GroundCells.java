@@ -97,13 +97,14 @@ final class GroundCells {
 		}
 	}
 
-	/** Made-up blocks round the origin, for checks: no world, one light value everywhere. */
+	/** Made-up blocks round the origin, for checks: no world, one sky light everywhere, and lamp light only where a lamp stands. */
 	GroundCells(java.util.function.Function<BlockPos, BlockState> blocks, int sky) {
 		level = null;
 		x = y = z = firstChunkX = firstChunkZ = chunksWide = firstSectionY = sectionsHigh = 0;
 		sections = null;
 		for (int at = 0; at < SIZE; at++) states[at] = blocks.apply(new BlockPos(at % SIDE - REACH, at / LAYER + LOW, at / SIDE % SIDE - REACH));
 		Arrays.fill(skyLight, (byte) sky);
+		for (int at = 0; at < SIZE; at++) if (states[at] != null) blockLight[at] = (byte) states[at].getLightEmission();
 	}
 
 	private static int index(int dx, int dy, int dz) {

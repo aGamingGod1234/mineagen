@@ -39,6 +39,7 @@ import net.minecraft.client.renderer.DynamicUniforms.ChunkSectionInfo;
 import net.minecraft.client.renderer.GlobalSettingsUniform;
 import net.minecraft.client.renderer.Lightmap;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
+import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.SubmitNodeCollector;
 import net.minecraft.client.renderer.SubmitNodeStorage;
@@ -78,10 +79,18 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	/** What the game's drawing reads as its table of light while the window is drawn; null at all other times. */
 	private static GpuTextureView light;
 	private static volatile boolean broken;
+	private static final int TRIES = 3;
+	private static int failures;
 
 	private final ProjectionMatrixBuffer projection = new ProjectionMatrixBuffer("mineagen window");
 	private final Map<ChunkSectionLayer, GpuBuffer> vertices = new EnumMap<>(ChunkSectionLayer.class);
 	private SubmitNodeStorage bodies = new SubmitNodeStorage();
+	/**
+	 * Makers of mobs with buffers of their own. A mod's mob that throws halfway leaves these unusable: with the game's own ones
+	 * the next frame of the player's world would crash on that, with ours they are thrown away.
+	 */
+	private FeatureRenderDispatcher features;
+	private RenderBuffers buffers;
 	/** Weak, since the game keeps this renderer: a closed screen must not hold on to its world. */
 	private WeakReference<RealGroundMesh> loaded = new WeakReference<>(null);
 	private ByteBuffer staging = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
@@ -108,15 +117,21 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		});
 	}
 
-	/** False once it has failed, with another graphics mod for example; the window then draws its plain picture. */
+	/** False once it has failed, with another graphics mod for example; that window then draws its plain picture. */
 	public static boolean works() {
 		return !broken;
 	}
 
-	/** Any failure on the way to a picture, on any thread: from now on every window draws its plain one. */
-	public static void fail(Throwable error) {
+	/** A newly opened window tries once more, up to {@link #TRIES} failures in all: one bad mob does not cost the picture for good. */
+	public static synchronized void again() {
+		if (failures < TRIES) broken = false;
+	}
+
+	/** Any failure on the way to a picture, on any thread: from now on the window draws its plain one. */
+	public static synchronized void fail(Throwable error) {
 		if (broken) return;
 		broken = true;
+		failures++;
 		LOGGER.warn("The control center's window can't use the game's own drawing here; it goes on with its plain picture", error);
 	}
 
@@ -150,22 +165,25 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	}
 
 	@Override
-	public void prepare(RealGroundState state, GuiRenderState gui, FeatureRenderDispatcher features, int guiScale) {
+	public void prepare(RealGroundState state, GuiRenderState gui, FeatureRenderDispatcher game, int guiScale) {
 		if (broken) return;
 		try {
 			int width = (state.x1() - state.x0()) * guiScale, height = (state.y1() - state.y0()) * guiScale;
-			if (state.picture() != drawn || colour == null || colour.getWidth(0) != width || colour.getHeight(0) != height) picture(state, features, width, height);
+			if (state.picture() != drawn || colour == null || colour.getWidth(0) != width || colour.getHeight(0) != height) picture(state, width, height);
 			drawn = state.picture();
 			drawnAt = System.nanoTime();
 			blitTexture(state, gui);
 		} catch (RuntimeException | LinkageError error) {
 			fail(error);
-			bodies = new SubmitNodeStorage();
-			letGo();
+			try {
+				letGo();
+			} catch (RuntimeException | LinkageError left) {
+				LOGGER.debug("Some of the window's memory stays taken", left);
+			}
 		}
 	}
 
-	private void picture(RealGroundState state, FeatureRenderDispatcher features, int width, int height) {
+	private void picture(RealGroundState state, int width, int height) {
 		Minecraft minecraft = Minecraft.getInstance();
 		GpuDevice device = RenderSystem.getDevice();
 		load(state.mesh(), device);
@@ -193,13 +211,14 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			GpuBufferSlice place = place(state, atlas);
 			RenderSystem.outputColorTextureOverride = colourView;
 			RenderSystem.outputDepthTextureOverride = depthView;
-			try (FeatureRenderDispatcher.PreparedFrame frame = features.prepareFrame(bodies)) {
+			try (FeatureRenderDispatcher.PreparedFrame frame = features(minecraft).prepareFrame(bodies)) {
 				ground(state, device, atlas, place, ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT);
 				frame.executeSolid();
 				frame.executeTranslucent();
 				ground(state, device, atlas, place, ChunkSectionLayer.TRANSLUCENT);
 				frame.executeTranslucentAfterTerrain();
 			}
+			buffers.endFrame();
 		} finally {
 			RenderSystem.outputColorTextureOverride = null;
 			RenderSystem.outputDepthTextureOverride = null;
@@ -210,6 +229,15 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			RenderSystem.setShaderLights(oldLights);
 			RenderSystem.setGlobalSettingsUniform(oldGlobals);
 		}
+	}
+
+	private FeatureRenderDispatcher features(Minecraft minecraft) {
+		if (features != null) return features;
+		buffers = new RenderBuffers(1);
+		// Of all these only the mobs' part is needed; the large ones for building chunks go back at once.
+		buffers.fixedBufferPack().close();
+		buffers.sectionBufferPool().close();
+		return features = new FeatureRenderDispatcher(buffers, minecraft.getModelManager(), minecraft.getAtlasManager(), minecraft.font, minecraft.gameRenderer.gameRenderState());
 	}
 
 	private void load(RealGroundMesh mesh, GpuDevice device) {
@@ -363,6 +391,13 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	private void letGo() {
 		dropGround();
 		dropPicture();
+		bodies = new SubmitNodeStorage();
+		FeatureRenderDispatcher makers = features;
+		RenderBuffers memory = buffers;
+		features = null;
+		buffers = null;
+		if (makers != null) makers.close();
+		if (memory != null) memory.close();
 		staging = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
 	}
 

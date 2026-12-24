@@ -16,8 +16,8 @@ import net.minecraft.world.level.block.state.BlockState;
 
 /**
  * What the game's own block drawing may read for the window: cells cut away are air, cells the bot has not seen are what
- * {@link GroundBuilder#shown} gives for them, and light comes from open cells alone, so a hidden torch or lava pool can
- * neither be seen nor guessed from its glow. Built on a worker.
+ * {@link GroundBuilder#shown} gives for them, and light comes from open cells alone. There it is the world's own: lava round
+ * a bend lights the floor the bot sees as it does in the game, and one sealed in rock lights nothing. Built on a worker.
  */
 final class RealGroundBlocks {
 	static final int REACH = GroundBuilder.SPAN;

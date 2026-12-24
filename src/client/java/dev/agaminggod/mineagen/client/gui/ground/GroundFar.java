@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.gui.ground;
 
+import it.unimi.dsi.fastutil.longs.Long2BooleanOpenHashMap;
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import it.unimi.dsi.fastutil.longs.LongSet;
@@ -7,6 +8,7 @@ import java.util.Arrays;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.SectionPos;
+import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -14,10 +16,12 @@ import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
 import net.minecraft.world.level.dimension.DimensionType;
 import net.minecraft.world.level.levelgen.Heightmap;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * The land far below a bot in a high place, past the copied box: the surface under the open sky and nothing else. A
- * hollow behind a cliff's face, an ore in it and a chest under a ledge are all plain rock here.
+ * hollow behind a cliff's face, an ore in it and a chest under a ledge are all plain rock here, and lava, a torch or their
+ * glow shows only where nothing stands between it and the bot's eyes.
  */
 final class GroundFar extends GroundView {
 	/** The rows of the picture this can fill: nearer ones lie in the box, further ones past what a bot could stand above. */
@@ -33,6 +37,7 @@ final class GroundFar extends GroundView {
 	private static final int PLANTS = 24;
 	/** How deep the water goes that still shows its floor. */
 	private static final int WATER = 32;
+	private static final Vec3 EYES = new Vec3(.5, 1.62, .5);
 
 	/** The land's surface, seen from the middle of the box: the highest block without leaves, the highest of all, and the blocks. */
 	interface Land {
@@ -45,6 +50,9 @@ final class GroundFar extends GroundView {
 
 		/** Sky light and lamp light together, 0 to 30. New land comes without its light, which follows a little later. */
 		int light(int dx, int dy, int dz);
+
+		/** Lamp light alone, 0 to 15. */
+		int lamp(int dx, int dy, int dz);
 	}
 
 	final GroundCamera camera;
@@ -55,11 +63,15 @@ final class GroundFar extends GroundView {
 	private final int[] ground = new int[WIDE * (LAST_ROW - FIRST_ROW + 1)];
 	private final ClientLevel level;
 	private final BlockPos centre;
+	private final Land land;
+	/** The glowing and lit places asked about so far: whether the bot's eyes have a free line to them. */
+	private final Long2BooleanOpenHashMap seen = new Long2BooleanOpenHashMap();
 
 	private GroundFar(ClientLevel level, BlockPos centre, GroundCamera camera, Land land) {
 		super(level);
 		this.level = level;
 		this.centre = centre;
+		this.land = land;
 		this.camera = camera;
 		Arrays.fill(ground, NONE);
 		for (int row = FIRST_ROW; row <= LAST_ROW; row++) for (int side = first(row); side <= HALF_WIDTH; side += 2) {
@@ -74,11 +86,11 @@ final class GroundFar extends GroundView {
 			int low = Math.max(at - FACE, Math.min(at, Math.min(groundOr(a + 1, b, at), groundOr(a, b + 1, at)) + 1));
 			if (!GroundBuilder.onScreen(row, low - WATER, at + PLANTS)) continue;
 			mixed = mixed * 31 + land.light(x, at + 1, z);
-			for (int y = low; y <= at; y++) mixed = mixed * 31 + add(a, b, y, below(land.state(x, y, z)));
-			for (int y = low - 1; y > low - WATER && !land.state(x, y + 1, z).getFluidState().isEmpty(); y--) mixed = mixed * 31 + add(a, b, y, below(land.state(x, y, z)));
+			for (int y = low; y <= at; y++) mixed = mixed * 31 + add(a, b, y, below(land.state(x, y, z), x, y, z));
+			for (int y = low - 1; y > low - WATER && !land.state(x, y + 1, z).getFluidState().isEmpty(); y--) mixed = mixed * 31 + add(a, b, y, below(land.state(x, y, z), x, y, z));
 			for (int y = at + 1, top = Math.min(land.top(x, z), at + PLANTS); y <= top; y++) {
 				BlockState state = land.state(x, y, z);
-				if (!state.isAir() && !(state.getBlock() instanceof EntityBlock)) mixed = mixed * 31 + add(a, b, y, state);
+				if (!state.isAir() && !(state.getBlock() instanceof EntityBlock) && (state.getLightEmission() == 0 || seen(x, y, z))) mixed = mixed * 31 + add(a, b, y, state);
 			}
 		}
 		key = blocks.isEmpty() ? 0 : mixed | 1;
@@ -173,6 +185,11 @@ final class GroundFar extends GroundView {
 				BlockPos pos = centre.offset(dx, dy, dz);
 				return level.getBrightness(LightLayer.SKY, pos) + level.getBrightness(LightLayer.BLOCK, pos);
 			}
+
+			@Override
+			public int lamp(int dx, int dy, int dz) {
+				return level.getBrightness(LightLayer.BLOCK, centre.offset(dx, dy, dz));
+			}
 		};
 	}
 
@@ -195,9 +212,19 @@ final class GroundFar extends GroundView {
 		return at == NONE ? other : at;
 	}
 
-	/** A block below the surface: only what makes up a cliff's face, never what somebody could look for. */
-	private static BlockState below(BlockState state) {
-		return state.isAir() || state.getBlock() instanceof EntityBlock || GroundBuilder.ore(state) || GroundBuilder.brushed(state) ? null : state;
+	/** A block of the surface or below it: only what makes up a cliff's face, never what somebody could look for; null for plain rock. */
+	private BlockState below(BlockState state, int dx, int dy, int dz) {
+		if (state.isAir() || state.getBlock() instanceof EntityBlock || GroundBuilder.ore(state) || GroundBuilder.brushed(state)) return null;
+		return state.getLightEmission() == 0 || seen(dx, dy, dz) ? state : null;
+	}
+
+	/** Whether nothing stands between the bot's eyes and this place. */
+	private boolean seen(int dx, int dy, int dz) {
+		return seen.computeIfAbsent(BlockPos.asLong(dx, dy, dz), at -> BlockGetter.traverseBlocks(EYES, new Vec3(dx + .5, dy + .5, dz + .5), land, (from, pos) -> {
+			if (pos.getX() == dx && pos.getY() == dy && pos.getZ() == dz) return true;
+			BlockState state = from.state(pos.getX(), pos.getY(), pos.getZ());
+			return state.isSolidRender() || GroundCells.blocksView(state) ? false : null;
+		}, from -> true));
 	}
 
 	private int add(int a, int b, int y, BlockState state) {
@@ -238,6 +265,8 @@ final class GroundFar extends GroundView {
 	@Override
 	public int getBrightness(LightLayer layer, BlockPos pos) {
 		if (at(pos).isSolidRender()) return 0;
-		return level == null ? layer == LightLayer.SKY ? 15 : 0 : level.getBrightness(layer, pos);
+		if (layer == LightLayer.SKY) return level == null ? 15 : level.getBrightness(layer, pos);
+		int dx = pos.getX() - centre.getX(), dy = pos.getY() - centre.getY(), dz = pos.getZ() - centre.getZ(), lamp = land.lamp(dx, dy, dz);
+		return lamp > 0 && seen(dx, dy, dz) ? lamp : 0;
 	}
 }

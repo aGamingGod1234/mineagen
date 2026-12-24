@@ -36,6 +36,7 @@ import net.minecraft.client.renderer.DynamicUniforms.ChunkSectionInfo;
 import net.minecraft.client.renderer.GlobalSettingsUniform;
 import net.minecraft.client.renderer.Lightmap;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
+import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.SubmitNodeStorage;
@@ -74,9 +75,17 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 	/** What the game's drawing reads as its table of light while the window is drawn; null at all other times. */
 	private static GpuTextureView light;
 	private static volatile boolean broken;
+	private static final int TRIES = 3;
+	private static int failures;
 
 	private final ProjectionMatrixBuffer projection = new ProjectionMatrixBuffer("mineagen window");
 	private final Map<ChunkSectionLayer, GpuBuffer> vertices = new EnumMap<>(ChunkSectionLayer.class);
+	/**
+	 * Makers of mobs with buffers of their own. A mod's mob that throws halfway leaves these unusable: with the game's own ones
+	 * the next frame of the player's world would crash on that, with ours they are thrown away.
+	 */
+	private FeatureRenderDispatcher features;
+	private RenderBuffers buffers;
 	/** Weak, since the game keeps this renderer: a closed screen must not hold on to its world. */
 	private WeakReference<RealGroundMesh> loaded = new WeakReference<>(null);
 	private ByteBuffer staging = ByteBuffer.allocateDirect(0).order(ByteOrder.nativeOrder());
@@ -107,15 +116,21 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		});
 	}
 
-	/** False once it has failed, with another graphics mod for example; the window then draws its plain picture. */
+	/** False once it has failed, with another graphics mod for example; that window then draws its plain picture. */
 	public static boolean works() {
 		return !broken;
 	}
 
-	/** Any failure on the way to a picture, on any thread: from now on every window draws its plain one. */
-	public static void fail(Throwable error) {
+	/** A newly opened window tries once more, up to {@link #TRIES} failures in all: one bad mob does not cost the picture for good. */
+	public static synchronized void again() {
+		if (failures < TRIES) broken = false;
+	}
+
+	/** Any failure on the way to a picture, on any thread: from now on the window draws its plain one. */
+	public static synchronized void fail(Throwable error) {
 		if (broken) return;
 		broken = true;
+		failures++;
 		LOGGER.warn("The control center's window can't use the game's own drawing here; it goes on with its plain picture", error);
 	}
 
@@ -159,13 +174,19 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			blitTexture(state, gui);
 		} catch (RuntimeException | LinkageError error) {
 			fail(error);
-			letGo();
+			features = null;
+			buffers = null;
+			try {
+				letGo();
+			} catch (RuntimeException | LinkageError left) {
+				LOGGER.debug("Some of the window's memory stays taken", left);
+			}
 		}
 	}
 
 	private void picture(RealGroundState state, int width, int height) {
 		Minecraft minecraft = Minecraft.getInstance();
-		FeatureRenderDispatcher features = minecraft.gameRenderer.getFeatureRenderDispatcher();
+		if (features == null) features(minecraft);
 		GpuDevice device = RenderSystem.getDevice();
 		load(state.mesh(), device);
 		size(device, width, height);
@@ -194,10 +215,10 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			RenderSystem.outputDepthTextureOverride = depthView;
 			ground(state, device, atlas, place, ChunkSectionLayer.SOLID, ChunkSectionLayer.CUTOUT);
 			features.renderSolidFeatures();
-			bufferSource.endBatch();
+			buffers.bufferSource().endBatch();
 			features.renderTranslucentFeatures();
-			bufferSource.endBatch();
-			minecraft.renderBuffers().crumblingBufferSource().endBatch();
+			buffers.bufferSource().endBatch();
+			buffers.crumblingBufferSource().endBatch();
 			ground(state, device, atlas, place, ChunkSectionLayer.TRANSLUCENT);
 		} finally {
 			features.clearSubmitNodes();
@@ -210,6 +231,15 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			RenderSystem.setShaderLights(oldLights);
 			RenderSystem.setGlobalSettingsUniform(oldGlobals);
 		}
+	}
+
+	/** Kept as long as the game runs, since this version has no way to give the buffers back. */
+	private void features(Minecraft minecraft) {
+		buffers = new RenderBuffers(1);
+		// Only for building chunks.
+		buffers.sectionBufferPool().acquire().close();
+		features = new FeatureRenderDispatcher(new SubmitNodeStorage(), minecraft.getModelManager(), buffers.bufferSource(), minecraft.getAtlasManager(), buffers.outlineBufferSource(),
+				buffers.crumblingBufferSource(), minecraft.font, minecraft.gameRenderer.getGameRenderState());
 	}
 
 	private void load(RealGroundMesh mesh, GpuDevice device) {

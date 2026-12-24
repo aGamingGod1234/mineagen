@@ -90,6 +90,10 @@ public final class GroundWindow {
 	private Vec3 last;
 	private long frameAt;
 
+	public GroundWindow() {
+		RealGroundRenderer.again();
+	}
+
 	public void draw(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1, LivingEntity entity) {
 		Minecraft minecraft = Minecraft.getInstance();
 		graphics.fill(x0, y0, x1, y1, BACKGROUND);

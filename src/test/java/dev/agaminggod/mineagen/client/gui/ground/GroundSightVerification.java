@@ -244,6 +244,32 @@ public final class GroundSightVerification {
 				BlockPos pos = BlockPos.of(at).relative(side);
 				check(hiding.getBlockState(pos) == whole.getBlockState(pos), "and the shading of the land gives none of it away at " + pos);
 			}
+			// Lava, torches and glowstone, first in every far face and then on the ground: those the bot has a free line to, and no others.
+			BlockState[] lamps = {Blocks.LAVA.defaultBlockState(), Blocks.TORCH.defaultBlockState(), Blocks.GLOWSTONE.defaultBlockState()};
+			for (boolean face : new boolean[] {true, false}) {
+				land.clear();
+				int next = 0, glowing = 0, dark = 0;
+				for (long at : whole.blocks.keySet()) if (BlockPos.of(at).getY() < height.applyAsInt(BlockPos.of(at)) == face) land.put(BlockPos.of(at), lamps[next++ % lamps.length]);
+				GroundFar.Land lamplit = over(plain, land);
+				// A bot in the air sees much; one in the middle of a wide plateau nothing of what lies past its edge.
+				for (boolean plateau : new boolean[] {false, true}) {
+					if (plateau) for (BlockPos at : BlockPos.betweenClosed(-40, -1, -40, 40, -1, 40)) land.put(at.immutable(), Blocks.STONE.defaultBlockState());
+					GroundFar lit = GroundFar.of(null, BlockPos.ZERO, camera, lamplit);
+					int shows = 0;
+					for (var shown : lit.blocks.long2ObjectEntrySet()) {
+						BlockPos pos = BlockPos.of(shown.getLongKey());
+						boolean glows = shown.getValue().getLightEmission() > 0;
+						if (glows) shows++;
+						else if (land.containsKey(pos)) dark++;
+						if (glows && !free(pos, lamplit)) check(false, "a lamp behind the land shows at " + pos + " from " + camera);
+						if (lit.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos.above()) > 0 && !free(pos.above(), lamplit)) check(false, "its glow shows at " + pos.above() + " from " + camera);
+						if (plateau) check(!glows && lit.getBrightness(net.minecraft.world.level.LightLayer.BLOCK, pos.above()) == 0, "nothing past the plateau's edge glows, at " + pos + " from " + camera);
+					}
+					if (!plateau) glowing = shows;
+				}
+				check(dark > 20, "lamps out of sight are rock, from " + camera);
+				check(face || glowing > 20, "and those on open ground in plain view are there, " + glowing + " from " + camera);
+			}
 			// Behind the faces nothing is even asked for.
 			land.clear();
 			for (BlockPos at : BlockPos.betweenClosed(-60, -44, -60, 60, -37, 60)) land.put(at.immutable(), Blocks.LAVA.defaultBlockState());
@@ -272,6 +298,50 @@ public final class GroundSightVerification {
 		}
 	}
 
+	/** The same land with these blocks in it, also above its surface. */
+	private static GroundFar.Land over(GroundFar.Land plain, Map<BlockPos, BlockState> blocks) {
+		return new GroundFar.Land() {
+			@Override
+			public int ground(int dx, int dz) {
+				return plain.ground(dx, dz);
+			}
+
+			@Override
+			public int top(int dx, int dz) {
+				return plain.top(dx, dz);
+			}
+
+			@Override
+			public int light(int dx, int dy, int dz) {
+				return plain.light(dx, dy, dz);
+			}
+
+			@Override
+			public int lamp(int dx, int dy, int dz) {
+				return plain.lamp(dx, dy, dz);
+			}
+
+			@Override
+			public BlockState state(int dx, int dy, int dz) {
+				BlockState state = blocks.get(new BlockPos(dx, dy, dz));
+				return state == null ? plain.state(dx, dy, dz) : state;
+			}
+		};
+	}
+
+	/** Step by step from the bot's eyes; a line that only grazes a block's edge counts as free. */
+	private static boolean free(BlockPos at, GroundFar.Land land) {
+		double x = at.getX(), y = at.getY() + .5 - 1.62, z = at.getZ(), far = Math.sqrt(x * x + y * y + z * z);
+		for (double t = 0; t < 1; t += .1 / far) {
+			double px = .5 + x * t, py = 1.62 + y * t, pz = .5 + z * t;
+			BlockPos cell = BlockPos.containing(px, py, pz);
+			if (cell.equals(at)) return true;
+			double edge = Math.min(Math.min(Math.min(px - cell.getX(), cell.getX() + 1 - px), Math.min(py - cell.getY(), cell.getY() + 1 - py)), Math.min(pz - cell.getZ(), cell.getZ() + 1 - pz));
+			if (edge > .02 && land.state(cell.getX(), cell.getY(), cell.getZ()).isSolidRender()) return false;
+		}
+		return true;
+	}
+
 	private static GroundFar.Land far(java.util.function.ToIntFunction<BlockPos> height, Map<BlockPos, BlockState> land) {
 		return far(height, land, 15);
 	}
@@ -291,6 +361,11 @@ public final class GroundSightVerification {
 			@Override
 			public int light(int dx, int dy, int dz) {
 				return light;
+			}
+
+			@Override
+			public int lamp(int dx, int dy, int dz) {
+				return 7;
 			}
 
 			@Override
@@ -469,10 +544,15 @@ public final class GroundSightVerification {
 			check(same(rock, blocks(loud, sky, camera)), "and lava, a chest, a torch, water or an ore out of sight changes nothing, from " + camera);
 			check(!same(rock, blocks(open, sky, camera)), "while lava in the bot's own room does, from " + camera);
 			check(rock.sky(1, 1, 1) == sky && rock.sky(-7, 1, 0) < Math.max(sky, 7), "the room keeps its light, and the sealed cave's own never comes out");
-			int brightest = 0;
-			for (BlockPos at : BlockPos.betweenClosed(-12, -4, -12, 12, 8, 12)) brightest = Math.max(brightest, rock.block(at.getX(), at.getY(), at.getZ()));
-			check(brightest == 0, "what the cut lays bare never glows like a torch, from " + camera);
+			check(brightest(blocks(loud, sky, camera)) == 0, "the lava and torches out of sight light nothing, from " + camera);
+			check(brightest(blocks(open, sky, camera)) == 15, "while the lava in the bot's own room glows, from " + camera);
 		}
+	}
+
+	private static int brightest(RealGroundBlocks shown) {
+		int brightest = 0;
+		for (BlockPos at : BlockPos.betweenClosed(-12, -4, -12, 12, 8, 12)) brightest = Math.max(brightest, shown.block(at.getX(), at.getY(), at.getZ()));
+		return brightest;
 	}
 
 	/** Nothing but water stands between the viewer and the bot, and what is taken away for that shows nothing the bot has not seen. */
