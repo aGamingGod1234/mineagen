@@ -30,8 +30,9 @@ export function rememberSpawner(known, dimension, row) {
 	return true;
 }
 
-// Another block seen where the cage was: it is broken. The sighting still counts as history for a plan's
-// "seen" check, but the cage is no longer a place to fight at, also after the bot looks away.
+// Another block seen where the cage was: it is broken. The server never lists air, so an empty cell alone does not
+// show it. The sighting still counts as history for a plan's "seen" check, but the cage is no longer a place to
+// fight at, also after the bot looks away.
 export function forgetBrokenSpawners(known, o) {
 	const cages = known.structuresSeen.filter(r => r.id === SPAWNER && !r.gone && cell(r) && r.dimension === o?.world?.dimension);
 	if (!cages.length) return false;
