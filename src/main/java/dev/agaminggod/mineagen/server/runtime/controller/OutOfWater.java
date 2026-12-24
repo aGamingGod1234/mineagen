@@ -42,6 +42,8 @@ final class OutOfWater {
 	private static final int DRAIN_TICKS = 40;
 	private static final int LOOK_TICKS = 60;
 	private static final int SINK_TICKS = 30;
+	/** A body 0.6 wide has this much play in a one-wide column. */
+	private static final double OVER_STEP = 0.21D;
 
 	private int steps, plugs, cuts, swims, sinkTicks;
 	private boolean noLand;
@@ -57,9 +59,12 @@ final class OutOfWater {
 		return dev.agaminggod.mineagen.server.Switches.get("body.outOfWater");
 	}
 
-	/** Afloat in the step's own column with the feet at its height: the next step is in reach from there. */
+	/**
+	 * Afloat with the feet at the step's height and the whole body over it: the next step is in reach from there. A body half
+	 * over the step before is still under that one's lower roof.
+	 */
 	static boolean onStep(double x, double y, double z, BlockPos step) {
-		return Mth.floor(x) == step.getX() && Mth.floor(z) == step.getZ() && y >= step.getY() - 0.05D;
+		return Math.abs(x - step.getX() - 0.5D) <= OVER_STEP && Math.abs(z - step.getZ() - 0.5D) <= OVER_STEP && y >= step.getY() - 0.05D;
 	}
 
 	/** Whether one more climbed step gives its try back. */

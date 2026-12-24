@@ -16,6 +16,7 @@ public final class EscapeVerification {
 		BlockPos step = new BlockPos(-39, 55, -82);
 		check(OutOfWater.onStep(-38.4, 55.3, -81.5, step), "afloat over the step at its height is on it (s10b-r4)");
 		check(!OutOfWater.onStep(-38.4, 54.7, -81.5, step) && !OutOfWater.onStep(-37.9, 55.3, -81.5, step), "under its height or beside its column is not");
+		check(!OutOfWater.onStep(-38.1, 55.3, -81.5, step), "nor half over the step before, whose roof is lower");
 		OutOfWater count = new OutOfWater();
 		int climbed = 0;
 		while (count.climbed()) climbed++;
@@ -54,7 +55,7 @@ public final class EscapeVerification {
 		check(cut.cutWay(feet, cell -> true, lake::equals, way -> false) == null, "nor into rock no tool digs");
 		check(cut.cutWay(feet, cell -> true, feet.above()::equals, way -> true) == null, "nor with water at the head, where the first cell opens");
 		check(cut.waitsToSink(false) && !cut.waitsToSink(true), "a cut starts from the floor");
-		return 15;
+		return 16;
 	}
 
 	/** Terrain: solid at or below {@code ground}, except the cells {@code hole} opens. */
