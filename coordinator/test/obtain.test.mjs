@@ -756,7 +756,13 @@ test('gate B-1: a body on a tree canopy breaks the leaves under its feet down to
 	body.blocksNear = async () => (feetY > 70 ? [{ blockId: 'minecraft:birch_leaves', x: 0, y: feetY - 1, z: 0 }] : [{ blockId: 'minecraft:grass_block', x: 0, y: 69, z: 0 }]);
 	const act = body.act;
 	body.act = async (type, args) => {
-		if (type === 'break_block' && /_leaves$/.test(args.expectedBlockId ?? '')) { body.calls.push([type, args]); feetY -= 1; return { state: 'SUCCEEDED' }; }
+		if (type === 'break_block' && /_leaves$/.test(args.expectedBlockId ?? '')) {
+			body.calls.push([type, args]);
+			// The server refuses the only block under the feet while the cell below it is hidden.
+			if (args.acceptLavaRisk !== true) return { state: 'FAILED', reasonCode: 'UNSEEN_BELOW' };
+			feetY -= 1;
+			return { state: 'SUCCEEDED' };
+		}
 		return act(type, args);
 	};
 	const result = await runObtain({ item: 'oak_planks', count: 4 }, body, { now: (() => { let t = 0; return () => (t += 100); })() });
