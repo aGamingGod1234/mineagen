@@ -38,6 +38,8 @@ public final class ServerItemPickupController implements ServerController {
 	private Vec3 navigationTarget;
 	private final boolean keepLevel;
 	private RodPickupStep step;
+	/** pickup.rodStep: off never leaves the deck level for a landed rod. */
+	static boolean ROD_STEP = dev.agaminggod.mineagen.server.Switches.get("pickup.rodStep");
 	private boolean crouched;
 	private final double startingY;
 	/** pick_up_item's own walks keep the knockback margin and share these holds; null on a fight's or barter's pickup. */
@@ -151,7 +153,7 @@ public final class ServerItemPickupController implements ServerController {
 		if (seenTarget == null) return fail(player, "ITEM_UNAVAILABLE", "Item is out of view and has no recent witnessed drop position");
 		// Only an explicit order has its own knockback holds. Fight and barter walks keep their original stance.
 		MinecraftNavigationWorld terrain = null;
-		if (keepLevel && knockbackHolds != null && (step != null || seenTarget.y < startingY - 0.75D && item.onGround())) {
+		if (ROD_STEP && keepLevel && knockbackHolds != null && (step != null || seenTarget.y < startingY - 0.75D && item.onGround())) {
 			terrain = new MinecraftNavigationWorld(player.level(), player);
 			if (step == null) {
 				if (crouched || !player.onGround() || !RodPickupStep.inRange(player.position(), seenTarget)
