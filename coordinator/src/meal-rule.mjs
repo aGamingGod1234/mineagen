@@ -1,5 +1,6 @@
 // food.anyMeat: an order for the meat of one land animal is an order for a meal. Any grown cow, pig, sheep or chicken on
-// the way serves, and the order ends once the bag holds what was asked, or a trip's food with no more animals at hand.
+// the way serves, and the order ends once the bag holds what was asked, or a trip's food. A bot that is not hungry looks a few
+// minutes for the first animal, no longer: the bar and one steak last over an hour.
 import { getSwitch } from './switches.mjs';
 
 /** Hunger plus saturation of each land meat once cooked (skill-fits.mjs FOOD_POINTS). */
@@ -7,18 +8,19 @@ const WORTH = Object.freeze({ beef: 15.8, porkchop: 15.8, mutton: 12.6, chicken:
 const MEATS = Object.freeze(Object.keys(WORTH));
 /** The animals a hunt takes when it was sent for another. Rabbits outrun it for one small piece, so only when asked for. */
 const HERDS = Object.freeze({ cow: 'beef', pig: 'porkchop', sheep: 'mutton', chicken: 'chicken' });
-/** A trip's food: NETHER_FOOD_POINTS, what the kit check asks. 77 of 79 recorded Overworld stays ate less. */
-export const MEAL_POINTS = 128;
-/** With a trip's food in the bag, animals this near are still taken; nothing is searched for. */
-const AT_HAND = 16;
+/** Eight steaks, enough with any number of animals in view. 77 of 79 recorded Overworld stays ate less. */
+export const MEAL_POINTS = 126;
 /** Hunts in a row that brought nothing before the order gives up. */
 const EMPTY_HUNTS = 3;
+/** Not hungry (the body eats under this), a look for an animal ends after this long without one: in 70 recorded searches one was near within 4 minutes 50 times, else mostly not for 15. */
+const HUNGRY = 18;
+const LOOK_MS = 240_000;
 /** A furnace takes this long a piece, and this long to be set up, loaded and emptied. */
 const COOK_MS = 10_000;
 const KITCHEN_MS = 60_000;
 
 /** Four steaks: what 73 of 79 recorded Overworld stays and 13 of 17 Nether stays ate at most. */
-const TRIP_POINTS = 64;
+const TRIP_POINTS = 63;
 /** An animal worth turning round for. */
 const IN_VIEW = 32;
 /** Daylight left for a hunt and the way back: dayTime at which hunts stop paying. */
@@ -66,17 +68,17 @@ function worthOf(counts, ready) {
 }
 
 /** The meal an obtain target stands for, or null: the switch is off, or it is not the meat of one land animal. loads: what obtain has in furnaces. */
-export function mealOf(ids, count, loads = [], environment = undefined) {
+export function mealOf(ids, count, { loads = [], now = Date.now, environment = undefined } = {}) {
 	const asked = ids.length === 1 && anyMeatOn(environment) ? meatOf(ids[0]) : null;
-	return asked === null ? null : new Meal(asked.meat, asked.raw, count, loads);
+	return asked === null ? null : new Meal(asked.meat, asked.raw, count, loads, now);
 }
 
-/** How many of the meat an order named the bag stands for, any land meat counted by its worth; a trip's food meets every order. 0 with the switch off. */
+/** How many of the meat an order named the bag stands for, any land meat counted by its worth; enough for a trip meets every order. 0 with the switch off. */
 export function mealHeld(name, asked, counts, environment) {
 	const wanted = anyMeatOn(environment) ? meatOf(name) : null;
 	if (wanted === null) return 0;
 	const points = worthOf(counts, !wanted.raw);
-	return Math.max(points >= MEAL_POINTS - 0.01 ? asked : 0, Math.floor(points / WORTH[wanted.meat] + 1e-6));
+	return Math.max(points >= TRIP_POINTS - 0.01 ? asked : 0, Math.floor(points / WORTH[wanted.meat] + 1e-6));
 }
 
 class Meal {
@@ -84,6 +86,9 @@ class Meal {
 	#raw;
 	#count;
 	#loads;
+	#now;
+	/** Time spent looking since the last meat came in. */
+	#looked = 0;
 	/** What the bag is worth when the order is filled: what it held at the start, and the pieces the order was short of then. */
 	#worth = null;
 	#start = 0;
@@ -91,11 +96,12 @@ class Meal {
 	#empty = 0;
 	#before = null;
 
-	constructor(meat, raw, count, loads) {
+	constructor(meat, raw, count, loads, now) {
 		this.#asked = meat;
 		this.#raw = raw;
 		this.#count = count;
 		this.#loads = loads;
+		this.#now = now;
 		/** What counts as held: the meat asked for first, then every other. */
 		const kinds = [meat, ...MEATS.filter((other) => other !== meat)];
 		this.ids = raw ? [...kinds, ...kinds.map((kind) => `cooked_${kind}`)] : kinds.map((kind) => `cooked_${kind}`);
@@ -119,16 +125,21 @@ class Meal {
 		return worthOf(counts, false) + this.#loads.reduce((sum, load) => sum + (WORTH[meatOf(load.output)?.meat] ?? 0) * load.want, 0);
 	}
 
-	/** The bag holds what was asked, or a trip's food. */
+	/** The bag holds what was asked, or enough to leave with. */
 	fed(counts) {
 		this.#open(counts);
-		return this.#ready(counts) >= Math.min(this.#worth, MEAL_POINTS) - 0.01;
+		return this.#ready(counts) >= Math.min(this.#worth, TRIP_POINTS) - 0.01;
 	}
 
-	/** The order is filled, or it is a trip's food with no more to hunt for. Meat still raw then stays raw. */
+	/** The order is filled, or the bag is good for a trip as it stands. Meat still raw then stays raw. */
 	done(counts, o) {
 		this.#open(counts);
-		return this.#ready(counts) >= this.#worth - 0.01 || this.fed(counts) && (this.over || this.#short(counts, o) <= 0);
+		return this.#ready(counts) >= this.#worth - 0.01 || this.#enough(this.#ready(counts), o) || this.over && this.fed(counts);
+	}
+
+	/** Good for a trip: the same amount every check asks for before a trip. */
+	#enough(points, o) {
+		return foodForTrip(points, this.#near(o) !== null);
 	}
 
 	/** The count the order can report: its own meat at the start and what came since, never the whole of it before it is fed. */
@@ -150,7 +161,7 @@ class Meal {
 
 	#short(counts, o) {
 		const have = this.#points(counts);
-		return (have >= MEAL_POINTS - 0.01 && this.#near(o) === null ? MEAL_POINTS : this.#worth) - have;
+		return this.#enough(have, o) ? 0 : Math.min(this.#worth, this.#near(o) === null ? TRIP_POINTS : MEAL_POINTS) - have;
 	}
 
 	#herds() {
@@ -161,7 +172,7 @@ class Meal {
 		return bare(type) === 'rabbit' ? 'rabbit' : HERDS[bare(type)] ?? null;
 	}
 
-	#near(o, reach = AT_HAND) {
+	#near(o, reach = IN_VIEW) {
 		return grownNear(o, this.#herds(), reach);
 	}
 
@@ -198,14 +209,20 @@ class Meal {
 			return Array.isArray(o?.entities) ? { ...o, entities: o.entities.filter((row) => !young(row)) } : o;
 		};
 		const search = typeof body.search === 'function' ? (target, rest) => body.search({ ...target, also: herds.slice(1), grown: true }, rest) : undefined;
-		return find({ ...need, mobs: herds }, { ...body, observe: grown, search }, options);
+		const hungry = !((await body.observe())?.player?.foodLevel >= HUNGRY);
+		const timeoutMs = hungry ? options.timeoutMs : Math.min(options.timeoutMs, Math.max(5_000, LOOK_MS - this.#looked));
+		const from = this.#now();
+		const found = await find({ ...need, mobs: herds }, { ...body, observe: grown, search }, { ...options, timeoutMs });
+		this.#looked += this.#now() - from;
+		if (!found && !hungry && this.#looked >= LOOK_MS - 1_000) this.#empty = EMPTY_HUNTS;
+		return found;
 	}
 
 	/** The hunt for the animal found: its own meat, as many pieces as are still short and there is time to cook, and the total to hold after it. */
 	hunt(need, mob, counts, o, left = Infinity) {
 		this.#open(counts);
 		// The last hunt ended full (brought was not asked).
-		if (this.#before !== null) this.#empty = 0;
+		if (this.#before !== null) { this.#empty = 0; this.#looked = 0; }
 		this.#before = this.#points(counts);
 		const meat = this.#meatOf(mob.mob) ?? need.accept[0];
 		const time = this.#raw ? Infinity : Math.floor((this.time(counts, left) - KITCHEN_MS) / COOK_MS);
@@ -218,6 +235,7 @@ class Meal {
 		const more = this.#before !== null && this.#points(counts) > this.#before;
 		this.#before = null;
 		this.#empty = more ? 0 : this.#empty + 1;
+		if (more) this.#looked = 0;
 		return more;
 	}
 

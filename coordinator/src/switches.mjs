@@ -184,7 +184,7 @@ export const SWITCHES = Object.freeze([
 		readers: ['coordinator/src/skill-fits.mjs foodFloorOn (per call)', 'coordinator/src/obtain-runner.mjs gatherNeed (per call)'] }),
 	// coordinator/src/meal-rule.mjs anyMeatOn(environment): per call.
 	entry({ name: 'food.anyMeat', env: 'MINEAGEN_FOOD_ANYMEAT', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'An order for one land meat takes any grown cow, pig, sheep or chicken on its way and ends with a trip\'s food (128 points) once no animal is at hand. In 30 recorded games of 20-23 Dec 53 of 220 such orders finished, at 17 min a game, walking past other animals while the order wanted one kind.',
+		reason: 'An order for one land meat takes any grown cow, pig, sheep or chicken on its way and ends with a trip\'s food: four steaks\' worth, eight while one is in view. Not hungry, it looks four minutes at most. In 36 recorded games food orders took 18.8 min a game, 81 of 375 finished and 258 began with a full hunger bar.',
 		readers: ['coordinator/src/meal-rule.mjs anyMeatOn (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Default on once at least 40 recorded food moments nobody picked, played from the same place each way, bring a trip\'s food more often and no more deaths than off; else drop it.' } }),
 	// coordinator/src/system1/habits.mjs #portalStockGate: per call.
