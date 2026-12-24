@@ -91,6 +91,8 @@ const round = value => Math.round(value * 100) / 100;
 export function placedOrder(place, start, target = null) {
 	const { args, start: from } = place.from, out = { ...args }, { dx, dz, dy } = aim(place);
 	if (dx !== null) { out.x = round(target ? target.x + 0.5 : start[0] + dx); out.z = round(target ? target.z + 0.5 : start[2] + dz); }
+	// dig_to names whole blocks.
+	if (place.from.type === 'dig_to' && dx !== null) { out.x = Math.floor(out.x); out.z = Math.floor(out.z); }
 	if (dy !== null) out.y = Math.max(place.from.start.dim === OVERWORLD ? -59 : 5, Math.round(target?.y ?? start[1] + dy));
 	if (Number.isFinite(args.yaw)) out.yaw = turnedYaw(args.yaw, place.turn);
 	if (args.heading !== undefined) out.heading = turnedHeading(args.heading, place.turn);

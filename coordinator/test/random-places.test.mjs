@@ -34,6 +34,8 @@ test('a turned order keeps its distance, and yaw, heading and offset turn the sa
 	const out = placedOrder(place, [0.5, 80, 0.5]);
 	assert.deepEqual([out.x, out.y, out.z], [-9.5, 76, 0.5]);
 	assert.equal(out.boundaryRadius, 30);
+	const dig = placedOrder({ turn: 0, from: { ...order({ x: 95, z: -18 }), type: 'dig_to' } }, [0.5, 80, 0.5]);
+	assert.deepEqual([dig.x, dig.z], [-5, 3]);
 });
 
 test('a near target becomes the seen block most like it, a far one keeps its offset', () => {

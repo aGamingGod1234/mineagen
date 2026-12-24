@@ -20,7 +20,7 @@ import { fileURLToPath } from 'node:url';
 import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counter.mjs';
 import { finishRun } from './lib/fixture-run.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, bagCommands, drawPlaces, mcnemar, placedOrder, randomFrom, rankSeen, stairCommands } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, bagCommands, drawPlaces, mcnemar, placedOrder, randomFrom, rankSeen, stairCommands, turned } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
@@ -144,13 +144,15 @@ async function findStart(place) {
 	await loadGround(dim, x, z);
 	const at = `execute in ${dim}`;
 	if (kind === 'tunnel') {
-		for (let i = 0; i < 6; i++) {
+		for (let i = 0; i < 8; i++) {
 			const cell = [x + Math.round((random() - 0.5) * 48), Math.max(-58, wantY), z + Math.round((random() - 0.5) * 48)];
-			const box = [cell[0] - 9, cell[1] - 2, cell[2] - 9, cell[0] + 9, cell[1] + 11, cell[2] + 9].join(' ');
-			// Water or lava in the walls would pour into the carved stair. The fill is a count: a place it changes is not used.
+			// Water or lava touching the carved stair would pour into it; further off it stays, as real tunnels meet it too.
+			// The fill is a count: a spot it changes is not used.
+			const [sx, sz] = turned([0, 1], place.stairs), ends = [cell, [cell[0] + 8 * sx, cell[1] + 10, cell[2] + 8 * sz]];
+			const box = [...[0, 1, 2].map(axis => Math.min(ends[0][axis], ends[1][axis]) - 2), ...[0, 1, 2].map(axis => Math.max(ends[0][axis], ends[1][axis]) + 2)].join(' ');
 			let wet = false;
 			for (const fluid of ['lava', 'water']) wet ||= /Successfully filled/i.test(String(await command(`${at} run fill ${box} minecraft:stone replace minecraft:${fluid}`)));
-			if (wet) { x += 24; await loadGround(dim, x, z); continue; }
+			if (wet) { x += 40; await loadGround(dim, x, z); continue; }
 			return { start: [cell[0] + 0.5, cell[1], cell[2] + 0.5] };
 		}
 		return { dropped: 'water or lava beside every tunnel tried' };
