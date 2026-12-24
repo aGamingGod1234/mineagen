@@ -122,6 +122,11 @@ abstract class ServerChoreController implements ServerController {
 		return !lookedAll && wantsMore(player);
 	}
 
+	/** The result code when the time runs out. */
+	String timeoutCode() {
+		return "FARM_TIMEOUT";
+	}
+
 	/** Whether this job's ground is spoilt by a landing, so its walks go round gaps instead of jumping them. */
 	boolean tender() {
 		return false;
@@ -140,7 +145,7 @@ abstract class ServerChoreController implements ServerController {
 			// Said before the cancel, which forgets a tree cut half through.
 			String text = withFacts(player, "timeoutMs ran out");
 			cancel(player);
-			return TickResult.timedOut("FARM_TIMEOUT", text, progress());
+			return TickResult.timedOut(timeoutCode(), text, progress());
 		}
 		TickResult danger = danger(player);
 		if (danger != null) return danger;

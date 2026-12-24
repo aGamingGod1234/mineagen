@@ -295,7 +295,7 @@ public final class ServerHerdController extends ServerChoreController {
 	}
 
 	/** A point of the animal the crosshair meets before any block, plant or other animal; null when all of it is hidden or too far. */
-	private static Vec3 clearAim(ServerPlayer player, Animal animal) {
+	static Vec3 clearAim(ServerPlayer player, net.minecraft.world.entity.Entity animal) {
 		Vec3 eye = player.getEyePosition();
 		double reach = player.entityInteractionRange() - 0.2D;
 		AABB box = animal.getBoundingBox();
@@ -313,7 +313,7 @@ public final class ServerHerdController extends ServerChoreController {
 	}
 
 	/** Seen ground two blocks from the animal, another side with each try; null when none is seen. */
-	private static Vec3 besideAnimal(ServerPlayer player, Vec3 animal, int tries) {
+	static Vec3 besideAnimal(ServerPlayer player, Vec3 animal, int tries) {
 		List<Vec3> sides = new ArrayList<>();
 		BlockPos at = BlockPos.containing(animal);
 		for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) for (int dy = 1; dy >= -1; dy--) {
@@ -357,7 +357,7 @@ public final class ServerHerdController extends ServerChoreController {
 	}
 
 	/** Whether a seen fence, wall or gate stands between: nothing is led in or out of a pen. */
-	private static boolean fenced(ServerPlayer player, Vec3 from, Vec3 to) {
+	static boolean fenced(ServerPlayer player, Vec3 from, Vec3 to) {
 		int steps = (int) Math.ceil(from.distanceTo(to) * 2.0D);
 		for (int step = 0; step <= steps; step++) for (int up = 0; up <= 1; up++) {
 			var state = known(player, BlockPos.containing(from.lerp(to, step / (double) Math.max(1, steps)).add(0.0D, up, 0.0D)));
