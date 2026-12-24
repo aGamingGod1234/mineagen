@@ -187,7 +187,7 @@ public final class PortalFrameSight {
 			for (int x = -RADIUS; x <= RADIUS; x++) {
 				for (int z = -RADIUS; z <= RADIUS; z++) {
 					position.set(center.getX() + x, center.getY() + y, center.getZ() + z);
-					if (!level.hasChunkAt(position)) continue;
+					if (!ReadyLand.at(level, position)) continue;
 					if (!level.getBlockState(position).is(net.minecraft.world.level.block.Blocks.OBSIDIAN)) continue;
 					seenObsidian.add(new Cell(position.getX(), position.getY(), position.getZ()));
 				}
@@ -204,7 +204,7 @@ public final class PortalFrameSight {
 		if (visible.size() < MIN_FRAME_OBSIDIAN) return null;
 		Sight sight = cell -> {
 			BlockPos target = new BlockPos(cell.x(), cell.y(), cell.z());
-			if (!level.hasChunkAt(target)) return null;
+			if (!ReadyLand.at(level, target)) return null;
 			BlockState state = level.getBlockState(target);
 			if (state.isAir()) return visibility.seesCell(target) ? "air" : null;
 			return visibility.canSeeBlock(target) || visibility.seesCell(target) ? shortId(state) : null;

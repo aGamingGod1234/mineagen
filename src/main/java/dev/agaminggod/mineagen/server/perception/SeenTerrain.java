@@ -601,7 +601,7 @@ public final class SeenTerrain {
 		BlockPos.MutableBlockPos cursor = new BlockPos.MutableBlockPos();
 		for (int x = contact.minX(); x <= contact.maxX(); x++) {
 			for (int z = contact.minZ(); z <= contact.maxZ(); z++) {
-				if (!level.hasChunk(x >> 4, z >> 4)) continue;
+				if (!ReadyLand.at(level, x >> 4, z >> 4)) continue;
 				for (int y = contact.minY(); y <= contact.maxY(); y++) {
 					if (level.isOutsideBuildHeight(y)) continue;
 					state.memory.learn(BlockPos.asLong(x, y, z), level.getBlockState(cursor.set(x, y, z)), tick, WALKED_MEMORY_TICKS);
@@ -676,7 +676,7 @@ public final class SeenTerrain {
 
 			@Override
 			public BlockState live(int x, int y, int z) {
-				if (level.isOutsideBuildHeight(y) || !level.hasChunk(x >> 4, z >> 4)) return null;
+				if (level.isOutsideBuildHeight(y) || !ReadyLand.at(level, x >> 4, z >> 4)) return null;
 				return level.getBlockState(cursor.set(x, y, z));
 			}
 

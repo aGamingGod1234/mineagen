@@ -817,7 +817,7 @@ public final class FarSight {
 				long ck = ChunkPos.pack(position);
 				byte v = loadedChunks.get(ck);
 				if (v != 0) return v == 2;
-				boolean loaded = level.hasChunkAt(position);
+				boolean loaded = ReadyLand.at(level, position);
 				loadedChunks.put(ck, loaded ? (byte) 2 : (byte) 1);
 				return loaded;
 			});

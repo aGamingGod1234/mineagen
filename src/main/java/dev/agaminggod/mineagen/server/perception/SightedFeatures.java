@@ -432,7 +432,7 @@ public final class SightedFeatures {
 			long key = (((long) (cell.x() >> 4)) << 32) ^ ((long) (cell.z() >> 4) & 0xffffffffL);
 			byte cached = chunks.get(key);
 			if (cached != 0) return cached == 2;
-			boolean present = level.hasChunkAt(cursor.set(cell.x(), cell.y(), cell.z()));
+			boolean present = ReadyLand.at(level, cursor.set(cell.x(), cell.y(), cell.z()));
 			chunks.put(key, present ? (byte) 2 : (byte) 1);
 			return present;
 		};

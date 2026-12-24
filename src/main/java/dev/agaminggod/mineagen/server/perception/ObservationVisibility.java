@@ -453,9 +453,9 @@ public final class ObservationVisibility {
 		double maxZ = (cz + 1) * 16.0D - 1.0E-3D;
 		if (origin.x > minX && origin.x < maxX && origin.z > minZ && origin.z < maxZ
 				&& tx > minX && tx < maxX && tz > minZ && tz < maxZ) {
-			return level.hasChunkAt(originBlock);
+			return ReadyLand.at(level, originBlock);
 		}
-		return hasLoadedSightPath(origin, new Vec3(tx, ty, tz), level::hasChunkAt);
+		return hasLoadedSightPath(origin, new Vec3(tx, ty, tz), cell -> ReadyLand.at(level, cell));
 	}
 
 	static boolean hasLoadedSightPath(Vec3 origin, Vec3 target, Predicate<BlockPos> loaded) {

@@ -731,7 +731,7 @@ public final class ServerObservationCollector {
 		}
 		if (sighted != null) value.add("sighted", sighted);
 		value.add("nearbyContainers", nearbyTransactionTargets(raw.containers(), level::getBlockState,
-				target -> level.hasChunkAt(target) && visibility.canSeeBlock(target), agent.position(),
+				target -> ReadyLand.at(level, target) && visibility.canSeeBlock(target), agent.position(),
 				target -> agent.isWithinBlockInteractionRange(target, 0.0D)));
 		return value;
 	}
@@ -1280,7 +1280,7 @@ public final class ServerObservationCollector {
 			for (int x = -BLOCK_RADIUS; x <= BLOCK_RADIUS; x++) {
 				for (int z = -BLOCK_RADIUS; z <= BLOCK_RADIUS; z++) {
 					position.set(center.getX() + x, center.getY() + y, center.getZ() + z);
-					if (!level.hasChunkAt(position)) continue;
+					if (!ReadyLand.at(level, position)) continue;
 					BlockState state = level.getBlockState(position);
 					if (state.isAir()) continue;
 					String blockId = blockId(state.getBlock());
@@ -1327,7 +1327,7 @@ public final class ServerObservationCollector {
 				MAX_BLOCK_VISIBILITY_CHECKS_PER_TYPE,
 				selectable -> {
 					BlockPos target = center.offset(selectable.x(), selectable.y(), selectable.z());
-					if (!level.hasChunkAt(target)) return false;
+					if (!ReadyLand.at(level, target)) return false;
 					BlockObservationOrdering.Candidate current = refreshCurrentBlockCandidate(
 							selectable, center, level::getBlockState);
 					if (current == null) return false;
@@ -1526,7 +1526,7 @@ public final class ServerObservationCollector {
 			if (SightedFeatures.oreFamily(candidate.blockId()) == null) continue;
 			if (visibilityChecks++ == SightedFeatures.MAX_VEIN_SEEDS * 2) break;
 			BlockPos position = center.offset(candidate.x(), candidate.y(), candidate.z());
-			if (level.hasChunkAt(position) && visibility.canSeeBlock(position)) seenLocalOre.add(position);
+			if (ReadyLand.at(level, position) && visibility.canSeeBlock(position)) seenLocalOre.add(position);
 		}
 		FarSight.Result far = farSight(agentId, level, agent, request);
 		seenLocalOre.addAll(far.seenOre());
@@ -1768,7 +1768,7 @@ public final class ServerObservationCollector {
 				^ ((long) (position.getZ() >> 4) & 0xffffffffL);
 		Boolean loaded = loadedChunks.get(chunkKey);
 		if (loaded == null) {
-			loaded = level.hasChunkAt(position);
+			loaded = ReadyLand.at(level, position);
 			loadedChunks.put(chunkKey, loaded);
 		}
 		return loaded;
