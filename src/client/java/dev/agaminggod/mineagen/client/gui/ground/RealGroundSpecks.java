@@ -4,6 +4,7 @@ import com.mojang.blaze3d.vertex.PoseStack;
 import com.mojang.blaze3d.vertex.VertexConsumer;
 import dev.agaminggod.mineagen.client.compat.McClientCompat;
 import dev.agaminggod.mineagen.client.mixin.ParticleEngineAccessor;
+import dev.agaminggod.mineagen.client.mixin.ParticleGroupAccessor;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
@@ -221,7 +222,7 @@ public final class RealGroundSpecks {
 			born.clear();
 			// Smoke over a campfire stands for longer than the window makes up for.
 			((ParticleEngineAccessor) Minecraft.getInstance().particleEngine).mineagen$particles().values()
-					.forEach(group -> group.getAll().forEach(particle -> {
+					.forEach(group -> ((ParticleGroupAccessor) group).mineagen$particles().forEach(particle -> {
 						if (particle instanceof CampfireSmokeParticle) add(particle, false);
 					}));
 		}

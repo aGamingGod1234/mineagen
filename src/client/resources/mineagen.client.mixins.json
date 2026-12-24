@@ -15,6 +15,7 @@
     "ClientLevelSpecksMixin",
     "ParticleEngineAccessor",
     "ParticleEngineSpecksMixin",
+    "ParticleGroupAccessor",
     "ClientCommonPacketListenerPovMixin",
     "ClientPacketListenerPovMixin",
     "RecipeBookComponentPovMixin",
