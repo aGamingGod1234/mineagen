@@ -115,6 +115,11 @@ final class DigWaterExit {
 		return (int) Math.ceil(Math.max(0.0D, bodyY - bankY) * 45.0D);
 	}
 
+	/** Whether this dig has swum off to land out of the way out's own reach. */
+	boolean swamAshore() {
+		return swims > 0;
+	}
+
 	String how() {
 		return how;
 	}
