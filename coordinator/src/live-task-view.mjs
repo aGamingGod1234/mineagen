@@ -21,7 +21,7 @@ import { beatsTheGame } from './goal-spec-translator.mjs';
 import { routeIronShort } from './kit-habit.mjs';
 import { deathSiteSight, dropLoss, recoveryRoute } from './respawn-recovery.mjs';
 import { lightLine, upLine, toolsLine, picksLine, sleepLine, spawnLine, castingLine, frameLine } from './wake-body-facts.mjs';
-import { noteIntent, noteRepeat, noteSearch, progressFacts, resetProgress, takeProgressWake, trackProgress } from './step-progress.mjs';
+import { noteAttempt, noteIntent, progressFacts, resetProgress, takeProgressWake, trackProgress } from './step-progress.mjs';
 
 // The material a tool or armour tier is made of, as a need-sources resource name.
 const TIER_RESOURCE = Object.freeze({ stone: 'cobblestone', iron: 'iron', golden: 'gold', diamond: 'diamond' });
@@ -304,40 +304,28 @@ export class LiveTaskViews {
   state.kitHandbacks = [...(state.kitHandbacks ?? []).filter(row => row.item !== item), { item, worldId: state.worldId, deaths: state.deaths }];
  }
  async actionReceipt(record, receipt) {
-  if (receipt.goalRevision === record.goalRevision) {
-   const state = this.#state(record); await this.#load(record, state);
-   if (this.#states.get(record.agentId) === state && (!receipt.worldId || receipt.worldId === state.worldId)) {
-    rememberResult(state.results, receipt);
-    if (rememberSeenResult(state.known, receipt, receipt.dimension ?? state.liveDimension)) this.#save(state);
-    if (receipt.arguments && ['dig_to', 'travel_to', 'move_to', 'navigate_to'].includes(receipt.actionType)) {
-     const args = Object.fromEntries(['x', 'y', 'z', 'direction', 'heading', 'targetY', 'yaw', 'distance'].filter(k => Object.hasOwn(receipt.arguments, k)).map(k => [k, receipt.arguments[k]]));
-     state.workHeading = { step: state.intent?.step ?? firstUnfinished(state)?.id ?? '', dimension: receipt.dimension ?? state.liveDimension, arguments: args };
-     this.#save(state);
-    }
-   }
+  if (receipt.goalRevision !== record.goalRevision) return;
+  const state = this.#state(record); await this.#load(record, state);
+  if (this.#states.get(record.agentId) !== state || receipt.goalRevision !== record.goalRevision || receipt.worldId && receipt.worldId !== state.worldId) return;
+  rememberResult(state.results, receipt);
+  if (rememberSeenResult(state.known, receipt, receipt.dimension ?? state.liveDimension)) this.#save(state);
+  if (receipt.arguments && ['dig_to', 'travel_to', 'move_to', 'navigate_to'].includes(receipt.actionType)) {
+   const args = Object.fromEntries(['x', 'y', 'z', 'direction', 'heading', 'targetY', 'yaw', 'distance'].filter(k => Object.hasOwn(receipt.arguments, k)).map(k => [k, receipt.arguments[k]]));
+   state.workHeading = { step: state.intent?.step ?? firstUnfinished(state)?.id ?? '', dimension: receipt.dimension ?? state.liveDimension, arguments: args };
+   this.#save(state);
   }
-  // Mostly looking and short moves with no plan progress is a fact about the current approach too.
-  if (receipt.goalRevision === record.goalRevision && typeof receipt.actionType === 'string') {
-   const state = this.#state(record); await this.#load(record, state);
-   if (this.#states.get(record.agentId) === state) noteSearch(state, receipt, Number.isSafeInteger(receipt.observedAtEpochMs) ? receipt.observedAtEpochMs : this.#now(), progressFocus(state));
-  }
-  // A result that changed nothing, repeated, is a fact about the current approach (arrows into iron bars).
-  if (receipt.goalRevision === record.goalRevision && (receipt.state !== 'SUCCEEDED' || typeof receipt.message === 'string' && /\bmissed\b/i.test(receipt.message))) {
-   const state = this.#state(record); await this.#load(record, state);
-   if (this.#states.get(record.agentId) === state) noteRepeat(state, receipt, Number.isSafeInteger(receipt.observedAtEpochMs) ? receipt.observedAtEpochMs : this.#now(), progressFocus(state), this.#progressTiming);
-  }
+  // Enrichment may add a sighting or a break count, but one action is still one attempt.
+  noteAttempt(state, receipt, Number.isSafeInteger(receipt.observedAtEpochMs) ? receipt.observedAtEpochMs : this.#now(), progressFocus(state), this.#progressTiming);
   // Held attack (control, control_sequence, scripts) reports how many blocks it broke; break_block is counted below.
   const tally = receipt.actionType !== 'break_block' && Number.isSafeInteger(receipt.breakOutcome?.blocks) && receipt.breakOutcome.blocks > 0 ? receipt.breakOutcome.blocks : 0;
   if (tally > 0) {
-   const state = this.#state(record); await this.#load(record, state);
-   if (this.#states.get(record.agentId) !== state || receipt.goalRevision !== record.goalRevision || !firstCount(state, receipt)) return;
+   if (!firstCount(state, receipt)) return;
    const at = Number.isSafeInteger(receipt.observedAtEpochMs) ? receipt.observedAtEpochMs : this.#now();
    state.broken += tally; recordBreaks(state, at, tally); this.#save(state);
    return;
   }
   if (receipt.state !== 'SUCCEEDED' || !['BLOCK_PLACED', 'BLOCK_BROKEN'].includes(receipt.reasonCode)) return;
-  const state = this.#state(record); await this.#load(record, state);
-  if (this.#states.get(record.agentId) !== state || receipt.goalRevision !== record.goalRevision || receipt.worldId !== state.worldId) return;
+  if (receipt.worldId !== state.worldId) return;
   // Native tool dispatches are journaled without a dimension: the break still counts, and its own bells and
   // workstations take the dimension it is living in; plan placements keep needing the receipt's own.
   if (!identifier(receipt.dimension)) {

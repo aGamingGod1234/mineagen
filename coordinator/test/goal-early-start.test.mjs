@@ -6,6 +6,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { AgentRegistry } from '../src/agent-registry.mjs';
+import { AtomicAgentStore } from '../src/observed-memory-store.mjs';
 import { EarlyGoalReader } from '../src/goal-early-start.mjs';
 import { GoalSpecTranslator } from '../src/goal-spec-translator.mjs';
 import { fileTurn } from '../src/file-turns.mjs';
@@ -550,4 +551,49 @@ test('on, nothing is asked again when the plan came, failed, or the switch is of
 			assert.equal(run.calls.length, asked, how);
 		} finally { await run.coordinator.stop(); }
 	}
+});
+
+test('shutdown waits for an outstanding plan save even when the provider never finishes', async t => {
+	const directory = await memory(t);
+	const gate = Promise.withResolvers();
+	let saving = false, stopped = false;
+	const original = AtomicAgentStore.prototype.write;
+	const mock = t.mock.method(AtomicAgentStore.prototype, 'write', async function (agentId, value, ...rest) {
+		if (Array.isArray(value) && value[0]?.originalRequest === REQUEST.originalRequest) {
+			saving = true;
+			await gate.promise;
+		}
+		return original.call(this, agentId, value, ...rest);
+	});
+	const run = await started({ memoryDirectory: directory });
+	const closing = run.coordinator.stop().then(() => { stopped = true; });
+	try {
+		await eventually(() => saving);
+		await settle();
+		assert.equal(stopped, false, 'the save is still blocked');
+	} finally {
+		gate.resolve();
+		await closing;
+		mock.mock.restore();
+	}
+	const next = await restarted(directory);
+	try { await eventually(() => next.calls.length === 1); }
+	finally { await next.coordinator.stop(); }
+});
+
+test('a failed one-shot plan retry retires its own translator without asking a third time', async () => {
+	const run = await started();
+	try {
+		await control(run, 'stop', 2);
+		await control(run, 'resume', 3);
+		assert.equal(run.calls.length, 2);
+		const retryId = run.calls[1].request.request.requestId;
+		run.calls[1].reject(Object.assign(new Error('failed retry'), { code: 'PROVIDER_FAILED' }));
+		await settle();
+		assert.deepEqual(run.planner.goalSpecCancellations.filter(row => row.requestId === retryId), [{ agentId: 'agent-a', requestId: retryId }]);
+		observe(run, 3);
+		await settle();
+		assert.equal(run.calls.length, 2);
+		assert.deepEqual(run.errors, []);
+	} finally { await run.coordinator.stop(); }
 });

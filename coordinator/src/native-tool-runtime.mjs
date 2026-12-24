@@ -23,6 +23,7 @@ import { manualTableDrop, recoveredBreak, recoverTable } from './table-recovery.
 import { getSwitch } from './switches.mjs';
 import { firstStepWake, noteTold, takesOver } from './newer-order.mjs';
 import { Habits } from './system1/habits.mjs';
+import { matchesAction, serverTimingTraceFields, modelActionObservation, terminalReceipt } from './action-feedback.mjs';
 import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
@@ -50,6 +51,8 @@ import { WALL_CLOCK, completeClock } from './game-clock.mjs';
 
 const FORGET_REASONS = /agent_removed|server_replaced|coordinator_stopped/;
 const TERMINAL_ACTION_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
+// The server publishes the new body and the action receipt separately. Bound the wait in wall time even if play pauses.
+const RESPAWN_RECEIPT_GRACE_MS = 1_500;
 /** Heartbeat retries for one failure whose steers the provider keeps rejecting, before it waits for the next turn. */
 const MAX_FAILURE_STEER_ATTEMPTS = 3;
 // Standalone calls whose next decision depends on the changed inventory or body get one fresh terminal sample.
@@ -118,6 +121,7 @@ export class NativeToolRuntime {
 	#lastLive = new Map();
 	#holdCancelRefusals = new Map();
 	#actions = new Map();
+	#pendingRespawns = new Map();
 	#completions = new Map();
 	#staleActions = new Map();
 	#occupancy;
@@ -937,8 +941,12 @@ export class NativeToolRuntime {
 			// The model's follow-up read, taken once the body work has ended. A call still running (interrupted by
 			// danger) returns without it: the model decides about the body first.
 			const { inspectAfter, ...tool } = request.tool;
+			const epoch = this.#executionEpoch(record.agentId);
 			const result = await this.#executeTool({ ...request, tool }, record, lifecycleGeneration);
 			if (result === null || typeof result !== 'object' || result.state === 'RUNNING' || result.state === 'PREPARING') return result;
+			if (record.state === 'DEAD' && this.#executionEpoch(record.agentId) !== epoch) {
+				return { ...result, inspected: { state: 'FAILED', reasonCode: 'STALE_NATIVE_TOOL', message: 'The death turn ended before inspection.' } };
+			}
 			let inspected;
 			try { inspected = { state: 'SUCCEEDED', reasonCode: 'INSPECTED', ...await this.#inspect(inspectAfter, record) }; }
 			catch (error) { inspected = { state: 'FAILED', reasonCode: error?.code ?? 'INSPECTION_FAILED', message: String(error?.message ?? error).slice(0, 512) }; }
@@ -1740,15 +1748,19 @@ export class NativeToolRuntime {
 	}
 
 	#retainReceipt(record, active, result) {
-		const existing = this.#receipts.get(record.agentId)?.findLast((entry) => entry.actionId === active.actionId);
+		const receipts = this.#receipts.get(record.agentId) ?? [];
+		const index = receipts.findLastIndex(entry => entry.actionId === active.actionId);
+		const existing = receipts[index];
 		if (existing?.source === 'server_action_result' && result.source !== 'server_action_result') return existing;
 		const receipt = { actionId: active.actionId, goalRevision: active.goalRevision, actionType: active.actionType, ...result };
 		if (result.state === 'UNKNOWN') this.#receiptRequests.set(receipt, {
 			arguments: structuredClone(active.arguments), startPosition: structuredClone(active.startPosition),
 			inSequence: active.inSequence,
 		});
-		const receipts = (this.#receipts.get(record.agentId) ?? []).filter((entry) => entry.actionId !== active.actionId);
-		receipts.push(receipt);
+		// Correct history in place. A delayed result must never become the
+		// latest body action or authorize a follow-up to a superseded trip.
+		if (index < 0) receipts.push(receipt);
+		else receipts[index] = receipt;
 		this.#receipts.set(record.agentId, receipts.slice(-64));
 		return receipt;
 	}
@@ -2603,6 +2615,7 @@ export class NativeToolRuntime {
 		const blockingRun = waitForCompletion ? this.#blockingToolRuns.get(record.agentId) ?? null : null;
 		const startedFrom = record.goalRevision === this.#observations.get(record.agentId)?.goalRevision ? observationPosition(this.#observations.get(record.agentId)?.observation) : null;
 		const active = { actionId, goalRevision: record.goalRevision, actionType: tool.actionType, arguments: structuredClone(tool.arguments), from: startedFrom, worldId: this.#worldId(record), dimension: this.#dimension(record), result, resolve: resolveAction, reject: rejectAction, dispatched: false, dispatchPending: true, startPosition: this.#startSample(record, latest), ...(ORE_LEAD_STEPS.has(tool.actionType) && latest?.goalRevision === record.goalRevision ? { startVeins: oreLeadRows(latest.observation) } : {}), ...(sequenceIndex === null ? {} : { inSequence: sequenceIndex + 1 }), ...(waitForCompletion ? { awaited: true } : {}) };
+		if (active.actionType === 'respawn') active.traceId = traceId;
 		if (blockingRun !== null) {
 			blockingRun.trackAction(result, tool.actionType);
 		}
@@ -2622,6 +2635,8 @@ export class NativeToolRuntime {
 		}
 		if (TRAVEL_ACTIONS.has(tool.actionType)) this.#occupancy.beginTravel?.(record.agentId);
 		const failPublication = async (error) => {
+			// A late socket error cannot put a retired respawn back into the new body's receipts.
+			if (active.respawnDelivery) return;
 			if (actionMap.get(record.agentId) === active) actionMap.delete(record.agentId);
 			const completed = this.#receipts.get(record.agentId)?.findLast((entry) => entry.actionId === actionId && entry.source === 'server_action_result');
 			if (completed !== undefined) return;
@@ -2668,6 +2683,9 @@ export class NativeToolRuntime {
 		if (!waitForCompletion) {
 			await Promise.race([publication, result]);
 			if (active.publicationError !== undefined) throw active.publicationError;
+			// startAction can still be publishing when respawn clears the old body's status handles.
+			if (active.respawnDelivery) return { actionId, goalRevision: active.goalRevision, actionType: active.actionType,
+				...await result, source: 'server_action_result' };
 		}
 		if (!waitForCompletion) return this.#actionStatus(record, actionId);
 		let outcome;
@@ -2772,8 +2790,7 @@ export class NativeToolRuntime {
 	onActionProgress(record, payload = {}) {
 		const active = [this.#actions.get(record.agentId), this.#communications.get(record.agentId)]
 			.find((entry) => entry?.actionId === payload.actionId);
-		if (active === undefined || active.goalRevision !== record.goalRevision || active.actionId !== payload.actionId) return false;
-		if (payload.goalRevision !== undefined && payload.goalRevision !== active.goalRevision) return false;
+		if (!matchesAction(active, record, payload)) return false;
 		const observation = payload.actionObservation === undefined ? undefined : structuredClone(payload.actionObservation);
 		active.progress = { ...(payload.progress === undefined ? {} : { value: payload.progress }), ...(payload.elapsedMs === undefined ? {} : { elapsedMs: payload.elapsedMs }), ...(observation === undefined ? {} : { actionObservation: modelActionObservation(observation) }) };
 		this.#trace('native_tool_action_progress', {
@@ -2788,8 +2805,31 @@ export class NativeToolRuntime {
 		return true;
 	}
 
+	// Reject conflicting evidence before it can reach either the caller or the durable acknowledgement path.
+	conflictingRespawnReceipt(agentId, payload) {
+		if (payload.commandId !== undefined && payload.commandId !== payload.actionId) return true;
+		if (payload.state === 'SUCCEEDED' && payload.reasonCode !== 'VANILLA_RESPAWNED') return true;
+		const active = this.#pendingRespawns.get(agentId) ?? this.#actions.get(agentId);
+		return active?.actionId === payload.actionId && active?.actionType === 'respawn'
+			&& (!active.dispatched || (payload.traceId !== undefined && active.traceId !== payload.traceId));
+	}
+
+	// Admission can precede or follow the lifecycle change. Only the original caller may hear a detached result.
+	admitRespawnResult(record, payload) {
+		const pending = this.#pendingRespawns.get(record.agentId);
+		const active = pending ?? (record.state === 'DEAD' ? this.#actions.get(record.agentId) : undefined);
+		if (active?.actionType !== 'respawn' || !active.dispatched || !matchesAction(active, record, payload)
+			|| !TERMINAL_ACTION_STATES.has(payload.state)) return false;
+		active.respawnDelivery = true;
+		if (!pending) return this.onActionResult(record, payload);
+		this.#pendingRespawns.delete(record.agentId);
+		clearTimeout(pending.respawnTimer);
+		return this.#settleActionResult(record, pending, payload, { detachedRespawn: true });
+	}
+
 	onActionResult(record, payload = {}) {
 		if (!TERMINAL_ACTION_STATES.has(payload.state)) return false;
+		let historical = false;
 		let actionMap = this.#actions;
 		let active = actionMap.get(record.agentId);
 		if (active?.actionId !== payload.actionId) {
@@ -2797,21 +2837,28 @@ export class NativeToolRuntime {
 			active = actionMap.get(record.agentId);
 		}
 		if (active === undefined || active.actionId !== payload.actionId) {
-			const unresolved = this.#receipts.get(record.agentId)?.findLast((entry) => entry.actionId === payload.actionId && entry.goalRevision === record.goalRevision && entry.state === 'UNKNOWN');
+			const receipts = this.#receipts.get(record.agentId);
+			const unresolved = receipts?.findLast(entry => entry.actionId === payload.actionId && entry.goalRevision === record.goalRevision
+				&& entry.state === 'UNKNOWN' && entry.reasonCode === 'DISPATCH_RESULT_UNKNOWN');
 			active = unresolved === undefined ? undefined : { ...unresolved, ...this.#receiptRequests.get(unresolved), resolve: () => {} };
+			historical = active !== undefined && (this.#actions.has(record.agentId) ||
+				receipts.findLast(entry => entry.goalRevision === record.goalRevision && entry.actionType !== 'chat') !== unresolved);
 		}
-		if (active === undefined || active.goalRevision !== record.goalRevision || active.actionId !== payload.actionId) return false;
-		if (payload.goalRevision !== undefined && payload.goalRevision !== active.goalRevision) return false;
+		if (!matchesAction(active, record, payload)) return false;
 		if (actionMap.get(record.agentId) === active) actionMap.delete(record.agentId);
+		return this.#settleActionResult(record, active, payload, { historical });
+	}
+
+	#settleActionResult(record, active, payload, { historical = false, detachedRespawn = false }) {
 		const observation = payload.actionObservation;
-		const recovery = hasAuthoritativeActionObservation(observation)
+		const recovery = !detachedRespawn && hasAuthoritativeActionObservation(observation)
 			? this.#recovery.snapshot(record.agentId, observation)
 			: null;
 		const state = String(payload.state ?? 'FAILED').slice(0, 64);
 		const reasonCode = String(payload.reasonCode ?? '').slice(0, 128);
 		const failureClass = classifyBodyFailure(reasonCode, state);
-		const travel = TRAVEL_ACTIONS.has(active.actionType) ? this.#travelFacts(record, active, reasonCode, observation, payload.message) : {};
-		const repeatedFailure = active.actionType === 'chat' ? null : this.#repeatedFailures.record(record.agentId, {
+		const travel = !historical && TRAVEL_ACTIONS.has(active.actionType) ? this.#travelFacts(record, active, reasonCode, observation, payload.message) : {};
+		const repeatedFailure = historical || detachedRespawn || active.actionType === 'chat' ? null : this.#repeatedFailures.record(record.agentId, {
 			goalRevision: record.goalRevision, actionType: active.actionType, arguments: active.arguments, state, reasonCode, ...this.#failureStamp(observation) });
 		const rawMessage = payload.message === undefined ? undefined : String(payload.message).slice(0, 2_048);
 		let message = state === 'SUCCEEDED' && reasonCode === 'PORTAL_LIT' && (active.actionType === 'build' && active.arguments?.structure === 'nether_portal'
@@ -2859,6 +2906,12 @@ export class NativeToolRuntime {
 			...(failureClass === null ? {} : { failureClass }),
 			...(active.cancelledBy === undefined ? {} : { cancelledBy: active.cancelledBy }),
 		};
+		if (detachedRespawn) {
+			// The coordinator persists and acknowledges the receipt. No handles, observations or follow-ups cross lives.
+			this.#trace('native_tool_action_completed', { agentId: record.agentId, goalRevision: record.goalRevision, actionId: active.actionId, ...result, ...serverTimingTraceFields(payload) });
+			active.resolve(result);
+			return true;
+		}
 		// A blocking call returns this failure itself; views need not repeat it.
 		if (failed && active.awaited) this.#markFailureDelivered(record, active.actionId);
 		if (failed && !active.awaited) {
@@ -2868,7 +2921,7 @@ export class NativeToolRuntime {
 			while (requests.size > 64) requests.delete(requests.keys().next().value);
 		}
 		const endedAt = observationPosition(observation);
-		if (endedAt !== null && active.actionType !== 'chat') this.#bodyEnds.set(record.agentId, { goalRevision: record.goalRevision, position: endedAt,
+		if (!historical && endedAt !== null && active.actionType !== 'chat') this.#bodyEnds.set(record.agentId, { goalRevision: record.goalRevision, position: endedAt,
 			at: this.#clock.at(observation) ?? this.#clock.now() });
 		this.#retainReceipt(record, active, { ...result, source: 'server_action_result' });
 		// The receipt's cell is in the world and dimension the action was dispatched in, even if the body has moved since.
@@ -2894,7 +2947,7 @@ export class NativeToolRuntime {
 		}
 		this.#flushSpatial(record.agentId).catch((error) => this.#trace('native_spatial_memory_failed', { agentId: record.agentId, reasonCode: error?.code ?? 'MEMORY_WRITE_FAILED' }));
 		this.#trace('native_tool_action_completed', { agentId: record.agentId, goalRevision: record.goalRevision, actionId: active.actionId, ...result, ...serverTimingTraceFields(payload) });
-		if (active.actionType !== 'chat') {
+		if (!historical && active.actionType !== 'chat') {
 			const latest = this.#observations.get(record.agentId);
 			this.#postResultSamples.set(record.agentId, { result, goalRevision: record.goalRevision, published: false, wake: null, publication: null,
 				eventSequence: latest?.goalRevision === record.goalRevision ? latest.eventSequence : 0 });
@@ -2927,16 +2980,29 @@ export class NativeToolRuntime {
 		return true;
 	}
 
-	async dispose(agentId, reason = 'disposed') {
+	#expireRespawn(agentId, active) {
+		if (this.#pendingRespawns.get(agentId) !== active) return;
+		this.#pendingRespawns.delete(agentId);
+		clearTimeout(active.respawnTimer);
+		const error = codedError('NATIVE_ACTION_CANCELLED', 'Respawn lifecycle ended without a matching result');
+		error.failure = failureFacts({ code: error.code, changed: 'unknown', blockedBy: error.message });
+		active.reject(error);
+		void this.#journal('recordUnknown', agentId, active, { reasonCode: 'LIFECYCLE_ENDED_BEFORE_RESULT' })
+			.catch(error => this.#trace('native_receipt_persistence_failed', { agentId, actionId: active.actionId, reasonCode: error?.code ?? 'MEMORY_WRITE_FAILED' }));
+	}
+
+	async dispose(agentId, reason = 'disposed', next = null) {
+		const pending = this.#pendingRespawns.get(agentId);
+		if (pending) this.#expireRespawn(agentId, pending);
 		// A latch that never rejects, so disposeAll can wait for this run without handling its failure for the caller.
 		let settle;
 		const settled = new Promise((resolve) => { settle = resolve; });
 		this.#disposals.add(settled);
-		try { return await this.#disposeOnce(agentId, reason); }
+		try { return await this.#disposeOnce(agentId, reason, next); }
 		finally { this.#disposals.delete(settled); settle(); }
 	}
 
-	async #disposeOnce(agentId, reason) {
+	async #disposeOnce(agentId, reason, next) {
 		this.#jobs.dispose(agentId);
 		this.#orders.disposing(agentId, [this.#stepRuns.get(agentId), this.#steps.get(agentId)], reason, FORGET_REASONS.test(String(reason)));
 		this.#obtainPlaced.get(agentId)?.approaches.splice(0);
@@ -2998,6 +3064,15 @@ export class NativeToolRuntime {
 			const actionMap = running.actionType === 'chat' ? this.#communications : this.#actions;
 			actionMap.delete(agentId);
 			this.#rememberStaleAction(agentId, running);
+			if (reason === 'goal_respawn' && running.actionType === 'respawn' && running.dispatched
+				&& running.goalRevision === next?.goalRevision) {
+				// Release all authority now. The remaining promise is neither a running action nor a reusable receipt.
+				running.respawnDelivery = true;
+				this.#bodyDispatches.delete(running.actionId);
+				this.#pendingRespawns.set(agentId, running);
+				running.respawnTimer = setTimeout(() => this.#expireRespawn(agentId, running), RESPAWN_RECEIPT_GRACE_MS);
+				continue;
+			}
 			running.reject(codedError('NATIVE_ACTION_CANCELLED', `Native action cancelled: ${String(reason).slice(0, 128)}`));
 			if (running.dispatched && !running.cancelling) {
 				try { await this.#bridge.send('action_cancel', agentId, { goalRevision: running.goalRevision, actionId: running.actionId }); }
@@ -3037,6 +3112,7 @@ export class NativeToolRuntime {
 		const agentIds = new Set([
 			...this.#observations.keys(),
 			...this.#actions.keys(),
+			...this.#pendingRespawns.keys(),
 			...this.#communications.keys(),
 			...this.#completions.keys(),
 			...this.#sweeps.keys(),
@@ -3161,31 +3237,6 @@ function mergeDeathObservation(observation, lastLive) {
 }
 
 function safeSegment(value) { return String(value).replace(/[^A-Za-z0-9._:-]/g, '_') || 'item'; }
-/** Java-side clocks of a terminal result for the latency trace: accepted, started and ended. Never shown to the model. */
-function serverTimingTraceFields(payload) {
-	const timing = payload?.timing ?? {};
-	const fields = { javaElapsedMs: payload?.elapsedMs, javaEndedAtEpochMs: payload?.observedAtEpochMs, javaAcceptedAtEpochMs: timing.acceptedAtEpochMs,
-		javaStartedAtEpochMs: timing.startedAtEpochMs, javaStartedTick: timing.startedTick, javaEndedTick: timing.endedTick };
-	return Object.fromEntries(Object.entries(fields).filter(([, value]) => Number.isSafeInteger(value)));
-}
-
-/** Grounding, teleports and break-attribution evidence stay coordinator-side; travel and observed resources carry the facts. */
-function modelActionObservation(value) {
-	const { onGround: _onGround, teleportTick: _teleportTick, revealedBlocks: _revealedBlocks, ...rest } = structuredClone(value);
-	return rest;
-}
-
-function terminalReceipt(active, payload) {
-	return {
-		worldId: active.worldId, actionId: active.actionId, goalRevision: active.goalRevision, actionType: active.actionType,
-		state: payload.state, reasonCode: String(payload.reasonCode ?? '').slice(0, 128),
-		...(payload.cause === undefined ? {} : { cause: payload.cause }),
-		...(typeof payload.executionStarted === 'boolean' ? { executionStarted: payload.executionStarted } : {}),
-		...(typeof payload.physicalAttempted === 'boolean' ? { physicalAttempted: payload.physicalAttempted } : {}),
-		...(payload.actionObservation === undefined ? {} : { actionObservation: structuredClone(payload.actionObservation) }),
-		...(Number.isSafeInteger(payload.actionObservation?.worldTick) ? { tick: payload.actionObservation.worldTick } : {}),
-	};
-}
 function nativeMemoryProvenance(request, record) { return { provider: record.provider, model: record.model, reasoningEffort: record.reasoningEffort, serviceTier: record.serviceTier ?? defaultServiceTier(record.provider), goalRevision: record.goalRevision, turnId: request.turnId, callId: request.callId }; }
 function actionResultKey(goalRevision, actionId) { return `${goalRevision}:${String(actionId ?? '')}`; }
 function withSuccessorId(issued, result) {
