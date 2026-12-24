@@ -3,7 +3,7 @@ import { asCounted, judgeSide, lostServers, sieved, signFlip } from './random-pl
 
 /** What is wrong with a request, or null. The commit, jar and places are looked at by the caller. */
 export function requestProblem(request) {
-	const { name, lane, ref, jar, places, ids, plays = 1 } = request ?? {}, strange = Object.keys(request ?? {}).find(key => !['name', 'lane', 'switch', 'ref', 'jar', 'places', 'ids', 'plays', 'whole'].includes(key));
+	const { name, lane, ref, jar, places, ids, plays = 1 } = request ?? {}, strange = Object.keys(request ?? {}).find(key => !['name', 'lane', 'switch', 'ref', 'jar', 'places', 'ids', 'plays', 'whole', 'alone'].includes(key));
 	if (strange) return `${strange} is not a setting of a request`;
 	if (!/^[a-z0-9][a-z0-9-]*$/.test(name ?? '')) return 'name must be small letters, digits and dashes';
 	if (!/^[a-z0-9][a-z0-9-]*$/.test(lane ?? '')) return 'lane must be small letters, digits and dashes';
@@ -13,6 +13,7 @@ export function requestProblem(request) {
 	if (typeof jar !== 'string' || !jar.startsWith('/')) return 'jar must be a full path';
 	if (typeof places !== 'string' || !places.startsWith('/')) return 'places must be the full path of a surveyed places file';
 	if (ids !== undefined && (!Array.isArray(ids) || !ids.length || new Set(ids).size !== ids.length)) return 'ids must be a list of different place ids';
+	if (request.alone !== undefined && typeof request.alone !== 'boolean') return 'alone must be true or false';
 	if (request.whole !== undefined && typeof request.whole !== 'boolean') return 'whole must be true or false';
 	if (!Number.isInteger(plays) || plays < 1 || plays > 3) return 'plays must be 1, 2 or 3';
 	return null;
@@ -105,11 +106,17 @@ export function unproven(asked, record, coordinatorOnly) {
 	return Object.entries(asked).filter(([name, value]) => !(coordinatorOnly(name) ? coordinator : server).has(`${name}=${value}`)).map(([name]) => name);
 }
 
-/** What each place gained, { gain, whole } in orders finished, by the same rules the answer counts by. `whole` says that all its plays count on both sides. */
+const usable = row => Number.isInteger(row?.finished) && !row.error && !row.integrity?.length;
+/** A place's plays that count, and there are never more than three of a side. */
+const playsOf = (rows, id) => [1, 2, 3].map(nth => rows[`${id}#${nth}`]).map(row => row && asCounted(row)).filter(usable), mean = rows => rows.reduce((sum, row) => sum + row.finished, 0) / rows.length;
+/**
+ * What each place gained, { gain, whole }: the orders finished in `plays` plays with the change, against as many average plays of the
+ * base, which may have been played more often. By the same rules the answer counts by. `whole` says that every play with the change counts.
+ */
 export function placeGains(places, plays, base, side) {
 	return places.map(id => {
-		const pairs = Array.from({ length: plays }, (_, i) => [base, side].map(rows => rows[`${id}#${i + 1}`]).map(row => row && asCounted(row))), good = pairs.filter(pair => pair.every(row => Number.isInteger(row?.finished) && !row.error && !row.integrity?.length));
-		return { gain: good.reduce((sum, [a, b]) => sum + b.finished - a.finished, 0), whole: good.length === plays };
+		const [a, b] = [playsOf(base, id), playsOf(side, id)];
+		return { gain: a.length && b.length ? Math.round(6 * (mean(b) - mean(a))) / 6 * plays : 0, whole: b.length === plays && a.length >= plays };
 	});
 }
 
@@ -119,9 +126,20 @@ export function placeGains(places, plays, base, side) {
  */
 export function answer(places, plays, base, side) {
 	const read = rows => new Map(Object.entries(rows).map(([key, row]) => [key, row && asCounted(row)]));
-	const [a, b] = [read(base), read(side)], keys = places.flatMap(id => Array.from({ length: plays }, (_, i) => `${id}#${i + 1}`)), judged = judgeSide(keys, a, b);
-	const differences = placeGains(places, plays, base, side).map(place => place.gain);
-	return { ...sieved(judged), p: Number(signFlip(differences).toPrecision(3)), placesWon: differences.filter(d => d > 0).length, placesLost: differences.filter(d => d < 0).length };
+	const keys = places.flatMap(id => Array.from({ length: plays }, (_, i) => `${id}#${i + 1}`)), judged = judgeSide(keys, read(base), read(side)), gains = placeGains(places, plays, base, side).map(place => place.gain);
+	const tested = { p: Number(signFlip(gains.map(gain => Math.round(6 * gain / plays))).toPrecision(3)), placesWon: gains.filter(gain => gain > 0).length, placesLost: gains.filter(gain => gain < 0).length };
+	const more = places.filter(id => playsOf(base, id).length > plays).length;
+	if (!more) return { ...sieved(judged), ...tested };
+	// Six pairs a place, in which each of its one, two or three plays a side comes equally often; then everything counted is brought back to `plays` plays.
+	const six = { base: new Map(), side: new Map() }, names = places.flatMap(id => {
+		const [a, b] = [playsOf(base, id), Array.from({ length: plays }, (_, i) => side[`${id}#${i + 1}`]).map(row => row && asCounted(row))];
+		return Array.from({ length: 6 }, (_, i) => { const name = `${id}/${i}`; if (a.length) six.base.set(name, a[i % a.length]); if (b[i % plays]) six.side.set(name, b[i % plays]); return name; });
+	});
+	const wide = judgeSide(names, six.base, six.side), by = value => value * plays / 6, once = cost => ({ ...cost, finished: by(cost.finished), stops: Object.fromEntries(Object.entries(cost.stops).map(([code, n]) => [code, by(n)])), causes: [...new Map(cost.causes.map(cause => [cause.place, cause])).values()] });
+	const scaled = part => Object.fromEntries(Object.entries(part).map(([key, value]) => [key, by(value)]));
+	const { verdict, missed, ...numbers } = wide;
+	return { ...numbers, ...(judged.verdict === 'INVALID' ? { verdict: 'INVALID' } : {}), invalid: judged.invalid, planned: judged.planned, lostA: judged.lostA, lostB: judged.lostB, orders: by(wide.orders), extra: by(wide.extra), deathsA: by(wide.deathsA), deathsB: by(wide.deathsB), costs: { main: once(wide.costs.main), side: once(wide.costs.side) },
+		minutes: wide.minutes && Object.fromEntries(Object.entries(wide.minutes).map(([key, part]) => [key, scaled(part)])), firstOrders: { places: by(wide.firstOrders.places), main: by(wide.firstOrders.main), side: by(wide.firstOrders.side), p: null }, basePlays: { more, plays: places.reduce((sum, id) => sum + playsOf(base, id).length, 0) }, ...tested };
 }
 
 /**
@@ -150,18 +168,19 @@ export function heldToLog(rows, log) {
 
 /** The result as a lane reads it. */
 export function answerLines({ name, switches, places, plays }, result, { replayed = [0, 0], onBase = true, stopped = null, note = [], against = 'all eight' } = {}) {
-	const { costs, minutes, firstOrders, extra } = result, one = value => Math.round(value * 10) / 10, stops = { ...costs.main.stops, ...costs.side.stops };
+	const { costs, minutes, firstOrders, extra } = result, one = value => Math.round(value * 10) / 10, often = result.basePlays, stops = { ...costs.main.stops, ...costs.side.stops };
 	const deaths = cost => cost.causes.map(({ place, cause }) => `${place.split('#')[0]} ${cause.join('+')}`).join(', ');
 	return [`${name}: ${against} against ${onBase ? `${against} plus` : "ANOTHER BUILD, whose commit does not hold the base's, so more than the switch may differ, plus"} ${Object.entries(switches).map(([key, value]) => `${key}=${value}`).join(' ')}`,
 		'CHEAP WAY, A SIEVE, NOT A VERDICT. Never quote these shares as the bot\'s, and never set them beside a normal round.',
 		...(stopped ? [`STOPPED EARLY after ${places} of ${stopped.planned} places: no clear gain in sight. That alone does not say the change is worse.`] : []),
 		...(result.invalid ? [`INVALID: ${result.invalid}`] : []),
-		`orders finished: ${costs.main.finished} to ${costs.side.finished} of ${result.orders} (${result.finishedA}% to ${result.finishedB}%, ${extra > 0 ? '+' : ''}${extra} orders), p ${result.p} by place`,
-		`places: ${places} played ${plays} time${plays > 1 ? 's' : ''} a side; more finished in ${result.placesWon}, fewer in ${result.placesLost}`,
-		`first orders alone: ${firstOrders.main} to ${firstOrders.side} of ${firstOrders.places}${plays > 1 ? '' : ` (p ${firstOrders.p})`}`,
-		`deaths: ${result.deathsA} to ${result.deathsB}${result.deathsA ? `; ${against}: ${deaths(costs.main)}` : ''}${result.deathsB ? `; with yours: ${deaths(costs.side)}` : ''}`,
-		minutes ? `game-minutes: the ${minutes.both.orders} same orders both finish ${one(minutes.both.main)} to ${one(minutes.both.side)}; in unfinished orders ${one(minutes.lost.main)} to ${one(minutes.lost.side)}` : 'game-minutes: unknown',
+		`orders finished: ${one(costs.main.finished)} to ${one(costs.side.finished)} of ${one(result.orders)} (${result.finishedA}% to ${result.finishedB}%, ${extra > 0 ? '+' : ''}${one(extra)} orders), p ${result.p} by place`,
+		...(often ? [`the base's numbers are the average of ALL its plays here: ${often.plays} plays of ${places} places, ${often.more} places played more often than yours`] : []),
+		`places: ${places} played ${plays} time${plays > 1 ? 's' : ''} ${often ? 'with yours' : 'a side'}; more finished in ${result.placesWon}, fewer in ${result.placesLost}`,
+		`first orders alone: ${one(firstOrders.main)} to ${one(firstOrders.side)} of ${one(firstOrders.places)}${plays > 1 || firstOrders.p === null ? '' : ` (p ${firstOrders.p})`}`,
+		`deaths: ${one(result.deathsA)} to ${one(result.deathsB)}${often && result.deathsA ? ` (the base's ${costs.main.causes.length} in ${often.plays} plays)` : ''}${result.deathsA ? `; ${against}: ${deaths(costs.main)}` : ''}${result.deathsB ? `; with yours: ${deaths(costs.side)}` : ''}`,
+		minutes ? `game-minutes: the ${one(minutes.both.orders)} same orders both finish ${one(minutes.both.main)} to ${one(minutes.both.side)}; in unfinished orders ${one(minutes.lost.main)} to ${one(minutes.lost.side)}` : 'game-minutes: unknown',
 		`INVALID plays: ${result.lostA} to ${result.lostB} of ${result.planned}; broke at the first try, played again: ${replayed.join(' to ')}`,
-		`what stopped them: ${Object.keys(stops).map(code => [code, costs.main.stops[code] ?? 0, costs.side.stops[code] ?? 0]).sort((x, y) => Math.abs(y[2] - y[1]) - Math.abs(x[2] - x[1])).slice(0, 8).map(([code, x, y]) => `${code} ${x} to ${y}`).join(', ')}`,
+		`what stopped them: ${Object.keys(stops).map(code => [code, costs.main.stops[code] ?? 0, costs.side.stops[code] ?? 0]).sort((x, y) => Math.abs(y[2] - y[1]) - Math.abs(x[2] - x[1])).slice(0, 8).map(([code, x, y]) => `${code} ${one(x)} to ${one(y)}`).join(', ')}`,
 		...note];
 }

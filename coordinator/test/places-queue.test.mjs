@@ -153,3 +153,16 @@ test('plays whose server log tells of other deaths than they do, or of none at a
 	assert.deepEqual([result.lostA, result.lostB, result.verdict], [0, 1, 'INVALID']);
 	assert.deepEqual(placeGains(['a'], 1, { 'a#1': row('a') }, { 'a#1': hidden }), [{ gain: 0, whole: false }]);
 });
+
+test('a base played more often than the change is averaged, place by place', () => {
+	const row = (finished, deaths = 0) => ({ planned: 4, finished, deaths, orders: Array.from({ length: 4 }, (_, i) => ({ type: 'travel_to', done: i < finished, code: i < finished ? 'ARRIVED' : 'NO_ROUTE', gameSeconds: 60, order: { x: i }, rates: { gameTicks: 1200 } })) });
+	const base = { 'a#1': { ...row(4), name: 'a#1' }, 'a#2': { ...row(2, 1), name: 'a#2' }, 'a#3': { ...row(0), name: 'a#3' }, 'b#1': { ...row(2), name: 'b#1' } }, side = { 'a#1': row(2), 'b#1': row(3) };
+	const result = answer(['a', 'b'], 1, base, side);
+	assert.deepEqual([result.costs.main.finished, result.costs.side.finished, result.orders, result.extra, result.lostA, result.lostB, result.verdict], [4, 5, 8, 1, 0, 0, undefined]);
+	assert.deepEqual([result.placesWon, result.placesLost, result.basePlays], [1, 0, { more: 1, plays: 4 }]);
+	assert.ok(Math.abs(result.deathsA - 1 / 3) < 1e-9 && result.costs.main.causes.length === 1);
+	assert.match(answerLines({ name: 'x', switches: { s: 'on' }, places: 2, plays: 1 }, result).join('\n'), /average of ALL its plays here: 4 plays of 2 places/);
+	assert.deepEqual(placeGains(['a'], 1, base, { 'a#1': row(3) }), [{ gain: 1, whole: true }]);
+	assert.deepEqual(placeGains(['a'], 1, { ...base, 'a#3': { error: 'lost' } }, { 'a#1': row(3) }), [{ gain: 0, whole: true }]);
+	assert.equal(answer(['a'], 1, base, { 'a#1': { error: 'lost' } }).verdict, 'INVALID');
+});
