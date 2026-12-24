@@ -126,6 +126,14 @@ public final class UnfinishedGroundVerification {
 		level.pendingFromChunkX = Integer.MAX_VALUE;
 		assertEquals("clear", ThreatPerception.shotLine(player, mob), "and is clear once the ground is ready");
 
+		// The edge check asks the game what a shoved body would touch, one block around it included: never across the border.
+		level.pendingFromChunkX = 1;
+		assertTrue(ReadyChunks.ready(level, body(14.5D)), "a body two blocks from unfinished ground can be asked about");
+		assertFalse(ReadyChunks.ready(level, body(14.8D)), "one block from it, the game would read across the border");
+		look(player, new Vec3(14.5D, 64.0D, 0.5D), -90.0F);
+		assertEquals(null, dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.facts(player), "no edge is claimed on ground still being made");
+		assertTrue(level.collisions > 0, "the finished side is still checked");
+
 		// Two lava sources in stone on the border, with one open cell across it.
 		BlockPos lava = new BlockPos(15, 64, 5);
 		level.pocket = java.util.Map.of(lava, Blocks.LAVA.defaultBlockState(), lava.west(), Blocks.LAVA.defaultBlockState(),
@@ -137,7 +145,11 @@ public final class UnfinishedGroundVerification {
 		level.pendingFromChunkX = Integer.MAX_VALUE;
 		assertTrue(LavaSpread.spreadable(level.chunks, level.chunks.resident, 15, 64, 5, at), "lava runs into the open cell once the ground is ready");
 		assertFalse(CastLava.usable(level, lava, 10), "and the pool is small once all of it is read");
-		return 25;
+		return 29;
+	}
+
+	private static net.minecraft.world.phys.AABB body(double x) {
+		return new net.minecraft.world.phys.AABB(x - 0.3D, 64.0D, 0.2D, x + 0.3D, 65.8D, 0.8D);
 	}
 
 	private static void look(GroundPlayer player, Vec3 feet, float yaw) throws ReflectiveOperationException {
@@ -172,6 +184,18 @@ public final class UnfinishedGroundVerification {
 		@Override public ServerLevel level() { return level; }
 		@Override public boolean isDescending() { return false; }
 		@Override public ItemStack getMainHandItem() { return ItemStack.EMPTY; }
+		@Override public boolean onGround() { return true; }
+		@Override public boolean isAlive() { return true; }
+		@Override public boolean isSpectator() { return false; }
+		@Override public boolean isPassenger() { return false; }
+		@Override public boolean isFallFlying() { return false; }
+		@Override public boolean isInWater() { return false; }
+		@Override public boolean isInLava() { return false; }
+		@Override public boolean onClimbable() { return false; }
+		@Override public boolean hasEffect(net.minecraft.core.Holder<net.minecraft.world.effect.MobEffect> effect) { return true; }
+		@Override public ItemStack getItemBySlot(net.minecraft.world.entity.EquipmentSlot slot) { return ItemStack.EMPTY; }
+		@Override public float maxUpStep() { return 0.6F; }
+		@Override public net.minecraft.world.entity.player.Abilities getAbilities() { return new net.minecraft.world.entity.player.Abilities(); }
 		@Override public double blockInteractionRange() { return 5.0D; }
 		@Override public double entityInteractionRange() { return 3.0D; }
 	}
@@ -187,12 +211,25 @@ public final class UnfinishedGroundVerification {
 		Integer pendingChunkZ;
 		/** When set, these cells stand in solid stone. */
 		java.util.Map<BlockPos, BlockState> pocket;
+		int collisions;
+		/** As the game's collision check: it reads one block around the box. Every body here is held in by walls. */
+		@Override public boolean noCollision(Entity entity, net.minecraft.world.phys.AABB box) {
+			for (int x = net.minecraft.util.Mth.floor(box.minX) - 1; x <= net.minecraft.util.Mth.floor(box.maxX) + 1; x++) {
+				if (unfinished(x >> 4, 0)) throw new AssertionError("an edge check waited for unfinished ground at " + box);
+			}
+			collisions++;
+			return false;
+		}
 		boolean unfinished(int x, int z) { return x >= pendingFromChunkX && (pendingChunkZ == null || pendingChunkZ == z); }
 		private GroundLevel() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
 		@Override public ServerChunkCache getChunkSource() { return chunks; }
 		@Override public boolean hasChunk(int x, int z) { return ticketed; }
 		@Override public boolean hasChunkAt(BlockPos position) { return ticketed; }
 		@Override public long getGameTime() { return 0L; }
+		@Override public net.minecraft.core.RegistryAccess registryAccess() {
+			return new net.minecraft.core.RegistryAccess.ImmutableRegistryAccess(List.of(new net.minecraft.core.MappedRegistry<>(
+					net.minecraft.core.registries.Registries.ENCHANTMENT, com.mojang.serialization.Lifecycle.stable()).freeze()));
+		}
 		@Override public int getHeight() { return 384; }
 		@Override public int getMinY() { return -64; }
 		@Override public int getMaxY() { return 319; }
