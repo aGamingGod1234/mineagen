@@ -160,8 +160,6 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: coordinator/package-lock.json
       - name: Compute Gradle cache key
         id: cache-key
         run: echo "hash=$(node scripts/gradle-cache-key.mjs 26.3)" >> "$GITHUB_OUTPUT"
@@ -176,7 +174,7 @@ jobs:
           restore-keys: gradle-${{ runner.os }}-mc26.3-
       - name: Fetch third-party mod JARs
         run: ./scripts/fetch-libs.sh
-      # verifyCore depends on installCoordinatorProductionDependencies; jar also checks manifest generation.
+      # jar also checks manifest generation.
       - name: Verify core Java checks and JAR packaging
         run: ./gradlew verifyCore jar --no-daemon --console=plain -x sourcesJar
 
@@ -218,8 +216,6 @@ jobs:
         if: steps.changes.outputs.run_target == 'true'
         with:
           node-version: '22'
-          cache: npm
-          cache-dependency-path: coordinator/package-lock.json
       - uses: actions/setup-python@v6
         if: steps.changes.outputs.run_target == 'true'
         with:
@@ -246,7 +242,8 @@ jobs:
       - name: Build the mod and its test server for ${{ matrix.mc }}
         if: steps.changes.outputs.run_target == 'true'
         run: ./gradlew -Pmc=${{ matrix.mc }} assemble testClasses writeServerLaunch --console=plain -x sourcesJar
-      # Side by side, because the servers mostly wait. Every lane runs to its end, and one failure fails the step.
+      # Side by side: on one machine this took 46 s where one after the other took 73 s. Every lane runs to its end, and
+      # one failure fails the step. A lane that hangs is stopped and shown before the step's own limit.
       # Gradle's build depends on check, which runs verifyCore. --from-build starts the server writeServerLaunch described.
       # The scripted game plays a fixed script through the real coordinator, bridge and server: no model or account is used.
       - name: Check ${{ matrix.mc }}, boot a live server and play the scripted game
@@ -264,7 +261,7 @@ jobs:
           elif [ "$MC" = 26.2 ] && [ "$SCRIPT_TESTS" = true ]; then
             boot+=" && python3 -B -W ignore::ResourceWarning -m unittest discover -s scripts -p 'test_mixin_*.py' && python3 scripts/test-door-close.py"
           fi
-          python3 -B scripts/side-by-side.py "${lanes[@]}" --lane "Server boot and script tests" "$boot"
+          python3 -B scripts/side-by-side.py --limit 600 "${lanes[@]}" --lane "Server boot and script tests" "$boot"
       - name: Prune transient Gradle cache locks
         if: steps.changes.outputs.run_target == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         run: |

@@ -9,9 +9,9 @@ import unittest
 SCRIPT = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'side-by-side.py')
 
 
-def run(*lanes):
+def run(*lanes, limit=20):
     arguments = [part for name, command in lanes for part in ('--lane', name, command)]
-    return subprocess.run([sys.executable, '-B', SCRIPT, *arguments], capture_output=True, text=True, timeout=30)
+    return subprocess.run([sys.executable, '-B', SCRIPT, '--limit', str(limit), *arguments], capture_output=True, text=True, timeout=30)
 
 
 class SideBySideTest(unittest.TestCase):
@@ -34,6 +34,13 @@ class SideBySideTest(unittest.TestCase):
             wait = 'touch {0}/{1}; for i in $(seq 100); do [ -e {0}/{2} ] && exit 0; sleep 0.1; done; exit 1'
             done = run(('a', wait.format(folder, 'a', 'b')), ('b', wait.format(folder, 'b', 'a')))
         self.assertEqual(done.returncode, 0, done.stdout)
+
+    def test_a_lane_that_hangs_is_stopped_and_shown(self):
+        done = run(('hangs', 'echo so far; sleep 60 & sleep 60'), ('good', 'echo finished'), limit=1)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn('so far', done.stdout)
+        self.assertIn('finished', done.stdout)
+        self.assertIn('FAILED, stopped at its limit after 1 s: hangs', done.stdout)
 
 
 if __name__ == '__main__':

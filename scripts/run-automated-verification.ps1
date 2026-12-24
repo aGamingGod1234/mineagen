@@ -41,6 +41,8 @@ try {
 
 Push-Location $Coordinator
 try {
+    $install = Start-Process -FilePath 'npm.cmd' -ArgumentList @('ci', '--ignore-scripts', '--no-audit', '--no-fund', '--prefer-offline') -NoNewWindow -Wait -PassThru
+    if ($install.ExitCode -ne 0) { throw "npm ci failed with code $($install.ExitCode)" }
     $npm = Start-Process -FilePath 'npm.cmd' -ArgumentList @('test') -NoNewWindow -Wait -PassThru
     if ($npm.ExitCode -ne 0) { throw "Coordinator tests failed with code $($npm.ExitCode)" }
 } finally { Pop-Location }

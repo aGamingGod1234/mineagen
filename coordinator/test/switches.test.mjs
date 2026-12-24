@@ -241,9 +241,7 @@ const READS = [
 	['results.keepBody', 'coordinator/src/native-minecraft-tools.mjs', "getSwitch('results.keepBody')"],
 	['find.swimDrop', 'coordinator/src/find-eyes.mjs', "getSwitch('find.swimDrop', environment)"],
 	['find.unseenHeading', 'coordinator/src/find-eyes.mjs', "getSwitch('find.unseenHeading', environment)"],
-	['wake.respawnLead', 'coordinator/src/observation-facts.mjs', "getSwitch('wake.respawnLead', process.env)"],
 	['codex.longExecYield', 'coordinator/src/dynamic-main.mjs', "getSwitch('codex.longExecYield', coordinatorEnvironment)"],
-	['orders.ledger', 'coordinator/src/order-ledger.mjs', "getSwitch('orders.ledger').value"],
 	['skills.backgroundJobs', 'coordinator/src/skill-jobs.mjs', "getSwitch('skills.backgroundJobs').value"],
 	['skills.modelOwnsJobStops', 'coordinator/src/skill-jobs.mjs', "getSwitch('skills.modelOwnsJobStops').value"],
 	['skills.orderKeepsOre', 'coordinator/src/order-stops.mjs', "getSwitch('skills.orderKeepsOre').value"],
@@ -344,6 +342,7 @@ test('every reader reads its switch through the registry, and no switch variable
 	// The dropped switches stay gone.
 	for (const name of ['find.lavaShaft', 'find.lavaStairs', 'find.caveFirst', 'find.heardLava', 'nether.tableRecovery', 'eyes.pickup', 'kit.shieldPlanks', 'end.fallCatch']) assert.equal(switchEntry(name), null);
 	assert.equal(switchEntry('fight.cover'), null);
+	for (const name of ['orders.ledger', 'wake.respawnLead']) assert.equal(switchEntry(name), null);
 });
 
 test('sources: default, env, property, and unseen when the property cannot be read', () => {

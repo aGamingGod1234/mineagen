@@ -17,7 +17,6 @@ export const COORDINATOR_RUNTIME_INCLUDES = Object.freeze([
 	'config/**',
 	'src/**',
 	'scripts/read-decisions.mjs',
-	'node_modules/acorn/**',
 ]);
 
 export const COORDINATOR_RUNTIME_EXCLUDES = Object.freeze([
@@ -25,9 +24,11 @@ export const COORDINATOR_RUNTIME_EXCLUDES = Object.freeze([
 	'**/*.pyc',
 	'config/headless-provider-matrix.json',
 	'src/benchmark/**',
+	'src/decision-eval/**',
 	'src/headless-matrix.mjs',
 	'src/headless-world.mjs',
 	'src/headless-world-spawn.mjs',
+	'src/intervention-audit.mjs',
 ]);
 
 function matchesGlob(file, pattern) {

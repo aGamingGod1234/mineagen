@@ -84,9 +84,10 @@ test('pure gameplay coordinator runtime PR runs node tests and java-core only; p
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/voice/tts-cache.mjs'), true);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/config/minecraft-agent/AGENTS.md'), true);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md'), true);
-	assert.equal(isCoordinatorRuntimeFile('coordinator/node_modules/acorn/dist/acorn.mjs'), true);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/node_modules/acorn/dist/acorn.mjs'), false);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/benchmark/jsonl-stream.mjs'), false);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/benchmark/windows/foo.mjs'), false);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/src/decision-eval/judge.mjs'), false);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/voice/__pycache__/x.pyc'), false);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/deep/cache.pyc'), false);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/test/eye-pickup.test.mjs'), false);
