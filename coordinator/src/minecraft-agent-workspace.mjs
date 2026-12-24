@@ -20,6 +20,9 @@ const DOOR_RULE = `Before entering the Nether, including after a death, wear an 
 const DOOR_ONLY_RULE = `At a lit portal, ${DOOR_FOOD}`;
 const KIT_IRON = ' That and the casting tools take 26 iron, helmet and boots 9.';
 const KIT_FOLLOW = ' The portal job and lit portal say once what is missing; order again to go on.';
+// The same two sentences where neither the portal job nor the lit portal asks once (crossingEnabled off).
+const OLD_KIT_IRON = ' Casting tools and armour take 35 iron with the shield.';
+const OLD_KIT_FOLLOW = ' Follow kit preparation returned by the portal walk.';
 const HUNGER_RULE = 'At hunger or health <=14/20, eat or get food before moving on.';
 const HUNGER_NEAR = 'At hunger or health <=14/20, eat carried food or get nearby food, then resume.';
 
@@ -27,14 +30,16 @@ export function agentInstructions(text, environment = process.env) {
 	const door = getSwitch('portal.door', environment).value;
 	const rulesOff = getSwitch('prep.rulesOff', environment).value;
 	if (crossingEnabled(environment)) return text;
-	if (!door && !rulesOff) return text.replace(KIT_RULE, FULL_KIT_RULE);
 	const swap = (from, to) => {
 		if (!text.includes(from)) throw new Error(`AGENTS.md no longer holds the sentence portal.door or prep.rulesOff replaces: ${from.slice(0, 60)}`);
 		text = text.replace(from, to);
 	};
-	swap(HUNGER_RULE, HUNGER_NEAR);
-	if (!rulesOff) swap(KIT_RULE, DOOR_RULE);
-	else {
+	if (door || rulesOff) swap(HUNGER_RULE, HUNGER_NEAR);
+	if (!rulesOff) {
+		swap(KIT_RULE, door ? DOOR_RULE : FULL_KIT_RULE);
+		swap(KIT_IRON, OLD_KIT_IRON);
+		swap(KIT_FOLLOW, OLD_KIT_FOLLOW);
+	} else {
 		swap(KIT_RULE + ' ', door ? `${DOOR_ONLY_RULE} ` : '');
 		swap(KIT_IRON, '');
 		swap(KIT_FOLLOW, '');

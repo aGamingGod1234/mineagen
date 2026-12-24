@@ -7,7 +7,7 @@ import { bucketHotbarMove } from '../end-readiness.mjs';
 import { normalizeMinecraftToolCall } from '../native-minecraft-tools.mjs';
 import { missingNetherEquipment, netherKitEnabled, netherMustShort } from '../kit-habit.mjs';
 import { nightFor, restsFirst } from '../night-cover.mjs';
-import { crossingEnabled, leavingPortal } from '../portal-readiness.mjs';
+import { crossingEnabled, leavingPortal, underThreat } from '../portal-readiness.mjs';
 import { completeInventory } from '../order-evidence.mjs';
 import { crossingPlan, doorOn, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
 
@@ -278,9 +278,9 @@ export class Habits {
 			hotbarSlot: move.hotbarSlot, state: result?.state ?? null, reasonCode: result?.reasonCode ?? null });
 	}
 
-	/** Whether this ask was already made this life in this world; marks it made. */
+	/** Whether this ask was already made this life in this world (onSample clears it at a death); marks it made. A new or steered goal is the same life. */
 	#askedBefore(record, o, what) {
-		const scope = `${record.goalRevision}|${observationWorldId(o)}`;
+		const scope = observationWorldId(o);
 		let asked = this.#netherAsked.get(record.agentId);
 		if (asked?.scope !== scope) this.#netherAsked.set(record.agentId, asked = { scope });
 		const before = asked[what] === true;
@@ -291,10 +291,11 @@ export class Habits {
 	/**
 	 * The portal job names the armour still missing and the iron it takes, once a life, before anything is built: in the
 	 * games of 24 Dec three of four bots lit a portal with 0 to 2 armour points and then left it to find iron. Ordered
-	 * again, it builds. A frame already begun is finished without asking.
+	 * again, it builds. A whole frame in view is lit without asking, and an order waiting for another step (`after`) is
+	 * asked when its turn comes, from what is on by then.
 	 */
 	#portalJobAsk(record, request) {
-		if (!crossingEnabled(this.#environment)) return null;
+		if (!crossingEnabled(this.#environment) || request.tool.after !== undefined) return null;
 		const tool = request.tool;
 		const jobs = (tool.kind === 'sequence' ? tool.actions : ['action', 'start_action', 'replace_action'].includes(tool.kind) ? [tool] : []);
 		const starts = ({ actionType, arguments: a = {} }) => actionType === 'build' && a.structure === 'nether_portal'
@@ -303,7 +304,7 @@ export class Habits {
 		const latest = this.#body.latest(record.agentId);
 		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
 		if (o?.ready !== true || o.world?.dimension !== 'minecraft:overworld' || !completeInventory(o)
-			|| (o.sighted?.portalFrames ?? []).length > 0) return null;
+			|| (o.sighted?.portalFrames ?? []).some(frame => frame.lit === true || frame.obsidian >= frame.needed)) return null;
 		const short = netherMustShort(o.inventory);
 		if (short === null || this.#askedBefore(record, o, 'job')) return null;
 		const message = `Before the portal, ${short}. Get these first, or order the portal again to build it now.`;
@@ -313,9 +314,10 @@ export class Habits {
 
 	/**
 	 * A walk into a lit portal hears once a life what is short, and the next one goes in. It never becomes an errand: in
-	 * one game of 24 Dec 15 walks did, and that bot never crossed.
+	 * one game of 24 Dec 15 walks did, and that bot never crossed. Hurt or hunted, it goes in unasked.
 	 */
 	#askAtPortal(record, request, sample) {
+		if (request.tool.after !== undefined || underThreat(sample)) return null;
 		const short = this.#shortAtPortal(record, sample);
 		if (short === null || this.#askedBefore(record, sample, 'door')) return null;
 		this.#body.trace('native_portal_short_asked', { agentId: record.agentId, goalRevision: record.goalRevision, short });

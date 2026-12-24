@@ -41,6 +41,13 @@ function targetsOpening(frames, at, { x, y, z, dimension } = {}) {
 // foodNeed: the cooked food still short, null once enough is held or its hunt failed; foodHeld: anything to eat now.
 // stored: the step that puts food within the body's reach when all of it lies in the main inventory.
 // givenUp: pieces an obtain already failed to get this life. Null leaves the choice to the ordinary route.
+/** Whether the body is being hurt or hunted now. */
+export function underThreat(o) {
+	const p = o?.player ?? {};
+	return survivalDangerShown(p) || nativeSteerInterruption({ observation: o }) === 'danger'
+		|| p.threats?.some(t => t.targeting || t.signals?.includes('ranged_aiming')) === true;
+}
+
 export function portalReadiness(o, { foodNeed = null, foodHeld = true, stored = null, givenUp = new Set() } = {}) {
 	const stale = key => o.continuity?.rememberedSections?.includes(key);
 	if (o.ready !== true || !liveSample(o) || o.world?.dimension !== 'minecraft:overworld'
@@ -54,8 +61,7 @@ export function portalReadiness(o, { foodNeed = null, foodHeld = true, stored = 
 	const [frame] = frames;
 	if (!frame) return null;
 	const p = o.player;
-	const danger = !(p?.onGround === true) || survivalDangerShown(p)
-		|| nativeSteerInterruption({ observation: o }) === 'danger' || p.threats?.some(t => t.targeting || t.signals?.includes('ranged_aiming'));
+	const danger = !(p?.onGround === true) || underThreat(o);
 	const food = () => wait(`obtain ${foodNeed.item} count ${foodNeed.count} before crossing`, 'cook held meat first, protect the route back');
 	// Hunger under 18 heals nothing and does not pass by waiting: with nothing to eat, food is the step, or the wait never ends.
 	if (!danger && p.foodLevel < 18 && !foodHeld) return foodNeed ? food() : null;

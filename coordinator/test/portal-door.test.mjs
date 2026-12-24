@@ -126,7 +126,12 @@ test('the in-game instructions swap the kit sentence per arm, and refuse a chang
 	assert.match(door, /wear an iron-or-better helmet, chestplate, leggings and boots and equip a shield in the off hand, then cross with the food you carry/);
 	assert.match(door, /Never leave a lit portal to hunt\./);
 	assert.match(door, /eat carried food or get nearby food, then resume\./);
-	assert.match(door, /The portal job and lit portal say once what is missing; order again to go on\./);
+	const strict = agentInstructions(text, STRICT);
+	for (const old of [door, strict]) {
+		assert.doesNotMatch(old, /say once what is missing|26 iron/);
+		assert.match(old, /Casting tools and armour take 35 iron with the shield\. .*Follow kit preparation returned by the portal walk\./);
+	}
+	assert.match(strict, /helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock/);
 	const off = agentInstructions(text, { MINEAGEN_PREP_RULES_OFF: 'on' });
 	assert.doesNotMatch(off, /Before entering the Nether|say once what is missing|26 iron/);
 	assert.match(off, /Carry a sword and cover blocks\./);
@@ -145,8 +150,8 @@ const portalView = items => ({ ready: true, observedAtEpochMs: Date.now(), world
 const atPortal = portalView;
 const walk = () => normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target: { x: 104.5, y: 64, z: 695.5, tolerance: 1 }, why: 'use the lit portal' });
 
-async function harness(t, { environment, items, stock = () => null, frames = [PORTAL] }) {
-	const atPortal = rows => ({ ...portalView(rows), sighted: { portalFrames: frames } });
+async function harness(t, { environment, items, stock = () => null, frames = [PORTAL], player = {} }) {
+	const atPortal = rows => { const o = portalView(rows); return { ...o, player: { ...o.player, ...player }, sighted: { portalFrames: frames } }; };
 	const saved = Object.fromEntries(['MINEAGEN_READY_CROSSING', 'MINEAGEN_PORTAL_DOOR', 'MINEAGEN_PREP_RULES_OFF'].map(key => [key, process.env[key]]));
 	const put = values => { for (const [key, value] of Object.entries(values)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } };
 	put({ MINEAGEN_READY_CROSSING: undefined, MINEAGEN_PORTAL_DOOR: undefined, MINEAGEN_PREP_RULES_OFF: undefined, ...environment });
@@ -411,12 +416,34 @@ test('the portal job names the missing armour and its iron once, then builds', a
 	assert.deepEqual(h.actions(), ['build']);
 });
 
-test('the portal job starts at once with the list on, with a frame already in view, or with the old rule', async t => {
-	for (const [items, environment, frames] of [[core, READY, []], [gear, READY, [PORTAL]], [gear, STRICT, []]]) {
+test('the portal job starts at once with the list on, with a whole frame in view, or with the old rule', async t => {
+	const whole = { ...PORTAL, lit: false, obsidian: 10, needed: 10 };
+	for (const [items, environment, frames] of [[core, READY, []], [gear, READY, [PORTAL]], [gear, READY, [whole]], [gear, STRICT, []]]) {
 		const h = await harness(t, { environment, items, frames });
 		await h.step(build());
 		assert.deepEqual(h.actions(), ['build']);
 	}
+	// A broken ruined portal in view is no portal yet: the job still says what is missing.
+	const h = await harness(t, { environment: READY, items: gear, frames: [{ ...PORTAL, lit: false, obsidian: 6, needed: 10 }] });
+	assert.equal((await h.step(build())).reasonCode, 'NETHER_KIT_SHORT');
+	assert.deepEqual(h.actions(), []);
+});
+
+test('a hunted bot walks into the lit portal unasked', async t => {
+	for (const player of [{ threats: [{ targeting: true }] }, { recentDamage: {} }]) {
+		const h = await harness(t, { environment: READY, items: gear, player });
+		await h.step(walk());
+		assert.equal(h.walksIn(), 1);
+		assert.deepEqual(h.traces.filter(row => row.event === 'native_portal_short_asked'), []);
+	}
+});
+
+test('a portal job chained after another order is not judged until its turn', async t => {
+	const habits = [];
+	const h = await harness(t, { environment: READY, items: gear, frames: [] });
+	await h.step({ ...build(), after: 'act-earlier' }).catch(error => habits.push(error));
+	assert.deepEqual(h.traces.filter(row => row.event === 'native_portal_job_asked'), []);
+	assert.equal((await h.step(build())).reasonCode, 'NETHER_KIT_SHORT');
 });
 
 test('the route asks for the chestplate and leggings before the portal, and for a helmet or boots only from spare iron', () => {
