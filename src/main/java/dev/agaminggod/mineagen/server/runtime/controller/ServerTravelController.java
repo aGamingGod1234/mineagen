@@ -1858,7 +1858,17 @@ public final class ServerTravelController implements ServerController {
 			pace.walksTo(TunnelPace.enabled() && tunnelGoesOn(player, world, goal, direction) ? new BlockPos(past.x(), past.y() + 1, past.z()) : null);
 		}
 		BlockPos ahead = pace.mineAhead(player, mayModify), flooded = pace.flooded(player);
-		if (flooded != null) return retreat(player, nowEpochMs, "TUNNEL_FLOODED", "Fluid flowed into the opened tunnel at " + cell(flooded) + "; not entered");
+		if (flooded != null) {
+			// As in a tunnel step: lava is plugged with a block first, else the body backs off.
+			if (LavaStep.lava(player.level().getBlockState(flooded))) {
+				Boolean plugged = plugLava(player, flooded, nowEpochMs);
+				if (plugged == null) return null;
+				if (plugged) return fail(player, "TUNNEL_LAVA_PLUGGED", "Lava flowed into the opened tunnel at " + cell(flooded)
+						+ "; plugged it with a block and did not go on this way");
+			}
+			releaseInput(player);
+			return retreat(player, nowEpochMs, "TUNNEL_FLOODED", "Fluid flowed into the opened tunnel at " + cell(flooded) + "; not entered");
+		}
 		if (pace.lavaBehind(player)) {
 			// The step ends in the cell the body is in; the move after it is judged from there with the lava in view.
 			stepSpan = Math.clamp(marchedCells(moveFeet, feet(player)), 1, stepSpan);
@@ -1884,6 +1894,8 @@ public final class ServerTravelController implements ServerController {
 		if (move.kind() != TravelBuilder.Kind.STEP || move.count() != 0 || routeLeg || retreatCode != null || direction != buildDirection
 				|| buildRun + marchedCells(moveFeet, goal) >= BUILD_RUN) return false;
 		Vec3 there = new Vec3(goal.x() + 0.5D, player.getY(), goal.z() + 0.5D);
+		// The trip ends on the way there once it counts as arrived: nothing past that is touched.
+		if (left(there) <= tolerance && (!Double.isFinite(targetY) || Math.abs(goal.y() - targetY) <= heightTolerance())) return false;
 		if (left(there.add(direction.getStepX(), 0.0D, direction.getStepZ())) >= left(there)) return false;
 		TravelBuilder.Plan next = TravelBuilder.decide(world, states(world), goal, direction, TravelBuilder.blockSlot(player) >= 0,
 				Double.isFinite(targetY) ? (int) Math.floor(targetY) - goal.y() : 0);

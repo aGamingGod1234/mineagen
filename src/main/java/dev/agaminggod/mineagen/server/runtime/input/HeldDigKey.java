@@ -51,6 +51,11 @@ public final class HeldDigKey {
 		return tick(pause, pressed, free, () -> Tracer.rayTrace(player, 1.0F, player.blockInteractionRange(), false).getType() == HitResult.Type.BLOCK);
 	}
 
+	/** This tick's press broke a block at the first touch, which leaves the pause as it was. */
+	public void hitBlock() {
+		last = -1;
+	}
+
 	/** False when another item came into the slot in hand: a player opens the inventory for that. Another slot is a key press. */
 	boolean sameHand(int slot, Item item) {
 		boolean same = slot != this.slot || item == inSlot;

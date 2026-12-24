@@ -31,10 +31,14 @@ public final class HeldDigKeyVerification {
 		hits.tick(5, true, true, () -> true);
 		check(hits.tick(5, false, true, () -> true) == 5, "a press spent on a mob was a new one");
 		check(new HeldDigKey().tick(3, false, true, () -> true) == 3, "no press seen, no key held");
+		HeldDigKey torch = new HeldDigKey();
+		torch.tick(5, true, true, () -> true);
+		torch.hitBlock();
+		check(torch.tick(5, true, true, () -> true) == 5 && torch.tick(5, false, true, () -> true) == 4, "a torch broken inside the pause was a press on a block");
 		HeldDigKey hand = new HeldDigKey();
 		hand.sameHand(0, Items.IRON_PICKAXE);
 		check(hand.sameHand(0, Items.IRON_PICKAXE) && hand.sameHand(3, Items.IRON_SHOVEL), "the same tool, or another slot by its key, keeps the key held");
 		check(!hand.sameHand(3, Items.STONE_SHOVEL), "a tool swapped in from the bag needs the inventory open");
-		return 16;
+		return 17;
 	}
 }

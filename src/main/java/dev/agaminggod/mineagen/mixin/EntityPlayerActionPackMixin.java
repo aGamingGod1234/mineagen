@@ -62,7 +62,7 @@ abstract class EntityPlayerActionPackMixin implements DigPause.Pack {
 
 	@Override
 	public void mineagen$passPause(boolean owed) {
-		mineagen$owedPause = owed ? blockHitDelay : 0;
+		mineagen$owedPause = owed ? Math.max(mineagen$owedPause, blockHitDelay) : 0;
 		blockHitDelay = 0;
 	}
 
@@ -89,6 +89,7 @@ abstract class EntityPlayerActionPackMixin implements DigPause.Pack {
 		if (mineagen$owedPause > 0 && actions.containsKey(EntityPlayerActionPack.ActionType.ATTACK)) {
 			blockHitDelay = Math.max(blockHitDelay, mineagen$owedPause);
 			mineagen$owedPause = 0;
+			mineagen$heldDigKey.hitBlock();
 		}
 		if (player instanceof EntityPlayerMPFake)
 			blockHitDelay = mineagen$heldDigKey.tick(player, blockHitDelay, actions.containsKey(EntityPlayerActionPack.ActionType.ATTACK));
