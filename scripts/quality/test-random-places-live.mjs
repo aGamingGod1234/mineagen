@@ -69,7 +69,7 @@ if (has('--compare')) {
 }
 
 const { boot, fixtureTickRate } = await import('./watch-replay.mjs');
-const { DEFAULT_REFLEXES } = await import('../../coordinator/src/reflexes.mjs');
+const { ReflexBook } = await import('../../coordinator/src/reflexes.mjs');
 const [placesFile, outArg, jarArg] = argv.filter((value, i) => !value.startsWith('--') && argv[i - 1] !== '--world');
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(process.env.SLOT_PORT_BASE);
 if (!placesFile || !outArg || !jarArg || !flag('--world') || !template || !port || !process.env.JAVA_HOME) { console.error(USAGE); process.exit(2); }
@@ -242,6 +242,16 @@ async function summonMobs(place) {
 	return summoned;
 }
 
+/** The default instincts, as the coordinator arms them for a playing bot; sent anew for each place, so a death or a used-up rule never carries over. */
+let reflexRevision = 0;
+async function armReflexes() {
+	const book = new ReflexBook({ now: () => s.clock.now() }), revision = ++reflexRevision;
+	if (!book.observeContext(s.record.agentId, await s.observe())) throw new Error('the default reflexes did not arm');
+	await s.bridge.send('reflex_update', s.record.agentId, { ...book.payload(s.record.agentId), revision });
+	for (let i = 0; i < 80; i++) { if ((await s.observe()).reflexes?.revision === revision) return; await sleep(25); }
+	throw new Error('the default reflexes were never echoed');
+}
+
 async function survey(place) {
 	const found = await findStart(place);
 	if (found.dropped) return { dropped: found.dropped };
@@ -264,7 +274,7 @@ async function play(place, row) {
 	const { from, start, order } = place;
 	await loadGround(from.start.dim, start[0], start[2]);
 	await dress(place);
-	await s.setReflexes(DEFAULT_REFLEXES);
+	await armReflexes();
 	await lookRound(start);
 	await bodyState(from.start);
 	row.mobs = await summonMobs(place);
