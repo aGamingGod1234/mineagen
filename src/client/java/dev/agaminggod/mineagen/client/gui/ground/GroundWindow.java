@@ -1,0 +1,182 @@
+package dev.agaminggod.mineagen.client.gui.ground;
+
+import dev.agaminggod.mineagen.client.mixin.GuiGraphicsExtractorAccessor;
+import java.util.concurrent.atomic.AtomicReference;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.gui.navigation.ScreenRectangle;
+import net.minecraft.client.multiplayer.ClientLevel;
+import net.minecraft.client.renderer.entity.EntityRenderer;
+import net.minecraft.client.renderer.entity.state.EntityRenderState;
+import net.minecraft.core.BlockPos;
+import net.minecraft.util.Mth;
+import net.minecraft.util.Util;
+import net.minecraft.world.entity.LivingEntity;
+import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix3f;
+import org.joml.Matrix3x2f;
+import org.joml.Quaternionf;
+import org.joml.Vector3f;
+
+/**
+ * The window on the bot: the blocks round it cut open like a doll's house, and its body in the middle. The picture is
+ * redrawn only when the bot enters another block or something near it changes; in between it is only moved. Nothing
+ * runs unless {@link #draw} is called.
+ */
+public final class GroundWindow {
+	/** Block edge and feet height as parts of the window's height. */
+	private static final float EDGE = 62F / 408F;
+	private static final float FEET = .70F;
+	private static final int BACKGROUND = 0xFF09080B;
+	private static final int STILL = 0xA626252B;
+	/** Ticks between two looks at the same place, and between two pictures while the bot moves. */
+	private static final int LOOK_EVERY = 5;
+	private static final int MOVE_EVERY = 3;
+	private static final long TURN_AFTER_NANOS = 4_000_000_000L;
+
+	private final AtomicReference<GroundMesh> finished = new AtomicReference<>();
+	private volatile boolean working;
+	private GroundBuilder builder = new GroundBuilder();
+	private GroundMesh shown;
+	private LivingEntity body;
+	private ClientLevel level;
+	private BlockPos centre;
+	private long lookedAt;
+	private long turnedAt;
+	private double cameraY;
+	private Vec3 last;
+	private long frameAt;
+
+	/** Rough cost counters. */
+	public static final long[] COST = new long[8];
+
+	public void draw(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1, LivingEntity entity) {
+		long started = System.nanoTime();
+		Minecraft minecraft = Minecraft.getInstance();
+		graphics.fill(x0, y0, x1, y1, BACKGROUND);
+		if (entity == null || minecraft.level == null) return;
+		if (entity != body && (body == null || entity.getId() != body.getId() || level != minecraft.level)) forget();
+		body = entity;
+		level = minecraft.level;
+		float partial = minecraft.getDeltaTracker().getGameTimeDeltaPartialTick(false);
+		Vec3 at = entity.getPosition(partial);
+		int scale = minecraft.getWindow().getGuiScale();
+		float edge = (y1 - y0) * scale * EDGE;
+		follow(entity, at.y);
+		look(entity, at, edge);
+		GroundMesh fresh = finished.getAndSet(null);
+		if (fresh != null) {
+			if (shown == null || shown.camera != fresh.camera) turnedAt = System.nanoTime();
+			shown = fresh;
+		}
+		if (shown == null) return;
+		last = at;
+		place(graphics, x0, y0, x1, y1, scale, at);
+		body(graphics, x0, y0, x1, y1, (float) edge / scale, (float) (at.y - cameraY), entity, partial);
+		COST[0]++;
+		COST[1] += System.nanoTime() - started;
+	}
+
+	/** The last picture without its bot, greyed; false when there is none. */
+	public boolean drawStill(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1) {
+		Minecraft minecraft = Minecraft.getInstance();
+		int scale = minecraft.getWindow().getGuiScale();
+		// A picture belongs to one world and one window size.
+		if (shown == null || last == null || level != minecraft.level || shown.edge != (y1 - y0) * scale * EDGE) return false;
+		graphics.fill(x0, y0, x1, y1, BACKGROUND);
+		place(graphics, x0, y0, x1, y1, scale, last);
+		graphics.fill(x0, y0, x1, y1, STILL);
+		return true;
+	}
+
+	private void forget() {
+		builder = new GroundBuilder();
+		shown = null;
+		centre = null;
+		finished.set(null);
+	}
+
+	/** The picture follows the bot's height gently, so a jump moves the bot and not the ground. */
+	private void follow(LivingEntity entity, double y) {
+		long now = System.nanoTime();
+		double seconds = Math.min(.25, (now - frameAt) / 1e9);
+		frameAt = now;
+		if (shown == null || Math.abs(y - cameraY) > 3) cameraY = y;
+		else if (entity.onGround() || Math.abs(y - cameraY) > 1.3) cameraY += (y - cameraY) * Math.min(1, seconds * 8);
+	}
+
+	private void look(LivingEntity entity, Vec3 at, float edge) {
+		if (working) return;
+		long now = level.getGameTime();
+		BlockPos feet = BlockPos.containing(at.x, at.y + .001, at.z);
+		boolean jumping = centre != null && feet.getX() == centre.getX() && feet.getZ() == centre.getZ() && !entity.onGround()
+				&& Math.abs(at.y - centre.getY()) < 1.6;
+		boolean moved = !feet.equals(centre) && !jumping || shown == null || shown.edge != edge;
+		if (now >= lookedAt && now - lookedAt < (moved ? MOVE_EVERY : LOOK_EVERY)) return;
+		lookedAt = now;
+		if (moved) centre = feet;
+		long started = System.nanoTime();
+		GroundCells cells = new GroundCells(level, centre);
+		COST[2]++;
+		COST[3] += System.nanoTime() - started;
+		GroundMesh before = shown;
+		GroundBuilder using = builder;
+		int day = level.getSkyDarken();
+		Vec3 eye = entity.getEyePosition();
+		float yaw = entity.getYRot();
+		boolean mayTurn = System.nanoTime() - turnedAt > TURN_AFTER_NANOS;
+		working = true;
+		Util.backgroundExecutor().execute(() -> {
+			try {
+				long begun = System.nanoTime();
+				boolean same = before != null && before.edge == edge && before.day == day;
+				boolean changed = cells.unpack(same ? before.cells : null);
+				COST[4] += System.nanoTime() - begun;
+				if (!changed) return;
+				begun = System.nanoTime();
+				GroundMesh made = using.build(cells, edge, day, eye, yaw, before == null ? null : before.camera, mayTurn);
+				COST[5]++;
+				COST[6] += System.nanoTime() - begun;
+				COST[7] = made.quads();
+				if (using == builder) finished.set(made);
+			} finally {
+				working = false;
+			}
+		});
+	}
+
+	private void place(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1, int scale, Vec3 at) {
+		GroundCamera camera = shown.camera;
+		float dx = (float) (at.x - shown.cells.x - .5), dz = (float) (at.z - shown.cells.z - .5);
+		float a = camera.a(dx, dz), b = camera.b(dx, dz), y = (float) (cameraY - shown.cells.y);
+		int right = Math.round(-(a - b) * GroundCamera.ACROSS * shown.edge);
+		int down = Math.round(-((a + b) * GroundCamera.DOWN - y * GroundCamera.UP) * shown.edge);
+		int margin = Mth.ceil(shown.edge * 1.6F / scale);
+		float originY = Math.round((margin + (y1 - y0) * FEET) * scale);
+		ScreenRectangle window = new ScreenRectangle(x0, y0, x1 - x0, y1 - y0);
+		Matrix3x2f pose = new Matrix3x2f(graphics.pose()).translate((float) right / scale, (float) down / scale);
+		((GuiGraphicsExtractorAccessor) (Object) graphics).mineagen$guiRenderState().addPicturesInPictureState(new GroundPictureState(shown, originY,
+				x0 - margin, y0 - margin, x1 + margin, y1 + margin, 1F / scale, pose, window));
+	}
+
+	/** The bot's own body, seen from the same corner as the ground. */
+	private void body(GuiGraphicsExtractor graphics, int x0, int y0, int x1, int y1, float edge, float above, LivingEntity entity, float partial) {
+		EntityRenderer<? super LivingEntity, ?> renderer = Minecraft.getInstance().getEntityRenderDispatcher().getRenderer(entity);
+		EntityRenderState state = renderer.createRenderState(entity, partial);
+		state.lightCoords = 0xF000F0;
+		state.shadowPieces.clear();
+		state.outlineColor = 0;
+		state.nameTag = null;
+		GroundCamera camera = shown.camera;
+		Vector3f right = new Vector3f(camera.ax - camera.bx, 0, camera.az - camera.bz).mul(GroundCamera.ACROSS);
+		Vector3f down = new Vector3f((camera.ax + camera.bx) * GroundCamera.DOWN, -GroundCamera.UP, (camera.az + camera.bz) * GroundCamera.DOWN);
+		Vector3f into = new Vector3f(right).cross(down);
+		Quaternionf rotation = new Matrix3f(right, down, into).transpose().getNormalizedRotation(new Quaternionf());
+		int middle = (x0 + x1) / 2, feet = Math.round(y0 + (y1 - y0) * FEET), half = Math.round(edge * 1.6F);
+		int centreY = feet - Math.round(edge * .8F);
+		graphics.enableScissor(x0, y0, x1, y1);
+		graphics.entity(state, edge, new Vector3f(0F, (feet - centreY) / edge - above * GroundCamera.UP, 0F), rotation, null,
+				middle - half, centreY - half, middle + half, centreY + half);
+		graphics.disableScissor();
+	}
+}
