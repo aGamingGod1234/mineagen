@@ -25,7 +25,7 @@ public final class AgentChatSplitVerification {
 	/** One line of every shape the reporter sends; {@code main} takes a file of recorded lines, one per row, for a larger run. */
 	private static final List<String> LINES = List.of(
 			"[Rook] dig to: Start a sheltered staircase down to the iron.",
-			"[Rook] obtain: Get a pickaxe to start stone tools.",
+			"[Rook] obtain: Craft a bucket before the lava pool.",
 			"[Rook] Heading south for exposed iron",
 			"[Rook] Couldn't finish moving to the next position: no route.",
 			"[Rook] Can't find a path to the target.",
@@ -56,6 +56,7 @@ public final class AgentChatSplitVerification {
 		try {
 			Table before = new Table(1), after = new Table(2);
 			PovSession.start(after.body.getUUID(), after.person.getUUID());
+			long calm = PlayerObservationEvents.attentionSequence(after.body);
 			int events = 0;
 			for (String text : lines) {
 				Component exact = line(text);
@@ -75,14 +76,14 @@ public final class AgentChatSplitVerification {
 			}
 			check(before.server.console.equals(after.server.console) && after.server.console.equals(lines), "the console keeps today's lines");
 			check(before.count(before.person) == lines.size() && after.count(after.person) == lines.size(), "one line each, never two");
-			check(PlayerObservationEvents.attentionSequence(before.body) == PlayerObservationEvents.attentionSequence(after.body),
-					"a split line asks for the bot's attention no more than before");
+			check(before.count(before.body) == lines.size() && after.count(after.body) == lines.size(), "one line for each bot, never two");
+			check(PlayerObservationEvents.attentionSequence(after.body) == calm, "a chat line never asks for the bot's attention");
 			check(PovSession.pending() == 0, "someone in control of the bot does not get the bots' copy as well");
 			AgentChatReporter.broadcast(after.players, line("[Rook] hi"), line("[Rook] hi"));
 			after.body.sendSystemMessage(Component.literal("You can sleep only at night"), false);
 			check(PovSession.pending() == 1, "a message only the body got still reaches the person in control");
 			WorldMemory.forgetAll();
-			return events * 4 + 5;
+			return events * 4 + 6;
 		} catch (ReflectiveOperationException exception) {
 			throw new AssertionError("could not set up the chat split table", exception);
 		}

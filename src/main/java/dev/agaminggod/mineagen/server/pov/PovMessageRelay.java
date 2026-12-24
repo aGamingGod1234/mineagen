@@ -69,6 +69,8 @@ public final class PovMessageRelay {
 		if (TARGETS.isEmpty() || player == null) return;
 		Text text = text(packet);
 		if (text == null) return;
+		// The person in control gets their own copy of an activity line, in other words, so matching the texts would miss it.
+		if (PlayerObservationEvents.isActivityLine(text.message())) return;
 		MinecraftServer server = player.level().getServer();
 		if (!server.isSameThread()) {
 			server.execute(() -> observe(player, packet));
@@ -76,8 +78,6 @@ public final class PovMessageRelay {
 		}
 		Target target = TARGETS.get(player.getUUID());
 		if (target != null) {
-			// Every player gets their own copy of an activity line, in different words, so the match below would miss it.
-			if (PlayerObservationEvents.isActivityLine(text.message())) return;
 			PENDING.add(new Pending(target.operatorId(), target.agentName(), text.message(), text.overlay()));
 			return;
 		}
