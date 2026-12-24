@@ -27,7 +27,9 @@ final class ExactHandUseDriver {
 		Objects.requireNonNull(player, "player must not be null");
 		UseState current = states.get(agentId);
 		if (current != null && current.hand == hand) return;
-		if (player.isUsingItem()) player.releaseUsingItem();
+		// A defense can take over an already raised shield from block_with_shield.
+		// Releasing it first would restart vanilla's five-tick blocking delay.
+		if (player.isUsingItem() && (player.usedHand() != hand || !player.usingHeldShield())) player.releaseUsingItem();
 		states.put(agentId, new UseState(hand));
 	}
 
@@ -108,6 +110,8 @@ final class ExactHandUseDriver {
 		boolean isUsingItem();
 
 		InteractionHand usedHand();
+
+		default boolean usingHeldShield() { return false; }
 
 		void releaseUsingItem();
 
