@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server;
 
+import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.goal.GoalEvidence;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.runtime.ServerActionResult;
@@ -199,6 +200,85 @@ final class AgentVoice {
 			case "minecraft:overworld" -> "I'm back in the Overworld.";
 			default -> "I'm in the " + name(dimension) + " now.";
 		};
+	}
+
+	/** Above the hotbar: the job in a few words. {@code target} is the id of the block it points at, or "". */
+	static String doing(ActionType type, JsonObject arguments, String target) {
+		return switch (type) {
+			case CONTROL, CONTROL_SEQUENCE, WAIT -> "Working on it";
+			case MOVE_TO, NAVIGATE_TO, TRAVEL_TO -> "Walking";
+			case DIG_TO -> "Digging";
+			case MINE_VEIN, BREAK_BLOCK -> mining(target.isEmpty() ? id(arguments, "expectedBlockId") : target);
+			case BUILD_SHELTER -> "Building a shelter";
+			case CAST_OBSIDIAN -> "Making obsidian";
+			case BARTER_UNTIL -> "Trading with piglins";
+			case REST -> "Waiting out the night";
+			case ESCAPE -> "Getting to safety";
+			case BUILD, BUILD_SEQUENCE -> named("Building", id(arguments, "structure"), " a ", "");
+			case LOOK_AT -> "Looking around";
+			case ATTACK, FIGHT_TARGET -> "Fighting";
+			case FIGHT_UNTIL -> named("Fighting", id(arguments, "mob"), " a ", "");
+			case SELECT_ITEM, SELECT_TOOL -> "Picking the right item";
+			case USE_ITEM -> "Using an item";
+			case PLACE_BLOCK -> named("Placing", id(arguments, "itemId"), " ", " a block");
+			case CHAT -> "Talking";
+			case SET_DOOR -> "Using a door";
+			case PICK_UP_ITEM -> "Picking something up";
+			case DROP_ITEM -> "Dropping something";
+			case FLEE_FROM -> "Running away";
+			case FOLLOW_ENTITY -> "Following";
+			case TRANSFER_CONTAINER, MENU_TRANSFER -> "Moving items";
+			case CRAFT_INVENTORY, CRAFT_TABLE -> named("Crafting", id(arguments, "recipeId"), " ", "");
+			case FURNACE_TRANSACTION -> "Using a furnace";
+			case EQUIP_ITEM -> "Putting on gear";
+			case BLOCK_WITH_SHIELD -> "Blocking with a shield";
+			case USE_RANGED -> "Shooting";
+			case INTERACT_BLOCK -> named("Using", target, " a ", " a block");
+			case INTERACT_ENTITY -> "Using an item on a mob";
+			case DISMOUNT -> "Getting off";
+			case START_FALL_FLYING -> "Taking off";
+			case SET_FLIGHT -> "Flying";
+			case WAKE_UP -> "Getting up";
+			case WRITE_SIGN -> "Writing a sign";
+			case EDIT_BOOK -> "Writing a book";
+			case MENU_CLICK, MENU_BUTTON, MENU_CLOSE -> "Using a menu";
+			case BEACON_EFFECTS -> "Setting a beacon";
+			case ANVIL_RENAME -> "Naming an item";
+			case RESPAWN -> "Respawning";
+			case COMPLETE_GOAL -> "Checking its work";
+		};
+	}
+
+	private static String mining(String id) {
+		String block = name(id);
+		if (block.matches(".+ (?:log|stem|wood|hyphae)")) return "Chopping " + block.substring(0, block.lastIndexOf(' ')).replaceFirst("^stripped ", "");
+		return block.isEmpty() ? "Mining" : "Mining " + block;
+	}
+
+	private static String named(String verb, String id, String article, String unnamed) {
+		String thing = name(id);
+		if (thing.isEmpty()) return verb + unnamed;
+		return verb + (article.equals(" a ") && thing.matches("[aeiou].*") ? " an " : article) + thing;
+	}
+
+	/** Only a plain id: the model writes these arguments. */
+	private static String id(JsonObject arguments, String key) {
+		if (!arguments.has(key) || !arguments.get(key).isJsonPrimitive()) return "";
+		String id = arguments.get(key).getAsString();
+		return id.length() <= 64 && id.matches("(?:[a-z0-9_.-]+:)?[a-z0-9_/.-]+") ? id : "";
+	}
+
+	static String thinking(long elapsedMs) {
+		long seconds = Math.max(0, elapsedMs) / 1_000L, minutes = seconds / 60;
+		if (seconds == 0) return "Thinking";
+		return "Thinking, " + (minutes > 0 ? minutes + (minutes == 1 ? " minute" : " minutes") : seconds + (seconds == 1 ? " second" : " seconds")) + " so far";
+	}
+
+	/** The plan's step without its label, route and coordinates: "mine iron: need 3 raw iron; via strip mine" is "Need 3 raw iron". */
+	static String planStep(String line) {
+		if (line == null) return "";
+		String step = line.strip().replaceFirst("; (?:via|heading) .*$", "").replaceFirst("^[^:]{1,60}: (?=\\S)", "");
+		return step.isEmpty() ? "" : Character.toUpperCase(step.charAt(0)) + step.substring(1);
 	}
 
 	/** Facts hold ids and coordinates ("minecraft:iron_ingot x3"), so only an item one is worth reading out. */

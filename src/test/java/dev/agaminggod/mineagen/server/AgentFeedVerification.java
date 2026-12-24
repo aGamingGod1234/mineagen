@@ -146,7 +146,7 @@ public final class AgentFeedVerification {
 			var feeds = AgentChatReporter.class.getDeclaredField("FEEDS");
 			feeds.setAccessible(true);
 			var feed = ((java.util.Map<net.minecraft.server.MinecraftServer, AgentFeedPolicy>) feeds.get(null)).get(server);
-			check(feed.status(record.agentId().toString(), System.currentTimeMillis()).equals("Mining a block"), "executor status mutated on server queue");
+			check(feed.status(record.agentId().toString(), System.currentTimeMillis()).equals("Mining"), "executor status mutated on server queue");
 			var viewer = (net.minecraft.server.level.ServerPlayer) unsafe.allocateInstance(net.minecraft.server.level.ServerPlayer.class);
 			viewer.setId(1002); // 26.3 assigns entity IDs in the constructor, which Unsafe allocation skips.
 			var level = (net.minecraft.server.level.ServerLevel) unsafe.allocateInstance(net.minecraft.server.level.ServerLevel.class);
@@ -244,25 +244,25 @@ public final class AgentFeedVerification {
 		check(feed.status("sol", 166_000).isEmpty(), "a finished action lingers five seconds");
 
 		String step = "mine iron: need 3 raw iron; via strip mine";
-		feed.acting("opus", "dig", "Digging down", 0);
-		check(feed.line("opus", step, false, 1_000).equals("Digging down · " + step), "the step line follows the action");
-		check(feed.line("opus", step, false, 31_000).equals(step), "a stale action leaves the step line, not a blank bar");
-		check(feed.line("opus", null, false, 31_000).isEmpty(), "no step line and no fresh action shows nothing");
-		check(feed.line("opus", "  ", false, 31_000).isEmpty(), "a blank step line shows nothing");
-		check(feed.line("opus", step, true, 40_000).equals("Thinking... 0 s · " + step), "planning starts the timer at zero");
-		check(feed.line("opus", null, true, 80_000).equals("Thinking... 40 s"), "the timer counts while planning");
-		check(feed.line("opus", null, true, 165_500).equals("Thinking... 2 min 5 s"), "long planning shows minutes");
-		check(feed.line("opus", null, false, 166_000).isEmpty(), "leaving planning stops the timer");
-		check(feed.line("opus", null, true, 170_000).equals("Thinking... 0 s"), "a new planning spell restarts the timer");
-		feed.acting("opus", "dig-2", "Digging down", 171_000);
-		check(feed.line("opus", null, true, 172_000).equals("Digging down"), "a running action wins over the planning timer");
-		check(AgentFeedPolicy.thinking(-5).equals("Thinking... 0 s"), "a clock step back never shows negative time");
+		feed.acting("opus", "dig", "Digging", 0);
+		check(feed.line("opus", step, false, false, 1_000).equals("Digging"), "the running action stands alone");
+		check(feed.line("opus", step, false, false, 31_000).equals("Need 3 raw iron"), "a stale action leaves the plan's step, not a blank bar");
+		check(feed.line("opus", null, false, false, 31_000).isEmpty(), "no step line and no fresh action shows nothing");
+		check(feed.line("opus", "  ", false, false, 31_000).isEmpty(), "a blank step line shows nothing");
+		check(feed.line("opus", step, true, false, 40_000).equals("Thinking"), "planning starts the timer at zero");
+		check(feed.line("opus", null, true, false, 80_000).equals("Thinking, 40 seconds so far"), "the timer counts while planning");
+		check(feed.line("opus", null, true, false, 165_500).equals("Thinking, 2 minutes so far"), "long planning shows minutes");
+		check(feed.line("opus", null, false, false, 166_000).isEmpty(), "leaving planning stops the timer");
+		check(feed.line("opus", null, true, false, 170_000).equals("Thinking"), "a new planning spell restarts the timer");
+		feed.acting("opus", "dig-2", "Digging", 171_000);
+		check(feed.line("opus", null, true, false, 172_000).equals("Digging"), "a running action wins over the planning timer");
+		check(AgentVoice.thinking(-5).equals("Thinking"), "a clock step back never shows negative time");
 
 		// A finished goal waiting for the operator's confirmation is not thinking.
-		check(feed.line("sol", step, true, 200_000).equals("Thinking... 0 s · " + step), "sol plans first");
-		check(feed.line("sol", step, true, true, 260_000).equals("Waiting for your confirmation · " + step), "a wait replaces the thinking timer");
-		check(feed.line("sol", null, true, true, 900_000).equals("Waiting for your confirmation"), "the wait shows no timer however long it lasts");
-		check(feed.line("sol", null, true, false, 901_000).equals("Thinking... 0 s"), "planning after the wait starts a fresh timer");
+		check(feed.line("sol", step, true, false, 200_000).equals("Thinking"), "sol plans first");
+		check(feed.line("sol", step, true, true, 260_000).equals("Needs you"), "a wait replaces the thinking timer");
+		check(feed.line("sol", null, true, true, 900_000).equals("Needs you"), "the wait shows no timer however long it lasts");
+		check(feed.line("sol", null, true, false, 901_000).equals("Thinking"), "planning after the wait starts a fresh timer");
 		feed.acting("sol", "fight-1", "Fighting", 902_000);
 		check(feed.line("sol", null, true, true, 903_000).equals("Fighting"), "defending while waiting shows the fight");
 		return 24;
