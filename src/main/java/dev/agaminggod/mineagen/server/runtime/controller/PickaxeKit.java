@@ -23,7 +23,7 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Makes a pickaxe for one block from what the bag holds, where the body stands: planks, sticks, a table put down (or one in
- * reach), the pickaxe, and the table taken back. The cheapest one that mines the block: stone, then wood, then iron.
+ * reach), the pickaxe, and the table taken back. Stone, else wood; iron is never spent without the model.
  */
 final class PickaxeKit implements ServerController {
 	private static final long STEP_MS = 15_000L;
@@ -42,6 +42,7 @@ final class PickaxeKit implements ServerController {
 	private final ServerRestController.Environment environment;
 	private final String recipe;
 	private final Predicate<ServerPlayer> mayDrop;
+	private final Set<String> keep;
 	private final List<String> thrown = new ArrayList<>();
 	private final Set<BlockPos> refused = new HashSet<>();
 	private Phase phase = Phase.NEXT;
@@ -58,18 +59,19 @@ final class PickaxeKit implements ServerController {
 	private float health;
 
 	/** Null when the bag cannot make a pickaxe that mines {@code block}, or already holds a sound one. */
-	static PickaxeKit forBlock(ServerPlayer player, BlockState block, ServerRestController.Environment environment, Predicate<ServerPlayer> mayDrop) {
+	static PickaxeKit forBlock(ServerPlayer player, BlockState block, ServerRestController.Environment environment, Predicate<ServerPlayer> mayDrop, Set<String> keep) {
 		if (!block.requiresCorrectToolForDrops() || carries(player, block)) return null;
 		boolean table = ServerRestController.tableInReach(player) != null;
-		for (Item item : List.of(Items.STONE_PICKAXE, Items.WOODEN_PICKAXE, Items.IRON_PICKAXE)) {
+		for (Item item : List.of(Items.STONE_PICKAXE, Items.WOODEN_PICKAXE)) {
 			if (!new ItemStack(item).isCorrectToolForDrops(block)) continue;
 			String recipe = BuiltInRegistries.ITEM.getKey(item).toString();
-			if (CarryOnRules.next(bag(player), recipe, table) != null) return new PickaxeKit(player, block, environment, recipe, mayDrop);
+			if (CarryOnRules.next(bag(player), recipe, table) != null) return new PickaxeKit(player, block, environment, recipe, mayDrop, keep);
 		}
 		return null;
 	}
 
-	private PickaxeKit(ServerPlayer player, BlockState block, ServerRestController.Environment environment, String recipe, Predicate<ServerPlayer> mayDrop) {
+	private PickaxeKit(ServerPlayer player, BlockState block, ServerRestController.Environment environment, String recipe, Predicate<ServerPlayer> mayDrop, Set<String> keep) {
+		this.keep = keep;
 		this.mayDrop = mayDrop;
 		this.block = block;
 		this.environment = environment;
@@ -77,13 +79,14 @@ final class PickaxeKit implements ServerController {
 		this.health = player.getHealth();
 	}
 
-	String recipe() {
-		return recipe;
+	boolean made() {
+		return made;
 	}
 
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
-		if (player.getHealth() < health - 0.01F) return fail(player, "DAMAGE_TAKEN", "hurt while making it");
+		// Hurt with the pickaxe in hand: it is made, and the order's own stops judge the hit.
+		if (player.getHealth() < health - 0.01F) return made ? finish(player, tableLeft(player)) : fail(player, "DAMAGE_TAKEN", "hurt while making it");
 		health = player.getHealth();
 		return switch (phase) {
 			case NEXT -> next(player);
@@ -92,7 +95,7 @@ final class PickaxeKit implements ServerController {
 			case PLACE -> place(player);
 			case PICKUP -> {
 				if (++ticks < PICKUP_TICKS && ServerRestController.count(player, stack -> stack.is(Items.CRAFTING_TABLE)) == 0) yield TickResult.running(0.9D);
-				yield TickResult.succeeded("PICKAXE_MADE", done(""));
+				yield finish(player, ServerRestController.count(player, stack -> stack.is(Items.CRAFTING_TABLE)) == 0 ? ", lost the table" : "");
 			}
 		};
 	}
@@ -101,7 +104,7 @@ final class PickaxeKit implements ServerController {
 		if (made) {
 			if (ownTable == null || !player.level().getBlockState(ownTable).is(Blocks.CRAFTING_TABLE)) return TickResult.succeeded("PICKAXE_MADE", done(""));
 			BlockPos table = ownTable;
-			return start("take the table back", () -> environment.clear(player, table, STEP_MS));
+			return start(player, "take the table back", () -> environment.clear(player, table, STEP_MS));
 		}
 		if (++steps > MAX_STEPS) return fail(player, "PICKAXE_NOT_MADE", "too many steps");
 		BlockPos table = ServerRestController.tableInReach(player);
@@ -114,22 +117,36 @@ final class PickaxeKit implements ServerController {
 			case PICKAXE -> Items.WOODEN_PICKAXE;
 		});
 		return switch (step) {
-			case PLANKS -> start("planks", () -> environment.craft(player, planks(player), null, STEP_MS));
-			case STICKS -> start("sticks", () -> environment.craft(player, "minecraft:stick", null, STEP_MS));
-			case TABLE -> start("table", () -> environment.craft(player, "minecraft:crafting_table", null, STEP_MS));
-			case PICKAXE -> table != null ? start("pickaxe", () -> environment.craft(player, recipe, table, STEP_MS)) : putDown(player);
+			case PLANKS -> start(player, "planks", () -> environment.craft(player, planks(player), null, STEP_MS));
+			case STICKS -> start(player, "sticks", () -> environment.craft(player, "minecraft:stick", null, STEP_MS));
+			case TABLE -> start(player, "table", () -> environment.craft(player, "minecraft:crafting_table", null, STEP_MS));
+			case PICKAXE -> table != null ? start(player, "pickaxe", () -> environment.craft(player, recipe, table, STEP_MS)) : putDown(player);
 		};
 	}
 
 	/** A full bag throws a junk stack first (body.junkRoom's rule), so what is made has a slot. */
 	private void roomFor(ServerPlayer player, Item made) {
 		if (thrown.size() < MAX_THROWN && player.getInventory().getFreeSlot() < 0 && KillDropCollector.junkRoom() && mayDrop.test(player))
-			thrown.addAll(KillDropCollector.throwJunk(player, new ItemStack(made), 1, KillDropCollector.JUNK, true, ItemDropLedger.Cause.DIG));
+			thrown.addAll(KillDropCollector.throwJunk(player, new ItemStack(made), 1, KillDropCollector.junkBut(BuiltInRegistries.ITEM.getKey(made).toString(), keep), true, ItemDropLedger.Cause.DIG));
 	}
 
 	/** What was made, and what it cost the bag. */
 	private String done(String more) {
 		return "made " + recipe + more + (thrown.isEmpty() ? "" : ", threw away " + String.join(" and ", thrown));
+	}
+
+	private TickResult finish(ServerPlayer player, String table) {
+		cancel(player);
+		return TickResult.succeeded("PICKAXE_MADE", done(table));
+	}
+
+	/** For an order that breaks off here. */
+	String soFar(ServerPlayer player) {
+		return made ? done(tableLeft(player)) : "making a pickaxe was broken off" + tableLeft(player);
+	}
+
+	private String tableLeft(ServerPlayer player) {
+		return ownTable != null && player.level().getBlockState(ownTable).is(Blocks.CRAFTING_TABLE) ? ", left the table at " + ownTable.toShortString().replace(" ", "") : "";
 	}
 
 	private TickResult putDown(ServerPlayer player) {
@@ -138,7 +155,7 @@ final class PickaxeKit implements ServerController {
 			if (looked >= 4) {
 				BlockPos nook = nooks++ < MAX_NOOKS ? nook(player) : null;
 				if (nook == null) return fail(player, "PICKAXE_NOT_MADE", "no free cell in reach for the crafting table" + refusal);
-				return start("room for the table", () -> environment.clear(player, nook, NOOK_MS));
+				return start(player, "room for the table", () -> environment.clear(player, nook, NOOK_MS));
 			}
 			phase = Phase.LOOK;
 			return TickResult.running(0.3D);
@@ -177,11 +194,11 @@ final class PickaxeKit implements ServerController {
 		return TickResult.running(0.5D);
 	}
 
-	private TickResult start(String step, java.util.function.Supplier<ServerController> make) {
+	private TickResult start(ServerPlayer player, String step, java.util.function.Supplier<ServerController> make) {
 		try {
 			child = make.get();
 		} catch (AgentDomainException refusedNow) {
-			return childDone(null, step, refusedNow.code());
+			return childDone(player, step, refusedNow.code());
 		}
 		childStep = step;
 		phase = Phase.CHILD;
@@ -204,12 +221,12 @@ final class PickaxeKit implements ServerController {
 	private TickResult childDone(ServerPlayer player, String step, String failure) {
 		// The table left standing costs four planks, never the pickaxe.
 		if (made) {
-			if (failure != null) return TickResult.succeeded("PICKAXE_MADE", done(", left the table (" + failure + ")"));
+			if (failure != null) return finish(player, tableLeft(player) + " (" + failure + ")");
 			ticks = 0;
 			phase = Phase.PICKUP;
 			return TickResult.running(0.9D);
 		}
-		if (failure != null) return TickResult.failed("PICKAXE_NOT_MADE", step + ": " + failure, 0.0D);
+		if (failure != null) return fail(player, "PICKAXE_NOT_MADE", step + ": " + failure);
 		if (step.equals("pickaxe")) made = true;
 		phase = Phase.NEXT;
 		return TickResult.running(0.6D);
@@ -217,7 +234,7 @@ final class PickaxeKit implements ServerController {
 
 	private TickResult fail(ServerPlayer player, String code, String why) {
 		cancel(player);
-		return TickResult.failed(code, why, 0.0D);
+		return TickResult.failed(code, why + tableLeft(player), 0.0D);
 	}
 
 	@Override
@@ -239,7 +256,7 @@ final class PickaxeKit implements ServerController {
 		int bestScore = Integer.MAX_VALUE;
 		for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) for (int dy = -1; dy <= 1; dy++) {
 			BlockPos at = feet.offset(dx, dy, dz);
-			int score = (dx * dx + dz * dz) * 4 + Math.abs(dy);
+			int score = (dx * dx + dz * dz) * 4 + (dy < 0 ? 40 : dy);
 			if (dx == 0 && dz == 0 || score >= bestScore || refused.contains(at)) continue;
 			if (!ServerRestController.open(player, at) || !ServerRestController.solid(player, at.below())) continue;
 			if (player.getBoundingBox().inflate(0.1D).intersects(new net.minecraft.world.phys.AABB(at))) continue;
@@ -286,7 +303,6 @@ final class PickaxeKit implements ServerController {
 	private static CarryOnRules.Bag bag(ServerPlayer player) {
 		return new CarryOnRules.Bag(ServerRestController.count(player, stack -> stack.is(ItemTags.LOGS)),
 				ServerRestController.count(player, stack -> stack.is(ItemTags.PLANKS)), ServerRestController.count(player, stack -> stack.is(Items.STICK)),
-				ServerRestController.count(player, stack -> stack.is(ItemTags.STONE_TOOL_MATERIALS)), ServerRestController.count(player, stack -> stack.is(Items.IRON_INGOT)),
-				ServerRestController.count(player, stack -> stack.is(Items.CRAFTING_TABLE)) > 0);
+				ServerRestController.count(player, stack -> stack.is(ItemTags.STONE_TOOL_MATERIALS)), ServerRestController.count(player, stack -> stack.is(Items.CRAFTING_TABLE)) > 0);
 	}
 }

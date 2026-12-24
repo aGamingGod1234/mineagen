@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import com.google.gson.JsonObject;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
@@ -34,6 +35,10 @@ public final class CarryOnRules {
 	static final float FLEE_HEALTH = 9.0F;
 	/** A mob is fought near the work: past this many blocks from where the order stopped, the body turns back. */
 	static final double LEASH = 10.0D;
+	/** Ground the body must be able to put between itself and a creeper it lets come. */
+	static final double CREEPER_ROOM = 7.0D;
+	/** While a pickaxe is made, a hostile hunting the body, or any this near, comes first. */
+	static final double CRAFT_CLOSE = 5.0D;
 	/** Mobs counted as in the same fight are within this many blocks. */
 	static final double PACK_RANGE = 12.0D;
 	static final int MAX_PACK = 3;
@@ -51,7 +56,7 @@ public final class CarryOnRules {
 	static Kind kind(String code) {
 		return switch (code) {
 			case "NO_TOOL", "TOOL_WORN", "ORE_TOOL_REQUIRED" -> Kind.TOOL;
-			case "HOSTILE_NEAR", "TRAVEL_DAMAGED", "DAMAGE_TAKEN" -> Kind.MOB;
+			case "HOSTILE_NEAR", "TRAVEL_DAMAGED", "DAMAGE_TAKEN", "NAVIGATION_DAMAGED" -> Kind.MOB;
 			default -> Kind.ASK;
 		};
 	}
@@ -65,14 +70,22 @@ public final class CarryOnRules {
 				&& health >= FIGHT_HEALTH && health > minHealth && health > TravelStops.SAFE_HITS * hitsTogether;
 	}
 
-	/** A lone uncharged creeper is let come: its blast is stepped out of, and it leaves nothing behind to stop the order again. */
-	static boolean waitsForCreeper(java.util.List<String> pack, boolean charged, float health, float minHealth) {
-		return pack.size() == 1 && !charged && health >= FIGHT_HEALTH && health > minHealth;
+	/**
+	 * A lone uncharged creeper is let come: its blast is stepped out of, and it leaves nothing behind to stop the order again.
+	 * Only on a walk, with the creeper instinct on and ground to run over: a dig's tunnel has no way out of the blast.
+	 */
+	static boolean waitsForCreeper(java.util.List<String> pack, boolean charged, boolean dig, boolean instincts, boolean roomToRun, float health, float minHealth) {
+		return pack.size() == 1 && !charged && !dig && instincts && roomToRun && health >= FIGHT_HEALTH && health > minHealth;
+	}
+
+	/** Whether a fight that has begun is still the one it began as: no creeper, witch or fourth mob joined. */
+	static boolean stillFights(java.util.List<String> pack) {
+		return pack.size() <= MAX_PACK && FIGHTABLE.containsAll(pack);
 	}
 
 	private static final Pattern BLOCK = Pattern.compile("\\b(minecraft:[a-z0-9_]+)");
 	private static final Pattern MOB = Pattern.compile("minecraft:[a-z0-9_]+ ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})");
-	private static final Pattern MINED = Pattern.compile("; (\\d+) blocks mined in \\d+ steps");
+	private static final Pattern DUG = Pattern.compile(" heading (north|south|east|west|none); (\\d+) blocks mined in \\d+ steps");
 
 	/** The block a tool stop names first, or null. */
 	static String block(String message) {
@@ -86,14 +99,37 @@ public final class CarryOnRules {
 		return found.find() ? UUID.fromString(found.group(1)) : null;
 	}
 
-	/** Blocks a dig says it mined before it stopped. */
-	static int mined(String message) {
-		Matcher found = MINED.matcher(message);
-		return found.find() ? Integer.parseInt(found.group(1)) : 0;
+	/** What a dig's own report says it did: its heading (or null) and the blocks it broke. */
+	record Dug(String heading, int blocks) {
+	}
+
+	/** Null when the message is not a dig's report: such a dig is handed back, since its blocks could not be counted. */
+	static Dug dug(String message) {
+		Matcher found = DUG.matcher(message);
+		return !found.find() ? null : new Dug(found.group(1).equals("none") ? null : found.group(1), Integer.parseInt(found.group(2)));
+	}
+
+	/** dig_to's own block limit when the order names none. */
+	static final int DIG_BLOCKS = 1024;
+
+	/**
+	 * The same order for what is left of it: its time, and for a dig ({@code dug} given) its blocks and the way it was
+	 * heading, since the body may face elsewhere by now. Null when a dig has no blocks left.
+	 */
+	static JsonObject left(JsonObject order, long leftMs, Dug dug) {
+		JsonObject left = order.deepCopy();
+		left.addProperty("timeoutMs", leftMs);
+		if (dug == null) return left;
+		int blocks = (order.has("maxBlocks") ? order.get("maxBlocks").getAsInt() : DIG_BLOCKS) - dug.blocks();
+		if (blocks <= 0) return null;
+		left.addProperty("maxBlocks", blocks);
+		boolean headed = order.has("pattern") && !order.get("pattern").getAsString().equals("shaft");
+		if (headed && dug.heading() != null && !order.has("heading") && !order.has("x") && !order.has("z")) left.addProperty("heading", dug.heading());
+		return left;
 	}
 
 	/** What the bag holds toward a pickaxe. {@code stone}: cobblestone, cobbled deepslate and blackstone together. */
-	record Bag(int logs, int planks, int sticks, int stone, int iron, boolean table) {
+	record Bag(int logs, int planks, int sticks, int stone, boolean table) {
 	}
 
 	enum Step { PLANKS, STICKS, TABLE, PICKAXE }
@@ -101,7 +137,7 @@ public final class CarryOnRules {
 	/** The next craft toward {@code recipe}, or null when the bag cannot make it. {@code tableNear}: a table stands in reach. */
 	static Step next(Bag bag, String recipe, boolean tableNear) {
 		boolean wooden = recipe.equals("minecraft:wooden_pickaxe");
-		if (recipe.equals("minecraft:stone_pickaxe") && bag.stone() < 3 || recipe.equals("minecraft:iron_pickaxe") && bag.iron() < 3) return null;
+		if (recipe.equals("minecraft:stone_pickaxe") && bag.stone() < 3) return null;
 		boolean table = tableNear || bag.table();
 		int planks = (wooden ? 3 : 0) + (bag.sticks() < 2 ? 2 : 0) + (table ? 0 : 4);
 		if (bag.planks() + 4 * bag.logs() < planks) return null;

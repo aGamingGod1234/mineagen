@@ -2,13 +2,15 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import static dev.agaminggod.mineagen.verification.Verify.check;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import dev.agaminggod.mineagen.server.runtime.controller.CarryOnRules.Bag;
 import dev.agaminggod.mineagen.server.runtime.controller.CarryOnRules.Kind;
 import dev.agaminggod.mineagen.server.runtime.controller.CarryOnRules.Step;
 import java.util.List;
 
 public final class CarryOnRulesVerification {
-	private static final String STONE = "minecraft:stone_pickaxe", WOOD = "minecraft:wooden_pickaxe", IRON = "minecraft:iron_pickaxe";
+	private static final String STONE = "minecraft:stone_pickaxe", WOOD = "minecraft:wooden_pickaxe";
 	private static int assertions;
 
 	private CarryOnRulesVerification() {
@@ -33,24 +35,39 @@ public final class CarryOnRulesVerification {
 		that(CarryOnRules.block("Fell") == null, "no block named");
 		that(CarryOnRules.mob("minecraft:zombie 0a789539-f52c-4f07-99b7-98b5d85c1f80 9.7 blocks away").toString().equals("0a789539-f52c-4f07-99b7-98b5d85c1f80"), "the mob named");
 		that(CarryOnRules.mob("Took 3.0 damage (arrow from minecraft:skeleton); health 9.0") == null, "a hit names no single mob");
-		that(CarryOnRules.mined("Stopped: x. At 1,2,3, stairs_down heading north; 43 blocks mined in 14 steps over 71 s (y45 to y31)") == 43, "blocks mined");
-		that(CarryOnRules.mined("nothing") == 0, "no count");
+		CarryOnRules.Dug stairs = CarryOnRules.dug("Stopped: x. At 1,2,3, stairs_down heading north; 43 blocks mined in 14 steps over 71 s (y45 to y31)");
+		that(stairs.blocks() == 43 && "north".equals(stairs.heading()), "a dig's report");
+		CarryOnRules.Dug shaft = CarryOnRules.dug("Stopped: x. At 1,2,3, shaft (two columns, checks each floor) to y20 then steep_down heading none; 7 blocks mined in 7 steps over 9 s (y45 to y38)");
+		that(shaft.blocks() == 7 && shaft.heading() == null, "a shaft's report");
+		that(CarryOnRules.dug("Fell") == null, "not a dig's report");
 
-		that(CarryOnRules.next(new Bag(0, 0, 2, 3, 0, true), STONE, false) == Step.PICKAXE, "all there");
-		that(CarryOnRules.next(new Bag(0, 0, 2, 3, 0, false), STONE, true) == Step.PICKAXE, "a table in reach");
-		that(CarryOnRules.next(new Bag(0, 0, 2, 3, 0, false), STONE, false) == null, "no table and no wood");
-		that(CarryOnRules.next(new Bag(0, 0, 2, 2, 0, true), STONE, false) == null, "two cobblestone are not enough");
-		that(CarryOnRules.next(new Bag(0, 0, 1, 9, 0, true), STONE, false) == null, "one stick and no wood");
-		that(CarryOnRules.next(new Bag(1, 0, 0, 9, 0, false), STONE, false) == null, "one log is 4 planks: not a table and sticks");
-		that(CarryOnRules.next(new Bag(2, 0, 0, 9, 0, false), STONE, false) == Step.PLANKS, "two logs are");
-		that(CarryOnRules.next(new Bag(1, 4, 0, 9, 0, false), STONE, false) == Step.PLANKS, "planks for both first");
-		that(CarryOnRules.next(new Bag(0, 8, 0, 9, 0, false), STONE, false) == Step.STICKS, "then sticks");
-		that(CarryOnRules.next(new Bag(0, 6, 4, 9, 0, false), STONE, false) == Step.TABLE, "then the table");
-		that(CarryOnRules.next(new Bag(0, 2, 4, 9, 0, true), STONE, false) == Step.PICKAXE, "then the pickaxe");
-		that(CarryOnRules.next(new Bag(0, 2, 4, 0, 0, true), WOOD, false) == null, "a wooden one takes 3 planks");
-		that(CarryOnRules.next(new Bag(0, 3, 4, 0, 0, true), WOOD, false) == Step.PICKAXE, "wooden pickaxe");
-		that(CarryOnRules.next(new Bag(0, 0, 4, 64, 2, true), IRON, false) == null, "iron takes 3 ingots");
-		that(CarryOnRules.next(new Bag(0, 0, 4, 0, 3, true), IRON, false) == Step.PICKAXE, "iron pickaxe");
+		JsonObject order = order("{\"pattern\":\"stairs_down\",\"y\":10,\"maxBlocks\":100,\"timeoutMs\":60000}");
+		JsonObject left = CarryOnRules.left(order, 20_000L, stairs);
+		that(left.get("timeoutMs").getAsLong() == 20_000L && left.get("maxBlocks").getAsInt() == 57, "time and blocks left");
+		that(left.get("heading").getAsString().equals("north") && left.get("y").getAsInt() == 10, "keeps its way and aim");
+		that(!order.has("heading") && order.get("maxBlocks").getAsInt() == 100, "the order itself is not changed");
+		that(CarryOnRules.left(left, 9_000L, stairs).get("maxBlocks").getAsInt() == 14, "blocks add up over two stops");
+		that(CarryOnRules.left(order("{\"pattern\":\"stairs_down\",\"maxBlocks\":43}"), 9_000L, stairs) == null, "no blocks left");
+		that(CarryOnRules.left(order("{\"pattern\":\"stairs_down\"}"), 9_000L, stairs).get("maxBlocks").getAsInt() == 1024 - 43, "the default limit counts too");
+		that(!CarryOnRules.left(order("{\"pattern\":\"tunnel\",\"x\":4}"), 9_000L, stairs).has("heading"), "an aim is its own way");
+		that(!CarryOnRules.left(order("{\"pattern\":\"shaft\"}"), 9_000L, stairs).has("heading"), "a shaft takes no heading");
+		that(CarryOnRules.left(order("{\"pattern\":\"tunnel\",\"heading\":\"east\"}"), 9_000L, stairs).get("heading").getAsString().equals("east"), "a given heading stays");
+		JsonObject walk = CarryOnRules.left(order("{\"x\":1,\"z\":2}"), 9_000L, null);
+		that(walk.get("timeoutMs").getAsLong() == 9_000L && !walk.has("maxBlocks"), "a walk has only its time");
+
+		that(CarryOnRules.next(new Bag(0, 0, 2, 3, true), STONE, false) == Step.PICKAXE, "all there");
+		that(CarryOnRules.next(new Bag(0, 0, 2, 3, false), STONE, true) == Step.PICKAXE, "a table in reach");
+		that(CarryOnRules.next(new Bag(0, 0, 2, 3, false), STONE, false) == null, "no table and no wood");
+		that(CarryOnRules.next(new Bag(0, 0, 2, 2, true), STONE, false) == null, "two cobblestone are not enough");
+		that(CarryOnRules.next(new Bag(0, 0, 1, 9, true), STONE, false) == null, "one stick and no wood");
+		that(CarryOnRules.next(new Bag(1, 0, 0, 9, false), STONE, false) == null, "one log is 4 planks: not a table and sticks");
+		that(CarryOnRules.next(new Bag(2, 0, 0, 9, false), STONE, false) == Step.PLANKS, "two logs are");
+		that(CarryOnRules.next(new Bag(1, 4, 0, 9, false), STONE, false) == Step.PLANKS, "planks for both first");
+		that(CarryOnRules.next(new Bag(0, 8, 0, 9, false), STONE, false) == Step.STICKS, "then sticks");
+		that(CarryOnRules.next(new Bag(0, 6, 4, 9, false), STONE, false) == Step.TABLE, "then the table");
+		that(CarryOnRules.next(new Bag(0, 2, 4, 9, true), STONE, false) == Step.PICKAXE, "then the pickaxe");
+		that(CarryOnRules.next(new Bag(0, 2, 4, 0, true), WOOD, false) == null, "a wooden one takes 3 planks");
+		that(CarryOnRules.next(new Bag(0, 3, 4, 0, true), WOOD, false) == Step.PICKAXE, "wooden pickaxe");
 
 		that("minecraft:dark_oak_planks".equals(CarryOnRules.planks("minecraft:dark_oak_log")), "planks of a log");
 		that("minecraft:oak_planks".equals(CarryOnRules.planks("minecraft:stripped_oak_wood")), "planks of stripped wood");
@@ -64,11 +81,23 @@ public final class CarryOnRulesVerification {
 		that(!CarryOnRules.fights(List.of("minecraft:zombie", "minecraft:skeleton", "minecraft:spider"), 9.0D, true, 20.0F, 8.0F), "three that hit for 9 together are too much");
 		that(!CarryOnRules.fights(List.of("minecraft:zombie", "minecraft:zombie", "minecraft:zombie", "minecraft:zombie"), 1.0D, true, 20.0F, 8.0F), "four are a crowd");
 		that(!CarryOnRules.fights(List.of(), 0.0D, true, 20.0F, 8.0F), "nobody to fight");
-		that(CarryOnRules.waitsForCreeper(List.of("minecraft:creeper"), false, 20.0F, 8.0F), "a lone creeper is let come");
-		that(!CarryOnRules.waitsForCreeper(List.of("minecraft:creeper", "minecraft:zombie"), false, 20.0F, 8.0F), "not with company");
-		that(!CarryOnRules.waitsForCreeper(List.of("minecraft:creeper"), true, 20.0F, 8.0F), "never a charged one");
-		that(!CarryOnRules.waitsForCreeper(List.of("minecraft:creeper"), false, 9.0F, 8.0F), "not when hurt");
+		that(CarryOnRules.stillFights(List.of("minecraft:zombie", "minecraft:skeleton")), "a second one it can beat");
+		that(CarryOnRules.stillFights(List.of()), "all dead");
+		that(!CarryOnRules.stillFights(List.of("minecraft:zombie", "minecraft:creeper")), "a creeper joined");
+		that(!CarryOnRules.stillFights(List.of("minecraft:zombie", "minecraft:zombie", "minecraft:zombie", "minecraft:zombie")), "a fourth joined");
+		List<String> lone = List.of("minecraft:creeper");
+		that(CarryOnRules.waitsForCreeper(lone, false, false, true, true, 20.0F, 8.0F), "a lone creeper is let come");
+		that(!CarryOnRules.waitsForCreeper(List.of("minecraft:creeper", "minecraft:zombie"), false, false, true, true, 20.0F, 8.0F), "not with company");
+		that(!CarryOnRules.waitsForCreeper(lone, true, false, true, true, 20.0F, 8.0F), "never a charged one");
+		that(!CarryOnRules.waitsForCreeper(lone, false, true, true, true, 20.0F, 8.0F), "not in a dig");
+		that(!CarryOnRules.waitsForCreeper(lone, false, false, false, true, 20.0F, 8.0F), "not without the instinct that steps out");
+		that(!CarryOnRules.waitsForCreeper(lone, false, false, true, false, 20.0F, 8.0F), "not in a dead end");
+		that(!CarryOnRules.waitsForCreeper(lone, false, false, true, true, 9.0F, 8.0F), "not when hurt");
 		return assertions;
+	}
+
+	private static JsonObject order(String json) {
+		return JsonParser.parseString(json).getAsJsonObject();
 	}
 
 	private static void that(boolean condition, String what) {
