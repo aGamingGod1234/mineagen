@@ -21,6 +21,7 @@ public final class AgentActivityPresentation {
 			case BUILD_SHELTER -> "Building a shelter";
 			case CAST_OBSIDIAN -> "Casting obsidian";
 			case BARTER_UNTIL -> "Bartering with piglins";
+			case FARM -> "Farming";
 			case REST -> "Resting through the night";
 			case ESCAPE -> "Getting out to safety";
 			case BUILD -> "Building";

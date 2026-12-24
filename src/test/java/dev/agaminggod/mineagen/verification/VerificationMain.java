@@ -397,6 +397,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.MiningToolsVerification.verify();
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.VeinPlanVerification.class, dev.agaminggod.mineagen.server.runtime.controller.VeinPlanVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.VeinSelectedToolInventoryVerification.class, dev.agaminggod.mineagen.server.runtime.controller.VeinSelectedToolInventoryVerification::verify);
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.FarmPlanVerification.class, dev.agaminggod.mineagen.server.runtime.controller.FarmPlanVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.TravelStopsVerification.class, dev.agaminggod.mineagen.server.runtime.controller.TravelStopsVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelStallWatchVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.WayOnSearchVerification.verify();
@@ -545,6 +546,7 @@ public final class VerificationMain {
 				"build_shelter",
 				"cast_obsidian",
 				"barter_until",
+				"farm",
 				"rest",
 				"escape",
 				"build",

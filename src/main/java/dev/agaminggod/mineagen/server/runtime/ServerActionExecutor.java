@@ -109,7 +109,7 @@ public final class ServerActionExecutor {
 		}
 	}
 	private static final Set<ActionType> ARENA_SCRIPT_PRIMITIVES = Set.of(
-			ActionType.MOVE_TO, ActionType.NAVIGATE_TO, ActionType.TRAVEL_TO, ActionType.DIG_TO, ActionType.MINE_VEIN, ActionType.BUILD_SHELTER, ActionType.CAST_OBSIDIAN, ActionType.BARTER_UNTIL, ActionType.REST, ActionType.ESCAPE, ActionType.BUILD, ActionType.CONTROL, ActionType.CONTROL_SEQUENCE, ActionType.LOOK_AT, ActionType.ATTACK,
+			ActionType.MOVE_TO, ActionType.NAVIGATE_TO, ActionType.TRAVEL_TO, ActionType.DIG_TO, ActionType.MINE_VEIN, ActionType.BUILD_SHELTER, ActionType.CAST_OBSIDIAN, ActionType.BARTER_UNTIL, ActionType.FARM, ActionType.REST, ActionType.ESCAPE, ActionType.BUILD, ActionType.CONTROL, ActionType.CONTROL_SEQUENCE, ActionType.LOOK_AT, ActionType.ATTACK,
 			ActionType.SELECT_ITEM, ActionType.USE_ITEM, ActionType.BREAK_BLOCK, ActionType.PLACE_BLOCK,
 			ActionType.CHAT, ActionType.WAIT, ActionType.SET_DOOR, ActionType.PICK_UP_ITEM, ActionType.DROP_ITEM,
 			ActionType.TRANSFER_CONTAINER, ActionType.CRAFT_INVENTORY, ActionType.CRAFT_TABLE,
@@ -887,6 +887,7 @@ public final class ServerActionExecutor {
 					integer(arguments, "timeoutMs"), GameClock.nowMs(), escapeEnvironment(request)));
 			case BARTER_UNTIL -> ActiveAction.controller(request, player, new ServerBarterController(
 					string(arguments, "itemId"), integer(arguments, "count"), integer(arguments, "timeoutMs"), GameClock.nowMs(), barterEnvironment(request)));
+			case FARM -> ActiveAction.controller(request, player, farmController(request, arguments));
 			case LOOK_AT -> ActiveAction.controller(request, player, new ServerLookController(new Vec3(
 					number(arguments, "x"),
 					number(arguments, "y"),
@@ -1958,6 +1959,29 @@ public final class ServerActionExecutor {
 				catch (AgentDomainException refused) { return refused.getMessage(); }
 			}
 		};
+	}
+
+	/** farm (switch work.farm): one job on a field, a herd or a grove, by break_block and right clicks. */
+	private ServerController farmController(ServerActionRequest parent, JsonObject arguments) {
+		if (!dev.agaminggod.mineagen.server.Switches.get("work.farm")) throw new AgentDomainException("ACTION_UNAVAILABLE", "farm is switched off (work.farm)");
+		return dev.agaminggod.mineagen.server.runtime.controller.FarmJobs.start(string(arguments, "job"), nullableString(arguments, "what"),
+				arguments.has("count") ? integer(arguments, "count") : null, arguments.has("x") ? blockPosition(arguments) : null,
+				arguments.has("radius") ? integer(arguments, "radius") : null, integer(arguments, "timeoutMs"), GameClock.nowMs(),
+				new dev.agaminggod.mineagen.server.runtime.controller.FarmJobs.Hands() {
+					public ServerController breakBlock(ServerPlayer body, BlockPos at, long timeoutMs) { return veinBreak(parent, body, at, timeoutMs); }
+					public void useBlock(ServerPlayer body, BlockPos at, Direction face) {
+						interactBlock(body, at, face, InteractionHand.MAIN_HAND, heldId(body), new JsonObject());
+					}
+					public void useEntity(ServerPlayer body, Entity target) {
+						interactEntity(body, target.getUUID().toString(), InteractionHand.MAIN_HAND, heldId(body), new JsonObject());
+					}
+					public boolean mayTake(ServerPlayer body, Entity item) { return protection.mayTakeEntity(body, item); }
+				});
+	}
+
+	private static String heldId(ServerPlayer body) {
+		ItemStack held = body.getMainHandItem();
+		return held.isEmpty() ? "minecraft:air" : BuiltInRegistries.ITEM.getKey(held.getItem()).toString();
 	}
 
 	/** rest's hands: build_shelter's sealing, clearing and placement, the craft transaction, a bed click, dig_to stairs. */

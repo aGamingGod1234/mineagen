@@ -1,0 +1,298 @@
+package dev.agaminggod.mineagen.server.runtime.controller;
+
+import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
+import dev.agaminggod.mineagen.server.runtime.InventoryRoom;
+import dev.agaminggod.mineagen.server.runtime.TargetSightline;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Predicate;
+import java.util.stream.Collectors;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.animal.Animal;
+import net.minecraft.world.entity.animal.sheep.Sheep;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.item.Items;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+import net.minecraft.world.phys.shapes.CollisionContext;
+
+/** farm jobs breed, shear and milk: walks up to seen grown animals and right-clicks each with the food, shears or bucket. */
+public final class ServerHerdController extends ServerChoreController {
+	/** Vanilla partners find each other within 8 blocks. */
+	private static final double PARTNER_RANGE = 8.0D;
+	private static final double CLICK_FROM = 2.0D;
+	private static final int MOST_WALKS = 6, MOST_CLICKS = 4;
+	/** Two fed animals walk together and need three seconds of courting. */
+	private static final long BIRTH_WAIT_MS = 12_000L;
+	private static final Set<String> TOO_GOOD_TO_FEED = Set.of("minecraft:golden_carrot", "minecraft:golden_apple", "minecraft:enchanted_golden_apple");
+
+	private final FarmPlan.Job job;
+	private final int asked;
+	private String type;
+	private final Map<UUID, Vec3> grown = new LinkedHashMap<>();
+	private final Set<UUID> young = new HashSet<>();
+	private Set<UUID> youngBefore;
+	private final Set<UUID> done = new HashSet<>();
+	private final Map<UUID, Integer> clicks = new HashMap<>();
+	private UUID target, partner;
+	private int pairs, fed, handled;
+	private long bornBy;
+	private String shortCode, shortWhy;
+
+	public ServerHerdController(FarmPlan.Job job, String what, Integer count, BlockPos at, int radius, long timeoutMs, long now, FarmJobs.Hands hands) {
+		super(at, radius, timeoutMs, now, hands);
+		this.job = job;
+		this.type = job == FarmPlan.Job.SHEAR ? "minecraft:sheep" : FarmPlan.animal(what);
+		// One cow fills every bucket, so a bare "milk" means one; breeding and shearing go through the herd.
+		this.asked = count != null ? count : job == FarmPlan.Job.MILK ? 1 : 0;
+	}
+
+	@Override
+	void scan(ServerPlayer player) {
+		for (Animal animal : player.level().getEntitiesOfClass(Animal.class, new AABB(center).inflate(radius), Animal::isAlive)) {
+			if (!wanted(animal) || !ObservationVisibility.canSeeEntity(player, animal)) continue;
+			if (animal.isBaby()) young.add(animal.getUUID());
+			else grown.put(animal.getUUID(), animal.position());
+		}
+	}
+
+	private boolean wanted(Animal animal) {
+		String id = id(animal);
+		if (type != null) return type.equals(id);
+		return job == FarmPlan.Job.MILK ? FarmPlan.knows(job, id) : FarmPlan.BREED_FOOD.containsKey(id);
+	}
+
+	private static String id(Entity entity) {
+		return BuiltInRegistries.ENTITY_TYPE.getKey(entity.getType()).toString();
+	}
+
+	@Override
+	TickResult next(ServerPlayer player, long now) {
+		return switch (job) {
+			case BREED -> breed(player, now);
+			case SHEAR -> shear(player, now);
+			default -> milk(player, now);
+		};
+	}
+
+	private TickResult breed(ServerPlayer player, long now) {
+		if (youngBefore == null) {
+			if (type == null) type = mostWithFood(player);
+			if (type == null) return shortOf("NO_ANIMALS", "no two grown farm animals of one kind seen that anything carried feeds");
+			young.removeIf(id -> !(player.level().getEntity(id) instanceof Animal animal) || !type.equals(id(animal)));
+			youngBefore = Set.copyOf(young);
+		}
+		if (target == null) {
+			if (asked > 0 && pairs >= asked) return awaitBirth(player, now);
+			List<Animal> free = free(player, animal -> !animal.isInLove());
+			Animal first = null, second = null;
+			for (Animal one : free) {
+				second = free.stream().filter(other -> other != one && other.distanceTo(one) <= PARTNER_RANGE)
+						.min(Comparator.comparingDouble(one::distanceTo)).orElse(null);
+				if (second != null) {
+					first = one;
+					break;
+				}
+			}
+			if (first == null) {
+				shortOf("NO_ANIMALS", grown.isEmpty() ? "no grown " + name() + " seen within " + radius + " blocks"
+						: "no two grown " + name() + " ready near each other (" + grown.size() + " seen; after a baby they rest 5 minutes)");
+				return awaitBirth(player, now);
+			}
+			Animal kind = first;
+			if (carried(player, food(kind)) < 2) {
+				shortOf("NO_FOOD", "fewer than two of what " + name() + " eat (" + FarmPlan.BREED_FOOD.getOrDefault(type, "their food") + ")");
+				return awaitBirth(player, now);
+			}
+			target = first.getUUID();
+			partner = second.getUUID();
+		}
+		Animal animal = find(player, target);
+		if (animal == null) return lost();
+		return click(player, animal, food(animal), now, animal::isInLove, () -> {
+			fed++;
+			bornBy = now + BIRTH_WAIT_MS;
+			if (partner == null) pairs++;
+			target = partner;
+			partner = null;
+		});
+	}
+
+	/** After the last pair the babies are counted; they come within seconds. */
+	private TickResult awaitBirth(ServerPlayer player, long now) {
+		if (now >= bornBy || born() >= pairs) return null;
+		if (player.tickCount % 10 == 0) scan(player);
+		grown.values().stream().min(Comparator.comparingDouble(at -> at.distanceToSqr(player.position())))
+				.ifPresent(at -> ServerLookController.turnToward(player, at.add(0.0D, 0.7D, 0.0D)));
+		return running();
+	}
+
+	private int born() {
+		return youngBefore == null ? 0 : (int) young.stream().filter(id -> !youngBefore.contains(id)).count();
+	}
+
+	/** The kind with the most grown animals seen that some carried food feeds. */
+	private String mostWithFood(ServerPlayer player) {
+		return free(player, animal -> slotOf(player, food(animal)) >= 0).stream().collect(Collectors.groupingBy(ServerHerdController::id, Collectors.counting()))
+				.entrySet().stream().filter(row -> row.getValue() >= 2).max(Map.Entry.comparingByValue()).map(Map.Entry::getKey).orElse(null);
+	}
+
+	private static Predicate<ItemStack> food(Animal animal) {
+		return stack -> !stack.isEmpty() && animal.isFood(stack) && !TOO_GOOD_TO_FEED.contains(itemId(stack));
+	}
+
+	private TickResult shear(ServerPlayer player, long now) {
+		if (target == null) {
+			if (asked > 0 && handled >= asked) return null;
+			// Each sheep's wool before the next sheep: it lies where that one stood.
+			if (collectDrops(player, now)) return running();
+			List<Animal> woolly = free(player, animal -> animal instanceof Sheep sheep && !sheep.isSheared());
+			if (woolly.isEmpty()) return shortOf("NO_ANIMALS", grown.isEmpty() ? "no grown sheep seen within " + radius + " blocks" : "no more sheep with wool seen");
+			if (slotOf(player, stack -> stack.is(Items.SHEARS)) < 0) return shortOf("NO_SHEARS", "no shears (2 iron ingots)");
+			target = woolly.getFirst().getUUID();
+		}
+		Animal animal = find(player, target);
+		if (!(animal instanceof Sheep sheep)) return lost();
+		Set<UUID> before = itemsNear(player, sheep.blockPosition()).stream().map(Entity::getUUID).collect(Collectors.toSet());
+		return click(player, sheep, stack -> stack.is(Items.SHEARS), now, sheep::isSheared, () -> {
+			handled++;
+			witness(player, sheep.blockPosition(), before);
+			target = null;
+		});
+	}
+
+	private TickResult milk(ServerPlayer player, long now) {
+		if (handled >= asked) return null;
+		if (target == null) {
+			List<Animal> cows = free(player, animal -> true);
+			if (cows.isEmpty()) return shortOf("NO_ANIMALS", "no grown " + (type == null ? "cow or goat" : name()) + " seen within " + radius + " blocks");
+			target = cows.getFirst().getUUID();
+		}
+		if (slotOf(player, stack -> stack.is(Items.BUCKET)) < 0) return shortOf("NO_BUCKET", "no empty bucket (3 iron ingots)");
+		if (!InventoryRoom.canTake(player, new ItemStack(Items.MILK_BUCKET))) return shortOf("INVENTORY_FULL", "no room for a milk bucket");
+		Animal animal = find(player, target);
+		if (animal == null) return lost();
+		int before = carried(player, stack -> stack.is(Items.MILK_BUCKET));
+		return click(player, animal, stack -> stack.is(Items.BUCKET), now, () -> carried(player, stack -> stack.is(Items.MILK_BUCKET)) > before, () -> {
+			handled++;
+			clicks.remove(target);
+		});
+	}
+
+	/** Seen grown animals still to do that pass, nearest first. */
+	private List<Animal> free(ServerPlayer player, Predicate<Animal> test) {
+		List<Animal> rows = new ArrayList<>();
+		for (UUID id : grown.keySet()) {
+			Animal animal = done.contains(id) || skipped.containsKey(id) ? null : find(player, id);
+			if (animal != null && test.test(animal)) rows.add(animal);
+		}
+		rows.sort(Comparator.comparingDouble(player::distanceTo));
+		return rows;
+	}
+
+	/** A seen animal that is still alive and has not wandered far off from where it was last seen. */
+	private Animal find(ServerPlayer player, UUID id) {
+		if (!(player.level().getEntity(id) instanceof Animal animal) || !animal.isAlive()) return null;
+		if (ObservationVisibility.canSeeEntity(player, animal)) grown.put(id, animal.position());
+		Vec3 last = grown.get(id);
+		return last != null && last.distanceTo(animal.position()) <= PARTNER_RANGE ? animal : null;
+	}
+
+	/** Walks up, turns and right-clicks; {@code took} tells whether it worked, {@code then} counts it. */
+	private TickResult click(ServerPlayer player, Animal animal, Predicate<ItemStack> with, long now, java.util.function.BooleanSupplier took, Runnable then) {
+		UUID id = animal.getUUID();
+		Vec3 last = grown.getOrDefault(id, animal.position());
+		Vec3 aim = TargetSightline.entity(player.level(), CollisionContext.of(player), player.getEyePosition(), animal.getBoundingBox(), player.entityInteractionRange() - 0.2D);
+		if (aim == null) {
+			int tries = walksFor(id);
+			if (tries >= MOST_WALKS) return give(id, "could not get to it");
+			return walkTo(player, id, last, tries % 2 == 0 ? CLICK_FROM : CLICK_FROM + 0.8D, now);
+		}
+		if (!hold(player, with)) return give(id, "nothing to use on it in hand");
+		if (!readyToClick(player, aim)) return running();
+		String refused = null;
+		try {
+			hands.useEntity(player, animal);
+		} catch (AgentDomainException no) {
+			refused = no.code();
+		}
+		boolean worked = refused == null && took.getAsBoolean();
+		clicked(player, worked);
+		if (worked) {
+			done.add(id);
+			if (job == FarmPlan.Job.MILK) done.remove(id);
+			then.run();
+			return running();
+		}
+		// Moved out of the crosshair between the look and the click: again; a plain no means it is not ready.
+		if (("TARGET_OBSTRUCTED".equals(refused) || "TARGET_TOO_FAR".equals(refused) || "TARGET_NOT_VISIBLE".equals(refused))
+				&& clicks.merge(id, 1, Integer::sum) < MOST_CLICKS) return running();
+		return give(id, "INTERACTION_REJECTED".equals(refused) || refused == null ? job == FarmPlan.Job.BREED ? "not ready to breed yet" : "it gave nothing" : refused);
+	}
+
+	private TickResult give(UUID id, String why) {
+		skip(id, name() + " " + id + ": " + why);
+		return lost();
+	}
+
+	/** This animal is out; a fed one keeps its hearts for 30 seconds, so another partner is looked for. */
+	private TickResult lost() {
+		if (target != null) grown.remove(target);
+		target = null;
+		if (job == FarmPlan.Job.BREED && fed > pairs * 2) return repair();
+		partner = null;
+		return running();
+	}
+
+	private TickResult repair() {
+		partner = null;
+		target = grown.keySet().stream().filter(id -> !done.contains(id) && !skipped.containsKey(id)).findFirst().orElse(null);
+		if (target == null) fed--;
+		return running();
+	}
+
+	private TickResult shortOf(String code, String why) {
+		shortCode = code;
+		shortWhy = why;
+		return null;
+	}
+
+	private String name() {
+		return type == null ? "animals" : type.replace("minecraft:", "");
+	}
+
+	@Override
+	TickResult finish(ServerPlayer player, long now) {
+		int got = job == FarmPlan.Job.BREED ? pairs : handled;
+		String text = facts(player) + String.format(Locale.ROOT, " in %.0f s", seconds(now)) + leftAlone();
+		if (shortWhy == null) shortOf("NO_ANIMALS", "no more " + name() + " to go to");
+		if (got == 0) return TickResult.failed(shortCode, shortWhy + leftAlone(), 0.0D);
+		if (asked > got) return TickResult.failed(shortCode, "Only " + got + " of " + asked + ": " + shortWhy + "; " + text, progress());
+		return TickResult.succeeded("FARM_TENDED", text);
+	}
+
+	@Override
+	String facts(ServerPlayer player) {
+		if (job == FarmPlan.Job.BREED) return pairs == 0 ? "" : "fed " + pairs + " pair(s) of " + name() + ", " + born() + " babies seen born"
+				+ " (they grow up in about 20 minutes; the parents can breed again in 5)";
+		return handled == 0 ? "" : job == FarmPlan.Job.SHEAR ? "sheared " + handled + " sheep (wool grows back once they eat grass)" : "filled " + handled + " milk bucket(s)";
+	}
+
+	@Override
+	double progress() {
+		int got = job == FarmPlan.Job.BREED ? pairs : handled;
+		return asked <= 0 ? 0.0D : Math.min(0.99D, got / (double) asked);
+	}
+}

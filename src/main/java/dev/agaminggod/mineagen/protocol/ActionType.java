@@ -28,6 +28,7 @@ public enum ActionType {
 	BUILD_SHELTER("build_shelter"),
 	CAST_OBSIDIAN("cast_obsidian"),
 	BARTER_UNTIL("barter_until"),
+	FARM("farm"),
 	REST("rest"),
 	ESCAPE("escape"),
 	BUILD("build"),

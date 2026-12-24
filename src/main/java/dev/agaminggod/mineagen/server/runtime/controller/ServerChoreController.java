@@ -1,0 +1,379 @@
+package dev.agaminggod.mineagen.server.runtime.controller;
+
+import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
+import dev.agaminggod.mineagen.server.perception.ObservedDrops;
+import dev.agaminggod.mineagen.server.perception.SeenTerrain;
+import dev.agaminggod.mineagen.server.perception.ThreatPerception;
+import dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService;
+import dev.agaminggod.mineagen.server.runtime.HotbarSwapTarget;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.function.Predicate;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.Mob;
+import net.minecraft.world.entity.item.ItemEntity;
+import net.minecraft.world.entity.player.Inventory;
+import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * What farm's jobs share: one step at a time (look round, walk, break, collect, click), each an ordinary player action,
+ * and an end on damage, a sensed hostile or the timeout. Jobs only choose the next step from what the body has seen.
+ */
+abstract class ServerChoreController implements ServerController {
+	static final long BREAK_TIMEOUT_MS = 15_000L;
+	private static final long WALK_TIMEOUT_MS = 30_000L;
+	/** A held right button clicks once every 4 ticks in vanilla. */
+	private static final int CLICK_GAP_TICKS = 4;
+	private static final int SCAN_TICKS = 20;
+	private static final int LOOK_HEADINGS = 4;
+	private static final double DROP_RANGE = 2.0D;
+
+	protected final FarmJobs.Hands hands;
+	protected final long startedAt;
+	private final long deadline;
+	private final BlockPos named;
+	protected final int radius;
+	/** The middle of the work: the named cell, else where the body stood at the start. */
+	protected BlockPos center;
+
+	private float lastHealth = Float.NaN;
+	private final Map<UUID, double[]> hostileDistances = new HashMap<>();
+	private ServerNavigationController walk;
+	private Object walkFor;
+	private final Map<Object, Integer> walks = new HashMap<>();
+	private ServerController breaking;
+	private BlockPos breakingAt;
+	private Set<UUID> itemsBefore = Set.of();
+	protected final LinkedHashSet<UUID> drops = new LinkedHashSet<>();
+	private KillDropCollector collector;
+	private boolean arrived;
+	private int heading;
+	private float firstYaw;
+	private int nextScan, nextClick;
+	/** Whether something was done since the last look round: only a look that finds nothing more ends the job. */
+	private boolean worked;
+	/** What was left alone, and why; the first reason stays. */
+	protected final Map<Object, String> skipped = new LinkedHashMap<>();
+
+	ServerChoreController(BlockPos named, int radius, long timeoutMs, long now, FarmJobs.Hands hands) {
+		if (timeoutMs <= 0L) throw new IllegalArgumentException("timeoutMs must be positive");
+		this.named = named == null ? null : named.immutable();
+		this.radius = radius;
+		this.startedAt = now;
+		this.deadline = now + timeoutMs;
+		this.hands = hands;
+	}
+
+	/** Takes in what is seen from this pose. */
+	abstract void scan(ServerPlayer player);
+
+	/** Starts or does the next step; null when nothing seen is left to do. */
+	abstract TickResult next(ServerPlayer player, long now);
+
+	/** The result once a look round found nothing more. */
+	abstract TickResult finish(ServerPlayer player, long now);
+
+	/** What was done so far, for every result's text; empty when nothing was. */
+	abstract String facts(ServerPlayer player);
+
+	/** A finished break: its cell is open now. */
+	void broke(ServerPlayer player, BlockPos at) {
+	}
+
+	abstract double progress();
+
+	@Override
+	public final TickResult tick(ServerPlayer player, long now) {
+		if (!player.isAlive()) return stop(player, "AGENT_DEAD", "Agent player died");
+		if (Float.isNaN(lastHealth)) lastHealth = player.getHealth();
+		if (now >= deadline) {
+			cancel(player);
+			return TickResult.timedOut("FARM_TIMEOUT", withFacts(player, "timeoutMs ran out"), progress());
+		}
+		TickResult danger = danger(player);
+		if (danger != null) return danger;
+		if (center == null) {
+			center = named == null ? player.blockPosition() : named;
+			firstYaw = player.getYRot();
+		}
+		if (breaking != null) return breakTick(player, now);
+		if (collector != null) return collectTick(player, now);
+		if (walk != null) {
+			TickResult walked = walkTick(player, now);
+			if (walked != null) return walked;
+		}
+		if (!arrived) {
+			if (named != null && player.position().distanceTo(Vec3.atBottomCenterOf(center)) > Math.max(3.0D, radius / 2.0D)) {
+				if (walks.getOrDefault(center, 0) >= 2) return stop(player, "NO_WAY_THERE", "No walkable way to " + cell(center) + " ("
+						+ skipped.getOrDefault(center, "no route") + "); travel_to it first");
+				return walkTo(player, center, Vec3.atBottomCenterOf(center), Math.max(2.0D, radius / 3.0D), now);
+			}
+			arrived = true;
+		}
+		if (player.tickCount >= nextScan) {
+			nextScan = player.tickCount + SCAN_TICKS;
+			scan(player);
+		}
+		if (heading < LOOK_HEADINGS) return look(player);
+		TickResult step = next(player, now);
+		if (step != null) return step;
+		if (collectDrops(player, now)) return running();
+		if (worked) {
+			worked = false;
+			heading = 0;
+			firstYaw = player.getYRot();
+			return running();
+		}
+		TickResult result = finish(player, now);
+		cancel(player);
+		return result;
+	}
+
+	@Override
+	public void cancel(ServerPlayer player) {
+		if (walk != null) walk.cancel(player);
+		if (breaking != null) breaking.cancel(player);
+		if (collector != null) collector.cancel(player);
+		walk = null;
+		breaking = null;
+		collector = null;
+	}
+
+	@Override
+	public void resumed(ServerPlayer player) {
+		lastHealth = Float.NaN;
+		if (walk != null) walk.resumed(player);
+		if (breaking != null) breaking.resumed(player);
+	}
+
+	/** One slow turn round, looking a little down as over a field, taking in each quarter. */
+	private TickResult look(ServerPlayer player) {
+		double yaw = Math.toRadians(firstYaw + 90.0D * heading);
+		Vec3 eye = player.getEyePosition();
+		if (ServerLookController.turnToward(player, eye.add(-Math.sin(yaw) * 6.0D, -2.0D, Math.cos(yaw) * 6.0D))) {
+			scan(player);
+			heading++;
+		}
+		return running();
+	}
+
+	/** Walks within {@code tolerance} of a point for {@code target}; {@link #walksFor} counts the tries. */
+	protected final TickResult walkTo(ServerPlayer player, Object target, Vec3 to, double tolerance, long now) {
+		walks.merge(target, 1, Integer::sum);
+		walkFor = target;
+		// No sprint: a sprint jump lands hard enough to trample farmland.
+		walk = new ServerNavigationController(to, tolerance, false, now, Math.max(1L, Math.min(WALK_TIMEOUT_MS, deadline - now)), false);
+		TickResult first = walkTick(player, now);
+		return first == null ? running() : first;
+	}
+
+	protected final int walksFor(Object target) {
+		return walks.getOrDefault(target, 0);
+	}
+
+	private TickResult walkTick(ServerPlayer player, long now) {
+		if (player.tickCount >= nextScan) {
+			nextScan = player.tickCount + SCAN_TICKS;
+			scan(player);
+		}
+		TickResult result = walk.tick(player, now);
+		if (result.state() == State.RUNNING) return running();
+		walk.cancel(player);
+		walk = null;
+		if (result.state() != State.SUCCEEDED && walksFor(walkFor) >= 2) skip(walkFor, "no way to it (" + result.reasonCode() + ")");
+		return null;
+	}
+
+	/** Breaks one block by break_block's own gates; a refusal skips it. */
+	protected final TickResult startBreak(ServerPlayer player, BlockPos at, long now) {
+		itemsBefore = itemsNear(player, at).stream().map(Entity::getUUID).collect(java.util.stream.Collectors.toSet());
+		try {
+			breaking = hands.breakBlock(player, at, Math.max(1L, Math.min(BREAK_TIMEOUT_MS, deadline - now)));
+		} catch (AgentDomainException refused) {
+			skip(at, refused.code());
+			return running();
+		}
+		breakingAt = at.immutable();
+		return breakTick(player, now);
+	}
+
+	private TickResult breakTick(ServerPlayer player, long now) {
+		TickResult result = breaking.tick(player, now);
+		if (result.state() == State.RUNNING) return running();
+		BlockPos at = breakingAt;
+		breaking = null;
+		breakingAt = null;
+		if (result.state() != State.SUCCEEDED) {
+			skip(at, result.reasonCode());
+			return running();
+		}
+		worked = true;
+		witness(player, at, itemsBefore);
+		broke(player, at);
+		return running();
+	}
+
+	/** Remembers what the body saw fall near a cell, all but {@code before}. */
+	protected final void witness(ServerPlayer player, BlockPos at, Set<UUID> before) {
+		for (ItemEntity item : itemsNear(player, at)) {
+			if (before.contains(item.getUUID()) || !ObservationVisibility.canSeeEntity(player, item)) continue;
+			ObservedDrops.remember(player, item, ObservedDrops.Source.BREAK);
+			drops.add(item.getUUID());
+		}
+	}
+
+	protected static List<ItemEntity> itemsNear(ServerPlayer player, BlockPos at) {
+		return player.level().getEntitiesOfClass(ItemEntity.class, new AABB(at).inflate(DROP_RANGE),
+				item -> item.isAlive() && !item.getItem().isEmpty());
+	}
+
+	/** Starts picking up the drops still lying there; false when there are none. */
+	protected final boolean collectDrops(ServerPlayer player, long now) {
+		drops.removeIf(id -> !(player.level().getEntity(id) instanceof ItemEntity item) || !item.isAlive());
+		if (drops.isEmpty() || deadline - now < 1_000L) return false;
+		collector = new KillDropCollector(List.copyOf(drops), hands::mayTake, now,
+				Math.min(60_000L, Math.min(5_000L + 1_500L * drops.size(), deadline - now - 500L))).refusingLavaGaps();
+		drops.clear();
+		return true;
+	}
+
+	private TickResult collectTick(ServerPlayer player, long now) {
+		String summary = collector.tick(player, now);
+		if (summary == null) return running();
+		collector.cancel(player);
+		collector = null;
+		for (String part : summary.split("; ")) if (part.startsWith("left ")) skip("drop " + part, part);
+		return running();
+	}
+
+	/** Holds the first carried stack that fits; false when none is carried. */
+	protected static boolean hold(ServerPlayer player, Predicate<ItemStack> wanted) {
+		Inventory inventory = player.getInventory();
+		if (wanted.test(player.getMainHandItem())) return true;
+		int slot = slotOf(player, wanted);
+		if (slot < 0) return false;
+		if (slot >= 9) {
+			if (player.containerMenu != player.inventoryMenu) player.closeContainer();
+			int hotbar = HotbarSwapTarget.spare(inventory);
+			if (AdvancedInteractionService.swapIntoHotbar(player, slot, hotbar) != null) return false;
+			slot = hotbar;
+		}
+		inventory.setSelectedSlot(slot);
+		return wanted.test(player.getMainHandItem());
+	}
+
+	protected static int slotOf(ServerPlayer player, Predicate<ItemStack> wanted) {
+		for (int slot = 0; slot < 36; slot++) {
+			ItemStack stack = player.getInventory().getItem(slot);
+			if (!stack.isEmpty() && wanted.test(stack)) return slot;
+		}
+		return -1;
+	}
+
+	protected static int carried(ServerPlayer player, Predicate<ItemStack> wanted) {
+		int count = 0;
+		for (int slot = 0; slot < 36; slot++) {
+			ItemStack stack = player.getInventory().getItem(slot);
+			if (!stack.isEmpty() && wanted.test(stack)) count += stack.getCount();
+		}
+		return count;
+	}
+
+	protected static Predicate<ItemStack> item(String id) {
+		return stack -> !stack.isEmpty() && id.equals(itemId(stack));
+	}
+
+	protected static String itemId(ItemStack stack) {
+		return BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
+	}
+
+	/** Turns to the point; true on the tick the view rests on it and the button may be pressed again. */
+	protected final boolean readyToClick(ServerPlayer player, Vec3 point) {
+		return ServerLookController.turnToward(player, point) && player.tickCount >= nextClick;
+	}
+
+	/** Every click, accepted or not, waits out the button's own gap. */
+	protected final void clicked(ServerPlayer player, boolean changed) {
+		nextClick = player.tickCount + CLICK_GAP_TICKS;
+		worked |= changed;
+	}
+
+	private TickResult danger(ServerPlayer player) {
+		float health = player.getHealth();
+		if (health < lastHealth - 0.01F) {
+			String source = player.getLastDamageSource() == null ? "unknown" : player.getLastDamageSource().getMsgId();
+			return stop(player, "DAMAGE_TAKEN", String.format(Locale.ROOT, "Took %.1f damage (%s); health %.1f", lastHealth - health, source, health));
+		}
+		lastHealth = health;
+		if (player.tickCount % 5 != 0) return null;
+		Mob nearest = null;
+		double range = ThreatPerception.VEIN_MOB_RANGE;
+		for (Mob mob : player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(range),
+				mob -> player.distanceTo(mob) <= range && ThreatPerception.isSensedThreat(player, mob)
+						&& ServerDigController.stopsDig(player, mob, hostileDistances, true))) {
+			if (nearest == null || player.distanceTo(mob) < player.distanceTo(nearest)) nearest = mob;
+		}
+		return nearest == null ? null : stop(player, "HOSTILE_NEAR", String.format(Locale.ROOT, "%s %s at %s, %.1f blocks away",
+				BuiltInRegistries.ENTITY_TYPE.getKey(nearest.getType()), nearest.getUUID(), cell(nearest.blockPosition()), player.distanceTo(nearest)));
+	}
+
+	protected final TickResult stop(ServerPlayer player, String code, String why) {
+		cancel(player);
+		return TickResult.failed(code, withFacts(player, why), progress());
+	}
+
+	private String withFacts(ServerPlayer player, String why) {
+		String facts = facts(player);
+		return facts.isEmpty() ? why : why + "; so far " + facts;
+	}
+
+	protected final TickResult running() {
+		return TickResult.running(Math.max(0.0D, Math.min(1.0D, progress())));
+	}
+
+	protected final void skip(Object target, String why) {
+		skipped.putIfAbsent(target instanceof BlockPos at ? at.immutable() : target, why);
+	}
+
+	/** "; left alone: ..." for up to four skipped things, or empty. */
+	protected final String leftAlone() {
+		if (skipped.isEmpty()) return "";
+		List<String> rows = skipped.entrySet().stream().limit(4)
+				.map(row -> row.getKey() instanceof BlockPos at ? cell(at) + " (" + row.getValue() + ")" : row.getValue()).toList();
+		return "; left alone: " + String.join(", ", rows) + (skipped.size() > rows.size() ? " and " + (skipped.size() - rows.size()) + " more" : "");
+	}
+
+	protected final long remaining(long now) {
+		return Math.max(1L, deadline - now);
+	}
+
+	protected final double seconds(long now) {
+		return (now - startedAt) / 1000.0D;
+	}
+
+	protected static BlockState known(ServerPlayer player, BlockPos at) {
+		return SeenTerrain.of(player).known(at.getX(), at.getY(), at.getZ());
+	}
+
+	protected static String blockId(BlockState state) {
+		return BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+	}
+
+	protected static String cell(BlockPos at) {
+		return at.getX() + "," + at.getY() + "," + at.getZ();
+	}
+}
