@@ -174,9 +174,10 @@ public final class DigOrderVerification {
 		} catch (AssertionError | RuntimeException failure) {
 			failures.add(describe(failure));
 		}
-		System.out.println("DIGTRIAL ends " + ends + ", failures " + failures.size() + ", stuck " + stuck.size());
-		for (String failure : failures) System.out.println("DIGTRIAL failure " + failure);
-		for (String failure : stuck) System.out.println("DIGTRIAL stuck " + failure);
+		List<String> lines = new ArrayList<>(List.of("ends " + ends));
+		for (String failure : failures) lines.add("failure " + failure);
+		for (String failure : stuck) lines.add("stuck " + failure);
+		if (java.nio.file.Files.isDirectory(java.nio.file.Path.of("break-out/java"))) java.nio.file.Files.write(java.nio.file.Path.of("break-out/java/dig-" + System.nanoTime() + ".txt"), lines);
 		check(false, "TRIAL ends " + ends + " failures " + failures.size() + " stuck " + stuck.size());
 	}
 
