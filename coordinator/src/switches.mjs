@@ -182,6 +182,11 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'stock.foodFloor', env: 'MINEAGEN_FOOD_FLOOR', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Surface stock once: 8 fresh games of 25 Nov left the Nether for food in 3 of 5 saves and entered it with no food 14 of 20 times; the route now holds a food-points and wood minimum before the descent and the portal; off is the A/B off arm.',
 		readers: ['coordinator/src/skill-fits.mjs foodFloorOn (per call)', 'coordinator/src/obtain-runner.mjs gatherNeed (per call)'] }),
+	// coordinator/src/meal-rule.mjs anyMeatOn(environment): per call.
+	entry({ name: 'food.anyMeat', env: 'MINEAGEN_FOOD_ANYMEAT', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'An order for one land meat takes any grown cow, pig, sheep or chicken on its way and ends with a trip\'s food (128 points) once no animal is at hand. In 30 recorded games of 20-23 Dec 53 of 220 such orders finished, at 17 min a game, walking past other animals while the order wanted one kind.',
+		readers: ['coordinator/src/meal-rule.mjs anyMeatOn (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Default on once at least 40 recorded food moments nobody picked, played from the same place each way, bring a trip\'s food more often and no more deaths than off; else drop it.' } }),
 	// coordinator/src/system1/habits.mjs #portalStockGate: per call.
 	entry({ name: 'stock.portalGate', env: 'MINEAGEN_PORTAL_STOCK_GATE', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'A walk into a lit Overworld portal while the route still asks for the surface food or wood minimum runs that obtain instead (twice per life at most); a refusal the model could repeat was walked past 16 of 17 times (#268); off leaves the minimum as route advice.',

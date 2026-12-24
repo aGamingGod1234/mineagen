@@ -251,7 +251,7 @@ export function findProfile(target, dimension = 'minecraft:overworld') {
 		return { kind, label: name, ids: new Set([name]), depth: null, surface: true, sections: ['structures', 'poi'] };
 	}
 	const main = id(value);
-	if (kind === 'mob') return { kind, label: bare(main), ids: new Set([main]), depth: null, surface: true, sections: ['structures'] };
+	if (kind === 'mob') return { kind, label: bare(main), ids: new Set([main, ...(Array.isArray(target.also) ? target.also.map((other) => id(other)) : [])]), depth: null, surface: true, sections: ['structures'] };
 	if (kind === 'biome') return { kind, label: bare(main), ids: new Set([main]), depth: null, surface: true, sections: ['biomes'] };
 	const ids = new Set([main]);
 	const name = bare(main);

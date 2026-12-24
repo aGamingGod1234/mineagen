@@ -167,6 +167,7 @@ const READS = [
 	['end.highDescent', 'coordinator/src/dragon-fight-facts.mjs', "getSwitch('end.highDescent', environment)"],
 	['stock.foodFloor', 'coordinator/src/skill-fits.mjs', "getSwitch('stock.foodFloor', environment)"],
 	['stock.foodFloor', 'coordinator/src/obtain-runner.mjs', "getSwitch('stock.foodFloor').value"],
+	['food.anyMeat', 'coordinator/src/meal-rule.mjs', "getSwitch('food.anyMeat', environment)"],
 	['stock.portalGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.portalGate', this.#environment).value"],
 	['stock.descentGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentGate', this.#environment).value"],
 	['stock.descentDayOnly', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentDayOnly').value"],

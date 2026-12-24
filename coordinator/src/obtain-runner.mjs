@@ -11,6 +11,7 @@ import { lootChest } from './loot-step.mjs';
 import { kitLeft } from './skill-fits.mjs';
 import { getSwitch } from './switches.mjs';
 import { cellKey, directBlockEvidence } from './fact-provenance.mjs';
+import { mealOf } from './meal-rule.mjs';
 
 export const OBTAIN_DEFAULT_TIMEOUT_MS = 900_000;
 export const OBTAIN_MAX_TIMEOUT_MS = 1_800_000;
@@ -690,6 +691,9 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	let held = new Map(), counts = new Map(), have = 0, startHave = null, rounds = 0, origin = null, noSurface = null, coalShort = false;
 	const label = target.label;
 	const food = target.ids.length > 0 && target.ids.every((member) => FOODS.has(bare(member)));
+	// food.anyMeat: any meat serves an order for one, so all of it counts as held.
+	const meal = mealOf(target.ids, count);
+	if (meal !== null) target.ids = meal.ids;
 	// A non-food obtain recovers at low health itself; while it recovers (active) the coordinator folds the low-health wakes.
 	if (!food) rawBody.recovering?.('armed');
 	// The food hunt's flee line, set once from the health at the first hunt: later rounds never lower it.
@@ -747,7 +751,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			state = 'FAILED'; reasonCode = 'OBSERVATION_UNAVAILABLE';
 			why = 'Stopped station cleanup because a fresh safety observation was unavailable; decide, then call obtain again';
 		}
-		if (state === 'SUCCEEDED' && (o === null || have < count)) {
+		if (state === 'SUCCEEDED' && (o === null || (meal === null ? have < count : !meal.fed(held)))) {
 			state = 'FAILED'; reasonCode = 'OBTAIN_LOST';
 			why = `${why}, but the inventory now holds ${o === null ? 'an unknown number' : have} (a sample after cleanup)`;
 		}
@@ -1215,12 +1219,13 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			if (roomy(await body.observe()) === false) await makeRoom(new Set([...materialsKeep, ...need.accept.map(bare), ...OBTAIN_STATIONS]), roomy);
 			if (body.interrupted() || body.stopped()) return 'stopped';
 		}
-		const total = heldOf(need.accept.join('|'), counts, index) + (logs ? Math.max(need.count, LOGS_PER_TRIP) : need.count);
+		let total = heldOf(need.accept.join('|'), counts, index) + (logs ? Math.max(need.count, LOGS_PER_TRIP) : need.count);
 		const searched = () => budget.lastSearch ? `${budget.lastSearch.reasonCode ?? budget.lastSearch.state}: ${String(budget.lastSearch.message ?? '').slice(0, 200)}` : 'not in view and no search here';
 		if (need.kind === 'kill') {
 			budget.lastSearch = null;
-			const mob = await find(need, body, { budget, timeoutMs: left() });
+			const mob = await (meal === null ? find(need, body, { budget, timeoutMs: left() }) : meal.locate(find, need, body, { budget, timeoutMs: left() }));
 			if (!mob) return `no ${need.mobs.join('/')} found (${searched()})`;
+			if (meal !== null) ({ need, total } = meal.hunt(need, mob, counts, await body.observe()));
 			// fight_until chases a target only 32 blocks: walk up to the herd first, then fight where the body stands.
 			const o = await body.observe();
 			const at = bodyAt(o);
@@ -2025,13 +2030,14 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		// This sample can satisfy the inventory goal and report danger at the same time.
 		const unsafe = bodyDanger(o);
 		if (unsafe !== null) { danger ??= unsafe; continue; }
+		if (meal?.done(counts, o)) return end('SUCCEEDED', 'OBTAINED', `Enough meat for ${count} ${label}: ${meal.text(counts)}`);
 		// On a kit-iron trip the target alone does not end it: the kit's iron still short is mined from ore at hand first.
 		const kitShort = kitTrip ? kitIronShort(o) : 0;
 		// "At the ore": only while iron ore is in view or known within reach, never a fresh search after the target is held.
 		const topUp = have >= count && kitShort > 0 && (failures.get('need:raw_iron') ?? 0) < 5 && left() > 60_000
 			&& inView({ kind: 'mine', blocks: ['iron_ore', 'deepslate_iron_ore'], mobs: [] }, o, { ...budget, topUp: true }) !== null;
 		budget.topUp = topUp;
-		if (have >= count && !topUp) return end('SUCCEEDED', 'OBTAINED', `Obtained ${label}${kitTrip && kitShort > 0 ? `; the kit is still ${kitShort} iron short` : ''}`);
+		if (meal === null && have >= count && !topUp) return end('SUCCEEDED', 'OBTAINED', `Obtained ${label}${kitTrip && kitShort > 0 ? `; the kit is still ${kitShort} iron short` : ''}`);
 		if (now() - startedAt >= timeoutMs) return end('TIMED_OUT', 'OBTAIN_TIMEOUT', `timeoutMs ${timeoutMs} ran out`);
 		if (capacityStop !== null) return end('FAILED', 'OBTAIN_STUCK', capacityStop);
 		if (nightStop !== null) return end('INTERRUPTED', 'NIGHT', `Waiting for morning: ${nightStop}; call obtain again at dawn or from under cover`);
@@ -2049,7 +2055,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (loads.length > 0) { await collectLoads(); continue; }
 		// A filled bucket: an empty one first (the plan below makes it), then a source to fill it at.
 		const goal = topUp ? { ids: ['raw_iron'], count: (counts.get('raw_iron') ?? 0) + kitShort }
-			: fluid === null ? { ids: target.ids, count } : (held.get('bucket') ?? 0) > 0 ? null : { ids: ['bucket'], count: 1 };
+			: meal !== null ? meal.goal(counts, o) : fluid === null ? { ids: target.ids, count } : (held.get('bucket') ?? 0) > 0 ? null : { ids: ['bucket'], count: 1 };
 		if (goal === null) {
 			if (placed.length > 0) await cleanup();
 			const why = await fillAt();
@@ -2188,7 +2194,8 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			failures.set(`why:${need.accept[0]}`, why);
 			step(why);
 			// A mob the model owned stopped the mine: the ore is still a pick (seen above), and this round is no try at it.
-			if (!ownedMine) fail(needKey(need));
+			if (meal !== null && need.kind === 'kill') { if (!meal.brought(heldCounts(await body.observe())) && meal.over) for (const meat of meal.meats) failures.set(`need:${meat}`, 3); }
+			else if (!ownedMine) fail(needKey(need));
 			if (!triesLeft(need)) for (const source of [...(need.blocks ?? []), ...(need.mobs ?? [])]) spent.add(source);
 		}
 	}
