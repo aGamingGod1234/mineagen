@@ -49,7 +49,8 @@ export function resolveDynamicCliRuntime(environment = process.env) {
 		decisionLogDirectory: traceDirectory || '.',
 		decisionLogEnabled: environment.ARENA_DECISION_LOG !== '0',
 		decisionLogRetention: decisionLogRetention(environment),
-		diagnosticTracePath: environment.ARENA_HEADLESS_PRIVATE_TRACE_PATH ?? `${traceDirectory}${separator}coordinator-private.jsonl`,
+		// The same rows as tracePath, plus program source: test games ask for it, a player's disk is not filled with a second copy.
+		diagnosticTracePath: environment.ARENA_HEADLESS_PRIVATE_TRACE_PATH ?? null,
 		protocolAuditPath: environment.ARENA_PROTOCOL_AUDIT_PATH ?? null,
 		providerTurnsPath: environment.ARENA_PROVIDER_TURNS_PATH ?? null,
 		runtimeGeneration: /^[0-9a-f]{64}$/.test(environment.ARENA_AGENT_COORDINATOR_RUNTIME_GENERATION ?? '')

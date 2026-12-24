@@ -154,6 +154,7 @@ public final class AgentServerRuntime {
 			PovSessionRuntime.onPlayerJoin(handler.getPlayer());
 			dev.agaminggod.mineagen.server.audit.InterventionAuditHook.playerJoined(server, handler.getPlayer());
 			WorldPlayerNames.get(server).remember(handler.getPlayer().getGameProfile().name(), handler.getPlayer().getUUID());
+			AgentPlayerNameReservations.joined(server, handler.getPlayer().getUUID());
 			if (!(handler.getPlayer() instanceof carpet.patches.EntityPlayerMPFake)) {
 				applyMicrophoneChoice(server, handler.getPlayer());
 			}
@@ -194,6 +195,12 @@ public final class AgentServerRuntime {
 		LOGGER.info("[mineagen] {}", Switches.describe());
 		ServerObservationCollector.clearTagCache();
 		AgentManager manager = AgentManager.get(server);
+		// Files this world's play asks for later are read here, while nobody plays.
+		AgentPlayerNameReservations.readPlayers(server);
+		dev.agaminggod.mineagen.server.perception.RouteMemory.readBots(server, manager.records().stream().flatMap(record -> java.util.stream.Stream.concat(
+				record.entityUuid().stream(),
+				java.util.stream.Stream.of(dev.agaminggod.mineagen.agent.AgentIdentity.offlinePlayerUuid(
+						dev.agaminggod.mineagen.agent.AgentIdentity.playerName(record.agentId(), record.profile()))))).toList());
 		CoordinatorProcessSupervisor supervisor = COORDINATORS.get(server);
 		if (supervisor == null) {
 			CoordinatorProcessSupervisor candidate = new CoordinatorProcessSupervisor();
