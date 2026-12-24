@@ -35,7 +35,7 @@ const RESOURCES = [
 		sighting: (row, kind) => kind === 'vein' && /iron_ore$/.test(row.what) || kind === 'cave' || kind === 'village'
 			|| kind === 'structure' && /^(shipwreck|ruined portal|mineshaft|desert temple|minecraft:)/.test(row.what),
 		blocks: /(^|:)(deepslate_)?iron_ore$|(^|:)raw_iron_block$/,
-		ways: 'exposed ore (hills/cliffs, dry caves; stone+ pick, smelt raw iron); stone tunnel or staircase near y16 or above y140 in mountains (many blocks per vein: ~80 breaks, ~3 min; 25 empty breaks are normal); iron golem 3-5 ingots, village/shipwreck/mineshaft loot, ruined portal nuggets' },
+		ways: 'exposed ore (hills/cliffs, dry caves; stone+ pick, smelt raw iron); stone tunnel or staircase near y16 or above y140 in mountains (many blocks per vein: ~135 breaks, ~3 min; 25 empty breaks are normal); iron golem 3-5 ingots, village/shipwreck/mineshaft loot, ruined portal nuggets' },
 	{ name: 'flint', ids: /^(flint|flint_and_steel)$/,
 		sighting: () => false,
 		blocks: /(^|:)gravel$/,

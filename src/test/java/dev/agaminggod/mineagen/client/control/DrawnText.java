@@ -52,7 +52,8 @@ final class DrawnText extends Graphics2D {
 	}
 
 	DrawnText(int width, int height) {
-		this(new BufferedImage(width, height, BufferedImage.TYPE_INT_RGB).createGraphics(), new Notes(width, height));
+		// Nobody looks at the colours of the paper itself, and one dot of it takes far less time to draw on.
+		this(new BufferedImage(1, 1, BufferedImage.TYPE_INT_RGB).createGraphics(), new Notes(width, height));
 	}
 
 	private DrawnText(Graphics2D paper, Notes notes) {
