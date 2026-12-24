@@ -38,6 +38,7 @@ public final class AgentActivityPresentation {
 			case DROP_ITEM -> "Dropping an item";
 			case FLEE_FROM -> "Moving to safety";
 			case FOLLOW_ENTITY -> "Following a target";
+			case GIVE_ITEM -> "Handing over items";
 			case TRANSFER_CONTAINER -> "Moving items";
 			case CRAFT_INVENTORY, CRAFT_TABLE -> "Crafting an item";
 			case FURNACE_TRANSACTION -> "Using a furnace";

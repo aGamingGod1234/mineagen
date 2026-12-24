@@ -2413,7 +2413,7 @@ test('protocol v2 preserves nullable desired block state and defers block-id mat
 });
 
 test('protocol v2 rejects retired high-level controller action types', () => {
-	for (const actionType of ['build_sequence', 'follow_entity', 'complete_goal']) {
+	for (const actionType of ['build_sequence', 'complete_goal']) {
 		assert.throws(
 			() => validateProtocolV2Payload('action_command', {
 				traceId: TRACE_ID,

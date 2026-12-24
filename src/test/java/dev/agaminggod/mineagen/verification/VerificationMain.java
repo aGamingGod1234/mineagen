@@ -566,6 +566,7 @@ public final class VerificationMain {
 				"fight_until",
 				"flee_from",
 				"follow_entity",
+				"give_item",
 				"transfer_container",
 				"craft_inventory",
 				"craft_table",
@@ -705,6 +706,8 @@ public final class VerificationMain {
 		);
 		assertDecodedType("flee_from", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"distance\":16,\"timeoutMs\":10000", ActionType.FLEE_FROM);
 		assertDecodedType("follow_entity", "\"targetSelector\":\"player:ExamplePlayer\",\"distance\":3,\"timeoutMs\":30000", ActionType.FOLLOW_ENTITY);
+		assertDecodedType("give_item", "\"targetSelector\":\"ExamplePlayer\",\"itemId\":\"minecraft:bread\",\"count\":3,\"timeoutMs\":30000", ActionType.GIVE_ITEM);
+		assertDecodedType("give_item", "\"targetSelector\":\"ExamplePlayer\",\"itemId\":\"minecraft:bread\",\"timeoutMs\":30000", ActionType.GIVE_ITEM);
 		assertDecodedType("interact_block", "\"x\":1,\"y\":64,\"z\":-2,\"face\":\"north\",\"hand\":\"main\",\"expectedItemId\":\"minecraft:air\"", ActionType.INTERACT_BLOCK);
 		assertDecodedType("interact_entity", "\"targetId\":\"00000000-0000-0000-0000-000000000001\",\"hand\":\"off\",\"expectedItemId\":\"minecraft:lead\"", ActionType.INTERACT_ENTITY);
 		assertDecodedType("dismount", "", ActionType.DISMOUNT);

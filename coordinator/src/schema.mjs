@@ -232,6 +232,17 @@ export function validateAction(value) {
 			requireFiniteRange(action.distance, 'action.distance', 1, 64);
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
+		case 'follow_entity':
+			requireText(action.targetSelector, 'action.targetSelector', MAX_IDENTIFIER_LENGTH);
+			requireFiniteRange(action.distance, 'action.distance', 1, 64);
+			requireDuration(action.timeoutMs, 'action.timeoutMs');
+			break;
+		case 'give_item':
+			requireText(action.targetSelector, 'action.targetSelector', MAX_IDENTIFIER_LENGTH);
+			requireText(action.itemId, 'action.itemId', MAX_IDENTIFIER_LENGTH);
+			if (action.count !== undefined) requireIntRange(action.count, 'action.count', 1, 2304);
+			requireDuration(action.timeoutMs, 'action.timeoutMs');
+			break;
 		case 'transfer_container':
 			requireCoordinates(action, true, 'action');
 			requireOneOf(action.sourceKind, 'action.sourceKind', ['player', 'container']);
