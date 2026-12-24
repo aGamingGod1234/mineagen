@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { STAIRS_IN, addLine, eyeLine, eyeSpots, knownSpot, nextThrowAt, spotsLine, throwTells } from '../src/eye-lines.mjs';
 import { eyePickupLine } from '../src/eye-pickup.mjs';
+import { checkedSearchBody } from './helpers/checked-body.mjs';
 import { eyeWorld, searchOn } from './helpers/eye-world.mjs';
 
 const tenth = v => Math.round(v * 10) / 10;
@@ -101,7 +102,7 @@ test('find.eyeSpot on: a place the AI walked past, outside the first circle, is 
 	assert.equal(world.throwsAt.length, 2);
 }));
 test('find.eyeSpot on: back to life elsewhere in the middle of the dig, it walks to the staircase again and strikes nothing out', async () => withSwitch('on', async () => {
-	const world = eyeWorld({ corner: CORNERS[0], floor: 0 }), act = world.body.act;
+	const world = eyeWorld({ corner: CORNERS[0], floor: 0 }), act = checkedSearchBody(world.body).act;
 	world.body.act = async (type, ...rest) => { const result = await act(type, ...rest); if (type === 'dig_to' && world.o.player.y < 50) world.o.player.health = 6; return result; };
 	await searchOn(world, 1);
 	assert.equal(world.body.eyeSearchState.phase, 'dig');
