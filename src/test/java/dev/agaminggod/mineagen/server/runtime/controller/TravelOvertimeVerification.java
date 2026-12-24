@@ -13,6 +13,7 @@ public final class TravelOvertimeVerification {
 		check(!goesOn(30_000L, 60.0D, 0.6D), "42 blocks to go at that pace are not");
 		check(!goesOn(30_000L, 4.0D, 0.0D), "a trip standing 4 blocks off stops at its limit");
 		check(!goesOn(30_000L, 4.0D, -0.5D), "and so does one going away");
+		check(goesOn(30_000L, 8.0D, 0.07D) && !goesOn(30_000L, 12.0D, 0.07D), "the last 6 blocks of a tunnel may be slow, farther off not");
 		check(goesOn(10_000L, 20.0D, 1.0D), "a 10 s limit gets 20 s more");
 		check(!goesOn(300_000L, 350.0D, 1.0D), "a long limit gets no more than 40 s");
 		TravelOvertime trip = new TravelOvertime(0L, 10_000L);
