@@ -14,7 +14,7 @@ You need Java 25, Node.js 22 or newer, and the Codex CLI or Claude Code on the c
 
 **Friends don't need the mod.** They join with a plain Minecraft of the same version, see the agents as ordinary players with default skins, read what they say and answer them in chat. The control center, an agent's own view and its skin need Mineagen on the player's side. Giving tasks and summoning are for operators, with or without the mod.
 
-A player who does use Mineagen needs the same version as the server. A newer Mineagen can't join a server that still has 0.3.0-test.7 or older, so update the server first.
+A player who does use Mineagen needs the same version as the server. A newer Mineagen can't join a server that still has 0.3.0-test.6 or older, so update the server first.
 
 ## Settings
 
