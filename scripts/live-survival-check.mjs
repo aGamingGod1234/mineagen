@@ -27,10 +27,6 @@ const goal = 'Collect the log and iron safely';
 const name = 'Probe';
 
 class SurvivalPlanner extends ScriptedPlanner {
-	catalog() {
-		return { refreshedAtEpochMs: Date.now(), models: [{ provider: 'codex', model, id: model, displayName: 'Survival check',
-			reasoningEfforts: ['low'], serviceTiers: ['default'] }] };
-	}
 	async requestGoalSpec({ request }) {
 		return { requestId: request.requestId, summary: goal, predicate: { type: 'operator_confirmed' } };
 	}
