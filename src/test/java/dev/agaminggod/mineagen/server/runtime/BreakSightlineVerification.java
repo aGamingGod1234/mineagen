@@ -182,7 +182,7 @@ public final class BreakSightlineVerification {
 		check(wall != null && !wall.getBlockPos().equals(buried), "the block first on the line to a hidden target is reported");
 		assertions++;
 
-		// A portal or a teleport mid-dig: the line back to the old block must not read (and so load) the ground between.
+		// A jump within the world mid-dig: the line back to the old block must not read (and so load) the ground between.
 		BlockPos leftBehind = new BlockPos(4_000, 70, 2_000);
 		Vec3 arrivedEye = new Vec3(0.5D, 101.62D, 0.5D);
 		boolean[] inWay = {false};
@@ -199,6 +199,27 @@ public final class BreakSightlineVerification {
 				"only a block no walk could leave behind mid-swing counts as left behind"); assertions++;
 		check(BreakSightline.blocker(between, context, arrivedEye, leftBehind) == null
 				&& BreakSightline.plantToClear(between, context, arrivedEye, leftBehind, reach) == null, "nothing near the eye stands in its way"); assertions++;
+		for (net.minecraft.core.Direction side : net.minecraft.core.Direction.values()) {
+			check(BreakSightline.visiblePoint(between, context, arrivedEye, leftBehind, reach, arrivedEye, side) == null,
+					"no face of a block left behind can be aimed at"); assertions++;
+		}
+		check(BreakSightline.visiblePoint(between, context, arrivedEye, leftBehind, reach) == null,
+				"a block left behind can not be aimed at"); assertions++;
+		check(!BreakSightline.carriedAway(new Vec3(16.4D, 0.5D, 0.5D), BlockPos.ZERO)
+				&& BreakSightline.carriedAway(new Vec3(16.6D, 0.5D, 0.5D), BlockPos.ZERO), "a block counts as left behind from 16 blocks"); assertions++;
+		// The early no has to be the answer the whole look would give, up to and just past reach on every side.
+		int withinReach = 0;
+		Fixture single = new Fixture(position -> true);
+		single.put(BlockPos.ZERO, Blocks.STONE.defaultBlockState());
+		for (double away = reach - 0.5D; away <= reach + 3.0D; away += 0.0625D) {
+			for (net.minecraft.core.Direction side : net.minecraft.core.Direction.values()) {
+				Vec3 from = new Vec3(0.5D + side.getStepX() * (away + 0.5D), 0.5D + side.getStepY() * (away + 0.5D), 0.5D + side.getStepZ() * (away + 0.5D));
+				boolean visible = BreakSightline.visiblePoint(single, context, from, BlockPos.ZERO, reach) != null;
+				check(visible == away <= reach, "a block in the open is aimed at exactly up to reach, " + away + " " + side); assertions++;
+				if (visible) withinReach++;
+			}
+		}
+		check(withinReach == 54, "both sides of reach were tried: " + withinReach); assertions++;
 		inWay[0] = true;
 		check(BreakSightline.plantToClear(between, context, arrivedEye, leftBehind, reach) != null, "a plant within reach on that line is still found"); assertions++;
 

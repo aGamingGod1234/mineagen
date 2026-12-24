@@ -40,6 +40,8 @@ final class BreakSightline {
 
 	static Vec3 visiblePoint(BlockGetter level, CollisionContext context, Vec3 eye, BlockPos target, double reach,
 			Vec3 missed, Direction requiredFace) {
+		// No point of a block this far off is within reach: say so before a line there loads the ground between.
+		if (beyondReach(eye, target, reach)) return null;
 		Vec3 center = Vec3.atCenterOf(target);
 		if (requiredFace == null && usablePoint(level, context, eye, center, target, reach, missed, requiredFace)) return center;
 		VoxelShape shape = level.getBlockState(target).getShape(level, target, context);
@@ -124,7 +126,12 @@ final class BreakSightline {
 		return level.getFluidState(target).isSource() ? ClipContext.Fluid.SOURCE_ONLY : ClipContext.Fluid.ANY;
 	}
 
-	/** Whether the target is so far off that only a portal or a teleport can lie between: its ground may not be loaded. */
+	/** Whether no outline of this block can be within reach; an outline may stand out of its cell, by less than a block. */
+	private static boolean beyondReach(Vec3 eye, BlockPos target, double reach) {
+		return new AABB(target).inflate(1.0D).distanceToSqr(eye) > reach * reach;
+	}
+
+	/** Whether the target is so far off that only a jump within this world can lie between: its ground may not be loaded. */
 	static boolean carriedAway(Vec3 eye, BlockPos target) {
 		return eye.distanceToSqr(Vec3.atCenterOf(target)) > LONGEST_LINE * LONGEST_LINE;
 	}
