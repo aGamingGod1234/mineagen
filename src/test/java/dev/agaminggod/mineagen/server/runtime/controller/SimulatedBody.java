@@ -3,8 +3,11 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Holder;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
+import net.minecraft.world.damagesource.DamageSource;
+import net.minecraft.world.damagesource.DamageType;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
@@ -17,6 +20,7 @@ import net.minecraft.world.phys.Vec3;
  */
 class SimulatedBody {
 	private static final double WIDTH = 0.6D, HEIGHT = 1.8D;
+	private static final DamageSource FALL = new DamageSource(Holder.direct(new DamageType("fall", 0.1F)));
 	final EndermanHuntTickVerification.Fixture fixture;
 	final ServerPlayer player;
 	Vec3 at, speed = Vec3.ZERO;
@@ -37,6 +41,7 @@ class SimulatedBody {
 		fixture.level.terrain = null;
 		fixture.body.health(20.0F);
 		fixture.body.lava(false);
+		fixture.body.lastDamage(null);
 		player.setXRot(0.0F);
 		player.hurtTime = 0;
 		BrinkGuard.inputChanged(player);
@@ -118,6 +123,7 @@ class SimulatedBody {
 			float damage = Mth.ceil(fell - 3.0D - 1.0E-6D);
 			if (damage > 0.0F) {
 				hurt += damage;
+				fixture.body.lastDamage(FALL);
 				fixture.body.health(player.getHealth() - damage);
 			}
 			fell = 0.0D;

@@ -423,6 +423,7 @@ public final class EndermanHuntTickVerification {
 		void lava(boolean lava);
 		void airborne(boolean airborne);
 		void crouched(boolean crouched);
+		void lastDamage(net.minecraft.world.damagesource.DamageSource source);
 		void onHit(java.util.function.Consumer<Entity> onHit);
 		int armSwings();
 	}
@@ -450,6 +451,7 @@ public final class EndermanHuntTickVerification {
 		private boolean lava;
 		private boolean airborne;
 		private boolean crouched;
+		private net.minecraft.world.damagesource.DamageSource lastDamage;
 		private java.util.function.Consumer<Entity> onHit;
 		private int armSwings;
 
@@ -462,6 +464,8 @@ public final class EndermanHuntTickVerification {
 		@Override public void lava(boolean lava) { this.lava = lava; }
 		@Override public void airborne(boolean airborne) { this.airborne = airborne; }
 		@Override public void crouched(boolean crouched) { this.crouched = crouched; }
+		@Override public void lastDamage(net.minecraft.world.damagesource.DamageSource source) { this.lastDamage = source; }
+		@Override public net.minecraft.world.damagesource.DamageSource getLastDamageSource() { return lastDamage; }
 		@Override public void onHit(java.util.function.Consumer<Entity> onHit) { this.onHit = onHit; }
 		@Override public int armSwings() { return armSwings; }
 		@Override public EntityPlayerActionPack getActionPack() { return pack; }
@@ -480,6 +484,7 @@ public final class EndermanHuntTickVerification {
 		@Override public boolean isInLava() { return lava; }
 		@Override public boolean onClimbable() { return false; }
 		@Override public float getHealth() { return health; }
+		@Override public float getAbsorptionAmount() { return 0.0F; }
 		@Override public int getAirSupply() { return 300; }
 		@Override public float getAttackStrengthScale(float partialTick) { return 1.0F; }
 		@Override public double entityInteractionRange() { return 3.0D; }
