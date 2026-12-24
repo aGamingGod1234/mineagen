@@ -248,6 +248,40 @@ public final class AgentControlScreen extends Screen {
 		return true;
 	}
 
+	/** The strip with the arrow at the foot of a drawer that goes on below. */
+	private static final int MORE_BELOW = 11;
+
+	/** Tab inside a drawer taller than its frame scrolls the next row into view; false lets Tab go on as usual. */
+	private boolean tabThroughDrawer(int direction) {
+		int next = drawerWidgets.indexOf(getFocused());
+		if (next < 0 || board == null || board.railScrollMaximum() == 0) return false;
+		do next += direction; while (next >= 0 && next < drawerWidgets.size() && !drawerWidgets.get(next).active);
+		if (next < 0 || next >= drawerWidgets.size()) return false;
+		focusInDrawer(next);
+		return true;
+	}
+
+	/** Tab into the drawer from outside: its first button, or its last one going backwards, scrolled into view. */
+	private void enterDrawer(boolean backwards) {
+		for (int step = 0; step < drawerWidgets.size(); step++) {
+			int index = backwards ? drawerWidgets.size() - 1 - step : step;
+			if (!drawerWidgets.get(index).active) continue;
+			focusInDrawer(index);
+			return;
+		}
+	}
+
+	private void focusInDrawer(int next) {
+		AbstractWidget widget = drawerWidgets.get(next);
+		int target = scrollToReveal(railScroll, widget.getY() + railScroll, widget.getBottom() + railScroll,
+				board.railView().top(), board.railView().bottom() - MORE_BELOW, board.railScrollMaximum());
+		if (target != railScroll) {
+			railScroll = target;
+			rebuildWidgets();
+		}
+		if (next < drawerWidgets.size()) setInitialFocus(drawerWidgets.get(next));
+	}
+
 	/** Smallest scroll change that brings {@code top..bottom} (unscrolled y) fully into view. */
 	static int scrollToReveal(int scroll, int top, int bottom, int viewTop, int viewBottom, int maximum) {
 		int next = scroll;
@@ -331,7 +365,13 @@ public final class AgentControlScreen extends Screen {
 		if (shownInset() != builtBannerInset) widgetRefreshPending = true;
 		pollBoard();
 		updateTaskButtons();
-		if (widgetRefreshPending && minecraft != null && !textEditorFocused()) rebuildWidgets();
+		// A message that needs its own row must not wait until the player stops typing.
+		boolean messageWaits = page == Page.OVERVIEW && shownInset() != builtBannerInset;
+		if (widgetRefreshPending && minecraft != null && (messageWaits || !textEditorFocused())) {
+			ConsoleEditBox typing = page == Page.OVERVIEW && textEditorFocused() ? taskInput : null;
+			rebuildWidgets();
+			if (typing != null && taskInput != null) taskInput.continueFrom(typing);
+		}
 		if (page == Page.MANAGE && (shownPlanWindowEnabled != dev.agaminggod.mineagen.client.control.LiveAgentWindows.planEnabled()
 				|| shownTerminalEnabled != dev.agaminggod.mineagen.client.control.LiveAgentWindows.terminalEnabled())) rebuildWidgets();
 	}
@@ -467,7 +507,6 @@ public final class AgentControlScreen extends Screen {
 		if (page == Page.OVERVIEW && computeOpen && board != null && !inside(board.layout().drawer(), event.x(), event.y())
 				&& (computePill == null || !computePill.isMouseOver(event.x(), event.y()))) {
 			computeOpen = false;
-			consentPending = false;
 			rebuildWidgets();
 			return true;
 		}
@@ -501,12 +540,39 @@ public final class AgentControlScreen extends Screen {
 		if (event.key() == InputConstants.KEY_TAB && page == Page.CREATE && createScrollMaximum > 0) {
 			return tabThroughScrolledForm(event.hasShiftDown() ? -1 : 1);
 		}
+		if (event.key() == InputConstants.KEY_TAB && page == Page.OVERVIEW && computeOpen && tabThroughDrawer(event.hasShiftDown() ? -1 : 1)) return true;
+		if (heldKey.ignores(event.key())) return true;
+		boolean menu = menuOpen, drawer = computeOpen, question = consentPending, inDrawer = drawerWidgets.contains(getFocused());
+		boolean handled;
 		inputRebuild.enter();
 		try {
-			return dispatchKey(event);
+			handled = dispatchKey(event);
 		} finally {
+			if (menu != menuOpen || drawer != computeOpen || question != consentPending) heldKey.changedPanel(event.key());
 			if (inputRebuild.exit()) rebuildWidgets();
 		}
+		if (event.key() == InputConstants.KEY_TAB && page == Page.OVERVIEW && computeOpen && !inDrawer && drawerWidgets.contains(getFocused())) {
+			enterDrawer(event.hasShiftDown());
+		}
+		return handled;
+	}
+
+	/** A key held down that opened, closed or changed a panel must not press the button it lands on, such as "Switch to boat". */
+	static final class HeldKey {
+		private static final int NONE = Integer.MIN_VALUE;
+		private int key = NONE;
+
+		boolean ignores(int pressed) { return pressed == key; }
+
+		void changedPanel(int pressed) { key = pressed; }
+
+		void released(int released) { if (released == key) key = NONE; }
+	}
+
+	@Override
+	public boolean keyReleased(KeyEvent event) {
+		heldKey.released(event.key());
+		return super.keyReleased(event);
 	}
 
 	private boolean dispatchKey(KeyEvent event) {
@@ -522,7 +588,6 @@ public final class AgentControlScreen extends Screen {
 			}
 			if (page == Page.OVERVIEW && computeOpen) {
 				computeOpen = false;
-				consentPending = false;
 				rebuildWidgets();
 				return true;
 			}
@@ -609,6 +674,8 @@ public final class AgentControlScreen extends Screen {
 	private boolean consentPending;
 	private AgentBody body;
 	private BoardLiveView liveView;
+	private final BoardRoad road = new BoardRoad();
+	private BoardNews news = BoardNews.NONE;
 	/** The compute drawer scrolls on its own when its rows are taller than it. */
 	private int railScroll;
 	/** Open from the header pill; Escape or a click outside closes it. */
@@ -619,6 +686,7 @@ public final class AgentControlScreen extends Screen {
 	private final List<AbstractWidget> drawerWidgets = new ArrayList<>();
 	/** Behind the "..." button: details and the actions a player needs less often. */
 	private boolean menuOpen;
+	private final HeldKey heldKey = new HeldKey();
 	private ConsoleButton menuButton;
 	private final List<AbstractWidget> menuWidgets = new ArrayList<>();
 	/** The menu or drawer was opened by keyboard: the next rebuild moves focus into it. */
@@ -667,7 +735,9 @@ public final class AgentControlScreen extends Screen {
 			computeOpenPending = true;
 			widgetRefreshPending = true;
 		}
-		body = AgentBody.read(minecraft, selectedAgent());
+		AgentControlAgent shown = selectedAgent();
+		body = AgentBody.read(minecraft, shown);
+		if (shown != null) road.read(minecraft, shown);
 	}
 
 	/** True for an error the machine did not have before; the drawer opens once to show it. */
@@ -689,6 +759,8 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	private void initBoard() {
+		// A question the player closed is not agreed to: it must be asked again.
+		if (!computeOpen) consentPending = false;
 		if (!boatRead) readBoat();
 		drawerWidgets.clear();
 		menuWidgets.clear();
@@ -734,8 +806,10 @@ public final class AgentControlScreen extends Screen {
 		if (agent == null) menuOpen = false;
 		if (agent != null) {
 			buttonsLeft = addMainButtons(agent, layout.who());
-			menuLines = menuLines(agent);
-			menu = menuBounds(layout, menuLines, buttonsLeft);
+			menuLines = new ArrayList<>(menuLines(agent));
+			while (menuOpen && menuLines.size() < menuRows) menuLines.add("");
+			menuRows = menuOpen ? menuLines.size() : 0;
+			menu = menuBounds(layout, menuLines);
 			if (menuOpen) addMenu(menu, menuLines.size());
 		}
 		if (idle) addIdeas(layout.lower());
@@ -831,15 +905,14 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	private BoardLiveView.Frame frame(AgentControlAgent agent, int buttonsLeft) {
-		com.google.gson.JsonObject liveJson = dev.agaminggod.mineagen.client.control.LiveAgentWindows.liveView(agent);
-		AgentNowCard.Live now = AgentNowCard.Live.from(liveJson);
+		news = news.next(dev.agaminggod.mineagen.client.control.LiveAgentWindows.liveView(agent));
 		long stateMs = stateMs(agent);
-		var attention = AgentNowCard.rows(agent, stateMs, now).stream()
+		var attention = AgentNowCard.rows(agent, stateMs, news.now()).stream()
 				.filter(row -> row.kind() == AgentNowCard.Kind.WARNING || row.kind() == AgentNowCard.Kind.ERROR)
 				.findFirst();
-		return new BoardLiveView.Frame(agent, body, liveJson, BoardState.of(agent, liveJson, stateMs),
+		return new BoardLiveView.Frame(agent, body, news, BoardState.of(agent, news, stateMs),
 				attention.map(row -> row.label() + ": " + row.text()).orElse(""),
-				attention.map(row -> ConsoleTheme.stateColor(row.tone())).orElse(ConsoleTheme.WARNING), buttonsLeft);
+				attention.map(row -> ConsoleTheme.stateColor(row.tone())).orElse(ConsoleTheme.WARNING), buttonsLeft, road.stops(agent, news));
 	}
 
 	/** What the bot can do next, one at a time, and "..." for the rest; returns where they start. */
@@ -860,21 +933,57 @@ public final class AgentControlScreen extends Screen {
 		x -= 3 + w;
 		ConsoleButton main = consoleButton(Component.literal(label), x, y, w, MissionBoardLayout.ROW, false, () -> submitBoardOperation(operation));
 		main.active = canControl() && AgentControlActions.supports(agent, operation) && (!operation.equals("resume") || canUseAutomation());
+		String takeLabel = tr("screen.mineagen.board.take_over"), watchLabel = tr("screen.mineagen.board.watch");
+		int takeWidth = ConsoleButton.fittedWidth(font, takeLabel, false), watchWidth = ConsoleButton.fittedWidth(font, watchLabel, false);
+		viewsInMenu = !BoardLiveView.leavesHotbar(who, x - 6 - takeWidth - watchWidth);
+		if (!viewsInMenu) {
+			x -= 3 + takeWidth;
+			ConsoleButton take = viewButton(takeLabel, "takeover", x, y, takeWidth);
+			x -= 3 + watchWidth;
+			addRenderableWidget(viewButton(watchLabel, "spectate", x, y, watchWidth));
+			addRenderableWidget(take);
+		}
 		addRenderableWidget(main);
 		addRenderableWidget(menuButton);
 		return x;
 	}
 
+	/** Watch and Take over are in the "..." menu, because beside the others they would push the hotbar out. */
+	private boolean viewsInMenu;
+
+	private ConsoleButton viewButton(String label, String operation, int x, int y, int width) {
+		ConsoleButton button = consoleButton(Component.literal(label), x, y, width, MissionBoardLayout.ROW, false, () -> enterView(operation));
+		button.active = canControl();
+		return button;
+	}
+
+	/** The same command a player can type; the server answers in chat, so the screen makes way for the view. */
+	private void enterView(String operation) {
+		AgentControlAgent agent = selectedAgent();
+		if (agent == null || minecraft.getConnection() == null) return;
+		minecraft.getConnection().sendCommand(AgentControlCommandBuilder.agent(operation, agent.agentId()));
+		clearKeyDraft();
+		// Not onClose: the screen it was opened from would cover the view.
+		dev.agaminggod.mineagen.client.compat.McClientCompat.setScreen(minecraft, null);
+	}
+
 	private static final int MENU_LINE = 11;
 	private static final int MENU_PAD = 9;
+	private static final int MENU_TASK = 220;
 
 	private List<String> menuLines(AgentControlAgent agent) {
 		List<String> lines = new ArrayList<>();
 		lines.add(AgentControlPresentation.profileLabel(agent));
+		if (!agent.currentGoal().isBlank()) lines.addAll(menuTask(agent.currentGoal()));
 		if (body != null) {
 			String place = tr("screen.mineagen.board.coords", body.x(), body.y(), body.z());
 			String dimension = body.dimensionLabel();
 			lines.add(dimension.isEmpty() ? place : place + "  " + dimension);
+			BoardLiveView.Event doing = news.doing();
+			if (doing != null && !doing.spot().isEmpty()
+					&& AgentControlPresentation.stateCue(agent.state()) == AgentControlPresentation.StateCue.WORKING) {
+				lines.add(tr("screen.mineagen.board.going", doing.spot()));
+			}
 			String level = body.level() > 0 ? tr("screen.mineagen.board.level", body.level()) : "";
 			String armor = body.armor() > 0 ? tr("screen.mineagen.board.armor", body.armor()) : "";
 			if (!level.isEmpty() || !armor.isEmpty()) lines.add((level + "  " + armor).strip());
@@ -886,12 +995,28 @@ public final class AgentControlScreen extends Screen {
 		return List.copyOf(lines);
 	}
 
+	/** The most lines the open menu has had: it never shrinks, so its buttons stay under the mouse. */
+	private int menuRows;
+	private String menuTaskOf = "";
+	private List<String> menuTask = List.of();
+
+	/** The whole task as far as three lines go, or one on a very low screen; wrapped once. */
+	private List<String> menuTask(String goal) {
+		int most = height < 230 ? 1 : 3;
+		if (!(most + goal).equals(menuTaskOf)) {
+			menuTaskOf = most + goal;
+			String text = goal.length() > 400 ? goal.substring(0, 400) : goal;
+			menuTask = List.copyOf(capBannerLines(wrap(tr("screen.mineagen.board.task", text), MENU_TASK), most, MENU_TASK, value -> ConsoleText.width(font, value)));
+		}
+		return menuTask;
+	}
+
 	/** Under the "..." button, moved up as far as it must to stay inside the frame. */
-	private AgentControlLayout.Bounds menuBounds(MissionBoardLayout layout, List<String> lines, int buttonsLeft) {
+	private AgentControlLayout.Bounds menuBounds(MissionBoardLayout layout, List<String> lines) {
 		int widest = Math.max(120, 2 * ConsoleButton.fittedWidth(font, tr("screen.mineagen.board.all_agents"), false) + 3);
 		for (String line : lines) widest = Math.max(widest, ConsoleText.width(font, line));
 		int w = Math.min(layout.who().width(), widest + MENU_PAD * 2);
-		int h = MENU_PAD * 2 + lines.size() * MENU_LINE + 3 + MissionBoardLayout.ROW;
+		int h = MENU_PAD * 2 + lines.size() * MENU_LINE + 3 + MissionBoardLayout.ROW + (viewsInMenu ? MissionBoardLayout.ROW + 3 : 0);
 		int right = layout.who().right();
 		int top = Math.max(layout.shell().panelTop(), Math.min(layout.who().top() + 9 + MissionBoardLayout.ROW + 2, layout.frame().bottom() - 4 - h));
 		return new AgentControlLayout.Bounds(right - w, top, right, top + h);
@@ -900,12 +1025,19 @@ public final class AgentControlScreen extends Screen {
 	private void addMenu(AgentControlLayout.Bounds menu, int lines) {
 		int y = menu.top() + MENU_PAD + lines * MENU_LINE + 3;
 		int left = menu.left() + MENU_PAD, w = (menu.width() - MENU_PAD * 2 - 3) / 2;
+		List<ConsoleButton> buttons = new ArrayList<>();
+		if (viewsInMenu) {
+			buttons.add(viewButton(tr("screen.mineagen.board.watch"), "spectate", left, y, w));
+			buttons.add(viewButton(tr("screen.mineagen.board.take_over"), "takeover", menu.right() - MENU_PAD - w, y, w));
+			y += MissionBoardLayout.ROW + 3;
+		}
 		ConsoleButton manage = consoleButton(Component.translatable("screen.mineagen.board.manage"), left, y, w, MissionBoardLayout.ROW, false,
 				() -> show(Page.MANAGE));
 		manage.active = canControl();
 		ConsoleButton all = consoleButton(Component.translatable("screen.mineagen.board.all_agents"), menu.right() - MENU_PAD - w, y, w,
 				MissionBoardLayout.ROW, false, () -> show(Page.ROSTER));
-		for (ConsoleButton button : List.of(manage, all)) {
+		buttons.addAll(List.of(manage, all));
+		for (ConsoleButton button : buttons) {
 			menuWidgets.add(button);
 			addWidget(button);
 		}
@@ -922,8 +1054,8 @@ public final class AgentControlScreen extends Screen {
 		ConsoleDraw.frame(graphics, menu.left(), menu.top(), menu.width(), menu.height());
 		int y = menu.top() + MENU_PAD;
 		int room = menu.width() - MENU_PAD * 2;
-		// Fresh every frame; the menu itself grows at the next tick.
-		if (lines.size() != current.menuLines().size()) widgetRefreshPending = true;
+		// Fresh every frame; the menu grows at the next tick.
+		if (lines.size() > current.menuLines().size()) widgetRefreshPending = true;
 		for (String line : lines.subList(0, Math.min(lines.size(), current.menuLines().size()))) {
 			if (ConsoleText.width(font, line) > room && menu.width() < current.layout().who().width()) widgetRefreshPending = true;
 			ConsoleText.text(graphics, font, ConsoleText.fit(font, line, room), menu.left() + MENU_PAD, y, MUTED);
@@ -974,7 +1106,8 @@ public final class AgentControlScreen extends Screen {
 		taskInput.setMaxLength(AgentConstants.MAX_PROMPT_LENGTH);
 		taskInput.setValue(prompt);
 		taskInput.setResponder(value -> prompt = value);
-		taskInput.setEditable(agent != null && canUseAutomation());
+		// Send and Later show that nothing can be sent now; a started text may still be finished.
+		taskInput.setEditable(agent != null && (canUseAutomation() || !prompt.isEmpty()));
 		addRenderableWidget(taskInput);
 		ConsoleButton queue = consoleButton(later, row.left() + boxWidth + 8, row.top(), laterWidth, MissionBoardLayout.ROW, false,
 				() -> submitBoardPrompt("queue"));
@@ -1290,7 +1423,7 @@ public final class AgentControlScreen extends Screen {
 		}
 		if (railScroll < current.railScrollMaximum()) {
 			// A clear strip, so the arrow never sits on a name.
-			graphics.fill(drawer.left() + 2, view.bottom() - 11, drawer.right() - 3, view.bottom(), ConsoleTheme.POPUP);
+			graphics.fill(drawer.left() + 2, view.bottom() - MORE_BELOW, drawer.right() - 3, view.bottom(), ConsoleTheme.POPUP);
 			PixelMark.DOWN.draw(graphics, (view.left() + view.right()) / 2 - 3, view.bottom() - 7, MUTED);
 		}
 	}
@@ -2155,6 +2288,14 @@ public final class AgentControlScreen extends Screen {
 		renderNowRows(graphics, agent, area.left() + 10, area.top() + NOW_PAD, area.right() - 10, area.bottom() - NOW_PAD, named, false);
 	}
 
+	/** The last decision comes as the bot's call itself, so it is put into words like the activity; a summary stays as written. */
+	static String nowText(AgentNowCard.Row row) {
+		if (row.kind() != AgentNowCard.Kind.DECISION || !row.text().matches("(?s)\\w+ \\{[\"}].*")) return row.text();
+		ActivityText.Line line = ActivityText.of("tool", row.text());
+		String name = line == null ? ActivityText.words(ActivityText.toolName(row.text())) : line.text();
+		return name == null ? "" : name;
+	}
+
 	/** One line per row, or in the narrow context rail a label over up to two lines. */
 	private void renderNowRows(GuiGraphicsExtractor graphics, AgentControlAgent agent, int left, int top, int right, int bottom,
 			boolean named, boolean stacked) {
@@ -2177,7 +2318,7 @@ public final class AgentControlScreen extends Screen {
 				continue;
 			}
 			if (stacked) {
-				List<String> lines = twoLines(row.text(), width);
+				List<String> lines = twoLines(nowText(row), width);
 				if (y + 9 + lines.size() * 10 > bottom) return;
 				ConsoleText.text(graphics, font, row.label(), left, y, MUTED);
 				for (int index = 0; index < lines.size(); index++) {
@@ -2188,7 +2329,7 @@ public final class AgentControlScreen extends Screen {
 			}
 			if (y + NOW_ROW > bottom) return;
 			ConsoleText.text(graphics, font, row.label(), left, y + 3, MUTED);
-			graphics.text(font, ConsoleText.component(fit(row.text(), width - labelColumn)), left + labelColumn, y + 2, color, true);
+			graphics.text(font, ConsoleText.component(fit(nowText(row), width - labelColumn)), left + labelColumn, y + 2, color, true);
 			y += NOW_ROW;
 		}
 	}
@@ -2596,7 +2737,9 @@ public final class AgentControlScreen extends Screen {
 		if (snapshot == null) return;
 		managementSelection.select(agentId, snapshot.agents());
 		rosterState.focus(managementSelection.selectedAgentId());
-		dev.agaminggod.mineagen.client.control.LiveAgentWindows.select(selectedAgent());
+		AgentControlAgent shown = selectedAgent();
+		dev.agaminggod.mineagen.client.control.LiveAgentWindows.select(shown);
+		if (shown != null && minecraft != null) road.read(minecraft, shown);
 	}
 
 	private boolean filtersVisible() {

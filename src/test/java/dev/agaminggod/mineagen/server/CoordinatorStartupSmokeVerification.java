@@ -488,7 +488,7 @@ public final class CoordinatorStartupSmokeVerification {
 			Path file = source.resolve(fixed);
 			if (Files.isRegularFile(file)) files.add(file);
 		}
-		for (String directory : List.of("config", "src", "node_modules/acorn")) {
+		for (String directory : List.of("config", "src")) {
 			try (var paths = Files.walk(source.resolve(directory))) {
 				paths.filter(Files::isRegularFile).forEach(files::add);
 			}

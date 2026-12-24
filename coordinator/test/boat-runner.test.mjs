@@ -71,9 +71,11 @@ test('a refreshed sign-in is written back only over the copy that was sent', asy
 test('a session starts the coordinator on the machine, carries the bridge, copies a refreshed sign-in back and deletes the machine', { skip: onlyOnMachine }, async () => {
 	const root = mkdtempSync(path.join(os.tmpdir(), 'boat-runner-'));
 	const relays = [];
+	// The mod's bridge on "the PC": echoes what the coordinator sends.
+	const bridge = net.createServer(socket => socket.pipe(socket));
+	const capture = path.join(root, 'capture.json');
+	let run = null;
 	try {
-		// The mod's bridge on "the PC": echoes what the coordinator sends.
-		const bridge = net.createServer(socket => socket.pipe(socket));
 		await new Promise(resolve => bridge.listen(0, '127.0.0.1', resolve));
 		const bridgePort = bridge.address().port;
 		const codexHome = path.join(root, 'codex');
@@ -81,7 +83,6 @@ test('a session starts the coordinator on the machine, carries the bridge, copie
 		await writeFile(path.join(codexHome, 'auth.json'), '{"tokens":"old"}');
 		const configFile = path.join(root, 'config.json');
 		await writeFile(configFile, JSON.stringify({ bridge: { host: '127.0.0.1', port: bridgePort }, codex: {} }));
-		const capture = path.join(root, 'capture.json');
 		const audit = path.join(root, 'protocol.jsonl');
 		const sessionRoot = path.join(root, 'machine-session');
 		let machineBridgePort = 0, spawned = null;
@@ -113,7 +114,7 @@ test('a session starts the coordinator on the machine, carries the bridge, copie
 		};
 		const env = { CODEX_HOME: codexHome, MINEAGEN_BOAT_SIGNIN_CONSENT: '1', MINEAGEN_BOAT_SIGNIN_PROVIDERS: 'codex', MINEAGEN_BOAT_INSTALL_ID: 'test',
 			ARENA_CAPTURE_SHUTDOWN_PATH: capture, ARENA_PROTOCOL_AUDIT_PATH: audit, ARENA_AGENT_BRIDGE_SECRET: 's'.repeat(40), PATH: process.env.PATH };
-		const run = runBoatCoordinator({ argv: ['--config', configFile], env, backend, reaper: false, log: () => {} });
+		run = runBoatCoordinator({ argv: ['--config', configFile], env, backend, reaper: false, log: () => {} });
 		await until(async () => (await readFile(audit, 'utf8').catch(() => '')).includes('echo:hello-bridge'));
 		// The refreshed sign-in is copied back while the session is still running.
 		await until(async () => (await readFile(path.join(codexHome, 'auth.json'), 'utf8')).includes('refreshed'), 15_000);
@@ -123,8 +124,11 @@ test('a session starts the coordinator on the machine, carries the bridge, copie
 		assert.deepEqual(removed, ['bx_old', 'bx_new']);
 		assert.equal(spawned.exitCode !== null || spawned.signalCode !== null, true);
 		await assert.rejects(readFile(path.join(sessionRoot, 'codex-home', 'auth.json')), { code: 'ENOENT' });
-		bridge.close();
 	} finally {
+		// After a failed check the session still runs, and its redials would keep this process open for good.
+		await writeFile(capture, '{}');
+		await Promise.race([run?.catch(() => {}), new Promise(resolve => setTimeout(resolve, 20_000).unref())]);
+		bridge.close();
 		for (const relay of relays) await relay.close();
 		rmSync(root, { recursive: true, force: true });
 	}

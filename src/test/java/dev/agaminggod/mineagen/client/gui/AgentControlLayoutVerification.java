@@ -104,11 +104,11 @@ public final class AgentControlLayoutVerification {
 			assertTrue(board.drawer().bottom() <= board.taskRow().top(), "the drawer leaves the task box free" + at);
 			assertions += 8;
 		}
-		for (int[] size : new int[][] {{960, 540}, {640, 360}, {480, 270}}) {
+		for (int[] size : new int[][] {{960, 540}, {640, 360}, {480, 270}, {455, 256}, {420, 262}}) {
 			String at = " at " + size[0] + "x" + size[1];
 			MissionBoardLayout board = MissionBoardLayout.calculate(size[0], size[1]);
 			assertTrue(board.window().height() >= MissionBoardLayout.WINDOW_MINIMUM, "there is a window on the bot" + at);
-			assertTrue(board.lower().height() >= MissionBoardLayout.LOWER_MINIMUM, "plan and activity keep their rows" + at);
+			assertTrue(board.lower().height() >= (size[1] < 266 ? MissionBoardLayout.LOWER_LEAST : MissionBoardLayout.LOWER_MINIMUM), "plan and activity keep their rows" + at);
 			assertTrue(board.drawer().width() >= MissionBoardLayout.DRAWER_MINIMUM, "the drawer is wide enough for a sign-in button" + at);
 			BoardLiveView.Vitals vitals = BoardLiveView.vitals(board.who(), board.who().right() - 60, true);
 			assertTrue(vitals != null && vitals.hotbar(), "the hotbar fits between name and buttons" + at);
@@ -121,7 +121,7 @@ public final class AgentControlLayoutVerification {
 		MissionBoardLayout low = MissionBoardLayout.calculate(320, 180), pushed = MissionBoardLayout.calculate(320, 180, 20);
 		assertEquals(0, low.window().height(), "a screen too low for a window has none");
 		assertTrue(pushed.who().top() >= Math.min(pushed.message(1).bottom(), low.lower().bottom()), "without a window a message pushes the rest down");
-		return assertions + 2 + verifyTabs() + verifyStates() + verifyRunsOn();
+		return assertions + 2 + verifyTabs() + verifyStates() + verifyRoad() + verifyRunsOn();
 	}
 
 	/** Names while they fit and there are at most five; faces from six on; the rest counted; the chosen bot always there. */
@@ -152,6 +152,51 @@ public final class AgentControlLayoutVerification {
 		return assertions + 1;
 	}
 
+	private static int verifyRoad() {
+		for (String goal : List.of("Beat the game", "beat Minecraft", "Please finish the game for me", "Kill the Ender Dragon", "Beat Minecraft! Then dance.", "win this whole game", "beat the game quickly", "Beat the game while I'm away", "beat the game ASAP", "Beat Minecraft 26.3", "beat the game - alone", "beat the game right away", "beat the game all by yourself", "beat hardcore Minecraft", "beat Minecraft 26")) {
+			assertTrue(BoardRoad.toDragon(goal), "\"" + goal + "\" leads to the dragon");
+		}
+		for (String goal : List.of("Build me a house", "Beat the zombie", "Finish the wall", "Build a dragon statue", "Finish the castle in my Minecraft world", "complete the game room", "complete the game-room", "finish the game's lobby", "win Minecraft 2 times a day", "")) {
+			assertTrue(!BoardRoad.toDragon(goal), "\"" + goal + "\" does not lead to the dragon");
+		}
+		java.util.BitSet reached = new java.util.BitSet();
+		assertEquals(BoardRoad.Mark.HERE, BoardRoad.dragon(reached).getFirst().mark(), "a new bot stands at the first stop");
+		reached.set(0);
+		reached.set(2);
+		List<BoardRoad.Stop> road = BoardRoad.dragon(reached);
+		assertEquals(9, road.size(), "the road has nine stops");
+		assertEquals(BoardRoad.Mark.AHEAD, road.get(1).mark(), "a stop skipped on the way is not claimed");
+		assertEquals(BoardRoad.Mark.HERE, road.get(3).mark(), "the bot stands at the first stop after its furthest");
+		assertEquals(BoardRoad.Mark.AHEAD, road.get(4).mark(), "the rest lies ahead");
+		reached.set(8);
+		assertTrue(BoardRoad.dragon(reached).stream().noneMatch(stop -> stop.mark() == BoardRoad.Mark.HERE)
+				&& BoardRoad.dragon(reached).getLast().mark() == BoardRoad.Mark.DONE, "with the dragon dead nothing is left to do");
+		java.util.BitSet early = new java.util.BitSet();
+		early.set(0, 3);
+		early.set(6);
+		List<BoardRoad.Stop> stumbled = BoardRoad.dragon(early);
+		assertEquals(BoardRoad.Mark.HERE, stumbled.get(3).mark(), "a bot that stumbles into a stronghold still needs the Nether");
+		assertEquals(BoardRoad.Mark.AHEAD, stumbled.get(5).mark(), "and has no blaze rod");
+		early.set(3, 6);
+		assertEquals(BoardRoad.Mark.HERE, BoardRoad.dragon(early).get(7).mark(), "with the rods too, the End is next");
+		List<BoardLiveView.Step> mixed = new java.util.ArrayList<>();
+		for (int step = 0; step < 12; step++) mixed.add(new BoardLiveView.Step("Step " + step, step == 1 ? "active" : step == 11 ? "complete" : "pending", "stone"));
+		assertTrue(BoardRoad.stretch(BoardRoad.ofPlan(mixed), 448).stream().anyMatch(stop -> stop.mark() == BoardRoad.Mark.HERE),
+				"the step the bot is at is in view even when a later one is done");
+		assertEquals(9, BoardRoad.stretch(road, MissionBoardLayout.calculate(480, 270).lower().width()).size(), "the whole road fits at GUI scale 4 of a 1080p screen");
+		AgentControlLayout.Bounds strip = new AgentControlLayout.Bounds(16, 0, 624, 43);
+		assertTrue(BoardLiveView.leavesHotbar(strip, 440) && !BoardLiveView.leavesHotbar(new AgentControlLayout.Bounds(16, 0, 464, 34), 290),
+				"Watch and Take over stand beside the hotbar only where it keeps the middle");
+		assertEquals(36, BoardRoad.middles(strip, 9, 40)[0], "short names let the road run from edge to edge");
+		int[] columns = BoardRoad.middles(strip, 4, 156);
+		assertEquals(16 + 76, columns[0], "a long first name gets a column of its own");
+		assertEquals(624 - 76, columns[3], "so does a long last one");
+		List<BoardRoad.Stop> stretch = BoardRoad.stretch(road, 200);
+		assertTrue(stretch.size() < 9 && stretch.stream().anyMatch(stop -> stop.mark() == BoardRoad.Mark.HERE),
+				"on a narrow screen the stretch round the bot is shown");
+		return 40;
+	}
+
 	private static int verifyStates() {
 		BoardState ready = BoardState.of(stateAgent("IDLE", false), null, 90_000L);
 		assertEquals("screen.mineagen.state.ready", ready.word(), "an idle bot is ready");
@@ -164,9 +209,13 @@ public final class AgentControlLayoutVerification {
 		assertEquals("screen.mineagen.state.died.detail", BoardState.of(stateAgent("DEAD", false), null, 0L).detail(), "a dead bot names the way back");
 		assertEquals("screen.mineagen.state.died", BoardState.of(stateAgent("DEAD", true), null, 0L).word(), "an old finished flag never hides a death");
 		assertEquals("", BoardState.of(stateAgent("PAUSED", false), null, 0L).detail(), "a paused bot with nothing to carry on names no button");
+		BoardNews walk = BoardNews.read(com.google.gson.JsonParser.parseString("""
+				{"events":[{"stage":"live_tool","at":1,"message":"do_step {\\"verb\\":\\"travel_to\\",\\"target\\":{\\"x\\":4,\\"z\\":9},\\"why\\":\\"Head home.\\"}"}]}""").getAsJsonObject());
+		BoardState walking = BoardState.of(stateAgent("ACTING", false), walk, 0L);
+		assertEquals("Walking Head home.", walking.word() + " " + walking.detail(), "a walking bot says so, and why");
 		assertEquals("start", AgentControlScreen.sendOperation(stateAgent("IDLE", false)), "Send starts a bot that has no task");
 		assertEquals("steer", AgentControlScreen.sendOperation(stateAgent("ACTING", false)), "Send steers a bot at work");
-		return 11;
+		return 12;
 	}
 
 	private static dev.agaminggod.mineagen.control.AgentControlAgent stateAgent(String state, boolean finished) {
@@ -213,7 +262,7 @@ public final class AgentControlLayoutVerification {
 				 "events":[{"stage":"live_tool","message":"mine {\\"blockId\\":\\"minecraft:oak_log\\",\\"count\\":3}","at":5},
 				   {"stage":"live_tool","message":"mine {\\"blockId\\":\\"minecraft:oak_log\\",\\"count\\":3}","at":7},
 				   {"stage":"planner","message":"Planning request queued"},{"stage":"live_delta","message":"looking\nfor trees"},{"stage":"x","message":""}],
-				 "decision":{"action":"Mine the oak","purpose":"planks"}}""").getAsJsonObject();
+				 "decision":{"action":"do_step {\\"target\\":{\\"x\\":-96,\\"z\\":22,\\"stopWhenSeen\\":\\"minecraft:iron_ore\\"},\\"verb\\":\\"travel_to\\"}","purpose":"planks"}}""").getAsJsonObject();
 		com.google.gson.JsonObject usage = new com.google.gson.JsonObject();
 		usage.addProperty("inputTokens", 12_400);
 		view.add("usage", usage);
@@ -227,13 +276,38 @@ public final class AgentControlLayoutVerification {
 		assertEquals("Mining 3 oak log", events.get(1).message(), "a tool call reads as what the agent does");
 		assertEquals(2, events.get(1).repeats(), "the same line back to back shows once with its count");
 		assertEquals(7L, events.get(1).at(), "a folded line keeps its newest time");
-		assertEquals("Mine the oak: planks", BoardLiveView.decision(view), "the next decision shows its action and purpose");
-		assertEquals("", BoardLiveView.decision(null), "no live view means no decision");
+		BoardNews news = BoardNews.read(view);
+		assertTrue(news.next(view) == news, "the same live view is read only once");
+		assertTrue(news.next(null) != news && news.next(null).steps().isEmpty(), "a lost live view leaves nothing behind");
+		assertEquals("Mining 3 oak log", news.doing().message(), "what the bot does is its newest call");
+		view.getAsJsonArray("events").asList().removeIf(event -> event.getAsJsonObject().get("stage").getAsString().equals("live_tool"));
+		assertEquals(List.of("Walking until it sees iron ore", "looking for trees"), BoardNews.read(view).events().stream().map(BoardLiveView.Event::message).toList(),
+				"the current call opens the list when the provider lists no calls");
+		view.remove("events");
+		assertEquals("Walking until it sees iron ore", BoardNews.read(view).doing().message(), "with no list the call still tells what it does, in words");
+		assertEquals("Walking until it sees iron ore", AgentControlScreen.nowText(new dev.agaminggod.mineagen.control.AgentNowCard.Row(
+				dev.agaminggod.mineagen.control.AgentNowCard.Kind.DECISION, "Last decision", BoardNews.read(view).now().decision(),
+				dev.agaminggod.mineagen.control.AgentControlPresentation.StateTone.NEUTRAL)), "the all-agents page says it in the same words");
+		assertEquals("Used {iron} twice", AgentControlScreen.nowText(new dev.agaminggod.mineagen.control.AgentNowCard.Row(
+				dev.agaminggod.mineagen.control.AgentNowCard.Kind.DECISION, "Last decision", "Used {iron} twice",
+				dev.agaminggod.mineagen.control.AgentControlPresentation.StateTone.NEUTRAL)), "a summary with a bracket stays as written");
+		assertEquals("Notebook", AgentControlScreen.nowText(new dev.agaminggod.mineagen.control.AgentNowCard.Row(
+				dev.agaminggod.mineagen.control.AgentNowCard.Kind.DECISION, "Last decision", "mcp__minecraft__notebook {}",
+				dev.agaminggod.mineagen.control.AgentControlPresentation.StateTone.NEUTRAL)), "a call with no words of its own shows its plain name");
+		com.google.gson.JsonObject onTheWay = com.google.gson.JsonParser.parseString("""
+				{"events":[{"stage":"live_tool","message":"do_step {\\"verb\\":\\"travel_to\\",\\"target\\":{\\"x\\":-96,\\"z\\":22},\\"why\\":\\"get iron\\"}"},
+				 {"stage":"live_tool","message":"observe {}"},{"stage":"live_tool","message":"task_plan {}"}],"decision":{"action":"travel_to {\\"x\\":-96,\\"z\\":22}"}}""").getAsJsonObject();
+		assertEquals("Get iron", BoardNews.read(onTheWay).doing().message(), "a look or a plan on the way does not hide the walk");
+		assertEquals("-96, 22", BoardNews.read(onTheWay).doing().spot(), "nor where it goes");
+		assertEquals("Planning the task", BoardNews.read(onTheWay).events().getFirst().message(), "the list still opens with the plan");
+		onTheWay.getAsJsonObject("decision").addProperty("action", "task_plan {}");
+		assertEquals("Planning the task", BoardNews.read(onTheWay).doing().message(), "once the walk is over, the plan is what it is at");
+		assertTrue(BoardNews.read(null).doing() == null, "no live view means nothing is known");
 		assertEquals("", BoardLiveView.usage(null), "no usage is left out, not shown as zero");
 		assertEquals("12.4k", BoardLiveView.tokens(12_400), "token counts read in thousands");
 		assertEquals("Nether", AgentBody.dimensionLabel("minecraft:the_nether"), "dimensions read by name");
 		assertEquals("Deep dark", AgentBody.dimensionLabel("mod:deep_dark"), "a modded dimension reads in title case");
-		return 14 + ActivityTextVerification.verify();
+		return 23 + ActivityTextVerification.verify();
 	}
 
 	/** Pending feedback is neutral, and a long offline reason gets a measured banner that the Now card stays below. */
@@ -325,6 +399,15 @@ public final class AgentControlLayoutVerification {
 		assertEquals(10, AgentControlScreen.scrollToReveal(40, 50, 72, 40, 172, 60),
 				"tabbing back to a control above the view scrolls up to it");
 		assertEquals(60, AgentControlScreen.scrollToReveal(0, 300, 322, 40, 172, 60), "the scroll never passes its end");
+		AgentControlScreen.HeldKey held = new AgentControlScreen.HeldKey();
+		assertTrue(!held.ignores(257), "a key works while no panel has changed");
+		held.changedPanel(257);
+		assertTrue(held.ignores(257), "holding Enter after it opened a panel presses nothing in it");
+		assertTrue(!held.ignores(258), "other keys go on working meanwhile");
+		held.released(258);
+		assertTrue(held.ignores(257), "letting go of another key changes nothing");
+		held.released(257);
+		assertTrue(!held.ignores(257), "once let go, the key works again");
 		DeferredRebuild gate = new DeferredRebuild();
 		assertTrue(gate.request(), "outside input a rebuild runs at once");
 		gate.enter();
