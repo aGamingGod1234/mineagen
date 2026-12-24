@@ -44,6 +44,7 @@ import net.minecraft.client.renderer.Lightmap;
 import net.minecraft.client.renderer.ProjectionMatrixBuffer;
 import net.minecraft.client.renderer.RenderBuffers;
 import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.SectionBufferBuilderPack;
 import net.minecraft.client.renderer.MultiBufferSource;
 import net.minecraft.client.renderer.SubmitNodeStorage;
 import net.minecraft.client.renderer.WeatherEffectRenderer;
@@ -293,8 +294,9 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 
 	private void features(Minecraft minecraft) {
 		buffers = new RenderBuffers(1);
-		// Only for building chunks.
-		buffers.sectionBufferPool().acquire().close();
+		// Only for building chunks. Sodium builds them its own way and leaves the pool empty.
+		SectionBufferBuilderPack chunks = buffers.sectionBufferPool().acquire();
+		if (chunks != null) chunks.close();
 		features = new FeatureRenderDispatcher(new SubmitNodeStorage(), minecraft.getModelManager(), buffers.bufferSource(), minecraft.getAtlasManager(), buffers.outlineBufferSource(),
 				buffers.crumblingBufferSource(), minecraft.font, minecraft.gameRenderer.getGameRenderState());
 	}

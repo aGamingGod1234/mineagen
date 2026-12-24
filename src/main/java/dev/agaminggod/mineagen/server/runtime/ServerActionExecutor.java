@@ -838,36 +838,24 @@ public final class ServerActionExecutor {
 						: dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.headingTarget(
 								player.position(), number(arguments, "yaw"), number(arguments, "distance"));
 				if (arguments.has("retrace") && bool(arguments, "retrace")) {
-     yield ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerRetraceController(
-       arguments.has("dimension") ? string(arguments,"dimension") : player.level().dimension().identifier().toString(),
-       target[0], number(arguments,"y"), target[1], arguments.has("tolerance") ? number(arguments,"tolerance") : 1,
-       arguments.has("timeoutMs") ? integer(arguments,"timeoutMs") : 300_000L,
-       !arguments.has("build") || bool(arguments,"build"), nullableString(arguments,"stopWhenSeen"),
-       arguments.has("minHealth") ? (float)number(arguments,"minHealth") : null,
-       (body, cell) -> protection.mayModifyBlock(body,body.level(),cell),
-       toY -> {
-        JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "keep", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
-        return digController(shaft);
-       },GameClock.nowMs()).resumeWith(arguments.toString()));
-    }
-    yield ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(
-      target[0], arguments.has("y") ? number(arguments, "y") : Double.NaN, target[1],
-						arguments.has("tolerance") ? number(arguments, "tolerance") : 3.0D,
-						arguments.has("timeoutMs") ? integer(arguments, "timeoutMs")
-								: dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.DEFAULT_TIMEOUT_MS,
-						!arguments.has("build") || bool(arguments, "build"),
-						nullableString(arguments, "stopWhenSeen"),
-						arguments.has("minHealth") ? (float) number(arguments, "minHealth") : null,
-						(body, cell) -> protection.mayModifyBlock(body, body.level(), cell),
-						GameClock.nowMs()).fightThrough(arguments.has("fightThrough") && bool(arguments, "fightThrough"))
-						// An explicit fightThrough:false keeps every stop.
-						.fightsBeatable(!arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled())
-						.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
-						.keepsKnockbackMargin()
-						.descend((y, x, z, digTimeoutMs) -> digController(dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
-								arguments, y, x, z, digTimeoutMs, player.blockPosition().getY()))));
+					JsonObject back = arguments.deepCopy();
+					back.remove("yaw");
+					back.remove("distance");
+					back.addProperty("x", target[0]);
+					back.addProperty("z", target[1]);
+					yield ActiveAction.controller(request, player, carriesOn(request, back, false, RETRACE_TIMEOUT_MS, order -> retraceController(request, player, order, arguments.toString())));
+				}
+				JsonObject trip = arguments.deepCopy();
+				trip.remove("yaw");
+				trip.remove("distance");
+				trip.addProperty("x", target[0]);
+				trip.addProperty("z", target[1]);
+				yield ActiveAction.controller(request, player, carriesOn(request, trip, false, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.DEFAULT_TIMEOUT_MS, order -> travelController(request, player, order)));
 			}
-			case DIG_TO -> ActiveAction.controller(request, player, digController(arguments));
+			case DIG_TO -> {
+				JsonObject dig = arguments.deepCopy();
+				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order)));
+			}
 			case MINE_VEIN -> {
 				BlockPos at = blockPosition(arguments);
 				int maxBlocks = arguments.has("maxBlocks") ? integer(arguments, "maxBlocks")
@@ -1916,7 +1904,7 @@ public final class ServerActionExecutor {
 				JsonObject args = new JsonObject();
 				args.addProperty("pattern", "stairs_up"); args.addProperty("y", y); args.addProperty("heading", heading.getName());
 				args.addProperty("sealFluids", true); args.addProperty("timeoutMs", timeoutMs);
-				return digController(args).climbsInTheOpen(true);
+				return digController(parent, args).climbsInTheOpen(true).staysInEscape();
 			}
 			public Vec3 aim(ServerPlayer body, BlockPos at, Direction face, String itemId) { return shelterEnvironment(parent, itemId).aim(body, at, face); }
 			public String place(ServerPlayer body, BlockPos at, Direction face, String itemId) { return shelterEnvironment(parent, itemId).place(body, at, face); }
@@ -2005,7 +1993,7 @@ public final class ServerActionExecutor {
 			public dev.agaminggod.mineagen.server.runtime.controller.ServerController climb(ServerPlayer body, int y, long timeoutMs) {
 				JsonObject args = new JsonObject();
 				args.addProperty("pattern", "stairs_up"); args.addProperty("y", y); args.addProperty("timeoutMs", timeoutMs);
-				return digController(args);
+				return digController(parent, args);
 			}
 		};
 	}
@@ -2194,7 +2182,67 @@ public final class ServerActionExecutor {
 		};
 	}
 
-	private ServerDigController digController(JsonObject arguments) {
+	private static final long RETRACE_TIMEOUT_MS = 300_000L;
+	private static final long DIG_TIMEOUT_MS = 600_000L;
+
+	/** {@code asked}: the order as the model gave it, for the advice on how to go on. */
+	private dev.agaminggod.mineagen.server.runtime.controller.ServerRetraceController retraceController(ServerActionRequest request, ServerPlayer player, JsonObject arguments, String asked) {
+		return new dev.agaminggod.mineagen.server.runtime.controller.ServerRetraceController(
+       arguments.has("dimension") ? string(arguments,"dimension") : player.level().dimension().identifier().toString(),
+       number(arguments,"x"), number(arguments,"y"), number(arguments,"z"), arguments.has("tolerance") ? number(arguments,"tolerance") : 1,
+       arguments.has("timeoutMs") ? integer(arguments,"timeoutMs") : RETRACE_TIMEOUT_MS,
+       !arguments.has("build") || bool(arguments,"build"), nullableString(arguments,"stopWhenSeen"),
+       arguments.has("minHealth") ? (float)number(arguments,"minHealth") : null,
+       (body, cell) -> protection.mayModifyBlock(body,body.level(),cell),
+       toY -> {
+        JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "keep", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
+        return digController(request, shaft);
+       },GameClock.nowMs()).resumeWith(asked);
+	}
+
+	private dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController travelController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
+		return new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(
+				number(arguments, "x"), arguments.has("y") ? number(arguments, "y") : Double.NaN, number(arguments, "z"),
+				arguments.has("tolerance") ? number(arguments, "tolerance") : 3.0D,
+				arguments.has("timeoutMs") ? integer(arguments, "timeoutMs") : dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.DEFAULT_TIMEOUT_MS,
+				!arguments.has("build") || bool(arguments, "build"),
+				nullableString(arguments, "stopWhenSeen"),
+				arguments.has("minHealth") ? (float) number(arguments, "minHealth") : null,
+				(body, cell) -> protection.mayModifyBlock(body, body.level(), cell),
+				GameClock.nowMs()).fightThrough(arguments.has("fightThrough") && bool(arguments, "fightThrough"))
+				// An explicit fightThrough:false keeps every stop.
+				.fightsBeatable(!arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled())
+				.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
+				.keepsKnockbackMargin()
+				.descend((y, x, z, digTimeoutMs) -> digController(request, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
+						arguments, y, x, z, digTimeoutMs, player.blockPosition().getY())));
+	}
+
+	/** The walk or dig itself, or with body.carryOnTool or body.carryOnMob the same one that deals with those stops and goes on. */
+	private ServerController carriesOn(ServerActionRequest request, JsonObject order, boolean dig, long defaultTimeoutMs, java.util.function.Function<JsonObject, ServerController> maker) {
+		boolean tools = dev.agaminggod.mineagen.server.Switches.get("body.carryOnTool");
+		// An explicit fightThrough:false keeps every mob stop, as on a plain walk.
+		boolean mobs = dev.agaminggod.mineagen.server.Switches.get("body.carryOnMob") && !(order.has("fightThrough") && !bool(order, "fightThrough"));
+		if (!tools && !mobs) return maker.apply(order);
+		long timeoutMs = order.has("timeoutMs") ? integer(order, "timeoutMs") : defaultTimeoutMs;
+		float minHealth = order.has("minHealth") ? (float) number(order, "minHealth") : dev.agaminggod.mineagen.server.perception.ThreatPerception.DIG_LOW_HEALTH;
+		return new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController(order, dig, timeoutMs, minHealth, GameClock.nowMs(), tools, mobs, maker,
+				new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController.Hands() {
+					public dev.agaminggod.mineagen.server.runtime.controller.ServerRestController.Environment environment() {
+						return restEnvironment(request);
+					}
+					public ServerController fight(net.minecraft.world.entity.Mob mob, float fleeAtHealth, long limitMs) {
+						return new ServerFightController(mob, null, fleeAtHealth, false, dev.agaminggod.mineagen.server.runtime.controller.CombatPlanning.TargetPolicy.NAMED, false,
+								true, false, false, limitMs, GameClock.nowMs()).modelFight().answeringHits(protection::mayInteractWithEntity);
+					}
+					public ServerController back(BlockPos cell, long limitMs) {
+						return new ServerNavigationController(Vec3.atBottomCenterOf(cell), 0.35D, false, GameClock.nowMs(), limitMs, false);
+					}
+					public boolean mayDrop(ServerPlayer body) { return protection.mayDropItem(body); }
+				});
+	}
+
+	private ServerDigController digController(ServerActionRequest parent, JsonObject arguments) {
 		Integer y = arguments.has("y") ? (int) Math.floor(number(arguments, "y")) : null;
 		Integer x = arguments.has("x") ? (int) Math.floor(number(arguments, "x")) : null;
 		Integer z = arguments.has("z") ? (int) Math.floor(number(arguments, "z")) : null;
@@ -2225,7 +2273,7 @@ public final class ServerActionExecutor {
 			var dig = new ServerDigController(ServerDigController.Pattern.parse(nullableString(arguments, "pattern")), y, x, z,
 					heading == null ? null : Direction.byName(heading),
 					arguments.has("maxBlocks") ? integer(arguments, "maxBlocks") : 1024,
-					arguments.has("timeoutMs") ? integer(arguments, "timeoutMs") : 600_000L, GameClock.nowMs(), environment,
+					arguments.has("timeoutMs") ? integer(arguments, "timeoutMs") : DIG_TIMEOUT_MS, GameClock.nowMs(), environment,
 					arguments.has("throughCaves") && arguments.get("throughCaves").isJsonPrimitive() && arguments.get("throughCaves").getAsJsonPrimitive().isBoolean() && bool(arguments, "throughCaves"),
 					arguments.has("maxShaftY") ? (int) Math.floor(number(arguments, "maxShaftY")) : ServerDigController.DEFAULT_MAX_SHAFT_Y,
 					nullableString(arguments, "stopWhenSeen"))
@@ -2233,7 +2281,8 @@ public final class ServerActionExecutor {
 							ServerDigController.sealFluidsOption(arguments),
 							arguments.has("discard") ? java.util.stream.StreamSupport.stream(arguments.getAsJsonArray("discard").spliterator(), false).map(value -> value.getAsString()).toList() : java.util.List.of())
 					.acceptUnseenBelow(arguments.has("throughCaves") && arguments.get("throughCaves").getAsJsonPrimitive().isBoolean() && bool(arguments, "throughCaves"))
-					.inferDirection(nullableString(arguments, "pattern") == null);
+					.inferDirection(nullableString(arguments, "pattern") == null)
+					.leavesWater((escapeMs, now) -> new dev.agaminggod.mineagen.server.runtime.controller.ServerEscapeController(escapeMs, now, escapeEnvironment(parent)));
 			return arguments.has("discard") || !KillDropCollector.junkRoom() ? dig : dig.ownRoomRule(KillDropCollector.kept(arguments));
 		} catch (IllegalArgumentException invalid) {
 			throw new AgentDomainException("INVALID_DIG_GOAL", invalid.getMessage());
@@ -3935,8 +3984,9 @@ public final class ServerActionExecutor {
 					controllerMessage = ActionResultFacts.destinationMessage(controllerResult.reasonCode(), controllerMessage,
 							ActionResultFacts.blockedDestination(player, new Vec3(number(args, "x"), number(args, "y"), number(args, "z"))));
 				}
-				if ((controller instanceof ServerNavigationController
-						|| controller instanceof dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController)
+				ServerController moving = dev.agaminggod.mineagen.server.runtime.controller.CarryOnController.acting(controller);
+				if ((moving instanceof ServerNavigationController
+						|| moving instanceof dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController)
 						&& controllerResult.state() != ServerController.State.RUNNING)
 					controllerMessage += dev.agaminggod.mineagen.server.perception.EdgeExposure.describe(player)
 							+ dev.agaminggod.mineagen.server.perception.EdgeExposure.lavaNote(player);
@@ -4382,7 +4432,7 @@ public final class ServerActionExecutor {
 
 		/** Stops this model action when the body enters lava or fire, naming the exits ({@link HazardEntry}). */
 		private ServerActionResult hazardStop(long now) {
-			if (!stopsOnHazard(mode, controller)) return null;
+			if (!stopsOnHazard(mode, dev.agaminggod.mineagen.server.runtime.controller.CarryOnController.acting(controller))) return null;
 			String code = hazardEntry.observe(player);
 			if (code == null) return null;
 			boolean lava = HazardEntry.IN_LAVA.equals(code);

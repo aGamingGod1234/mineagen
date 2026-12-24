@@ -25,7 +25,7 @@ public final class WorldMemoryVerification {
 	private static final Pattern HELD = Pattern.compile(
 			"\\bstatic\\s+(?:volatile\\s+)?(?:ServerPlayer|MinecraftServer|ServerLevel|Level|LevelChunk|Entity|LivingEntity|Mob)\\s+(\\w+)\\s*[;=]");
 	/** Set back to null by their owner when the server stops. */
-	private static final Set<String> CLEARED_BY_OWNER = Set.of("RouteMemory.server", "MineagenVoiceProvider.legacyMinecraftServer");
+	private static final Set<String> CLEARED_BY_OWNER = Set.of("MineagenVoiceProvider.legacyMinecraftServer");
 	private static int assertions;
 
 	private WorldMemoryVerification() { }

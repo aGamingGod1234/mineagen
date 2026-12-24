@@ -132,7 +132,7 @@ To update, close the game and replace the two JARs in the instance's `mods` fold
 - No agent has beaten the Ender Dragon from a fresh spawn yet. That is the end-to-end test the project works toward. [The goal page](docs/goal-progress.md) has the latest results, and [the architecture notes](docs/architecture.md) show where runs get stuck.
 - Learning from past games is a goal. Agents keep facts, chat and task memory, but it has not been shown to make them better from one game to the next.
 - Agents run on your own Codex or Claude account, so their model calls use that account's usage.
-- Only Windows has a packaged installer. On other systems, [set it up by hand](#set-it-up-by-hand-linux-mac-or-without-the-package).
+- Only Windows has a packaged installer. On other systems, [set it up by hand](#set-it-up-by-hand-linux-mac-or-without-the-package). For a dedicated server, follow [Running a server](docs/server-owners.md).
 - **What leaves your computer.** What an agent notices is sent to the company behind its model, OpenAI (Codex agents) or Anthropic (Claude agents), under your account. That includes the public chat of everyone on the server, messages to the agent, players' names and Minecraft account ids, where the players it can see stand and what they hold and wear, the player list with connection bars and scores, join, death and other server messages, what is in the chests it opens, and the signs and books it reads.
 - **What does not.** Private messages between two players, what other players carry in their bags, their IP addresses, and screenshots are not sent. Mineagen sends nothing to its makers. Do not make an agent an operator: it would then also see the server's command messages.
 - **Voice.** A microphone is heard only if its own player turned it on. That sound goes to the speech service, OpenAI unless you set another one, also for Claude agents. So does the text that agents speak aloud.
@@ -143,6 +143,7 @@ To update, close the game and replace the two JARs in the instance's `mods` fold
 
 ## More
 
+- [Running a server](docs/server-owners.md): setup without the installer, settings, rights, limits, updates and removal.
 - [DEVELOPMENT.md](DEVELOPMENT.md): building, Minecraft targets, tests, the Windows package and detailed behaviour.
 - [ARCHITECTURE.md](ARCHITECTURE.md): a map of every system and how they connect.
 - [docs/architecture.md](docs/architecture.md): the body loop in detail, and where full-game runs get stuck.
