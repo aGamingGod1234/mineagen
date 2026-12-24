@@ -12,7 +12,7 @@
 //       plays the frozen places: every arm gets the same world, start, bag, health, food, hour, mobs and first order.
 //       Then three more orders (--orders at the draw) with nothing reset, each drawn as the games followed an order that
 //       ended that way, asking again for the same target as often as they did (nextOrder). row.finished counts them.
-//   --compare A/result.json B/result.json
+//   --compare A/result.json B/result.json --planned PLACES.json
 //       orders finished, compared place by place: the place is the unit, however many orders it holds.
 // Launch the middle two under slot.sh live (SLOT_PORT_BASE) with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME.
 // FIXTURE_TICK_RATE sets the clock while the body plays; setup runs at 20.
@@ -23,13 +23,13 @@ import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counte
 import { finishRun } from './lib/fixture-run.mjs';
 import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, bagCommands, drawPlaces, nextOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, signFlip, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, bagCommands, comparePlaces, drawPlaces, nextOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
 const has = name => argv.includes(name);
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
-const USAGE = 'Usage: test-random-places-live.mjs PLACES.json OUT_DIR JAR --world wNNN [--survey] | --draw POOL.jsonl --batch NAME --places N [--orders 4] --out FILE | --freeze DRAW.json RESULT.json --out FILE | --compare A.json B.json';
+const USAGE = 'Usage: test-random-places-live.mjs PLACES.json OUT_DIR JAR --world wNNN [--survey] | --draw POOL.jsonl --batch NAME --places N [--orders 4] --out FILE | --freeze DRAW.json RESULT.json --out FILE | --compare A.json B.json [--planned PLACES.json]';
 if (has('--help')) { console.log(USAGE); process.exit(0); }
 
 if (has('--draw')) {
@@ -57,14 +57,10 @@ if (has('--freeze')) {
 	process.exit(0);
 }
 if (has('--compare')) {
-	const at = argv.indexOf('--compare'), [a, b] = [await json(argv[at + 1]), await json(argv[at + 2])], other = new Map(b.map(row => [row.name, row]));
-	const usable = row => row && !row.error && !row.integrity?.length && Number.isInteger(row.finished);
-	const pairs = a.filter(row => usable(row) && usable(other.get(row.name))).map(row => [row, other.get(row.name)]);
-	const total = i => pairs.reduce((sum, pair) => sum + pair[i].finished, 0), asked = pairs.reduce((sum, [row]) => sum + row.planned, 0), rate = n => asked ? Math.round(1000 * n / asked) / 10 : null;
-	const differences = pairs.map(([one, two]) => two.finished - one.finished);
-	console.log(JSON.stringify({ places: pairs.length, lost: a.length - pairs.length, orders: asked, finishedA: rate(total(0)), finishedB: rate(total(1)), gap: rate(total(1) - total(0)),
-		placesAWon: differences.filter(d => d < 0).length, placesBWon: differences.filter(d => d > 0).length, deathsA: pairs.reduce((n, [row]) => n + row.deaths, 0), deathsB: pairs.reduce((n, [, row]) => n + row.deaths, 0),
-		p: Number(signFlip(differences).toPrecision(3)) }));
+	const at = argv.indexOf('--compare'), [a, b] = [await json(argv[at + 1]), await json(argv[at + 2])].map(rows => new Map(rows.map(row => [row.name, row])));
+	// Against the places file a room that never came home counts as lost too.
+	const names = has('--planned') ? (await json(flag('--planned'))).worlds.flatMap(world => world.places.map(place => place.id)) : [...new Set([...a.keys(), ...b.keys()])];
+	console.log(JSON.stringify(comparePlaces(names, a, b)));
 	process.exit(0);
 }
 

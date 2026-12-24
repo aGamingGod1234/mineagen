@@ -2,6 +2,7 @@
 // A pool row is one recorded order: { game, id, type, args, start: { at, dim, sky, water, hp, food, day, mobs, bag, sel }, state, code, ms }.
 // Everything here is a pure function of the batch name and the pool, so a batch can be drawn again exactly, and a batch
 // under another name shares no world with it.
+import { fisher } from './benchmark-score.mjs';
 import { createHash } from 'node:crypto';
 import { classifyMove } from './breakdowns.mjs';
 
@@ -261,4 +262,21 @@ export function mcnemar(onlyA, onlyB) {
 	if (n > 1000) { const z = (Math.abs(onlyA - onlyB) - 1) / Math.sqrt(n); return Math.min(1, 2 * Math.exp(-z * z / 2) / (z * Math.sqrt(2 * Math.PI))); }
 	for (let k = 0; k <= Math.min(onlyA, onlyB); k++) { tail += term; term = term * (n - k) / (k + 1); }
 	return Math.min(1, 2 * tail);
+}
+
+/**
+ * Two bots over the same planned places, `a` and `b` being Map(name -> result row). The place is the unit, however many
+ * orders it holds. A place lost on either side counts for neither; more than 5% lost on a side, or clearly more on one
+ * side than the other, is no comparison, because a bot could hide its failures that way.
+ */
+export function comparePlaces(names, a, b) {
+	const usable = row => Boolean(row) && !row.error && !row.integrity?.length && Number.isInteger(row.finished);
+	const lost = rows => names.filter(name => !usable(rows.get(name))).length, lostA = lost(a), lostB = lost(b), n = names.length;
+	const lossP = fisher(lostA, n - lostA, lostB, n - lostB);
+	const invalid = Math.max(lostA, lostB) > 0.05 * n ? 'more than 5% of places lost' : lossP < 0.05 ? 'one side lost clearly more places' : null;
+	const pairs = names.filter(name => usable(a.get(name)) && usable(b.get(name))).map(name => [a.get(name), b.get(name)]);
+	const sum = value => pairs.reduce((total, pair) => total + value(pair), 0), orders = sum(([one]) => one.planned);
+	const rate = finished => orders ? Math.round(1000 * finished / orders) / 10 : null, differences = pairs.map(([one, two]) => two.finished - one.finished);
+	return { invalid, planned: n, places: pairs.length, lostA, lostB, orders, finishedA: rate(sum(([one]) => one.finished)), finishedB: rate(sum(([, two]) => two.finished)), gap: rate(differences.reduce((x, y) => x + y, 0)),
+		placesAWon: differences.filter(d => d < 0).length, placesBWon: differences.filter(d => d > 0).length, deathsA: sum(([one]) => one.deaths), deathsB: sum(([, two]) => two.deaths), p: Number(signFlip(differences).toPrecision(3)) };
 }

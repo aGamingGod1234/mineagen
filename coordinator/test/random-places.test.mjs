@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, groundOf, mcnemar, nextOrder, pickaxeOf, placedOrder, quarterOf, recordedRuns, sameTarget, signFlip, playable, rankSeen, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, comparePlaces, drawPlaces, groundOf, mcnemar, nextOrder, pickaxeOf, placedOrder, quarterOf, recordedRuns, sameTarget, signFlip, playable, rankSeen, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -129,4 +129,14 @@ test('the paired test on places is exact', () => {
 	assert.equal(signFlip([1, 1, 1]), 0.25);
 	assert.equal(signFlip([2, -1, 0]), 1);
 	assert.ok(Math.abs(signFlip([1, 1, 1, 1, 1, 1, 1, -1]) - mcnemar(7, 1)) < 1e-12);
+});
+
+test('a comparison leaves lost places out on both sides and refuses when one bot lost clearly more', () => {
+	const names = Array.from({ length: 200 }, (_, i) => `p${i}`), side = (finished, lost = 0) => new Map(names.map((name, i) => [name, i < lost ? { name, error: 'gone' } : { name, planned: 4, finished, deaths: 0 }]));
+	const fair = comparePlaces(names, side(3, 2), side(2, 3));
+	assert.deepEqual([fair.invalid, fair.places, fair.lostA, fair.lostB, fair.finishedA, fair.finishedB, fair.gap], [null, 197, 2, 3, 75, 50, -25]);
+	assert.match(comparePlaces(names, side(3), side(3, 8)).invalid, /one side/);
+	assert.match(comparePlaces(names, side(3, 11), side(3, 11)).invalid, /more than 5%/);
+	const missing = side(3); for (const name of names.slice(0, 11)) missing.delete(name);
+	assert.equal(comparePlaces(names, side(3), missing).lostB, 11);
 });
