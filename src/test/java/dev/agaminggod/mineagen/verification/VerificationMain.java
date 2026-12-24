@@ -546,10 +546,10 @@ public final class VerificationMain {
 		passedAssertions += PovContractsVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.pov.PovRelayVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.client.pov.input.PovOutgoingRelayVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.HoldInWaterVerification.verify();
 		for (java.util.concurrent.Future<Integer> future : pendingChecks) {
 			try {
 				passedAssertions += future.get();
-		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.HoldInWaterVerification.verify();
 			} catch (java.util.concurrent.ExecutionException execution) {
 				Throwable cause = execution.getCause();
 				if (cause instanceof Exception exception) throw exception;
