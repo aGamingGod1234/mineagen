@@ -655,7 +655,15 @@ public final class AgentCommands {
 	private static int statusOne(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
 		try {
 			AgentRecord record = manager(context).resolve(StringArgumentType.getString(context, ARGUMENT_AGENT));
-			context.getSource().sendSuccess(() -> Component.literal(formatStatus(record)), false);
+			// Only the managed headless runner needs a teardown signal. Keep normal status
+			// replies and the active goal's polling path unchanged.
+			String suffix = "";
+			if ("1".equals(System.getenv("ARENA_QUALITY_OBSERVER")) && !record.state().isActive()) {
+				boolean pending = AgentServerRuntime.hasPendingReceipts(context.getSource().getServer(), record.agentId());
+				suffix = " Receipts: " + record.agentId() + (pending ? " pending." : " settled.");
+			}
+			String line = formatStatus(record) + suffix;
+			context.getSource().sendSuccess(() -> Component.literal(line), false);
 			return 1;
 		} catch (AgentDomainException exception) {
 			throw commandFailure(context, exception);
