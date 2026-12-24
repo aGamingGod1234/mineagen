@@ -13,10 +13,6 @@ public final class CoordinatorLaunchPolicy {
 	private CoordinatorLaunchPolicy() {
 	}
 
-	public static boolean shouldStart(boolean bridgeAuthenticated, boolean ownedProcessAlive, long createdAtEpochMs, long nowEpochMs) {
-		return !bridgeAuthenticated && !ownedProcessAlive && nowEpochMs - createdAtEpochMs >= STARTUP_GRACE_MS;
-	}
-
 	/** Capped delay before retry number {@code failures} (1+): 1, 2, 5, 15, then 30 s. */
 	public static long restartDelayMs(int failures) {
 		if (failures < 1) throw new IllegalArgumentException("failures must be at least 1");

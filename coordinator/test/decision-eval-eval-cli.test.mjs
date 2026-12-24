@@ -54,6 +54,7 @@ test('an error-only screen answers the incomplete cases again and decides on a n
 	try {
 		assert.equal(code, 0, log.slice(-3000));
 		assert.equal(summary.screenVerdict, 'INCONCLUSIVE');
+		assert.equal(summary.samplesPerCase, 3, 'the summary keeps how many samples each case was asked for');
 		assert.deepEqual(summary.stages.map((stage) => stage.name), ['screen', 'redo']);
 		assert.equal(summary.stages[1].ids, 6, 'only the six errored cases are asked again');
 		assert.equal(summary.stages[1].offset, 3, 'with sample indexes the screen never used');

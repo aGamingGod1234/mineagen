@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.IconSet;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.textures.GpuTexture;
+import dev.agaminggod.mineagen.client.compat.mixin.LevelRendererProgressAccessor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
@@ -107,18 +108,8 @@ public final class McClientCompat {
 		}
 	}
 
-	/** Turned toward the mouse like the inventory screen's player, without its name tag. */
-	public static void entityPreview(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int left, int top, int right, int bottom,
-			int size, float yOffset, float mouseX, float mouseY, net.minecraft.world.entity.LivingEntity entity) {
-		// Another player's name tag is skipped while the HUD is hidden; hide it only for this draw.
-		net.minecraft.client.Options options = net.minecraft.client.Minecraft.getInstance().options;
-		boolean hidden = options.hideGui;
-		options.hideGui = true;
-		try {
-			net.minecraft.client.gui.screens.inventory.InventoryScreen.extractEntityInInventoryFollowsMouse(graphics, left, top, right, bottom,
-					size, yOffset, mouseX, mouseY, entity);
-		} finally {
-			options.hideGui = hidden;
-		}
+	/** Who is how far with digging which block; the level keeps it since 26.2, its renderer before. */
+	public static it.unimi.dsi.fastutil.longs.Long2ObjectMap<java.util.SortedSet<net.minecraft.server.level.BlockDestructionProgress>> destructionProgress(net.minecraft.client.multiplayer.ClientLevel level) {
+		return ((LevelRendererProgressAccessor) Minecraft.getInstance().levelRenderer).mineagen$destructionProgress();
 	}
 }

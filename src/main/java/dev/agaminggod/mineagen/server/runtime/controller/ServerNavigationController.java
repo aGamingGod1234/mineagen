@@ -2271,17 +2271,6 @@ public final class ServerNavigationController implements ServerController {
 				&& Math.abs(player.y - waypoint.y) <= INTERMEDIATE_WAYPOINT_VERTICAL_TOLERANCE;
 	}
 
-	static boolean shouldRetryPlanning(
-			PathOutcome outcome,
-			boolean deferred,
-			long elapsedMs,
-			long timeoutMs
-	) {
-		Objects.requireNonNull(outcome, "outcome must not be null");
-		if (!deferred && outcome != PathOutcome.NODE_LIMIT && outcome != PathOutcome.TIME_LIMIT) return false;
-		return elapsedMs >= 0L && timeoutMs > 0L && elapsedMs < timeoutMs;
-	}
-
 	private static Vec3 center(GridPosition position) {
 		return new Vec3(position.x() + 0.5D, position.y(), position.z() + 0.5D);
 	}
@@ -2502,7 +2491,4 @@ public final class ServerNavigationController implements ServerController {
 		return count;
 	}
 
-	static boolean hasAirReserve(boolean inWater, int air) {
-		return !inWater || air > SwimPlanning.AIR_RESERVE_TICKS;
-	}
 }

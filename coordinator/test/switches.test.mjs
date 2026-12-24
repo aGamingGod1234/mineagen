@@ -185,7 +185,6 @@ const READS = [
 	['dig.floorLavaGuard', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'static boolean FLOOR_LAVA_GUARD = dev.agaminggod.mineagen.server.Switches.get("dig.floorLavaGuard");'],
 	['reflex.plugInflow', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'static boolean PLUG_INFLOW = dev.agaminggod.mineagen.server.Switches.get("reflex.plugInflow");'],
 	['fight.spawnerHold', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SpawnerHold.java', 'public static final boolean ENABLED = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHold");'],
-	['fight.spawnerHoldOpen', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SpawnerHold.java', 'public static final boolean OPEN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHoldOpen");'],
 	['fight.spawnerKillBox', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/SpawnerHold.java', 'public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");'],
 	['fight.forestHunt', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/WarpedForestHunt.java', 'static boolean enabled = dev.agaminggod.mineagen.server.Switches.get("fight.forestHunt");'],
 	['fight.shelterStare', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean SHELTER_STARE = dev.agaminggod.mineagen.server.Switches.get("fight.shelterStare");'],
@@ -195,7 +194,6 @@ const READS = [
 	['fight.hopShelterReturn', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean HOP_SHELTER_RETURN = dev.agaminggod.mineagen.server.Switches.get("fight.hopShelterReturn");'],
 	['fight.hopFirmSite', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'static boolean HOP_FIRM_SITE = dev.agaminggod.mineagen.server.Switches.get("fight.hopFirmSite");'],
 	['fight.fullIds', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerFightUntilController.java', 'Switches.get("fight.fullIds")'],
-	['fight.skipUnreachable', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/UnreachableTargets.java', 'Switches.get("fight.skipUnreachable")'],
 	['killPosition', 'src/main/java/dev/agaminggod/mineagen/server/perception/KillSighting.java', 'Switches.get("killPosition")'],
 	['watch', 'src/main/java/dev/agaminggod/mineagen/server/watch/Watcher.java', 'Switches.get("watch")'],
 	['fight.holdBailRetreat', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/CombatBailout.java', 'Switches.get("fight.holdBailRetreat")'],
@@ -222,9 +220,6 @@ const READS = [
 	['respawn.restFirst', 'coordinator/src/night-cover.mjs', "getSwitch('respawn.restFirst', environment)"],
 	['clock.thinkFreeze', 'coordinator/src/think-freeze.mjs', "getSwitch('clock.thinkFreeze', environment)"],
 	['perception.spawnerPlatform', 'src/main/java/dev/agaminggod/mineagen/server/perception/FarSight.java', 'Switches.get("perception.spawnerPlatform")'],
-	['travel.retraceFightThrough', 'coordinator/src/schema.mjs', "getSwitch('travel.retraceFightThrough')"],
-	['travel.retraceFightThrough', 'src/main/java/dev/agaminggod/mineagen/protocol/ProtocolCodec.java', 'Switches.get("travel.retraceFightThrough")'],
-	['travel.retraceFightThrough', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("travel.retraceFightThrough")'],
 	['travel.cutBamboo', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.cutBamboo")'],
 	['travel.handPassage', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.handPassage")'],
 	['search.heardLava', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerDigController.java', 'Switches.get("search.heardLava")'],
@@ -241,9 +236,7 @@ const READS = [
 	['results.keepBody', 'coordinator/src/native-minecraft-tools.mjs', "getSwitch('results.keepBody')"],
 	['find.swimDrop', 'coordinator/src/find-eyes.mjs', "getSwitch('find.swimDrop', environment)"],
 	['find.unseenHeading', 'coordinator/src/find-eyes.mjs', "getSwitch('find.unseenHeading', environment)"],
-	['wake.respawnLead', 'coordinator/src/observation-facts.mjs', "getSwitch('wake.respawnLead', process.env)"],
 	['codex.longExecYield', 'coordinator/src/dynamic-main.mjs', "getSwitch('codex.longExecYield', coordinatorEnvironment)"],
-	['orders.ledger', 'coordinator/src/order-ledger.mjs', "getSwitch('orders.ledger').value"],
 	['skills.backgroundJobs', 'coordinator/src/skill-jobs.mjs', "getSwitch('skills.backgroundJobs').value"],
 	['skills.modelOwnsJobStops', 'coordinator/src/skill-jobs.mjs', "getSwitch('skills.modelOwnsJobStops').value"],
 	['skills.orderKeepsOre', 'coordinator/src/order-stops.mjs', "getSwitch('skills.orderKeepsOre').value"],
@@ -254,7 +247,6 @@ const READS = [
 	['build.castInstead', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerBuildController.java', 'Switches.get("build.castInstead")'],
 	['build.castInstead', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("build.castInstead")'],
 	['travel.toolBeforeOre', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.toolBeforeOre")'],
-	['frame.clearLine', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ClearLine.java', 'Switches.get("frame.clearLine")'],
 	['goal.startBeforePlan', 'coordinator/src/dynamic-main.mjs', "getSwitch('goal.startBeforePlan', coordinatorEnvironment).value"],
 	['fight.ownShelter', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerSpawnerHoldController.java', 'Switches.get("fight.ownShelter")'],
 ];
@@ -305,7 +297,6 @@ test('every reader reads its switch through the registry, and no switch variable
 		'reflex.plugInflow': { property: 'mineagen.reflex.plugInflow', properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'perception.spawnerPlatform': { property: 'mineagen.perception.spawnerPlatform', properties: [[undefined, true], ['false', false], [' false', true]] },
 		'fight.spawnerHold': { property: 'mineagen.fight.spawnerHold', properties: [[undefined, true], ['false', false], [' false', true]] },
-		'fight.spawnerHoldOpen': { property: 'mineagen.fight.spawnerHoldOpen', properties: [[undefined, true], ['false', false], ['0', true]] },
 		'fight.spawnerKillBox': { property: 'mineagen.fight.spawnerKillBox', properties: [[undefined, true], ['false', false], ['0', true]] },
 		'fight.forestHunt': { property: 'mineagen.fight.forestHunt', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
 		'fight.shelterStare': { property: 'mineagen.fight.shelterStare', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
@@ -315,7 +306,6 @@ test('every reader reads its switch through the registry, and no switch variable
 		'fight.hopShelterReturn': { property: 'mineagen.fight.hopShelterReturn', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
 		'fight.hopFirmSite': { property: 'mineagen.fight.hopFirmSite', properties: [[undefined, false], ['true', true], ['TRUE', true], [' true', false]] },
 		'fight.fullIds': { property: 'mineagen.fight.fullIds', properties: [[undefined, true], ['false', false], ['FALSE', true]] },
-		'fight.skipUnreachable': { property: 'mineagen.fight.skipUnreachable', properties: [[undefined, true], ['false', false], ['FALSE', true]] },
 		'killPosition': { property: 'mineagen.killPosition', properties: [[undefined, true], ['false', false], [' FALSE ', false], ['no', true]] },
 		'watch': { property: 'mineagen.watch', properties: [[undefined, false], ['true', true], [' TRUE ', true], ['1', false]] },
 		'end.strikeRearm': { env: 'MINEAGEN_END_STRIKE_REARM', property: 'mineagen.end.strikeRearm', table: [[undefined, true], [' FALSE ', false], ['off', true]],
@@ -330,8 +320,6 @@ test('every reader reads its switch through the registry, and no switch variable
 			properties: [[undefined, true], ['false', false], ['TRUE', true], ['on', false]] },
 		'travel.toolBeforeOre': { env: 'MINEAGEN_TRAVEL_TOOL_BEFORE_ORE', property: 'mineagen.travel.toolBeforeOre', table: [[undefined, true], ['off', false], [' ON ', true], ['true', false]],
 			properties: [[undefined, true], ['false', false], ['TRUE', true], ['on', false]] },
-		'frame.clearLine': { env: 'MINEAGEN_FRAME_CLEAR_LINE', property: 'mineagen.frame.clearLine', table: [[undefined, false], [' ON ', true], ['true', false]],
-			properties: [[undefined, false], ['TRUE', true], ['on', false]] },
 	};
 	for (const [name, { env, property, table = [], properties = [] }] of Object.entries(cases)) {
 		for (const [value, expected] of table) {
@@ -344,6 +332,7 @@ test('every reader reads its switch through the registry, and no switch variable
 	// The dropped switches stay gone.
 	for (const name of ['find.lavaShaft', 'find.lavaStairs', 'find.caveFirst', 'find.heardLava', 'nether.tableRecovery', 'eyes.pickup', 'kit.shieldPlanks', 'end.fallCatch']) assert.equal(switchEntry(name), null);
 	assert.equal(switchEntry('fight.cover'), null);
+	for (const name of ['orders.ledger', 'wake.respawnLead']) assert.equal(switchEntry(name), null);
 });
 
 test('sources: default, env, property, and unseen when the property cannot be read', () => {
@@ -466,7 +455,6 @@ public class SwitchesParity {
 				!"false".equals(p.get("mineagen.reflex.plugInflow")),
 				!"false".equals(p.get("mineagen.perception.spawnerPlatform")),
 				!"false".equals(p.get("mineagen.fight.spawnerHold")),
-				!"false".equals(p.get("mineagen.fight.spawnerHoldOpen")),
 				!"false".equals(p.get("mineagen.fight.spawnerKillBox")),
 				"true".equalsIgnoreCase(p.get("mineagen.fight.forestHunt")),
 				"true".equalsIgnoreCase(p.get("mineagen.fight.shelterStare")),
@@ -476,7 +464,6 @@ public class SwitchesParity {
 				"true".equalsIgnoreCase(p.get("mineagen.fight.hopShelterReturn")),
 				"true".equalsIgnoreCase(p.get("mineagen.fight.hopFirmSite")),
 				!"false".equals(p.get("mineagen.fight.fullIds")),
-				!"false".equals(p.get("mineagen.fight.skipUnreachable")),
 				!"false".equalsIgnoreCase(p.getOrDefault("mineagen.killPosition", "true").trim()),
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_HOLD_BAIL_RETREAT")).trim()),
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_REST_SOFT_GROUND")).trim()),
@@ -492,8 +479,6 @@ public class SwitchesParity {
 				(!p.containsKey("mineagen.reflex.airCeiling") && !env.containsKey("MINEAGEN_REFLEX_AIR_CEILING"))
 						|| "true".equalsIgnoreCase(p.get("mineagen.reflex.airCeiling"))
 						|| "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_REFLEX_AIR_CEILING")).trim()),
-				// travel.retraceFightThrough is new (no old reader): what its parsers mean, property true or env on.
-				"true".equalsIgnoreCase(p.get("mineagen.travel.retraceFightThrough")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH")).trim()),
 				// travel.cutBamboo (no old reader; on by default since 22 Dec): on when neither is set, property true or env on.
 				(!p.containsKey("mineagen.travel.cutBamboo") && !env.containsKey("MINEAGEN_TRAVEL_CUT_BAMBOO"))
 						|| "true".equalsIgnoreCase(p.get("mineagen.travel.cutBamboo"))
@@ -521,12 +506,10 @@ public class SwitchesParity {
 				// travel.toolBeforeOre (no old reader; on by default since 22 Dec): with neither set it is on, else property true or env on.
 				(!p.containsKey("mineagen.travel.toolBeforeOre") && !env.containsKey("MINEAGEN_TRAVEL_TOOL_BEFORE_ORE"))
 						|| "true".equalsIgnoreCase(p.get("mineagen.travel.toolBeforeOre")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_TOOL_BEFORE_ORE")).trim()),
-				// frame.clearLine is new (no old reader): property true or env on.
-				"true".equalsIgnoreCase(p.get("mineagen.frame.clearLine")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_FRAME_CLEAR_LINE")).trim()),
 				// fight.ownShelter is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.fight.ownShelter")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_FIGHT_OWN_SHELTER")).trim()) };
-		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter" };
+		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerKillBox",
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "build.castInstead", "travel.toolBeforeOre", "fight.ownShelter" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();
