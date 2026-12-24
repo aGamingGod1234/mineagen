@@ -482,6 +482,7 @@ export const FAILURE_CODES = Object.freeze({
 	CONSERVATION_FAILED: ['internal', 'transfer conservation integrity check'],
 	CONTROLLER_NO_RESULT: ['internal', 'controller returned nothing, server bug'],
 	CONTROL_PROTOCOL_MISMATCH: ['internal', 'provider control protocol plumbing'],
+	CONVERSATION_BACKPRESSURE: ['internal', 'too many messages are already waiting'],
 	CONVERSATION_ID_TOO_LONG: ['internal', 'ids are server-resolved UUIDs and dimensions'],
 	CONVERSATION_WAKE_MISMATCH: ['internal', 'durable conversation wake bookkeeping'],
 	CONVERSATION_WAKE_PENDING: ['internal', 'durable conversation wake bookkeeping'],
