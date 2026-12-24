@@ -383,6 +383,7 @@ async function ask(type, order) {
 /** The next order of a place, after the pause its game had there (at most 20 s), from wherever the body now is. */
 async function following(place, nth, last) {
 	const dim = place.from.start.dim;
+	// The pickaxe is the start's, also when it has broken since: the orders of games without one are nearly all walks, so a side would gain by losing its tool.
 	const next = nextOrder({ links: drawn.links, id: place.id, position: nth, last, body: { at: await position(), dim, pickaxe: pickaxeOf(place.from.start) } });
 	if (next.pauseS > 0) { await s.fastRate(); await s.idleSleep(next.pauseS * 1000); await s.normalRate(); }
 	const start = (await position()).map(v => round(v)), want = aim(next);

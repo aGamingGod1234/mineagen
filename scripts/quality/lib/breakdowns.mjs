@@ -140,7 +140,8 @@ export function classifyOrder({ reasonCode, held, asked } = {}) {
 	return ORDER_CODES[reasonCode].class;
 }
 
-// A walk's own default distance to its place, and how far off a dig's height still counts as that height.
+// A walk's own default distance to its place, and how far off a dig's height still counts as that height. A later move within PLACE_BLOCKS counts
+// as got there even when the stopped walk asked for 1 or 2: the count asks whether the job was over, not whether the last step was exact.
 const PLACE_BLOCKS = 3, HEIGHT_BLOCKS = 2;
 // A later walk or dig this long after a stop still belongs to the stopped job; past it, passing by is chance.
 export const RESUME_MS = 600_000;

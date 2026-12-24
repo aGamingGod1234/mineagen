@@ -162,8 +162,10 @@ if (!scoring) {
 }
 if (dry) { console.log(`${worlds.length} worlds, ${seats.length} rooms of two servers; nothing started`); process.exit(0); }
 
-// A replay must not hide a change that hangs or crashes its server: the first try is counted on its own.
-const lostFirst = Object.fromEntries(Object.keys(sides).map(name => [name, seats.flatMap(({ room, seats: pair }) => pair.flatMap((seat, i) => seat?.side === name && !cameHome(firstOf(room, i)) ? [seat.world] : []))]));
+// A replay must not hide a change that hangs or crashes its server: the first try is counted on its own. The batch plays a room again by itself
+// when its machine is lost; which of its two servers was to blame is not known, so both count.
+const twice = new Set(((await json(path.join(out, 'play', 'batch.json')).catch(() => ({}))).outcomes ?? []).filter(room => room.attempts > 1).map(room => room.room));
+const lostFirst = Object.fromEntries(Object.keys(sides).map(name => [name, seats.flatMap(({ room, seats: pair }) => pair.flatMap((seat, i) => seat?.side === name && (twice.has(room) || !cameHome(firstOf(room, i))) ? [seat.world] : []))]));
 const rows = Object.fromEntries(Object.keys(sides).map(name => [name, new Map()])), records = Object.fromEntries(Object.keys(sides).map(name => [name, []]));
 for (const { room, seats: pair } of seats) for (const [i, seat] of pair.entries()) {
 	const at = seat && homeOf(room, i);
