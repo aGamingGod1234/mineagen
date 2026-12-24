@@ -1,0 +1,456 @@
+package dev.agaminggod.mineagen.server.perception;
+
+import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
+
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.agent.AgentDeathSnapshot;
+import dev.agaminggod.mineagen.compat.TestDedicatedServerBase;
+import dev.agaminggod.mineagen.server.perception.WalkedRoute.Point;
+import java.io.IOException;
+import java.lang.reflect.InvocationTargetException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Random;
+import java.util.TreeMap;
+import java.util.UUID;
+import net.minecraft.core.BlockPos;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.entity.Entity;
+import net.minecraft.world.level.Level;
+import net.minecraft.world.level.storage.LevelResource;
+import net.minecraft.world.phys.Vec3;
+
+/**
+ * What a bot remembers of its world, next to a list kept by hand: where it died, its nearest portal, where it walked, and
+ * the wood, planks, tables and chests it saw. Random games with several bots, in which the world is saved, closed and
+ * opened, breaks off without a save, cannot be written for a while, or has one bot's file damaged.
+ */
+public final class RememberedPlacesVerification {
+	private static final String NETHER = "minecraft:the_nether", OVERWORLD = "minecraft:overworld";
+	private static final int GAMES = 30, EVENTS = 80;
+	private static final Map<String, String> THINGS = Map.of("minecraft:oak_log", "wood", "minecraft:crimson_stem", "wood", "minecraft:birch_wood", "wood",
+			"minecraft:warped_hyphae", "wood", "minecraft:spruce_planks", "planks", "minecraft:crafting_table", "crafting table",
+			"minecraft:chest", "chest", "minecraft:barrel", "chest");
+	private static final List<String> OTHERS = List.of("minecraft:stone", "minecraft:ender_chest", "minecraft:lava", "minecraft:trapped_chest");
+	private static final List<String> PORTALS = List.of("minecraft:nether_portal", "minecraft:end_portal", "minecraft:end_gateway");
+
+	private RememberedPlacesVerification() {
+	}
+
+	public static int verify() {
+		try {
+			Path root = Files.createTempDirectory("mineagen-remembered-places");
+			Object server = field("server").get(null);
+			Map<UUID, RouteMemory> players = players(), before = new HashMap<>(players);
+			try {
+				TreeMap<String, Integer> seen = new TreeMap<>();
+				int checks = 0;
+				for (int game = 0; game < GAMES; game++) checks += new Game(game, root.resolve("world" + game), seen).play();
+				for (String kind : new String[] { "death", "portal", "walk", "sight", "another world", "saved", "opened", "broken off", "disk full", "damaged" }) {
+					assertTrue(seen.getOrDefault(kind, 0) >= 5, "enough games with " + kind + ": " + seen);
+				}
+				return checks + caps(root.resolve("full"));
+			} finally {
+				call("finishWrites");
+				players.clear();
+				players.putAll(before);
+				field("server").set(null, server);
+				try (var files = Files.walk(root)) {
+					for (Path file : files.sorted(Comparator.reverseOrder()).toList()) Files.delete(file);
+				}
+			}
+		} catch (ReflectiveOperationException | IOException exception) {
+			throw new AssertionError("the remembered places could not be played", exception);
+		}
+	}
+
+	/** What one bot should remember. */
+	private static final class Known {
+		private Point death;
+		private Point portal;
+		private final Map<Point, Point> walked = new LinkedHashMap<>();
+		private final Map<Point, String> things = new LinkedHashMap<>();
+		/** The two ends of its newest walk. */
+		private Point first;
+		private Point last;
+
+		private Known copy() {
+			Known copy = new Known();
+			copy.death = death;
+			copy.portal = portal;
+			copy.walked.putAll(walked);
+			copy.things.putAll(things);
+			copy.first = first;
+			copy.last = last;
+			return copy;
+		}
+	}
+
+	private static final class Game {
+		private final int number;
+		private final Random random;
+		private final Path world;
+		private final Map<String, Integer> seen;
+		private final List<UUID> bots = new ArrayList<>();
+		private Map<UUID, Known> now = new HashMap<>();
+		/** As in the files: what is left when the game breaks off. */
+		private Map<UUID, Known> saved = new HashMap<>();
+		private int event;
+		private String what = "";
+
+		private Game(int number, Path world, Map<String, Integer> seen) throws ReflectiveOperationException, IOException {
+			this.number = number;
+			this.random = new Random(number * 17L + 3L);
+			this.world = world;
+			this.seen = seen;
+			for (int bot = 0; bot < 3; bot++) {
+				UUID id = new UUID(random.nextLong(), random.nextLong());
+				bots.add(id);
+				now.put(id, new Known());
+				saved.put(id, new Known());
+			}
+			Files.createDirectories(world);
+			open(world);
+		}
+
+		private String at(String text) {
+			return text + " (game " + number + ", event " + event + ": " + what + ")";
+		}
+
+		private void came(String kind) {
+			what = kind;
+			seen.merge(kind, 1, Integer::sum);
+		}
+
+		private int play() throws ReflectiveOperationException, IOException {
+			int checks = 0;
+			for (event = 0; event < EVENTS; event++) {
+				UUID bot = bots.get(random.nextInt(bots.size()));
+				int pick = random.nextInt(100);
+				if (pick < 12) die(bot);
+				else if (pick < 22) portal(bot);
+				else if (pick < 50) walk(bot);
+				else if (pick < 80) look(bot);
+				else if (pick < 85) save();
+				else if (pick < 89) close();
+				else if (pick < 92) breakOff();
+				else if (pick < 93) full();
+				else if (pick < 94) damage(bot);
+				else if (pick < 96) elsewhere(bot);
+				else look(bot);
+				for (UUID each : event % 8 == 7 ? bots : List.of(bot)) checks += compare(each);
+			}
+			call("finishWrites");
+			return checks;
+		}
+
+		private String dimension() {
+			return random.nextInt(3) == 0 ? OVERWORLD : NETHER;
+		}
+
+		private Point spot(String dimension) {
+			return new Point(dimension, random.nextInt(81) - 40, 40 + random.nextInt(60), random.nextInt(81) - 40);
+		}
+
+		private void die(UUID bot) {
+			came("death");
+			Point spot = spot(dimension());
+			// Anywhere within the block, on both sides of zero.
+			RouteMemory.died(bot, new AgentDeathSnapshot("fell", spot.dimension(), spot.x() + random.nextInt(1_000) / 1_000.0D, spot.y() + random.nextInt(1_000) / 1_000.0D,
+					spot.z() + random.nextInt(1_000) / 1_000.0D, Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), 1_000L));
+			now.get(bot).death = spot;
+			// It comes back somewhere else: the portal it knew is no longer the way home.
+			now.get(bot).portal = null;
+		}
+
+		private void portal(UUID bot) {
+			came("portal");
+			Point spot = spot(dimension());
+			RouteMemory.rememberPortal(bot, spot.dimension(), spot.x(), spot.y(), spot.z());
+			now.get(bot).portal = spot;
+		}
+
+		/** A walk of its own, or on from where the last one ended. */
+		private void walk(UUID bot) {
+			came("walk");
+			Known known = now.get(bot);
+			Point at = known.last != null && random.nextBoolean() ? known.last : null;
+			if (at == null) at = known.first = spot(dimension());
+			List<int[]> steps = new ArrayList<>();
+			for (int count = 1 + random.nextInt(12); count > 0; count--) {
+				steps.add(new int[] { at.x(), at.y(), at.z() });
+				known.walked.put(at, at);
+				known.last = at;
+				at = new Point(at.dimension(), at.x() + (random.nextBoolean() ? 1 : 0), at.y() + random.nextInt(3) - 1, at.z() + 1);
+			}
+			assertEquals(known.walked.size(), RouteMemory.remember(bot, known.last.dimension(), steps), at("the number of places walked"));
+		}
+
+		private void look(UUID bot) throws ReflectiveOperationException {
+			came("sight");
+			Known known = now.get(bot);
+			Point eyes = known.last != null && random.nextBoolean() ? known.last : spot(dimension());
+			JsonArray blocks = new JsonArray();
+			List<String> names = new ArrayList<>(THINGS.keySet().stream().sorted().toList());
+			names.addAll(OTHERS);
+			names.addAll(PORTALS);
+			for (int count = 1 + random.nextInt(6); count > 0; count--) {
+				String name = names.get(random.nextInt(names.size()));
+				// Now and then a place already known, where something else may stand by now.
+				Point place = !known.things.isEmpty() && random.nextInt(3) == 0 ? known.things.keySet().iterator().next() : spot(eyes.dimension());
+				if (!place.dimension().equals(eyes.dimension())) place = spot(eyes.dimension());
+				JsonObject block = new JsonObject();
+				block.addProperty("blockId", name);
+				block.addProperty("x", place.x());
+				block.addProperty("y", place.y());
+				block.addProperty("z", place.z());
+				blocks.add(block);
+				known.things.remove(place);
+				if (THINGS.containsKey(name)) known.things.put(place, name);
+				if (PORTALS.contains(name) && (known.portal == null || !known.portal.dimension().equals(place.dimension()) || eyes.distance(place) < eyes.distance(known.portal))) known.portal = place;
+				// Where it stood when it saw lava counts as a place it knows.
+				if (name.equals("minecraft:lava")) known.walked.put(eyes, eyes);
+			}
+			ServerPlayer body = body(bot, eyes);
+			RouteMemory.of(body).seen(body, blocks);
+		}
+
+		private void save() throws ReflectiveOperationException {
+			came("saved");
+			call("saveAll", server());
+			if (random.nextBoolean()) call("awaitWrites");
+			keep();
+		}
+
+		private void keep() {
+			saved = new HashMap<>();
+			// Only bots somebody asked about have a memory to write; the others' files stay as they are.
+			now.forEach((bot, known) -> saved.put(bot, known.copy()));
+		}
+
+		private void close() throws ReflectiveOperationException {
+			came("opened");
+			call("saveAll", server());
+			call("finishWrites");
+			keep();
+			open(world);
+		}
+
+		/** The computer goes off: only what was saved is left. */
+		private void breakOff() throws ReflectiveOperationException {
+			came("broken off");
+			call("finishWrites");
+			now = new HashMap<>();
+			saved.forEach((bot, known) -> now.put(bot, known.copy()));
+			open(world);
+		}
+
+		/** Files cannot be written while something is in the way; the first save after that writes all of it. */
+		private void full() throws ReflectiveOperationException, IOException {
+			came("disk full");
+			call("finishWrites");
+			Path folder = RouteMemory.folder(server()), aside = world.resolve("aside");
+			boolean was = Files.exists(folder);
+			if (was) Files.move(folder, aside);
+			else Files.createDirectories(folder.getParent());
+			Files.writeString(folder, "in the way");
+			call("saveAll", server());
+			call("awaitWrites");
+			Files.delete(folder);
+			if (was) Files.move(aside, folder);
+			if (random.nextBoolean()) breakOff();
+			else close();
+		}
+
+		/** One bot's file is damaged: that bot starts afresh, the others know everything. */
+		private void damage(UUID bot) throws ReflectiveOperationException, IOException {
+			close();
+			came("damaged");
+			Path file = RouteMemory.folder(server()).resolve(bot + ".json");
+			if (!Files.exists(file)) return;
+			String text = Files.readString(file);
+			Files.writeString(file, random.nextBoolean() ? text.substring(0, random.nextInt(text.length())) : text.replace("\"format\":1", "\"format\":2"));
+			now.put(bot, new Known());
+			saved.put(bot, new Known());
+		}
+
+		/** Another world knows nothing of this one, and back here everything is as it was. */
+		private void elsewhere(UUID bot) throws ReflectiveOperationException, IOException {
+			close();
+			came("another world");
+			open(world.resolve("other" + event));
+			assertEquals("0 walked, died null", RouteMemory.of(body(bot, spot(NETHER))).facts(body(bot, spot(NETHER))).get("walkedCells").getAsInt() + " walked, died "
+					+ place(RouteMemory.of(body(bot, spot(NETHER))).write(), "death"), at("another world starts with nothing remembered"));
+			call("saveAll", server());
+			call("finishWrites");
+			open(world);
+		}
+
+		private int compare(UUID bot) throws ReflectiveOperationException {
+			Known known = now.get(bot);
+			Point here = known.last != null && known.last.dimension().equals(NETHER) && random.nextBoolean() ? known.last : spot(NETHER);
+			ServerPlayer body = body(bot, here);
+			RouteMemory memory = RouteMemory.of(body);
+			JsonObject file = memory.write();
+			assertEquals(known.death, place(file, "death"), at("where it died"));
+			assertEquals(known.portal, place(file, "portal"), at("its portal"));
+			for (Point step : known.walked.keySet()) assertTrue(memory.stood(step), at("it knows it stood at " + step));
+			if (known.last != null) {
+				ServerPlayer end = body(bot, known.last);
+				assertTrue(memory.path(end, known.first.dimension(), known.first.x(), known.first.y(), known.first.z()) != null, at("it knows the way back along its newest walk"));
+			}
+			Point never = new Point(NETHER, 500, 70, random.nextInt(9));
+			assertTrue(!memory.stood(never), at("it knows it never stood at " + never));
+			Map<Point, String> things = new HashMap<>();
+			for (var value : file.getAsJsonArray("resources")) {
+				JsonObject thing = value.getAsJsonObject();
+				assertEquals(THINGS.get(thing.get("blockId").getAsString()), thing.get("kind").getAsString(), at("what kind of thing it is"));
+				things.put(new Point(thing.get("dimension").getAsString(), thing.get("x").getAsInt(), thing.get("y").getAsInt(), thing.get("z").getAsInt()), thing.get("blockId").getAsString());
+			}
+			assertEquals(known.things, things, at("the things it saw"));
+
+			// What the AI is told, standing in the Nether.
+			if (known.death != null && known.death.dimension().equals(NETHER) && Math.abs(known.death.x() - here.x()) <= 12 && Math.abs(known.death.z() - here.z()) <= 12) {
+				// Close to where it died the real ground is looked at as well: out of reach here.
+				return 8;
+			}
+			JsonObject told = memory.facts(body);
+			assertEquals(known.walked.size(), told.get("walkedCells").getAsInt(), at("how many places it is told it walked"));
+			assertEquals(known.death, told.has("death") ? told(told.getAsJsonObject("death")) : null, at("where it is told it died"));
+			Point home = known.portal != null && known.portal.dimension().equals(NETHER) ? known.portal : null;
+			assertEquals(home, told.has("portal") ? told(told.getAsJsonObject("portal")) : null, at("the portal it is told of"));
+			Map<String, Double> nearest = new TreeMap<>(), said = new TreeMap<>();
+			known.things.forEach((place, name) -> {
+				if (place.dimension().equals(NETHER)) nearest.merge(THINGS.get(name), place.distance(here), Math::min);
+			});
+			for (var value : told.getAsJsonArray("seenResources")) {
+				JsonObject thing = value.getAsJsonObject();
+				Point place = told(thing);
+				assertEquals(thing.get("blockId").getAsString(), known.things.get(place), at("what it is told stands at " + place));
+				said.put(thing.get("kind").getAsString(), place.distance(here));
+			}
+			assertEquals(nearest, said, at("the nearest of each kind"));
+			return 14;
+		}
+	}
+
+	/** Only the newest of very many things are kept, as many as the file holds. */
+	private static int caps(Path world) throws ReflectiveOperationException, IOException {
+		Files.createDirectories(world);
+		open(world);
+		UUID bot = new UUID(5L, 6L);
+		ServerPlayer body = body(bot, new Point(NETHER, 0, 70, 0));
+		for (int index = 0; index < 1_100; index++) {
+			JsonArray one = new JsonArray();
+			JsonObject block = new JsonObject();
+			block.addProperty("blockId", "minecraft:chest");
+			block.addProperty("x", index);
+			block.addProperty("y", 70);
+			block.addProperty("z", 0);
+			one.add(block);
+			RouteMemory.of(body).seen(body, one);
+			// The first one is looked at again and again: it stays known.
+			if (index % 100 == 99) {
+				block.addProperty("x", 0);
+				RouteMemory.of(body).seen(body, one);
+			}
+		}
+		call("saveAll", server());
+		call("finishWrites");
+		open(world);
+		List<Integer> kept = new ArrayList<>();
+		for (var value : RouteMemory.of(body).write().getAsJsonArray("resources")) kept.add(value.getAsJsonObject().get("x").getAsInt());
+		assertTrue(kept.contains(0), "the chest seen again last is still known");
+		assertTrue(kept.contains(1_099) && kept.contains(200), "the newest chests are still known");
+		assertTrue(kept.size() >= 1_000 && kept.size() < 1_100, "the list of chests stays bounded: " + kept.size());
+		return 3;
+	}
+
+	private static Point told(JsonObject place) {
+		return new Point(place.get("dimension").getAsString(), place.get("x").getAsInt(), place.get("y").getAsInt(), place.get("z").getAsInt());
+	}
+
+	private static Point place(JsonObject file, String name) {
+		if (!file.has(name)) return null;
+		JsonArray numbers = file.getAsJsonArray(name);
+		return new Point(file.getAsJsonArray("dimensions").get(numbers.get(0).getAsInt()).getAsString(), numbers.get(1).getAsInt(), numbers.get(2).getAsInt(), numbers.get(3).getAsInt());
+	}
+
+	/** A game started in this folder: nothing in memory. */
+	private static void open(Path world) throws ReflectiveOperationException {
+		World server = (World) unsafe().allocateInstance(World.class);
+		server.folder = world;
+		players().clear();
+		field("server").set(null, server);
+	}
+
+	private static MinecraftServer server() throws ReflectiveOperationException {
+		return (MinecraftServer) field("server").get(null);
+	}
+
+	private static final class World extends TestDedicatedServerBase {
+		private Path folder;
+
+		private World() {
+		}
+
+		@Override
+		public Path getWorldPath(LevelResource resource) {
+			return folder;
+		}
+	}
+
+	private static ServerPlayer body(UUID bot, Point at) throws ReflectiveOperationException {
+		ServerLevel level = (ServerLevel) unsafe().allocateInstance(ServerLevel.class);
+		put(level, Level.class, "dimension", at.dimension().equals(NETHER) ? Level.NETHER : Level.OVERWORLD);
+		ServerPlayer body = (ServerPlayer) unsafe().allocateInstance(ServerPlayer.class);
+		body.setId(1);
+		put(body, Entity.class, "uuid", bot);
+		put(body, Entity.class, "level", level);
+		put(body, Entity.class, "position", new Vec3(at.x(), at.y(), at.z()));
+		put(body, Entity.class, "blockPosition", new BlockPos(at.x(), at.y(), at.z()));
+		return body;
+	}
+
+	private static java.lang.reflect.Field field(String name) throws ReflectiveOperationException {
+		java.lang.reflect.Field field = RouteMemory.class.getDeclaredField(name);
+		field.setAccessible(true);
+		return field;
+	}
+
+	@SuppressWarnings("unchecked")
+	private static Map<UUID, RouteMemory> players() throws ReflectiveOperationException {
+		return (Map<UUID, RouteMemory>) field("PLAYERS").get(null);
+	}
+
+	private static void call(String name, MinecraftServer... with) throws ReflectiveOperationException {
+		var method = with.length == 0 ? RouteMemory.class.getDeclaredMethod(name) : RouteMemory.class.getDeclaredMethod(name, MinecraftServer.class);
+		method.setAccessible(true);
+		try {
+			method.invoke(null, (Object[]) with);
+		} catch (InvocationTargetException exception) {
+			throw new AssertionError(name + " failed", exception.getCause());
+		}
+	}
+
+	private static void put(Object target, Class<?> owner, String name, Object value) throws ReflectiveOperationException {
+		unsafe().putObject(target, unsafe().objectFieldOffset(owner.getDeclaredField(name)), value);
+	}
+
+	private static sun.misc.Unsafe unsafe() throws ReflectiveOperationException {
+		java.lang.reflect.Field field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+		field.setAccessible(true);
+		return (sun.misc.Unsafe) field.get(null);
+	}
+}
