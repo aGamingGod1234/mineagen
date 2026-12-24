@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.pov;
 
 import dev.agaminggod.mineagen.server.WorldMemory;
+import dev.agaminggod.mineagen.server.perception.PlayerObservationEvents;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -75,6 +76,8 @@ public final class PovMessageRelay {
 		}
 		Target target = TARGETS.get(player.getUUID());
 		if (target != null) {
+			// Every player gets their own copy of an activity line, in different words, so the match below would miss it.
+			if (PlayerObservationEvents.isActivityLine(text.message())) return;
 			PENDING.add(new Pending(target.operatorId(), target.agentName(), text.message(), text.overlay()));
 			return;
 		}

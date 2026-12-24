@@ -150,8 +150,8 @@ public final class AgentChatReporter {
 		MinecraftServer server = manager.server();
 		if (server == null) return;
 		try {
-			PlayerObservationEvents.activityLine(noticeLine(displayName, record.profile().provider(), level, body),
-					line -> server.getPlayerList().broadcastSystemMessage(line, false));
+			Component line = noticeLine(displayName, record.profile().provider(), level, body);
+			broadcast(server.getPlayerList(), line, line);
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not broadcast agent notice {} for {}", code, record.agentId(), exception);
 		}
@@ -275,7 +275,17 @@ public final class AgentChatReporter {
 				.withStyle(familyColor(record.profile().provider()));
 		MutableComponent body = Component.literal(" " + (message == null || message.isBlank() ? "No details." : message))
 				.withStyle(messageColor);
-		PlayerObservationEvents.activityLine(prefix.append(body), line -> manager.server().getPlayerList().broadcastSystemMessage(line, false));
+		Component line = prefix.append(body);
+		broadcast(manager.server().getPlayerList(), line, line);
+	}
+
+	/**
+	 * One chat line for two kinds of reader. The console and every bot get {@code exact}: bots keep it in the events their
+	 * model can look up, so rewording it would change what the AI reads. People get {@code forPeople}.
+	 */
+	static void broadcast(net.minecraft.server.players.PlayerList players, Component exact, Component forPeople) {
+		PlayerObservationEvents.activityLine(exact, line -> players.broadcastSystemMessage(line,
+				player -> player instanceof carpet.patches.EntityPlayerMPFake ? line : forPeople, false));
 	}
 
 	private static ChatFormatting familyColor(String provider) {

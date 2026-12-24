@@ -4092,7 +4092,8 @@ public final class MultiplexedServerBridgeVerification {
 
 		@Override public ServerPlayer getPlayer(UUID uuid) { return null; }
 		@Override public ServerPlayer getPlayerByName(String name) { return null; }
-		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message, boolean overlay) { }
+		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message,
+				java.util.function.Function<ServerPlayer, net.minecraft.network.chat.Component> perPlayer, boolean overlay) { }
 	}
 
 	private static final class ShutdownRaceServerSocket extends ServerSocket {

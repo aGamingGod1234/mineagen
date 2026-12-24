@@ -207,7 +207,8 @@ public final class AgentFeedVerification {
 	private static final class FeedPlayers extends net.minecraft.server.dedicated.DedicatedPlayerList {
 		java.util.List<String> lines;
 		private FeedPlayers() { super(null, null, null); }
-		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message, boolean overlay) {
+		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message,
+				java.util.function.Function<net.minecraft.server.level.ServerPlayer, net.minecraft.network.chat.Component> perPlayer, boolean overlay) {
 			lines.add(message.getString());
 		}
 	}
