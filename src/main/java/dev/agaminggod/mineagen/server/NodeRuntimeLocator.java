@@ -56,7 +56,7 @@ final class NodeRuntimeLocator {
 		return explicit != null && !explicit.isBlank() || Files.exists(bundledCandidate(packageRoot)) ? List.of() : systemPlaces;
 	}
 
-	/** Rights can change without the file changing, so a Node.js from a system place is checked again on every use. */
+	/** Rights can change without the file changing, so a Node.js from a system place is checked again here; the supervisor watches the rights too. */
 	private static boolean stillTrusted(LocatedNode node) {
 		if (node.source() != Source.SYSTEM_PLACE) return true;
 		try {

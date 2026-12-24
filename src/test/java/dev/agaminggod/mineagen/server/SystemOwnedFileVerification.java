@@ -54,6 +54,11 @@ public final class SystemOwnedFileVerification {
 			refuses(Reason.OTHERS_CAN_WRITE, "/" + above + " can be changed by others");
 			disk.put(at(above), good);
 		}
+		String trusted = SystemOwnedFile.standing(PLACE, this::read);
+		disk.put(at("usr/local"), new Entry(Kind.FOLDER, null, true, true));
+		assertTrue(!trusted.equals(SystemOwnedFile.standing(PLACE, this::read)), "new rights on a folder above change what the watch sees");
+		folder("usr/local");
+		assertEquals(trusted, SystemOwnedFile.standing(PLACE, this::read), "and taking them back is noticed too");
 		folder("usr/local/bin/node");
 		refuses(Reason.NOT_A_FILE, "a folder named node");
 		put("usr/local/bin/node", Kind.OTHER, null);
@@ -71,7 +76,7 @@ public final class SystemOwnedFileVerification {
 		} catch (Refused refused) {
 			assertEquals(Reason.NOT_A_FILE, refused.reason(), "a relative place");
 		}
-		return checks + 1;
+		return checks + 3;
 	}
 
 	private int links() throws Exception {
@@ -123,12 +128,28 @@ public final class SystemOwnedFileVerification {
 				assertTrue(refused.reason() == Reason.NOT_THE_SYSTEMS || refused.reason() == Reason.OTHERS_CAN_WRITE,
 						"a file in the temporary folder is refused for its rights: " + refused.getMessage());
 			}
+			List<Path> before = NodeRuntimeLocator.systemPlaces;
+			String explicit = System.clearProperty(NodeRuntimeLocator.PROPERTY);
+			String packageRoot = System.setProperty("mineagen.packageRoot", own.toString());
+			try {
+				NodeRuntimeLocator.systemPlaces = List.of(file);
+				var resolver = new CoordinatorProcessSupervisor.DefaultDependencyResolver(own.resolve("game"), Map.of());
+				String refusal = SystemOwnedFile.standing(file);
+				assertTrue(refusal.startsWith(" refused: "), "a file others can change is refused: " + refusal);
+				assertTrue(resolver.fingerprint().contains(refusal) && resolver.monitorFingerprint().contains(refusal),
+						"the watch that runs every second sees who may change Node.js");
+			} finally {
+				NodeRuntimeLocator.systemPlaces = before;
+				if (explicit != null) System.setProperty(NodeRuntimeLocator.PROPERTY, explicit);
+				if (packageRoot == null) System.clearProperty("mineagen.packageRoot");
+				else System.setProperty("mineagen.packageRoot", packageRoot);
+			}
 		} finally {
 			deleteTree(own);
 		}
 		Path systems = Path.of(SystemOwnedFile.isWindows() ? "C:\\Windows\\System32\\cmd.exe" : "/bin/sh");
 		assertTrue(Files.isRegularFile(SystemOwnedFile.resolve(systems)), "the system's own command line passes");
-		return 2;
+		return 4;
 	}
 
 	private int choice() throws Exception {

@@ -33,6 +33,19 @@ final class SystemOwnedFile {
 		return resolve(place, isWindows() ? new WindowsReader() : SystemOwnedFile::readPosix);
 	}
 
+	/** What {@link #resolve(Path)} says right now, for a watch that has to notice when it says something else. */
+	static String standing(Path place) {
+		return standing(place, isWindows() ? new WindowsReader() : SystemOwnedFile::readPosix);
+	}
+
+	static String standing(Path place, Reader reader) {
+		try {
+			return " leads to " + resolve(place, reader);
+		} catch (Refused refused) {
+			return " refused: " + refused.getMessage();
+		}
+	}
+
 	static Path resolve(Path place, Reader reader) throws Refused {
 		if (!place.isAbsolute()) throw new Refused(Reason.NOT_A_FILE, place);
 		Path root = place.getRoot();
