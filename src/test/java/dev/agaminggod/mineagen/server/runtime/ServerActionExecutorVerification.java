@@ -994,12 +994,6 @@ public final class ServerActionExecutorVerification {
 			@Override public int size() { return 0; }
 		});
 		executor.tick();
-		assertEquals(1, turns.size(), "an action ended by another one earlier in the tick gets no turn");
-		assertEquals(0, refused.get(), "no action offers a second, different result");
-		assertEquals(2, first.size(), "each ended action reported its end");
-		for (ServerActionResult result : first.values()) {
-			assertEquals(ServerActionState.CANCELLED, result.state(), "the end it reports is the cancellation");
-		}
 		for (AgentId id : agents) {
 			ServerActionRequest request = requests.get(id);
 			ServerActionRequest respawn = new ServerActionRequest(id, request.goalRevision(), "respawn-" + request.actionId(),
@@ -1007,6 +1001,12 @@ public final class ServerActionExecutorVerification {
 			executor.submitLegacy(respawn);
 			assertFalse(first.containsKey(respawn.actionId()), "the respawn is taken, not refused as ACTION_ALREADY_ACTIVE");
 		}
+		assertEquals(0, refused.get(), "no action offers a second, different result");
+		assertEquals(2, first.size(), "each ended action reported its end");
+		for (ServerActionResult result : first.values()) {
+			assertEquals(ServerActionState.CANCELLED, result.state(), "the end it reports is the cancellation");
+		}
+		assertEquals(1, turns.size(), "an action ended by another one earlier in the tick gets no turn");
 	}
 
 	@SuppressWarnings("unchecked")
