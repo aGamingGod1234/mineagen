@@ -581,7 +581,7 @@ public final class SightedFeaturesVerification {
 		} catch (ReflectiveOperationException failure) { throw new AssertionError("real structure naming boundary fixture failed", failure); }
 	}
 
-	private static final class StructureBoundaryLevel extends net.minecraft.server.level.ServerLevel {
+	private static final class StructureBoundaryLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }
@@ -1010,7 +1010,7 @@ public final class SightedFeaturesVerification {
 	}
 
 	/** A two-section (y 0 to 31) level of loaded test chunks; constructors are never run. */
-	private static final class ScanLevel extends net.minecraft.server.level.ServerLevel {
+	private static final class ScanLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }

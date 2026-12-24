@@ -1,6 +1,8 @@
 package dev.agaminggod.mineagen.client.gui.ground;
 
 import com.mojang.blaze3d.vertex.QuadInstance;
+import dev.agaminggod.mineagen.client.compat.McClientCompat;
+import dev.agaminggod.mineagen.compat.McCompat;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -532,7 +534,7 @@ final class GroundBuilder {
 		}
 		if (corners) lighter.prepareQuadAmbientOcclusion(view, state, pos, quad, shade);
 		else lighter.prepareQuadFlat(view, state, pos, -1, quad, shade);
-		for (int i = 0; i < 4; i++) faceColour[i] = lit(shade.getColor(i), tint, shade.getLightCoordsWithEmission(i, quad.materialInfo().lightEmission()), a, b, y);
+		for (int i = 0; i < 4; i++) faceColour[i] = lit(McClientCompat.shade(shade, i), tint, shade.getLightCoordsWithEmission(i, quad.materialInfo().lightEmission()), a, b, y);
 		emit(quad.materialInfo().layer() == ChunkSectionLayer.TRANSLUCENT ? mesh.clear : mesh.solid, a, b, y);
 	}
 
@@ -569,7 +571,7 @@ final class GroundBuilder {
 			}
 			if (area(faceA, faceB, faceY) < -.001F) emit(into[0], a, b, y);
 		});
-		fluids.tesselate(view, pos, layer -> {
+		McClientCompat.fluidFaces(fluids, view, pos, layer -> {
 			into[0] = layer == ChunkSectionLayer.TRANSLUCENT ? mesh.clear : mesh.solid;
 			return faces;
 		}, state, fluid);
@@ -590,7 +592,7 @@ final class GroundBuilder {
 
 	private boolean sameFluid(int a, int b, int y, FluidState fluid) {
 		BlockState state = openAt(a, b, y) ? stateAt(a, b, y) : null;
-		return state != null && state.getFluidState().getType().isSame(fluid.getType());
+		return state != null && McCompat.sameFluid(state.getFluidState().getType(), fluid.getType());
 	}
 
 	private void wet(int a, int b, int y, float height, int kind, FluidModel model, BlockState state, BlockPos pos) {

@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.compat.McCompat;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.util.Mth;
@@ -28,7 +29,7 @@ public final class LavaStep {
 	}
 
 	static boolean lava(BlockState state) {
-		return state != null && state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.LAVA);
+		return state != null && McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.LAVA);
 	}
 
 	/**

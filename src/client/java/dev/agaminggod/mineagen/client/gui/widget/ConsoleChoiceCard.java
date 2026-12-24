@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.client.gui.widget;
 
+import dev.agaminggod.mineagen.client.compat.McWidget;
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleFocusTarget;
 import dev.agaminggod.mineagen.client.gui.ConsoleMotion;
@@ -9,7 +10,6 @@ import dev.agaminggod.mineagen.client.gui.PixelMark;
 import java.util.Objects;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
-import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.narration.NarratedElementType;
 import net.minecraft.client.gui.narration.NarrationElementOutput;
 import net.minecraft.client.input.KeyEvent;
@@ -18,7 +18,7 @@ import net.minecraft.network.chat.Component;
 import com.mojang.blaze3d.platform.InputConstants;
 
 /** A selectable card for one model tool: its mark, name and one status line; sign-in shows where you pick it. */
-public final class ConsoleChoiceCard extends AbstractWidget implements ConsoleFocusTarget {
+public final class ConsoleChoiceCard extends McWidget implements ConsoleFocusTarget {
 	private final Font font;
 	private final String title;
 	private final String status;

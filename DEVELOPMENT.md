@@ -4,7 +4,7 @@ This file covers building, testing and packaging Mineagen, and the detailed beha
 
 ## What the project is made of
 
-Mineagen is a Fabric + Carpet mod pack and a local coordinator for Minecraft Java 26.x: 26.1, 26.1.1, 26.1.2, 26.2 and 26.3. 26.3 is the default build and the Windows release. It adds offline fake players controlled through the Codex CLI or Claude Code, using their existing local logins.
+Mineagen is a Fabric + Carpet mod pack and a local coordinator for Minecraft Java 26.x: 26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4 and 26.4.1. 26.3 is the default build and the Windows release. It adds offline fake players controlled through the Codex CLI or Claude Code, using their existing local logins.
 
 By default the mod stores no provider API keys. An operator can save one key per provider from the control center. This works only for the host of a single-player or opened-to-LAN world, over the in-memory connection. The client never sends the key anywhere else. The server refuses a key from any other sender before it validates the key or changes the key file. A dedicated server uses the CLI login or the environment variables on its own machine. The mod writes the key to `runtime/provider-keys/<provider>.key` under the installed runtime folder with owner-only permissions. On Windows the file holds one line, `mineagen-provider-key:1:dpapi:<base64>`, the key encrypted to the current Windows user with DPAPI. If encryption fails, or on Linux and macOS, the file holds the bare key. An older bare-key file still loads and is encrypted the next time a key is saved. The mod passes the key to the coordinator as `OPENAI_API_KEY` or `ANTHROPIC_API_KEY`. An explicit server environment variable of that name overrides the saved key.
 
@@ -47,13 +47,14 @@ One source tree builds a separate mod JAR for each 26.x drop. The default is 26.
 | `26.1` | 26.1, 26.1.1, 26.1.2 | 26.1.2, Fabric API 0.155.3, Carpet 26.1+v260402 | `mineagen-<version>+mc26.1.jar` |
 | `26.2` | 26.2 | 26.2, Fabric API 0.161.0, Carpet 26.2+v260616 | `mineagen-<version>+mc26.2.jar` |
 | `26.3` (default) | 26.3 | 26.3, Fabric API 0.165.0, Carpet 26.3+v260915 | `mineagen-<version>.jar` |
+| `26.4` | 26.4, 26.4.1 | 26.4.1, Fabric API 0.170.1, Carpet 26.4.1+v261219 | `mineagen-<version>+mc26.4.jar` |
 
 ```bash
 ./scripts/fetch-libs.sh 26.2
 ./gradlew -Pmc=26.2 check build verifyMixinTargets
 ```
 
-`gradle/mc/<target>.properties` overrides `gradle.properties` for every project. Minecraft API differences go through per-target shims under `src/compat/<target>/` (`McCompat`, `McClientCompat`, `McBlocks`, `McEntityTypes`, and the test bases), along with the mixins that only one drop needs. The 26.1 and 26.2 targets keep their dependency lockfiles under `gradle/locks/<target>/`; the default 26.3 target uses the `gradle.lockfile` in each project. `verifyMixinTargets` (Python 3) checks every mixin's target class, method, `@At`, `@Accessor` and `@Invoker` against that drop's real classes. `verifyPovMixins` then applies them under Fabric. CI runs the full check for all three targets and uploads each target's mod JARs. The Windows release defaults to 26.3; source runtime preparation accepts `-Target` and guards against mixing prepared targets.
+`gradle/mc/<target>.properties` overrides `gradle.properties` for every project. Minecraft API differences go through per-target shims under `src/compat/<target>/` (`McCompat`, `McClientCompat`, `McBlocks`, `McEntityTypes`, and the test bases), along with the mixins that only one drop needs. The 26.1, 26.2 and 26.4 targets keep their dependency lockfiles under `gradle/locks/<target>/`; the default 26.3 target uses the `gradle.lockfile` in each project. `verifyMixinTargets` (Python 3) checks every mixin's target class, method, `@At`, `@Accessor` and `@Invoker` against that drop's real classes. `verifyPovMixins` then applies them under Fabric. CI runs the full check for all four targets and uploads each target's mod JARs. The Windows release defaults to 26.3; source runtime preparation accepts `-Target` and guards against mixing prepared targets.
 
 ## Prepare the source-checkout runtime
 
@@ -84,7 +85,7 @@ Install and sign in to the provider CLI on the coordinator machine: Codex CLI or
 2. Run the Release workflow by hand on `main` with the tag name, for example `v0.2.1`. This dry run builds every file, writes the checksums and keeps the files as run artifacts for 3 days. It creates no release.
 3. Push the tag `v<version>` on the `main` commit. Tags cannot be moved or deleted, so check the commit first.
 
-The workflow fails unless the tag is `v` followed by `mod_version`. It checks and builds the mod for 26.1, 26.2 and 26.3, then publishes the release with generated notes and these files:
+The workflow fails unless the tag is `v` followed by `mod_version`. It checks and builds the mod for 26.1, 26.2, 26.3 and 26.4, then publishes the release with generated notes and these files:
 
 - `mineagen-<version>+mc<target>.jar` for each target. A local 26.3 build is named `mineagen-<version>.jar`; the release adds `+mc26.3`.
 - `mineagen-voice-<version>+mc<target>.jar`, the voice add-on for each target.

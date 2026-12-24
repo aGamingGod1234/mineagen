@@ -4,6 +4,7 @@ import static dev.agaminggod.mineagen.verification.Verify.check;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.function.Predicate;
+import dev.agaminggod.mineagen.compat.TestCompat;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import net.minecraft.core.BlockPos;
@@ -228,6 +229,15 @@ public final class BreakSightlineVerification {
 
 		Vec3 roundingEye = new Vec3(-1.499120116856488D, 0.5983268943996976D, 0.4938081987292421D);
 		Vec3 missed = BreakSightline.visiblePoint(edge, context, roundingEye, slitTarget, reach);
+		// 26.4 rounds the player's angles differently, so the recorded eye keeps its aim there. Move the eye sideways and
+		// each time back to where the line to the block's middle enters its west face just inside reach.
+		for (int step = 1; step <= (TestCompat.ANGLES_ROUND_TO_NEAREST ? 200 : 0) && validPlayerAim(edge, roundingEye, missed, slitTarget, reach); step++) {
+			double side = 0.05D + step * 1.0E-3D;
+			double depth = reach;
+			for (int settle = 0; settle < 20; settle++) depth = (reach - 1.0E-7D) / Math.hypot(1.0D, side / (depth + 0.5D));
+			roundingEye = new Vec3(3.0D - depth, 0.5D + side, 0.5D);
+			missed = BreakSightline.visiblePoint(edge, context, roundingEye, slitTarget, reach);
+		}
 		check(validAim(edge, roundingEye, missed, slitTarget, reach) && !validPlayerAim(edge, roundingEye, missed, slitTarget, reach),
 				"the original exact ray hits but the reproduced player-angle ray misses at reach");
 		assertions++;

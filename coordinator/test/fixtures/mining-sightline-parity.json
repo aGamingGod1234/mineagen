@@ -1,5 +1,5 @@
 {
-  "description": "Break targets for the server's TargetSightline.block (Java). Blocks are stone full cubes; the eye is feet + 1.62; reach is 4.5 in survival and 5 in creative. Cases named 'review sweep' come from the seeded random comparison in review round 3 (seed 0x51c8b2fd), with the server's answer. Checked by TargetSightlineVerification.",
+  "description": "Break targets for the server's TargetSightline.block (Java). Blocks are stone full cubes; the eye is feet + 1.62; reach is 4.5 in survival and 5 in creative. Cases named 'review sweep' come from the seeded random comparison in review round 3 (seed 0x51c8b2fd), with the server's answer. visibleNearestStep is the answer on Minecraft 26.4 and later, whose sine table rounds to the nearest step. Checked by TargetSightlineVerification.",
   "cases": [
     {"name": "only the face point nearest the eye is within reach", "feet": [-0.4999, 1, 0.5], "gameMode": "survival", "blocks": [[-1, 0, 0]], "target": [4, 2, 0], "visible": true},
     {"name": "a strip about 0.05 high under a blocker", "feet": [0.3, 1, 0.5], "gameMode": "survival", "blocks": [[0, 0, 0], [2, 1, 0]], "target": [3, 0, 0], "visible": true},
@@ -12,7 +12,7 @@
     {"name": "within creative reach", "feet": [-0.6, 1, 0.5], "gameMode": "creative", "blocks": [], "target": [4, 2, 0], "visible": true},
     {"name": "a rounded player ray hits a blocker the exact line passes (reduced random scene)", "feet": [-0.6986430124379694, -0.7081423654034735, 0.30136272916570306], "gameMode": "survival", "blocks": [[0, 1, 1], [1, 0, 1]], "target": [2, 1, 2], "visible": false},
     {"name": "the 0.007 strip from slightly higher: the rounded ray hits the blocker", "feet": [-0.4, 0.07995, 0.5], "gameMode": "survival", "blocks": [[1, 1, 0]], "target": [3, 0, 0], "visible": false},
-    {"name": "a thin strip whose first aim fails the rounded ray but another aim in it does not", "feet": [-0.4, 0.0799, 0.5], "gameMode": "survival", "blocks": [[1, 1, 0]], "target": [3, 0, 0], "visible": true},
+    {"name": "a thin strip whose first aim fails the rounded ray but another aim in it does not", "feet": [-0.4, 0.0799, 0.5], "gameMode": "survival", "blocks": [[1, 1, 0]], "target": [3, 0, 0], "visible": true, "visibleNearestStep": false},
     {"name": "the reach edge where only the exact nearest point is in reach", "feet": [-4.5, -1.12, 0.5], "gameMode": "survival", "blocks": [], "target": [0, 0, 0], "visible": false},
     {"name": "review sweep random-1114: simulator once saw it, the server does not", "feet": [-0.6986430124379694, -0.7081423654034735, 0.30136272916570306], "gameMode": "survival", "blocks": [[4, 3, 3], [2, 2, 2], [0, 1, 1], [1, 0, 1]], "target": [2, 1, 2], "visible": false},
     {"name": "review sweep thin-0: simulator once saw it, the server does not", "feet": [-1.6999973494677527, -2.12, 0.4], "gameMode": "survival", "blocks": [[-2, -1, -2]], "target": [-1, -1, -4], "visible": false},
@@ -35,7 +35,7 @@
     {"name": "review sweep thin-22: simulator once saw it, the server does not", "feet": [-0.5, -3.3199998361841905, -0.4], "gameMode": "survival", "blocks": [[-1, -2, 1]], "target": [-1, -1, 3], "visible": false},
     {"name": "review sweep thin-23: simulator once saw it, the server does not", "feet": [-0.5, 0.07999997976311946, -0.4], "gameMode": "survival", "blocks": [[-1, 1, 1]], "target": [-1, 0, 3], "visible": false},
     {"name": "review sweep thin-24: simulator once saw it, the server does not", "feet": [-0.4, -3.3199995028630402, -0.5], "gameMode": "survival", "blocks": [[1, -2, -1]], "target": [3, -1, -1], "visible": false},
-    {"name": "review sweep thin-26: simulator once saw it, the server does not", "feet": [0.4, 0.07999474341703383, 0.5], "gameMode": "survival", "blocks": [[-2, 1, 0]], "target": [-4, 0, 0], "visible": false},
+    {"name": "review sweep thin-26: simulator once saw it, the server does not", "feet": [0.4, 0.07999474341703383, 0.5], "gameMode": "survival", "blocks": [[-2, 1, 0]], "target": [-4, 0, 0], "visible": false, "visibleNearestStep": true},
     {"name": "review sweep thin-27: simulator once saw it, the server does not", "feet": [-0.4, -1.12, 1.699999989609238], "gameMode": "survival", "blocks": [[1, 0, 1]], "target": [3, 0, 0], "visible": false},
     {"name": "review sweep thin-30: simulator once saw it, the server does not", "feet": [-1.6999995476312981, -1.12, 0.4], "gameMode": "survival", "blocks": [[-2, 0, -2]], "target": [-1, 0, -4], "visible": false},
     {"name": "review sweep thin-31: simulator once saw it, the server does not", "feet": [-0.4, 0.07999998983018042, -0.5], "gameMode": "survival", "blocks": [[1, 1, -1]], "target": [3, 0, -1], "visible": false},

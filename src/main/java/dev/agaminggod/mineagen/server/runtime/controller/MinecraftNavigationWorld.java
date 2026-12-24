@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import dev.agaminggod.mineagen.client.navigation.TraversalType;
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.block.entity.BlockEntity;
@@ -960,18 +961,18 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		if (openToLava(below)) return false;
 		if (fluid.isSource()) return true;
 		if (isLava(below)) return false;
-		boolean falling = fluid.hasProperty(net.minecraft.world.level.material.FlowingFluid.FALLING) && fluid.getValue(net.minecraft.world.level.material.FlowingFluid.FALLING);
+		boolean falling = McCompat.falling(fluid);
 		return falling || fluid.getAmount() > 1;
 	}
 
 	private static boolean isWater(BlockState state) {
-		return state != null && state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.WATER);
+		return state != null && McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.WATER);
 	}
 
 	private static boolean isLava(BlockState state) {
 		if (state == null) return false;
 		// The fluid type, not its tag: tags are unbound outside a loaded world.
-		return state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.LAVA);
+		return McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.LAVA);
 	}
 
 	/** Only acquired facts and their expiry invalidate a retained search, never hidden world mutations. */
@@ -1409,7 +1410,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		if (isIntrinsicHazard(state)) return Cell.HAZARD;
 		if (!state.getFluidState().isEmpty()) {
 			if (!state.is(Blocks.WATER) && !state.getFluidState().is(FluidTags.WATER)
-					&& !state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.WATER)) return Cell.HAZARD;
+					&& !McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.WATER)) return Cell.HAZARD;
 			if (collision.isEmpty()) return standingWater ? Cell.CLEAR : Cell.WATER;
 		}
 		if (state.is(BlockTags.CLIMBABLE)) return Cell.CLIMBABLE;
@@ -1429,7 +1430,7 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		if (isIntrinsicHazard(state)) return Cell.HAZARD;
 		if (!state.getFluidState().isEmpty()) {
 			if (!state.is(Blocks.WATER) && !state.getFluidState().is(FluidTags.WATER)
-					&& !state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.WATER)) return Cell.HAZARD;
+					&& !McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.WATER)) return Cell.HAZARD;
 			// A waterlogged solid (slab, stairs, fence, chest) keeps the dry block's collision role; water is no hazard.
 			if (collision.isEmpty()) return standingWater ? Cell.CLEAR : Cell.WATER;
 		}

@@ -182,7 +182,7 @@ public final class GoalVerificationRuntimeVerification {
 		@Override public net.minecraft.world.entity.player.Inventory getInventory() { return inventory; }
 	}
 
-	private static final class AdapterLevel extends net.minecraft.server.level.ServerLevel {
+	private static final class AdapterLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }

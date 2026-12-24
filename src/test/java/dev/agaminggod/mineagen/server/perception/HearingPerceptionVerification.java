@@ -9,7 +9,6 @@ import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.Fluids;
 
 public final class HearingPerceptionVerification {
@@ -131,12 +130,12 @@ public final class HearingPerceptionVerification {
 				"lava pop: 1/100 per sample, at the surface");
 		Map<Long, BlockState> water = world();
 		water.put(BlockPos.asLong(0, 64, 0), Blocks.WATER.defaultBlockState());
-		water.put(BlockPos.asLong(1, 64, 0), Fluids.FLOWING_WATER.getFlowing(5, false).createLegacyBlock());
-		water.put(BlockPos.asLong(2, 64, 0), Fluids.FLOWING_WATER.getFlowing(7, true).createLegacyBlock());
+		water.put(BlockPos.asLong(1, 64, 0), dev.agaminggod.mineagen.compat.TestCompat.flowingWater(5, false).createLegacyBlock());
+		water.put(BlockPos.asLong(2, 64, 0), dev.agaminggod.mineagen.compat.TestCompat.flowingWater(7, true).createLegacyBlock());
 		List<HearingPerception.AmbientSource> flowing = classify(water);
 		check(flowing.size() == 1 && flowing.get(0).x() == 1 && flowing.get(0).sound().equals(HearingPerception.WATER_AMBIENT),
 				"only flowing, non-falling water murmurs");
-		check(Fluids.FLOWING_WATER.getFlowing(7, true).getValue(FlowingFluid.FALLING), "falling water fixture is falling");
+		check(dev.agaminggod.mineagen.compat.McCompat.falling(dev.agaminggod.mineagen.compat.TestCompat.flowingWater(7, true)), "falling water fixture is falling");
 		Map<Long, BlockState> drip = world();
 		BlockState tip = dev.agaminggod.mineagen.compat.TestCompat.dripstone(true);
 		BlockState base = dev.agaminggod.mineagen.compat.TestCompat.dripstone(false);

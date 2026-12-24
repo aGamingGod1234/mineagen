@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.compat.McBlocks;
 
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.runtime.ArmSwing;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
@@ -206,7 +207,7 @@ final class TravelBuilder {
 	}
 
 	static boolean lava(BlockState state) {
-		return state != null && state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.LAVA);
+		return state != null && McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.LAVA);
 	}
 
 	private static String cell(GridPosition position) {
@@ -349,7 +350,7 @@ final class TravelBuilder {
 	static boolean seenLavaBeside(MinecraftNavigationWorld world, BlockPos cell) {
 		for (Direction side : Direction.values()) {
 			BlockState state = world.stateAt(cell.relative(side));
-			if (state != null && state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.LAVA)) return true;
+			if (state != null && McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.LAVA)) return true;
 		}
 		return false;
 	}
@@ -381,13 +382,13 @@ final class TravelBuilder {
 	/** A point inside the target block at the nearest visible height, avoiding unnecessary head/feet pitch swings. */
 	static Vec3 miningAim(Vec3 eye, BlockPos block) {
 		return new Vec3(block.getX() + 0.5D,
-				net.minecraft.util.Mth.clamp(eye.y, block.getY() + 0.02D, block.getY() + 0.98D), block.getZ() + 0.5D);
+				Math.clamp(eye.y, block.getY() + 0.02D, block.getY() + 0.98D), block.getZ() + 0.5D);
 	}
 
 	static float[] lookAt(Vec3 eye, Vec3 point) {
 		Vec3 delta = point.subtract(eye);
 		double flat = Math.sqrt(delta.x * delta.x + delta.z * delta.z);
 		return new float[] {(float) Math.toDegrees(Math.atan2(-delta.x, delta.z)),
-				(float) net.minecraft.util.Mth.clamp(-Math.toDegrees(Math.atan2(delta.y, flat)), -90.0D, 90.0D)};
+				(float) Math.clamp(-Math.toDegrees(Math.atan2(delta.y, flat)), -90.0D, 90.0D)};
 	}
 }

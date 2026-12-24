@@ -1,0 +1,21 @@
+{
+  "required": true,
+  "compatibilityLevel": "JAVA_25",
+  "injectors": {
+    "defaultRequire": 1
+  },
+  "package": "dev.agaminggod.mineagen.client.compat.mixin",
+  "client": [
+    "AbstractContainerScreenPovMixin",
+    "ExperienceBarRendererPovMixin",
+    "FirstPersonHandsRendererPovMixin",
+    "GuiInBedPovMixin",
+    "GuiItemAtlasPlanIconsMixin",
+    "GuiPovMixin",
+    "InventoryBodyPovMixin",
+    "ItemInHandRendererPovMixin",
+    "LevelRendererPovMixin",
+    "ScreenEffectRendererPovMixin",
+    "WindowLightMixin"
+  ]
+}

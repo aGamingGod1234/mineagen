@@ -1,6 +1,6 @@
 # Local dependency provenance
 
-The build expects two third-party JARs per Minecraft target in this folder. A checkout may not carry them: run `scripts/fetch-libs.sh` for the default 26.3 pair, or `scripts/fetch-libs.sh 26.2` or `scripts/fetch-libs.sh 26.1` for another target (Git Bash on Windows). The script downloads the pair and checks it against `checksums.sha256`, `checksums-26.2.sha256` or `checksums-26.1.sha256`; a JAR that is already present is only re-verified. The URLs and Modrinth version ids are in `gradle.properties` and `gradle/mc/<target>.properties`.
+The build expects two third-party JARs per Minecraft target in this folder. A checkout may not carry them: run `scripts/fetch-libs.sh` for the default 26.3 pair, or name another target, as in `scripts/fetch-libs.sh 26.2` (also 26.1 and 26.4) (Git Bash on Windows). The script downloads the pair and checks it against `checksums.sha256` or `checksums-<target>.sha256`; a JAR that is already present is only re-verified. The URLs and Modrinth version ids are in `gradle.properties` and `gradle/mc/<target>.properties`.
 
 `fabric-carpet-26.3+v260915.jar` comes from the upstream Fabric Carpet `v26.3` GitHub release:
 
@@ -26,5 +26,6 @@ When updating Carpet or Simple Voice Chat, download an exact tagged release asse
 
 Other Minecraft targets, with their checksums verified against GitHub's published release digest (Carpet) and Modrinth's published SHA-512 (Simple Voice Chat):
 
+- 26.4 and 26.4.1: `fabric-carpet-26.4.1+v261219.jar` (Carpet `v26.4.1` release) and `voicechat-fabric-2.6.28+26.4.1.jar` (Modrinth version `yAnufIxa`).
 - 26.2: `fabric-carpet-26.2+v260616.jar` (Carpet `v26.2` release) and `voicechat-fabric-2.6.27+26.2.jar` (Modrinth version `ul3tRpKz`).
 - 26.1.x: `fabric-carpet-26.1+v260402.jar` (Carpet `v26.1` release, declares Minecraft `>26.0`) and `voicechat-fabric-2.6.27+26.1.2.jar` (Modrinth version `PVub6ooe`, declares `26.1.x`).

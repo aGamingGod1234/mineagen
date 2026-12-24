@@ -107,7 +107,7 @@ Also write the entries to a new file, `docs/technical-catalogue/<pr>-<slug>.md` 
 
 ## Minecraft 26.x targets
 
-The mod builds for 26.1.x, 26.2 and 26.3 from one tree (`-Pmc=<target>`, default 26.3; [DEVELOPMENT.md](DEVELOPMENT.md#building-for-another-minecraft-26x-version) has the build table). Shared code reaches a Minecraft API that differs between drops only through the per-target shims in `src/compat/<target>/`, with the same method added to every target. A mixin whose target differs goes in each target's compat mixin config. Before pushing a change that touches Minecraft APIs or mixins, compile all three targets and run `verifyMixinTargets` for each.
+The mod builds for 26.1.x, 26.2, 26.3 and 26.4.x from one tree (`-Pmc=<target>`, default 26.3; [DEVELOPMENT.md](DEVELOPMENT.md#building-for-another-minecraft-26x-version) has the build table). Shared code reaches a Minecraft API that differs between drops only through the per-target shims in `src/compat/<target>/`, with the same method added to every target. A mixin whose target differs goes in each target's compat mixin config. Before pushing a change that touches Minecraft APIs or mixins, compile all four targets and run `verifyMixinTargets` for each.
 
 ## Gameplay friction log
 

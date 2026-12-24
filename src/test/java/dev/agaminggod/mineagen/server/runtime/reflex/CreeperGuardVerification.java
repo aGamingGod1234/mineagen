@@ -317,7 +317,7 @@ public final class CreeperGuardVerification {
 	}
 
 	/** A stone tunnel floor at y 63; the guard reads no terrain, only entities. */
-	private static final class GuardLevel extends ServerLevel {
+	private static final class GuardLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		private int fixtureEntityIds = 200_000;
 		private List<Entity> entities;
 

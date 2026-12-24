@@ -290,10 +290,10 @@ test('Java-referenced coordinator and quality fixtures trigger the owning Java v
 		{ event: 'pull_request', draft: false },
 	);
 	assert.equal(strategy.run_java_targets, true);
-	assert.deepEqual(JSON.parse(strategy.mc_matrix), ['26.1', '26.2', '26.3']);
+	assert.deepEqual(JSON.parse(strategy.mc_matrix), ['26.1', '26.2', '26.3', '26.4']);
 });
 
-test('Java changes run all three targets on ready PRs, core-only on drafts, and never both', () => {
+test('Java changes run all four targets on ready PRs, core-only on drafts, and never both', () => {
 	const draft = classifyChanges(['src/main/java/dev/agaminggod/mineagen/Mineagen.java'], { event: 'pull_request', draft: true });
 	assert.equal(draft.run_node_tests, true);
 	assert.equal(draft.run_java_core, true);
@@ -303,7 +303,7 @@ test('Java changes run all three targets on ready PRs, core-only on drafts, and 
 	assert.equal(ready.run_node_tests, true);
 	assert.equal(ready.run_java_core, false);
 	assert.equal(ready.run_java_targets, true);
-	assert.deepEqual(JSON.parse(ready.mc_matrix), ['26.1', '26.2', '26.3']);
+	assert.deepEqual(JSON.parse(ready.mc_matrix), ['26.1', '26.2', '26.3', '26.4']);
 	assert.equal(ready.run_python_script_tests, true);
 	assert.equal(ready.win_coord, false);
 	assert.equal(ready.win_pkg, true);
@@ -329,7 +329,7 @@ test('empty diffs, workflow edits, unknown events, and unrecognized paths fail o
 	]) {
 		assert.equal(result.run_node_tests, true);
 		assert.equal(result.run_java_targets, true);
-		assert.deepEqual(JSON.parse(result.mc_matrix), ['26.1', '26.2', '26.3']);
+		assert.deepEqual(JSON.parse(result.mc_matrix), ['26.1', '26.2', '26.3', '26.4']);
 		assert.equal(result.win_coord, true);
 		assert.equal(result.win_pkg, true);
 	}
@@ -415,15 +415,15 @@ test('workflow files enforce core invariants', () => {
 test('the required check fails unless every job the gate asked for ran', { skip: process.platform === 'win32' }, () => {
 	const step = readRepo('.github/workflows/coordinator.yml').split('- name: Require every expected Linux job to pass')[1];
 	const script = step.split('run: |\n')[1].split('\n').map(line => line.slice(10)).join('\n');
-	const all = { ran_26_1: 'true', ran_26_2: 'true', ran_26_3: 'true' };
+	const all = { ran_26_1: 'true', ran_26_2: 'true', ran_26_3: 'true', ran_26_4: 'true' };
 	const ready = { GATE: 'success', RUN_NODE: 'true', NODE_TESTS: 'success', RUN_CORE: 'false', JAVA_CORE: 'skipped',
-		RUN_TARGETS: 'true', TARGETS_START: 'true', JAVA_TARGETS: 'success', WANT_VERSIONS: '["26.1","26.2","26.3"]', RAN: JSON.stringify(all) };
+		RUN_TARGETS: 'true', TARGETS_START: 'true', JAVA_TARGETS: 'success', WANT_VERSIONS: '["26.1","26.2","26.3","26.4"]', RAN: JSON.stringify(all) };
 	const passes = changes => spawnSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, ...ready, ...changes } }).status === 0;
-	const none = { RUN_TARGETS: 'false', RAN: '{"ran_26_1":"","ran_26_2":"","ran_26_3":""}' };
+	const none = { RUN_TARGETS: 'false', RAN: '{"ran_26_1":"","ran_26_2":"","ran_26_3":"","ran_26_4":""}' };
 	const only263 = { WANT_VERSIONS: '["26.3"]', RAN: '{"ran_26_3":"true"}' };
 	const draft = { ...none, RUN_CORE: 'true', JAVA_CORE: 'success', TARGETS_START: 'false', JAVA_TARGETS: 'skipped', RAN: '{}' };
 
-	assert.ok(passes({}), 'all three versions');
+	assert.ok(passes({}), 'all four versions');
 	assert.ok(passes(only263), 'only 26.3');
 	assert.ok(passes(none), 'no Java in the diff: the mod jobs start and skip their steps');
 	assert.ok(passes(draft), 'a draft');
@@ -443,7 +443,7 @@ test('the required check fails unless every job the gate asked for ran', { skip:
 test('a mod job asks only about its own Minecraft version', () => {
 	const ask = (file, target) => /^run_target=true$/m.test(spawnSync(process.execPath,
 		['scripts/ci-changes.mjs', '--event', 'pull_request', '--files-stdin', '--target', target], { cwd: ROOT, input: file, encoding: 'utf8' }).stdout);
-	assert.deepEqual(['26.1', '26.2', '26.3'].map(target => ask('src/main/java/A.java', target)), [true, true, true]);
-	assert.deepEqual(['26.1', '26.2', '26.3'].map(target => ask('LICENSE', target)), [false, false, true]);
-	assert.deepEqual(['26.1', '26.2', '26.3'].map(target => ask('coordinator/test/a.test.mjs', target)), [false, false, false]);
+	assert.deepEqual(['26.1', '26.2', '26.3', '26.4'].map(target => ask('src/main/java/A.java', target)), [true, true, true, true]);
+	assert.deepEqual(['26.1', '26.2', '26.3', '26.4'].map(target => ask('LICENSE', target)), [false, false, true, false]);
+	assert.deepEqual(['26.1', '26.2', '26.3', '26.4'].map(target => ask('coordinator/test/a.test.mjs', target)), [false, false, false, false]);
 });

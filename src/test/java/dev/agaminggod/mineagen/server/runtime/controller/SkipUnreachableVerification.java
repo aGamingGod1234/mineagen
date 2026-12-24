@@ -1,6 +1,5 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
-import carpet.fakes.ServerPlayerInterface;
 import carpet.helpers.EntityPlayerActionPack;
 import com.google.gson.JsonObject;
 import com.mojang.authlib.GameProfile;
@@ -489,7 +488,7 @@ public final class SkipUnreachableVerification {
 	}
 
 	/** Flat ground: solid below y 64, air above. */
-	private static final class SkipLevel extends ServerLevel {
+	private static final class SkipLevel extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		private int fixtureEntityIds = 300_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }
 		private MinecraftServer server;
@@ -541,7 +540,7 @@ public final class SkipUnreachableVerification {
 		}
 	}
 
-	private static final class SkipPlayer extends ServerPlayer implements ServerPlayerInterface, SkipBody {
+	private static final class SkipPlayer extends ServerPlayer implements dev.agaminggod.mineagen.compat.TestCarpetPlayer, SkipBody {
 		private SkipLevel fixtureLevel;
 		private EntityPlayerActionPack pack;
 
@@ -570,6 +569,7 @@ public final class SkipUnreachableVerification {
 		@Override public void attack(Entity target) { }
 		@Override public void setShiftKeyDown(boolean value) { }
 		@Override public void setSprinting(boolean value) { }
+		@Override public boolean isSprinting() { return false; }
 		@Override public boolean isShiftKeyDown() { return false; }
 		@Override public boolean isEyeInFluid(net.minecraft.tags.TagKey<net.minecraft.world.level.material.Fluid> fluid) { return false; }
 	}

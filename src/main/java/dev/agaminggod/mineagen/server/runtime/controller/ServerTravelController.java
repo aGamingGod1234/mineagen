@@ -4,6 +4,7 @@ import carpet.script.utils.Tracer;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.LocalPathfinder;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.perception.CastLava;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
@@ -681,7 +682,7 @@ public final class ServerTravelController implements ServerController {
 		for (int yawStep = 0; yawStep < SIGHT_YAWS; yawStep++) {
 			float yaw = player.getYRot() - SIGHT_YAW_SPAN / 2.0F + SIGHT_YAW_SPAN * yawStep / (SIGHT_YAWS - 1);
 			for (int pitchStep = 0; pitchStep < SIGHT_PITCHES; pitchStep++) {
-				float pitch = net.minecraft.util.Mth.clamp(player.getXRot() - SIGHT_PITCH_SPAN / 2.0F + SIGHT_PITCH_SPAN * pitchStep / (SIGHT_PITCHES - 1), -90.0F, 90.0F);
+				float pitch = Math.clamp(player.getXRot() - SIGHT_PITCH_SPAN / 2.0F + SIGHT_PITCH_SPAN * pitchStep / (SIGHT_PITCHES - 1), -90.0F, 90.0F);
 				Vec3 direction = Vec3.directionFromRotation(pitch, yaw);
 				BlockHitResult hit = player.level().clip(new ClipContext(eye, eye.add(direction.scale(SIGHT_RANGE)),
 						ClipContext.Block.VISUAL, ClipContext.Fluid.ANY, player));
@@ -830,7 +831,7 @@ public final class ServerTravelController implements ServerController {
 	private static boolean openWaterOrAir(Level level, BlockPos cell) {
 		BlockState state = level.getBlockState(cell);
 		if (state.isAir()) return true;
-		return state.getFluidState().getType().isSame(net.minecraft.world.level.material.Fluids.WATER) && state.getCollisionShape(level, cell).isEmpty();
+		return McCompat.sameFluid(state.getFluidState().getType(), net.minecraft.world.level.material.Fluids.WATER) && state.getCollisionShape(level, cell).isEmpty();
 	}
 
 	enum SwimStep { AIR, SHORE, PEEK, WAIT, LOOK, STOP }
@@ -2025,7 +2026,7 @@ public final class ServerTravelController implements ServerController {
 		cutTicks++;
 		AABB stalk = state.getShape(player.level(), target).bounds().move(target);
 		Vec3 eye = player.getEyePosition();
-		float[] look = TravelBuilder.lookAt(eye, new Vec3(stalk.getCenter().x, Mth.clamp(eye.y, stalk.minY + 0.05D, stalk.maxY - 0.05D), stalk.getCenter().z));
+		float[] look = TravelBuilder.lookAt(eye, new Vec3(stalk.getCenter().x, Math.max(stalk.minY + 0.05D, Math.min(eye.y, stalk.maxY - 0.05D)), stalk.getCenter().z));
 		BlockHitResult hit = TravelBuilder.crosshair(player);
 		boolean aimed = hit != null && hit.getBlockPos().getX() == target.getX() && hit.getBlockPos().getZ() == target.getZ()
 				&& hit.getBlockPos().getY() <= target.getY() + 4 && player.level().getBlockState(hit.getBlockPos()).is(Blocks.BAMBOO);

@@ -4,6 +4,7 @@ import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.perception.EntityHitboxSight;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import java.lang.reflect.Field;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -156,6 +157,9 @@ public final class TargetSightlineVerification {
 			fixture = com.google.gson.JsonParser.parseString(java.nio.file.Files.readString(
 					java.nio.file.Path.of("coordinator", "test", "fixtures", "mining-sightline-parity.json"))).getAsJsonObject();
 		} catch (java.io.IOException failure) { throw new AssertionError("mining parity fixture is unreadable", failure); }
+		// Since 26.4 the game rounds an angle to the nearest step of its sine table instead of down, so a hair-thin aim can end elsewhere.
+		String expected = net.minecraft.util.Mth.sin(.9D * Math.PI / 32768D) == 0F ? "visible" : "visibleNearestStep";
+		List<String> wrong = new ArrayList<>();
 		for (var element : fixture.getAsJsonArray("cases")) {
 			var entry = element.getAsJsonObject();
 			World world = new World();
@@ -166,8 +170,9 @@ public final class TargetSightlineVerification {
 			Vec3 eye = new Vec3(feet.get(0).getAsDouble(), feet.get(1).getAsDouble() + 1.62D, feet.get(2).getAsDouble());
 			double reach = "creative".equals(entry.get("gameMode").getAsString()) ? 5D : 4.5D;
 			boolean visible = TargetSightline.block(world, CollisionContext.empty(), eye, target, reach, null) != null;
-			check(visible == entry.get("visible").getAsBoolean(), "server mining sightline matches the shared parity case: " + entry.get("name").getAsString());
+			if (visible != entry.get(entry.has(expected) ? expected : "visible").getAsBoolean()) wrong.add(entry.get("name").getAsString());
 		}
+		check(wrong.isEmpty(), "server mining sightline matches the shared parity cases, not: " + wrong);
 	}
 
 	private static BlockPos position(com.google.gson.JsonArray values) {
@@ -356,7 +361,7 @@ public final class TargetSightlineVerification {
 		@Override public boolean isInLava() { return false; }
 		@Override public boolean isShiftKeyDown() { return false; }
 	}
-	private static final class EntityWorld extends ServerLevel {
+	private static final class EntityWorld extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		// 26.3 entities take their ID from the level, and ServerLevel asks its (absent) chunk source.
 		private int fixtureEntityIds = 100_000;
 		public int getNextEntityId() { return ++fixtureEntityIds; }

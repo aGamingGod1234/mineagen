@@ -116,4 +116,53 @@ public final class McClientCompat {
 	public static boolean bossHaze(net.minecraft.client.Minecraft client) {
 		return client.gui.hud.getBossOverlay().shouldCreateWorldFog();
 	}
+
+	public static final com.mojang.renderpearl.api.pipeline.RenderPipeline GUI_TEXTURED = net.minecraft.client.renderer.RenderPipelines.GUI_TEXTURED;
+
+	public static boolean visible(net.minecraft.client.gui.components.AbstractWidget widget) {
+		return widget.visible;
+	}
+
+	public static void setVisible(net.minecraft.client.gui.components.AbstractWidget widget, boolean visible) {
+		widget.visible = visible;
+	}
+
+	/** Draws one widget by hand; from 26.4 it reads the mouse from {@code graphics}. */
+	public static void draw(net.minecraft.client.gui.components.AbstractWidget widget, net.minecraft.client.gui.GuiGraphicsExtractor graphics,
+			int mouseX, int mouseY, float partialTick) {
+		widget.extractRenderState(graphics, mouseX, mouseY, partialTick);
+	}
+
+	public static <T extends net.minecraft.world.entity.Entity> void registerRenderer(net.minecraft.world.entity.EntityType<T> type,
+			net.minecraft.client.renderer.entity.EntityRendererProvider<T> renderer) {
+		net.fabricmc.fabric.api.client.rendering.v1.EntityRendererRegistry.register(type, renderer);
+	}
+
+	/** Remembers the scissor that render types share, for a pass that changes it; run the result to put it back. */
+	public static Runnable keepScissor() {
+		var scissor = com.mojang.blaze3d.systems.RenderSystem.getScissorStateForRenderTypeDraws();
+		boolean enabled = scissor.enabled();
+		int x = scissor.x(), y = scissor.y(), width = scissor.width(), height = scissor.height();
+		return () -> {
+			if (enabled) com.mojang.blaze3d.systems.RenderSystem.enableScissorForRenderTypeDraws(x, y, width, height);
+			else com.mojang.blaze3d.systems.RenderSystem.disableScissorForRenderTypeDraws();
+		};
+	}
+
+	/** Copies a square of {@code texture} into {@code buffer}; {@code ready} runs once the copy can be read. */
+	public static void copyToBuffer(GpuDevice device, GpuTexture texture, GpuBuffer buffer, int x, int y, int size, Runnable ready) {
+		device.createCommandEncoder().copyTextureToBuffer(texture, buffer, 0, ready, 0, x, y, size, size);
+	}
+
+	/** How bright the game's block shading leaves one corner, as a grey. */
+	public static int shade(com.mojang.blaze3d.vertex.QuadInstance quad, int corner) {
+		return quad.getColor(corner);
+	}
+
+	/** Lets the game's water code write the faces of one fluid block into the consumer that {@code into} gives for a layer. */
+	public static void fluidFaces(net.minecraft.client.renderer.block.FluidRenderer fluids, net.minecraft.client.renderer.block.BlockAndTintGetter level, net.minecraft.core.BlockPos pos,
+			java.util.function.Function<net.minecraft.client.renderer.chunk.ChunkSectionLayer, com.mojang.blaze3d.vertex.VertexConsumer> into,
+			net.minecraft.world.level.block.state.BlockState state, net.minecraft.world.level.material.FluidState fluid) {
+		fluids.tesselate(level, pos, into::apply, state, fluid);
+	}
 }

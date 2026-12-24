@@ -47,7 +47,7 @@ flowchart LR
 | Bridge | `src/main/java/dev/agaminggod/mineagen/server/bridge/MultiplexedServerBridge.java` and `coordinator/src/protocol-v2.mjs` |
 | Coordinator | `coordinator/src/`, started by `coordinator/src/dynamic-main.mjs` |
 | In-game agent instructions | `coordinator/config/minecraft-agent/` |
-| Minecraft version shims | `src/compat/26.1/`, `src/compat/26.2/`, `src/compat/26.3/` |
+| Minecraft version shims | `src/compat/26.1/`, `src/compat/26.2/`, `src/compat/26.3/`, `src/compat/26.4/` |
 | Benchmarks and quality tools | `scripts/quality/`, `coordinator/src/benchmark/`, `scripts/decision-eval/` |
 | Publication gate and CI | `scripts/check-public-tree.mjs`, `scripts/hooks/`, `.github/workflows/` |
 | Voice add-on | `voice-addon/` |
@@ -342,7 +342,7 @@ The server side of the control center is `server/AgentControlSync.java`.
 
 ## Minecraft 26.x targets
 
-One source tree builds for 26.1.x, 26.2 and 26.3. You pick the target with `-Pmc=<target>`; the default, 26.3, is set in `gradle.properties`, and `gradle/mc/26.1.properties` and `gradle/mc/26.2.properties` override it. `build.gradle` then adds that target's folder under `src/compat/` to the build.
+One source tree builds for 26.1.x, 26.2, 26.3 and 26.4.x. You pick the target with `-Pmc=<target>`; the default, 26.3, is set in `gradle.properties`, and a `gradle/mc/<target>.properties` file overrides it for each other target. `build.gradle` then adds that target's folder under `src/compat/` to the build.
 
 ```mermaid
 flowchart LR
@@ -350,9 +350,10 @@ flowchart LR
   SHIM --> A["src/compat/26.1"]
   SHIM --> B["src/compat/26.2"]
   SHIM --> C["src/compat/26.3"]
+  SHIM --> D["src/compat/26.4"]
 ```
 
-Shared code never calls a Minecraft API that moved between versions. It calls a shim instead: `McCompat`, `McBlocks` and `McEntityTypes` for the server, `McClientCompat` for the client, `TestCompat` and the test bases for tests. Mixins whose targets differ go in each target's own `mineagen.compat.mixins.json` or `mineagen.client.compat.mixins.json`, under `src/compat/<target>/`. The Gradle task `verifyMixinTargets` checks every mixin target against the real game jars with `scripts/check-mixin-targets.py`.
+Shared code never calls a Minecraft API that moved between versions. It calls a shim instead: `McCompat`, `McBlocks`, `McEntityTypes`, `McCommands` and `ModelArgument` for the server, `McClientCompat` and the `McScreen`, `McWidget` and `McEditBox` base classes for the client, `TestCompat` and the test bases for tests. Mixins whose targets differ go in each target's own `mineagen.compat.mixins.json` or `mineagen.client.compat.mixins.json`, under `src/compat/<target>/`. The Gradle task `verifyMixinTargets` checks every mixin target against the real game jars with `scripts/check-mixin-targets.py`.
 
 ## Benchmarks and quality tooling
 
@@ -399,7 +400,7 @@ flowchart LR
 | Workflow | What it runs |
 |---|---|
 | `.github/workflows/coordinator.yml` | The gate, then (unless only docs changed) the offline stake, the contract tests and `npm test` in two shards beside `./gradlew verifyCore`. The required `Coordinator (Linux)` job passes only when all of them pass |
-| `.github/workflows/reliability.yml` | For each of 26.1, 26.2 and 26.3: `./gradlew -Pmc=<target> check build verifyMixinTargets` and a live server boot. Windows jobs run only when the `WINDOWS_CI` repository variable is `on` |
+| `.github/workflows/reliability.yml` | For each of 26.1, 26.2, 26.3 and 26.4: `./gradlew -Pmc=<target> check build verifyMixinTargets` and a live server boot. Windows jobs run only when the `WINDOWS_CI` repository variable is `on` |
 | `.github/workflows/release.yml` | On a version tag: builds the mod JARs for every target, checksums them, and adds the Windows package |
 
 ## Tests

@@ -1,16 +1,16 @@
 package dev.agaminggod.mineagen.client.pov.screen;
 
+import dev.agaminggod.mineagen.client.compat.McScreen;
 import dev.agaminggod.mineagen.client.pov.PovClient;
 import dev.agaminggod.mineagen.client.pov.input.OperatorInputSender;
 import dev.agaminggod.mineagen.pov.OperatorAction;
 import dev.agaminggod.mineagen.pov.PovDeath;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.Button;
-import net.minecraft.client.gui.screens.Screen;
 import net.minecraft.network.chat.Component;
 
 /** Vanilla-looking death screen for the viewed agent; closes when a state arrives without a death. */
-public final class AgentPovDeathScreen extends Screen {
+public final class AgentPovDeathScreen extends McScreen {
 	private static final int BUTTON_DELAY_TICKS = 20;
 	private static final int RETRY_TICKS = 60;
 	private static final Component WAITING = Component.literal("Waiting for respawn");

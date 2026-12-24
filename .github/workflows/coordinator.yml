@@ -195,12 +195,13 @@ jobs:
       ran_26_1: ${{ steps.done.outputs.ran_26_1 }}
       ran_26_2: ${{ steps.done.outputs.ran_26_2 }}
       ran_26_3: ${{ steps.done.outputs.ran_26_3 }}
+      ran_26_4: ${{ steps.done.outputs.ran_26_4 }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        mc: ['26.1', '26.2', '26.3']
+        mc: ['26.1', '26.2', '26.3', '26.4']
     steps:
       - uses: actions/checkout@v5
         with:
@@ -260,7 +261,7 @@ jobs:
           MC: ${{ matrix.mc }}
           SCRIPT_TESTS: ${{ steps.changes.outputs.run_python_script_tests }}
         run: |
-          lanes=(--lane "Java checks and mixin targets" "./gradlew -Pmc=$MC build verifyMixinTargets $([ "$MC" = 26.3 ] || echo verifyPovPorts) --console=plain -x sourcesJar")
+          lanes=(--lane "Java checks and mixin targets" "./gradlew -Pmc=$MC build verifyMixinTargets $([[ ! "$MC" =~ ^26\.[12]$ ]] || echo verifyPovPorts) --console=plain -x sourcesJar")
           boot="python3 -B scripts/live-server.py --target $MC --from-build"
           if [ "$MC" = 26.3 ]; then
             lanes+=(--lane "Scripted game: gather, mine and respawn" "$boot --survival")

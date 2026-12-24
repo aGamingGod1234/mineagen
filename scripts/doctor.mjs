@@ -112,9 +112,9 @@ export const checks = [
 	}],
 	['libs', ctx => {
 		const bad = libsState(ctx.root).filter(jar => jar.state !== 'ok');
-		if (!bad.length) return ok('every libs/ JAR for 26.1, 26.2 and 26.3 matches its checksum');
+		if (!bad.length) return ok('every libs/ JAR for 26.1, 26.2, 26.3 and 26.4 matches its checksum');
 		return fail(`${bad.map(jar => `${jar.name} ${jar.state}`).join(', ')} (untracked; Gradle needs them)`,
-			'node scripts/doctor.mjs --fix (copies from the main checkout), or ./scripts/fetch-libs.sh [26.1|26.2]');
+			'node scripts/doctor.mjs --fix (copies from the main checkout), or ./scripts/fetch-libs.sh [26.1|26.2|26.4]');
 	}],
 	['node_modules', ctx => {
 		const problems = nodeModulesProblems(ctx.root);
@@ -201,7 +201,7 @@ export async function applyFixes(ctx, { from = mainCheckout(ctx), acceptEula = f
 			renameSync(jar.file, `${jar.file}.invalid`);
 			steps.push(`moved libs/${jar.name} (checksum mismatch) to libs/${jar.name}.invalid`);
 		}
-		for (const target of ['', '26.1', '26.2']) {
+		for (const target of ['', '26.1', '26.2', '26.4']) {
 			const result = ctx.run('bash', [path.join(ctx.root, 'scripts/fetch-libs.sh'), ...(target ? [target] : [])], { cwd: ctx.root });
 			steps.push(`ran ./scripts/fetch-libs.sh ${target || '(default target)'}: exit ${result.status}`);
 		}

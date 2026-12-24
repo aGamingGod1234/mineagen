@@ -13,6 +13,7 @@ import dev.agaminggod.mineagen.agent.AgentGameMode;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.AgentTransition;
+import dev.agaminggod.mineagen.compat.McCommands;
 import dev.agaminggod.mineagen.control.AgentControlCommandBuilder;
 import dev.agaminggod.mineagen.mixin.CommandSourceStackAccessor;
 import dev.agaminggod.mineagen.pov.PovMode;
@@ -26,7 +27,6 @@ import java.util.concurrent.CompletionException;
 import net.fabricmc.fabric.api.command.v2.CommandRegistrationCallback;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
-import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
@@ -77,11 +77,11 @@ public final class AgentCommands {
 		dispatcher.register(
 				Commands.literal(AgentControlCommandBuilder.ROOT)
 						.then(Commands.literal("summon")
-								.requires(GoalControl::mayControl)
+								.requires(GoalControl.MAY_CONTROL)
 								.executes(context -> summon(context, PROVIDER_CODEX, DEFAULT_MODEL, DEFAULT_REASONING, Optional.empty()))
 								.then(providerSummon(PROVIDER_CLAUDE))
 								.then(Commands.argument(ARGUMENT_MODEL, AgentModelArgumentType.model())
-										.then(Commands.argument(ARGUMENT_REASONING, StringArgumentType.word())
+										.then(Commands.argument(ARGUMENT_REASONING, McCommands.word())
 												.executes(context -> summon(
 												context,
 												PROVIDER_CODEX,
@@ -89,7 +89,7 @@ public final class AgentCommands {
 														StringArgumentType.getString(context, ARGUMENT_REASONING),
 														Optional.empty()
 												))
-												.then(Commands.argument(ARGUMENT_NAME, StringArgumentType.string())
+												.then(Commands.argument(ARGUMENT_NAME, McCommands.string())
 														.executes(context -> summon(
 														context,
 														PROVIDER_CODEX,
@@ -100,7 +100,7 @@ public final class AgentCommands {
 						.then(configuredSummon())
 						.then(Commands.literal("dm")
 								.then(agentArgument().then(
-										Commands.argument(ARGUMENT_MESSAGE, StringArgumentType.greedyString())
+										Commands.argument(ARGUMENT_MESSAGE, McCommands.greedyString())
 												.executes(AgentCommands::directMessage)
 								)))
 						.then(Commands.literal("voice-consent")
@@ -112,23 +112,23 @@ public final class AgentCommands {
 						.then(agentCommand("stop", AgentManager::stop))
 						.then(agentCommand("resume", AgentManager::resume))
 						.then(Commands.literal("respawn")
-								.requires(GoalControl::mayControl)
+								.requires(GoalControl.MAY_CONTROL)
 								.then(agentArgument().executes(AgentCommands::respawn)))
 						.then(goalPromptCommand("queue", GoalSubmission.Operation.QUEUE))
 						.then(promptCommand("steer", (manager, selector, prompt, ignored) -> manager.steer(selector, prompt)))
 						.then(Commands.literal("status")
-								.requires(GoalControl::mayControl)
+								.requires(GoalControl.MAY_CONTROL)
 								.executes(AgentCommands::statusAll)
 								.then(agentArgument().executes(AgentCommands::statusOne)))
 						.then(Commands.literal("audit")
-								.requires(GoalControl::mayControl)
+								.requires(GoalControl.MAY_CONTROL)
 								.then(agentArgument().executes(AgentCommands::auditOne)))
-						.then(Commands.literal("list").requires(GoalControl::mayControl).executes(AgentCommands::statusAll))
+						.then(Commands.literal("list").requires(GoalControl.MAY_CONTROL).executes(AgentCommands::statusAll))
 						.then(Commands.literal("remove")
-								.requires(GoalControl::mayControl)
+								.requires(GoalControl.MAY_CONTROL)
 								.then(agentArgument().executes(AgentCommands::remove)))
 						.then(Commands.literal("auto")
-								.requires(GoalControl::mayControl)
+								.requires(GoalControl.MAY_CONTROL)
 								.then(agentArgument().executes(AgentCommands::toggleAutomatic)))
 						.then(voiceCommands())
 						.then(RouteMemoryCommands.command())
@@ -138,33 +138,33 @@ public final class AgentCommands {
 	}
 
 	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> voiceCommands() {
-		var voice = Commands.literal("voice").requires(GoalControl::mayControl);
+		var voice = Commands.literal("voice").requires(GoalControl.MAY_CONTROL);
 		var profile = Commands.literal("profile")
-				.then(voiceAgentArgument().then(Commands.argument("profile", StringArgumentType.word())
-						.suggests((context, builder) -> SharedSuggestionProvider.suggest(VOICE_PROFILE_IDS, builder))
+				.then(voiceAgentArgument().then(Commands.argument("profile", McCommands.word())
+						.suggests(McCommands.suggestions(server -> VOICE_PROFILE_IDS))
 						.executes(AgentCommands::setVoiceProfile)
-						.then(Commands.argument("tone", StringArgumentType.word())
-							.suggests((context, builder) -> SharedSuggestionProvider.suggest(VOICE_TONES, builder))
+						.then(Commands.argument("tone", McCommands.word())
+							.suggests(McCommands.suggestions(server -> VOICE_TONES))
 							.executes(AgentCommands::setVoiceProfile)
-								.then(Commands.argument("speed", DoubleArgumentType.doubleArg(0.5D, 2.0D))
+								.then(Commands.argument("speed", McCommands.doubleArg(0.5D, 2.0D))
 										.executes(AgentCommands::setVoiceProfile)
-										.then(Commands.argument("radius", IntegerArgumentType.integer(1, 128))
+										.then(Commands.argument("radius", McCommands.integer(1, 128))
 												.executes(AgentCommands::setVoiceProfile))))));
 		voice.then(profile);
 		voice.then(Commands.literal("profiles").executes(AgentCommands::listVoiceProfiles));
 
 		var say = Commands.literal("say")
-				.then(voiceAgentArgument().then(Commands.argument("text", StringArgumentType.greedyString())
+				.then(voiceAgentArgument().then(Commands.argument("text", McCommands.greedyString())
 						.executes(AgentCommands::sayVoice)));
 		voice.then(say);
 		voice.then(Commands.literal("say_with").then(voiceAgentArgument()
-				.then(Commands.argument("profile", StringArgumentType.word())
-						.suggests((context, builder) -> SharedSuggestionProvider.suggest(VOICE_PROFILE_IDS, builder))
-						.then(Commands.argument("tone", StringArgumentType.word())
-								.suggests((context, builder) -> SharedSuggestionProvider.suggest(VOICE_TONES, builder))
-								.then(Commands.argument("speed", DoubleArgumentType.doubleArg(0.5D, 2.0D))
-										.then(Commands.argument("radius", IntegerArgumentType.integer(1, 128))
-												.then(Commands.argument("text", StringArgumentType.greedyString())
+				.then(Commands.argument("profile", McCommands.word())
+						.suggests(McCommands.suggestions(server -> VOICE_PROFILE_IDS))
+						.then(Commands.argument("tone", McCommands.word())
+								.suggests(McCommands.suggestions(server -> VOICE_TONES))
+								.then(Commands.argument("speed", McCommands.doubleArg(0.5D, 2.0D))
+										.then(Commands.argument("radius", McCommands.integer(1, 128))
+												.then(Commands.argument("text", McCommands.greedyString())
 														.executes(AgentCommands::sayVoiceWith))))))));
 
 		return voice;
@@ -177,7 +177,7 @@ public final class AgentCommands {
 				.then(goalDraftChoice("queue", GoalDraftChoice.QUEUE))
 				.then(goalDraftChoice("cancel", GoalDraftChoice.CANCEL))
 				.then(Commands.literal("complete")
-						.requires(GoalControl::mayControl)
+						.requires(GoalControl.MAY_CONTROL)
 						.then(agentArgument().executes(AgentCommands::confirmCompletion)));
 	}
 
@@ -199,7 +199,7 @@ public final class AgentCommands {
 			GoalDraftChoice choice
 	) {
 		return Commands.literal(literal).then(
-				Commands.argument(ARGUMENT_DRAFT, StringArgumentType.word())
+				Commands.argument(ARGUMENT_DRAFT, McCommands.word())
 						.executes(context -> resolveGoalDraft(context, choice))
 		);
 	}
@@ -328,20 +328,17 @@ public final class AgentCommands {
 	}
 
 	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> configuredSummon() {
-		return Commands.literal("summon-configured").requires(GoalControl::mayControl).then(
-				Commands.argument(ARGUMENT_PROVIDER, StringArgumentType.word())
-						.suggests((context, builder) -> SharedSuggestionProvider.suggest(
-								AgentServerRuntime.modelCatalog(context.getSource().getServer()).stream()
-										.map(dev.agaminggod.mineagen.control.AgentControlModelOption::provider).distinct().toList(), builder))
+		return Commands.literal("summon-configured").requires(GoalControl.MAY_CONTROL).then(
+				Commands.argument(ARGUMENT_PROVIDER, McCommands.word())
+						.suggests(McCommands.suggestions(server -> AgentServerRuntime.modelCatalog(server).stream()
+										.map(dev.agaminggod.mineagen.control.AgentControlModelOption::provider).distinct().toList()))
 						.then(Commands.argument(ARGUMENT_MODEL, AgentModelArgumentType.model()).then(
-								Commands.argument(ARGUMENT_REASONING, StringArgumentType.word()).then(
-										Commands.argument(ARGUMENT_SERVICE_TIER, StringArgumentType.word())
-												.suggests((context, builder) -> SharedSuggestionProvider.suggest(
-														List.of("default", "priority", "fast"), builder))
-												.then(Commands.argument(ARGUMENT_GAME_MODE, StringArgumentType.word())
-												.suggests((context, builder) -> SharedSuggestionProvider.suggest(
-														List.of("survival", "creative", "adventure"), builder))
-												.then(Commands.argument(ARGUMENT_NAME, StringArgumentType.string())
+								Commands.argument(ARGUMENT_REASONING, McCommands.word()).then(
+										Commands.argument(ARGUMENT_SERVICE_TIER, McCommands.word())
+												.suggests(McCommands.suggestions(server -> List.of("default", "priority", "fast")))
+												.then(Commands.argument(ARGUMENT_GAME_MODE, McCommands.word())
+												.suggests(McCommands.suggestions(server -> List.of("survival", "creative", "adventure")))
+												.then(Commands.argument(ARGUMENT_NAME, McCommands.string())
 														.executes(context -> summon(
 																context,
 																StringArgumentType.getString(context, ARGUMENT_PROVIDER),
@@ -356,7 +353,7 @@ public final class AgentCommands {
 	private static com.mojang.brigadier.builder.LiteralArgumentBuilder<CommandSourceStack> providerSummon(String provider) {
 		return Commands.literal(provider).then(
 				Commands.argument(ARGUMENT_MODEL, AgentModelArgumentType.model()).then(
-						Commands.argument(ARGUMENT_REASONING, StringArgumentType.word())
+						Commands.argument(ARGUMENT_REASONING, McCommands.word())
 								.executes(context -> summon(
 										context,
 										provider,
@@ -364,7 +361,7 @@ public final class AgentCommands {
 										StringArgumentType.getString(context, ARGUMENT_REASONING),
 										Optional.empty()
 								))
-								.then(Commands.argument(ARGUMENT_NAME, StringArgumentType.string())
+								.then(Commands.argument(ARGUMENT_NAME, McCommands.string())
 										.executes(context -> summon(
 												context,
 												provider,
@@ -380,9 +377,9 @@ public final class AgentCommands {
 			String literal,
 			PromptOperation operation
 	) {
-		return Commands.literal(literal).requires(GoalControl::mayControl).then(
+		return Commands.literal(literal).requires(GoalControl.MAY_CONTROL).then(
 				agentArgument().then(
-						Commands.argument(ARGUMENT_PROMPT, StringArgumentType.greedyString())
+						Commands.argument(ARGUMENT_PROMPT, McCommands.greedyString())
 								.executes(context -> runPromptOperation(context, literal, operation))
 				)
 		);
@@ -392,9 +389,9 @@ public final class AgentCommands {
 			String literal,
 			GoalSubmission.Operation operation
 	) {
-		return Commands.literal(literal).requires(GoalControl::mayControl).then(
+		return Commands.literal(literal).requires(GoalControl.MAY_CONTROL).then(
 				agentArgument().then(
-						Commands.argument(ARGUMENT_PROMPT, StringArgumentType.greedyString())
+						Commands.argument(ARGUMENT_PROMPT, McCommands.greedyString())
 								.executes(context -> runGoalPromptOperation(context, literal, operation))
 				)
 		);
@@ -404,32 +401,25 @@ public final class AgentCommands {
 			String literal,
 			AgentOperation operation
 	) {
-		return Commands.literal(literal).requires(GoalControl::mayControl).then(
+		return Commands.literal(literal).requires(GoalControl.MAY_CONTROL).then(
 				agentArgument().executes(context -> runAgentOperation(context, literal, operation))
 		);
 	}
 
 	private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> voiceAgentArgument() {
-		return Commands.argument(ARGUMENT_AGENT, StringArgumentType.string()).suggests((context, builder) ->
-				SharedSuggestionProvider.suggest(manager(context).preferredSelectors().stream()
-						.map(StringArgumentType::escapeIfRequired).toList(), builder));
+		return Commands.argument(ARGUMENT_AGENT, McCommands.string()).suggests(McCommands.suggestions(server -> AgentManager.get(server).preferredSelectors().stream()
+						.map(StringArgumentType::escapeIfRequired).toList()));
 	}
 
 	private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> agentArgument() {
-		return Commands.argument(ARGUMENT_AGENT, StringArgumentType.word())
-				.suggests((context, builder) -> SharedSuggestionProvider.suggest(
-						manager(context).selectors(),
-						builder
-				));
+		return Commands.argument(ARGUMENT_AGENT, McCommands.word())
+				.suggests(McCommands.suggestions(server -> AgentManager.get(server).selectors()));
 	}
 
 	// /mineagen spectate and /mineagen takeover suggest one readable name per agent; ids and legacy aliases still resolve.
 	private static com.mojang.brigadier.builder.RequiredArgumentBuilder<CommandSourceStack, String> povAgentArgument() {
-		return Commands.argument(ARGUMENT_AGENT, StringArgumentType.word())
-				.suggests((context, builder) -> SharedSuggestionProvider.suggest(
-						manager(context).preferredSelectors(),
-						builder
-				));
+		return Commands.argument(ARGUMENT_AGENT, McCommands.word())
+				.suggests(McCommands.suggestions(server -> AgentManager.get(server).preferredSelectors()));
 	}
 
 	private static int summon(

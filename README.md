@@ -14,7 +14,7 @@ Models take seconds to answer, so a fast layer runs in the game in the meantime.
 
 ## What you need
 
-- Minecraft Java Edition 26.1, 26.1.1, 26.1.2, 26.2 or 26.3.
+- Minecraft Java Edition 26.1, 26.1.1, 26.1.2, 26.2, 26.3, 26.4 or 26.4.1.
 - [Fabric Loader](https://fabricmc.net/use/installer/) 0.20.1 or newer (the Windows package needs exactly 0.20.1), [Fabric API](https://modrinth.com/mod/fabric-api) and [Fabric Carpet](https://github.com/gnembon/fabric-carpet/releases). The Windows package includes the last two.
 - [Java 25](https://adoptium.net/temurin/releases/?version=25) and [Node.js](https://nodejs.org/) 22 or newer. The Windows package includes Node.js.
 - [Codex](https://developers.openai.com/codex/cli) or [Claude Code](https://claude.com/claude-code), installed and signed in on the computer that runs the world. Mineagen uses that login. One of the two is enough.
@@ -45,7 +45,7 @@ To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 A new world: choose **Allow Cheats: ON** while you create it. A world you already have, from the pause menu (`Esc`):
 
-- 26.3: **World Options**, then **Allow Cheats**.
+- 26.3 and 26.4: **World Options**, then **Allow Cheats**.
 - 26.2: **Options**, **World Options**, then **Allow Cheats**.
 - 26.1: **Open to LAN**, **Allow Cheats: ON**, then **Start LAN World**. It lasts until you leave the world.
 
@@ -122,7 +122,7 @@ To update, close the game and replace the two JARs in the instance's `mods` fold
 - **Live windows.** From the control center you can open a plan window with the agent's task map and a model terminal with its output and tool calls.
 - **Voice.** With Mineagen Voice and Simple Voice Chat, agents speak their replies out loud near their body and can hear players who turn on consent. Speech uses OpenAI text-to-speech and transcription with your own OpenAI API key.
 - **Skins.** Codex agents wear an OpenAI skin and Claude agents a Claude skin, so you can tell them apart.
-- **Several Minecraft versions.** One source tree builds for 26.1.x, 26.2 and 26.3.
+- **Several Minecraft versions.** One source tree builds for 26.1.x, 26.2, 26.3 and 26.4.x.
 
 ## Status and limits
 

@@ -454,7 +454,7 @@ public final class CoverFootingVerification {
 		@Override public ItemStack getMainHandItem() { return ItemStack.EMPTY; }
 	}
 
-	private static final class World extends ServerLevel {
+	private static final class World extends dev.agaminggod.mineagen.compat.TestServerLevelBase {
 		Map<BlockPos, BlockState> blocks;
 		RegistryAccess registries;
 		long time;

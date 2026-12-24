@@ -2424,10 +2424,10 @@ public final class ServerActionExecutor {
 		List<Look> pulled = new ArrayList<>();
 		for (Direction direction : HORIZONTAL_PLACEMENT_DIRECTIONS) {
 			float center = directionalPlacementYaw(direction);
-			float offset = net.minecraft.util.Mth.clamp(net.minecraft.util.Mth.wrapDegrees(aim.yaw() - center),
+			float offset = Math.clamp(net.minecraft.util.Mth.wrapDegrees(aim.yaw() - center),
 					-PLACEMENT_LOOK_OFFSET_DEGREES, PLACEMENT_LOOK_OFFSET_DEGREES);
 			pulled.add(new Look(net.minecraft.util.Mth.wrapDegrees(center + offset),
-					net.minecraft.util.Mth.clamp(aim.pitch(), -PLACEMENT_LEVEL_PITCH_DEGREES, PLACEMENT_LEVEL_PITCH_DEGREES)));
+					Math.clamp(aim.pitch(), -PLACEMENT_LEVEL_PITCH_DEGREES, PLACEMENT_LEVEL_PITCH_DEGREES)));
 		}
 		pulled.sort(java.util.Comparator.comparingDouble(look -> lookDistance(aim, look)));
 		candidates.addAll(pulled);

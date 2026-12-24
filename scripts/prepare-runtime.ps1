@@ -1,7 +1,7 @@
 [CmdletBinding()]
 param(
     [string] $ProjectRoot,
-    # Minecraft target: 26.1, 26.2 or 26.3; empty is the default in gradle.properties (as ./gradlew -Pmc=<target>).
+    # Minecraft target: 26.1, 26.2, 26.3 or 26.4; empty is the default in gradle.properties (as ./gradlew -Pmc=<target>).
     [string] $Target,
     [string] $SourceWorld = (Join-Path $env:APPDATA '.minecraft\saves\New World (76)'),
     [switch] $SkipBuild

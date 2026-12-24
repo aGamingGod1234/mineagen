@@ -80,7 +80,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mc: ['26.1', '26.2', '26.3']
+        mc: ['26.1', '26.2', '26.3', '26.4']
     steps:
       - uses: actions/checkout@v5
         with:
@@ -96,9 +96,9 @@ jobs:
         run: ./scripts/fetch-libs.sh ${{ matrix.mc }}
       # Gradle's build depends on check, which runs verifyCore and installCoordinatorProductionDependencies once.
       - name: Build, check and verify mixin targets for ${{ matrix.mc }}
-        run: ./gradlew -Pmc=${{ matrix.mc }} build verifyMixinTargets ${{ matrix.mc != '26.3' && 'verifyPovPorts' || '' }} --no-daemon --console=plain -x sourcesJar
+        run: ./gradlew -Pmc=${{ matrix.mc }} build verifyMixinTargets ${{ contains(fromJSON('["26.1", "26.2"]'), matrix.mc) && 'verifyPovPorts' || '' }} --no-daemon --console=plain -x sourcesJar
       # The default target builds mineagen-<version>.jar and the others mineagen-<version>+mc<target>.jar. Every
-      # release file names its target, so a player can tell the three versions apart.
+      # release file names its target, so a player can tell the four versions apart.
       - name: Name the ${{ matrix.mc }} JARs for the release
         env:
           MC: ${{ matrix.mc }}
@@ -176,7 +176,7 @@ jobs:
             echo
             echo "- Windows, easiest: \`mineagen-$VERSION-windows.mrpack\` for Minecraft $DEFAULT_MC. Import it in Prism Launcher or the Modrinth app; the launcher downloads Java and Fabric itself."
             echo "- Windows with the official launcher: \`mineagen-modpack-$VERSION.zip\` for Minecraft $DEFAULT_MC, with an installer. A later job attaches both Windows files a few minutes after the release; if that build failed, they are missing and the JARs below still work."
-            echo "- Other systems or a manual install: the mod JAR for your Minecraft version. \`mineagen-$VERSION+mc$DEFAULT_MC.jar\` is for $DEFAULT_MC, \`+mc26.2\` for 26.2 and \`+mc26.1\` for 26.1 to 26.1.2."
+            echo "- Other systems or a manual install: the mod JAR for your Minecraft version. \`mineagen-$VERSION+mc$DEFAULT_MC.jar\` is for $DEFAULT_MC, \`+mc26.4\` for 26.4 and 26.4.1, \`+mc26.2\` for 26.2 and \`+mc26.1\` for 26.1 to 26.1.2."
             echo "- Optional voice add-on: \`mineagen-voice-$VERSION+mc<version>.jar\` for the same Minecraft version. It needs Simple Voice Chat."
             echo "- \`SHA256SUMS.txt\` lists the SHA-256 checksum of each JAR."
             echo

@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime;
 
 import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.perception.LavaSpread;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import it.unimi.dsi.fastutil.longs.LongArrayList;
@@ -119,7 +120,7 @@ final class BucketUse {
 			if (here.isSource()) { sources.add(at); continue; }
 			for (Direction side : Direction.values()) {
 				BlockPos next = at.relative(side);
-				if (level.getFluidState(next).getType().isSame(fluid.getType()) && seen.add(next)) queue.add(next);
+				if (McCompat.sameFluid(level.getFluidState(next).getType(), fluid.getType()) && seen.add(next)) queue.add(next);
 			}
 		}
 		return sources;
@@ -230,7 +231,7 @@ final class BucketUse {
 	/** Whether water above or beside the cell casts a lava source placed there (water in the cell itself is replaced). */
 	static boolean cooled(BlockGetter level, BlockPos cell) {
 		for (Direction side : COOLING_SIDES) {
-			if (level.getFluidState(cell.relative(side)).getType().isSame(Fluids.WATER)) return true;
+			if (McCompat.sameFluid(level.getFluidState(cell.relative(side)).getType(), Fluids.WATER)) return true;
 		}
 		return false;
 	}
@@ -238,7 +239,7 @@ final class BucketUse {
 	/** Whether the cell already holds a lava source (a pour back into a pool): vanilla leaves the world as it was. */
 	static boolean lavaSourceIn(BlockGetter level, BlockPos cell) {
 		FluidState fluid = level.getFluidState(cell);
-		return fluid.isSource() && fluid.getType().isSame(Fluids.LAVA);
+		return fluid.isSource() && McCompat.sameFluid(fluid.getType(), Fluids.LAVA);
 	}
 
 	private static boolean overlaps(AABB body, BlockPos cell) {
@@ -277,7 +278,7 @@ final class BucketUse {
 	}
 
 	private static String fluidId(FluidState fluid) {
-		return BuiltInRegistries.FLUID.getKey(fluid.getType()).toString();
+		return dev.agaminggod.mineagen.server.perception.RegistryIds.fluidId(fluid);
 	}
 
 	private static String xyz(BlockPos at) {

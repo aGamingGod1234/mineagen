@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.perception;
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
+import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.SightedFeatures.Cell;
 import dev.agaminggod.mineagen.world.ChunkDemotionHook;
@@ -30,7 +31,6 @@ import java.util.function.Predicate;
 import java.util.function.ToDoubleFunction;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
-import net.minecraft.core.QuartPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerLevel;
@@ -703,7 +703,7 @@ public final class FarSight {
 		float waterVision(boolean eyeInWater, long gameTime) {
 			long elapsed = waterTick == Long.MIN_VALUE ? 0L : Math.max(0L, Math.min(600L, gameTime - waterTick));
 			waterTick = gameTime;
-			waterVisionTime = (int) Mth.clamp(eyeInWater ? waterVisionTime + elapsed : waterVisionTime - 10L * elapsed, 0L, 600L);
+			waterVisionTime = (int) Math.clamp(eyeInWater ? waterVisionTime + elapsed : waterVisionTime - 10L * elapsed, 0L, 600L);
 			return FarSight.waterVision(waterVisionTime);
 		}
 	}
@@ -711,8 +711,8 @@ public final class FarSight {
 	/** The client's LocalPlayer.getWaterVision ramp: 0.6 after 5 s under water, 1 after 30 s. */
 	static float waterVision(int waterVisionTime) {
 		if (waterVisionTime >= 600) return 1.0F;
-		float early = Mth.clamp(waterVisionTime / 100.0F, 0.0F, 1.0F);
-		float late = waterVisionTime < 100 ? 0.0F : Mth.clamp((waterVisionTime - 100.0F) / 500.0F, 0.0F, 1.0F);
+		float early = Math.clamp(waterVisionTime / 100.0F, 0.0F, 1.0F);
+		float late = waterVisionTime < 100 ? 0.0F : Math.clamp((waterVisionTime - 100.0F) / 500.0F, 0.0F, 1.0F);
 		return early * 0.6F + late * 0.4F;
 	}
 
@@ -1140,7 +1140,7 @@ public final class FarSight {
 					LevelChunk startChunk = level.getChunkSource().getChunkNow(ChunkPos.getX(reference), ChunkPos.getZ(reference));
 					if (startChunk == null) continue;
 					StructureStart start = startChunk.getStartForStructure(references.getKey());
-					if (start == null || !start.isValid()) continue;
+					if (start == null || start.getPieces().isEmpty()) continue;
 					for (StructurePiece piece : start.getPieces()) {
 						BoundingBox box = piece.getBoundingBox();
 						for (int cx = box.minX() >> 4; cx <= box.maxX() >> 4; cx++) for (int cz = box.minZ() >> 4; cz <= box.maxZ() >> 4; cz++) {
@@ -1691,7 +1691,7 @@ public final class FarSight {
 	static String biomeAt(ServerLevel level, BlockPos position) {
 		LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
 		if (chunk == null) return null;
-		return chunk.getNoiseBiome(QuartPos.fromBlock(position.getX()), QuartPos.fromBlock(position.getY()), QuartPos.fromBlock(position.getZ()))
+		return McCompat.chunkBiome(chunk, position.getX(), position.getY(), position.getZ())
 				.unwrapKey().map(key -> key.identifier().toString()).orElse(null);
 	}
 
@@ -1701,7 +1701,7 @@ public final class FarSight {
 			int x = chunk.getPos().getMiddleBlockX(), z = chunk.getPos().getMiddleBlockZ();
 			int top = chunk.getHeight(Heightmap.Types.MOTION_BLOCKING, x, z);
 			if (top < level.getMinY()) continue;
-			byHolder.computeIfAbsent(chunk.getNoiseBiome(QuartPos.fromBlock(x), QuartPos.fromBlock(top), QuartPos.fromBlock(z)),
+			byHolder.computeIfAbsent(McCompat.chunkBiome(chunk, x, top, z),
 					ignored -> new ArrayList<>()).add(new BlockPos(x, top, z));
 		}
 		Map<String, List<BlockPos>> columns = new LinkedHashMap<>();
