@@ -163,7 +163,8 @@ export class AtomicAgentStore {
 			return { value, fingerprint: fingerprintOf(bytes) };
 		} catch (error) { if (error.code === 'ENOENT') return { value: null, fingerprint: null }; throw error; }
 	}
-	write(agentId, value, { dirtyParts = null } = {}) {
+	/** sync false: a record its owner can do without is not forced out; after a power cut it may be missing or damaged. */
+	write(agentId, value, { dirtyParts = null, sync = this.#sync } = {}) {
 		if (this.#directory === null) return Promise.resolve();
 		// Capture every owner record before yielding, preserving snapshot/ACK fences. When the caller names the mutated
 		// partition keys and no prior write is in flight, skip re-serializing unchanged partitions already on disk.
@@ -185,24 +186,24 @@ export class AtomicAgentStore {
 			for (const [key, bytes] of parts) {
 				const fingerprint = fingerprintOf(bytes);
 				if (this.#persistedParts.get(key) === fingerprint) continue;
-				await this.#writeRecord(key, bytes);
+				await this.#writeRecord(key, bytes, sync);
 				this.#persistedParts.set(key, fingerprint);
 			}
 			// Publish new owners only after their files: a failure leaves the previous manifest intact, and existing owners are
 			// independently atomic records.
-			await this.#writeRecord(agentId, encoded);
+			await this.#writeRecord(agentId, encoded, sync);
 		});
 		this.#writes.set(agentId, pending);
 		return pending.finally(() => { if (this.#writes.get(agentId) === pending) this.#writes.delete(agentId); });
 	}
 	#partitionKey(agentId, key) { return `part:${createHash('sha256').update(JSON.stringify([agentId, key])).digest('hex')}`; }
-	#writeRecord(agentId, encoded) {
+	#writeRecord(agentId, encoded, sync) {
 		const target = this.#path(agentId);
 		return fileTurn(target, async () => {
 			const temporary = `${target}.${randomUUID()}.tmp`;
 			try {
 				const file = await open(temporary, 'wx', 0o600);
-				try { await file.writeFile(encoded, 'utf8'); if (this.#sync) await file.sync(); } finally { await file.close(); }
+				try { await file.writeFile(encoded, 'utf8'); if (sync) await file.sync(); } finally { await file.close(); }
 				await rename(temporary, target);
 			} finally { await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw error; }); }
 		});
