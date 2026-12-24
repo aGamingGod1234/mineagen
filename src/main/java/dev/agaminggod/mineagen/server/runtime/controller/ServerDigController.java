@@ -877,7 +877,7 @@ public final class ServerDigController implements ServerController {
 		lastHealth = health;
 		// Stopping now would leave the body under water: mobs are the way out's own to judge, the rest waits for dry ground.
 		// A swim to land further off takes long enough to meet one, though, and with the head up there is breath to turn from it.
-		if (gettingOut) return waterExit.swimsOff() && !player.isUnderWater() ? mobNear(player) : null;
+		if (gettingOut) return waterExit.swimsOff() && !player.isUnderWater() ? mobNear(player, true) : null;
 		// Eyes under water: the breath is running out, so the model decides.
 		if (player.isUnderWater() && (heldEnd != null || waterExit == null || !waterExit.handles(player))) return stop(player, "WATER_AHEAD", "The body is under water at " + cell(player.blockPosition())
 				+ " (air " + player.getAirSupply() + "/" + player.getMaxAirSupply() + "); not digging on");
@@ -886,14 +886,14 @@ public final class ServerDigController implements ServerController {
 			return stop(player, "LOW_FOOD", "Food " + player.getFoodData().getFoodLevel() + " is at or below " + LOW_FOOD + " (no sprinting or healing soon)");
 		// Breath first: the way out of the water begins this tick, and what is near is judged from dry ground.
 		if (waterExit != null && waterExit.handles(player)) return null;
-		return mobNear(player);
+		return mobNear(player, false);
 	}
 
 	/** The stop for a mob near enough to end the dig, or null. */
-	private TickResult mobNear(ServerPlayer player) {
+	private TickResult mobNear(ServerPlayer player, boolean swims) {
 		// Mid-drop nothing can be done about a mob; the stop waits for the landing.
-		if (player.tickCount % 5 == 0 && (plannedFall <= 0.0F || player.onGround()) && phase != Phase.SHAFT_FALL) {
-			Mob nearest = threat(player, climbsPast(active, heldEnd != null));
+		if (player.tickCount % 5 == 0 && (swims || (plannedFall <= 0.0F || player.onGround()) && phase != Phase.SHAFT_FALL)) {
+			Mob nearest = threat(player, !swims && climbsPast(active, heldEnd != null));
 			if (nearest != null) return stop(player, "HOSTILE_NEAR", BuiltInRegistries.ENTITY_TYPE.getKey(nearest.getType()) + " " + nearest.getUUID()
 					+ " at " + cell(nearest.blockPosition()) + ", " + fmt(player.distanceTo(nearest)) + " blocks away");
 		}
