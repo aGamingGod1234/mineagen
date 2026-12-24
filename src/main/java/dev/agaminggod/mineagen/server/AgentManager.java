@@ -685,6 +685,8 @@ public final class AgentManager {
 			Optional<UUID> requestingPlayerId,
 			GoalSubmission.Operation operation
 	) {
+		// A task that must be read first is refused like any other, before the player is told that it is being read.
+		savedData.registry().requireRoomForTask(record.agentId(), operation == GoalSubmission.Operation.QUEUE);
 		UUID requester = PendingGoalDraft.requesterId(requestingPlayerId);
 		List<String> candidateIds = draftCandidateIds(record, prompt,
 				goalCompiler.candidateIdsFor(prompt, server.registryAccess(), liveAdvancementTitles()));

@@ -664,6 +664,7 @@ export const FAILURE_CODES = Object.freeze({
 	MEMORY_UNAVAILABLE: ['internal', 'memory storage unavailable'],
 	MEMORY_WRITE_FAILED: ['internal', 'memory storage fault'],
 	MESSAGES_NOT_TAKEN: ['internal', 'player messages the coordinator could not take'],
+	TASK_NOT_READ: ['internal', 'a new task the coordinator could not read'],
 	MESSAGE_ID_EXHAUSTED: ['internal', 'coordinator message id counter exhausted'],
 	MINECRAFT_WORKSPACE_MISMATCH: ['internal', 'provider workspace handshake mismatch'],
 	MISSING_AGENT_MESSAGE: ['internal', 'provider turn ended without a message'],

@@ -1435,6 +1435,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		} catch (AgentDomainException | BridgeProtocolException exception) {
 			String code = exception instanceof AgentDomainException domain ? domain.code() : ((BridgeProtocolException) exception).code();
 			sendGoalSpecResult(agentId, requestIdValue, "rejected", code);
+			dev.agaminggod.mineagen.server.DraftRefusal.end(manager, agentId, requestId, code, exception.getMessage());
 		}
 	}
 
