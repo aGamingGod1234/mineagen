@@ -1,6 +1,6 @@
 // A fake body checks every move the way the production body does (coordinator/src/native-tool-runtime.mjs), so a move
 // the game refuses fails its unit test instead of failing in a game. The wrap only checks: the fake still gets the raw arguments.
-// Tests import searchFor, runObtain, keepKit, lootChest, followEyes, findPortalRoom, pickUpThrownEye and runErrand from here, not from src.
+// Tests import searchFor, runObtain, keepKit, lootChest, runChest, followEyes, findPortalRoom, pickUpThrownEye and runErrand from here, not from src.
 import { after } from 'node:test';
 import { normalizeMinecraftToolCall } from '../../src/native-minecraft-tools.mjs';
 import { validateAction } from '../../src/schema.mjs';
@@ -8,6 +8,7 @@ import { searchFor as searchForUnchecked } from '../../src/find-search.mjs';
 import { runObtain as runObtainUnchecked } from '../../src/obtain-runner.mjs';
 import { keepKit as keepKitUnchecked } from '../../src/kit-habit.mjs';
 import { lootChest as lootChestUnchecked } from '../../src/loot-step.mjs';
+import { runChest as runChestUnchecked } from '../../src/chest-orders.mjs';
 import { followEyes as followEyesUnchecked } from '../../src/find-eyes.mjs';
 import { findPortalRoom as findPortalRoomUnchecked } from '../../src/find-portal-room.mjs';
 import { pickUpThrownEye as pickUpThrownEyeUnchecked } from '../../src/eye-pickup.mjs';
@@ -27,6 +28,7 @@ function check(name, args, call, allowed) {
 	try {
 		// The search body sends escape without the act tool; the bridge checks it against the action schema on the way out.
 		if (name === 'escape') return validateAction({ type: 'escape', timeoutMs: 60_000, ...args });
+		if (name === 'give') return validateAction({ type: 'give_item', ...args });
 		const normalized = normalizeMinecraftToolCall(name, args);
 		if (name === 'act' && normalized.kind !== 'action') throw new Error(`expected one body action, got ${normalized.kind}`);
 		return normalized;
@@ -103,6 +105,7 @@ export function checkedObtainBody(body, { allowRefusals = false } = {}) {
 	wrap(body, 'moveTo', 'moveTo', (args) => check('moveTo', args, describe('moveTo', args), allowRefusals));
 	// keep goes past the tool to gather's own pickups, as the runtime's obtain body sends it.
 	wrap(body, 'gather', 'gather', ({ itemIds, keep: _keep, ...args } = {}) => check('gather', { itemId: itemIds?.[0], ...args }, describe('gather', { itemIds, ...args }), allowRefusals));
+	wrap(body, 'give', 'give', (args) => check('give', args, describe('give', args), allowRefusals));
 	wrap(body, 'closeMenu', 'closeMenu', (args) => check('act', { actionType: 'menu_close', arguments: args }, describe('menu_close', args), allowRefusals));
 	wrap(body, 'look', 'look', (args) => checkLook(args, allowRefusals));
 	return mark(body);
@@ -116,6 +119,7 @@ export const searchFor = checkedSearchFor(searchForUnchecked);
 export const runObtain = checkedRunObtain(runObtainUnchecked);
 export const keepKit = (body, craft, options) => keepKitUnchecked(checkedObtainBody(body), craft, options);
 export const lootChest = (body, cell, options) => lootChestUnchecked(checkedObtainBody(body), cell, options);
+export const runChest = (args, body, options) => runChestUnchecked(args, checkedObtainBody(body), options);
 export const followEyes = (target, body, options) => followEyesUnchecked(target, checkedSearchBody(body), options);
 export const findPortalRoom = (body, options) => findPortalRoomUnchecked(checkedSearchBody(body), options);
 export const pickUpThrownEye = (body, options) => pickUpThrownEyeUnchecked(checkedSearchBody(body), options);

@@ -799,7 +799,7 @@ Ends: FOLLOWED (time up, they are in sight), FOLLOW_LOST (time up, out of sight)
 
 Walks to a player or bot, throws them the item from two to three blocks and watches that they take it; run it as `do_step give` with `target` `{"player","item","count"}`, when your do_step lists that verb. It gives only what you hold in backpack and hotbar: get the item first.
 
-Fields: `targetSelector` (do_step: `player`), `itemId` (do_step: `item`), `count` optional (left out: all you hold), `timeoutMs` (do_step default 300000).
+Fields: `targetSelector` (do_step: `player`), `itemId` (do_step: `item`), `count` optional (left out: all you hold), `expectedFingerprint` optional (only the variant with this fingerprint), `timeoutMs` (do_step default 300000).
 
 Ends: GIVEN (they have it), GIVEN_NOT_TAKEN (thrown; says how many they took and where the rest lies), NOT_ENOUGH_HELD (nothing thrown), GIVE_TIMED_OUT, and the ends of follow_entity.
 

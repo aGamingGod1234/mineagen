@@ -319,7 +319,7 @@ const LINE_CAPS = {
 	'coordinator/src/dynamic-main.mjs': 4_590,
 	// order ledger hooks (#481): one-line calls for a step's begin, call, end, cancel and dispose.
 	// 3_530: the AI's own programs are gone.
-	'coordinator/src/native-tool-runtime.mjs': 3_530,
+	'coordinator/src/native-tool-runtime.mjs': 3_541, // the chest order's hooks on the body: a sign's lines, a screen's name, give
 };
 
 test('the coordinator plumbing files do not grow', () => {

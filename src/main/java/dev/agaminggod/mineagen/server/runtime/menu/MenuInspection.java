@@ -4,9 +4,14 @@ import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import java.nio.charset.StandardCharsets;
+import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.core.registries.Registries;
 import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.world.CompoundContainer;
+import net.minecraft.world.Container;
+import net.minecraft.world.Nameable;
+import net.minecraft.world.entity.player.Inventory;
 import net.minecraft.world.inventory.AbstractContainerMenu;
 import net.minecraft.world.inventory.AbstractFurnaceMenu;
 import net.minecraft.world.inventory.AnvilMenu;
@@ -26,6 +31,7 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.TooltipFlag;
 import net.minecraft.world.item.crafting.display.SlotDisplayContext;
 import net.minecraft.world.level.block.entity.BeaconBlockEntity;
+import net.minecraft.world.level.block.entity.ChestBlockEntity;
 
 /** Information shown by vanilla menus, excluding hidden recipes, enchantment rolls and seeds. */
 public final class MenuInspection {
@@ -208,6 +214,32 @@ public final class MenuInspection {
 			item.addProperty("tooltipTruncated", truncated);
 		}
 		return item;
+	}
+
+	/** The name an anvil gave the open container, as its screen shows it; empty when it has none. */
+	public static String customTitle(ServerPlayer player) {
+		for (var slot : player.containerMenu.slots) {
+			Container container = slot.container;
+			if (container instanceof Inventory) continue;
+			if (container instanceof CompoundContainer both) return doubleChestTitle(player, both);
+			return named(container);
+		}
+		return "";
+	}
+
+	/** A double chest hides its two halves, but says whether a chest is one of them. */
+	private static String doubleChestTitle(ServerPlayer player, CompoundContainer both) {
+		for (BlockPos position : BlockPos.withinManhattan(player.blockPosition(), 6, 6, 6)) {
+			if (player.level().hasChunkAt(position) && player.level().getBlockEntity(position) instanceof ChestBlockEntity half && both.contains(half)) {
+				String name = named(half);
+				if (!name.isEmpty()) return name;
+			}
+		}
+		return "";
+	}
+
+	private static String named(Container container) {
+		return container instanceof Nameable nameable && nameable.hasCustomName() ? boundedText(nameable.getCustomName().getString(), 512) : "";
 	}
 
 	private static String boundedText(String text, int maxJsonBytes) {

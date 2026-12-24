@@ -2234,7 +2234,8 @@ public final class ServerActionExecutor {
 		boolean gives = request.type() == ActionType.GIVE_ITEM;
 		return new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController(mate.getUUID(), mate.getGameProfile().name(),
 				gives ? 2.0D : number(arguments, "distance"),
-				gives ? new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController.Gift(string(arguments, "itemId"), arguments.has("count") ? integer(arguments, "count") : 0) : null,
+				gives ? new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController.Gift(string(arguments, "itemId"), arguments.has("count") ? integer(arguments, "count") : 0,
+						arguments.has("expectedFingerprint") ? string(arguments, "expectedFingerprint") : null) : null,
 				integer(arguments, "timeoutMs"), GameClock.nowMs(), new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController.Hands() {
 					@Override public ServerController walk(double x, double y, double z, double tolerance, long timeoutMs) {
 						JsonObject trip = new JsonObject();

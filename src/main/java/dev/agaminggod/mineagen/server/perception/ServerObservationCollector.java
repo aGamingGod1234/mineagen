@@ -369,6 +369,8 @@ public final class ServerObservationCollector {
 						slot -> menuSlot(agent, slot, true), "open_menu", 6_000);
 				JsonObject menu = menuIdentity(agent);
 				menu.add("details", MenuInspection.details(agent, offset, limit));
+				// Asked for by the chest order only (players.chests).
+				if (query.has("title")) menu.addProperty("title", MenuInspection.customTitle(agent));
 				result.add("menu", menu);
 			}
 			case "item" -> {

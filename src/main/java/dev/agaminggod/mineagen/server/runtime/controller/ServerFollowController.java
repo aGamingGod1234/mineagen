@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import dev.agaminggod.mineagen.server.perception.ObservationVisibility;
 import dev.agaminggod.mineagen.server.runtime.ElapsedTimeAccumulator;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputState;
+import dev.agaminggod.mineagen.server.runtime.menu.MenuStackIdentity;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -40,8 +41,8 @@ public final class ServerFollowController implements ServerController {
 		String drop(ServerPlayer player, int slot, int count);
 	}
 
-	/** What to hand over; count 0 means all of it held. */
-	public record Gift(String itemId, int count) {
+	/** What to hand over; count 0 means all of it held; a fingerprint (else null) means that very variant, not one like it. */
+	public record Gift(String itemId, int count, String fingerprint) {
 	}
 
 	/** Ends of a walk that the AI must hear about at once: the body's own danger stops. */
@@ -140,7 +141,7 @@ public final class ServerFollowController implements ServerController {
 		lastElapsed = elapsed;
 		if (!player.isAlive()) return end(player, TickResult.failed("AGENT_DEAD", "Agent player died", 0.0D));
 		if (gift != null && toGive < 0) {
-			int held = held(player, gift.itemId());
+			int held = held(player, gift);
 			toGive = gift.count() == 0 ? held : gift.count();
 			if (held == 0 || held < toGive) {
 				return end(player, TickResult.failed("NOT_ENOUGH_HELD", "You hold " + held + " " + gift.itemId() + " outside your armour and off hand"
@@ -224,9 +225,9 @@ public final class ServerFollowController implements ServerController {
 		// Level at arm's length; at their feet from closer, so it lands by them and not beyond.
 		boolean facing = ServerLookController.turnToward(player, gift != null && flat < 2.0D ? mate.position() : mate.getEyePosition());
 		if (gift == null || !facing) return TickResult.running(progress(elapsed));
-		if (thrown == 0 && throwTicks == 0) mateHeldBefore = held(mate, gift.itemId());
+		if (thrown == 0 && throwTicks == 0) mateHeldBefore = held(mate, gift);
 		if (throwTicks++ % THROW_EVERY != 0) return TickResult.running(progress(elapsed));
-		int slot = slotOf(player, gift.itemId());
+		int slot = slotOf(player, gift);
 		if (slot < 0) {
 			return end(player, partly(TickResult.failed("NOT_ENOUGH_HELD", "No more " + gift.itemId() + " in your bag", progress(elapsed))));
 		}
@@ -261,7 +262,7 @@ public final class ServerFollowController implements ServerController {
 			return TickResult.running(0.95D);
 		}
 		ServerPlayer mate = level.getServer().getPlayerList().getPlayer(mateId);
-		int took = mate == null ? 0 : Mth.clamp(held(mate, gift.itemId()) - mateHeldBefore, 0, thrown);
+		int took = mate == null ? 0 : Mth.clamp(held(mate, gift) - mateHeldBefore, 0, thrown);
 		String what = thrown + "x " + gift.itemId();
 		if (lying == 0 && took >= thrown) return end(player, TickResult.succeeded("GIVEN", mateName + " took " + what));
 		return end(player, TickResult.succeeded("GIVEN_NOT_TAKEN", "Threw " + what + " to " + mateName + "; they took " + took
@@ -408,25 +409,26 @@ public final class ServerFollowController implements ServerController {
 				&& mate.isTransmittingWaypoint() && !WaypointTransmitter.doesSourceIgnoreReceiver(mate, player);
 	}
 
-	private static boolean is(ItemStack stack, String itemId) {
-		return !stack.isEmpty() && BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(itemId);
+	private static boolean is(ServerPlayer player, ItemStack stack, Gift gift) {
+		return !stack.isEmpty() && BuiltInRegistries.ITEM.getKey(stack.getItem()).toString().equals(gift.itemId())
+				&& (gift.fingerprint() == null || MenuStackIdentity.fingerprint(stack, player.registryAccess()).equals(gift.fingerprint()));
 	}
 
 	/** Backpack and hotbar only: what is worn or in the off hand is not given away by a count. */
-	static int held(ServerPlayer player, String itemId) {
+	static int held(ServerPlayer player, Gift gift) {
 		int count = 0;
 		for (int slot = 0; slot < 36; slot++) {
 			ItemStack stack = player.getInventory().getItem(slot);
-			if (is(stack, itemId)) count += stack.getCount();
+			if (is(player, stack, gift)) count += stack.getCount();
 		}
 		return count;
 	}
 
 	/** Backpack before hotbar, the held slot last. */
-	static int slotOf(ServerPlayer player, String itemId) {
+	static int slotOf(ServerPlayer player, Gift gift) {
 		int selected = player.getInventory().getSelectedSlot(), hotbar = -1;
 		for (int slot = 35; slot >= 0; slot--) {
-			if (!is(player.getInventory().getItem(slot), itemId)) continue;
+			if (!is(player, player.getInventory().getItem(slot), gift)) continue;
 			if (slot >= 9) return slot;
 			if (hotbar < 0 || hotbar == selected) hotbar = slot;
 		}

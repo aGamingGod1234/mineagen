@@ -8,12 +8,12 @@ import { checkedObtainBody, checkedSearchBody } from './helpers/checked-body.mjs
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 // The helpers that take a body and send it moves, by the module a test imports them from.
-const BODY_MODULES = ['find-search', 'obtain-runner', 'kit-habit', 'loot-step', 'find-eyes', 'find-portal-room', 'inventory-repair', 'eye-pickup', 'portal-bag'];
+const BODY_MODULES = ['find-search', 'obtain-runner', 'kit-habit', 'loot-step', 'find-eyes', 'find-portal-room', 'inventory-repair', 'eye-pickup', 'portal-bag', 'chest-orders', 'chest-names'];
 const EXEMPT = new Map([
 	['test/inventory-repair.test.mjs', 'drives repair through the real NativeToolRuntime with a fake bridge, so production normalization runs; its one direct runInventoryRepair fake must refuse before any move (act is assert.fail)'],
 ]);
 // Tests import entry points from the helper, which wraps the body on every call.
-const ENTRY_POINTS = ['searchFor', 'runObtain', 'keepKit', 'lootChest', 'followEyes', 'findPortalRoom', 'pickUpThrownEye', 'runErrand'];
+const ENTRY_POINTS = ['searchFor', 'runObtain', 'keepKit', 'lootChest', 'followEyes', 'findPortalRoom', 'pickUpThrownEye', 'runErrand', 'runChest', 'namedChestSearch'];
 const HELPER_IMPORT = /from '\.\/helpers\/checked-body\.mjs'/;
 // A fake's act: a key, a method, a local function, or shorthand on a body object.
 const DEFINES_ACT = /\bact\s*:|\basync\s+act\s*\(|\b(?:const|let)\s+act\s*=|[{,]\s*act\s*[,}]/;

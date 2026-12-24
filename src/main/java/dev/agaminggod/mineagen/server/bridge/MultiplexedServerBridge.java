@@ -1622,6 +1622,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		String section = sectionValue.getAsString();
 		Set<String> allowed = new HashSet<>(Set.of("section", "offset", "limit"));
 		if ("item".equals(section)) allowed.add("slot");
+		if ("menu".equals(section)) allowed.add("title");
 		if ("block".equals(section)) allowed.addAll(Set.of("x", "y", "z"));
 		if ("events".equals(section)) allowed.add("afterSequence");
 		if ("recipes".equals(section)) allowed.addAll(Set.of("recipeId", "outputItemId"));
