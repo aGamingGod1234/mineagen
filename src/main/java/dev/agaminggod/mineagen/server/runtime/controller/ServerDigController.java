@@ -892,7 +892,7 @@ public final class ServerDigController implements ServerController {
 	private Mob threat(ServerPlayer player, boolean climbing) {
 		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(HOSTILE_RANGE),
 				mob -> player.distanceTo(mob) <= HOSTILE_RANGE && ThreatPerception.isSensedThreat(player, mob)
-						&& stopsDig(player, mob, hostileDistances, false, climbing) && !TravelStops.passes(player, mob, false)
+						&& stopsDig(player, mob, hostileDistances, false, climbing) && !TravelStops.passes(player, mob, false, active == Pattern.STAIRS_DOWN || active == Pattern.STEEP_DOWN || active == Pattern.SHAFT)
 						&& !(player.distanceTo(mob) > TravelStops.LONE_FIGHT && TravelStops.lone(player, mob, ThreatPerception.DIG_LOW_HEALTH)))
 				.stream().min((a, b) -> Double.compare(player.distanceTo(a), player.distanceTo(b))).orElse(null);
 	}

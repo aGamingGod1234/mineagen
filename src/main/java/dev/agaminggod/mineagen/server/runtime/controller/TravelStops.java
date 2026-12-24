@@ -84,15 +84,15 @@ public final class TravelStops {
 		return unreachable;
 	}
 
-	/** Mobs that only get to the body on foot: with no path to it they do nothing. Not endermen (teleport), wardens (a blast through walls), spiders (climb) or slimes (hop without a path). */
+	/** Mobs that only get to the body on foot: with no path to it they cannot hurt it. Not endermen (teleport), wardens (a blast through walls), spiders (climb) or slimes (hop without a path). */
 	static final Set<String> ON_FOOT = Set.of("minecraft:zombie", "minecraft:husk", "minecraft:zombie_villager", "minecraft:zombified_piglin",
 			"minecraft:creeper", "minecraft:wither_skeleton", "minecraft:hoglin", "minecraft:zoglin", "minecraft:piglin", "minecraft:piglin_brute",
 			"minecraft:vindicator", "minecraft:silverfish");
 	/** Mobs that have to come nearer first, wherever they climb, swim or hop. */
 	static final Set<String> FAR_WALKERS = Set.of("minecraft:zombie", "minecraft:husk", "minecraft:zombie_villager", "minecraft:drowned",
 			"minecraft:creeper", "minecraft:spider", "minecraft:cave_spider", "minecraft:silverfish", "minecraft:slime");
-	/** Any mob this near is there, path or not; a creeper lights at 3 and both may move a block between two looks. */
-	static final double PASS_CLOSE = 4.0D, PASS_CREEPER = 5.0D;
+	/** Any mob this near is there, path or not. A creeper lights at 3 and its blast reaches 6, and a walk may come 2 blocks nearer to it between two looks. */
+	static final double PASS_CLOSE = 4.0D, PASS_CREEPER = 5.0D, PASS_CREEPER_WALK = 7.0D;
 	/** A walk goes on while a walker is further than this: it stops for it when it gets here. */
 	static final double PASS_FAR = 12.0D;
 	/** More mobs than this after the body are a crowd, which is the model's call. */
@@ -104,20 +104,25 @@ public final class TravelStops {
 	 * With body.passMob, a mob the order goes on past, since it cannot get at the body from where it is: far off on a walk,
 	 * or on foot with no path here. Asked again at every look, so it counts from the moment it finds a way.
 	 */
-	public static boolean passes(net.minecraft.server.level.ServerPlayer player, net.minecraft.world.entity.Mob mob, boolean walk) {
+	public static boolean passes(net.minecraft.server.level.ServerPlayer player, net.minecraft.world.entity.Mob mob, boolean walk, boolean digsDown) {
 		if (!dev.agaminggod.mineagen.server.Switches.get("body.passMob")) return false;
 		String type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
-		boolean hit = player.getLastHurtByMob() == mob && player.tickCount - player.getLastHurtByMobTimestamp() < PASS_HIT_TICKS;
+		// The game forgets who hit the body after 5 s, and at once when another mob hits it.
+		long now = player.level().getGameTime();
+		long last = dev.agaminggod.mineagen.server.perception.AggressionLedger.server().lastHit(player.getUUID(), mob.getUUID(), now);
 		double distance = mob.distanceTo(player);
-		if (!mayPass(type, distance, ThreatPerception.isRanged(mob), hit, player.getHealth())) return false;
+		if (!mayPass(type, distance, ThreatPerception.isRanged(mob), last != Long.MIN_VALUE && now - last < PASS_HIT_TICKS, player.getHealth(), walk)) return false;
+		// A dig going down goes to the creeper, whether or not it can come up.
+		if (digsDown && type.equals("minecraft:creeper") && mob.getY() < player.getY() - 1.0D) return false;
 		if (player.level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class, player.getBoundingBox().inflate(ThreatPerception.RANGE),
 				near -> near.isAlive() && near.getTarget() == player).size() > PASS_HUNTERS) return false;
 		return farOff(type, distance, walk) || ON_FOOT.contains(type) && pathFallsShort(player, mob);
 	}
 
 	/** What stops the order whatever the way here: low health, a shooter, one that has hit the body, one right here. */
-	static boolean mayPass(String type, double distance, boolean ranged, boolean hit, float health) {
-		return health >= PASS_HEALTH && !ranged && !hit && distance > (type.equals("minecraft:creeper") ? PASS_CREEPER : PASS_CLOSE);
+	static boolean mayPass(String type, double distance, boolean ranged, boolean hit, float health, boolean walk) {
+		return health >= PASS_HEALTH && !ranged && !hit
+				&& distance > (!type.equals("minecraft:creeper") ? PASS_CLOSE : walk ? PASS_CREEPER_WALK : PASS_CREEPER);
 	}
 
 	/** With body.loneMob, how near one weak mob comes before the order turns to it: in reach of a sword within a step, so it is never chased. */

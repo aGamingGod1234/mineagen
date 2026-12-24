@@ -30,7 +30,20 @@ public final class ArrowDodgeVerification {
 		standsAsideForWhatMovesTheBody();
 		givesWayToEmergencyCover();
 		shelterHoldsTheBackOffRules();
+		airComesBeforeTheStand();
 		return assertions;
+	}
+
+	/** reflex.airFirst: under water with air running down the body goes up; a swim on a walk is not held for a mob out of reach. */
+	private static void airComesBeforeTheStand() {
+		AirFirst.Call low = AirFirst.judge(true, 199, true, false, true);
+		check(low.up() && low.aside(), "attacked under water with under 10 s of air: up, even from a mob in reach and off a dig");
+		check(!AirFirst.judge(true, 199, false, false, false).up(), "nobody attacking: default-air keeps its own 3 bubbles");
+		check(!AirFirst.judge(true, 200, true, false, true).aside(), "air enough and a mob in reach: the stand stays");
+		check(!AirFirst.judge(false, 150, true, false, true).up(), "head out of the water: nothing to go up for");
+		check(AirFirst.judge(false, 300, true, true, false).aside(), "a swimming walk is not held for a drowned out of reach");
+		check(!AirFirst.judge(false, 300, true, true, true).aside(), "one in sword reach is fought");
+		check(!AirFirst.judge(false, 300, true, false, false).aside(), "standing in shallow water, or no walk: as before");
 	}
 
 	private static void headingIsSquareAcrossTheShotLine() {

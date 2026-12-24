@@ -663,6 +663,7 @@ public final class ReflexEngine {
 		// flows onto the body.
 		boolean escapingShooter = activeType == ActionType.ESCAPE && !EscapeMoves.shooters(player).isEmpty()
 				|| activeType == ActionType.BUILD && dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.castCellOpen(player);
+		AirFirst.Call water = AirFirst.call(player, activeType, agent.memory);
 		Map<String, ReflexScheduler.Sense> senses = new HashMap<>();
 		Map<String, Entity> focus = new HashMap<>();
 		Map<String, Vec3> points = new HashMap<>();
@@ -698,13 +699,13 @@ public final class ReflexEngine {
 				if (!until) break;
 				until = ReflexSensors.sense(player, condition, frame, agent.memory, now).truth();
 			}
-			truth = gatedTruth(rule, truth, activeType, escapingShooter);
+			truth = water.up() && "default-air".equals(rule.id()) || gatedTruth(rule, truth, activeType, escapingShooter || water.aside());
 			ReflexScheduler.Firing headRun = agent.scheduler.current();
 			if (!truth && (activeType == null || STRIKE_TAKES_FROM.contains(activeType)) && strikeHoldsThroughTakeoff(rule,
 					headRun != null && headRun.ruleId().equals(rule.id()), agent.behaviour instanceof ReflexActions.StrikeHead run && run.retreating())) truth = true;
 			if (!inEnd && endOnly(rule)) truth = false;
 			truth = shieldGate(agent.scheduler, rule, truth, firingBlocksShots);
-			truth = dodgeGate(agent.scheduler, rule, truth, activeType, escapingShooter, firingMoves);
+			truth = dodgeGate(agent.scheduler, rule, truth, activeType, escapingShooter || water.aside(), firingMoves);
 			truth = chaseGate(agent.scheduler, rule, truth, fleeingWithChaser);
 			truth = shelterGate(agent.scheduler, rule, truth, sheltered);
 			owedDropsGate(agent.scheduler, rule, truth);

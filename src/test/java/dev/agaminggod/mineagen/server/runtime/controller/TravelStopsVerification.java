@@ -93,13 +93,15 @@ public final class TravelStopsVerification {
 
 	/** body.passMob: what stops the order even for a mob with no way here, and which mobs need a way at all. */
 	private static void verifyPasses() {
-		check(TravelStops.mayPass("minecraft:zombie", 4.1D, false, false, 20.0F), "a zombie behind a wall over 4 blocks off may be passed");
-		check(!TravelStops.mayPass("minecraft:zombie", 4.0D, false, false, 20.0F), "one within 4 stops it, way or not");
-		check(TravelStops.mayPass("minecraft:creeper", 5.1D, false, false, 20.0F), "a creeper over 5 blocks off cannot light");
-		check(!TravelStops.mayPass("minecraft:creeper", 5.0D, false, false, 20.0F), "a creeper within 5 stops it");
-		check(!TravelStops.mayPass("minecraft:piglin", 11.0D, true, false, 20.0F), "a crossbow stops it");
-		check(!TravelStops.mayPass("minecraft:zombie", 11.0D, false, true, 20.0F), "one that has just hit the body stops it");
-		check(!TravelStops.mayPass("minecraft:zombie", 11.0D, false, false, 9.5F), "low health stops it");
+		check(TravelStops.mayPass("minecraft:zombie", 4.1D, false, false, 20.0F, false), "a zombie behind a wall over 4 blocks off may be passed");
+		check(!TravelStops.mayPass("minecraft:zombie", 4.0D, false, false, 20.0F, false), "one within 4 stops it, way or not");
+		check(TravelStops.mayPass("minecraft:creeper", 5.1D, false, false, 20.0F, false), "a creeper over 5 blocks off cannot light");
+		check(!TravelStops.mayPass("minecraft:creeper", 5.0D, false, false, 20.0F, false), "a creeper within 5 stops it");
+		check(!TravelStops.mayPass("minecraft:creeper", 7.0D, false, false, 20.0F, true) && TravelStops.mayPass("minecraft:creeper", 7.1D, false, false, 20.0F, true),
+				"a walk may carry the body to the creeper: 7 blocks");
+		check(!TravelStops.mayPass("minecraft:piglin", 11.0D, true, false, 20.0F, false), "a crossbow stops it");
+		check(!TravelStops.mayPass("minecraft:zombie", 11.0D, false, true, 20.0F, false), "one that has just hit the body stops it");
+		check(!TravelStops.mayPass("minecraft:zombie", 11.0D, false, false, 9.5F, false), "low health stops it");
 		check(TravelStops.farOff("minecraft:creeper", 12.1D, true) && !TravelStops.farOff("minecraft:creeper", 12.0D, true), "a walk goes on while a walker is over 12 blocks off");
 		check(!TravelStops.farOff("minecraft:zombie", 15.0D, false), "a dig has no far mobs: it looks 12 blocks around");
 		for (String type : List.of("minecraft:phantom", "minecraft:enderman", "minecraft:warden", "minecraft:skeleton", "minecraft:witch", "minecraft:blaze"))

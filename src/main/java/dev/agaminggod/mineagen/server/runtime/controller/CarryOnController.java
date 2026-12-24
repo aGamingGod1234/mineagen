@@ -216,7 +216,7 @@ public final class CarryOnController implements ServerController {
 		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(CarryOnRules.PACK_RANGE),
 				near -> near.isAlive() && player.distanceTo(near) <= CarryOnRules.PACK_RANGE
 						&& (near == named || ThreatPerception.isHostileTo(near, player) && ThreatPerception.isSensedThreat(player, near)
-						&& !TravelStops.passes(player, near, false)));
+						&& !TravelStops.passes(player, near, false, false)));
 	}
 
 	private static List<String> types(List<Mob> pack) {

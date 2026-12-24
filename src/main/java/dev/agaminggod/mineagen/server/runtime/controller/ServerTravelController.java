@@ -697,13 +697,15 @@ public final class ServerTravelController implements ServerController {
 				// One already in view when the trip began stops it only up close (or by a hit).
 				if (known && distance > HOSTILE_CLOSE) continue;
 				// One that cannot get to the body (a zombie under the ledge) is passed.
-				if (!fightThrough && (TravelStops.cannotReach(player, mob) || TravelStops.passes(player, mob, true))) { passedHostiles.add(mob.getUUID()); continue; }
+				if (!fightThrough && TravelStops.cannotReach(player, mob)) { passedHostiles.add(mob.getUUID()); continue; }
 				// A new one stops it only when coming for the body: close, targeting and closing in, or a targeting ranged mob.
 				if (!fightThrough && !TravelStops.stopsFor(false, distance, previous, targeting,
 						BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString())) {
 					passedHostiles.add(mob.getUUID());
 					continue;
 				}
+				// With body.passMob, one that would stop it but has no way here. Asked last: it costs a path search.
+				if (!fightThrough && TravelStops.passes(player, mob, true, false)) { passedHostiles.add(mob.getUUID()); continue; }
 				if (fightThrough || fightsBeatable && beatableNow(player, mob, seen) || fightsEndermanNow(player, mob)) {
 					// Fought once it closes in or hits. One only beatable is judged again each sample, so a pack still stops the trip.
 					if (distance > HOSTILE_CLOSE) { if (fightThrough) knownHostiles.add(mob.getUUID()); continue; }
