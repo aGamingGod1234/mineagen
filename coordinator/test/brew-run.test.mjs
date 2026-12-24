@@ -206,6 +206,16 @@ test('a stand somebody uses while the bot fetches is left alone, and our bottles
 	assert.deepEqual(gone.brewing, []);
 });
 
+test('bottles taken out of the stand during a trip are not said to be in it', async () => {
+	const w = world({ bag: { 11: { id: 'magma_cream' }, 12: { id: 'blaze_rod' } }, inside: [potion('awkward'), potion('awkward'), potion('awkward'), null, null], obtain: (_item, _count, state) => { state.stand = [...EMPTY]; return null; } });
+	w.brewing.push({ x: 3, y: 64, z: 0, dimension: 'minecraft:overworld', worldId: null, slots: [0, 1, 2], kinds: ['awkward'] });
+	const result = await w.run('fire_resistance');
+	assert.deepEqual(w.state.fetched, ['blaze_powder']);
+	assert.match(result.message, /is empty/, JSON.stringify(result));
+	assert.doesNotMatch(result.message, /ask again/);
+	assert.deepEqual(w.brewing, []);
+});
+
 test('somebody else\'s brew is left alone', async () => {
 	for (const inside of [[potion('swiftness'), null, null, null, null], [null, null, null, { id: 'sugar' }, null], [potion('water'), potion('awkward'), null, null, null],
 		[potion('fire_resistance'), potion('fire_resistance'), potion('fire_resistance'), null, null], [potion('awkward'), potion('awkward'), potion('awkward'), null, null], [potion('awkward'), null, null, { id: 'magma_cream' }, null]]) {
