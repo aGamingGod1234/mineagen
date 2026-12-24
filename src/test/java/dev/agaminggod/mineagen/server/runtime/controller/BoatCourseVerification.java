@@ -74,10 +74,10 @@ public final class BoatCourseVerification {
 	/** Vanilla puts no rider down two blocks up. */
 	private static void leavesASteepCoast() {
 		String[] rows = new String[30];
-		for (int z = 0; z < 30; z++) rows[z] = "~".repeat(12) + "#".repeat(6);
-		check(search(new Map(List.of(rows), ' '), 4, 15, 300, 15, 1.0D) == null, "a coast two blocks high is no landing, and going along it gets no closer");
-		rows[20] = "~".repeat(12) + ".".repeat(6);
-		BoatCourse.Course beach = search(new Map(List.of(rows), ' '), 4, 15, 300, 15, 1.0D);
+		for (int z = 0; z < 30; z++) rows[z] = "##" + "~".repeat(12) + "#".repeat(6);
+		check(search(new Map(List.of(rows), ' '), 6, 15, 300, 15, 1.0D) == null, "a coast two blocks high is no landing, and going along it gets no closer");
+		rows[20] = "##" + "~".repeat(12) + ".".repeat(6);
+		BoatCourse.Course beach = search(new Map(List.of(rows), ' '), 6, 15, 300, 15, 1.0D);
 		check(beach != null && beach.shore() != null && beach.shore().z() == 20, "the one low place in it is: " + beach);
 	}
 

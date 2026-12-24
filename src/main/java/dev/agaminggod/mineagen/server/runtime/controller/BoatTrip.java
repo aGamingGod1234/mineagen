@@ -290,6 +290,8 @@ final class BoatTrip {
 		List<GridPosition> way = course.cells();
 		while (cursor < way.size() - 1 && off(at, way.get(cursor + 1)) <= off(at, way.get(cursor))) cursor++;
 		if (course.shore() != null && off(at, course.end()) < 1.2D) {
+			// No landing ahead, so back to a bank it has passed: the next boat would end there too.
+			if (course.left() > nearest + CLOSER) quits = true;
 			go(Step.LAND);
 			return land(player, body);
 		}
