@@ -5,9 +5,12 @@ import { pathToFileURL } from 'node:url';
 // To play an old build with its switch, run that build's own checkout. Result files from before still name these switches
 // (switch-record.mjs reads them as text).
 const RETIRED = {
+	'fight.forestHunt': { keeps: ['false'], now: 'removed' },
 	'fight.skipUnreachable': { keeps: ['true'], now: 'always on' },
 	'fight.spawnerHoldOpen': { keeps: ['true'], now: 'always on' },
 	'frame.clearLine': { keeps: ['false', 'off'], now: 'removed', env: 'MINEAGEN_FRAME_CLEAR_LINE' },
+	'orders.ledger': { keeps: ['false', 'off'], now: 'removed', env: 'MINEAGEN_ORDERS_LEDGER' },
+	'wake.respawnLead': { keeps: ['false', 'off'], now: 'removed', env: 'MINEAGEN_WAKE_RESPAWN_LEAD' },
 };
 const JVM_OPTION_VARIABLES = ['REPLAY_JAVA_OPTS', 'JAVA_TOOL_OPTIONS', 'JDK_JAVA_OPTIONS', '_JAVA_OPTIONS'];
 

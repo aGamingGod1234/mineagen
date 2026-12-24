@@ -75,6 +75,25 @@ public final class AgentVoiceVerification {
 		says("I'm done. I've got what you asked for: iron ingot x3.", AgentVoice.done(List.of(iron)));
 		says("I'm done with your task.", AgentVoice.done(List.of(operator)));
 
+		says("I need you: Codex isn't signed in on the computer running this world. Run codex login there, then restart Minecraft there too.",
+				AgentVoice.programTrouble("PROVIDER_CLI_UNAUTHENTICATED", "codex"));
+		says("I need you: Claude Code isn't signed in on the computer running this world. Run claude auth login there, then restart Minecraft there too.",
+				AgentVoice.programTrouble("PROVIDER_CLI_UNAUTHENTICATED", "claude"));
+		says("I need you: Codex isn't working on the computer running this world. The reason is in logs/latest.log there.",
+				AgentVoice.programTrouble("PROVIDER_CLI_BROKEN", "codex"));
+		says("My AI can't answer right now. It says: Credit balance is too low.", AgentVoice.accountTrouble("Credit balance is too low"));
+		says("My AI can't answer right now. It says: You've hit your limit · resets 3pm (America/New_York).",
+				AgentVoice.accountTrouble("You've hit your limit · resets 3pm (America/New_York)"));
+		String signIn = " You may have to sign it in again on the computer running this world.", log = " There's more in logs/latest.log on the computer running this world.";
+		// The coordinator blanks out "/login" and "/model", which look like folders to it, so those sentences go.
+		says("My AI can't answer right now. It says: Invalid API key." + signIn, AgentVoice.accountTrouble("Invalid API key · Please run [location redacted]"));
+		says("My AI can't answer right now. It says: Login expired." + signIn, AgentVoice.accountTrouble("Login expired. Please run [location redacted]"));
+		says("My AI can't answer right now. It says: That model isn't available.",
+				AgentVoice.accountTrouble("That model isn't available. Run [location redacted] to pick a different model."));
+		says("My AI can't answer right now. It says: API Error: 401." + signIn + log,
+				AgentVoice.accountTrouble("Please run [location redacted] · API Error: 401 {\"message\":\"No. Not you.\"}"));
+		says("My AI can't answer right now. It says: API Error: 529 Overloaded.", AgentVoice.accountTrouble("API Error: 529 Overloaded."));
+		says("My AI can't answer right now." + log, AgentVoice.accountTrouble("You are out of usage credits, run [location redacted] to keep going"));
 		says("My AI took too long to answer.", AgentVoice.trouble("REQUEST_TIMED_OUT", "Can't continue: " + AgentFeedPolicy.plainReason("REQUEST_TIMED_OUT") + "."));
 		says("Something went wrong with my AI.", AgentVoice.trouble("CODEX_ROUTE_REFUSED", "Can't continue: codex route refused."));
 		says("I need you: Sign in to Claude again.", AgentVoice.needsYou("PROVIDER_FAILED", "Can't continue: Sign in to Claude again."));

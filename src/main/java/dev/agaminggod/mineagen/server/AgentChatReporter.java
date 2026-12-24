@@ -146,10 +146,10 @@ public final class AgentChatReporter {
 	 * those who can control agents read the reason.
 	 */
 	public static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message) {
-		notice(manager, record, severity, code, message, NOTICE_FOR_OTHERS, null);
+		notice(manager, record, severity, code, message, NOTICE_FOR_OTHERS, record == null ? null
+				: programTrouble(manager.displayName(record), record.profile().provider(), severity, code, message));
 	}
 
-	/** {@code people} is null when people read the notice's own words, as they do when it is replayed to someone who joins. */
 	private static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message, String forOthers, ForPeople people) {
 		Objects.requireNonNull(manager, "manager must not be null");
 		if (manager.server() != null && defer(manager.server(), () -> notice(manager, record, severity, code, message, forOthers, people))) return;
@@ -181,21 +181,32 @@ public final class AgentChatReporter {
 
 	/**
 	 * Each player online reads the line for them. A bot gets the exact words, since its model can look them up later: the
-	 * reason when the bot may control agents, forOthers when not. So does a person when {@code people} is null.
+	 * reason when the bot may control agents, forOthers when not.
 	 */
 	private static void tell(AgentManager manager, AgentRecord record, String severity, String reason, String forOthers, ForPeople people) {
 		for (var player : manager.server().getPlayerList().getPlayers()) {
 			boolean canControl = GoalControl.mayControl(player.createCommandSourceStack());
-			Component line = people == null || player instanceof carpet.patches.EntityPlayerMPFake
+			Component line = player instanceof carpet.patches.EntityPlayerMPFake
 					? lineFor(canControl, manager.displayName(record), record.profile().provider(), severity, reason, forOthers)
 					: canControl ? people.operators() : people.others();
 			PlayerObservationEvents.activityLine(line, player::sendSystemMessage);
 		}
 	}
 
-	/** One player's line for a notice on joining. */
-	public static Component noticeFor(boolean canControl, String displayName, String provider, String severity, String message) {
-		return lineFor(canControl, displayName, provider, severity, message, NOTICE_FOR_OTHERS);
+	/** The AI program behind an agent can't be used. */
+	private static ForPeople programTrouble(String displayName, String provider, String severity, String code, String message) {
+		int color = severity.equals("error") ? AgentVoice.REDSTONE : AgentVoice.LANTERN;
+		boolean account = code.equals("PROVIDER_ACCOUNT_PROBLEM");
+		return new ForPeople(voiceLine(displayName, account ? AgentVoice.accountTrouble(withoutHomeFolders(readableNotice(message)))
+						: AgentVoice.programTrouble(code, provider), color),
+				voiceLine(displayName, account ? AgentVoice.NO_ANSWER : AgentVoice.CANNOT_THINK, color));
+	}
+
+	/** One player's line for a notice on joining, the same one {@link #tell} gives those who are online. */
+	public static Component noticeFor(boolean bot, boolean canControl, String displayName, String provider, String severity, String code, String message) {
+		if (bot) return lineFor(canControl, displayName, provider, severity, message, NOTICE_FOR_OTHERS);
+		ForPeople people = programTrouble(displayName, provider, severity, code, message);
+		return canControl ? people.operators() : people.others();
 	}
 
 	/** Home folders name the machine's user, so nobody's line has them. */

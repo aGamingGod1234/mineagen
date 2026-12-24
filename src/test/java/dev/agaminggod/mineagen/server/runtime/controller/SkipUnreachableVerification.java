@@ -84,13 +84,13 @@ public final class SkipUnreachableVerification {
 		sweptAtField.setAccessible(true);
 		Map<ServerPlayer, Object> savedPlayers = new java.util.IdentityHashMap<>(seenPlayers);
 		long savedSweptAt = sweptAtField.getLong(null);
-		// The fixture level has no biomes: these hunts stand outside a warped forest (ForestHuntTickVerification covers it).
-		WarpedForestHunt.Probe savedProbe = WarpedForestHunt.probe;
+		// The fixture level has no biomes: these hunts stand outside a warped forest.
+		WarpedForest.Probe savedProbe = WarpedForest.probe;
 		// The back-off from an angry enderman out of reach ends at once here (the fixture has no terrain to walk);
 		// verifyQuietWithOnlyUnreachableInView checks where it heads.
 		ServerFightUntilController.DrawWalks savedDraw = ServerFightUntilController.drawWalks;
 		ServerFightUntilController.drawWalks = (goal, now) -> { drawGoals.add(goal); return endedWalk(); };
-		WarpedForestHunt.probe = (player, at) -> "minecraft:plains";
+		WarpedForest.probe = (player, at) -> "minecraft:plains";
 		seenPlayers.clear();
 		try {
 			verifyPicksReachable();
@@ -100,7 +100,7 @@ public final class SkipUnreachableVerification {
 			verifyEligibleAfterMoving();
 			verifyRememberedSightingAfterBodyMoves();
 		} finally {
-			WarpedForestHunt.probe = savedProbe;
+			WarpedForest.probe = savedProbe;
 			ServerFightUntilController.drawWalks = savedDraw;
 			ServerFightUntilController.scriptedMelee = null;
 			seenPlayers.clear();
