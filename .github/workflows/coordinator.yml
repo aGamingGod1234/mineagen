@@ -5,8 +5,9 @@ name: Coordinator
 # a cheap draft pass on the same commit can never satisfy the required check when marked ready.
 #
 # scripts/ci-changes.mjs selects only the layers affected by the diff (failing open to all checks on empty/unreadable
-# diffs or workflow edits). The Minecraft builds start beside the privacy gate, everything else after it. Ready pull requests and main pushes run the Linux
-# Minecraft builds directly (whose check task already runs verifyCore), avoiding a duplicate java-core run.
+# diffs or workflow edits). The Minecraft builds start beside the privacy gate, everything else after it. Ready pull
+# requests and main pushes run the Linux Minecraft builds directly (whose check task already runs verifyCore), avoiding a
+# duplicate java-core run.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
@@ -50,8 +51,7 @@ jobs:
       - uses: actions/setup-node@v5
         with:
           node-version: '22'
-      # The public repository scans every pull request for private details before anything else, docs-only ones
-      # included: the checked-out tree, then the title, description, branch name and every commit message. The
+      # The public repository scans every pull request for private details, docs-only ones included: the checked-out tree, then the title, description, branch name and every commit message. The
       # private repository holds private files, so it skips these steps.
       - name: Scan the tree for private details
         if: ${{ !github.event.repository.private }}
