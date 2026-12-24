@@ -105,6 +105,11 @@ public final class AgentControlClient {
 		return minecraft.hasSingleplayerServer() && listener != null && listener.getConnection().isMemoryConnection();
 	}
 
+	public static boolean hardcoreWorld() {
+		var level = Minecraft.getInstance().level;
+		return level != null && level.getLevelData().isHardcore();
+	}
+
 	/** Sent as a serverbound payload so the key stays out of command and chat logs. */
 	public static boolean setProviderApiKey(String provider, String key) {
 		try {
@@ -201,7 +206,7 @@ public final class AgentControlClient {
 		int nextContentHash = contentHash(nextSnapshot);
 		Minecraft client = Minecraft.getInstance();
 		if (previous == null && !hinted && client.player != null && !OPEN_CONTROL.isUnbound()) {
-			String hint = FirstHint.text(!nextSnapshot.agents().isEmpty(), nextSnapshot.canControl(), canSaveProviderApiKey(),
+			String hint = FirstHint.text(!nextSnapshot.agents().isEmpty(), nextSnapshot.canControl(), canSaveProviderApiKey(), hardcoreWorld(),
 					OPEN_CONTROL.getTranslatedKeyMessage().getString());
 			hinted = !hint.isEmpty();
 			if (hinted) client.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(hint));

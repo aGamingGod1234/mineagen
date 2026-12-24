@@ -42,12 +42,41 @@ public final class ServerObservationRayTargetVerification {
 		assertEquals("{\"type\":\"miss\"}", rayTarget.toString(), "miss ray target contains only its type");
 		assertFalse(blockLookupCalled.get(), "miss ray target does not resolve a block");
 		try {
-			return 2 + LandmarkCoverageFixture.verify();
+			return 2 + verifyLoadedShortPath() + LandmarkCoverageFixture.verify();
 		} catch (ReflectiveOperationException exception) {
 			throw new AssertionError("could not execute sparse landmark fixture", exception);
 		} catch (Exception exception) {
 			throw new AssertionError(exception);
 		}
+	}
+
+	/** The short check may only say "loaded" where following the ray says so too; near corners, edges and tiny rays included. */
+	private static int verifyLoadedShortPath() {
+		Random random = new Random(41L);
+		int settled = 0, followed = 0;
+		for (int index = 0; index < 200_000; index++) {
+			long loaded = random.nextLong() | (index % 3 == 0 ? random.nextLong() | random.nextLong() : 0L);
+			Vec3 from = new Vec3(edgy(random), 64.0D + random.nextDouble(), edgy(random));
+			double reach = index % 5 == 0 ? 1.0E-3D : 24.0D;
+			Vec3 to = index % 7 == 0 ? from.add(reach, 0.0D, reach) : new Vec3(edgy(random), 64.0D + random.nextDouble() * 9.0D, edgy(random));
+			boolean near = ObservationVisibility.touchesOnlyLoaded(from, to.x, to.z, (x, z) -> (loaded >>> ((x & 7) << 3 | z & 7) & 1L) != 0L);
+			boolean full = ObservationVisibility.hasLoadedSightPath(from, to, cell -> (loaded >>> ((cell.getX() >> 4 & 7) << 3 | cell.getZ() >> 4 & 7) & 1L) != 0L);
+			if (near && !full) throw new AssertionError("the short check calls " + from + " to " + to + " loaded, the ray does not");
+			if (near) settled++;
+			else if (full) followed++;
+		}
+		if (settled < 10_000 || followed < 10_000) throw new AssertionError("the rays cover both ways to an answer: " + settled + " settled, " + followed + " followed");
+		return 2;
+	}
+
+	/** A coordinate within two chunks of zero, often right at a chunk border. */
+	private static double edgy(Random random) {
+		double at = random.nextDouble() * 48.0D - 24.0D;
+		return switch (random.nextInt(4)) {
+			case 0 -> Math.rint(at / 16.0D) * 16.0D + (random.nextDouble() - 0.5D) * 1.0E-4D;
+			case 1 -> Math.rint(at / 16.0D) * 16.0D;
+			default -> at;
+		};
 	}
 
 	// Constructor-free world/player fixtures execute vanilla clipping and the real collector.

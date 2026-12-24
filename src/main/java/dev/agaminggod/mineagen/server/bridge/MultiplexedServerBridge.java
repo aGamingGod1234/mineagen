@@ -1419,10 +1419,9 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			if (activatedResult.isPresent()) {
 				recordActivatedGoalSpecRequest(requestId, agentId, decodedPredicate);
 				if (player != null) {
-					String operation = activatedResult.orElseThrow().operation() == dev.agaminggod.mineagen.server.goal.GoalDraftResolution.Operation.QUEUE
-							? "queued" : "started";
-					player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
-							"Validated goal " + operation + ": " + summary));
+					boolean queued = activatedResult.orElseThrow().operation() == dev.agaminggod.mineagen.server.goal.GoalDraftResolution.Operation.QUEUE;
+					player.sendSystemMessage(net.minecraft.network.chat.Component.literal(dev.agaminggod.mineagen.server.CommandVoice.taken(
+							manager.displayName(manager.registry().require(agentId)), queued, summary)));
 				}
 				sendGoalSpecResult(agentId, requestIdValue, "accepted", "PROPOSAL_ACTIVATED");
 				return;
@@ -1465,7 +1464,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		char lastCharacter = cleanSummary.charAt(cleanSummary.length() - 1);
 		String sentence = ".!?".indexOf(lastCharacter) >= 0 ? cleanSummary : cleanSummary + ".";
 		return "Proposed goal for \"" + draft.originalRequest() + "\": " + sentence
-				+ " Confirm or cancel draft " + draft.draftId() + ".";
+				+ " To go ahead, type /mineagen goal confirm " + draft.draftId()
+				+ ". To drop it, type /mineagen goal cancel " + draft.draftId() + ".";
 	}
 
 	private void recordActivatedGoalSpecRequest(UUID requestId, AgentId agentId, GoalPredicate predicate) {

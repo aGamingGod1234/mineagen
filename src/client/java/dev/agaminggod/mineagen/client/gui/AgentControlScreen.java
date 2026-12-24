@@ -82,7 +82,6 @@ public final class AgentControlScreen extends Screen {
 	private static final String NO_AI = "To play, an agent needs Codex or Claude Code on the computer running this world. "
 			+ "Get one at openai.com/codex or claude.com/claude-code, then press Rescan.";
 	private static final String LOOK_ONLY = "You can only look. Ask whoever runs this world to make you an operator.";
-	private static final String NO_CHEATS = "Cheats are off, so you can only look. " + dev.agaminggod.mineagen.client.compat.McClientCompat.ALLOW_CHEATS;
 	private static final String CHECKING = "Looking for Codex and Claude Code...";
 	private static final String SIGN_IN_FIRST = "No AI is signed in yet. Press Back, then Runs on this PC at the top right, and sign in there. "
 			+ "Or add an API key under Sign-in & keys.";
@@ -2492,7 +2491,8 @@ public final class AgentControlScreen extends Screen {
 
 	/** The host of a world without cheats is an operator nowhere, so that word would send them nowhere. */
 	private static String lookOnly() {
-		return AgentControlClient.canSaveProviderApiKey() ? NO_CHEATS : LOOK_ONLY;
+		return AgentControlClient.canSaveProviderApiKey() ? "Cheats are off, so you can only look. "
+				+ dev.agaminggod.mineagen.client.compat.McClientCompat.allowCheats(AgentControlClient.hardcoreWorld()) : LOOK_ONLY;
 	}
 
 	/** Why no AI can be picked, and the way to one. {@code host}: this player's own computer runs the world. */
