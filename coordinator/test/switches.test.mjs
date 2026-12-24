@@ -280,6 +280,8 @@ const READS = [
 	['orders.clearWording', 'coordinator/src/clear-wording-repairs.mjs', "getSwitch('orders.clearWording').value"],
 	['players.spareMates', 'src/main/java/dev/agaminggod/mineagen/server/runtime/input/SpareMates.java', 'Switches.get("players.spareMates")'],
 	['travel.lowRoofSwim', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/LowRoofSwim.java', 'Switches.get("travel.lowRoofSwim")'],
+	['food.anyMeat', 'coordinator/src/meal-rule.mjs', "getSwitch('food.anyMeat', environment)"],
+	['portal.bagReady', 'coordinator/src/portal-bag.mjs', "getSwitch('portal.bagReady', environment)"],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {

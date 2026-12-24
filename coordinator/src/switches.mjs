@@ -718,6 +718,16 @@ export const SWITCHES = Object.freeze([
 		reason: 'A swimmer inside a walk lets go of space to pass under a roof two blocks over the floor of the next cell. Before, space held its head against the rock until the walk ended with STALLED_IN_PLACE.',
 		readers: ['LowRoofSwim.java enabled (per tick in water)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The random-places round (test-random-places-live.mjs), on against off on one build: fewer STALLED_IN_PLACE stops in water, more orders finished and no more deaths; then default on.' } }),
+	// coordinator/src/meal-rule.mjs anyMeatOn(environment): per call.
+	entry({ name: 'food.anyMeat', env: 'MINEAGEN_FOOD_ANY_MEAT', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'An order for one land meat takes any grown cow, pig, sheep or chicken on its way and ends with a trip\'s food: four steaks\' worth, eight while one is in view. Not hungry, it looks four minutes at most. In 36 recorded games food orders took 18.8 min a game, 81 of 375 finished and 258 began with a full hunger bar.',
+		readers: ['coordinator/src/meal-rule.mjs anyMeatOn (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Default on once at least 40 recorded food moments nobody picked, played from the same place each way, bring a trip\'s food more often and no more deaths than off; else drop it.' } }),
+	// coordinator/src/portal-bag.mjs bagReadyOn(environment): per call (routeLine, build orders) and per workspace.
+	entry({ name: 'portal.bagReady', env: 'MINEAGEN_PORTAL_BAG_READY', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'Once the bag can build a portal (flint and steel, two buckets, a pickaxe) the next step is the portal: food, wood, iron and armour only as quick steps where the body stands, and build nether_portal finds its own lava. In 29 recorded games the bag was ready a median 12 minutes after flint and steel, and the next step named the portal in 42 of the about 630 minutes it stayed ready.',
+		readers: ['coordinator/src/portal-bag.mjs bagReadyStep, portalErrand, errandOrder, skipsIronTrip (per call)', 'coordinator/src/portal-bag.mjs bagReadyInstructions (per workspace)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'One AI decision at each of the 62 recorded ready-bag moments, then staged plays from saved moments, both ways: default on when the portal is lit within 30 minutes clearly more often and no more bots die within 15 minutes of entering the Nether; else delete.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
