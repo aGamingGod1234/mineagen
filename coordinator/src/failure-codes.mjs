@@ -764,6 +764,7 @@ export const FAILURE_CODES = Object.freeze({
 	ROLLBACK_FAILED: ['internal', 'rollback after a failed action not proved'],
 	RPC_ERROR: ['internal', 'provider RPC error, not the game request'],
 	RUNTIME_FAILURE: ['internal', 'catalog publication fault, not the request'],
+	SAVES_HELD: ['internal', 'disk refuses, saves wait in memory'],
 	SELECTION_NOT_CONFIRMED: ['internal', 'hand postcondition after verified slot move'],
 	SERVER_AUTHENTICATION_FAILED: ['internal', 'bridge authentication plumbing'],
 	SERVER_INSTANCE_MISMATCH: ['internal', 'bridge session plumbing'],

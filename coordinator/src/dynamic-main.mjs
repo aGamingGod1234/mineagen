@@ -29,7 +29,7 @@ import { TaskMemoryStore } from './task-memory-store.mjs';
 import { experienceSettings } from './experience-store.mjs';
 import { createExperience } from './experience-runtime.mjs';
 import { LiveTaskViews, updateUsage } from './live-task-view.mjs';
-import { ObservedMemoryStore } from './observed-memory-store.mjs';
+import { ObservedMemoryStore, isDiskFault } from './observed-memory-store.mjs';
 import { ExplorationOccupancy } from './explore-frontier.mjs';
 import { ProviderService } from './provider-service.mjs';
 import { ProviderTurnRecorder } from './provider-turn-recorder.mjs';
@@ -154,6 +154,10 @@ export class DynamicCoordinator extends EventEmitter {
 	#memoryDirectory;
 	/** A saved file that could not be used was renamed to `<name>.damaged`; the bot plays on with the rest. */
 	#onDamagedSave = (damage) => this.#writeTrace('saved_file_damaged', damage);
+	#onHeldSave = (store) => (error) => {
+		this.#writeTrace(error === null ? 'held_saves_saved' : 'saves_held', { store, ...(error === null ? {} : { reason: error.code }) });
+		if (error !== null) this.#emitRuntimeError(codedRuntimeError('SAVES_HELD', `The disk refuses to save (${error.code}); the bot plays on and saves its ${store} when the disk works again`));
+	};
 	#nativeConversationRecoveries = new Map();
 	#nativeObservationSignatures = new Map();
 	#paceEmptyTurns;
@@ -277,7 +281,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#planner = requireDependency(planner, 'planner');
 		this.#bridge = requireDependency(bridge, 'bridge');
 		this.#inspections = new InspectionClient({ send: (type, agentId, payload, options) => this.#sendForEpoch(options.connectionEpoch, type, agentId, payload) });
-		this.#playerMemory = new RuntimeMemoryContext({ notebook: new ModelNotebook({ directory: memoryDirectory, onDamaged: this.#onDamagedSave }), taskMemory: new TaskMemoryStore({ directory: memoryDirectory, onDamaged: this.#onDamagedSave }), sessionId: runtimeSessionId,
+		this.#playerMemory = new RuntimeMemoryContext({ notebook: new ModelNotebook({ directory: memoryDirectory, onDamaged: this.#onDamagedSave, onHeld: this.#onHeldSave('notes and actions') }), taskMemory: new TaskMemoryStore({ directory: memoryDirectory, onDamaged: this.#onDamagedSave }), sessionId: runtimeSessionId,
 			// MINEAGEN_EXPERIENCE (default off): lessons from this profile's earlier games and this game's own death review.
 			experience: createExperience(experience, { trace: (event, fields) => this.#writeTrace(event, fields) }),
 			onReceipt: async (identity, receipt) => {
@@ -605,7 +609,7 @@ export class DynamicCoordinator extends EventEmitter {
 		const closeMemory = async () => {
 			await Promise.all([Promise.allSettled(receipts.map((receipt) => receipt.pending)), nativeDisposal]);
 			await this.#playerMemory.markUnknown(undefined, 'COORDINATOR_STOPPED');
-			await this.#playerMemory.flush();
+			await Promise.all([this.#playerMemory.flush(), this.#playerMemory.notebook.close?.()]);
 		};
 		// A stuck receipt write cannot hold shutdown forever. Unacknowledged
 		// terminals remain in the server journal for replay on the next session.
@@ -3728,7 +3732,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#pendingConversationInbox(agentId) {
 		let inbox = this.#pendingConversationInboxes.get(agentId);
 		if (!inbox) {
-			inbox = new PendingConversationInbox({ directory: this.#memoryDirectory, agentId, onDamaged: this.#onDamagedSave });
+			inbox = new PendingConversationInbox({ directory: this.#memoryDirectory, agentId, onDamaged: this.#onDamagedSave, onHeld: this.#onHeldSave('messages') });
 			this.#pendingConversationInboxes.set(agentId, inbox);
 		}
 		return inbox;
@@ -3750,7 +3754,12 @@ export class DynamicCoordinator extends EventEmitter {
 
 	async #nativeTurnInput(record, request, { deliverConversation = true, freshObservation = false } = {}) {
 		if (request.nativeEvent === undefined) return request.input;
-		const taskMemory = await this.#playerMemory.taskContext(record);
+		// Places it cannot read right now cost the bot those places, not the turn.
+		const taskMemory = await this.#playerMemory.taskContext(record).catch((error) => {
+			if (!isDiskFault(error)) throw error;
+			this.#emitRuntimeError(error);
+			return this.#playerMemory.peekTaskContext(record);
+		});
 		const isCurrent = () => this.#registry.get(record.agentId)?.goalRevision === record.goalRevision
 			&& this.#isConnectionEpochCurrent(request.connectionEpoch)
 			&& this.#isLifecycleGenerationCurrent(record.agentId, request.lifecycleGeneration);
