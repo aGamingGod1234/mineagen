@@ -146,6 +146,7 @@ public final class AgentServerRuntime {
 			if (bridge != null) bridge.worldSaving();
 		});
 		ServerLifecycleEvents.SERVER_STOPPING.register(AgentServerRuntime::stop);
+		GoneForGood.register();
 		ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) ->
 				ServerObservationCollector.clearTagCache());
 		// Whatever hurts a player counts as an active threat until 30 s pass without another hit.
@@ -160,6 +161,7 @@ public final class AgentServerRuntime {
 			WorldPlayerNames.get(server).remember(handler.getPlayer().getGameProfile().name(), handler.getPlayer().getUUID());
 			AgentPlayerNameReservations.joined(server, handler.getPlayer().getUUID());
 			if (!(handler.getPlayer() instanceof carpet.patches.EntityPlayerMPFake)) {
+				AgentSavedData.get(server).playerJoined(handler.getPlayer().getUUID());
 				applyMicrophoneChoice(server, handler.getPlayer());
 			}
 			MultiplexedServerBridge bridge = bridge(server);
