@@ -400,6 +400,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.TravelStopsVerification.class, dev.agaminggod.mineagen.server.runtime.controller.TravelStopsVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelStallWatchVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.WayOnSearchVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.LowRoofSwimVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelOvertimeVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.TravelStallTickVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.HandPassageCallVerification.verify();

@@ -1602,6 +1602,7 @@ public final class ServerNavigationController implements ServerController {
 	}
 
 	private boolean jumpPending(ServerPlayer player, MinecraftNavigationWorld world, PathNode waypoint, Vec3 target) {
+		if (LowRoofSwim.enabled() && LowRoofSwim.sinksUnder(world, waypoint.position(), player.getY(), player.isInWater(), player.onGround())) return false;
 		boolean shallowWater = world.isShallowWater(waypoint.position());
 		boolean swimming = waypoint.traversal() == TraversalType.SWIM || player.isInWater();
 		boolean settleOnFloor = waypoint.position().equals(resolvedEndpointPosition) && submergedFloor(world, waypoint.position());
