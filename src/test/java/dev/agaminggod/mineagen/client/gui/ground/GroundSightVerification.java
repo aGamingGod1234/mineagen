@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.client.gui.ground;
 
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -40,6 +41,7 @@ public final class GroundSightVerification {
 		chests();
 		frames();
 		secondCamera();
+		botInSight();
 		deepHollows();
 		sky();
 		return checks;
@@ -468,6 +470,46 @@ public final class GroundSightVerification {
 			for (BlockPos at : BlockPos.betweenClosed(-12, -4, -12, 12, 8, 12)) brightest = Math.max(brightest, rock.block(at.getX(), at.getY(), at.getZ()));
 			check(brightest == 0, "what the cut lays bare never glows like a torch, from " + camera);
 		}
+	}
+
+	/** Nothing but water stands between the viewer and the bot, and what is taken away for that shows nothing the bot has not seen. */
+	private static void botInSight() {
+		BlockState leaf = Blocks.OAK_LEAVES.defaultBlockState(), log = Blocks.OAK_LOG.defaultBlockState(), air = Blocks.AIR.defaultBlockState();
+		for (GroundCamera camera : GroundCamera.values()) {
+			// A narrow shaft in rock, a wood so thick that only the bot's own place is free, tree trunks all round it, and water over its head.
+			Map<BlockPos, BlockState> shaft = new HashMap<>(), wood = new HashMap<>(), trunks = new HashMap<>(), lake = new HashMap<>();
+			dig(shaft, 0, 0, 0, 0, 1, 0);
+			for (BlockPos at : BlockPos.betweenClosed(-26, 0, -26, 26, 10, 26)) {
+				boolean own = at.getX() == 0 && at.getZ() == 0 && at.getY() < 2;
+				wood.put(at.immutable(), own ? air : leaf);
+				trunks.put(at.immutable(), own ? air : Math.floorMod(at.getX() + 2 * at.getZ(), 3) == 1 ? log : air);
+				lake.put(at.immutable(), at.getY() < 5 ? Blocks.WATER.defaultBlockState() : air);
+			}
+			for (Map<BlockPos, BlockState> world : List.of(shaft, wood, trunks)) for (int sky : new int[] {0, 12}) {
+				RealGroundBlocks shown = blocks(world, sky, camera);
+				for (float a = .1F; a < 1; a += .2F) for (float b = .1F; b < 1; b += .2F) for (float y = .1F; y < 2; y += .2F) for (float t = 0; t < 12; t += .05F) {
+					int inA = (int) Math.floor(a + t), inB = (int) Math.floor(b + t), inY = (int) Math.floor(y + t * GroundBuilder.CLIMB);
+					if (inY > GroundBuilder.TOP) break;
+					if (!shown.state(camera.x(inA, inB), inY, camera.z(inA, inB)).isAir()) check(false, "the bot's head and body are in plain sight, but not past " + inA + " " + inB + " " + inY + " from " + camera);
+				}
+				check(true, "the bot's head and body are in plain sight, from " + camera);
+			}
+			check(blocks(lake, 12, camera).state(camera.x(1, 1), 1, camera.z(1, 1)).is(Blocks.WATER), "water it stands in stays, from " + camera);
+			RealGroundBlocks woods = blocks(wood, 12, camera);
+			check(woods.state(camera.x(-1, -1), 1, camera.z(-1, -1)).is(Blocks.OAK_LEAVES) && woods.state(camera.x(0, -1), 2, camera.z(0, -1)).is(Blocks.OAK_LEAVES), "and what stands behind it does too, from " + camera);
+
+			// Right behind the rock that goes lie a chest, lava, a lamp, an ore and a hollow.
+			Map<BlockPos, BlockState> loud = new HashMap<>(shaft);
+			BlockState[] secrets = {Blocks.CHEST.defaultBlockState(), Blocks.LAVA.defaultBlockState(), Blocks.GLOWSTONE.defaultBlockState(), Blocks.DIAMOND_ORE.defaultBlockState(), air};
+			int hidden = 0;
+			for (int a = -1; a <= 5; a++) for (int b = -1; b <= 5; b++) for (int y = -1; y <= 6; y++) {
+				// What touches the bot's own place it does see.
+				if (Math.abs(a) + Math.abs(b) + Math.max(0, Math.max(-y, y - 1)) > 1) loud.put(new BlockPos(camera.x(a, b), y, camera.z(a, b)), secrets[hidden++ % secrets.length]);
+			}
+			for (int sky : new int[] {0, 12}) check(same(blocks(shaft, sky, camera), blocks(loud, sky, camera)), "taking away what hides the bot shows nothing it has not seen, from " + camera);
+		}
+		for (int a = -3; a <= 9; a++) for (int b = -3; b <= 9; b++) for (int y = -3; y <= 8; y++)
+			if (a + b < 0 || Math.abs(a - b) > 1 || y < 0) check(!GroundBuilder.hidesBot(a, b, y), "what is beside, behind or under the bot does not hide it: " + a + " " + b + " " + y);
 	}
 
 	/** A hollow under a roof that goes deeper than the picture ends in the dark, whatever lies down there. */

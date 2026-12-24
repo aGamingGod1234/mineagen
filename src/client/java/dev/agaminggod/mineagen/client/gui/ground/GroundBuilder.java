@@ -25,6 +25,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.resources.Identifier;
 import net.minecraft.tags.BlockTags;
+import net.minecraft.tags.FluidTags;
 import net.minecraft.util.ARGB;
 import net.minecraft.util.LightCoordsUtil;
 import net.minecraft.util.RandomSource;
@@ -56,6 +57,8 @@ final class GroundBuilder {
 	private static final float BELOW = 3.6F;
 	/** Blocks nearer to the camera for one step along {@code a} or {@code b}. */
 	private static final float NEAR = .61237F;
+	/** How far a line to the viewer climbs for each step along both {@code a} and {@code b}. */
+	static final float CLIMB = 2 * GroundCamera.DOWN / GroundCamera.UP;
 	/** A corner must be this much better before the window turns, or it would swing with every glance of the bot. */
 	private static final double TURN_MARGIN = 20;
 
@@ -311,6 +314,9 @@ final class GroundBuilder {
 		boolean wet = open && !state.getFluidState().isEmpty();
 		boolean leaves = state.is(BlockTags.LEAVES), tree = leaves || state.is(BlockTags.LOGS);
 		if (a == 0 && b == 0 && y >= 0 && !open) return false;
+		// Nothing stands before the bot but water, and lava at its feet, which whoever watches must see. What grew on a block that goes, goes too.
+		boolean stays = wet && !leaves && (y <= 0 || state.getFluidState().is(FluidTags.WATER));
+		if (!stays && (hidesBot(a, b, y) || open && !leaves && hidesBot(a, b, y - 1))) return false;
 		if (!cells.indoors && row >= 1) {
 			// Above ground the land in front stays, except what would hide the bot.
 			boolean clear = tree ? side > 7 : side > 3 || y + 1 <= .4 + (row - 1) * .41 || wet && y <= 0;
@@ -321,6 +327,17 @@ final class GroundBuilder {
 		if (y <= ceilings[at]) return !front || y <= 1 || !tree;
 		// Above ground a hill keeps its top, or the window would open every hollow in it.
 		return !cells.indoors && !front;
+	}
+
+	/**
+	 * Whether this block lies between the viewer and the two blocks the bot's body fills, wherever in its own block it stands:
+	 * the line to the viewer climbs {@link #CLIMB} for each step along both {@code a} and {@code b}. What is in the bot's own
+	 * two blocks does not count.
+	 */
+	static boolean hidesBot(int a, int b, int y) {
+		if (a == 0 && b == 0 && y < 2) return false;
+		float from = Math.max(0, Math.max(Math.max(a, b) - 1, (y - 2) / CLIMB)), to = Math.min(Math.min(a, b) + 1, (y + 1) / CLIMB);
+		return from < to;
 	}
 
 	/** Whether the window has cut away what is here, so that it shades nothing either. */
