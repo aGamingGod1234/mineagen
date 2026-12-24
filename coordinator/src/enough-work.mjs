@@ -3,8 +3,9 @@
  * numbers: 32 blocks for a tunnel to an ore at any distance, though a tunnel cuts 2 blocks a step and so ends 16 steps on.
  * Only raised, never lowered; only for an order that names where it ends. A search leg by heading keeps its length.
  */
-// Cells one step or level cuts, by pattern (find-search.mjs STEP_CELLS; a shaft down also clears its landing).
-const STEP_CELLS = Object.freeze({ tunnel: 2, stairs_down: 3, stairs_up: 3, steep_down: 4, shaft: 3 });
+// Cells one step or level cuts, by pattern (find-search.mjs STEP_CELLS). No shaft: item orders dig one only down to water or
+// lava, and its few blocks are the brake that keeps it from going deep toward a source.
+const STEP_CELLS = Object.freeze({ tunnel: 2, stairs_down: 3, stairs_up: 3, steep_down: 4 });
 // Over 446 finished digs (24 Dec) nine in ten took at most 1.13 times those cells; falling gravel and a turn take the rest.
 const SPARE = 1.25, SPARE_BLOCKS = 8;
 // A tunnel longer than this to one block is no longer the way to it: it keeps the limit it was given.

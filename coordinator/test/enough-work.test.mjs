@@ -30,6 +30,8 @@ test('what names no end, lies too far for a tunnel, or is one short step keeps i
 	for (const [type, args] of [
 		['dig_to', { pattern: 'tunnel', heading: 'east', maxBlocks: 32, timeoutMs: 60_000 }],
 		['dig_to', tunnel(41)],
+		// The shaft down to a lava or water source keeps its brake of 8 blocks, however deep the source lies.
+		['dig_to', { pattern: 'shaft', y: 30, maxBlocks: 8, throughCaves: 'small', timeoutMs: 20_000 }],
 		['dig_to', { pattern: 'unknown', y: -50, maxBlocks: 4, timeoutMs: 1_000 }],
 		['travel_to', { yaw: 90, distance: 80, timeoutMs: 45_000 }],
 		['travel_to', { x: 200, y: 10, z: -20, timeoutMs: 10_000 }],
