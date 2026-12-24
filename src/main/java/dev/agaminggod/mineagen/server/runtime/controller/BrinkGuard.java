@@ -343,6 +343,8 @@ public final class BrinkGuard {
 			refusedFall = LandHop.doomed(LandHop.scene(player, position, unseenDropAllowed(player, memory)), player.getBoundingBox(),
 					jumpLaunch(now.x, now.z, heading, jumpSprints(player, memory, forward)), heading, LandHop.air(player, sneak),
 					LandHop.headings(player.getYRot()), LandHop.STEER_AIR);
+			if (refusedFall != null && (!"jump refused".equals(memory.savedWhat) || player.level().getGameTime() - memory.savedTime > SAVED_FACT_TICKS))
+				LandHop.log(player, "refused", refusedFall);
 		}
 		boolean refuseJump = refusedFall != null;
 		// A jump that would come down in lava at take-off height is refused like one over a lethal drop.
@@ -530,6 +532,7 @@ public final class BrinkGuard {
 		LandHop.Flight flight = player.onGround() ? null : LandHop.flight(player);
 		boolean steering = memory.steering;
 		memory.steering = false;
+		if (steering && player.onGround()) LandHop.log(player, "landed", null);
 		if (flight == null) return null;
 		LandHop.Scene scene = LandHop.scene(player, memory.footing, unseenDropAllowed(player, memory));
 		double[] own = worldHeading(player.getYRot(), forward, strafe);
@@ -540,7 +543,10 @@ public final class BrinkGuard {
 		if (!steering && LandHop.canWait(scene, flight, own, ownAir, headings, LandHop.STEER_AIR)) return null;
 		double[] to = LandHop.landing(scene, flight, headings, LandHop.STEER_AIR);
 		if (to == null) return null;
-		if (!steering) saved(player, memory, "steered a hop back onto floor", end);
+		if (!steering) {
+			saved(player, memory, "steered a hop back onto floor", end);
+			LandHop.log(player, "steered", end);
+		}
 		memory.steering = true;
 		memory.sneakSet = false;
 		float[] keys = to[0] == 0.0D && to[1] == 0.0D ? new float[] {0.0F, 0.0F} : keysToward(player.getYRot(), to[0], to[1]);

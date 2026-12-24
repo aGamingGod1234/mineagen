@@ -31,6 +31,8 @@ public final class LandHopVerification {
 		verifyPlannedJumps();
 		verifyNoFloorInReach();
 		verifyFallAndLava();
+		verifyEndPortal();
+		verifyLowHealth();
 		return assertions;
 	}
 
@@ -93,7 +95,7 @@ public final class LandHopVerification {
 				}
 			}
 			flight = flight.next(scene.read(), heading, air);
-			if (flight.landed()) return new Played(flight, steered, true);
+			if (flight.landed() || LandHop.portal(scene.read(), flight.box())) return new Played(flight, steered, true);
 			if (LavaStep.touched(scene.read(), flight.box()) != null || flight.box().minY < 41.0D) return new Played(flight, steered, false);
 		}
 		return new Played(flight, steered, false);
@@ -171,6 +173,32 @@ public final class LandHopVerification {
 		check(LandHop.end(scene, into, NORTH, SPRINT_AIR) != null, "a hop into a pool level with the floor is seen");
 		Played played = play(scene, into, tick -> NORTH);
 		check(played.alive() && played.steered() > 0, "steered back onto the bank: " + played);
+	}
+
+	private static void verifyEndPortal() {
+		// A stronghold's portal: frame level with the floor's edge, the portal over a lava pool.
+		Map<Long, BlockState> room = ledge();
+		for (int x = -1; x <= 1; x++) for (int z = -3; z <= -1; z++) {
+			put(room, x, 61, z, LAVA);
+			put(room, x, 63, z, Blocks.END_PORTAL.defaultBlockState());
+		}
+		LandHop.Scene scene = scene(room, 16.0D);
+		Played into = play(scene, jump(scene, 0.5D, 0.3D, 0.0D, -0.05D, NORTH, false), tick -> NORTH);
+		check(into.steered() == 0, "a hop into the End portal keeps its keys: " + into);
+		for (int x = -1; x <= 1; x++) for (int z = -3; z <= -1; z++) put(room, x, 63, z, AIR);
+		check(play(scene, jump(scene, 0.5D, 0.3D, 0.0D, -0.05D, NORTH, false), tick -> NORTH).steered() > 0, "with the portal not lit the same hop is steered off the lava");
+	}
+
+	private static void verifyLowHealth() {
+		check(LandHop.mayLose(20.0D) == 16.0D && LandHop.mayLose(2.0D) == 2.0D && LandHop.mayLose(5.0D) == 3.0D, "what a fall may cost");
+		// Three blocks down: the most a walk plans.
+		Map<Long, BlockState> lower = ledge();
+		for (int x = -8; x <= 8; x++) for (int z = -8; z <= -1; z++) put(lower, x, 60, z, STONE);
+		for (double health : new double[] {3.0D, 5.0D, 7.0D, 20.0D}) {
+			LandHop.Scene scene = scene(lower, LandHop.mayLose(health));
+			Played down = play(scene, jump(scene, 0.5D, 0.3D, 0.0D, -0.1D, NORTH), tick -> NORTH);
+			check(down.alive() && down.steered() == 0, "a hop down three blocks at " + health + " health keeps its keys: " + down);
+		}
 	}
 
 	private static void check(boolean condition, String message) {

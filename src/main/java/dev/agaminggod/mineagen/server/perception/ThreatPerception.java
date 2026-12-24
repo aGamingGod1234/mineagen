@@ -117,6 +117,19 @@ public final class ThreatPerception {
 	public static final double ORDER_PACK_RANGE = 12.0D;
 	/** As far as a walk itself looks for mobs after the body. */
 	public static final double ORDER_STRANGER_RANGE = 48.0D;
+<<<<<<< ours
+=======
+	/** A walk stops for a mob within 6 blocks and a dig within 4; one further off is not gone out to. */
+	public static final double ORDER_LONE_NEAR = 6.0D;
+	/** Any mob this near is there, path or not. */
+	public static final double PASS_MOB_CLOSE = 4.0D;
+	/** A creeper lights at 3 and its blast reaches 6, and a walk may come 2 blocks nearer to it between two looks. */
+	public static final double PASS_CREEPER_DIG = 5.0D, PASS_CREEPER_WALK = 7.0D;
+	/** A mob is passed only with at least this much health. */
+	public static final float PASS_MOB_HEALTH = 10.0F;
+	/** A body in the air treats a fall that leaves this health or less as deadly and looks for other floor (LandHop). */
+	public static final float HOP_FALL_HEALTH = 4.0F;
+>>>>>>> theirs
 
 	public record Entry(String uuid, String type, double distance, double bearing, boolean targeting,
 			boolean swelling, boolean lineOfSight, List<String> signals, double risk, Map<String, Double> riskFactors,

@@ -19,12 +19,20 @@ final class LandHop {
 	static final double GRIP = 0.08D;
 	/** Blocks below the take-off floor to which the flight is followed; under that the straight fall is judged. */
 	static final double FOLLOW_DOWN = 4.0D;
-	/** A fall that leaves this health or less counts as deadly. */
-	static final float KEEP_HEALTH = 4.0F;
+	/** Damage that is no reason to steer unless it kills: what a hop down a planned drop (three blocks) can cost, or such a hop would be begun for ever. */
+	static final double SMALL_FALL = 3.0D;
 	private static final int MAX_TICKS = 60;
 	private static final double[] NONE = {0.0D, 0.0D};
 
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("mineagen");
+
 	private LandHop() {
+	}
+
+	/** One line each time the rule acts, in every game: {@code steered}, {@code refused} (a jump not begun) or {@code landed}. */
+	static void log(ServerPlayer player, String what, BrinkGuard.Fall fall) {
+		LOGGER.info("LAND_HOP {} {} at={} v={} below={}", player.getName().getString(), what, player.position(), player.getDeltaMovement(),
+				fall == null ? "floor" : fall.below() + " " + fall.drop());
 	}
 
 	/** What a body meets that leaves the followed flight at {@code box}, having fallen {@code fallen} blocks; null when it lives. */
@@ -69,10 +77,26 @@ final class LandHop {
 		}
 	}
 
+	/** The damage that counts as deadly for a body with this much health. */
+	static double mayLose(double health) {
+		return Math.max(Math.min(health, SMALL_FALL), health - dev.agaminggod.mineagen.server.perception.ThreatPerception.HOP_FALL_HEALTH);
+	}
+
+	/** Whether the box touches an End portal or gateway: it takes the body before anything under it (a stronghold's lava) can. */
+	static boolean portal(LavaStep.Read read, AABB box) {
+		AABB body = box.deflate(1.0E-3D);
+		for (BlockPos at : BlockPos.betweenClosed(BlockPos.containing(body.minX, body.minY, body.minZ), BlockPos.containing(body.maxX, body.maxY, body.maxZ))) {
+			var state = read.at(at.getX(), at.getY(), at.getZ());
+			if (state != null && (state.is(net.minecraft.world.level.block.Blocks.END_PORTAL) || state.is(net.minecraft.world.level.block.Blocks.END_GATEWAY))) return true;
+		}
+		return false;
+	}
+
 	/** The deadly end of a flight with these keys held, or null when it comes down on floor, in water or on a hold. */
 	static BrinkGuard.Fall end(Scene scene, Flight flight, double[] heading, double air) {
 		for (int tick = 0; tick < MAX_TICKS && !flight.landed(); tick++) {
 			flight = flight.next(scene.read(), heading, air);
+			if (portal(scene.read(), flight.box())) return null;
 			if (LavaStep.touched(scene.read(), flight.box()) != null) return scene.lavaKills() ? new BrinkGuard.Fall("lava", (int) flight.fallen()) : null;
 			if (scene.caught().at(flight.box())) return null;
 			if (!flight.landed() && flight.box().minY < scene.floorY() - FOLLOW_DOWN) return scene.below().at(flight.box(), flight.fallen());
@@ -115,7 +139,7 @@ final class LandHop {
 	static Scene scene(ServerPlayer player, Vec3 footing, boolean unseenAllowed) {
 		var level = player.level();
 		boolean fireResistant = HazardExits.fireResistant(player), nether = level.dimension() == net.minecraft.world.level.Level.NETHER;
-		double health = Math.max(1.0D, player.getHealth() + player.getAbsorptionAmount() - KEEP_HEALTH);
+		double health = mayLose(player.getHealth() + player.getAbsorptionAmount());
 		Below below = (box, fallen) -> {
 			BrinkGuard.Fall fall = BrinkGuard.fall(ObservedTerrain.of(player), box, level.getMinY(),
 					(x, y, z) -> VoidColumn.below(level, x, y, z), fallen, health, true);
