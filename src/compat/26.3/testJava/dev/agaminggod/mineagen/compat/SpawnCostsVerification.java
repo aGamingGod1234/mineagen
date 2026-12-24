@@ -23,7 +23,7 @@ final class SpawnCostsVerification {
 
 	static int verify() {
 		HolderLookup.Provider world = TestCompat.vanillaWorldLookup();
-		List<Holder<Timeline>> timelines = new ArrayList<>(world.lookupOrThrow(Registries.TIMELINE).listElements().toList());
+		List<Timeline> timelines = world.lookupOrThrow(Registries.TIMELINE).listElements().map(Holder::value).toList();
 		List<Biome> biomes = new ArrayList<>();
 		world.lookupOrThrow(Registries.BIOME).listElements().forEach(biome -> biomes.add(biome.value()));
 		for (DimensionType dimension : world.lookupOrThrow(Registries.DIMENSION_TYPE).listElements().map(Holder::value).toList()) {
