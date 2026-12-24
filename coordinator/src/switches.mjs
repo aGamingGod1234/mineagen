@@ -97,9 +97,8 @@ export function list({ fallback = [] } = {}) {
 	} });
 }
 
-// Java readers' shapes, named once: Boolean.getBoolean (any case, no trim), "true".equals, !"false".equals.
+// Java readers' shapes, named once: Boolean.getBoolean (any case, no trim), !"false".equals.
 const JAVA_GET_BOOLEAN = flag({ token: 'true', means: 'on', anyCase: true });
-const JAVA_TRUE_EXACT = flag({ token: 'true', means: 'on' });
 const JAVA_NOT_FALSE_EXACT = flag({ token: 'false', means: 'off' });
 const ON_WORD = flag({ token: 'on', means: 'on', trim: true, anyCase: true });
 const ON_EXACT = flag({ token: 'on', means: 'on' });
@@ -328,10 +327,6 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'fight.spawnerHold', property: 'mineagen.fight.spawnerHold', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Holds a blaze spawner from a roofed cell; staged fortress runs lost 12 of 28 deaths to wither skeletons on open decks (#89).',
 		readers: ['SpawnerHold.java ENABLED (class load)'] }),
-	// SpawnerHold.java OPEN_FIGHT: static final, class load.
-	entry({ name: 'fight.spawnerHoldOpen', property: 'mineagen.fight.spawnerHoldOpen', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
-		reason: 'Fights in the open and walls in only to heal; real fortress room: the open fight kept 39 rods in 9 runs, the cell fight 7 (#89).',
-		readers: ['SpawnerHold.java OPEN_FIGHT (class load)'] }),
 	entry({ name: 'fight.spawnerKillBox', property: 'mineagen.fight.spawnerKillBox', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Lures blazes to a two-high spawner shelter, kills them in melee from the doorway, and waits in cover for the next wave.',
 		readers: ['SpawnerHold.java KILL_BOX (class load)'] }),
@@ -371,10 +366,6 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'fight.fullIds', property: 'mineagen.fight.fullIds', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'fight_until keeps the mob and item ids it was given in full ("ender_pearl" -> "minecraft:ender_pearl"), so forest mode and drop pickup match bare ids from the model.',
 		readers: ['ServerFightUntilController.java fullIds (per call)'] }),
-	// UnreachableTargets.java fromProperty(): per fight call.
-	entry({ name: 'fight.skipUnreachable', property: 'mineagen.fight.skipUnreachable', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
-		reason: '21 Nov room benchmark: the unreachable-enderman room passed 0 of 10 off and 10 of 10 on (added off in #39).',
-		readers: ['UnreachableTargets.java fromProperty (per call)'] }),
 	// KillSighting.java enabled(): per call.
 	entry({ name: 'killPosition', property: 'mineagen.killPosition', side: 'server', default: true, parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), status: 'default-on',
 		reason: 'Sends where a seen kill died; false withholds it from the wire as an A/B arm (#25).',
@@ -541,12 +532,6 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.',
 		readers: ['ServerTravelController.java toolBeforeOre (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec. Keep it if no trip in the full games stops at an ore with the right pickaxe in the bag (5 trips in 24 games before) and no trip gets worse; then drop the switch.' } }),
-	// ClearLine.java enabled(): per look at an unseen frame cell.
-	entry({ name: 'frame.clearLine', env: 'MINEAGEN_FRAME_CLEAR_LINE', property: 'mineagen.frame.clearLine', side: 'server', default: false, parser: ON_WORD,
-		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'build nether_portal and cast_obsidian look at an unseen frame cell only from a spot with a clear line to it, and with no such spot dig out one block in the way. Before, they picked spots by distance alone, also behind a wall, and gave up when those ran out. In 24 full games on main (18 to 22 Dec) 4 portal orders in 3 games stopped on a cell they never saw.',
-		readers: ['ClearLine.java enabled (ServerBuildController.java observe, ServerCastObsidianController.java observe and digNext, per look)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'The pool-behind-rock portal room (behind-rock-build in scripts/quality/pool-memory-spots.json): lit in 9 of 12 or more with no damage; then default on and drop the switch.' } }),
 	// coordinator/src/concurrent-plan.mjs: per order.
 	entry({ name: 'orders.concurrentPlan', env: 'MINEAGEN_CONCURRENT_PLAN', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Use the current turn during a long step to prepare one conditional successor and reduce time standing still.',

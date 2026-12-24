@@ -180,7 +180,7 @@ public final class ServerFightUntilController implements ServerController {
 	private final HazardEntry hazard = new HazardEntry();
 	private final Map<UUID, Long> excluded = new HashMap<>();
 	/** Passed over until they or the body move ({@link UnreachableTargets}). */
-	private final UnreachableTargets unreachable = UnreachableTargets.fromProperty();
+	private final UnreachableTargets unreachable = new UnreachableTargets();
 	private final Map<String, Integer> endings = new LinkedHashMap<>();
 	/** Hurts the body took, by damage kind and what the body was doing (shield, sword, bow, move, idle). */
 	private final Map<String, Integer> hurts = new LinkedHashMap<>();
