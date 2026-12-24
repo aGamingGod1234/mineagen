@@ -20,8 +20,16 @@ public final class ConsoleText {
 	/** Shortened with "..." to fit; empty when not even one letter does. */
 	public static String fit(Font font, String value, int available) {
 		if (font.width(value) <= available) return value;
-		String kept = font.plainSubstrByWidth(value, Math.max(0, available - font.width("..."))).stripTrailing();
+		String kept = atWord(value, font.plainSubstrByWidth(value, Math.max(0, available - font.width("..."))).length());
 		return kept.isEmpty() ? "" : kept + "...";
+	}
+
+	/** The first {@code length} letters of {@code value} up to the last whole word; a word that takes up more than half of it is cut inside. */
+	static String atWord(String value, int length) {
+		String kept = value.substring(0, length);
+		int space = kept.lastIndexOf(' ');
+		if (length < value.length() && value.charAt(length) != ' ' && space * 2 >= length) kept = kept.substring(0, space);
+		return kept.replaceFirst("[ ,;:]+$", "");
 	}
 
 	public static void text(GuiGraphicsExtractor graphics, Font font, Component message, int x, int y, int color) {

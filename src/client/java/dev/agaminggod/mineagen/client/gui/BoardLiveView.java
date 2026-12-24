@@ -319,8 +319,8 @@ final class BoardLiveView {
 			}
 			PixelMark.BANG.draw(graphics, left + TIMES - 11, panel.top(), frame.attentionColor());
 		}
-		List<Event> events = frame.news().events();
-		if (events.isEmpty()) {
+		List<Event> events = before(frame.news(), frame.state());
+		if (frame.news().events().isEmpty()) {
 			if (capacity <= 0) return;
 			String summary = frame.agent().lastSummary();
 			for (String line : wrap(summary.isBlank() ? tr("screen.mineagen.board.no_activity") : summary, width, capacity)) {
@@ -349,6 +349,13 @@ final class BoardLiveView {
 			ConsoleText.text(graphics, font, repeats, left + TIMES + ConsoleText.width(font, rows.getLast()), y - LINE, ConsoleTheme.MUTED);
 			newest = false;
 		}
+	}
+
+	/** The list without what the bot is at now, when the line under its name says that already. */
+	static List<Event> before(BoardNews news, BoardState state) {
+		Event doing = news.doing();
+		if (doing == null || !doing.message().equals(state.detail()) && !doing.message().equals(state.word())) return news.events();
+		return news.events().stream().filter(event -> event != doing).toList();
 	}
 
 	/** Room for how long ago, right-aligned before each line. */

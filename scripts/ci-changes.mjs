@@ -68,6 +68,7 @@ const JAVA_SCRIPT_FILES = new Set([
 	'scripts/fetch-libs.sh',
 	'scripts/live-server.py',
 	'scripts/owned-live-server.py',
+	'scripts/side-by-side.py',
 	'scripts/test-door-close.py',
 	'scripts/prepare-server-template.mjs',
 ]);
@@ -387,6 +388,7 @@ function main() {
 			event: { type: 'string', default: process.env.GITHUB_EVENT_NAME ?? 'push' },
 			draft: { type: 'string', default: 'false' },
 			base: { type: 'string', default: '' },
+			target: { type: 'string', default: '' },
 			'github-output': { type: 'string', default: '' },
 			'files-stdin': { type: 'boolean', default: false },
 		},
@@ -398,6 +400,9 @@ function main() {
 	const result = files === null
 		? classifyChanges([], { event: values.event, draft })
 		: classifyChanges(files, { event: values.event, draft });
+
+	// For a job that serves one Minecraft version: whether this diff needs it.
+	if (values.target) result.run_target = result.run_java_targets && JSON.parse(result.mc_matrix).includes(values.target);
 
 	const lines = Object.entries(result).map(([key, value]) => `${key}=${value}`);
 	console.log(`Changed files: ${files === null ? '(unavailable; fail-open)' : files.length}`);
