@@ -129,12 +129,15 @@ public final class ServerPlanController implements ServerController {
 	private final Set<BlockPos> solidPlan = new HashSet<>();
 	/** Cells of a footing two or more deep: what lies over them has to come out before they can be laid. */
 	private final Set<BlockPos> buried = new HashSet<>();
-	private int total, standing, placed, opened, retriedAt = -1;
+	private int total, standing, placed, opened, retriedAt = -1, activeStage;
 
 	private ServerController child;
 	private Work childFor;
 	private ServerNavigationController walk;
 	private BlockPos walkTo;
+	/** Where a way that bends round a wall is walked through, spot by spot: a walk of its own only heads for its end. */
+	private final ArrayDeque<BlockPos> legs = new ArrayDeque<>();
+	private BlockPos lastLeg;
 	private int pause;
 
 	private final it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<BlockState> lastSeen = new it.unimi.dsi.fastutil.longs.Long2ObjectOpenHashMap<>();
@@ -209,6 +212,7 @@ public final class ServerPlanController implements ServerController {
 			if (moved.state() == State.RUNNING) return running();
 			walk.cancel(player);
 			walk = null;
+			if (moved.state() == State.SUCCEEDED && lastLeg != walkTo) { nextLeg(now); return running(); }
 			newSpot();
 			trace(player, "walk ended " + moved.reasonCode());
 			if (goingDown != null) {
@@ -498,7 +502,6 @@ public final class ServerPlanController implements ServerController {
 		}
 		if (changed) { left.removeIf(work -> work.why == DONE); return running(); }
 		near.sort(Comparator.comparingDouble(work -> order(player, eye, work)));
-		boolean stage0 = !near.isEmpty() && stage(near.get(0)) == 0;
 		int checks = 0;
 		for (Work work : near) {
 			BlockState state = known(player, work.at);
@@ -509,7 +512,7 @@ public final class ServerPlanController implements ServerController {
 				return running();
 			}
 			// Cleared a moment ago: it waits for its turn among those to be laid.
-			if (stage0 && work.kind != null && state.canBeReplaced()) return running();
+			if (activeStage == 0 && work.kind != null && state.canBeReplaced()) return running();
 			if (checks++ >= SIGHT_CHECKS_A_TICK) return running();
 			if (!workable(player, eye, work, state)) { stuckHere.add(work.at); continue; }
 			current = work;
@@ -615,6 +618,7 @@ public final class ServerPlanController implements ServerController {
 			stage = at;
 		}
 		// A floor is laid whole before anything stands on it: walls would hide what is left of it.
+		activeStage = stage;
 		int layers = stage == 1 && edge <= origin.getY() ? 0 : LAYERS_AT_ONCE;
 		List<Work> out = new ArrayList<>();
 		for (Work work : left) if (!waits(work) && stage(work) == stage && (stage == 0 ? -work.at.getY() : work.at.getY()) <= edge + layers) out.add(work);
@@ -836,7 +840,7 @@ public final class ServerPlanController implements ServerController {
 
 	// Where to stand next
 
-	private record Node(BlockPos at, double walked) { }
+	private record Node(BlockPos at, double walked, Node from) { }
 
 	private static final class Search {
 		final ArrayDeque<Node> open = new ArrayDeque<>();
@@ -861,7 +865,7 @@ public final class ServerPlanController implements ServerController {
 			search.active = active();
 			search.allOpen = allOpen && unreachable.isEmpty();
 			BlockPos feet = player.blockPosition().immutable();
-			search.open.add(new Node(feet, 0.0D));
+			search.open.add(new Node(feet, 0.0D, null));
 			search.seen.add(feet);
 			// From its pillar the body looks for a wall or roof to step onto; the ground is searched once it is down again.
 			if (pillarFoot != null) search.lowest = feet.getY() - 1;
@@ -873,12 +877,12 @@ public final class ServerPlanController implements ServerController {
 			if (s.spots.size() >= WALKABLE_NODES) { s.open.clear(); break; }
 			for (Direction way : Direction.Plane.HORIZONTAL) {
 				BlockPos to = step(player, node.at(), way);
-				if (to != null && to.getY() >= s.lowest && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 1.0D + 0.5D * Math.abs(to.getY() - node.at().getY())));
+				if (to != null && to.getY() >= s.lowest && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 1.0D + 0.5D * Math.abs(to.getY() - node.at().getY()), node));
 			}
 			// Up and down a ladder.
 			for (BlockPos to : List.of(node.at().above(), node.at().below())) {
 				if (!climbable(player, node.at()) && !climbable(player, to) || !open(player, to) || !open(player, to.above())) continue;
-				if (to.getY() >= s.lowest && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 2.0D));
+				if (to.getY() >= s.lowest && inBounds(player, to) && s.seen.add(to)) s.open.add(new Node(to, node.walked() + 2.0D, node));
 			}
 		}
 		if (!s.open.isEmpty()) return running();
@@ -1107,13 +1111,27 @@ public final class ServerPlanController implements ServerController {
 	}
 
 	private TickResult walkTo(ServerPlayer player, BlockPos spot, long now) {
+		legs.clear();
+		if (search != null) for (Node node : search.spots) {
+			if (!node.at().equals(spot)) continue;
+			if (node.walked() <= 3.0D + 1.5D * Math.sqrt(spot.distSqr(player.blockPosition()))) break;
+			int n = 0;
+			for (Node at = node.from(); at != null && at.from() != null; at = at.from()) if (++n % 3 == 0 && !hangs(player, at.at())) legs.addFirst(at.at());
+			break;
+		}
 		search = null;
 		phase = Phase.WORK;
 		walkTo = spot;
 		barren++;
 		LOGGER.info("[plan] {} walks from {} to {}: {} cells left, {} set aside, {} of {} stand", name(player), xyz(player.blockPosition()), xyz(spot), left.size(), failed.size(), standing, total);
-		walk = new ServerNavigationController(Vec3.atBottomCenterOf(spot), 0.35D, false, now, 20_000L);
+		nextLeg(now);
 		return running();
+	}
+
+	private void nextLeg(long now) {
+		BlockPos to = legs.isEmpty() ? walkTo : legs.poll();
+		lastLeg = to;
+		walk = new ServerNavigationController(Vec3.atBottomCenterOf(to), to == walkTo ? 0.35D : 0.6D, false, now, 20_000L);
 	}
 
 	private TickResult climb(ServerPlayer player, Search s, long now) {
