@@ -37,6 +37,7 @@ public final class AgentConversationRouterVerification {
 		assertions += verifySpokenTaskParity();
 		assertions += verifyNativeWhisperPayload();
 		assertions += verifyNativeWhisperContentSelection();
+		assertions += verifyBlankTextRule();
 		assertions += verifyRestoredSequenceContinuity();
 		assertions += verifyFrozenSenderReplay();
 		assertions += verifyPublicBeforeSameTickDm();
@@ -75,6 +76,32 @@ public final class AgentConversationRouterVerification {
 			assertions += 4;
 		}
 		return assertions;
+	}
+
+	/** The list in coordinator/test/protocol-v2.test.mjs, character for character: both sides refuse the same blank text. */
+	private static int verifyBlankTextRule() {
+		java.util.Set<Integer> expected = new java.util.TreeSet<>(List.of(
+				0x09, 0x0A, 0x0B, 0x0C, 0x0D, 0x1C, 0x1D, 0x1E, 0x1F, 0x20, 0xA0, 0x1680,
+				0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200A,
+				0x2028, 0x2029, 0x202F, 0x205F, 0x3000, 0xFEFF));
+		java.util.Set<Integer> actual = new java.util.TreeSet<>();
+		for (int codePoint = 0; codePoint <= Character.MAX_CODE_POINT; codePoint++) {
+			if (ConversationEvent.isBlank(codePoint)) actual.add(codePoint);
+		}
+		assertEquals(expected, actual, "blank characters match the coordinator's");
+		String everyBlank = expected.stream().map(Character::toString).collect(java.util.stream.Collectors.joining());
+		assertEquals("", ConversationEvent.stripBlank(everyBlank), "blank text strips to nothing");
+		assertEquals("dig " + Character.toString(0xA0) + " here", ConversationEvent.stripBlank(everyBlank + "dig " + Character.toString(0xA0) + " here" + everyBlank),
+				"only the ends are stripped");
+		String refused = "";
+		try {
+			new ConversationEvent(AGENT_ID, "player", AGENT_ID.toString(), ConversationAudience.DIRECT,
+					ConversationKind.PLAYER_MESSAGE, everyBlank, 0L, 1_000L, 0L, "minecraft:overworld");
+		} catch (dev.agaminggod.mineagen.agent.AgentDomainException exception) {
+			refused = exception.code();
+		}
+		assertEquals("CONVERSATION_EMPTY", refused, "a blank message is refused before it is sent");
+		return 4;
 	}
 
 	private static int verifyRestoredSequenceContinuity() {
