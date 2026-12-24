@@ -53,7 +53,7 @@ final class WaterCrossing {
 	/** Times one order crosses water, and what all its crossings may take. */
 	static final int MAX_CROSSINGS = 6;
 	static final int MAX_TICKS = 2_400;
-	static final int MAX_PLANS = 40;
+	static final int MAX_PLANS = 80;
 	static final int MAX_SEALS = 96;
 	/** Breath (300 is full) at which the body goes for air instead, and what a crossing needs to begin under water. */
 	static final int LEAST_AIR = 110;
@@ -64,15 +64,24 @@ final class WaterCrossing {
 	private static final int STEP_TICKS = 500;
 	private static final int MOVE_TICKS = 100;
 	private static final double REACH = 4.4D;
+	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(WaterCrossing.class);
 
 	private final Hands hands;
 	/** What the order has seen: it holds longer than sight remembers, so water met once is never tried as dry again. */
-	private final Long2ObjectOpenHashMap<Kind> seen = new Long2ObjectOpenHashMap<>();
-	private final Long2IntOpenHashMap price = new Long2IntOpenHashMap();
-	private final Set<BlockPos> refused = new HashSet<>();
-	private final Set<BlockPos> ends = new HashSet<>();
-	private final Map<BlockPos, Integer> tries = new HashMap<>();
-	private int crossings, ticks, plans, seals, mined;
+	private Long2ObjectOpenHashMap<Kind> seen = new Long2ObjectOpenHashMap<>();
+	private Long2IntOpenHashMap price = new Long2IntOpenHashMap();
+	private Set<BlockPos> refused = new HashSet<>();
+	private Set<BlockPos> ends = new HashSet<>();
+	private Map<BlockPos, Integer> tries = new HashMap<>();
+	/** Cells not to be mined now: lava behind them, or no tool for them. */
+	private final Set<Long> shut = new HashSet<>();
+	private Used used = new Used();
+	private int mined;
+
+	/** What all the crossings of one order have taken, its staircases' too. */
+	private static final class Used {
+		int crossings, ticks, plans, seals;
+	}
 
 	private WaterPlan.Goal goal;
 	private WaterPlan plan;
@@ -98,16 +107,12 @@ final class WaterCrossing {
 
 	/** An order begun again keeps the water it has met and what its crossings have used up. */
 	void goesOnFrom(WaterCrossing before) {
-		seen.putAll(before.seen);
-		price.putAll(before.price);
-		refused.addAll(before.refused);
-		ends.addAll(before.ends);
-		tries.putAll(before.tries);
-		crossings = before.crossings;
-		ticks = before.ticks;
-		plans = before.plans;
-		seals = before.seals;
-		mined = before.mined;
+		seen = before.seen;
+		price = before.price;
+		refused = before.refused;
+		ends = before.ends;
+		tries = before.tries;
+		used = before.used;
 	}
 
 	boolean running() {
@@ -121,9 +126,9 @@ final class WaterCrossing {
 
 	/** Begins where the order would have stopped; false when it has had its share, or has no air for it. */
 	boolean start(ServerPlayer player, WaterPlan.Goal toward) {
-		if (running() || crossings >= MAX_CROSSINGS || ticks >= MAX_TICKS || plans >= MAX_PLANS) return false;
+		if (running() || used.crossings >= MAX_CROSSINGS || used.ticks >= MAX_TICKS || used.plans >= MAX_PLANS) return false;
 		if (player.isInLava() || player.isUnderWater() && player.getAirSupply() < START_AIR) return false;
-		crossings++;
+		used.crossings++;
 		goal = new WaterPlan.Goal() {
 			@Override public int rest(int x, int y, int z) { return toward.rest(x, y, z); }
 			@Override public boolean mayEnd(int x, int y, int z) { return toward.mayEnd(x, y, z) && !ends.contains(new BlockPos(x, y, z)); }
@@ -137,7 +142,7 @@ final class WaterCrossing {
 	}
 
 	State tick(ServerPlayer player) {
-		if (++ticks > MAX_TICKS) return fail(player, "it took over " + MAX_TICKS / 20 + " s");
+		if (++used.ticks > MAX_TICKS) return fail(player, "it took over " + MAX_TICKS / 20 + " s");
 		if (player.isUnderWater() && !breathes(player)) return fail(player, "short of breath");
 		if (steps == null) return plan(player);
 		if (at >= steps.size()) return past(player);
@@ -149,15 +154,18 @@ final class WaterCrossing {
 		if (plan == null) {
 			// Between two steps, or on its way down: from where it comes to rest.
 			if (!player.onGround() && !player.isInWater()) return State.RUNNING;
-			if (++plans > MAX_PLANS) return fail(player, "planned " + MAX_PLANS + " times");
+			if (++used.plans > MAX_PLANS) return fail(player, "planned " + MAX_PLANS + " times");
 			look(player, LOOK_REACH);
 			plan = new WaterPlan(new WaterPlan.Ground() {
-				@Override public Kind at(int x, int y, int z) { return seen.getOrDefault(BlockPos.asLong(x, y, z), Kind.UNKNOWN); }
+				@Override public Kind at(int x, int y, int z) { long key = BlockPos.asLong(x, y, z); return shut.contains(key) ? Kind.SHUT : seen.getOrDefault(key, Kind.UNKNOWN); }
 				@Override public int mine(int x, int y, int z) { return price.get(BlockPos.asLong(x, y, z)); }
-			}, goal, player.blockPosition(), !player.onGround() && player.isInWater(), Math.min(hands.fillers(player), MAX_SEALS - seals), refused::contains);
+			}, goal, player.blockPosition(), !player.onGround() && player.isInWater(),
+					player.isUnderWater() ? Math.max(0, (300 - player.getAirSupply()) * 5) : 0, Math.min(hands.fillers(player), MAX_SEALS - used.seals), refused::contains);
 		}
 		if (!plan.advance(CELLS_PER_TICK)) return State.RUNNING;
 		steps = plan.steps();
+		if (ServerTravelController.DEBUG) LOGGER.info("WATER_PLAN {} at={} air={} looked={} steps={}", used.plans, text(player.blockPosition()), player.getAirSupply(), plan.looked(),
+				steps == null ? "none" : steps.stream().map(step -> step.move() + "@" + text(step.to()) + (step.unseen() ? "?" : "")).toList());
 		plan = null;
 		at = 0;
 		stepTicks = moveTicks = 0;
@@ -174,6 +182,7 @@ final class WaterCrossing {
 	}
 
 	private State refuse(BlockPos cell) {
+		if (ServerTravelController.DEBUG) LOGGER.info("WATER_REFUSED {} stepTicks={} moveTicks={} aimed={}", text(cell), stepTicks, moveTicks, aimedAt);
 		refused.add(cell.immutable());
 		return again();
 	}
@@ -189,19 +198,28 @@ final class WaterCrossing {
 			walkTo(player, step.from());
 			return State.RUNNING;
 		}
-		// Lava showing: a block into it when one goes, and never on this way.
+		SeenTerrain.Reader<BlockState> sight = SeenTerrain.of(player);
+		BlockPos hot = lavaBeside(level, sight, step);
+		if (hot != null) {
+			note(player, hot, level.getBlockState(hot));
+			// A block into the lava while it is still out of the way; with none to place, or no face for it, another way.
+			return tries.getOrDefault(hot, 0) < 3 && hands.filler(player) != null && !inBody(player, hot)
+					&& hot.distToCenterSqr(player.getEyePosition()) <= REACH * REACH ? fill(player, hot, true) : again();
+		}
 		for (BlockPos cell : step.cut()) {
-			if (!level.getFluidState(cell).is(FluidTags.LAVA)) continue;
+			if (!sight.seesNow(cell.getX(), cell.getY(), cell.getZ()) || !level.getFluidState(cell).is(FluidTags.LAVA)) continue;
 			note(player, cell, level.getBlockState(cell));
 			return fail(player, "lava came into the cut at " + text(cell));
 		}
 		if (step.move() != Move.SWIM && step.move() != Move.RISE) {
 			BlockPos leak = leak(player, step, arrived);
-			if (leak != null) return fill(player, leak, true);
+			// A water plant has to go before a block fits in its place.
+			if (leak != null) return level.getBlockState(leak).canBeReplaced() ? fill(player, leak, true) : mine(player, leak, level.getBlockState(leak));
 		}
 		if (arrived) return next(player, step);
 		if (moveTicks == 0) {
 			for (BlockPos cell : step.cut()) {
+				if (!known(sight, cell)) return lookAt(player, cell, step);
 				BlockState state = level.getBlockState(cell);
 				if (free(level, cell, state)) {
 					if (cell.equals(mining)) {
@@ -212,12 +230,38 @@ final class WaterCrossing {
 				}
 				return mine(player, cell, state);
 			}
+			if (step.floor() != null && !known(sight, step.floor())) return lookAt(player, step.floor(), step);
 			if (step.floor() != null && !ServerDigController.standable(level, step.floor(), level.getBlockState(step.floor()))) {
 				if (!level.getBlockState(step.floor()).canBeReplaced() || tries.getOrDefault(step.floor(), 0) >= 3) return refuse(step.to());
 				return fill(player, step.floor(), false);
 			}
 		}
 		return move(player, step);
+	}
+
+	/** Lava that shows beside a cell this step has opened. */
+	private static BlockPos lavaBeside(ServerLevel level, SeenTerrain.Reader<BlockState> sight, Step step) {
+		for (BlockPos cell : step.cut()) {
+			if (!sight.seesNow(cell.getX(), cell.getY(), cell.getZ()) || !free(level, cell, level.getBlockState(cell))) continue;
+			for (Direction side : Direction.values()) {
+				BlockPos beside = cell.relative(side);
+				if (level.getFluidState(beside).is(FluidTags.LAVA) && sight.seesNow(beside.getX(), beside.getY(), beside.getZ())) return beside;
+			}
+		}
+		return null;
+	}
+
+	private boolean known(SeenTerrain.Reader<BlockState> sight, BlockPos cell) {
+		return seen.containsKey(cell.asLong()) || sight.seesNow(cell.getX(), cell.getY(), cell.getZ());
+	}
+
+	/** A cell taken for rock without being seen: seen first, then judged. */
+	private State lookAt(ServerPlayer player, BlockPos cell, Step step) {
+		aim(cell);
+		if (++aimTicks > 2 * AIM_TICKS) return refuse(step.to());
+		turn(player, Vec3.atCenterOf(cell), false);
+		look(player, LOOK_REACH);
+		return State.RUNNING;
 	}
 
 	private State next(ServerPlayer player, Step step) {
@@ -248,7 +292,7 @@ final class WaterCrossing {
 
 	/** Still water next to the way that shows from here and takes a block; not in the body, nor in a cell of the next step. */
 	private BlockPos leak(ServerPlayer player, Step step, boolean arrived) {
-		if (seals >= MAX_SEALS || hands.filler(player) == null) return null;
+		if (used.seals >= MAX_SEALS || hands.filler(player) == null) return null;
 		ServerLevel level = player.level();
 		Set<BlockPos> way = new HashSet<>(step.cut());
 		if (at + 1 < steps.size()) way.addAll(steps.get(at + 1).cut());
@@ -261,7 +305,7 @@ final class WaterCrossing {
 		SeenTerrain.Reader<BlockState> sight = SeenTerrain.of(player);
 		List<BlockPos> wet = new ArrayList<>();
 		for (BlockPos cell : arrived ? List.of(step.to(), step.to().above()) : step.cut()) {
-			if (!level.getBlockState(cell).canBeReplaced()) continue;
+			if (!free(level, cell, level.getBlockState(cell))) continue;
 			if (still(level, cell)) wet.add(cell);
 			for (Direction side : Direction.values()) {
 				BlockPos beside = cell.relative(side);
@@ -273,7 +317,7 @@ final class WaterCrossing {
 		for (BlockPos cell : wet) {
 			double away = cell.distToCenterSqr(player.getEyePosition());
 			if (away >= nearest || away > REACH * REACH || tries.getOrDefault(cell, 0) >= 2 || inBody(player, cell)) continue;
-			if (!level.getBlockState(cell).canBeReplaced() || !sight.seesNow(cell.getX(), cell.getY(), cell.getZ()) || face(player, cell) == null) continue;
+			if (!free(level, cell, level.getBlockState(cell)) || !sight.seesNow(cell.getX(), cell.getY(), cell.getZ()) || face(player, cell) == null) continue;
 			best = cell;
 			nearest = away;
 		}
@@ -304,7 +348,7 @@ final class WaterCrossing {
 		tries.merge(cell.immutable(), 1, Integer::sum);
 		aimedAt = null;
 		if (hands.place(player, cell, face, block) == null) {
-			seals++;
+			used.seals++;
 			note(player, cell, player.level().getBlockState(cell));
 		}
 		return State.RUNNING;
@@ -325,14 +369,14 @@ final class WaterCrossing {
 
 	private State mine(ServerPlayer player, BlockPos cell, BlockState state) {
 		if (hands.lavaBehind(player, cell) != null || TravelBuilder.unmineable(state) != null) {
-			seen.put(cell.asLong(), Kind.SHUT);
+			shut.add(cell.asLong());
 			return again();
 		}
 		aim(cell);
 		mining = cell;
 		int slot = ServerDigController.toolSlot(player, state);
 		if (slot == -2 || slot == -3) {
-			seen.put(cell.asLong(), Kind.SHUT);
+			shut.add(cell.asLong());
 			return again();
 		}
 		int selected = player.getInventory().getSelectedSlot();
@@ -348,7 +392,7 @@ final class WaterCrossing {
 				&& hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(cell);
 		if (!onTarget && ++aimTicks > 4 * AIM_TICKS) return refuse(steps.get(at).to());
 		// Afloat the body has to keep swimming up, or it sinks away from what it mines.
-		apply(player, 0.0F, !player.onGround() && player.isInWater(), false, onTarget, AgentInputStates.turnYaw(player.getYRot(), look.yaw()),
+		apply(player, 0.0F, floats(player), false, onTarget, AgentInputStates.turnYaw(player.getYRot(), look.yaw()),
 				AgentInputStates.turnPitch(player.getXRot(), look.pitch()), selected);
 		return State.RUNNING;
 	}
@@ -366,6 +410,8 @@ final class WaterCrossing {
 
 	private State move(ServerPlayer player, Step step) {
 		if (++moveTicks > MOVE_TICKS) return refuse(step.to());
+		// Carried off its line by water or a hit: from where it is now.
+		if (strayed(player, step)) return again();
 		// Falling stone, or a block washed in: open the step again.
 		if (moveTicks % 10 == 0) for (BlockPos cell : step.cut()) if (!free(player.level(), cell, player.level().getBlockState(cell))) {
 			moveTicks = 0;
@@ -378,13 +424,25 @@ final class WaterCrossing {
 		boolean facing = Math.abs(AgentInputStates.shortestAngleDelta(yaw, want)) < 25.0F;
 		boolean water = player.isInWater();
 		boolean higher = player.getY() < step.to().getY() - 0.05D;
-		boolean jump = water ? higher || step.floor() == null : higher && player.onGround() && away < 1.3D;
+		boolean jump = water ? higher : higher && player.onGround() && away < 1.3D;
 		// Down a step it lets go before the edge, and holds the landing crouched.
 		boolean over = away < 0.35D;
 		boolean down = step.move() == Move.DOWN;
 		apply(player, facing && !over ? 1.0F : 0.0F, jump, down && over && player.onGround(), false, yaw,
 				AgentInputStates.turnPitch(player.getXRot(), step.move() == Move.RISE ? -60.0F : down ? 35.0F : 10.0F), player.getInventory().getSelectedSlot());
 		return State.RUNNING;
+	}
+
+	private static boolean strayed(ServerPlayer player, Step step) {
+		double fx = step.from().getX() + 0.5D, fz = step.from().getZ() + 0.5D, dx = step.to().getX() + 0.5D - fx, dz = step.to().getZ() + 0.5D - fz;
+		double along = dx == 0.0D && dz == 0.0D ? 0.0D : Math.clamp(((player.getX() - fx) * dx + (player.getZ() - fz) * dz) / (dx * dx + dz * dz), 0.0D, 1.0D);
+		return Math.hypot(player.getX() - fx - along * dx, player.getZ() - fz - along * dz) > 0.9D
+				|| player.getY() < Math.min(step.from().getY(), step.to().getY()) - 1.3D;
+	}
+
+	/** Afloat the body holds the height it works at: letting go it sinks, holding on it rises to the top. */
+	private boolean floats(ServerPlayer player) {
+		return player.isInWater() && !player.onGround() && (steps == null || at >= steps.size() || player.getY() < steps.get(at).from().getY() + 0.1D);
 	}
 
 	private static boolean arrived(ServerPlayer player, Step step) {
@@ -465,20 +523,22 @@ final class WaterCrossing {
 		if (fluid.is(FluidTags.LAVA) || state.is(net.minecraft.world.level.block.Blocks.MAGMA_BLOCK) || state.is(net.minecraft.world.level.block.Blocks.FIRE)
 				|| state.is(net.minecraft.world.level.block.Blocks.SOUL_FIRE)) return Kind.LAVA;
 		boolean clear = state.getCollisionShape(level, cell).isEmpty();
+		// It pulls the body up or down.
+		if (state.is(net.minecraft.world.level.block.Blocks.BUBBLE_COLUMN)) return Kind.SHUT;
 		if (!fluid.isEmpty()) return !clear ? Kind.SHUT : fluid.isSource() ? Kind.WATER : Kind.FLOW;
 		if (clear) return state.is(net.minecraft.world.level.block.Blocks.COBWEB) || state.is(net.minecraft.world.level.block.Blocks.POWDER_SNOW) ? Kind.SHUT : Kind.OPEN;
 		return TravelBuilder.unmineable(state) != null || !state.isCollisionShapeFullBlock(level, cell) ? Kind.SHUT : Kind.ROCK;
 	}
 
 	private void idle(ServerPlayer player) {
-		apply(player, 0.0F, player.isInWater() && !player.onGround(), false, false, player.getYRot(), player.getXRot(), player.getInventory().getSelectedSlot());
+		apply(player, 0.0F, floats(player), false, false, player.getYRot(), player.getXRot(), player.getInventory().getSelectedSlot());
 	}
 
 	/** Turns toward the spot; true once the view is on it. */
 	private boolean turn(ServerPlayer player, Vec3 spot, boolean sneak) {
 		AgentInputState look = AgentInputStates.lookingAt(player, spot, 0.0F, 0.0F, false, false, false, false, false, InteractionHand.MAIN_HAND);
 		float yaw = AgentInputStates.turnYaw(player.getYRot(), look.yaw()), pitch = AgentInputStates.turnPitch(player.getXRot(), look.pitch());
-		apply(player, 0.0F, player.isInWater() && !player.onGround(), sneak, false, yaw, pitch, player.getInventory().getSelectedSlot());
+		apply(player, 0.0F, floats(player), sneak, false, yaw, pitch, player.getInventory().getSelectedSlot());
 		return Math.abs(AgentInputStates.shortestAngleDelta(yaw, look.yaw())) <= 1.0F && Math.abs(pitch - look.pitch()) <= 1.0F;
 	}
 
@@ -496,6 +556,7 @@ final class WaterCrossing {
 
 	private State fail(ServerPlayer player, String reason) {
 		why = reason;
+		if (ServerTravelController.DEBUG) LOGGER.info("WATER_FAILED {} at={}", reason, text(player.blockPosition()));
 		stop(player);
 		return State.FAILED;
 	}
@@ -503,6 +564,11 @@ final class WaterCrossing {
 	private void stop(ServerPlayer player) {
 		cancel(player);
 		goal = null;
+	}
+
+	/** Something else had the body meanwhile: from where it is now. */
+	void resumed() {
+		if (running()) again();
 	}
 
 	void cancel(ServerPlayer player) {
@@ -528,7 +594,7 @@ final class WaterCrossing {
 	}
 
 	int blocks() {
-		return seals;
+		return used.seals;
 	}
 
 	/** Blocks mined in all the order's crossings. */

@@ -39,12 +39,12 @@ final class WaterPlan {
 	static final int WALK = 25, JUMP = 45, STEP_DOWN = 35, PLACE = 80, SWIM = 60, RISE = 45, GUESS = 120, LOOK = 50;
 	/** Water with nothing beside it to put a block against. */
 	static final int LOOSE_WATER = 400;
-	/** Mining with the head under water, or afloat, is this much slower than on dry ground. */
-	static final int WET_MINING = 6;
+	/** Mining with the head under water is this much slower than on dry ground, and as much again with no floor underfoot. */
+	static final int WET_MINING = 5;
 	/** Steps into ground never seen before the way ends and is planned again. */
 	static final int UNSEEN_STEPS = 5;
-	/** Moves in a row with the head under water: about 7 of the 15 seconds of breath. */
-	static final int MAX_UNDER = 14;
+	/** Hundredths of a second in a row with the head under water: full breath down to the air a crossing keeps back. */
+	static final int BREATH = (300 - WaterCrossing.LEAST_AIR) * 5;
 	/** Water that runs carries the body along: never into it beside a fall longer than this. */
 	static final int SAFE_FALL = 3;
 	/** An end this near water is likely to meet it again at once. */
@@ -82,16 +82,17 @@ final class WaterPlan {
 	// Set by open(): blocks the last priced cell needs.
 	private int needs;
 
-	/** {@code afloat}: the body starts in water. {@code refused}: cells an earlier way could not get into. */
-	WaterPlan(Ground ground, Goal goal, BlockPos start, boolean afloat, int blocks, java.util.function.Predicate<BlockPos> refused) {
+	/** {@code afloat}: the body starts in water. {@code under}: how much of {@link #BREATH} is gone already. {@code refused}: cells an earlier way could not get into. */
+	WaterPlan(Ground ground, Goal goal, BlockPos start, boolean afloat, int under, int blocks, java.util.function.Predicate<BlockPos> refused) {
 		this.ground = ground;
 		this.goal = goal;
 		this.blocks = blocks;
 		this.refused = refused;
 		index.defaultReturnValue(-1);
 		Node first = new Node(start.getX(), start.getY(), start.getZ(), afloat);
+		first.under = under;
 		nodes.add(first);
-		index.put(key(first.x, first.y, first.z, afloat), 0);
+		index.put(key(first.x, first.y, first.z, afloat, under, 0), 0);
 		push(first);
 	}
 
@@ -186,11 +187,12 @@ final class WaterPlan {
 
 	private void dig(Node at, Move move, BlockPos to, List<BlockPos> cut, BlockPos floor, int price) {
 		int put = 0;
-		boolean unseen = false;
+		boolean unseen = false, headWet = headWet(at);
+		int slower = slower(at);
 		for (BlockPos cell : cut) {
 			int cost = open(cell, cut, at);
 			if (cost >= NEVER) return;
-			price += at.under > 0 || at.afloat ? cost * WET_MINING / 2 : cost;
+			price += cost * slower;
 			put += needs;
 			unseen |= kind(cell) == Kind.UNKNOWN;
 		}
@@ -205,7 +207,17 @@ final class WaterPlan {
 			}
 			default -> { return; }
 		}
-		go(at, move, to, false, cut, floor, price, 0, unseen, put);
+		if (headWet && at.under + price > BREATH) return;
+		// The water over the head comes along into a cut beside or below it; a step up leaves it at the feet.
+		go(at, move, to, false, cut, floor, price, headWet && move != Move.UP ? at.under + price : 0, unseen, put);
+	}
+
+	private boolean headWet(Node at) {
+		return at.under > 0 || ground.at(at.x, at.y + 1, at.z) == Kind.WATER;
+	}
+
+	private int slower(Node at) {
+		return (headWet(at) ? WET_MINING : 1) * (at.afloat ? WET_MINING : 1);
 	}
 
 	/** Into water without filling it: feet and head in water, or the head out. */
@@ -213,7 +225,7 @@ final class WaterPlan {
 		Kind feet = ground.at(nx, y, nz), head = ground.at(nx, y + 1, nz);
 		if (feet != Kind.WATER || head != Kind.WATER && head != Kind.OPEN && head != Kind.FLOW) return;
 		if (hot(nx, y, nz) || hot(nx, y + 1, nz)) return;
-		go(at, Move.SWIM, new BlockPos(nx, y, nz), true, List.of(), null, SWIM, head == Kind.WATER ? at.under + 1 : 0, false, 0);
+		go(at, Move.SWIM, new BlockPos(nx, y, nz), true, List.of(), null, SWIM, head == Kind.WATER ? at.under + SWIM : 0, false, 0);
 	}
 
 	private boolean dry(int x, int y, int z) {
@@ -228,7 +240,7 @@ final class WaterPlan {
 		// Never seen above water is taken for more of the same water.
 		int price = switch (kind) {
 			case WATER, FLOW, OPEN, UNKNOWN -> RISE;
-			case ROCK -> RISE + WET_MINING * ground.mine(over.getX(), over.getY(), over.getZ());
+			case ROCK -> RISE + (int) Math.min(NEVER, (long) slower(at) * ground.mine(over.getX(), over.getY(), over.getZ()));
 			default -> NEVER;
 		};
 		if (price >= NEVER || hot(over.getX(), over.getY(), over.getZ())) return;
@@ -236,8 +248,8 @@ final class WaterPlan {
 		Kind head = ground.at(at.x, at.y + 1, at.z);
 		if (kind == Kind.OPEN && head == Kind.OPEN) return;
 		boolean under = kind == Kind.WATER || kind == Kind.UNKNOWN || kind == Kind.ROCK;
-		int moves = kind == Kind.ROCK ? 1 + price / RISE : 1;
-		go(at, Move.RISE, new BlockPos(at.x, at.y + 1, at.z), true, List.of(over), null, price, under ? at.under + moves : 0, kind == Kind.UNKNOWN, 0);
+		if (headWet(at) && at.under + price > BREATH) return;
+		go(at, Move.RISE, new BlockPos(at.x, at.y + 1, at.z), true, List.of(over), null, price, under ? at.under + price : 0, kind == Kind.UNKNOWN, 0);
 	}
 
 	/** Lets the water over the roof in and swims up through it, as a player comes up under a lake. */
@@ -246,8 +258,10 @@ final class WaterPlan {
 		Kind kind = kind(roof);
 		if (kind(above) != Kind.WATER && kind != Kind.WATER || kind != Kind.ROCK && kind != Kind.WATER) return;
 		if (hot(roof.getX(), roof.getY(), roof.getZ()) || hot(above.getX(), above.getY(), above.getZ())) return;
-		int price = RISE + LOOK + (kind == Kind.ROCK ? ground.mine(roof.getX(), roof.getY(), roof.getZ()) : 0);
-		go(at, Move.RISE, new BlockPos(at.x, at.y + 1, at.z), true, List.of(roof), null, price, at.under + 2, false, 0);
+		long mine = kind == Kind.ROCK ? (long) slower(at) * ground.mine(roof.getX(), roof.getY(), roof.getZ()) : 0L;
+		if (mine >= NEVER) return;
+		int price = RISE + LOOK + (int) mine;
+		go(at, Move.RISE, new BlockPos(at.x, at.y + 1, at.z), true, List.of(roof), null, price, headWet(at) ? at.under + price : RISE + LOOK, false, 0);
 	}
 
 	/** Hundredths of a second until {@code cell} is open and dry; {@link #NEVER} beside lava. Leaves the blocks it takes in {@link #needs}. */
@@ -307,8 +321,8 @@ final class WaterPlan {
 
 	private void go(Node from, Move move, BlockPos to, boolean afloat, List<BlockPos> cut, BlockPos floor, int price, int under, boolean unseen, int put) {
 		int placed = from.placed + put, cost = from.cost + price;
-		if (under > MAX_UNDER || placed > blocks || carriedOver(to, afloat)) return;
-		long key = key(to.getX(), to.getY(), to.getZ(), afloat);
+		if (under > BREATH || placed > blocks || carriedOver(to, afloat)) return;
+		long key = key(to.getX(), to.getY(), to.getZ(), afloat, under, placed);
 		int known = index.get(key);
 		Node node;
 		if (known >= 0) {
@@ -329,11 +343,13 @@ final class WaterPlan {
 		push(node);
 	}
 
+	/** What is left counts half here: ground already open goes much quicker than the order's own digging. */
 	private void push(Node node) {
-		open.add(new Entry(node.cost + goal.rest(node.x, node.y, node.z), pushed++, node.cost, node));
+		open.add(new Entry(node.cost + goal.rest(node.x, node.y, node.z) / 2, pushed++, node.cost, node));
 	}
 
-	private static long key(int x, int y, int z, boolean afloat) {
-		return BlockPos.asLong(x, y, z) * 2L + (afloat ? 1L : 0L);
+	/** A dearer way that saved half the breath or half the blocks is kept beside the cheapest one. */
+	private long key(int x, int y, int z, boolean afloat, int under, int placed) {
+		return BlockPos.asLong(x, y, z) * 8L + (afloat ? 1L : 0L) + (2 * under > BREATH ? 2L : 0L) + (2 * placed > blocks ? 4L : 0L);
 	}
 }

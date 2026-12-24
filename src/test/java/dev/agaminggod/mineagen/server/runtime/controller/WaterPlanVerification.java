@@ -64,7 +64,7 @@ public final class WaterPlanVerification {
 	}
 
 	private static List<Step> way(Rock ground, WaterPlan.Goal goal, boolean afloat, int blocks, Set<BlockPos> refused) {
-		WaterPlan plan = new WaterPlan(ground, goal, new BlockPos(0, 40, 0), afloat, blocks, refused::contains);
+		WaterPlan plan = new WaterPlan(ground, goal, new BlockPos(0, 40, 0), afloat, 0, blocks, refused::contains);
 		int rounds = 0;
 		while (!plan.advance(400)) check(++rounds <= WaterPlan.MAX_CELLS / 400 + 1, "the search ends");
 		check(plan.looked() <= WaterPlan.MAX_CELLS, "never past its count of cells");
@@ -145,7 +145,7 @@ public final class WaterPlanVerification {
 
 	private static void breath() {
 		// Afloat at the bottom of a flooded shaft in rock no pick opens.
-		int far = WaterPlan.MAX_UNDER + 6;
+		int far = WaterPlan.BREATH / WaterPlan.RISE + 6;
 		Rock deep = new Rock().put(Kind.WATER, 0, 40, 0, 0, 40 + far, 0).put(Kind.OPEN, 0, 41 + far, 0, 6, 44 + far, 0);
 		deep.rest = Kind.SHUT;
 		check(way(deep, upTo(41 + far), true, 0) == null, "no swim longer than the breath");
@@ -153,5 +153,10 @@ public final class WaterPlanVerification {
 		near.rest = Kind.SHUT;
 		List<Step> up = way(near, upTo(47), true, 0);
 		check(up != null && up.getFirst().move() == Move.RISE && end(up).getY() == 47, "up a short shaft and out onto its edge: " + up);
+		WaterPlan late = new WaterPlan(near, upTo(47), new BlockPos(0, 40, 0), true, WaterPlan.BREATH - 2 * WaterPlan.RISE, 0, cell -> false);
+		check(late.advance(WaterPlan.MAX_CELLS + 1) && late.steps() == null, "the same shaft with the breath nearly gone is no way");
+		Rock lid = new Rock().put(Kind.WATER, 0, 40, 0, 0, 43, 0).put(Kind.ROCK, 0, 44, 0, 0, 44, 0).put(Kind.OPEN, 0, 45, 0, 6, 50, 0);
+		lid.rest = Kind.SHUT;
+		check(way(lid, upTo(45), true, 0) == null, "no mining afloat and under water for longer than the breath");
 	}
 }

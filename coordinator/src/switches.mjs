@@ -632,7 +632,7 @@ export const SWITCHES = Object.freeze([
 	// WaterCrossing.java enabled(): per walk or dig.
 	entry({ name: 'dig.throughWater', env: 'MINEAGEN_DIG_THROUGH_WATER', property: 'mineagen.dig.throughWater', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'Where water would end a walk or dig (WATER_AHEAD, or TUNNEL_FLOODED by water), the body plans the quickest way past it over the ground it has seen and takes it: it fills what leaks with blocks from the bag, digs those out again where the way goes, wades, swims up, or begins again some way off; at most six times and two minutes an order. It never opens a cell beside seen lava, and with little breath left it goes for air. Before, the order ended there.',
+		reason: 'Where water would end a walk or dig (WATER_AHEAD, or TUNNEL_FLOODED by water), the body plans the quickest way past it over the ground it has seen and takes it: it fills what leaks with blocks from the bag, digs those out again where the way goes, wades, swims up, or begins again some way off; at most six times and two minutes an order. It never opens a cell beside seen lava, and with little breath left it goes for air (needs dig.leaveWater). Before, the order ended there.',
 		readers: ['WaterCrossing.java enabled (per walk and dig)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
 	// ServerActionExecutor.java carriesOn(): per walk or dig.

@@ -100,6 +100,8 @@ public final class ServerTravelController implements ServerController {
 	private Descent descent;
 	/** dig.throughWater: the last crossing of water this trip met; it holds what the trip's crossings have learnt and used up. */
 	private ServerDigController lastCrossing;
+	/** The last dig that may have met water, a crossing or a staircase. */
+	private ServerDigController waterMet;
 	private ServerController dig;
 	private int digs;
 	/** Where a staircase up ended under open sky: no staircase up starts again within a block and a half of it. */
@@ -307,7 +309,7 @@ public final class ServerTravelController implements ServerController {
 		if (!(before instanceof ServerTravelController trip)) return;
 		extraLeftMs = Math.max(0L, trip.startedAt + trip.timeoutMs + trip.extraMs() - startedAt - timeoutMs);
 		digBefore = trip.stoppedDig != null ? trip.stoppedDig : trip.digBefore;
-		lastCrossing = trip.lastCrossing;
+		waterMet = trip.waterMet;
 		if (!wayOnEnabled()) return;
 		tripGround = trip.tripGround;
 		wayGone = trip.wayGone + (trip.way == null ? 0.0D : trip.way.gone());
@@ -664,7 +666,7 @@ public final class ServerTravelController implements ServerController {
 	private TickResult stopCheck(ServerPlayer player, long nowEpochMs) {
 		float health = player.getHealth();
 		// Short of breath, the staircase is already on its way out: stopping the trip would leave the body under water.
-		if (phase == Phase.DIG && gettingOut() && (health >= lastHealth - 1.0E-3F
+		if (phase == Phase.DIG && dig instanceof ServerDigController wet && wet.staysAfloat(player) && (health >= lastHealth - 1.0E-3F
 				|| player.getLastDamageSource() != null && "drown".equals(player.getLastDamageSource().getMsgId()))) {
 			lastHealth = health;
 			return null;
@@ -1295,6 +1297,10 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (digBefore != null) dig.goesOnFrom(digBefore);
 		digBefore = null;
+		if (dig instanceof ServerDigController stairs) {
+			stairs.sharesWater(waterMet);
+			waterMet = stairs;
+		}
 		digs++;
 		phase = Phase.DIG;
 		return digTick(player, nowEpochMs);
@@ -1319,12 +1325,13 @@ public final class ServerTravelController implements ServerController {
 		if (!water.crossesFor(player, new WaterPlan.Goal() {
 			@Override public int rest(int x, int y, int z) { return waterRest(x, y, z); }
 			@Override public boolean mayEnd(int x, int y, int z) { return waterRest(x, y, z) < worth; }
-		}, lastCrossing)) return null;
+		}, waterMet)) return null;
 		if (leg != null) leg.cancel(player);
 		leg = null;
 		move = null;
 		releaseInput(player);
 		lastCrossing = water;
+		waterMet = water;
 		dig = water;
 		phase = Phase.DIG;
 		return TickResult.running(progress(player));
@@ -1342,7 +1349,8 @@ public final class ServerTravelController implements ServerController {
 		boolean crossed = dig == lastCrossing;
 		stoppedDig = result.state() == State.SUCCEEDED || crossed ? null : dig;
 		dig = null;
-		if (crossed && result.state() != State.SUCCEEDED) return fail(player, result.reasonCode(), "Water in the way: " + result.message());
+		if (crossed && result.state() != State.SUCCEEDED) return "TUNNEL_FLOODED".equals(result.reasonCode()) && player.onGround() && !player.isInWater()
+				? retreat(player, nowEpochMs, "TUNNEL_FLOODED", "Water in the way: " + result.message()) : fail(player, result.reasonCode(), "Water in the way: " + result.message());
 		if (!crossed)
 		dugDown++;
 		// Out under open sky: no staircase up starts again on this spot (it would end at once).
