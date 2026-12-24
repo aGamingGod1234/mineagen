@@ -98,6 +98,9 @@ const LEG_PUBLICATION_MS = 1_500;
 // A newly mined item needs ten game ticks before the player can collect it.
 const DIG_PICKUP_TICKS = 11;
 const RUNNING_ACTION_STATES = new Set(['RUNNING', 'PREPARING', 'CANCELLING', 'CANCELLATION_UNCONFIRMED']);
+// Orders of many body moves that can wait for the running step (after).
+const SKILL_KINDS = new Set(['obtain', 'find']);
+const toolName = (tool) => tool.actionType ?? tool.kind;
 // Body calls that may carry reflex rules to install before they act.
 const REFLEX_CARRIER_KINDS = new Set(['action', 'sequence', 'gather', 'find', 'obtain']);
 // Rejections about handles or body ownership carry the current handles so the next call can succeed.
@@ -966,6 +969,8 @@ export class NativeToolRuntime {
 	}
 
 	async #executeTool(request, record, lifecycleGeneration) {
+		// A chained obtain or find is no step of its own until its turn comes: the running one keeps that place.
+		if (request.tool.after !== undefined && SKILL_KINDS.has(request.tool.kind)) return this.#executeAfter(this.#withLegChainHandle(record, request), record, lifecycleGeneration);
 		if (request.tool.step !== undefined) return this.#executeStep(request, record, lifecycleGeneration);
 		if (request.tool.inspectAfter !== undefined) {
 			// The model's follow-up read, taken once the body work has ended. A call still running (interrupted by
@@ -1381,7 +1386,7 @@ export class NativeToolRuntime {
 					recoveryHint: 'The planned action did not start. Check the predecessor and stop or replace it before changing course.' };
 				if (RUNNING_ACTION_STATES.has(status.state)) {
 					return { state: 'NOT_STARTED', reasonCode: 'AFTER_INTERRUPTED', interruptedBy: 'danger', predecessor: status,
-						recoveryHint: `${tool.actionType} did not start. replaceAction with actionId ${after} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.` };
+						recoveryHint: `${toolName(tool)} did not start. replaceAction with actionId ${after} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.` };
 				}
 				predecessor = status;
 			} else {
@@ -1400,16 +1405,37 @@ export class NativeToolRuntime {
 		}
 		// The failure reaches the model here, with fresh facts, instead of as a later event.
 		if (isFailureResult(predecessor)) this.#markFailureDelivered(record, after);
-		this.#trace('native_after_not_started', { agentId: record.agentId, goalRevision: record.goalRevision, after, actionType: tool.actionType, predecessorState: predecessor.state, reasonCode: predecessor.reasonCode ?? null });
+		this.#trace('native_after_not_started', { agentId: record.agentId, goalRevision: record.goalRevision, after, actionType: toolName(tool), predecessorState: predecessor.state, reasonCode: predecessor.reasonCode ?? null });
 		const { source: _source, ...receipt } = predecessor;
 		return this.#withPostAction(record, { state: 'NOT_STARTED', reasonCode: 'PREDECESSOR_NOT_SUCCEEDED', predecessor: receipt,
-			message: `${tool.actionType} was not started because ${after} ended ${predecessor.state}${predecessor.reasonCode ? ` ${predecessor.reasonCode}` : ''}; decide from these facts.` },
+			message: `${toolName(tool)} was not started because ${after} ended ${predecessor.state}${predecessor.reasonCode ? ` ${predecessor.reasonCode}` : ''}; decide from these facts.` },
 		this.#executionEpoch(record.agentId), resolved);
 	}
 
 	async #executePlanned(plan, request, tool, record, lifecycleGeneration) {
 		try { return await this.#executeAfter({ ...request, plan, tool: { ...tool, after: plan.after } }, record, lifecycleGeneration); }
 		finally { this.#plans.settle(plan); }
+	}
+
+	/**
+	 * The last checks before a planned move. An obtain or find that loses its plan before its first move stops here: left
+	 * running it had each move refused in turn, then reported the ore as not found or the water as out of reach.
+	 */
+	#mayMove({ plan, tool }, record, reserved = undefined) {
+		if (!plan || this.#planReady(plan, record, reserved)) return true;
+		if (tool.kind === 'obtain' || tool.kind === 'find') {
+			plan.dropped = true;
+			this.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: 'PLAN_INVALIDATED' } });
+		}
+		return false;
+	}
+
+	/** The reply of an obtain or find: its own result, or, when #mayMove stopped it before its first move with the item not held, that it never started. */
+	async #orNotStarted(request, blockingRun, work) {
+		const result = await work().catch((error) => { if (!request.plan?.dropped) throw error; });
+		if (!request.plan?.dropped || result?.held >= result?.asked) return result;
+		return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', ...(blockingRun.interruptedBy === 'danger' ? { interruptedBy: 'danger' } : {}),
+			message: `${toolName(request.tool)} was not started: ${this.#plans.lost(request.plan)}. Send it without after if it is still right.` };
 	}
 
 	#planReady(plan, record, reserved = undefined) {
@@ -1425,10 +1451,12 @@ export class NativeToolRuntime {
 		const followUpReady = request.plan ? this.#planReady(request.plan, record)
 			: !getSwitch('orders.concurrentPlan', this.#environment).value || this.#plans.allowsUnclaimed(record.agentId, predecessor, request.tool);
 		if (!followUpReady) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor,
-			message: `${request.tool.actionType} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
+			message: `${toolName(request.tool)} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
+		// An obtain or find keeps the drop checks until its first move is sent (#executeAction); later moves answer to its own.
 		if (turned !== null && request.plan) this.#plans.sent(request.plan);
+		request.onTurn?.();
 		const result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration);
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
@@ -2097,6 +2125,10 @@ export class NativeToolRuntime {
 	 * Danger interrupting the blocking run ends it with what is done so far.
 	 */
 	async #executeObtain(request, record, tool, executionEpoch, blockingRun) {
+		return this.#orNotStarted(request, blockingRun, () => this.#runObtain(request, record, tool, executionEpoch, blockingRun));
+	}
+
+	async #runObtain(request, record, tool, executionEpoch, blockingRun) {
 		let steps = 0;
 		const current = () => this.#executionEpoch(record.agentId) === executionEpoch;
 		const interrupted = () => blockingRun.interruptedBy !== null;
@@ -2232,6 +2264,8 @@ export class NativeToolRuntime {
 		// too; a time-out or a stop for danger does not, and a failure that changed nothing has nothing new to keep.
 		const changed = result?.state === 'FAILED' && held !== null && inventoryKey(this.#observations.get(record.agentId)?.observation) !== held;
 		if (!this.#kitHabit || !(result?.state === 'SUCCEEDED' || changed) || interrupted() || !current()) return result;
+		// The order itself ended without a move. The kit is no part of what waited: it starts from a safe body or not at all.
+		if (request.plan) { if (!this.#planReady(request.plan, record)) return result; this.#plans.sent(request.plan); }
 		// The kit habit (kit-habit.mjs): from what is held, keep a shield, armour and food in reach before handing back.
 		// What this obtain handed back is kept from kit crafts (obtain iron_ingot count 3 keeps its 3 ingots).
 		const asked = resolveObtainItem(tool.arguments?.item ?? '');
@@ -2486,7 +2520,7 @@ export class NativeToolRuntime {
 	async #executeFind(request, record, tool, executionEpoch, blockingRun) {
 		const { timeoutMs, within, ...target } = tool.arguments;
 		blockingRun.searching = true;
-		try { return await searchFor(target, this.#searchBody(request, record, executionEpoch, blockingRun, 'find'), { timeoutMs, within }); }
+		try { return await this.#orNotStarted(request, blockingRun, () => searchFor(target, this.#searchBody(request, record, executionEpoch, blockingRun, 'find'), { timeoutMs, within })); }
 		finally { blockingRun.searching = false; }
 	}
 
@@ -2714,7 +2748,7 @@ export class NativeToolRuntime {
 	}
 
 	async #executeAction(request, record, tool, sequenceIndex = null, waitForCompletion = true, sequenceFinishToken = null, { issued = null, issuer = null, checkLeg = null } = {}) {
-		if (request.plan && !this.#planReady(request.plan, record)) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED',
+		if (!this.#mayMove(request, record)) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', ...(request.plan.dropped ? { interruptedBy: 'fork' } : {}),
 			message: `${tool.actionType} was not started: ${this.#plans.lost(request.plan)}. Send it without after if it is still right.` };
 		// All native routes, including replacement, meet here.
 		tool = constrainNavigationAction(tool, record.currentGoalSpec);
@@ -2845,7 +2879,7 @@ export class NativeToolRuntime {
 			if (this.#registry !== null && (current === null || current === undefined || current.goalRevision !== record.goalRevision)) {
 				throw codedError('STALE_PLAN', 'Native action became stale before bridge send');
 			}
-			if (request.plan && !this.#planReady(request.plan, record, active)) throw codedError('STALE_PLAN', 'Follow-up invalidated before bridge send');
+			if (!this.#mayMove(request, record, active)) throw codedError('STALE_PLAN', 'Follow-up invalidated before bridge send');
 			if (request.plan) this.#plans.sent(request.plan);
 			// A push can change the footing, the count or the dimension while the
 			// dispatch is written. Recheck before letting the body move again.

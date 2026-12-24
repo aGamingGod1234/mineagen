@@ -2612,7 +2612,11 @@ export class DynamicCoordinator extends EventEmitter {
 			// A step says why in game chat as it starts (it also stays in the decision log as the call's own argument): a step
 			// that runs to its result as it begins, a background step once its action is admitted (a rejected one says nothing).
 			const announceStep = () => this.#publishVerbose(record.agentId, record.goalRevision, 'decision', sanitizePublicNarrative(`${toolRequest.tool.step.verb.replace(/_/g, ' ')}: ${toolRequest.tool.step.why}`), work.connectionEpoch);
-			if (toolRequest.tool.step !== undefined && toolRequest.tool.kind !== 'start_action') announceStep();
+			if (toolRequest.tool.step !== undefined && toolRequest.tool.kind !== 'start_action') {
+				// One that waits for the running step is announced when its turn comes.
+				if (toolRequest.tool.after !== undefined) toolRequest.onTurn = announceStep;
+				else announceStep();
+			}
 			result = await this.#nativeRuntime.execute(toolRequest, record, { lifecycleGeneration: work.lifecycleGeneration });
 			// A stalled obtain hands back with its looping walk still running (a fork stop keeps the leg): that walk is the
 			// stuck part, so it is cancelled first, as the model would, and obtain can be called again at once.

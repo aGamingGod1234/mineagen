@@ -43,8 +43,10 @@ function safe(observation, running = false) {
 		&& !survivalDangerShown(moving ? { ...player, fallDistance: 0 } : player);
 }
 
+// Orders of many body moves: they always wait for the full checks, as nobody watches between their moves.
+const skill = tool => tool.kind === 'obtain' || tool.kind === 'find';
 function needsPlan(slot, tool) {
-	return slot.invited || slot.counted || tool.actionType === 'mine_vein';
+	return slot.invited || slot.counted || skill(tool) || tool.actionType === 'mine_vein';
 }
 
 // While the first step runs, one further step may wait for it. Once it has ended the body is free again: a step written
@@ -129,7 +131,7 @@ export class ConcurrentPlans {
 		if (explicit && slot.cancelled && !answer) {
 			return refuse(`Not started: ${slot.why ?? 'the evidence for it is gone'}. ${runs ? 'End your turn, or stop the running step first.' : 'Send the step without after if it is still right.'}`);
 		}
-		if (!['start_action', 'action'].includes(tool.kind)) return refuse('Only a single body action can wait here. Send the step without after.');
+		if (!skill(tool) && !['start_action', 'action'].includes(tool.kind)) return refuse('Only a single body action can wait here. Send the step without after.');
 		const claim = { slot, tool, explicit, urgent: explicit && answer, after: slot.after, goalRevision: slot.goalRevision, pending: true };
 		if (tool.actionType === 'mine_vein') {
 			const key = cellKey(tool.arguments);
