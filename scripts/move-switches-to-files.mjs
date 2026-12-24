@@ -62,7 +62,7 @@ export function leftOver(diff, names) {
 	const kept = (line) => lines.some((other) => other[0] !== line[0] && other.includes(bare(line)));
 	const words = names.flatMap((name) => [`'${name}'`, `"${name}"`, `mineagen.${name}"`]);
 	return lines.filter((line) => !kept(line)
-		&& !/^(\/\/|propertyParser:|status:|reason:|readers:|temporary:|properties: \[\[)/.test(bare(line))
+		&& !/^(\/\/|parser:|propertyParser:|status:|reason:|readers:|temporary:|properties: \[\[)/.test(bare(line))
 		&& !(line.match(/"[\w.]+",/g)?.length > 5)
 		&& !words.some((word) => line.includes(word)));
 }

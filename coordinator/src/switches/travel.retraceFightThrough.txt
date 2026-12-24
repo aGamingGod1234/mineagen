@@ -1,7 +1,0 @@
-side: both
-default: off
-status: default-off
-why: The walking legs of a retrace take fightThrough as a plain trip does (and fight beatable mobs when it is unset and instincts are on); off keeps the schema and codec refusal and legs that stop for any hostile. Stays off: nothing yet shows it helps with the AI playing. Scripted walk rooms with a zombie on the trail (19 Dec, two courses, 10 runs a side each): arrived 10 of 10 on against 0 of 10 off in both, deaths 0 of 20 on both sides, with damage resistance on. The AI has only played a narrower version (one ordinary zombie, Overworld only), in 10 matched pairs: home in 5 of 10 on and 5 of 10 off, deaths 0 on both sides. The Nether and groups of mobs were never tested.
-reader: coordinator/src/schema.mjs validateAction (per call; env only)
-reader: ProtocolCodec.java validate travel_to (per call; property or env)
-reader: ServerActionExecutor.java retrace (per call; property or env)

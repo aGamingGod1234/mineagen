@@ -1,7 +1,0 @@
-side: coordinator
-default: off
-status: experimental
-why: A queued respawn wake keeps its name over a later routine wake of the same priority, as a dimension change does, so the next turn opens with the respawn lead (where the drops lie, their compass heading and the ground round them out of sight). The model presses respawn inside its own turn, so the respawn wake waits for that turn to end; in the 20 Dec games a routine wake replaced it after 8 of 8 such respawns and 0 of 17 respawns showed the lead. The death spot, distance and lost items still arrived through the pending re-read.
-reader: coordinator/src/observation-facts.mjs mergePlannerRequest (per merge)
-retire by: 2027-01-31
-retire test: Death-recovery rooms with it on against off: walk-backs reaching the drops no lower, and the first turn after a respawn shows the lead; then default on.

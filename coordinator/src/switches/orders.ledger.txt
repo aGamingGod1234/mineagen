@@ -1,7 +1,0 @@
-side: coordinator
-default: off
-status: experimental
-why: The order ledger keeps each do_step the model began and files every one something else stopped (danger, night, an ore lead, a stall stop, an escape, a death or a failed turn) with who stopped it, why and how far it got; it outlives a failed turn, a session refresh and a death. The view then carries stoppedOrder, the oldest one the model has not named again, once it has begun 2 other steps without it (at most 5 minutes old, before a third; a walk refused at water or lava is a plain failure). In the 20 Dec games 387 plan orders were cut and 80 never picked up again, about 21 really dropped by a hand read of 15; a stopped order was echoed once and forgotten.
-reader: coordinator/src/order-ledger.mjs beginStep (per step), view (per view)
-retire by: 2027-01-31
-retire test: Interrupt rooms or a paired from-scratch set with it on against off: fewer stopped orders never picked up again and walk-backs to the drops no lower; then default on.

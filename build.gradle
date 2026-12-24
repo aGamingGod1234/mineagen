@@ -169,24 +169,20 @@ def coordinatorRuntimeIncludes = [
 	'config/**',
 	'src/**',
 	'scripts/read-decisions.mjs',
-	'node_modules/acorn/**',
 ]
 def coordinatorRuntimeExcludes = [
 	'**/__pycache__/**',
 	'**/*.pyc',
-	// Keep benchmark and headless experiments in the repository, but do not ship them in the production coordinator runtime.
+	// Keep benchmark, headless and decision test code in the repository, but do not ship it in the production coordinator runtime.
 	'config/headless-provider-matrix.json',
 	'src/benchmark/**',
+	'src/decision-eval/**',
 	'src/headless-matrix.mjs',
 	'src/headless-world.mjs',
 	'src/headless-world-spawn.mjs',
+	'src/intervention-audit.mjs',
 ]
 def coordinatorDirectory = layout.projectDirectory.dir('coordinator')
-def coordinatorPackageJson = coordinatorDirectory.file('package.json')
-def coordinatorPackageLock = coordinatorDirectory.file('package-lock.json')
-def coordinatorAcornDirectory = coordinatorDirectory.dir('node_modules/acorn')
-def coordinatorAcornPackage = coordinatorDirectory.file('node_modules/acorn/package.json')
-def coordinatorAcornModule = coordinatorDirectory.file('node_modules/acorn/dist/acorn.mjs')
 def coordinatorManifest = layout.buildDirectory.file('generated/coordinator/coordinator-manifest.txt')
 def isWindowsHost = System.getProperty('os.name', '').toLowerCase(Locale.ROOT).contains('win')
 def nodeRuntimeInstaller = layout.projectDirectory.file('scripts/install-node-runtime.ps1')
@@ -208,52 +204,9 @@ if (isWindowsHost) {
 	}
 }
 
-tasks.register('installCoordinatorProductionDependencies', Exec) {
-	group = 'build setup'
-	description = 'Installs the coordinator production dependencies exactly as locked for packaging.'
-	workingDir coordinatorDirectory
-	def isWindows = isWindowsHost
-	def npmExecutable = isWindows ? 'npm.cmd' : 'npm'
-	commandLine npmExecutable, 'ci', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--prefer-offline'
-	ignoreExitValue = true
-	inputs.files(coordinatorPackageJson, coordinatorPackageLock)
-			.withPathSensitivity(PathSensitivity.RELATIVE)
-	outputs.dir(coordinatorAcornDirectory)
-
-	doFirst {
-		def path = System.getenv('PATH')
-		def available = path != null && path
-				.split(java.util.regex.Pattern.quote(File.pathSeparator))
-				.find { entry ->
-					def executable = new File(entry, npmExecutable)
-					!entry.isBlank() && executable.isFile() && (isWindows || executable.canExecute())
-				}
-		if (!available) {
-			throw new GradleException(
-					'Coordinator packaging requires npm on PATH to install locked production dependencies.'
-			)
-		}
-	}
-
-	doLast {
-		if (executionResult.get().exitValue != 0) {
-			throw new GradleException('Coordinator packaging failed because npm ci did not complete successfully.')
-		}
-		def missing = [coordinatorAcornPackage, coordinatorAcornModule]
-				.collect { it.asFile }
-				.findAll { !it.isFile() }
-		if (!missing.isEmpty()) {
-			throw new GradleException(
-					'Coordinator packaging failed because npm ci did not install the required Acorn runtime.'
-			)
-		}
-	}
-}
-
 tasks.register('generateCoordinatorManifest') {
 	group = 'build'
 	description = 'Generates the deterministic runtime coordinator file manifest.'
-	dependsOn tasks.named('installCoordinatorProductionDependencies')
 	inputs.files(fileTree(coordinatorDirectory) {
 		coordinatorRuntimeIncludes.each { include it }
 		coordinatorRuntimeExcludes.each { exclude it }
@@ -333,7 +286,7 @@ tasks.register('generateDistributionMetadata') {
 tasks.register('stageWindowsDistribution', Sync) {
 	group = 'distribution'
 	description = 'Stages the self-contained Windows mod pack with its verified Node.js runtime.'
-	dependsOn tasks.named('jar'), project(':voice-addon').tasks.named('jar'), tasks.named('assembleWindowsNodeRuntime'), tasks.named('installCoordinatorProductionDependencies'), tasks.named('generateCoordinatorManifest'), tasks.named('generateDistributionMetadata')
+	dependsOn tasks.named('jar'), project(':voice-addon').tasks.named('jar'), tasks.named('assembleWindowsNodeRuntime'), tasks.named('generateCoordinatorManifest'), tasks.named('generateDistributionMetadata')
 	onlyIf { isWindowsHost }
 	into stagedStandaloneDistribution
 
@@ -437,8 +390,7 @@ def strategyGuide = layout.projectDirectory.file('coordinator/config/minecraft-a
 tasks.register('verifyCore', JavaExec) {
 	group = 'verification'
 	description = 'Runs core verification, including the coordinator startup smoke test.'
-	// The startup fixture stages node_modules/acorn even when verifyCore runs before assemble.
-	dependsOn tasks.named('testClasses'), tasks.named('installCoordinatorProductionDependencies'), checkSwitchFiles
+	dependsOn tasks.named('testClasses'), checkSwitchFiles
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass.set(coreVerificationMainClass)
 	jvmArgs '-XX:TieredStopAtLevel=1', '--enable-native-access=ALL-UNNAMED'
@@ -698,7 +650,7 @@ tasks.register('writeServerLaunch') {
 	def run = tasks.named('runServer')
 	def launch = layout.buildDirectory.file("live-server/launch-${project.mc_compat}.json")
 	dependsOn { run.get().taskDependencies.getDependencies(run.get()) }
-	dependsOn tasks.named('installCoordinatorProductionDependencies'), ':voice-addon:jar'
+	dependsOn ':voice-addon:jar'
 	outputs.file(launch)
 	outputs.upToDateWhen { false }
 	doLast {

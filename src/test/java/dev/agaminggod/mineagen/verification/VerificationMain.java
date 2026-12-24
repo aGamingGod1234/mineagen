@@ -100,7 +100,6 @@ import dev.agaminggod.mineagen.server.runtime.transaction.TransactionProtocolVer
 import dev.agaminggod.mineagen.server.runtime.controller.ServerPathPlannerVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.MinecraftNavigationWorldVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.NavigationProgressVerification;
-import dev.agaminggod.mineagen.server.runtime.controller.SurvivalReflexVerification;
 import dev.agaminggod.mineagen.server.runtime.controller.ItemPickupProgressVerification;
 import dev.agaminggod.mineagen.control.LiveTaskViewVerification;
 import dev.agaminggod.mineagen.server.PendingDragonKillVerification;
@@ -158,11 +157,14 @@ public final class VerificationMain {
 	private static final PrintStream RESULTS = System.out;
 	private static int passedAssertions;
 
+	private static java.util.function.Supplier<String> slowChecks = () -> "";
+
 	private VerificationMain() {
 	}
 
 	public static void main(String[] args) throws Exception {
 		Throwable failure = null;
+		watchSlowChecks(Thread.currentThread());
 		try {
 			verifyAll();
 		} catch (Throwable verificationFailure) {
@@ -179,6 +181,28 @@ public final class VerificationMain {
 				else throw shutdownFailure;
 			}
 		}
+	}
+
+	/** Names the checks that hold the main thread longest, so a slow one shows up in the output. */
+	private static void watchSlowChecks(Thread main) {
+		java.util.Map<String, Integer> samples = new java.util.concurrent.ConcurrentHashMap<>();
+		Thread watcher = new Thread(() -> {
+			try {
+				while (main.isAlive()) {
+					Thread.sleep(50L);
+					StackTraceElement[] stack = main.getStackTrace();
+					int check = stack.length - 1;
+					while (check >= 0 && stack[check].getClassName().startsWith(VerificationMain.class.getName())) check--;
+					if (check >= 0) samples.merge(stack[check].getClassName().replaceFirst(".*\\.", ""), 50, Integer::sum);
+				}
+			} catch (InterruptedException stopped) {
+				Thread.currentThread().interrupt();
+			}
+		}, "mineagen-verify-watch");
+		watcher.setDaemon(true);
+		watcher.start();
+		slowChecks = () -> samples.entrySet().stream().sorted(java.util.Map.Entry.<String, Integer>comparingByValue().reversed())
+				.limit(12).map(entry -> entry.getKey() + " " + entry.getValue()).collect(java.util.stream.Collectors.joining(", "));
 	}
 
 	private static int runSuite(Class<?> suite, Callable<Integer> verify) throws Exception {
@@ -241,6 +265,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.ReflexVerification.verify();
 		passedAssertions += runSuite(ReflexBodyVerification.class, ReflexBodyVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.reflex.ReflexShieldVerification.class, dev.agaminggod.mineagen.server.runtime.reflex.ReflexShieldVerification::verify);
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.reflex.ShelterHoldVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.watch.WatchVerification.verify();
 		passedAssertions += runSuite(WorldMemoryVerification.class, WorldMemoryVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.watch.KillRowVerification.verify();
@@ -462,7 +487,6 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.StepDownFrontierVerification.class, dev.agaminggod.mineagen.server.runtime.controller.StepDownFrontierVerification::verify);
 		passedAssertions += NavigationProgressVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.RouteProgressVerification.verify();
-		passedAssertions += SurvivalReflexVerification.verify();
 		passedAssertions += runSuite(ItemPickupProgressVerification.class, ItemPickupProgressVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.PickupBudgetVerification.class, dev.agaminggod.mineagen.server.runtime.controller.PickupBudgetVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.PickupRouteLimitTickVerification.class, dev.agaminggod.mineagen.server.runtime.controller.PickupRouteLimitTickVerification::verify);
@@ -513,6 +537,7 @@ public final class VerificationMain {
 			parallelChecks.shutdownNow();
 		}
 
+		RESULTS.println("Slowest checks on the main thread, about, in ms: " + slowChecks.get());
 		RESULTS.println("PASS: " + passedAssertions + " protocol and core assertions");
 	}
 
