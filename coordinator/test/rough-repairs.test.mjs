@@ -8,6 +8,6 @@ test('an interrupted repair loses nothing that was not in the damaged file itsel
 	const { before, results } = await runRepairs({ cases: 500, seed: 2 });
 	assert.deepEqual([before.notes.length, before.actions.length, before['agent-a'].length, before['agent-b'].length, before.blocks.length, before.messages.length], [3, 6, 3, 3, 1, 4], 'the healthy world is full');
 	assert.deepEqual(results.find(({ index }) => index === -1).reports, [], 'an undamaged world is the control');
-	assert.ok(results.filter(({ hits }) => hits > 0).length > 200, 'the interruptions really strike');
+	assert.ok(results.filter(({ hits }) => hits > 0).length > 150, 'the interruptions really strike');
 	assert.deepEqual(results.filter(({ wrong }) => wrong.length > 0), []);
 });

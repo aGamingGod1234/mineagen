@@ -38,13 +38,17 @@ export function spatialCellKey(x, y, z) {
 /** The disk refused (full, locked, unplugged): the file may be fine, so nothing about it may be given up. */
 export const isDiskFault = (error) => typeof error?.syscall === 'string';
 
+const fingerprintOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
 /**
  * Renames a file whose content is unusable to `<name>.damaged` (then `.damaged-2`, ...), so its owner can start again and
- * nothing is deleted. keep: the owner goes on with part of the content, so the file stays until its next write replaces it.
+ * nothing is deleted. keep: the owner goes on with part of the content, so the file stays until its next write replaces
+ * it; one that cannot be replaced is copied once, not at every start.
  */
 export async function setFileAside(file, { keep = false } = {}) {
-	let aside = `${file}.damaged`;
-	for (let n = 2; await stat(aside).then(() => true, (error) => { if (error.code !== 'ENOENT') throw error; return false; }); n++) aside = `${file}.damaged-${n}`;
+	let aside = `${file}.damaged`, latest = null;
+	for (let n = 2; await stat(aside).then(() => true, (error) => { if (error.code !== 'ENOENT') throw error; return false; }); n++) { latest = aside; aside = `${file}.damaged-${n}`; }
+	if (keep && latest !== null && (await readFile(latest)).equals(await readFile(file))) return;
 	await (keep ? copyFile : rename)(file, aside).catch((error) => { if (error.code !== 'ENOENT') throw error; });
 }
 
@@ -104,24 +108,45 @@ export class AtomicAgentStore {
 		await this.#aside(this.#path(agentId), error, options);
 		this.#persistedParts.delete(agentId);
 	}
-	/** setAside for a record known only by its file name, from readAll(). */
-	setNameAside(name, error) { return this.#aside(join(this.#directory, name), error); }
-	async #aside(file, error, options) {
-		await fileTurn(file, () => setFileAside(file, options));
-		this.#onDamaged?.({ store: this.#namespace, file: basename(file), reason: String(error?.message ?? error).slice(0, 200) });
+	/**
+	 * setAside for a record of readAll(), which may belong to an owner at work: a file written since stays, and one the disk
+	 * will not move is only reported, so it stops nobody else.
+	 */
+	async setRecordAside({ name, fingerprint }, error) {
+		const file = join(this.#directory, name);
+		try {
+			await this.#aside(file, error, { unless: async () => fingerprintOf(await readFile(file)) !== fingerprint });
+		} catch (refused) {
+			if (!isDiskFault(refused)) throw refused;
+			if (refused.code !== 'ENOENT') this.#report(file, `${error.message}, not moved: ${refused.code}`);
+		}
 	}
-	/** Every readable record of this store, for an owner whose index is gone: [{ name, value }], value null if unreadable. */
-	async readAll() {
+	async #aside(file, error, { unless = null, ...options } = {}) {
+		if (await fileTurn(file, async () => await unless?.() === true || void await setFileAside(file, options))) return;
+		this.#report(file, String(error?.message ?? error));
+	}
+	#report(file, reason) { this.#onDamaged?.({ store: this.#namespace, file: basename(file), reason: reason.slice(0, 200) }); }
+	/** The part of one owner under this key, or null. Damage is set aside; a disk fault throws. */
+	async readPart(agentId, key, check) {
+		if (this.#directory === null) return null;
+		return (await this.recover(this.#partitionKey(agentId, key), (part) => { check(part); return part; })).value;
+	}
+	/**
+	 * Every record of this store, for an owner whose index is gone: [{ name, value, fingerprint }], value null if
+	 * unreadable. refused(name, error) hears of a file the disk will not read and may throw; without it such a file throws.
+	 */
+	async readAll({ refused = (_name, error) => { throw error; } } = {}) {
 		if (this.#directory === null) return [];
 		const names = await readdir(this.#directory).catch((error) => { if (error.code === 'ENOENT') return []; throw error; });
 		const records = [];
 		for (const name of names) {
 			if (!name.startsWith(`${this.#namespace}-`) || !name.endsWith('.json')) continue;
-			let value = null;
+			let value = null, bytes;
 			const file = join(this.#directory, name);
-			try { value = JSON.parse(await fileTurn(file, () => readFile(file, 'utf8'))); }
-			catch (error) { if (isDiskFault(error)) throw error; }
-			records.push({ name, value });
+			try { bytes = await fileTurn(file, () => readFile(file)); }
+			catch (error) { if (error.code !== 'ENOENT') refused(name, error); continue; }
+			try { value = JSON.parse(bytes.toString('utf8')); } catch { /* unreadable: value stays null */ }
+			records.push({ name, value, fingerprint: fingerprintOf(bytes) });
 		}
 		return records;
 	}
@@ -135,7 +160,7 @@ export class AtomicAgentStore {
 			const value = JSON.parse(bytes.toString('utf8'));
 			// No owner saves null: read as "nothing saved" it would hide a loss.
 			if (value === null) throw new Error('EMPTY_RECORD');
-			return { value, fingerprint: createHash('sha256').update(bytes).digest('hex') };
+			return { value, fingerprint: fingerprintOf(bytes) };
 		} catch (error) { if (error.code === 'ENOENT') return { value: null, fingerprint: null }; throw error; }
 	}
 	write(agentId, value, { dirtyParts = null } = {}) {
@@ -158,7 +183,7 @@ export class AtomicAgentStore {
 		const pending = previous.catch(() => {}).then(async () => {
 			await mkdir(this.#directory, { recursive: true });
 			for (const [key, bytes] of parts) {
-				const fingerprint = createHash('sha256').update(bytes).digest('hex');
+				const fingerprint = fingerprintOf(bytes);
 				if (this.#persistedParts.get(key) === fingerprint) continue;
 				await this.#writeRecord(key, bytes);
 				this.#persistedParts.set(key, fingerprint);

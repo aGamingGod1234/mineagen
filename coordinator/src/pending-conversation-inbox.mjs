@@ -25,7 +25,8 @@ const digest = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(val
 const range = (value) => value && typeof value.generation === 'string' && value.generation.length > 0
 	&& position(value.head) && position(value.tail) && value.head <= value.tail;
 // One changed character in the scope or generation still reads as an index, of another mailbox. Builds before the sums
-// saved none, or carry ours along unchanged while they move head and tail: `stale` then has the pages decide.
+// saved none, or carry ours along unchanged while they move head and tail: `stale` then has the pages decide. The pages
+// cannot vouch for the last message and the wake, so both are only believed until the server says otherwise: `doubt`.
 const mailbox = ({ scope, generation }) => hash(JSON.stringify([scope, generation]));
 const summed = (index) => ({ ...index, sum: hash(JSON.stringify(index)), mailbox: mailbox(index) });
 function usableIndex({ sum, mailbox: owner, ...index }) {
@@ -40,7 +41,7 @@ function validIndex(saved) {
 			&& saved.wake.transactionId.length <= MAX_IDENTIFIER_LENGTH && position(saved.wake.sequence) && digest(saved.wake.digest)
 			&& digest(saved.wake.eventDigest) && saved.last && saved.wake.sequence <= saved.last.sequence)
 		&& (saved.staged == null || position(saved.staged.position) && saved.staged.position === saved.tail
-			&& position(saved.staged.sequence) && (saved.rebuilt === true || !saved.last || saved.staged.sequence > saved.last.sequence))
+			&& position(saved.staged.sequence) && (saved.rebuilt === true || saved.doubt != null || !saved.last || saved.staged.sequence > saved.last.sequence))
 		&& (saved.garbage === null || range(saved.garbage)
 			&& (saved.garbage.generation !== saved.generation || saved.garbage.tail <= saved.head));
 }
@@ -84,7 +85,7 @@ export class PendingConversationInbox {
 		if (value?.stale && !await this.#pagesFit(saved)) {
 			await this.#disk.setAside('index', failure('INVALID_PENDING_INBOX'));
 			saved = null;
-		}
+		} else if (value?.stale) saved = { ...saved, doubt: { last: saved.last !== null, wake: saved.wake != null } };
 		// Records without an index are evidence of a damaged mailbox, never a fresh scope.
 		if (saved === null && await this.#hasRecords()) {
 			if (scope === undefined) throw failure('INVALID_PENDING_INBOX');
@@ -117,15 +118,19 @@ export class PendingConversationInbox {
 	async #rebuild(scope) {
 		// Every message gets a new position: a turn that still holds old ones must not mark them.
 		this.fence();
-		const records = await this.#disk.readAll(), pages = new Map(), unusable = new Set();
+		const records = [], pages = new Map();
 		let last = null;
-		for (const { name, value } of records) {
+		for (const record of await this.#disk.readAll()) {
+			const { name, value } = record;
 			let page;
 			try { page = usablePage(value); }
 			catch {
-				if (!position(value?.position) || !digest(value.digest)) unusable.add(name);
+				if (position(value?.position) && digest(value.digest)) records.push(name);
+				// Before the new index is saved: afterwards nobody would look at this page again, or tell of it.
+				else await this.#disk.setRecordAside(record, failure('INVALID_PENDING_PAGE'));
 				continue;
 			}
+			records.push(name);
 			// Pages from builds before the scope was saved with them could belong to this session: better twice than lost.
 			if (page.lost || (page.scope !== undefined && page.scope !== scope)) continue;
 			if (last === null || page.entry.sequence > last.sequence) last = { sequence: page.entry.sequence, digest: hash(JSON.stringify(page.entry)) };
@@ -138,10 +143,7 @@ export class PendingConversationInbox {
 		}
 		const index = { version: 1, scope, generation, head: 0, tail: entries.length, last: entries.length === 0 ? null : last, garbage: null, rebuilt: true };
 		await this.#disk.write('index', summed(index));
-		for (const { name } of records) {
-			if (unusable.has(name)) await this.#disk.setNameAside(name, failure('INVALID_PENDING_PAGE'));
-			else await unlink(join(this.#directory, name)).catch((error) => { if (error.code !== 'ENOENT') throw error; });
-		}
+		for (const name of records) await unlink(join(this.#directory, name)).catch((error) => { if (error.code !== 'ENOENT') throw error; });
 		this.#onDamaged?.({ store: 'pending', file: 'index', reason: `rebuilt with ${entries.length} unread` });
 		return index;
 	}
@@ -188,6 +190,8 @@ export class PendingConversationInbox {
 	#matchWake(entry, wake) {
 		const retained = this.#index.wake;
 		if (!wake || !retained || (retained.transactionId !== wake.transactionId && retained.sequence !== entry.sequence)) return false;
+		const same = retained.eventDigest === hash(JSON.stringify(entry)) && retained.transactionId === wake.transactionId && retained.digest === hash(wake.fingerprint);
+		if (!same && this.#index.doubt?.wake) return false;
 		if (retained.eventDigest !== hash(JSON.stringify(entry))) throw failure('CONVERSATION_COLLISION');
 		if (retained.transactionId !== wake.transactionId || retained.digest !== hash(wake.fingerprint)) throw failure('TRANSACTION_COLLISION');
 		return true;
@@ -206,13 +210,16 @@ export class PendingConversationInbox {
 			digest: hash(wake.fingerprint), eventDigest: digest };
 		return this.#run(async () => {
 			await this.#scope(scope);
+			let late = false;
 			if (this.#matchWake(entry, wake)) {
 				const receipt = await this.#receipt(entry.sequence);
-				return receipt?.digest === digest && await this.#restoreLost(receipt.position, entry);
+				if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry)) return true;
+				// A read page takes its receipt along when it is cleared away. A receipt left behind the head is of a lost one.
+				if (receipt?.digest !== digest || receipt.position >= this.#index.head) return false;
+				late = true;
 			}
-			const last = this.#index.last;
-			let late = false;
-			if (last && entry.sequence <= last.sequence) {
+			const last = this.#index.last, doubt = this.#index.doubt;
+			if (!late && last && entry.sequence <= last.sequence) {
 				const receipt = await this.#receipt(entry.sequence);
 				if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry)) return true;
 				if (entry.sequence === last.sequence && digest === last.digest) return false;
@@ -222,7 +229,7 @@ export class PendingConversationInbox {
 					throw failure('CONVERSATION_COLLISION');
 				}
 				// A rebuilt mailbox cannot tell a read message from a lost one. The server still waits for this wake: take it again.
-				late = this.#index.rebuilt === true && wake !== null && receipt === null && entry.sequence !== last.sequence;
+				late = receipt === null && (wake !== null && (doubt?.wake || this.#index.rebuilt === true && entry.sequence !== last.sequence) || doubt?.last === true);
 				if (!late) throw failure(entry.sequence === last.sequence ? 'CONVERSATION_COLLISION' : 'CONVERSATION_OUT_OF_ORDER');
 			}
 			if (!Number.isSafeInteger(this.#index.tail + 1)) throw failure('INBOX_POSITION_EXHAUSTED');
@@ -230,8 +237,12 @@ export class PendingConversationInbox {
 			await this.#save({ ...this.#index, staged: { position: this.#index.tail, sequence: entry.sequence } });
 			await this.#disk.write(this.#key(this.#index.tail), { entry, delivered: false, scope });
 			await this.#disk.write(`${this.#index.generation}:sequence:${entry.sequence}`, { position: this.#index.tail, digest });
-			await this.#save({ ...this.#index, tail: this.#index.tail + 1, staged: null, last: late ? last : { sequence: entry.sequence, digest },
-				...(wakeReceipt === null ? {} : { wake: wakeReceipt }) });
+			// A doubted last message that would refuse this one was wrong: this one is the newest known.
+			const newest = late && !doubt?.last ? last : { sequence: entry.sequence, digest };
+			const known = wakeReceipt ?? (this.#index.wake?.sequence > newest.sequence ? null : this.#index.wake);
+			const doubted = doubt?.wake === true && wakeReceipt === null && known != null;
+			await this.#save({ ...this.#index, tail: this.#index.tail + 1, staged: null, last: newest, ...(known === undefined ? {} : { wake: known }),
+				...(doubt == null ? {} : { doubt: doubted ? { last: false, wake: true } : null }) });
 			return true;
 		});
 	}

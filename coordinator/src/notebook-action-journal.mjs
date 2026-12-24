@@ -77,14 +77,14 @@ export class NotebookActionJournal {
 	}
 	/** Publishes what survived as the new checkpoint before the log is moved away, so a crash in between repeats this read. */
 	async #restart(agentId, state, damage) {
-		// A log holds at most CHECKPOINT_RECORDS revisions: beyond them no lost record's revision is used twice.
+		// A log holds at most CHECKPOINT_RECORDS revisions, so none that a lost record used is used again, as long as the checkpoint is readable.
 		state = { ...state, revision: state.revision + CHECKPOINT_RECORDS };
-		await this.checkpoint(agentId, state);
 		const path = this.#path(agentId);
-		if (damage !== null) {
-			await setFileAside(path);
-			this.#onDamaged?.({ store: 'notebook-actions', file: basename(path), reason: damage });
-		} else await this.#truncate(agentId, 0).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+		// Told first: once the checkpoint is saved, a restart may find nothing wrong any more.
+		if (damage !== null) this.#onDamaged?.({ store: 'notebook-actions', file: basename(path), reason: damage });
+		await this.checkpoint(agentId, state);
+		if (damage !== null) await setFileAside(path);
+		else await this.#truncate(agentId, 0).catch((error) => { if (error.code !== 'ENOENT') throw error; });
 		this.#logs.set(agentId, { bytes: 0, records: 0, poisoned: false });
 		return state;
 	}

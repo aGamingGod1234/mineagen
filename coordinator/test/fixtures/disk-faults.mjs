@@ -7,7 +7,7 @@ const FOLDER = /rough-disk-[A-Za-z0-9]+/;
 export const diskName = (path) => FOLDER.exec(String(path))?.[0];
 /**
  * folder name -> { mode, armedAt, writes, hits, every }: the disk under that folder fails from its armedAt-th write on;
- * with `every`, from its armedAt-th call of any kind on.
+ * with `every`, from its armedAt-th call of any kind on; with `only`, a pattern, for matching paths alone.
  */
 export const disks = new Map();
 const fault = (code, syscall, path) => Object.assign(new Error(`${code}: disk fault, ${syscall} '${path}'`), { code, syscall, path, errno: -1 });
@@ -15,7 +15,7 @@ const fault = (code, syscall, path) => Object.assign(new Error(`${code}: disk fa
 export const MODES = { full: 'ENOSPC', half: 'ENOSPC', gone: 'EIO', locked: 'EPERM', readonly: 'EROFS' };
 function failing(path, kind) {
 	const disk = disks.get(diskName(path));
-	if (!disk || disk.mode === null) return null;
+	if (!disk || disk.mode === null || disk.only?.test(String(path)) === false) return null;
 	if (disk.every || kind === 'write') disk.writes++;
 	if (disk.writes <= disk.armedAt) return null;
 	const hit = disk.mode === 'gone' || (disk.mode === 'locked' ? kind === 'replace' : disk.mode === 'readonly' ? kind !== 'read' : kind === 'write' || kind === 'create');

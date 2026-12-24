@@ -379,3 +379,43 @@ test('pending inbox: wake inspection crosses pages without consuming or duplicat
   assert.equal(await reload.hasUnreadWake(), false);
   await reload.close();
 });
+
+test('pending inbox: a changed last message or wake in the index refuses no message and holds up no wake', async (t) => {
+	const reports = [], wake = { transactionId: 'wake-4', fingerprint: 'f' };
+	const { inbox, create, directory } = await fixture(t);
+	for (const n of [1, 2, 3]) await inbox.append('one', entry(n));
+	await inbox.append('one', entry(4), wake); await inbox.close();
+	const { index, read } = await mailboxFiles(directory), healthy = await read();
+	await writeFile(index, JSON.stringify({ ...healthy, last: { ...healthy.last, sequence: 6 } }));
+	const raised = create(); await raised.open('one');
+	for (const n of [5, 6, 7]) assert.equal(await raised.append('one', entry(n)), true);
+	assert.deepEqual((await drain(raised)).map(({ sequence }) => sequence), [1, 2, 3, 4, 5, 6, 7]);
+	await assert.rejects(raised.append('one', entry(5)), { code: 'CONVERSATION_OUT_OF_ORDER' }, 'an old message is refused again once the order is known');
+	await raised.close();
+	const other = await fixture(t);
+	await other.inbox.append('one', entry(1), wake); await other.inbox.close();
+	const files = await mailboxFiles(other.directory), saved = await files.read(), broken = saved.wake.digest.replace(/^./, (c) => (c === '0' ? '1' : '0'));
+	await writeFile(files.index, JSON.stringify({ ...saved, wake: { ...saved.wake, digest: broken } }));
+	const resent = other.create({ onDamaged: (damage) => reports.push(damage) }); await resent.open('one');
+	await resent.checkWake('one', entry(1), wake);
+	assert.equal(await resent.append('one', entry(1), wake), false, 'the unread message is still there, so the wake is known');
+	assert.deepEqual(await drain(resent), [entry(1)]);
+	await resent.append('one', entry(2));
+	await resent.checkWake('one', entry(1), wake);
+	assert.equal(await resent.append('one', entry(1), wake), true, 'read already, but the server waits for an answer: better twice than never');
+	await resent.close();
+});
+
+test('pending inbox: a damaged wake is delivered when the server sends it again after other messages were read', async (t) => {
+	const wake = { transactionId: 'wake-1', fingerprint: 'f' };
+	const { inbox, create, directory } = await fixture(t);
+	await inbox.append('one', entry(1), wake); await inbox.append('one', entry(2)); await inbox.close();
+	const { folder, read } = await mailboxFiles(directory);
+	await writeFile(saved(folder, `${(await read()).generation}:0`), '{"entry":');
+	const reload = create(); await reload.open('one');
+	assert.deepEqual(await drain(reload), [entry(2)]);
+	assert.equal(await reload.append('one', entry(1), wake), true);
+	assert.deepEqual(await drain(reload), [entry(1)]);
+	assert.equal(await reload.append('one', entry(1), wake), false, 'once read it stays read');
+	await reload.close();
+});

@@ -52,6 +52,12 @@ const taskPartitions = {
 		return state;
 	},
 };
+/** Adds bots the world's list did not name; every later save must be newer than theirs. */
+function adopt(state, entries, agents) {
+	state.entries.push(...entries);
+	for (const [agentId, agent] of agents) state.agents[agentId] = agent;
+	state.revision = entries.reduce((revision, entry) => Math.max(revision, entry.updatedRevision), state.revision);
+}
 
 /** Durable task evidence. It describes options; it never selects or executes gameplay. */
 export class TaskMemoryStore {
@@ -59,11 +65,14 @@ export class TaskMemoryStore {
 	// Where each agent last died this session, so a respawn in another dimension still sees that death in its summary.
 	#lastDeathScopes = new Map();
 	#livePositions = new Map(); #portals = new Map();
+	// Bots whose own file in a world has been looked for, and the looks under way.
+	#visitors = new Set(); #visits = new Map(); #onDamaged;
 	// Each agent's lifecycle book is saved in its own record so a fence survives reload whichever partition it came from.
 	#lifecycleDisk; #books = new Map(); #bookLoads = new Map(); #bookWrites = new Map(); #bookDirty = new Set(); #bookUrgent = new Set(); #bookErrors = new Map();
 	// Each agent's latest sample clock: the "now" that summary ages are measured against.
 	#clocks = new Map();
 	constructor({ directory = null, onDamaged = null } = {}) {
+		this.#onDamaged = onDamaged;
 		this.#disk = new AtomicAgentStore({ directory, namespace: 'task-world', partition: taskPartitions, onDamaged });
 		this.#lifecycleDisk = new AtomicAgentStore({ directory, namespace: 'task-lifecycle', onDamaged });
 	}
@@ -112,7 +121,29 @@ export class TaskMemoryStore {
 		return true;
 	}
 	async #world(scope) {
-		const key = scopeKey(scope);
+		const key = scopeKey(scope), state = await this.#loadedWorld(scope, key), visitor = JSON.stringify([key, scope.agentId]);
+		if (!this.#visitors.has(visitor)) await (this.#visits.get(visitor) ?? this.#visit(scope, key, state, visitor));
+		return state;
+	}
+	/**
+	 * A bot's first use of a world. Its own file may exist though the world's list does not name it: the list was damaged,
+	 * or the disk refused the file when the list was rebuilt. Unread, its next save would write over it.
+	 */
+	#visit(scope, key, state, visitor) {
+		const { agentId } = scope, pending = Promise.resolve().then(async () => {
+			if (typeof agentId === 'string' && !Object.hasOwn(state.agents, agentId) && !state.entries.some((entry) => entry.agentId === agentId)) {
+				const part = await this.#disk.readPart(key, agentId, (saved) => taskPartitions.checkPart(scope, agentId, saved));
+				if (part !== null && (part.agent !== null || part.entries.length > 0)) {
+					adopt(state, part.entries, part.agent === null ? [] : [[agentId, part.agent]]);
+					this.#save(scope, state);
+				}
+			}
+			this.#visitors.add(visitor);
+		}).finally(() => { this.#visits.delete(visitor); });
+		this.#visits.set(visitor, pending);
+		return pending;
+	}
+	async #loadedWorld(scope, key) {
 		if (this.#worlds.has(key)) return this.#worlds.get(key);
 		if (!this.#loads.has(key)) {
 			const pending = this.#disk.recover(key, (saved) => { validateSavedState(saved, scope); return saved; }).then(async ({ value }) => {
@@ -134,8 +165,7 @@ export class TaskMemoryStore {
 		delete state.incomplete;
 		const found = await this.#withoutManifest(scope), known = new Set([...Object.keys(state.agents), ...state.entries.map(({ agentId }) => agentId)]);
 		const strays = found.entries.filter(({ agentId }) => !known.has(agentId)), agents = Object.entries(found.agents).filter(([agentId]) => !known.has(agentId));
-		state.entries.push(...strays);
-		for (const [agentId, agent] of agents) state.agents[agentId] = agent;
+		adopt(state, strays, agents);
 		return strays.length + agents.length > 0;
 	}
 	/**
@@ -144,12 +174,15 @@ export class TaskMemoryStore {
 	 */
 	async #withoutManifest(scope) {
 		const manifest = { worldId: scope.worldId, dimension: scope.dimension, revision: 0, assets: [] }, parts = new Map();
-		for (const { name, value } of await this.#disk.readAll()) {
+		// A file the disk refuses may be another world's, so it stops nobody: its own bot asks for it on its first visit.
+		const records = await this.#disk.readAll({ refused: (name, error) => this.#onDamaged?.({ store: 'task-world', file: name, reason: `not read: ${error.code}` }) });
+		for (const record of records) {
+			const { value } = record;
 			// An unreadable file may be an owner of this world, whose next save would write over it.
-			if (value === null) { await this.#disk.setNameAside(name, new Error('UNREADABLE_TASK_MEMORY')); continue; }
+			if (value === null) { await this.#disk.setRecordAside(record, new Error('UNREADABLE_TASK_MEMORY')); continue; }
 			if (typeof value.agentId !== 'string' || value.worldId !== scope.worldId || value.dimension !== scope.dimension) continue;
 			try { taskPartitions.checkPart(manifest, value.agentId, value); }
-			catch (error) { await this.#disk.setNameAside(name, error); continue; }
+			catch (error) { await this.#disk.setRecordAside(record, error); continue; }
 			parts.set(value.agentId, value);
 		}
 		return taskPartitions.join(manifest, parts);
