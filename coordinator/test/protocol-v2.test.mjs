@@ -2772,6 +2772,62 @@ test('validates strict targeted conversation events with Unicode code-point limi
 	assert.throws(() => validateProtocolV2Envelope(serverEnvelope('conversation_event', 'agent-a', 'server-2', { ...payload, recipientId: 'agent-b' }), { direction: 'server_to_coordinator' }), /recipientId/);
 });
 
+// The list in AgentConversationRouterVerification.java, character for character: both sides refuse the same blank text.
+const BLANK_CODE_POINTS = [0x09, 0x0a, 0x0b, 0x0c, 0x0d, 0x1c, 0x1d, 0x1e, 0x1f, 0x20, 0xa0, 0x1680,
+	0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005, 0x2006, 0x2007, 0x2008, 0x2009, 0x200a,
+	0x2028, 0x2029, 0x202f, 0x205f, 0x3000, 0xfeff];
+
+function conversationPayload(changes = {}) {
+	return { sequence: 1, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
+		text: 'Meet at spawn.', goalRevision: 4, observedAtEpochMs: 1_787_184_000_000, ...changes };
+}
+
+test('a conversation text is blank by the same characters as in Minecraft', () => {
+	const refused = [];
+	for (let codePoint = 0; codePoint <= 0xffff; codePoint++) {
+		try {
+			validateProtocolV2Payload('conversation_event', conversationPayload({ text: String.fromCodePoint(codePoint) }));
+		} catch { refused.push(codePoint); }
+	}
+	assert.deepEqual(refused, BLANK_CODE_POINTS);
+	assert.throws(() => validateProtocolV2Payload('conversation_event', conversationPayload({ text: String.fromCodePoint(...BLANK_CODE_POINTS) })), /blank/);
+});
+
+test('a refused message costs only itself', async (t) => {
+	const refused = [
+		['blank', { text: '\ufeff' }],
+		['too long', { text: 'x'.repeat(513) }],
+		['no text', { text: undefined }],
+		['text of the wrong shape', { text: { say: 'hello' } }],
+		['unknown field', { extra: true }],
+		['blank sender name', { sourceName: '\u00a0' }],
+		['unknown kind', { kind: 'shout' }],
+		['another agent as recipient', { recipientId: 'agent-b' }],
+		['no goal revision', { goalRevision: undefined }],
+		['goal revision of the wrong shape', { goalRevision: 'now' }],
+		['an earlier goal', { goalRevision: 3 }],
+	];
+	for (const [name, changes] of refused) {
+		const fixture = await readyBridgeFixture(t);
+		const delivered = [];
+		fixture.bridge.on('conversation_event', (envelope) => delivered.push(envelope.payload.text));
+		// More in a row than the bad snapshots that close the link.
+		for (let index = 0; index < 20; index++) {
+			fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `refused-${index}`, conversationPayload(changes)))}\n`);
+		}
+		fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('conversation_event', 'agent-a', 'good-message', conversationPayload({ sequence: 2 })))}\n`);
+		fixture.socket.emit('data', `${JSON.stringify(serverEnvelope('observation', 'agent-a', 'good-look', readyServerObservation(4)))}\n`);
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(fixture.socket.destroyed, false, name);
+		assert.equal(fixture.reconnects(), 0, name);
+		assert.deepEqual(fixture.protocolErrors, [], name);
+		assert.deepEqual(delivered, ['Meet at spawn.'], `${name}: the next message still arrives, the refused one never does`);
+		assert.deepEqual(fixture.observations.map((envelope) => envelope.messageId), ['good-look'], name);
+		assert.deepEqual(fixture.rejections.map((rejection) => [rejection.type, rejection.count]),
+			[1, 2, 4, 8, 16].map((count) => ['conversation_event', count]), `${name}: reported without a line for each`);
+	}
+});
+
 test('delivers a conversation event once through an authenticated bridge', async () => {
 	const socket = new FakeSocket();
 	const bridge = new MultiplexedServerBridge(
@@ -3821,8 +3877,16 @@ test('an unchanged inventory marker expands from the last full inventory, and no
 	const marker = { ...full, inventory: { unchanged: 'h1' } };
 	const expanded = expandInventoryMarker(baselines, 'agent-a', marker);
 	assert.deepEqual(expanded.inventory, full.inventory);
-	assert.notEqual(expanded.inventory, baselines.get('agent-a').inventory, 'each expansion is a private copy');
-	assert.equal(validateProtocolV2Payload('observation', expanded).inventory.items.length, full.inventory.items.length);
+	const checked = validateProtocolV2Payload('observation', expanded).inventory;
+	assert.deepEqual(checked, validateProtocolV2Payload('observation', full).inventory);
+	assert.ok(Object.isFrozen(checked) && Object.isFrozen(checked.items), 'a shared inventory cannot be written to');
+	const again = validateProtocolV2Payload('observation', expandInventoryMarker(baselines, 'agent-a', marker)).inventory;
+	assert.equal(again, checked, 'an unchanged inventory is checked once and shared');
+	const changed = { ...full.inventory, items: [] };
+	const next = expandInventoryMarker(baselines, 'agent-a', { ...full, inventory: changed, inventoryHash: 'h2' });
+	assert.deepEqual(validateProtocolV2Payload('observation', next).inventory.items, [], 'a new inventory replaces it');
+	assert.equal(expandInventoryMarker(baselines, 'agent-a', marker), null, 'the old hash is no longer kept');
+	expandInventoryMarker(baselines, 'agent-a', { ...full, inventoryHash: 'h1' });
 	assert.equal(expandInventoryMarker(baselines, 'agent-a', { ...full, inventory: { unchanged: 'other' } }), null, 'an unknown hash is a miss');
 	assert.equal(expandInventoryMarker(baselines, 'agent-b', marker), null, 'baselines are per agent');
 	const badHash = { ...full, inventoryHash: 7 };

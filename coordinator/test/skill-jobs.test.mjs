@@ -28,7 +28,7 @@ const OBTAIN = Object.freeze({ kind: 'obtain', arguments: { item: 'oak_log', cou
 
 /** A SkillJobs with recording dependencies; the operation's result is released by hand. */
 function harness({ now = () => 0, health = 20, stopWaitMs } = {}) {
-	const events = [], traces = [], cancels = [], interrupts = [], leases = [], disarmed = [], ended = [], stopping = [];
+	const events = [], traces = [], cancels = [], interrupts = [], leases = [], disarmed = [];
 	const steps = new Map();
 	let action;
 	let runs = 0;
@@ -38,9 +38,8 @@ function harness({ now = () => 0, health = 20, stopWaitMs } = {}) {
 		epoch: () => 1,
 		latest: () => ({ goalRevision: 1, observation: { player: { health } }, eventSequence: 7 }),
 		steps,
-		orders: { end: (agentId, id, ended_) => ended.push({ id, ...ended_ }), stopping: (agentId, id, by) => stopping.push({ id, by }) },
 		action: () => action,
-		cancel: async (record, actionId, by) => { cancels.push({ actionId, by }); action = undefined; return { state: 'CANCELLED' }; },
+		cancel: async (record, actionId) => { cancels.push({ actionId }); action = undefined; return { state: 'CANCELLED' }; },
 		interrupt: (agentId, options) => { interrupts.push(options ?? null); run.interruptedBy = options?.forkStop ? 'fork' : 'danger'; run.forkStop = options?.forkStop ?? null; return true; },
 		disarm: (agentId) => disarmed.push(agentId),
 		workStarted: (record, kind, options) => {
@@ -53,7 +52,7 @@ function harness({ now = () => 0, health = 20, stopWaitMs } = {}) {
 		stopWaitMs,
 	};
 	const jobs = new SkillJobs(deps);
-	return { jobs, deps, run, events, traces, cancels, interrupts, leases, disarmed, ended, stopping, steps, runs: () => runs, setAction: (value) => { action = value; } };
+	return { jobs, deps, run, events, traces, cancels, interrupts, leases, disarmed, steps, runs: () => runs, setAction: (value) => { action = value; } };
 }
 
 /** An operation that waits until released with a result. */
@@ -78,7 +77,7 @@ test('both switches off: obtain and find run as the blocking call they were', as
 test('switch on: the call returns RUNNING at once, and the job\'s end wakes the model with its own result', async () => {
 	await withSwitches({ jobs: true }, async () => {
 		const h = harness();
-		const entry = { goalRevision: 1, verb: 'obtain', orderId: 4 };
+		const entry = { goalRevision: 1, verb: 'obtain' };
 		h.steps.set('agent-a', entry);
 		const op = pending();
 		const receipt = await h.jobs.start({}, RECORD, OBTAIN, op.operation);
@@ -102,7 +101,6 @@ test('switch on: the call returns RUNNING at once, and the job\'s end wakes the 
 		assert.equal(event.observation.player.health, 20);
 		assert.equal(h.leases[0].released, 1);
 		assert.equal(h.steps.has('agent-a'), false, 'the step entry goes with the job');
-		assert.deepEqual(h.ended, [{ id: 4, result }], 'the order ends with the job');
 		assert.equal(h.jobs.running('agent-a'), null);
 	});
 });
@@ -181,7 +179,6 @@ test('while a job runs: reads and chat pass, other body orders are refused, canc
 		}
 		// cancelAction with the job's id: the job is stopped, its leg cancelled, and the call answers with the job's result.
 		h.setAction({ actionId: 'leg-1', goalRevision: 1 });
-		h.jobs.running('agent-a').entry = { orderId: 9 };
 		const gated = h.jobs.gate({ tool: { kind: 'cancel_action', actionId: receipt.jobId, goalRevision: 1 } }, RECORD);
 		assert.equal(typeof gated.then, 'function');
 		assert.equal(h.interrupts.at(-1).forkStop.reasonCode, 'JOB_STOPPED');
@@ -189,8 +186,7 @@ test('while a job runs: reads and chat pass, other body orders are refused, canc
 		const answered = await gated;
 		assert.equal(answered.result.state, 'CANCELLED');
 		assert.equal(answered.result.job.result.reasonCode, 'JOB_STOPPED');
-		assert.deepEqual(h.cancels, [{ actionId: 'leg-1', by: 'model' }]);
-		assert.deepEqual(h.stopping, [{ id: 9, by: 'model' }], 'the order ledger puts the stop down to the model');
+		assert.deepEqual(h.cancels, [{ actionId: 'leg-1' }]);
 		await new Promise((resolve) => setImmediate(resolve));
 		assert.equal(h.events.length, 0, 'the cancel reports the stop; no end wake follows');
 		assert.equal(h.jobs.running('agent-a'), null);
@@ -306,14 +302,14 @@ test('a death or a new goal ends the job with no wake and no lease left', async 
 	});
 });
 
-test('an old job unwinding after a dispose leaves the next job, its step and its order alone', async () => {
+test('an old job unwinding after a dispose leaves the next job, and its step alone', async () => {
 	await withSwitches({ jobs: true }, async () => {
 		const h = harness();
 		const first = pending();
-		h.steps.set('agent-a', { goalRevision: 1, orderId: 1 });
+		h.steps.set('agent-a', { goalRevision: 1 });
 		await h.jobs.start({}, RECORD, OBTAIN, first.operation);
 		h.jobs.dispose('agent-a');
-		const nextEntry = { goalRevision: 1, orderId: 2 };
+		const nextEntry = { goalRevision: 1 };
 		h.steps.set('agent-a', nextEntry);
 		const second = pending();
 		const receipt = await h.jobs.start({}, RECORD, OBTAIN, second.operation);
@@ -321,7 +317,6 @@ test('an old job unwinding after a dispose leaves the next job, its step and its
 		await new Promise((resolve) => setTimeout(resolve, 5));
 		assert.equal(h.jobs.running('agent-a').jobId, receipt.jobId);
 		assert.equal(h.steps.get('agent-a'), nextEntry);
-		assert.equal(h.ended.some(({ id }) => id === 2), false);
 		assert.equal(h.events.length, 0);
 	});
 });
