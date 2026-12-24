@@ -100,7 +100,7 @@ public final class CommandAnswersVerification {
 			answers(ready, "voice profile Rook voice.nobody.v1", "VOICE_PROFILE_UNKNOWN: Unknown voice profile. Use /mineagen voice profiles",
 					"There's no voice called that. Type /mineagen voice profiles to see them all.");
 			answers(busy, "status Rook", "Rook | Starting up.... Current task: Beat the game. Queued tasks: 1.",
-					"Rook is waking up. Its task: Beat the game. After that, 1 task is waiting.");
+					"Rook is thinking. Its task: Beat the game. After that, 1 task is waiting.");
 			answers(busy, "stop Rook", "Paused Rook.", "Rook is paused.");
 			answers(paused, "status Rook", "Rook | Paused. Current task: Beat the game. Queued tasks: 1.",
 					"Rook is paused. Its task: Beat the game. After that, 1 task is waiting.");
@@ -171,7 +171,11 @@ public final class CommandAnswersVerification {
 		says("Rook 2 has your task and is working out where to start.", CommandVoice.transition("start", working, true, 0));
 		says("That's on Rook 2's list now, with 2 tasks waiting.", CommandVoice.transition("queue", working, true, 2));
 		says("Rook 2 is reading your task first, then it'll go on its list.", CommandVoice.reading("queue", working));
-		says("Rook is dead. Its task: Beat the game! After that, 2 tasks are waiting.", CommandVoice.status(dead, "Beat the game!", 2));
+		says("Rook is dead. Its task: Beat the game! After that, 2 tasks are waiting.", CommandVoice.status(dead, "Beat the game!", 2, true));
+		says("Rook 2 thinks it's done. Type /mineagen goal complete Rook_2 if you agree. Its task: Build a house.",
+				CommandVoice.status(working, "Build a house.", 0, true));
+		says("Rook is waking up.", CommandVoice.status(new CommandVoice.Who("Rook", "Rook", AgentLifecycleState.STARTING), "", 0, false));
+		says("Rook is already paused.", CommandVoice.transition("stop", new CommandVoice.Who("Rook", "Rook", AgentLifecycleState.PAUSED), false, 0));
 	}
 
 	private static void says(String expected, String actual) { check(expected.equals(actual), "expected: " + expected + "\n   heard: " + actual); }

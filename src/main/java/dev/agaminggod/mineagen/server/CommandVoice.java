@@ -104,7 +104,7 @@ final class CommandVoice {
 			case "queue" -> "That's on " + name + "'s list now, with " + tasks(waiting) + " waiting.";
 			case "replace" -> name + " is dropping its old task for this one.";
 			case "steer" -> name + " got that and is changing its plan.";
-			case "stop" -> changed ? name + " is paused." : name + " has stopped. It had no task to pause.";
+			case "stop" -> changed ? name + " is paused." : who.state() == AgentLifecycleState.PAUSED ? name + " is already paused." : name + " has stopped. It had no task to pause.";
 			case "resume" -> name + " is picking its task back up.";
 			default -> name + "'s task has changed.";
 		};
@@ -134,10 +134,11 @@ final class CommandVoice {
 				: "Agents can't hear you talk. Type /mineagen voice-consent on to let them.";
 	}
 
-	static String status(Who who, String task, int waiting) {
-		String doing = switch (who.state()) {
+	static String status(Who who, String task, int waiting, boolean askingYou) {
+		// Between two jobs a bot goes back to STARTING, and with a task in hand that is thinking and not waking up.
+		String doing = askingYou && who.state().isActive() ? " thinks it's done. Type /mineagen goal complete " + who.typed() + " if you agree." : switch (who.state()) {
 			case IDLE -> " has nothing to do yet.";
-			case STARTING -> " is waking up.";
+			case STARTING -> task.isEmpty() ? " is waking up." : " is thinking.";
 			case PLANNING -> " is thinking.";
 			case ACTING -> " is working.";
 			case PAUSED -> " is paused.";
