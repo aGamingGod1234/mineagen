@@ -24,6 +24,7 @@ public final class ShelterHereVerification {
 		// The asked cell itself is where it could not go, however good it looks.
 		Set<BlockPos> floors = Set.of(lip.below());
 		check(ShelterHere.cell(lip, 488.5D, 100.0D, 388.5D, floors::contains, at -> true) == null, "never the asked cell again"); assertions++;
+		check(ShelterHere.noWay("NO_STANDABLE_PATH") && !ShelterHere.noWay("NAVIGATION_DAMAGED") && !ShelterHere.noWay("SHELTER_TIMEOUT"), "a hit on the way is not a missing way"); assertions++;
 		return assertions;
 	}
 }

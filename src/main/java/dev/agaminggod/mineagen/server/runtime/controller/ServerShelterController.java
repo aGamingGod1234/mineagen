@@ -193,10 +193,9 @@ public final class ServerShelterController implements ServerController {
 			if (laid.state() == State.RUNNING) return TickResult.running(progress());
 			here.laying.cancel(player); here.laying = null;
 			if (laid.state() == State.SUCCEEDED) { supports++; cellTicks = 0; }
-			else {
-				refusal = laid.reasonCode() + ": " + laid.message();
-				cellTicks = 80;
-			}
+			else here.unlaid = "; " + laid.message();
+			// It may have laid the block from another cell: back to the middle first.
+			building = false;
 			return TickResult.running(progress());
 		}
 		if (clearingAt != null) return clearTick(player, now);
@@ -223,7 +222,7 @@ public final class ServerShelterController implements ServerController {
 				if (result.state() == State.RUNNING) return result;
 				approach.cancel(player);
 				approach = null;
-				if (result.state() != State.SUCCEEDED && !moved(player)) return finish(player, result.reasonCode(), result.message(), false);
+				if (result.state() != State.SUCCEEDED && !(ShelterHere.noWay(result.reasonCode()) && moved(player))) return finish(player, result.reasonCode(), result.message(), false);
 				return TickResult.running(progress());
 			}
 			building = true;
@@ -307,7 +306,7 @@ public final class ServerShelterController implements ServerController {
 			return TickResult.running(progress());
 		}
 		if (++cellTicks > 80) return finish(player, crouched ? "SNEAK_SHELTER_BLOCKED" : "SHELTER_BLOCKED",
-				"Could not repair " + describe(player, at, known) + (crouched ? " while holding sneak:true; construction handed back crouched: " : ": ") + refusal, false);
+				"Could not repair " + describe(player, at, known) + (crouched ? " while holding sneak:true; construction handed back crouched: " : ": ") + refusal + (here == null ? "" : here.unlaid), false);
 		Vec3 aim = Vec3.atCenterOf(at.relative(cell.face().getOpposite())).add(cell.face().getStepX() * 0.499D, cell.face().getStepY() * 0.499D, cell.face().getStepZ() * 0.499D);
 		try { aim = environment.aim(player, at, cell.face()); }
 		catch (AgentDomainException blocked) { refusal = blocked.code() + ": " + blocked.getMessage(); }
@@ -392,11 +391,16 @@ public final class ServerShelterController implements ServerController {
 
 	private double progress() { return (double) index / cells.size(); }
 	private String facts() { return "Shelter interior=" + center.toShortString() + "; opening=" + opening.getSerializedName()
-			+ "; placed=" + placed + "; cleared=" + cleared + (here != null && here.asked != null ? "; nobody can stand at " + here.asked.toShortString() + ", so it goes round where the body is" : "") + (supports > 0 ? "; supports=" + supports : "") + "; completed=" + index + "/" + cells.size(); }
+			+ "; placed=" + placed + "; cleared=" + cleared + (here != null && here.asked != null ? "; no way to stand at " + here.asked.toShortString() + ", so it goes round where the body is" : "") + (supports > 0 ? "; supports=" + supports : "") + "; completed=" + index + "/" + cells.size(); }
 	private TickResult finish(ServerPlayer player, String code, String message, boolean timeout) {
 		cancel(player);
 		return timeout ? TickResult.timedOut(code, facts() + "; " + message, progress()) : TickResult.failed(code, facts() + "; " + message, progress());
 	}
+	@Override
+	public void resumed(ServerPlayer player) {
+		if (here != null && here.laying != null) here.laying.resumed(player);
+	}
+
 	@Override
 	public void cancel(ServerPlayer player) {
 		if (approach != null) approach.cancel(player);

@@ -18,12 +18,17 @@ final class ShelterHere {
 	static final int LAY_AFTER = 20;
 	static final long LAY_MS = 20_000L;
 
+	/** How a walk ends that finds no way, as against one stopped by a hit, the time or lava. */
+	private static final Set<String> NO_WAY = Set.of("NO_STANDABLE_PATH", "NO_SEEN_ROUTE", "REACHED_FRONTIER", "NO_PATH", "PATH_LIMIT_REACHED", "PATH_BLOCKED");
+
 	/** The cell the AI asked for, once the walls go up somewhere else. */
 	BlockPos asked;
 	/** Wall cells whose floor was tried, each once. */
 	final Set<BlockPos> tried = new HashSet<>();
 	/** The floor being laid. */
 	ServerController laying;
+	/** Why a floor could not be laid, for the answer. */
+	String unlaid = "";
 
 	private ShelterHere() {
 	}
@@ -31,6 +36,10 @@ final class ShelterHere {
 	/** Null with build.shelterHere off. */
 	static ShelterHere of() {
 		return Switches.get("build.shelterHere") ? new ShelterHere() : null;
+	}
+
+	static boolean noWay(String reasonCode) {
+		return NO_WAY.contains(reasonCode);
 	}
 
 	/** Where to stand instead of {@code asked}: the nearest cell to the body with a whole floor and room for it, or null. */

@@ -81,6 +81,12 @@ final class LedgeLay implements ServerController {
 	}
 
 	@Override
+	public void resumed(ServerPlayer player) {
+		aimed = 0;
+		step.resumed(player);
+	}
+
+	@Override
 	public void cancel(ServerPlayer player) {
 		step.cancel(player);
 		keys.let();
