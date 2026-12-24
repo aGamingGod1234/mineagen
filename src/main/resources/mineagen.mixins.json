@@ -6,6 +6,7 @@
     "AbstractArrowInvoker",
     "ArrowImpactReceiptMixin",
     "AbstractFurnaceBlockEntityAccessor",
+    "ArgumentTypeInfosAccessor",
     "CachedUserNameToIdResolverAccessor",
     "CachedProfileInfoAccessor",
     "CarpetBoatInputMixin",

@@ -26,7 +26,6 @@ import dev.agaminggod.mineagen.server.goal.GoalSpecRequestSink;
 import dev.agaminggod.mineagen.server.goal.GoalSubmission;
 import dev.agaminggod.mineagen.server.goal.GoalSubmissionFlow;
 import dev.agaminggod.mineagen.server.goal.DraftIntent;
-import dev.agaminggod.mineagen.agent.AgentEntity;
 import dev.agaminggod.mineagen.server.conversation.ConversationEvent;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoption;
 import dev.agaminggod.mineagen.server.conversation.PendingConversationWake;
@@ -1423,25 +1422,7 @@ public final class AgentManager {
 	private boolean recoverOfflinePlayer(AgentRecord record, long now) {
 		Optional<RecoverySpawn> recovery;
 		try {
-			Optional<AgentEntity> legacy = findAgentEntity(record.agentId());
-			if (legacy.isPresent() && legacy.get().level() instanceof ServerLevel legacyLevel) {
-				AgentEntity legacyEntity = legacy.get();
-				Vec3 legacyPosition = legacyEntity.position();
-				AgentRecoverySpawnPolicy.ChunkPosition chunk =
-						AgentRecoverySpawnPolicy.chunkContaining(legacyPosition.x, legacyPosition.z);
-				AgentEntityLocation legacyLocation = AgentEntityLocation.exact(
-						legacyLevel.dimension().identifier().toString(),
-						chunk.x(),
-						chunk.z(),
-						legacyPosition.x,
-						legacyPosition.y,
-						legacyPosition.z,
-						legacyEntity.getYRot(),
-						legacyEntity.getXRot()
-				);
-				legacy.get().discard();
-				recovery = findRecoverySpawn(legacyLevel, legacyLocation);
-			} else if (record.entityLocation().isPresent()) {
+			if (record.entityLocation().isPresent()) {
 				AgentEntityLocation location = record.entityLocation().orElseThrow();
 				recovery = findLevel(location.dimension())
 						.flatMap(level -> findRecoverySpawn(level, location));
@@ -1493,12 +1474,6 @@ public final class AgentManager {
 		// Its own place had no safe spot, so the world's spawn was asked for: no second long search before that is there.
 		if (recoveryGround().getOrDefault(record.agentId(), Set.of()).contains(spawnGround())
 				&& !spawnGroundReady(record.agentId())) return false;
-		Optional<AgentEntity> legacy = findAgentEntity(record.agentId());
-		if (legacy.isPresent() && legacy.get().level() instanceof ServerLevel level) {
-			AgentRecoverySpawnPolicy.ChunkPosition chunk =
-					AgentRecoverySpawnPolicy.chunkContaining(legacy.get().getX(), legacy.get().getZ());
-			return groundReady(record.agentId(), level, chunk.x(), chunk.z());
-		}
 		Optional<AgentEntityLocation> location = record.entityLocation();
 		Optional<ServerLevel> level = location.flatMap(at -> findLevel(at.dimension()));
 		if (level.isEmpty()) return spawnGroundReady(record.agentId());
@@ -1959,55 +1934,9 @@ public final class AgentManager {
 		return server;
 	}
 
-	public Optional<AgentEntity> findAgentEntity(AgentId agentId) {
-		AgentRecord record = savedData.registry().require(agentId);
-		return findEntity(record)
-				.filter(AgentEntity.class::isInstance)
-				.map(AgentEntity.class::cast)
-				.or(() -> findLoadedAgentEntity(agentId));
-	}
-
 	public Optional<ServerPlayer> findAgentPlayer(AgentId agentId) {
 		AgentRecord record = savedData.registry().require(agentId);
 		return OfflineAgentPlayers.find(server, agentId, record.profile());
-	}
-
-	private Optional<AgentEntity> findLoadedAgentEntity(AgentId agentId) {
-		for (ServerLevel level : server.getAllLevels()) {
-			for (Entity entity : level.getAllEntities()) {
-				if (entity instanceof AgentEntity agentEntity
-						&& agentEntity.getAgentId().filter(agentId::equals).isPresent()) {
-					return Optional.of(agentEntity);
-				}
-			}
-		}
-		return Optional.empty();
-	}
-
-	private Optional<Entity> findEntity(AgentRecord record) {
-		Optional<AgentEntityRecoveryTarget> recoveryTarget = AgentEntityRecoveryTarget.from(record);
-		if (recoveryTarget.isPresent()) {
-			AgentEntityRecoveryTarget target = recoveryTarget.orElseThrow();
-			Optional<ServerLevel> level = findLevel(target.location().dimension());
-			if (level.isPresent()) {
-				Entity entity = level.orElseThrow().getEntity(target.entityUuid());
-				if (entity != null) {
-					return Optional.of(entity);
-				}
-			}
-		}
-		return record.entityUuid().flatMap(this::findEntity);
-	}
-
-	private Optional<Entity> findEntity(UUID entityUuid) {
-		for (ServerLevel level : server.getAllLevels()) {
-			for (Entity entity : level.getAllEntities()) {
-				if (entity.getUUID().equals(entityUuid)) {
-					return Optional.of(entity);
-				}
-			}
-		}
-		return Optional.empty();
 	}
 
 	private void restoreChunkTicket(AgentRecord record) {
