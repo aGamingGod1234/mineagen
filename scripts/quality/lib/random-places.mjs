@@ -502,15 +502,18 @@ export function switchesNotTaken(asked, servers, main) {
 	}).map(([name]) => name);
 }
 
-/** What compare-places.mjs prints for one side: the verdict first, in words. `look` is a first look, which gives none. */
-export function sideLines(name, { costs, minutes, extra, lostLimit, firstOrders, missed, verdict, newCauses, byType, ...result }, { look = false } = {}) {
-	const share = ({ asked = 0, done = 0 } = {}) => asked ? `${Math.round(100 * done / asked)}% of ${asked}` : 'none', word = look && verdict !== 'INVALID' ? 'FIRST LOOK, no verdict' : verdict;
+/** What the quick way keeps of a judgement: the numbers, and INVALID, but no other verdict nor what it missed for one. */
+export const sieved = ({ verdict, missed, ...numbers }) => verdict === 'INVALID' ? { ...numbers, verdict } : numbers;
+
+/** What compare-places.mjs prints for one side: the verdict first, in words. `look` is a first look and `quick` the quick way, which give none. */
+export function sideLines(name, { costs, minutes, extra, lostLimit, firstOrders, missed = [], verdict, newCauses, byType, ...result }, { look = false, quick = false } = {}) {
+	const share = ({ asked = 0, done = 0 } = {}) => asked ? `${Math.round(100 * done / asked)}% of ${asked}` : 'none', word = verdict === 'INVALID' ? verdict : quick ? 'QUICK WAY, a sieve and no verdict' : look ? 'FIRST LOOK, no verdict' : verdict;
 	const stops = Object.keys({ ...costs.main.stops, ...costs.side.stops }).map(code => [code, costs.main.stops[code] ?? 0, costs.side.stops[code] ?? 0]).sort((x, y) => Math.abs(y[2] - y[1]) - Math.abs(x[2] - x[1]) || y[1] - x[1]);
 	const drowned = ({ causes }) => causes.filter(death => death.cause.includes('drown')).length;
 	const noTool = ({ stops }) => TOOL_STOPS.reduce((sum, code) => sum + (stops[code] ?? 0), 0), min = value => Math.round(value * 10) / 10;
 	const deaths = costs.side.causes.map(({ place, cause }) => `${place} ${cause.join('+')}`);
 	const strict = (cost, rate) => `${Math.round(10 * (rate - 100 * cost.cameOut / result.orders)) / 10}%`;
-	return [`${name}: ${word}${result.invalid ? ` (${result.invalid})` : !look && missed.length ? ` (${missed.join('; ')})` : ''}`,
+	return [`${name}: ${word}${result.invalid ? ` (${result.invalid})` : !look && !quick && missed.length ? ` (${missed.join('; ')})` : ''}`,
 		`  orders finished: main ${result.finishedA}%, ${name} ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places; finished more in ${result.placesBWon}, fewer in ${result.placesAWon}`,
 		`  first orders alone: ${firstOrders.main} to ${firstOrders.side} of ${firstOrders.places} finished (p ${firstOrders.p}); orders lost to a missing or worn-out tool: ${noTool(costs.main)} to ${noTool(costs.side)}; later orders stopped by anything else: ${costs.main.later.other} to ${costs.side.later.other}`,
 		minutes ? `  game-minutes: the ${minutes.both.orders} same orders both finish ${min(minutes.both.main)} to ${min(minutes.both.side)}; lost in unfinished orders ${min(minutes.lost.main)} to ${min(minutes.lost.side)}, for ${extra} more orders finished (limit ${min(lostLimit)} more); in the other finished orders ${min(minutes.only.main)} and ${min(minutes.only.side)} (no limit)` : '  game-minutes: unknown for an order',

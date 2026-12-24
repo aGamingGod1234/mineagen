@@ -1,5 +1,5 @@
 // What places-queue.mjs decides, apart from machines and files: which plays a request still needs, whose turn it is, and what its result says.
-import { asCounted, judgeSide, lostServers, signFlip } from './random-places.mjs';
+import { asCounted, judgeSide, lostServers, sieved, signFlip } from './random-places.mjs';
 
 /** What is wrong with a request, or null. The commit, jar and places are looked at by the caller. */
 export function requestProblem(request) {
@@ -80,7 +80,7 @@ export function answer(places, plays, base, side) {
 	const [a, b] = [read(base), read(side)], keys = places.flatMap(id => Array.from({ length: plays }, (_, i) => `${id}#${i + 1}`)), judged = judgeSide(keys, a, b);
 	const usable = key => [a, b].every(rows => Number.isInteger(rows.get(key)?.finished) && !rows.get(key).error && !rows.get(key).integrity?.length);
 	const differences = places.map(id => keys.filter(key => key.startsWith(`${id}#`) && usable(key)).reduce((sum, key) => sum + b.get(key).finished - a.get(key).finished, 0));
-	return { ...judged, p: Number(signFlip(differences).toPrecision(3)), placesWon: differences.filter(d => d > 0).length, placesLost: differences.filter(d => d < 0).length };
+	return { ...sieved(judged), p: Number(signFlip(differences).toPrecision(3)), placesWon: differences.filter(d => d > 0).length, placesLost: differences.filter(d => d < 0).length };
 }
 
 /**

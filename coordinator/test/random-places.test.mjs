@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, asCounted, askedAgain, bagCommands, cameOut, causesOf, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, nextPlay, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playPlan, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, signFlip, stopsOf, switchesNotTaken, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withWholeTimes, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, asCounted, askedAgain, bagCommands, cameOut, causesOf, comparePlaces, drawPlaces, groundOf, judgeSide, lostServers, mcnemar, minutesOf, nextOrder, nextPlay, orderAfterOrder, orderRuleProblem, ordersByType, pickaxeOf, placedOrder, playPlan, playable, quarterOf, rankSeen, recordedRuns, sameTarget, seatPlan, sideLines, sideOrder, sieved, signFlip, stopsOf, switchesNotTaken, tunnelBox, tunnelCells, tunnelCommands, turned, turnedBack, turnedHeading, turnedYaw, withHiddenDeath, withWholeTimes, withoutTurnedBack } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -158,6 +158,8 @@ test('a side is kept when it clearly finishes more at no cost in deaths or time,
 	assert.match(sideLines('wade', better)[7], /drownings 0 to 0; places where the breath ran out 40 to 0/);
 	assert.match(sideLines('wade', better)[2], /first orders alone: 40 to 40 of 40 finished \(p 1\); .*tool: 0 to 0/);
 	assert.match(sideLines('wade', better, { look: true })[0], /FIRST LOOK, no verdict/);
+	assert.match(sideLines('wade', sieved(better), { quick: true })[0], /^wade: QUICK WAY, a sieve and no verdict$/);
+	assert.deepEqual([sieved(better).verdict, sieved(better).missed, sieved(better).finishedB], [undefined, undefined, better.finishedB]);
 	assert.deepEqual(judge(side(1), side(1)).missed, ['not shown to finish more']);
 	assert.deepEqual(judge(side(2), side(1)).missed, ['not shown to finish more', 'more time lost in unfinished orders']);
 	assert.deepEqual(judge(side(1), side(2, { deaths: 1 })).missed, ['more deaths']);
@@ -177,6 +179,7 @@ test('a side is kept when it clearly finishes more at no cost in deaths or time,
 	assert.deepEqual([hole.costs.main.blocksPlaced, hole.costs.side.blocksPlaced], [195, 195]);
 	assert.match(sideLines('wade', hole).join('\n'), /blocks placed 195 to 195 \(counted at 39 of 40 places\)/);
 	assert.match(sideLines('wade', judge(side(1), new Map()), { look: true })[0], /INVALID/);
+	assert.match(sideLines('wade', sieved(judge(side(1), new Map())), { quick: true })[0], /INVALID/);
 });
 
 test('a switch counts as taken only when every server of the side reports the value asked for and main does not', () => {

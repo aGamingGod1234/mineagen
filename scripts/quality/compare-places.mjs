@@ -29,7 +29,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { packCode, scriptsOf, TOOL } from './lib/places-side.mjs';
-import { asCounted, judgeSide, lostServers, orderRuleProblem, ordersByType, playPlan, seatPlan, sideLines, switchesNotTaken } from './lib/random-places.mjs';
+import { asCounted, judgeSide, lostServers, orderRuleProblem, ordersByType, playPlan, seatPlan, sideLines, sieved, switchesNotTaken } from './lib/random-places.mjs';
 import { mergeSwitchRecords } from './lib/switch-record.mjs';
 import { SWITCHES as HERE } from '../../coordinator/src/switches.mjs';
 
@@ -172,12 +172,12 @@ for (const name of names) {
 	// Nor is one whose rule changed no order.
 	const given = [...rows[name].values()].flatMap(row => row.orders ?? []), changed = given.filter(order => JSON.stringify(order.given ?? order.order) !== JSON.stringify(order.order)).length;
 	if (sides[name].orders?.length && !changed) Object.assign(judged, { invalid: 'its order rule changed no order', verdict: 'INVALID' });
-	report[name] = { ...judged, lostFirst: [lostFirst.main.length, lostFirst[name].length], switches: differs, ordersChanged: changed, ...(look && builtOn[name] ? { unseen: judgeSide(unseen, rows.main, rows[name]) } : {}), byType: { main: ordersByType(rows.main), side: ordersByType(rows[name]) } };
+	report[name] = { ...(quick ? sieved(judged) : judged), lostFirst: [lostFirst.main.length, lostFirst[name].length], switches: differs, ordersChanged: changed, ...(look && builtOn[name] ? { unseen: (quick ? sieved : same => same)(judgeSide(unseen, rows.main, rows[name])) } : {}), byType: { main: ordersByType(rows.main), side: ordersByType(rows[name]) } };
 }
 if (!scoring) await writeFile(path.join(out, 'rows.json'), JSON.stringify(Object.fromEntries(Object.entries(rows).map(([name, map]) => [name, [...map.values()]]))));
 if (!scoring) await writeFile(path.join(out, 'compare.json'), JSON.stringify(report, null, 2));
 const asDrawn = existsSync(draw) ? (await json(draw)).worlds.flatMap(world => world.places).length : null, unsurveyed = asDrawn ? asDrawn - (await json(path.join(out, 'survey.json')).catch(() => [])).filter(row => !row.error).length : 0;
 console.log(`${places.length} places in ${worlds.length} worlds${asDrawn ? `; ${asDrawn} were drawn, ${unsurveyed} of them could not be looked at, the rest had no fitting start` : ''}`);
 for (const name of names) for (const other of ['main', ...names.slice(0, names.indexOf(name))]) if (sides[name].sha256 === sides[other].sha256 && sides[name].commit !== sides[other].commit) console.log(`CHECK THE JARS: ${name} and ${other} are different commits with the same jar`);
-console.log(names.flatMap(name => [...sideLines(name, report[name], { look }), ...(report[name].unseen ? [`  without the places it was built on: main ${report[name].unseen.finishedA}%, ${name} ${report[name].unseen.finishedB}% (p ${report[name].unseen.p}) over ${report[name].unseen.places}`] : []), `  servers lost at the first try and played again: ${report[name].lostFirst.join(' to ')} of ${worlds.length}`, `  switches unlike main's: ${report[name].switches.join(' ') || 'none'}`, ...(sides[name].orders?.length ? [`  orders its rule changed: ${report[name].ordersChanged}`] : [])]).join('\n'));
+console.log(names.flatMap(name => [...sideLines(name, report[name], { look, quick }), ...(report[name].unseen ? [`  without the places it was built on: main ${report[name].unseen.finishedA}%, ${name} ${report[name].unseen.finishedB}% (p ${report[name].unseen.p}) over ${report[name].unseen.places}`] : []), `  servers lost at the first try and played again: ${report[name].lostFirst.join(' to ')} of ${worlds.length}`, `  switches unlike main's: ${report[name].switches.join(' ') || 'none'}`, ...(sides[name].orders?.length ? [`  orders its rule changed: ${report[name].ordersChanged}`] : [])]).join('\n'));
 process.exit(names.some(name => report[name].invalid) ? 3 : 0);
