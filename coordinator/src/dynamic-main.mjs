@@ -75,7 +75,7 @@ import { carriedFoodToEat, naturalRegeneration } from './fork-rule.mjs';
 const COUNT_SKILL_HELD = new Set(['damage', 'threat', 'projectile', 'fire']);
 import { DEFAULT_REFLEXES, DIMENSION_REFLEXES, ReflexBook, instinctsEnabled } from './reflexes.mjs';
 import { describeSwitches, getSwitch, resolveSwitches } from './switches.mjs';
-import { MessageIntake } from './message-intake.mjs';
+import { MessageIntake, onlyLooks } from './message-intake.mjs';
 import { kitHabitEnabled } from './kit-habit.mjs';
 import { createServerThinkFreeze, thinkFreezeEnabled } from './think-freeze.mjs';
 // Namespace import: situationStrategyTopic is optional, so the changed line works with or without it.
@@ -2580,7 +2580,7 @@ export class DynamicCoordinator extends EventEmitter {
 		call.done = new Promise((resolve) => { call.resolve = resolve; });
 		const finishPredecessors = toolRequest.tool.kind === 'finish' ? [...work.toolSupervision.values()].map((pending) => pending.done) : [];
 		work.toolSupervision.set(toolRequest.callId, call);
-		work.request.nativeConversationDelivery?.inbox.acted(work.request.nativeConversationDelivery.token); // It acts on what it read, so nobody has to say that again.
+		if (!onlyLooks(toolRequest.tool)) work.request.nativeConversationDelivery?.inbox.acted(work.request.nativeConversationDelivery.token); // It acts on what it read, so nobody has to say that again.
 		let supervisionToken = null;
 		let result;
 		try {

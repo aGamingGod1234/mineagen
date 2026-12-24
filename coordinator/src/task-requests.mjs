@@ -131,6 +131,9 @@ export class TaskRequests {
 				message: `${result.message} You may tell the player briefly with say, then end this turn; your task turn starts when the goal does.` }
 			: { state: 'SUCCEEDED', reasonCode: result.reasonCode, goalRevision: result.goalRevision, requesterId,
 				message: 'Minecraft accepted this as your task. End this turn now: your task turn starts immediately with every tool.' };
+		// Minecraft has the task, so nobody has to say it again.
+		const delivery = work.request.nativeConversationDelivery;
+		delivery?.inbox.acted(delivery.token);
 		return work.taskAdopted;
 	}
 

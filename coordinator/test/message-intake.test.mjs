@@ -84,14 +84,15 @@ test('the game starts anew while messages wait: none is read, all are told', LON
 	assert.deepEqual(heard(), []);
 });
 
-test('the game closes while the bot answers a message: nobody is asked to say it again', LONG, async (t) => {
+for (const looks of [false, true]) test(`the game closes while the bot ${looks ? 'only looks around after a message: it is told as lost' : 'answers a message: nobody is asked to say it again'}`, LONG, async (t) => {
 	const ended = gate();
+	t.after(() => ended.resolve());
 	const { say, bridge, calls } = await bot(t, true, { start: async (_call, _calls, request) => {
-		void request.executeTool({ agentId: 'agent-a', goalRevision: 0, turnId: 'turn', callId: 'call', tool: { kind: 'action', actionType: 'chat', arguments: { message: 'Coming!', audience: 'direct', recipientId: '11111111-1111-4111-8111-111111111111' } } }).catch(() => {});
+		void request.executeTool({ agentId: 'agent-a', goalRevision: 0, turnId: 'turn', callId: 'call', tool: looks ? { kind: 'observe' } : { kind: 'action', actionType: 'chat', arguments: { message: 'Coming!', audience: 'direct', recipientId: '11111111-1111-4111-8111-111111111111' } } }).catch(() => {});
 		await ended.promise;
 	} });
 	await say(1);
-	await until(() => bridge.sent.some(({ type }) => type === 'action_command'), 'the answer');
+	await until(() => bridge.sent.some(({ type }) => type === (looks ? 'inspection_request' : 'action_command')), 'the action');
 	assert.equal(calls[0].accepted, false, 'the turn still runs');
 	const open = stopDisk(), late = say(2);
 	bridge.emit('disconnected', { connectionEpoch: 1 });
@@ -99,8 +100,30 @@ test('the game closes while the bot answers a message: nobody is asked to say it
 	await late;
 	bridge.emit('ready', { serverInstanceId: 'r18-server', connectionEpoch: 2, registry: [record()] });
 	await until(() => bridge.sent.some(({ type }) => type === 'agent_notice'), 'the notice');
-	assert.deepEqual(bridge.sent.filter(({ type }) => type === 'agent_notice').map(({ payload }) => payload.message), ['A message to me was lost. Please say it again.'], 'only the second');
-	ended.resolve();
+	assert.deepEqual(bridge.sent.filter(({ type }) => type === 'agent_notice').map(({ payload }) => payload.message), [looks ? '2 messages to me were lost. Please say them again.' : 'A message to me was lost. Please say it again.']);
+});
+
+for (const answer of ['accepted', null]) test(`the game closes after the bot asked for a task${answer ? ' and got it: nobody is asked to say it again' : ', without an answer: the task is told as lost'}`, LONG, async (t) => {
+	const ended = gate();
+	t.after(() => ended.resolve());
+	const { bridge, calls } = await bot(t, true, { start: async (_call, _calls, request) => {
+		void request.executeTool({ agentId: 'agent-a', goalRevision: 0, turnId: 'turn', callId: 'call', tool: { kind: 'take_task' } }).catch(() => {});
+		await ended.promise;
+	} });
+	const say = (n) => bridge.deliver('conversation_event', { ...event(n, false), operator: true, sourceId: '11111111-1111-4111-8111-111111111111' });
+	await say(1);
+	const asked = () => bridge.sent.find(({ type }) => type === 'task_request');
+	await until(asked, 'the task');
+	if (answer) bridge.emit('task_request_result', { agentId: 'agent-a', payload: { requestId: asked().payload.requestId, status: answer, reasonCode: 'TASK_STARTED', message: 'Started.', goalRevision: 1 } });
+	await pause(50);
+	assert.equal(calls[0].accepted, false, 'the turn still runs');
+	const open = stopDisk(), late = say(2);
+	bridge.emit('disconnected', { connectionEpoch: 1 });
+	open();
+	await late;
+	bridge.emit('ready', { serverInstanceId: 'r18-server', connectionEpoch: 2, registry: [record()] });
+	await until(() => bridge.sent.some(({ type }) => type === 'agent_notice'), 'the notice');
+	assert.deepEqual(bridge.sent.filter(({ type }) => type === 'agent_notice').map(({ payload }) => payload.message), [answer ? 'A message to me was lost. Please say it again.' : '2 messages to me were lost. Please say them again.']);
 });
 
 test('a crowd that never stops talking is heard while it talks, in a turn that is already running', LONG, async (t) => {

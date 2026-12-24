@@ -119,6 +119,33 @@ for (const again of [false, true]) test(`what the bot acts on when the game clos
 	await inbox.close();
 });
 
+test('a turn accepted just before the link or the mailbox closes is heard once', DISK_BOUND, async (t) => {
+	const { create } = await mailbox(t);
+	let inbox = create();
+	const say = (from, to) => Promise.all(upTo(to, from).map((n) => inbox.append('one', entry(n))));
+	await say(1, 4);
+	const first = await inbox.reserve(), second = await inbox.reserve();
+	assert.equal(second.token.positions.length, 0);
+	inbox.trim(first.token, 2);
+	inbox.acted(first.token);
+	const heard = inbox.commit(first.token);
+	inbox.fence();
+	assert.equal(await heard, true);
+	const { token } = await inbox.reserve();
+	assert.deepEqual(numbers(token.entries), [3, 4]);
+	inbox.acted(token);
+	const last = inbox.commit(token), closed = inbox.close();
+	assert.equal(await last, true);
+	await closed;
+	inbox = create();
+	await say(5, 5);
+	const old = (await inbox.reserve()).token, moved = inbox.open('two'), late = inbox.commit(old), next = inbox.append('two', entry(1));
+	await moved;
+	assert.deepEqual([await late, await next], [false, true], 'but it marks nothing in a session that began before it');
+	assert.deepEqual(numbers(await drain(inbox)), [1]);
+	await inbox.close();
+});
+
 test('a turn accepted after its program let go of the mailbox does not write over what the next program saved', DISK_BOUND, async (t) => {
 	const { directory } = await mailbox(t), unread = [], create = () => new PendingConversationInbox({ directory, agentId: 'fixture-agent', together: true, onUnread: (count) => unread.push(count) });
 	const old = create();
@@ -136,7 +163,7 @@ test('a turn accepted after its program let go of the mailbox does not write ove
 	await inbox.close();
 });
 
-test('a damaged index does not hide what a new session leaves behind, and an order said again is no loss', DISK_BOUND, async (t) => {
+for (const repaired of [false, true]) test(`a damaged index does not hide what a new session leaves behind${repaired ? ' after its repair' : ''}, and an order said again is no loss`, DISK_BOUND, async (t) => {
 	const { directory } = await mailbox(t), unread = [], create = () => new PendingConversationInbox({ directory, agentId: 'fixture-agent', together: true, onUnread: (count) => unread.push(count) });
 	const damage = async (text) => {
 		const [folder] = await readdir(directory);
@@ -154,6 +181,7 @@ test('a damaged index does not hide what a new session leaves behind, and an ord
 	await inbox.close();
 	await damage('"head"');
 	inbox = create();
+	if (repaired) await inbox.open('one');
 	await inbox.open('two');
 	assert.deepEqual(unread, [3], 'the three messages, not the order');
 	await inbox.close();

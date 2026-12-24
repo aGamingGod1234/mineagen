@@ -8,6 +8,10 @@ const ASK_AGAIN_MS = 250;
 const LOOKS = 12;
 const TOO_MANY = /BACKPRESSURE$/;
 
+const LOOKING = new Set(['observe', 'inspect', 'capabilities', 'action_status', 'lookAround', 'query_memory']);
+/** Whether this tool call shows nothing yet of what the bot makes of a message: it only looks or reads. */
+export const onlyLooks = (tool) => LOOKING.has(tool.kind) || (tool.kind === 'task_plan' && tool.operation === 'read') || (tool.kind === 'task_memory' && tool.operation === 'query');
+
 /** What the players read under the bot's name. Every lost message is in exactly one of these lines. */
 export function lostMessagesLine(count, codes) {
 	const one = count === 1, all = (test) => [...codes].every(test);

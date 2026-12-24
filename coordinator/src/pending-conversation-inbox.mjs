@@ -69,7 +69,7 @@ function storageFailure(error) {
  * together (switch messages.savedTogether): messages that wait for the disk are saved in one go, and so is the mark that a
  * turn has heard them; a message still counts as taken only once it and the index are saved.
  * onUnread(count) hears of messages to the bot that it will never read: those a new session leaves behind in the old one, and
- * those whose text is damaged. A message counts as read once the turn that carried it was accepted, or acts (`acted`). An order
+ * those whose text is damaged. A message counts as read once the turn that carried it was accepted, or acts (`acted`), not only looks around. An order
  * is never left behind: the game keeps it until it is taken, and then the goal it became.
  * A null directory uses isolated temporary disk pages, deleted on close and written without sync.
  */
@@ -157,11 +157,11 @@ export class PendingConversationInbox {
 			// Pages from builds before the scope was saved with them could belong to this session: better twice than lost.
 			if (page.lost || (page.scope !== undefined && page.scope !== scope)) { if (unread(page)) left.add(page.entry.sequence); continue; }
 			if (last === null || page.entry.sequence > last.sequence) last = { sequence: page.entry.sequence, digest: hash(JSON.stringify(page.entry)) };
-			if (!page.delivered) pages.set(page.entry.sequence, page.entry);
+			if (!page.delivered) pages.set(page.entry.sequence, page);
 		}
-		const entries = [...pages.values()].sort((a, b) => a.sequence - b.sequence), generation = randomUUID();
-		for (const [at, entry] of entries.entries()) {
-			await this.#records.write(`${generation}:${at}`, { entry, delivered: false, scope });
+		const entries = [...pages.values()].sort((a, b) => a.entry.sequence - b.entry.sequence), generation = randomUUID();
+		for (const [at, { entry, order }] of entries.entries()) {
+			await this.#records.write(`${generation}:${at}`, { entry, delivered: false, scope, ...(order === true && { order }) });
 			await this.#records.write(`${generation}:sequence:${entry.sequence}`, { position: at, digest: hash(JSON.stringify(entry)) });
 		}
 		const index = { version: 1, scope, generation, head: 0, tail: entries.length, last: entries.length === 0 ? null : last, garbage: null, rebuilt: true };
@@ -442,13 +442,16 @@ export class PendingConversationInbox {
 	}
 	fence() { this.#epoch++; this.#reservations.clear(); this.#scan = this.#index?.head ?? 0; }
 	commit(token) {
+		// Asked for while the turn still held them: a link or mailbox that closes before the disk gets to it takes nothing back. Whoever could offer them again waits behind this.
+		const asked = this.#together && token !== undefined && token.asked !== true && this.#reservations.get(token.id) === token;
+		if (asked) token.asked = true;
 		return this.#run(async () => {
-			if (this.#reservations.get(token?.id) !== token) return this.#acceptedLate(token);
+			if (this.#reservations.get(token?.id) !== token && !(asked && token.generation === this.#index?.generation)) return this.#acceptedLate(token);
 			await this.#load();
 			try {
 				if (this.#together && await this.#passAll(token)) return true;
 				for (let i = 0; i < token.positions.length; i++) {
-					if (token.epoch !== this.#epoch) return this.#acceptedLate(token);
+					if (!asked && token.epoch !== this.#epoch) return this.#acceptedLate(token);
 					await this.#records.write(this.#key(token.positions[i]), { entry: token.entries[i], delivered: true, scope: this.#index.scope });
 				}
 				this.#reservations.delete(token.id);
@@ -475,9 +478,8 @@ export class PendingConversationInbox {
 	/** Heard messages at the front leave with one save: the index moves past them all, then their files go. */
 	async #passAll(token) {
 		const { head, tail, generation } = this.#index, count = token.positions.length;
-		if (count === 0 || token.epoch !== this.#epoch || token.positions.some((at, n) => at !== head + n) || head + count > tail) return false;
+		if (count === 0 || token.positions.some((at, n) => at !== head + n) || head + count > tail) return false;
 		await this.#garbage();
-		if (token.epoch !== this.#epoch) return false;
 		await this.#save({ ...this.#index, head: head + count, garbage: { generation, head, tail: head + count } });
 		this.#reservations.delete(token.id);
 		// The turn knows what its pages held: a disk that will not read them again stops nothing.
