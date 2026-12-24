@@ -46,8 +46,10 @@ export function stepCheck(step, state, o = state.observation) {
 	const { known, plan, fortress } = state;
 	if (!step.check?.split(' ').includes('seen:minecraft:spawner') || !needsFortress(step, plan))
 		return evaluatePlanCheck(step.check, o, known);
-	const at = fortress ?? known.structuresSeen.find(r => r.id === 'minecraft:fortress' && r.dimension === NETHER);
-	const cages = blazeCages(o, known.structuresSeen, at);
+	const past = known.structuresSeen.find(r => r.id === 'minecraft:fortress' && r.dimension === NETHER);
+	// Only the first fortress is remembered. Once the local lead lapses, a cage identified as a blaze's may belong to
+	// another one, so that memory can vouch for an unidentified cage but never rule out an identified one.
+	const cages = [...blazeCages(o, known.structuresSeen, fortress ?? past), ...(fortress ? [] : blazeCages(o, known.structuresSeen, null))];
 	const structuresSeen = known.structuresSeen.filter(r => r.id !== 'minecraft:spawner' || cages.includes(r));
 	return evaluatePlanCheck(step.check, o, { ...known, structuresSeen });
 }

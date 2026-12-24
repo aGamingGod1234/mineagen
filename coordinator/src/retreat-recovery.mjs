@@ -44,8 +44,9 @@ function startsRetreat(o, floor) {
 	return urgentRetreat(o, floor) && (sprinting(o) || pursuers(o).some(row => row.type !== 'minecraft:blaze'));
 }
 
-// One episode has one deadline. It ends when the body has recovered or no pursuer has shown for CLEAR_MS; a mob that
-// flickers in and out of view before that cannot start another.
+// One episode has one deadline. It ends when no pursuer has shown for CLEAR_MS or the body has recovered; a mob that
+// flickers in and out of view before that cannot start another. With a pursuer still there, recovered means the deadline
+// has passed and health is a full heart above the line, so one point gained and lost again is not a new chase.
 export function sampleRetreat(previous, o, goalRevision, now, retreatHealth) {
 	if (previous?.goalRevision !== goalRevision) previous = null;
 	if (!liveRetreatSample(o)) return previous;
@@ -54,6 +55,7 @@ export function sampleRetreat(previous, o, goalRevision, now, retreatHealth) {
 	// A wither skeleton raises the actual retreat rule above the usual recovery floor.
 	const floor = Math.max(REGEN_RESUME_HEALTH, retreatHealth ?? 0);
 	const pressured = previous ? underPressure(o) : startsRetreat(o, floor);
+	if (previous && now >= previous.until && !sprinting(o) && o.player.health >= Math.min(floor + 2, 20)) return null;
 	if (!pressured && (!previous || o.player.health >= floor || now - previous.pressedAt >= CLEAR_MS)) return null;
 	return { goalRevision, dimension, worldId, at: now, until: previous?.until ?? now + RECOVERY_MS,
 		pressedAt: pressured ? now : previous.pressedAt, pressured, holds: pressured || canHeal(o), floor };

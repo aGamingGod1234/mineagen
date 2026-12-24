@@ -1,5 +1,6 @@
 import { getSwitch } from './switches.mjs';
 import { missingNetherEquipment } from './kit-habit.mjs';
+import { heldCounts } from './obtain-plan.mjs';
 import { liveSample } from './fact-provenance.mjs';
 import { survivalDangerShown } from './observation-facts.mjs';
 import { nativeSteerInterruption } from './danger-lines.mjs';
@@ -52,19 +53,22 @@ export function portalReadiness(o, foodNeed) {
 		|| nativeSteerInterruption({ observation: o }) === 'danger' || p.threats?.some(t => t.targeting || t.signals?.includes('ranged_aiming')))
 		return wait('take cover, recover and check the portal approach', 'wait for safe footing and health and hunger at least 18');
 	const items = o.inventory.items.filter(i => i.count > 0 && usable(i));
+	// obtain still counts a worn tool until it is about to break, so its replacement is one more than it counts now.
+	const held = heldCounts(o);
+	const obtain = name => `obtain ${name}${held.get(name) > 0 ? ` count ${held.get(name) + 1}` : ''}`;
 	const missing = missingNetherEquipment({ ...o.inventory, items });
 	const piece = missing.find(i => i.carried || !['feet', 'head'].includes(i.slot));
-	if (piece) return wait(piece.carried ? `equip_item ${piece.carried.itemId.slice(10)} to ${piece.slot}` : `obtain ${piece.itemId.slice(10)}`, 'protection for the portal');
+	if (piece) return wait(piece.carried ? `equip_item ${piece.carried.itemId.slice(10)} to ${piece.slot}` : obtain(piece.itemId.slice(10)), 'protection for the portal');
 	const tools = items.filter(i => TOOL.test(i.itemId));
-	if (!tools.some(i => i.itemId.endsWith('_pickaxe'))) return wait('obtain stone_pickaxe', 'keep a way to dig out');
-	if (!tools.some(i => /_(sword|axe)$/.test(i.itemId))) return wait('obtain stone_sword', 'defend the exit');
+	if (!tools.some(i => i.itemId.endsWith('_pickaxe'))) return wait(obtain('stone_pickaxe'), 'keep a way to dig out');
+	if (!tools.some(i => /_(sword|axe)$/.test(i.itemId))) return wait(obtain('stone_sword'), 'defend the exit');
 	if (items.reduce((n, i) => n + (COVER.test(i.itemId) ? i.count : 0), 0) < 32)
 		return wait('gather 32 solid stone blocks nearby', 'cover for the exit');
 	// Four cooked steaks or porkchops give 63 points. Without a helmet or boots keep the full food target.
 	if (foodNeed && (missing.length || foodNeed.points < 60))
 		return wait(`obtain ${foodNeed.item} count ${foodNeed.count} before crossing`, 'cook held meat first, protect the route back');
 	return {
-		ready: true, frame, reason: missing.length ? 'protected with full food' : 'full armour with food',
+		ready: true, frame, reason: missing.length ? 'protected' : 'full armour',
 		targets: target => targetsOpening(frames, at, target),
 	};
 }
