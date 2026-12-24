@@ -275,7 +275,10 @@ public final class AgentChatReporter {
 				.filter(ignored -> feed(manager).problem(record.agentId().toString(), message, System.currentTimeMillis()))
 				.filter(ignored -> manager.automaticProgress(record.agentId()))
 				// The text is the coordinator's own and can name the server's settings; everyone else reads the plain reason.
-				.ifPresent(ignored -> tell(manager, record, "error", message, failureMessage(reasonCode, "")));
+				.ifPresent(ignored -> {
+					log("error", "[" + manager.displayName(record) + "] " + reasonCode + ": " + message);
+					tell(manager, record, "error", message, failureMessage(reasonCode, ""));
+				});
 	}
 
 	static String failureMessage(String reasonCode, String safeError) {
