@@ -536,6 +536,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 				throw new AgentDomainException("MENU_OPEN_REJECTED", "Server rejected opening the target menu");
 			}
 			menuOpened = true;
+			if (player.containerMenu instanceof ChestMenu) dev.agaminggod.mineagen.server.perception.OwnThingsAbove.opened(player, position);
 			return player.containerMenu;
 		}
 	}

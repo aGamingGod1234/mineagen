@@ -1,7 +1,7 @@
 side: server
 default: off
 status: experimental
-why: A dig down whose order names no shape goes on in steep steps (2 blocks a level) while its own blocks or time cannot reach the level by stairs (3 a level) but can by steep steps, and back to stairs when they can. 40 of 203 such digs on random places ended at their own limit; steep steps would have brought 17 of them to the level. A named shape stays as named.
-reader: DigSteepWhenShort.java enabled (per dig)
+why: A dig down whose order names no shape goes on in steep steps (2 blocks a level) while its own blocks or time cannot reach the level by stairs (3 a level) but can by steep steps, and back to stairs when they can. 40 of 203 such digs on random places ended at their own limit; steep steps would have brought 17 of them to the level. Nobody walks back up steep steps, so never with its own bed or an opened chest above, nor with fewer plain blocks in the bag than levels to climb. A named shape stays as named.
+reader: DigSteepWhenShort.java enabled (per dig); OwnThingsAbove.java (per opened chest)
 retire by: 2027-01-31
 retire test: The same random places with it on against off: more orders finished, no more deaths, no order lost because the bot could not walk back up; then default on and drop the switch.

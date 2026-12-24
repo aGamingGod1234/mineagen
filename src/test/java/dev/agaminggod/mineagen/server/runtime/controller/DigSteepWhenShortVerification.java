@@ -29,6 +29,8 @@ public final class DigSteepWhenShortVerification {
 		check(!DigSteepWhenShort.steep(true, false, 0, 0, 0, 0L, PACE), "there already");
 		check(!DigSteepWhenShort.steep(false, true, 53, 0, 125, PLENTY, PACE) && !DigSteepWhenShort.steep(true, true, 53, 0, 125, PLENTY, PACE),
 				"on the way round water: stairs, which it can step back up");
+		check(DigSteepWhenShort.waysOut(false, 53, 53) && !DigSteepWhenShort.waysOut(false, 53, 52), "a block in the bag for every steep level, or stairs");
+		check(!DigSteepWhenShort.waysOut(true, 20, 640), "its bed or chest above: stairs, however many blocks");
 		check(DigSteepWhenShort.msABlock(5, 90_000L) == PACE && DigSteepWhenShort.msABlock(20, 40_000L) == 2_000L, "its own pace once it has one");
 		// Whatever the limit, a dig steered by this rule reaches the level whenever stairs and steep steps together can, and never goes past it.
 		for (int levels = 1; levels <= 64; levels++) for (int blocks = 1; blocks <= 3 * levels; blocks++) {

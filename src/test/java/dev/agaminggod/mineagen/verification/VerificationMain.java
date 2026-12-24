@@ -112,6 +112,7 @@ import dev.agaminggod.mineagen.server.conversation.WakeLimitVerification;
 import dev.agaminggod.mineagen.server.perception.FurnaceMemoryVerification;
 import dev.agaminggod.mineagen.server.perception.HearingPerceptionVerification;
 import dev.agaminggod.mineagen.server.perception.PlayerHudInspectionVerification;
+import dev.agaminggod.mineagen.server.perception.OwnThingsAboveVerification;
 import dev.agaminggod.mineagen.server.perception.PoolMemoryVerification;
 import dev.agaminggod.mineagen.server.perception.PortalFrameSightVerification;
 import dev.agaminggod.mineagen.server.perception.ProjectilePerceptionVerification;
@@ -435,6 +436,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(DigPlanVerification.class, DigPlanVerification::verify);
 		passedAssertions += runSuite(DigPastWaterVerification.class, DigPastWaterVerification::verify);
 		passedAssertions += runSuite(DigSteepWhenShortVerification.class, DigSteepWhenShortVerification::verify);
+		passedAssertions += runSuite(OwnThingsAboveVerification.class, OwnThingsAboveVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification.class, dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.VerticalDescentHeadingVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.MiningToolsVerification.verify();

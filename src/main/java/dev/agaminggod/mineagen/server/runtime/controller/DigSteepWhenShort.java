@@ -3,7 +3,8 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 /**
  * Stairs dig three blocks for every level, steep steps two. A dig down whose own blocks or time can no longer reach the
  * level by stairs, but can by steep steps, takes those for as long as that is so, as a player in a hurry does. Nobody walks
- * back up steep steps, so a dig that gets there by stairs keeps to stairs.
+ * back up steep steps, so a dig that gets there by stairs keeps to stairs, and so does one that could not get out again
+ * ({@link #waysOut}).
  */
 final class DigSteepWhenShort {
 	/** Milliseconds a dug block takes, steps included, until the dig has its own measure: the middle of 122 stair digs. */
@@ -35,6 +36,18 @@ final class DigSteepWhenShort {
 		if (round || levels < 2 || across > levels / 2) return false;
 		if (enough(stairBlocks(levels), blocks, msLeft, msABlock)) return false;
 		return steep || enough(steepBlocks(levels), blocks, msLeft, msABlock);
+	}
+
+	/**
+	 * Whether a dig may leave the stairs at all: not when its own bed or chest is above, and only with a block in the bag for
+	 * every level of steep steps, so that it can build itself up out of them.
+	 *
+	 * @param ownThingsAbove whether its bed or a chest it opened is above ({@code OwnThingsAbove})
+	 * @param climb          levels from the first steep step down to the order's level
+	 * @param bag            plain blocks in the bag now
+	 */
+	static boolean waysOut(boolean ownThingsAbove, int climb, int bag) {
+		return !ownThingsAbove && bag >= climb;
 	}
 
 	/** A dig's limit is looked at before each step, so the last step needs only one block left to begin. */

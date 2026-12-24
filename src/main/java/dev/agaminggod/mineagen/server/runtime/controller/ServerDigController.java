@@ -163,6 +163,8 @@ public final class ServerDigController implements ServerController {
 	private boolean inferDirection;
 	/** dig.steepWhenShort: a dig down whose order names no shape may go on in steep steps; the level where the first began. */
 	private boolean steepWhenShort;
+	/** Said once in the log each time a way out is missing. */
+	private boolean steepRefused;
 	private Integer steepFromY;
 	/** Where the steep steps last went back to stairs, or null while they go on. */
 	private Integer steepToY;
@@ -992,7 +994,7 @@ public final class ServerDigController implements ServerController {
 			active = Pattern.STEEP_DOWN;
 			shaftEndY = feet.getY();
 		}
-		if (steepWhenShort && (active == Pattern.STAIRS_DOWN || active == Pattern.STEEP_DOWN)) steepWhenShort();
+		if (steepWhenShort && (active == Pattern.STAIRS_DOWN || active == Pattern.STEEP_DOWN)) steepWhenShort(player);
 		if (active == Pattern.SHAFT) {
 			TickResult shaft = planShaft(player);
 			if (shaft != null) return shaft;
@@ -1033,12 +1035,19 @@ public final class ServerDigController implements ServerController {
 	}
 
 	/** dig.steepWhenShort: the shape of the next step down, by what the order still allows. */
-	private void steepWhenShort() {
+	private void steepWhenShort(ServerPlayer player) {
 		long elapsed = dev.agaminggod.mineagen.server.runtime.GameClock.nowMs() - startedAt;
 		int levels = feet.getY() - targetY;
 		int across = (targetX == null ? 0 : Math.abs(targetX - feet.getX())) + (targetZ == null ? 0 : Math.abs(targetZ - feet.getZ()));
 		boolean steep = DigSteepWhenShort.steep(active == Pattern.STEEP_DOWN, detourSteps > 0, levels, across, maxBlocks - blocksMined, timeoutMs - elapsed,
 				DigSteepWhenShort.msABlock(blocksMined, elapsed));
+		if (steep) {
+			int bag = TravelBuilder.blocksOnHotbar(player) + TravelBuilder.blocksOffHotbar(player);
+			boolean above = dev.agaminggod.mineagen.server.perception.OwnThingsAbove.above(player, feet, targetY);
+			steep = DigSteepWhenShort.waysOut(above, (steepFromY == null ? feet.getY() : steepFromY) - targetY, bag);
+			if (!steep && !steepRefused) LOGGER.info("DIG_STEEP kept_stairs at={} levels={} bag={} ownThingsAbove={}", cell(feet), levels, bag, above);
+			steepRefused = !steep;
+		}
 		if (steep != (active == Pattern.STEEP_DOWN)) {
 			LOGGER.info("DIG_STEEP {} at={} levels={} blocks={} ms={} mined={}", steep ? "on" : "off", cell(feet), levels, maxBlocks - blocksMined,
 					timeoutMs - elapsed, blocksMined);
