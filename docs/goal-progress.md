@@ -104,7 +104,7 @@ The 24 Dec midday round had 4 games on 4 fresh random worlds, set up the same wa
 - All 4 lit a portal, at minutes 40 to 96, and 2 went through, at minutes 105 and 135. One found a fortress, at minute 165, and got an ender pearl. None got a blaze rod.
 - There were 4 deaths: a witch, a skeleton's arrow and a drowning in the Overworld, and a fall in the Nether.
 
-With 3 and 4 valid games, neither round is large enough to show a change from the rounds before.
+Against the four rounds of 20 and 22 Dec, one gap passes the noise rule: ender pearls on 23 Dec, 3 of 3 games against 1 of 10 (p = 0.014), 0 of 6 (p = 0.012) and 0 of 4 (p = 0.029); against the 22 Dec evening round's 0 of 2 it does not (p = 0.10). Read it with care: it is one gap out of many looked at, on 3 games, and the 24 Dec midday round got pearls in only 1 of 4. What caused it is not known. No gap in the portal, Nether, fortress or blaze rod counts passes, and none of the 24 Dec midday round's gaps does.
 
 Where things stand:
 
