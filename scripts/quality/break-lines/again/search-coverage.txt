@@ -1,0 +1,89 @@
+search-coverage.mjs|31790|!==
+search-coverage.mjs|23896|<=
+search-coverage.mjs|11140|<=
+search-coverage.mjs|16353|(16*2)
+search-coverage.mjs|4369|*
+search-coverage.mjs|33190|((point(value) && typeof value.what === 'string' )||( Number.isSafeInteger(value.tick)))
+search-coverage.mjs|19965|((!placed )&&( typeof blockId !== 'string'))
+search-coverage.mjs|32980|;
+search-coverage.mjs|12534|!==
+search-coverage.mjs|25656|+
+search-coverage.mjs|29465|===
+search-coverage.mjs|13074|((row !== null )||( typeof row === 'object'))
+search-coverage.mjs|5548|((body.passenger === true )&&( body.vehicle != null))
+search-coverage.mjs|33871|((point(look) && [look.yaw, look.pitch, look.range].every(Number.isFinite) )||( Number.isSafeInteger(look.tick)))
+search-coverage.mjs|8404|+
+search-coverage.mjs|24182|(8*2)
+search-coverage.mjs|12579|(20*2)
+search-coverage.mjs|10845|+
+search-coverage.mjs|33190|((point(value) )||( typeof value.what === 'string'))
+search-coverage.mjs|13182|((typeof what !== 'string' )&&( what.length === 0))
+search-coverage.mjs|23911|((look.tick === best.tick )||( look.range > best.range))
+search-coverage.mjs|10393|/
+search-coverage.mjs|10142|((typeof mark?.blockId !== 'string' )&&( !Number.isFinite(mark.x)))
+search-coverage.mjs|29422|===
+search-coverage.mjs|32247|((Array.isArray(entry) && typeof entry[0] === 'string' && entry[1] )||( valid(entry[1])))
+search-coverage.mjs|23949|<=
+search-coverage.mjs|14913|(32*2)
+search-coverage.mjs|13245|(256*2)
+search-coverage.mjs|34643|;
+search-coverage.mjs|20024|(256*2)
+search-coverage.mjs|34637|(4096*2)
+search-coverage.mjs|26408|<=
+search-coverage.mjs|15194|(16*2)
+search-coverage.mjs|25576|!==
+search-coverage.mjs|33552|((Array.isArray(entry) )||( /^-?\d+,-?\d+,-?\d+$/.test(entry[0])))
+search-coverage.mjs|33388|((row )||( typeof row === 'object'))
+search-coverage.mjs|32923|!==
+search-coverage.mjs|10871|+
+search-coverage.mjs|11066|(4*2)
+search-coverage.mjs|19586|;
+search-coverage.mjs|33552|((Array.isArray(entry) && /^-?\d+,-?\d+,-?\d+$/.test(entry[0]) )||( Number.isSafeInteger(entry[1])))
+search-coverage.mjs|13182|((typeof what !== 'string' || what.length === 0 || what.length > 256 )&&( ![row.x, row.y, row.z].every(Number.isFinite))
+search-coverage.mjs|36367|(360*2)
+search-coverage.mjs|20417|((rows.length === 0 )&&( ![row?.x, row?.z].every(Number.isFinite)))
+search-coverage.mjs|10142|((typeof mark?.blockId !== 'string' || !Number.isFinite(mark.x) || !Number.isFinite(mark.y) )&&( !Number.isFinite(mark.z
+search-coverage.mjs|21913|((typeof id === 'string' )||( id.length > 0))
+search-coverage.mjs|25522|!==
+search-coverage.mjs|20972|((row.blocks.includes(p.blockId) )||( Math.max(Math.abs(p.x - row.x), Math.abs(p.y - row.y), Math.abs(p.z - row.z)) <= r
+search-coverage.mjs|30944|!==
+search-coverage.mjs|6609|((teleportTick !== undefined )||( teleportTick !== last.teleportTick))
+search-coverage.mjs|22889|===
+search-coverage.mjs|28083|((travel === null )&&( travel.broken))
+search-coverage.mjs|25717|+
+search-coverage.mjs|25737|+
+search-coverage.mjs|34635|>=
+search-coverage.mjs|16673|((row?.blockId === SPAWNER )||( typeof row.appearance?.mob === 'string'))
+search-coverage.mjs|25676|+
+search-coverage.mjs|23120|>=
+search-coverage.mjs|11451|!==
+search-coverage.mjs|12568|+
+search-coverage.mjs|8571|;
+search-coverage.mjs|9239|;
+search-coverage.mjs|10691|;
+search-coverage.mjs|11493|!==
+search-coverage.mjs|11520|!==
+search-coverage.mjs|12097|;
+search-coverage.mjs|12614|>
+search-coverage.mjs|12605|+
+search-coverage.mjs|12617|(20*2)
+search-coverage.mjs|12639|;
+search-coverage.mjs|12869|;
+search-coverage.mjs|18051|<=
+search-coverage.mjs|18056|;
+search-coverage.mjs|18163|;
+search-coverage.mjs|19020|!==
+search-coverage.mjs|19700|;
+search-coverage.mjs|20125|;
+search-coverage.mjs|20539|((p.x === row.x && p.y === row.y && p.z === row.z )||( p.blockId === row.blockId))
+search-coverage.mjs|20539|((p.x === row.x && p.y === row.y )||( p.z === row.z))
+search-coverage.mjs|20539|((p.x === row.x )||( p.y === row.y))
+search-coverage.mjs|20543|!==
+search-coverage.mjs|20560|!==
+search-coverage.mjs|20577|!==
+search-coverage.mjs|20600|!==
+search-coverage.mjs|26460|+
+search-coverage.mjs|35930|>=
+search-coverage.mjs|36130|===
+search-coverage.mjs|36145|;
+search-coverage.mjs|36174|;

@@ -1,4 +1,5 @@
 {
- "after-portal": { "perFile": 0, "files": "^find-portal-room\\.mjs$", "minutes": 20, "tests": "^as-played-portal-room", "again": "scripts/quality/break-lines/again/portal.txt" },
- "after-plan": { "perFile": 0, "files": "^obtain-plan\\.mjs$", "minutes": 20, "tests": "^as-played-obtain-plan", "again": "scripts/quality/break-lines/again/plan.txt" }
+ "after-coverage": { "perFile": 0, "files": "^search-coverage\\.mjs$", "minutes": 20, "tests": "^as-played-coverage", "again": "scripts/quality/break-lines/again/search-coverage.txt" },
+ "after-needs": { "perFile": 0, "files": "^need-sources\\.mjs$", "minutes": 20, "tests": "^as-played-need-sources", "again": "scripts/quality/break-lines/again/need-sources.txt" },
+ "after-eyes": { "perFile": 0, "files": "^find-eyes\\.mjs$", "minutes": 25, "tests": "^as-played-eyes", "again": "scripts/quality/break-lines/again/find-eyes.txt" }
 }

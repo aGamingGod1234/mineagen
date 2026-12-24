@@ -1,0 +1,20 @@
+find-eyes.mjs|3562|true
+find-eyes.mjs|11115|((p.air < 60 )&&( p.airSecondsLeft < 3))
+find-eyes.mjs|11121|>=
+find-eyes.mjs|11123|(60*2)
+find-eyes.mjs|11146|>=
+find-eyes.mjs|11148|(3*2)
+find-eyes.mjs|12204|===
+find-eyes.mjs|13109|!(at)
+find-eyes.mjs|14630|!==
+find-eyes.mjs|21273|===
+find-eyes.mjs|22823|===
+find-eyes.mjs|23032|;
+find-eyes.mjs|23715|===
+find-eyes.mjs|23762|;
+find-eyes.mjs|31071|>=
+find-eyes.mjs|31080|+
+find-eyes.mjs|31999|===
+find-eyes.mjs|32526|>
+find-eyes.mjs|35057|===
+find-eyes.mjs|36787|;

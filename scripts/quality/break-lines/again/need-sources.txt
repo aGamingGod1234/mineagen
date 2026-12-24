@@ -1,0 +1,52 @@
+need-sources.mjs|4072|((kind === 'lava' || kind === 'portal' )&&( kind === 'structure' && /^ruined portal/.test(row.what)))
+need-sources.mjs|4072|((kind === 'lava' )&&( kind === 'portal'))
+need-sources.mjs|4077|!==
+need-sources.mjs|4096|!==
+need-sources.mjs|4112|((kind === 'structure' )||( /^ruined portal/.test(row.what)))
+need-sources.mjs|4117|!==
+need-sources.mjs|4891|((kind === 'village' || kind === 'mob' && row.what === 'minecraft:enderman' )&&( kind === 'structure' && /^bastion/.test
+need-sources.mjs|4891|((kind === 'village' )&&( kind === 'mob' && row.what === 'minecraft:enderman'))
+need-sources.mjs|4896|!==
+need-sources.mjs|4913|((kind === 'mob' )||( row.what === 'minecraft:enderman'))
+need-sources.mjs|4918|!==
+need-sources.mjs|4940|!==
+need-sources.mjs|4968|((kind === 'structure' )||( /^bastion/.test(row.what)))
+need-sources.mjs|4973|!==
+need-sources.mjs|5372|((kind === 'structure' )||( /^(bastion|ruined portal)/.test(row.what)))
+need-sources.mjs|5377|!==
+need-sources.mjs|6264|((kind === 'vein' && /coal_ore$/.test(row.what) )&&( kind === 'cave'))
+need-sources.mjs|6264|((kind === 'vein' )||( /coal_ore$/.test(row.what)))
+need-sources.mjs|6269|!==
+need-sources.mjs|6318|!==
+need-sources.mjs|14234|!==
+need-sources.mjs|14201|+
+need-sources.mjs|14225|+
+need-sources.mjs|20755|!==
+need-sources.mjs|21433|false
+need-sources.mjs|29852|(8*2)
+need-sources.mjs|29855|(8*2)
+need-sources.mjs|31725|+
+need-sources.mjs|31702|+
+need-sources.mjs|31747|+
+need-sources.mjs|34185|(16*2)
+need-sources.mjs|34189|(16*2)
+need-sources.mjs|34216|((p.x === block.x && p.y === block.y )||( p.z === block.z))
+need-sources.mjs|34216|((p.x === block.x )||( p.y === block.y))
+need-sources.mjs|34220|!==
+need-sources.mjs|34239|!==
+need-sources.mjs|34258|!==
+need-sources.mjs|50007|+
+need-sources.mjs|49975|+
+need-sources.mjs|49993|+
+need-sources.mjs|50024|+
+need-sources.mjs|50042|+
+need-sources.mjs|50640|>
+need-sources.mjs|50629|+
+need-sources.mjs|52909|(24000*2)
+need-sources.mjs|60378|+
+need-sources.mjs|60346|+
+need-sources.mjs|60364|+
+need-sources.mjs|60395|+
+need-sources.mjs|60413|+
+need-sources.mjs|63955|true
+need-sources.mjs|65501|+
