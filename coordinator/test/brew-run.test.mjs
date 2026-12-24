@@ -1,12 +1,14 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { adaptObservation } from '../src/observation-adapter.mjs';
-import { brewSlot, brewWays, potionKind, potionName } from '../src/brew-run.mjs';
+import { brewSlot, brewWays, isKind, potionKind, potionName } from '../src/brew-run.mjs';
 import { runBrew } from './helpers/checked-body.mjs';
 
 const mc = (id) => `minecraft:${id}`;
 const STEPS = { 'water+nether_wart': 'awkward', 'awkward+magma_cream': 'fire_resistance', 'awkward+sugar': 'swiftness', 'fire_resistance+redstone': 'long_fire_resistance', 'awkward+blaze_powder': 'strength' };
 const potion = (kind) => ({ id: 'potion', kind });
+/** As the game writes it: the plain one's name, then the effect with its strength and its time. */
+const potionTooltip = (kind) => [potionName(kind), ['water', 'awkward'].includes(kind) ? 'No Effects' : `${potionName(kind).replace('Potion of ', '')}${kind.startsWith('strong_') ? ' II (01:30)' : kind.startsWith('long_') ? ' (08:00)' : ' (03:00)'}`];
 
 /**
  * A fake world with the brewing stand's own rules: it brews while fuel and an ingredient that fits are in, 20 s a brew,
@@ -26,8 +28,8 @@ function world({ bag, stands = [{ x: 3, y: 64, z: 0 }], water = [], inside = [nu
 	const ok = (reasonCode = 'ACTION_COMPLETED') => ({ state: 'SUCCEEDED', reasonCode });
 	const no = (reasonCode) => ({ state: 'FAILED', reasonCode });
 	const slotOf = (n) => (n >= 32 ? n - 32 : n + 4);
-	const label = (item) => (item.id === 'potion' ? potionName(item.kind) : item.id);
-	const row = (slot, item) => ({ slot, itemId: mc(item?.id ?? 'air'), count: item?.n ?? (item ? 1 : 0), fingerprint: print(item), tooltip: item ? [label(item)] : [] });
+	const label = (item) => (item.id === 'potion' ? potionTooltip(item.kind) : [item.id]);
+	const row = (slot, item) => ({ slot, itemId: mc(item?.id ?? 'air'), count: item?.n ?? (item ? 1 : 0), fingerprint: print(item), tooltip: item ? label(item) : [] });
 	const body = {
 		observe: async () => adaptObservation({ ready: true, view: { yaw: 0, pitch: 0 }, position: { ...state.at }, world: { dimension, gameTime: 1000, dayTime: 1000, raining: false, thundering: false },
 			player: { health: 20, foodLevel: 20, onGround: true }, entities: [], blocks: [...state.stands.map((t) => ({ ...t, blockId: mc('brewing_stand') })), ...state.water.map((t) => ({ ...t, blockId: mc('water'), state: { level: '0' } })), ...blocks],
@@ -70,7 +72,7 @@ function world({ bag, stands = [{ x: 3, y: 64, z: 0 }], water = [], inside = [nu
 		},
 		interrupted: () => state.stop, stopped: () => false, forkStop: () => null, note: () => {},
 	};
-	const placed = [];
+	const placed = [], brewing = [];
 	const fetch = async (item, count) => {
 		state.fetched.push(item);
 		const forced = obtain?.(item, count, state, add);
@@ -80,7 +82,7 @@ function world({ bag, stands = [{ x: 3, y: 64, z: 0 }], water = [], inside = [nu
 		return ok('OBTAINED');
 	};
 	const names = async () => { assert.equal(state.open, false, 'the bag is read on its own screen'); return new Map([...state.bag].map(([slot, item]) => [slot, label(item)])); };
-	return { state, placed, run: (name, count = 3, brew = {}, timeoutMs = 300_000) => runBrew({ brew: { potion: name, ...brew }, count, timeoutMs }, body, { now: () => state.clock, obtain: fetch, placed, names }) };
+	return { state, placed, brewing, run: (name, count = 3, brew = {}, timeoutMs = 300_000) => runBrew({ brew: { potion: name, ...brew }, count, timeoutMs }, body, { now: () => state.clock, obtain: fetch, placed, brewing, names }) };
 }
 const has = (state, kind) => [...state.bag.values()].filter((row) => row.id === 'potion' && row.kind === kind).length;
 const makings = { 10: { id: 'nether_wart', n: 2 }, 11: { id: 'magma_cream' }, 12: { id: 'blaze_powder' } };
@@ -173,7 +175,8 @@ test('danger in the middle leaves the bottles in the stand and says where; asked
 });
 
 test('somebody else\'s brew is left alone', async () => {
-	for (const inside of [[potion('swiftness'), null, null, null, null], [null, null, null, { id: 'sugar' }, null], [potion('water'), potion('awkward'), null, null, null]]) {
+	for (const inside of [[potion('swiftness'), null, null, null, null], [null, null, null, { id: 'sugar' }, null], [potion('water'), potion('awkward'), null, null, null],
+		[potion('fire_resistance'), potion('fire_resistance'), potion('fire_resistance'), null, null], [potion('awkward'), potion('awkward'), potion('awkward'), null, null], [potion('awkward'), null, null, { id: 'magma_cream' }, null]]) {
 		const w = world({ bag: { ...makings, ...waters }, inside });
 		const result = await w.run('fire_resistance');
 		assert.equal(result.reasonCode, 'STAND_BUSY', JSON.stringify(result));
@@ -207,4 +210,27 @@ test('names, ways and screen slots', () => {
 	assert.deepEqual(brewWays('fire_resistance'), [{ stages: ['water', 'awkward', 'fire_resistance'], ingredients: ['nether_wart', 'magma_cream'] }]);
 	assert.equal(potionName('strong_turtle_master'), 'Potion of the Turtle Master');
 	assert.deepEqual([brewSlot(0), brewSlot(8), brewSlot(9), brewSlot(35)], [32, 40, 5, 31]);
+});
+
+test('a finished long potion in the bag is not taken for the plain one', async () => {
+	const w = world({ bag: { 1: potion('long_fire_resistance'), 2: potion('long_fire_resistance'), 3: potion('long_fire_resistance'), 14: { id: 'redstone' }, 12: { id: 'blaze_powder' } } });
+	const result = await w.run('long_fire_resistance');
+	assert.equal(result.reasonCode, 'NO_INGREDIENT', JSON.stringify(result));
+	assert.deepEqual(w.state.stand, EMPTY);
+	assert.equal(has(w.state, 'long_fire_resistance'), 3);
+	for (const [kind, line, want] of [['fire_resistance', 'Fire Resistance (03:00)', true], ['fire_resistance', 'Fire Resistance (08:00)', false], ['long_fire_resistance', 'Fire Resistance (08:00)', true], ['long_poison', 'Poison (01:30)', true], ['poison', 'Poison (00:45)', true],
+		['strong_healing', 'Instant Health II', true], ['healing', 'Instant Health II', false], ['healing', 'Instant Health', true], ['strong_slowness', 'Slowness IV (00:20)', true], ['turtle_master', 'Slowness IV (00:20)', true], ['long_turtle_master', 'Slowness IV (00:40)', true], ['strong_turtle_master', 'Slowness VI (00:20)', true]])
+		assert.equal(isKind(kind, [potionName(kind), line]), want, `${kind}: ${line}`);
+});
+
+test('filling bottles from deep in the bag leaves the sword in the hotbar and in hand', async () => {
+	const gear = ['iron_sword', 'iron_pickaxe', 'iron_axe', 'iron_shovel', 'bow', 'shield', 'water_bucket', 'stone_axe'];
+	for (const ninth of ['cobblestone', 'crossbow', null]) {
+		const bag = { ...makings, 20: { id: 'glass_bottle', n: 3 }, ...Object.fromEntries(gear.map((id, slot) => [slot, { id }])), ...(ninth === null ? {} : { 8: { id: ninth } }) };
+		const w = world({ bag, water: [{ x: 9, y: 63, z: 0 }] });
+		const result = await w.run('fire_resistance');
+		assert.equal(result.reasonCode, 'BREWED', JSON.stringify(result));
+		for (const [slot, id] of gear.entries()) assert.equal(w.state.bag.get(slot)?.id, id, `${ninth}: slot ${slot}`);
+		assert.equal(w.state.selected, 0, String(ninth));
+	}
 });

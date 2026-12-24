@@ -30,9 +30,7 @@ import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
 import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget, gatherSide, refusedGatherFloor } from './gather-targets.mjs';
-import { runEnchant } from './enchant-run.mjs';
-import { runBrew } from './brew-run.mjs';
-import { pageRows } from './loot-step.mjs';
+import { runStationOrder } from './station-run.mjs';
 import { isStationOrder } from './station-order.mjs';
 import { SkillJobs, mobSteer } from './skill-jobs.mjs';
 export { gatherStepTimeout } from './gather-targets.mjs';
@@ -394,7 +392,7 @@ export class NativeToolRuntime {
 
 	/** Per-agent memory obtain keeps across calls: stations placed, furnace loads, flooded approaches, loot. */
 	#obtainMemory(agentId, observation = null) {
-		if (!this.#obtainPlaced.has(agentId)) this.#obtainPlaced.set(agentId, { placed: [], loads: [], approaches: [] });
+		if (!this.#obtainPlaced.has(agentId)) this.#obtainPlaced.set(agentId, { placed: [], loads: [], approaches: [], brewing: [] });
 		const kept = this.#obtainPlaced.get(agentId);
 		// The loot ledger is one world's: a replacement world's chests and villages are new (as #108's resource memory).
 		kept.looted = lootLedger(kept.looted, observation ? observationWorldId(observation) ?? null : null);
@@ -2258,25 +2256,11 @@ export class NativeToolRuntime {
 		// furnace loads it left smelting are this call's to take out. Flooded approaches share this per-agent ledger.
 		// Chests opened and structures searched for loot (loot-sources.mjs) are kept the same way, so no call loots twice.
 		const kept = this.#obtainMemory(record.agentId, this.#observations.get(record.agentId)?.observation ?? null);
-		const stations = { now: this.#stepNow, placed: kept.placed, loads: kept.loads, approaches: kept.approaches, looted: kept.looted };
+		const stations = { now: this.#stepNow, placed: kept.placed, loads: kept.loads, approaches: kept.approaches, looted: kept.looted, brewing: kept.brewing };
 		// skills.enchant, skills.brew: an obtain that ends at an enchanting table or a brewing stand; no kit trip after it.
 		if (isStationOrder(tool)) {
 			blockingRun.ownOrder = request.habitTurned !== true;
-			const level = async () => { const hud = await this.#inspect({ kind: 'inspect', section: 'hud' }, record, { withSearch: false }); return hud?.vitals?.xpLevel ?? null; };
-			// What each bag slot's item is called: a potion's kind shows in its name only. The bag is read on the inventory screen.
-			const names = async () => {
-				const called = new Map();
-				for (let offset = 9; offset < 45;) {
-					const page = await this.#inspect({ kind: 'inspect', section: 'menu', offset, limit: MENU_PAGE }, record, { withSearch: false }), rows = pageRows(page);
-					if ((page?.menu?.menuId ?? page?.menu?.type) !== 'minecraft:inventory' || rows.length === 0) break;
-					for (const row of rows) if (row.count > 0 && row.slot >= 9 && row.slot < 45) called.set(row.slot >= 36 ? row.slot - 36 : row.slot, String(row.tooltip?.[0] ?? ''));
-					offset = Number.isSafeInteger(page?.coverage?.nextOffset) ? page.coverage.nextOffset : offset + rows.length;
-				}
-				return called;
-			};
-			const errand = { now: this.#stepNow, placed: stations.placed, obtain: (item, count, timeoutMs) => runObtain({ item, count, timeoutMs }, body, stations) };
-			return (tool.arguments.brew !== undefined ? runBrew(tool.arguments, body, { ...errand, names }) : runEnchant(tool.arguments, body, { ...errand, level }))
-				.finally(() => { blockingRun.ownOrder = false; });
+			return runStationOrder(tool.arguments, body, stations, (query) => this.#inspect({ kind: 'inspect', ...query }, record, { withSearch: false })).finally(() => { blockingRun.ownOrder = false; });
 		}
 		const held = inventoryKey(this.#observations.get(record.agentId)?.observation);
 		// Until the item is in hand the order is the AI's own (order-stops.mjs); the kit trip after it is the habit's.

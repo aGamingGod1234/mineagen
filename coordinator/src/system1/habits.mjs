@@ -11,7 +11,6 @@ import { crossingEnabled, leavingPortal } from '../portal-readiness.mjs';
 import { completeInventory } from '../order-evidence.mjs';
 import { crossingPlan, doorOn, foodPoints, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
 import { anyMeatOn, huntFirst } from '../meal-rule.mjs';
-import { crossingPlan, doorOn, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
 import { isStationOrder } from '../station-order.mjs';
 
 /**
