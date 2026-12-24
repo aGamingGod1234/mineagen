@@ -113,4 +113,4 @@ To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ## Licence
 
-Mineagen is released under the [MIT License](LICENSE). Third-party material keeps its own terms. Roboto is Apache-2.0 ([NOTICE-FONTS.md](NOTICE-FONTS.md)). Minecraft is a trademark of Mojang. Claude, Codex and their logos belong to their owners, and the MIT License grants no rights to those names or marks. Mods fetched by `scripts/fetch-libs.sh`, including Simple Voice Chat, are not part of this repository and carry their own licences.
+Mineagen is released under the [MIT License](LICENSE). Third-party material keeps its own terms. Minecraft is a trademark of Mojang. Claude, Codex and their logos belong to their owners, and the MIT License grants no rights to those names or marks. Mods fetched by `scripts/fetch-libs.sh`, including Simple Voice Chat, are not part of this repository and carry their own licences.
