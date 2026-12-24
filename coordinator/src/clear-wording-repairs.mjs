@@ -37,11 +37,10 @@ export function repairClearStep(args, adjusted) {
 	} else if (args.verb === 'build' && typeof target.itemId === 'string' && !has('materials')) {
 		rename(target, 'itemId', 'materials');
 		note('itemId', 'read as materials');
-	} else if (args.verb === 'find') {
-		// A search with no distance or time runs up to nine minutes, so a blockId alone is still refused.
-		const bounded = ['within', 'radius', 'timeoutMs'].some(has);
+	} else if (args.verb === 'find' && has('timeoutMs')) {
+		// A search with no time limit runs up to nine minutes. Refused, the AI writes it again and sets one.
 		if (typeof target.radius === 'number' && !has('within')) { rename(target, 'radius', 'within'); note('radius', 'read as within'); }
-		if (bounded && typeof target.blockId === 'string' && !has('block')) { rename(target, 'blockId', 'block'); note('blockId', 'read as block'); }
+		if (typeof target.blockId === 'string' && !has('block')) { rename(target, 'blockId', 'block'); note('blockId', 'read as block'); }
 	} else return;
 	args.target = target;
 }
