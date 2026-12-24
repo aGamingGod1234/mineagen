@@ -40,6 +40,7 @@ import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
 import dev.agaminggod.mineagen.mixin.EntityPlayerActionPackAccessor;
 import dev.agaminggod.mineagen.server.voice.VoiceRequest;
 import dev.agaminggod.mineagen.server.voice.VoiceSubsystemRuntime;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -2805,7 +2806,7 @@ public final class ServerActionExecutor {
 		BlockHitResult blocker = BreakSightline.visibleBlocker(player.level(), CollisionContext.of(player),
 				player.getEyePosition(), target, breakRayTarget(player));
 		BlockPos gated = FailureBlocker.sightBlocker(player.level(), CollisionContext.of(player),
-				player.getEyePosition(), target, breakRayTarget(player), player.level()::isLoaded);
+				player.getEyePosition(), target, breakRayTarget(player), cell -> ReadyChunks.ready(player.level(), cell));
 		if (blocker != null && gated != null && gated.equals(blocker.getBlockPos())) {
 			BlockPos at = blocker.getBlockPos();
 			message.append("; ").append(inTheWay(player, at));
@@ -3113,7 +3114,7 @@ public final class ServerActionExecutor {
 	) {
 		ServerLevel level = player.level();
 		if (face == null) throw new AgentDomainException("INVALID_FACE", "Interaction face is invalid");
-		if (!level.hasChunkAt(position)) throw new AgentDomainException("TARGET_NOT_LOADED", "Target chunk is not loaded");
+		if (!ReadyChunks.ready(level, position)) throw new AgentDomainException("TARGET_NOT_LOADED", "Target chunk is not loaded");
 		if (!player.isWithinBlockInteractionRange(position, 0.0D)) {
 			throw new AgentDomainException("TARGET_TOO_FAR", "Block interaction target is out of reach");
 		}

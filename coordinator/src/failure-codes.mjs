@@ -108,7 +108,7 @@ export const FAILURE_CODES = Object.freeze({
 	SIGN_MISSING: ['cell', 'a sign is at the target position', ['SignBlockEntity']],
 	TARGET_AIR: ['cell', 'the target cell holds a non-air block', ['state.isAir()', 'seen.known(position.getX(), position.getY(), position.getZ()).isAir()']],
 	TARGET_CHANGED: ['cell', 'observed blocks still match expected identities', ['expectedBlockId.equals(currentBlockId)', 'state.is(tag)', 'wildcardRefusal(', 'block.blockId !== args.expectedBlockId', 'clearingPlantId.equals(blockId(state))']],
-	TARGET_NOT_LOADED: ['cell', 'the target block is in a loaded chunk', ['level.hasChunkAt(position)']],
+	TARGET_NOT_LOADED: ['cell', 'the target block is in a loaded chunk', ['ReadyChunks.ready(level, position)']],
 	TARGET_OCCUPIED: ['cell', 'the target cell is air or replaceable', ['canBeReplaced']],
 	TARGET_UNREACHABLE: ['cell', null],
 	AIM_NOT_REACHED: ['sight', null],
