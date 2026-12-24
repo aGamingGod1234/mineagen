@@ -2049,7 +2049,8 @@ public final class AgentControlScreen extends Screen {
 		int width = layout.contentWidth();
 		// The editor sits 6 px inside its drawn surface (renderInputSurfaces).
 		int promptY = bodyTop() + 6;
-		int promptHeight = Math.max(40, layout.contentBottom() - promptY - ROW_HEIGHT - 6 - FORM_GAP);
+		// Without its AI, a line under the box says why the buttons are off.
+		int promptHeight = Math.max(40, layout.contentBottom() - promptY - ROW_HEIGHT - 6 - FORM_GAP - (canUseAutomation() ? 0 : 12));
 		promptInput = multiLineInput(x + 6, promptY, width - 12, promptHeight, "Agent task",
 				"Say what you want, like: Build a safe shelter before night");
 		addRenderableWidget(promptInput);
@@ -2246,10 +2247,10 @@ public final class AgentControlScreen extends Screen {
 					? "Agents play the game for you. Press New agent to bring one in."
 					: snapshot.agents().size() + (snapshot.agents().size() == 1 ? " agent" : " agents") + ". Pick one to give it a task or manage it.";
 			case CREATE -> "Pick its AI, give it a name, and drop it into your world.";
-			case KEYS -> KEYS_NOTE;
+			case KEYS -> "How your agents' AI signs in.";
 			case TASK -> agent == null ? "" : AgentControlPresentation.stateLabel(agent) + ". Ask for one thing at a time; you can add more after it.";
 			case MANAGE -> agent == null ? "" : AgentControlPresentation.profileLabel(agent) + "  ·  " + AgentControlPresentation.stateLabel(agent);
-			case REMOVE_CONFIRM -> "It leaves your world for good, and its saved progress goes too.";
+			case REMOVE_CONFIRM -> "";
 		};
 		int x = page == Page.CREATE || page == Page.KEYS ? layout.formLeft() : layout.contentLeft();
 		int available = page == Page.CREATE || page == Page.KEYS ? layout.formWidth() : layout.contentWidth();
@@ -2394,6 +2395,7 @@ public final class AgentControlScreen extends Screen {
 		int y = emptyCreateTop;
 		// With the coordinator down nothing can scan, so its own reason is the answer,
 		// not "no tool found", which sends a player with working tools to the wrong place.
+		if (snapshot != null && status().danger() && !snapshot.automationAvailable() && bannerHolds(bannerLines())) return;
 		String message = snapshot != null && !snapshot.automationAvailable() ? cannotThink(snapshot, "Codex and Claude Code show up here in a moment.")
 				: AgentControlCatalog.providerRows().isEmpty()
 				? NO_AI
