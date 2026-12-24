@@ -87,6 +87,20 @@ public final class AgentClientPresentationVerification {
 		assertEquals(agent, AgentPlayerIdentity.find(snapshot, patternHumanName).orElseThrow(),
 				"authoritative snapshot membership enables agent presentation after synchronization");
 
+		// The remembered answers follow the roster: a bot that joins, is renamed or leaves is right at the next look.
+		UUID bodyId = AgentIdentity.offlinePlayerUuid(agent.playerName());
+		AgentClientRoster.snapshots().clear();
+		assertTrue(AgentClientRoster.body("Steve").agent() == null && !AgentClientRoster.body("Steve").is(bodyId),
+				"a person is nobody's body");
+		assertTrue(AgentClientRoster.body("Steve").is(null) == false, "no id is no match");
+		AgentClientRoster.snapshots().accept(snapshot);
+		assertEquals(agent, AgentClientRoster.body(agent.playerName()).agent(), "a bot is known once its roster arrives");
+		assertTrue(AgentClientRoster.body(agent.playerName()).is(bodyId), "a bot's body has its id");
+		assertFalse(AgentClientRoster.body(agent.playerName()).is(UUID.randomUUID()), "a person with a bot's name is not the bot");
+		AgentClientRoster.snapshots().accept(new AgentControlSnapshot(true, 3L, List.of()));
+		assertTrue(AgentClientRoster.body(agent.playerName()).agent() == null, "a bot that left is forgotten");
+		AgentClientRoster.snapshots().clear();
+
 		try {
 			AgentControlCatalog.installRuntimeCatalog(List.of(new AgentControlModelOption(
 					"codex", "gpt-future", "GPT Future", List.of("medium"), List.of("priority")
