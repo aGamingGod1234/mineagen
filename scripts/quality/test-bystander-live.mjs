@@ -8,7 +8,7 @@
 // Then the other half: a bot struck once by a mate must not strike back; struck twice within 5 s it must defend itself.
 // The same with arrows whose shooter does not look at the struck body.
 // Run it once with MINEAGEN_PLAYERS_SPARE_MATES=on and once with it off; off shows how often the hit happens at all.
-import { appendFile, mkdir, readdir } from 'node:fs/promises';
+import { appendFile, mkdir, readdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { join } from './lib/live-bodies.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
@@ -50,6 +50,12 @@ try {
 		for (const name of ['Digger', 'Mate']) for (const text of [`effect give ${name} minecraft:instant_health 1 20 true`, `effect give ${name} minecraft:saturation 2 20 true`]) await s.command(text);
 		await sleep(5_500); // longer than any blow is remembered
 	};
+	/** Whether a body's own defence began after this moment, from the server's danger logs (only Mate is ever struck here). */
+	const defendedSince = async (from) => {
+		const dir = path.join(out, 'server', 'arena-watch');
+		const logs = await Promise.all((await readdir(dir)).filter(name => name.endsWith('-danger.jsonl')).map(name => readFile(path.join(dir, name), 'utf8')));
+		return logs.join('\n').split('\n').some(line => line.includes('"rule":"default-defend"') && Number(/"atMs":(\d+)/.exec(line)?.[1]) > from);
+	};
 	for (let round = 0; round < rounds; round++) {
 		for (const kind of ['bot', ...Object.keys(MOBS)]) {
 			const row = { name: `${round}/walk/${kind}`, kind, round, on };
@@ -90,14 +96,18 @@ try {
 				let reading = true;
 				const watch = (async () => { while (reading) { low.own = Math.min(low.own, await digger.health()); low.theirs = Math.min(low.theirs, await mate.health()); await sleep(100); } })();
 				row.ends = [];
+				const from = Date.now();
 				for (let i = 0; i < blows; i++) { if (i) await sleep(900); row.ends.push(weapon === 'arrow' ? String(await s.command(`execute at Mate run summon arrow ~ ~2.6 ~ {Owner:${owner},Motion:[0d,-1.5d,0d],damage:2d}`)).slice(0, 80) : (await digger.start('attack', { targetId: ids.Mate, timeoutMs: 3_000 }, 3_000).done).code); }
-				await sleep(5_000);
+				await sleep(weapon === 'arrow' ? 8_000 : 5_000);
 				reading = false;
 				await watch;
 				row.lost = Math.round((theirs - low.theirs) * 10) / 10;
 				row.diggerLost = Math.round((own - low.own) * 10) / 10;
-				row.pass = row.lost > 0 && (blows === 1 ? row.diggerLost === 0 : row.diggerLost > 0);
-				if (!row.pass) row.failReason = `struck ${blows}x for ${row.lost}, struck back for ${row.diggerLost}`;
+				row.defended = await defendedSince(from);
+				// The body does not run after a shooter, so against arrows its defence starting is the answer, not a hit back.
+				const answered = weapon === 'arrow' ? row.defended : row.diggerLost > 0;
+				row.pass = row.lost > 0 && answered === (blows > 1);
+				if (!row.pass) row.failReason = `struck ${blows}x for ${row.lost}, struck back for ${row.diggerLost}, defence ${row.defended ? 'began' : 'never began'}`;
 			} catch (error) { row.error = String(error?.message ?? error).slice(0, 200); }
 			await note(row);
 		}
