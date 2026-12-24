@@ -511,7 +511,7 @@ public final class ObservationVisibility {
 		Vec3 end = ServerObservationCollector.loadedSightEndpoint(eye, direction, range, cell -> {
 			if (ReadyChunks.ready(level, cell)) return true;
 			cut[0] = true;
-			cut[1] = level.hasChunkAt(cell);
+			cut[1] = ReadyChunks.pending(level, cell);
 			return false;
 		});
 		return new ReadyLine(end, !cut[0], cut[1]);
