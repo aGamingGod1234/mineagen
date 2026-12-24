@@ -223,8 +223,8 @@ final class WayOn {
 		settling = false;
 	}
 
+	/** Has its own limits, so it takes nothing from the time to look and search. */
 	private void leanTick(ServerPlayer player, Body body) {
-		thinkTicks++;
 		// From where the body is, not from the middle of the way's last cell: a leg may end almost a block beside it.
 		float yaw = (float) Math.toDegrees(Math.atan2(player.getX() - brink.x() - 0.5D, brink.z() + 0.5D - player.getZ()));
 		if (!settling) {
