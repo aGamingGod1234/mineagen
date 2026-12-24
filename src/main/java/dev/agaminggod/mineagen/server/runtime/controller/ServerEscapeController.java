@@ -34,6 +34,7 @@ public final class ServerEscapeController implements ServerController {
 		net.minecraft.world.phys.Vec3 aim(ServerPlayer body, BlockPos at, Direction face, String itemId);
 		/** Null when placed, else why not. */
 		String place(ServerPlayer body, BlockPos at, Direction face, String itemId);
+		boolean mayDouse(ServerPlayer body, BlockPos at);
 	}
 
 	public static final long DEFAULT_TIMEOUT_MS = 60_000L;
@@ -68,6 +69,7 @@ public final class ServerEscapeController implements ServerController {
 	private EscapeMoves.Move move;
 	private String moveLabel;
 	private int safeTicks;
+	private boolean triedWater;
 	private int swims;
 	/** Pushes onto a bank from the body's own column, and across one open water column: each has its own tries. */
 	private int climbs, farClimbs;
@@ -105,9 +107,18 @@ public final class ServerEscapeController implements ServerController {
 		return switch (situation) {
 			case SAFE -> {
 				input.release();
-				if (++safeTicks < SAFE_TICKS) yield TickResult.running(0.9D);
-				yield finish(player, TickResult.succeeded("ESCAPED", (log.isEmpty() ? "Already safe: footing, eyes in air, no hole to climb, no shooter in sight"
-						: "Safe: footing, eyes in air, no hole to climb, no shooter in sight") + done() + facts(player)));
+				// Clear of the pool does not mean the fire is out. The lava reflex can hand back
+				// while the player is still losing health. Never wait out a long burn to claim success.
+				boolean burning = player.isOnFire();
+				boolean exposed = HazardExits.contact(player) != null;
+				boolean protectedFromFire = (burning || exposed) && HazardExits.fireResistant(player);
+				if (burning && !protectedFromFire && !exposed && !triedWater && EscapeMoves.canDouse(player)) {
+					safeTicks = 0;
+					triedWater = true;
+					yield startMove(player, EscapeMoves.douse(environment::mayDouse), "put out fire");
+				}
+				if ((protectedFromFire || !burning && !exposed) && ++safeTicks < SAFE_TICKS) yield TickResult.running(0.9D);
+				yield finish(player, footingResult(burning, exposed, protectedFromFire, done() + facts(player)));
 			}
 			// Lava belongs to the lava reflex, which outranks this job.
 			case LAVA -> { input.release(); yield TickResult.running(0.1D); }
@@ -116,6 +127,12 @@ public final class ServerEscapeController implements ServerController {
 			case PIT -> pit(player, now);
 			case SHOOTERS -> shooters(player);
 		};
+	}
+
+	static TickResult footingResult(boolean burning, boolean exposed, boolean resistant, String details) {
+		if (exposed && !resistant) return TickResult.failed("ESCAPE_EXPOSED", "Footing is still hazardous" + details, 0.5D);
+		if (burning && !resistant) return TickResult.failed("ESCAPE_BURNING", "Still burning on dry ground. The fire is not out" + details, 0.8D);
+		return TickResult.succeeded("ESCAPED", "On footing, eyes in air, no hole to climb, no shooter in sight" + details);
 	}
 
 	static Situation situation(ServerPlayer player) {
@@ -901,6 +918,7 @@ public final class ServerEscapeController implements ServerController {
 				player.getBlockX(), player.getBlockY(), player.getBlockZ(), player.getHealth(),
 				Math.max(0, player.getAirSupply()) / (double) SwimPlanning.AIR_TICKS_PER_SECOND,
 				player.isUnderWater() ? "under water" : player.isInWater() ? "in water" : player.onGround() ? "on footing" : "in the air",
-				(dev.agaminggod.mineagen.server.runtime.GameClock.nowMs() - startedAt) / 1000.0D);
+				(dev.agaminggod.mineagen.server.runtime.GameClock.nowMs() - startedAt) / 1000.0D)
+				+ (player.isOnFire() ? (HazardExits.fireResistant(player) ? ", burning with fire protection" : ", on fire") : "");
 	}
 }

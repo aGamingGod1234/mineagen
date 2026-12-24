@@ -986,7 +986,8 @@ public final class ServerActionExecutor {
 				}
 				String unseen = acceptLava && !floor ? null : unseenDropUnderFeet(player, position);
 				if (unseen != null && acceptLava && unseen.contains("ends in lava")) throw new AgentDomainException("UNSEEN_BELOW", unseen + FLOOR_LAVA_ADVICE);
-				if (unseen != null && !acceptLava) throw new AgentDomainException("UNSEEN_BELOW", unseen + " Not swung; acceptLavaRisk:true breaks it anyway");
+				if (unseen != null && !acceptLava) throw new AgentDomainException("UNSEEN_BELOW", unseen + " Not swung. Stand on another block and mine from the side;"
+						+ " acceptLavaRisk:true breaks it anyway unless the drop ends in lava");
 				String wasted = wastedOre(player, position);
 				if (wasted != null) throw new AgentDomainException("NO_TOOL", wasted);
 				ActiveAction action = ActiveAction.breakBlock(
@@ -1942,6 +1943,7 @@ public final class ServerActionExecutor {
 			}
 			public Vec3 aim(ServerPlayer body, BlockPos at, Direction face, String itemId) { return shelterEnvironment(parent, itemId).aim(body, at, face); }
 			public String place(ServerPlayer body, BlockPos at, Direction face, String itemId) { return shelterEnvironment(parent, itemId).place(body, at, face); }
+			public boolean mayDouse(ServerPlayer body, BlockPos at) { return protection.mayModifyBlock(body, body.level(), at); }
 		};
 	}
 
@@ -2784,26 +2786,26 @@ public final class ServerActionExecutor {
 	}
 
 	/**
-	 * Where water evaporates (no water clutch), breaking the only block the body stands on may drop it onto unseen lava.
-	 * Null when another block carries the body, water would not evaporate, or a safe landing is seen.
+	 * A break does not place water to catch a fall. Check the landing under the only support in every dimension.
+	 * Null when another block carries the body or a survivable landing is known.
 	 */
 	static String unseenDropUnderFeet(ServerPlayer player, BlockPos target) {
-		if (!player.onGround() || target.getY() != net.minecraft.util.Mth.floor(player.getY() + 1.0E-4D) - 1) return null;
-		net.minecraft.world.phys.AABB box = player.getBoundingBox();
-		boolean under = false;
-		for (int x = net.minecraft.util.Mth.floor(box.minX + 1.0E-7D); x <= net.minecraft.util.Mth.floor(box.maxX - 1.0E-7D); x++) {
-			for (int z = net.minecraft.util.Mth.floor(box.minZ + 1.0E-7D); z <= net.minecraft.util.Mth.floor(box.maxZ - 1.0E-7D); z++) {
-				BlockPos support = new BlockPos(x, target.getY(), z);
-				if (support.equals(target)) { under = true; continue; }
-				if (!player.level().getBlockState(support).getCollisionShape(player.level(), support).isEmpty()) return null;
+		if (!player.onGround() || !underFeet(player, target)) return null;
+		var box = player.getBoundingBox();
+		int top = net.minecraft.util.Mth.floor(box.minY - FOOT_EPSILON);
+		// A fence may carry the feet from the row below a slab. A nearby shape only helps if it actually touches them.
+		for (int x = net.minecraft.util.Mth.floor(box.minX + FOOT_EPSILON); x <= net.minecraft.util.Mth.floor(box.maxX - FOOT_EPSILON); x++) {
+			for (int z = net.minecraft.util.Mth.floor(box.minZ + FOOT_EPSILON); z <= net.minecraft.util.Mth.floor(box.maxZ - FOOT_EPSILON); z++) {
+				for (int y = top; y >= top - 1; y--) {
+					BlockPos support = new BlockPos(x, y, z);
+					if (!support.equals(target) && underFeet(player, support)) return null;
+				}
 			}
 		}
-		if (!under) return null;
-		if (!player.level().environmentAttributes().getValue(net.minecraft.world.attribute.EnvironmentAttributes.WATER_EVAPORATES, target)) return null;
-		dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.Fall drop = dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.dropThroughFloor(player);
+		var drop = dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.dropThroughFloor(player, target);
 		if (drop == null) return null;
-		if (drop.unknown()) return "It is the block you stand on and the bottom of the drop under it is not seen; water evaporates here, so the drop may end in lava.";
-		return "It is the block you stand on and the drop under it ends in " + drop.below() + " " + (drop.drop() + 1) + " block(s) down"
+		if (drop.unknown()) return "It is the block you stand on and the bottom of the drop under it is not seen.";
+		return "It is the block you stand on and the drop under it ends in " + drop.below() + " " + drop.drop() + " block(s) down"
 				+ ("drop".equals(drop.below()) ? ", a fall that kills at your health." : ".");
 	}
 
@@ -2811,12 +2813,22 @@ public final class ServerActionExecutor {
 	static final String FLOOR_LAVA_ADVICE = " It is the block you stand on, so acceptLavaRisk does not apply: not swung. Dig the block"
 			+ " beside you first and look into the hole, or stand on a block you place.";
 
-	/** Whether {@code target} is a block the body stands on (its feet's floor row, under its box). */
+	private static final double FOOT_EPSILON = 1.0E-7D;
+
+	/** Only a collision surface at the sole can support the body. No terrain below the contact area is inspected. */
 	static boolean underFeet(ServerPlayer player, BlockPos target) {
-		if (target.getY() != net.minecraft.util.Mth.floor(player.getY() + 1.0E-4D) - 1) return false;
-		net.minecraft.world.phys.AABB box = player.getBoundingBox();
-		return target.getX() >= net.minecraft.util.Mth.floor(box.minX + 1.0E-7D) && target.getX() <= net.minecraft.util.Mth.floor(box.maxX - 1.0E-7D)
-				&& target.getZ() >= net.minecraft.util.Mth.floor(box.minZ + 1.0E-7D) && target.getZ() <= net.minecraft.util.Mth.floor(box.maxZ - 1.0E-7D);
+		var box = player.getBoundingBox();
+		int x = target.getX(), y = target.getY(), z = target.getZ();
+		if (x + 1 <= box.minX + FOOT_EPSILON || x >= box.maxX - FOOT_EPSILON
+				|| z + 1 <= box.minZ + FOOT_EPSILON || z >= box.maxZ - FOOT_EPSILON
+				|| y >= box.minY - FOOT_EPSILON || y + 1.5D < box.minY - FOOT_EPSILON) return false;
+		VoxelShape shape = player.level().getBlockState(target).getCollisionShape(player.level(), target, CollisionContext.of(player));
+		for (var part : shape.toAabbs()) {
+			if (Math.abs(y + part.maxY - box.minY) <= FOOT_EPSILON
+					&& x + part.maxX > box.minX + FOOT_EPSILON && x + part.minX < box.maxX - FOOT_EPSILON
+					&& z + part.maxZ > box.minZ + FOOT_EPSILON && z + part.minZ < box.maxZ - FOOT_EPSILON) return true;
+		}
+		return false;
 	}
 
 	/** How close to a block heard lava must be for a break to be refused as letting it flow in. */
