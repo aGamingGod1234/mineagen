@@ -56,7 +56,15 @@ public final class CoordinatorExhaustedStatusSnapshotVerification {
 		assertTrue(!AgentServerRuntime.waitingStatus(CoordinatorRecoveryState.STOPPED, false, true).equals(starting),
 				"a coordinator Minecraft will not start is never shown as starting");
 		assertTrue(!AgentServerRuntime.waitingStatus(null, false, false).equals(starting), "no supervisor is offline");
-		return assertions + 5;
+		assertTrue(LiveTaskViewSync.offlineStatus(starting, false).equals("Starting"),
+				"the live task window says starting, like the control center");
+		assertTrue(LiveTaskViewSync.offlineStatus(starting, true).equals("Starting; displayed data may be stale"),
+				"a reconnecting coordinator still marks the shown task as old");
+		assertTrue(LiveTaskViewSync.offlineStatus(status, false).equals("Coordinator offline"),
+				"an empty live task window does not warn about old data");
+		assertTrue(LiveTaskViewSync.offlineStatus(status, true).equals("Coordinator offline; displayed data may be stale"),
+				"a failure with a task on screen keeps its warning");
+		return assertions + 9;
 	}
 
 }
