@@ -274,7 +274,6 @@ jar {
 	from("LICENSE") {
 		rename { "${it}_${archiveName}" }
 	}
-	from("NOTICE-FONTS.md")
 	from("coordinator") {
 		into "mineagen/coordinator"
 		coordinatorRuntimeIncludes.each { include it }
@@ -356,7 +355,7 @@ tasks.register('stageWindowsDistribution', Sync) {
 		inputs.property 'distributionGuideVersions', guideVersions
 		filter { String line -> guideVersions.inject(line) { text, token, value -> text.replace(token, value) } }
 	}
-	from('LICENSE', 'NOTICE-FONTS.md')
+	from("LICENSE")
 }
 
 tasks.register('packageWindowsDistribution', Zip) {
@@ -455,7 +454,10 @@ tasks.register('verifyCore', JavaExec) {
 	}
 }
 
+// The checks here are verification mains, not JUnit tests. Without one the test task only spends seconds looking for some.
 tasks.named('test') {
+	def sources = sourceSets.test.java
+	onlyIf('there are JUnit tests') { sources.files.any { it.getText('UTF-8').contains('org.junit') } }
 	failOnNoDiscoveredTests = false
 }
 
@@ -663,6 +665,29 @@ if (project.mc_compat in ['26.1', '26.2']) {
 					'test_pov_agent_lighting.PovAgentLightingRegression.test_available_vanilla_callers_derive_light_from_operator',
 					'test_pov_map_visibility.PovMapVisibilityRegression.test_exact_target_map_visibility_invocations'
 		}
+	}
+}
+
+// What runServer would start, written down so scripts/live-server.py --from-build can boot it without a second Gradle.
+tasks.register('writeServerLaunch') {
+	group = 'verification'
+	description = 'Writes the development server command that runServer would run to build/live-server/launch-<target>.json.'
+	def run = tasks.named('runServer')
+	def launch = layout.buildDirectory.file("live-server/launch-${project.mc_compat}.json")
+	dependsOn { run.get().taskDependencies.getDependencies(run.get()) }
+	dependsOn tasks.named('installCoordinatorProductionDependencies'), ':voice-addon:jar'
+	outputs.file(launch)
+	outputs.upToDateWhen { false }
+	doLast {
+		def server = run.get()
+		launch.get().asFile.text = groovy.json.JsonOutput.toJson([
+			java     : server.javaLauncher.get().executablePath.asFile.absolutePath,
+			// Loom passes the class path through a file that only runServer itself writes.
+			jvmArgs  : server.allJvmArgs*.toString().findAll { !it.startsWith('@') },
+			classpath: server.classpath.files*.absolutePath,
+			mainClass: server.mainClass.get(),
+			args     : server.argumentProviders.collectMany { it.asArguments().toList() }*.toString()
+		])
 	}
 }
 

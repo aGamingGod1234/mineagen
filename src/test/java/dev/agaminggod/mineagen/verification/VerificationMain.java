@@ -21,6 +21,7 @@ import dev.agaminggod.mineagen.client.gui.AgentRosterGridLayoutVerification;
 import dev.agaminggod.mineagen.client.gui.AgentRosterGridVerification;
 import dev.agaminggod.mineagen.client.gui.ConsoleThemeVerification;
 import dev.agaminggod.mineagen.client.gui.LocalizationVerification;
+import dev.agaminggod.mineagen.client.gui.ground.GroundSightVerification;
 import dev.agaminggod.mineagen.client.control.AgentClientPresentationVerification;
 import dev.agaminggod.mineagen.client.navigation.LocalPathfinderVerification;
 import dev.agaminggod.mineagen.control.AgentControlVerification;
@@ -211,6 +212,9 @@ public final class VerificationMain {
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(InterventionAuditVerification.class, InterventionAuditVerification::verify)));
 			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.runtime.controller.NavigationMotionVerification::verify));
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(ProgramActionLedgerVerification.class, ProgramActionLedgerVerification::verify)));
+			// Both are slow on their own and share nothing with the checks below: the first waits out the real handshake limit.
+			pendingChecks.add(parallelChecks.submit(MultiplexedServerBridgeVerification::verifyHandshakeDeadline));
+			pendingChecks.add(parallelChecks.submit(dev.agaminggod.mineagen.server.runtime.ExplicitFrameResumeVerification::verify));
 			String strategyJar = System.getProperty("mineagen.verify.strategyKnowledgeJar");
 			String strategyGuide = System.getProperty("mineagen.verify.strategyKnowledgeGuide");
 			if (strategyJar != null && strategyGuide != null) {
@@ -313,6 +317,7 @@ public final class VerificationMain {
 		passedAssertions += AgentControlSelectionStateVerification.verify();
 		passedAssertions += AgentRosterViewStateVerification.verify();
 		passedAssertions += runSuite(AgentControlLayoutVerification.class, AgentControlLayoutVerification::verify);
+		passedAssertions += runSuite(GroundSightVerification.class, GroundSightVerification::verify);
 		passedAssertions += AgentNowCardLayoutVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.control.AgentNowCardVerification.verify();
 		passedAssertions += AgentControlSubmissionVerification.verify();
