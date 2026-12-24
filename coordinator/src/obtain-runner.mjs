@@ -305,7 +305,7 @@ function withoutQuarry(o, quarry) {
 }
 
 /** A hostile on the body now, by obtain's one rule (hostileIsDanger: one within 10 blocks, or a ranged mob after it). */
-function hostileOn(o) {
+export function hostileOn(o) {
 	if (!hostileIsDanger(threatRows(o) === null ? { ...o, player: { ...o?.player, threats: [] } } : o)) return null;
 	const at = o?.player ?? {};
 	const near = [...(threatRows(o) ?? []), ...(Array.isArray(o?.entities) ? o.entities.filter((row) => row?.hostile === true && row.alive !== false) : [])]

@@ -298,6 +298,7 @@ export class LiveTaskViews {
  }
  /** An obtain of an End kit or portal kit item that came back failed (not a danger stop) releases that fix on the route line this life. */
  #noteKitHandback(record, tool, result) {
+  if (tool?.arguments?.enchant !== undefined) return;
   if (!beatsTheGame(record.currentGoalSpec) || tool?.kind !== 'obtain' || !['FAILED', 'TIMED_OUT'].includes(result?.state) || result.reasonCode === 'OBSERVATION_UNAVAILABLE'
    || /DANGER|HEALTH|CANCEL|INTERRUPT/.test(result.reasonCode ?? '')) return;
   const raw = typeof result.item === 'string' ? result.item : tool.arguments?.item;

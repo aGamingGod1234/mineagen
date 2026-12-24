@@ -108,6 +108,8 @@ export class SkillJobs {
 	 */
 	async start(request, record, tool, operation) {
 		const deps = this.#deps;
+		// An enchant is a short errand the AI waits for (skills.enchant).
+		if (tool.arguments?.enchant !== undefined) return deps.blockingRun(record, (run) => operation(run, request));
 		if (!getSwitch('skills.backgroundJobs').value || !JOB_KINDS.has(tool.kind) || request.habitTurned === true) return deps.blockingRun(record, (run) => operation(run, request));
 		const owns = getSwitch('skills.modelOwnsJobStops').value === true;
 		const { agentId } = record;

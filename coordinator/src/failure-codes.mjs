@@ -20,6 +20,16 @@ export const FAILURE_CODES = Object.freeze({
 	ESCAPE_BURNING: ['body', null],
 	ESCAPE_TIMEOUT: ['body', null],
 	ESCAPE_STEP_REFUSED: ['body', null],
+	// do_step enchant (enchant-run.mjs): ENCHANTED is the goal; the rest say what an enchantment lacked.
+	ENCHANTED: ['ok'],
+	ENCHANT_TIMED_OUT: ['body', null],
+	ITEM_NOT_HELD: ['item', null],
+	NO_TABLE: ['item', null],
+	NO_LAPIS: ['item', null],
+	TOO_FEW_LEVELS: ['item', null],
+	OFFER_TOO_LOW: ['item', null],
+	NOT_ENCHANTABLE: ['item', null],
+	NOT_ENCHANTED: ['item', null],
 	// ServerActionExecutor: a reflex held the running action paused past REFLEX_HOLD_LIMIT_MS.
 	HELD_BY_REFLEX: ['body', null],
 	UNDERGROUND: ['ok'],

@@ -30,6 +30,7 @@ import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
 import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget, gatherSide, refusedGatherFloor } from './gather-targets.mjs';
+import { runEnchant } from './enchant-run.mjs';
 import { SkillJobs, mobSteer } from './skill-jobs.mjs';
 export { gatherStepTimeout } from './gather-targets.mjs';
 // Slots per menu page obtain's loot step asks for: one chest row.
@@ -2252,6 +2253,13 @@ export class NativeToolRuntime {
 		// Chests opened and structures searched for loot (loot-sources.mjs) are kept the same way, so no call loots twice.
 		const kept = this.#obtainMemory(record.agentId, this.#observations.get(record.agentId)?.observation ?? null);
 		const stations = { now: this.#stepNow, placed: kept.placed, loads: kept.loads, approaches: kept.approaches, looted: kept.looted };
+		// skills.enchant: do_step enchant is an obtain that ends at an enchanting table; no kit trip after it.
+		if (tool.arguments?.enchant !== undefined) {
+			blockingRun.ownOrder = request.habitTurned !== true;
+			const level = async () => { const hud = await this.#inspect({ kind: 'inspect', section: 'hud' }, record, { withSearch: false }); return hud?.vitals?.xpLevel ?? null; };
+			return runEnchant(tool.arguments, body, { now: this.#stepNow, placed: stations.placed, level,
+				obtain: (item, count, timeoutMs) => runObtain({ item, count, timeoutMs }, body, stations) }).finally(() => { blockingRun.ownOrder = false; });
+		}
 		const held = inventoryKey(this.#observations.get(record.agentId)?.observation);
 		// Until the item is in hand the order is the AI's own (order-stops.mjs); the kit trip after it is the habit's.
 		blockingRun.ownOrder = request.habitTurned !== true;

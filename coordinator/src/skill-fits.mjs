@@ -250,6 +250,7 @@ function meatInView(o) {
  * stop is not one (the source may still be there), nor a failed observation.
  */
 export function foodStockHandback(tool, result) {
+	if (tool?.arguments?.enchant !== undefined) return false;
 	if (!['FAILED', 'TIMED_OUT'].includes(result?.state) || result.reasonCode === 'OBSERVATION_UNAVAILABLE') return false;
 	const id = value => String(value ?? '').trim().toLowerCase().replace(/[\s-]+/g, '_').replace(/^minecraft:/, '');
 	if (tool?.kind === 'obtain') return COOKED_MEAT.test(`minecraft:${id(typeof result.item === 'string' ? result.item : tool.arguments?.item)}`);
@@ -261,6 +262,7 @@ export function foodStockHandback(tool, result) {
  * of time. The trip then goes down with the wood it has, as a player who finds no tree nearby does.
  */
 export function woodStockHandback(tool, result) {
+	if (tool?.arguments?.enchant !== undefined) return false;
 	if (tool?.kind !== 'obtain' || !['FAILED', 'TIMED_OUT'].includes(result?.state) || result.reasonCode === 'OBSERVATION_UNAVAILABLE') return false;
 	const id = String(typeof result.item === 'string' ? result.item : tool.arguments?.item ?? '').trim().toLowerCase().replace(/^#?minecraft:/, '').replace(/^#/, '');
 	return /^(log|logs|planks|[a-z_]+_(log|planks|stem))$/.test(id);
