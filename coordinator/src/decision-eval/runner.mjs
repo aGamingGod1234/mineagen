@@ -54,7 +54,7 @@ const RATE_LIMIT_TEXT = /rate.?limit|usage limit|overloaded|429|too many request
 const execFileAsync = promisify(execFile);
 
 /** Harness paths: hashed separately by the CLI, and overlaid onto older builds, so they never make a build dirty. */
-export const HARNESS_PATHSPEC = Object.freeze(['--', '.', ':(exclude)coordinator/src/decision-eval', ':(exclude)scripts/decision-eval']);
+export const HARNESS_PATHSPEC = Object.freeze(['--', '.', ':(exclude)coordinator/src/decision-eval', ':(exclude)scripts/decision-eval', ':(exclude)coordinator/src/codex-route.mjs']);
 
 /** The build under test: commit, dirty flag and a fingerprint over the commit and the rendered prefix. */
 export async function buildFingerprint(repositoryRoot, prefix) {

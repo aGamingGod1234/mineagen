@@ -5,8 +5,8 @@ test('failed admission never acknowledges a wake', { timeout: 120_000 }, async (
 
 test('removal owns unopened persisted inbox', { timeout: 120_000 }, async () => { await removedUnopenedInbox(); });
 
-test('missing pending receipt blocks admission retry', { timeout: 120_000 }, async () => { await missingPendingReceipt('missing'); });
+test('missing pending receipt: a resent message is still delivered once', { timeout: 120_000 }, async () => { await missingPendingReceipt('missing'); });
 
-test('null pending receipt blocks admission retry', { timeout: 120_000 }, async () => { await missingPendingReceipt('null'); });
+test('null pending receipt: a resent message is still delivered once', { timeout: 120_000 }, async () => { await missingPendingReceipt('null'); });
 
 test('wake acknowledgement precedes provider acceptance', { timeout: 120_000 }, async () => { await wakeAck(); });

@@ -14,6 +14,8 @@
 // Without --card or --valid, a comparison plays copy 1 of every room first and stops playing a room once its answer is
 // clear: the same on every arm in its first 3 valid copies, or cleanly different in its first 7 (lib/settle.mjs).
 // --play-all plays every copy listed.
+// A batch without --card stops when its first rooms gave some arm no valid run at all (its AI never started, say): at
+// least 8 rooms, and all those in play by then. Exit code 5. --play-all plays on.
 // ROOMS.txt, one line per room (see parseCommands in lib/room-batch-core.mjs):
 //   @carve-hidden-lava BUILD_ONLY=carve-hidden-lava node scripts/quality/test-build-live.mjs scripts/quality/carve-hidden-fluid-spots.json $OUT $JAR --descriptive
 // A line without FIXTURE_TICK_RATE plays at 60 where its fixture is known to play the same game (lib/play-rate.mjs).
@@ -266,15 +268,16 @@ try {
 	}, 5_000) : null;
 	// The boat poll waits for the room's end itself; a Windows poll answers at once, so it gets a pause between asks.
 	const cardRun = card ? { watch: cardWatch({ card: card.json, newArm: card.newArm, oldArm: card.oldArm, out, log }), line: report => cardLine(report, card.json) } : null;
-	const result = await runBatch({ batch, rooms, arms: flags.arms, pool, vms, out, roomTimeoutMs, log, rewrite, signal: controller.signal, valid, keepWorlds: flags.keepWorlds === true, serverMods, card: cardRun, settle, ...(windowsHosts ? { pollMs: 10_000 } : {}) });
+	const result = await runBatch({ batch, rooms, arms: flags.arms, pool, vms, out, roomTimeoutMs, log, rewrite, signal: controller.signal, valid, keepWorlds: flags.keepWorlds === true, serverMods, card: cardRun, settle, ...(flags.playAll ? { barrenAfter: null } : {}), ...(windowsHosts ? { pollMs: 10_000 } : {}) });
 	if (result.verdict) await writeFile(path.join(out, 'verdict.json'), `${JSON.stringify(result.verdict, null, 1)}\n`);
 	await writeFile(path.join(out, 'batch.json'), JSON.stringify({ ...batch, began, ended: new Date().toISOString(), wallSeconds: result.wallSeconds,
-		switches: Object.fromEntries(Object.entries(result.merged ?? {}).map(([arm, entry]) => [arm, entry.summary?.switches ?? null])), outcomes: result.outcomes, verdict: result.verdict, settled: result.settled, topUps: result.topUps, cost: result.cost, machines: result.machines }, null, 2) + '\n');
+		switches: Object.fromEntries(Object.entries(result.merged ?? {}).map(([arm, entry]) => [arm, entry.summary?.switches ?? null])), outcomes: result.outcomes, verdict: result.verdict, settled: result.settled, barren: result.barren, topUps: result.topUps, cost: result.cost, machines: result.machines }, null, 2) + '\n');
 	await writeFile(path.join(out, 'summary.txt'), result.text + '\n');
 	console.log(result.text);
 	const leftover = result.machines.filter(vm => !vm.destroyed && !vm.returned);
 	const reused = result.machines.filter(vm => vm.reused).length;
 	if (warmPool) console.log(`machines: ${reused} reused from the warm pool, ${result.machines.length - reused} started; ${result.machines.filter(vm => vm.returned).length} back in the pool, ${result.machines.filter(vm => vm.destroyed).length} deleted`);
+	if (result.barren) process.exitCode = 5;
 	if (controller.signal.aborted) process.exitCode = 130;
 	if (signInStop) { console.error(`STOPPED: Codex refreshed the sign-in in room ${signInStop}; check the account before another model batch`); process.exitCode = 4; }
 	if (leftover.length) { console.error(`NOT DELETED: ${leftover.map(vm => vm.id).join(', ')} (${windowsHosts ? `kill its room and delete C:/aa-runs/batches/${batch.name} on that PC` : 'delete them with boat delete ID --yes'})`); process.exitCode = 3; }
