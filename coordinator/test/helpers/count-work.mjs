@@ -1,8 +1,8 @@
 import { Session } from 'node:inspector';
-import { setFlagsFromString } from 'node:v8';
+import { serialize, setFlagsFromString } from 'node:v8';
 
-const { stringify } = JSON;
 // Built-in calls whose cost grows with the data: the engine's own counts see one call, however much it copies or searches.
+// Not counted: a spread ([...list], {...row}), which is syntax, and the search a regular expression does by itself (test, exec, match).
 const NATIVE = [
 	[Buffer, 'concat', (out) => out.length],
 	[Buffer, 'from', (out) => out.length],
@@ -12,11 +12,17 @@ const NATIVE = [
 	[Buffer.prototype, 'toString', (out) => out.length],
 	[String.prototype, 'indexOf', (at, text, [, from = 0]) => (at === -1 ? text.length : at + 1) - from],
 	[String.prototype, 'includes', (_, text) => text.length],
+	[String.prototype, 'split', (_, text) => text.length],
+	[String.prototype, 'replace', (_, text) => text.length],
+	[String.prototype, 'replaceAll', (_, text) => text.length],
+	[Array.prototype, 'join', (text) => text.length],
+	[Array.prototype, 'sort', (out) => out.length],
+	[Array.prototype, 'toSorted', (out) => out.length],
 	[Array.prototype, 'slice', (out) => out.length],
 	[Array.prototype, 'concat', (out) => out.length],
 	[JSON, 'parse', (_, json, [text]) => String(text).length],
 	[JSON, 'stringify', (text) => text?.length ?? 0],
-	[globalThis, 'structuredClone', (copy) => stringify(copy)?.length ?? 0],
+	[globalThis, 'structuredClone', (copy) => serialize(copy).length],
 ];
 
 // Started when the test file loads: code that ran before the start is counted per call, not per block, and optimised code

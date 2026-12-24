@@ -39,8 +39,8 @@ async function settled() {
 // Nothing else on the AI side runs while one message is worked on, and about three samples a second arrive for each bot. The
 // numbers in brackets are from when this was written. Above a limit: do less for each message, before raising it.
 const MOST_IN_ONE_FILE = 180_000; // 121,205
-const MOST_CODE = 900_000; // 592,585
-const MOST_COPIED = 2_700_000; // 1,864,923, the first sample
+const MOST_CODE = 900_000; // 592,799
+const MOST_COPIED = 3_000_000; // 2,129,968
 
 test('one sample with everything in it, which wakes the AI, costs a set amount of work, also when the memory is full', async () => {
 	const registry = new AgentRegistry();

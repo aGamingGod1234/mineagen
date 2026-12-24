@@ -45,5 +45,11 @@ test('a waiting call is named however it is written', () => {
 	assert.deepEqual(calls("import fs from 'node:fs'; const { readFileSync } = fs; export function a(name) { return fs[name]('a'); }"), ['(load) > readFileSync', 'a > [any]']);
 	assert.deepEqual(calls("import { existsSync } from 'node:fs'; export function a({ there = existsSync } = {}) { return there('a'); }"), ['a > existsSync'], 'handed on as a default');
 	assert.deepEqual(calls("import fs from 'node:fs'; export const save = { row(x) { fs.appendFileSync('a', x); } }; on('message', () => Atomics.wait(cell, 0, 0));"), ['(unnamed) > Atomics.wait', 'row > appendFileSync']);
+	assert.deepEqual(calls("import fs from 'node:fs'; const disk = fs; function a({ io = fs } = {}) { io.rmSync('a'); use(fs.promises); }"), ['(load) > the whole of fs', 'a > the whole of fs'], 'under another name');
+	assert.deepEqual(calls("import { default as disk } from 'node:fs'; class A { #a() { this.io = disk; } b({ io = disk } = {}) { io.rmSync('a'); } }"), ['#a > the whole of disk', 'b > the whole of disk']);
+	assert.deepEqual(calls("export { readFileSync as read, promises } from 'node:fs'; export * from 'node:child_process';"), ['(load) > readFileSync', '(load) > the whole of node:child_process'], 'handed on to another file');
+	assert.deepEqual(calls("async function a() { (await import('node:fs')).rmSync('a'); } const b = () => process.getBuiltinModule('fs').rmSync('a');"), ['a > the whole of node:fs', 'b > getBuiltinModule']);
+	assert.deepEqual(calls("import { createRequire } from 'node:module'; const load = createRequire(import.meta.url); load('fs').rmSync('a');"), ['(load) > require']);
+	assert.deepEqual(calls("import { DatabaseSync } from 'node:sqlite'; function a() { return new DatabaseSync('a'); }"), ['a > DatabaseSync']);
 	assert.deepEqual(calls("import { existsSync } from './mine.mjs'; import { readFile } from 'node:fs'; function a(o) { readFile('a', o); o.existsSync(1); return { existsSync: 1 }; }"), []);
 });

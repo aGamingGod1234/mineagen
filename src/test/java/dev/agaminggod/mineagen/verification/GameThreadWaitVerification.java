@@ -24,30 +24,38 @@ import java.util.function.Predicate;
  * method that holds it in ALLOWED with the reason. It cannot see a plain block read of ground nobody asked about first.
  */
 public final class GameThreadWaitVerification {
+	private static final String SAVED = "Minecraft reads this small file once after a start, at the first use, and keeps it in memory";
 	/** Right as they are. A place allows everything at and below it, "place > call" only that call, "lock X" the wait for that lock. */
 	private static final Map<String, String> ALLOWED = Map.ofEntries(
 			Map.entry("AgentServerRuntime.start", "the server starts, nobody plays yet"),
 			Map.entry("InterventionAuditHook.serverStarting", "the server starts, nobody plays yet"),
 			Map.entry("FixtureServerHost.runIfConfigured", "a test host, before it starts a game"),
-			Map.entry("MultiplexedServerBridge.defaultActionJournal", "reads the order record once, when the AI side is first set up"),
-			Map.entry("MultiplexedServerBridge.readSecret", "once, when the AI side is first set up"),
-			Map.entry("MultiplexedServerBridge.start", "opens the port once, when the AI side is first set up"),
-			Map.entry("DurableActionJournal.openPersistentChannel", "opens the order record for the first order of a world, or after a failed write"),
+			Map.entry("DurableActionJournal.openPersistentChannel", "opens the order record and checks what is in it: at the first order after a start, after a rewrite or a failed write"),
 			Map.entry("DurableActionJournal.writeFully", "hands one entry to the system; the disk is forced on a thread of its own"),
-			Map.entry("DurableActionJournal.writeLog", "makes the order record for a world's first order, or rewrites it, about once in 16,000 entries"),
+			Map.entry("DurableActionJournal.writeLog", "makes the order record for a world's first order, or rewrites it, about once in 16,000 entries, and forces it to the disk"),
 			Map.entry("DurableActionJournal.appendFrame > Files.exists", "a world's first order"),
 			Map.entry("DurableActionJournal.fileSize", "a world's first order, or a rewrite"),
 			Map.entry("DurableActionJournal.recoverFailedAppend", "after a failed write"),
 			Map.entry("lock JournalDiskSync.file", "only that rewrite and the stop wait for a running force"),
-			Map.entry("lock DurableActionJournal", "the other thread has it only when the AI side connects"),
-			Map.entry("DurableActionJournal.close", "saves at the stop"),
 			Map.entry("RouteMemory.finishWrites", "saves at the stop"),
 			Map.entry("CoordinatorProcessSupervisor.terminateForShutdown", "ends the AI side's process at the stop"),
 			Map.entry("CoordinatorProcessSupervisor.OwnedProcessChild.isAlive", "only tests start the AI side this way"),
 			Map.entry("CoordinatorProcessSupervisor.OwnedMaintenanceWorker.close", "ends its own thread at the stop"),
 			Map.entry("lock FixtureServerHost.lifecycleLock", "a test host, between games"),
+			Map.entry("FixtureServerHost.loadWorldData", "a test host, before it starts a game"),
+			Map.entry("FixtureHostMinecraftServerMixin.mineagen$skipChunkSaveWhenDiscarding", "Minecraft's own save at the stop, which a test host can leave out"),
+			Map.entry("FixtureHostMinecraftServerMixin.mineagen$skipPlayerSaveWhenDiscarding", "Minecraft's own save at the stop, which a test host can leave out"),
+			Map.entry("AgentSavedData.get", SAVED),
+			Map.entry("ObservedWorldIdentity.get", SAVED),
+			Map.entry("PovParkedHomes.get", SAVED),
+			Map.entry("PovReportOutbox.get", SAVED),
+			Map.entry("VoiceConsentChoices.get", SAVED),
+			Map.entry("VoiceDirectorSavedData.get", SAVED),
+			Map.entry("WorldPlayerNames.get", SAVED),
+			Map.entry("AgentVisualIdentity.loadManifest", "once, at the first use of the class: a small file out of the mod's own jar"),
 			Map.entry("PlayerTextInteraction.FilteredEdit.tick", "asked only once the answer is there")
 	);
+	private static final String BRIDGE = "when the link to the AI side is set up: at the start, when its port or secret changed, and at each new try after a failed one: ";
 	/** Not right, but known, with how often it happens. Take a mended one off; one that no longer waits does not fail here. */
 	private static final Map<String, String> KNOWN = Map.ofEntries(
 			Map.entry("CoordinatorProcessOwnership.sameStart", "every tick, except on Windows: asks the system when the AI side's process began"),
@@ -64,16 +72,22 @@ public final class GameThreadWaitVerification {
 			Map.entry("CoordinatorProcessSupervisor.configureSharedVoiceEndpoint", "the AI side's settings were read anew"),
 			Map.entry("CoordinatorProcessSupervisor.acceptOwnedDependencyFingerprint", "a new AI side was found good, or was rolled back"),
 			Map.entry("AgentPlayerNameReservations.hasArtifacts", "somebody makes a bot: asks for up to 14 files"),
-			Map.entry("OfflineAgentPlayers.copyIdentityFile", "once for a bot of an old version")
+			Map.entry("OfflineAgentPlayers.copyIdentityFile", "once for a bot of an old version"),
+			Map.entry("OfflineAgentPlayers.stageConnectedLegacyMigration", "once for a bot of an old version"),
+			Map.entry("OfflineAgentPlayers.completeConnectedLegacyMigration", "once for a bot of an old version"),
+			Map.entry("MultiplexedServerBridge.defaultActionJournal", BRIDGE + "reads the whole order record"),
+			Map.entry("MultiplexedServerBridge.readSecret", BRIDGE + "reads the secret's file"),
+			Map.entry("MultiplexedServerBridge.start", BRIDGE + "opens the port"),
+			Map.entry("DurableActionJournal.close", "at the stop, and " + BRIDGE + "waits for the disk")
 	);
 	/** Ask Minecraft whether ground is there and then look at it, which stops the game while that ground is still being made. */
 	private static final Set<String> KNOWN_GROUND = Set.of(
 			"AdvancedInteractionService.requireBlockPreflight", "AgentManager.findRecoverySpawn", "AgentManager.recoveryColumn",
 			"BreakExposureEvidence.capture", "DeathSiteSight.facts", "EdgeExposure.glance", "FailureBlocker.blocker", "FarSight.Sight.loadedPath",
 			"FurnaceMemory.probe", "HearingPerception.mood", "MinecraftNavigationWorld.acquiredState", "ObservationVisibility.hasLoadedSightPath",
-			"PortalFrameSight.observe", "ReadyChunks.state", "SeenTerrain.1.live", "SeenTerrain.feel", "ServerActionExecutor.hiddenBreakTargetMessage",
+			"PlayerTextInteraction.writeSign", "PortalFrameSight.observe", "ReadyChunks.pending", "ReadyChunks.ready", "ReadyChunks.state", "SeenTerrain.1.live", "SeenTerrain.feel", "ServerActionExecutor.hiddenBreakTargetMessage",
 			"ServerActionExecutor.interactBlock", "ServerDigController.plan", "ServerEscapeController.connectedWater", "ServerEscapeController.standable",
-			"ServerObservationCollector.blocks", "ServerObservationCollector.collect", "ServerObservationCollector.hasLoadedChunk",
+			"ServerObservationCollector.blocks", "ServerObservationCollector.collect", "ServerObservationCollector.hasLoadedChunk", "ServerObservationCollector.inspectionSection",
 			"ServerObservationCollector.rawSpatialObservation", "ServerObservationCollector.sightedNow", "ServerObservationCollector.skyOpenAt",
 			"ServerObservationCollector.spatialObservation", "ServerRestController.underground", "ServerSpawnerHoldController.inViewFortressSpawner",
 			"ServerSpawnerHoldController.seenFortressSpawner", "ServerTravelController.trailGround", "SightedFeatures.sample", "VoidColumn.below"
@@ -81,6 +95,8 @@ public final class GameThreadWaitVerification {
 
 	private static final Set<String> ALWAYS = Set.of("java/nio/file/Files", "java/io/FileInputStream", "java/io/FileOutputStream",
 			"java/io/RandomAccessFile", "java/io/FileReader", "java/io/FileWriter", "java/net/HttpURLConnection", "java/net/URLConnection");
+	/** Of a stream nobody can tell a file, a socket or another program from. */
+	private static final Set<String> READS = Set.of("read", "readAllBytes", "readNBytes", "readLine", "lines", "skip", "transferTo");
 	private static final Map<String, Set<String>> BY_NAME = Map.ofEntries(
 			Map.entry("java/nio/channels/FileChannel", Set.of("open", "force", "read", "write", "truncate", "lock", "transferTo", "transferFrom", "map")),
 			Map.entry("java/io/File", Set.of("exists", "isFile", "isDirectory", "length", "lastModified", "list", "listFiles", "delete", "mkdir", "mkdirs",
@@ -103,6 +119,11 @@ public final class GameThreadWaitVerification {
 			Map.entry("java/util/jar/JarFile", Set.of("<init>")),
 			Map.entry("java/lang/Object", Set.of("wait")),
 			Map.entry("java/lang/Thread", Set.of("sleep", "join")),
+			Map.entry("java/nio/file/Path", Set.of("toRealPath")),
+			Map.entry("java/io/InputStream", READS),
+			Map.entry("java/io/BufferedInputStream", READS),
+			Map.entry("java/io/InputStreamReader", READS),
+			Map.entry("java/io/BufferedReader", READS),
 			Map.entry("java/util/concurrent/locks/LockSupport", Set.of("park", "parkNanos", "parkUntil"))
 	);
 
@@ -112,15 +133,27 @@ public final class GameThreadWaitVerification {
 		// A socket made without an address connects to nothing yet.
 		if (named != null) return named.contains(call.name()) && !(call.owner().endsWith("Socket") && call.type().equals("()V"));
 		if (call.name().equals("managedBlock")) return true;
+		if (call.owner().startsWith("net/minecraft/")) return usesFiles(call);
 		if (!call.owner().startsWith("java/util/concurrent/")) return false;
 		return switch (call.name()) {
 			case "await", "awaitUninterruptibly", "acquire", "acquireUninterruptibly", "take", "awaitTermination", "awaitQuiescence", "invokeAll",
-					"invokeAny", "lock", "lockInterruptibly", "exchange", "transfer", "join", "awaitAdvance", "arriveAndAwaitAdvance" -> true;
+					"invokeAny", "lock", "lockInterruptibly", "exchange", "transfer", "join", "awaitAdvance", "arriveAndAwaitAdvance", "sleep" -> true;
 			case "get" -> call.owner().endsWith("Future") || call.owner().endsWith("FutureTask");
 			case "poll", "offer", "tryLock", "tryAcquire" -> call.type().contains("TimeUnit");
 			case "put" -> call.owner().endsWith("Queue") || call.owner().endsWith("Deque");
 			case "close" -> call.owner().contains("Executor");
 			default -> false;
+		};
+	}
+
+	/** Minecraft's own ways to read or write a world's files. */
+	private static boolean usesFiles(Call call) {
+		String owner = call.owner().substring(call.owner().lastIndexOf('/') + 1);
+		return switch (call.name()) {
+			case "saveAllChunks", "saveEverything", "saveAll", "saveAndJoin" -> true;
+			case "save" -> !owner.endsWith("Entity") && !call.type().contains("ValueOutput") && !call.type().contains("CompoundTag");
+			default -> owner.equals("NbtIo") && (call.type().contains("Ljava/nio/file/Path;") || call.type().contains("Ljava/io/File;"))
+					|| owner.startsWith("LevelStorageSource") || owner.endsWith("DataStorage") && (call.name().equals("get") || call.name().equals("computeIfAbsent"));
 		};
 	}
 
@@ -149,7 +182,7 @@ public final class GameThreadWaitVerification {
 		assertTrue(KNOWN.keySet().stream().allMatch(named::add) && KNOWN_GROUND.stream().allMatch(named::add), "no place is both allowed and known");
 		List<Find> finds = code.find(ANY, WITH_A_LOCK, named);
 		if (!finds.isEmpty()) throw new AssertionError("The game's own thread can wait here:\n" + told(finds));
-		List<String> idle = ALLOWED.keySet().stream().filter(place -> !place.contains(" ") && !code.waitsBelow(place, ANY)).sorted().toList();
+		List<String> idle = ALLOWED.keySet().stream().filter(place -> !code.stillWaits(place, ANY, WITH_A_LOCK)).sorted().toList();
 		assertEquals(List.of(), idle, "every allowed place still waits for something");
 		return checks + 4;
 	}
