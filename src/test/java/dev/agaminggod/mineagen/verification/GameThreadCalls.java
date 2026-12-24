@@ -41,6 +41,8 @@ import java.util.function.Predicate;
  */
 final class GameThreadCalls {
 	private static final String MOD = "dev/agaminggod/mineagen/";
+	/** What Minecraft's Util.backgroundExecutor and Util.ioPool give: threads beside the game's. */
+	private static final String WORKERS = "net/minecraft/TracingExecutor";
 
 	record Call(String owner, String name, String type) {
 		String id() { return owner + '.' + name + type; }
@@ -122,10 +124,15 @@ final class GameThreadCalls {
 		Map<Integer, Held> open = new LinkedHashMap<>(); // by the last instruction that gives the lock back
 		if (method.flags().has(AccessFlag.SYNCHRONIZED)) held.add(new Held(owner + (isStatic ? ".class" : ""), calls, handed));
 		String object = null;
-		List<Object[]> waiting = new ArrayList<>(); // {lambda or null, parameter index, type descriptor, instruction}
+		List<Object[]> waiting = new ArrayList<>(); // {lambda or null, parameter index or -1, type descriptor, instruction}
 		List<CodeElement> code = method.code().get().elementList();
 		Map<Integer, Integer> releases = releases(code);
-		for (CodeElement element : code) if (element instanceof LocalVariable local) locals.put(local.slot(), local.typeSymbol().descriptorString());
+		Map<Integer, String> names = new HashMap<>();
+		for (CodeElement element : code) if (element instanceof LocalVariable local) {
+			locals.put(local.slot(), local.typeSymbol().descriptorString());
+			names.put(local.slot(), local.name().stringValue());
+		}
+		Map<Integer, Object[]> stored = new HashMap<>(); // a lambda in a local variable
 		String pushed = ""; // the type of the value made last, where the code tells it
 		int before = -1; // the instruction that made it
 		for (int at = 0; at < code.size(); at++) {
@@ -140,20 +147,30 @@ final class GameThreadCalls {
 					}
 				}
 				case FieldInstruction field -> {
-					object = field.owner().asInternalName() + '.' + field.name().stringValue();
+					String type2 = field.type().stringValue();
+					object = lock(type2, field.owner().asInternalName() + '.' + field.name().stringValue());
+					if (type2.startsWith("L") && (field.opcode() == Opcode.GETSTATIC || field.opcode() == Opcode.GETFIELD)) waiting.add(new Object[] {null, -1, type2, at});
 					if (field.opcode() == Opcode.GETSTATIC || field.opcode() == Opcode.PUTSTATIC) firstUse(field.owner().asInternalName(), owner, calls, open.values());
 				}
 				case NewObjectInstruction made -> firstUse(made.className().asInternalName(), owner, calls, open.values());
 				case ConstantInstruction constant when constant.constantValue() instanceof ClassDesc type2 -> object = internal(type2) + ".class";
-				case LoadInstruction load when load.slot() == 0 && !isStatic -> object = owner;
 				case MonitorInstruction monitor when monitor.opcode() == Opcode.MONITORENTER -> {
 					Held taken = new Held(String.valueOf(object), new ArrayList<>(), new ArrayList<>());
 					held.add(taken);
 					open.put(releases.get(at), taken);
 				}
-				case LoadInstruction load when slots.containsKey(load.slot()) -> {
-					String shape = type.parameterType(slots.get(load.slot())).descriptorString();
-					if (shape.startsWith("L")) waiting.add(new Object[] {null, slots.get(load.slot()), shape, at});
+				case StoreInstruction store -> {
+					Object[] last = waiting.isEmpty() ? null : waiting.getLast();
+					stored.remove(store.slot());
+					if (last != null && (int) last[3] == before && last[0] != null) stored.put(store.slot(), waiting.removeLast());
+				}
+				case LoadInstruction load -> {
+					String shape = locals.getOrDefault(load.slot(), "");
+					object = load.slot() == 0 && !isStatic ? owner : lock(shape, owner + '.' + names.getOrDefault(load.slot(), "local " + load.slot()));
+					if (stored.containsKey(load.slot())) {
+						Object[] value = stored.get(load.slot());
+						waiting.add(new Object[] {value[0], -1, value[2], at});
+					} else if (shape.startsWith("L")) waiting.add(new Object[] {null, slots.getOrDefault(load.slot(), -1), shape, at});
 				}
 				case InvokeInstruction invoke -> {
 					Call call = new Call(invoke.owner().asInternalName(), invoke.name().stringValue(), invoke.type().stringValue());
@@ -167,15 +184,28 @@ final class GameThreadCalls {
 						for (int each = waiting.size() - 1; each >= 0; each--) {
 							boolean fits = waiting.get(each)[2].equals(shape)
 									|| shape.equals("Ljava/lang/Object;") && takesAnyLambda(call)
-									&& (waiting.get(each)[0] != null || (int) waiting.get(each)[3] == before && runnable((String) waiting.get(each)[2]));
+									&& (waiting.get(each)[0] != null || (int) waiting.get(each)[1] >= 0 && (int) waiting.get(each)[3] == before && runnable((String) waiting.get(each)[2]));
 							if (!fits) continue;
 							Object[] value = waiting.remove(each);
+							if (value[0] == null && (int) value[1] < 0) break; // from a field or another call: nobody knows which
 							Handed given = new Handed((Lambda) value[0], (int) value[1], call, index, toTheGame);
 							handed.add(given);
 							for (Held lock : open.values()) lock.handed.add(given);
 							break;
 						}
 					}
+					// The object the call is made on is used up too: a lambda run here is this method's own work.
+					if (invoke.opcode() != Opcode.INVOKESTATIC) for (int each = waiting.size() - 1; each >= 0; each--) {
+						if (!waiting.get(each)[2].equals('L' + call.owner + ';')) continue;
+						Object[] value = waiting.remove(each);
+						if (value[0] == null) break;
+						Handed run = new Handed((Lambda) value[0], -1, null, -1, false);
+						handed.add(run);
+						for (Held lock : open.values()) lock.handed.add(run);
+						break;
+					}
+					String made = takes.returnType().descriptorString();
+					if (made.startsWith("L")) waiting.add(new Object[] {null, -1, made, at});
 				}
 				default -> { }
 			}
@@ -230,6 +260,11 @@ final class GameThreadCalls {
 		return shape.startsWith("Ljava/util/function/") || shape.equals("Ljava/lang/Runnable;") || shape.equals("Ljava/util/concurrent/Callable;");
 	}
 
+	/** One of the mod's own objects is known by its class, as in its synchronized methods; any other by the field or variable it is in. */
+	private static String lock(String type, String place) {
+		return type.startsWith('L' + MOD) ? internal(ClassDesc.ofDescriptor(type)) : place;
+	}
+
 	/** The first use of a class runs its static set-up, on the thread that uses it. */
 	private static void firstUse(String used, String user, List<Call> calls, Collection<Held> open) {
 		if (!used.startsWith(MOD) || used.equals(user)) return;
@@ -262,7 +297,7 @@ final class GameThreadCalls {
 
 	/** The Java library's ways to run something on another thread. */
 	private static boolean startsElsewhere(Call call) {
-		if (!call.owner.startsWith("java/") && !call.owner.startsWith("com/sun/net/")) return false;
+		if (!call.owner.startsWith("java/") && !call.owner.equals(WORKERS) && !call.owner.startsWith("com/sun/net/")) return false;
 		return switch (call.name) {
 			case "execute", "submit", "schedule", "scheduleAtFixedRate", "scheduleWithFixedDelay", "startVirtualThread", "createContext" -> true;
 			case "start", "unstarted" -> call.owner.startsWith("java/lang/Thread");
@@ -294,6 +329,7 @@ final class GameThreadCalls {
 	}
 
 	private static boolean ofTheGame(String owner) {
+		if (owner.startsWith(WORKERS)) return false;
 		return owner.startsWith("net/minecraft/") || owner.startsWith("net/fabricmc/") || owner.startsWith("com/mojang/") || owner.startsWith("carpet/");
 	}
 
@@ -308,6 +344,7 @@ final class GameThreadCalls {
 			found.add(id);
 			break;
 		}
+		if (found.isEmpty()) inherited(call.owner, call.name + call.type, found);
 		if (call.name.equals("<init>") || call.name.equals("<clinit>")) return found;
 		ArrayDeque<String> open = new ArrayDeque<>(below.getOrDefault(call.owner, Set.of()));
 		Set<String> seen = new HashSet<>();
@@ -324,6 +361,18 @@ final class GameThreadCalls {
 			if (unwritten) lambdasByShape.getOrDefault('L' + call.owner + ';', List.of()).forEach(body -> found.add(body.id()));
 		}
 		return found;
+	}
+
+	/** A method with a body in an interface of the class or of a class above it. */
+	private void inherited(String owner, String method, Set<String> found) {
+		ClassModel model = classes.get(owner);
+		if (model == null) return;
+		if (model.flags().has(AccessFlag.INTERFACE) && bodies.containsKey(owner + '.' + method)) {
+			found.add(owner + '.' + method);
+			return;
+		}
+		model.interfaces().forEach(parent -> inherited(parent.asInternalName(), method, found));
+		model.superclass().ifPresent(parent -> inherited(parent.asInternalName(), method, found));
 	}
 
 	private Set<String> next(String id) {

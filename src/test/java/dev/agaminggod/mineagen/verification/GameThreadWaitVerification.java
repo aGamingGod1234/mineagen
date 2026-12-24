@@ -36,7 +36,7 @@ public final class GameThreadWaitVerification {
 			Map.entry("DurableActionJournal.appendFrame > Files.exists", "a world's first order"),
 			Map.entry("DurableActionJournal.fileSize", "a world's first order, or a rewrite"),
 			Map.entry("DurableActionJournal.recoverFailedAppend", "after a failed write"),
-			Map.entry("lock JournalDiskSync.file", "only that rewrite and the stop wait for a running force"),
+			Map.entry("lock JournalDiskSync.file", "only that rewrite and closing the record wait for a running force"),
 			Map.entry("RouteMemory.finishWrites", "saves at the stop"),
 			Map.entry("CoordinatorProcessSupervisor.terminateForShutdown", "ends the AI side's process at the stop"),
 			Map.entry("CoordinatorProcessSupervisor.OwnedProcessChild.isAlive", "only tests start the AI side this way"),
@@ -80,17 +80,49 @@ public final class GameThreadWaitVerification {
 			Map.entry("MultiplexedServerBridge.start", BRIDGE + "opens the port"),
 			Map.entry("DurableActionJournal.close", "at the stop, and " + BRIDGE + "waits for the disk")
 	);
-	/** Ask Minecraft whether ground is there and then look at it, which stops the game while that ground is still being made. */
+	/** Ask Minecraft whether ground is there and then look at it, which stops the game while that ground is still being made. Each is one single call, so whatever is new beside or below it is still named. */
 	private static final Set<String> KNOWN_GROUND = Set.of(
-			"AdvancedInteractionService.requireBlockPreflight", "AgentManager.findRecoverySpawn", "AgentManager.recoveryColumn",
-			"BreakExposureEvidence.capture", "DeathSiteSight.facts", "EdgeExposure.glance", "FailureBlocker.blocker", "FarSight.Sight.loadedPath",
-			"FurnaceMemory.probe", "HearingPerception.mood", "MinecraftNavigationWorld.acquiredState", "ObservationVisibility.hasLoadedSightPath",
-			"PlayerTextInteraction.writeSign", "PortalFrameSight.observe", "ReadyChunks.pending", "ReadyChunks.ready", "ReadyChunks.state", "SeenTerrain.1.live", "SeenTerrain.feel", "ServerActionExecutor.hiddenBreakTargetMessage",
-			"ServerActionExecutor.interactBlock", "ServerDigController.plan", "ServerEscapeController.connectedWater", "ServerEscapeController.standable",
-			"ServerObservationCollector.blocks", "ServerObservationCollector.collect", "ServerObservationCollector.hasLoadedChunk", "ServerObservationCollector.inspectionSection",
-			"ServerObservationCollector.rawSpatialObservation", "ServerObservationCollector.sightedNow", "ServerObservationCollector.skyOpenAt",
-			"ServerObservationCollector.spatialObservation", "ServerRestController.underground", "ServerSpawnerHoldController.inViewFortressSpawner",
-			"ServerSpawnerHoldController.seenFortressSpawner", "ServerTravelController.trailGround", "SightedFeatures.sample", "VoidColumn.below"
+			"AdvancedInteractionService.requireBlockPreflight > ServerLevel.hasChunkAt",
+			"AgentManager.findRecoverySpawn > ServerLevel.getChunk",
+			"AgentManager.recoveryColumn > ServerLevel.getHeightmapPos",
+			"BreakExposureEvidence.capture > LevelReader.hasChunkAt",
+			"DeathSiteSight.facts > ServerLevel.hasChunkAt",
+			"EdgeExposure.glance > Level.hasChunkAt",
+			"FailureBlocker.blocker > Level.isLoaded",
+			"FarSight.Sight.loadedPath > ServerLevel.hasChunkAt",
+			"FurnaceMemory.probe > ServerLevel.hasChunkAt",
+			"HearingPerception.mood > ServerLevel.hasChunkAt",
+			"MinecraftNavigationWorld.acquiredState > ServerLevel.hasChunk",
+			"ObservationVisibility.hasLoadedSightPath > LevelReader.hasChunkAt",
+			"ObservationVisibility.hasLoadedSightPath > ServerLevel.hasChunkAt",
+			"PlayerTextInteraction.writeSign > ServerLevel.hasChunkAt",
+			"PortalFrameSight.observe > ServerLevel.hasChunkAt",
+			"ReadyChunks.pending > Level.hasChunkAt",
+			"ReadyChunks.ready > Level.hasChunk",
+			"ReadyChunks.ready > Level.hasChunkAt",
+			"ReadyChunks.state > ServerLevel.hasChunkAt",
+			"SeenTerrain.1.live > ServerLevel.hasChunk",
+			"SeenTerrain.feel > ServerLevel.hasChunk",
+			"ServerActionExecutor.hiddenBreakTargetMessage > Level.isLoaded",
+			"ServerActionExecutor.interactBlock > ServerLevel.hasChunkAt",
+			"ServerDigController.plan > ServerLevel.getHeight",
+			"ServerEscapeController.connectedWater > Level.isLoaded",
+			"ServerEscapeController.standable > Level.isLoaded",
+			"ServerObservationCollector.blocks > ServerLevel.hasChunkAt",
+			"ServerObservationCollector.collect > ServerLevel.getHeight",
+			"ServerObservationCollector.hasLoadedChunk > ServerLevel.hasChunkAt",
+			"ServerObservationCollector.inspectionSection > ServerLevel.hasChunkAt",
+			"ServerObservationCollector.rawSpatialObservation > ServerLevel.hasChunkAt",
+			"ServerObservationCollector.sightedNow > ServerLevel.hasChunkAt",
+			"ServerObservationCollector.skyOpenAt > Level.getHeight",
+			"ServerObservationCollector.spatialObservation > ServerLevel.hasChunkAt",
+			"ServerRestController.underground > ServerLevel.getHeight",
+			"ServerSpawnerHoldController.inViewFortressSpawner > ServerLevel.hasChunkAt",
+			"ServerSpawnerHoldController.seenFortressSpawner > ServerLevel.hasChunkAt",
+			"ServerTravelController.trailGround > Level.hasChunkAt",
+			"SightedFeatures.sample > ServerLevel.getHeight",
+			"SightedFeatures.sample > ServerLevel.hasChunkAt",
+			"VoidColumn.below > Level.hasChunkAt"
 	);
 
 	private static final Set<String> ALWAYS = Set.of("java/nio/file/Files", "java/io/FileInputStream", "java/io/FileOutputStream",
@@ -164,7 +196,7 @@ public final class GameThreadWaitVerification {
 	static boolean stopsForGround(Call call) {
 		if (!call.owner().startsWith("net/minecraft/")) return false;
 		return switch (call.name()) {
-			case "hasChunk", "hasChunkAt", "hasChunksAt", "isLoaded", "getChunk" -> true;
+			case "hasChunk", "hasChunkAt", "hasChunksAt", "isLoaded", "loadedAndEntityCanStandOn", "getChunk", "getChunkAt" -> true;
 			case "getHeight", "getHeightmapPos" -> call.type().contains("Heightmap") && !call.owner().endsWith("Chunk");
 			default -> false;
 		};

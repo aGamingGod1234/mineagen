@@ -47,7 +47,7 @@ export function syncCalls(source) {
 		if (node.type === 'MemberExpression') {
 			const name = node.computed ? node.property.value : node.property.name;
 			if (node.object.type === 'Identifier') {
-				if (modules.has(node.object.name) && (typeof name !== 'string' || /Sync$/.test(name))) found.add(`${place} > ${name ?? '[any]'}`);
+				if (modules.has(node.object.name) && (typeof name !== 'string' || name === 'default' || /Sync$/.test(name))) found.add(`${place} > ${name ?? '[any]'}`);
 				if (node.object.name === 'Atomics' && name === 'wait') found.add(`${place} > Atomics.wait`);
 			}
 		}

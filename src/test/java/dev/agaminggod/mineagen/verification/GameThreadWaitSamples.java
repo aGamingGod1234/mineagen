@@ -10,10 +10,12 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.LockSupport;
 import java.util.function.Predicate;
 import net.fabricmc.fabric.api.event.lifecycle.v1.ServerTickEvents;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.MinecraftServer;
+import net.minecraft.util.Util;
 import net.minecraft.world.level.Level;
 
 /** A mod that is only read, never run: one of each thing GameThreadWaitVerification must name, and what it must leave alone. */
@@ -22,22 +24,31 @@ final class GameThreadWaitSamples {
 			"GameThreadWaitSamples.Disk.close > Files.delete",
 			"GameThreadWaitSamples.Disk.store > Files.writeString",
 			"GameThreadWaitSamples.FirstUse.<clinit> > Files.readString",
+			"GameThreadWaitSamples.Store.clear > Files.newOutputStream",
 			"GameThreadWaitSamples.force > FileChannel.force",
 			"GameThreadWaitSamples.fromElsewhere > Files.copy",
 			"GameThreadWaitSamples.fromElsewhere > Files.move",
 			"GameThreadWaitSamples.fromElsewhere > Files.readAllBytes",
 			"GameThreadWaitSamples.look > Level.hasChunkAt",
+			"GameThreadWaitSamples.report > lock GameThreadWaitSamples.Disk, which another thread holds during GameThreadWaitSamples.Disk.hold > LockSupport.parkNanos",
 			"GameThreadWaitSamples.report > lock GameThreadWaitSamples.left, which another thread holds during GameThreadWaitSamples.slowly > TimeUnit.sleep",
 			"GameThreadWaitSamples.report > lock GameThreadWaitSamples.lent, which another thread holds during GameThreadWaitSamples.slowly > GameThreadWaitSamples.slowly > Files.size",
 			"GameThreadWaitSamples.report > lock GameThreadWaitSamples.shared, which another thread holds during GameThreadWaitSamples.slowly > Thread.sleep",
 			"GameThreadWaitSamples.tick > CompletableFuture.join",
+			"GameThreadWaitSamples.tick > Files.createTempFile",
 			"GameThreadWaitSamples.tick > Level.isLoaded",
 			"GameThreadWaitSamples.tick > Thread.sleep"
 	);
 
-	interface Store { void store(String text) throws IOException; }
+	interface Store {
+		void store(String text) throws IOException;
+
+		default void clear() throws IOException { Files.newOutputStream(Path.of("sample")); }
+	}
 
 	static final class Disk implements Store, AutoCloseable {
+		synchronized void hold() { LockSupport.parkNanos(1L); }
+
 		@Override
 		public void store(String text) throws IOException { Files.writeString(Path.of("sample"), text); }
 
@@ -59,6 +70,8 @@ final class GameThreadWaitSamples {
 	private final Object lent = new Object();
 	private final Object left = new Object();
 	private final ArrayDeque<Runnable> forTheTick = new ArrayDeque<>();
+	private final Disk disk = new Disk();
+	private Runnable unrelated;
 	private AutoCloseable open;
 	private ExecutorService worker;
 	private Store store;
@@ -76,14 +89,21 @@ final class GameThreadWaitSamples {
 			Thread.sleep(1L);
 			allowed();
 			open.close();
+			disk.clear();
 			store.store(FirstUse.TEXT);
 		} catch (Exception ignored) { }
 		answer.join();
 		look(server.overworld());
 		ask(server.overworld()::isLoaded, new ArrayList<>());
 		report();
+		Runnable here = () -> { try { Files.createTempFile("sample", ""); } catch (IOException ignored) { } };
+		worker.execute(unrelated);
+		here.run();
 		// Work for another thread may wait, also when a method of the mod passes it on.
 		worker.execute(this::slowly);
+		worker.execute(disk::hold);
+		Util.ioPool().execute(this::slowly);
+		CompletableFuture.runAsync(this::slowly, Util.ioPool());
 		worker.execute(() -> fromElsewhere(server));
 		for (Runnable task = forTheTick.poll(); task != null; task = forTheTick.poll()) task.run();
 		later(() -> { try { Files.delete(Path.of("sample")); } catch (IOException ignored) { } });
@@ -120,6 +140,7 @@ final class GameThreadWaitSamples {
 		synchronized (shared) { store = new Disk(); }
 		synchronized (lent) { store = null; }
 		synchronized (left) { store = null; }
+		synchronized (disk) { store = null; }
 	}
 
 	private void slowly() {

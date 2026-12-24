@@ -50,6 +50,7 @@ test('a waiting call is named however it is written', () => {
 	assert.deepEqual(calls("export { readFileSync as read, promises } from 'node:fs'; export * from 'node:child_process';"), ['(load) > readFileSync', '(load) > the whole of node:child_process'], 'handed on to another file');
 	assert.deepEqual(calls("async function a() { (await import('node:fs')).rmSync('a'); } const b = () => process.getBuiltinModule('fs').rmSync('a');"), ['a > the whole of node:fs', 'b > getBuiltinModule']);
 	assert.deepEqual(calls("import { createRequire } from 'node:module'; const load = createRequire(import.meta.url); load('fs').rmSync('a');"), ['(load) > require']);
+	assert.deepEqual(calls("import * as fs from 'node:fs'; function a() { fs.default.rmSync('a'); }"), ['a > default']);
 	assert.deepEqual(calls("import { DatabaseSync } from 'node:sqlite'; function a() { return new DatabaseSync('a'); }"), ['a > DatabaseSync']);
 	assert.deepEqual(calls("import { existsSync } from './mine.mjs'; import { readFile } from 'node:fs'; function a(o) { readFile('a', o); o.existsSync(1); return { existsSync: 1 }; }"), []);
 });
