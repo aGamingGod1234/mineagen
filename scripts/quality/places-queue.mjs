@@ -189,7 +189,7 @@ async function playedAlone(request) {
 		if (other.alone || other.sides.base.key !== key || !existsSync(at('out', other.name, 'result.txt')) || await readFile(at('out', other.name, 'request.json'), 'utf8').catch(() => null) !== other.raw) continue;
 		const { base, result, text } = await judged(other);
 		if (!result.basePlays) continue;
-		await save(at('out', other.name, 'base-more.json'), base); await save(at('out', other.name, 'result-more.json'), result); await save(at('out', other.name, 'result-more.txt'), text);
+		await save(at('out', other.name, 'base-more.json'), base); await save(at('out', other.name, 'result-more.json'), result); await save(at('out', other.name, 'result-more.txt'), `AFTER A REPLAY of the base. Where only near misses are played again, a false gain is a little likelier (about 3.4% of the time instead of 2.4%).\n${text}`);
 		again.push(other.name);
 	}
 	await save(at('out', request.name, 'with.json'), Object.fromEntries(await Promise.all(request.places.flatMap(place => Array.from({ length: request.plays }, async (_, i) => [`${place}#${i + 1}`, { ...await json(rowFile(request, 'with', place, i + 1)), name: `${place}#${i + 1}` }])))));
