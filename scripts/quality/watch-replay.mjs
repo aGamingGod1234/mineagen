@@ -237,6 +237,9 @@ export function installTickRate(s, tickRate, { wait = sleep } = {}) {
 	s.fastRate = () => s.setRate(tickRate);
 	s.normalRate = () => s.setRate(20);
 	s.gameTicks = async () => { const m = /time is (\d+)/i.exec(String(await s.command('time query gametime').catch(() => ''))); const ticks = m ? Number(m[1]) : null; s.clock?.observe(ticks); return ticks; };
+	// How long to wait before reading the world clock again with this many ticks to go. A quick machine sprints at 1,000 ticks
+	// a second and more, so at sprint a longer wait would sleep past the end.
+	const untilTick = (left, tps = s.rate === 'sprint' ? 1000 : nominal) => Math.max(2, Math.min(250, left * 1000 / tps));
 	// Waits ms of game time. Polls the world clock, so a server that cannot hold the rate still gets the full wait; a frozen
 	// world (tick freeze) ends it after twice the wall time.
 	s.gameSleep = async (ms, { signal } = {}) => {
@@ -249,7 +252,7 @@ export function installTickRate(s, tickRate, { wait = sleep } = {}) {
 			if (signal?.aborted) return;
 			const now = await s.gameTicks();
 			if (signal?.aborted || now === null || now - start >= ticks || Date.now() >= cap) return;
-			await wait(Math.max(2, Math.min(250, (ticks - (now - start)) * 1000 / nominal)), signal);
+			await wait(untilTick(ticks - (now - start)), signal);
 		}
 	};
 	// A wait in which the harness sends and reads nothing (spawn protection running out, a body settling): it passes at the
@@ -270,8 +273,7 @@ export function installTickRate(s, tickRate, { wait = sleep } = {}) {
 					const now = await s.gameTicks();
 					if (now === null || now - start >= ticks) { completed = true; return; }
 					if (Date.now() >= cap) return;
-					// A quick machine sprints at 1,000 ticks a second and more: waiting longer than that would sleep past the end.
-					await wait(Math.max(2, Math.min(250, ticks - (now - start))));
+					await wait(untilTick(ticks - (now - start), 1000));
 				}
 			} finally {
 				if (!completed) await s.command('tick sprint stop').catch(() => {});

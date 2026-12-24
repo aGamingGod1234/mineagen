@@ -447,8 +447,9 @@ async function ask(type, order) {
 			await s.idleSleep(500);
 		}
 	} finally {
-		// The clock slows before anything else: at full speed hundreds of ticks pass while the harness tidies up, more the
-		// faster the machine, and the next order would start that much later in the game than it does at 60 ticks a second.
+		// The clock slows before anything else (with RANDOM_PLACES_SETUP=fast it runs on): at full speed hundreds of ticks pass
+		// while the harness tidies up, more the faster the machine, and the next order would start that much later in the game
+		// than it does at 60 ticks a second.
 		asking = false;
 		over.abort();
 		await setupRate();
@@ -465,7 +466,7 @@ async function following(place, nth, last) {
 	const dim = place.from.start.dim;
 	// The pickaxe is the start's, also when it has broken since: the orders of games without one are nearly all walks, so a side would gain by losing its tool.
 	const next = nextOrder({ links: drawn.links, id: place.id, position: nth, last, body: { at: await position(), dim, pickaxe: pickaxeOf(place.from.start) } });
-	if (next.pauseS > 0) { await s.fastRate(); await s.idleSleep(next.pauseS * 1000); await setupRate(); }
+	if (next.pauseS > 0) await s.idleSleep(next.pauseS * 1000);
 	const start = (await position()).map(v => round(v)), want = aim(next);
 	if (next.again) return { ...next, start, order: sameTarget(next.from.args, last) };
 	let target = null;

@@ -177,6 +177,10 @@ test('sprint tick rate switches cleanly, reports askedTps, and works in planBenc
 	await quickSrv.idleSleep(2000);
 	assert.equal(quick, 540);
 	assert.ok(waits.every(over => over <= 0), `waited past the end by ${Math.max(...waits)} ms`);
+	// The same for a pause that begins with the game already sprinting, where nothing stops the clock at the pause's end.
+	await quickSrv.fastRate();
+	await quickSrv.idleSleep(2000);
+	assert.ok(quick - 540 >= 40 && quick - 540 <= 42, `a pause of 40 ticks took ${quick - 540}`);
 
 	const plan = planBenchmark([
 		{ room: 'r-sprint', line: 'node scripts/quality/test-water-live.mjs $OUT $JAR', tickRate: 'sprint' },
