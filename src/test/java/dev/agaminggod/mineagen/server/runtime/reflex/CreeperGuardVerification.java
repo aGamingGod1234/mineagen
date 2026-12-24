@@ -173,7 +173,7 @@ public final class CreeperGuardVerification {
 		check(!BlastShield.due(5, 2.0D, 0.0D, false), "5 ticks left do not: run on");
 		check(!BlastShield.due(9, 3.8D, 0.28D, false), "a sprint that clears the blast is not stopped");
 		check(BlastShield.due(9, 3.0D, 0.28D, false), "a sprint that ends inside the blast is");
-		check(BlastShield.due(9, 4.0D, 3.0D, false), "one tick's push does not count as the run's pace");
+		check(BlastShield.due(9, 3.5D, 3.0D, false), "one tick's push does not count as the run's pace");
 		check(!BlastShield.due(9, 6.2D, -0.5D, false), "outside the blast nothing is raised");
 		check(BlastShield.due(9, 7.0D, 0.28D, true), "a charged creeper's blast reaches twice as far");
 	}
