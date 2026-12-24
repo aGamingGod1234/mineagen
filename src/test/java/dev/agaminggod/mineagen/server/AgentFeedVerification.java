@@ -99,6 +99,9 @@ public final class AgentFeedVerification {
 			var players = (FeedPlayers) unsafe.allocateInstance(FeedPlayers.class);
 			players.lines = new java.util.ArrayList<>();
 			players.people = new java.util.ArrayList<>();
+			players.operator = FeedPlayer.create(unsafe, net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS);
+			players.other = FeedPlayer.create(unsafe, net.minecraft.server.permissions.PermissionSet.NO_PERMISSIONS);
+			players.bot = bot(unsafe, server);
 			put(unsafe, server, net.minecraft.server.MinecraftServer.class, "playerList", players);
 			var manager = (AgentManager) unsafe.allocateInstance(AgentManager.class);
 			put(unsafe, manager, AgentManager.class, "server", server);
@@ -133,16 +136,24 @@ public final class AgentFeedVerification {
 			check(errors.get() == null, "bridge/executor callers queue without touching unsafe state: " + errors.get());
 			check(players.lines.isEmpty() && queue.size() == 12, "all off-thread reports defer before mutation or delivery");
 			for (Runnable task; (task = queue.poll()) != null;) task.run();
-			check(players.lines.size() == 4, "queued decisions deduplicate; action problem, provider failure and disconnect all arrive");
-			check(players.lines.stream().anyMatch(line -> line.contains("Sign in to Claude again.")), "provider reason reaches chat despite recent action problem");
-			check(players.lines.stream().anyMatch(line -> line.contains("Connection lost.")), "disconnect bypasses the same throttle");
-			String bot = "[" + manager.displayName(record) + "] ";
-			check(players.lines.equals(java.util.List.of(bot + "Heading south for exposed iron.", bot + "The path is blocked.",
-					bot + "Can't continue: Sign in to Claude again.", bot + "Connection lost. Reconnect the coordinator, then resume or restart this task.")),
-					"bots and the console keep the exact lines: " + players.lines);
-			check(players.people.equals(java.util.List.of(bot + "Heading south for exposed iron.", bot + "Something's blocking my way.",
-					bot + "I need you: Sign in to Claude again.", manager.displayName(record) + " is away: its AI can't be reached.")),
+			String prefix = "[" + manager.displayName(record) + "] ", away = manager.displayName(record) + " is away: its AI can't be reached.";
+			check(players.lines.equals(java.util.List.of(prefix + "Heading south for exposed iron.", prefix + "The path is blocked.")),
+					"queued decisions deduplicate and the action problem arrives; bots and the console keep the exact lines: " + players.lines);
+			check(players.people.equals(java.util.List.of(prefix + "Heading south for exposed iron.", prefix + "Something's blocking my way.")),
 					"people get the same moments in the bot's own voice: " + players.people);
+			check(players.operator.lines.equals(java.util.List.of(prefix + "I need you: Sign in to Claude again.", away)),
+					"those who can control agents read the reason despite a recent action problem: " + players.operator.lines);
+			check(players.other.lines.equals(java.util.List.of(prefix + "I can't think right now. An operator needs to take a look.", away)),
+					"other players read a plain line: " + players.other.lines);
+			check(received(players.bot).equals(java.util.List.of(prefix + "The AI tool this agent uses needs an operator's attention.", prefix + "Connection lost.")),
+					"a bot keeps the exact notice for its rights: " + received(players.bot));
+			var second = manager.registry().create("gpt-6.1-sol", "high", java.util.Optional.of("SecondFeedTest"), 1_000L);
+			AgentChatReporter.failed(manager, second, "CODEX_ROUTE_REFUSED", "The relay setting names another account in /home/exampleplayer/relay.");
+			check(players.operator.lines.get(2).endsWith("] I need you: The relay setting names another account in ~/relay.")
+					&& players.other.lines.get(2).endsWith("] Something went wrong with my AI.")
+					&& received(players.bot).get(2).endsWith("] Can't continue: codex route refused."),
+					"a lesser failure's text goes only to operators too, without the machine user's name: " + players.operator.lines + players.other.lines);
+			check(players.lines.size() == 2, "no failure text is broadcast");
 			var feeds = AgentChatReporter.class.getDeclaredField("FEEDS");
 			feeds.setAccessible(true);
 			var feed = ((java.util.Map<net.minecraft.server.MinecraftServer, AgentFeedPolicy>) feeds.get(null)).get(server);
@@ -166,9 +177,9 @@ public final class AgentFeedVerification {
 			staleDecision.join();
 			manager.registry().start(record.agentId(), "New goal", 2_000L);
 			queue.remove().run();
-			check(players.lines.size() == 4, "queued intent from an obsolete goal revision is discarded");
+			check(players.lines.size() == 2, "queued intent from an obsolete goal revision is discarded");
 			WorldMemory.forgetAll();
-			return 11;
+			return 13;
 		} catch (ReflectiveOperationException | InterruptedException exception) {
 			throw new AssertionError("could not exercise reporter server-thread dispatch", exception);
 		}
@@ -214,12 +225,62 @@ public final class AgentFeedVerification {
 
 	private static final class FeedPlayers extends net.minecraft.server.dedicated.DedicatedPlayerList {
 		java.util.List<String> lines, people;
+		FeedPlayer operator, other;
+		net.minecraft.server.level.ServerPlayer bot;
 		private FeedPlayers() { super(null, null, null); }
+		@Override public java.util.List<net.minecraft.server.level.ServerPlayer> getPlayers() { return java.util.List.of(operator, other, bot); }
+		@Override public boolean isOp(net.minecraft.server.players.NameAndId player) { return false; }
 		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message,
 				java.util.function.Function<net.minecraft.server.level.ServerPlayer, net.minecraft.network.chat.Component> perPlayer, boolean overlay) {
 			lines.add(message.getString());
 			people.add(perPlayer.apply(null).getString()); // No bot, so this is the copy people get.
 		}
+	}
+
+	/** A real bot body on a connection that only records; it has no operator rights, as bots have by default. */
+	private static net.minecraft.server.level.ServerPlayer bot(sun.misc.Unsafe unsafe, net.minecraft.server.MinecraftServer server) throws ReflectiveOperationException {
+		var bot = (net.minecraft.server.level.ServerPlayer) unsafe.allocateInstance(carpet.patches.EntityPlayerMPFake.class);
+		var level = (net.minecraft.server.level.ServerLevel) unsafe.allocateInstance(net.minecraft.server.level.ServerLevel.class);
+		put(unsafe, level, net.minecraft.server.level.ServerLevel.class, "server", server);
+		put(unsafe, server, net.minecraft.server.MinecraftServer.class, "scoreboard", new net.minecraft.server.ServerScoreboard(server));
+		bot.setId(1003);
+		put(unsafe, bot, net.minecraft.server.level.ServerPlayer.class, "server", server);
+		put(unsafe, bot, net.minecraft.world.entity.Entity.class, "level", level);
+		put(unsafe, bot, net.minecraft.world.entity.Entity.class, "position", net.minecraft.world.phys.Vec3.ZERO);
+		put(unsafe, bot, net.minecraft.world.entity.player.Player.class, "gameProfile", new com.mojang.authlib.GameProfile(new java.util.UUID(7, 1003), "FeedBot"));
+		put(unsafe, bot, net.minecraft.server.level.ServerPlayer.class, "chatVisibility", net.minecraft.world.entity.player.ChatVisiblity.FULL);
+		var connection = (FeedConnection) unsafe.allocateInstance(FeedConnection.class);
+		connection.received = new java.util.ArrayList<>();
+		bot.connection = connection;
+		return bot;
+	}
+
+	private static java.util.List<String> received(net.minecraft.server.level.ServerPlayer bot) { return ((FeedConnection) bot.connection).received; }
+
+	private static final class FeedConnection extends net.minecraft.server.network.ServerGamePacketListenerImpl {
+		java.util.List<String> received;
+		private FeedConnection() { super(null, null, null, null); }
+		@Override public void send(net.minecraft.network.protocol.Packet<?> packet, io.netty.channel.ChannelFutureListener listener) {
+			received.add(((net.minecraft.network.protocol.game.ClientboundSystemChatPacket) packet).content().getString());
+		}
+	}
+
+	/** A player with or without operator rights who only records the lines sent to them. */
+	private static final class FeedPlayer extends net.minecraft.server.level.ServerPlayer {
+		java.util.List<String> lines;
+		net.minecraft.server.permissions.PermissionSet rights;
+		private FeedPlayer() { super(null, null, null, null); }
+		static FeedPlayer create(sun.misc.Unsafe unsafe, net.minecraft.server.permissions.PermissionSet rights) throws InstantiationException {
+			var player = (FeedPlayer) unsafe.allocateInstance(FeedPlayer.class);
+			player.lines = new java.util.ArrayList<>();
+			player.rights = rights;
+			return player;
+		}
+		@Override public net.minecraft.commands.CommandSourceStack createCommandSourceStack() {
+			return dev.agaminggod.mineagen.compat.TestCompat.commandSource(net.minecraft.commands.CommandSource.NULL, net.minecraft.world.phys.Vec3.ZERO,
+					net.minecraft.world.phys.Vec2.ZERO, null, rights, net.minecraft.network.chat.Component.literal("player"));
+		}
+		@Override public void sendSystemMessage(net.minecraft.network.chat.Component message) { lines.add(message.getString()); }
 	}
 
 	/** Staleness follows progress, the step line fills the bar, and planning shows a timer. */
