@@ -127,6 +127,13 @@ public final class CoverFootingVerification {
 		check(wall.tick(f.context, f.keys::add).status() == RUNNING && f.keys.size() == 1 && f.keys.getFirst().sneak()
 				&& f.keys.getFirst().forward() < 0, "crouch inward on stone " + side);
 		f.keys.clear();
+		f.body.airborne = true;
+		f.move(0.404, 11, 0.5 + side * 0.49);
+		var lifted = wall.tick(f.context, f.keys::add);
+		check(lifted.status() == RUNNING && f.keys.size() == 1, "a hit that lifts the body does not end the walls " + side + ", " + lifted.detail());
+		f.body.airborne = false;
+		f.move(0.404, 10, 0.5 + side * 0.49);
+		f.keys.clear();
 		w.blocks.put(SITE.below(), Blocks.AIR.defaultBlockState());
 		var changed = wall.tick(f.context, f.keys::add);
 		check(changed.status() == FAILED && f.keys.isEmpty(), "stop if floor disappears " + side + ", " + changed.detail());

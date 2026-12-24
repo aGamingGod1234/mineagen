@@ -140,10 +140,13 @@ final class ReflexActions {
 		default boolean drivesOwnNavigation() { return false; }
 	}
 
+	/** reflex.retreatShield: off leaves the low-health retreat running from its first tick. */
+	static boolean RETREAT_SHIELD = dev.agaminggod.mineagen.server.Switches.get("reflex.retreatShield");
+
 	/** A custom sprint and a fuse escape must never slow down to guard an arrow. */
 	static Behaviour createForRule(ReflexSpec.Rule rule) {
 		Behaviour behaviour = create(rule.action());
-		if (guardsArrowsOnRetreat(rule) && behaviour instanceof SprintAway retreat) {
+		if (RETREAT_SHIELD && guardsArrowsOnRetreat(rule) && behaviour instanceof SprintAway retreat) {
 			retreat.openingShield = new Shield();
 		}
 		// Gaze cannot preempt either escape. Guard the view on planned steps without taking the body from the run.
@@ -2769,7 +2772,7 @@ final class ReflexActions {
 	static final class SprintAway implements Behaviour {
 		private PathView pathView = PathView.FORWARD;
 		// Allow time to acquire a target before the 20-tick draw. Even with two archers,
-		// leave at least a second of the default four-second retreat for a sprint.
+		// most of the low-health retreat's seven seconds stays for the sprint.
 		static final long FIRST_DRAW_TICKS = 20L + SHIELD_GRACE_TICKS;
 		static final long FIRST_VOLLEY_TICKS = 2 * FIRST_DRAW_TICKS;
 		private Shield openingShield;
@@ -3869,9 +3872,12 @@ final class ReflexActions {
 			return siteRisk(player, center, shooter);
 		}
 
-		/** A body standing on a neighbouring lip can lose its footing before any of the shove probes begin. */
+		/**
+		 * A body standing on a neighbouring lip can lose its footing before any of the shove probes begin.
+		 * A body knocked into the air mid-step is judged again when it lands.
+		 */
 		private static boolean unsupportedCenter(ServerPlayer player, BlockPos center) {
-			return !player.isInWater() && !player.isInLava() && (player.onGround() || !enclosed(player.level(), center))
+			return !player.isInWater() && !player.isInLava() && player.onGround()
 					&& BrinkGuard.unsupported(player, center.getX() + 0.5D - player.getX(), center.getZ() + 0.5D - player.getZ());
 		}
 

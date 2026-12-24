@@ -195,6 +195,11 @@ final class EndActionVerification {
 		level.landing = floor.getY() - 80;
 		String unseen = ServerActionExecutor.unseenDropUnderFeet(player, floor);
 		check(unseen != null && unseen.contains("not seen") && !unseen.contains("evaporates"), "unseen bottom under a lone Overworld bridge block");
+		boolean landingCheck = ServerActionExecutor.LANDING_CHECK;
+		try {
+			ServerActionExecutor.LANDING_CHECK = false;
+			check(ServerActionExecutor.unseenDropUnderFeet(player, floor) == null, "dig.landingCheck off asks only where water evaporates");
+		} finally { ServerActionExecutor.LANDING_CHECK = landingCheck; }
 		level.overrides = new java.util.HashMap<>();
 		level.overrides.put(floor, Blocks.OAK_SLAB.defaultBlockState());
 		set(player, Entity.class, "bb", box.move(0, -.5, 0));

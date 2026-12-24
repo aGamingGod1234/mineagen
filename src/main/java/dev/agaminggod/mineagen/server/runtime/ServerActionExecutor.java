@@ -2802,12 +2802,17 @@ public final class ServerActionExecutor {
 				}
 			}
 		}
+		if (!LANDING_CHECK && !player.level().environmentAttributes().getValue(
+				net.minecraft.world.attribute.EnvironmentAttributes.WATER_EVAPORATES, target)) return null;
 		var drop = dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard.dropThroughFloor(player, target);
 		if (drop == null) return null;
 		if (drop.unknown()) return "It is the block you stand on and the bottom of the drop under it is not seen.";
 		return "It is the block you stand on and the drop under it ends in " + drop.below() + " " + drop.drop() + " block(s) down"
 				+ ("drop".equals(drop.below()) ? ", a fall that kills at your health." : ".");
 	}
+
+	/** dig.landingCheck: off asks for a seen landing only where water evaporates. */
+	static boolean LANDING_CHECK = dev.agaminggod.mineagen.server.Switches.get("dig.landingCheck");
 
 	static boolean FLOOR_LAVA_GUARD = dev.agaminggod.mineagen.server.Switches.get("dig.floorLavaGuard");
 	static final String FLOOR_LAVA_ADVICE = " It is the block you stand on, so acceptLavaRisk does not apply: not swung. Dig the block"
