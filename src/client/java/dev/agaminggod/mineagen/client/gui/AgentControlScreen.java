@@ -248,6 +248,9 @@ public final class AgentControlScreen extends Screen {
 		return true;
 	}
 
+	/** The strip with the arrow at the foot of a drawer that goes on below. */
+	private static final int MORE_BELOW = 11;
+
 	/** Tab inside a drawer taller than its frame scrolls the next row into view; false lets Tab go on as usual. */
 	private boolean tabThroughDrawer(int direction) {
 		int next = drawerWidgets.indexOf(getFocused());
@@ -256,7 +259,7 @@ public final class AgentControlScreen extends Screen {
 		if (next < 0 || next >= drawerWidgets.size()) return false;
 		AbstractWidget widget = drawerWidgets.get(next);
 		int target = scrollToReveal(railScroll, widget.getY() + railScroll, widget.getBottom() + railScroll,
-				board.railView().top(), board.railView().bottom(), board.railScrollMaximum());
+				board.railView().top(), board.railView().bottom() - MORE_BELOW, board.railScrollMaximum());
 		if (target != railScroll) {
 			railScroll = target;
 			rebuildWidgets();
@@ -351,9 +354,13 @@ public final class AgentControlScreen extends Screen {
 		// A message that needs its own row must not wait until the player stops typing.
 		boolean messageWaits = page == Page.OVERVIEW && shownInset() != builtBannerInset;
 		if (widgetRefreshPending && minecraft != null && (messageWaits || !textEditorFocused())) {
-			int cursor = taskInput != null && taskInput.isFocused() ? taskInput.getCursorPosition() : -1;
+			ConsoleEditBox typing = page == Page.OVERVIEW && textEditorFocused() ? taskInput : null;
 			rebuildWidgets();
-			if (cursor >= 0 && taskInput != null) taskInput.setCursorPosition(cursor);
+			if (typing != null && taskInput != null) {
+				taskInput.continueFrom(typing);
+				// Send and Later show that nothing can be sent now; the text may still be finished.
+				if (selectedAgent() != null) taskInput.setEditable(true);
+			}
 		}
 		if (page == Page.MANAGE && (shownPlanWindowEnabled != dev.agaminggod.mineagen.client.control.LiveAgentWindows.planEnabled()
 				|| shownTerminalEnabled != dev.agaminggod.mineagen.client.control.LiveAgentWindows.terminalEnabled())) rebuildWidgets();
@@ -525,12 +532,22 @@ public final class AgentControlScreen extends Screen {
 			return tabThroughScrolledForm(event.hasShiftDown() ? -1 : 1);
 		}
 		if (event.key() == InputConstants.KEY_TAB && page == Page.OVERVIEW && computeOpen && tabThroughDrawer(event.hasShiftDown() ? -1 : 1)) return true;
+		// Holding the key that opened the menu must not press the button it lands on.
+		if (event.key() == menuKey) return true;
+		boolean closed = !menuOpen;
 		inputRebuild.enter();
 		try {
 			return dispatchKey(event);
 		} finally {
+			if (closed && menuOpen) menuKey = event.key();
 			if (inputRebuild.exit()) rebuildWidgets();
 		}
+	}
+
+	@Override
+	public boolean keyReleased(KeyEvent event) {
+		if (event.key() == menuKey) menuKey = NO_KEY;
+		return super.keyReleased(event);
 	}
 
 	private boolean dispatchKey(KeyEvent event) {
@@ -645,6 +662,9 @@ public final class AgentControlScreen extends Screen {
 	private final List<AbstractWidget> drawerWidgets = new ArrayList<>();
 	/** Behind the "..." button: details and the actions a player needs less often. */
 	private boolean menuOpen;
+	private static final int NO_KEY = Integer.MIN_VALUE;
+	/** The key that opened the menu, while it is held down. */
+	private int menuKey = NO_KEY;
 	private ConsoleButton menuButton;
 	private final List<AbstractWidget> menuWidgets = new ArrayList<>();
 	/** The menu or drawer was opened by keyboard: the next rebuild moves focus into it. */
@@ -1378,7 +1398,7 @@ public final class AgentControlScreen extends Screen {
 		}
 		if (railScroll < current.railScrollMaximum()) {
 			// A clear strip, so the arrow never sits on a name.
-			graphics.fill(drawer.left() + 2, view.bottom() - 11, drawer.right() - 3, view.bottom(), ConsoleTheme.POPUP);
+			graphics.fill(drawer.left() + 2, view.bottom() - MORE_BELOW, drawer.right() - 3, view.bottom(), ConsoleTheme.POPUP);
 			PixelMark.DOWN.draw(graphics, (view.left() + view.right()) / 2 - 3, view.bottom() - 7, MUTED);
 		}
 	}
