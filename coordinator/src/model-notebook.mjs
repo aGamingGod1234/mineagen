@@ -263,8 +263,10 @@ export class ModelNotebook {
 				this.#bound(state);
 				// A changed retention setting (or a resolved legacy entry) is a materialized
 				// migration, not an unlogged baseline for subsequent deltas.
-				if (resolvedLegacy || evictions(state) !== previousEvictions) await this.#disk.checkpoint(agentId, state);
+				let refused = this.#disk.unsynced(agentId);
+				if (resolvedLegacy || evictions(state) !== previousEvictions) await this.#disk.checkpoint(agentId, state).catch((error) => { if (!isDiskFault(error)) throw error; refused = error; });
 				this.#agents.set(agentId, state);
+				if (refused !== null) this.#hold(agentId, refused);
 				return state;
 			});
 			this.#loads.set(agentId, pending);

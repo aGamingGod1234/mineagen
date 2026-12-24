@@ -2,7 +2,7 @@ import { createHash } from 'node:crypto';
 import { mkdir, open, readFile } from 'node:fs/promises';
 import { basename, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { AtomicAgentStore, setFileAside } from './observed-memory-store.mjs';
+import { AtomicAgentStore, isDiskFault, setFileAside } from './observed-memory-store.mjs';
 
 const CHECKPOINT_RECORDS = 128;
 const CHECKPOINT_BYTES = 1_048_576;
@@ -71,10 +71,13 @@ export class NotebookActionJournal {
 		if (damage !== null || saved.damaged) return this.#restart(agentId, state ?? emptyNotebook(), damage);
 		// A previous owner's sync/rollback may have failed after a complete write.
 		// Re-sync recovery before any idempotent retry can release a send or ACK.
-		if (bytes.length > 0) await this.#truncate(agentId, offset);
-		this.#logs.set(agentId, { bytes: offset, records, poisoned: false });
+		let unsynced = null;
+		if (bytes.length > 0) await this.#truncate(agentId, offset).catch((error) => { if (!isDiskFault(error)) throw error; unsynced = error; });
+		this.#logs.set(agentId, { bytes: offset, records, poisoned: false, unsynced });
 		return state;
 	}
+	/** The disk's fault when the last read() got everything but could not make the log safe to append to: startOver() first. */
+	unsynced(agentId) { return this.#logs.get(agentId)?.unsynced ?? null; }
 	/** Publishes what survived as the new checkpoint before the log is moved away, so a crash in between repeats this read. */
 	async #restart(agentId, state, damage) {
 		// A log holds at most CHECKPOINT_RECORDS revisions, so none that a lost record used is used again, as long as the checkpoint is readable.

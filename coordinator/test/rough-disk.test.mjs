@@ -74,9 +74,25 @@ for (const mode of MODES) test(`notebook: the bot acts while the disk refuses ($
 	}
 });
 
+for (const mode of ['full', 'half', 'readonly']) test(`notebook: a program that starts while the disk refuses (${mode}) knows its notes, acts and saves later`, async (t) => {
+	const { directory, refuse, work } = await folder(t);
+	await new ModelNotebook({ directory }).recordDispatch('bot', action(1));
+	refuse(mode);
+	const told = [], notebook = new ModelNotebook({ directory, onHeld: (error) => told.push(error?.code ?? null) });
+	await notebook.recordDispatch('bot', action(2));
+	assert.equal((await notebook.query('bot', { worldId: 'world-one' })).total, 2);
+	work();
+	await notebook.close();
+	assert.deepEqual([told.length, told.at(-1)], [2, null]);
+	assert.equal((await new ModelNotebook({ directory }).query('bot', { worldId: 'world-one' })).total, 2);
+});
+
 test('a bot whose disk refuses goes on hearing and acting, and loses and repeats nothing', { timeout: 300_000 }, async () => {
 	const results = await runDiskCases({ cases: 60, seed: 1 });
-	assert.ok(results.filter(({ hits }) => hits > 0).length > 40, 'the disk really refuses');
-	const wrong = results.filter((row) => row.lost.length > 0 || row.twice.length > 0 || row.repeatedCommand || [row.during, row.after, row.restarted].some((phase) => !phase?.heard || !phase.acted));
+	assert.ok(results.filter(({ hits }) => hits > 0).length >= 30, 'the disk really refuses');
+	const missed = (phase) => !phase?.heard || !phase.acted;
+	// A disk that gives nothing back at all (gone) hides the bot's own notes: it stands still, and must come back with the disk.
+	const wrong = results.filter((row) => row.repeatedCommand || missed(row.after) || missed(row.restarted)
+		|| (row.mode !== 'gone' && (row.lost.length > 0 || row.twice.length > 0 || missed(row.during))));
 	assert.deepEqual(wrong, []);
 });

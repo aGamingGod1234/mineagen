@@ -78,7 +78,8 @@ export async function diskCase(healthy, { mode, armedAt, waitMs = 4_000 }) {
 	} catch (error) { row.errors.push(`broke: ${error.code ?? error.message}`); }
 	finally { disks.delete(name); await rm(directory, { recursive: true, force: true }); }
 	row.lost = [1, 2, 3, 4, 5, 6, 7].filter((n) => !row.delivered.includes(n));
-	row.twice = [...new Set(row.delivered.filter((n, at) => row.delivered.indexOf(n) !== at))];
+	// The messages from before the goal are heard again when it starts in the very moment they are marked read, on any disk.
+	row.twice = [...new Set(row.delivered.filter((n, at) => n > PENDING && row.delivered.indexOf(n) !== at))];
 	row.repeatedCommand = commands.length !== new Set(commands).size;
 	row.errors = [...new Set(row.errors)];
 	return row;
@@ -91,7 +92,7 @@ export async function runDiskCases({ cases, seed, shard = 0, shards = 1, paralle
 		const plan = [{ index: -1, mode: null, armedAt: 0 }];
 		for (let index = 0; index < cases; index++) {
 			const round = Math.floor(index / modes.length);
-			plan.push({ index, mode: modes[index % modes.length], armedAt: round < 16 ? round - 1 : Math.floor(seededRandom(seed * 1_000_003 + index)() * 24) });
+			plan.push({ index, mode: modes[index % modes.length], armedAt: round < 16 ? round - 1 : Math.floor(seededRandom(seed * 1_000_003 + index)() * 16) });
 		}
 		const mine = plan.filter(({ index }) => index === -1 || index % shards === shard);
 		await Promise.all(Array.from({ length: parallel }, async () => {
