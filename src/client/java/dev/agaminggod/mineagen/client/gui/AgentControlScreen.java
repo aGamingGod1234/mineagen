@@ -2143,7 +2143,7 @@ public final class AgentControlScreen extends Screen {
 				: AgentControlCatalog.providerRows().isEmpty()
 				? "No model tool found on the server machine yet. Install Codex CLI or Claude Code there, then rescan."
 				: "None of these tools can run an agent yet. Sign one in, or add an API key under Sign-in & keys.";
-		int color = snapshot != null && !snapshot.automationAvailable() ? ERROR : MUTED;
+		int color = snapshot != null && !snapshot.automationAvailable() && !snapshot.automationStarting() ? ERROR : MUTED;
 		graphics.textWithWordWrap(font, ConsoleText.component(message), x, y, width, color);
 	}
 
@@ -2153,7 +2153,8 @@ public final class AgentControlScreen extends Screen {
 		AgentControlLayout layout = layout();
 		if (!canUseAutomation()) {
 			graphics.text(font, ConsoleText.component("Tasks are off until automation is ready."), contentLeft(),
-					layout.contentBottom() - ROW_HEIGHT - 14, ERROR, false);
+					layout.contentBottom() - ROW_HEIGHT - 14,
+					snapshot != null && snapshot.automationStarting() ? MUTED : ERROR, false);
 		}
 	}
 
@@ -2193,7 +2194,7 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	/** The short text is what the header shows while the banner holds the full text. */
-	private record Status(String text, int color, String shortText, boolean danger) {
+	record Status(String text, int color, String shortText, boolean danger) {
 	}
 
 	private Status status() {
@@ -2213,8 +2214,15 @@ public final class AgentControlScreen extends Screen {
 		if (!snapshot.canControl()) {
 			return new Status("View only. Operator permission is needed to make changes", ConsoleTheme.WARNING, "View only", false);
 		}
-		if (!snapshot.automationAvailable()) return new Status(snapshot.automationStatus(), ERROR, "Automation offline", true);
+		if (!snapshot.automationAvailable()) return automationStatus(snapshot);
 		return new Status("Online", SUCCESS, "Online", false);
+	}
+
+	/** Red only when automation has failed; while it starts, the same tone as connecting to the server. */
+	static Status automationStatus(AgentControlSnapshot snapshot) {
+		return snapshot.automationStarting()
+				? new Status("Starting", ConsoleTheme.WARNING, "Starting", false)
+				: new Status(snapshot.automationStatus(), ERROR, "Automation offline", true);
 	}
 
 	/** Only a server-confirmed line is a success; a line the screen wrote itself is pending. */
