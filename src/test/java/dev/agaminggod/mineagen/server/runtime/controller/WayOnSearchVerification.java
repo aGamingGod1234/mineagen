@@ -23,6 +23,7 @@ public final class WayOnSearchVerification {
 		stopsAtTheEdgeOfSight();
 		refusesClosedGroundAndLava();
 		resumesWhereItPaused();
+		dropsAndGapsWithinABodysReach();
 		return assertions;
 	}
 
@@ -81,7 +82,7 @@ public final class WayOnSearchVerification {
 
 	private static void resumesWhereItPaused() {
 		Map map = map("....................", ".##################.", "S#................#T", ".##################.", "....................");
-		WayOnSearch search = search(map, 0.9D, cell -> false);
+		WayOnSearch search = search(map, 0.9D, cell -> false, 0);
 		int slices = 0;
 		while (!search.finished()) {
 			int[] left = {3};
@@ -92,23 +93,35 @@ public final class WayOnSearchVerification {
 		check(search.way().cells().equals(way(map, 0.9D).cells()), "and finds the same way");
 	}
 
+	private static void dropsAndGapsWithinABodysReach() {
+		WayOnSearch.Way down = way(map("#######", "#S.33T3", "#######"), 0.9D, cell -> false, -3);
+		check(down != null && down.arrives() && down.end().y() == 61, "a drop of 3 is taken: " + down);
+		check(way(map("#######", "#S.99T9", "#######"), 0.9D, cell -> false, -9) == null, "a drop of 9 is not");
+		WayOnSearch.Way gap = way(map("#######", "#S.v.T#", "#######"), 0.9D);
+		check(gap != null && gap.arrives() && gap.cells().stream().noneMatch(cell -> cell.x() == 3), "a gap of 1 is jumped: " + gap);
+		check(way(map("########", "#S.vvv.T", "########"), 0.9D) == null, "a gap of 3 is not");
+		check(way(map("#######", "#S.LL.T", "#######"), 0.9D) == null, "nor 2 blocks of lava");
+	}
+
 	private static WayOnSearch.Way way(Map map, double tolerance) { return way(map, tolerance, cell -> false); }
 
-	private static WayOnSearch.Way way(Map map, double tolerance, Predicate<GridPosition> tried) {
-		WayOnSearch search = search(map, tolerance, tried);
+	private static WayOnSearch.Way way(Map map, double tolerance, Predicate<GridPosition> tried) { return way(map, tolerance, tried, 0); }
+
+	private static WayOnSearch.Way way(Map map, double tolerance, Predicate<GridPosition> tried, int targetAbove) {
+		WayOnSearch search = search(map, tolerance, tried, targetAbove);
 		search.advance(map, () -> false);
 		check(search.finished(), "the search ends");
 		return search.way();
 	}
 
-	private static WayOnSearch search(Map map, double tolerance, Predicate<GridPosition> tried) {
+	private static WayOnSearch search(Map map, double tolerance, Predicate<GridPosition> tried, int targetAbove) {
 		GridPosition from = map.find('S'), to = map.find('T');
-		return new WayOnSearch(from, to.x() + 0.5D, to.y(), to.z() + 0.5D, tolerance, 1.0D, tried);
+		return new WayOnSearch(from, to.x() + 0.5D, to.y() + targetAbove, to.z() + 0.5D, tolerance, 1.0D, tried);
 	}
 
 	private static Map map(String... rows) { return new Map(List.of(rows)); }
 
-	/** One flat floor at y 64: '.' ground, '#' a wall, '~' water, 'L' lava, ' ' never seen. */
+	/** One flat floor at y 64: '.' ground, '#' a wall, '1' to '9' ground that much lower, 'v' a hole, '~' water, 'L' lava, ' ' never seen. */
 	private record Map(List<String> rows) implements WalkabilityView {
 		char at(int x, int z) { return z < 0 || z >= rows.size() || x < 0 || x >= rows.get(z).length() ? '#' : rows.get(z).charAt(x); }
 
@@ -119,9 +132,13 @@ public final class WayOnSearchVerification {
 
 		@Override public Cell cellAt(GridPosition position) {
 			char here = at(position.x(), position.z());
+			// The target stands at the height of the ground right of it.
+			if (here == 'T' && at(position.x() + 1, position.z()) >= '1' && at(position.x() + 1, position.z()) <= '9') here = at(position.x() + 1, position.z());
 			if (here == ' ') return Cell.UNLOADED;
 			if (here == '#') return Cell.SAFE_SUPPORT;
 			if (position.y() > 64) return Cell.CLEAR;
+			if (here == 'v') return Cell.CLEAR;
+			if (here >= '1' && here <= '9') return position.y() >= 64 - (here - '0') ? Cell.CLEAR : Cell.SAFE_SUPPORT;
 			if (position.y() < 63) return Cell.SAFE_SUPPORT;
 			if (here == '~') return Cell.WATER;
 			if (here == 'L') return Cell.HAZARD;

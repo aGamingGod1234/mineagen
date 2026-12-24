@@ -22,9 +22,16 @@ final class WayOn {
 	/** The body's keys, lent by the trip that runs this. */
 	interface Body {
 		void look(float yaw, float pitch);
+		/** Lets go of the keys, so a leg can take them. */
 		void stop();
+		/** Stands still while thinking: afloat it keeps the head up, on magma it stays crouched. */
+		void idle();
 	}
-	enum Result { RUNNING, CLOSER, NO_WAY }
+	/** SURFACE: the head stays under water, so the trip swims up to air first. STOPPED: a leg ended on {@link #stopCode()}. */
+	enum Result { RUNNING, CLOSER, NO_WAY, SURFACE, STOPPED }
+	/** Leg endings that end the whole trip, on a way round as on its own legs. */
+	static final java.util.Set<String> TRIP_STOPS = java.util.Set.of("AGENT_DEAD", "ACTION_DIMENSION_CHANGED", "UNSUPPORTED_NAVIGATION_MODE",
+			"DISPLACED", "NAVIGATION_DAMAGED", "BREATH_LOW", "SURFACE_NOT_FOUND");
 
 	/** Closer than the stop by this much, the trip's own legs take over again (blocks). */
 	static final double GAIN = 4.0D;
@@ -34,7 +41,12 @@ final class WayOn {
 	static final double TRIED_RADIUS = 3.0D;
 	private static final float LOOKED = 45.0F;
 	private static final long SLICE_NANOS = 3_000_000L;
-	private static final int REMEMBER_TICKS = 60;
+	private static final int REMEMBER_TICKS = 60, REMEMBERED_CELLS = 200_000, REMEMBERED_REACH = 96;
+	/** Looks and searches in one spot, and the head under water before a search, end after this many ticks. */
+	private static final int MAX_THINK_TICKS = 200, MAX_UNDER_TICKS = 20;
+	// All bots' searches share one slice of a server tick.
+	private static int slicedTick;
+	private static long slicedNanos;
 
 	private final double targetX, targetY, targetZ, tolerance, heightTolerance, stuckLeft, allowed;
 	private final Map<BlockPos, BlockState> ground;
@@ -46,10 +58,12 @@ final class WayOn {
 	private int searchTicks;
 	private long searchNanos;
 	private WayOnSearch.Way way;
-	private int cursor, ways, failedLegs, ticks, lookTicks;
+	private int cursor, ways, failedLegs, ticks, lookTicks, thinkTicks, underTicks;
 	private boolean looking;
 	private float lookYaw, lookPitch;
 	private ServerNavigationController leg;
+	private final KnockbackHolds knockbackHolds;
+	private String stopCode;
 	private Vec3 last;
 	private double gone;
 	private String why = "no way round is known";
@@ -58,7 +72,8 @@ final class WayOn {
 	static double budget(double left) { return MAX_ROUND * left + SPARE; }
 
 	/** {@code allowed}: what is left of the trip's {@link #budget}. {@code ground}: what the trip has seen, kept by it so a later stop still knows it. */
-	WayOn(double targetX, double targetY, double targetZ, double tolerance, double heightTolerance, double stuckLeft, double allowed, Map<BlockPos, BlockState> ground) {
+	WayOn(double targetX, double targetY, double targetZ, double tolerance, double heightTolerance, double stuckLeft, double allowed, Map<BlockPos, BlockState> ground,
+			KnockbackHolds knockbackHolds) {
 		this.targetX = targetX;
 		this.targetY = targetY;
 		this.targetZ = targetZ;
@@ -67,10 +82,14 @@ final class WayOn {
 		this.stuckLeft = stuckLeft;
 		this.allowed = allowed;
 		this.ground = ground;
+		this.knockbackHolds = knockbackHolds;
 	}
 
 	String why() { return why; }
 	double gone() { return gone; }
+	String stopCode() { return stopCode; }
+	/** Standing to look or search: on purpose, and only for {@link #MAX_THINK_TICKS}. */
+	boolean thinking() { return leg == null; }
 	boolean heldForKnockback() { return leg != null && leg.heldForKnockback(); }
 
 	void cancel(ServerPlayer player) {
@@ -90,6 +109,7 @@ final class WayOn {
 			BlockState state = seen.recalled(at.getX(), at.getY(), at.getZ());
 			if (state != null) ground.put(at, state);
 		}
+		if (ground.size() > REMEMBERED_CELLS) ground.keySet().removeIf(at -> !at.closerThan(player.blockPosition(), REMEMBERED_REACH));
 	}
 
 	Result tick(ServerPlayer player, Body body, long nowEpochMs) {
@@ -100,12 +120,11 @@ final class WayOn {
 		if (leg != null) return walk(player, body, nowEpochMs);
 		if (looking) {
 			body.look(lookYaw, lookPitch);
+			thinkTicks++;
 			boolean there = Math.abs(Mth.wrapDegrees(player.getYRot() - lookYaw)) < 4.0F && Math.abs(player.getXRot() - lookPitch) < 4.0F;
 			if (!there && ++lookTicks < 20) return Result.RUNNING;
 			looking = false;
 			search = null;
-			// The search ahead may take more ticks than an idle hold on the keys lasts.
-			body.stop();
 		}
 		if (left(position) <= stuckLeft - GAIN && (player.onGround() || player.isInWater()) && way == null && ways > 0) return Result.CLOSER;
 		return search(player, body, nowEpochMs);
@@ -114,17 +133,27 @@ final class WayOn {
 	private Result search(ServerPlayer player, Body body, long nowEpochMs) {
 		if (gone > allowed) return noWay("the way round grew longer than " + Math.round(allowed) + " blocks");
 		if (ways >= MAX_WAYS) return noWay(MAX_WAYS + " ways round were tried");
+		if (thinkTicks > MAX_THINK_TICKS) return noWay("no way round was found in " + MAX_THINK_TICKS / 20 + " s of looking");
+		// The keys' hold runs out unless it is renewed, and a body afloat sinks without jump.
+		body.idle();
 		if (search == null) {
+			if (player.isUnderWater()) return ++underTicks > MAX_UNDER_TICKS ? Result.SURFACE : Result.RUNNING;
+			underTicks = 0;
 			world = new MinecraftNavigationWorld(player.level(), player).withWalkedGround(ground).opensDoors();
 			searchTicks = 0;
 			searchNanos = 0L;
 			if (looked.isEmpty()) looked.add(player.getYRot());
 			search = new WayOnSearch(startCell(player, world), targetX, targetY, targetZ, tolerance, heightTolerance, this::isTried);
 		}
-		long began = System.nanoTime();
-		search.advance(world, () -> System.nanoTime() - began > SLICE_NANOS);
+		int serverTick = player.level().getServer().getTickCount();
+		if (serverTick != slicedTick) { slicedTick = serverTick; slicedNanos = 0L; }
+		long room = SLICE_NANOS - slicedNanos, began = System.nanoTime();
+		if (room <= 0L) return Result.RUNNING;
+		search.advance(world, () -> System.nanoTime() - began > room);
+		thinkTicks++;
 		searchTicks++;
 		searchNanos += System.nanoTime() - began;
+		slicedNanos += System.nanoTime() - began;
 		if (!search.finished()) return Result.RUNNING;
 		remember(player, ground);
 		WayOnSearch.Way found = search.way();
@@ -135,7 +164,7 @@ final class WayOn {
 		if (found == null) return lookOrStop(body, player, "the ground seen here is closed in");
 		if (!found.arrives() && looked.size() <= MAX_LOOKS && looksToward(player, body, found.unseen())) return Result.RUNNING;
 		if (gone + found.cost() + found.rest() > allowed) return noWay("the way round is about " + Math.round(found.cost() + found.rest()) + " blocks for " + Math.round(stuckLeft));
-		if (found.cells().size() < 2) {
+		if (found.cells().size() < 2 && !found.arrives()) {
 			// The body already stands where sight ends and has looked there.
 			tried.add(found.end());
 			return Result.RUNNING;
@@ -177,6 +206,7 @@ final class WayOn {
 
 	private Result nextLeg(ServerPlayer player, Body body, long nowEpochMs) {
 		body.stop();
+		thinkTicks = 0;
 		int from = cursor;
 		cursor = Math.min(way.cells().size() - 1, cursor + LEG_CELLS);
 		GridPosition to = way.cells().get(cursor);
@@ -184,6 +214,7 @@ final class WayOn {
 		double reach = way.arrives() && cursor == way.cells().size() - 1 && world.isStandable(to) ? 0.5D : 1.0D;
 		leg = new ServerNavigationController(new Vec3(to.x() + 0.5D, to.y(), to.z() + 0.5D), reach, true, nowEpochMs, 5_000L + 1_000L * (cursor - from), true)
 				.withWalkedGround(ground);
+		if (knockbackHolds != null) leg.keepsKnockbackMargin(knockbackHolds);
 		return Result.RUNNING;
 	}
 
@@ -192,13 +223,19 @@ final class WayOn {
 		boolean lastLeg = cursor == way.cells().size() - 1;
 		if (result.state() == ServerController.State.RUNNING) {
 			GridPosition to = way.cells().get(cursor);
-			if (lastLeg || Math.hypot(to.x() + 0.5D - player.getX(), to.z() + 0.5D - player.getZ()) > 3.0D || Math.abs(player.getY() - to.y()) > 1.0D) return Result.RUNNING;
+			if (lastLeg || Math.hypot(to.x() + 0.5D - player.getX(), to.z() + 0.5D - player.getZ()) > 3.0D || Math.abs(player.getY() - to.y()) > 1.0D
+					|| !(player.onGround() && leg.walking() || player.isInWater())) return Result.RUNNING;
 			leg.cancel(player);
 			return nextLeg(player, body, nowEpochMs);
 		}
 		leg = null;
 		if (result.state() != ServerController.State.SUCCEEDED) {
 			if (ServerTravelController.DEBUG) LOGGER.info("WAY_ON_LEG at={} to={} {} {}", feet(player), way.cells().get(cursor), result.reasonCode(), result.message());
+			if (TRIP_STOPS.contains(result.reasonCode())) {
+				stopCode = result.reasonCode();
+				why = "Leg to " + way.cells().get(cursor) + " stopped: " + result.message();
+				return Result.STOPPED;
+			}
 			if (++failedLegs >= MAX_FAILED_LEGS) return noWay(result.reasonCode() + " on the way round: " + result.message().split(";")[0]);
 			tried.add(way.end());
 		} else if (!lastLeg) return nextLeg(player, body, nowEpochMs);

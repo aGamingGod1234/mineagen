@@ -21,8 +21,8 @@ public final class TravelOvertimeVerification {
 		TravelOvertime stuck = new TravelOvertime(0L, 60_000L);
 		for (long now = 0L; now <= 60_000L; now += 50L) stuck.observe(now, now < 40_000L ? 50.0D - now / 1_000.0D : 10.0D);
 		check(!stuck.goesOn(60_000L, 10.0D, 8.0D), "only the last 15 s count, not a good start");
-		for (long requested : new long[] {1_000L, 10_000L, 60_000L, 80_000L, 90_000L, 300_000L})
-			check(requested + TravelOvertime.extraMs(requested) < Math.max(125_000L, requested + Math.max(30_000L, requested / 2)), "inside the coordinator's wait for " + requested);
+		for (long requested : new long[] {1_000L, 10_000L, 60_000L, 80_000L, 83_000L, 90_000L, 120_000L, 300_000L, 600_000L})
+			check(TravelOvertime.extraMs(requested) >= 20_000L && (requested + TravelOvertime.extraMs(requested)) * 1.1D < Math.max(125_000L, requested + Math.max(30_000L, requested / 2)), "with a tenth to spare inside the coordinator's wait for " + requested);
 		return assertions;
 	}
 

@@ -253,11 +253,16 @@ public final class ServerTravelController implements ServerController {
 	private TravelOvertime overtime;
 	private boolean inOvertime;
 	private double wayGone, wayBudget = Double.NaN;
-	/** Off: a trip with no seen spot closer looks for a way round, on foot or swimming, before it stops. */
+	private static final int MAX_SURFACINGS = 3;
+	private int surfacings;
+	private long wayStartedAt;
+	private String wayWhy;
+	/** Off: a trip out of time and nearly there goes on to its end ({@link TravelOvertime}). */
 	static boolean overtimeEnabled() {
 		return Boolean.TRUE.equals(dev.agaminggod.mineagen.server.Switches.get("travel.overtime"));
 	}
 
+	/** Off: a trip with no seen spot closer looks for a way round, on foot or swimming, before it stops. */
 	static boolean wayOnEnabled() {
 		return Boolean.TRUE.equals(dev.agaminggod.mineagen.server.Switches.get("travel.wayOn"));
 	}
@@ -420,7 +425,7 @@ public final class ServerTravelController implements ServerController {
 		// read as stalled forward travel: building on toward the target would send the body back at the hazard.
 		boolean standsOnPurpose = retreatCode != null || phase == Phase.FIGHT || phase == Phase.WATCH || phase == Phase.DIG || portalLeg;
 		if (standsOnPurpose) stallWatch.reset();
-		else if (leg != null && leg.heldForKnockback() || way != null && way.heldForKnockback()) stallWatch.excuse(1);
+		else if (leg != null && leg.heldForKnockback() || phase == Phase.WAY && way != null && (way.heldForKnockback() || way.thinking())) stallWatch.excuse(1);
 		TravelStallWatch.Verdict still = standsOnPurpose ? null : stallWatch.observe(ticks, position.x, position.y, position.z, work);
 		if (phase == Phase.FIGHT) return fightTick(player, nowEpochMs);
 		double left = left(position);
@@ -764,6 +769,8 @@ public final class ServerTravelController implements ServerController {
 			crossFromLeft = Double.NaN;
 			return TickResult.running(progress(player));
 		}
+		// Head out of the water: swim the way a swimmer would choose, not only to a bank beside the body.
+		if (!eyesUnder && inDeepWater(player) && startsWay(player)) return wayTick(player, nowEpochMs);
 		if (nowEpochMs - swimStartedAt >= (Double.isFinite(crossFromLeft) ? CROSS_TIMEOUT_MS : SWIM_TIMEOUT_MS)) {
 			return fail(player, "NO_ROUTE", "Could not get out of the water in " + SWIM_TIMEOUT_MS / 1000 + " s"
 					+ (shore == null ? "; no dry footing seen within " + SHORE_RADIUS + " blocks" : "; shore at " + cell(shore) + " not reached"));
@@ -1128,7 +1135,7 @@ public final class ServerTravelController implements ServerController {
 			nearShoreSince = 0L;
 			return swimTick(player, nowEpochMs);
 		}
-		if (!build) return fail(player, "NO_ROUTE", "No seen standing spot ahead gets closer, and build is false" + lastFailureText());
+		if (!build) return fail(player, "NO_ROUTE", "No seen standing spot ahead gets closer, and build is false" + wayFailureText() + lastFailureText());
 		if (descent != null && digs < MAX_DIGS && (digsDown(player.getY(), targetY, heightTolerance(), digNearBelow()) || !surfacedHere(player) && digsUp(player.getY(), targetY, heightTolerance())))
 			return startDig(player, nowEpochMs);
 		if (buildRefusal != null) return fail(player, buildRefusalCode, "No seen way on toward the target, and building cannot continue: " + buildRefusal + lastFailureText());
@@ -1137,15 +1144,21 @@ public final class ServerTravelController implements ServerController {
 
 	/** Turns the trip to {@link WayOn}. Every way it takes ends closer than the trip has been, inside one budget of blocks; after it found none it is not asked again. */
 	private boolean startsWay(ServerPlayer player) {
-		if (!wayOnEnabled() || routeLeg || noWayOn || !player.onGround() && !player.isInWater()) return false;
+		if (!wayOnEnabled() || routeLeg || noWayOn || portalLeg || inSafetyRecovery() || onMagma(player) || !player.onGround() && !player.isInWater()) return false;
 		if (leg != null) leg.cancel(player);
 		leg = null;
+		if (dig != null) dig.cancel(player);
+		dig = null;
 		move = null;
+		checkpointSearch = null;
+		wading = false;
+		crossFromLeft = Double.NaN;
 		releaseInput(player);
 		if (tripGround == null) tripGround = new java.util.HashMap<>();
 		double best = Math.min(bestLeft, left(player.position()));
 		if (Double.isNaN(wayBudget)) wayBudget = WayOn.budget(best);
-		way = new WayOn(targetX, targetY, targetZ, tolerance, heightTolerance(), best, wayBudget - wayGone, tripGround);
+		way = new WayOn(targetX, targetY, targetZ, tolerance, heightTolerance(), best, wayBudget - wayGone, tripGround, knockbackHolds);
+		wayStartedAt = dev.agaminggod.mineagen.server.runtime.GameClock.nowMs();
 		phase = Phase.WAY;
 		return true;
 	}
@@ -1156,26 +1169,39 @@ public final class ServerTravelController implements ServerController {
 				apply(player, new AgentInputStates.MotorTarget(yaw, pitch, false, player.isInWater(), false), player.onGround(), false, false, nowEpochMs);
 			}
 			@Override public void stop() { releaseInput(player); }
+			@Override public void idle() {
+				if (player.isInWater() || onMagma(player)) look(player.getYRot(), player.getXRot());
+				else releaseInput(player);
+			}
 		}, nowEpochMs);
 		if (result == WayOn.Result.RUNNING) return TickResult.running(progress(player));
-		String why = way.why();
+		String code = way.stopCode();
+		wayWhy = way.why();
 		wayGone += way.gone();
 		releaseInput(player);
 		way.cancel(player);
 		way = null;
-		if (DEBUG) LOGGER.info("TRAVEL_WAY_ON {} at={} left={} {}", result, cell(feet(player)), format(left(player.position())), result == WayOn.Result.NO_WAY ? why : "");
+		if (DEBUG) LOGGER.info("TRAVEL_WAY_ON {} at={} left={} {}", result, cell(feet(player)), format(left(player.position())), result == WayOn.Result.CLOSER ? "" : wayWhy);
+		if (result == WayOn.Result.STOPPED) return fail(player, code, wayWhy);
 		phase = Phase.PLAN;
-		failedLegs = 0;
-		looks = 0;
-		refused.clear();
-		buildRefusal = null;
 		checkpointSearch = null;
-		bestAt = nowEpochMs;
-		if (result == WayOn.Result.CLOSER) return TickResult.running(progress(player));
-		noWayOn = true;
-		if (build || inDeepWater(player)) return TickResult.running(progress(player));
-		return fail(player, "NO_ROUTE", "No seen standing spot ahead gets closer, build is false, and " + why);
+		if (result == WayOn.Result.CLOSER) {
+			failedLegs = 0;
+			looks = 0;
+			refused.clear();
+			buildRefusal = null;
+			bestAt = nowEpochMs;
+			wayWhy = null;
+			return TickResult.running(progress(player));
+		}
+		// The time on the way does not count as standing still; everything else goes on from where it was, as without a way.
+		bestAt = Math.min(nowEpochMs, bestAt + nowEpochMs - wayStartedAt);
+		looks = 3;
+		noWayOn = result == WayOn.Result.NO_WAY || ++surfacings > MAX_SURFACINGS;
+		return TickResult.running(progress(player));
 	}
+
+	private String wayFailureText() { return wayWhy == null ? "" : "; " + wayWhy; }
 
 	/** A stairs dig_to toward the target's x/z and y, then walking legs again from there. */
 	private TickResult startDig(ServerPlayer player, long nowEpochMs) {

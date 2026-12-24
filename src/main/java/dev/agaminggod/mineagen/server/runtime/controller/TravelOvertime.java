@@ -20,9 +20,15 @@ final class TravelOvertime {
 		this.timeoutMs = timeoutMs;
 	}
 
-	/** The time again, at least 20 s and at most 40 s: the coordinator waits for every action at least that much past its timeoutMs. */
+	/** The coordinator's own wait for an action of this limit ({@code coordinator/src/work-lease-supervisor.mjs}). */
+	static long coordinatorWaitMs(long timeoutMs) {
+		return Math.max(125_000L, timeoutMs + Math.max(30_000L, timeoutMs / 2L));
+	}
+
+	/** The time again, at least 20 s and at most 40 s, and never past nine tenths of the coordinator's wait: a slow server's clock runs behind its. */
 	static long extraMs(long timeoutMs) {
-		return Math.max(MIN_EXTRA_MS, Math.min(MAX_EXTRA_MS, timeoutMs));
+		long wanted = Math.max(MIN_EXTRA_MS, Math.min(MAX_EXTRA_MS, timeoutMs));
+		return Math.max(0L, Math.min(wanted, coordinatorWaitMs(timeoutMs) * 9L / 10L - timeoutMs));
 	}
 
 	/** One trip tick with {@code blocksLeft} to the target. */
