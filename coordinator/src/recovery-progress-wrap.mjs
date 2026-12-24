@@ -361,6 +361,7 @@ function normalizeDeath(value) {
 	const diedAtEpochMs = Number.isSafeInteger(value.diedAtEpochMs) && value.diedAtEpochMs > 0 ? value.diedAtEpochMs : null;
 	return Object.freeze({
 		cause,
+		...(typeof value.damageType === 'string' ? { damageType: value.damageType.slice(0, 128) } : {}),
 		...(dimensionId === null ? {} : { dimensionId }),
 		x,
 		y,
