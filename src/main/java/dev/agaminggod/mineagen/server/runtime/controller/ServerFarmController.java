@@ -605,7 +605,7 @@ public final class ServerFarmController extends ServerChoreController {
 	@Override
 	boolean wantsMore(ServerPlayer player) {
 		// Seeds only come from grass, and only wheat's.
-		boolean outThere = "NO_SOIL".equals(shortCode) || "NO_WATER".equals(shortCode)
+		boolean outThere = ("NO_SOIL".equals(shortCode) || "NO_WATER".equals(shortCode)) && field() < wanted
 				|| "NO_SEEDS".equals(shortCode) && grassCut < MOST_GRASS && (wantedCrop == null || wantedCrop == Crop.WHEAT);
 		return outThere && pourFailed == null
 				&& growing() < wanted && (asked > 0 || growing() == 0);

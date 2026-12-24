@@ -35,6 +35,12 @@ public final class ServerGroveController extends ServerChoreController {
 	/** Leaves cut by hand at most after one tree for its sapling; one in twenty drops one. */
 	private static final int MOST_LEAVES = 24;
 	private static final int PEEK_TICKS = 20, HIDDEN_LOGS = 8;
+	/** Trunk cells in a row nothing at all was seen of, at most, up to the first leaf beside it. */
+	private static final int UNSEEN_LOGS = 2;
+	/** Trees left with their top hanging before the rest are left standing. */
+	private static final int MOST_CUT_IN_PART = 2;
+	/** What stands against a post of a house, a pen or a lamp, never against a wild tree. */
+	private static final List<String> BUILT = List.of("_planks", "_stairs", "_slab", "_fence", "_fence_gate", "_wall", "_door", "_trapdoor", "glass", "glass_pane", ":cobblestone", "bricks", "torch", "lantern", "_wool", "_bed");
 	/** Ticks the head rests on the trunk's place above: a cell not seen is tried again only once a second. */
 	private static final int LOOK_UP_TICKS = 24;
 	private static final Set<String> SOIL = Set.of("minecraft:grass_block", "minecraft:dirt", "minecraft:podzol", "minecraft:coarse_dirt", "minecraft:rooted_dirt", "minecraft:moss_block");
@@ -65,7 +71,8 @@ public final class ServerGroveController extends ServerChoreController {
 	private boolean treeSeen;
 	/** Looks at the hidden foot of a trunk, in ticks. */
 	private final java.util.Map<BlockPos, Integer> peeks = new java.util.HashMap<>();
-	private int felled, planted, leavesCut;
+	private int planted, leavesCut, cutInPart;
+	private final List<BlockPos> felled = new ArrayList<>();
 	/** The felled tree's place still to be planted, and its species. */
 	private BlockPos stump;
 
@@ -144,7 +151,7 @@ public final class ServerGroveController extends ServerChoreController {
 		if (cut != null) return cutRest(player, now);
 		if (stump != null) return replant(player, now);
 		int most = asked > 0 ? asked : DEFAULT_TREES;
-		if (felled < most) {
+		if (felled.size() < most && cutInPart < MOST_CUT_IN_PART) {
 			BlockPos tree = nearestTree(player);
 			if (tree != null) {
 				treeSeen = true;
@@ -165,13 +172,13 @@ public final class ServerGroveController extends ServerChoreController {
 	}
 
 	private BlockPos nearestTree(ServerPlayer player) {
-		return logs.keySet().stream().filter(at -> !skipped.containsKey(at) && !logs.containsKey(at.below()) && natural(player, at)
+		return logs.keySet().stream().filter(at -> !skipped.containsKey(at) && !logs.containsKey(at.below())
 						&& (species == null || species.equals(speciesOf(logs.get(at)))))
 				.filter(at -> {
 					BlockState soil = known(player, at.below());
 					return soil == null ? player.position().distanceTo(Vec3.atCenterOf(at)) > 3.0D : SOIL.contains(blockId(soil));
 				})
-				.min(Comparator.comparingDouble(at -> at.distSqr(player.blockPosition()))).orElse(null);
+				.sorted(Comparator.comparingDouble(at -> at.distSqr(player.blockPosition()))).filter(at -> natural(player, at)).findFirst().orElse(null);
 	}
 
 	/** Leaves nobody placed by hand hang on the tree's own trunk, whose upper logs they often hide. */
@@ -179,21 +186,27 @@ public final class ServerGroveController extends ServerChoreController {
 		String of = speciesOf(logs.get(foot));
 		List<BlockPos> tree = VeinPlan.component(List.of(foot), VeinPlan.family(blockId(logs.get(foot))),
 				at -> logs.containsKey(at) ? blockId(logs.get(at)) : null, VeinPlan.MAX_BLOCKS);
-		for (BlockPos log : tree) for (Direction side : Direction.values()) {
-			BlockState leaf = leaves.get(log.relative(side));
-			if (grown(leaf, of)) return true;
-		}
+		if (leafy(tree, of)) return tree.stream().noneMatch(log -> built(player, log));
 		BlockPos top = foot;
 		while (logs.containsKey(top.above())) top = top.above();
-		for (int up = 1; up <= HIDDEN_LOGS; up++) {
+		for (int up = 1; up <= UNSEEN_LOGS + 1; up++) {
 			BlockPos at = top.above(up);
-			if (grown(leaves.get(at), of)) return true;
+			if (grown(leaves.get(at), of)) return tree.stream().noneMatch(log -> built(player, log));
 			// A trunk goes on only through what was not seen; a roof or open air ends it.
-			BlockState seen = logs.containsKey(at) ? null : known(player, at);
-			if (seen != null && !seen.is(BlockTags.LEAVES)) return false;
-			for (Direction side : Direction.Plane.HORIZONTAL) if (grown(leaves.get(at.relative(side)), of)) return true;
+			BlockState seen = known(player, at);
+			if (seen != null && !seen.is(BlockTags.LEAVES) || built(player, at)) return false;
+			for (Direction side : Direction.Plane.HORIZONTAL) if (grown(leaves.get(at.relative(side)), of)) return tree.stream().noneMatch(log -> built(player, log));
 		}
 		return false;
+	}
+
+	private boolean leafy(Collection<BlockPos> tree, String of) {
+		return tree.stream().anyMatch(log -> Direction.stream().anyMatch(side -> grown(leaves.get(log.relative(side)), of)));
+	}
+
+	private static boolean built(ServerPlayer player, BlockPos log) {
+		return Direction.Plane.HORIZONTAL.stream().map(side -> known(player, log.relative(side)))
+				.anyMatch(beside -> beside != null && !beside.isAir() && BUILT.stream().anyMatch(blockId(beside)::endsWith));
 	}
 
 	private static boolean grown(BlockState leaf, String of) {
@@ -244,12 +257,14 @@ public final class ServerGroveController extends ServerChoreController {
 		return fell(player, now);
 	}
 
-	/** Seen ground to stand on beside a trunk, whose lowest seen log can hang well above it; the {@code next}-best on a retry. */
+	/** Seen ground in reach of a trunk, nearest to it first, whose lowest seen log can hang well above it; the {@code next}-best on a retry. */
 	private static Vec3 beside(ServerPlayer player, BlockPos tree, int next) {
 		List<BlockPos> stands = new ArrayList<>();
-		for (int dy = 1; dy >= -HIDDEN_LOGS; dy--) for (int dx = -2; dx <= 2; dx++) for (int dz = -2; dz <= 2; dz++) {
+		for (int dy = 1; dy >= -HIDDEN_LOGS; dy--) for (int dx = -4; dx <= 4; dx++) for (int dz = -4; dz <= 4; dz++) {
 			if (dx == 0 && dz == 0) continue;
 			BlockPos feet = tree.offset(dx, dy, dz);
+			// Under low branches the only stand is out past them; from there they are cut.
+			if (Math.max(Math.abs(dx), Math.abs(dz)) > 2 && !VeinPlan.reachable(Vec3.atBottomCenterOf(feet).add(0.0D, player.getEyeHeight(), 0.0D), tree, player.blockInteractionRange() - 0.5D)) continue;
 			if (stands(player, feet)) stands.add(feet);
 		}
 		stands.sort(Comparator.comparingDouble(feet -> 3.0D * (Math.abs(feet.getX() - tree.getX()) + Math.abs(feet.getZ() - tree.getZ()))
@@ -278,12 +293,14 @@ public final class ServerGroveController extends ServerChoreController {
 			BlockPos feet = tree.relative(side);
 			if (stands(player, feet)) return null;
 			BlockState floor = known(player, feet.below());
-			if (leaf != null || floor == null || !floor.isFaceSturdy(player.level(), feet.below(), Direction.UP)) continue;
+			if (leaf != null || floor != null && !floor.isFaceSturdy(player.level(), feet.below(), Direction.UP)) continue;
 			for (BlockPos at : List.of(feet.above(), feet)) {
 				if (open(player, at)) continue;
 				BlockState state = known(player, at);
-				leaf = state != null && state.is(BlockTags.LEAVES) && cutsFree(state) && !skipped.containsKey(at) && opened < MOST_LEAVES
-						&& VeinPlan.reachable(player.getEyePosition(), at, player.blockInteractionRange()) && sight(player, at, null) != null ? at : null;
+				if (state != null && (!state.is(BlockTags.LEAVES) || !cutsFree(state)) || opened >= MOST_LEAVES || skipped.containsKey(at)
+						|| !VeinPlan.reachable(player.getEyePosition(), at, player.blockInteractionRange())) break;
+				// Often the branch's outer leaves hide the one beside the trunk: those go first.
+				leaf = state != null && sight(player, at, null) != null ? at : inTheWay(player, at);
 				break;
 			}
 		}
@@ -351,22 +368,34 @@ public final class ServerGroveController extends ServerChoreController {
 			return ServerLookController.turnToward(player, aim) ? startBreak(player, log, now) : running();
 		}
 		Vec3 under = Vec3.atBottomCenterOf(cut);
-		if (player.position().subtract(under).horizontalDistance() > 1.5D && backWalks < 2) {
+		if (player.position().subtract(under).horizontalDistance() > 0.6D && backWalks < 2) {
 			backWalks++;
 			return walkTo(player, "under " + cell(cut) + " " + backWalks, under, 0.4D, now);
 		}
-		if (lookUps++ < LOOK_UP_TICKS) {
-			ServerLookController.turnToward(player, Vec3.atCenterOf(cut.above(HIDDEN_LOGS)));
-			if (lookUps % 6 == 0) scan(player);
+		if (lookUps < LOOK_UP_TICKS) {
+			if (ServerLookController.turnToward(player, Vec3.atCenterOf(cut.above(HIDDEN_LOGS))) && ++lookUps % 6 == 0) scan(player);
 			return running();
 		}
+		boolean clear = hanging.isEmpty() && topSeen(player);
 		cut = null;
-		if (hanging.isEmpty()) return felledOne(player);
-		skip(base, "cut only in part, " + hanging.size() + " log(s) still hang at " + cell(hanging.getFirst()));
+		if (clear) return felledOne(player);
+		witnessFelled(player);
+		cutInPart++;
+		skip(base, hanging.isEmpty() ? "its trunk was cut, but not seen to the top" : "cut only in part, " + hanging.size() + " log(s) still hang at " + cell(hanging.getFirst()));
 		return running();
 	}
 
-	/** Seen logs that belonged to the cut trunk, lowest first; a tree beside it that stands on its own soil is not one. */
+	/** Whether the trunk's place is seen open up to its crown or the sky. */
+	private boolean topSeen(ServerPlayer player) {
+		for (int up = 0; up <= UP; up++) {
+			BlockState state = known(player, cut.above(up));
+			if (state == null || state.is(BlockTags.LOGS)) return false;
+			if (!state.canBeReplaced()) return true;
+		}
+		return true;
+	}
+
+	/** Seen logs that belonged to the cut trunk, lowest first; a tree beside it on its own foot is not one, nor is a beam no leaf hangs on. */
 	private List<BlockPos> hanging(ServerPlayer player) {
 		List<BlockPos> trunk = new ArrayList<>();
 		for (int up = 0; up <= HIDDEN_LOGS * 2; up++) trunk.add(cut.above(up));
@@ -375,15 +404,20 @@ public final class ServerGroveController extends ServerChoreController {
 					BlockPos foot = log;
 					while (logs.containsKey(foot.below())) foot = foot.below();
 					BlockState soil = known(player, foot.below());
-					return foot.equals(cut) || soil == null || !SOIL.contains(blockId(soil));
+					if (!foot.equals(cut) && (foot.getY() <= cut.getY() + 1 || soil != null && SOIL.contains(blockId(soil)))) return false;
+					return leafy(VeinPlan.component(List.of(log), VeinPlan.family("minecraft:" + kind + "_log"), at -> logs.containsKey(at) ? blockId(logs.get(at)) : null, VeinPlan.MAX_BLOCKS), kind);
 				}).sorted(Comparator.comparingInt(BlockPos::getY)).toList();
 	}
 
-	private TickResult felledOne(ServerPlayer player) {
+	private void witnessFelled(ServerPlayer player) {
 		for (Direction side : Direction.Plane.HORIZONTAL) witness(player, base.relative(side, 2), lying);
 		witness(player, base, lying);
 		scan(player);
-		felled++;
+	}
+
+	private TickResult felledOne(ServerPlayer player) {
+		witnessFelled(player);
+		felled.add(base);
 		leavesCut = 0;
 		stump = base;
 		clicked(player, true);
@@ -497,6 +531,10 @@ public final class ServerGroveController extends ServerChoreController {
 	public void resumed(ServerPlayer player) {
 		super.resumed(player);
 		paused = felling != null;
+		if (cut == null) return;
+		dropBreak(player);
+		backWalks = 0;
+		lookUps = 0;
 	}
 
 	@Override
@@ -508,31 +546,31 @@ public final class ServerGroveController extends ServerChoreController {
 
 	@Override
 	TickResult finish(ServerPlayer player, long now) {
-		if (felled == 0 && planted == 0) return TickResult.failed("NO_TREES", "No grown " + (species == null ? "tree" : species)
+		if (felled.isEmpty() && planted == 0) return TickResult.failed("NO_TREES", "No grown " + (species == null ? "tree" : species)
 				+ " to fell and no sapling to plant within " + radius + " blocks of " + cell(center) + leftAlone(), 0.0D);
 		String text = facts(player) + String.format(Locale.ROOT, " in %.0f s; %d sapling(s) growing here", seconds(now), saplings.size()) + leftAlone();
-		if (felled == 0 && !treeSeen) text += "; no grown tree seen here to fell";
+		if (felled.isEmpty() && !treeSeen) text += "; no grown tree seen here to fell";
 		// Trees that stand here but were not felled are not made up for by saplings planted beside them.
-		return asked > felled && (felled > 0 || treeSeen || planted < asked)
-				? TickResult.failed("NO_TREES", "Felled " + felled + " of " + asked + "; " + text, progress())
+		return asked > felled.size() && (!felled.isEmpty() || treeSeen || planted < asked)
+				? TickResult.failed("NO_TREES", "Felled " + felled.size() + " of " + asked + "; " + text, progress())
 				: TickResult.succeeded("FARM_TENDED", text);
 	}
 
 	@Override
 	String facts(ServerPlayer player) {
 		List<String> rows = new ArrayList<>();
-		if (felled > 0) rows.add("felled " + felled + " tree(s)");
+		if (!felled.isEmpty()) rows.add("felled " + felled.size() + " tree(s) at " + felled.stream().map(ServerChoreController::cell).collect(Collectors.joining(" and ")));
 		if (planted > 0) rows.add("planted " + planted + " sapling(s)");
 		return String.join(", ", rows);
 	}
 
 	@Override
 	boolean wantsMore(ServerPlayer player) {
-		return asked > 0 ? felled < asked : felled == 0 && planted == 0 && heldSpecies(player) == null;
+		return cutInPart < MOST_CUT_IN_PART && (asked > 0 ? felled.size() < asked : felled.isEmpty() && planted == 0 && heldSpecies(player) == null);
 	}
 
 	@Override
 	double progress() {
-		return Math.min(0.99D, (felled + planted) / (2.0D * (asked > 0 ? asked : DEFAULT_TREES)));
+		return Math.min(0.99D, (felled.size() + planted) / (2.0D * (asked > 0 ? asked : DEFAULT_TREES)));
 	}
 }

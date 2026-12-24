@@ -184,6 +184,9 @@ abstract class ServerChoreController implements ServerController {
 			}
 			heading = 0;
 			firstYaw = player.getYRot();
+			// A place that turns out not to be reached is not chosen again; past ground no crouched walk crosses the next goes upright.
+			looked.add(spot);
+			if (upright.contains("lookout " + lookouts)) upright.add("lookout " + (lookouts + 1));
 			return walkTo(player, "lookout " + ++lookouts, spot, 1.0D, now);
 		}
 		if (!gates.isEmpty() && leaveGateway(player, now)) return running();
@@ -208,6 +211,13 @@ abstract class ServerChoreController implements ServerController {
 		lastHealth = Float.NaN;
 		if (walk != null) walk.resumed(player);
 		if (breaking != null) breaking.resumed(player);
+	}
+
+	/** Lets go of a block half broken, without a word against it: after a pause the body may stand elsewhere. */
+	protected final void dropBreak(ServerPlayer player) {
+		if (breaking != null) breaking.cancel(player);
+		breaking = null;
+		breakingAt = null;
 	}
 
 	/** One slow turn round, looking a little down as over a field, taking in each quarter. */

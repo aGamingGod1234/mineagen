@@ -46,7 +46,8 @@ public final class ServerHerdController extends ServerChoreController {
 
 	private final Map<UUID, Seen> grown = new LinkedHashMap<>();
 	private final Set<UUID> young = new HashSet<>();
-	private Set<UUID> youngBefore;
+	/** Young ones first seen once a pair was fed, near a fed animal: any other was there before. */
+	private final Set<UUID> newborn = new HashSet<>();
 	private final Set<UUID> done = new HashSet<>();
 	private final Map<UUID, Integer> clicks = new HashMap<>();
 	private UUID target, partner;
@@ -54,6 +55,7 @@ public final class ServerHerdController extends ServerChoreController {
 	private long bornBy;
 	/** Where the last fed animal stood: only one near it can be its partner. */
 	private Vec3 fedAt;
+	private final List<Vec3> fedPlaces = new ArrayList<>();
 	private String shortCode, shortWhy;
 
 	public ServerHerdController(FarmPlan.Job job, String what, Integer count, BlockPos at, int radius, long timeoutMs, long now, FarmJobs.Hands hands) {
@@ -70,7 +72,9 @@ public final class ServerHerdController extends ServerChoreController {
 		AABB herd = new AABB(center).inflate(radius);
 		for (Animal animal : player.level().getEntitiesOfClass(Animal.class, herd.inflate(PARTNER_WITHIN), Animal::isAlive)) {
 			if (!wanted(animal) || !ObservationVisibility.canSeeEntity(player, animal)) continue;
-			if (animal.isBaby()) young.add(animal.getUUID());
+			if (animal.isBaby()) {
+				if (young.add(animal.getUUID()) && pairs > 0 && fedPlaces.stream().anyMatch(at -> at.distanceTo(animal.position()) <= PARTNER_WITHIN)) newborn.add(animal.getUUID());
+			}
 			else if (herd.intersects(animal.getBoundingBox())) see(animal);
 		}
 	}
@@ -104,12 +108,8 @@ public final class ServerHerdController extends ServerChoreController {
 	}
 
 	private TickResult breed(ServerPlayer player, long now) {
-		if (youngBefore == null) {
-			if (type == null) type = mostWithFood(player);
-			if (type == null) return shortOf("NO_ANIMALS", "no two grown farm animals of one kind seen that anything carried feeds");
-			young.removeIf(id -> !(player.level().getEntity(id) instanceof Animal animal) || !type.equals(id(animal)));
-			youngBefore = Set.copyOf(young);
-		}
+		if (type == null) type = mostWithFood(player);
+		if (type == null) return shortOf("NO_ANIMALS", "no two grown farm animals of one kind seen that anything carried feeds");
 		if (target == null) {
 			if (asked > 0 && pairs >= asked) return awaitBirth(player, now);
 			List<UUID> free = free(player);
@@ -146,6 +146,7 @@ public final class ServerHerdController extends ServerChoreController {
 			fed++;
 			bornBy = now + BIRTH_WAIT_MS;
 			fedAt = animal.position();
+			fedPlaces.add(fedAt);
 			if (partner == null) pairs++;
 			target = partner;
 			partner = null;
@@ -154,15 +155,11 @@ public final class ServerHerdController extends ServerChoreController {
 
 	/** After the last pair the babies are counted; they come within seconds. */
 	private TickResult awaitBirth(ServerPlayer player, long now) {
-		if (now >= bornBy || born() >= pairs) return null;
+		if (now >= bornBy || newborn.size() >= pairs) return null;
 		if (player.tickCount % 10 == 0) scan(player);
 		grown.values().stream().map(Seen::at).min(Comparator.comparingDouble(at -> at.distanceToSqr(player.position())))
 				.ifPresent(at -> ServerLookController.turnToward(player, at.add(0.0D, 0.7D, 0.0D)));
 		return running();
-	}
-
-	private int born() {
-		return youngBefore == null ? 0 : (int) young.stream().filter(id -> !youngBefore.contains(id)).count();
 	}
 
 	/** The kind with the most grown animals seen that some carried food feeds. */
@@ -306,13 +303,13 @@ public final class ServerHerdController extends ServerChoreController {
 		if (shortWhy == null) shortOf("NO_ANIMALS", "no more " + name() + " to go to");
 		if (got == 0) return TickResult.failed(shortCode, shortWhy + leftAlone(), 0.0D);
 		if (asked > got) return TickResult.failed(shortCode, "Only " + got + " of " + asked + ": " + shortWhy + "; " + text, progress());
-		if (job == FarmPlan.Job.BREED && born() < pairs) return TickResult.failed("NO_BABIES", "Fewer babies seen than pairs fed, maybe a fence between two; " + text, progress());
+		if (job == FarmPlan.Job.BREED && newborn.size() < pairs) return TickResult.failed("NO_BABIES", "Fewer babies seen than pairs fed, maybe a fence between two; " + text, progress());
 		return TickResult.succeeded("FARM_TENDED", text);
 	}
 
 	@Override
 	String facts(ServerPlayer player) {
-		if (job == FarmPlan.Job.BREED) return pairs == 0 ? "" : "fed " + pairs + " pair(s) of " + name() + ", " + born() + " babies seen born"
+		if (job == FarmPlan.Job.BREED) return pairs == 0 ? "" : "fed " + pairs + " pair(s) of " + name() + ", " + newborn.size() + " babies seen born"
 				+ " (they grow up in about 20 minutes; the parents can breed again in 5)";
 		return handled == 0 ? "" : job == FarmPlan.Job.SHEAR ? "sheared " + handled + " sheep (wool grows back once they eat grass)" : "filled " + handled + " milk bucket(s)";
 	}

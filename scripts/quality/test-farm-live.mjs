@@ -221,8 +221,12 @@ try {
 			for (const kind of SAPLINGS) saplings += await changed(`fill ${box()} minecraft:${kind}_sapling[stage=1] replace minecraft:${kind}_sapling`);
 			let logs = 0;
 			for (const kind of SAPLINGS) logs += await held(`${kind}_log`);
-			row.world = { logs, saplings };
-			await push(row, row.state === 'SUCCEEDED' && logs >= 6 && saplings >= 2);
+			// Each tree it says it felled: no log may still hang in its place.
+			let hanging = 0;
+			const felled = [.../felled \d+ tree\(s\) at ([^;]*?)(?:, planted|, in| in |;|$)/.exec(row.message)?.[1].matchAll(/(-?\d+),(-?\d+),(-?\d+)/g) ?? []];
+			for (const [, tx, ty, tz] of felled) for (let up = 0; up <= 20; up++) if (await passed(`block ${tx} ${Number(ty) + up} ${tz} #minecraft:logs`)) { hanging++; break; }
+			row.world = { logs, saplings, trees: felled.length, hanging };
+			await push(row, row.state === 'SUCCEEDED' && logs >= 6 && saplings >= 2 && felled.length >= 2 && hanging === 0);
 		});
 		await run('forceload remove all');
 	}
