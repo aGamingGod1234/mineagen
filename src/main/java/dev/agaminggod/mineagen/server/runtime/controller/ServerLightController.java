@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import dev.agaminggod.mineagen.server.runtime.AgentDomainException;
@@ -221,7 +222,7 @@ public final class ServerLightController implements ServerController {
 			BlockState under = terrain.known(at.getX(), at.getY() - 1, at.getZ()), low = terrain.known(at.getX(), at.getY(), at.getZ()), head = terrain.known(at.getX(), at.getY() + 1, at.getZ());
 			if (under == null || low == null || head == null) continue;
 			if (!spawnGround(player, at, under, low, head)) dark.remove(at.asLong());
-			else dark.put(at.asLong(), player.level().getBrightness(LightLayer.BLOCK, at) == 0);
+			else dark.put(at.asLong(), Boolean.valueOf(player.level().getBrightness(LightLayer.BLOCK, at) == 0));
 		}
 		glanced = 0;
 		return true;
