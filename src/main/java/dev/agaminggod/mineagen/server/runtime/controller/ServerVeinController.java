@@ -158,6 +158,11 @@ public final class ServerVeinController implements ServerController {
 		topTaken = true;
 	}
 
+	/** The logs cut so far (farm's tree job). */
+	List<BlockPos> cutSoFar() {
+		return List.copyOf(broken);
+	}
+
 	/** Something else held the body for a while: health is read afresh and the block in hand begun again (farm's tree job). */
 	void pausedBefore(ServerPlayer player) {
 		lastHealth = Float.NaN;

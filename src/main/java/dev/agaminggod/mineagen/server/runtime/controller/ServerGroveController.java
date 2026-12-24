@@ -45,6 +45,9 @@ public final class ServerGroveController extends ServerChoreController {
 	private static final int LOOK_UP_TICKS = 24;
 	/** How far a leaning trunk is followed out of the area. */
 	private static final int PAST_EDGE = 5;
+	/** Kinds with branches, whose own leaves hide a second top from below. */
+	private static final Set<String> BRANCHING = Set.of("oak", "acacia", "cherry");
+	private static final int CROWN_LOOKS = 2;
 	private static final Set<String> SOIL = Set.of("minecraft:grass_block", "minecraft:dirt", "minecraft:podzol", "minecraft:coarse_dirt", "minecraft:rooted_dirt", "minecraft:moss_block");
 
 	private static final Set<String> ENDS_JOB = Set.of("AGENT_DEAD", "DAMAGE_TAKEN", "HOSTILE_NEAR", "LAVA_AHEAD", "LAVA_OPENED", "INVENTORY_FULL");
@@ -66,8 +69,11 @@ public final class ServerGroveController extends ServerChoreController {
 	private int backWalks;
 	/** The tree whose trunk was cut: what still hangs above it comes down next. */
 	private BlockPos cut;
-	/** Every log seen to belong to the tree before its first cut: a bent trunk's top hangs beside the shaft, not in it. */
-	private Set<BlockPos> own = Set.of();
+	/** Every log seen to belong to the tree before its first cut or cut from it since: a bent trunk's top hangs beside the shaft, not in it. */
+	private final Set<BlockPos> own = new HashSet<>();
+	/** Where the body steps back to for a look at the crown; null between looks. */
+	private Vec3 crownFrom;
+	private int crownLooks, crownTicks;
 	private int lookUps;
 	private int looksDown;
 	private boolean leftUp;
@@ -303,7 +309,8 @@ public final class ServerGroveController extends ServerChoreController {
 			trunkTop++;
 		}
 		base = tree;
-		own = Set.copyOf(whole);
+		own.clear();
+		own.addAll(whole);
 		stood = null;
 		kind = speciesOf(logs.get(tree));
 		lying = java.util.stream.Stream.concat(java.util.stream.Stream.of(base), Direction.Plane.HORIZONTAL.stream().map(side -> base.relative(side, 2)))
@@ -393,6 +400,7 @@ public final class ServerGroveController extends ServerChoreController {
 			backWalks = 0;
 		}
 		TickResult result = felling.tick(player, now);
+		own.addAll(felling.cutSoFar());
 		if (player.onGround()) stood = player.position();
 		if (result.state() == State.RUNNING) return running();
 		if (result.state() != State.SUCCEEDED) {
@@ -411,6 +419,8 @@ public final class ServerGroveController extends ServerChoreController {
 			felling = null;
 		}
 		cut = base;
+		crownFrom = null;
+		crownLooks = 0;
 		lookUps = 0;
 		looksDown = 0;
 		top = null;
@@ -436,6 +446,7 @@ public final class ServerGroveController extends ServerChoreController {
 			}
 			return running();
 		}
+		if (crownFrom != null) return lookAtCrown(player);
 		boolean up = ladder.carries(player);
 		if (up && !player.onGround()) return running();
 		List<BlockPos> hanging = hanging(player);
@@ -503,6 +514,11 @@ public final class ServerGroveController extends ServerChoreController {
 			}
 		}
 		boolean clear = top && ladder.rungs.isEmpty();
+		if (clear && BRANCHING.contains(kind) && crownLooks < CROWN_LOOKS) {
+			crownFrom = crownStand(player);
+			crownTicks = 0;
+			if (crownFrom != null) return walkTo(player, "look at the crown over " + cell(cut) + " " + crownLooks, crownFrom, 1.0D, now);
+		}
 		int left = hanging.size() + ladder.rungs.size();
 		cut = null;
 		if (clear) return felledOne(player);
@@ -511,6 +527,36 @@ public final class ServerGroveController extends ServerChoreController {
 		cutInPart = up ? MOST_CUT_IN_PART : cutInPart + 1;
 		leftUp = up;
 		skip(base, left == 0 ? "its trunk was cut, but not seen to the top" : "cut only in part, " + left + " log(s) still stand or hang there");
+		return running();
+	}
+
+	/** Seen ground a few steps off the cut trunk, near the body for the first look, across from it for the second. */
+	private Vec3 crownStand(ServerPlayer player) {
+		Comparator<BlockPos> near = Comparator.comparingDouble(feet -> feet.distToCenterSqr(player.position()));
+		return BlockPos.betweenClosedStream(cut.offset(-6, -2, -6), cut.offset(6, 2, 6)).map(BlockPos::immutable)
+				.filter(feet -> {
+					double off = Math.hypot(feet.getX() - cut.getX(), feet.getZ() - cut.getZ());
+					return off >= 4.0D && off <= 6.5D && stands(player, feet);
+				}).min(crownLooks == 0 ? near : near.reversed()).map(Vec3::atBottomCenterOf).orElse(null);
+	}
+
+	/** Looks from outside at where the crown was; logs found there are cut like the others. */
+	private TickResult lookAtCrown(ServerPlayer player) {
+		int height = own.stream().mapToInt(BlockPos::getY).max().orElse(cut.getY()) - cut.getY();
+		if (ServerLookController.turnToward(player, Vec3.atCenterOf(cut.above(height))) && ++crownTicks % 6 == 0) scan(player);
+		if (crownTicks < LOOK_UP_TICKS) return running();
+		crownFrom = null;
+		crownLooks++;
+		if (hanging(player).isEmpty()) {
+			// Straight to the next look, or done: nothing calls the body back under the tree.
+			backWalks = 2;
+			lookUps = LOOK_UP_TICKS;
+			top = true;
+		} else {
+			backWalks = 0;
+			lookUps = 0;
+			top = null;
+		}
 		return running();
 	}
 
@@ -601,7 +647,7 @@ public final class ServerGroveController extends ServerChoreController {
 
 	@Override
 	void broke(ServerPlayer player, BlockPos at) {
-		logs.remove(at);
+		if (logs.remove(at) != null && cut != null) own.add(at.immutable());
 		ladder.rungs.remove(at);
 		if (leaves.remove(at) != null && stump != null) leavesCut++;
 	}
