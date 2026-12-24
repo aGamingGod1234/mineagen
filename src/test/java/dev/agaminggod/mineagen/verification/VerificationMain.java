@@ -475,6 +475,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.AreaClearedVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.SpawnerHoldVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.SpawnerHoldTickVerification.verify();
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.SpawnerBoxVerification.class, dev.agaminggod.mineagen.server.runtime.controller.SpawnerBoxVerification::verify);
 		passedAssertions += runSuite(PerceptionGateVerification.class, PerceptionGateVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.FightMotionVerification.verify();
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.PushAndBreathVerification.class, dev.agaminggod.mineagen.server.runtime.controller.PushAndBreathVerification::verify);
@@ -505,6 +506,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ActionAcknowledgementRetryVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeAcknowledgementTickVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.BridgeJournalGroupVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.bridge.JournalPowerCutVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.ServerTaskPhaseVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.bridge.TerminalReplayFairnessVerification.verify();
 		passedAssertions += TerminalResultLedgerVerification.verify();

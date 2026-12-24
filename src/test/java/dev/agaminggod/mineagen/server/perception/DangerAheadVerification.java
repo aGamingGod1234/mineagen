@@ -24,6 +24,7 @@ public final class DangerAheadVerification {
 		assertions = 0;
 		verifyImpactTimes();
 		verifyFlightPathGivenToTerrain();
+		verifyArrowsAsTold();
 		verifyVoidWalks();
 		verifyGroundAhead();
 		verifyRiskScores();
@@ -103,6 +104,21 @@ public final class DangerAheadVerification {
 				if (!fireball) v = v.scale(0.99D).add(0.0D, -0.05D, 0.0D);
 				assertions += 2;
 			}
+			assertions++;
+		}
+	}
+
+	/** Every fact about an arrow on its way reaches the AI under its name; "new" and "imminentNew" only when true. */
+	private static void verifyArrowsAsTold() {
+		for (int facts = 0; facts < 16; facts++) {
+			boolean damaging = (facts & 1) != 0, fresh = (facts & 2) != 0, imminent = (facts & 4) != 0, blockable = (facts & 8) != 0;
+			var entry = new ProjectilePerception.Entry("id" + facts, "minecraft:arrow", -30.0D - facts, 0.25D * facts, damaging, fresh, imminent, blockable);
+			var other = new ProjectilePerception.Entry("other", "minecraft:trident", 5.0D, 1.5D, !damaging, false, false, !blockable);
+			var told = ProjectilePerception.toJson(new ProjectilePerception.Snapshot(List.of(entry, other), java.util.Set.of()));
+			String wanted = "[{\"uuid\":\"id" + facts + "\",\"type\":\"minecraft:arrow\",\"bearing\":" + (-30.0D - facts) + ",\"etaSeconds\":" + 0.25D * facts
+					+ ",\"damaging\":" + damaging + ",\"shieldBlockable\":" + blockable + (fresh ? ",\"new\":true" : "") + (imminent ? ",\"imminentNew\":true" : "")
+					+ "},{\"uuid\":\"other\",\"type\":\"minecraft:trident\",\"bearing\":5.0,\"etaSeconds\":1.5,\"damaging\":" + !damaging + ",\"shieldBlockable\":" + !blockable + "}]";
+			check(com.google.gson.JsonParser.parseString(wanted).equals(told), "arrows as told: " + told);
 			assertions++;
 		}
 	}

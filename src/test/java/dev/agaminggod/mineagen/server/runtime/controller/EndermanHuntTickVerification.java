@@ -338,7 +338,7 @@ public final class EndermanHuntTickVerification {
 		return (Map<MinecraftServer, LeasedServerInputController>) field.get(null);
 	}
 
-	private static void place(sun.misc.Unsafe unsafe, Entity entity, Vec3 position, double width, double height) throws Exception {
+	static void place(sun.misc.Unsafe unsafe, Entity entity, Vec3 position, double width, double height) throws Exception {
 		set(unsafe, entity, Entity.class, "position", position);
 		set(unsafe, entity, Entity.class, "blockPosition", BlockPos.containing(position));
 		set(unsafe, entity, Entity.class, "deltaMovement", Vec3.ZERO);
@@ -347,7 +347,7 @@ public final class EndermanHuntTickVerification {
 	}
 
 	@SuppressWarnings("unchecked")
-	private static void health(sun.misc.Unsafe unsafe, LivingEntity entity, float health) throws Exception {
+	static void health(sun.misc.Unsafe unsafe, LivingEntity entity, float health) throws Exception {
 		Field healthField = LivingEntity.class.getDeclaredField("DATA_HEALTH_ID");
 		healthField.setAccessible(true);
 		EntityDataAccessor<Float> accessor = (EntityDataAccessor<Float>) healthField.get(null);
@@ -362,7 +362,7 @@ public final class EndermanHuntTickVerification {
 		set(unsafe, entity, Entity.class, "entityData", constructor.newInstance(entity, items));
 	}
 
-	private static void set(sun.misc.Unsafe unsafe, Object target, Class<?> owner, String name, Object value) throws Exception {
+	static void set(sun.misc.Unsafe unsafe, Object target, Class<?> owner, String name, Object value) throws Exception {
 		unsafe.putObject(target, unsafe.objectFieldOffset(owner.getDeclaredField(name)), value);
 	}
 
@@ -376,7 +376,7 @@ public final class EndermanHuntTickVerification {
 		public int getNextEntityId() { return ++fixtureEntityIds; }
 		private MinecraftServer server;
 		private net.minecraft.core.RegistryAccess registries;
-		private List<Entity> entities;
+		List<Entity> entities;
 		/** Blocks other than the forest floor. */
 		Map<BlockPos, BlockState> blocks;
 		long time = 1_000L;

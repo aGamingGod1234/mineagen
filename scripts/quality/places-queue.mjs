@@ -74,8 +74,8 @@ async function accept(raw, name) {
 	const base = await json(at('base.json')), own = switchesOf(request), plays = request.plays ?? 1;
 	if (!existsSync(request.jar)) refuse(`no jar at ${request.jar}`);
 	try { git('cat-file', '-e', `${request.ref}^{commit}`); } catch { refuse(`no commit ${request.ref} in this repository`); }
-	const known = trueChanges(own, { ...Object.fromEntries(Object.entries(await registry(base.ref)).map(([key, { value }]) => [key, value])), ...base.switches });
-	if (!known.length) refuse('the base has all its switches set just so already');
+	const known = request.alone ? Object.keys(own) : trueChanges(own, { ...Object.fromEntries(Object.entries(await registry(base.ref)).map(([key, { value }]) => [key, value])), ...base.switches });
+	if (!known.length && !request.alone) refuse('the base has all its switches set just so already');
 	for (const key of known) if (!hasSwitch(request.ref, key)) refuse(`commit ${request.ref.slice(0, 9)} has no switch ${key}`);
 	const looked = await lookInto(request).catch(error => refuse(`${request.jar} is no mod jar: ${error.message.slice(0, 200)}`)), baseLooked = await lookInto(base);
 	if (looked.stale.length) refuse(`the jar was not built from ${request.ref.slice(0, 9)}: it carries another ${looked.stale.slice(0, 3).join(', ')}`);
@@ -91,7 +91,7 @@ async function accept(raw, name) {
 	if (missing.length) refuse(`not in the places file: ${missing.slice(0, 5).join(', ')}`);
 	if (!all.length || all.some(place => !place.start || !place.order)) refuse('the places must be surveyed ones, each with its start and order');
 	const side = async ({ ref, jar, switches }) => { const sha256 = await sha(jar); return { ref, jar, sha256, switches, key: hash(sha256, ref, switches, tool) }; };
-	return { ...request, plays, own, onBase, looked: request.whole ? null : 0, late: looked.late, batch: drawn.batch, orders: drawn.orders, links: drawn.links, worlds, places: all.map(place => place.id),
+	return { ...request, plays, own, against: base.name, onBase, times: request.alone ? { with: plays } : { base: Math.max(plays, base.plays ?? plays), with: plays }, looked: request.whole || request.alone ? null : 0, late: looked.late, batch: drawn.batch, orders: drawn.orders, links: drawn.links, worlds, places: all.map(place => place.id),
 		keys: Object.fromEntries(worlds.flatMap(world => world.places.map(place => [place.id, hash(world.seed, place, drawn.orders, drawn.links)]))),
 		sides: { base: await side(base), with: await side({ ...request, switches: { ...base.switches, ...own } }) } };
 }
@@ -116,8 +116,11 @@ const rowFile = (request, side, place, nth) => path.join(store, 'rows', request.
 const triesFile = path.join(store, 'tries.json'), tries = await json(triesFile).catch(() => ({})), servedFile = path.join(store, 'served.json'), served = await json(servedFile).catch(() => ({}));
 const requests = new Map(), chunks = new Map(), workers = new Map();
 const flying = () => new Set([...chunks.values()].flatMap(chunk => chunk.takes.map(take => take.file)));
-const missingOf = request => { const taken = flying(); return (side, place, nth) => { const row = rowFile(request, side, place.id, nth); return !existsSync(row) && !taken.has(row); }; };
-const nextOf = request => nextTurn({ worlds: request.worlds, sides: ['base', 'with'], plays: request.plays, missing: missingOf(request), limit });
+const missingOf = request => { const taken = flying(); const times = timesOf(request); return (side, place, nth) => { if (nth > times[side]) return false; const row = rowFile(request, side, place.id, nth); return !existsSync(row) && !taken.has(row); }; };
+/** How often each side of a request is to be played. */
+const timesOf = request => request.times ?? { base: request.plays, with: request.plays };
+const filesOf = request => Object.entries(timesOf(request)).flatMap(([side, times]) => request.places.flatMap(place => Array.from({ length: times }, (_, i) => rowFile(request, side, place, i + 1))));
+const nextOf = request => nextTurn({ worlds: request.worlds, sides: Object.keys(timesOf(request)), plays: Math.max(...Object.values(timesOf(request))), missing: missingOf(request), limit });
 
 /** Both sides packed and their jars kept, so that nothing a lane moves or builds anew can change a request being played. */
 async function ready(request) {
@@ -157,27 +160,50 @@ async function readRequests() {
 		} catch (error) { await save(at('out', name, 'refused.txt'), `${error.message}\n`); await save(at('out', name, 'request.json'), raw); await tell(`${name} REFUSED: ${error.message}`); }
 	}
 }
-async function finish(request) {
-	const rows = async side => Object.fromEntries(await Promise.all(request.places.flatMap(place => Array.from({ length: request.plays }, async (_, i) => { const row = await json(rowFile(request, side, place, i + 1)); return [`${place}#${i + 1}`, { ...row, name: `${place}#${i + 1}` }]; }))));
-	const [base, own] = [await rows('base'), await rows('with')], result = answer(request.places, request.plays, base, own), first = firstTries(base, own);
+/** A request's answer from every play of the base there is by now, and as many of its own as it asked for. */
+async function judged(request) {
+	const rows = async (side, times) => Object.fromEntries((await Promise.all(request.places.flatMap(place => Array.from({ length: times }, async (_, i) => { const file = rowFile(request, side, place, i + 1); return existsSync(file) ? [`${place}#${i + 1}`, { ...await json(file), name: `${place}#${i + 1}` }] : null; })))).filter(Boolean));
+	const [base, own] = [await rows('base', 3), await rows('with', request.plays)], result = answer(request.places, request.plays, base, own), first = firstTries(Object.fromEntries(Object.entries(base).filter(([key]) => Number(key.split('#')[1]) <= request.plays)), own);
 	result.invalid = [result.invalid, first.invalid].filter(Boolean).join('; ') || null;
 	const said = [...new Set(Object.values(own).flatMap(row => row.switchesSaid ?? []))], before = new Set(Object.values(base).flatMap(row => row.switchesSaid ?? [])), other = said.filter(word => !before.has(word) && !Object.keys(request.own).some(key => word.startsWith(`${key}=`)));
 	const unsure = [...Object.values(base), ...Object.values(own)].filter(row => row.deathsUnsure);
 	const { base: one, with: two } = request.sides, build = side => `commit ${side.ref.slice(0, 9)}, jar ${side.sha256.slice(0, 12)}`;
-	const note = [`all eight: ${build(one)}; yours: ${build(two)}`, ...(request.late ? ['the jar is older than the last commit that changed Java: was it built with that change in it?'] : []), ...(request.places.length < 40 ? [`only ${request.places.length} places: too few to see less than a large gain`] : []), ...(other.length ? [`other switches unlike all eight's: ${other.join(' ')}`] : []), ...(unsure.length ? [`INVALID, counted for neither side: ${unsure.length} plays from servers whose log tells of another number of deaths than the test: ${unsure.slice(0, 5).map(row => row.name).join(', ')}`] : ["deaths checked against each server's own log"]), `rows: ${at('out', request.name)}/base.json and with.json`];
-	const lines = answerLines({ name: request.name, switches: request.own, places: request.places.length, plays: request.plays }, result, { replayed: first.lost, onBase: request.onBase !== false, stopped: request.stopped, note });
+	const note = [`${request.against ?? 'all eight'}: ${build(one)}; yours: ${build(two)}`, ...(request.late ? ['the jar is older than the last commit that changed Java: was it built with that change in it?'] : []), ...(request.places.length < 40 ? [`only ${request.places.length} places: too few to see less than a large gain`] : []), ...(other.length ? [`other switches unlike all eight's: ${other.join(' ')}`] : []), ...(unsure.length ? [`INVALID, counted for neither side: ${unsure.length} plays from servers whose log tells of another number of deaths than the test: ${unsure.slice(0, 5).map(row => row.name).join(', ')}`] : ["deaths checked against each server's own log"]), `rows: ${at('out', request.name)}/base.json and with.json`];
+	const lines = answerLines({ name: request.name, switches: request.own, places: request.places.length, plays: request.plays }, result, { replayed: first.lost, onBase: request.onBase !== false, stopped: request.stopped, note, against: request.against });
+	return { base, own, result, two, text: `${lines.join('\n')}\n` };
+}
+async function finish(request) {
+	if (request.alone) return await playedAlone(request);
+	const { base, own, result, two, text } = await judged(request), one = value => Math.round(value * 10) / 10;
 	await save(at('out', request.name, 'base.json'), base); await save(at('out', request.name, 'with.json'), own); await save(at('out', request.name, 'result.json'), result);
-	await save(at('out', request.name, 'result.txt'), `${lines.join('\n')}\n`);
+	await save(at('out', request.name, 'result.txt'), text);
 	await save(at('out', request.name, 'request.json'), request.raw);
 	requests.delete(request.name);
-	await tell(`${request.name} ${request.stopped ? `STOPPED EARLY after ${request.places.length} of ${request.stopped.planned} places, no clear gain in sight` : 'DONE'} (cheap way, a sieve, not a verdict): orders ${result.costs.main.finished} to ${result.costs.side.finished} of ${result.orders}, p ${result.p}, commit ${two.ref.slice(0, 9)}, deaths ${result.deathsA} to ${result.deathsB}${result.invalid ? `, INVALID: ${result.invalid}` : ''}. ${at('out', request.name, 'result.txt')}`);
+	await tell(`${request.name} ${request.stopped ? `STOPPED EARLY after ${request.places.length} of ${request.stopped.planned} places, no clear gain in sight` : 'DONE'} (cheap way, a sieve, not a verdict): orders ${one(result.costs.main.finished)} to ${one(result.costs.side.finished)} of ${one(result.orders)}, p ${result.p}, commit ${two.ref.slice(0, 9)}, deaths ${one(result.deathsA)} to ${one(result.deathsB)}${result.invalid ? `, INVALID: ${result.invalid}` : ''}. ${at('out', request.name, 'result.txt')}`);
+}
+/** One side played alone, to steady a base: no answer of its own, but every answer given against it is written anew beside the old one. */
+async function playedAlone(request) {
+	const { key } = request.sides.with, again = [];
+	for (const file of (await readdir(path.join(store, 'accepted'))).filter(name => name.endsWith('.json'))) {
+		const other = await json(path.join(store, 'accepted', file));
+		if (other.alone || other.sides.base.key !== key || !existsSync(at('out', other.name, 'result.txt')) || await readFile(at('out', other.name, 'request.json'), 'utf8').catch(() => null) !== other.raw) continue;
+		const { base, result, text } = await judged(other);
+		if (!result.basePlays) continue;
+		await save(at('out', other.name, 'base-more.json'), base); await save(at('out', other.name, 'result-more.json'), result); await save(at('out', other.name, 'result-more.txt'), `AFTER A REPLAY of the base. Where only near misses are played again, a false gain is a little likelier (about 3.4% of the time instead of 2.4%).\n${text}`);
+		again.push(other.name);
+	}
+	await save(at('out', request.name, 'with.json'), Object.fromEntries(await Promise.all(request.places.flatMap(place => Array.from({ length: request.plays }, async (_, i) => [`${place}#${i + 1}`, { ...await json(rowFile(request, 'with', place, i + 1)), name: `${place}#${i + 1}` }])))));
+	await save(at('out', request.name, 'request.json'), request.raw);
+	await save(at('out', request.name, 'result.txt'), `${request.name}: one side played alone, ${request.places.length} places ${request.plays} times, to steady the answers given against it. No comparison. Its plays: with.json.\nWritten anew in result-more.txt: ${again.join(', ') || 'none'}\n`);
+	requests.delete(request.name);
+	await tell(`${request.name} DONE: the base played ${request.plays} times in ${request.places.length} places; ${again.length} answers written anew in their result-more.txt: ${again.join(', ')}`);
 }
 /** Ends a request that can no longer show a clear gain: its answer is made of the places both sides have played. */
 async function lookEarly(request) {
 	// Accepted before this rule was written down, or wanted whole.
 	if (!Number.isInteger(request.looked)) return;
 	const planned = request.places.length;
-	const files = place => ['base', 'with'].map(side => Array.from({ length: request.plays }, (_, i) => rowFile(request, side, place, i + 1))), look = dueLook(request.places, place => files(place).flat().every(existsSync), request.looked);
+	const times = timesOf(request), files = (place, wanted = times) => ['base', 'with'].map(side => Array.from({ length: wanted[side] }, (_, i) => rowFile(request, side, place, i + 1))), look = dueLook(request.places, place => files(place).flat().every(existsSync), request.looked);
 	if (!look) return;
 	const home = request.places.slice(0, look);
 	const all = await Promise.all(home.map(place => Promise.all(files(place).map(side => Promise.all(side.map(json)))))), rows = side => Object.fromEntries(home.flatMap((place, p) => all[p][side].map((row, i) => [`${place}#${i + 1}`, row])));
@@ -190,7 +216,7 @@ async function lookEarly(request) {
 	await save(path.join(store, 'accepted', `${request.name}.json`), request);
 	await log(`${request.name}: looked at after ${home.length} of ${planned} places, ${request.stopped ? 'no clear gain in sight: ended' : 'goes on'}`);
 }
-const complete = request => ['base', 'with'].every(side => request.places.every(place => Array.from({ length: request.plays }, (_, i) => i + 1).every(nth => existsSync(rowFile(request, side, place, nth)))));
+const complete = request => filesOf(request).every(existsSync);
 
 /** Keeps a finished turn's rows. A play that never came home, or that the test itself broke, is given up to three times. */
 async function harvest(chunk, room) {
@@ -285,7 +311,7 @@ const filling = new Set();
 let wasted = 0;
 let sizing = null, making = 0, notBefore = 0, asked = Date.now(), told = 0;
 const listed = async () => [...new Set([...await words('machines.txt'), ...Object.keys(fleet).filter(id => !leaving.has(id) && !filling.has(id))])];
-const waiting = () => [...requests.values()].reduce((sum, request) => { const missing = missingOf(request); return sum + ['base', 'with'].reduce((n, side) => n + request.worlds.reduce((m, world) => m + world.places.reduce((k, place) => k + Array.from({ length: request.plays }, (_, i) => i + 1).filter(nth => missing(side, place, nth)).length, 0), 0), 0); }, 0);
+const waiting = () => { const taken = flying(); return [...requests.values()].reduce((sum, request) => sum + filesOf(request).filter(file => !existsSync(file) && !taken.has(file)).length, 0); };
 const mostNow = most => Array.isArray(most) ? most.filter(([from]) => Date.parse(from) <= Date.now()).at(-1)?.[1] ?? 0 : most;
 async function letGo(id, why) {
 	leaving.set(id, why);
@@ -384,7 +410,7 @@ while (!stopping) {
 	for (const id of await listed()) if (!workers.has(id)) { workers.set(id, true); work1(id, null); }
 	for (const request of [...requests.values()]) await lookEarly(request);
 	for (const request of [...requests.values()]) if (complete(request)) await finish(request);
-	const left = request => ['base', 'with'].reduce((sum, side) => sum + request.places.reduce((n, place) => n + Array.from({ length: request.plays }, (_, i) => i + 1).filter(nth => !existsSync(rowFile(request, side, place, nth))).length, 0), 0);
-	await save(at('status.txt'), [`${clock()} SGT, ${workers.size} machine(s)`, ...[...requests.values()].sort((a, b) => a.at - b.at).map(request => `${request.name} (${request.lane}): ${left(request)} of ${2 * request.places.length * request.plays} plays to go, on ${[...chunks.values()].filter(chunk => chunk.request === request.name).length} machine(s)`)].join('\n') + '\n');
+	const left = request => filesOf(request).filter(file => !existsSync(file)).length;
+	await save(at('status.txt'), [`${clock()} SGT, ${workers.size} machine(s)`, ...[...requests.values()].sort((a, b) => a.at - b.at).map(request => `${request.name} (${request.lane}): ${left(request)} of ${filesOf(request).length} plays to go, on ${[...chunks.values()].filter(chunk => chunk.request === request.name).length} machine(s)`)].join('\n') + '\n');
 	await new Promise(done => setTimeout(done, 5000));
 }

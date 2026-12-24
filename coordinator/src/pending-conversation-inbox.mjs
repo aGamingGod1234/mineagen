@@ -307,7 +307,7 @@ export class PendingConversationInbox {
 			if (epoch !== this.#epoch) throw failure('STALE_PLAN');
 			if (this.#reservations.size >= 2) throw failure('INBOX_RESERVATION_BUSY');
 			// A fence may reset scan before an accepted commit advances the head.
-			const token = { id: randomUUID(), epoch, positions: [], entries: [], next: Math.max(this.#scan, this.#index.head) };
+			const token = { id: randomUUID(), epoch, positions: [], entries: [], next: Math.max(this.#scan, this.#index.head), returned: Infinity };
 			this.#reservations.set(token.id, token);
 			try {
 				let inspected = 0;
@@ -318,7 +318,7 @@ export class PendingConversationInbox {
 					if (!page.delivered) { token.positions.push(at); token.entries.push(page.entry); }
 				}
 				if (epoch !== this.#epoch) throw failure('STALE_PLAN');
-				this.#scan = token.next;
+				this.#scan = Math.min(token.next, token.returned);
 				return { token, conversation: { mode: 'unread', baseSequence: null,
 					nextSequence: token.entries.at(-1)?.sequence ?? -1, entries: structuredClone(token.entries) },
 					more: token.next < this.#index.tail };
@@ -329,13 +329,18 @@ export class PendingConversationInbox {
 	trim(token, count) {
 		if (this.#reservations.get(token?.id) !== token) return;
 		if (!Number.isInteger(count) || count < 0 || count > token.positions.length) throw failure('INVALID_INBOX_PREFIX');
-		if (count < token.positions.length) this.#scan = Math.min(this.#scan, token.positions[count]);
+		if (count < token.positions.length) this.#offerAgain(token.positions[count]);
 		token.positions.length = count; token.entries.length = count;
 	}
 	rollback(token) {
 		if (this.#reservations.get(token?.id) !== token) return;
 		this.#reservations.delete(token.id);
-		if (token.positions.length) this.#scan = Math.min(this.#scan, token.positions[0]);
+		if (token.positions.length) this.#offerAgain(token.positions[0]);
+	}
+	/** From this message on. A reservation that still reads its pages passed over it, so it must not end the search behind it. */
+	#offerAgain(at) {
+		this.#scan = Math.min(this.#scan, at);
+		for (const other of this.#reservations.values()) other.returned = Math.min(other.returned, at);
 	}
 	fence() { this.#epoch++; this.#reservations.clear(); this.#scan = this.#index?.head ?? 0; }
 	commit(token) {
