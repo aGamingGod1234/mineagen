@@ -8,6 +8,12 @@ export const CARRY_OVER_MANUAL_BYTES = 2_000;
 const CARRY_OVER_MANUAL_TOPICS = 32;
 const TERMINAL_RESULT_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
 
+/** One delivered message for a carry-over. Quoted, so a player's newlines cannot forge extra lines; only the server says who is an operator. */
+export function conversationLine(entry) {
+	const speaker = typeof entry.sourceName === 'string' ? entry.sourceName : typeof entry.sourceId === 'string' ? entry.sourceId : entry.kind ?? 'message';
+	return `${JSON.stringify(truncate(String(speaker), 48))}${entry.operator === true ? ' (operator)' : ''}: ${JSON.stringify(truncate(entry.text, 200))}`;
+}
+
 /** A running action's ID can be cancelled and the newest finished one replaced, so both keep it; older finished IDs are dropped. */
 export class ToolDigests {
 	#entries = [];
@@ -104,10 +110,7 @@ export class ContextCarryOver {
 		for (const merged of Array.isArray(value?.mergedEvents) ? value.mergedEvents : []) this.#tools.noteDelivered(merged);
 		this.#tools.noteDelivered(value);
 		for (const entry of Array.isArray(value?.conversation?.entries) ? value.conversation.entries : []) {
-			const speaker = typeof entry?.sourceName === 'string' ? entry.sourceName : typeof entry?.sourceId === 'string' ? entry.sourceId : entry?.kind ?? 'message';
-			if (typeof entry?.text !== 'string') continue;
-			// Quoted, so a player's newlines cannot forge extra carry-over lines.
-			this.#conversation.push(`${JSON.stringify(truncate(String(speaker), 48))}: ${JSON.stringify(truncate(entry.text, 200))}`);
+			if (typeof entry?.text === 'string') this.#conversation.push(conversationLine(entry));
 		}
 		if (this.#conversation.length > CARRY_OVER_CONVERSATION) this.#conversation.splice(0, this.#conversation.length - CARRY_OVER_CONVERSATION);
 	}

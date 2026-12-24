@@ -15,6 +15,8 @@ public final class ConsoleEditBox extends EditBox implements ConsoleFocusTarget 
 	private static final int HORIZONTAL_PADDING = 8;
 	private final Font font;
 	private boolean secret;
+	/** The end of the selection that is not the cursor; the game keeps it to itself. */
+	private int selectionEnd;
 	private final int outerX;
 	private final int outerY;
 	private final int outerWidth;
@@ -56,6 +58,18 @@ public final class ConsoleEditBox extends EditBox implements ConsoleFocusTarget 
 
 	public static String maskedText(String value) { return "*".repeat(value.length()); }
 	public static String secretNarration() { return "API key, hidden"; }
+
+	@Override
+	public void setHighlightPos(int position) {
+		super.setHighlightPos(position);
+		selectionEnd = Math.clamp(position, 0, getValue().length());
+	}
+
+	/** Takes over where the player was in {@code before}, the same box before the screen was built again. */
+	public void continueFrom(ConsoleEditBox before) {
+		setCursorPosition(before.getCursorPosition());
+		setHighlightPos(before.selectionEnd);
+	}
 
 	public void maskSecret() {
 		secret = true;

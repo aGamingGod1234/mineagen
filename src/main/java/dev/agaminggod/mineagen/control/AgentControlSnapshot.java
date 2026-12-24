@@ -61,6 +61,11 @@ public record AgentControlSnapshot(
 				generatedAtEpochMs, marked, catalog, providers, result);
 	}
 
+	public AgentControlSnapshot withProviders(List<AgentControlProvider> nextProviders) {
+		return new AgentControlSnapshot(schemaVersion, canControl, automationAvailable, automationStatus,
+				generatedAtEpochMs, agents, catalog, nextProviders, result);
+	}
+
 	public AgentControlSnapshot withResult(AgentControlResult nextResult) {
 		return new AgentControlSnapshot(schemaVersion, canControl, automationAvailable, automationStatus,
 				generatedAtEpochMs, agents, catalog, providers, nextResult);

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -84,9 +84,10 @@ test('pure gameplay coordinator runtime PR runs node tests and java-core only; p
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/voice/tts-cache.mjs'), true);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/config/minecraft-agent/AGENTS.md'), true);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md'), true);
-	assert.equal(isCoordinatorRuntimeFile('coordinator/node_modules/acorn/dist/acorn.mjs'), true);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/node_modules/acorn/dist/acorn.mjs'), false);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/benchmark/jsonl-stream.mjs'), false);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/benchmark/windows/foo.mjs'), false);
+	assert.equal(isCoordinatorRuntimeFile('coordinator/src/decision-eval/judge.mjs'), false);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/voice/__pycache__/x.pyc'), false);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/src/deep/cache.pyc'), false);
 	assert.equal(isCoordinatorRuntimeFile('coordinator/test/eye-pickup.test.mjs'), false);
@@ -242,6 +243,9 @@ test('Windows-sensitive coordinator or script changes trigger Windows coordinato
 	assert.equal(ps1.run_node_tests, true);
 	assert.equal(ps1.win_coord, true);
 	assert.equal(ps1.win_pkg, true);
+
+	// These write many small files; #671 passed on Linux and failed on the slower Windows disk once it was on main.
+	assert.equal(classifyChanges(['coordinator/test/fixtures/rough-line.mjs'], { event: 'pull_request', draft: false }).win_coord, true);
 });
 
 test('Java-referenced coordinator and quality fixtures trigger the owning Java verification', () => {
@@ -397,4 +401,40 @@ test('workflow files enforce core invariants', () => {
 	assert.doesNotMatch(release, /actions\/cache/);
 	assert.match(meta, /types:\s*\[edited\]/);
 	assert.match(meta, /pull-request-text\.mjs/);
+});
+
+test('the required check fails unless every job the gate asked for ran', { skip: process.platform === 'win32' }, () => {
+	const step = readRepo('.github/workflows/coordinator.yml').split('- name: Require every expected Linux job to pass')[1];
+	const script = step.split('run: |\n')[1].split('\n').map(line => line.slice(10)).join('\n');
+	const all = { ran_26_1: 'true', ran_26_2: 'true', ran_26_3: 'true' };
+	const ready = { GATE: 'success', RUN_NODE: 'true', NODE_TESTS: 'success', RUN_CORE: 'false', JAVA_CORE: 'skipped',
+		RUN_TARGETS: 'true', TARGETS_START: 'true', JAVA_TARGETS: 'success', WANT_VERSIONS: '["26.1","26.2","26.3"]', RAN: JSON.stringify(all) };
+	const passes = changes => spawnSync('bash', ['-e', '-c', script], { env: { PATH: process.env.PATH, ...ready, ...changes } }).status === 0;
+	const none = { RUN_TARGETS: 'false', RAN: '{"ran_26_1":"","ran_26_2":"","ran_26_3":""}' };
+	const only263 = { WANT_VERSIONS: '["26.3"]', RAN: '{"ran_26_3":"true"}' };
+	const draft = { ...none, RUN_CORE: 'true', JAVA_CORE: 'success', TARGETS_START: 'false', JAVA_TARGETS: 'skipped', RAN: '{}' };
+
+	assert.ok(passes({}), 'all three versions');
+	assert.ok(passes(only263), 'only 26.3');
+	assert.ok(passes(none), 'no Java in the diff: the mod jobs start and skip their steps');
+	assert.ok(passes(draft), 'a draft');
+
+	assert.ok(!passes({ GATE: 'failure' }), 'the gate failed');
+	assert.ok(!passes({ NODE_TESTS: 'failure' }), 'a Node shard failed');
+	for (const result of ['failure', 'cancelled', 'skipped', '']) assert.ok(!passes({ JAVA_TARGETS: result }), `mod jobs: ${result}`);
+	assert.ok(!passes({ RAN: JSON.stringify({ ...all, ran_26_2: '' }) }), 'one version skipped its steps');
+	assert.ok(!passes({ RAN: none.RAN }), 'every version skipped its steps');
+	assert.ok(!passes({ RAN: '{}' }), 'no version said that it ran');
+	assert.ok(!passes({ RAN: '' }) && !passes({ WANT_VERSIONS: '' }), 'missing outputs');
+	assert.ok(!passes({ ...none, RUN_TARGETS: '' }), 'the gate did not say');
+	for (const lost of ['', '[]', '{']) assert.ok(!passes({ WANT_VERSIONS: lost, RAN: none.RAN }), `both sides lost their versions: ${lost}`);
+	assert.ok(!passes({ ...draft, JAVA_CORE: 'failure' }), 'a draft whose Java core failed');
+});
+
+test('a mod job asks only about its own Minecraft version', () => {
+	const ask = (file, target) => /^run_target=true$/m.test(spawnSync(process.execPath,
+		['scripts/ci-changes.mjs', '--event', 'pull_request', '--files-stdin', '--target', target], { cwd: ROOT, input: file, encoding: 'utf8' }).stdout);
+	assert.deepEqual(['26.1', '26.2', '26.3'].map(target => ask('src/main/java/A.java', target)), [true, true, true]);
+	assert.deepEqual(['26.1', '26.2', '26.3'].map(target => ask('LICENSE', target)), [false, false, true]);
+	assert.deepEqual(['26.1', '26.2', '26.3'].map(target => ask('coordinator/test/a.test.mjs', target)), [false, false, false]);
 });

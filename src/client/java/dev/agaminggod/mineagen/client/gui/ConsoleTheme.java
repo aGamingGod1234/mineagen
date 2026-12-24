@@ -33,8 +33,6 @@ public final class ConsoleTheme {
 	public static final int ACCENT = 0xFF5FE08C;
 	/** Thinking. */
 	public static final int THOUGHT = 0xFFCDA8FF;
-	public static final int ACCENT_HOVER = 0xFF8BEBAC;
-	public static final int ACCENT_INK = 0xFF0C1A11;
 	/** The one filled action per page (Send, Create agent). */
 	public static final int PRIMARY = 0xFF2F7D3C;
 	public static final int PRIMARY_HOVER = 0xFF348542;

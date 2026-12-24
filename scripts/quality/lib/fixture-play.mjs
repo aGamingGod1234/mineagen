@@ -8,6 +8,7 @@ import { installTickRate, fixtureTickRate } from '../watch-replay.mjs';
 import { stageServer } from '../fixture-servers.mjs';
 import { acquireFixtureHost } from '../fixture-host.mjs';
 import { damageCounter, deathCounter, recordDamageEvidence, recordDeathEvidence } from './damage-counter.mjs';
+import { refuseRetiredSwitches } from './retired-switches.mjs';
 
 export const sleep = (ms) => new Promise((done) => setTimeout(done, ms));
 
@@ -40,6 +41,7 @@ export class Inbox {
 }
 
 export async function stageFlatServer({ out, template, jar, port, properties, jvmArgs = [], manifestExtra = {}, writeManifest = true, checkEmpty = true }) {
+	refuseRetiredSwitches({ jvmArgs });
 	const server = join(out, 'server');
 	await mkdir(out, { recursive: true });
 	if (checkEmpty && (await readdir(out)).length) throw new Error('Use a fresh output directory');

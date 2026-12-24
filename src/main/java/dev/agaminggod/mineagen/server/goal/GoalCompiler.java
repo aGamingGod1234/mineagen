@@ -4,6 +4,7 @@ import dev.agaminggod.mineagen.agent.AgentValidators;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.goal.GoalPredicate;
 import dev.agaminggod.mineagen.agent.goal.GoalSpec;
+import dev.agaminggod.mineagen.server.conversation.ConversationEvent;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -125,6 +126,18 @@ public final class GoalCompiler {
 		}
 	}
 
+	/**
+	 * What an operator typed, refused when it says nothing to the AI. The rule applies where text comes in and not in
+	 * normalizePrompt, because saved worlds load their goals through that and must keep loading.
+	 */
+	public static String requireWords(String request) {
+		String prompt = AgentValidators.normalizePrompt(request);
+		if (ConversationEvent.stripBlank(prompt).isEmpty()) {
+			throw new AgentDomainException("EMPTY_VALUE", "prompt must contain non-whitespace text");
+		}
+		return prompt;
+	}
+
 	public GoalCompilation compile(
 			String request,
 			RegistryAccess registries,
@@ -135,7 +148,7 @@ public final class GoalCompiler {
 		Objects.requireNonNull(registries, "registries must not be null");
 		Objects.requireNonNull(advancementExists, "advancementExists must not be null");
 		Objects.requireNonNull(dimensionId, "dimensionId must not be null");
-		String original = AgentValidators.normalizePrompt(request);
+		String original = requireWords(request);
 		String command = normalizedCommand(original);
 		TranslationLeafBudget translationBudget = candidateTranslationBudget(command, compoundClauses(command));
 		if (!translationBudget.valid()) return GoalCompilation.rejected(translationBudget.rejection());
@@ -294,12 +307,6 @@ public final class GoalCompiler {
 			case "continue", "keep going", "watch out", "try another route", "retry", "resume" -> true;
 			default -> false;
 		};
-	}
-
-	/** The one spoken compound goal that maps to a single server-constrained result without a player's choice. */
-	public static boolean isDeterministicTranslation(String request) {
-		String command = normalizedCommand(request);
-		return BEAT_GAME_TRANSLATION.matcher(command).matches() && !BEAT_GAME.matcher(command).matches();
 	}
 
 	/** Speech changes the goal when the agent is idle or the caller authorized replacement (an operator's request). */

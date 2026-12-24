@@ -5,7 +5,7 @@ Thanks for helping. This page covers the basics. [DEVELOPMENT.md](DEVELOPMENT.md
 ## Build and test
 
 - The mod needs Java 25. Build and test it with `./gradlew check build` (`.\gradlew.bat` on Windows) after `./scripts/fetch-libs.sh` fetches the third-party mod JARs.
-- The coordinator needs Node 22. Run `npm ci` in `coordinator/`, then `npm test`.
+- The coordinator needs Node 22. Run `npm ci --omit=dev` in `coordinator/`, then `npm test`.
 - [DEVELOPMENT.md](DEVELOPMENT.md) explains the other Minecraft targets, the Windows package and the full verification script.
 
 Run the checks for the part you changed before you open a pull request.
