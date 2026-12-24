@@ -33,6 +33,8 @@ export const FAILURE_CODES = Object.freeze({
 	REST_TIMEOUT: ['body', null],
 	// build (ServerBuildController): its own ends; danger, reach and clearing failures keep their usual codes.
 	PORTAL_LIT: ['ok'],
+	// The portal job and a lit portal name the missing kit once a life; the same order again goes ahead.
+	NETHER_KIT_SHORT: ['item', null],
 	PILLAR_BUILT: ['ok'],
 	BRIDGE_BUILT: ['ok'],
 	BUILD_SHORT: ['item', null],

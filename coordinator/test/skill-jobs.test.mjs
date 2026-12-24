@@ -713,8 +713,9 @@ test('game: a new goal ends a running job: its leg is cut, no more legs, no job 
 // obtain's end: it must stay a blocking call with background jobs on, whether the walk came as an order or with after.
 test('runtime: a habit\'s turned obtain stays blocking with jobs on, as an order and after a predecessor', async () => {
 	await withSwitches({ jobs: true }, async () => {
-		const before = process.env.MINEAGEN_PORTAL_STOCK_GATE;
+		const before = process.env.MINEAGEN_PORTAL_STOCK_GATE, crossing = process.env.MINEAGEN_READY_CROSSING;
 		delete process.env.MINEAGEN_PORTAL_STOCK_GATE;
+		process.env.MINEAGEN_READY_CROSSING = 'off'; // with the crossing rules on, a walk into a lit portal is never turned
 		const record = { agentId: 'stock-gate', provider: 'codex', model: 'm', reasoningEffort: 'low', goalRevision: 1 };
 		const portal = { dimension: 'minecraft:overworld', x: 104, y: 64, z: 695, lit: true };
 		const sample = () => ({ ready: true, observedAtEpochMs: Date.now(), world: { worldId: 'w', dimension: 'minecraft:overworld' },
@@ -747,6 +748,7 @@ test('runtime: a habit\'s turned obtain stays blocking with jobs on, as an order
 		} finally {
 			await runtime.dispose(record.agentId, 'test_complete');
 			if (before === undefined) delete process.env.MINEAGEN_PORTAL_STOCK_GATE; else process.env.MINEAGEN_PORTAL_STOCK_GATE = before;
+			if (crossing === undefined) delete process.env.MINEAGEN_READY_CROSSING; else process.env.MINEAGEN_READY_CROSSING = crossing;
 		}
 	});
 });

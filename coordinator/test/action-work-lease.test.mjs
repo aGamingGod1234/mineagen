@@ -37,7 +37,7 @@ class LeaseClock {
  * One body action through the production coordinator: a background start_action (what do_step travel_to, dig_to and
  * build become) or a foreground act; only the goal supervisor's timers move. Returns each checkpoint's action_cancel messages.
  */
-async function bodyAction(t, { kind = 'start_action', actionType, actionArguments, step, checkpoints }) {
+async function bodyAction(t, { kind = 'start_action', actionType, actionArguments, step, items = [], checkpoints }) {
 	const directory = await mkdtemp(join(tmpdir(), 'action-work-lease-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));
 	const registry = new AgentRegistry();
@@ -73,7 +73,7 @@ async function bodyAction(t, { kind = 'start_action', actionType, actionArgument
 		config: { bridge: { port: 25570, secret: 's'.repeat(32) }, codex: { controlProtocol: 'native_tools' } } });
 	try {
 		bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, goal: 'Walk to the portal site.' } });
-		bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, inventory: { items: [] } } } });
+		bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, eventSequence: 1, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, inventory: { items } } } });
 		await eventually(() => started !== null && bridge.sent.some((message) => message.type === 'action_command'));
 		assert.equal(started.state, 'RUNNING');
 		const command = bridge.sent.find((message) => message.type === 'action_command');
@@ -110,6 +110,8 @@ test('a background build that asked for 600 s is still running at 600 s', async 
 	const timeoutMs = 600_000;
 	const { cancels } = await bodyAction(t, { actionType: 'build', actionArguments: { structure: 'nether_portal', timeoutMs },
 		step: { verb: 'build', why: 'Cast and light the portal by the lava pool.' },
+		// Wearing the kit, so the portal job does not first name what is missing.
+		items: [['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], ['offhand', 'shield']].map(([slot, id]) => ({ slot, itemId: `minecraft:${id}`, count: 1 })),
 		checkpoints: [LEASE_TIMEOUTS_MS.action + 1, timeoutMs] });
 	assert.deepEqual(Object.values(cancels), [0, 0]);
 });

@@ -309,7 +309,7 @@ export class Habits {
 		if (short === null || this.#askedBefore(record, o, 'job')) return null;
 		const message = `Before the portal, ${short}. Get these first, or order the portal again to build it now.`;
 		this.#body.trace('native_portal_job_asked', { agentId: record.agentId, goalRevision: record.goalRevision, short });
-		return { request, result: { state: 'FAILED', reasonCode: 'NETHER_KIT_SHORT', message } };
+		return { request, result: { state: 'FAILED', reasonCode: 'NETHER_KIT_SHORT', executionStarted: false, physicalAttempted: false, message } };
 	}
 
 	/**
@@ -321,7 +321,7 @@ export class Habits {
 		const short = this.#shortAtPortal(record, sample);
 		if (short === null || this.#askedBefore(record, sample, 'door')) return null;
 		this.#body.trace('native_portal_short_asked', { agentId: record.agentId, goalRevision: record.goalRevision, short });
-		return { request, result: { state: 'FAILED', reasonCode: 'NETHER_KIT_SHORT',
+		return { request, result: { state: 'FAILED', reasonCode: 'NETHER_KIT_SHORT', executionStarted: false, physicalAttempted: false,
 			message: `Before you go in, ${short}. Get these first, or order the walk again to go in as you are.` } };
 	}
 
