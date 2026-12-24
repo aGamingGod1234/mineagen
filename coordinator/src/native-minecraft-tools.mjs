@@ -24,6 +24,7 @@ import { validateToolSchema } from './tool-schema-contract.mjs';
 import { OBTAIN_DEFAULT_TIMEOUT_MS, OBTAIN_MAX_TIMEOUT_MS } from './obtain-runner.mjs';
 import { MAX_REFLEXES, normalizeReflexEntries } from './reflexes.mjs';
 import { getSwitch } from './switches.mjs';
+import { sideJobs, TASK_CHANGES } from './chat-lines.mjs';
 
 export const MAX_TOOL_RESULT_BYTES = 16_384;
 const COORDINATE_LIMIT = 30_000_000;
@@ -54,7 +55,6 @@ const KEEP_GOING_SCHEMA = Object.freeze({ type: 'boolean' });
 export const STEP_VERBS = Object.freeze({ travel_to: 'travel_to', dig_to: 'dig_to', mine: 'mine_vein', cast_obsidian: 'cast_obsidian', fight_until: 'fight_until',
 	build: 'build', build_shelter: 'build_shelter', barter_until: 'barter_until', rest: 'rest', gather: 'gather', find: 'find', craft: 'craft', smelt: 'furnace_transaction', obtain: 'obtain', repair_inventory: 'repair_inventory', escape: 'escape' });
 const FOREGROUND_VERBS = new Set(['gather', 'find', 'craft', 'smelt', 'obtain', 'repair_inventory']);
-const WAITING_VERBS = new Set(['obtain', 'find']);
 export const STEP_WHY_LENGTH = 100;
 export const STEP_SEEN_PATTERN = /^seen:((?:[a-z0-9_.-]+:)?[a-z0-9_./-]+)$/;
 // The verbs whose body stops itself when a named block comes into view (stopWhenSeen ends them with TARGET_SEEN).
@@ -247,6 +247,8 @@ export const MINECRAFT_DYNAMIC_TOOLS = Object.freeze([
 	tool('takeTask', objectSchema({
 		request: { type: 'string', minLength: 1, maxLength: 512 },
 		resume: { type: 'boolean' },
+		// Only with chat.sideJobs, read when the process starts: with it off the tool is byte for byte the same.
+		...(sideJobs() ? { change: { type: 'string', enum: [...TASK_CHANGES] } } : {}),
 		requesterId: { type: 'string', pattern: '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' },
 	})),
 	tool('finish', objectSchema({
@@ -749,12 +751,14 @@ function normalizeMinecraftToolArguments(name, value) {
 			};
 		}
 		case 'takeTask': {
-			requireExactKeys(args, ['request', 'resume', 'requesterId']);
+			requireExactKeys(args, ['request', 'resume', 'requesterId', ...(sideJobs() ? ['change'] : [])]);
+			if (args.change !== undefined && !TASK_CHANGES.includes(args.change)) invalid(`change must be one of ${TASK_CHANGES.join(', ')}`);
 			if (args.requesterId !== undefined && (typeof args.requesterId !== 'string' || !/^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/.test(args.requesterId))) invalid('requesterId must be a player UUID');
 			return {
 				kind: 'take_task',
 				...(args.request === undefined ? {} : { request: boundedText(args.request, 'request', 512) }),
 				resume: optionalBoolean(args.resume, false, 'resume'),
+				...(args.change === undefined ? {} : { change: args.change }),
 				...(args.requesterId === undefined ? {} : { requesterId: args.requesterId.toLowerCase() }),
 			};
 		}
@@ -829,10 +833,7 @@ function normalizeStep(args) {
 	// Expand the same bare item spelling the action tools accept, before either reads it.
 	if (step.until) step.until = line(step.until.replace(/^has:([a-z0-9_]+\*[1-9][0-9]*)$/, 'has:minecraft:$1'), 'until', INTENT_FIELDS.until);
 	const background = !FOREGROUND_VERBS.has(args.verb);
-	// obtain and find can wait for the running step too (after), though they return their result.
-	const waits = background || WAITING_VERBS.has(args.verb);
-	if (!waits && args.after !== undefined) invalid(`after and keepGoing apply to the background verbs, not ${args.verb}`);
-	if (!background && args.keepGoing !== undefined) invalid(`keepGoing applies to the background verbs, not ${args.verb}`);
+	if (!background && (args.after !== undefined || args.keepGoing !== undefined)) invalid(`after and keepGoing apply to the background verbs, not ${args.verb}`);
 	// until "seen:<block id>" is executable: travel_to and dig_to stop themselves on that sighting; for the other background
 	// verbs the coordinator wakes the model when the block comes into view. Free text is a label.
 	const seen = step.until === undefined ? null : step.until.match(STEP_SEEN_PATTERN);
@@ -878,7 +879,6 @@ function normalizeStep(args) {
 		if (![target.x, target.y, target.z].every(Number.isSafeInteger)) invalid('mineOnArrival requires integer block coordinates x,y,z');
 		step.mineOnArrival = true;
 	}
-	if (!background && args.after !== undefined) body = { ...body, after: boundedText(args.after, 'after', 128) };
 	const result = { ...body, step };
 	const adjusted = { ...(dropped ?? {}), ...Object.fromEntries(Object.entries(TOOL_ADJUSTMENTS.get(body) ?? {}).map(([key, note]) => [`target.${key.replace(/^arguments\./, '')}`, note])) };
 	if (Object.keys(adjusted).length > 0) TOOL_ADJUSTMENTS.set(result, adjusted);
@@ -1227,6 +1227,7 @@ function compactToolResult(value, budget = MAX_TOOL_RESULT_BYTES) {
 			...(observation.leftBehind === undefined ? {} : { leftBehind: observation.leftBehind }),
 			...(observation.ownStairs === undefined ? {} : { ownStairs: observation.ownStairs }),
 			...(observation.descent === undefined ? {} : { descent: observation.descent }),
+			...(observation.stoppedOrder === undefined ? {} : { stoppedOrder: observation.stoppedOrder }),
 		},
 		...survivalFacts(value),
 	};

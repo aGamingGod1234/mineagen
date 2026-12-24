@@ -54,10 +54,10 @@ public final class LocalizationVerification {
 		exactCopy.put("screen.mineagen.roster.model_speed", "Model and speed");
 		exactCopy.put("screen.mineagen.roster.identity_game", "Identity and game");
 		// The agent view's lasting corner label and its pause-menu button.
-		exactCopy.put(dev.agaminggod.mineagen.client.pov.PovCornerLabel.LEAVE_KEY, "%s: go back to your body");
-		exactCopy.put(dev.agaminggod.mineagen.client.pov.PovCornerLabel.LEAVE_COMMAND, "Type /mineagen %s exit to go back to your body");
+		exactCopy.put(dev.agaminggod.mineagen.client.pov.PovCornerLabel.LEAVE_KEY, "%s: leave agent view");
+		exactCopy.put(dev.agaminggod.mineagen.client.pov.PovCornerLabel.LEAVE_COMMAND, "Type /mineagen %s exit to leave agent view");
 		exactCopy.put(dev.agaminggod.mineagen.client.pov.PovCornerLabel.LOOK_AROUND, "Hold %s: look around");
-		exactCopy.put("menu.mineagen.leave_agent_view", "Go back to your body");
+		exactCopy.put("menu.mineagen.leave_agent_view", "Leave agent view");
 		for (Map.Entry<String, String> entry : exactCopy.entrySet()) {
 			assertTrue(language.has(entry.getKey()), "missing English copy for " + entry.getKey());
 			String actual = language.get(entry.getKey()).getAsString();
@@ -87,9 +87,14 @@ public final class LocalizationVerification {
 		if (source.indexOf('·') >= 0 || source.indexOf('—') >= 0 || source.indexOf('…') >= 0) {
 			throw new AssertionError("English copy uses ambiguous decorative separators");
 		}
+		assertResource("/assets/mineagen/font/console.json", "custom console font definition");
+		assertResource("/assets/mineagen/font/roboto_regular.ttf", "custom console font asset");
+		assertResource("/assets/mineagen/font/console_medium.json", "medium console font definition");
+		assertResource("/assets/mineagen/font/roboto_medium.ttf", "medium console font asset");
+		verifyFontProviderAssets();
 		verifyNarrationOverrides();
 		verifyControlPresentation();
-		return required.size() + exactCopy.size() * 7 + 25;
+		return required.size() + exactCopy.size() * 7 + 30;
 	}
 
 	private static void verifyNarrationOverrides() {
@@ -124,16 +129,16 @@ public final class LocalizationVerification {
 			Object disabled = buttonPresentation.invoke(null, ConsoleButton.Tone.PRIMARY,
 					false, false, true, true, ConsoleTheme.ACCENT);
 			assertInt(quiet, "border", 0, "secondary button has no outline at rest");
-			assertInt(quiet, "fill", ConsoleTheme.BUTTON, "secondary button is raised from the panel");
+			assertInt(quiet, "fill", ConsoleTheme.BUTTON, "secondary button rests on a faint lift, not a box");
 			assertInt(selected, "fill", ConsoleTheme.SURFACE_SELECTED, "a selected toggle uses the quiet selected surface");
 			assertInt(selected, "text", ConsoleTheme.ACCENT, "a selected toggle names its state in the accent");
 			assertInt(selectedCustomAccent, "text", ConsoleTheme.ACCENT,
 					"selection stays in the product accent instead of inheriting decorative identity color");
 			assertInt(focused, "border", ConsoleTheme.FOCUS, "keyboard focus draws the dedicated focus ring");
-			assertInt(primary, "fill", ConsoleTheme.PRIMARY, "the primary action is the one green control");
-			assertInt(primary, "text", ConsoleTheme.PRIMARY_INK, "primary text is white on the green fill");
+			assertInt(primary, "fill", ConsoleTheme.PRIMARY, "the primary action is the one solid light control");
+			assertInt(primary, "text", ConsoleTheme.PRIMARY_INK, "primary text is dark ink on the light fill");
 			assertInt(disabled, "border", 0, "disabled button draws no focus ring");
-			assertInt(disabled, "fill", ConsoleTheme.BUTTON_INACTIVE, "disabled button sinks into the panel");
+			assertInt(disabled, "fill", ConsoleTheme.BUTTON_INACTIVE, "disabled button sinks to the faintest lift");
 			assertInt(disabled, "text", ConsoleTheme.SUBTLE, "disabled button uses subtle text");
 			Method selectionKey = ConsoleButton.class.getDeclaredMethod("selectionNarrationKey", boolean.class);
 			assertTrue(selectionKey.invoke(null, true).equals("screen.mineagen.control.selected"),
@@ -186,4 +191,44 @@ public final class LocalizationVerification {
 	private static boolean hasMojibake(String value) {
 		return value.indexOf('\uFFFD') >= 0 || value.indexOf('\u00C2') >= 0 || value.indexOf('\u00E2') >= 0;
 	}
+
+	private static void verifyFontProviderAssets() {
+		JsonObject definition;
+		try (InputStream stream = LocalizationVerification.class.getResourceAsStream(
+				"/assets/mineagen/font/console.json")) {
+			if (stream == null) throw new AssertionError("custom console font definition is missing");
+			definition = JsonParser.parseString(new String(stream.readAllBytes(), StandardCharsets.UTF_8))
+					.getAsJsonObject();
+		} catch (IOException exception) {
+			throw new AssertionError("custom console font definition could not be read", exception);
+		}
+
+		int ttfProviders = 0;
+		for (var provider : definition.getAsJsonArray("providers")) {
+			JsonObject value = provider.getAsJsonObject();
+			if (!"ttf".equals(value.get("type").getAsString())) continue;
+			ttfProviders++;
+			if (!value.has("oversample") || value.get("oversample").getAsDouble() < 4.0D) {
+				throw new AssertionError("custom console TTF must use at least 4x oversampling for sharp GUI-scale text");
+			}
+			String identifier = value.get("file").getAsString();
+			int separator = identifier.indexOf(':');
+			if (separator <= 0 || separator == identifier.length() - 1) {
+				throw new AssertionError("TTF provider file must use a namespaced identifier: " + identifier);
+			}
+			String resolved = "/assets/" + identifier.substring(0, separator) + "/font/"
+					+ identifier.substring(separator + 1);
+			assertResource(resolved, "TTF provider target " + identifier);
+		}
+		if (ttfProviders == 0) throw new AssertionError("custom console font has no TTF provider");
+	}
+
+	private static void assertResource(String path, String label) {
+		try (InputStream stream = LocalizationVerification.class.getResourceAsStream(path)) {
+			if (stream == null || stream.read() < 0) throw new AssertionError(label + " is missing or empty");
+		} catch (IOException exception) {
+			throw new AssertionError(label + " could not be read", exception);
+		}
+	}
+
 }

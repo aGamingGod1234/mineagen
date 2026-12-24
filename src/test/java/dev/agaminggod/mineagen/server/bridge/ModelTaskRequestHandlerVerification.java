@@ -56,7 +56,30 @@ public final class ModelTaskRequestHandlerVerification {
 		anonymous.remove("requestId");
 		assertEquals(Optional.empty(), ModelTaskRequestHandler.handle(anonymous, request -> null, () -> 3L),
 				"a request without an id cannot be answered (the coordinator times out)");
-		return 10;
+		return 10 + verifyChange();
+	}
+
+	/** chat.sideJobs: "change" is read with the switch on, and refused like any unknown key with it off. */
+	private static int verifyChange() {
+		String property = "mineagen.chat.sideJobs";
+		String before = System.getProperty(property);
+		try {
+			JsonObject after = payload();
+			after.addProperty("change", "after");
+			System.setProperty(property, "false");
+			assertEquals("INVALID_TASK_REQUEST", ModelTaskRequestHandler.handle(after, request -> null, () -> 3L).orElseThrow()
+					.get("reasonCode").getAsString(), "change is unknown with the switch off");
+			System.setProperty(property, "true");
+			assertEquals(ModelTaskAdoption.Change.AFTER, ModelTaskRequestHandler.decode(after, "r-1").change(), "change is read with it on");
+			assertEquals(ModelTaskAdoption.Change.NONE, ModelTaskRequestHandler.decode(payload(), "r-1").change(), "and may be left out");
+			after.addProperty("change", "maybe");
+			assertEquals("INVALID_TASK_REQUEST", ModelTaskRequestHandler.handle(after, request -> null, () -> 3L).orElseThrow()
+					.get("reasonCode").getAsString(), "an unknown change is refused");
+		} finally {
+			if (before == null) System.clearProperty(property);
+			else System.setProperty(property, before);
+		}
+		return 4;
 	}
 
 	private static JsonObject payload() {

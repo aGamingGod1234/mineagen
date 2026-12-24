@@ -8,7 +8,6 @@ import net from 'node:net';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { codexRoutePlan } from '../coordinator/src/decision-eval/codex-route.mjs';
-import { refuseRetiredSwitches } from './quality/lib/retired-switches.mjs';
 import { normalizeHeadlessMatrix } from '../coordinator/src/headless-matrix.mjs';
 import { prepareSpawnChunk, readSavedWorldSpawn } from '../coordinator/src/headless-world-spawn.mjs';
 import { HeadlessRconClient } from '../coordinator/src/headless-rcon.mjs';
@@ -135,7 +134,6 @@ export async function copyTemplateTree(source, target, { filter = () => true } =
 
 export async function runMatrix(options) {
 	if (process.platform === 'win32') throw new Error('Scored games run on Linux only; practice rooms can run on Windows');
-	refuseRetiredSwitches({ jvmArgs: serverJvmArgs() });
 	const root = path.resolve(options.ProjectRoot), coordinatorRoot = path.resolve(options.CoordinatorRoot ?? root);
 	const matrixFile = path.resolve(options.MatrixPath), template = path.resolve(options.ServerTemplate), jar = path.resolve(options.ModJar);
 	const matrix = normalizeHeadlessMatrix(JSON.parse(await readFile(matrixFile, 'utf8')));

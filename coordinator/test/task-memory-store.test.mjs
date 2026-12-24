@@ -359,8 +359,6 @@ test('concurrent remembers are reloadable and isolated by agent, world and dimen
  test('same-key successors survive failure, other keys coalesce independently, and flush drains queued versions', async t => {
   const directory = await mkdtemp(join(tmpdir(), 'task-memory-versions-'));
   const store = new TaskMemoryStore({ directory });
-  // Each bot's first use of a world looks for its file; the order below is about saves alone.
-  for (const agentId of [scope.agentId, 'other-agent']) await store.query({ ...scope, agentId });
   const gate = holdSnapshots(t, 3, 0);
   const capture = promise => promise.then(entry => ({ entry }), error => ({ error }));
   const first = capture(store.remember(scope, place('version', 1)));

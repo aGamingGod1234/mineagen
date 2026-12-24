@@ -18,6 +18,7 @@ import {
 	MIN_DURATION_MS,
 	MIN_MOVEMENT_TOLERANCE,
 } from './constants.mjs';
+import { getSwitch } from './switches.mjs';
 
 const ACTION_TYPES = new Set(Object.keys(ACTION_FIELDS));
 const FACES = new Set(BLOCK_FACES);
@@ -117,7 +118,8 @@ export function validateAction(value) {
 			if (action.minHealth !== undefined) requireFiniteRange(action.minHealth, 'action.minHealth', 0, 20);
 			if (action.fightThrough !== undefined) {
 				requireBoolean(action.fightThrough, 'action.fightThrough');
-				if (action.fightThrough && action.retrace === true) throw invalid('INVALID_FIELD', 'fightThrough does not apply to retrace:true');
+				// travel.retraceFightThrough (default off) lets the walking legs of a retrace fight through.
+				if (action.fightThrough && action.retrace === true && !getSwitch('travel.retraceFightThrough').value) throw invalid('INVALID_FIELD', 'fightThrough does not apply to retrace:true');
 			}
 			if (action.timeoutMs !== undefined) requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
@@ -205,7 +207,7 @@ export function validateAction(value) {
 			if (action.radius !== undefined) requireFiniteRange(action.radius, 'action.radius', 2, 48);
 			if (action.roof !== undefined) requireBoolean(action.roof, 'action.roof');
 			// 180 s by default, like a player's few minutes at a spawner; the protocol caps durations at 600 s. An enderman pearl
-			// hunt gets 540 s (find's default, under the 600 s a provider holds a call).
+			// hunt gets 540 s (find's default, under the 600 s a provider holds a call): in a warped forest it walks on when quiet.
 			if (action.timeoutMs === undefined) action.timeoutMs = action.mob === 'minecraft:enderman' && action.untilItem === 'minecraft:ender_pearl' ? 540_000 : 180_000;
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;

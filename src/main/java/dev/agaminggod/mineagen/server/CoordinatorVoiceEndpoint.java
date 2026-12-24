@@ -9,7 +9,6 @@ import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
-import dev.agaminggod.mineagen.server.voice.SpeechReceiver;
 
 final class CoordinatorVoiceEndpoint {
 	private static final int DEFAULT_PORT = 8_766;
@@ -63,15 +62,6 @@ final class CoordinatorVoiceEndpoint {
 					exception
 			);
 		}
-	}
-
-	/** Follows voice.provider in dynamic-config.mjs, where a missing one means "legacy". */
-	static SpeechReceiver speechReceiver(Path configPath) throws IOException {
-		JsonObject root = readConfig(configPath);
-		if (!root.has("voice") || root.get("voice").isJsonNull()) return SpeechReceiver.DEEPGRAM_OR_LOCAL;
-		var provider = root.getAsJsonObject("voice").get("provider");
-		if (provider == null || provider.isJsonNull() || provider.getAsString().equals("legacy")) return SpeechReceiver.DEEPGRAM_OR_LOCAL;
-		return provider.getAsString().equals("openai") ? SpeechReceiver.OPENAI : SpeechReceiver.UNKNOWN;
 	}
 
 	private static int configuredPort(Path configPath) throws IOException {

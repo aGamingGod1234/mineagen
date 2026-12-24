@@ -9,11 +9,7 @@ import { normalizeDynamicConfig, resolveDynamicCliRuntime, startVoiceWorker } fr
 import { PlanningScheduler } from '../src/planning-scheduler.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 import { ModelNotebook } from '../src/model-notebook.mjs';
-import { PendingConversationInbox } from '../src/pending-conversation-inbox.mjs';
 import { bodyTurn, createDynamicCoordinator, FakeBridge, FakeProvider, FakePlanner, RecordingGoalSupervisor, record, DEATH, immutableGoalSpec, eventually, start, resolveNativeSteerInput } from './fixtures/dynamic-main-fixture.mjs';
-
-// Messages that wait in the bot's queue until the one before is saved. Saved together they do not wait there (message-intake.test.mjs).
-const ONE_BY_ONE = { ...process.env, MINEAGEN_MESSAGES_SAVED_TOGETHER: 'off' };
 
 test('acknowledges and idempotently replays one composite conversation wake', async () => {
 	const run = await start();
@@ -50,79 +46,6 @@ test('acknowledges and idempotently replays one composite conversation wake', as
 		assert.equal(run.registry.get('agent-a').goalRevision, 1);
 		assert.deepEqual(runtimeErrors, []);
 	} finally { await run.coordinator.stop(); }
-});
-
-test('messages that waited for a closed link leave their places to the next link', async (t) => {
-	let releaseDisk;
-	const disk = new Promise((resolve) => { releaseDisk = resolve; });
-	const saved = [];
-	t.mock.method(PendingConversationInbox.prototype, 'append', async (_server, event) => {
-		saved.push(event.sequence);
-		await disk;
-		return true;
-	});
-	const registry = [record('agent-a'), record('agent-b')];
-	const run = await start({ initialRegistry: registry, connectionOperationCap: 4, agentOperationCap: 3, env: ONE_BY_ONE });
-	const runtimeErrors = [];
-	run.coordinator.on('runtimeError', (error) => runtimeErrors.push(error.code));
-	const operations = [];
-	const say = (agentId, sequence, operator = false) => run.bridge.emit('conversation_event', { agentId, waitUntil: (operation) => operations.push(operation), payload: {
-		sequence, kind: 'player_message', sourceId: `player-${sequence}`, recipientId: agentId, scope: 'direct', operator,
-		text: 'hello', goalRevision: 0, observedAtEpochMs: 1_787_184_000_000 + sequence,
-	} });
-	try {
-		for (const sequence of [1, 2, 3]) say('agent-a', sequence);
-		await eventually(() => saved.length === 1);
-		assert.throws(() => say('agent-a', 4), { code: 'AGENT_INBOUND_BACKPRESSURE' });
-
-		run.bridge.emit('disconnected');
-		run.bridge.emit('ready', { serverInstanceId: 'test', registry });
-		for (const sequence of [5, 6]) say('agent-a', sequence);
-		say('agent-a', 7, true);
-		say('agent-b', 8, true);
-		assert.throws(() => say('agent-b', 9), { code: 'CONNECTION_INBOUND_BACKPRESSURE' }, 'the limits hold for the new link');
-
-		releaseDisk();
-		await Promise.allSettled(operations);
-		await eventually(() => saved.length === 5);
-		assert.deepEqual(saved.toSorted((left, right) => left - right), [1, 5, 6, 7, 8], 'the closed link is not read again');
-		say('agent-b', 10);
-		await eventually(() => saved.includes(10));
-	} finally {
-		releaseDisk();
-		await run.coordinator.stop();
-	}
-});
-
-test('a refused goal change does not let the next message pass the one being saved', async (t) => {
-	let releaseDisk;
-	const disk = new Promise((resolve) => { releaseDisk = resolve; });
-	const saving = [];
-	t.mock.method(PendingConversationInbox.prototype, 'append', async (_server, event) => {
-		saving.push(event.sequence);
-		await disk;
-		return true;
-	});
-	const run = await start({ env: ONE_BY_ONE });
-	run.coordinator.on('runtimeError', () => {});
-	const say = (sequence) => run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: {
-		sequence, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
-		text: 'hello', goalRevision: 0, observedAtEpochMs: 1_787_184_000_000 + sequence,
-	} });
-	try {
-		say(1);
-		await eventually(() => saving.length === 1);
-		t.mock.method(run.registry, 'applyGoalControl', () => { throw Object.assign(new Error('refused'), { code: 'STALE_REVISION' }); }, { times: 1 });
-		run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'start', goalRevision: 1, updatedAtEpochMs: 1_787_184_000_001, goal: 'Get iron' } });
-		say(2);
-		await new Promise((resolve) => setTimeout(resolve, 30));
-		assert.deepEqual(saving, [1]);
-		releaseDisk();
-		await eventually(() => saving.length === 2);
-	} finally {
-		releaseDisk();
-		await run.coordinator.stop();
-	}
 });
 
 test('a direct new task wakes the native agent from an active goal and retires the prior revision', async () => {
@@ -331,35 +254,6 @@ test('terminal replay preserves three distinct durable receipts and shares exact
 	} finally { await run.coordinator.stop(); }
 });
 
-test('a result the server lost in a power cut stays as stored and is acknowledged', async (t) => {
-	const directory = await mkdtemp(path.join(tmpdir(), 'power-cut-'));
-	t.after(() => rm(directory, { recursive: true, force: true }));
-	const notebook = new ModelNotebook({ directory });
-	const identity = { worldId: 'world-a', goalRevision: 0, actionId: 'native:finished', actionType: 'wait', arguments: { durationMs: 1 } };
-	const lost = { ...identity, actionId: 'native:open' };
-	await notebook.recordDispatch('agent-a', identity);
-	await notebook.recordReceipt('agent-a', { ...identity, state: 'SUCCEEDED', reasonCode: 'DONE' });
-	await notebook.recordDispatch('agent-a', lost);
-	const bridge = new FakeBridge();
-	const acknowledged = [];
-	bridge.acknowledgeActionResult = async (_agentId, payload) => { acknowledged.push(payload.actionId); };
-	const run = await start({ bridge, memoryDirectory: directory });
-	const runtimeErrors = [];
-	run.coordinator.on('runtimeError', (error) => runtimeErrors.push(error));
-	try {
-		for (const actionId of [identity.actionId, lost.actionId]) bridge.emit('action_result', { agentId: 'agent-a',
-			payload: { goalRevision: 0, actionId, state: 'FAILED', reasonCode: 'RECOVERY_UNCERTAIN' } });
-		await eventually(() => acknowledged.length === 2);
-		assert.deepEqual(acknowledged, [identity.actionId, lost.actionId]);
-		assert.deepEqual(runtimeErrors, []);
-		const reopened = new ModelNotebook({ directory });
-		const kept = await reopened.findReceipt('agent-a', { actionId: identity.actionId });
-		assert.deepEqual([kept.state, kept.reasonCode], ['SUCCEEDED', 'DONE'], 'the finished action keeps its result');
-		const unknown = await reopened.findReceipt('agent-a', { actionId: lost.actionId });
-		assert.deepEqual([unknown.state, unknown.reasonCode], ['FAILED', 'RECOVERY_UNCERTAIN'], 'an action without a result is told as uncertain');
-	} finally { await run.coordinator.stop(); }
-});
-
 test('per-agent event intake reserves terminal-result capacity under ordinary overflow', async (t) => {
 	const directory = await mkdtemp(path.join(tmpdir(), 'terminal-capacity-receipts-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));
@@ -496,7 +390,7 @@ test('per-agent transaction intake is bounded and an unadmitted goal control rem
 	};
 	const coordinator = createDynamicCoordinator(
 		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
-		{ bridge, registry, planner, codexService: new FakeProvider(), maxPendingAgentOperations: 1, maxPendingAgentTransactions: 1, env: ONE_BY_ONE },
+		{ bridge, registry, planner, codexService: new FakeProvider(), maxPendingAgentOperations: 1, maxPendingAgentTransactions: 1 },
 	);
 	const errors = [];
 	coordinator.on('runtimeError', (error) => errors.push(error));

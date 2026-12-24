@@ -171,6 +171,8 @@ public final class ServerFightUntilController implements ServerController {
 	private final float fleeAtHealth;
 	/** The model's spot; cleared when a roof falls back, since with roof:true it was the shelter site. */
 	private Vec3 spot;
+	/** In forest mode with roof:true, the model's spot: the area's centre while the shelter waits for contact. */
+	private Vec3 forestCenter;
 	private final double radius;
 	private final long timeoutMs;
 	private final CountFightChoices choices;
@@ -178,7 +180,7 @@ public final class ServerFightUntilController implements ServerController {
 	private final HazardEntry hazard = new HazardEntry();
 	private final Map<UUID, Long> excluded = new HashMap<>();
 	/** Passed over until they or the body move ({@link UnreachableTargets}). */
-	private final UnreachableTargets unreachable = new UnreachableTargets();
+	private final UnreachableTargets unreachable = UnreachableTargets.fromProperty();
 	private final Map<String, Integer> endings = new LinkedHashMap<>();
 	/** Hurts the body took, by damage kind and what the body was doing (shield, sword, bow, move, idle). */
 	private final Map<String, Integer> hurts = new LinkedHashMap<>();
@@ -414,7 +416,12 @@ public final class ServerFightUntilController implements ServerController {
 	private UUID dwellTarget;
 	private long dwellSinceTick;
 	private int breakOuts;
-	/** The last standing shelter a hop left. */
+	/** Forest mode (WarpedForestHunt): an enderman count fight started in a warped forest; null otherwise. */
+	private WarpedForestHunt forest;
+	/** Forest mode with roof:true: a shelter is built at the next contact with a calm enderman, while blocks last. */
+	private boolean roofWanted;
+	/** Forest mode: the calm enderman in range the body has kept in view (ForestRoof), and the last shelter it left. */
+	private final ForestRoof contact = new ForestRoof();
 	private BlockPos shelterCenter;
 	private Direction shelterOpening;
 	private String shelterItem;
@@ -431,7 +438,7 @@ public final class ServerFightUntilController implements ServerController {
 		String mobArg = arguments.get("mob").getAsString();
 		this.mob = BuiltInRegistries.ENTITY_TYPE.getOptional(Identifier.parse(mobArg))
 				.orElseThrow(() -> new AgentDomainException("INVALID_FIELD", "mob: no entity type " + mobArg));
-		// Ids are kept in their full namespaced form: the model often writes "ender_pearl", and drop
+		// Ids are kept in their full namespaced form: the model often writes "ender_pearl", and forest mode, drop
 		// matching and the receipts compare against "minecraft:ender_pearl". -Dmineagen.fight.fullIds=false keeps them as written.
 		boolean fullIds = fullIds();
 		this.mobId = fullIds ? BuiltInRegistries.ENTITY_TYPE.getKey(mob).toString() : mobArg;
@@ -460,6 +467,17 @@ public final class ServerFightUntilController implements ServerController {
 			throw new AgentDomainException("INVALID_FIELD", "roof: only against endermen (a 2-high space keeps out a 3-tall enderman; " + mobId + " fits)");
 		if (roof && roofing == null) throw new AgentDomainException("INVALID_FIELD", "roof: no construction available here");
 		roofAsked = roof;
+		if (WarpedForestHunt.applies(mob == McEntityTypes.ENDERMAN, "minecraft:ender_pearl".equals(untilItemId), choices.mayMove(), choices.sneak(),
+				WarpedForestHunt.biomeAt(player))) {
+			// Open ground first; a requested roof waits for the first calm enderman (its spot named the shelter site).
+			forest = new WarpedForestHunt(player.position());
+			forest.mayModify(this::mayModify);
+			roofWanted = roof;
+			// The model's spot still centres the hunt area; only the shelter waits for contact.
+			if (roof) { forestCenter = spot; spot = null; }
+			roof = false;
+			collectWhenClear = !collect && choices.mayMove();
+		}
 		this.elapsedTime = new ElapsedTimeAccumulator(now);
 	}
 
@@ -487,7 +505,7 @@ public final class ServerFightUntilController implements ServerController {
 		if (startCount < 0) {
 			startCount = count(player, untilItem);
 			startArrows = arrows(player);
-			center = spot != null ? spot : player.position();
+			center = spot != null ? spot : forestCenter != null ? forestCenter : player.position();
 			fightApproach = player.position();
 			hazard.observe(player);
 		}
@@ -517,7 +535,7 @@ public final class ServerFightUntilController implements ServerController {
 			step = null;
 		}
 		if (ledge != null && stepIdle(player.level().getGameTime(), ledgeTick)) ledge.suspend(player);
-		// New lava contact hands back before anything else this tick (low health, the perch or a roof).
+		// New lava contact hands back before anything else this tick (low health, the perch, a roof or a forest walk).
 		String entered = hazard.observe(player);
 		if (HazardEntry.IN_LAVA.equals(entered))
 			return stop(player, TickResult.failed(entered, CombatMoveText.hazardStop(entered, player, "fight_until"), progress(player)));
@@ -537,7 +555,7 @@ public final class ServerFightUntilController implements ServerController {
 		long gameTick = player.level().getGameTime();
 		if (gameTick % 5L == 0L) {
 			rememberSeenDrops(player);
-			if (roams() || hopApplies()) rememberSightings(player, elapsed);
+			if (roams() || forest != null || hopApplies()) rememberSightings(player, elapsed);
 			if (hopApplies()) rememberHeard(player, elapsed);
 		}
 		boolean fireContact = !immune && HazardExits.contact(player) == HazardExits.Contact.FIRE;
@@ -666,17 +684,17 @@ public final class ServerFightUntilController implements ServerController {
 			}
 		}
 		LivingEntity target = nextTarget(player, elapsed);
-		if (mob == McEntityTypes.ENDERMAN) {
+		if (mob == McEntityTypes.ENDERMAN && forest == null) {
 			// Only outside a warped forest, where a stare from afar provokes several at once; a back-off under way runs to its
 			// end.
-			boolean outside = !WarpedForest.contains(player, player.blockPosition());
+			boolean outside = !WarpedForestHunt.inForest(player);
 			if (outside || drawWalk != null || drawn != null) {
 				TickResult drawing = tickDrawOver(player, elapsed, nowEpochMs, target == null && outside);
 				if (drawing != null) return drawing;
 			}
 			if (target == null && outside) target = stareTarget(player);
 		}
-		if (SHELTER_STARE && target == null && roofed && mob == McEntityTypes.ENDERMAN) {
+		if (SHELTER_STARE && target == null && roofed && forest == null && mob == McEntityTypes.ENDERMAN) {
 			TickResult sheltered = tickShelterStare(player, elapsed, nowEpochMs);
 			if (sheltered != null) return sheltered;
 			target = shelterStareTarget(player);
@@ -701,7 +719,32 @@ public final class ServerFightUntilController implements ServerController {
 			hunt = null;
 			huntFinds++;
 		}
-		if (target == null && roams()) {
+		if (target != null && forest != null && forest.walking()) {
+			// An enderman met on the way: the hunt goes on from here, as on arrival (outside the forest the walk back is next).
+			Vec3 here = forest.interrupted(player);
+			if (here != null) moveArea(here, elapsed);
+		}
+		if (forest != null) {
+			boolean calm = target != null && !attacking(player, target) && player.distanceTo(target) <= ForestRoof.CONTACT_RANGE;
+			long inView = contact.observe(target == null ? null : target.getUUID(), calm, elapsed);
+			if (target != null && ForestRoof.build(roofWanted && !roof, roofed, building != null, roofBuilds, player.distanceTo(target), inView, attacking(player, target))) {
+				roof = true;
+				resetRoof();
+				// The contact is the fight's first target through the build.
+				firstTarget = target;
+				if (shelterCenter != null && ForestRoof.reuse(shelterStands(player), Math.sqrt(player.blockPosition().distSqr(shelterCenter)))) {
+					roofCenter = shelterCenter;
+					roofOpening = shelterOpening;
+					roofItem = shelterItem;
+					roofed = true;
+					lintelPlaced = true;
+					center = Vec3.atBottomCenterOf(roofCenter);
+					note("back into the shelter at " + roofCenter.toShortString() + " on contact with " + mobId + " " + target.getUUID());
+				} else note("roof on contact with " + mobId + " " + target.getUUID() + " at " + cell(target.position()));
+				return TickResult.running(progress(player));
+			}
+		}
+		if (target == null && roams() && (forest == null || !forest.walking())) {
 			TickResult hunting = tickHunt(player, elapsed, nowEpochMs);
 			if (hunting != null) return hunting;
 		}
@@ -748,7 +791,11 @@ public final class ServerFightUntilController implements ServerController {
 			if (refused != null) return finished != null ? finished : TickResult.running(progress(player));
 			return TickResult.running(progress(player));
 		}
-		if (elapsed - lastTargetMs >= NO_TARGET_MS) {
+		if (forest != null) {
+			TickResult moving = tickForest(player, elapsed, nowEpochMs, false);
+			if (moving != null) return moving;
+		}
+		if (forest == null && elapsed - lastTargetMs >= NO_TARGET_MS) {
 			if (hopApplies() && startHop(player, elapsed, nowEpochMs)) return TickResult.running(progress(player));
 			return noTargetSeen(player, elapsed);
 		}
@@ -759,7 +806,8 @@ public final class ServerFightUntilController implements ServerController {
 			areaCleared.busy(elapsed);
 			return walkBack(player, nowEpochMs);
 		}
-		boolean waitsForMore = waitsForMore(mob, roof, spot);
+		// Forest mode waits its quiet spell like a roaming hunt, with or without a model spot.
+		boolean waitsForMore = forest != null || waitsForMore(mob, roof, spot);
 		long quietMs = areaCleared.observe(kills, waitsForMore, elapsed, lastTargetMs,
 				AreaCleared.applies(kills, waitsForMore) && (clearDropsWaiting || passedOverInView(player)), lookStep);
 		if (quietMs >= 0L)
@@ -810,7 +858,7 @@ public final class ServerFightUntilController implements ServerController {
 					}
 					roofItem = roofing.blockItem(player);
 				}
-				int needed = cellsToPlace(player);
+				int needed = ForestRoof.blocksNeeded(cellsToPlace(player), forest != null, PERCH_HEIGHT);
 				int carried = roofItem == null ? 0 : count(player, BuiltInRegistries.ITEM.getValue(Identifier.parse(roofItem)));
 				if ((roofItem == null || carried < needed) && hopsArrived > 0 && hopApplies()) {
 					note(String.format(Locale.ROOT, "no shelter after the hop: %d blocks needed, carries %s; hunting on open ground", needed, roofItem == null ? "none" : carried + " " + roofItem));
@@ -819,6 +867,12 @@ public final class ServerFightUntilController implements ServerController {
 					resetRoof();
 					collectWhenClear = !collect && choices.mayMove();
 					lastTargetMs = elapsed;
+					return TickResult.running(progress(player));
+				}
+				if ((roofItem == null || carried < needed) && WarpedForestHunt.dropsRoof(forest != null, "ROOF_BLOCKS_MISSING")) {
+					note(String.format(Locale.ROOT, "roof dropped: %d blocks needed, carries %s; hunting on open ground", needed, roofItem == null ? "none" : carried + " " + roofItem));
+					roofWanted = false;
+					leaveRoof(player, false);
 					return TickResult.running(progress(player));
 				}
 				if (roofItem == null || carried < needed)
@@ -902,6 +956,7 @@ public final class ServerFightUntilController implements ServerController {
 		if (step != null) { step.cancel(player); step = null; }
 		roof = false;
 		roofed = false;
+		roofWanted = false;
 		provoking = null;
 		walkFailures = 0;
 		collectWhenClear = !collect && choices.mayMove();
@@ -926,13 +981,75 @@ public final class ServerFightUntilController implements ServerController {
 		settleUntilMs = -1L;
 	}
 
+	/** Forest mode: off the roof (and out of its shelter) until the next contact; open ground meanwhile. */
+	private void leaveRoof(ServerPlayer player, boolean built) {
+		if (building != null) { building.cancel(player); building = null; }
+		if (step != null) { step.cancel(player); step = null; }
+		if (built) {
+			forest.leftRoof();
+			shelterCenter = roofCenter;
+			shelterOpening = roofOpening;
+			shelterItem = roofItem;
+		}
+		roof = false;
+		resetRoof();
+	}
+
+	/** Forest mode in place of NO_TARGET_SEEN and AREA_CLEARED: a quiet spell walks on to new ground (WarpedForestHunt). */
+	private TickResult tickForest(ServerPlayer player, long elapsed, long now, boolean areaClear) {
+		if (forest.walking()) {
+			WarpedForestHunt.Walk walked = forest.tick(player, now);
+			switch (walked) {
+				case RUNNING -> {
+					lastTargetMs = elapsed;
+					return TickResult.running(progress(player));
+				}
+				case ARRIVED -> {
+					moveArea(forest.arrivedAt(), elapsed);
+					note("relocated to " + cell(center));
+					return TickResult.running(progress(player));
+				}
+				case STOPPED -> {
+					// A safety stop of the walk (damage, lava, a hostile): the engine and the hazard checks answer it; a fresh spell.
+					note("relocation walk to " + cell(forest.goal()) + " stopped for " + forest.lastFailure());
+					lastTargetMs = elapsed;
+					return TickResult.running(progress(player));
+				}
+				default -> {
+					note("relocation walk to " + cell(forest.goal()) + " did not arrive (" + forest.lastFailure() + ")");
+					if (WarpedForestHunt.unreachable(forest.headingsFailed(), forest.failedInRow()))
+						return stop(player, TickResult.failed("FOREST_UNREACHABLE", "Forest hunt cannot get on: " + forest.unreachableText(), progress(player)));
+					// The next destination at once for the first few; then a look around through a quiet spell first.
+					lastTargetMs = WarpedForestHunt.retryNow(forest.failedInRow()) ? elapsed - WarpedForestHunt.QUIET_MS : elapsed;
+					return TickResult.running(progress(player));
+				}
+			}
+		}
+		forest.standing(player);
+		if (WarpedForestHunt.quiet(elapsed, lastTargetMs, areaClear, roofed) == WarpedForestHunt.Quiet.WAIT) return null;
+		if (roof || roofed) leaveRoof(player, roofed);
+		if (look != null) { look.cancel(player); look = null; }
+		if (walk != null) { walk.cancel(player); walk = null; }
+		Vec3 outside = leads == null ? null : leads.nearestOutside(player.position(), elapsed);
+		if (!forest.startWalk(player, outside, now)) {
+			if (WarpedForestHunt.searchedOut(forest.emptyScans()))
+				return stop(player, TickResult.failed("FOREST_SEARCHED_OUT", "Forest hunt searched out: " + forest.searchedOutText(), progress(player)));
+			lastTargetMs = elapsed;
+			note("quiet: nothing new to walk to yet (" + forest.emptyScans() + " of " + WarpedForestHunt.MAX_EMPTY_SCANS + ")");
+			return TickResult.running(progress(player));
+		}
+		lastTargetMs = elapsed;
+		note("quiet: walking to " + cell(forest.goal()) + " (" + forest.walkVia() + ")");
+		return TickResult.running(progress(player));
+	}
+
 	private TickResult noTargetSeen(ServerPlayer player, long elapsed) {
 		return stop(player, TickResult.failed("NO_TARGET_SEEN", String.format(Locale.ROOT,
 				"No %s seen within %.0f blocks of %s for %.0f s%s", mobId, radius, cell(center), NO_TARGET_MS / 1000.0D, seenOutside(player, elapsed)), progress(player)));
 	}
 
 	private boolean hopApplies() {
-		return HUNT_HOP && roofAsked && mob == McEntityTypes.ENDERMAN && choices.mayMove() && !choices.sneak();
+		return HUNT_HOP && roofAsked && forest == null && mob == McEntityTypes.ENDERMAN && choices.mayMove() && !choices.sneak();
 	}
 
 	/** fight.huntHopSound: an enderman sound nearer than this is the fight's own, not a lead. */
@@ -951,11 +1068,11 @@ public final class ServerFightUntilController implements ServerController {
 	}
 
 	/**
-	 * fight.hopShelterReturn: back under the shelter it left within HuntHop.REUSE_RANGE, else (buildHere) a new one
+	 * fight.hopShelterReturn: back under the shelter it left within ForestRoof.REUSE_RANGE, else (buildHere) a new one
 	 * here.
 	 */
 	private boolean shelterForFight(ServerPlayer player, boolean buildHere) {
-		if (shelterCenter != null && shelterOpening != null && HuntHop.reuse(shelterStands(player), Math.sqrt(player.blockPosition().distSqr(shelterCenter)))) {
+		if (shelterCenter != null && shelterOpening != null && ForestRoof.reuse(shelterStands(player), Math.sqrt(player.blockPosition().distSqr(shelterCenter)))) {
 			if (step != null) { step.cancel(player); step = null; }
 			roof = true;
 			resetRoof();
@@ -1294,6 +1411,7 @@ public final class ServerFightUntilController implements ServerController {
 		for (int up = 0; up < PERCH_HEIGHT; up++) if (!protection.mayModifyBlock(player, player.level(), feet.above(up))) return false;
 		perchTried = true;
 		perchCentred = false;
+		if (forest != null) forest.cancel(player);
 		if (melee != null) { melee.cancel(player); melee = null; }
 		if (walk != null) { walk.cancel(player); walk = null; }
 		if (look != null) { look.cancel(player); look = null; }
@@ -1610,7 +1728,7 @@ public final class ServerFightUntilController implements ServerController {
 			if (distance > STARE_RANGE || distance >= bestDistance || staredOut.contains(enderman.getUUID()) || excluded.containsKey(enderman.getUUID())) continue;
 			if (!mayEngage(player, enderman) || !ObservationVisibility.canSeeEntity(player, enderman) || !eyesClear(player, enderman)) continue;
 			// Not one standing in a warped forest: from its edge, staring 64 blocks in provokes the forest's endermen at once.
-			if (WarpedForest.contains(player, enderman.blockPosition())) continue;
+			if (WarpedForestHunt.BIOME.equals(WarpedForestHunt.probe.biome(player, enderman.blockPosition()))) continue;
 			best = enderman;
 			bestDistance = distance;
 		}
@@ -2519,6 +2637,7 @@ public final class ServerFightUntilController implements ServerController {
 		if (leads != null && leads.tried() > 0) text.append(String.format(Locale.ROOT,
 				"; hunt: walked toward %d enderm%s you saw in the area (%d walks reached the spot, %d found an enderman on the way, %d had no route)",
 				leads.tried(), leads.tried() == 1 ? "an" : "en", leads.reached(), huntFinds, leads.noRoute()));
+		if (forest != null) text.append("; ").append(forest.summary()).append("; shelters built: ").append(roofBuilds);
 		if (hopsTried > 0) text.append(String.format(Locale.ROOT, "; hops: %d tried, %d arrived (sighting %d, sound %d, walked %d, seen floor %d), %d cut short by an enderman",
 				hopsTried, hopsArrived, hopKinds[HuntHop.Kind.SIGHTING.ordinal()], hopKinds[HuntHop.Kind.SOUND.ordinal()], hopKinds[HuntHop.Kind.WALKED.ordinal()], hopKinds[HuntHop.Kind.SEEN.ordinal()], hopsCut));
 		if (hopsStill > 0) text.append(String.format(Locale.ROOT, "; %d hops moved under 2 blocks (not counted)", hopsStill));
@@ -2555,6 +2674,7 @@ public final class ServerFightUntilController implements ServerController {
 		hunt = null;
 		if (hopWalk != null) hopWalk.cancel(player);
 		hopWalk = null;
+		if (forest != null) forest.cancel(player);
 		ledge = null;
 		building = null;
 		step = null;

@@ -34,6 +34,7 @@ import dev.agaminggod.mineagen.server.runtime.input.ControlSequence;
 import dev.agaminggod.mineagen.server.runtime.input.SneakSettling;
 import dev.agaminggod.mineagen.server.runtime.controller.ThrowPreview;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerRangedUseController;
+import dev.agaminggod.mineagen.server.runtime.input.DigPause;
 import dev.agaminggod.mineagen.server.runtime.input.InputLease;
 import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
 import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
@@ -838,36 +839,24 @@ public final class ServerActionExecutor {
 						: dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.headingTarget(
 								player.position(), number(arguments, "yaw"), number(arguments, "distance"));
 				if (arguments.has("retrace") && bool(arguments, "retrace")) {
-     yield ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerRetraceController(
-       arguments.has("dimension") ? string(arguments,"dimension") : player.level().dimension().identifier().toString(),
-       target[0], number(arguments,"y"), target[1], arguments.has("tolerance") ? number(arguments,"tolerance") : 1,
-       arguments.has("timeoutMs") ? integer(arguments,"timeoutMs") : 300_000L,
-       !arguments.has("build") || bool(arguments,"build"), nullableString(arguments,"stopWhenSeen"),
-       arguments.has("minHealth") ? (float)number(arguments,"minHealth") : null,
-       (body, cell) -> protection.mayModifyBlock(body,body.level(),cell),
-       toY -> {
-        JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "keep", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
-        return digController(shaft);
-       },GameClock.nowMs()).resumeWith(arguments.toString()));
-    }
-    yield ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(
-      target[0], arguments.has("y") ? number(arguments, "y") : Double.NaN, target[1],
-						arguments.has("tolerance") ? number(arguments, "tolerance") : 3.0D,
-						arguments.has("timeoutMs") ? integer(arguments, "timeoutMs")
-								: dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.DEFAULT_TIMEOUT_MS,
-						!arguments.has("build") || bool(arguments, "build"),
-						nullableString(arguments, "stopWhenSeen"),
-						arguments.has("minHealth") ? (float) number(arguments, "minHealth") : null,
-						(body, cell) -> protection.mayModifyBlock(body, body.level(), cell),
-						GameClock.nowMs()).fightThrough(arguments.has("fightThrough") && bool(arguments, "fightThrough"))
-						// An explicit fightThrough:false keeps every stop.
-						.fightsBeatable(!arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled())
-						.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
-						.keepsKnockbackMargin()
-						.descend((y, x, z, digTimeoutMs) -> digController(dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
-								arguments, y, x, z, digTimeoutMs, player.blockPosition().getY()))));
+					JsonObject back = arguments.deepCopy();
+					back.remove("yaw");
+					back.remove("distance");
+					back.addProperty("x", target[0]);
+					back.addProperty("z", target[1]);
+					yield ActiveAction.controller(request, player, carriesOn(request, back, false, RETRACE_TIMEOUT_MS, order -> retraceController(request, player, order, arguments.toString())));
+				}
+				JsonObject trip = arguments.deepCopy();
+				trip.remove("yaw");
+				trip.remove("distance");
+				trip.addProperty("x", target[0]);
+				trip.addProperty("z", target[1]);
+				yield ActiveAction.controller(request, player, carriesOn(request, trip, false, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.DEFAULT_TIMEOUT_MS, order -> travelController(request, player, order)));
 			}
-			case DIG_TO -> ActiveAction.controller(request, player, digController(arguments));
+			case DIG_TO -> {
+				JsonObject dig = arguments.deepCopy();
+				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order).mayTakeLonger()));
+			}
 			case MINE_VEIN -> {
 				BlockPos at = blockPosition(arguments);
 				int maxBlocks = arguments.has("maxBlocks") ? integer(arguments, "maxBlocks")
@@ -1391,6 +1380,13 @@ public final class ServerActionExecutor {
 		return TargetSightline.entity(player, target, player.getAttackRangeWith(player.getMainHandItem()).effectiveMaxRange(player));
 	}
 
+	/** The crosshair ray meets {@code box} (or the eye is inside it); reach is left to the vanilla attack. */
+	static boolean crosshairOnBox(Vec3 eye, Vec3 look, net.minecraft.world.phys.AABB box) {
+		if (box.contains(eye)) return true;
+		double length = eye.distanceTo(box.getCenter()) + box.getSize();
+		return box.clip(eye, eye.add(look.normalize().scale(length))).isPresent();
+	}
+
 	private static Vec3 entityInteractionAimPoint(ServerPlayer player, Entity target, JsonObject arguments) {
 		return arguments.has("hitX") && !arguments.get("hitX").isJsonNull() ? target.position().add(
 				number(arguments, "hitX"), number(arguments, "hitY"), number(arguments, "hitZ")
@@ -1544,6 +1540,12 @@ public final class ServerActionExecutor {
 		throw new AgentDomainException("ITEM_NOT_FOUND", "Agent does not have " + itemId);
 	}
 
+	static String placementSupportMessage(BlockPos destination, Direction face) {
+		if (face == null) return "Destination " + cell(destination) + " needs a reachable visible neighbour face; none found";
+		return "Destination " + cell(destination) + " needs the " + face.getSerializedName() + " face of support at "
+				+ cell(destination.relative(face.getOpposite())) + "; no reachable visible face there. Move to see that face or choose another support/face";
+	}
+
 	/** Names the carried slot so the repair can copy it; slots past 35 are armor/offhand, which select_tool cannot take. */
 	static String notInHotbarMessage(String itemId, int slot) {
 		return slot <= 35
@@ -1631,6 +1633,12 @@ public final class ServerActionExecutor {
 				+ "; repair=clear this occupied cell or choose an empty destination; x,y,z is the empty cell the block goes into, not the block you click";
 		return emptyBeyond == null ? message
 				: message + ". Empty cell on its " + face.getSerializedName() + " face: " + cell(emptyBeyond);
+	}
+
+	static String missingPlacementSupport(BlockPos destination, Direction face) {
+		return "No reachable visible support face places into " + cell(destination)
+				+ " (requested face " + (face == null ? "any" : face.getSerializedName()) + ")"
+				+ "; support=" + (face == null ? "unspecified" : cell(placementSupport(destination, face)));
 	}
 
 	private static AgentDomainException placementFailure(String code, Cause cause, BlockPos destination, Direction face, String facts) {
@@ -1916,7 +1924,7 @@ public final class ServerActionExecutor {
 				JsonObject args = new JsonObject();
 				args.addProperty("pattern", "stairs_up"); args.addProperty("y", y); args.addProperty("heading", heading.getName());
 				args.addProperty("sealFluids", true); args.addProperty("timeoutMs", timeoutMs);
-				return digController(args).climbsInTheOpen(true);
+				return digController(parent, args).climbsInTheOpen(true).staysInEscape();
 			}
 			public Vec3 aim(ServerPlayer body, BlockPos at, Direction face, String itemId) { return shelterEnvironment(parent, itemId).aim(body, at, face); }
 			public String place(ServerPlayer body, BlockPos at, Direction face, String itemId) { return shelterEnvironment(parent, itemId).place(body, at, face); }
@@ -1962,10 +1970,6 @@ public final class ServerActionExecutor {
 				return new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(to.getX() + 0.5D, to.getY(), to.getZ() + 0.5D, 1.0D, timeoutMs,
 						true, null, null, (player, cell) -> protection.mayModifyBlock(player, player.level(), cell), GameClock.nowMs());
 			}
-			public dev.agaminggod.mineagen.server.runtime.controller.ServerController walk(ServerPlayer body, BlockPos to, long timeoutMs) {
-				return new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(to.getX() + 0.5D, to.getY(), to.getZ() + 0.5D, 1.0D, timeoutMs,
-						false, null, null, (player, cell) -> false, GameClock.nowMs());
-			}
 			public dev.agaminggod.mineagen.server.runtime.controller.ServerController seal(BlockPos center, Direction opening, String itemId, long timeoutMs, long now) {
 				return roofing.seal(center, opening, itemId, timeoutMs, now);
 			}
@@ -2005,7 +2009,7 @@ public final class ServerActionExecutor {
 			public dev.agaminggod.mineagen.server.runtime.controller.ServerController climb(ServerPlayer body, int y, long timeoutMs) {
 				JsonObject args = new JsonObject();
 				args.addProperty("pattern", "stairs_up"); args.addProperty("y", y); args.addProperty("timeoutMs", timeoutMs);
-				return digController(args);
+				return digController(parent, args);
 			}
 		};
 	}
@@ -2194,7 +2198,75 @@ public final class ServerActionExecutor {
 		};
 	}
 
-	private ServerDigController digController(JsonObject arguments) {
+	private static final long RETRACE_TIMEOUT_MS = 300_000L;
+	private static final long DIG_TIMEOUT_MS = 600_000L;
+
+	/** {@code asked}: the order as the model gave it, for the advice on how to go on. */
+	private dev.agaminggod.mineagen.server.runtime.controller.ServerRetraceController retraceController(ServerActionRequest request, ServerPlayer player, JsonObject arguments, String asked) {
+		return new dev.agaminggod.mineagen.server.runtime.controller.ServerRetraceController(
+       arguments.has("dimension") ? string(arguments,"dimension") : player.level().dimension().identifier().toString(),
+       number(arguments,"x"), number(arguments,"y"), number(arguments,"z"), arguments.has("tolerance") ? number(arguments,"tolerance") : 1,
+       arguments.has("timeoutMs") ? integer(arguments,"timeoutMs") : RETRACE_TIMEOUT_MS,
+       !arguments.has("build") || bool(arguments,"build"), nullableString(arguments,"stopWhenSeen"),
+       arguments.has("minHealth") ? (float)number(arguments,"minHealth") : null,
+       (body, cell) -> protection.mayModifyBlock(body,body.level(),cell),
+       toY -> {
+        JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "keep", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
+        return digController(request, shaft);
+       },GameClock.nowMs()).resumeWith(asked)
+       // Off (the default): retrace legs keep no fight settings and stop for any hostile.
+       .fights(dev.agaminggod.mineagen.server.Switches.get("travel.retraceFightThrough"),arguments.has("fightThrough") && bool(arguments,"fightThrough"),
+        !arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled(),
+        arguments.has("fightThrough") && !bool(arguments,"fightThrough"));
+	}
+
+	private dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController travelController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
+		return new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(
+				number(arguments, "x"), arguments.has("y") ? number(arguments, "y") : Double.NaN, number(arguments, "z"),
+				arguments.has("tolerance") ? number(arguments, "tolerance") : 3.0D,
+				arguments.has("timeoutMs") ? integer(arguments, "timeoutMs") : dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.DEFAULT_TIMEOUT_MS,
+				!arguments.has("build") || bool(arguments, "build"),
+				nullableString(arguments, "stopWhenSeen"),
+				arguments.has("minHealth") ? (float) number(arguments, "minHealth") : null,
+				(body, cell) -> protection.mayModifyBlock(body, body.level(), cell),
+				GameClock.nowMs()).fightThrough(arguments.has("fightThrough") && bool(arguments, "fightThrough"))
+				// An explicit fightThrough:false keeps every stop.
+				.fightsBeatable(!arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled())
+				.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
+				.keepsKnockbackMargin()
+				.mayTakeLonger()
+				.mayRow()
+				.descend((y, x, z, digTimeoutMs) -> digController(request, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
+						arguments, y, x, z, digTimeoutMs, player.blockPosition().getY())));
+	}
+
+	/** The walk or dig itself, or with body.carryOnTool, body.carryOnMob or body.loneMob the same one that deals with those stops and goes on. */
+	private ServerController carriesOn(ServerActionRequest request, JsonObject order, boolean dig, long defaultTimeoutMs, java.util.function.Function<JsonObject, ServerController> maker) {
+		boolean tools = dev.agaminggod.mineagen.server.Switches.get("body.carryOnTool");
+		// An explicit fightThrough:false keeps every mob stop, as on a plain walk.
+		boolean mayFight = !(order.has("fightThrough") && !bool(order, "fightThrough"));
+		boolean mobs = mayFight && dev.agaminggod.mineagen.server.Switches.get("body.carryOnMob");
+		boolean lone = mayFight && dev.agaminggod.mineagen.server.Switches.get("body.loneMob");
+		if (!tools && !mobs && !lone) return maker.apply(order);
+		long timeoutMs = order.has("timeoutMs") ? integer(order, "timeoutMs") : defaultTimeoutMs;
+		float minHealth = order.has("minHealth") ? (float) number(order, "minHealth") : dev.agaminggod.mineagen.server.perception.ThreatPerception.DIG_LOW_HEALTH;
+		return new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController(order, dig, timeoutMs, minHealth, GameClock.nowMs(), tools, mobs, lone, maker,
+				new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController.Hands() {
+					public dev.agaminggod.mineagen.server.runtime.controller.ServerRestController.Environment environment() {
+						return restEnvironment(request);
+					}
+					public ServerController fight(net.minecraft.world.entity.Mob mob, float fleeAtHealth, long limitMs) {
+						return new ServerFightController(mob, null, fleeAtHealth, false, dev.agaminggod.mineagen.server.runtime.controller.CombatPlanning.TargetPolicy.NAMED, false,
+								true, false, false, limitMs, GameClock.nowMs()).modelFight().answeringHits(protection::mayInteractWithEntity);
+					}
+					public ServerController back(BlockPos cell, long limitMs) {
+						return new ServerNavigationController(Vec3.atBottomCenterOf(cell), 0.35D, false, GameClock.nowMs(), limitMs, false);
+					}
+					public boolean mayDrop(ServerPlayer body) { return protection.mayDropItem(body); }
+				});
+	}
+
+	private ServerDigController digController(ServerActionRequest parent, JsonObject arguments) {
 		Integer y = arguments.has("y") ? (int) Math.floor(number(arguments, "y")) : null;
 		Integer x = arguments.has("x") ? (int) Math.floor(number(arguments, "x")) : null;
 		Integer z = arguments.has("z") ? (int) Math.floor(number(arguments, "z")) : null;
@@ -2225,7 +2297,7 @@ public final class ServerActionExecutor {
 			var dig = new ServerDigController(ServerDigController.Pattern.parse(nullableString(arguments, "pattern")), y, x, z,
 					heading == null ? null : Direction.byName(heading),
 					arguments.has("maxBlocks") ? integer(arguments, "maxBlocks") : 1024,
-					arguments.has("timeoutMs") ? integer(arguments, "timeoutMs") : 600_000L, GameClock.nowMs(), environment,
+					arguments.has("timeoutMs") ? integer(arguments, "timeoutMs") : DIG_TIMEOUT_MS, GameClock.nowMs(), environment,
 					arguments.has("throughCaves") && arguments.get("throughCaves").isJsonPrimitive() && arguments.get("throughCaves").getAsJsonPrimitive().isBoolean() && bool(arguments, "throughCaves"),
 					arguments.has("maxShaftY") ? (int) Math.floor(number(arguments, "maxShaftY")) : ServerDigController.DEFAULT_MAX_SHAFT_Y,
 					nullableString(arguments, "stopWhenSeen"))
@@ -2233,7 +2305,8 @@ public final class ServerActionExecutor {
 							ServerDigController.sealFluidsOption(arguments),
 							arguments.has("discard") ? java.util.stream.StreamSupport.stream(arguments.getAsJsonArray("discard").spliterator(), false).map(value -> value.getAsString()).toList() : java.util.List.of())
 					.acceptUnseenBelow(arguments.has("throughCaves") && arguments.get("throughCaves").getAsJsonPrimitive().isBoolean() && bool(arguments, "throughCaves"))
-					.inferDirection(nullableString(arguments, "pattern") == null);
+					.inferDirection(nullableString(arguments, "pattern") == null)
+					.leavesWater((escapeMs, now) -> new dev.agaminggod.mineagen.server.runtime.controller.ServerEscapeController(escapeMs, now, escapeEnvironment(parent)));
 			return arguments.has("discard") || !KillDropCollector.junkRoom() ? dig : dig.ownRoomRule(KillDropCollector.kept(arguments));
 		} catch (IllegalArgumentException invalid) {
 			throw new AgentDomainException("INVALID_DIG_GOAL", invalid.getMessage());
@@ -3935,8 +4008,9 @@ public final class ServerActionExecutor {
 					controllerMessage = ActionResultFacts.destinationMessage(controllerResult.reasonCode(), controllerMessage,
 							ActionResultFacts.blockedDestination(player, new Vec3(number(args, "x"), number(args, "y"), number(args, "z"))));
 				}
-				if ((controller instanceof ServerNavigationController
-						|| controller instanceof dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController)
+				ServerController moving = dev.agaminggod.mineagen.server.runtime.controller.CarryOnController.acting(controller);
+				if ((moving instanceof ServerNavigationController
+						|| moving instanceof dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController)
 						&& controllerResult.state() != ServerController.State.RUNNING)
 					controllerMessage += dev.agaminggod.mineagen.server.perception.EdgeExposure.describe(player)
 							+ dev.agaminggod.mineagen.server.perception.EdgeExposure.lavaNote(player);
@@ -4188,11 +4262,11 @@ public final class ServerActionExecutor {
 		}
 
 		/**
-		 * Carpet's 5-tick blockHitDelay after a break is vanilla's destroyDelay, which only throttles a held attack key; a
-		 * freshly pressed key starts at once, as every break action presses anew.
+		 * Carpet's 5-tick blockHitDelay after a break is vanilla's destroyDelay. Without body.digPauseKept every break
+		 * action drops it; with it only a block that breaks at the first touch does, as on a client.
 		 */
 		private void clearPostBreakDelay() {
-			((EntityPlayerActionPackAccessor) (Object) OfflineAgentPlayers.actions(player)).mineagen$setBlockHitDelay(0);
+			DigPause.press(player, block);
 		}
 
 		/** A changed plant counts only with this action's removal receipt; the next target is revalidated afterward. */
@@ -4382,7 +4456,7 @@ public final class ServerActionExecutor {
 
 		/** Stops this model action when the body enters lava or fire, naming the exits ({@link HazardEntry}). */
 		private ServerActionResult hazardStop(long now) {
-			if (!stopsOnHazard(mode, controller)) return null;
+			if (!stopsOnHazard(mode, dev.agaminggod.mineagen.server.runtime.controller.CarryOnController.acting(controller))) return null;
 			String code = hazardEntry.observe(player);
 			if (code == null) return null;
 			boolean lava = HazardEntry.IN_LAVA.equals(code);

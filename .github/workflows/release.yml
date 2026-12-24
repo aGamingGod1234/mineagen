@@ -174,8 +174,7 @@ jobs:
           {
             echo "## Which file to download"
             echo
-            echo "- Windows, easiest: \`mineagen-$VERSION-windows.mrpack\` for Minecraft $DEFAULT_MC. Import it in Prism Launcher or the Modrinth app; the launcher downloads Java and Fabric itself."
-            echo "- Windows with the official launcher: \`mineagen-modpack-$VERSION.zip\` for Minecraft $DEFAULT_MC, with an installer. A later job attaches both Windows files a few minutes after the release; if that build failed, they are missing and the JARs below still work."
+            echo "- Windows: \`mineagen-modpack-$VERSION.zip\` for Minecraft $DEFAULT_MC, with an installer. A later job attaches it a few minutes after the release; if that build failed, it is missing and the JARs below still work."
             echo "- Other systems or a manual install: the mod JAR for your Minecraft version. \`mineagen-$VERSION+mc$DEFAULT_MC.jar\` is for $DEFAULT_MC, \`+mc26.2\` for 26.2 and \`+mc26.1\` for 26.1 to 26.1.2."
             echo "- Optional voice add-on: \`mineagen-voice-$VERSION+mc<version>.jar\` for the same Minecraft version. It needs Simple Voice Chat."
             echo "- \`SHA256SUMS.txt\` lists the SHA-256 checksum of each JAR."
@@ -226,7 +225,7 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           .\scripts\test-minecraft-server-loopback-policy.ps1
           .\scripts\test-runtime-target-isolation.ps1
-          .\gradlew.bat assemble packageWindowsDistribution packageLauncherPack --no-daemon --console=plain -x sourcesJar
+          .\gradlew.bat assemble packageWindowsDistribution --no-daemon --console=plain -x sourcesJar
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           $builtMod = ".\build\libs\mineagen-$env:MOD_VERSION.jar"
           $archive = ".\build\distributions\$env:DISTRIBUTION_NAME.zip"
@@ -246,8 +245,7 @@ jobs:
               throw 'The standalone archive does not contain the built Mineagen mod.'
             }
             .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
-            .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod `
-              -LauncherPackPath ".\build\distributions\mineagen-$env:MOD_VERSION-windows.mrpack"
+            .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
           } finally {
             $updater.WaitForExit()
             $status = $updater.ExitCode
@@ -268,9 +266,7 @@ jobs:
       - uses: actions/upload-artifact@v6
         with:
           name: windows-package
-          path: |
-            build/distributions/${{ env.DISTRIBUTION_NAME }}.zip
-            build/distributions/mineagen-${{ env.MOD_VERSION }}-windows.mrpack
+          path: build/distributions/${{ env.DISTRIBUTION_NAME }}.zip
           if-no-files-found: error
           retention-days: 3
 
@@ -287,16 +283,15 @@ jobs:
         with:
           name: windows-package
           path: release
-      - name: Write the package checksums
+      - name: Write the ZIP checksum
         working-directory: release
         env:
           VERSION: ${{ needs.check-tag.outputs.version }}
         run: |
           zip=mineagen-modpack-$VERSION.zip
-          pack=mineagen-$VERSION-windows.mrpack
-          for file in "$zip" "$pack"; do sha256sum -- "$file" > "$file.sha256"; done
-          cat ./*.sha256
-      - name: Upload the package checksums for dry run
+          sha256sum -- "$zip" > "$zip.sha256"
+          cat "$zip.sha256"
+      - name: Upload ZIP checksum for dry run
         if: github.event_name == 'workflow_dispatch'
         uses: actions/upload-artifact@v6
         with:
@@ -305,7 +300,7 @@ jobs:
           if-no-files-found: error
           retention-days: 3
       # A dry run stops here.
-      - name: Attach the packages and their checksums
+      - name: Attach the ZIP and its checksum
         if: github.event_name == 'push'
         working-directory: release
         env:
@@ -315,5 +310,4 @@ jobs:
           VERSION: ${{ needs.check-tag.outputs.version }}
         run: |
           zip=mineagen-modpack-$VERSION.zip
-          pack=mineagen-$VERSION-windows.mrpack
-          gh release upload "$TAG" --clobber "$zip" "$zip.sha256" "$pack" "$pack.sha256"
+          gh release upload "$TAG" --clobber "$zip" "$zip.sha256"

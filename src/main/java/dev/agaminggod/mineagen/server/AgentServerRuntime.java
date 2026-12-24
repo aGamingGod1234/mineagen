@@ -3,7 +3,6 @@ package dev.agaminggod.mineagen.server;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentLifecycleState;
 import dev.agaminggod.mineagen.control.AgentControlModelOption;
-import dev.agaminggod.mineagen.control.AgentControlSnapshot;
 import dev.agaminggod.mineagen.server.bridge.MultiplexedServerBridge;
 import dev.agaminggod.mineagen.server.bridge.BridgeProtocolException;
 import dev.agaminggod.mineagen.server.bridge.CoordinatorStatusSnapshot;
@@ -12,8 +11,6 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.server.conversation.DeliveryReceipt;
 import dev.agaminggod.mineagen.server.conversation.ServerAgentConversationRouter;
 import dev.agaminggod.mineagen.server.voice.VoiceSubsystemRuntime;
-import dev.agaminggod.mineagen.server.voice.SpeechReceiver;
-import dev.agaminggod.mineagen.server.voice.VoiceConsentChoices;
 import dev.agaminggod.mineagen.server.voice.VoiceConsentRegistry;
 import dev.agaminggod.mineagen.server.goal.GoalVerificationRuntime;
 import dev.agaminggod.mineagen.server.goal.GoalSubmission;
@@ -57,7 +54,6 @@ public final class AgentServerRuntime {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AgentServerRuntime.class);
 	private static final Map<MinecraftServer, BridgeSlot> BRIDGE_SLOTS = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	private static final Map<MinecraftServer, CoordinatorProcessSupervisor> COORDINATORS = WorldMemory.perWorld(new ConcurrentHashMap<>());
-	private static final Map<MinecraftServer, SpeechReceiver> APPLIED_RECEIVERS = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	private static final Map<MinecraftServer, VoiceInitializationGate> VOICE_GATES = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	private static final Map<MinecraftServer, Map<String, Long>> PLANNING_UPDATES = WorldMemory.perWorld(new ConcurrentHashMap<>());
 	private static final Map<MinecraftServer, GoalVerificationRuntime> GOAL_VERIFIERS = WorldMemory.perWorld(new ConcurrentHashMap<>());
@@ -137,15 +133,12 @@ public final class AgentServerRuntime {
 		dev.agaminggod.mineagen.server.watch.Watcher.register();
 		// Arrows that already hit a body or its shield, so a shield never turns to a bounce (see StruckShots).
 		dev.agaminggod.mineagen.server.runtime.reflex.StruckShots.register();
-		ServerLifecycleEvents.BEFORE_SAVE.register((server, flush, force) -> {
-			MultiplexedServerBridge bridge = bridge(server);
-			if (bridge != null) bridge.worldSaving();
-		});
 		ServerLifecycleEvents.SERVER_STOPPING.register(AgentServerRuntime::stop);
 		ServerLifecycleEvents.END_DATA_PACK_RELOAD.register((server, resourceManager, success) ->
 				ServerObservationCollector.clearTagCache());
 		// Whatever hurts a player counts as an active threat until 30 s pass without another hit.
 		dev.agaminggod.mineagen.server.perception.AggressionLedger.register();
+		dev.agaminggod.mineagen.server.runtime.controller.WeakHits.register();
 		dev.agaminggod.mineagen.server.perception.SeenTerrain.register();
 		dev.agaminggod.mineagen.server.perception.RouteMemory.register();
 		dev.agaminggod.mineagen.server.perception.LastBreath.register();
@@ -154,9 +147,7 @@ public final class AgentServerRuntime {
 			PovSessionRuntime.onPlayerJoin(handler.getPlayer());
 			dev.agaminggod.mineagen.server.audit.InterventionAuditHook.playerJoined(server, handler.getPlayer());
 			WorldPlayerNames.get(server).remember(handler.getPlayer().getGameProfile().name(), handler.getPlayer().getUUID());
-			if (!(handler.getPlayer() instanceof carpet.patches.EntityPlayerMPFake)) {
-				applyMicrophoneChoice(server, handler.getPlayer());
-			}
+			VoiceConsentRegistry.playerConnected(server, handler.getPlayer().getUUID());
 			MultiplexedServerBridge bridge = bridge(server);
 			if (bridge != null) bridge.replayAgentNotices(handler.getPlayer());
 		});
@@ -430,6 +421,7 @@ public final class AgentServerRuntime {
 		// Admission renews/releases leases first. Use-only input must then run before player physics;
 		// combined use/attack still arbitrates in Carpet's player-tick hook, once per server tick.
 		AgentInputRuntime.tick(server);
+		dev.agaminggod.mineagen.server.runtime.input.SpareMates.part(AgentManager.get(server));
 	}
 
 	private static void endTick(MinecraftServer server) {
@@ -467,41 +459,9 @@ public final class AgentServerRuntime {
 		AgentChatReporter.tick(manager);
 		manager.maintainChunkTickets();
 		VoiceSubsystemRuntime.tick(server);
-		followSpeechReceiver(server);
-		if (server.getTickCount() % 20 == 0) tellMicrophoneIsOff(server);
 		maintainPlanningProgress(manager);
 		if (activeBridge != null) activeBridge.endTick();
 		verifyGoals(server, manager);
-	}
-
-	/** Who gets players' voices on this server, as far as its coordinator's settings say. */
-	static SpeechReceiver speechReceiver(MinecraftServer server) {
-		CoordinatorProcessSupervisor supervisor = COORDINATORS.get(server);
-		return supervisor == null ? SpeechReceiver.UNKNOWN : supervisor.speechReceiver();
-	}
-
-	private static void applyMicrophoneChoice(MinecraftServer server, ServerPlayer player) {
-		VoiceConsentRegistry.apply(server, player.getUUID(), VoiceConsentChoices.get(server).of(player.getUUID(), speechReceiver(server)));
-	}
-
-	/** A yes counts for the receiver it was given for, so a new receiver turns microphones off. Every tick, to be ahead of the new one starting. */
-	private static void followSpeechReceiver(MinecraftServer server) {
-		SpeechReceiver receiver = speechReceiver(server);
-		if (APPLIED_RECEIVERS.put(server, receiver) == receiver) return;
-		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
-			if (!(player instanceof carpet.patches.EntityPlayerMPFake)) applyMicrophoneChoice(server, player);
-		}
-	}
-
-	/** Waits for voice chat to connect, which is after the join. A player without voice chat is told nothing. */
-	private static void tellMicrophoneIsOff(MinecraftServer server) {
-		for (UUID playerId : VoiceConsentRegistry.takeUntold(server, id -> VoiceSubsystemRuntime.canReceive(server, id))) {
-			ServerPlayer player = server.getPlayerList().getPlayer(playerId);
-			if (player == null) continue;
-			// Told that it is off, so it stays off: an older yes must not come back with its receiver.
-			VoiceConsentChoices.get(server).forget(playerId);
-			player.sendSystemMessage(net.minecraft.network.chat.Component.literal(AgentCommands.MICROPHONE_OFF_NOTICE));
-		}
 	}
 
 	private static void maintainPlanningProgress(AgentManager manager) {
@@ -538,20 +498,10 @@ public final class AgentServerRuntime {
 			return startupFailureStatus(supervisor.failureCode());
 		}
 		MultiplexedServerBridge bridge = bridge(server);
-		if (bridge != null && bridge.authenticated()) return "Automation ready";
-		return waitingStatus(supervisor == null ? null : supervisor.snapshot().state(),
-				supervisor != null && supervisor.bridgeSecret() != null, bridge != null);
-	}
-
-	/** The status with no recorded failure and no authenticated coordinator: still starting, or something that needs the player. */
-	static String waitingStatus(CoordinatorRecoveryState state, boolean runtimePrepared, boolean bridgeListening) {
-		boolean ownsCoordinator = state != null && state != CoordinatorRecoveryState.STOPPED;
-		// The bridge opens only once the runtime is prepared. A prepared runtime without a bridge means its port could not open.
-		if (ownsCoordinator && (bridgeListening || !runtimePrepared)) return AgentControlSnapshot.STATUS_CONNECTING;
-		if (bridgeListening) {
-			return "Automation is offline. Minecraft is set not to start the coordinator, and none is connected.";
+		if (bridge == null) {
+			return "Automation is offline. Restart Minecraft after checking the bridge setup.";
 		}
-		return "Automation is offline. Restart Minecraft after checking the bridge setup.";
+		return bridge.authenticated() ? "Automation ready" : "Waiting for the agent coordinator...";
 	}
 
 	private static String startupFailureStatus(String code) {
@@ -574,15 +524,6 @@ public final class AgentServerRuntime {
 	public static List<AgentControlModelOption> modelCatalog(MinecraftServer server) {
 		MultiplexedServerBridge bridge = bridge(server);
 		return bridge == null ? List.of() : bridge.catalogModels();
-	}
-
-	/**
-	 * The coordinator's own rows, not the shared catalog's: a single-player host's client puts what its player may see there.
-	 */
-	static List<dev.agaminggod.mineagen.control.AgentControlProvider> providerRows(MinecraftServer server) {
-		MultiplexedServerBridge bridge = bridge(server);
-		return bridge == null ? List.of() : bridge.catalogProviders().stream()
-				.filter(row -> dev.agaminggod.mineagen.agent.AgentValidators.providerEnabled(row.id())).toList();
 	}
 
 	public static void reloadProviderCredentials(MinecraftServer server) {
@@ -752,7 +693,6 @@ public final class AgentServerRuntime {
 		PLANNING_UPDATES.remove(server);
 		GOAL_VERIFIERS.remove(server);
 		VOICE_GATES.remove(server);
-		APPLIED_RECEIVERS.remove(server);
 		ACTIVE_SERVERS.remove(server);
 		CoordinatorProcessSupervisor supervisor = COORDINATORS.remove(server);
 		BridgeSlot bridgeSlot = BRIDGE_SLOTS.remove(server);

@@ -382,19 +382,6 @@ test('Codex catalog pagination is bounded, progressive, and cancellable', async 
 	assert.equal(requests, 1, 'cancellation prevents page N+1');
 });
 
-// Stands in for a slow powershell.exe with a real Node child that prints `location` once this process has run 10 timer
-// ticks after starting it: a lookup that blocks the event loop never gets its answer.
-function packageQueryAnsweredByTicks(location, calls = []) {
-	return (command, args, options, callback) => {
-		calls.push({ command, args, options });
-		const child = nodeExecFile(process.execPath, ['-e', `process.stdin.once('data', () => { process.stdout.write(${JSON.stringify(location)}); process.exit(); })`], options, callback);
-		let ticks = 0;
-		const timer = setInterval(() => { if (++ticks === 10) { clearInterval(timer); child.stdin.end('answer'); } }, 10);
-		child.once('exit', () => clearInterval(timer));
-		return child;
-	};
-}
-
 // Stands in for powershell.exe with a real Node child that prints `location` after `delayMs`.
 function slowPackageQuery(location, delayMs, calls = []) {
 	return (command, args, options, callback) => {
@@ -404,19 +391,33 @@ function slowPackageQuery(location, delayMs, calls = []) {
 	};
 }
 
-test('async Codex launch resolution queries the Windows package without blocking the event loop', async () => {
+async function eventLoopTicksDuring(work) {
+	let ticks = 0;
+	const timer = setInterval(() => { ticks += 1; }, 10);
+	const started = performance.now();
+	try {
+		const result = await work();
+		return { result, ticks, elapsedMs: performance.now() - started };
+	} finally {
+		clearInterval(timer);
+	}
+}
+
+test('async Codex launch resolution queries the Windows package without blocking the event loop', async (t) => {
 	const root = mkdtempSync(path.join(tmpdir(), 'arena-codex-async-appx-'));
 	try {
 		const packageRoot = path.join(root, 'OpenAI.Codex_26.818.8289.0_x64__2p2nqsd0c76g0');
 		const localAppData = path.join(root, 'Local');
 		writeDesktopRuntime(path.join(packageRoot, 'app', 'resources'), 'async-appx-codex-fixture');
 		const calls = [];
-		const launch = await resolveCodexLaunchAsync(config, {
+		const { result: launch, ticks, elapsedMs } = await eventLoopTicksDuring(() => resolveCodexLaunchAsync(config, {
 			platform: 'win32',
 			env: { LOCALAPPDATA: localAppData, ProgramFiles: path.join(root, 'Program Files') },
-			execFile: packageQueryAnsweredByTicks(packageRoot, calls),
+			execFile: slowPackageQuery(packageRoot, 400, calls),
 			spawnSync: () => { throw new Error('the async resolver must never fall back to spawnSync'); },
-		});
+		}));
+		t.diagnostic(`package query took ${Math.round(elapsedMs)} ms; ${ticks} of ${Math.floor(elapsedMs / 10)} 10 ms ticks ran`);
+		assert.ok(ticks >= 10, `expected the event loop to keep ticking, got ${ticks} ticks in ${Math.round(elapsedMs)} ms`);
 		assert.equal(calls.length, 1);
 		assert.equal(calls[0].options.timeout, 5_000);
 		assert.equal(launch.command, path.join(localAppData, 'Mineagen', 'codex-runtime', '26.818.8289.0', 'codex.exe'));
@@ -519,7 +520,7 @@ test('on Windows without a cached runtime, start() still spawns before it return
 	}
 });
 
-test('prepareLaunch resolves the Windows desktop launch off the event loop for the next start', async () => {
+test('prepareLaunch resolves the Windows desktop launch off the event loop for the next start', async (t) => {
 	const root = mkdtempSync(path.join(tmpdir(), 'arena-codex-prepare-'));
 	try {
 		const packageRoot = path.join(root, 'OpenAI.Codex_26.818.8289.0_x64__2p2nqsd0c76g0');
@@ -528,13 +529,15 @@ test('prepareLaunch resolves the Windows desktop launch off the event loop for t
 		const child = new FakeStdioChild();
 		const transport = new CodexStdioTransport(config, {
 			launch: uncachedWindowsLaunch(root, {
-				execFile: packageQueryAnsweredByTicks(packageRoot),
+				execFile: slowPackageQuery(packageRoot, 400),
 				spawnSync: () => { throw new Error('a prepared start must not run the synchronous lookup'); },
 			}),
 			spawn: (command) => { commands.push(command); return child; },
 			stopTimeoutMs: 1,
 		});
-		await transport.prepareLaunch();
+		const { ticks, elapsedMs } = await eventLoopTicksDuring(() => transport.prepareLaunch());
+		t.diagnostic(`prepareLaunch took ${Math.round(elapsedMs)} ms; ${ticks} of ${Math.floor(elapsedMs / 10)} 10 ms ticks ran`);
+		assert.ok(ticks >= 10, `expected the event loop to keep ticking, got ${ticks} ticks in ${Math.round(elapsedMs)} ms`);
 		assert.deepEqual(commands, [], 'preparing spawns nothing');
 		const started = transport.start();
 		child.emit('spawn');

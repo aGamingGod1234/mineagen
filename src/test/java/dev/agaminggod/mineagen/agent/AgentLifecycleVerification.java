@@ -73,7 +73,6 @@ public final class AgentLifecycleVerification {
             expect("TERMINAL_GOAL", () -> registry.steer(ID, "Wait", TIME + 11)); assertions++;
             require(registry.require(ID).equals(before), "Terminal rejection is unchanged"); assertions++;
         }
-        longDeathMessage(live); assertions++;
         AgentRegistry empty = reload(AgentLifecycleReducer.die(initial, DEATH, TIME + 4).after());
         expect("NO_CURRENT_GOAL", () -> empty.stop(ID, TIME + 11)); assertions++;
         expect("NO_CURRENT_GOAL", () -> empty.steer(ID, "Wait", TIME + 11)); assertions++;
@@ -85,22 +84,6 @@ public final class AgentLifecycleVerification {
         AgentRegistry.Snapshot snapshot = new AgentRegistry.Snapshot(AgentConstants.SCHEMA_VERSION,
                 AgentConstants.DEFAULT_AGENT_LIMIT, AgentConstants.DEFAULT_QUEUE_LIMIT, List.of(record));
         return AgentRegistry.restore(codec.decode(codec.encode(snapshot)), () -> {}, transition -> {}, TIME + 10);
-    }
-
-    /** The record keeps a bounded death message, also when it is loaded from a save. */
-    private static void longDeathMessage(AgentRecord live) {
-        String said = "Bot died ";
-        for (String rest : new String[] {"n".repeat(5_000), "\uD83D\uDC80".repeat(2_500), "n" + "\uD83D\uDC80".repeat(2_500)}) {
-            AgentDeathSnapshot death = new AgentDeathSnapshot(said + rest, "minecraft:overworld", 0, 64, 0,
-                    Optional.empty(), Optional.empty(), Optional.empty(), Optional.empty(), TIME + 3);
-            String kept = death.cause();
-            require(kept.length() <= AgentDeathSnapshot.MAX_CAUSE_LENGTH && kept.startsWith(said) && kept.endsWith("..."),
-                    "A long death message must be shortened, not refused");
-            require(!Character.isHighSurrogate(kept.charAt(kept.length() - 4)), "Shortening must not split a character");
-            AgentRecord loaded = reload(AgentLifecycleReducer.die(live, death, TIME + 4).after()).require(ID);
-            require(loaded.deathSnapshot().orElseThrow().equals(death), "A shortened death message must survive a save");
-        }
-        require(DEATH.cause().equals("fall"), "An ordinary death message must stay as it is");
     }
 
     private static void expect(String code, Runnable action) {

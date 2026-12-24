@@ -3,7 +3,6 @@ package dev.agaminggod.mineagen.client.gui.widget;
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleMotion;
 import dev.agaminggod.mineagen.client.gui.ConsoleTheme;
-import dev.agaminggod.mineagen.client.gui.PixelMark;
 import dev.agaminggod.mineagen.client.gui.ConsoleFocusTarget;
 import dev.agaminggod.mineagen.client.gui.ConsoleText;
 import java.util.List;
@@ -93,21 +92,20 @@ public final class ConsoleCycleButton<T> extends AbstractWidget implements Conso
 	protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
 		float lift = ConsoleMotion.smooth(hover.toward(active && (isHovered() || isFocused()) ? 1F : 0F, 120));
 		Presentation style = presentation(active, isFocused(), isHovered());
-		ConsoleDraw.button(graphics, getX(), getY(), getWidth(), getHeight(),
-				active ? ConsoleDraw.mix(ConsoleTheme.BUTTON, ConsoleTheme.BUTTON_HOVER, lift) : ConsoleTheme.BUTTON_INACTIVE,
-				ConsoleTheme.EDGE_LIGHT, ConsoleTheme.BUTTON_UNDER);
-		if (isFocused() && active) ConsoleDraw.ring(graphics, getX(), getY(), getWidth(), getHeight(), style.border());
+		ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleDraw.RADIUS_CONTROL,
+				ConsoleDraw.mix(ConsoleTheme.SURFACE, ConsoleTheme.SURFACE_HOVER, lift));
+		if (isFocused() && active) ConsoleDraw.ring(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleDraw.RADIUS_CONTROL, style.border());
 		int textY = getY() + (getHeight() - 8) / 2;
 		int iconY = getY() + (getHeight() - 12) / 2;
 		// Ranked selectors stop at either end, so the dead chevron fades.
 		int leftArrow = !wrap && index == 0 ? 0x40FFFFFF & style.arrow() : style.arrow();
 		int rightArrow = !wrap && index == values.size() - 1 ? 0x40FFFFFF & style.arrow() : style.arrow();
-		PixelMark.LEFT.drawIn(graphics, getX() + 3, iconY, 12, leftArrow);
-		ConsoleText.text(graphics, font, label.getString(), getX() + 17, textY, LABEL);
+		ConsoleDraw.icon(graphics, ConsoleDraw.Icon.CHEVRON_LEFT, getX() + 3, iconY, leftArrow);
+		ConsoleDraw.label(graphics, font, label.getString(), getX() + 17, textY + 1, LABEL);
 		Component value = fittedValue();
-		int valueWidth = ConsoleText.width(font, value.getString());
-		graphics.text(font, ConsoleText.component(value.getString()), getRight() - 17 - valueWidth, textY, style.text(), true);
-		PixelMark.RIGHT.drawIn(graphics, getRight() - 15, iconY, 12, rightArrow);
+		int valueWidth = ConsoleText.strongWidth(font, value.getString());
+		graphics.text(font, ConsoleText.strong(value.getString()), getRight() - 17 - valueWidth, textY, style.text(), false);
+		ConsoleDraw.icon(graphics, ConsoleDraw.Icon.CHEVRON_RIGHT, getRight() - 15, iconY, rightArrow);
 	}
 
 	public static Presentation presentation(boolean active, boolean focused, boolean hovered) {
@@ -125,15 +123,15 @@ public final class ConsoleCycleButton<T> extends AbstractWidget implements Conso
 
 	private Component fittedValue() {
 		String full = formatter.apply(values.get(index)).getString();
-		int available = Math.max(12, getWidth() - ConsoleText.width(font, label.getString()) - 44);
-		if (ConsoleText.width(font, full) <= available) return Component.literal(full);
+		int available = Math.max(12, getWidth() - ConsoleDraw.labelWidth(font, label.getString()) - 44);
+		if (ConsoleText.strongWidth(font, full) <= available) return Component.literal(full);
 		String suffix = "...";
-		return Component.literal(fit(full, Math.max(1, available - ConsoleText.width(font, suffix))) + suffix);
+		return Component.literal(fit(full, Math.max(1, available - ConsoleText.strongWidth(font, suffix))) + suffix);
 	}
 
 	private String fit(String value, int available) {
 		int end = value.length();
-		while (end > 0 && ConsoleText.width(font, value.substring(0, end)) > available) end--;
+		while (end > 0 && ConsoleText.strongWidth(font, value.substring(0, end)) > available) end--;
 		return value.substring(0, end);
 	}
 

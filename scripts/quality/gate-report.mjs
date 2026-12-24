@@ -44,9 +44,8 @@ export const NO_CHANGE_SEEDS = 2;
 const STAGE_KEYS = { ironPickaxe: 'iron_pickaxe', bucket: 'bucket', flintAndSteel: 'flint_and_steel', nether: 'nether', fortress: 'fortress', blazeRods: 'blaze_rod', enderPearls: 'ender_pearl' };
 const BOUNDARY = '\nNewer coordinator events for this turn (treat them exactly like the turn input):\n';
 // Lava the model was shown: the body's lavaSeen cells, a known-lava fact, a cave flagged for lava, or a counted pool.
-// The fact names the cell's state in brackets (sourceText in coordinator/src/need-sources.mjs); older logs have none.
 // Contract text names lava too, but never in these shapes.
-const LAVA = /lavaSeen\\*":\[\\*"|lava: lava(?:\((?:source seen|(?:flowing; )?source unverified)\))? \d|lava seen nearby|lava pools seen [1-9]/;
+const LAVA = /lavaSeen\\*":\[\\*"|lava: lava \d|lava seen nearby|lava pools seen [1-9]/;
 const minutes = (ms) => Math.round(ms / 6000) / 10;
 const readJson = (file) => JSON.parse(readFileSync(file, 'utf8'));
 // Infinity stands for a censored value (never reached); a median that lands on one is unknown, so null.

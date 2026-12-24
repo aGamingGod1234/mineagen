@@ -28,6 +28,7 @@ import dev.agaminggod.mineagen.server.goal.GoalSubmissionFlow;
 import dev.agaminggod.mineagen.server.goal.DraftIntent;
 import dev.agaminggod.mineagen.agent.AgentEntity;
 import dev.agaminggod.mineagen.server.conversation.ConversationEvent;
+import dev.agaminggod.mineagen.server.conversation.HeardName;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoption;
 import dev.agaminggod.mineagen.server.conversation.PendingConversationWake;
 import dev.agaminggod.mineagen.server.pov.AgentControlReservations;
@@ -423,6 +424,9 @@ public final class AgentManager {
 				draft.originalRequest(), predicate, draft.createdAtTick());
 		validateGoalForActivation(spec);
 		long now = System.currentTimeMillis();
+		// The job it was to wait behind never began, so nothing would ever start it.
+		if (operation == GoalDraftResolution.Operation.QUEUE && record.state() == dev.agaminggod.mineagen.agent.AgentLifecycleState.IDLE
+				&& Switches.get("chat.sideJobs") && !startComing(record)) operation = GoalDraftResolution.Operation.START;
 		AgentTransition transition = switch (operation) {
 			case START -> savedData.registry().start(draft.agentId(), spec, advisoryRoute, now);
 			case REPLACE -> savedData.registry().replace(draft.agentId(), spec, advisoryRoute, now);
@@ -430,6 +434,7 @@ public final class AgentManager {
 			case CANCEL -> throw new AssertionError("cancel handled above");
 		};
 		savedData.removeGoalDraft(draftId);
+		if (operation != GoalDraftResolution.Operation.QUEUE) carryTalk(record, transition);
 		return Optional.of(new GoalDraftResult(operation, draft.agentId(), Optional.of(transition)));
 	}
 
@@ -615,6 +620,7 @@ public final class AgentManager {
 				spec -> switch (operation) {
 					case START -> savedData.registry().start(record.agentId(), spec, System.currentTimeMillis());
 					case QUEUE -> savedData.registry().queue(record.agentId(), spec, System.currentTimeMillis());
+					case REPLACE -> savedData.registry().replace(record.agentId(), spec, System.currentTimeMillis());
 				},
 				() -> translatedSubmissionDraft(record, prompt, sourceLevel, requestingPlayerId, operation),
 				this::stageGoalDraft,
@@ -638,7 +644,7 @@ public final class AgentManager {
 		AgentRecord record = savedData.registry().require(Objects.requireNonNull(agentId, "agentId must not be null"));
 		if (record.goalRevision() != request.goalRevision()) {
 			// A newer goal (e.g. speech routing started the same message) is already running.
-			if (record.state().isActive()) {
+			if (record.state().isActive() && request.change() == ModelTaskAdoption.Change.NONE) {
 				return ModelTaskAdoption.Outcome.accepted("TASK_ALREADY_ACTIVE", "A task is already running; continue with it.", record.goalRevision());
 			}
 			throw new AgentDomainException("STALE_REVISION", "My task changed before this request arrived; check again.");
@@ -649,27 +655,69 @@ public final class AgentManager {
 		if (requester == null) {
 			throw new AgentDomainException("REQUESTER_OFFLINE", "The player who asked is no longer online.");
 		}
-		ModelTaskAdoption.requireRequestedOperation(request.request(), request.resume());
+		// chat.hearsName: a line in ordinary chat may open with the bot's name; the task is what follows it.
+		String task = HeardName.on() ? HeardName.withoutName(request.request(), heardNames(record)) : request.request();
+		ModelTaskAdoption.requireRequestedOperation(task, request.resume());
 		ModelTaskAdoption.Operation operation = ModelTaskAdoption.operation(
-				record.state(), request.resume(), GoalControl.mayControl(requester.createCommandSourceStack()),
+				record.state(), request.resume(), request.change(), GoalControl.mayControl(requester.createCommandSourceStack()),
 				AgentControlReservations.isReserved(server, agentId));
 		AgentControlReservations.requireUnreserved(server, agentId);
+		// "After that" while the first job is still being made checkable: it waits behind that one.
+		if (request.change() == ModelTaskAdoption.Change.AFTER && operation == ModelTaskAdoption.Operation.START && startComing(record)) {
+			operation = ModelTaskAdoption.Operation.QUEUE;
+		}
 		if (operation == ModelTaskAdoption.Operation.RESUME) {
 			AgentTransition resumed = savedData.registry().resume(agentId, System.currentTimeMillis());
 			spokenRequests().consume(agentId, request.conversationSequence());
+			carryTalk(record, resumed);
 			return ModelTaskAdoption.Outcome.accepted("TASK_RESUMED", "Resumed the paused task.", resumed.after().goalRevision());
 		}
-		GoalSubmission submission = submitGoal(agentId.toString(), request.request(), requester.level(),
-				Optional.of(request.requesterId()), GoalSubmission.Operation.START, requestSink);
+		if (operation == ModelTaskAdoption.Operation.STOP) {
+			AgentTransition stopped = stop(agentId.toString());
+			spokenRequests().consume(agentId, request.conversationSequence());
+			carryTalk(record, stopped);
+			return ModelTaskAdoption.Outcome.accepted("TASK_STOPPED", "Stopped the task; it can be resumed.", stopped.after().goalRevision());
+		}
+		if (operation == ModelTaskAdoption.Operation.CORRECT) {
+			AgentTransition corrected = savedData.registry().correct(agentId, task, System.currentTimeMillis());
+			spokenRequests().consume(agentId, request.conversationSequence());
+			carryTalk(record, corrected);
+			return ModelTaskAdoption.Outcome.accepted("TASK_CORRECTED", "Added to the task; it goes on.", corrected.after().goalRevision());
+		}
+		GoalSubmission submission = submitGoal(agentId.toString(), task, requester.level(),
+				Optional.of(request.requesterId()), switch (operation) {
+					case REPLACE -> GoalSubmission.Operation.REPLACE;
+					case QUEUE -> GoalSubmission.Operation.QUEUE;
+					default -> GoalSubmission.Operation.START;
+				}, requestSink);
 		spokenRequests().consume(agentId, request.conversationSequence());
+		if (operation == ModelTaskAdoption.Operation.QUEUE) {
+			// The running task keeps its requester, who alone may confirm it.
+			return submission.transition().isPresent()
+					? ModelTaskAdoption.Outcome.accepted("TASK_QUEUED", "It comes after the current task.", record.goalRevision())
+					: ModelTaskAdoption.Outcome.pending("TASK_QUEUED",
+							"Minecraft is turning this into a checkable goal; it then waits behind the current task.", record.goalRevision());
+		}
 		if (submission.transition().isPresent()) {
 			AgentRecord started = submission.transition().orElseThrow().after();
+			carryTalk(record, submission.transition().orElseThrow());
 			started.currentGoal().ifPresent(goal -> modelTaskRequesters().startedGoal(agentId, goal.goalId(), request.requesterId()));
 			return ModelTaskAdoption.Outcome.accepted("TASK_STARTED", "Started the task.", started.goalRevision());
 		}
 		modelTaskRequesters().pendingDraft(agentId, submission.pendingDraft().orElseThrow().draftId(), request.requesterId());
 		return ModelTaskAdoption.Outcome.pending("TASK_TRANSLATING",
 				"Minecraft is turning this into a checkable goal; it starts by itself once validated.", record.goalRevision());
+	}
+
+	/** chat.sideJobs: "make it spruce" and "after that build a hut" said together; the second still counts after the first. */
+	private void carryTalk(AgentRecord before, AgentTransition change) {
+		if (Switches.get("chat.sideJobs")) spokenRequests().carry(before.agentId(), before.goalRevision(), change.after().goalRevision());
+	}
+
+	/** True while a request to start is still being turned into a checkable goal. */
+	private boolean startComing(AgentRecord record) {
+		return savedData.goalDrafts().stream().anyMatch(draft -> draft.matches(record)
+				&& (draft.intent() == DraftIntent.TRANSLATE_START || draft.intent() == DraftIntent.TRANSLATE_REPLACE));
 	}
 
 	private boolean currentGoalAuthority(UUID playerId) {
@@ -694,7 +742,11 @@ public final class AgentManager {
 				UUID.randomUUID(), record.agentId(), requester, prompt,
 				sourceLevel.dimension().identifier().toString(),
 				candidateIds, constraint, Optional.empty(),
-				operation == GoalSubmission.Operation.START ? DraftIntent.TRANSLATE_START : DraftIntent.TRANSLATE_QUEUE,
+				switch (operation) {
+					case START -> DraftIntent.TRANSLATE_START;
+					case QUEUE -> DraftIntent.TRANSLATE_QUEUE;
+					case REPLACE -> DraftIntent.TRANSLATE_REPLACE;
+				},
 				server.getTickCount(), record.goalRevision(), PendingGoalDraft.expectedGoalIdFor(record)
 		);
 	}
@@ -723,7 +775,7 @@ public final class AgentManager {
 	public AgentTransition steer(String selector, String prompt) {
 		AgentRecord record = resolve(selector);
 		AgentControlReservations.requireUnreserved(server, record.agentId());
-		return savedData.registry().steer(record.agentId(), GoalCompiler.requireWords(prompt), System.currentTimeMillis());
+		return savedData.registry().steer(record.agentId(), prompt, System.currentTimeMillis());
 	}
 
 	private VanillaRespawnAttempt beginVanillaRespawn(AgentId agentId) {
@@ -1780,6 +1832,22 @@ public final class AgentManager {
 	public String displayName(AgentRecord target) {
 		Objects.requireNonNull(target, "target must not be null");
 		return AgentIdentity.displayNameTag(target.profile());
+	}
+
+	/** What this bot answers to in ordinary chat (chat.hearsName). */
+	public Set<List<String>> heardNames(AgentRecord target) {
+		return HeardName.names(target.profile(), otherProfiles(target));
+	}
+
+	/** What the other bots answer to. */
+	public Set<List<String>> otherHeardNames(AgentRecord target) {
+		Set<List<String>> names = new java.util.LinkedHashSet<>();
+		for (AgentRecord other : records()) if (!other.agentId().equals(target.agentId())) names.addAll(heardNames(other));
+		return names;
+	}
+
+	private List<AgentProfile> otherProfiles(AgentRecord target) {
+		return records().stream().filter(other -> !other.agentId().equals(target.agentId())).map(AgentRecord::profile).toList();
 	}
 
 	public AgentRecord resolve(String selector) {

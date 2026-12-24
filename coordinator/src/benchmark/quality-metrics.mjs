@@ -70,8 +70,6 @@ function wornArmourNbt(text) {
 	}
 	return `[${entries.join(',')}]`;
 }
-/** The stack in the off hand as a one-entry list, or '': Minecraft keeps it apart from the Inventory list. */
-export const offhandNbt = text => { const item = inventoryNbt(inventoryNbt(text ?? '', 'equipment', '{'), 'offhand', '{'); return item ? `[${item}]` : ''; };
 export function parseEntitySample(text, at = Date.now()) {
 	const numeric = name => { const m = text.match(new RegExp(`\\b${name}:\\s*(-?[\\d.]+)`)); return m ? Number(m[1]) : null; };
 	const pos = text.match(/\bPos:\s*\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/);

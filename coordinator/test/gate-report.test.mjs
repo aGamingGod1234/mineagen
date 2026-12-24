@@ -6,7 +6,6 @@ import path from 'node:path';
 import { buildGate, readRun, compare, verdict, funnel, parseCli, SCHEMA, shieldState, actionAtHit, damageBreakdown } from '../../scripts/quality/gate-report.mjs';
 import { findGateFunnel, collectReplays } from '../../scripts/quality/lib/stake-comparison.mjs';
 import { formatFunnel, formatReplays } from '../src/decision-eval/stake-summary.mjs';
-import { knownLine } from '../src/need-sources.mjs';
 
 const T0 = 1_794_170_000_000, MIN = 60_000;
 const milestone = (at) => ({ firstObservedAt: at === null ? null : T0 + at * MIN, reached: at !== null });
@@ -47,23 +46,6 @@ test('a long run gives commit, seed, each milestone in minutes, deaths, cost and
 		assert.deepEqual(run.milestones, { ironPickaxe: 12.5, bucket: 14, flintAndSteel: null, lavaSeen: 6, portalLit: 30, nether: null });
 		assert.equal(run.deaths, 1);
 		assert.equal(run.costUsd, 1.235);
-	} finally { await rm(root, { recursive: true, force: true }); }
-});
-
-test('every wording of the known line for seen lava dates lava seen; a rule that names lava does not', async () => {
-	const root = await mkdtemp(path.join(os.tmpdir(), 'gate-report-'));
-	try {
-		const cell = { x: 0, y: 40, z: -5 };
-		const line = (blocks) => knownLine({ known: { sightings: [{ what: 'minecraft:lava', kind: 'lava', ...cell }], blocks }, position: { x: 0, y: 40, z: 0 } });
-		const lava = (level) => [{ blockId: 'minecraft:lava', ...cell, blockState: JSON.stringify({ level }) }];
-		const said = { 'source unverified': line([]), 'source seen': line(lava('0')), 'flowing; source unverified': line(lava('3')) };
-		for (const [index, [state, known]] of Object.entries(said).entries()) {
-			assert.ok(known.includes(`lava: lava(${state}) 5m N`), known);
-			const dir = await longRun(root, `seen-${index}`, { seed: '1', log: [{ type: 'tool_result', time: T0 + 6 * MIN, result: JSON.stringify({ known }) }] });
-			assert.equal(readRun(dir)[0].milestones.lavaSeen, 6, state);
-		}
-		const rule = await longRun(root, 'rule', { seed: '1', log: [{ type: 'decision', time: T0 + MIN, inputs: [{ text: 'lava: lava(source unverified) may be a flow; a bucket needs a source' }] }] });
-		assert.equal(readRun(rule)[0].milestones.lavaSeen, null);
 	} finally { await rm(root, { recursive: true, force: true }); }
 });
 

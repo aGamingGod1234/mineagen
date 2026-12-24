@@ -624,17 +624,11 @@ public final class LiveAgentWindows {
 			return p == null ? null : new Point((int) (offsetX + (p.x + CARD_W / 2.0) * fit), (int) (offsetY + (p.y + CARD_H / 2.0) * fit));
 		}
 
-		/** The card and the detail beside it name a step's state in the same words. */
-		private static String statusLabel(String kind, String status) {
-			return status.equals("complete") ? (kind.equals("world") ? "Known" : kind.equals("inventory") ? "In inventory" : "Complete")
-					: status.equals("lost") ? "Lost: recovery needed" : status.equals("active") ? "In progress" : "Pending";
-		}
-
 		void showDetail() {
 			var s = steps.get(selectedStep);
 			if (s == null) {
 				detailText = steps.isEmpty()
-						? "No detailed plan yet.\n\nThe agent writes one when it needs it. The final goal is still tracked on its own."
+						? "No detailed plan yet.\n\nThe agent can publish one with taskPlan. The final goal is still tracked on its own."
 						: "Select a step.\n\nInventory: current possessions\nWorld: remembered structure\nMilestone: historical progress\nManual: agent-reported plan step";
 				return;
 			}
@@ -644,7 +638,7 @@ public final class LiveAgentWindows {
 				var seen = latest.getAsJsonObject("lastObserved").get(selectedStep);
 				if (seen != null && !seen.isJsonNull()) freshness = "\nLast observed: " + java.time.Instant.ofEpochMilli(seen.getAsLong()).atZone(java.time.ZoneId.systemDefault()).toLocalDateTime().withNano(0);
 			}
-			detailText = string(s, "label", "") + "\n\nState: " + statusLabel(kind, string(s, "status", "")) + "\nEvidence: " + kind + freshness + "\n\n" + string(s, "detail", "") + "\n\n"
+			detailText = string(s, "label", "") + "\n\nState: " + string(s, "status", "") + "\nEvidence: " + kind + freshness + "\n\n" + string(s, "detail", "") + "\n\n"
 					+ (kind.equals("inventory") ? "Rechecked against current inventory. Death can invalidate this requirement."
 					: kind.equals("world") ? "Retained after death. Known from an observation; recheck when relying on it."
 					: "Agent-reported advisory progress. Final goal verification is separate.");
@@ -696,7 +690,9 @@ public final class LiveAgentWindows {
 					McUi.text(g, text, textX, p.y + 5 + i * 10, McUi.WHITE, 1);
 				}
 				String kind = string(s, "kind", ""), status = string(s, "status", "");
-				McUi.text(g, McUi.ellipsize(statusLabel(kind, status), CARD_W - 12), p.x + 6, p.y + CARD_H - 13, color, 1);
+				String label = status.equals("complete") ? (kind.equals("world") ? "Known" : kind.equals("inventory") ? "In inventory" : "Complete")
+						: status.equals("lost") ? "Lost: recovery needed" : status.equals("active") ? "In progress" : "Pending";
+				McUi.text(g, McUi.ellipsize(label, CARD_W - 12), p.x + 6, p.y + CARD_H - 13, color, 1);
 			}
 			g.dispose();
 		}

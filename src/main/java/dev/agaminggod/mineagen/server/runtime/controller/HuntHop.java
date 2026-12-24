@@ -42,12 +42,8 @@ final class HuntHop {
 	static final double HUNTED_APART = 8.0D;
 	/** A failed goal keeps other goals this far off it. */
 	static final double FAILED_APART = 3.0D;
-	/** Height a hop may climb or drop: further up or down is a ledge or across a drop, and walks to one led into lava. */
-	static final double MAX_DY = 4.0D;
-	/** Seen lava this close (blocks, each axis) rules a cell out. */
-	static final int LAVA_NEAR = 2;
-	/** fight.hopShelterReturn: a standing shelter this near is walked back into. */
-	static final double REUSE_RANGE = 16.0D;
+	/** Height a hop may climb or drop (WarpedForestHunt's ledge). */
+	static final double MAX_DY = WarpedForestHunt.LEDGE_DY;
 	/** A heard enderman stays a lead this long after the sound (the hearing itself keeps it 5 s). */
 	static final long HEARD_MS = 60_000L;
 	private static final int SCAN_UP = 4;
@@ -55,20 +51,6 @@ final class HuntHop {
 	private static final int HEADINGS = 32;
 
 	private HuntHop() {
-	}
-
-	/** A built shelter is reused when it still stands and is this near. */
-	static boolean reuse(boolean intact, double distance) {
-		return intact && distance <= REUSE_RANGE;
-	}
-
-	/** Seen lava within LAVA_NEAR blocks of the feet, from two below the feet to two above the head's foot. */
-	static boolean lavaNear(MinecraftNavigationWorld.StateRead seen, BlockPos feet) {
-		for (int dx = -LAVA_NEAR; dx <= LAVA_NEAR; dx++)
-			for (int dz = -LAVA_NEAR; dz <= LAVA_NEAR; dz++)
-				for (int dy = -LAVA_NEAR; dy <= LAVA_NEAR; dy++)
-					if (TravelBuilder.lava(seen.at(feet.getX() + dx, feet.getY() + dy, feet.getZ() + dz))) return true;
-		return false;
 	}
 
 	/**
@@ -163,7 +145,7 @@ final class HuntHop {
 		var seen = SeenTerrain.of(player);
 		List<Vec3> out = new ArrayList<>();
 		for (WalkedRoute.Point step : RouteMemory.of(player).around(here, SIGHTING_MAX + 0.5D)) {
-			if (lavaNear(seen::known, new BlockPos(step.x(), step.y(), step.z()))) continue;
+			if (WarpedForestHunt.lavaNear(seen::known, new BlockPos(step.x(), step.y(), step.z()))) continue;
 			out.add(new Vec3(step.x() + 0.5D, step.y(), step.z() + 0.5D));
 		}
 		return out;
@@ -188,7 +170,7 @@ final class HuntHop {
 					if (feetCell != null && headCell != null && ground.isFaceSturdy(player.level(), at, Direction.UP)
 							&& feetCell.getCollisionShape(player.level(), at.above()).isEmpty() && feetCell.getFluidState().isEmpty()
 							&& headCell.getCollisionShape(player.level(), at.above(2)).isEmpty() && headCell.getFluidState().isEmpty()
-							&& !lavaNear(seen::known, at.above()))
+							&& !WarpedForestHunt.lavaNear(seen::known, at.above()))
 						out.add(new Vec3(x + 0.5D, y + 1, z + 0.5D));
 					break;
 				}

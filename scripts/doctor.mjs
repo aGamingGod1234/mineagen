@@ -118,7 +118,7 @@ export const checks = [
 	}],
 	['node_modules', ctx => {
 		const problems = nodeModulesProblems(ctx.root);
-		return problems.length ? fail(problems.join('; '), 'node scripts/doctor.mjs --fix (copies, never links), or cd coordinator && npm ci --omit=dev') : ok('coordinator/node_modules is a real folder with every pinned dependency');
+		return problems.length ? fail(problems.join('; '), 'node scripts/doctor.mjs --fix (copies, never links), or cd coordinator && npm ci') : ok('coordinator/node_modules is a real folder with every pinned dependency');
 	}],
 	['git hooks', ctx => {
 		const value = ctx.run('git', ['config', '--get', 'core.hooksPath'], { cwd: ctx.root }).stdout?.trim();
@@ -215,7 +215,7 @@ export async function applyFixes(ctx, { from = mainCheckout(ctx), acceptEula = f
 			cpSync(source, target, { recursive: true, force: true, verbatimSymlinks: true });
 			steps.push(`copied coordinator/node_modules from ${from}`);
 		} else {
-			const result = ctx.run(ctx.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--omit=dev', '--no-audit', '--no-fund'], { cwd: path.join(ctx.root, 'coordinator') });
+			const result = ctx.run(ctx.platform === 'win32' ? 'npm.cmd' : 'npm', ['ci', '--no-audit', '--no-fund'], { cwd: path.join(ctx.root, 'coordinator') });
 			steps.push(`ran npm ci in coordinator: exit ${result.status}`);
 		}
 	}

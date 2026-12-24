@@ -31,7 +31,6 @@ function fetch(input, init = {}) {
 }
 import { VoiceProfileStore } from '../src/voice/voice-profile-store.mjs';
 import { VoiceSupervisor } from '../src/voice/voice-supervisor.mjs';
-import { waitUntil as eventually } from './helpers/wait-until.mjs';
 
 const SECRET = 'voice-supervisor-test-secret';
 
@@ -596,4 +595,12 @@ function validSynthesis() {
 
 async function flush() {
 	await new Promise((resolve) => setImmediate(resolve));
+}
+
+async function eventually(predicate) {
+	for (let attempt = 0; attempt < 200; attempt += 1) {
+		if (predicate()) return;
+		await new Promise((resolve) => setTimeout(resolve, 5));
+	}
+	throw new Error('condition did not become true');
 }

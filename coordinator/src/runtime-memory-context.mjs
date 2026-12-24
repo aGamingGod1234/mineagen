@@ -195,9 +195,6 @@ export class RuntimeMemoryContext {
 		const previous = active?.entry ?? await this.#notebook.findReceipt(agentId, { actionId });
 		if (previous === null || previous === undefined) return false;
 		if (source.goalRevision !== undefined && source.goalRevision !== previous.goalRevision) return false;
-		// A power cut can take the server's last second of its order record. It then calls a finished action uncertain;
-		// the result stored here is the better knowledge, so it stays and the server's question is settled.
-		if (previous.source === 'server_action_result' && source.reasonCode === 'RECOVERY_UNCERTAIN' && previous.reasonCode !== source.reasonCode) return true;
 		const observation = source.actionObservation === undefined ? {} : ownRecord(source.actionObservation, 'action observation');
 		if (typeof source.reasonCode !== 'string' || source.reasonCode.length > 128) throw new TypeError('reasonCode must be text up to 128 characters');
 		const terminal = { worldId: previous.worldId, actionId, state: source.state, reasonCode: source.reasonCode,

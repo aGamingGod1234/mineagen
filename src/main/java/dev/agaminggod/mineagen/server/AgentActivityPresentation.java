@@ -63,6 +63,24 @@ public final class AgentActivityPresentation {
 		};
 	}
 
+	public static String status(ActionType type, com.google.gson.JsonObject arguments) {
+		String key = switch (type) {
+			case BREAK_BLOCK -> "expectedBlockId";
+			case PLACE_BLOCK -> "itemId";
+			case CRAFT_INVENTORY, CRAFT_TABLE -> "recipeId";
+			default -> null;
+		};
+		if (key != null && arguments.has(key) && arguments.get(key).isJsonPrimitive()
+				&& arguments.getAsJsonPrimitive(key).isString()) {
+			String id = arguments.get(key).getAsString();
+			if (id.matches("[a-z0-9_.-]+:[a-z0-9_/.-]+") && id.length() <= 64) {
+				String verb = type == ActionType.BREAK_BLOCK ? "Mining " : type == ActionType.PLACE_BLOCK ? "Placing " : "Crafting ";
+				return verb + readableIdentifier(id);
+			}
+		}
+		return action(type);
+	}
+
 	public static String goalNotComplete(java.util.List<dev.agaminggod.mineagen.agent.goal.GoalEvidence.Fact> facts) {
 		var unmet = facts.stream().filter(fact -> !fact.satisfied()).toList();
 		if (!unmet.isEmpty() && unmet.stream().allMatch(fact -> fact.type().equals("operator_confirmed"))) {

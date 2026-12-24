@@ -75,7 +75,7 @@ export async function probeProviderCli(provider, options = {}) {
 	const located = findExecutableOnPath(launch.command, environment, { platform, existsSync });
 	if (located === null) {
 		const explicit = path.isAbsolute(launch.command) || /[\\/]/.test(launch.command);
-		return missingHealth(base, spec, explicit ? `the configured program '${programName(launch.command)}' does not exist` : `no '${launch.command}' found on PATH`);
+		return missingHealth(base, spec, explicit ? `configured path '${launch.command}' does not exist` : `no '${launch.command}' found on PATH`);
 	}
 	if (platform === 'win32' && SCRIPT_SHIM_EXTENSIONS.includes(path.extname(located).toLowerCase())) {
 		// Reinstalling would not help here: the package beside the shim was not found, so say what would.
@@ -83,8 +83,8 @@ export async function probeProviderCli(provider, options = {}) {
 			...base,
 			executable: located,
 			status: 'broken',
-			message: `${spec.display} was found only as the script shim ${programName(located)}, which the coordinator cannot start without a shell. ${spec.shimStep}, then restart Minecraft and relaunch this agent.`,
-			details: `script shim ${programName(located)}`,
+			message: `${spec.display} was found only as the script shim ${located}, which the coordinator cannot start without a shell. ${spec.shimStep}, then restart Minecraft and relaunch this agent.`,
+			details: `script shim ${located}`,
 		});
 	}
 	// A Node-run npm entrypoint is more useful to show than node.exe itself.
@@ -193,19 +193,14 @@ function missingHealth(base, spec, where) {
 	});
 }
 
-/** Messages go to the game and the log: the file name is enough there, and folders carry the account's name. */
-export function programName(file) {
-	return path.win32.basename(file);
-}
-
-function brokenMessage(spec, executable, probeCommand, run, timeoutMs) {
+function brokenMessage(spec, installedAt, probeCommand, run, timeoutMs) {
 	let failure;
 	if (run.timedOut) failure = `timed out after ${Math.round(timeoutMs / 1_000)}s`;
 	else if (run.spawnError !== null) failure = `could not start (${run.spawnError})`;
 	else if (run.exitCode !== null) failure = `failed with exit code ${run.exitCode}`;
 	else failure = `was stopped by ${run.signal ?? 'a signal'}`;
 	const excerpt = sanitizeDiagnosticText(run.stderr.length > 0 ? run.stderr : run.stdout, { maxBytes: EXCERPT_BYTES });
-	return `${spec.display} is installed (${programName(executable)}) but is not working: '${probeCommand}' ${failure}${excerpt.length > 0 ? `: ${excerpt}` : ''}. Reinstall or update it, then relaunch this agent.`;
+	return `${spec.display} is installed at ${installedAt} but is not working: '${probeCommand}' ${failure}${excerpt.length > 0 ? `: ${excerpt}` : ''}. Reinstall or update it, then relaunch this agent.`;
 }
 
 function runDetails(run) {

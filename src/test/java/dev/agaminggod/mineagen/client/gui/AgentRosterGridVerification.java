@@ -34,27 +34,31 @@ public final class AgentRosterGridVerification {
 	/** The roster tile and the selected-agent panel mark each raw lifecycle state with its own icon or dot and tone. */
 	private static int verifyStateMarks() {
 		int assertions = 0;
-		java.util.Map<String, PixelMark> shapes = java.util.Map.of(
-				"STARTING", PixelMark.TURNING,
-				"IDLE", PixelMark.DOT,
-				"PLANNING", PixelMark.SPARK,
-				"ACTING", PixelMark.ARROW,
-				"PAUSED", PixelMark.BARS,
-				"COMPLETED", PixelMark.TICK,
-				"DEAD", PixelMark.SKULL,
-				"ERROR", PixelMark.BANG,
-				"DISCONNECTED", PixelMark.RING);
+		java.util.Map<String, ConsoleDraw.Icon> icons = java.util.Map.of(
+				"STARTING", ConsoleDraw.Icon.REFRESH,
+				"PLANNING", ConsoleDraw.Icon.SPARK,
+				"ACTING", ConsoleDraw.Icon.PLAY,
+				"PAUSED", ConsoleDraw.Icon.PAUSE,
+				"COMPLETED", ConsoleDraw.Icon.CHECK,
+				"DEAD", ConsoleDraw.Icon.RESPAWN);
 		for (dev.agaminggod.mineagen.agent.AgentLifecycleState state : dev.agaminggod.mineagen.agent.AgentLifecycleState.values()) {
 			ConsoleDraw.StateMark mark = ConsoleDraw.stateMark(
 					dev.agaminggod.mineagen.control.AgentControlPresentation.stateCue(state.name()));
-			// A shape of its own each, so no state is told by its colour alone.
-			assertEquals(shapes.get(state.name()), mark.shape(), state + " is marked with its own shape");
+			ConsoleDraw.Icon icon = icons.get(state.name());
+			if (icon == null) assertTrue(mark.icon() == null, state + " is marked with a dot");
+			else assertEquals(icon, mark.icon(), state + " is marked with its icon");
 			boolean problem = state == dev.agaminggod.mineagen.agent.AgentLifecycleState.ERROR
-					|| state == dev.agaminggod.mineagen.agent.AgentLifecycleState.DEAD;
+					|| state == dev.agaminggod.mineagen.agent.AgentLifecycleState.DEAD
+					|| state == dev.agaminggod.mineagen.agent.AgentLifecycleState.DISCONNECTED;
 			assertEquals(problem, mark.color() == ConsoleTheme.ERROR, state + (problem ? " is red" : " is not red"));
 			assertions += 2;
 		}
-		assertEquals(shapes.size(), java.util.Set.copyOf(shapes.values()).size(), "no two states share a shape");
+		ConsoleDraw.StateMark idle = ConsoleDraw.stateMark(dev.agaminggod.mineagen.control.AgentControlPresentation.stateCue("IDLE"));
+		ConsoleDraw.StateMark error = ConsoleDraw.stateMark(dev.agaminggod.mineagen.control.AgentControlPresentation.stateCue("ERROR"));
+		ConsoleDraw.StateMark disconnected = ConsoleDraw.stateMark(dev.agaminggod.mineagen.control.AgentControlPresentation.stateCue("DISCONNECTED"));
+		assertTrue(!idle.hollow() && !error.hollow() && disconnected.hollow(), "a lost link is a hollow dot, ready and needs-attention are filled");
+		assertTrue(idle.color() != error.color(), "ready and needs-attention dots differ in tone");
+
 		// The real path: the screen's snapshot-to-roster mapping, then what the tile draws for each entry.
 		String deadId = "11111111-2222-3333-4444-555555555555", thinkingId = "66666666-7777-8888-9999-aaaaaaaaaaaa";
 		List<AgentRosterEntry> entries = AgentControlScreen.rosterEntries(new dev.agaminggod.mineagen.control.AgentControlSnapshot(true, 1L, List.of(
@@ -63,21 +67,21 @@ public final class AgentRosterGridVerification {
 		AgentRosterEntry thinking = entries.stream().filter(entry -> entry.id().equals(thinkingId)).findFirst().orElseThrow();
 		assertEquals("DEAD", dead.lifecycleState(), "the roster entry carries the agent's raw state beside its label");
 		assertEquals("Dead - ready to respawn", dead.state(), "and still shows the label");
-		assertEquals(PixelMark.SKULL, AgentRosterTile.stateMark(dead).shape(),
-				"a dead agent's tile shows the skull, not the ready mark its label text once matched");
-		assertEquals(PixelMark.SPARK, AgentRosterTile.stateMark(thinking).shape(), "a thinking agent's tile shows the spark");
+		assertEquals(ConsoleDraw.Icon.RESPAWN, AgentRosterTile.stateMark(dead).icon(),
+				"a dead agent's tile shows respawn, not the ready mark its label text once matched");
+		assertEquals(ConsoleDraw.Icon.SPARK, AgentRosterTile.stateMark(thinking).icon(), "a thinking agent's tile shows the spark");
 		assertTrue(AgentRosterTile.stateMark(thinking).color() != ConsoleTheme.ERROR, "and is not red");
 		AgentRosterEntry legacy = entry("agent:kestrel", "Kestrel", "Thinking...", true, "");
 		ConsoleDraw.StateMark unknown = AgentRosterTile.stateMark(legacy);
-		assertTrue(unknown.shape() == PixelMark.RING && unknown.color() == ConsoleTheme.MUTED,
-				"an entry without a raw state is a muted ring, not a red error");
+		assertTrue(unknown.icon() == null && unknown.hollow() && unknown.color() == ConsoleTheme.MUTED,
+				"an entry without a raw state is a muted hollow dot, not a red error");
 		ContentMetrics normal = AgentRosterTile.contentMetrics(0, 0, 120, 48);
 		assertEquals(ConsoleDraw.STATE_MARK_SIZE, normal.stateCueBounds().width(), "the state mark is drawn at the icons' own size");
 		assertEquals(ConsoleDraw.STATE_MARK_SIZE, normal.stateCueBounds().height(), "the state mark is drawn at the icons' own size");
 		assertTrue(normal.stateCueBounds().right() < normal.secondaryTextBounds().left(), "the mark sits left of the model label");
 		assertTrue(normal.stateCueBounds().top() >= normal.primaryTextBounds().bottom(), "the mark does not overlap the name");
 		assertTrue(normal.stateCueBounds().bottom() <= 48, "the mark stays inside the tile");
-		return assertions + 12;
+		return assertions + 13;
 	}
 
 	private static dev.agaminggod.mineagen.control.AgentControlAgent controlAgent(String id, String name, String state) {

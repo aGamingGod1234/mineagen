@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 
 /**
  * What a control snapshot may show its requester. Free text is scrubbed of credentials, environment values and home
- * paths for everyone; a player who cannot control agents gets no goal, summary or error text and no account details.
+ * paths for everyone; a player who cannot control agents gets no goal, summary or error text at all.
  */
 public final class AgentControlRedaction {
 	public static final String REDACTED = "[REDACTED]";
@@ -48,10 +48,7 @@ public final class AgentControlRedaction {
 				snapshot.schemaVersion(), snapshot.canControl(), snapshot.automationAvailable(),
 				status.isBlank() ? REDACTED : status, snapshot.generatedAtEpochMs(),
 				snapshot.agents().stream().map(agent -> forViewer(agent, snapshot.canControl())).toList(),
-				snapshot.catalog(),
-				snapshot.canControl() ? snapshot.providers()
-						: snapshot.providers().stream().map(AgentControlProvider::withoutAccountDetails).toList(),
-				forViewer(snapshot.result())
+				snapshot.catalog(), snapshot.providers(), forViewer(snapshot.result())
 		);
 	}
 

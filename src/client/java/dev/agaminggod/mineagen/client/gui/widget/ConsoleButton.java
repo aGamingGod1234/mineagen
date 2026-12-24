@@ -3,7 +3,6 @@ package dev.agaminggod.mineagen.client.gui.widget;
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleMotion;
 import dev.agaminggod.mineagen.client.gui.ConsoleTheme;
-import dev.agaminggod.mineagen.client.gui.PixelMark;
 import dev.agaminggod.mineagen.client.gui.ConsoleFocusTarget;
 import dev.agaminggod.mineagen.client.gui.ConsoleText;
 import java.util.Objects;
@@ -28,7 +27,8 @@ public final class ConsoleButton extends AbstractWidget implements ConsoleFocusT
 	}
 	private final Font font;
 	private final ConsoleMotion hover = new ConsoleMotion();
-	private PixelMark icon;
+	private ConsoleDraw.Icon icon;
+	private boolean small;
 	private final Runnable onPress;
 	private final int accent;
 	private final boolean selected;
@@ -68,17 +68,22 @@ public final class ConsoleButton extends AbstractWidget implements ConsoleFocusT
 		this.tone = Objects.requireNonNull(tone, "tone must not be null");
 	}
 
-	public ConsoleButton withIcon(PixelMark icon) {
+	public ConsoleButton withIcon(ConsoleDraw.Icon icon) {
 		this.icon = icon;
 		return this;
 	}
 
-	/** Even padding, so text-only actions line up with content edges. */
-	public static int fittedWidth(Font font, String label, boolean icon) {
-		return ConsoleText.width(font, label) + (icon ? ICON_SPACE : 0) + 16;
+	/** Label-sized text, for inline actions such as Rescan beside a field label. */
+	public ConsoleButton small() {
+		this.small = true;
+		return this;
 	}
 
-	private static final int ICON_SPACE = 12;
+	/** Even padding, so text-only actions line up with content edges. */
+	public static int fittedWidth(Font font, String label, boolean icon, boolean small) {
+		int text = small ? ConsoleDraw.labelWidth(font, label) : ConsoleText.strongWidth(font, label);
+		return text + (icon ? (small ? 14 : 16) : 0) + 18;
+	}
 
 	@Override
 	protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
@@ -87,20 +92,26 @@ public final class ConsoleButton extends AbstractWidget implements ConsoleFocusT
 		Presentation lit = presentation(tone, active, selected, isFocused(), true, accent);
 		int fill = ConsoleDraw.mix(rest.fill(), lit.fill(), lift);
 		int text = ConsoleDraw.mix(rest.text(), lit.text(), lift);
-		if (tone == Tone.GHOST) ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(), fill);
-		else ConsoleDraw.button(graphics, getX(), getY(), getWidth(), getHeight(), fill, rest.light(), rest.under());
-		if (isFocused() && active) ConsoleDraw.ring(graphics, getX(), getY(), getWidth(), getHeight(), lit.border());
-		String full = getMessage().getString();
-		String label = ConsoleText.fit(font, full, Math.max(8, getWidth() - 6 - (icon == null ? 0 : ICON_SPACE)));
-		int iconSpace = icon == null ? 0 : label.isEmpty() ? icon.width() : ICON_SPACE;
-		int textWidth = Math.max(0, ConsoleText.width(font, label) - 1);
+		ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleDraw.RADIUS_CONTROL, fill);
+		if (isFocused() && active) {
+			ConsoleDraw.ring(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleDraw.RADIUS_CONTROL, lit.border());
+		}
+		String label = fittedMessage().getString();
+		int iconSize = small ? 10 : 12;
+		int iconSpace = icon == null ? 0 : label.isEmpty() ? iconSize : iconSize + 4;
+		int textWidth = small ? ConsoleDraw.labelWidth(font, label) : ConsoleText.strongWidth(font, label);
 		// Ghost actions read as text, so they start at their padding on the content edge.
-		int startX = tone == Tone.GHOST ? getX() + 8 : getX() + (getWidth() - textWidth - iconSpace + 1) / 2;
-		if (icon != null) icon.draw(graphics, startX, getY() + (getHeight() - icon.height()) / 2, text);
-		ConsoleText.text(graphics, font, label, startX + iconSpace, getY() + (getHeight() - 8) / 2, text);
+		int startX = tone == Tone.GHOST ? getX() + 8 : getX() + (getWidth() - textWidth - iconSpace) / 2;
+		if (icon != null) ConsoleDraw.icon(graphics, icon, startX, getY() + (getHeight() - iconSize) / 2, iconSize, text);
+		if (small) {
+			ConsoleDraw.scaledText(graphics, font, ConsoleText.component(label), startX + iconSpace,
+					getY() + (getHeight() - 7) / 2F, ConsoleDraw.LABEL_SIZE, text);
+		} else {
+			graphics.text(font, ConsoleText.strong(label), startX + iconSpace, getY() + (getHeight() - 8) / 2, text, false);
+		}
 	}
 
-	/** {@code border} is the focus ring (transparent when none); {@code light} and {@code under} are the edges. */
+	/** {@code border} is the focus ring (transparent when none); buttons have no outline at rest. */
 	public static Presentation presentation(
 			Tone tone,
 			boolean active,
@@ -111,24 +122,34 @@ public final class ConsoleButton extends AbstractWidget implements ConsoleFocusT
 	) {
 		Objects.requireNonNull(tone, "tone must not be null");
 		if (!active) {
-			return new Presentation(0, tone == Tone.GHOST ? 0 : ConsoleTheme.BUTTON_INACTIVE, ConsoleTheme.SUBTLE,
-					ConsoleTheme.BUTTON, ConsoleTheme.NAVIGATION);
+			return new Presentation(0, tone == Tone.GHOST ? 0 : ConsoleTheme.BUTTON_INACTIVE, ConsoleTheme.SUBTLE, 0);
 		}
 		boolean lit = hovered || focused;
 		int border = focused ? ConsoleTheme.FOCUS : 0;
 		return switch (tone) {
-			case PRIMARY -> new Presentation(border, lit ? ConsoleTheme.PRIMARY_HOVER : ConsoleTheme.PRIMARY, ConsoleTheme.PRIMARY_INK,
-					ConsoleTheme.PRIMARY_LIGHT, ConsoleTheme.PRIMARY_UNDER);
-			case DANGER -> new Presentation(border, lit ? ConsoleTheme.DANGER_HOVER : ConsoleTheme.DANGER_SURFACE, ConsoleTheme.ERROR,
-					ConsoleTheme.DANGER_LIGHT, ConsoleTheme.DANGER_UNDER);
-			case GHOST -> new Presentation(border, lit ? 0x14FFFFFF : 0x00FFFFFF, lit ? ConsoleTheme.TEXT : ConsoleTheme.MUTED, 0, 0);
-			case SECONDARY -> new Presentation(border, selected ? ConsoleTheme.SURFACE_SELECTED : lit ? ConsoleTheme.BUTTON_HOVER : ConsoleTheme.BUTTON,
-					selected ? ConsoleTheme.ACCENT : ConsoleTheme.TEXT, ConsoleTheme.EDGE_LIGHT, ConsoleTheme.BUTTON_UNDER);
+			case PRIMARY -> new Presentation(border, lit ? ConsoleTheme.PRIMARY_HOVER : ConsoleTheme.PRIMARY, ConsoleTheme.PRIMARY_INK, 0);
+			case DANGER -> new Presentation(border, lit ? ConsoleTheme.DANGER_HOVER : ConsoleTheme.DANGER_SURFACE, ConsoleTheme.ERROR, 0);
+			case GHOST -> new Presentation(border, lit ? 0x14FFFFFF : 0x00FFFFFF, lit ? ConsoleTheme.TEXT : ConsoleTheme.MUTED, 0);
+			case SECONDARY -> selected
+					? new Presentation(border, lit ? 0xFF2D3A30 : ConsoleTheme.SURFACE_SELECTED, ConsoleTheme.ACCENT, 0)
+					: new Presentation(border, lit ? ConsoleTheme.BUTTON_HOVER : ConsoleTheme.BUTTON, ConsoleTheme.TEXT, 0);
 		};
 	}
 
 	public static String selectionNarrationKey(boolean selected) {
 		return selected ? "screen.mineagen.control.selected" : "";
+	}
+
+	private Component fittedMessage() {
+		String value = getMessage().getString();
+		java.util.function.ToIntFunction<String> measure = text -> small ? ConsoleDraw.labelWidth(font, text) : ConsoleText.strongWidth(font, text);
+		int available = Math.max(8, getWidth() - 12 - (icon == null ? 0 : small ? 14 : 16));
+		if (measure.applyAsInt(value) <= available) return getMessage();
+		String suffix = "...";
+		int end = value.length();
+		int target = Math.max(1, available - measure.applyAsInt(suffix));
+		while (end > 0 && measure.applyAsInt(value.substring(0, end)) > target) end--;
+		return Component.literal(value.substring(0, end) + suffix);
 	}
 
 	@Override
@@ -157,6 +178,6 @@ public final class ConsoleButton extends AbstractWidget implements ConsoleFocusT
 		return "button:" + getMessage().getString();
 	}
 
-	public record Presentation(int border, int fill, int text, int light, int under) {
+	public record Presentation(int border, int fill, int text, int inset) {
 	}
 }

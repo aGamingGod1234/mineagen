@@ -38,8 +38,6 @@ export function defaultServiceTier(provider) {
 }
 export const DEFAULT_CONNECTION_QUEUE_CAP = 256;
 export const DEFAULT_AGENT_MESSAGE_QUEUE_CAP = 32;
-// What may wait for one agent on its way in: 24 messages from people and as much of everything else as before.
-export const DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP = 40;
 export const MAX_BRIDGE_SECRET_LENGTH = 512;
 
 export const ACTION_FIELDS = Object.freeze({

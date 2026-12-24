@@ -10,7 +10,7 @@ export const PLAY_RATE = '60';
 /** test-NAME-live.mjs fixtures shown to play the same game at 60. A fixture that calls unshownTickRate never belongs here. */
 export const SAME_GAME_AT_60 = new Set(['bed', 'bed-spawn', 'bow-crystal', 'build', 'caged-crystal', 'controller-contracts', 'cornered', 'crowd', 'defend', 'dig', 'drawn-bow',
 	'end-breath', 'enderman', 'end-survive', 'end-void', 'find', 'find-spot', 'fire', 'gather', 'gold-route', 'knockback-edge', 'nether-fight', 'nether-gather', 'portal-walkin',
-	'random-places', 'ranged-blaze', 'reflex-failspots', 'route-recovery', 'savepoints', 'shelter', 'shelter-forest', 'shelter-ranged', 'shelter-terrain', 'travel-resume', 'warped-pearl', 'water']);
+	'ranged-blaze', 'reflex-failspots', 'route-recovery', 'savepoints', 'shelter', 'shelter-forest', 'shelter-ranged', 'shelter-terrain', 'travel-resume', 'warped-pearl', 'water']);
 
 /** Build spots that missed the A/B's bar at 60. */
 export const BUILD_AT_20 = new Set(['cast-obi-3', 'lava-gate-5', 'lava-gate-8']);

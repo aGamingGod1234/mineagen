@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import { barrenWatch, freezeRoomRules, parseCommands, runQueue } from '../../scripts/quality/lib/room-batch-core.mjs';
+import { freezeRoomRules, parseCommands, runQueue } from '../../scripts/quality/lib/room-batch-core.mjs';
 import { runBatch } from '../../scripts/quality/lib/room-batch-run.mjs';
 import { cardLine, cardWatch, interleaveCopies, roomCardProblems } from '../../scripts/quality/lib/room-card.mjs';
 import { cardHash, judgeSequence, makeRule } from '../../scripts/quality/lib/sequential.mjs';
@@ -525,82 +525,4 @@ test('without a card, a user stop still reads every unfinished or lost copy as "
 		const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, replacements: 2, out, pollMs: 1, retryMs: 1, log, signal: controller.signal, valid: 1 });
 		assert.deepEqual(result.outcomes.slice(0, 2).map(outcome => [outcome.room, outcome.lost, outcome.reason, outcome.attempts]), [['a.c1', true, 'batch stopped', 2], ['a.c2', true, 'batch stopped', 1]]);
 	} finally { await rm(out, { recursive: true, force: true }); }
-});
-
-test('a batch that gives an arm no valid run stops after 8 rooms of several kinds and says so', async () => {
-	const invalid = (name, arm) => [{ ...row(`spot-${name}`, true), measurementStatus: 'INVALID', measurementReason: `${arm} never started its AI` }];
-	const play = async (judge, options = {}, names = ['a', 'b', 'c', 'd'], copies = 5) => {
-		const out = await mkdtemp(path.join(os.tmpdir(), 'room-barren-'));
-		try {
-			const { pool, started } = scriptedPool(out, () => true);
-			pool.fetch = async (vm, roomName) => {
-				for (const arm of ['new', 'old']) await writeArm(out, roomName, arm, judge(roomName, arm) ? [row(`spot-${roomName}`, true)] : invalid(roomName, arm));
-				return { seconds: 5, arms: { new: { exit: 0, seconds: 5 }, old: { exit: 0, seconds: 5 } }, machine: {} };
-			};
-			const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms: commands(names, copies), arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, out, pollMs: 1, log: () => {}, ...options });
-			return { result, started: started.length };
-		} finally { await rm(out, { recursive: true, force: true }); }
-	};
-	const settle = rooms => rooms.sort((x, y) => Number(x.room.split('.c')[1]) - Number(y.room.split('.c')[1]));
-	const spread = settle(commands(['a', 'b', 'c', 'd'], 5));
-	const one = await play((name, arm) => arm === 'new', { rooms: spread });
-	assert.equal(one.started, 8);
-	assert.deepEqual(one.result.barren, { arms: ['old'], rooms: 8 });
-	assert.equal(one.result.outcomes.filter(outcome => outcome.skipped).length, 12);
-	assert.match(one.result.text, /STOPPED, NO ANSWER: the first 8 rooms gave no valid run on old\..*12 rooms not played/);
-	// One valid run on each arm in time is enough to play on, and the watch can be switched off.
-	const late = await play((name, arm) => arm === 'new' || name === 'd.c2', { rooms: spread });
-	assert.deepEqual([late.started, late.result.barren], [20, null]);
-	const off = await play(() => false, { rooms: spread, barrenAfter: null });
-	assert.deepEqual([off.started, off.result.barren], [20, null]);
-	// Ten copies of one broken room come first: the healthy rooms after them still play.
-	const broken = await play(name => !name.startsWith('a.'), {}, ['a', 'b', 'c', 'd'], 10);
-	assert.deepEqual([broken.started, broken.result.barren], [40, null]);
-	// A batch of one room has no other kind to wait for.
-	const single = await play(() => false, {}, ['a'], 20);
-	assert.deepEqual([single.started, single.result.barren], [8, { arms: ['new', 'old'], rooms: 8 }]);
-});
-
-test('quick bad starts do not stop a batch while good plays are still under way', async () => {
-	const rooms = commands(['a', 'b', 'c', 'd', 'e'], 4);
-	const watch = good => {
-		const w = barrenWatch({ rooms, arms: ['new'], out: '/none', countValid: async dir => ({ valid: good(path.basename(path.dirname(dir))) ? 1 : 0 }) });
-		return w;
-	};
-	// The watch asks by folder, so the room's name is its second last part on Windows too.
-	const slow = name => name.startsWith('e.');
-	const healthy = watch(slow), dead = watch(() => false);
-	for (const w of [healthy, dead]) {
-		for (const room of rooms) w.started(room);
-		for (const room of rooms.filter(room => !slow(room.room))) await w.update(room, { arms: {} });
-		assert.equal(w.reached(), false);
-		// A room that starts later is not waited for.
-		w.started({ room: 'f.c1' });
-		for (const room of rooms.filter(room => slow(room.room))) await w.update(room, { arms: {} });
-	}
-	assert.deepEqual([healthy.reached(), dead.report()], [false, { arms: ['new'], rooms: 20 }]);
-});
-
-test('a running batch waits for its slow good rooms, and a card batch is left to its card', async () => {
-	const play = async (judge, options) => {
-		const out = await mkdtemp(path.join(os.tmpdir(), 'room-barren-run-'));
-		try {
-			const { pool, started } = scriptedPool(out, () => true);
-			const on = new Map();
-			pool.start = async (vm, job) => { started.push(job.room); on.set(vm.id, { room: job.room, polls: 0 }); };
-			// A good room needs 60 looks before it is done, a bad start none.
-			pool.poll = async vm => (judge(on.get(vm.id).room) && ++on.get(vm.id).polls < 60 ? 'running' : 'done');
-			pool.fetch = async (vm, roomName) => {
-				for (const arm of ['new', 'old']) await writeArm(out, roomName, arm, [{ ...row(`spot-${roomName}`, true), ...(judge(roomName) ? {} : { measurementStatus: 'INVALID', measurementReason: 'no AI' }) }]);
-				return { seconds: 5, arms: { new: { exit: 0, seconds: 5 }, old: { exit: 0, seconds: 5 } }, machine: {} };
-			};
-			const rooms = interleaveCopies(commands(['good', 'b', 'c', 'd', 'e'], 6));
-			const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms, arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 4, out, pollMs: 1, log: () => {}, ...options(out) });
-			return { barren: result.barren, started: started.length };
-		} finally { await rm(out, { recursive: true, force: true }); }
-	};
-	assert.deepEqual(await play(name => name.startsWith('good'), () => ({})), { barren: null, started: 30 });
-	const card = out => ({ card: { watch: cardWatch({ card: CARD, newArm: 'new', oldArm: 'old', out }), line: report => cardLine(report, CARD) } });
-	assert.equal((await play(() => false, card)).barren, null);
-	assert.notEqual((await play(() => false, () => ({}))).barren, null);
 });

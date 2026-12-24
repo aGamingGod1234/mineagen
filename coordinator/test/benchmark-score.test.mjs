@@ -9,7 +9,7 @@ import { collectRuns, compareGroups, compareScores, fisher, foldReason, formatCo
 import { handRolledTickRate } from '../../scripts/quality/lib/fixture-play.mjs';
 import { roomVerdict } from '../../scripts/quality/lib/fixture-run.mjs';
 import { damageCounter, recordDamageEvidence } from '../../scripts/quality/lib/damage-counter.mjs';
-import { armResult, parseCommands } from '../../scripts/quality/lib/room-batch-core.mjs';
+import { parseCommands } from '../../scripts/quality/lib/room-batch-core.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const LINE = 'BUILD_ONLY=a node scripts/quality/test-build-live.mjs scripts/quality/build-spots.json $OUT $JAR --descriptive';
@@ -29,51 +29,12 @@ test('a benchmark plays each room as copies x side-by-side arms, longest first, 
 	assert.throws(() => planBenchmark([{ room: 'a', line: LINE }], { repeats: 2, slots: 3 }), /slots/);
 });
 
-for (const error of ['Error: TIMEOUT agent_registered', 'Error: Fixture host command timed out after 30000 ms']) {
-	test(`Nether recovery excludes a verified setup failure: ${error}`, async t => {
-		const root = await mkdtemp(path.join(os.tmpdir(), 'bench-route-'));
-		t.after(() => rm(root, { recursive: true, force: true }));
-		const dir = path.join(root, 'arm'), nether = path.join(dir, 'nether');
-		await mkdir(nether, { recursive: true });
-		const run = { exit: 1 };
-		const judge = async line => {
-			await writeFile(`${dir}.log`, line);
-			return (await judgeExitRun(dir, { run })).verdict;
-		};
-		assert.equal(await judge(error), 'FAIL', 'a timeout alone is ambiguous');
-		await writeFile(path.join(nether, 'fixture-error.json'), JSON.stringify({ error: error + '\n    at Timeout' }));
-		const log = path.join(nether, 'server.log');
-		const loaded = '[Server thread/INFO]: System chat: [Rcon: Marked 36 chunks in minecraft:overworld from [-1, -1] to [4, 4] to be force loaded]';
-		const stop = '[Server thread/INFO]: Stopping server';
-		if (error.includes('host')) {
-			await writeFile(log, `${loaded}\n[Server thread/INFO]: Probe joined the game\n${stop}`);
-			assert.equal(await judge(error), 'FAIL', 'the same command timeout can happen after joining');
-			await writeFile(log, `${loaded}\n${stop}\n`);
-		}
-		assert.equal(await judge(error), 'INVALID');
-		assert.equal(await armResult(dir, run, { script: 'scripts/quality/test-route-recovery-live.mjs' }), null);
-		assert.equal(await judge('Error: TIMEOUT action_result'), 'FAIL');
-		assert.equal(await judge(`AssertionError: failed to return\n${error}`), 'FAIL');
-		const sidecar = path.join(dir, 'trial.json');
-		for (const evidence of [{ ok: false }, { deaths: 1 }, { damageTaken: 2 }]) {
-			await writeFile(sidecar, JSON.stringify(evidence));
-			assert.equal(await judge(error), 'FAIL', 'independent gameplay evidence stands');
-		}
-		await rm(sidecar);
-		for (const result of [{ ok: false }, { deaths: 1 }, { ok: true }]) {
-			await writeFile(path.join(dir, 'results.json'), JSON.stringify({ results: [result] }));
-			assert.equal(await judge(error), 'FAIL', 'the trial started');
-		}
-	});
-}
-
 test('an exit-code room that lost its server is invalid, not a fail of the body', async t => {
 	const dir = await mkdtemp(path.join(os.tmpdir(), 'bench-gone-'));
 	t.after(() => rm(dir, { recursive: true, force: true }));
 	const judge = async (log, exit = 1) => { await writeFile(path.join(dir, 'new.log'), log); return judgeExitRun(path.join(dir, 'new'), { run: { exit } }); };
 	for (const line of ['Error: read ECONNRESET', 'Error: connect ECONNREFUSED 127.0.0.1:38883', 'Error: Replay server exit unconfirmed; preserve its world', 'Error: Fixture host socket closed',
-		'<ref *1> Error: Replay server exit unconfirmed', 'RconError: RCON socket closed', 'RconError: RCON client is closed', 'Error: no active fixture server', 'ProtocolV2Error: Multiplexed bridge handshake is incomplete',
-		'Error: IllegalStateException: DedicatedServer stopped before becoming ready']) {
+		'<ref *1> Error: Replay server exit unconfirmed', 'RconError: RCON socket closed', 'RconError: RCON client is closed', 'Error: no active fixture server', 'ProtocolV2Error: Multiplexed bridge handshake is incomplete']) {
 		const { verdict, reason } = await judge(`room\n${line}\n`);
 		assert.equal(verdict, 'INVALID', line);
 		assert.match(reason, /^lost its server: /);

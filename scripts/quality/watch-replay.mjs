@@ -32,7 +32,6 @@ import { acquireFixtureHost } from './fixture-host.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { deathCounter } from './lib/damage-counter.mjs';
 import { keepDangerFiles } from './lib/danger-rows.mjs';
-import { refuseRetiredSwitches } from './lib/retired-switches.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const sleep = (ms, signal = null) => {
@@ -237,9 +236,6 @@ export function installTickRate(s, tickRate, { wait = sleep } = {}) {
 	s.fastRate = () => s.setRate(tickRate);
 	s.normalRate = () => s.setRate(20);
 	s.gameTicks = async () => { const m = /time is (\d+)/i.exec(String(await s.command('time query gametime').catch(() => ''))); const ticks = m ? Number(m[1]) : null; s.clock?.observe(ticks); return ticks; };
-	// How long to wait before reading the world clock again with this many ticks to go. A quick machine sprints at 1,000 ticks
-	// a second and more, so at sprint a longer wait would sleep past the end.
-	const untilTick = (left, tps = s.rate === 'sprint' ? 1000 : nominal) => Math.max(2, Math.min(250, left * 1000 / tps));
 	// Waits ms of game time. Polls the world clock, so a server that cannot hold the rate still gets the full wait; a frozen
 	// world (tick freeze) ends it after twice the wall time.
 	s.gameSleep = async (ms, { signal } = {}) => {
@@ -252,7 +248,7 @@ export function installTickRate(s, tickRate, { wait = sleep } = {}) {
 			if (signal?.aborted) return;
 			const now = await s.gameTicks();
 			if (signal?.aborted || now === null || now - start >= ticks || Date.now() >= cap) return;
-			await wait(untilTick(ticks - (now - start)), signal);
+			await wait(Math.max(2, Math.min(250, (ticks - (now - start)) * 1000 / nominal)), signal);
 		}
 	};
 	// A wait in which the harness sends and reads nothing (spawn protection running out, a body settling): it passes at the
@@ -273,7 +269,7 @@ export function installTickRate(s, tickRate, { wait = sleep } = {}) {
 					const now = await s.gameTicks();
 					if (now === null || now - start >= ticks) { completed = true; return; }
 					if (Date.now() >= cap) return;
-					await wait(untilTick(ticks - (now - start), 1000));
+					await wait(Math.max(2, Math.min(250, (ticks - (now - start)) * 1000 / nominal)));
 				}
 			} finally {
 				if (!completed) await s.command('tick sprint stop').catch(() => {});
@@ -401,8 +397,7 @@ export function liveRecord(s, extra = {}) {
  * (default on) moves s.record.goalRevision with any newer revision the server sends and answers agent_ready, as the
  * coordinator does; a caller that runs the production coordinator on the bridge (run-incident.mjs) turns it off.
  */
-export async function boot(dir, { jar, template, port, world, seed, goalTicks = 24000, spawnMonsters = false, readyTimeoutMs = 30000, bridgeReadyMs = readyTimeoutMs, bridgeHeartbeatTimeoutMs = 0, extraProperties = '', worldCache = false, onBridge = null, onSpawn = null, handleGoalSpec = true, followRevision = true, tickRate, noHost = false, discardOnStop = process.env.ARENA_FIXTURE_KEEP !== '1', enableRcon = false }) {
-	refuseRetiredSwitches();
+export async function boot(dir, { jar, template, port, world, seed, goalTicks = 24000, spawnMonsters = false, readyTimeoutMs = 30000, bridgeReadyMs = readyTimeoutMs, extraProperties = '', worldCache = false, onBridge = null, onSpawn = null, handleGoalSpec = true, followRevision = true, tickRate, noHost = false, discardOnStop = process.env.ARENA_FIXTURE_KEEP !== '1', enableRcon = false }) {
 	tickRate = bootTickRate(tickRate);
 	const server = path.join(dir, 'server');
 	const extraJvm = (process.env.REPLAY_JAVA_OPTS ?? '').split(' ').filter(Boolean);
@@ -502,7 +497,7 @@ export async function boot(dir, { jar, template, port, world, seed, goalTicks = 
 		s.worldCache = cacheEntry ? (cacheEntry.hit ? 'hit' : 'miss') : 'off';
 		// First boot of these settings: keep the world as generated, before any fixture command touches it.
 		if (cacheEntry && !cacheEntry.hit) await snapshotWorld(cacheEntry, path.join(server, 'world'), s.command).catch(error => console.log(`[world cache] not saved: ${error.message}`));
-		s.bridge = new MultiplexedServerBridge({ port, secret, ...(bridgeHeartbeatTimeoutMs ? { heartbeatTimeoutMs: bridgeHeartbeatTimeoutMs } : {}) }, {}); s.inbox = new Inbox(s.bridge);
+		s.bridge = new MultiplexedServerBridge({ port, secret }, {}); s.inbox = new Inbox(s.bridge);
 		s.bridge.on('observation', e => { s.clock?.observe(e.payload?.world?.gameTime); if (e.agentId === s.record?.agentId && e.payload.ready) s.observation = e.payload; });
 		if (handleGoalSpec) s.bridge.on('goal_spec_request', e => { s.bridge.send('goal_spec_proposal', e.agentId, { requestId: e.payload.requestId, summary: 'Incident replay', predicate: { type: 'survive_duration', ticks: proposedGoalTicks(e.payload.originalRequest, goalTicks) } }).catch(() => {}); });
 		if (followRevision) s.bridge.on('message', event => {

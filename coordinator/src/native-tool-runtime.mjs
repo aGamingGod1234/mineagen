@@ -26,6 +26,7 @@ import { firstStepWake, noteTold, takesOver } from './newer-order.mjs';
 import { Habits } from './system1/habits.mjs';
 import { matchesAction, serverTimingTraceFields, modelActionObservation, terminalReceipt } from './action-feedback.mjs';
 import { continuationStop } from './travel-continuation.mjs';
+import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
 import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget, gatherSide, refusedGatherFloor } from './gather-targets.mjs';
@@ -39,11 +40,13 @@ import { runInventoryRepair } from './inventory-repair.mjs';
 import { portalNextStage } from './skill-fits.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
 import { ReflexBook, STANCE_SETTINGS } from './reflexes.mjs';
+import { LeftPools, portalErrand, runErrand, skipsIronTrip } from './portal-bag.mjs';
 import { hostileIsDanger, searchFor } from './find-search.mjs';
 import { groundOfView, mergeSurveys, sweepKey, sweepSightings, sweepView, wrapDegrees } from './camera-sweep.mjs';
 export { groundOfView, mergeSurveys } from './camera-sweep.mjs';
 import { ORE_LEAD_STEPS, ORE_LEAD_STOP_CODE, STEP_ACTIONS, oreLeadRows, sameVein, stepOreLead } from './wake-filter.mjs';
 import { MINE_REACH, harvestable, oreNeeded } from './need-sources.mjs';
+import { keepOre, withOreSeen } from './order-stops.mjs';
 import { defaultServiceTier } from './constants.mjs';
 import { actionLeaseTimeoutMs, requestedActionTimeoutMs } from './work-lease-supervisor.mjs';
 import { PLAN_COUNT_ACTIONS, countSkillDurationMs, planCountDefault } from './plan-count.mjs';
@@ -98,9 +101,6 @@ const LEG_PUBLICATION_MS = 1_500;
 // A newly mined item needs ten game ticks before the player can collect it.
 const DIG_PICKUP_TICKS = 11;
 const RUNNING_ACTION_STATES = new Set(['RUNNING', 'PREPARING', 'CANCELLING', 'CANCELLATION_UNCONFIRMED']);
-// Orders of many body moves that can wait for the running step (after).
-const SKILL_KINDS = new Set(['obtain', 'find']);
-const toolName = (tool) => tool.actionType ?? tool.kind;
 // Body calls that may carry reflex rules to install before they act.
 const REFLEX_CARRIER_KINDS = new Set(['action', 'sequence', 'gather', 'find', 'obtain']);
 // Rejections about handles or body ownership carry the current handles so the next call can succeed.
@@ -146,6 +146,7 @@ export class NativeToolRuntime {
 	#lastSweeps = new Map();
 	// Remembered places a search went to and did not see its target at, or could not reach: later searches skip them.
 	#missedPlaces = new Map();
+	#leftPools = new Map();
 	// The last spot each body stood on under open sky: the way up out of a wet hole or a flooded chamber ends there.
 	#openSky = new Map();
 	// Open-sky spots stood on near the last one (SKY_TOP_NEAR blocks across): the highest is the ground a stair was cut down from.
@@ -165,6 +166,7 @@ export class NativeToolRuntime {
 	#planNeeds;
 	/** System 1 habits that run before the model's order (system1/habits.mjs). */
 	#habits;
+	#orders = new OrderLedger({ now: () => this.#stepNow() });
 	#onRuntimeEvent;
 	#onWorkStarted;
 	#onModelActionCancelled;
@@ -199,8 +201,8 @@ export class NativeToolRuntime {
 	#steps = new Map();
 	// Background obtain and find (skill-jobs.mjs): the call returns RUNNING and the job's end wakes the model.
 	#jobs = new SkillJobs({ blockingRun: (record, operation) => this.#withBlockingToolRun(record, operation), epoch: (agentId) => this.#executionEpoch(agentId),
-		latest: (agentId) => this.#observations.get(agentId), steps: this.#steps, action: (agentId) => this.#actions.get(agentId),
-		cancel: (record, actionId) => this.#cancelAction(record, { kind: 'cancel_action', actionId, goalRevision: record.goalRevision }),
+		latest: (agentId) => this.#observations.get(agentId), steps: this.#steps, orders: this.#orders, action: (agentId) => this.#actions.get(agentId),
+		cancel: (record, actionId, by) => this.#cancelAction(record, { kind: 'cancel_action', actionId, goalRevision: record.goalRevision }, { by }),
 		interrupt: (agentId, options) => this.interruptBlockingTool(agentId, options), disarm: (agentId) => { if (this.#armedDangerInterrupts.get(agentId) === true) this.disarmBlockingInterrupt(agentId); },
 		workStarted: (...args) => this.#onWorkStarted(...args), onEvent: (...args) => this.#onRuntimeEvent(...args), now: () => this.#stepNow(), trace: (...args) => this.#trace(...args) });
 	// The admitted background do_step per agent: its intent's action id, the leg running now and its until sighting.
@@ -749,7 +751,7 @@ export class NativeToolRuntime {
 		// Explicit resource ids and words from the model's own active plan steps also select remembered sightings.
 		const vocabulary = this.#planVocabulary?.(record, ownedSource?.world?.worldId ?? null) ?? null;
 		const recentlySeen = this.#occupancy.recentlySeen?.(record.agentId, ownedSource, record, vocabulary);
-		return this.#withLastFailure(record, deliver, reservation, { ...view, ...(leftBehind.length === 0 ? {} : { leftBehind }), ...(ownStairs.length === 0 ? {} : { ownStairs }), ...(descent === null ? {} : { descent }), ...(recentlySeen == null ? {} : { recentlySeen }) });
+		return this.#withLastFailure(record, deliver, reservation, { ...view, ...(leftBehind.length === 0 ? {} : { leftBehind }), ...(ownStairs.length === 0 ? {} : { ownStairs }), ...(descent === null ? {} : { descent }), ...(recentlySeen == null ? {} : { recentlySeen }), ...this.#orders.view(record.agentId, record.goalRevision) });
 	}
 
 	/**
@@ -969,8 +971,6 @@ export class NativeToolRuntime {
 	}
 
 	async #executeTool(request, record, lifecycleGeneration) {
-		// A chained obtain or find is no step of its own until its turn comes: the running one keeps that place.
-		if (request.tool.after !== undefined && SKILL_KINDS.has(request.tool.kind)) return this.#executeAfter(this.#withLegChainHandle(record, request), record, lifecycleGeneration);
 		if (request.tool.step !== undefined) return this.#executeStep(request, record, lifecycleGeneration);
 		if (request.tool.inspectAfter !== undefined) {
 			// The model's follow-up read, taken once the body work has ended. A call still running (interrupted by
@@ -1040,7 +1040,7 @@ export class NativeToolRuntime {
 		}
 		if (request.tool.kind === 'cancel_action') {
 			this.#holdCancelGate(record, request.tool);
-			return this.#cancelAction(record, request.tool);
+			return this.#cancelAction(record, request.tool, { by: 'model' });
 		}
 		if (request.tool.kind === 'notebook' || request.tool.kind === 'query_memory' || request.tool.kind === 'task_memory') return this.#memory(request, record);
 		if (request.tool.after !== undefined) return this.#executeAfter(request, record, lifecycleGeneration);
@@ -1079,7 +1079,7 @@ export class NativeToolRuntime {
 			this.#armedDangerInterrupts.delete(record.agentId);
 			this.#takeovers.set(record.agentId, swap);
 			try {
-				const stopped = await this.#cancelAction(record, { actionId: older.actionId, goalRevision: record.goalRevision });
+				const stopped = await this.#cancelAction(record, { actionId: older.actionId, goalRevision: record.goalRevision }, { by: 'model' });
 				if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while the newer order took over');
 				if (!TERMINAL_ACTION_STATES.has(stopped.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'The running order must stop before the newer one starts');
 				this.#trace('native_newer_order', { agentId: record.agentId, goalRevision: record.goalRevision, actionId: older.actionId, replaced: older.actionType, by: request.tool.actionType ?? request.tool.kind });
@@ -1099,6 +1099,8 @@ export class NativeToolRuntime {
 		if (request.tool.keepGoing === true) return this.#executeKeepGoing(request, record, lifecycleGeneration);
 		if (this.#sequenceFinishReservations.has(record.agentId)) throw codedError('NATIVE_ACTION_IN_PROGRESS', 'A finishing native sequence owns the player until its fresh sample and goal verification settle');
 		if (this.#sweeps.has(record.agentId)) throw codedError('NATIVE_ACTION_IN_PROGRESS', 'A camera sweep owns this player until sampling completes');
+		const errand = this.#portalErrand(request.tool, record);
+		if (errand !== null) request = { ...request, tool: errand };
 		if (request.tool.kind === 'start_action') return this.#executeAction(request, record, { ...request.tool, kind: 'action' }, null, false);
 		if (request.tool.kind === 'finish') return this.#finish(request, record, lifecycleGeneration);
 		if (request.tool.kind === 'explore_frontier') return this.#exploreFrontier(request, record);
@@ -1161,11 +1163,12 @@ export class NativeToolRuntime {
 	 * started after its predecessor, leaves the running step's intent alone. gather, craft and smelt end inside this call.
 	 */
 	async #executeStep(request, record, lifecycleGeneration) {
-		const { step, reflexes: entries, ...tool } = request.tool;
+		const { step, reflexes: entries, ...asked } = request.tool;
+		const tool = this.#portalErrand(asked, record) ?? asked;
 		const originalMine = step.mineOnArrival ? mineTarget(tool.arguments, this.#observations.get(record.agentId)?.observation ?? {}) : undefined;
 		const reflexes = entries === undefined ? null : await this.#setReflexes(record, entries);
 		const background = tool.kind === 'start_action';
-		const entry = { goalRevision: record.goalRevision, verb: step.verb, ...(step.seen === undefined ? {} : { seen: step.seen }), intentId: null, actionId: null, seenWoken: false };
+		const entry = { goalRevision: record.goalRevision, verb: step.verb, ...(step.seen === undefined ? {} : { seen: step.seen }), intentId: null, actionId: null, seenWoken: false, orderId: null };
 		if (!background) this.#steps.set(record.agentId, entry);
 		// An emergency arrives mid-step (drowning under a dig, a skeleton during travel): escape stops the running body
 		// action itself instead of being refused as busy, which would cost the model a cancel call first.
@@ -1175,18 +1178,19 @@ export class NativeToolRuntime {
 		let replaced = null;
 		if (running !== undefined && running.goalRevision === record.goalRevision && running.cancelling !== true) {
 			const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
-			const cancelled = await this.#cancelAction(record, { kind: 'cancel_action', actionId: running.actionId, goalRevision: running.goalRevision });
+			const cancelled = await this.#cancelAction(record, { kind: 'cancel_action', actionId: running.actionId, goalRevision: running.goalRevision }, { by: 'escape' });
 			if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while stopping the step escape replaces');
 			if (!TERMINAL_ACTION_STATES.has(cancelled.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'escape needs the running step to be stopped first');
 			replaced = replacementReceipt(cancelled, running.actionId);
 		}
+		entry.orderId = this.#orders.beginStep(record.agentId, { goalRevision: record.goalRevision, verb: step.verb, target: asked.arguments ?? null, why: step.why });
 		let result;
 		try { result = await this.#executeTool({ ...request, tool, planStep: step, originalMine }, record, lifecycleGeneration); }
-		catch (error) { throw reflexes === null ? error : Object.assign(error, { reflexes }); }
+		catch (error) { this.#orders.end(record.agentId, entry.orderId, { error }); throw reflexes === null ? error : Object.assign(error, { reflexes }); }
 		finally { if (this.#steps.get(record.agentId) === entry && !this.#jobs.holds(entry)) this.#steps.delete(record.agentId); }
-		// A background job keeps this entry (skill-jobs.mjs).
+		// A background job keeps this entry and ends its order itself (skill-jobs.mjs).
 		const job = this.#jobs.holds(entry);
-		const admitted = job || background && RUNNING_ACTION_STATES.has(result?.state) && typeof result?.actionId === 'string';
+		const admitted = this.#orders.called(record.agentId, entry.orderId, result, job || background && RUNNING_ACTION_STATES.has(result?.state) && typeof result?.actionId === 'string', tool.kind === 'action' ? this.#actions.get(record.agentId) : null);
 		if (result === null || typeof result !== 'object') return result;
 		if (admitted && !job) await this.#beginStep(record, entry, result.actionId, step);
 		const { seen: _seen, ...shown } = step;
@@ -1216,8 +1220,8 @@ export class NativeToolRuntime {
 	/** Follows the step's action (and each keepGoing leg after it) and retires the step when the last one ends. */
 	#watchStepEnd(record, entry) {
 		const active = this.#actions.get(record.agentId);
-		if (active === undefined || active.actionId !== entry.actionId || active.goalRevision !== entry.goalRevision) { void this.#retireStep(record, entry); return; }
-		active.result.then(async () => {
+		if (active === undefined || active.actionId !== entry.actionId || active.goalRevision !== entry.goalRevision) { void this.#retireStep(record, entry, entry.orderId === null ? {} : { result: this.#actionStatus({ ...record, goalRevision: entry.goalRevision }, entry.actionId) }); return; }
+		active.result.then(async (result) => {
 			// A keepGoing chain decides its next leg from this leg's result; the step goes on while a leg of its chain runs.
 			if (active.legChain !== undefined) await active.legChain.decision;
 			const next = this.#actions.get(record.agentId);
@@ -1226,12 +1230,13 @@ export class NativeToolRuntime {
 				this.#watchStepEnd(record, entry);
 				return;
 			}
-			await this.#retireStep(record, entry);
-		}, () => this.#retireStep(record, entry));
+			await this.#retireStep(record, entry, { result });
+		}, (error) => this.#retireStep(record, entry, { error }));
 	}
 
-	async #retireStep(record, entry) {
+	async #retireStep(record, entry, ended = {}) {
 		if (this.#stepRuns.get(record.agentId) === entry) this.#stepRuns.delete(record.agentId);
+		this.#orders.end(record.agentId, entry.orderId, ended);
 		if (this.#taskPlan === null || entry.intentId === null) return;
 		try { await this.#taskPlan(record, { kind: 'task_plan', operation: 'retire_intent', actionId: entry.intentId }); }
 		catch { /* a changed goal already retired it */ }
@@ -1286,6 +1291,7 @@ export class NativeToolRuntime {
 		state.known = state.known.slice(-64);
 		if (lead === null) return null;
 		const { row, resource } = lead;
+		state.lead = lead;
 		const at = `@${row.x},${row.y},${row.z}`;
 		const target = stepTargetText(active.arguments);
 		const take = `${row.distance > MINE_REACH ? `travel_to ${at} then ` : ''}do_step mine ${at}`;
@@ -1313,6 +1319,12 @@ export class NativeToolRuntime {
 		state.line = null;
 		return line;
 	}
+
+	/** The call blocking the AI now, as order-stops.mjs reads and marks it, or undefined. */
+	orderRun(record) { return this.#blockingToolRuns.get(record.agentId); }
+
+	/** skills.orderKeepsOre: whether the sighting stepOreLead just named waits for the running obtain's result (order-stops.mjs keepOre). */
+	keepOreForOrder(record, neededNames) { return keepOre(this.orderRun(record), this.#oreLeads.get(record.agentId)?.lead, neededNames); }
 
 	/** The request with any earlier keepGoing leg handle mapped to the leg running now (or the chain's last leg). */
 	#withLegChainHandle(record, request) {
@@ -1355,7 +1367,7 @@ export class NativeToolRuntime {
 		const chain = this.#legChains.get(record.agentId);
 		chain.replied = true;
 		const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
-		const cancelled = await this.#cancelAction(record, { actionId: active.actionId, goalRevision: record.goalRevision });
+		const cancelled = await this.#cancelAction(record, { actionId: active.actionId, goalRevision: record.goalRevision }, { by: 'model' });
 		if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while stopping the keepGoing leg');
 		if (!TERMINAL_ACTION_STATES.has(cancelled.state)) throw codedError('CANCEL_ACK_UNCONFIRMED', 'The keepGoing leg must stop before this call runs');
 		this.#trace('native_keep_going_replied', { agentId: record.agentId, goalRevision: record.goalRevision, actionId: active.actionId, legs: chain.legs, state: cancelled.state });
@@ -1386,7 +1398,7 @@ export class NativeToolRuntime {
 					recoveryHint: 'The planned action did not start. Check the predecessor and stop or replace it before changing course.' };
 				if (RUNNING_ACTION_STATES.has(status.state)) {
 					return { state: 'NOT_STARTED', reasonCode: 'AFTER_INTERRUPTED', interruptedBy: 'danger', predecessor: status,
-						recoveryHint: `${toolName(tool)} did not start. replaceAction with actionId ${after} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.` };
+						recoveryHint: `${tool.actionType} did not start. replaceAction with actionId ${after} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.` };
 				}
 				predecessor = status;
 			} else {
@@ -1405,37 +1417,16 @@ export class NativeToolRuntime {
 		}
 		// The failure reaches the model here, with fresh facts, instead of as a later event.
 		if (isFailureResult(predecessor)) this.#markFailureDelivered(record, after);
-		this.#trace('native_after_not_started', { agentId: record.agentId, goalRevision: record.goalRevision, after, actionType: toolName(tool), predecessorState: predecessor.state, reasonCode: predecessor.reasonCode ?? null });
+		this.#trace('native_after_not_started', { agentId: record.agentId, goalRevision: record.goalRevision, after, actionType: tool.actionType, predecessorState: predecessor.state, reasonCode: predecessor.reasonCode ?? null });
 		const { source: _source, ...receipt } = predecessor;
 		return this.#withPostAction(record, { state: 'NOT_STARTED', reasonCode: 'PREDECESSOR_NOT_SUCCEEDED', predecessor: receipt,
-			message: `${toolName(tool)} was not started because ${after} ended ${predecessor.state}${predecessor.reasonCode ? ` ${predecessor.reasonCode}` : ''}; decide from these facts.` },
+			message: `${tool.actionType} was not started because ${after} ended ${predecessor.state}${predecessor.reasonCode ? ` ${predecessor.reasonCode}` : ''}; decide from these facts.` },
 		this.#executionEpoch(record.agentId), resolved);
 	}
 
 	async #executePlanned(plan, request, tool, record, lifecycleGeneration) {
 		try { return await this.#executeAfter({ ...request, plan, tool: { ...tool, after: plan.after } }, record, lifecycleGeneration); }
 		finally { this.#plans.settle(plan); }
-	}
-
-	/**
-	 * The last checks before a planned move. An obtain or find that loses its plan before its first move stops here: left
-	 * running it had each move refused in turn, then reported the ore as not found or the water as out of reach.
-	 */
-	#mayMove({ plan, tool }, record, reserved = undefined) {
-		if (!plan || this.#planReady(plan, record, reserved)) return true;
-		if (tool.kind === 'obtain' || tool.kind === 'find') {
-			plan.dropped = true;
-			this.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: 'PLAN_INVALIDATED' } });
-		}
-		return false;
-	}
-
-	/** The reply of an obtain or find: its own result, or, when #mayMove stopped it before its first move with the item not held, that it never started. */
-	async #orNotStarted(request, blockingRun, work) {
-		const result = await work().catch((error) => { if (!request.plan?.dropped) throw error; });
-		if (!request.plan?.dropped || result?.held >= result?.asked) return result;
-		return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', ...(blockingRun.interruptedBy === 'danger' ? { interruptedBy: 'danger' } : {}),
-			message: `${toolName(request.tool)} was not started: ${this.#plans.lost(request.plan)}. Send it without after if it is still right.` };
 	}
 
 	#planReady(plan, record, reserved = undefined) {
@@ -1451,12 +1442,10 @@ export class NativeToolRuntime {
 		const followUpReady = request.plan ? this.#planReady(request.plan, record)
 			: !getSwitch('orders.concurrentPlan', this.#environment).value || this.#plans.allowsUnclaimed(record.agentId, predecessor, request.tool);
 		if (!followUpReady) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor,
-			message: `${toolName(request.tool)} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
+			message: `${request.tool.actionType} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
-		// An obtain or find keeps the drop checks until its first move is sent (#executeAction); later moves answer to its own.
 		if (turned !== null && request.plan) this.#plans.sent(request.plan);
-		request.onTurn?.();
 		const result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration);
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
@@ -1616,7 +1605,7 @@ export class NativeToolRuntime {
 
 	async #replaceAction(request, record, blockingRun, yieldFiring = null) {
 		const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
-		const cancelled = await this.#cancelWithYield(record, request.tool, yieldFiring, { blockingRun });
+		const cancelled = await this.#cancelWithYield(record, request.tool, yieldFiring, { blockingRun, by: 'model' });
 		if (cancelled.interruptedBy !== undefined) return cancelled;
 		if (this.#executionEpoch(record.agentId) !== expectedEpoch) throw codedError('STALE_NATIVE_TOOL', 'Lifecycle changed while cancelling the replaced action');
 		// Any authoritative terminal result releases the old action, even if it beat the cancel to the server.
@@ -1939,13 +1928,14 @@ export class NativeToolRuntime {
 		}
 	}
 
-	async #cancelAction(record, tool, { newEpoch = true, blockingRun = null, beforeCancel = null } = {}) {
+	async #cancelAction(record, tool, { newEpoch = true, blockingRun = null, beforeCancel = null, by = null } = {}) {
 		const actionMap = [this.#actions, this.#communications].find((actions) => actions.get(record.agentId)?.actionId === tool.actionId);
 		const active = actionMap?.get(record.agentId);
 		const rejected = this.#operationRejection(record, { ...tool, kind: 'cancel_action' });
 		if (rejected !== null) throw codedError(rejected.code, rejected.message);
 		// The cancel goes on from here, with no await before it is sent: a replace's yield starts now and reaches the bridge first.
 		beforeCancel?.();
+		this.#orders.cancelling(record.agentId, this.#stepRuns.get(record.agentId), tool.actionId, by);
 		this.#answerLegChain(record, tool.actionId);
 		active.cancelling = true;
 		active.cancellationUncertain = false;
@@ -2125,7 +2115,11 @@ export class NativeToolRuntime {
 	 * Danger interrupting the blocking run ends it with what is done so far.
 	 */
 	async #executeObtain(request, record, tool, executionEpoch, blockingRun) {
-		return this.#orNotStarted(request, blockingRun, () => this.#runObtain(request, record, tool, executionEpoch, blockingRun));
+		const result = await this.#runObtain(request, record, tool, executionEpoch, blockingRun);
+		if (blockingRun.oreSeen === undefined) return result;
+		const needed = oreNeeded(blockingRun.oreNeeds());
+		return withOreSeen(result, blockingRun, { known: this.resourcesFor(record.agentId, { kinds: ['block'] }), needed: (blockId) => needed(blockId) !== null,
+			floods: this.#obtainPlaced.get(record.agentId)?.approaches ?? [], items: this.#observations.get(record.agentId)?.observation?.inventory?.items ?? [] });
 	}
 
 	async #runObtain(request, record, tool, executionEpoch, blockingRun) {
@@ -2187,7 +2181,7 @@ export class NativeToolRuntime {
 			},
 			// A place obtain could not reach (an ore across a cave): kept with the searches' missed places, so find no longer
 			// reports it or its vein as a sighting.
-			missPlace: (place, why) => this.#searchBody(request, record, executionEpoch, blockingRun, 'obtain').missPlace(place, why),
+			missPlace: (place, why) => { (blockingRun.oreMissed ??= []).push({ ...place, why }); this.#searchBody(request, record, executionEpoch, blockingRun, 'obtain').missPlace(place, why); },
 			missedPlaces: () => this.#searchBody(request, record, executionEpoch, blockingRun, 'obtain').missedPlaces(),
 			// A look round before deciding where a source is: what it shows joins the seen resources (seen-resources.mjs).
 			look: (args) => this.#searchBody(request, record, executionEpoch, blockingRun, 'obtain').look(args),
@@ -2259,13 +2253,13 @@ export class NativeToolRuntime {
 		const kept = this.#obtainMemory(record.agentId, this.#observations.get(record.agentId)?.observation ?? null);
 		const stations = { now: this.#stepNow, placed: kept.placed, loads: kept.loads, approaches: kept.approaches, looted: kept.looted };
 		const held = inventoryKey(this.#observations.get(record.agentId)?.observation);
-		const result = await runObtain(tool.arguments, body, stations);
+		// Until the item is in hand the order is the AI's own (order-stops.mjs); the kit trip after it is the habit's.
+		blockingRun.ownOrder = request.habitTurned !== true;
+		const result = await runObtain(tool.arguments, body, stations).finally(() => { blockingRun.ownOrder = false; });
 		// COMBAT-2: a failed obtain that still changed what is held (iron mined before the search gave out) keeps the kit
 		// too; a time-out or a stop for danger does not, and a failure that changed nothing has nothing new to keep.
 		const changed = result?.state === 'FAILED' && held !== null && inventoryKey(this.#observations.get(record.agentId)?.observation) !== held;
 		if (!this.#kitHabit || !(result?.state === 'SUCCEEDED' || changed) || interrupted() || !current()) return result;
-		// The order itself ended without a move. The kit is no part of what waited: it starts from a safe body or not at all.
-		if (request.plan) { if (!this.#planReady(request.plan, record)) return result; this.#plans.sent(request.plan); }
 		// The kit habit (kit-habit.mjs): from what is held, keep a shield, armour and food in reach before handing back.
 		// What this obtain handed back is kept from kit crafts (obtain iron_ingot count 3 keeps its 3 ingots).
 		const asked = resolveObtainItem(tool.arguments?.item ?? '');
@@ -2285,7 +2279,8 @@ export class NativeToolRuntime {
 			const lastTopUp = this.#ironTopUps.get(record.agentId);
 			const item = String(tool.arguments?.item ?? '');
 			const fullTrip = netherKitEnabled() && /^(?:minecraft:)?iron_(?:chestplate|leggings|boots|helmet)$/.test(item);
-			const eligible = (IRON_KIT_ITEMS.test(item) || fullTrip) && (lastTopUp === undefined || this.#stepNow() - lastTopUp >= IRON_TOPUP_SPACING_MS);
+			const eligible = (IRON_KIT_ITEMS.test(item) || fullTrip) && (lastTopUp === undefined || this.#stepNow() - lastTopUp >= IRON_TOPUP_SPACING_MS)
+				&& !skipsIronTrip(this.#observations.get(record.agentId)?.observation);
 			// kit.tripOverrule: the model's ironTrip:false skips the trip this once (the habit's crafts and equips still run).
 			skipped = eligible && tool.arguments?.ironTrip === false && tripOverruleEnabled();
 			if (skipped) this.#trace('native_iron_trip_skipped', { agentId: record.agentId, goalRevision: record.goalRevision, after: item });
@@ -2511,6 +2506,12 @@ export class NativeToolRuntime {
 		}
 	}
 
+	/** portal.bagReady: build nether_portal with no lava at hand searches for it first, as one job (portal-bag.mjs). */
+	#portalErrand(tool, record) {
+		const observation = this.#observations.get(record.agentId)?.observation;
+		return portalErrand(tool, observation, process.env, this.#leftPools.get(record.agentId)?.left(observation?.world?.dimension));
+	}
+
 	/**
 	 * find: search for a block, biome, mob or structure as a player does and stop the moment it is seen (find-search.mjs
 	 * decides how). Every move is an ordinary body action (lookAround, travel_to, dig_to, fight_target) from a fresh
@@ -2520,7 +2521,19 @@ export class NativeToolRuntime {
 	async #executeFind(request, record, tool, executionEpoch, blockingRun) {
 		const { timeoutMs, within, ...target } = tool.arguments;
 		blockingRun.searching = true;
-		try { return await this.#orNotStarted(request, blockingRun, () => searchFor(target, this.#searchBody(request, record, executionEpoch, blockingRun, 'find'), { timeoutMs, within })); }
+		const body = this.#searchBody(request, record, executionEpoch, blockingRun, 'find');
+		let pools;
+		if (tool.thenBuild !== undefined) {
+			pools = this.#leftPools.get(record.agentId) ?? new LeftPools(() => this.#clock.now());
+			this.#leftPools.set(record.agentId, pools);
+			const missed = body.missedPlaces;
+			body.missedPlaces = () => [...missed(), ...pools.left('minecraft:overworld')];
+		}
+		try {
+			return await runErrand(tool, { find: () => searchFor(target, body, { timeoutMs, within }),
+				body, moving: () => { blockingRun.searching = false; },
+				interrupted: () => blockingRun.interruptedBy !== null, pools, extendLease: ms => request.extendLease?.(ms) });
+		}
 		finally { blockingRun.searching = false; }
 	}
 
@@ -2748,7 +2761,7 @@ export class NativeToolRuntime {
 	}
 
 	async #executeAction(request, record, tool, sequenceIndex = null, waitForCompletion = true, sequenceFinishToken = null, { issued = null, issuer = null, checkLeg = null } = {}) {
-		if (!this.#mayMove(request, record)) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', ...(request.plan.dropped ? { interruptedBy: 'fork' } : {}),
+		if (request.plan && !this.#planReady(request.plan, record)) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED',
 			message: `${tool.actionType} was not started: ${this.#plans.lost(request.plan)}. Send it without after if it is still right.` };
 		// All native routes, including replacement, meet here.
 		tool = constrainNavigationAction(tool, record.currentGoalSpec);
@@ -2879,7 +2892,7 @@ export class NativeToolRuntime {
 			if (this.#registry !== null && (current === null || current === undefined || current.goalRevision !== record.goalRevision)) {
 				throw codedError('STALE_PLAN', 'Native action became stale before bridge send');
 			}
-			if (!this.#mayMove(request, record, active)) throw codedError('STALE_PLAN', 'Follow-up invalidated before bridge send');
+			if (request.plan && !this.#planReady(request.plan, record, active)) throw codedError('STALE_PLAN', 'Follow-up invalidated before bridge send');
 			if (request.plan) this.#plans.sent(request.plan);
 			// A push can change the footing, the count or the dimension while the
 			// dispatch is written. Recheck before letting the body move again.
@@ -3039,11 +3052,10 @@ export class NativeToolRuntime {
 	// Reject conflicting evidence before it can reach either the caller or the durable acknowledgement path.
 	conflictingRespawnReceipt(agentId, payload) {
 		if (payload.commandId !== undefined && payload.commandId !== payload.actionId) return true;
-		// The bridge puts RESULT_UNREADABLE for a reason, and the action ID for a trace, that it could not read.
-		if (payload.state === 'SUCCEEDED' && payload.reasonCode !== 'VANILLA_RESPAWNED' && payload.reasonCode !== 'RESULT_UNREADABLE') return true;
+		if (payload.state === 'SUCCEEDED' && payload.reasonCode !== 'VANILLA_RESPAWNED') return true;
 		const active = this.#pendingRespawns.get(agentId) ?? this.#actions.get(agentId);
 		return active?.actionId === payload.actionId && active?.actionType === 'respawn'
-			&& (!active.dispatched || (payload.traceId !== undefined && active.traceId !== payload.traceId && payload.traceId !== payload.actionId));
+			&& (!active.dispatched || (payload.traceId !== undefined && active.traceId !== payload.traceId));
 	}
 
 	// Admission can precede or follow the lifecycle change. Only the original caller may hear a detached result.
@@ -3238,6 +3250,7 @@ export class NativeToolRuntime {
 	async #disposeOnce(agentId, reason, next) {
 		this.#plans.forget(agentId);
 		this.#jobs.dispose(agentId);
+		this.#orders.disposing(agentId, [this.#stepRuns.get(agentId), this.#steps.get(agentId)], reason, FORGET_REASONS.test(String(reason)));
 		this.#obtainPlaced.get(agentId)?.approaches.splice(0);
 		this.#executionEpochs.set(agentId, this.#executionEpoch(agentId) + 1);
 		const spatialWrites = this.#spatialWrites.get(agentId) ?? 0;
@@ -3270,6 +3283,7 @@ export class NativeToolRuntime {
 			this.#placedWorkstations.clear(agentId);
 			this.#lastSweeps.delete(agentId);
 			this.#missedPlaces.delete(agentId);
+			this.#leftPools.delete(agentId);
 			this.#resources.delete(agentId);
 			this.#dugStairs.clear(agentId);
 			this.#lastLive.delete(agentId);

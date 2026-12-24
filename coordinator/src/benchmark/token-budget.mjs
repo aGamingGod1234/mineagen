@@ -2,7 +2,8 @@ import { buildNativeEventInput } from '../dynamic-main.mjs';
 import { ModelObservationViews, encodeNativeEventInput } from '../model-fact-encoding.mjs';
 import { MINECRAFT_DYNAMIC_TOOLS, NATIVE_AGENT_INSTRUCTIONS, minecraftCapabilities } from '../native-minecraft-tools.mjs';
 
-// Byte sizes come from the real builders and encoders.
+/** Byte sizes come from the real builders and encoders; tokens use the rough 4 bytes/token ratio of JSON-heavy English. */
+export const BYTES_PER_TOKEN = 4;
 
 export const MEASURED_SESSION = Object.freeze({
 	minutes: 58,

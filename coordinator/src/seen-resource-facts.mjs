@@ -8,17 +8,6 @@ export const MAX_REMEMBERED_ITEMS = 32;
 const AIR = /(^|:)(air|cave_air|void_air)$/;
 const STOP = new Set(['minecraft', 'gather', 'collect', 'find', 'get', 'one', 'some', 'the', 'and', 'with', 'from', 'make', 'craft', 'build', 'beat', 'game']);
 const words = text => String(text ?? '').toLowerCase().split(/[^a-z0-9]+/).map(word => word.replace(/s$/, '')).filter(word => word.length >= 3 && !STOP.has(word));
-// Every view checks up to 1,024 remembered blocks, which share a few hundred labels: split each label once.
-const MAX_LABELS = 2048;
-const labels = new Map();
-function labelWords(text) {
-	let found = labels.get(text);
-	if (found === undefined) {
-		if (labels.size >= MAX_LABELS) labels.clear();
-		labels.set(text, found = words(text));
-	}
-	return found;
-}
 
 /**
  * Only vocabulary supplied by the goal, its predicate or the model's own active plan steps
@@ -39,8 +28,8 @@ export function resourceFilter(record, vocabulary = null) {
 		const id = item ? row.itemId : row.blockId;
 		if (AIR.test(id)) return false;
 		if (ids.has(id) || (row.tags ?? []).some(tag => ids.has(tag))) return true;
-		if (tokens.size === 0) return false;
-		return labelWords([id, ...(row.tags ?? [])].join(' ')).some(word => tokens.has(word));
+		const labels = words([id, ...(row.tags ?? [])].join(' '));
+		return labels.some(word => tokens.has(word));
 	};
 }
 

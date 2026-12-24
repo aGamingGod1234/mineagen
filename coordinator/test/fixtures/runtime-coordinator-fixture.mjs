@@ -5,7 +5,7 @@ import { AgentRegistry, DynamicAgentState } from '../../src/agent-registry.mjs';
 import { createDynamicCoordinator as createProductionCoordinator } from '../../src/dynamic-main.mjs';
 import { PlanningScheduler } from '../../src/planning-scheduler.mjs';
 import { validateProtocolV2Payload } from '../../src/protocol-v2.mjs';
-import { waitUntil as eventually } from '../helpers/wait-until.mjs';
+const testPollTimeout=globalThis.setTimeout;
 
 function createDynamicCoordinator(config, dependencies = {}) {
 	return createProductionCoordinator(config, { memoryDirectory: null, ...dependencies });
@@ -144,6 +144,15 @@ const DEATH = Object.freeze({
 	respawnYaw: 37.5, respawnPitch: -12.25, respawnForced: true, gameMode: 'spectator', diedAtEpochMs: 2,
 });
 
+
+async function eventually(predicate) {
+	// Admission now performs real filesystem I/O, including in temporary-store tests.
+	for (let index = 0; index < 1000; index += 1) {
+		if (predicate()) return;
+		await new Promise((resolve) => testPollTimeout(resolve, 5));
+	}
+	throw new Error('condition was not reached');
+}
 
 
 async function start(dependencies = {}) {

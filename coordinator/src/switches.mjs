@@ -97,8 +97,9 @@ export function list({ fallback = [] } = {}) {
 	} });
 }
 
-// Java readers' shapes, named once: Boolean.getBoolean (any case, no trim), !"false".equals.
+// Java readers' shapes, named once: Boolean.getBoolean (any case, no trim), "true".equals, !"false".equals.
 const JAVA_GET_BOOLEAN = flag({ token: 'true', means: 'on', anyCase: true });
+const JAVA_TRUE_EXACT = flag({ token: 'true', means: 'on' });
 const JAVA_NOT_FALSE_EXACT = flag({ token: 'false', means: 'off' });
 const ON_WORD = flag({ token: 'on', means: 'on', trim: true, anyCase: true });
 const ON_EXACT = flag({ token: 'on', means: 'on' });
@@ -327,6 +328,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'fight.spawnerHold', property: 'mineagen.fight.spawnerHold', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Holds a blaze spawner from a roofed cell; staged fortress runs lost 12 of 28 deaths to wither skeletons on open decks (#89).',
 		readers: ['SpawnerHold.java ENABLED (class load)'] }),
+	// SpawnerHold.java OPEN_FIGHT: static final, class load.
+	entry({ name: 'fight.spawnerHoldOpen', property: 'mineagen.fight.spawnerHoldOpen', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: 'Fights in the open and walls in only to heal; real fortress room: the open fight kept 39 rods in 9 runs, the cell fight 7 (#89).',
+		readers: ['SpawnerHold.java OPEN_FIGHT (class load)'] }),
 	entry({ name: 'fight.spawnerKillBox', property: 'mineagen.fight.spawnerKillBox', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Lures blazes to a two-high spawner shelter, kills them in melee from the doorway, and waits in cover for the next wave.',
 		readers: ['SpawnerHold.java KILL_BOX (class load)'] }),
@@ -334,6 +339,10 @@ export const SWITCHES = Object.freeze([
 		parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), propertyParser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
 		reason: 'Blaze fights use cover before a low-health hand-back and step away from the spawner after securing the rod quota.',
 		readers: ['ServerFightUntilController.java BLAZE_SURVIVAL (class load)', 'ServerSpawnerHoldController.java tick (per tick)', 'coordinator/src/skill-fits.mjs routeLine (per call)'] }),
+	// WarpedForestHunt.java enabled: static (tests reassign it), class load.
+	entry({ name: 'fight.forestHunt', property: 'mineagen.fight.forestHunt', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'Forest-walking pearl hunt: ended 22 of 40 forest hunts with a pearl against 13, but died in 9 against 4 (#78).',
+		readers: ['WarpedForestHunt.java enabled (class load)'] }),
 	// ServerFightUntilController.java SHELTER_STARE: static, class load (tests reassign it).
 	entry({ name: 'fight.shelterStare', property: 'mineagen.fight.shelterStare', side: 'server', default: false, parser: JAVA_GET_BOOLEAN, status: 'default-off',
 		reason: 'A roofed enderman hunt provokes calm endermen up to 64 blocks off, one at a time, from just outside its shelter and kills them at the doorway, instead of waiting 30 s for one to wander within 24 blocks. On the five warped-forest save points main built the shelter and handed back NO_TARGET_SEEN with 0 kills in 5 (9 Dec smoke). Stays off with the five hop switches below. Tested with them as one set in warped-forest pearl rooms with a scripted player (#427, five batches, 250 games a side): an enderman killed without dying in 111 of 250 on against 27 of 250 off, pearls held 127 against 18, deaths 10 against 11. The one long game with the AI playing (17 Dec, no off side) gave 22 roofed hunts, 4 endermen killed, 1 pearl and 1 death to an enderman. Turn the set on only after paired games with the AI playing show more pearls and no more deaths.',
@@ -360,8 +369,12 @@ export const SWITCHES = Object.freeze([
 		readers: ['ServerFightUntilController.java HOP_FIRM_SITE (class load)'] }),
 	// ServerFightUntilController.java fullIds(): per fight call.
 	entry({ name: 'fight.fullIds', property: 'mineagen.fight.fullIds', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
-		reason: 'fight_until keeps the mob and item ids it was given in full ("ender_pearl" -> "minecraft:ender_pearl"), so drop pickup matches bare ids from the model.',
+		reason: 'fight_until keeps the mob and item ids it was given in full ("ender_pearl" -> "minecraft:ender_pearl"), so forest mode and drop pickup match bare ids from the model.',
 		readers: ['ServerFightUntilController.java fullIds (per call)'] }),
+	// UnreachableTargets.java fromProperty(): per fight call.
+	entry({ name: 'fight.skipUnreachable', property: 'mineagen.fight.skipUnreachable', side: 'server', default: true, parser: JAVA_NOT_FALSE_EXACT, status: 'default-on',
+		reason: '21 Nov room benchmark: the unreachable-enderman room passed 0 of 10 off and 10 of 10 on (added off in #39).',
+		readers: ['UnreachableTargets.java fromProperty (per call)'] }),
 	// KillSighting.java enabled(): per call.
 	entry({ name: 'killPosition', property: 'mineagen.killPosition', side: 'server', default: true, parser: flag({ token: 'false', means: 'off', trim: true, anyCase: true }), status: 'default-on',
 		reason: 'Sends where a seen kill died; false withholds it from the wire as an A/B arm (#25).',
@@ -436,6 +449,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'When low on air under a flooded roof, the bot can swim down through a known dry doorway or search sideways for air instead of diving back to a submerged breath.',
 		readers: ['ReflexActions.java SwimUp (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Keep it if paired air-rise rooms show fewer drownings under flooded ceilings and no loss of successful rises in open water.' } }),
+	// coordinator/src/schema.mjs validateAction travel_to, ProtocolCodec.java travel_to and ServerActionExecutor.java
+	// retrace: per call; property or env.
+	entry({ name: 'travel.retraceFightThrough', env: 'MINEAGEN_TRAVEL_RETRACE_FIGHT_THROUGH', property: 'mineagen.travel.retraceFightThrough', side: 'both', default: false,
+		parser: ON_WORD, propertyParser: JAVA_GET_BOOLEAN, status: 'default-off',
+		reason: 'The walking legs of a retrace take fightThrough as a plain trip does (and fight beatable mobs when it is unset and instincts are on); off keeps the schema and codec refusal and legs that stop for any hostile. Stays off: nothing yet shows it helps with the AI playing. Scripted walk rooms with a zombie on the trail (19 Dec, two courses, 10 runs a side each): arrived 10 of 10 on against 0 of 10 off in both, deaths 0 of 20 on both sides, with damage resistance on. The AI has only played a narrower version (one ordinary zombie, Overworld only), in 10 matched pairs: home in 5 of 10 on and 5 of 10 off, deaths 0 on both sides. The Nether and groups of mobs were never tested.',
+		readers: ['coordinator/src/schema.mjs validateAction (per call; env only)', 'ProtocolCodec.java validate travel_to (per call; property or env)', 'ServerActionExecutor.java retrace (per call; property or env)'] }),
 	// ServerTravelController.java cutBambooEnabled(): per call; property or env.
 	entry({ name: 'travel.cutBamboo', env: 'MINEAGEN_TRAVEL_CUT_BAMBOO', property: 'mineagen.travel.cutBamboo', side: 'server', default: true,
 		parser: Object.freeze({ ...ON_WORD, unset: true }),
@@ -481,11 +500,20 @@ export const SWITCHES = Object.freeze([
 		reason: 'With a full bag, dig_to and travel_to without a discard list leave dug stone, dirt and gravel on the ground, and dig_to, travel_to, mine_vein and pick_up_item throw up to two stacks of those for a drop worth having, as loot pickup already does; an ore vein throws them on its walk to the drops. 16 building blocks, 64 cobblestone or cobbled deepslate, and 16 gravel until there is flint always stay, and so does the stone an obtain order is collecting (its keep list), also on the searches inside the order. One spare stack is promised to one drop only, and a dig that ends beside a promised drop waits up to 2 s for it. In 24 full games on main (18 to 22 Dec) 180 orders ended on a full bag, about 7 a game, while the bag held stacks of plain stone.',
 		readers: ['KillDropCollector.java junkRoom (per call)', 'coordinator/src/obtain-runner.mjs (per obtain: names the stone its order collects)', 'coordinator/src/find-search.mjs (per dig or walk of a search: leaves the choice to the body)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec. Keep it if full games end fewer orders on a full bag than the 7 a game before, with none short of stone it threw; then drop the switch.' } }),
+	// coordinator/src/observation-facts.mjs mergePlannerRequest: per merge.
+	entry({ name: 'wake.respawnLead', env: 'MINEAGEN_WAKE_RESPAWN_LEAD', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A queued respawn wake keeps its name over a later routine wake of the same priority, as a dimension change does, so the next turn opens with the respawn lead (where the drops lie, their compass heading and the ground round them out of sight). The model presses respawn inside its own turn, so the respawn wake waits for that turn to end; in the 20 Dec games a routine wake replaced it after 8 of 8 such respawns and 0 of 17 respawns showed the lead. The death spot, distance and lost items still arrived through the pending re-read.',
+		readers: ['coordinator/src/observation-facts.mjs mergePlannerRequest (per merge)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Death-recovery rooms with it on against off: walk-backs reaching the drops no lower, and the first turn after a respawn shows the lead; then default on.' } }),
 	// coordinator/src/dynamic-main.mjs codexLaunchSwitches(): once per coordinator start; the launch profile carries it to Codex.
 	entry({ name: 'codex.longExecYield', env: 'MINEAGEN_CODEX_LONG_EXEC_YIELD', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
 		reason: 'Sol reaches our tools through a Codex exec script, which hands back "Script running" after 30 s and then the model pays a wait call every 10 s until the step ends. On, Codex launches with a yield longer than the longest step limit, so a step result comes back in one reply; a steer still interrupts the script at once. 10 full games of 20 Dec: 826 such hand-backs, after which the model waited 486 times, ended its turn 244 times (about 223 step results were then dropped) and made some other reply 96 times (2 of them a tool call the coordinator saw); up to 14% of model calls.',
 		readers: ['coordinator/src/dynamic-main.mjs codexLaunchSwitches (once per coordinator start)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Paired full games, on against off: model calls per game-minute fall and progress and deaths do not get worse; then default on.' } }),
+	entry({ name: 'orders.ledger', env: 'MINEAGEN_ORDERS_LEDGER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'The order ledger keeps each do_step the model began and files every one something else stopped (danger, night, an ore lead, a stall stop, an escape, a death or a failed turn) with who stopped it, why and how far it got; it outlives a failed turn, a session refresh and a death. The view then carries stoppedOrder, the oldest one the model has not named again, once it has begun 2 other steps without it (at most 5 minutes old, before a third; a walk refused at water or lava is a plain failure). In the 20 Dec games 387 plan orders were cut and 80 never picked up again, about 21 really dropped by a hand read of 15; a stopped order was echoed once and forgotten.',
+		readers: ['coordinator/src/order-ledger.mjs beginStep (per step), view (per view)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Interrupt rooms or a paired from-scratch set with it on against off: fewer stopped orders never picked up again and walk-backs to the drops no lower; then default on.' } }),
 	// coordinator/src/skill-jobs.mjs SkillJobs.start: per obtain or find call.
 	entry({ name: 'skills.backgroundJobs', env: 'MINEAGEN_SKILLS_BACKGROUND_JOBS', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
 		reason: 'An obtain or find step returns RUNNING at once and runs on as a background job; its end wakes the model with the result the call would have returned, as a background step\'s end does. Off, the call holds the model until the job ends. 10 recorded games: these calls ran a median 86 s (up to 15 min), the model sat inside one for 589 of about 1,798 game-minutes and only 3 inputs reached it then, and 181 results of jobs past 30 s were dropped once the exec yield had ended the turn.',
@@ -496,6 +524,15 @@ export const SWITCHES = Object.freeze([
 		reason: 'With skills.backgroundJobs on, a background obtain or find no longer ends itself for a mob or for night (and the danger steer for a mob no longer cuts it): the model is woken once per episode with what happened (danger urgent, night ordinary) and decides whether to stop it, fight, flee or let it run. Lava, fire, air, falls, clouds, low-health and reflex-hold stops, and their steers, still end it. 10 recorded games: obtain and find stopped themselves 80 times for danger and 61 times for night, choices the model never made.',
 		readers: ['coordinator/src/skill-jobs.mjs SkillJobs.start (per obtain or find call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Paired full games with skills.backgroundJobs on, this on against off: deaths to mobs and at night no higher and obtain and find time per item no worse; then default on.' } }),
+	// coordinator/src/order-stops.mjs, read on each sample while a get-item order runs.
+	entry({ name: 'skills.orderKeepsOre', env: 'MINEAGEN_SKILLS_ORDER_KEEPS_ORE', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'Useful ore seen while an obtain works toward the item the AI asked for no longer ends it: obtain runs on, free to mine that ore if it is after the metal, and the ore line comes with its result. The kit trip after the item is in hand, and the AI\'s own walks, are still ended by it. 24 recorded games: useful ore ended 166 of 1,198 obtain runs. 111 of those came while the order still worked toward its item, 61 of them already after that metal, and are the ones this keeps running (by the phase recorded, not a replay of the samples); the 55 in the kit trip still end it. Staged AI test, 22 Dec, 32 pairs with both order switches on against off (bar p < 0.05): the item was in hand within 5 minutes in 21 of 32 against 14 of 32 (p = 0.13); 15 of 23 against 12 of 23 where ore was the stop. Not passed, so it stays off.',
+		readers: ['coordinator/src/order-stops.mjs keepOre (per ore sighting in an obtain)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Paired full games, on against off: more obtain runs finish and the item comes sooner, with deaths no higher; then default on.' } }),
+	entry({ name: 'skills.orderKeepsDip', env: 'MINEAGEN_SKILLS_ORDER_KEEPS_DIP', side: 'coordinator', default: false, parser: ON_WORD, status: 'default-off',
+		reason: 'Going under water with plenty of breath no longer ends an obtain that works toward the item the AI asked for: the body rises by itself, and the AI is called once air is down to what its answer and the swim to seen air need before the body\'s own last rise (order-stops.mjs dipCallAir, 11 s and the swim). Lava, fire, mob and low-health stops are untouched. 24 recorded games: 46 obtain runs were ended the moment the head went under, all with over 14 of 15 s of air; 39 run on in a replay with this on, and all 148 other danger stops still come. Staged AI test, 22 Dec, 32 pairs with both order switches on against off (bar p < 0.05): the item was in hand within 5 minutes in 21 of 32 against 14 of 32 (p = 0.13); 6 of 9 against 2 of 9 where water was the stop, too few to tell. Not passed, so it stays off.',
+		readers: ['coordinator/src/order-stops.mjs orderDip (per sample in an obtain)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Paired full games, on against off: more obtain runs finish and the item comes sooner, with drownings and deaths no higher; then default on.' } }),
 	// coordinator/src/plan-checks.mjs rememberPlanFacts: per observation that carries a portal frame sighting.
 	entry({ name: 'memory.frameCells', env: 'MINEAGEN_MEMORY_FRAME_CELLS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Remembered portal frames keep each frame block: a block out of sight keeps what was last seen there, and only a block seen as air or another block lowers the count. Off, each sighting replaces the remembered frame, and a sighting counts only the obsidian in view. In 24 recorded full games 16 completed a frame, 8 of them unlit at the time; 6 of those 8 later read short (3 to 8 of 10) after a partial look, and in 1 the bot spent its last 40 minutes fetching obsidian for a frame it had finished, and never lit it.',
@@ -507,6 +544,18 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip with a loose arrival band (3 blocks or more) digs a staircase as soon as the target is below that band. Before, 3 to 4 blocks above it the trip had not arrived and did not dig either, so it circled until the stall. In 24 full games on main (18 to 22 Dec) 7 trips in 4 games stalled 3 to 5 blocks above the target, 10 minutes in all; how many had this cause is not known.',
 		readers: ['ServerTravelController.java digNearBelow (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The near-below room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives; then default on and drop the switch.' } }),
+	// ServerTravelController.java wayOnEnabled(): per stop of a trip.
+	entry({ name: 'travel.wayOn', env: 'MINEAGEN_TRAVEL_WAY_ON', property: 'mineagen.travel.wayOn', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A trip with no seen spot closer to its target looks for a way round, on foot or swimming, over all the ground it has seen on this trip, before it stops; it digs and places nothing. Before, a walk only ever took legs that ended closer, so a lake, a cliff or a cave bend ended it.',
+		readers: ['ServerTravelController.java wayOnEnabled (per stop of a trip)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The random-places round (test-random-places-live.mjs), on against off on one build: more orders finished, no more deaths and no more game time per finished order; then default on.' } }),
+	// ServerTravelController.java mayTakeLonger(): per travel_to.
+	entry({ name: 'travel.overtime', env: 'MINEAGEN_TRAVEL_OVERTIME', property: 'mineagen.travel.overtime', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A travel_to whose timeoutMs runs out goes on for 20 to 40 s more, only while its pace of the last 15 s gets it to the target inside that time, or while it is within 6 blocks and came closer in those 15 s. A retrace, and a walk inside a rest, an escape, a cast or a hunt, keeps to its limit. In 24 full games on main 124 trips ran out of time with their distance known; 62 would have arrived within the same time again.',
+		readers: ['ServerTravelController.java overtimeEnabled (per travel_to)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The random-places round (test-random-places-live.mjs), on against off on one build: more orders finished, no more deaths and no more game time per finished order; then default on.' } }),
 	// ServerBuildController.java castsInstead() and ServerActionExecutor.java CAST_OBSIDIAN: per call.
 	entry({ name: 'build.castInstead', env: 'MINEAGEN_BUILD_CAST_INSTEAD', property: 'mineagen.build.castInstead', side: 'server', default: true, parser: Object.freeze({ ...ON_WORD, unset: true }),
 		propertyParser: JAVA_GET_BOOLEAN, status: 'default-on',
@@ -519,6 +568,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.',
 		readers: ['ServerTravelController.java toolBeforeOre (per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'On by default since 22 Dec. Keep it if no trip in the full games stops at an ore with the right pickaxe in the bag (5 trips in 24 games before) and no trip gets worse; then drop the switch.' } }),
+	// ClearLine.java enabled(): per look at an unseen frame cell.
+	entry({ name: 'frame.clearLine', env: 'MINEAGEN_FRAME_CLEAR_LINE', property: 'mineagen.frame.clearLine', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'build nether_portal and cast_obsidian look at an unseen frame cell only from a spot with a clear line to it, and with no such spot dig out one block in the way. Before, they picked spots by distance alone, also behind a wall, and gave up when those ran out. In 24 full games on main (18 to 22 Dec) 4 portal orders in 3 games stopped on a cell they never saw.',
+		readers: ['ClearLine.java enabled (ServerBuildController.java observe, ServerCastObsidianController.java observe and digNext, per look)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The pool-behind-rock portal room (behind-rock-build in scripts/quality/pool-memory-spots.json): lit in 9 of 12 or more with no damage; then default on and drop the switch.' } }),
 	// coordinator/src/concurrent-plan.mjs: per order.
 	entry({ name: 'orders.concurrentPlan', env: 'MINEAGEN_CONCURRENT_PLAN', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
 		reason: 'Use the current turn during a long step to prepare one conditional successor and reduce time standing still.',
@@ -529,16 +584,6 @@ export const SWITCHES = Object.freeze([
 		reason: 'A new order takes over from the one still running when the AI already knew that one was running (told at least a second before). Before, the new order was thrown back and the AI had to cancel first. In 24 full games on main (18 to 22 Dec) that happened 112 times, in every game, and 93 times the AI sent the same kind of order again (median 5 s later). Orders written together, the same order again, and hand or eye steps leave the running order alone.',
 		readers: ['coordinator/src/native-tool-runtime.mjs #olderOrder (per body order)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Full games with it on: no body order thrown back a second or more after the AI was told the last one runs, and no order cut that the AI goes back to (read 30 swaps); then default on and drop the switch.' } }),
-	// coordinator/src/clear-wording-repairs.mjs: per order with a slip it knows.
-	entry({ name: 'orders.clearWording', env: 'MINEAGEN_ORDERS_CLEAR_WORDING', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'An order with one wrong word whose meaning is clear runs, and the answer says how it was read. Before, it was thrown back and the AI had to write it again. Each reading is clear from the order and its stated reason: mineOnArrival inside target counts as the step\'s own, build itemId is materials, find radius and blockId are within and block when a time limit is given, a dig to half a block goes to that block, a dig with no y is a tunnel. In 29 recorded full games (21 to 24 Dec) these slips cost 62 orders, and no other of the 11,329 recorded calls is read differently.',
-		readers: ['coordinator/src/clear-wording-repairs.mjs repairClearAction and repairClearStep (per order)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'Full games with it on: none of these slips thrown back, and in 30 repaired orders read by hand none did something the AI did not mean; then default on and drop the switch.' } }),
-	// coordinator/src/pending-conversation-inbox.mjs and dynamic-main.mjs: read once when the coordinator starts.
-	entry({ name: 'messages.savedTogether', env: 'MINEAGEN_MESSAGES_SAVED_TOGETHER', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
-		reason: 'Messages from players that wait for the disk are saved in one go and beside the bot\'s other work, and players read in the chat when the bot could not take one. Before, each message took four saves one after another while the bot handled nothing else: with eight bots on one Windows disk and four messages a second to each, a bot heard only the first in 14 seconds, the rest up to 24 seconds late, and 8 of 16 bots lost 1 to 4 of 56 without a word.',
-		readers: ['coordinator/src/pending-conversation-inbox.mjs PendingConversationInbox (per bot)', 'coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)'],
-		temporary: { retireBy: '2027-01-31', retireTest: 'The damaged-file and full-disk programs give the same or better counts with it on, a cut at any save loses no message called heard, and the Windows table (8 bots, 4 messages a second) is better on two machines; then default on and drop the switch.' } }),
 	// coordinator/src/dynamic-main.mjs #keepRunningOrder(): read once when the coordinator starts.
 	entry({ name: 'orders.clockFollowsGame', env: 'MINEAGEN_ORDERS_CLOCK_FOLLOWS_GAME', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
 		reason: 'While Minecraft still names the running order (it does so twice a second, also while a reflex holds the body), the coordinator\'s own clocks do not end it. They end 15 seconds after Minecraft last named it, or at their own time if that is later. An AI turn is kept for 30 minutes at most, and an order left running after its turn for 30 minutes of its own. Off, a clock could run out and cancel an order Minecraft still named: 9 times in 5 of the 14 recorded full games on main that kept a full log (7 running, 2 held by a reflex).',
@@ -560,6 +605,162 @@ export const SWITCHES = Object.freeze([
 		reason: 'Asked to fight at a blaze spawner again, the bot goes back into the shelter it finished there (within 8 blocks), after mining what blocks the way in or its cell; in the fight it mines a blocked way out open, and clears a block that turns up in its cell. Before, it only used that shelter when it still stood in it or at an open doorway, never looked at the way out, and with a block in its cell stood in the doorway for the whole fight. An emergency wall-in never replaces the finished shelter. Not gone back to: one whose last fight ended quiet, breached or failed, or where it died. The end message says why it did not go back. In 24 full games on main (18 to 22 Dec) 14 blaze fights ended with no safe site, 8 of them (3 games) near a shelter used before; those rules leave out 7 of the 8. Two more fights sat 90 s in a shelter whose way out was blocked; it can open one of the two.',
 		readers: ['ServerSpawnerHoldController.java ownShelterOn (chooseSite, backToOwnShelter, mouthShut, hold and reopen, per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Rooms with it on against off on one build: more rods or less health lost, no spawner or shelter wall mined, no body stuck outside its own shelter. Then full games with it on: no blaze fight ends with no safe site near a shelter it can use, and none sits out a fight behind a blocked way out; then default on and drop the switch.' } }),
+	// DigWaterExit.java enabled(): per dig.
+	entry({ name: 'dig.leaveWater', env: 'MINEAGEN_DIG_LEAVE_WATER', property: 'mineagen.dig.leaveWater', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig whose eyes go under water gets the body out with the moves of escape and digs on to the same goal from dry footing, at most 4 times a dig. Before, it ended WATER_AHEAD at once, also when the order began with the head under water.',
+		readers: ['DigWaterExit.java enabled (per dig)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigRoundWater.java enabled(): per dig.
+	entry({ name: 'dig.roundWater', env: 'MINEAGEN_DIG_ROUND_WATER', property: 'mineagen.dig.roundWater', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig that opens onto a body of water (water on three or more sides) closes the opened cell and digs on along another heading; a climb goes four steps level first, and with every side wet it goes back up to six steps and round from there. Before, it ended WATER_AHEAD without trying another side.',
+		readers: ['DigRoundWater.java enabled (per dig)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigLayFloor.java enabled(): per dig.
+	entry({ name: 'dig.layFloor', env: 'MINEAGEN_DIG_LAY_FLOOR', property: 'mineagen.dig.layFloor', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A level tunnel that comes out over a gap lays floor across it at its own height, up to 12 steps, also with throughCaves false, over water, and when its goal is over the gap; never over lava seen below. Before, it ended CAVE_OPENING at the edge.',
+		readers: ['DigLayFloor.java enabled (per dig)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigRoundOre.java enabled(): per dig.
+	entry({ name: 'dig.roundOre', env: 'MINEAGEN_DIG_ROUND_ORE', property: 'mineagen.dig.roundOre', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig that meets an ore no carried tool can harvest leaves it in the wall, notes it and digs round it. Before, it ended ORE_TOOL_REQUIRED there. The ore the order looks for still ends it.',
+		readers: ['DigRoundOre.java enabled (per dig)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// ServerActionExecutor.java carriesOn(): per walk or dig.
+	entry({ name: 'body.carryOnTool', env: 'MINEAGEN_CARRY_ON_TOOL', property: 'mineagen.body.carryOnTool', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A travel_to or dig_to that stops for want of a pickaxe makes one from the bag where it stands (planks, sticks, a table put down and taken back, then a stone pickaxe, else a wooden one) and goes on with the same order, its own time and block limit still counting; at most three an order. It hands the stop back as before when the bag cannot make one, when the body is hurt while making it, or when no table fits. In 24 full games on main (18 to 22 Dec) 109 walks and digs ended with no usable pickaxe and the bag held the materials for one in 77.',
+		readers: ['ServerActionExecutor.java carriesOn (per travel_to and dig_to)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths, and games with the real AI end fewer orders for want of a pickaxe; then default on and drop the switch.' } }),
+	// ServerActionExecutor.java carriesOn(): per walk or dig.
+	entry({ name: 'body.carryOnMob', env: 'MINEAGEN_CARRY_ON_MOB', property: 'mineagen.body.carryOnMob', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A travel_to or dig_to that stops for a mob near or a hit from one fights it and goes on with the same order (a dig walks back to where it stopped first), its own time still counting; at most four fights an order. It fights only with a sword or axe in the bag, 12 health, health for three hits from every mob near, and up to three mobs near that it can all beat on foot (zombies, skeletons, spiders, drowned, silverfish, slimes); it stays within 10 blocks of where it stopped and breaks off at 9 health. On a walk with room to run it lets a lone creeper come and steps out of the blast. A walk goes on past a walking mob more than 12 blocks off (20 when it holds a bow or trident) and stops for it only up close (176 of 435 recorded mob stops were for a mob that far). Witches, endermen and flyers still stop the order, and so does fightThrough:false. A mob it cannot get at is passed once, and fought if it comes within 3.5 blocks. In 24 full games on main (18 to 22 Dec) 308 walks and digs ended for a mob near.',
+		readers: ['ServerActionExecutor.java carriesOn (per travel_to and dig_to)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths and no more health lost for each finished order; then default on and drop the switch.' } }),
+	// HeldDigKey.java enabled(): per tick, while a pause runs.
+	entry({ name: 'body.fasterHands', env: 'MINEAGEN_BODY_FASTER_HANDS', property: 'mineagen.body.fasterHands', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'The pause of a quarter second after each broken block runs while the body turns to the next block or steps on, as for a player who keeps the attack key held. Before, it began only once the crosshair was on the next block. The pause itself and the mining speed stay the ones of the game.',
+		readers: ['HeldDigKey.java enabled (per tick while a pause runs)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// TunnelPace.java enabled(): per tunnel step.
+	entry({ name: 'travel.tunnelPace', env: 'MINEAGEN_TRAVEL_TUNNEL_PACE', property: 'mineagen.travel.tunnelPace', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A walk that tunnels goes straight into the cut when every block around it is in view, dry, whole and not loose (sand and gravel wait), and mines the next block while it walks up to it. Before, it always stood 12 ticks looking in and walked with the pick at rest.',
+		readers: ['TunnelPace.java enabled (per tunnel step)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigPause.java enabled(): per block a break action or an operator's click starts on.
+	entry({ name: 'body.digPauseKept', env: 'MINEAGEN_BODY_DIG_PAUSE_KEPT', property: 'mineagen.body.digPauseKept', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A break action and an operator click wait out the pause of a quarter second after the last broken block, as a player has to. A block that breaks at the first touch still breaks inside it. Before, both dropped the pause, which no player can do.',
+		readers: ['DigPause.java enabled (per block started)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: no fewer orders finished and no more deaths; it takes away an unfair gain, so it need not win; then default on and drop the switch.' } }),
+	// DigPace.java enabled(): per tick of a dig's walk into the next step.
+	entry({ name: 'dig.stepPace', env: 'MINEAGEN_DIG_STEP_PACE', property: 'mineagen.dig.stepPace', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig walks right off the lip of its next step, and mines on as it comes to rest, when uncut rock in view behind that step stops it. Before, it let go of forward before the lip, stopped, and pressed again.',
+		readers: ['DigPace.java enabled (per tick of a step)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigOvertime.java enabled(): per dig order.
+	entry({ name: 'dig.longTime', env: 'MINEAGEN_DIG_LONG_TIME', property: 'mineagen.dig.longTime', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig_to whose timeoutMs runs out goes on for up to 90 s more, and never more than three times that limit, only while the pace of its last 45 s of digging gets it to its goal inside that time, give or take 20 s; a dig that slowed or is too far off stops at its limit as before, and so does a tunnel that only looks for a block. The clocks of the coordinator follow the game for it as with orders.clockFollowsGame. In the third look at 151 practice places 8 digs ran out of time, 6 of them digging at full pace with 8 to 23 levels or 10 blocks left.',
+		readers: ['DigOvertime.java enabled (per dig_to)', 'coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths and no more game time per finished order; then default on and drop the switch.' } }),
+	// TravelStops.java passes(): per mob, at every look of a walk or dig.
+	entry({ name: 'body.passMob', env: 'MINEAGEN_PASS_MOB', property: 'mineagen.body.passMob', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A travel_to or dig_to goes on past a mob that cannot get at the body from where it is: one that comes on foot (zombies, creepers, piglins, hoglins, vindicators) and whose own path search finds no way here, on any level, and on a walk any walker more than 12 blocks off. It still stops for a mob within 4 blocks (a creeper within 5 at a dig and 7 on a walk), a creeper below a dig that goes down, a shooter, one that hit the body in the last 10 s, more than three mobs after the body, health under 10, and every flyer, spider near by, enderman and warden. A melee mob at least 2 blocks above or below with no way here was passed before this switch, whatever the health. Looked at again every few ticks, so a mob that finds a way stops the order then. In the third look at 151 practice places a near mob ended 37 orders a player would have gone on with.',
+		readers: ['TravelStops.java passes (per mob a walk, dig or carried-on order looks at)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
+	// ServerActionExecutor.java carriesOn() and TravelStops.java lone(): per walk or dig, per mob.
+	entry({ name: 'body.loneMob', env: 'MINEAGEN_LONE_MOB', property: 'mineagen.body.loneMob', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'One weak melee mob (a zombie, a spider and their kin) no longer ends a dig_to: the dig goes on until the mob is within 4 blocks, the body fights it there and goes on with the same order. A travel_to does the same for one within 6 blocks when the sword or axe is not on the hotbar. Only with nobody else near who can get at the body, a sword or axe in the bag, 12 health and three of its hits to spare, out of water; a second mob joining hands the stop back, and so does fightThrough:false. At most four fights an order, broken off at 9 health, and only within 3 blocks of where the order stopped. When the defence meets the mob first, what that costs does not end the dig. Never chased: in the third look at 151 practice places most fights that went out to a mob ended unable to get at it, and 2 of 14 such orders finished.',
+		readers: ['ServerActionExecutor.java carriesOn (per travel_to and dig_to)', 'TravelStops.java lone (per mob near a dig or a carried-on order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
+	// TimeBack.java enabled(): per walk or dig.
+	entry({ name: 'body.timeBack', env: 'MINEAGEN_TIME_BACK', property: 'mineagen.body.timeBack', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'What a travel_to or dig_to spends on a fight, a new pickaxe or the way back to its work no longer counts against its timeoutMs, up to 60 s an order. Needs body.carryOnTool, body.carryOnMob or body.loneMob. Together with a switch that gives an order more time the order still ends no later than those alone allow, or 60 s past its limit. The clocks of the coordinator follow the game for it as with orders.clockFollowsGame. In the third look at 151 practice places 6 of 37 orders that ran out of time did so right after the body had dealt with a stop.',
+		readers: ['TimeBack.java enabled (per travel_to and dig_to)', 'coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths and no more game time per finished order; then default on and drop the switch.' } }),
+	// AirFirst.java call(): every reflex tick in water.
+	entry({ name: 'reflex.airFirst', env: 'MINEAGEN_AIR_FIRST', property: 'mineagen.reflex.airFirst', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'In water, air and the way out come before the stand against a mob. Attacked under water with less than 10 s of air left and a way to air known, the body swims up at once, whatever the order is (default-air alone waits for 3 bubbles). On a walk that swims, default-defend and the arrow dodge leave the walk running while no mob is in sword reach, and a hit does not end that walk above its minHealth. On practice place 0131 a drowned held a swimming body 31 times for 50 s while its air ran down, and it died; the same place had 33 pauses in an earlier look.',
+		readers: ['AirFirst.java on (per reflex tick, and per hit on a walk)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The swimming places with a drowned near, on against off: fewer deaths and less time held in water, and no more health lost on the shared round; then default on and drop the switch.' } }),
+	// HotbarWeapons.java takeFromBag(): when a fight picks its weapon, and each tick of the defence.
+	entry({ name: 'fight.bagSword', env: 'MINEAGEN_BAG_SWORD', property: 'mineagen.fight.bagSword', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A fight and the defence only looked for a weapon on the hotbar. With neither sword, axe nor spear there, the best one in the backpack now takes an empty slot, else plain material, else a stack of blocks (never food, tools, buckets or pearls). In 26 recorded full games 13 fights away from blaze spawners ran 3 s or more with a pickaxe or an empty hand while a stone sword lay in the bag, in 5 games, and 2 of 9 deaths in a fight were among them.',
+		readers: ['HotbarWeapons.java takeFromBag (per fight, and per tick of the defence)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Fights that start with the sword in the backpack, on against off: more mobs killed and no more health lost; then default on and drop the switch.' } }),
+	// coordinator/src/clear-wording-repairs.mjs: per order with a slip it knows.
+	entry({ name: 'orders.clearWording', env: 'MINEAGEN_ORDERS_CLEAR_WORDING', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'An order with one wrong word whose meaning is clear runs, and the answer says how it was read. Before, it was thrown back and the AI had to write it again. Each reading is clear from the order and its stated reason: mineOnArrival inside target counts as the step\'s own, build itemId is materials, find radius and blockId are within and block when a time limit is given, a dig to half a block goes to that block, a dig with no y is a tunnel. In 29 recorded full games (21 to 24 Dec) these slips cost 62 orders, and no other of the 11,329 recorded calls is read differently.',
+		readers: ['coordinator/src/clear-wording-repairs.mjs repairClearAction and repairClearStep (per order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Full games with it on: none of these slips thrown back, and in 30 repaired orders read by hand none did something the AI did not mean; then default on and drop the switch.' } }),
+	// SpareMates.java on(): per press of the attack key, per blow taken and per server tick.
+	entry({ name: 'players.spareMates', env: 'MINEAGEN_PLAYERS_SPARE_MATES', property: 'mineagen.players.spareMates', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A press of the attack key meant for digging no longer hits a player, villager, golem, owned animal or calm neutral mob standing in the crosshair, and one blow from a player or bot is not an attack: the second aimed one within 100 ticks is. A bot on exactly the same point as another player or bot takes a small step aside. Before, two bots digging in one place killed each other.',
+		readers: ['SpareMates.java on (per press, per blow and per server tick)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Pairs of bots on the same order at the same places: no bot killed by its mate with it on, no fewer orders finished; then default on and drop the switch.' } }),
+	// LowRoofSwim.java enabled(): per tick of a walk or swim in water.
+	entry({ name: 'travel.lowRoofSwim', env: 'MINEAGEN_TRAVEL_LOW_ROOF_SWIM', property: 'mineagen.travel.lowRoofSwim', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A swimmer inside a walk lets go of space to pass under a roof two blocks over the floor of the next cell. Before, space held its head against the rock until the walk ended with STALLED_IN_PLACE.',
+		readers: ['LowRoofSwim.java enabled (per tick in water)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The random-places round (test-random-places-live.mjs), on against off on one build: fewer STALLED_IN_PLACE stops in water, more orders finished and no more deaths; then default on.' } }),
+	// coordinator/src/meal-rule.mjs anyMeatOn(environment): per call.
+	entry({ name: 'food.anyMeat', env: 'MINEAGEN_FOOD_ANY_MEAT', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'An order for one land meat takes any grown cow, pig, sheep or chicken on its way and ends with a trip\'s food: four steaks\' worth, eight while one is in view. Not hungry, it looks four minutes at most. In 36 recorded games food orders took 18.8 min a game, 81 of 375 finished and 258 began with a full hunger bar.',
+		readers: ['coordinator/src/meal-rule.mjs anyMeatOn (per call)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Default on once at least 40 recorded food moments nobody picked, played from the same place each way, bring a trip\'s food more often and no more deaths than off; else drop it.' } }),
+	// coordinator/src/portal-bag.mjs bagReadyOn(environment): per call (routeLine, build orders) and per workspace.
+	entry({ name: 'portal.bagReady', env: 'MINEAGEN_PORTAL_BAG_READY', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'Once the bag can build a portal (flint and steel, two buckets, a pickaxe) the next step is the portal: food, wood, iron and armour only as quick steps where the body stands, and build nether_portal finds its own lava. In 29 recorded games the bag was ready a median 12 minutes after flint and steel, and the next step named the portal in 42 of the about 630 minutes it stayed ready.',
+		readers: ['coordinator/src/portal-bag.mjs bagReadyStep, portalErrand, errandOrder, skipsIronTrip (per call)', 'coordinator/src/portal-bag.mjs bagReadyInstructions (per workspace)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'One AI decision at each of the 62 recorded ready-bag moments, then staged plays from saved moments, both ways: default on when the portal is lit within 30 minutes clearly more often and no more bots die within 15 minutes of entering the Nether; else delete.' } }),
+	entry({ name: 'chat.hearsName', env: 'MINEAGEN_CHAT_HEARS_NAME', property: 'mineagen.chat.hearsName', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: "A player's line in ordinary chat wakes the bot it is meant for: it says the bot's name, that player spoke to the bot in the last minute, or the bot is the one beside them (nearest within 16 blocks, or the only bot with the only player). The AI answers in ordinary chat or stays silent. An operator's line can become a task; everyone else's is talk, under the same limit as whispers. Off, ordinary chat is read only when something else wakes the bot: of 160 written player lines 97 were not heard when said, and 90 of those expected an answer.",
+		readers: ['HeardName.java on (per message)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'With it on, at least 80 of 84 written ordinary lines that expect an answer get one within 30 seconds in a live room, at most 2 of 7 that do not get one, and a game with nobody talking plays the same; then default on and drop the switch.' } }),
+	entry({ name: 'chat.sideJobs', env: 'MINEAGEN_CHAT_SIDE_JOBS', property: 'mineagen.chat.sideJobs', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: "While the bot has a task, an operator's request goes to the AI instead of replacing the task when its first word is on a list (get, make, bring). The AI does it first and goes back, or calls takeTask with change after, correct, instead or stop. Off, 'bring me my stuff' ends the task it was on and nothing keeps that task.",
+		readers: ['chat-lines.mjs sideJobs (per call; the takeTask field when the process starts)', 'ServerAgentConversationRouter.java routePlayerGoal (per message)', 'ModelTaskRequestHandler.java change (per request)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'On the written lines said to a working bot the AI keeps, queues or ends the task as the writer marked it in at least 9 of 10, against the word list, and no task is lost that the line did not call off; then default on and drop the switch.' } }),
+	// find-search.mjs skipClimb(): per search.
+	entry({ name: 'find.skipClimb', env: 'MINEAGEN_FIND_SKIP_CLIMB', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'A surface search whose highest footing in sight is 12 blocks up or more goes straight to its walks; that climb is tried once, later, when every heading is shut. Lower hills are climbed first, as before. In 36 recorded games 91 climbs of 12 and more arrived 6 times and found no way up 53 times (the rest were broken off or got stuck), and those searches saw their target within a minute no more often than ones that began with a walk (36 of 88 against 138 of 307); lower climbs did at least as well as a walk (85 of 146).',
+		readers: ['find-search.mjs skipClimb (per search)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Full games on against off on one build: surface searches see their target no later and no less often; then the climb is deleted.' } }),
+	// ServerTravelController.java boatEnabled(): per tick of a trip.
+	entry({ name: 'travel.boat', env: 'MINEAGEN_TRAVEL_BOAT', property: 'mineagen.travel.boat', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A trip with a boat in the bag puts it down at wide water where that saves time, rows, gets out at the best landing and takes the boat along; a trip ordered from a boat rows on. Before, no order could ride a boat: travel_to refused as soon as the body was seated. A job players ask for; in 29 recorded games it would have saved at most about 0.2 minutes a game.',
+		readers: ['ServerTravelController.java boatEnabled (per tick of a trip)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Sea crossings on places nobody picked, on against off on one build: more crossings finished, faster, no more deaths, boat still in the bag; then default on and drop the switch.' } }),
+	// WaterCrossing.java enabled(): per walk or dig.
+	entry({ name: 'dig.throughWater', env: 'MINEAGEN_DIG_THROUGH_WATER', property: 'mineagen.dig.throughWater', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'Where water would end a walk or dig (WATER_AHEAD, or TUNNEL_FLOODED by water), the body plans the quickest way past it over the ground it has seen and takes it: it fills what leaks with blocks from the bag, digs those out again where the way goes, wades, swims up, or begins again some way off; at most six times and two minutes an order. It never opens a cell beside seen lava, and with little breath left it goes for air (needs dig.leaveWater). Before, the order ended there.',
+		readers: ['WaterCrossing.java enabled (per walk and dig)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// LandHop.java ON: read once at class load.
+	entry({ name: 'body.landHop', env: 'MINEAGEN_LAND_HOP', property: 'mineagen.body.landHop', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A body in the air whose own keys would bring it down over lava, the void, a fall that costs half its health or more (a small one only when it kills) or, in the Nether, an unseen bottom is steered onto floor it can still reach, whoever gave the move. It waits while floor stays in reach two ticks later, so planned jumps and walkers that turn in the air keep their keys. A jump beside a wall that no keys could bring down on floor is not begun. A step off the floor that would cost as much is stopped too, unless water, a ladder or a vine is under it; before, only a fall that took all the health was. Once down, the edge guard watches the lip at once instead of half a second after the jump. In 36 full games (108 hours) both deadly falls by own steps were hops: one slid along a wall past the end of the floor, one lost its keys halfway.',
+		readers: ['LandHop.java ON (class load)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Random Nether places nobody picked, on against off on one build: fewer deadly falls, orders finished no more than 2 points fewer and minutes at most 5% more; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

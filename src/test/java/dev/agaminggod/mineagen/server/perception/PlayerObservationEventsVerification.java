@@ -63,12 +63,7 @@ public final class PlayerObservationEventsVerification {
 		var bounded = new java.util.ArrayList<PlayerObservationEvents.PublicChat>();
 		stream.deliverPublicChat(bounded::add);
 		check(bounded.size() == 128 && bounded.getFirst().text().equals("chat 1"), "disconnected unread chat has a separate bounded 128-message window");
-		// A line the conversation refuses would stay first in the queue and hold back every later message.
-		for (String line : java.util.List.of("\u00A0", "\u2007\u202F", "\uFEFF ", "after")) stream.publicChat("player", line, 200, "minecraft:overworld");
-		var readable = new java.util.ArrayList<String>();
-		stream.deliverPublicChat(chat -> readable.add(chat.text()));
-		check(readable.equals(java.util.List.of("after")), "blank chat never waits in front of a message that can be delivered");
-		return 6;
+		return 5;
 	}
 
 	/** Footsteps arrive many times a second; only events that are facts of their own move the forced-observation sequence. */

@@ -55,8 +55,10 @@ export function routeStepWake({ record, attention, observation, forcedContinuati
 			// The line rides only this call's result: taken out first, so a stop that does not happen (no run left, danger
 			// already standing, the walk just ended) leaves no stale line for the next unrelated wake.
 			const line = runtime.oreLeadLine?.(record) ?? lead;
-			const stopped = runtime.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: ORE_LEAD_STOP_CODE, message: line } });
-			trace(stopped ? 'stop' : 'fold', `blocking walk: ${lead}`);
+			// An obtain still after the AI's own item runs on and brings the sighting with its result (order-stops.mjs).
+			const kept = runtime.keepOreForOrder?.(record, neededResources) === true;
+			const stopped = !kept && runtime.interruptBlockingTool(record.agentId, { forkStop: { reasonCode: ORE_LEAD_STOP_CODE, message: line } });
+			trace(stopped ? 'stop' : 'fold', `${kept ? 'obtain runs on' : 'blocking walk'}: ${lead}`);
 		}
 	}
 	if (!stepFolds(step, attention, observation) || failureSteerOwed

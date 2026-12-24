@@ -87,6 +87,7 @@ export function approachCost(row) {
 	return (across + 2 * Math.abs(row.drop ?? 0)) / WALK_BLOCKS;
 }
 const short = (id) => String(id ?? '').replace(/^(#?)minecraft:/, '$1');
+const full = (id) => `minecraft:${short(id)}`;
 
 /**
  * The index ids a request names: an exact item, a tag, or a plain word that names a family (bed, boat, planks, log)
@@ -483,4 +484,4 @@ export function readyTimes(op, held, index = howtoIndex()) {
 	return Math.max(0, times);
 }
 
-export { short as shortId };
+export { full as fullId, short as shortId };

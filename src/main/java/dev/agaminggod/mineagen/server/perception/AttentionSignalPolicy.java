@@ -145,6 +145,10 @@ public final class AttentionSignalPolicy {
 		return ids;
 	}
 
+	static void addNewThreatSignals(Set<String> facts, Set<String> before, Set<String> after) {
+		for (String signal : after) if (!before.contains(signal)) facts.add("threats." + signal);
+	}
+
 	static void addNewSurvivalSignals(Set<String> facts, Set<String> before, Set<String> after) {
 		for (String signal : after) if (!before.contains(signal)) facts.add("survival." + signal);
 	}

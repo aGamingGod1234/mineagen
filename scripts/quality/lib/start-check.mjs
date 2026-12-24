@@ -101,13 +101,7 @@ export async function readStart(command, agent, spec, { sight = null } = {}) {
 	// The feet cell is the block at the body's position; the head cell is the block at its eyes (anchored eyes), so a body
 	// standing on a slab at Y 64.5 has its head tested in block 66, where its eyes are, not 65.
 	const CELL = { feet: '', head: 'anchored eyes positioned ^ ^ ^ ' };
-	// After "execute at" a test that fails is answered with nothing at all, so "no" is asked for by its opposite: a body on a
-	// path, a slab or snow has a feet cell that is not air, and read as unknown it made every such start a bad one.
-	const at = async (test, cell) => {
-		const reply = await run(`execute at ${agent} ${CELL[cell]}if block ~ ~ ~ ${test}`);
-		if (/test (passed|failed)/i.test(reply)) return passed(reply);
-		return passed(await run(`execute at ${agent} ${CELL[cell]}unless block ~ ~ ~ ${test}`)) ? false : null;
-	};
+	const at = (test, cell) => run(`execute at ${agent} ${CELL[cell]}if block ~ ~ ~ ${test}`).then(reply => /test (passed|failed)/i.test(reply) ? passed(reply) : null);
 	if (spec.footing) {
 		for (const cell of ['feet', 'head']) {
 			const facts = {};

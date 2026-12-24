@@ -30,7 +30,20 @@ public final class ArrowDodgeVerification {
 		standsAsideForWhatMovesTheBody();
 		givesWayToEmergencyCover();
 		shelterHoldsTheBackOffRules();
+		airComesBeforeTheStand();
 		return assertions;
+	}
+
+	/** reflex.airFirst: under water with air running down the body goes up; a swim on a walk is not held for a mob out of reach. */
+	private static void airComesBeforeTheStand() {
+		AirFirst.Call low = AirFirst.judge(true, false, () -> true);
+		check(low.up() && low.aside(), "attacked under water, short of air and a way up known: up, even from a mob in reach and off a dig");
+		check(!AirFirst.judge(false, false, () -> true).aside(), "air enough, or no way up known: the stand stays");
+		check(AirFirst.judge(false, true, () -> false).aside() && !AirFirst.judge(false, true, () -> false).up(), "a swimming walk is not held for a drowned out of reach");
+		check(!AirFirst.judge(false, true, () -> true).aside(), "one in sword reach is fought");
+		check(!AirFirst.judge(false, false, () -> false).aside(), "standing in shallow water, or no walk: as before");
+		check(!AirFirst.walks(null), "between orders there is no walk, and asking must not fail: a failure here stops every reflex");
+		check(AirFirst.walks(dev.agaminggod.mineagen.protocol.ActionType.TRAVEL_TO) && !AirFirst.walks(dev.agaminggod.mineagen.protocol.ActionType.DIG_TO), "a walk is one, a dig is not");
 	}
 
 	private static void headingIsSquareAcrossTheShotLine() {

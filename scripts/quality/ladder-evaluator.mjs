@@ -4,7 +4,7 @@
 import { readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { readJsonlText } from '../../coordinator/src/benchmark/jsonl-stream.mjs';
-import { epoch, itemCount, offhandNbt, parseJsonl, resolveGoalWindow } from '../../coordinator/src/benchmark/quality-metrics.mjs';
+import { epoch, itemCount, parseJsonl, resolveGoalWindow } from '../../coordinator/src/benchmark/quality-metrics.mjs';
 
 const mc = id => id.includes(':') ? id : `minecraft:${id}`;
 const bare = id => id.replace(/^minecraft:/, '');
@@ -67,14 +67,12 @@ export function checkAdvancements(spec) {
 	return (spec.of ?? []).flatMap(checkAdvancements);
 }
 
-// A shield is carried in the off hand, which the Inventory list leaves out.
-const heldNbt = sample => `${sample.inventoryNbt ?? ''}${offhandNbt(sample.entityNbt)}`;
 function inventoryHeld(spec, text) {
 	const counts = spec.items.map(id => itemCount(text, new RegExp(`^${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`)));
 	return spec.sum ? counts.reduce((a, b) => a + b, 0) : counts[0];
 }
 function inventoryHolds(spec, sample) {
-	return inventoryHeld(spec, heldNbt(sample)) >= spec.count;
+	return inventoryHeld(spec, sample.inventoryNbt || '') >= spec.count;
 }
 // Survival is judged on game ticks (sample.gameTime against the tick at goal start). The server can run below
 // 20 TPS, so wall time is only the fallback for samples that carry no game clock.
@@ -148,7 +146,7 @@ export class LadderEvaluator {
 function evidenceSample(spec, sample) {
 	const leaves = s => s.of ? s.of.flatMap(leaves) : [s];
 	const inventory = Object.fromEntries(leaves(spec).filter(l => l.type === 'inventory').flatMap(l => l.items)
-		.map(id => [id, itemCount(heldNbt(sample), new RegExp(`^${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))]));
+		.map(id => [id, itemCount(sample.inventoryNbt || '', new RegExp(`^${id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`))]));
 	return { at: sample.at, gameTime: sample.gameTime ?? null, position: sample.position ?? null, dimension: sample.dimension ?? null, health: sample.health ?? null,
 		deathCounter: sample.deathCounter ?? null, ...(Object.keys(inventory).length ? { inventory } : {}),
 		...(leaves(spec).some(l => l.type === 'advancement') ? { advancements: sample.advancements ?? [] } : {}) };
@@ -186,10 +184,10 @@ export function evaluateProgress(spec, samples, { goalStartAt = null, goalStartT
 	return specLeaves(spec).map(leaf => {
 		switch (leaf.type) {
 			case 'inventory': {
-				const supplied = kit !== null ? inventoryHeld(leaf, kit) : readable.length ? inventoryHeld(leaf, heldNbt(readable[0])) : null;
-				const held = readable.map(s => inventoryHeld(leaf, heldNbt(s)));
+				const supplied = kit !== null ? inventoryHeld(leaf, kit) : readable.length ? inventoryHeld(leaf, readable[0].inventoryNbt) : null;
+				const held = readable.map(s => inventoryHeld(leaf, s.inventoryNbt));
 				// The end count is the final in-budget sample's; when that inventory is unreadable the end is unknown, not an earlier count.
-				const final = window.at(-1), endHeld = final && readableInventory(final) ? inventoryHeld(leaf, heldNbt(final)) : null;
+				const final = window.at(-1), endHeld = final && readableInventory(final) ? inventoryHeld(leaf, final.inventoryNbt) : null;
 				const bestHeld = held.length ? held.reduce((a, b) => Math.max(a, b)) : null;
 				const net = n => n === null || supplied === null ? null : Math.max(0, n - supplied);
 				return { type: 'inventory', items: leaf.items.map(bare), target: leaf.count, supplied, kitSource, needed: supplied === null ? null : Math.max(0, leaf.count - supplied),

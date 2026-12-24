@@ -4,10 +4,7 @@ import dev.agaminggod.mineagen.agent.AgentValidators;
 import java.util.List;
 import java.util.Objects;
 
-/**
- * What the coordinator found for one provider (CLI, sign-in, account, models, limit kind); null is unknown.
- * {@code apiKeySaved} says only that the server has a key for it; no part of the key is ever here.
- */
+/** What the coordinator found for one provider (CLI, sign-in, account, models, limit kind); null is unknown. */
 public record AgentControlProvider(
 		String id,
 		String label,
@@ -22,26 +19,23 @@ public record AgentControlProvider(
 		String limitKind,
 		String limit,
 		long checkedAt,
-		boolean apiKeySaved
+		String apiKeySuffix
 ) {
 	public static final int MAX_PROVIDERS = 16;
 
 	public AgentControlProvider(String id, String label, int color, Boolean installed, String version, Boolean signedIn,
 			String account, String plan, String defaultModel, List<String> freeModels, String limitKind, String limit, long checkedAt) {
-		this(id, label, color, installed, version, signedIn, account, plan, defaultModel, freeModels, limitKind, limit, checkedAt, false);
+		this(id, label, color, installed, version, signedIn, account, plan, defaultModel, freeModels, limitKind, limit, checkedAt, null);
 	}
 
-	public AgentControlProvider withApiKeySaved(boolean saved) {
-		return new AgentControlProvider(id, label, color, installed, version, signedIn, account, plan, defaultModel, freeModels, limitKind, limit, checkedAt, saved);
+	public AgentControlProvider withApiKeySuffix(String suffix) {
+		return new AgentControlProvider(id, label, color, installed, version, signedIn, account, plan, defaultModel, freeModels, limitKind, limit, checkedAt, suffix);
 	}
 
-	/** The row for a player who cannot change these settings: which tools work, not whose account or how much is left. */
-	public AgentControlProvider withoutAccountDetails() {
-		return new AgentControlProvider(id, label, color, installed, null, apiKeySaved ? Boolean.TRUE : signedIn, null, null,
-				defaultModel, freeModels, null, null, 0L, false);
-	}
+	public String apiKeyLabel() { return apiKeySuffix == null ? "" : "API key ····" + apiKeySuffix; }
 
 	public AgentControlProvider {
+		if (apiKeySuffix != null && !apiKeySuffix.matches("[A-Za-z0-9._~+/=-]{4}")) throw new IllegalArgumentException("Invalid key suffix");
 		id = AgentValidators.requireProvider(id);
 		label = bounded(label, "label", 48);
 		if (color < 0 || color > 0xFFFFFF) throw new IllegalArgumentException("color must be RGB");

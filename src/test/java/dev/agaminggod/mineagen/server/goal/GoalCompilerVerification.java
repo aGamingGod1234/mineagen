@@ -77,7 +77,6 @@ public final class GoalCompilerVerification {
 		assertions += verifyDraftAuthorizationAndChoices();
 		assertions += verifySpecAwareLifecycleStart();
 		assertions += verifyRequesterPrincipal();
-		assertions += verifyGoalWithoutWords();
 		assertions += verifyDestructiveCompoundPreservation();
 		assertions += GoalCandidateExtractionVerification.verify();
 		return assertions;
@@ -122,28 +121,6 @@ public final class GoalCompilerVerification {
 				compiler.compile("break dirt at 1, 64, 1", RegistryAccess.EMPTY, 100L).acceptedSpec().orElseThrow().completion(),
 				"numeric coordinate commas remain part of a single exact destructive clause");
 		return assertions + 5;
-	}
-
-	/** A goal or a steer that says nothing is refused where it is typed, by the rule the coordinator uses for text. */
-	private static int verifyGoalWithoutWords() {
-		GoalCompiler compiler = new GoalCompiler();
-		int checked = 0;
-		for (String nothing : List.of("", "  ", "\u00a0", "\ufeff", "\u2007 \u202f")) {
-			for (Runnable typed : List.<Runnable>of(() -> compiler.compile(nothing, RegistryAccess.EMPTY, 100L), () -> GoalCompiler.requireWords(nothing))) {
-				try {
-					typed.run();
-				} catch (dev.agaminggod.mineagen.agent.AgentDomainException refused) {
-					assertEquals("EMPTY_VALUE", refused.code(), "a goal without words is refused as empty");
-					checked++;
-					continue;
-				}
-				throw new AssertionError("a goal without words must be refused");
-			}
-		}
-		assertEquals("Collect wood", GoalCompiler.requireWords("  Collect   wood "), "a goal with words is tidied as before");
-		// A world saved with such a goal still loads.
-		assertEquals("\u00a0", dev.agaminggod.mineagen.agent.AgentValidators.normalizePrompt("\u00a0"), "saved goals keep the old rule");
-		return checked + 2;
 	}
 
 	private static int verifyRequesterPrincipal() {
@@ -407,6 +384,18 @@ public final class GoalCompilerVerification {
 				compiler.compile("Go beat the game and kill the Ender Dragon", RegistryAccess.EMPTY, 1_200L).kind(),
 				"a natural game-completion request enters semantic goal translation"
 		);
+		assertEquals(true,
+				GoalCompiler.isDeterministicTranslation("Go and beat the game and kill the Ender Dragon"),
+				"the unambiguous dragon completion phrase can start without asking the player to restate it");
+		assertEquals(true,
+				GoalCompiler.isDeterministicTranslation("Kill the Ender Dragon and beat the game"),
+				"the same unambiguous dragon completion remains deterministic when spoken in the other order");
+		assertEquals(false,
+				GoalCompiler.isDeterministicTranslation("Beat the game"),
+				"the direct beat-the-game command remains an already compiled goal");
+		assertEquals(false,
+				GoalCompiler.isDeterministicTranslation("Go beat the game and kill a zombie"),
+				"an unrelated compound phrase still requires semantic translation and validation");
 		assertEquals(
 				List.of("minecraft:ender_dragon"),
 				compiler.candidateIdsFor("Go beat the game and kill the Ender Dragon", RegistryAccess.EMPTY),

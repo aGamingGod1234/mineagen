@@ -12,8 +12,6 @@ import { promisify } from 'node:util';
 const execFileAsync = promisify(execFile);
 export const HARNESS_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', '..');
 export const HARNESS_DIR = path.join('coordinator', 'src', 'decision-eval');
-// What decision-eval/codex-route.mjs passes on: a build from before that move has no such file of its own.
-const ROUTE_FILE = path.join('coordinator', 'src', 'codex-route.mjs');
 export const RUNNER_SCRIPT = path.join('scripts', 'decision-eval', 'run.mjs');
 
 export async function git(cwd, ...gitArgs) { return (await execFileAsync('git', gitArgs, { cwd, maxBuffer: 64 * 1024 * 1024 })).stdout.trim(); }
@@ -21,7 +19,7 @@ export async function git(cwd, ...gitArgs) { return (await execFileAsync('git', 
 export async function harnessFiles(root) {
 	const directory = path.join(root, HARNESS_DIR);
 	const names = existsSync(directory) ? (await readdir(directory)).filter((name) => name.endsWith('.mjs')).sort() : [];
-	return [...names.map((name) => path.join(HARNESS_DIR, name)), ...(existsSync(path.join(root, ROUTE_FILE)) ? [ROUTE_FILE] : []), RUNNER_SCRIPT];
+	return [...names.map((name) => path.join(HARNESS_DIR, name)), RUNNER_SCRIPT];
 }
 
 export async function harnessDigest(root) {

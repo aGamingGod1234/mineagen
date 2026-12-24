@@ -1455,6 +1455,8 @@ public final class AdvancedInteractionRollbackVerification {
 			assertEquals(2, fixture.inventory().getSelectedSlot(), "pre-click exception automatically restores held slot");
 		}
 
+		assertTrue(ServerActionExecutor.placementSupportMessage(new BlockPos(1, 65, 2), net.minecraft.core.Direction.UP)
+				.contains("up face of support at 1,64,2"), "support refusal names the missing face and coordinate");
 	}
 
 	private static void verifyPacedToolSelection(ComponentBindings components) {

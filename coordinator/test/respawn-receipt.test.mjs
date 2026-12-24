@@ -83,16 +83,6 @@ for (const first of ['control', 'receipt']) {
 	});
 }
 
-for (const [name, fields] of [['reason', { reasonCode: 'RESULT_UNREADABLE' }], ['trace', { traceId: null }]]) {
-	test(`a respawn whose ${name} the bridge could not read is still told of and confirmed`, async t => {
-		const run = await deathTurn(t), change = 'traceId' in fields ? { traceId: run.terminal.actionId } : fields;
-		await Promise.all([run.respawn(), run.receipt(change), run.observe()]);
-		assert.equal((await run.reply()).state, 'SUCCEEDED');
-		await eventually(() => run.acks.length > 0);
-		assert.deepEqual(run.errors, []);
-	});
-}
-
 test('separate bridge batches with a fresh observation and irrelevant receipts before the match', async t => {
 	const run = await deathTurn(t);
 	t.mock.timers.enable({ apis: ['setTimeout'] });

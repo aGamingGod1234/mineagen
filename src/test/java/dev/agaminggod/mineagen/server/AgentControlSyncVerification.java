@@ -6,10 +6,7 @@ import dev.agaminggod.mineagen.control.AgentControlActions;
 import dev.agaminggod.mineagen.control.AgentControlCatalog;
 import dev.agaminggod.mineagen.control.AgentControlPresentation;
 import dev.agaminggod.mineagen.control.AgentNowCard;
-import dev.agaminggod.mineagen.control.AgentControlProvider;
 import dev.agaminggod.mineagen.control.AgentControlRedaction;
-import dev.agaminggod.mineagen.control.AgentControlResult;
-import dev.agaminggod.mineagen.control.AgentControlSnapshot;
 import dev.agaminggod.mineagen.control.AgentControlSnapshotPayload;
 import java.util.UUID;
 import java.util.List;
@@ -32,7 +29,7 @@ public final class AgentControlSyncVerification {
 	}
 
 	public static int verify() {
-		return  verifyObservedPresence() + verifySnapshotRequestLimit() + verifySnapshotRedaction() + verifyAccountDetails() + verifyCommandResults()
+		return  verifyObservedPresence() + verifySnapshotRequestLimit() + verifySnapshotRedaction() + verifyCommandResults()
 				+ verifyRosterTileWhileAwaitingConfirmation();
 	}
 
@@ -163,53 +160,6 @@ public final class AgentControlSyncVerification {
 		assertions += 7;
 
 		return assertions;
-	}
-
-	/** The bytes a player's game receives: account details for operators only, and no part of a saved key for anyone. */
-	private static int verifyAccountDetails() {
-		String key = "test-provider-key-7391";
-		var details = List.of("sample-account", "sample-plan", "weekly 84% used", "9.8.765", "plan_percent", "1700000000123");
-		var row = new AgentControlProvider("codex", "Codex CLI", 0x42D39B, true, "9.8.765", false, "sample-account", "sample-plan",
-				"gpt-6.1-sol", List.of("free-model"), "plan_percent", "weekly 84% used", 1_700_000_000_123L);
-		java.nio.file.Path root = null;
-		try {
-			root = java.nio.file.Files.createTempDirectory("mineagen-account-details");
-			ProviderApiKeyStore.update(true, true, root, "codex", key);
-			var result = new AgentControlResult(7L, false, "Refused: token=abcdef0123456789");
-			var operator = AgentControlSync.outgoing(new AgentControlSnapshot(AgentControlSnapshot.SCHEMA_VERSION, true, true,
-					"Automation ready", 104L, List.of(), List.of(), List.of(row)), root, result);
-			var viewer = AgentControlSync.outgoing(new AgentControlSnapshot(AgentControlSnapshot.SCHEMA_VERSION, false, true,
-					"Automation ready", 104L, List.of(), List.of(), List.of(row)), root, result);
-			for (String detail : details) {
-				assertTrue(operator.encodedSnapshot().contains(detail), "an operator's game receives " + detail);
-				assertTrue(!viewer.encodedSnapshot().contains(detail), "another player's game never receives " + detail);
-			}
-			for (var payload : List.of(operator, viewer)) {
-				assertTrue(!payload.encodedSnapshot().contains("7391"), "no game receives any part of a saved key");
-				assertTrue(!payload.encodedSnapshot().contains("abcdef0123456789"), "a command result is scrubbed on the way out");
-				assertEquals(2, payload.snapshot().providers().size(), "every player still sees both tools");
-			}
-			assertTrue(operator.snapshot().providers().getFirst().apiKeySaved(), "an operator sees that a key is saved");
-			var seen = viewer.snapshot().providers().getFirst();
-			assertTrue(!seen.apiKeySaved(), "another player is not told a key is saved");
-			assertEquals(Boolean.TRUE, seen.signedIn(), "a tool that works through a saved key reads as ready, not signed out");
-			assertEquals("Codex CLI", seen.label(), "another player still sees the tool's name");
-			assertEquals("gpt-6.1-sol", seen.defaultModel(), "another player still sees its default model");
-			assertEquals(List.of("free-model"), seen.freeModels(), "another player still sees its models");
-			return 2 * details.size() + 12;
-		} catch (java.io.IOException failure) {
-			throw new AssertionError("could not prepare a saved key", failure);
-		} finally {
-			if (root != null) deleteTree(root);
-		}
-	}
-
-	private static void deleteTree(java.nio.file.Path root) {
-		try (var paths = java.nio.file.Files.walk(root)) {
-			for (var path : paths.sorted(java.util.Comparator.reverseOrder()).toList()) java.nio.file.Files.delete(path);
-		} catch (java.io.IOException failure) {
-			throw new AssertionError("could not remove the test folder", failure);
-		}
 	}
 
 	private static int verifyObservedPresence() {

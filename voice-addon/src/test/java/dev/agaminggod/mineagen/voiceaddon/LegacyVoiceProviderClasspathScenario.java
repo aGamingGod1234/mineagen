@@ -1,13 +1,9 @@
 package dev.agaminggod.mineagen.voiceaddon;
 
-import de.maxhenkel.voicechat.api.ServerPlayer;
-import de.maxhenkel.voicechat.api.VoicechatConnection;
 import de.maxhenkel.voicechat.api.VoicechatServerApi;
 import de.maxhenkel.voicechat.api.events.Event;
 import de.maxhenkel.voicechat.api.events.EventRegistration;
-import de.maxhenkel.voicechat.api.events.MicrophonePacketEvent;
 import de.maxhenkel.voicechat.api.events.VoicechatServerStartedEvent;
-import de.maxhenkel.voicechat.api.packets.MicrophonePacket;
 import dev.agaminggod.mineagen.server.voice.VoiceSubsystem;
 import dev.agaminggod.mineagen.server.voice.VoiceSubsystemProvider;
 import dev.agaminggod.mineagen.agent.AgentId;
@@ -57,13 +53,12 @@ public final class LegacyVoiceProviderClasspathScenario {
 			VoiceSubsystem subsystem = legacyProvider.create(testServer());
 			if (subsystem == null) throw new AssertionError("Legacy provider returned null");
 			if (!subsystem.available()) throw new AssertionError("Legacy voice-chat registration was not retained");
-			verifySecretReadBeforeTheGame(events);
 			subsystem.close();
 
 			verifyLegacySttEndpointValidation();
 			verifyLegacyConsentCapture(testServer());
 			verifyLegacyPlaybackCancellation();
-			return 9;
+			return 7;
 		} finally {
 			restoreProperty("mineagen.voiceUrl", previousUrl);
 			restoreProperty("mineagen.sttUrl", previousSttUrl);
@@ -71,30 +66,6 @@ public final class LegacyVoiceProviderClasspathScenario {
 			restoreProperty("mineagen.voiceRequestTimeoutMs", previousTimeout);
 			Files.deleteIfExists(secretFile);
 		}
-	}
-
-	/** The bare test server refuses all work (one logged error), so whatever is there after a packet was made before the game got it. */
-	private static void verifySecretReadBeforeTheGame(RecordingEventRegistration events) throws Exception {
-		var kept = MineagenVoiceProvider.class.getDeclaredField("legacySpeechCapture");
-		kept.setAccessible(true);
-		if (kept.get(null) != null) throw new AssertionError("Speech capture was made before anyone spoke");
-		VoicechatServerApi api = proxy(VoicechatServerApi.class, (proxy, method, arguments) -> defaultValue(method.getReturnType()));
-		ServerPlayer speaker = proxy(ServerPlayer.class, (proxy, method, arguments) ->
-				method.getName().equals("getUuid") ? new UUID(0L, 7L) : defaultValue(method.getReturnType()));
-		VoicechatConnection sender = proxy(VoicechatConnection.class, (proxy, method, arguments) ->
-				method.getName().equals("getPlayer") ? speaker : defaultValue(method.getReturnType()));
-		MicrophonePacket packet = proxy(MicrophonePacket.class, (proxy, method, arguments) ->
-				method.getName().equals("getOpusEncodedData") ? new byte[] {1} : defaultValue(method.getReturnType()));
-		events.fire(MicrophonePacketEvent.class, proxy(MicrophonePacketEvent.class, (proxy, method, arguments) -> switch (method.getName()) {
-			case "getSenderConnection" -> sender;
-			case "getPacket" -> packet;
-			case "getVoicechat" -> api;
-			default -> defaultValue(method.getReturnType());
-		}));
-		HumanSpeechCapture capture = (HumanSpeechCapture) kept.get(null);
-		if (capture == null) throw new AssertionError("The secret is still read on the game's own thread");
-		capture.close();
-		kept.set(null, null);
 	}
 
 	private static void verifyLegacySttEndpointValidation() {

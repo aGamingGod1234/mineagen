@@ -72,6 +72,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private static final long BUILD_MS = 60_000L;
 	private static final long COLLECT_MS = 20_000L;
 	private static final int EAT_TICKS = 50;
+	private static final int OUT_OF_CELL_TICKS = 20;
 
 	private final ServerProtectionPolicy protection;
 	private final JsonObject model;
@@ -225,7 +226,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	private long turtleSinceMs = -1L;
 	private int turtles;
 	private String eatItem;
-	private int sitesFailed, builds, engineRuns, trips, meals, lintelTicks;
+	private int sitesFailed, builds, engineRuns, trips, meals, lintelTicks, outOfCellTicks;
 	private boolean noSiteLeft;
 	private int startHeld = -1;
 	private long lastBlazeMs, lastBoxContactMs, lastElapsed;
@@ -592,7 +593,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 	}
 
 	private static boolean openHold() {
-		return !SpawnerHold.KILL_BOX;
+		return !SpawnerHold.KILL_BOX && SpawnerHold.OPEN_FIGHT;
 	}
 
 	private boolean boxRecovery(ServerPlayer player) {
@@ -2101,8 +2102,10 @@ public final class ServerSpawnerHoldController implements ServerController {
 			}
 			return TickResult.running(progress(player));
 		}
-		if (!inCell && marginGone(player, toCell(player))) {
-			turnBack(player, "the open fight");
+		outOfCellTicks = inCell ? 0 : outOfCellTicks + 1;
+		boolean marginOut = !inCell && marginGone(player, toCell(player));
+		if (!SpawnerHold.OPEN_FIGHT && outOfCellTicks > OUT_OF_CELL_TICKS || marginOut) {
+			if (marginOut) turnBack(player, "the open fight");
 			stopEngine(player);
 			returning = true;
 			return collect(player, now);
@@ -2131,7 +2134,11 @@ public final class ServerSpawnerHoldController implements ServerController {
 		args.addProperty("x", cell.getX() + 0.5D);
 		args.addProperty("y", cell.getY());
 		args.addProperty("z", cell.getZ() + 0.5D);
-		// The model's own fight while healthy; the cell is where the body heals.
+		// Open fight (SpawnerHold.OPEN_FIGHT): the model's own fight while healthy; the cell is where the body heals.
+		if (!SpawnerHold.OPEN_FIGHT) {
+			args.addProperty("pursue", false);
+			args.addProperty("collect", false);
+		}
 		// The hold answers low health itself (walled in below TURTLE_HEALTH): the engine's bailout stays under it, or the
 		// engine would retreat out of the cell and repeat.
 		float flee = model.has("fleeAtHealth") ? model.get("fleeAtHealth").getAsFloat() : ServerFightUntilController.DEFAULT_FLEE_AT_HEALTH;
@@ -2171,6 +2178,7 @@ public final class ServerSpawnerHoldController implements ServerController {
 			cancelWalk(player);
 			if (killBox != null) killBox.release();
 			returning = false;
+			outOfCellTicks = 0;
 			return TickResult.running(progress(player));
 		}
 		if (SpawnerHold.KILL_BOX && returning && (defend != null || player.level().getGameTime() - lastLossTick <= 10L)) {

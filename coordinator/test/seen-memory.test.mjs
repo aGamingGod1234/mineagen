@@ -3,7 +3,6 @@ import test from 'node:test';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { resourceFilter } from '../src/seen-resource-facts.mjs';
 import { ObservedMemoryStore } from '../src/observed-memory-store.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { buildNativeEventInput } from '../src/dynamic-main.mjs';
@@ -267,15 +266,4 @@ test('explicit vocabulary from active authored plan steps selects remembered res
 	await views.operate(broad, { operation: 'replace', plan: { steps: [{ id: 'portal', label: 'Light the portal', kind: 'milestone', status: 'active', dependsOn: [], detail: '', evidence: null, check: null }] } });
 	assert.equal(runtime.decorateObservation(broad, live(340)).recentlySeen, undefined, 'an obsolete step contributes nothing');
 	await runtime.dispose('a', 'shutdown');
-});
-
-test('a block label split once for one goal is judged afresh for the next', () => {
-	const row = { blockId: 'minecraft:oak_logs', tags: ['#minecraft:logs_that_burn'] };
-	assert.equal(resourceFilter({ currentGoal: 'collect logs' })(row), true);
-	assert.equal(resourceFilter({ currentGoal: 'mine diamonds' })(row), false);
-	assert.equal(resourceFilter({ currentGoal: null })(row), false);
-	// More labels than are kept: the answer stays the same.
-	const relevant = resourceFilter({ currentGoal: 'collect logs' });
-	for (let index = 0; index < 3000; index += 1) assert.equal(relevant({ blockId: `minecraft:thing_${index}` }), false);
-	assert.equal(relevant(row), true);
 });

@@ -8,7 +8,6 @@ import { PlanningScheduler } from '../src/planning-scheduler.mjs';
 import { ProviderService } from '../src/provider-service.mjs';
 import { WorkLeaseSupervisor } from '../src/work-lease-supervisor.mjs';
 import { createNativeGoalHarness } from './fixtures/native-goal-harness.mjs';
-import { waitUntil as eventually } from './helpers/wait-until.mjs';
 
 const PROFILE = Object.freeze({
 	agentId: 'fault-agent',
@@ -1141,7 +1140,7 @@ async function disconnectFencesOutstandingActionReplay() {
 	assert.equal(result.providerSessions.created, 1);
 	assert.equal(result.leaseStats.maxByKind.provider, 1);
 	assert.equal(result.leaseStats.maxByKind.action, 1);
-	assert.equal(result.listenerStats.maximum, 29, 'listener gauge includes inspection, task-view, takeTask, the three plan-fact receipts, contained message rejections, dropped player messages, the late-heartbeat trace and the server-pause listener across reconnect');
+	assert.equal(result.listenerStats.maximum, 28, 'listener gauge includes inspection, task-view, takeTask, the three plan-fact receipts, contained message rejections, the late-heartbeat trace and the server-pause listener across reconnect');
 	assert.equal(result.listenerStats.current, 0, 'listener gauge samples final cleanup separately from the lifecycle maximum');
 	return evidence({
 		recovery: { healthy: result.connectionEpoch === 2 && replacementDispatches.length === 1, permanentLatch: false, stateBefore: 'bridge_disconnected', stateAfter: result.finalState, nextProbeAtEpochMs: null, attemptTimes: [1, 2], probeDeadlines: [], retryDelays: [], attemptCount: 2 },
@@ -1618,4 +1617,13 @@ class ManualTimers {
 async function flush() {
 	await Promise.resolve();
 	await new Promise((resolve) => setImmediate(resolve));
+}
+
+async function eventually(predicate, timeoutMs = 5_000) {
+	const deadline = Date.now() + timeoutMs;
+	while (Date.now() < deadline) {
+		if (predicate()) return;
+		await flush();
+	}
+	throw new Error('fault scenario did not reach its healthy boundary');
 }

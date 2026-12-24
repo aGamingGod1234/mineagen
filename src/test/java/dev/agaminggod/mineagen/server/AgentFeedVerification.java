@@ -82,10 +82,7 @@ public final class AgentFeedVerification {
 		}
 		check(AgentChatReporter.failureMessage("PROVIDER_FAILED", "Sign in to Claude again.").equals("Can't continue: Sign in to Claude again."), "fatal error retains short reason");
 		check(AgentChatReporter.failureMessage("PROVIDER_FAILED", "Sensitive details redacted.").equals("Can't continue: provider failed."), "fatal reason survives privacy redaction");
-		check(AgentChatReporter.noticeForOthers("MESSAGES_NOT_TAKEN", "A message to me was lost.").equals("A message to me was lost."), "whoever spoke reads that the bot missed it");
-		check(AgentChatReporter.noticeFor(false, false, "Ada", "codex", "warning", "MESSAGES_NOT_TAKEN", "A message to me was lost.").getString().equals("[Ada] A message to me was lost."), "a player reads what was lost, not that the bot can't think");
-		check(!AgentChatReporter.noticeForOthers("PROVIDER_ACCOUNT_PROBLEM", "Account closed.").contains("Account"), "other notices keep their reason to operators");
-		return 64 + verifyProgressAndStepLine() + verifyServerThreadHop() + verifyReplay();
+		return 62 + verifyProgressAndStepLine() + verifyServerThreadHop() + verifyReplay();
 	}
 
 	/** Uses the reporter entry points and Minecraft's real task queue, with no live world or network. */
@@ -101,10 +98,6 @@ public final class AgentFeedVerification {
 			put(unsafe, server, net.minecraft.util.thread.BlockableEventLoop.class, "pendingRunnables", queue);
 			var players = (FeedPlayers) unsafe.allocateInstance(FeedPlayers.class);
 			players.lines = new java.util.ArrayList<>();
-			players.people = new java.util.ArrayList<>();
-			players.operator = FeedPlayer.create(unsafe, net.minecraft.server.permissions.PermissionSet.ALL_PERMISSIONS);
-			players.other = FeedPlayer.create(unsafe, net.minecraft.server.permissions.PermissionSet.NO_PERMISSIONS);
-			players.bot = bot(unsafe, server);
 			put(unsafe, server, net.minecraft.server.MinecraftServer.class, "playerList", players);
 			var manager = (AgentManager) unsafe.allocateInstance(AgentManager.class);
 			put(unsafe, manager, AgentManager.class, "server", server);
@@ -139,28 +132,13 @@ public final class AgentFeedVerification {
 			check(errors.get() == null, "bridge/executor callers queue without touching unsafe state: " + errors.get());
 			check(players.lines.isEmpty() && queue.size() == 12, "all off-thread reports defer before mutation or delivery");
 			for (Runnable task; (task = queue.poll()) != null;) task.run();
-			String prefix = "[" + manager.displayName(record) + "] ", away = manager.displayName(record) + " is away: its AI can't be reached.";
-			check(players.lines.equals(java.util.List.of(prefix + "Heading south for exposed iron.", prefix + "The path is blocked.")),
-					"queued decisions deduplicate and the action problem arrives; bots and the console keep the exact lines: " + players.lines);
-			check(players.people.equals(java.util.List.of(prefix + "Heading south for exposed iron.", prefix + "Something's blocking my way.")),
-					"people get the same moments in the bot's own voice: " + players.people);
-			check(players.operator.lines.equals(java.util.List.of(prefix + "I need you: Sign in to Claude again.", away)),
-					"those who can control agents read the reason despite a recent action problem: " + players.operator.lines);
-			check(players.other.lines.equals(java.util.List.of(prefix + "I can't think right now. An operator needs to take a look.", away)),
-					"other players read a plain line: " + players.other.lines);
-			check(received(players.bot).equals(java.util.List.of(prefix + "The AI tool this agent uses needs an operator's attention.", prefix + "Connection lost.")),
-					"a bot keeps the exact notice for its rights: " + received(players.bot));
-			var second = manager.registry().create("gpt-6.1-sol", "high", java.util.Optional.of("SecondFeedTest"), 1_000L);
-			AgentChatReporter.failed(manager, second, "CODEX_ROUTE_REFUSED", "The relay setting names another account in /home/exampleplayer/relay.");
-			check(players.operator.lines.get(2).endsWith("] I need you: The relay setting names another account in ~/relay.")
-					&& players.other.lines.get(2).endsWith("] Something went wrong with my AI.")
-					&& received(players.bot).get(2).endsWith("] Can't continue: codex route refused."),
-					"a lesser failure's text goes only to operators too, without the machine user's name: " + players.operator.lines + players.other.lines);
-			check(players.lines.size() == 2, "no failure text is broadcast");
+			check(players.lines.size() == 4, "queued decisions deduplicate; action problem, provider failure and disconnect all arrive");
+			check(players.lines.stream().anyMatch(line -> line.contains("Sign in to Claude again.")), "provider reason reaches chat despite recent action problem");
+			check(players.lines.stream().anyMatch(line -> line.contains("Connection lost.")), "disconnect bypasses the same throttle");
 			var feeds = AgentChatReporter.class.getDeclaredField("FEEDS");
 			feeds.setAccessible(true);
 			var feed = ((java.util.Map<net.minecraft.server.MinecraftServer, AgentFeedPolicy>) feeds.get(null)).get(server);
-			check(feed.status(record.agentId().toString(), System.currentTimeMillis()).equals("Mining"), "executor status mutated on server queue");
+			check(feed.status(record.agentId().toString(), System.currentTimeMillis()).equals("Mining a block"), "executor status mutated on server queue");
 			var viewer = (net.minecraft.server.level.ServerPlayer) unsafe.allocateInstance(net.minecraft.server.level.ServerPlayer.class);
 			viewer.setId(1002); // 26.3 assigns entity IDs in the constructor, which Unsafe allocation skips.
 			var level = (net.minecraft.server.level.ServerLevel) unsafe.allocateInstance(net.minecraft.server.level.ServerLevel.class);
@@ -180,9 +158,9 @@ public final class AgentFeedVerification {
 			staleDecision.join();
 			manager.registry().start(record.agentId(), "New goal", 2_000L);
 			queue.remove().run();
-			check(players.lines.size() == 2, "queued intent from an obsolete goal revision is discarded");
+			check(players.lines.size() == 4, "queued intent from an obsolete goal revision is discarded");
 			WorldMemory.forgetAll();
-			return 13;
+			return 9;
 		} catch (ReflectiveOperationException | InterruptedException exception) {
 			throw new AssertionError("could not exercise reporter server-thread dispatch", exception);
 		}
@@ -227,63 +205,11 @@ public final class AgentFeedVerification {
 	}
 
 	private static final class FeedPlayers extends net.minecraft.server.dedicated.DedicatedPlayerList {
-		java.util.List<String> lines, people;
-		FeedPlayer operator, other;
-		net.minecraft.server.level.ServerPlayer bot;
-		private FeedPlayers() { super(null, null, null); }
-		@Override public java.util.List<net.minecraft.server.level.ServerPlayer> getPlayers() { return java.util.List.of(operator, other, bot); }
-		@Override public boolean isOp(net.minecraft.server.players.NameAndId player) { return false; }
-		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message,
-				java.util.function.Function<net.minecraft.server.level.ServerPlayer, net.minecraft.network.chat.Component> perPlayer, boolean overlay) {
-			lines.add(message.getString());
-			people.add(perPlayer.apply(null).getString()); // No bot, so this is the copy people get.
-		}
-	}
-
-	/** A real bot body on a connection that only records; it has no operator rights, as bots have by default. */
-	private static net.minecraft.server.level.ServerPlayer bot(sun.misc.Unsafe unsafe, net.minecraft.server.MinecraftServer server) throws ReflectiveOperationException {
-		var bot = (net.minecraft.server.level.ServerPlayer) unsafe.allocateInstance(carpet.patches.EntityPlayerMPFake.class);
-		var level = (net.minecraft.server.level.ServerLevel) unsafe.allocateInstance(net.minecraft.server.level.ServerLevel.class);
-		put(unsafe, level, net.minecraft.server.level.ServerLevel.class, "server", server);
-		put(unsafe, server, net.minecraft.server.MinecraftServer.class, "scoreboard", new net.minecraft.server.ServerScoreboard(server));
-		bot.setId(1003);
-		put(unsafe, bot, net.minecraft.server.level.ServerPlayer.class, "server", server);
-		put(unsafe, bot, net.minecraft.world.entity.Entity.class, "level", level);
-		put(unsafe, bot, net.minecraft.world.entity.Entity.class, "position", net.minecraft.world.phys.Vec3.ZERO);
-		put(unsafe, bot, net.minecraft.world.entity.player.Player.class, "gameProfile", new com.mojang.authlib.GameProfile(new java.util.UUID(7, 1003), "FeedBot"));
-		put(unsafe, bot, net.minecraft.server.level.ServerPlayer.class, "chatVisibility", net.minecraft.world.entity.player.ChatVisiblity.FULL);
-		var connection = (FeedConnection) unsafe.allocateInstance(FeedConnection.class);
-		connection.received = new java.util.ArrayList<>();
-		bot.connection = connection;
-		return bot;
-	}
-
-	private static java.util.List<String> received(net.minecraft.server.level.ServerPlayer bot) { return ((FeedConnection) bot.connection).received; }
-
-	private static final class FeedConnection extends net.minecraft.server.network.ServerGamePacketListenerImpl {
-		java.util.List<String> received;
-		private FeedConnection() { super(null, null, null, null); }
-		@Override public void send(net.minecraft.network.protocol.Packet<?> packet, io.netty.channel.ChannelFutureListener listener) {
-			received.add(((net.minecraft.network.protocol.game.ClientboundSystemChatPacket) packet).content().getString());
-		}
-	}
-
-	/** A player with or without operator rights who only records the lines sent to them. */
-	private static final class FeedPlayer extends net.minecraft.server.level.ServerPlayer {
 		java.util.List<String> lines;
-		net.minecraft.server.permissions.PermissionSet rights;
-		private FeedPlayer() { super(null, null, null, null); }
-		static FeedPlayer create(sun.misc.Unsafe unsafe, net.minecraft.server.permissions.PermissionSet rights) throws InstantiationException {
-			var player = (FeedPlayer) unsafe.allocateInstance(FeedPlayer.class);
-			player.lines = new java.util.ArrayList<>();
-			player.rights = rights;
-			return player;
+		private FeedPlayers() { super(null, null, null); }
+		@Override public void broadcastSystemMessage(net.minecraft.network.chat.Component message, boolean overlay) {
+			lines.add(message.getString());
 		}
-		@Override public net.minecraft.commands.CommandSourceStack createCommandSourceStack() {
-			return dev.agaminggod.mineagen.compat.TestCompat.commandSource(net.minecraft.commands.CommandSource.NULL, net.minecraft.world.phys.Vec3.ZERO,
-					net.minecraft.world.phys.Vec2.ZERO, null, rights, net.minecraft.network.chat.Component.literal("player"));
-		}
-		@Override public void sendSystemMessage(net.minecraft.network.chat.Component message) { lines.add(message.getString()); }
 	}
 
 	/** Staleness follows progress, the step line fills the bar, and planning shows a timer. */
@@ -308,25 +234,25 @@ public final class AgentFeedVerification {
 		check(feed.status("sol", 166_000).isEmpty(), "a finished action lingers five seconds");
 
 		String step = "mine iron: need 3 raw iron; via strip mine";
-		feed.acting("opus", "dig", "Digging", 0);
-		check(feed.line("opus", step, false, false, 1_000).equals("Digging"), "the running action stands alone");
-		check(feed.line("opus", step, false, false, 31_000).equals("Need 3 raw iron"), "a stale action leaves the plan's step, not a blank bar");
-		check(feed.line("opus", null, false, false, 31_000).isEmpty(), "no step line and no fresh action shows nothing");
-		check(feed.line("opus", "  ", false, false, 31_000).isEmpty(), "a blank step line shows nothing");
-		check(feed.line("opus", step, true, false, 40_000).equals("Thinking"), "planning starts the timer at zero");
-		check(feed.line("opus", null, true, false, 80_000).equals("Thinking, 40 seconds so far"), "the timer counts while planning");
-		check(feed.line("opus", null, true, false, 165_500).equals("Thinking, 2 minutes so far"), "long planning shows minutes");
-		check(feed.line("opus", null, false, false, 166_000).isEmpty(), "leaving planning stops the timer");
-		check(feed.line("opus", null, true, false, 170_000).equals("Thinking"), "a new planning spell restarts the timer");
-		feed.acting("opus", "dig-2", "Digging", 171_000);
-		check(feed.line("opus", null, true, false, 172_000).equals("Digging"), "a running action wins over the planning timer");
-		check(AgentVoice.thinking(-5).equals("Thinking"), "a clock step back never shows negative time");
+		feed.acting("opus", "dig", "Digging down", 0);
+		check(feed.line("opus", step, false, 1_000).equals("Digging down · " + step), "the step line follows the action");
+		check(feed.line("opus", step, false, 31_000).equals(step), "a stale action leaves the step line, not a blank bar");
+		check(feed.line("opus", null, false, 31_000).isEmpty(), "no step line and no fresh action shows nothing");
+		check(feed.line("opus", "  ", false, 31_000).isEmpty(), "a blank step line shows nothing");
+		check(feed.line("opus", step, true, 40_000).equals("Thinking... 0 s · " + step), "planning starts the timer at zero");
+		check(feed.line("opus", null, true, 80_000).equals("Thinking... 40 s"), "the timer counts while planning");
+		check(feed.line("opus", null, true, 165_500).equals("Thinking... 2 min 5 s"), "long planning shows minutes");
+		check(feed.line("opus", null, false, 166_000).isEmpty(), "leaving planning stops the timer");
+		check(feed.line("opus", null, true, 170_000).equals("Thinking... 0 s"), "a new planning spell restarts the timer");
+		feed.acting("opus", "dig-2", "Digging down", 171_000);
+		check(feed.line("opus", null, true, 172_000).equals("Digging down"), "a running action wins over the planning timer");
+		check(AgentFeedPolicy.thinking(-5).equals("Thinking... 0 s"), "a clock step back never shows negative time");
 
 		// A finished goal waiting for the operator's confirmation is not thinking.
-		check(feed.line("sol", step, true, false, 200_000).equals("Thinking"), "sol plans first");
-		check(feed.line("sol", step, true, true, 260_000).equals("Needs you"), "a wait replaces the thinking timer");
-		check(feed.line("sol", null, true, true, 900_000).equals("Needs you"), "the wait shows no timer however long it lasts");
-		check(feed.line("sol", null, true, false, 901_000).equals("Thinking"), "planning after the wait starts a fresh timer");
+		check(feed.line("sol", step, true, 200_000).equals("Thinking... 0 s · " + step), "sol plans first");
+		check(feed.line("sol", step, true, true, 260_000).equals("Waiting for your confirmation · " + step), "a wait replaces the thinking timer");
+		check(feed.line("sol", null, true, true, 900_000).equals("Waiting for your confirmation"), "the wait shows no timer however long it lasts");
+		check(feed.line("sol", null, true, false, 901_000).equals("Thinking... 0 s"), "planning after the wait starts a fresh timer");
 		feed.acting("sol", "fight-1", "Fighting", 902_000);
 		check(feed.line("sol", null, true, true, 903_000).equals("Fighting"), "defending while waiting shows the fight");
 		return 24;

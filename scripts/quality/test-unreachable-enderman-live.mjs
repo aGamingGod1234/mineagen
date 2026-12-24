@@ -1,10 +1,10 @@
 #!/usr/bin/env node
-// Provider-free live room for UnreachableTargets (mobs a sword cannot reach are passed over): an angry enderman fenced in on a
+// Provider-free live room for -Dmineagen.fight.skipUnreachable (UnreachableTargets): an angry enderman fenced in on a
 // 4-high pillar the body cannot reach, and a calm one on the open floor. Each trial runs one production fight_until
 // (enderman until one more ender pearl, 120 s) and counts the sword approaches that ended unreachable, the kills and the
-// time to the first pearl. The rule has no switch any more, so SKIP_UNREACHABLE=0, once the control arm, is refused.
+// time to the first pearl. The switch is on by default; SKIP_UNREACHABLE=0 starts the server with it off, the control arm.
 // A trial passes when the pillar enderman was provoked, the reachable one was killed (or the pillar one, drawn down), at most 3 approaches ended
-// unreachable and the body lived. The pearl is recorded, not judged (a kill drops 0 or 1, vanilla).
+// unreachable and the body lived: the switch-on bar. The pearl is recorded, not judged (a kill drops 0 or 1, vanilla). Run the switch-off control with --descriptive (it is pinned and fails the bar).
 // Exit (strict, the default): 0 all passed, 1 a trial failed, 2 invalid evidence (an error or missing trials).
 // FIXTURE_TICK_RATE runs each trial faster: the room is built at 20 TPS, and from the provoking stare to the end of the
 // fight_until call the trial runs at the raised rate, its watch windows and seconds on the fixture clock (s.clock, game
@@ -18,10 +18,9 @@ import { MOD_JAR } from './mod-jar.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { damageCounter, recordDamageEvidence, deathCounter, recordDeathEvidence } from './lib/damage-counter.mjs';
 
-const USAGE = 'Usage: [TRIALS=3] test-unreachable-enderman-live.mjs OUT_DIR [--strict|--descriptive] under slot.sh live, with JAVA_HOME and ARENA_HEADLESS_SERVER_TEMPLATE';
+const USAGE = 'Usage: [SKIP_UNREACHABLE=0] [TRIALS=3] test-unreachable-enderman-live.mjs OUT_DIR [--strict|--descriptive] under slot.sh live, with JAVA_HOME and ARENA_HEADLESS_SERVER_TEMPLATE';
 const cli = process.argv.slice(2);
 if (cli.includes('--help')) { console.log(USAGE + '\n' + EDIT_LOOP_HELP + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
-if (process.env.SKIP_UNREACHABLE === '0') { console.error('SKIP_UNREACHABLE=0 is refused: the fight.skipUnreachable switch is retired and always on, so there is no off arm. For one, run an older build from its own checkout.'); process.exit(2); }
 const strict = !cli.includes('--descriptive');
 const [outArg] = cli.filter(arg => !['--strict', '--descriptive'].includes(arg));
 const root = fileURLToPath(new URL('../..', import.meta.url));
@@ -29,17 +28,19 @@ const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(proce
 if (!outArg || !template || !port || !process.env.JAVA_HOME) { console.error(USAGE); process.exit(2); }
 const out = path.resolve(outArg);
 const jar = path.resolve(process.env.ARENA_JAR ?? path.join(root, MOD_JAR));
+const on = process.env.SKIP_UNREACHABLE !== '0';
 const TRIALS = Number(process.env.TRIALS ?? 3), CALL_MS = Number(process.env.CALL_MS ?? 120000);
+process.env.REPLAY_JAVA_OPTS = `${process.env.REPLAY_JAVA_OPTS ?? ''} -Dmineagen.fight.skipUnreachable=${on}`.trim();
 const { boot, unshownTickRate } = await import('./watch-replay.mjs');
 await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) throw new Error('Use a fresh output directory');
 await writeFile(path.join(out, 'manifest.json'), JSON.stringify({ kind: 'provider-free live mechanics', aiPerformanceMeasured: false, fixtureSetupUsesOperatorCommands: true,
-	trials: TRIALS, callMs: CALL_MS, jarSha256: createHash('sha256').update(await readFile(jar)).digest('hex'), node: process.version }, null, 2));
+	skipUnreachable: on, trials: TRIALS, callMs: CALL_MS, jarSha256: createHash('sha256').update(await readFile(jar)).digest('hex'), node: process.version }, null, 2));
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const AGENT = 'Hunter';
 const number = text => Number((/(-?\d+(?:\.\d+)?)[fdb]?\s*$/.exec(String(text).trim()) ?? [])[1]);
 const s = await boot(out, { jar, template, port, world: null, seed: '3315172112810107624',
-	// 21 Nov A/B, when the rule still had a switch: off took damage in 1 of 10 runs at 60 TPS and 0 of 10 at 20 (on: 2 of 10 at 20, 0 at 60).
+	// 21 Nov A/B: the switch-off arm took damage in 1 of 10 runs at 60 TPS and 0 of 10 at 20 (switch on: 2 of 10 at 20, 0 at 60).
 	tickRate: unshownTickRate('switch-off arm hurt in 1 of 10 runs at 60 TPS, 0 of 10 at 20') });
 await s.normalRate();
 const now = () => s.clock.now();
@@ -131,7 +132,7 @@ try {
 		const message = String(result.message ?? '');
 		const endings = Object.fromEntries([...(/endings: \{([^}]*)\}/.exec(message)?.[1] ?? '').matchAll(/(\w+)=(\d+)/g)].map(m => [m[1], Number(m[2])]));
 		const gained = Number(/gained (\d+)/.exec(message)?.[1] ?? 0);
-		const row = { trial, startedAt: wall0, finishedAt: Date.now(), provoked, state: result.state, reasonCode: result.reasonCode, seconds,
+		const row = { trial, startedAt: wall0, finishedAt: Date.now(), skipUnreachable: on, provoked, state: result.state, reasonCode: result.reasonCode, seconds,
 			unreachableApproaches: (endings.NO_SEEN_ROUTE ?? 0) + (endings.TARGET_UNREACHABLE ?? 0), endings,
 			kills: Number(/: (\d+) kills?,/.exec(message)?.[1] ?? 0), groundKilledS, pearlsGained: gained, firstPearlS: gained > 0 && result.reasonCode === 'UNTIL_COUNT_REACHED' ? seconds : null,
 			pillarStillOnPillar: pillarLeft, keptOn: Number(/kept on (\d+) that left reach/.exec(message)?.[1] ?? 0),
@@ -142,7 +143,7 @@ try {
 		row.killedPillar = row.kills >= 1 && pillarLeft === false;
 		row.pass = row.provoked && (row.groundKilledS !== null || row.killedPillar) && row.unreachableApproaches <= 3 && row.healthEnd > 0;
 		trials.push(row);
-		console.log(`[unreachable] #${trial}: ${row.reasonCode} in ${seconds} s, unreachable approaches ${row.unreachableApproaches}, kills ${row.kills}, ground killed at ${groundKilledS} s, pearls ${gained}, first pearl ${row.firstPearlS} s`);
+		console.log(`[unreachable] ${on ? 'on' : 'off'} #${trial}: ${row.reasonCode} in ${seconds} s, unreachable approaches ${row.unreachableApproaches}, kills ${row.kills}, ground killed at ${groundKilledS} s, pearls ${gained}, first pearl ${row.firstPearlS} s`);
 		await writeFile(path.join(out, 'trials.json'), JSON.stringify(trials, null, 1));
 	}
 } catch (error) {

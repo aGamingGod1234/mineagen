@@ -1,6 +1,9 @@
 import { compactEventInstruction } from '../src/dynamic-main.mjs';
 import assert from 'node:assert/strict';
-import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import test from 'node:test';
 
 import { buildNativeEventInput, NEW_CONTEXT_EVENT_INSTRUCTION } from '../src/dynamic-main.mjs';
@@ -169,8 +172,8 @@ function fullKitWire(index) {
 
 const record = { currentGoal: 'beat the game', currentGoalSpec: null, goalRevision: 1 };
 const trigger = (index) => (index === 0 ? 'start' : index === 13 ? 'damage' : 'attention');
-const eventInput = (index, wire = netherWire(index)) => buildNativeEventInput(record, { event: 'observation', trigger: trigger(index), eventSequence: index + 1,
-	observation: adaptObservation(wire), newContext: index === 0 });
+const eventInput = (index, wire = netherWire) => buildNativeEventInput(record, { event: 'observation', trigger: trigger(index), eventSequence: index + 1,
+	observation: adaptObservation(wire(index)), newContext: index === 0 });
 const payloadOf = (input) => JSON.parse(input.slice(input.indexOf('\n') + 1));
 
 test('situation follows trigger, is retained when unchanged and the model-facing world drops clock fields', () => {
@@ -198,7 +201,7 @@ test('situation follows trigger, is retained when unchanged and the model-facing
 
 test('walking in and out from under a roof never re-sends the situation line', () => {
 	const views = new ModelObservationViews();
-	const sent = Array.from({ length: 20 }, (_, index) => decodeModelFacts(JSON.parse(encodeNativeEventInput(eventInput(index, fullKitWire(index)), views).split('\n')[1])));
+	const sent = Array.from({ length: 20 }, (_, index) => decodeModelFacts(JSON.parse(encodeNativeEventInput(eventInput(index, fullKitWire), views).split('\n')[1])));
 	// Sent once at the start; the sky flips every wake and rides the player section instead.
 	assert.deepEqual(sent.map((payload, index) => Object.hasOwn(payload, 'situation') ? index : null).filter((index) => index !== null), [0]);
 	assert.deepEqual(sent.slice(1, 4).map((payload) => payload.observationView.replace.player.skyOpen), [false, true, false]);
@@ -211,27 +214,47 @@ test('a new task context swaps the generic instruction; danger and ordinary wake
 	assert.match(danger.split('\n')[0], /^low health\. Food 17\/20 cannot regenerate health/);
 });
 
-// Measured with c6327e81's event builder and its own dependencies. Its wire lacked
-// world.biome, player.skyOpen and inventory.food. Both sides used the same adapter
-// and encoder, with fresh views per series. Re-measure if the raw fixtures change.
-for (const [name, wire, before, fixtureHash] of [
-	['nether', netherWire, 62668, '25e0cbee42901db8174ba789f9e972085a59efb8307fa7f568e665557ba0cf18'],
-	['forest', forestWire, 62608, '5aac5c7662c19f94cb449d92e22d5d33c0c6a0228f8c93c8f7d73adffef55475'],
-	['night roof', nightRoofWire, 62648, 'bac040699a046a43679ac48fa7bd54edc39640c194b43fc4a86c1e7b041d8e7a'],
-	['full kit night roof', fullKitWire, 59083, 'b8caca0df6c086e656cc2921c187da1ce098bc8a936d2b36e7545311463b234d'],
-]) {
-	test(`byte budget: 20-event ${name} series stays below the historical builder`, () => {
-		const inputs = Array.from({ length: 20 }, (_, index) => wire(index));
-		assert.equal(createHash('sha256').update(JSON.stringify(inputs)).digest('hex'), fixtureHash, 'byte budget fixture changed');
-
-		const views = new ModelObservationViews();
-		let after = 0;
-		for (const [index, input] of inputs.entries()) {
-			after += Buffer.byteLength(encodeNativeEventInput(eventInput(index, input), views));
-		}
-		assert.ok(after < before, `${name}: after ${after} bytes >= before ${before} bytes`);
-	});
+// The byte baseline is main's own event builder at this change's merge base, loaded from git and fed what main's server
+// sent (no biome, sky or food summary). Skipped only where that commit is unavailable, such as a shallow clone.
+const BASE_COMMIT = 'c6327e81';
+const SOURCE_DIRECTORY = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../src');
+async function mainEventBuilder() {
+	let source;
+	try { source = execFileSync('git', ['show', `${BASE_COMMIT}:coordinator/src/dynamic-main.mjs`], { cwd: SOURCE_DIRECTORY, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'] }); }
+	catch { return null; }
+	const file = path.join(SOURCE_DIRECTORY, `.situation-base-${process.pid}.mjs`);
+	// Drop retired adapter/generator imports; the measured historical event builder is unchanged.
+	source = source.replace(/^import \{ AntigravityProviderService \} from '\.\/antigravity-service\.mjs';\r?\n/m, '');
+	source = source.replace(/^import \{ generateDirectorScript \} from '\.\/director-script-generator\.mjs';\r?\n/m, '');
+	fs.writeFileSync(file, source);
+	try { return (await import(pathToFileURL(file).href)).buildNativeEventInput; } finally { fs.rmSync(file, { force: true }); }
 }
+function asMainWire(wire) {
+	const { biome, ...world } = wire.world;
+	const { skyOpen, ...player } = wire.player;
+	const { food, ...inventory } = wire.inventory;
+	return { ...wire, world, player, inventory };
+}
+function replayBytes(baseline, wire) {
+	let before = 0, after = 0;
+	const oldViews = new ModelObservationViews(), newViews = new ModelObservationViews();
+	for (let index = 0; index < 20; index += 1) {
+		const args = { event: 'observation', trigger: trigger(index), eventSequence: index + 1 };
+		before += Buffer.byteLength(encodeNativeEventInput(baseline(record, { ...args, observation: adaptObservation(asMainWire(wire(index))) }), oldViews));
+		after += Buffer.byteLength(encodeNativeEventInput(eventInput(index, wire), newViews));
+	}
+	return { before, after };
+}
+
+test('byte budget: 20-event Nether and forest series cost less than main\'s real event builder', async (t) => {
+	const baseline = await mainEventBuilder();
+	if (baseline === null) { t.skip(`commit ${BASE_COMMIT} is not available`); return; }
+	assert.doesNotMatch(baseline(record, { event: 'observation', observation: adaptObservation(asMainWire(netherWire(1))) }), /"situation"/, 'the baseline is main, not this change');
+	for (const [name, wire] of [['nether', netherWire], ['forest', forestWire], ['night roof', nightRoofWire], ['full kit night roof', fullKitWire]]) {
+		const { before, after } = replayBytes(baseline, wire);
+		assert.ok(after < before, `${name}: after ${after} bytes >= before ${before} bytes`);
+	}
+});
 
 test('wire validator accepts the biome, sky and food facts the server now sends', () => {
 	const payload = { goalRevision: 1, observedAtEpochMs: 10, ready: true, status: 'ready', eventSequence: 1, attention: false, changedFacts: [],

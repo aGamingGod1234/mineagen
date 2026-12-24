@@ -5,7 +5,6 @@ import { AgentRegistry, DynamicAgentState } from '../../src/agent-registry.mjs';
 import { createDynamicCoordinator as createProductionCoordinator } from '../../src/dynamic-main.mjs';
 import { PlanningScheduler } from '../../src/planning-scheduler.mjs';
 import { goalSpecFingerprint } from '../../src/goal-spec.mjs';
-import { waitUntil as eventually } from '../helpers/wait-until.mjs';
 
 const testPollTimeout = globalThis.setTimeout;
 
@@ -240,6 +239,15 @@ function pickProfile(value) {
 function immutableGoalSpec(originalRequest, predicate = { type: 'operator_confirmed' }, createdAtTick = 1) {
 	const fields = { originalRequest, predicate, createdAtTick };
 	return { ...fields, fingerprint: goalSpecFingerprint(fields) };
+}
+
+async function eventually(predicate) {
+	// Admission now performs real filesystem I/O, including in temporary-store tests.
+	for (let index = 0; index < 1000; index += 1) {
+		if (predicate()) return;
+		await new Promise((resolve) => testPollTimeout(resolve, 5));
+	}
+	throw new Error('condition was not reached');
 }
 
 class ManualTimerQueue {

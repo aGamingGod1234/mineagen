@@ -29,8 +29,7 @@ async function lifeAfterSwitchOff() {
 	const armed = () => runtime.reflexList(record()).map((row) => row.id);
 	observe(wire());
 	assert.ok(armed().includes('default-air'), 'armed at spawn');
-	const switchOff = (callId) => runtime.execute({ agentId: 'agent-a', goalRevision: 3, turnId: 't', callId, tool: normalizeMinecraftToolCall('reflexes', { reflexes: [{ id: 'default-air', remove: true }] }) }, record());
-	await switchOff('c1');
+	await runtime.execute({ agentId: 'agent-a', goalRevision: 3, turnId: 't', callId: 'c1', tool: normalizeMinecraftToolCall('reflexes', { reflexes: [{ id: 'default-air', remove: true }] }) }, record());
 	assert.ok(!armed().includes('default-air'), 'the AI switched it off');
 	observe(wire());
 	assert.ok(!armed().includes('default-air'), 'it stays off in the same life');
@@ -38,12 +37,7 @@ async function lifeAfterSwitchOff() {
 	observe({ ready: false, status: 'PLAYER_DEAD' });
 	observe(wire());
 	const last = sent.filter((entry) => entry.type === 'reflex_update').at(-1);
-	const after = { armed: armed().includes('default-air'), sent: last.payload.rules.some((rule) => rule.id === 'default-air') };
-	// One death is one respawn: a switch-off made in the new life lasts too, however often the bot looks.
-	if (after.armed) await switchOff('c2');
-	for (let look = 0; look < 2; look += 1) observe(wire());
-	assert.ok(!armed().includes('default-air'), 'it stays off in the new life');
-	return after;
+	return { armed: armed().includes('default-air'), sent: last.payload.rules.some((rule) => rule.id === 'default-air') };
 }
 
 const withSwitch = async (value, body) => {

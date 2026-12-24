@@ -5,7 +5,6 @@ import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
 import dev.agaminggod.mineagen.client.gui.ConsoleMotion;
 import dev.agaminggod.mineagen.client.gui.ConsoleText;
 import dev.agaminggod.mineagen.client.gui.ConsoleTheme;
-import dev.agaminggod.mineagen.client.gui.PixelMark;
 import java.util.List;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -63,22 +62,21 @@ public final class ConsoleDropdown<T> extends AbstractWidget implements ConsoleF
 
 	@Override protected void extractWidgetRenderState(GuiGraphicsExtractor graphics, int mouseX, int mouseY, float partialTick) {
 		float lift = ConsoleMotion.smooth(hover.toward(active && (isHovered() || isFocused() || open) ? 1F : 0F, 120));
-		ConsoleDraw.button(graphics, getX(), getY(), getWidth(), getHeight(),
-				active ? ConsoleDraw.mix(ConsoleTheme.BUTTON, ConsoleTheme.BUTTON_HOVER, lift) : ConsoleTheme.BUTTON_INACTIVE,
-				ConsoleTheme.EDGE_LIGHT, ConsoleTheme.BUTTON_UNDER);
-		if (isFocused() || open) ConsoleDraw.ring(graphics, getX(), getY(), getWidth(), getHeight(),
+		ConsoleDraw.surface(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleDraw.RADIUS_CONTROL,
+				active ? ConsoleDraw.mix(ConsoleTheme.SURFACE, ConsoleTheme.SURFACE_HOVER, lift) : ConsoleTheme.ROSTER_UNAVAILABLE_SURFACE);
+		if (isFocused() || open) ConsoleDraw.ring(graphics, getX(), getY(), getWidth(), getHeight(), ConsoleDraw.RADIUS_CONTROL,
 				open ? ConsoleDraw.withAlpha(ConsoleTheme.FOCUS, 0.5F) : ConsoleTheme.FOCUS);
 		String value = formatter.apply(values.get(selected));
 		int textY = getY() + (height - 8) / 2;
-		graphics.text(font, ConsoleText.component(fit(value, getWidth() - 30)), getX() + 9, textY, active ? ConsoleTheme.TEXT : ConsoleTheme.SUBTLE, true);
-		PixelMark.DOWN.drawIn(graphics, getRight() - 17, getY() + (height - 12) / 2, 12,
+		graphics.text(font, ConsoleText.strong(fit(value, getWidth() - 30)), getX() + 9, textY, active ? ConsoleTheme.TEXT : ConsoleTheme.SUBTLE, false);
+		ConsoleDraw.icon(graphics, ConsoleDraw.Icon.CHEVRON_DOWN, getRight() - 17, getY() + (height - 12) / 2,
 				ConsoleDraw.mix(ConsoleTheme.MUTED, ConsoleTheme.TEXT, lift));
 	}
 
 	private String fit(String value, int width) {
-		if (ConsoleText.width(font, value) <= width) return value;
+		if (ConsoleText.strongWidth(font, value) <= width) return value;
 		int end = value.length();
-		while (end > 0 && ConsoleText.width(font, value.substring(0, end) + "...") > width) end--;
+		while (end > 0 && ConsoleText.strongWidth(font, value.substring(0, end) + "...") > width) end--;
 		return value.substring(0, end) + "...";
 	}
 
@@ -87,26 +85,27 @@ public final class ConsoleDropdown<T> extends AbstractWidget implements ConsoleF
 		graphics.nextStratum();
 		int x = popupX(), y = popupY(), width = popupWidth();
 		int height = rows() * OPTION_HEIGHT + 8;
-		ConsoleDraw.frame(graphics, x, y - 4, width, height);
+		ConsoleDraw.shadow(graphics, x, y - 4, width, height, 0x90);
+		ConsoleDraw.surface(graphics, x, y - 4, width, height, ConsoleDraw.RADIUS_CARD, ConsoleTheme.POPUP);
 		for (int row = 0; row < rows(); row++) {
 			int index = first + row;
 			int top = y + row * OPTION_HEIGHT;
 			boolean hover = mouseX >= x && mouseX < x + width && mouseY >= top && mouseY < top + OPTION_HEIGHT;
 			if (hover || index == highlighted) {
-				ConsoleDraw.surface(graphics, x + 4, top, width - 8, OPTION_HEIGHT, ConsoleTheme.SURFACE_RAISED);
+				ConsoleDraw.surface(graphics, x + 4, top, width - 8, OPTION_HEIGHT, ConsoleDraw.RADIUS_SMALL, ConsoleTheme.SURFACE_RAISED);
 			}
 			boolean chosen = index == selected;
 			String text = formatter.apply(values.get(index));
 			int color = chosen ? ConsoleTheme.ACCENT : ConsoleTheme.TEXT;
-			graphics.text(font, ConsoleText.component(fit(text, width - 40)),
-					x + 12, top + (OPTION_HEIGHT - 8) / 2, color, true);
-			if (chosen) PixelMark.TICK.drawIn(graphics, x + width - 22, top + (OPTION_HEIGHT - 12) / 2, 12, ConsoleTheme.ACCENT);
+			graphics.text(font, chosen ? ConsoleText.strong(fit(text, width - 40)) : ConsoleText.component(font.plainSubstrByWidth(text, width - 40)),
+					x + 12, top + (OPTION_HEIGHT - 8) / 2, color, false);
+			if (chosen) ConsoleDraw.icon(graphics, ConsoleDraw.Icon.CHECK, x + width - 22, top + (OPTION_HEIGHT - 12) / 2, ConsoleTheme.ACCENT);
 		}
 		if (rows() < values.size()) {
 			int track = rows() * OPTION_HEIGHT;
 			int thumb = Math.max(8, track * rows() / values.size());
 			int offset = (track - thumb) * first / (values.size() - rows());
-			ConsoleDraw.surface(graphics, x + width - 5, y + offset, 2, thumb, ConsoleTheme.SUBTLE);
+			ConsoleDraw.surface(graphics, x + width - 5, y + offset, 2, thumb, 1, ConsoleTheme.SUBTLE);
 		}
 	}
 

@@ -22,7 +22,6 @@ import path from 'node:path';
 import { boot, fixtureTickRate } from './watch-replay.mjs';
 import { damageCounter, recordDamageEvidence, deathCounter, recordDeathEvidence } from './lib/damage-counter.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
-import { surfaceTp } from './lib/place-body.mjs';
 
 const USAGE = 'Usage: test-water-live.mjs OUT_DIR JAR [runs] [fixture;fixture...] [seed] [--strict|--descriptive] under slot.sh live';
 const cli = process.argv.slice(2);
@@ -126,7 +125,7 @@ try {
 		await s.command(`forceload add ${X - 24} ${Z - 24} ${X + 24} ${Z + 24}`);
 		for (let i = 0; i < 2400 && !/time is/i.test(await s.command(`execute if loaded ${X} 0 ${Z} run time query gametime`)); i++) await sleep(25);
 		// A flat stone pad round the fixture, so the land around it is the same in every trial.
-		await s.command(surfaceTp(NAME, X, Z));
+		await s.command(`execute positioned ${X} 0 ${Z} positioned over motion_blocking_no_leaves run tp ${NAME} ~0.5 ~ ~0.5`);
 		await s.idleSleep(1500);
 		const F = Math.floor((await pos())[1]);
 		await s.command(`fill ${X - 16} ${F - 12} ${Z - 16} ${X + 24} ${F - 1} ${Z + 16} minecraft:stone`);

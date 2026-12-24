@@ -41,11 +41,11 @@ test('the room observes by inspection: each call gets a newer server sample the 
 	assert.deepEqual(result.samples.map((sample) => sample.eventSequence), [11, 12]);
 });
 
-test('a refused observation shows the refusal at once instead of a stale sample after 10 s', async (t) => {
-	t.mock.timers.enable({ apis: ['setTimeout'] });
+test('a refused observation shows the refusal at once instead of a stale sample after 10 s', async () => {
 	const { inspections } = fakeServer({ revision: 4 });
-	const refused = inspectionObserve(inspections, { agentId: 'agent-a', goalRevision: 3 })().then(() => 'a sample', (error) => error.code);
-	assert.equal(await Promise.race([refused, new Promise((resolve) => setImmediate(resolve, 'still waiting'))]), 'STALE_REVISION');
+	const started = Date.now();
+	await assert.rejects(inspectionObserve(inspections, { agentId: 'agent-a', goalRevision: 3 })(), (error) => error.code === 'STALE_REVISION');
+	assert.ok(Date.now() - started < 1_000);
 });
 
 test('the room follows every newer revision the server sends and answers agent_ready', async () => {
@@ -66,19 +66,19 @@ test('the room follows every newer revision the server sends and answers agent_r
 	assert.deepEqual(ready, [['agent_ready', 'agent-a', 4], ['agent_ready', 'agent-a', 5]]);
 });
 
-test('a respawned body goes on without waiting for a start the server refuses', async (t) => {
-	t.mock.timers.enable({ apis: ['setTimeout'] });
+test('a respawned body goes on without waiting for a start the server refuses', async () => {
 	const commands = [], sent = [];
-	let alive = false, slept = 0;
+	let alive = false;
 	const record = { agentId: 'agent-a', goalRevision: 6 };
 	const body = {
-		command: async (text) => { commands.push(text); if (text.startsWith('mineagen start')) throw new Error('refused while STARTING'); return ''; },
+		command: async (text) => { commands.push(text); if (text.startsWith('mineagen respawn')) setTimeout(() => { alive = true; }, 5); if (text.startsWith('mineagen start')) throw new Error('refused while STARTING'); return ''; },
 		health: async () => (alive ? 20 : 0),
-		sleep: async (ms) => { slept += ms; alive = true; },
+		sleep: (ms) => new Promise((resolve) => setTimeout(resolve, Math.min(ms, 5))),
 		send: async (...args) => { sent.push(args); },
 	};
-	assert.equal(await Promise.race([respawnBody(body, record, 'Ob0'), new Promise((resolve) => setImmediate(resolve, 'still waiting'))]), true);
-	assert.equal(slept, 500, 'one look at its health, no 60 s wait for a start event');
+	const started = Date.now();
+	assert.equal(await respawnBody(body, record, 'Ob0'), true);
+	assert.ok(Date.now() - started < 1_000, 'no 60 s wait for a start event');
 	assert.deepEqual(commands, ['mineagen respawn Ob0', 'mineagen start Ob0 Survive for 36000 seconds.']);
 	assert.deepEqual(sent, [['agent_ready', 'agent-a', { goalRevision: 6, reconciled: false }]]);
 });

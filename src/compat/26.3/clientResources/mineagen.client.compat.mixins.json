@@ -13,7 +13,6 @@
     "GuiPovMixin",
     "ItemInHandRendererPovMixin",
     "LevelRendererPovMixin",
-    "ScreenEffectRendererPovMixin",
-    "WindowLightMixin"
+    "ScreenEffectRendererPovMixin"
   ]
 }

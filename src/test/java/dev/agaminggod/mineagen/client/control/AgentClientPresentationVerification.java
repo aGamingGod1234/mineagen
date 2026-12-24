@@ -165,7 +165,12 @@ public final class AgentClientPresentationVerification {
 		assertEquals("$0.018", BoatPanelPresentation.dollars(BoatAccount.DOLLARS_PER_HOUR), "the hourly price reads $0.018");
 		assertEquals("$12.40", BoatPanelPresentation.dollars(12.4D), "cost above a dollar shows cents");
 		assertEquals("$0.000", BoatPanelPresentation.dollars(Double.NaN), "a broken cost reads as zero");
-		assertions += 4;
+		assertTrue(BoatPanelPresentation.pillShowsBoat(new BoatAccount.Status("running", true, "oauth", "m", 0D, null), local),
+				"the header pill shows boat while a machine runs");
+		assertFalse(BoatPanelPresentation.pillShowsBoat(new BoatAccount.Status("idle", true, "oauth", null, 0D, null), local),
+				"the header pill says This PC while agents run here");
+		assertFalse(BoatPanelPresentation.pillShowsBoat(null, onBoat), "off the host the pill never claims boat");
+		assertions += 7;
 
 		dev.agaminggod.mineagen.control.AgentControlProvider claudeOut = new dev.agaminggod.mineagen.control.AgentControlProvider(
 				"claude", "Claude Code", 0xD97757, true, "2.1.330", false, null, null, null, List.of(), "plan_percent", null, 0L);
@@ -180,7 +185,7 @@ public final class AgentClientPresentationVerification {
 		dev.agaminggod.mineagen.control.AgentControlProvider codexReady = new dev.agaminggod.mineagen.control.AgentControlProvider(
 				"codex", "Codex CLI", 0x42D39B, true, "0.171.0", true, null, null, null, List.of(), "plan_percent", null, 0L);
 		List<BoatPanelPresentation.ProviderRow> ready = BoatPanelPresentation.providerRows(
-				List.of(codexReady, claudeOut.withApiKeySaved(true)), new BoatAccount.Status("idle", true, "cli", null, 0D, null));
+				List.of(codexReady, claudeOut.withApiKeySuffix("abcd")), new BoatAccount.Status("idle", true, "cli", null, 0D, null));
 		assertTrue(ready.stream().noneMatch(BoatPanelPresentation.ProviderRow::signIn), "ready rows offer no sign-in");
 		assertEquals("screen.mineagen.provider.status.boat_cli", ready.get(2).statusKey(), "a command-line boat sign-in says so");
 		assertFalse(BoatPanelPresentation.providerRows(List.of(), null).get(2).signIn(), "off the host boat offers no sign-in");

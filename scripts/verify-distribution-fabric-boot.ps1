@@ -131,8 +131,6 @@ try {
 
 	$arguments = @(
 		'-Xms512M', '-Xmx1G',
-		# A server that lives for seconds never earns back the JVM's second compiler or a parallel collector.
-		'-XX:TieredStopAtLevel=1', '-XX:+UseSerialGC',
 		"-Dmineagen.bridgeSecretFile=$bridgeSecret",
 		"-Dmineagen.voiceSecretFile=$voiceSecret",
 		"-Dmineagen.packageRoot=$package",

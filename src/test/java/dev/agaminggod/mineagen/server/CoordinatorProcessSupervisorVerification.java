@@ -15,8 +15,6 @@ import dev.agaminggod.mineagen.server.bridge.MultiplexedServerBridge;
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.lang.management.ManagementFactory;
-import java.lang.management.ThreadInfo;
 import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -712,12 +710,13 @@ public final class CoordinatorProcessSupervisorVerification {
 					"BridgeSlot schedules the first bind retry deadline");
 			assertEquals(1, constructions.get(), "occupied port creates one failed bridge candidate");
 
-			assertNeverWaits("bridge recovery ticks remain nonblocking", () -> {
-				for (int tick = 0; tick < 50; tick++) {
-					fixture.supervisor.tick(false, null, 0L);
-					AgentServerRuntime.reconcilePreparedBridge(ownedSlot, 1L, secret, factory);
-				}
-			});
+			long started = System.nanoTime();
+			for (int tick = 0; tick < 50; tick++) {
+				fixture.supervisor.tick(false, null, 0L);
+				AgentServerRuntime.reconcilePreparedBridge(ownedSlot, 1L, secret, factory);
+			}
+			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+			assertTrue(elapsedMs < 250L, "bridge recovery ticks remain nonblocking: elapsed=" + elapsedMs + "ms");
 			assertEquals(1, constructions.get(), "BridgeSlot does not spin before its retry deadline");
 
 			conflict.close();
@@ -2073,7 +2072,6 @@ public final class CoordinatorProcessSupervisorVerification {
 		assertEquals(1, worker.submissions, "construction schedules one dependency maintenance task");
 		Thread resolver = worker.startNext("blocking-dependency-resolution");
 		await(dependencies.started, "blocking dependency resolver started on maintenance worker");
-		assertHoldsNoLock(resolver, "dependency resolution holds no lock a tick could need");
 		assertTicksPrompt(supervisor, 20, "ticks stay prompt while dependency resolution blocks");
 		assertEquals(1, worker.submissions, "ticks coalesce while dependency maintenance is in flight");
 		dependencies.release.countDown();
@@ -2093,7 +2091,6 @@ public final class CoordinatorProcessSupervisorVerification {
 		Thread terminator = worker.startNext("blocking-child-termination");
 		await(launcher.child.terminationStarted, "blocking child termination started on maintenance worker");
 		int submissionsBeforeTicks = worker.submissions;
-		assertHoldsNoLock(terminator, "process-tree termination holds no lock a tick could need");
 		assertTicksPrompt(supervisor, 20, "ticks stay prompt while process-tree termination blocks");
 		assertEquals(submissionsBeforeTicks, worker.submissions,
 				"ticks do not duplicate maintenance while termination is in flight");
@@ -2165,8 +2162,11 @@ public final class CoordinatorProcessSupervisorVerification {
 			supervisor.tick(false, null, 0L);
 			assertEquals(2, worker.submissions,
 					"a real coordinator config stamp change wakes blocked production resolution before five seconds");
-			assertNeverWaits("dependency monitor close never joins or blocks the server thread", supervisor::close);
+			long closeStarted = System.nanoTime();
+			supervisor.close();
 			supervisor = null;
+			assertTrue(TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - closeStarted) < 250L,
+					"dependency monitor close never joins or blocks the server thread");
 			assertTrue(monitor.closed, "supervisor close idempotently stops its production dependency monitor");
 			monitor.poll();
 			assertEquals(2, worker.submissions, "a closed dependency monitor cannot publish later work");
@@ -2436,20 +2436,19 @@ public final class CoordinatorProcessSupervisorVerification {
 			AtomicReference<String> suppliedSecret = new AtomicReference<>();
 			AgentManager manager = uninitializedManager();
 			int port = unusedLoopbackPort();
-			CoordinatorProcessSupervisor waiting = supervisor;
-			AgentServerRuntime.BridgeSlot emptySlot = slot;
-			assertNeverWaits("server ticks stay prompt before a worker-prepared bridge secret exists", () -> {
-				for (int index = 0; index < 50; index++) {
-					waiting.tick(false, null, 0L);
-					AgentServerRuntime.reconcilePreparedBridge(
-							emptySlot, waiting.bridgeRevision(), waiting.bridgeSecret(), secret -> {
-								constructions.incrementAndGet();
-								suppliedSecret.set(secret);
-								return MultiplexedServerBridge.withPreparedSecret(manager, port, secret);
-							}
-					);
-				}
-			});
+			long started = System.nanoTime();
+			for (int index = 0; index < 50; index++) {
+				supervisor.tick(false, null, 0L);
+				AgentServerRuntime.reconcilePreparedBridge(
+						slot, supervisor.bridgeRevision(), supervisor.bridgeSecret(), secret -> {
+							constructions.incrementAndGet();
+							suppliedSecret.set(secret);
+							return MultiplexedServerBridge.withPreparedSecret(manager, port, secret);
+						}
+				);
+			}
+			long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+			assertTrue(elapsedMs < 250L, "server ticks stay prompt before a worker-prepared bridge secret exists");
 			assertEquals(0, constructions.get(), "no path-based bridge construction or secret read occurs before preparation");
 			assertEquals(null, slot.bridge(), "Java bridge does not bind before preparation publishes its secret");
 			assertEquals(1, worker.submissions, "preparation remains one coalesced worker task");
@@ -2758,10 +2757,13 @@ public final class CoordinatorProcessSupervisorVerification {
 		});
 		Thread blocked = worker.startNext("blocked-close-maintenance");
 		await(maintenanceStarted, "maintenance worker is blocked before close");
-		assertNeverWaits("close is not coupled to unrelated blocked daemon maintenance", supervisor::close);
+		long started = System.nanoTime();
+		supervisor.close();
+		long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
 		assertEquals(1, child.terminations,
 				"close terminates the exact owned child without queueing behind daemon maintenance");
 		assertTrue(!child.isAlive(), "close leaves no owned coordinator child alive");
+		assertTrue(elapsedMs < 250L, "close is not coupled to unrelated blocked daemon maintenance");
 		releaseMaintenance.countDown();
 		join(blocked, "blocked close maintenance exits after release");
 	}
@@ -3353,28 +3355,10 @@ public final class CoordinatorProcessSupervisorVerification {
 			int count,
 			String label
 	) {
-		assertNeverWaits(label, () -> {
-			for (int index = 0; index < count; index++) supervisor.tick(false, null, 0L);
-		});
-	}
-
-	/**
-	 * Counts how often this thread slept, joined or parked; a time limit also fails on a busy machine. Time spent at a held
-	 * synchronized lock is not counted, because other checks load classes meanwhile: see assertHoldsNoLock.
-	 */
-	private static void assertNeverWaits(String label, Runnable work) {
-		long before = waitsOfThisThread();
-		work.run();
-		assertEquals(before, waitsOfThisThread(), label);
-	}
-
-	private static void assertHoldsNoLock(Thread worker, String label) {
-		ThreadInfo[] info = ManagementFactory.getThreadMXBean().getThreadInfo(new long[] {worker.threadId()}, true, false);
-		assertEquals("[]", Arrays.toString(info[0].getLockedMonitors()), label);
-	}
-
-	private static long waitsOfThisThread() {
-		return ManagementFactory.getThreadMXBean().getThreadInfo(Thread.currentThread().threadId()).getWaitedCount();
+		long started = System.nanoTime();
+		for (int index = 0; index < count; index++) supervisor.tick(false, null, 0L);
+		long elapsedMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - started);
+		if (elapsedMs >= 250L) throw new AssertionError(label + ": elapsed " + elapsedMs + "ms");
 	}
 
 	private static Socket authenticate(

@@ -243,8 +243,6 @@ public final class AgentControlVerification {
 				AgentControlCommandBuilder.agent("respawn", AGENT_UUID),
 				"dead-agent respawn command"
 		);
-		assertEquals("mineagen spectate " + AGENT_UUID, AgentControlCommandBuilder.agent("spectate", AGENT_UUID), "watch command");
-		assertEquals("mineagen takeover " + AGENT_UUID, AgentControlCommandBuilder.agent("takeover", AGENT_UUID), "take over command");
 		expectFailure(
 				() -> AgentControlCommandBuilder.agent("remove;op", AGENT_UUID),
 				"operation allowlist"
@@ -253,7 +251,7 @@ public final class AgentControlVerification {
 				() -> AgentControlCommandBuilder.prompt("start", AGENT_UUID, " "),
 				"blank prompt"
 		);
-		return 10;
+		return 8;
 	}
 
 	private static int verifySelectionStability() {

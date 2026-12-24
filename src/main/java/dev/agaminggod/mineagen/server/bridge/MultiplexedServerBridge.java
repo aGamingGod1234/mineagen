@@ -27,7 +27,6 @@ import dev.agaminggod.mineagen.server.AgentChatReporter;
 import dev.agaminggod.mineagen.server.AgentChatSanitizer;
 import dev.agaminggod.mineagen.server.GoalVerificationDedupe;
 import dev.agaminggod.mineagen.server.AgentManager;
-import dev.agaminggod.mineagen.server.GoalControl;
 import dev.agaminggod.mineagen.server.conversation.ConversationAudience;
 import dev.agaminggod.mineagen.server.conversation.ConversationEvent;
 import dev.agaminggod.mineagen.server.conversation.ConversationKind;
@@ -224,6 +223,9 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private final ArrayDeque<Long> preauthAccepts = new ArrayDeque<>();
 	private final Map<AgentId, RecoveryObservationIdentity> recoveryObservationIdentities = new HashMap<>();
 	private final Map<UUID, ActivatedGoalSpecRequest> activatedGoalSpecRequests = new LinkedHashMap<>();
+	/** As many as the coordinator tries: the first answer and its corrections (MAX_GOAL_SPEC_CORRECTION_ATTEMPTS). */
+	private static final int MAX_WAITING_JOB_REFUSALS = 4;
+	private final java.util.Map<UUID, Integer> waitingJobRefusals = new java.util.HashMap<>();
 	// Latest launch notice per agent, replayed to players who join after it was broadcast.
 	private final Map<AgentId, AgentNotice> latestAgentNotices = new java.util.concurrent.ConcurrentHashMap<>();
 	// Latest step status per agent, kept with the goal revision it was sent for so a goal change makes it stale.
@@ -770,7 +772,17 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			send("goal_control", transition.after().agentId().toString(), goalControlPayload(transition, operation));
 			return null;
 		});
+		askAgainForWaitingJobs(transition);
 		actionJournal.retainGoalForTick(transition.after().agentId(), logicalGoalId(transition.after()));
+	}
+
+	/** chat.sideJobs: the coordinator drops every translation when the goal changes; a job that waits in line is still wanted. */
+	private void askAgainForWaitingJobs(AgentTransition transition) {
+		if (transition.after().goalRevision() == transition.before().goalRevision() || !dev.agaminggod.mineagen.server.Switches.get("chat.sideJobs")) return;
+		for (PendingGoalDraft draft : manager.goalDrafts()) {
+			if (draft.agentId().equals(transition.after().agentId()) && draft.proposedPredicate().isEmpty()
+					&& draft.intent() == dev.agaminggod.mineagen.server.goal.DraftIntent.TRANSLATE_QUEUE) publishGoalSpecRequest(draft);
+		}
 	}
 
 	void setHandshakeSnapshotHookForVerification(Runnable hook) {
@@ -852,20 +864,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	public void onServerStopping() {
 		JsonObject payload = new JsonObject();
 		payload.addProperty("reason", "server_stopping");
-		// Closes the bridge even when the notice fails.
-		try (MultiplexedServerBridge closing = this) {
-			try {
-				closing.send("shutdown", "server", payload);
-			} catch (BridgeProtocolException exception) {
-				// A missed notice must not interrupt Minecraft before it saves the world.
-				switch (exception.code()) {
-					case "COORDINATOR_DISCONNECTED" -> LOGGER.debug("Coordinator disconnected before the shutdown notice");
-					case "AGENT_BACKPRESSURE", "CONNECTION_BACKPRESSURE" ->
-							LOGGER.warn("Could not queue the coordinator shutdown notice ({})", exception.code());
-					default -> throw exception;
-				}
-			}
-		}
+		send("shutdown", "server", payload);
+		close();
 	}
 
 	@Override
@@ -876,11 +876,6 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		} finally {
 			actionJournal.close();
 		}
-	}
-
-	/** The world is about to be saved: the record of the orders it holds starts for the disk too, without waiting for it. */
-	public void worldSaving() {
-		actionJournal.worldSaving();
 	}
 
 	private void closeTransport() {
@@ -1435,7 +1430,23 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		} catch (AgentDomainException | BridgeProtocolException exception) {
 			String code = exception instanceof AgentDomainException domain ? domain.code() : ((BridgeProtocolException) exception).code();
 			sendGoalSpecResult(agentId, requestIdValue, "rejected", code);
+			forgetHopelessWaitingJob(requestId, agentId);
 		}
+	}
+
+	/** chat.sideJobs: a waiting job nobody can make checkable is dropped, and the player is told, instead of being asked for at every goal change. */
+	private void forgetHopelessWaitingJob(UUID requestId, AgentId agentId) {
+		if (!dev.agaminggod.mineagen.server.Switches.get("chat.sideJobs")) return;
+		PendingGoalDraft draft = manager.goalDraft(requestId).orElse(null);
+		if (draft == null || !draft.agentId().equals(agentId) || draft.proposedPredicate().isPresent()
+				|| draft.intent() != dev.agaminggod.mineagen.server.goal.DraftIntent.TRANSLATE_QUEUE) return;
+		waitingJobRefusals.keySet().removeIf(id -> manager.goalDraft(id).isEmpty());
+		if (waitingJobRefusals.merge(requestId, 1, Integer::sum) < MAX_WAITING_JOB_REFUSALS) return;
+		waitingJobRefusals.remove(requestId);
+		manager.removeGoalDraft(requestId);
+		ServerPlayer player = manager.server() == null ? null : manager.server().getPlayerList().getPlayer(draft.requestingPlayerId());
+		if (player != null) player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+				manager.displayName(manager.registry().require(agentId)) + " could not work out \"" + draft.originalRequest() + "\" and will not do it. Try saying it another way."));
 	}
 
 	/** Starts, resumes, drafts or refuses a player's request; every identifiable request is answered. */
@@ -1839,15 +1850,13 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			record = null;
 		}
 		AgentChatReporter.notice(manager, record, notice.severity(), notice.code(), notice.message());
-		// An error lasts until the coordinator reconnects; a warning was about one moment, so players who join later don't get it.
-		if (record != null && notice.severity().equals("error")) latestAgentNotices.put(agentId, notice);
+		if (record != null) latestAgentNotices.put(agentId, notice);
 		agentNoticeHook.accept(new AcceptedAgentNotice(agentId, record != null, notice));
 	}
 
 	public void replayAgentNotices(ServerPlayer player) {
 		Objects.requireNonNull(player, "player must not be null");
-		for (net.minecraft.network.chat.Component line : pendingAgentNoticeLines(player instanceof carpet.patches.EntityPlayerMPFake,
-				GoalControl.mayControl(player.createCommandSourceStack()))) {
+		for (net.minecraft.network.chat.Component line : pendingAgentNoticeLines()) {
 			try {
 				player.sendSystemMessage(line);
 			} catch (RuntimeException exception) {
@@ -1856,8 +1865,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	/** A joining bot reads the notice's exact words, which its model can look up later; a person gets the plain ones. */
-	List<net.minecraft.network.chat.Component> pendingAgentNoticeLines(boolean bot, boolean canControl) {
+	List<net.minecraft.network.chat.Component> pendingAgentNoticeLines() {
 		List<net.minecraft.network.chat.Component> lines = new java.util.ArrayList<>();
 		for (Map.Entry<AgentId, AgentNotice> entry : latestAgentNotices.entrySet()) {
 			AgentRecord record = null;
@@ -1871,8 +1879,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				continue;
 			}
 			AgentNotice notice = entry.getValue();
-			lines.add(AgentChatReporter.noticeFor(bot, canControl, manager.displayName(record), record.profile().provider(),
-					notice.severity(), notice.code(), notice.message()));
+			lines.add(AgentChatReporter.noticeLine(manager.displayName(record), record.profile().provider(), notice.severity(), notice.message()));
 		}
 		return lines;
 	}
@@ -2139,8 +2146,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		ArrayList<UUID> staleDraftIds = new ArrayList<>();
 		for (PendingGoalDraft draft : manager.goalDrafts()) {
 			AgentRecord record = recordsById.get(draft.agentId());
-			// A saved request without words is one the coordinator can never use, so it is not sent again at every reconnect.
-			if (record == null || !draft.matches(record) || ConversationEvent.stripBlank(draft.originalRequest()).isEmpty()) {
+			if (record == null || !draft.matches(record)) {
 				staleDraftIds.add(draft.draftId());
 			} else if (draft.proposedPredicate().isEmpty()) {
 				goalSpecRequests.add(draft);
@@ -3012,8 +3018,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		payload.addProperty("text", event.text());
 		payload.addProperty("goalRevision", event.goalRevision());
 		payload.addProperty("observedAtEpochMs", event.observedAtEpochMs());
-		// Sent only for a message the usual rule would let wake the bot and its sender's limit does not.
-		if (event.wake() == ConversationEvent.Wake.CONTEXT) payload.addProperty("wakes", false);
+		// Sent only when Minecraft decided against the usual rule: over the sender's limit, or ordinary chat meant for this bot.
+		if (event.wake() != ConversationEvent.Wake.USUAL) payload.addProperty("wakes", event.wake() == ConversationEvent.Wake.WAKE);
 		return payload;
 	}
 

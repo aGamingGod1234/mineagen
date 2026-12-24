@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { protocolSource } from './helpers/protocol-source.mjs';
 import test from 'node:test';
 import { parse } from 'acorn';
 
@@ -211,7 +210,7 @@ function assertAllowed(keys, allowed, context) {
 }
 
 test('Java observation, perception and receipt serializers emit only keys allowed by the Node wire schema', () => {
-	const allowedKeys = nodeAllowlists(protocolSource());
+	const allowedKeys = nodeAllowlists(readFileSync(new URL('../src/protocol-v2.mjs', import.meta.url), 'utf8'));
 	for (const [file, contracts] of Object.entries(CONTRACTS)) {
 		const source = readFileSync(new URL(file, JAVA), 'utf8');
 		for (const [method, receiver, schema, dynamic] of contracts) {

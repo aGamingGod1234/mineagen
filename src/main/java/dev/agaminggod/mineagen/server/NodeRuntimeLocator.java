@@ -17,8 +17,7 @@ final class NodeRuntimeLocator {
 	static final String PROPERTY = "mineagen.nodePath";
 	private static final int MIN_MAJOR_VERSION = 22;
 	private static final int MAX_VERSION_OUTPUT_BYTES = 512;
-	// Runs off the game thread. A busy PC, or a virus scan of a runtime it just unpacked, can hold the first start for seconds.
-	private static final Duration VERSION_PROBE_TIMEOUT = Duration.ofSeconds(10);
+	private static final Duration VERSION_PROBE_TIMEOUT = Duration.ofSeconds(2);
 	private static final Pattern VERSION = Pattern.compile("^v?(\\d+)(?:\\..*)?\\s*$");
 	private static CacheEntry productionCache;
 
@@ -112,7 +111,7 @@ final class NodeRuntimeLocator {
 			String code = source == Source.EXPLICIT_PROPERTY
 					? "NODE_RUNTIME_EXPLICIT_INVALID"
 					: "NODE_RUNTIME_BUNDLED_INVALID";
-			throw failure(code, "Could not run Node.js --version for " + candidate + " (" + exception.getMessage() + ")", exception);
+			throw failure(code, "Could not run Node.js --version for " + candidate, exception);
 		}
 		Matcher matcher = VERSION.matcher(version == null ? "" : version.trim());
 		if (!matcher.matches()) {
@@ -153,7 +152,7 @@ final class NodeRuntimeLocator {
 				process.destroyForcibly();
 				throw new IOException("Node.js --version probe timed out for " + executable);
 			}
-			byte[] bytes = output.get(VERSION_PROBE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+			byte[] bytes = output.get(250, TimeUnit.MILLISECONDS);
 			if (process.exitValue() != 0) throw new IOException("Node.js --version exited unsuccessfully for " + executable);
 			return new String(bytes, StandardCharsets.UTF_8);
 		} catch (InterruptedException exception) {

@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
-import { protocolSource } from './helpers/protocol-source.mjs';
 import test from 'node:test';
 import { parse } from 'acorn';
 import * as constants from '../src/constants.mjs';
@@ -8,6 +7,7 @@ import * as constants from '../src/constants.mjs';
 // The coordinator drops a snapshot whose text is over its bound, and closes the bridge after several in a row.
 // This contract pairs every text field it checks with the place the mod clips it, so a new free-text field cannot ship unclipped.
 
+const PROTOCOL = new URL('../src/protocol-v2.mjs', import.meta.url);
 const JAVA = new URL('../../src/main/java/dev/agaminggod/mineagen/', import.meta.url);
 const TEXT_CHECKS = new Set(['boundedText', 'boundedCodePointText', 'nullableBoundedText', 'requireText']);
 const ROOTS = ['normalizeObservation', 'normalizeActionProgress'];
@@ -81,7 +81,7 @@ function reachableTextChecks(source) {
 }
 
 test('every text field the coordinator bounds in a snapshot is classified', () => {
-	const fields = reachableTextChecks(protocolSource());
+	const fields = reachableTextChecks(readFileSync(PROTOCOL, 'utf8'));
 	for (const field of fields.keys()) {
 		assert.ok(Object.hasOwn(FREE_TEXT, field) || Object.hasOwn(FIXED_TEXT, field),
 			`${field} is a new snapshot text field: add the Java clip to FREE_TEXT, or explain in FIXED_TEXT why it cannot grow`);

@@ -14,7 +14,6 @@ import { normalizeReflexEntries } from '../../coordinator/src/reflexes.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { spotPassed } from './lib/reflex-failspot-pass.mjs';
 import { reflexHold } from './lib/room-evidence.mjs';
-import { refuseRetiredSwitches } from './lib/retired-switches.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { installTickRate, fixtureTickRate, watchArgs } from './watch-replay.mjs';
 import { stageServer } from './fixture-servers.mjs';
@@ -29,7 +28,6 @@ const cli = process.argv.slice(2);
 if (cli.includes('--help')) { console.log(USAGE + '\n' + EDIT_LOOP_HELP + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
 const strict = !cli.includes('--descriptive');
 const out = resolve(cli.filter(arg => !['--strict', '--descriptive'].includes(arg))[0] ?? 'runtime/reflex-failspots-live');
-refuseRetiredSwitches();
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
 if (!template || !process.env.SLOT_PORT_BASE) { console.error(USAGE); process.exit(2); }
 const port = Number(process.env.SLOT_PORT_BASE);

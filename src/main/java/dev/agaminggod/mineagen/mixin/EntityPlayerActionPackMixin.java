@@ -2,11 +2,11 @@ package dev.agaminggod.mineagen.mixin;
 
 import carpet.helpers.EntityPlayerActionPack;
 import carpet.patches.EntityPlayerMPFake;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard;
 import dev.agaminggod.mineagen.server.runtime.input.CarpetActionArbitration;
 import dev.agaminggod.mineagen.server.runtime.input.CarpetInputStateSink;
+import dev.agaminggod.mineagen.server.runtime.input.DigPause;
+import dev.agaminggod.mineagen.server.runtime.input.HeldDigKey;
 import dev.agaminggod.mineagen.server.runtime.input.ModelPlayerInputBridge;
 import dev.agaminggod.mineagen.server.runtime.input.VanillaMoveInput;
 import dev.agaminggod.mineagen.server.runtime.input.VanillaSprint;
@@ -15,12 +15,14 @@ import net.minecraft.server.level.ServerPlayer;
 import org.spongepowered.asm.mixin.Final;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.Shadow;
+import org.spongepowered.asm.mixin.Unique;
 import org.spongepowered.asm.mixin.injection.At;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = EntityPlayerActionPack.class, remap = false)
-abstract class EntityPlayerActionPackMixin {
+abstract class EntityPlayerActionPackMixin implements DigPause.Pack {
 	@Inject(method = "getTarget", at = @At("HEAD"), cancellable = true)
 	private static void mineagen$reuseAttackTarget(ServerPlayer player,
 			org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.world.phys.HitResult> callback) {
@@ -44,6 +46,26 @@ abstract class EntityPlayerActionPackMixin {
 	@Shadow
 	private boolean sneaking;
 
+	@Shadow
+	@Final
+	private java.util.Map<EntityPlayerActionPack.ActionType, EntityPlayerActionPack.Action> actions;
+
+	@Shadow
+	private int blockHitDelay;
+
+	@Unique
+	private final HeldDigKey mineagen$heldDigKey = new HeldDigKey();
+
+	/** What is left of the pause after a broken block while a block that breaks at the first touch is hit. */
+	@Unique
+	private int mineagen$owedPause;
+
+	@Override
+	public void mineagen$passPause(boolean owed) {
+		mineagen$owedPause = owed ? Math.max(mineagen$owedPause, blockHitDelay) : 0;
+		blockHitDelay = 0;
+	}
+
 	@Inject(method = "onUpdate", at = @At("TAIL"))
 	private void mineagen$applyAuthoredVehicleInputs(CallbackInfo callback) {
 		// Replaces Carpet's sneak-only 0.3 with the client's item-use, crouch/crawl and Swift Sneak scaling.
@@ -64,9 +86,16 @@ abstract class EntityPlayerActionPackMixin {
 			if (player.isSprinting() != keep) player.setSprinting(keep);
 		}
 		ModelPlayerInputBridge.tickPlayer(player);
+		if (mineagen$owedPause > 0 && actions.containsKey(EntityPlayerActionPack.ActionType.ATTACK)) {
+			blockHitDelay = Math.max(blockHitDelay, mineagen$owedPause);
+			mineagen$owedPause = 0;
+			mineagen$heldDigKey.hitBlock();
+		}
+		if (player instanceof EntityPlayerMPFake)
+			blockHitDelay = mineagen$heldDigKey.tick(player, blockHitDelay, actions.containsKey(EntityPlayerActionPack.ActionType.ATTACK));
 	}
 
-	@WrapOperation(
+	@Redirect(
 			method = "onUpdate",
 			at = @At(
 					value = "INVOKE",
@@ -76,10 +105,10 @@ abstract class EntityPlayerActionPackMixin {
 	private Boolean mineagen$arbitrateExactHandUse(
 			EntityPlayerActionPack.Action action,
 			EntityPlayerActionPack actionPack,
-			EntityPlayerActionPack.ActionType actionType,
-			Operation<Boolean> call
+			EntityPlayerActionPack.ActionType actionType
 	) {
-		Supplier<Boolean> original = () -> call.call(action, actionPack, actionType);
+		Supplier<Boolean> original = () -> ((EntityPlayerActionInvoker) (Object) action)
+				.mineagen$invokeTick(actionPack, actionType);
 		if (actionType != EntityPlayerActionPack.ActionType.ATTACK) return original.get();
 		// Null is Carpet's skipped-Action.tick result; onUpdate keeps continuous actions until Action.done.
 		return CarpetActionArbitration.arbitrate(player,

@@ -5,10 +5,10 @@ import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
 import { ReflexBook, normalizeReflexEntries } from '../src/reflexes.mjs';
-import { waitUntil as until } from './helpers/wait-until.mjs';
 
 const record = () => ({ agentId: 'agent-a', provider: 'claude', model: 'claude-opus-5-5', reasoningEffort: 'low', serviceTier: 'standard', goalRevision: 3, currentGoal: 'beat the game' });
 const call = (tool, id = 'call-1') => ({ agentId: 'agent-a', goalRevision: 3, turnId: 'turn-1', callId: id, tool });
+const until = async (predicate, label) => { for (let index = 0; index < 200; index += 1) { if (predicate()) return; await new Promise((done) => setTimeout(done, 5)); } assert.fail(`timed out waiting for ${label}`); };
 
 function wire(player = {}, extra = {}) {
 	return { ready: true, position: { x: 0.5, y: 64, z: 0.5 }, view: { yaw: 0, pitch: 0 },

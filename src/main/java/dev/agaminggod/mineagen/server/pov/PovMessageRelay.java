@@ -1,7 +1,6 @@
 package dev.agaminggod.mineagen.server.pov;
 
 import dev.agaminggod.mineagen.server.WorldMemory;
-import dev.agaminggod.mineagen.server.perception.PlayerObservationEvents;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -75,8 +74,6 @@ public final class PovMessageRelay {
 		if (TARGETS.isEmpty() || player == null) return;
 		Text text = text(packet);
 		if (text == null) return;
-		// The person in control gets their own copy of an activity line, in other words, so matching the texts would miss it.
-		if (PlayerObservationEvents.isActivityLine(text.message())) return;
 		MinecraftServer server = player.level().getServer();
 		if (!server.isSameThread()) {
 			server.execute(() -> observe(player, packet));

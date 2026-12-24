@@ -1,8 +1,6 @@
 package dev.agaminggod.mineagen.mixin;
 
 import carpet.patches.EntityPlayerMPFake;
-import com.llamalad7.mixinextras.injector.wrapoperation.Operation;
-import com.llamalad7.mixinextras.injector.wrapoperation.WrapOperation;
 import com.mojang.authlib.GameProfile;
 import dev.agaminggod.mineagen.server.AgentDeathCapture;
 import dev.agaminggod.mineagen.server.AgentManager;
@@ -12,9 +10,11 @@ import java.util.concurrent.CompletableFuture;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.network.chat.Component;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.players.OldUsersConverter;
 import org.spongepowered.asm.mixin.Mixin;
 import org.spongepowered.asm.mixin.injection.At;
 import org.spongepowered.asm.mixin.injection.Inject;
+import org.spongepowered.asm.mixin.injection.Redirect;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
@@ -35,7 +35,7 @@ abstract class EntityPlayerMPFakeMixin {
 		}
 	}
 
-	@WrapOperation(
+	@Redirect(
 			method = "createFake",
 			at = @At(
 					value = "INVOKE",
@@ -44,9 +44,9 @@ abstract class EntityPlayerMPFakeMixin {
 			),
 			remap = false
 	)
-	private static UUID mineagen$keepRequestedOfflineIdentity(MinecraftServer server, String name, Operation<UUID> original) {
+	private static UUID mineagen$keepRequestedOfflineIdentity(MinecraftServer server, String name) {
 		return OfflineAgentProfileLookup.requestedUuid(name)
-				.orElseGet(() -> original.call(server, name));
+				.orElseGet(() -> OldUsersConverter.convertMobOwnerIfNecessary(server, name));
 	}
 
 	@Inject(method = "fetchGameProfile", at = @At("HEAD"), cancellable = true)
@@ -60,7 +60,7 @@ abstract class EntityPlayerMPFakeMixin {
 		}
 	}
 
-	@WrapOperation(
+	@Redirect(
 			method = "die",
 			at = @At(
 					value = "INVOKE",
@@ -69,9 +69,9 @@ abstract class EntityPlayerMPFakeMixin {
 			),
 			remap = false
 	)
-	private void mineagen$retainManagedDeath(EntityPlayerMPFake player, Component reason, Operation<Void> original) {
+	private void mineagen$retainManagedDeath(EntityPlayerMPFake player, Component reason) {
 		MinecraftServer server = player.level().getServer();
 		if (server != null && AgentManager.get(server).retainConnectedDeath(player)) return;
-		original.call(player, reason);
+		player.kill(reason);
 	}
 }

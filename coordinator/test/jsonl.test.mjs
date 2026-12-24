@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
+import { performance } from 'node:perf_hooks';
 import test from 'node:test';
 
 import { JsonlDecoder, encodeJsonLine } from '../src/jsonl.mjs';
-import { countWork } from './helpers/count-work.mjs';
 
 test('frames fragmented JSONL objects', () => {
 	const decoder = new JsonlDecoder({ maxBytes: 65_536 });
@@ -32,15 +32,23 @@ test('does not concatenate an accumulated partial tail for every fragment', () =
 });
 
 test('fragment processing scales with the number of appended segments', () => {
-	const work = (payloadBytes) => {
+	const measure = (payloadBytes) => {
 		const frame = `${JSON.stringify({ payload: 'x'.repeat(payloadBytes) })}\n`;
+		const startedAt = performance.now();
 		const decoder = new JsonlDecoder();
-		return countWork(new URL('../src/jsonl.mjs', import.meta.url), () => {
-			for (let index = 0; index < frame.length; index += 1) decoder.push(frame.slice(index, index + 1));
-		});
+		for (let index = 0; index < frame.length; index += 1) {
+			decoder.push(frame.slice(index, index + 1));
+		}
+		return performance.now() - startedAt;
 	};
-	const small = work(4_096), large = work(12_288);
-	assert.ok(large / small < 3.5, `three times as many fragments must cost about three times the work (2.99 when this was written): ${small} -> ${large}`);
+	const fastest = (payloadBytes) => Math.min(measure(payloadBytes), measure(payloadBytes), measure(payloadBytes));
+
+	const smallMs = fastest(4_096);
+	const largeMs = fastest(12_288);
+	assert.ok(
+		largeMs / smallMs < 5,
+		`three times as many fragments must stay below 5x runtime: ${smallMs.toFixed(2)}ms -> ${largeMs.toFixed(2)}ms`,
+	);
 });
 
 test('preserves frames split at every UTF-8 byte boundary', () => {

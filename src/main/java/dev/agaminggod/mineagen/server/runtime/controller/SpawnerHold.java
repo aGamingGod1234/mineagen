@@ -9,6 +9,8 @@ import net.minecraft.core.Direction;
 public final class SpawnerHold {
 	/** On by default; -Dmineagen.fight.spawnerHold=false turns it off. */
 	public static final boolean ENABLED = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHold");
+	/** On by default: fight in the open while healthy, wall in to heal below TURTLE_HEALTH. */
+	public static final boolean OPEN_FIGHT = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerHoldOpen");
 	public static final boolean KILL_BOX = dev.agaminggod.mineagen.server.Switches.get("fight.spawnerKillBox");
 	static final int BOX_MIN = 3, BOX_MAX = 10, BOX_BELOW = 1, BOX_ABOVE = 3;
 	static final float BOX_RETREAT_HEALTH = 14.0F, BOX_BURN_RETREAT_HEALTH = 15.5F;
@@ -60,6 +62,11 @@ public final class SpawnerHold {
 	/** Whether fight_until starts a spawner hold instead of the open-ground fight. roof:false keeps the open fight. */
 	public static boolean applies(boolean nether, boolean blaze, Boolean roofArgument, boolean spawnerNear) {
 		return nether && blaze && spawnerNear && !Boolean.FALSE.equals(roofArgument);
+	}
+
+	/** True when a mob of this height cannot pass a gap of that many blocks (a block over a two-high doorway). */
+	public static boolean keptOut(float mobHeight, int gapBlocks) {
+		return mobHeight > gapBlocks;
 	}
 
 	/** A candidate cell's place: horizontal distance from the spawner and feet height relative to the spawner block. */
@@ -218,6 +225,11 @@ public final class SpawnerHold {
 
 	static boolean sealedHeal(float health, long sinceMs, long elapsedMs) {
 		return sinceMs >= 0L && health < TURTLE_DONE && elapsedMs - sinceMs < SEALED_MS;
+	}
+
+	/** A rod trip (or any step out of the cell) turns back to the cell below this health: the cell is where it heals. */
+	static boolean backToCell(float health) {
+		return health < TURTLE_HEALTH;
 	}
 
 	/** Walking pace back to the cell (blocks a second, a walk, not a sprint), and the seconds to wall the doorway up once there. */

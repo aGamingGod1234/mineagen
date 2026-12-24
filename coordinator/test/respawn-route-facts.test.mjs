@@ -42,9 +42,9 @@ test('the respawn lead states the drops, their clock and the way back, or that t
 	const recovery = { lastDeath: { cause: 'a was slain by Piglin', dimensionId: NETHER, x: -6, y: 42, z: 47, diedAtEpochMs: T0, portal: { from: { dimension: OW, x: -13, y: -54, z: 99 }, to: { dimension: NETHER, x: 9, y: 37, z: 24 } } }, lastLostInventory: kit };
 	Object.defineProperty(recovery, 'dropTicking', { value: { simulationDistance: 6, tickedSeconds: 4, tickingNow: false } });
 	assert.ok(respawnLead(recovery, here(OW, -4.5, -53, 96.5)).startsWith(
-		'Respawned. Your drops wait where you died in the Nether @-6,42,47 ("slain by Piglin"): iron_pickaxe, golden_helmet, flint_and_steel, cobblestone x64; ~4 of 5 min left; they age only while you are near them (within 96 blocks), paused now. Way back: the portal you entered by @-13,-54,99, 9 blocks from you; it led to @9,37,24 in the Nether, 27 blocks from the drops.'));
+		'Respawned. Your drops wait where you died in the Nether @-6,42,47 (slain by Piglin): iron_pickaxe, golden_helmet, flint_and_steel, cobblestone x64; ~4 of 5 min left; they age only while you are near them (within 96 blocks), paused now. Way back: the portal you entered by @-13,-54,99, 9 blocks from you; it led to @9,37,24 in the Nether, 27 blocks from the drops.'));
 	const fell = { ...recovery, lastDeath: { ...recovery.lastDeath, cause: 'a fell out of the world', dimensionId: END, y: -229 } };
-	assert.ok(respawnLead(fell, here(OW, 0, 64, 0)).startsWith('Respawned. Everything carried fell into the void with you ("fell out of the world") and is gone: nothing to recover.'));
+	assert.ok(respawnLead(fell, here(OW, 0, 64, 0)).startsWith('Respawned. Everything carried fell into the void with you (fell out of the world) and is gone: nothing to recover.'));
 	assert.equal(respawnLead({ ...recovery, lastLostInventory: [] }, here(OW, 0, 64, 0)), null);
 	const spent = { ...recovery };
 	Object.defineProperty(spent, 'dropTicking', { value: { simulationDistance: 6, tickedSeconds: 300, tickingNow: true } });
@@ -94,17 +94,17 @@ test('respawn and bed cases keep provenance and their wakes carry the new facts'
 		return { head: encodedInput.slice(0, encodedInput.indexOf('\n')), data: JSON.parse(encodedInput.slice(encodedInput.indexOf('\n') + 1)).data };
 	};
 	const end = await wake(recover, 'respawn-kit-end-01');
-	assert.match(end.head, /Respawned\. Your drops wait where you died in the End @5,64,-13 \("slain by Enderman"\): iron_sword/);
+	assert.match(end.head, /Respawned\. Your drops wait where you died in the End @5,64,-13 \(slain by Enderman\): iron_sword/);
 	assert.match(end.head, /Way back: End portal in view 3 blocks away @259,68,2542; jumping in/);
 	assert.match(end.head, /without blocks or a pearl, it is a dead end over the void/);
-	assert.match((await wake(recover, 'respawn-kit-end-void-04')).head, /fell into the void with you \("fell out of the world"\) and is gone/);
+	assert.match((await wake(recover, 'respawn-kit-end-void-04')).head, /fell into the void with you \(fell out of the world\) and is gone/);
 	assert.match((await wake(recover, 'respawn-kit-nether-06')).head, /Way back: the portal you entered by @-13,-54,99, 9 blocks from you; it led to @9,37,24 in the Nether, 27 blocks from the drops\./);
 	assert.match((await wake(beds, 'bed-spawn-sheep-05')).data.now.sleep, /sheep in view \(black\)/);
 });
 
 test('Nether lava deaths say what burned without claiming which, whichever way the drops went', async () => {
 	const head = async (id) => { const { encodedInput } = await renderWake(lava.cases.find(c => c.id === id), { provider: 'claude', model: 'claude-opus-5-5' }); return encodedInput.slice(0, encodedInput.indexOf('\n')); };
-	const lead = /Respawned\. You died in lava in the Nether @-?\d+,\d+,-?\d+ \("tried to swim in lava[^)]*"\): drops that fell into it burned; any that landed beside it wait there \(~4 of 5 min left; .*?, paused now\)\. Carried then: [^.]*iron_pickaxe/;
+	const lead = /Respawned\. You died in lava in the Nether @-?\d+,\d+,-?\d+ \(tried to swim in lava[^)]*\): drops that fell into it burned; any that landed beside it wait there \(~4 of 5 min left; .*?, paused now\)\. Carried then: [^.]*iron_pickaxe/;
 	// 01: stacks (the iron pickaxe among them) waited beside the lava; 02: everything burned. The wake is the same claim.
 	for (const id of ['respawn-nether-lava-01', 'respawn-nether-lava-02']) {
 		const text = await head(id);

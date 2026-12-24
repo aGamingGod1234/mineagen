@@ -41,6 +41,13 @@ public final class AgentActivityPresentationVerification {
 			assertTrue(!AgentFeedPolicy.shouldAnnounceFailure(reason),
 					reason + " remains structured recoverable evidence rather than red chat");
 		}
+		var arguments = new com.google.gson.JsonObject();
+		arguments.addProperty("expectedBlockId", "minecraft:oak_log");
+		assertEquals("Mining oak log", AgentActivityPresentation.status(ActionType.BREAK_BLOCK, arguments),
+				"the status uses the model-selected target without inventing intent");
+		arguments.addProperty("expectedBlockId", "technical\ntext");
+		assertEquals("Mining a block", AgentActivityPresentation.status(ActionType.BREAK_BLOCK, arguments),
+				"malformed identifiers cannot leak into the action bar");
 		assertTrue(AgentActivityPresentation.result(result(ServerActionState.CANCELLED, "UNKNOWN", "Collected 1 minecraft:diamond")).isEmpty(),
 				"all intentional cancellations stay quiet, including unknown codes");
 		for (String reason : new String[] { "PATH_BLOCKED", "NO_PATH", "ACTION_TIMEOUT", "TARGET_NOT_FOUND", "TARGET_TOO_FAR",
@@ -50,7 +57,7 @@ public final class AgentActivityPresentationVerification {
 		assertTrue(AgentActivityPresentation.result(result(ServerActionState.SUCCEEDED, "UNKNOWN_SUCCESS", "Step complete")).isEmpty(), "unknown success remains quiet by terminal state");
 		assertTrue(AgentActivityPresentation.result(result(ServerActionState.TIMED_OUT, "", "")).orElseThrow().contains("took too long"), "missing-code timeout is still plain and visible");
 		assertTrue(AgentActivityPresentation.result(result(ServerActionState.TIMED_OUT, "NO_PROGRESS", "")).orElseThrow().contains("took too long"), "timeout state cannot be hidden by retry-only code");
-		return 31;
+		return 33;
 	}
 
 	private static ServerActionResult result(ServerActionState state, String reason, String message) {

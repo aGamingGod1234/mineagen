@@ -14,7 +14,6 @@ if len(sys.argv) != 4 or 'SLOT_PORT_BASE' not in os.environ:
     sys.exit(__doc__)
 jar, template, out = (Path(p).resolve() for p in sys.argv[1:])
 root = Path(__file__).resolve().parents[2]
-subprocess.run(['node', str(root / 'scripts/quality/lib/retired-switches.mjs')], check=True)
 out.mkdir(parents=True, exist_ok=False)
 server = out / 'server'
 shutil.copytree(template, server)

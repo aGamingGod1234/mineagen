@@ -237,8 +237,6 @@ const plan = async (run, goalRevision) => {
 	await eventually(() => run.views().length > before);
 	return run.views().at(-1).payload.plan?.steps.length ?? null;
 };
-/** Saving and loading a plan takes disk time, so the goal's plan is asked for until it has this many steps. */
-const showsPlan = (run, goalRevision, steps, what = `goal ${goalRevision}`) => eventually(async () => (await plan(run, goalRevision)) === steps, `${what}: a plan of ${steps} steps`);
 
 const AGAIN = { ...REQUEST, requestId: '00000000-0000-4000-8000-000000000502' };
 const queueAgain = (run) => run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: 'queue', goalRevision: 1, goal: REQUEST.originalRequest, goalSpec: immutableGoalSpec(REQUEST.originalRequest, GOAL.predicate, 2) } });
@@ -275,10 +273,10 @@ test('the same words asked again and queued: each goal gets its own plan, whiche
 			}
 			await settle();
 			if (['second plan first', 'second fails'].includes(order)) { run.calls[0].resolve(ONE_STEP); await settle(); }
-			await showsPlan(run, 1, 1, `${order}: the first goal`);
+			assert.equal(await plan(run, 1), 1, `${order}: the first goal`);
 			if (order === 'second fails') continue;
 			await endAndPlayNext(run);
-			await showsPlan(run, 3, 2, `${order}: the queued goal`);
+			assert.equal(await plan(run, 3), 2, `${order}: the queued goal`);
 			assert.deepEqual(run.errors, [], order);
 		} finally { await run.coordinator.stop(); }
 	}
@@ -301,7 +299,7 @@ test('on, a drafted request asked again: the older plan never replaces the newer
 			if (!olderFirst) { run.calls[0].resolve(ONE_STEP); await settle(); await run.play(); }
 			observe(run, 1);
 			await settle();
-			await showsPlan(run, 1, 2);
+			assert.equal(await plan(run, 1), 2);
 			assert.deepEqual(run.errors, []);
 		} finally { await run.coordinator.stop(); }
 	}
@@ -340,7 +338,7 @@ test('on, a queued goal keeps its plan coming when the goal before it ends', asy
 		observe(run, 3);
 		run.calls[1].resolve();
 		await settle();
-		await showsPlan(run, 3, 2);
+		assert.equal(await plan(run, 3), 2);
 	} finally { await run.coordinator.stop(); }
 });
 
@@ -378,7 +376,7 @@ test('on, a plan lost to a pause is asked for again once the goal goes on, and o
 			assert.equal(run.calls.length, 2, 'a second pause neither stops that answer nor asks a third time');
 			run.calls[1].resolve();
 			await settle();
-			await showsPlan(run, 5, 2);
+			assert.equal(await plan(run, 5), 2);
 			assert.equal(run.proposals().length, 1, 'the goal itself is not sent again');
 			assert.deepEqual(run.errors, []);
 		} finally { await run.coordinator.stop(); }
@@ -410,7 +408,7 @@ test('on, a plan lost with the connection is asked for again when Minecraft is b
 			await eventually(() => run.calls.length === 2);
 			run.calls[1].resolve();
 			await settle();
-			await showsPlan(run, 1, 2);
+			assert.equal(await plan(run, 1), 2);
 		} finally { await run.coordinator.stop(); }
 	}
 });
@@ -458,7 +456,7 @@ test('on, a plan lost to a restart of the coordinator is asked for again by the 
 		await eventually(() => next.calls.length === 1);
 		next.calls[0].resolve();
 		await settle();
-		await showsPlan(next, 1, 2);
+		assert.equal(await plan(next, 1), 2);
 	} finally { await next.coordinator.stop(); }
 	const third = await restarted(memoryDirectory);
 	try { assert.equal(third.calls.length, 0, 'the plan came, so nothing is owed'); } finally { await third.coordinator.stop(); }
@@ -485,7 +483,7 @@ test('on, a queued goal whose plan was cut off gets it once it is played', async
 		assert.equal(run.calls.length, 2);
 		run.calls[1].resolve();
 		await settle();
-		await showsPlan(run, 3, 2);
+		assert.equal(await plan(run, 3), 2);
 	} finally { await run.coordinator.stop(); }
 });
 

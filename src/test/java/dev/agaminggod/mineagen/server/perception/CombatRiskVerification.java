@@ -160,7 +160,9 @@ public final class CombatRiskVerification {
 		entries.add(entry);
 		threats.add("entries", entries);
 		after.add("threats", threats);
-		check(Set.copyOf(AttentionSignalPolicy.changedFacts(before, after)).equals(Set.of("threats.00000000-0000-0000-0000-0000000000b2.attacked")),
+		Set<String> facts = new java.util.TreeSet<>();
+		AttentionSignalPolicy.addNewThreatSignals(facts, AttentionSignalPolicy.threatSignals(before), AttentionSignalPolicy.threatSignals(after));
+		check(facts.equals(Set.of("threats.00000000-0000-0000-0000-0000000000b2.attacked")),
 				"a player turning hostile is one urgent threat edge");
 	}
 

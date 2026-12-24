@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { EventEmitter } from 'node:events';
-import { mkdtempSync, rmSync, statSync } from 'node:fs';
+import { mkdtempSync, rmSync } from 'node:fs';
 import { appendFile, mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import net from 'node:net';
 import os from 'node:os';
@@ -69,53 +68,12 @@ test('a refreshed sign-in is written back only over the copy that was sent', asy
 	} finally { rmSync(root, { recursive: true, force: true }); }
 });
 
-test('the coordinator has every mirror folder at spawn', async () => {
-	const root = mkdtempSync(path.join(os.tmpdir(), 'boat-start-'));
-	const sessionRoot = path.join(root, 'session');
-	let ready;
-	const session = coordinatorSession({ sessionRoot, coordinatorRoot: root, log: () => {}, spawnProcess: () => {
-		ready = ['out', 'trace/nested'].map(dir => statSync(path.join(sessionRoot, dir), { throwIfNoEntry: false })?.isDirectory() ?? false);
-		return Object.assign(new EventEmitter(), { pid: 2147483647, exitCode: 0 });
-	} });
-	try {
-		await session.start({ config: {}, mirror: [
-			{ name: 'audit', path: '${SESSION}/out/audit.jsonl' },
-			{ name: 'trace', path: 'trace/nested/trace.jsonl' },
-		] });
-		assert.deepEqual(ready, [true, true]);
-	} finally { await session.stop(); rmSync(root, { recursive: true, force: true }); }
-});
-
-test('the relay reports an immediate coordinator exit while the log closes', async () => {
-	const root = mkdtempSync(path.join(os.tmpdir(), 'boat-exit-'));
-	let observed;
-	const messages = [];
-	const session = coordinatorSession({ sessionRoot: path.join(root, 'session'), coordinatorRoot: root,
-		log: () => {}, send: text => messages.push(text), spawnProcess: () => {
-			const child = Object.assign(new EventEmitter(), { pid: 2147483647, exitCode: null });
-			// Run before start can resume from its first await after spawn.
-			queueMicrotask(() => {
-				child.exitCode = 7;
-				observed = child.emit('exit', 7, null);
-			});
-			return child;
-		} });
-	try {
-		await session.start({ config: {} });
-		assert.equal(observed, true, 'exit must already have a listener');
-		await until(() => messages.length);
-		assert.deepEqual(messages, ['exited:' + JSON.stringify({ code: 7, signal: null, tail: '' })]);
-	} finally { await session.stop(); rmSync(root, { recursive: true, force: true }); }
-});
-
 test('a session starts the coordinator on the machine, carries the bridge, copies a refreshed sign-in back and deletes the machine', { skip: onlyOnMachine }, async () => {
 	const root = mkdtempSync(path.join(os.tmpdir(), 'boat-runner-'));
 	const relays = [];
-	// The mod's bridge on "the PC": echoes what the coordinator sends.
-	const bridge = net.createServer(socket => socket.pipe(socket));
-	const capture = path.join(root, 'capture.json');
-	let run = null;
 	try {
+		// The mod's bridge on "the PC": echoes what the coordinator sends.
+		const bridge = net.createServer(socket => socket.pipe(socket));
 		await new Promise(resolve => bridge.listen(0, '127.0.0.1', resolve));
 		const bridgePort = bridge.address().port;
 		const codexHome = path.join(root, 'codex');
@@ -123,6 +81,7 @@ test('a session starts the coordinator on the machine, carries the bridge, copie
 		await writeFile(path.join(codexHome, 'auth.json'), '{"tokens":"old"}');
 		const configFile = path.join(root, 'config.json');
 		await writeFile(configFile, JSON.stringify({ bridge: { host: '127.0.0.1', port: bridgePort }, codex: {} }));
+		const capture = path.join(root, 'capture.json');
 		const audit = path.join(root, 'protocol.jsonl');
 		const sessionRoot = path.join(root, 'machine-session');
 		let machineBridgePort = 0, spawned = null;
@@ -154,7 +113,7 @@ test('a session starts the coordinator on the machine, carries the bridge, copie
 		};
 		const env = { CODEX_HOME: codexHome, MINEAGEN_BOAT_SIGNIN_CONSENT: '1', MINEAGEN_BOAT_SIGNIN_PROVIDERS: 'codex', MINEAGEN_BOAT_INSTALL_ID: 'test',
 			ARENA_CAPTURE_SHUTDOWN_PATH: capture, ARENA_PROTOCOL_AUDIT_PATH: audit, ARENA_AGENT_BRIDGE_SECRET: 's'.repeat(40), PATH: process.env.PATH };
-		run = runBoatCoordinator({ argv: ['--config', configFile], env, backend, reaper: false, log: () => {} });
+		const run = runBoatCoordinator({ argv: ['--config', configFile], env, backend, reaper: false, log: () => {} });
 		await until(async () => (await readFile(audit, 'utf8').catch(() => '')).includes('echo:hello-bridge'));
 		// The refreshed sign-in is copied back while the session is still running.
 		await until(async () => (await readFile(path.join(codexHome, 'auth.json'), 'utf8')).includes('refreshed'), 15_000);
@@ -164,11 +123,8 @@ test('a session starts the coordinator on the machine, carries the bridge, copie
 		assert.deepEqual(removed, ['bx_old', 'bx_new']);
 		assert.equal(spawned.exitCode !== null || spawned.signalCode !== null, true);
 		await assert.rejects(readFile(path.join(sessionRoot, 'codex-home', 'auth.json')), { code: 'ENOENT' });
-	} finally {
-		// After a failed check the session still runs, and its redials would keep this process open for good.
-		await writeFile(capture, '{}');
-		await Promise.race([run?.catch(() => {}), new Promise(resolve => setTimeout(resolve, 20_000).unref())]);
 		bridge.close();
+	} finally {
 		for (const relay of relays) await relay.close();
 		rmSync(root, { recursive: true, force: true });
 	}

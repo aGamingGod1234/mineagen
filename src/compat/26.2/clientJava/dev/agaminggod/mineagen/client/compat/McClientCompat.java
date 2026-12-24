@@ -103,13 +103,18 @@ public final class McClientCompat {
 		}
 	}
 
-	/** Who is how far with digging which block; the level keeps it since 26.2, its renderer before. */
-	public static it.unimi.dsi.fastutil.longs.Long2ObjectMap<java.util.SortedSet<net.minecraft.server.level.BlockDestructionProgress>> destructionProgress(net.minecraft.client.multiplayer.ClientLevel level) {
-		return level.destructionProgress();
-	}
-
-	/** Whether a boss in sight draws the game's haze in, as the Ender Dragon does. */
-	public static boolean bossHaze(net.minecraft.client.Minecraft client) {
-		return client.gui.hud.getBossOverlay().shouldCreateWorldFog();
+	/** Turned toward the mouse like the inventory screen's player, without its name tag. */
+	public static void entityPreview(net.minecraft.client.gui.GuiGraphicsExtractor graphics, int left, int top, int right, int bottom,
+			int size, float yOffset, float mouseX, float mouseY, net.minecraft.world.entity.LivingEntity entity) {
+		// Another player's name tag is skipped while the HUD is hidden; hide it only for this draw.
+		net.minecraft.client.gui.Hud hud = net.minecraft.client.Minecraft.getInstance().gui.hud;
+		boolean hidden = hud.isHidden();
+		if (!hidden) hud.toggle();
+		try {
+			net.minecraft.client.gui.screens.inventory.InventoryScreen.extractEntityInInventoryFollowsMouse(graphics, left, top, right, bottom,
+					size, yOffset, mouseX, mouseY, entity);
+		} finally {
+			if (!hidden) hud.toggle();
+		}
 	}
 }

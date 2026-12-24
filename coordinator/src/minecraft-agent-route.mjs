@@ -2,7 +2,7 @@
 // provider setting, so the route is read here: a relay passes through for every game, and our runners
 // (MINEAGEN_CODEX_ROUTE=required) refuse a Codex agent with none. The refusal is the Codex provider's alone: it throws
 // before Codex starts, so no call goes out on the wrong route, and a coordinator that only runs Claude still starts.
-import { codexRoutePlan } from './codex-route.mjs';
+import { codexRoutePlan } from './decision-eval/codex-route.mjs';
 import { MinecraftAgentWorkspace } from './minecraft-agent-workspace.mjs';
 
 const codexRefusals = new WeakMap();

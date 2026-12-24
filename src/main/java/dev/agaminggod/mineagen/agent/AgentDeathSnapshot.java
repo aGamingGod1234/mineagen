@@ -9,9 +9,6 @@ public record AgentDeathSnapshot(
 		Optional<Float> respawnYaw, Optional<Float> respawnPitch, Optional<Boolean> respawnForced, String gameMode,
 		long diedAtEpochMs, java.util.OptionalInt score, Optional<Detail> detail
 ) {
-	/** Room for any ordinary death message; the coordinator accepts 2,048. */
-	public static final int MAX_CAUSE_LENGTH = 512;
-
 	/** What killed the body (damage type, killer and projectile entity types) and its hunger and armour then. */
 	public record Detail(String damageType, Optional<String> attacker, Optional<String> directAttacker, int foodLevel, float saturation, int armor) {
 		public Detail {
@@ -27,7 +24,7 @@ public record AgentDeathSnapshot(
 	public AgentDeathSnapshot {
 		score = Objects.requireNonNull(score, "score must not be null");
 		detail = Objects.requireNonNull(detail, "detail must not be null");
-		cause = shortened(text(cause, "cause"));
+		cause = text(cause, "cause");
 		dimensionId = text(dimensionId, "dimensionId");
 		finite(x, "x"); finite(y, "y"); finite(z, "z");
 		respawnDimensionId = Objects.requireNonNull(respawnDimensionId, "respawnDimensionId must not be null");
@@ -91,14 +88,6 @@ public record AgentDeathSnapshot(
 		String checked = Objects.requireNonNull(value, field + " must not be null").trim();
 		if (checked.isEmpty()) throw new AgentDomainException("INVALID_DEATH_SNAPSHOT", field + " must not be blank");
 		return checked;
-	}
-
-	/** Keeps the message within its limit without splitting a character. */
-	private static String shortened(String cause) {
-		if (cause.length() <= MAX_CAUSE_LENGTH) return cause;
-		int end = MAX_CAUSE_LENGTH - 3;
-		if (Character.isHighSurrogate(cause.charAt(end - 1))) end--;
-		return cause.substring(0, end) + "...";
 	}
 
 	private static void finite(double value, String field) {

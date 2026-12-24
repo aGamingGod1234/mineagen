@@ -12,35 +12,18 @@ const flat = (a, b) => Math.round(Math.hypot(a.x - b.x, a.z - b.z));
 const finite = (p) => [p?.x, p?.y, p?.z].every(Number.isFinite);
 export const dimensionName = (id) => DIMENSION_NAMES[id] ?? id;
 
-// For a death without the game's own damage type. The bot's own name comes first, with any words its team puts in front of it;
-// then the verb; other names only behind one of the last words, except where a mob "showed" the bot something.
-const OWN_DEATH = /^.*? (?:was|walked|drowned|died|experienced|blew|hit|hurt|fell|went|burned|discovered|tried|starved|suffocated|froze|withered|left|didn't)(?= |$).*?(?= (?:by|using|escape|fighting|hurt|due to|because of) |$)/s;
-const NAMES_ANOTHER_FIRST = / showed .* that not just the floor is lava/s;
-
-function kindOfDeath(death) {
-	// The game's own word for it: no name a player chose can stand in it.
-	if (typeof death?.damageType === 'string') return { 'minecraft:out_of_world': 'void', 'minecraft:lava': 'lava' }[death.damageType] ?? null;
-	const message = typeof death?.cause === 'string' && !NAMES_ANOTHER_FIRST.test(death.cause) ? death.cause : '';
-	const own = OWN_DEATH.exec(message)?.[0] ?? '';
-	if (/fell out of the world|didn't want to live in the same world/.test(own)) return 'void';
-	return /tried to swim in lava/.test(own) ? 'lava' : null;
-}
-
-/** 'void' or 'lava' when the death itself destroyed the drops, else null. */
+/** 'void' or 'lava' when the death itself destroyed the drops (vanilla death messages), else null. */
 export function dropLoss(death) {
+	const cause = typeof death?.cause === 'string' ? death.cause : '';
+	if (/fell out of the world|didn't want to live in the same world as/.test(cause)) return 'void';
 	if (Number.isFinite(death?.y) && Number.isFinite(MIN_Y[death?.dimensionId]) && death.y < MIN_Y[death.dimensionId]) return 'void';
-	return kindOfDeath(death);
-}
-
-/** A death message carries names players chose, so it stands in quotes in the bot's own text. Null when empty. */
-export function quotedCause(cause) {
-	if (cause.length === 0) return null;
-	return JSON.stringify(cause.length > 160 ? `${cause.slice(0, 160).toWellFormed()}...` : cause);
+	if (/tried to swim in lava/.test(cause)) return 'lava';
+	return null;
 }
 
 export function deathCause(death) {
 	const cause = typeof death?.cause === 'string' ? death.cause.trim() : '';
-	return quotedCause(cause.replace(/^\S+ (was )?/, '')) ?? 'unknown cause';
+	return cause.replace(/^\S+ (was )?/, '') || 'unknown cause';
 }
 
 export function portalInView(observation, blockId) {

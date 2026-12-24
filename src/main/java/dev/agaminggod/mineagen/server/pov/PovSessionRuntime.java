@@ -165,8 +165,8 @@ public final class PovSessionRuntime {
 				return current;
 			}
 			case REJECT_RESERVED -> throw new AgentDomainException(AgentControlReservations.RESERVED_CODE,
-					playerName(server, owner.orElseThrow()) + " is playing as " + agentName
-							+ " right now, and only one player can at a time.");
+					playerName(server, owner.orElseThrow()) + " is already controlling " + agentName
+							+ ". Only one operator can take over an agent at a time");
 			case START, REPLACE -> { }
 		}
 		ServerPlayer agent = findAgent(server, record).orElse(null);
@@ -174,7 +174,7 @@ public final class PovSessionRuntime {
 		ResourceKey<Level> home = current == null ? operator.level().dimension() : current.homeDimension();
 		if (mode == PovMode.TAKEOVER && agent != null && !agent.level().dimension().equals(home)) {
 			throw new AgentDomainException("POV_DIMENSION_MISMATCH", agentName + " is in "
-					+ PovExitReason.place(agent.level().dimension().identifier().toString()) + ". Your own body has to be there too, so go there and try again.");
+					+ agent.level().dimension().identifier() + ". Go to the same dimension, then run the command again");
 		}
 		if (current != null) end(server, state, current, PovExitReason.REPLACED, null, operator);
 
@@ -190,7 +190,7 @@ public final class PovSessionRuntime {
 		if (mode == PovMode.SPECTATE && agent != null && agent.level() != operator.level()
 				&& !moveBody(server, session, operator, agent, BodyMove.HIDE)) {
 			throw new AgentDomainException("POV_DIMENSION_MISMATCH", agentName + " is in "
-					+ PovExitReason.place(agent.level().dimension().identifier().toString()) + ", and you couldn't be moved there.");
+					+ agent.level().dimension().identifier() + " and your body could not follow it there");
 		}
 		if (mode == PovMode.TAKEOVER) beginTakeover(server, manager, state, session, operator, record);
 		state.sessions.put(operator.getUUID(), session);
@@ -369,7 +369,7 @@ public final class PovSessionRuntime {
 		if (exit.isPresent()) {
 			String message = exit.get() == PovExitReason.AGENT_DIMENSION_CHANGED
 					? PovExitReason.agentDimensionMessage(agent.level().dimension().identifier().toString(),
-							session.mode(), session.agentName(), session.agentSelector())
+							session.mode(), session.agentSelector())
 					: null;
 			end(server, state, session, exit.get(), message, operatorOnline ? operator : null);
 			return;
@@ -380,7 +380,7 @@ public final class PovSessionRuntime {
 					Math.sqrt(agent.position().subtract(operator.position()).horizontalDistanceSqr()));
 			if (move != BodyMove.STAY && !moveBody(server, session, operator, agent, move) && agent.level() != operator.level()) {
 				end(server, state, session, PovExitReason.AGENT_DIMENSION_CHANGED, PovExitReason.agentDimensionMessage(
-						agent.level().dimension().identifier().toString(), session.mode(), session.agentName(), session.agentSelector()), operator);
+						agent.level().dimension().identifier().toString(), session.mode(), session.agentSelector()), operator);
 				return;
 			}
 		}
@@ -635,7 +635,8 @@ public final class PovSessionRuntime {
 				step(session, "resync the operator body", () -> operator.connection.teleport(
 						operator.getX(), operator.getY(), operator.getZ(), operator.getYRot(), operator.getXRot()));
 			}
-			String prefix = "You're not " + (session.takeover() ? "playing as " : "watching ") + session.agentName() + " anymore. ";
+			String prefix = session.takeover() ? "Takeover of " + session.agentName() + " ended: "
+					: "Stopped viewing " + session.agentName() + ": ";
 			step(session, "notify the operator", () -> operator.sendSystemMessage(Component.literal(prefix + message)));
 		}
 	}

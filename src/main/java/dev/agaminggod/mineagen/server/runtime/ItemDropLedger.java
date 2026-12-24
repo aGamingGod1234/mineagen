@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime;
 
 import dev.agaminggod.mineagen.server.WorldMemory;
+import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -38,6 +39,8 @@ public final class ItemDropLedger {
 	/** Thrown stacks remembered for the pickup match; older ones are forgotten first. */
 	static final int REMEMBERED = 4096;
 
+	/** {stacks thrown, units thrown, units picked up again} per cause, all bodies together. */
+	private static final Map<Cause, long[]> TOTALS = new EnumMap<>(Cause.class);
 	private static final LinkedHashMap<UUID, Cause> THROWN = WorldMemory.perWorld(new LinkedHashMap<>(16, 0.75F, false) {
 		@Override
 		protected boolean removeEldestEntry(Map.Entry<UUID, Cause> eldest) {
@@ -48,11 +51,14 @@ public final class ItemDropLedger {
 	private ItemDropLedger() {
 	}
 
-	/** Logs {@code dropped} (null when the world refused the drop) against {@code cause}. */
+	/** Counts {@code dropped} (null when the world refused the drop) against {@code cause}. */
 	public static ItemEntity record(ServerPlayer player, Cause cause, ItemEntity dropped) {
 		if (dropped == null || dropped.getItem().isEmpty()) return dropped;
 		int count = dropped.getItem().getCount();
-		synchronized (THROWN) {
+		synchronized (TOTALS) {
+			long[] totals = TOTALS.computeIfAbsent(cause, ignored -> new long[3]);
+			totals[0]++;
+			totals[1] += count;
 			THROWN.put(dropped.getUUID(), cause);
 		}
 		LOGGER.info("Mineagen drop: player={} cause={} item={} count={}", name(player), cause.label(),
@@ -60,13 +66,14 @@ public final class ItemDropLedger {
 		return dropped;
 	}
 
-	/** A body's pickup of {@code gained} items from the item entity {@code dropId}: logged when a body threw it. */
+	/** A body's pickup of {@code gained} items from the item entity {@code dropId}: counted when a body threw it. */
 	public static void pickedUp(ServerPlayer player, UUID dropId, String itemId, int gained) {
 		if (gained <= 0) return;
 		Cause cause;
-		synchronized (THROWN) {
+		synchronized (TOTALS) {
 			cause = THROWN.get(dropId);
 			if (cause == null) return;
+			TOTALS.computeIfAbsent(cause, ignored -> new long[3])[2] += gained;
 		}
 		LOGGER.info("Mineagen drop picked up: player={} cause={} item={} count={}", name(player), cause.label(), itemId, gained);
 	}

@@ -47,6 +47,8 @@ public final class SpawnerHoldVerification {
 				"a cell right beside the spawner opens to the side, never onto the spawner; farther off it faces the spawner");
 		check(Math.abs(wither - 2.4F) < 1.0E-4F, "a wither skeleton is 2.4 blocks tall, was " + wither);
 		check(Math.abs(blaze - 1.8F) < 1.0E-4F, "a blaze is 1.8 blocks tall, was " + blaze);
+		check(SpawnerHold.keptOut(wither, 2), "a two-high doorway keeps a wither skeleton out");
+		check(!SpawnerHold.keptOut(blaze, 2), "a blaze fits a two-high doorway (it can be fought there)");
 	}
 
 	private static void verifyApplies() {
@@ -89,6 +91,7 @@ public final class SpawnerHoldVerification {
 		check(SpawnerHold.sealedHeal(15.0F, 0L, SpawnerHold.TURTLE_MS * 2), "walled in, the heal goes on past the shield heal's time cap below TURTLE_DONE");
 		check(!SpawnerHold.sealedHeal(SpawnerHold.TURTLE_DONE, 0L, 1_000L), "walled in, the heal ends at TURTLE_DONE");
 		check(!SpawnerHold.sealedHeal(5.0F, 0L, SpawnerHold.SEALED_MS), "walled in, the heal ends at SEALED_MS");
+		check(SpawnerHold.backToCell(11.0F) && !SpawnerHold.backToCell(12.0F), "a rod trip turns back to the cell below 12 health");
 		check(!SpawnerHold.backToCell(14.0F, 10.0D, 0.0F, 0), "unhurt lately and not burning: 14 health 10 blocks out fights on");
 		check(SpawnerHold.backToCell(16.0F, 10.0D, 5.0F, 0), "one fireball in the last 5 s at 10 blocks out: 16 health turns back (5 s walk and wall-in at 1 a second)");
 		check(!SpawnerHold.backToCell(16.0F, 0.0D, 5.0F, 0), "the same hit in the cell: 16 health still has its margin (only the wall-in to cover)");

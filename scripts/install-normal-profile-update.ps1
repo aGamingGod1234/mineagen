@@ -86,8 +86,6 @@ function Get-ExpectedCoordinatorFiles([string] $CoordinatorRoot) {
     $developmentOnly = @(
         'config/headless-provider-matrix.json',
         'src/benchmark/',
-        'src/decision-eval/',
-        'src/intervention-audit.mjs',
         'src/headless-matrix.mjs',
         'src/headless-world.mjs',
         'src/headless-world-spawn.mjs'
@@ -98,7 +96,7 @@ function Get-ExpectedCoordinatorFiles([string] $CoordinatorRoot) {
         if (-not (Test-Path -LiteralPath $file -PathType Leaf)) { throw "Missing coordinator runtime file: $file" }
         $paths.Add($fixed)
     }
-    foreach ($root in @('config', 'src')) {
+    foreach ($root in @('config', 'src', 'node_modules\acorn')) {
         $rootPath = Join-Path $CoordinatorRoot $root
         if (-not (Test-Path -LiteralPath $rootPath -PathType Container)) { throw "Missing coordinator runtime root: $rootPath" }
         foreach ($file in Get-ChildItem -LiteralPath $rootPath -Recurse -File) {

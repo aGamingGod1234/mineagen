@@ -13,14 +13,12 @@ import { spawn } from 'node:child_process';
 import { randomBytes, createHash } from 'node:crypto';
 import { MultiplexedServerBridge } from '../../coordinator/src/protocol-v2.mjs';
 import { HeadlessRconClient } from '../../coordinator/src/headless-rcon.mjs';
-import { refuseRetiredSwitches } from './lib/retired-switches.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
 import { Inbox, connectRcon, handRolledTickRate, waitChildExit } from './lib/fixture-play.mjs';
 import { unshownTickRate } from './watch-replay.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const out = resolve(process.argv[2] ?? 'runtime/flee-forest-live');
-refuseRetiredSwitches();
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
 const world = process.env.FLEE_WORLD;
 if (!template || !world || !process.env.SLOT_PORT_BASE) throw new Error('Set ARENA_HEADLESS_SERVER_TEMPLATE, FLEE_WORLD and launch under slot.sh live');

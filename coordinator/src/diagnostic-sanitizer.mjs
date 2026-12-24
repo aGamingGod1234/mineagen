@@ -15,8 +15,6 @@ const QUOTED_FILE_URI = /(["'])file:\/\/(?=\/|[^\/\s"']+\/)[^"'\r\n]+\1/gi;
 const FILE_URI = /(^|[\s(=\[])file:\/\/(?:\/(?:[A-Za-z]:[\\/])?|[^\/\s,;)}\]"']+[\\/])[^\s,;)}\]"']+/gi;
 const QUOTED_ABSOLUTE_PATH = /(["'])((?:[A-Za-z]:[\\/]|\\\\[^\\/\r\n"']+[\\/][^\\/\r\n"']+[\\/]|\/(?!\/))[^"'\r\n]+)\1/g;
 const WINDOWS_PATH = /\b[A-Za-z]:[\\/][^\s,;)}\]"']+/g;
-// An account name may have spaces ("C:\\Users\\First Last\\file"): everything up to the next separator belongs to the path.
-const WINDOWS_HOME = /\b[A-Za-z]:[\\/]Users[\\/][^\\/\r\n"'<>|:*?]{1,64}[\\/][^\s,;)}\]"']*/gi;
 const UNC_PATH = /\\\\[^\\/\s]+[\\/][^\s,;)}\]"']+/g;
 const POSIX_PATH = /(^|[\s(=\[])(\/(?!\/)[^\s,;)}\]"']+)/g;
 // Necessary-condition pre-filters avoid running full backtracking patterns on ordinary game identifiers.
@@ -106,7 +104,7 @@ function sanitizeText(value, { maxBytes = 2_048, redactPaths = true, preserveWhi
 				text = text.replace(QUOTED_ABSOLUTE_PATH, '[location redacted]');
 			}
 			if (hasBackslash) text = text.replace(UNC_PATH, '[location redacted]');
-			if (text.indexOf(':') !== -1) text = text.replace(WINDOWS_HOME, '[location redacted]').replace(WINDOWS_PATH, '[location redacted]');
+			if (text.indexOf(':') !== -1) text = text.replace(WINDOWS_PATH, '[location redacted]');
 			if (hasSlash) text = text.replace(POSIX_PATH, (_match, prefix) => `${prefix}[location redacted]`);
 		}
 	}

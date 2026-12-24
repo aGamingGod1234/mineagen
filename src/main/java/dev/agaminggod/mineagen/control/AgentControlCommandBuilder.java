@@ -10,7 +10,7 @@ import java.util.Set;
 
 public final class AgentControlCommandBuilder {
 	public static final String ROOT = "mineagen";
-	private static final Set<String> AGENT_OPERATIONS = Set.of("stop", "resume", "respawn", "remove", "status", "auto", "spectate", "takeover");
+	private static final Set<String> AGENT_OPERATIONS = Set.of("stop", "resume", "respawn", "remove", "status", "auto");
 	private static final Set<String> PROMPT_OPERATIONS = Set.of("start", "queue", "steer");
 
 	private AgentControlCommandBuilder() {

@@ -18,6 +18,7 @@ public final class CoordinatorStatusVerification {
 		JsonObject payload = payload();
 		CoordinatorStatusSnapshot snapshot = MultiplexedServerBridge.decodeCoordinatorStatus(payload, 1_000L);
 		assertTrue(snapshot.reconciled(), "reconciled status decoded");
+		assertTrue(snapshot.supports("agent-a", "codex", "gpt-5.6-sol", "high"), "supported identity decoded");
 		assertTrue(snapshot.fresh(3_500L, 2_500L), "freshness boundary inclusive");
 		assertTrue(snapshot.latencies().size() == 1, "latency health decoded");
 		JsonObject recovery = extendedRecoveryPayload();

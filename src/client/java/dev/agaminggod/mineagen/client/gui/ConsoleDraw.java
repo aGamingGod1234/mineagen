@@ -4,10 +4,32 @@ import dev.agaminggod.mineagen.control.AgentControlPresentation;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import net.minecraft.client.renderer.RenderPipelines;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.Identifier;
 
-/** Drawing primitives for the control center, in whole interface pixels. */
+/**
+ * Drawing primitives for the control center. GUI sprites are point-sampled, so each sprite exists once per GUI
+ * scale at one texel per screen pixel (scripts/generate-console-sprites.py) and is drawn by undoing the GUI scale.
+ */
 public final class ConsoleDraw {
+	public static final int RADIUS_SMALL = 3;
+	public static final int RADIUS_CONTROL = 4;
+	public static final int RADIUS_CARD = 6;
+	public static final int RADIUS_PANEL = 8;
+	private static final int MAX_SHAPE_SCALE = 6;
+	private static final int MAX_ICON_SCALE = 4;
+	public static final int SHADOW_SPREAD = 10;
+
+	public enum Icon {
+		PLUS, REFRESH, KEY, CHEVRON_DOWN, CHEVRON_LEFT, CHEVRON_RIGHT, CHECK, PLAY, PAUSE, TRASH, TERMINAL, MAP,
+		SPARK, TASK, RESPAWN, AGENTS, BACK, EYE, LOGO;
+
+		String sprite() {
+			return name().toLowerCase(java.util.Locale.ROOT);
+		}
+	}
+
 	private ConsoleDraw() {
 	}
 
@@ -16,103 +38,136 @@ public final class ConsoleDraw {
 		return minecraft == null ? 2 : Math.max(1, minecraft.getWindow().getGuiScale());
 	}
 
-	/** One interface pixel is the smallest thing drawn: no thinner lines, no rounded corners. */
-	public static void surface(GuiGraphicsExtractor graphics, int x, int y, int width, int height, int color) {
+	/** A tinted rectangle with a one-screen-pixel chamfer; {@code radius} 0 draws it square. */
+	public static void surface(GuiGraphicsExtractor graphics, int x, int y, int width, int height, int radius, int color) {
 		if (width <= 0 || height <= 0 || (color >>> 24) == 0) return;
-		graphics.fill(x, y, x + width, y + height, color);
+		int scale = guiScale();
+		graphics.pose().pushMatrix();
+		graphics.pose().scale(1F / scale, 1F / scale);
+		int left = x * scale, top = y * scale, right = (x + width) * scale, bottom = (y + height) * scale;
+		if (radius <= 0 || right - left < 4 || bottom - top < 4) {
+			graphics.fill(left, top, right, bottom, color);
+		} else {
+			// Three bands that never overlap, so a translucent fill stays even.
+			graphics.fill(left + 1, top, right - 1, bottom, color);
+			graphics.fill(left, top + 1, left + 1, bottom - 1, color);
+			graphics.fill(right - 1, top + 1, right, bottom - 1, color);
+		}
+		graphics.pose().popMatrix();
 	}
 
-	/** One interface pixel thick, just inside the bounds; keyboard focus and hollow marks. */
-	public static void ring(GuiGraphicsExtractor graphics, int x, int y, int width, int height, int color) {
+	/** One screen pixel thick (two from GUI scale 4); used for keyboard focus. */
+	public static void ring(GuiGraphicsExtractor graphics, int x, int y, int width, int height, int radius, int color) {
 		if (width <= 0 || height <= 0 || (color >>> 24) == 0) return;
-		graphics.fill(x, y, x + width, y + 1, color);
-		graphics.fill(x, y + height - 1, x + width, y + height, color);
-		graphics.fill(x, y + 1, x + 1, y + height - 1, color);
-		graphics.fill(x + width - 1, y + 1, x + width, y + height - 1, color);
+		int scale = guiScale();
+		int line = scale >= 4 ? 2 : 1;
+		graphics.pose().pushMatrix();
+		graphics.pose().scale(1F / scale, 1F / scale);
+		int left = x * scale, top = y * scale, right = (x + width) * scale, bottom = (y + height) * scale;
+		graphics.fill(left + 1, top, right - 1, top + line, color);
+		graphics.fill(left + 1, bottom - line, right - 1, bottom, color);
+		graphics.fill(left, top + line, left + line, bottom - line, color);
+		graphics.fill(right - line, top + line, right, bottom - line, color);
+		graphics.pose().popMatrix();
 	}
 
-	/** Stands out like the game's own buttons: dark around it, light on top and left, darker under its lower edge. */
-	public static void button(GuiGraphicsExtractor graphics, int x, int y, int width, int height, int fill, int light, int under) {
-		if (width < 4 || height < 6) return;
-		graphics.fill(x, y, x + width, y + height, ConsoleTheme.EDGE_DARK);
-		graphics.fill(x + 1, y + 1, x + width - 1, y + height - 3, fill);
-		graphics.fill(x + 1, y + height - 3, x + width - 1, y + height - 1, under);
-		graphics.fill(x + 1, y + 1, x + width - 1, y + 2, light);
-		graphics.fill(x + 1, y + 2, x + 2, y + height - 3, light);
-	}
-
-	/** Sunk in like a slot or a text box: dark on top and left, light below and right. */
-	public static void well(GuiGraphicsExtractor graphics, int x, int y, int width, int height, int fill) {
-		if (width < 3 || height < 3) return;
-		graphics.fill(x, y, x + width - 1, y + height - 1, ConsoleTheme.EDGE_DARK);
-		graphics.fill(x + 1, y + height - 1, x + width, y + height, ConsoleTheme.EDGE_LIGHT);
-		graphics.fill(x + width - 1, y + 1, x + width, y + height - 1, ConsoleTheme.EDGE_LIGHT);
-		graphics.fill(x + 1, y + 1, x + width - 1, y + height - 1, fill);
-	}
-
-	/** The one frame around a screen. */
-	public static void frame(GuiGraphicsExtractor graphics, int x, int y, int width, int height) {
-		if (width < 8 || height < 8) return;
-		int right = x + width, bottom = y + height;
-		graphics.fill(x + 1, y, right - 1, bottom, ConsoleTheme.EDGE_DARK);
-		graphics.fill(x, y + 1, x + 1, bottom - 1, ConsoleTheme.EDGE_DARK);
-		graphics.fill(right - 1, y + 1, right, bottom - 1, ConsoleTheme.EDGE_DARK);
-		graphics.fill(x + 1, y + 1, right - 3, y + 2, ConsoleTheme.EDGE_LIGHT);
-		graphics.fill(x + 1, y + 2, x + 2, bottom - 3, ConsoleTheme.EDGE_LIGHT);
-		graphics.fill(x + 2, y + 2, right - 3, bottom - 3, ConsoleTheme.PANEL);
-		graphics.fill(right - 3, y + 1, right - 1, bottom - 1, FRAME_SHADE);
-		graphics.fill(x + 1, bottom - 3, right - 3, bottom - 1, FRAME_SHADE);
-	}
-
-	private static final int FRAME_SHADE = 0xFF18171B;
-
+	/** One screen pixel thick; a GUI-pixel line is 3 or 4 screen pixels at GUI scale 3 or 4 and reads as a box. */
 	public static void hairline(GuiGraphicsExtractor graphics, int x1, int x2, int y, int color) {
-		if (x2 > x1) graphics.fill(x1, y, x2, y + 1, color);
+		if (x2 <= x1 || (color >>> 24) == 0) return;
+		int scale = guiScale();
+		graphics.pose().pushMatrix();
+		graphics.pose().scale(1F / scale, 1F / scale);
+		graphics.fill(x1 * scale, y * scale, x2 * scale, y * scale + 1, color);
+		graphics.pose().popMatrix();
 	}
 
 	public static void vhairline(GuiGraphicsExtractor graphics, int x, int y1, int y2, int color) {
-		if (y2 > y1) graphics.fill(x, y1, x + 1, y2, color);
+		if (y2 <= y1 || (color >>> 24) == 0) return;
+		int scale = guiScale();
+		graphics.pose().pushMatrix();
+		graphics.pose().scale(1F / scale, 1F / scale);
+		graphics.fill(x * scale, y1 * scale, x * scale + 1, y2 * scale, color);
+		graphics.pose().popMatrix();
 	}
 
-	/** The square a state mark is centred in. */
-	public static final int STATE_MARK_SIZE = 9;
+	public static void shadow(GuiGraphicsExtractor graphics, int x, int y, int width, int height, int alpha) {
+		int scale = guiScale();
+		int set = Math.min(scale, MAX_SHAPE_SCALE);
+		int spread = SHADOW_SPREAD;
+		blitScaled(graphics, Identifier.fromNamespaceAndPath("mineagen", "console/shadow_s" + set),
+				x - spread, y - spread + 3, width + spread * 2, height + spread * 2, (alpha & 0xFF) << 24, scale, set);
+	}
 
-	/** What the bot is doing, told by shape and colour together. */
-	public record StateMark(PixelMark shape, int color) {
+	public static void icon(GuiGraphicsExtractor graphics, Icon icon, int x, int y, int color) {
+		icon(graphics, icon, x, y, icon == Icon.LOGO ? 16 : 12, color);
+	}
+
+	/** Icons are authored at 12 GUI px (the logo at 16); other sizes scale the nearest set. */
+	public static void icon(GuiGraphicsExtractor graphics, Icon icon, int x, int y, int size, int color) {
+		int scale = guiScale();
+		int set = Math.min(scale, MAX_ICON_SCALE);
+		Identifier id = Identifier.fromNamespaceAndPath("mineagen", "console/icon/" + icon.sprite() + "_s" + set);
+		blitScaled(graphics, id, x, y, size, size, color, scale, set);
+	}
+
+	/** The icons' own 12 GUI px, so sprites map texel for texel; smaller, point sampling drops whole columns. */
+	public static final int STATE_MARK_SIZE = 12;
+
+	/** An icon for what the bot is doing, else a dot (hollow when the state is not known live). */
+	public record StateMark(Icon icon, boolean hollow, int color) {
 	}
 
 	public static StateMark stateMark(AgentControlPresentation.StateCue cue) {
+		int color = ConsoleTheme.stateColor(cue.tone());
 		return switch (cue) {
-			case STARTING -> new StateMark(PixelMark.TURNING, ConsoleTheme.MUTED);
-			case THINKING -> new StateMark(PixelMark.SPARK, ConsoleTheme.THOUGHT);
-			case WORKING -> new StateMark(PixelMark.ARROW, ConsoleTheme.ACCENT);
-			case PAUSED -> new StateMark(PixelMark.BARS, ConsoleTheme.MUTED);
-			case DONE -> new StateMark(PixelMark.TICK, ConsoleTheme.ACCENT);
-			case DEAD -> new StateMark(PixelMark.SKULL, ConsoleTheme.ERROR);
-			case READY -> new StateMark(PixelMark.DOT, ConsoleTheme.ACCENT);
-			case NEEDS_ATTENTION -> new StateMark(PixelMark.BANG, ConsoleTheme.ERROR);
-			case DISCONNECTED, UNKNOWN -> new StateMark(PixelMark.RING, ConsoleTheme.MUTED);
+			case STARTING -> new StateMark(Icon.REFRESH, false, color);
+			case THINKING -> new StateMark(Icon.SPARK, false, color);
+			case WORKING -> new StateMark(Icon.PLAY, false, color);
+			case PAUSED -> new StateMark(Icon.PAUSE, false, color);
+			case DONE -> new StateMark(Icon.CHECK, false, color);
+			case DEAD -> new StateMark(Icon.RESPAWN, false, color);
+			case READY, NEEDS_ATTENTION -> new StateMark(null, false, color);
+			case DISCONNECTED, UNKNOWN -> new StateMark(null, true, color);
 		};
 	}
 
 	/** {@code lifecycleState} is an AgentLifecycleState name. */
-	public static StateMark stateMark(String lifecycleState) {
-		return stateMark(AgentControlPresentation.stateCue(lifecycleState));
+	public static void stateMark(GuiGraphicsExtractor graphics, String lifecycleState, int x, int y) {
+		stateMark(graphics, stateMark(AgentControlPresentation.stateCue(lifecycleState)), x, y, STATE_MARK_SIZE);
+	}
+
+	public static void stateMark(GuiGraphicsExtractor graphics, StateMark mark, int x, int y, int size) {
+		if (mark.icon() != null) {
+			icon(graphics, mark.icon(), x, y, size, mark.color());
+			return;
+		}
+		int dot = Math.max(4, size / 2);
+		int offset = (size - dot) / 2;
+		if (mark.hollow()) ring(graphics, x + offset, y + offset, dot, dot, RADIUS_SMALL, mark.color());
+		else surface(graphics, x + offset, y + offset, dot, dot, RADIUS_SMALL, mark.color());
 	}
 
 	public static void scaledText(GuiGraphicsExtractor graphics, Font font, Component text, float x, float y, float size, int color) {
 		graphics.pose().pushMatrix();
 		graphics.pose().translate(x, y);
 		graphics.pose().scale(size, size);
-		graphics.text(font, text, 0, 0, color, true);
+		graphics.text(font, text, 0, 0, color, false);
 		graphics.pose().popMatrix();
 	}
 
-	/** The game's font is drawn at 1x and 2x only; any size between breaks its pixels. */
-	public static final int TITLE_SIZE = 2;
+	public static void label(GuiGraphicsExtractor graphics, Font font, String text, int x, int y, int color) {
+		scaledText(graphics, font, ConsoleText.component(text), x, y, LABEL_SIZE, color);
+	}
+
+	public static int labelWidth(Font font, String text) {
+		return Math.round(ConsoleText.width(font, text) * LABEL_SIZE);
+	}
+
+	public static final float LABEL_SIZE = 0.78F;
+	public static final float TITLE_SIZE = 1.5F;
 
 	public static void title(GuiGraphicsExtractor graphics, Font font, String text, int x, int y, int color) {
-		scaledText(graphics, font, ConsoleText.component(text), x, y, TITLE_SIZE, color);
+		scaledText(graphics, font, ConsoleText.strong(text), x, y, TITLE_SIZE, color);
 	}
 
 	/** {@code amount} 0 gives {@code from}, 1 gives {@code to}. */
@@ -128,5 +183,16 @@ public final class ConsoleDraw {
 	public static int withAlpha(int color, float alpha) {
 		int a = Math.round(((color >>> 24) & 0xFF) * Math.clamp(alpha, 0F, 1F));
 		return a << 24 | (color & 0xFFFFFF);
+	}
+
+	/** The pose undoes the GUI scale and the set's scale restores it, so a matching set maps one texel per pixel. */
+	private static void blitScaled(GuiGraphicsExtractor graphics, Identifier id, int x, int y, int width, int height,
+			int color, int scale, int set) {
+		graphics.pose().pushMatrix();
+		float factor = (float) scale / set;
+		graphics.pose().translate(x, y);
+		graphics.pose().scale(1F / scale * factor, 1F / scale * factor);
+		graphics.blitSprite(RenderPipelines.GUI_TEXTURED, id, 0, 0, width * set, height * set, color);
+		graphics.pose().popMatrix();
 	}
 }

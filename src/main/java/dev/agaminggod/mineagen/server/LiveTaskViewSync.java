@@ -2,7 +2,6 @@ package dev.agaminggod.mineagen.server;
 
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentId;
-import dev.agaminggod.mineagen.control.AgentControlSnapshot;
 import dev.agaminggod.mineagen.control.LiveTaskViewData;
 import dev.agaminggod.mineagen.control.LiveTaskViewPayload;
 import java.util.HashMap;
@@ -35,17 +34,12 @@ public final class LiveTaskViewSync {
   boolean online=AgentServerRuntime.automationAvailable(server);
   CachedView cached=state.cached.get(id);
   if(cached!=null && cached.goalRevision()!=record.get().goalRevision()) { state.cached.remove(id); cached=null; }
-  send(player,id,online,online?(cached==null?"Waiting for live task data":"Connected"):offlineStatus(AgentServerRuntime.automationStatus(server),cached!=null),cached==null?"{}":cached.json());
+  send(player,id,online,online?(cached==null?"Waiting for live task data":"Connected"):"Coordinator offline; displayed data may be stale",cached==null?"{}":cached.json());
   if(!online) { state.waiting.remove(id); return; }
   state.waiting.computeIfAbsent(id,k->new HashSet<>()).add(player.getUUID());
   if(server.getTickCount()-state.requested.getOrDefault(id,-100)>=10) {
    state.requested.put(id,server.getTickCount()); AgentServerRuntime.requestTaskView(server,AgentId.parse(id.toString()));
   }
- }
- /** "Starting" in the control center's sense while nothing has failed; warns about old data only when some is shown. */
- static String offlineStatus(String automationStatus,boolean showsData) {
-  String state=AgentControlSnapshot.STATUS_CONNECTING.equals(automationStatus)?"Starting":"Coordinator offline";
-  return showsData?state+"; displayed data may be stale":state;
  }
  public static void accept(MinecraftServer server,AgentId id,JsonObject payload) {
   JsonObject checked; String encoded;
