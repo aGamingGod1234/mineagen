@@ -249,6 +249,7 @@ const READS = [
 	['skills.orderKeepsOre', 'coordinator/src/order-stops.mjs', "getSwitch('skills.orderKeepsOre').value"],
 	['skills.orderKeepsDip', 'coordinator/src/order-stops.mjs', "getSwitch('skills.orderKeepsDip').value"],
 	['skills.enchant', 'coordinator/src/native-minecraft-tools.mjs', "getSwitch('skills.enchant').value"],
+	['skills.brew', 'coordinator/src/native-minecraft-tools.mjs', "getSwitch('skills.brew').value"],
 	['memory.frameCells', 'coordinator/src/plan-checks.mjs', "getSwitch('memory.frameCells', environment).value"],
 	['memory.frameCells', 'coordinator/src/need-sources.mjs', "getSwitch('memory.frameCells', environment).value"],
 	['travel.digNearBelow', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.digNearBelow")'],

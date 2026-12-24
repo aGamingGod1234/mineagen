@@ -30,6 +30,16 @@ export const FAILURE_CODES = Object.freeze({
 	OFFER_TOO_LOW: ['item', null],
 	NOT_ENCHANTABLE: ['item', null],
 	NOT_ENCHANTED: ['item', null],
+	// do_step brew (brew-run.mjs): BREWED is the goal; the rest say what the brewing lacked.
+	BREWED: ['ok'],
+	BREW_TIMED_OUT: ['body', null],
+	NO_STAND: ['item', null],
+	STAND_BUSY: ['item', null],
+	NO_INGREDIENT: ['item', null],
+	NO_FUEL: ['item', null],
+	NO_WATER: ['item', null],
+	NO_BOTTLES: ['item', null],
+	NOT_BREWED: ['item', null],
 	// ServerActionExecutor: a reflex held the running action paused past REFLEX_HOLD_LIMIT_MS.
 	HELD_BY_REFLEX: ['body', null],
 	UNDERGROUND: ['ok'],

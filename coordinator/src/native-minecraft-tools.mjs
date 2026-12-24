@@ -26,6 +26,7 @@ import { MAX_REFLEXES, normalizeReflexEntries } from './reflexes.mjs';
 import { getSwitch } from './switches.mjs';
 import { sideJobs, TASK_CHANGES } from './chat-lines.mjs';
 import { ENCHANT_DEFAULT_TIMEOUT_MS, ENCHANT_MAX_TIMEOUT_MS, ENCHANT_MIN_TIMEOUT_MS } from './enchant-run.mjs';
+import { BREW_DEFAULT_TIMEOUT_MS, BREW_MAX_TIMEOUT_MS, BREW_MIN_TIMEOUT_MS, BREW_MOST, potionKind } from './brew-run.mjs';
 
 export const MAX_TOOL_RESULT_BYTES = 16_384;
 const COORDINATE_LIMIT = 30_000_000;
@@ -53,11 +54,12 @@ const AFTER_SCHEMA = Object.freeze({ type: 'string', minLength: 1, maxLength: 12
 const KEEP_GOING_SCHEMA = Object.freeze({ type: 'boolean' });
 // do_step verbs: the long body actions that run as one step on their own, plus crafting and smelting. Each maps to the
 // call it runs; the background ones return a handle at once, the rest their result.
-// skills.enchant: with it off neither the verb nor its line is in the tool the model reads.
+// skills.enchant, skills.brew: with one off neither its verb nor its line is in the tool the model reads.
 const ENCHANT_VERB = getSwitch('skills.enchant').value;
+const BREW_VERB = getSwitch('skills.brew').value;
 export const STEP_VERBS = Object.freeze({ travel_to: 'travel_to', dig_to: 'dig_to', mine: 'mine_vein', cast_obsidian: 'cast_obsidian', fight_until: 'fight_until',
-	build: 'build', build_shelter: 'build_shelter', barter_until: 'barter_until', rest: 'rest', gather: 'gather', find: 'find', craft: 'craft', smelt: 'furnace_transaction', obtain: 'obtain', repair_inventory: 'repair_inventory', escape: 'escape', ...(ENCHANT_VERB ? { enchant: 'enchant' } : {}) });
-const FOREGROUND_VERBS = new Set(['gather', 'find', 'craft', 'smelt', 'obtain', 'repair_inventory', 'enchant']);
+	build: 'build', build_shelter: 'build_shelter', barter_until: 'barter_until', rest: 'rest', gather: 'gather', find: 'find', craft: 'craft', smelt: 'furnace_transaction', obtain: 'obtain', repair_inventory: 'repair_inventory', escape: 'escape', ...(ENCHANT_VERB ? { enchant: 'enchant' } : {}), ...(BREW_VERB ? { brew: 'brew' } : {}) });
+const FOREGROUND_VERBS = new Set(['gather', 'find', 'craft', 'smelt', 'obtain', 'repair_inventory', 'enchant', 'brew']);
 export const STEP_WHY_LENGTH = 100;
 export const STEP_SEEN_PATTERN = /^seen:((?:[a-z0-9_.-]+:)?[a-z0-9_./-]+)$/;
 // The verbs whose body stops itself when a named block comes into view (stopWhenSeen ends them with TARGET_SEEN).
@@ -112,7 +114,8 @@ export const MINECRAFT_DYNAMIC_TOOLS = Object.freeze([
 	tool('do_step', { ...objectSchema({
 		verb: { type: 'string', enum: Object.keys(STEP_VERBS) },
 		mineOnArrival: { type: 'boolean', description: 'travel_to: mine the visible ore or log at target after safe arrival.' },
-		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' + (ENCHANT_VERB ? ' enchant {item,levels?,minLevel?,x?,y?,z?}: walks to an enchanting table in view (or at x,y,z, or sets down a carried one), pays lapis and up to levels (1 to 3, default 3) experience levels for the best offer; minLevel refuses a lower offer; fetches lapis if none is held.' : '') },
+		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' + (ENCHANT_VERB ? ' enchant {item,levels?,minLevel?,x?,y?,z?}: walks to an enchanting table in view (or at x,y,z, or sets down a carried one), pays lapis and up to levels (1 to 3, default 3) experience levels for the best offer; minLevel refuses a lower offer; fetches lapis if none is held.' : '')
+			+ (BREW_VERB ? ' brew {potion,count?,x?,y?,z?}: brews 1 to 3 bottles (default 3) of a potion such as fire_resistance or long_swiftness at a brewing stand in view (or at x,y,z, or sets down a carried one); fills bottles with water, uses held or craftable ingredients and blaze powder, says at once what it cannot get.' : '') },
 		why: { type: 'string', minLength: 1, maxLength: STEP_WHY_LENGTH },
 		until: { type: 'string', minLength: 1, maxLength: INTENT_FIELDS.until },
 		after: AFTER_SCHEMA,
@@ -855,6 +858,7 @@ function normalizeStep(args) {
 	else if (args.verb === 'find') body = normalizeFind(target);
 	else if (args.verb === 'obtain') body = normalizeObtain(target);
 	else if (args.verb === 'enchant') body = normalizeEnchant(target);
+	else if (args.verb === 'brew') body = normalizeBrew(target);
 	else if (args.verb === 'repair_inventory') {
 		requireExactKeys(target, ['menuId', 'containerId', 'stateId', 'itemId', 'inputs', 'allowComponentLoss']);
 		if (target.allowComponentLoss !== true) invalid('repair_inventory requires allowComponentLoss:true: vanilla repair may discard names, non-curse enchantments and other components');
@@ -909,12 +913,27 @@ function normalizeEnchant(target) {
 	requireExactKeys(target, ['item', 'levels', 'minLevel', 'x', 'y', 'z', 'timeoutMs']);
 	const item = boundedText(target.item, 'item', MAX_IDENTIFIER_LENGTH).trim().toLowerCase().replace(/[\s-]+/g, '_').replace(/^minecraft:/, '');
 	if (!/^[a-z0-9_]+$/.test(item)) invalid('item must be an item id or kind, such as iron_pickaxe or pickaxe');
-	const at = ['x', 'y', 'z'].filter((axis) => target[axis] !== undefined);
-	if (at.length !== 0 && at.length !== 3) invalid('a known table needs x, y and z');
 	return { kind: 'obtain', arguments: { item: `minecraft:${item}`, count: 1,
 		timeoutMs: Math.min(ENCHANT_MAX_TIMEOUT_MS, Math.max(ENCHANT_MIN_TIMEOUT_MS, optionalInteger(target.timeoutMs, ENCHANT_DEFAULT_TIMEOUT_MS, 'timeoutMs', 1, Number.MAX_SAFE_INTEGER))),
 		enchant: { ...(target.levels === undefined ? {} : { levels: integer(target.levels, 'levels', 1, 3) }), ...(target.minLevel === undefined ? {} : { minLevel: integer(target.minLevel, 'minLevel', 1, 30) }),
-			...Object.fromEntries(at.map((axis) => [axis, integer(target[axis], axis, axis === 'y' ? -2048 : -COORDINATE_LIMIT, axis === 'y' ? 2048 : COORDINATE_LIMIT)])) } } };
+			...stationCell(target, 'table') } } };
+}
+
+/** brew's target: { potion, count?, x?, y?, z?, timeoutMs? }; runs as an obtain whose brew field sends it to brew-run.mjs. */
+function normalizeBrew(target) {
+	requireExactKeys(target, ['potion', 'count', 'x', 'y', 'z', 'timeoutMs']);
+	const potion = potionKind(boundedText(target.potion, 'potion', MAX_IDENTIFIER_LENGTH));
+	if (potion === null) invalid('potion must be one a brewing stand makes, such as fire_resistance, healing, long_swiftness or strong_healing');
+	return { kind: 'obtain', arguments: { item: 'minecraft:potion', count: optionalInteger(target.count, BREW_MOST, 'count', 1, BREW_MOST),
+		timeoutMs: Math.min(BREW_MAX_TIMEOUT_MS, Math.max(BREW_MIN_TIMEOUT_MS, optionalInteger(target.timeoutMs, BREW_DEFAULT_TIMEOUT_MS, 'timeoutMs', 1, Number.MAX_SAFE_INTEGER))),
+		brew: { potion, ...stationCell(target, 'stand') } } };
+}
+
+/** The x, y, z of a station the order knows: all three or none. */
+function stationCell(target, name) {
+	const at = ['x', 'y', 'z'].filter((axis) => target[axis] !== undefined);
+	if (at.length !== 0 && at.length !== 3) invalid(`a known ${name} needs x, y and z`);
+	return Object.fromEntries(at.map((axis) => [axis, integer(target[axis], axis, axis === 'y' ? -2048 : -COORDINATE_LIMIT, axis === 'y' ? 2048 : COORDINATE_LIMIT)]));
 }
 
 /**

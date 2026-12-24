@@ -56,7 +56,6 @@ function world({ bag, worn = {}, level = 10, costs = [3, 6, 8], tables = [{ x: 3
 				assert.ok(state.tables.some((t) => t.x === args.x && t.y === args.y && t.z === args.z), 'only a table is used');
 				state.open = args; return ok();
 			}
-			if (type === 'equip_item') { const item = state.bag.get(args.sourceSlot); state.bag.delete(args.sourceSlot); state.worn[args.targetSlot] = item; return ok(); }
 			assert.equal(args.stateId, state.stateId, 'the screen changed since it was read');
 			state.stateId += 1;
 			if (type === 'menu_click') { const slot = ARMOUR[args.slot - 5], item = state.worn[slot]; assert.equal(state.open, null); delete state.worn[slot]; add(item); return ok(); }
@@ -78,6 +77,8 @@ function world({ bag, worn = {}, level = 10, costs = [3, 6, 8], tables = [{ x: 3
 			}
 			throw new Error(`unexpected ${type}`);
 		},
+		// Put back on also once danger has latched, as the runtime does.
+		wearAgain: async (args) => { const item = state.bag.get(args.sourceSlot); state.bag.delete(args.sourceSlot); state.worn[args.targetSlot] = item; return ok(); },
 		interrupted: () => state.stop, stopped: () => false, forkStop: () => null, note: () => {},
 	};
 	const placed = [];
@@ -161,6 +162,19 @@ test('fetches lapis when none is held, and hands back why when there is none to 
 	assert.match(result.message, /creeper/);
 });
 
+test('a pickaxe the lapis trip moved to another slot is still the one enchanted', async () => {
+	const w = world({ bag: { 0: { id: 'iron_pickaxe' }, 1: { id: 'iron_sword' } }, obtain: (item, count, state, add) => {
+		const [pick, sword] = [state.bag.get(0), state.bag.get(1)];
+		state.bag.set(0, sword); state.bag.delete(1); state.bag.set(14, pick); add({ id: item, n: count });
+		return { state: 'SUCCEEDED', reasonCode: 'OBTAINED' };
+	} });
+	const result = await w.run('iron_pickaxe');
+	assert.equal(result.reasonCode, 'ENCHANTED', JSON.stringify(result));
+	assert.deepEqual(w.state.bag.get(14).ench, ['Efficiency III']);
+	assert.equal(w.state.bag.get(0).ench, undefined);
+	nothingLeft(w.state);
+});
+
 test('worn armour comes off, is enchanted and is worn again, and also when the table has no offer for it', async () => {
 	for (const ench of [undefined, ['Protection I']]) {
 		const w = world({ bag: { 5: { id: 'lapis_lazuli', n: 5 } }, worn: { chest: { id: 'iron_chestplate', n: 1, ench } } });
@@ -169,6 +183,35 @@ test('worn armour comes off, is enchanted and is worn again, and also when the t
 		assert.deepEqual(w.state.worn.chest?.ench, ench ?? ['Efficiency III']);
 		nothingLeft(w.state);
 	}
+});
+
+test('worn armour stays on with danger near, and goes back on when danger lands during the order', async () => {
+	const worn = { chest: { id: 'iron_chestplate', n: 1 } };
+	const fire = world({ bag: { 5: { id: 'lapis_lazuli', n: 5 } }, worn, player: { onFire: true } });
+	assert.equal((await fire.run('chestplate')).reasonCode, 'DANGER');
+	assert.equal(fire.state.calls.includes('menu_click'), false);
+	const late = world({ bag: { 5: { id: 'lapis_lazuli', n: 5 } }, worn, onAct: (type, _args, state) => { if (type === 'menu_transfer') { state.stop = true; return { state: 'INTERRUPTED', reasonCode: 'DANGER' }; } return null; } });
+	const result = await late.run('chestplate');
+	assert.equal(result.reasonCode, 'DANGER', JSON.stringify(result));
+	assert.equal(late.state.worn.chest?.id, 'iron_chestplate');
+	assert.doesNotMatch(result.message, /not worn/);
+	nothingLeft(late.state);
+});
+
+test('the piece taken off is the one enchanted and worn again, not a spare in the bag', async () => {
+	const w = world({ bag: { 0: { id: 'iron_chestplate', ench: ['Spare I'] }, 5: { id: 'lapis_lazuli', n: 5 } }, worn: { chest: { id: 'iron_chestplate', n: 1 } } });
+	// The bag's own piece comes first by name; its enchantment makes the table refuse it, so the worn one is next.
+	assert.equal((await w.run('chestplate')).reasonCode, 'ENCHANTED');
+	assert.deepEqual(w.state.worn.chest.ench, ['Efficiency III']);
+	assert.deepEqual(w.state.bag.get(0).ench, ['Spare I']);
+});
+
+test('a stopped order says where its own table stands', async () => {
+	const w = world({ bag: { 1: { id: 'enchanting_table' }, 4: { id: 'iron_pickaxe' }, 5: { id: 'lapis_lazuli', n: 3 } }, tables: [], blocks: [{ x: 1, y: 63, z: 0, blockId: 'minecraft:stone' }, { x: 2, y: 63, z: 0, blockId: 'minecraft:stone' }, { x: 0, y: 63, z: 0, blockId: 'minecraft:stone' }],
+		onAct: (type, _args, state) => { if (type === 'menu_transfer') { state.stop = true; return { state: 'INTERRUPTED', reasonCode: 'DANGER' }; } return null; } });
+	const result = await w.run('iron_pickaxe'), [table] = w.state.tables;
+	assert.equal(result.reasonCode, 'DANGER');
+	assert.match(result.message, new RegExp(`still stands at ${table.x},${table.y},${table.z}`));
 });
 
 test('one book of a stack is enchanted and both come back', async () => {

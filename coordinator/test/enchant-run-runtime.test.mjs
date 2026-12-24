@@ -55,3 +55,24 @@ test('the verb is offered with the switch on, and its target is checked', () => 
 	assert.deepEqual(order({ item: 'Diamond Sword', levels: 2, x: 1, y: 64, z: -3 }).arguments.enchant, { levels: 2, x: 1, y: 64, z: -3 });
 	for (const target of [{}, { item: 'iron_pickaxe', levels: 4 }, { item: 'iron_pickaxe', x: 1 }, { item: 'iron_pickaxe', enchantment: 'fortune' }]) assert.throws(() => order(target), JSON.stringify(target));
 });
+
+test('an order to enchant an iron pickaxe is no trip down the mine: the food stock before one does not turn it into a hunt', async () => {
+	const record = { agentId: 'enchant-gate', goalRevision: 1, provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low' };
+	const traces = [];
+	const observation = { ready: true, observedAtEpochMs: Date.now(), world: { worldId: 'w', dimension: 'minecraft:overworld' }, player: { x: 10.5, y: 64, z: 20.5, health: 20, foodLevel: 20, skyOpen: true, onGround: true }, position: { x: 10.5, y: 64, z: 20.5 },
+		inventory: { selectedSlot: 0, items: [{ itemId: 'minecraft:stone_pickaxe', slot: 0, count: 1 }] }, blocks: [], items: [], entities: [] };
+	let sequence = 1;
+	const runtime = new NativeToolRuntime({ registry: { get: () => record }, trace: (event) => traces.push(event), requestObservation: async () => ({ observation, eventSequence: ++sequence }),
+		descentStock: () => ({ line: 'usual next step: obtain cooked_beef count 26', item: 'cooked_beef', count: 26, y: 64, worldId: 'w', deaths: 0 }),
+		bridge: { send: async (type, _agent, payload) => { if (type === 'action_command') setTimeout(() => runtime.onActionResult(record, { actionId: payload.actionId, goalRevision: 1, state: 'FAILED', reasonCode: 'NO_ROUTE', executionStarted: true, physicalAttempted: true }), 1); } } });
+	runtime.updateObservation(record, observation, { eventSequence: 1 });
+	const turned = () => traces.filter((event) => event === 'native_descent_stock_turned').length;
+	const call = (tool, n) => runtime.execute({ agentId: record.agentId, goalRevision: 1, turnId: `t${n}`, callId: `c${n}`, tool, extendLease: () => {} }, record);
+	try {
+		const result = await call(order({ item: 'iron_pickaxe' }), 1);
+		assert.equal(result.reasonCode, 'ITEM_NOT_HELD', JSON.stringify(result));
+		assert.equal(turned(), 0);
+		await call(normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item: 'iron_pickaxe' }, why: 'mine' }), 2);
+		assert.equal(turned(), 1, 'fetching one still stocks up first');
+	} finally { await runtime.dispose(record.agentId, 'test_complete'); }
+});
