@@ -742,7 +742,7 @@ public final class ReflexEngine {
 				agent.behaviour != null && agent.behaviour.holdsWhileTrue(), harmed,
 				agent.behaviour == null ? 0L : agent.behaviour.releaseGraceTicks(), heldBack(player, agent));
 		followDeferredYield(agent.scheduler, agent.command, now);
-		ReflexActions.Behaviour next = decision.started() == null ? null : ReflexActions.create(agent.scheduler.rule(decision.started()).action());
+		ReflexActions.Behaviour next = decision.started() == null ? null : ReflexActions.createForRule(agent.scheduler.rule(decision.started()));
 		end(agentId, agent, decision, handsOverLease(next));
 		if (decision.started() != null) {
 			ReflexSpec.Rule rule = agent.scheduler.rule(decision.started());

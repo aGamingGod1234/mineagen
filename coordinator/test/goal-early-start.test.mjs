@@ -6,8 +6,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 import { AgentRegistry } from '../src/agent-registry.mjs';
+import { AtomicAgentStore } from '../src/observed-memory-store.mjs';
 import { EarlyGoalReader } from '../src/goal-early-start.mjs';
 import { GoalSpecTranslator } from '../src/goal-spec-translator.mjs';
+import { fileTurn } from '../src/file-turns.mjs';
 import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { FakePlanner, ManualTimerQueue, eventually, factToWireObservation, immutableGoalSpec, start } from './fixtures/dynamic-main-fixture.mjs';
 
@@ -416,15 +418,29 @@ async function memory(t) {
 	t.after(() => rm(directory, { recursive: true, force: true }));
 	return directory;
 }
-/** The next coordinator, on what the last one saved, with the goal still being played. */
-async function restarted(memoryDirectory, on = true) {
+/**
+ * The next coordinator, on what the last one saved, with the goal still being played. It returns once the first sample
+ * in the world has loaded the saved plan, or with `loaded: false` once that sample has begun to read it.
+ */
+async function restarted(memoryDirectory, on = true, { loaded = true } = {}) {
 	const run = await held({ on, memoryDirectory, ask: false, initialRegistry: [playing(1)] });
 	await settle();
 	// Minecraft's first samples come before the body is in the world.
 	run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision: 1, observedAtEpochMs: Date.now(), ready: false, status: 'PLAYER_UNAVAILABLE', eventSequence: 1, attention: false, changedFacts: [] } });
 	await settle();
 	assert.equal(run.calls.length, 0, 'not before the body is there');
-	observe(run, 1);
+	const original = LiveTaskViews.prototype.observe;
+	let reading = null;
+	LiveTaskViews.prototype.observe = function (record, observation, ...rest) {
+		const done = original.call(this, record, observation, ...rest);
+		if (observation.ready === true) reading ??= done;
+		return done;
+	};
+	try {
+		observe(run, 1);
+		await eventually(() => reading !== null);
+	} finally { LiveTaskViews.prototype.observe = original; }
+	if (loaded) await reading;
 	await settle();
 	return run;
 }
@@ -471,6 +487,32 @@ test('on, a queued goal whose plan was cut off gets it once it is played', async
 	} finally { await run.coordinator.stop(); }
 });
 
+/** The bot's own one-step plan, as a coordinator saves it. */
+async function writeOwnPlan(memoryDirectory) {
+	const views = new LiveTaskViews({ directory: join(memoryDirectory, 'plans') });
+	await views.observe(playing(1), seen());
+	await views.operate(playing(1), { operation: 'replace', plan: ONE_STEP });
+	await views.flush();
+}
+
+test('after a crash, a view asked for while the saved plan is still being read waits for it', async (t) => {
+	const crashed = await memory(t);
+	await writeOwnPlan(crashed);
+	const [saved] = readdirSync(join(crashed, 'plans')).filter((name) => name.endsWith('.json'));
+	// A slow disk: the read takes its turn only after this one ends.
+	const disk = Promise.withResolvers(), slow = fileTurn(join(crashed, 'plans', saved), () => disk.promise);
+	const next = await restarted(crashed, true, { loaded: false });
+	try {
+		const shown = plan(next, 1);
+		await new Promise((resolve) => setTimeout(resolve, 100));
+		assert.deepEqual(next.views().map(({ payload }) => payload.plan), [], 'no view that says there is no plan');
+		disk.resolve();
+		await slow;
+		assert.equal(await shown, 1);
+		assert.deepEqual(next.errors, []);
+	} finally { disk.resolve(); await next.coordinator.stop(); }
+});
+
 test('after a crash nothing is asked with the switch off, or when the bot had written its own plan', async (t) => {
 	for (const how of ['owed', 'off', 'own plan']) {
 		const memoryDirectory = await memory(t), crashed = await memory(t), first = await started({ memoryDirectory });
@@ -481,10 +523,7 @@ test('after a crash nothing is asked with the switch off, or when the bot had wr
 			await copyFile(join(memoryDirectory, owed), join(crashed, owed));
 		} finally { await first.coordinator.stop(); }
 		if (how === 'own plan') {
-			const views = new LiveTaskViews({ directory: join(crashed, 'plans') });
-			await views.observe(playing(1), seen());
-			await views.operate(playing(1), { operation: 'replace', plan: ONE_STEP });
-			await views.flush();
+			await writeOwnPlan(crashed);
 		}
 		const next = await restarted(crashed, how !== 'off');
 		try {
@@ -512,4 +551,49 @@ test('on, nothing is asked again when the plan came, failed, or the switch is of
 			assert.equal(run.calls.length, asked, how);
 		} finally { await run.coordinator.stop(); }
 	}
+});
+
+test('shutdown waits for an outstanding plan save even when the provider never finishes', async t => {
+	const directory = await memory(t);
+	const gate = Promise.withResolvers();
+	let saving = false, stopped = false;
+	const original = AtomicAgentStore.prototype.write;
+	const mock = t.mock.method(AtomicAgentStore.prototype, 'write', async function (agentId, value, ...rest) {
+		if (Array.isArray(value) && value[0]?.originalRequest === REQUEST.originalRequest) {
+			saving = true;
+			await gate.promise;
+		}
+		return original.call(this, agentId, value, ...rest);
+	});
+	const run = await started({ memoryDirectory: directory });
+	const closing = run.coordinator.stop().then(() => { stopped = true; });
+	try {
+		await eventually(() => saving);
+		await settle();
+		assert.equal(stopped, false, 'the save is still blocked');
+	} finally {
+		gate.resolve();
+		await closing;
+		mock.mock.restore();
+	}
+	const next = await restarted(directory);
+	try { await eventually(() => next.calls.length === 1); }
+	finally { await next.coordinator.stop(); }
+});
+
+test('a failed one-shot plan retry retires its own translator without asking a third time', async () => {
+	const run = await started();
+	try {
+		await control(run, 'stop', 2);
+		await control(run, 'resume', 3);
+		assert.equal(run.calls.length, 2);
+		const retryId = run.calls[1].request.request.requestId;
+		run.calls[1].reject(Object.assign(new Error('failed retry'), { code: 'PROVIDER_FAILED' }));
+		await settle();
+		assert.deepEqual(run.planner.goalSpecCancellations.filter(row => row.requestId === retryId), [{ agentId: 'agent-a', requestId: retryId }]);
+		observe(run, 3);
+		await settle();
+		assert.equal(run.calls.length, 2);
+		assert.deepEqual(run.errors, []);
+	} finally { await run.coordinator.stop(); }
 });

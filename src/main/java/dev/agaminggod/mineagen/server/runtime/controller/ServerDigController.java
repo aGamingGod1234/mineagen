@@ -1045,10 +1045,33 @@ public final class ServerDigController implements ServerController {
 	}
 
 
+	/** A step can flood several ticks after it opened, while the pick is already swinging at the roof. */
+	static BlockPos stairPlug(Pattern pattern, List<BlockPos> step, BlockPos refilled) {
+		if (pattern != Pattern.STAIRS_UP) return null;
+		BlockPos opening = step.getFirst();
+		return refilled.equals(opening) || refilled.equals(opening.above()) ? opening : null;
+	}
+
+	/** Keep the ceiling intact and close the opening at eye level, then stop. A new climb may choose this heading again. */
+	private TickResult closeFloodedStep(ServerPlayer player, BlockPos opening) {
+		String why = "Water flowed into the step at " + cell(opening) + "; stopped before opening the roof";
+		if (sealFluids && sealsThisStep < MAX_SEALS_PER_STEP && seals < MAX_SEALS
+				&& !isBody(player, opening) && player.level().getBlockState(opening).canBeReplaced()) {
+			String block = filler(player);
+			Direction face = block == null ? null : supportFace(player, opening);
+			if (face != null) return startPlace(player, opening, face, block, "WATER_AHEAD", why);
+		}
+		return stop(player, "WATER_AHEAD", why);
+	}
+
 	private TickResult mine(ServerPlayer player) {
 		ServerLevel level = player.level();
 		for (int index = 0; index < cellIndex; index++) {
 			BlockState above = level.getBlockState(cells.get(index));
+			if (above.getFluidState().is(FluidTags.WATER)) {
+				BlockPos plug = stairPlug(active, cells, cells.get(index));
+				if (plug != null && !level.getBlockState(cells.getLast()).canBeReplaced()) return closeFloodedStep(player, plug);
+			}
 			if (!open(level, cells.get(index), above) && above.getFluidState().isEmpty()) {
 				if (above.getBlock() instanceof FallingBlock) refills++;
 				cellIndex = index;

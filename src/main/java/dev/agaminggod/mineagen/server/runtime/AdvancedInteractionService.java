@@ -7,6 +7,7 @@ import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.server.runtime.controller.KillDropCollector;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerRangedUseController;
+import dev.agaminggod.mineagen.server.runtime.input.AgentInputRuntime;
 import dev.agaminggod.mineagen.server.runtime.transaction.ServerTransactionAdapter;
 import dev.agaminggod.mineagen.server.runtime.transaction.TransactionPostcondition;
 import dev.agaminggod.mineagen.server.runtime.transaction.TransactionSnapshot;
@@ -53,6 +54,8 @@ import net.minecraft.world.inventory.RecipeBookMenu;
 import net.minecraft.world.inventory.Slot;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.ShieldItem;
+import net.minecraft.world.item.enchantment.EnchantmentEffectComponents;
+import net.minecraft.world.item.enchantment.EnchantmentHelper;
 import net.minecraft.world.effect.MobEffect;
 import net.minecraft.core.Holder;
 import net.minecraft.world.level.block.entity.BeaconBlockEntity;
@@ -210,27 +213,35 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 	static int craftIngredientClicks(List<Integer> stacks, List<Integer> cellNeeds) {
 		int clicks = 0;
 		int carried = 0;
+		int source = 0;
+		int remaining = cellNeeds.stream().mapToInt(Integer::intValue).sum();
 		int next = 0;
 		for (int cellNeed : cellNeeds) {
 			int needed = cellNeed;
 			while (needed > 0) {
 				if (carried == 0) {
-					if (next >= stacks.size()) return clicks;
-					carried = stacks.get(next++);
+					while (source == 0) {
+						if (next >= stacks.size()) return clicks;
+						source = stacks.get(next++);
+					}
+					carried = craftPickupCount(source, remaining);
+					source -= carried;
 					clicks++;
 				}
-				if (carried <= needed) {
-					clicks++;
-					needed -= carried;
-					carried = 0;
-				} else {
-					clicks += needed;
-					carried -= needed;
-					needed = 0;
-				}
+				int placed = Math.min(carried, needed);
+				clicks += carried <= needed ? 1 : placed;
+				carried -= placed;
+				needed -= placed;
+				remaining -= placed;
 			}
 		}
 		return carried > 0 ? clicks + 1 : clicks;
+	}
+
+	// A right click lifts the larger half. Keep a stack in place whenever some will be left
+	// over, so an unrelated pickup between clicks cannot take the slot needed for the return.
+	private static int craftPickupCount(int available, int remaining) {
+		return available > remaining ? (available + 1) / 2 : available;
 	}
 
 	/**
@@ -339,6 +350,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		ItemStack before = agent.getInventory().getItem(slot).copy();
 		ItemStack removed = agent.getInventory().removeItem(slot, count);
 		if (removed.isEmpty()) return Result.failed("EMPTY_SLOT", "Inventory slot is empty");
+		int dropped = removed.getCount();
 		try {
 			// As a vanilla Q drop: thrown ahead with the player as owner (piglins, allays and advancements read the thrower).
 			if (ItemDropLedger.record(agent, cause, McCompat.drop(agent, removed, true, true)) == null) {
@@ -349,7 +361,13 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 			return dropFailure(agent.getInventory(), slot, before,
 					"ITEM_DROP_FAILED", "Item drop raised an exception: " + safeMessage(exception));
 		}
-		return Result.succeeded("Dropped item stack");
+		return dropReceipt(slot, count, dropped, itemId(before));
+	}
+
+	/** A request above the stack size empties it. This receipt describes the throw, not later pickups. */
+	static Result dropReceipt(int slot, int requested, int dropped, String item) {
+		return Result.succeeded("Dropped " + dropped + "x " + item + " from slot " + slot
+				+ (dropped == requested ? "" : " (requested " + requested + ", emptied the stack)"));
 	}
 
 	private static Result dropFailure(Inventory inventory, int slot, ItemStack before, String reasonCode, String message) {
@@ -432,7 +450,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		public void cleanup() {
 			terminal.cleanupOnce(() -> ServerTransactionAdapter.runBestEffort(
 					this::beforeCleanup,
-					() -> { if (player.isUsingItem()) player.stopUsingItem(); },
+					this::stopUse,
 					this::flushRetainedEscrow,
 					() -> { if (!preserveCursor) returnCarried(player, player.containerMenu); },
 					() -> { if (menuOpened) player.closeContainer(); },
@@ -442,6 +460,10 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		}
 
 		void beforeCleanup() {
+		}
+
+		void stopUse() {
+			if (player.isUsingItem()) player.stopUsingItem();
 		}
 
 		void retainEscrow(ItemStack stack) {
@@ -784,29 +806,114 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 	}
 
 	private final class EquipmentTransaction extends PacedMenuTransaction {
+		private Slot source;
+		private Slot destination;
+		private ItemStack incoming;
+		private ItemStack worn;
+
 		EquipmentTransaction(ServerPlayer player, ServerActionRequest request, JsonObject arguments) {
 			super(player, request, arguments, EQUIPMENT_TIMEOUT_MS);
+			preserveCursor = true;
 		}
 
 		@Override
 		TickResult open() {
+			int sourceIndex = inventoryMenuSlot(integer(arguments, "sourceSlot"));
+			if (sourceIndex < 0) return TickResult.failed("INVALID_SLOT", "Expected a hotbar or main inventory slot");
+			int destinationIndex = switch (text(arguments, "targetSlot")) {
+				case "head" -> 5;
+				case "chest" -> 6;
+				case "legs" -> 7;
+				case "feet" -> 8;
+				case "offhand" -> InventoryMenu.SHIELD_SLOT;
+				default -> throw new AgentDomainException("INVALID_SLOT", "Unsupported equipment slot");
+			};
+			if (!player.containerMenu.getCarried().isEmpty() || !player.inventoryMenu.getCarried().isEmpty()) {
+				return TickResult.failed("TRANSACTION_CONFLICT", "Equipping requires an empty cursor");
+			}
+			source = player.inventoryMenu.getSlot(sourceIndex);
+			destination = player.inventoryMenu.getSlot(destinationIndex);
+			if (destinationIndex != InventoryMenu.SHIELD_SLOT) {
+				if (destination.hasItem() && player.containerMenu != player.inventoryMenu) {
+					return TickResult.failed("MENU_MISMATCH", "Close the other menu before replacing armor");
+				}
+				incoming = source.getItem().copy();
+				worn = destination.getItem().copy();
+			}
 			openInventoryScreen();
 			return null;
 		}
 
 		@Override
 		TickResult act() {
-			int source = inventoryMenuSlot(integer(arguments, "sourceSlot"));
-			int destination = switch (text(arguments, "targetSlot")) {
-				case "head" -> 5;
-				case "chest" -> 6;
-				case "legs" -> 7;
-				case "feet" -> 8;
-				case "offhand" -> 45;
-				default -> throw new AgentDomainException("INVALID_SLOT", "Unsupported equipment slot");
-			};
-			return transfer(this, player, player.inventoryMenu, source, destination,
-					text(arguments, "expectedItemId"), 1, true);
+			String expected = text(arguments, "expectedItemId");
+			if (destination.index != InventoryMenu.SHIELD_SLOT) {
+				requireCurrentSupportedMenu(player, "minecraft:inventory");
+				requireExpectedStack(source.getItem(), expected, 1);
+				if (!matches(incoming, worn, ItemStack.EMPTY)) {
+					return TickResult.failed("TRANSACTION_CONFLICT", "Equipment, source or cursor changed while opening inventory");
+				}
+				if (!worn.isEmpty()) return exchangeArmor();
+			}
+			return transfer(this, player, player.inventoryMenu, source.index, destination.index, expected, 1, true);
+		}
+
+		/** Use the vacated source for the old armor, even when every other slot is full. */
+		private TickResult exchangeArmor() {
+			if (!source.mayPickup(player)) return TickResult.failed("SOURCE_LOCKED", "Vanilla denied taking the source stack");
+			if (!destination.mayPickup(player)) return TickResult.failed("DESTINATION_REJECTED", "Worn armor cannot be removed");
+			if (!player.isCreative() && EnchantmentHelper.has(incoming, EnchantmentEffectComponents.PREVENT_ARMOR_CHANGE)) {
+				return TickResult.failed("DESTINATION_REJECTED", "Replacement armor would lock in place and prevent rollback");
+			}
+			if (incoming.getCount() != 1 || worn.getCount() != 1 || ItemStack.matches(incoming, worn)
+					|| !destination.mayPlace(incoming) || !source.mayPlace(worn)
+					|| destination.getMaxStackSize(incoming) < 1 || source.getMaxStackSize(worn) < 1) {
+				return TickResult.failed("DESTINATION_REJECTED", "Cannot safely exchange these two stacks");
+			}
+			InventoryMenu menu = player.inventoryMenu;
+			var expected = new ArrayList<>(menu.getItems().stream().map(ItemStack::copy).toList());
+			menu.incrementStateId();
+			try {
+				if (pickup(source) && matches(ItemStack.EMPTY, worn, incoming)
+						&& pickup(destination) && matches(ItemStack.EMPTY, incoming, worn)) {
+					pickup(source);
+				}
+				if (matches(worn, incoming, ItemStack.EMPTY)) {
+					java.util.Collections.swap(expected, source.index, destination.index);
+					return ItemStack.listMatches(expected, menu.getItems())
+							? TickResult.succeeded("TRANSACTION_CONFIRMED", "Equipped armor and returned the worn piece to the source slot")
+							: TickResult.failed("MENU_INPUT_PARTIAL", "Armor exchanged but another slot changed, inspect the inventory");
+				}
+				// Undo only known intermediate states. A click can throw after taking effect.
+				if (matches(ItemStack.EMPTY, incoming, worn)) pickup(destination);
+				if (matches(ItemStack.EMPTY, worn, incoming)) pickup(source);
+				return matches(incoming, worn, ItemStack.EMPTY) && ItemStack.listMatches(expected, menu.getItems())
+						? TickResult.failed("DESTINATION_REJECTED", "Armor exchange failed and both original slots were verified")
+						: TickResult.failed("ROLLBACK_FAILED", "Inspect the armor slot, source and cursor before continuing");
+			} finally {
+				menu.broadcastChanges();
+			}
+		}
+
+		private boolean matches(ItemStack atSource, ItemStack equipped, ItemStack carried) {
+			return player.containerMenu == player.inventoryMenu && ItemStack.matches(source.getItem(), atSource)
+					&& ItemStack.matches(destination.getItem(), equipped) && ItemStack.matches(player.inventoryMenu.getCarried(), carried);
+		}
+
+		private boolean pickup(Slot slot) {
+			InventoryMenu menu = player.inventoryMenu;
+			ItemStack held = menu.getCarried();
+			try {
+				menu.clicked(slot.index, 0, ContainerInput.PICKUP, player);
+				return true;
+			} catch (RuntimeException failure) {
+				// Vanilla puts the worn reference on the cursor before calling the equip hook.
+				// If that hook threw before replacing it, recover the actual displaced reference.
+				if (slot == destination && menu.getCarried() == slot.getItem() && !slot.getItem().isEmpty()) {
+					menu.setCarried(held);
+				}
+				return false;
+			}
 		}
 	}
 
@@ -1338,13 +1445,17 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 				fitRemainingFillToDeadline();
 				next = pendingGrid.isEmpty() ? null : pendingGrid.entrySet().iterator().next();
 				if (next == null) return commit();
-				int source = findSource(next.getValue(), pendingNeeds(next.getValue()));
+				List<Integer> needs = pendingNeeds(next.getValue());
+				int source = findSource(next.getValue(), needs);
 				if (source < 0) {
 					return failureAfterPlacement("RECIPE_INPUTS_UNAVAILABLE",
 							"An ingredient left the inventory while crafting", placementGuard, gridSlots);
 				}
-				click(source, 0, ContainerInput.PICKUP);
-				if (!ItemStack.isSameItemSameComponents(menu.getCarried(), next.getValue())) {
+				int available = menu.getSlot(source).getItem().getCount();
+				int lift = craftPickupCount(available, needs.stream().mapToInt(Integer::intValue).sum());
+				click(source, lift == available ? 0 : 1, ContainerInput.PICKUP);
+				if (menu.getCarried().getCount() != lift
+						|| !ItemStack.isSameItemSameComponents(menu.getCarried(), next.getValue())) {
 					return failureAfterPlacement("MENU_INPUT_PARTIAL",
 							"Picking up the ingredient did not carry it", placementGuard, gridSlots);
 				}
@@ -1714,8 +1825,7 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		private final long durationMs;
 		private final ServerTransactionAdapter.ConfirmedUseTimer useTimer =
 				new ServerTransactionAdapter.ConfirmedUseTimer();
-		private InteractionHand hand;
-		private ItemStack shield;
+		private AgentInputRuntime.ShieldHold hold;
 		private UseConfirmation confirmation = UseConfirmation.initial();
 
 		ShieldTransaction(ServerPlayer player, ServerActionRequest request, JsonObject arguments) {
@@ -1727,27 +1837,32 @@ public final class AdvancedInteractionService implements ServerTransactionAdapte
 		TickResult execute(long nowEpochMs) {
 			if (!executed) {
 				executed = true;
-				hand = shieldHand(player);
-				shield = player.getItemInHand(hand);
+				InteractionHand hand = shieldHand(player);
+				ItemStack shield = player.getItemInHand(hand);
 				InteractionResult result = player.gameMode.useItem(player, player.level(), shield, hand);
-				if (!result.consumesAction() || !player.isUsingItem() || player.getUsedItemHand() != hand) {
+				if (!result.consumesAction() || !player.isUsingItem() || player.getUsedItemHand() != hand
+						|| player.getUseItem() != shield || player.getItemInHand(hand) != shield) {
 					return TickResult.failed("SHIELD_USE_NOT_STARTED", "Vanilla shield use did not enter the observed using state");
 				}
+				hold = AgentInputRuntime.holdShield(player, hand, shield);
 				confirmation = confirmation.observeUsing(true);
 				useTimer.observeStarted(true, nowEpochMs);
 			}
-			if (!useTimer.durationElapsed(nowEpochMs, durationMs)) {
-				if (!player.isUsingItem() || player.getUsedItemHand() != hand) {
-					return TickResult.failed("SHIELD_USE_INTERRUPTED", "Shield use ended before the requested duration");
-				}
-				return TickResult.running();
+			if (!hold.active(player)) {
+				return TickResult.failed("SHIELD_USE_INTERRUPTED", "Shield use ended before the requested duration");
 			}
-			player.stopUsingItem();
+			if (!useTimer.durationElapsed(nowEpochMs, durationMs)) return TickResult.running();
+			stopUse();
 			confirmation = confirmation.observeUsing(player.isUsingItem());
 			if (!confirmation.confirmed()) {
 				return TickResult.failed("SHIELD_RELEASE_NOT_OBSERVED", "Shield release was not observed after use started");
 			}
 			return TickResult.succeeded("SHIELD_INPUT_CONFIRMED", "Shield use and release observed; damage protection unverified");
+		}
+
+		@Override
+		void stopUse() {
+			if (hold != null) hold.release(player);
 		}
 	}
 

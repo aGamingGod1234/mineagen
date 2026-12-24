@@ -1,3 +1,6 @@
+import { constrainGoalBoundNavigation, constrainNavigationAction } from './goal-bound-navigation.mjs';
+export { constrainGoalBoundNavigation };
+import { offWay, stepTargetText } from './ore-lead-geometry.mjs';
 import { forgetResourceResult, knownResources, newResourceMemory, rememberKnownBlocks, rememberResources } from './seen-resources.mjs';
 /** How often the dig-seen ore rows are merged from the observed-memory store, per agent. */
 const KNOWN_ORE_MS = 5_000;
@@ -17,13 +20,16 @@ import { classifyBodyFailure, composeTwoCallView } from './two-call-llm-wrap.mjs
 import { DugStairs, PlacedWorkstations } from './resource-facts.mjs';
 import { howto, howtoHoldings } from './howto.mjs';
 import { manualTableDrop, recoveredBreak, recoverTable } from './table-recovery.mjs';
+import { ConcurrentPlans, mineTarget } from './concurrent-plan.mjs';
 import { getSwitch } from './switches.mjs';
 import { firstStepWake, noteTold, takesOver } from './newer-order.mjs';
 import { Habits } from './system1/habits.mjs';
+import { matchesAction, serverTimingTraceFields, modelActionObservation, terminalReceipt } from './action-feedback.mjs';
+import { continuationStop } from './travel-continuation.mjs';
 import { OrderLedger } from './order-ledger.mjs';
 import { minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent, UNSEARCHABLE_BLOCKS } from './native-minecraft-tools.mjs';
 import { lootLedger, rememberStructures, runObtain } from './obtain-runner.mjs';
-import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget } from './gather-targets.mjs';
+import { gatherBodyAt, gatherInReach, gatherStand, gatherStepTimeout, gatherTarget, gatherSide, refusedGatherFloor } from './gather-targets.mjs';
 import { SkillJobs, mobSteer } from './skill-jobs.mjs';
 export { gatherStepTimeout } from './gather-targets.mjs';
 // Slots per menu page obtain's loot step asks for: one chest row.
@@ -31,10 +37,12 @@ const MENU_PAGE = 9;
 import { resolveObtainItem } from './obtain-plan.mjs';
 import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, netherKitEnabled, tripOverruleEnabled } from './kit-habit.mjs';
 import { runInventoryRepair } from './inventory-repair.mjs';
-import { PORTAL_ENTRY_NEXT, portalEntryPrep } from './skill-fits.mjs';
+import { portalNextStage } from './skill-fits.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
-import { ReflexBook } from './reflexes.mjs';
-import { searchFor } from './find-search.mjs';
+import { ReflexBook, STANCE_SETTINGS } from './reflexes.mjs';
+import { hostileIsDanger, searchFor } from './find-search.mjs';
+import { groundOfView, mergeSurveys, sweepKey, sweepSightings, sweepView, wrapDegrees } from './camera-sweep.mjs';
+export { groundOfView, mergeSurveys } from './camera-sweep.mjs';
 import { ORE_LEAD_STEPS, ORE_LEAD_STOP_CODE, STEP_ACTIONS, oreLeadRows, sameVein, stepOreLead } from './wake-filter.mjs';
 import { MINE_REACH, harvestable, oreNeeded } from './need-sources.mjs';
 import { keepOre, withOreSeen } from './order-stops.mjs';
@@ -45,6 +53,8 @@ import { WALL_CLOCK, completeClock } from './game-clock.mjs';
 
 const FORGET_REASONS = /agent_removed|server_replaced|coordinator_stopped/;
 const TERMINAL_ACTION_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
+// The server publishes the new body and the action receipt separately. Bound the wait in wall time even if play pauses.
+const RESPAWN_RECEIPT_GRACE_MS = 1_500;
 /** Heartbeat retries for one failure whose steers the provider keeps rejecting, before it waits for the next turn. */
 const MAX_FAILURE_STEER_ATTEMPTS = 3;
 // Standalone calls whose next decision depends on the changed inventory or body get one fresh terminal sample.
@@ -56,6 +66,11 @@ const DRINKS = new Set(['minecraft:potion', 'minecraft:honey_bottle', 'minecraft
 const TRAVEL_ACTIONS = new Set(['navigate_to', 'move_to', 'travel_to']);
 // Survey's clear-air sight range, stated once in the survey tool description.
 const SURVEY_FULL_RANGE = 256;
+// One heading's compact sightings, each identified by what and where it is so a later heading can supersede it.
+// The same coordinates in another dimension are another place, so the dimension is part of the identity.
+const SWEEP_REUSE_MS = 60_000, SWEEP_REUSE_BLOCKS = 8;
+// Missed places kept per agent: enough for a game's worth of searches, oldest dropped first.
+const MISSED_PLACES = 64;
 // The server publishes its post-result observation in the same tick as the result. Live, with eight agents on a
 // loaded machine, the first one arrived a median 13 ms and p95 34 ms after the result; 40 ms (under one tick)
 // held the miss rate at 0.2% of results, and 75 ms did no better. Past it the explicit request takes over, so a
@@ -78,8 +93,12 @@ const BODY_SEEN_VERBS = new Set(['travel_to', 'dig_to']);
 const STEP_RUNNING_NOTE = 'End your turn: the step runs on its own and you are woken when it ends or the body stops it, or for danger your reflexes did not handle, chat or death.';
 // keepGoing: at most this many legs in one chain, so a model that never replies still gets a completion wake.
 export const MAX_KEEP_GOING_LEGS = 8;
-// A leg that moved the body less than this is no progress (blocked heading), so the chain stops and hands back.
-const KEEP_GOING_MIN_PROGRESS_BLOCKS = 1;
+// The body publishes a position in the tick that ends a walk. A lost push
+// must hand control back to the model even on a paused game clock.
+const LEASE_RENEW_MS = 5_000;
+const LEG_PUBLICATION_MS = 1_500;
+// A newly mined item needs ten game ticks before the player can collect it.
+const DIG_PICKUP_TICKS = 11;
 const RUNNING_ACTION_STATES = new Set(['RUNNING', 'PREPARING', 'CANCELLING', 'CANCELLATION_UNCONFIRMED']);
 // Body calls that may carry reflex rules to install before they act.
 const REFLEX_CARRIER_KINDS = new Set(['action', 'sequence', 'gather', 'find', 'obtain']);
@@ -87,27 +106,6 @@ const REFLEX_CARRIER_KINDS = new Set(['action', 'sequence', 'gather', 'find', 'o
 const HANDLE_CONTRACT_CODES = new Set(['STALE_ACTION', 'NATIVE_ACTION_IN_PROGRESS', 'CANCELLATION_IN_PROGRESS']);
 // Waiting only stops repeating the finished work; new operator requests stay the model's to act on.
 export const AWAITING_CONFIRMATION_MESSAGE = 'The remaining condition requires operator confirmation. Report completion once, then end this turn when safe. Do not repeat the finished work or finish checks while waiting. You still own your body: defend, flee, escape hazards, breathe, eat or equip as needed without operator permission; confirmation stays pending. Only operator:true direct/voice requests may change work; other messages supply facts or invite replies. After handling a new operator request, call finish again.';
-
-
-/** A running travel_to or dig_to's own target arguments as compact text ({x:120,y:64,z:-30}), or null. */
-function stepTargetText(args) {
-	if (args === null || typeof args !== 'object') return null;
-	// timeoutMs and stopWhenSeen are set by do_step itself, not part of the target the model gave.
-	const parts = Object.entries(args).filter(([key]) => key !== 'timeoutMs' && key !== 'stopWhenSeen').filter(([, value]) => Number.isFinite(value) || typeof value === 'string' && value.length <= 24)
-		.map(([key, value]) => `${key}:${typeof value === 'string' ? JSON.stringify(value) : value}`);
-	return parts.length === 0 ? null : `{${parts.slice(0, 8).join(',')}}`;
-}
-
-/**
- * How far a vein lies off the walk, in blocks across the ground: from the straight line between the body and the walk's
- * x,z target, or null without one (a dig_to by depth). The ore lead's detour is this, not the distance from the body.
- */
-function offWay(row, player, args) {
-	if (![player?.x, player?.z, args?.x, args?.z].every(Number.isFinite)) return null;
-	const dx = args.x - player.x, dz = args.z - player.z, length = dx * dx + dz * dz;
-	const along = length === 0 ? 0 : Math.min(1, Math.max(0, ((row.x + 0.5 - player.x) * dx + (row.z + 0.5 - player.z) * dz) / length));
-	return Math.hypot(row.x + 0.5 - (player.x + along * dx), row.z + 0.5 - (player.z + along * dz));
-}
 
 // The model's tool behind a blocking walk's action, for the ore lead's resume line.
 const BLOCKING_WALK_TOOLS = Object.freeze({ navigate_to: 'moveTo', travel_to: 'travelTo' });
@@ -129,6 +127,9 @@ export class NativeToolRuntime {
 	#lastLive = new Map();
 	#holdCancelRefusals = new Map();
 	#actions = new Map();
+	#pendingRespawns = new Map();
+	#plans = new ConcurrentPlans();
+	#environment;
 	#completions = new Map();
 	#staleActions = new Map();
 	#occupancy;
@@ -240,6 +241,7 @@ export class NativeToolRuntime {
 	constructor({
 		// { now(), sleep(ms), setTimeout?, clearTimeout?, observe? } (game-clock.mjs); it is fed every stored sample.
 		clock = WALL_CLOCK,
+		environment = process.env,
 		bridge,
 		registry = null,
 		onFinish = async () => ({ state: 'FINISH_REQUESTED' }),
@@ -306,6 +308,7 @@ export class NativeToolRuntime {
 				if (completion !== undefined) Promise.resolve(completion).catch(() => {});
 			} catch { /* diagnostics cannot interrupt gameplay */ }
 		};
+		this.#environment = environment;
 		this.#decorateObservation = decorateObservation;
 		this.#requestObservation = requestObservation;
 		this.#inspectObservation = inspectObservation;
@@ -319,11 +322,13 @@ export class NativeToolRuntime {
 		this.#knownStations = knownStations;
 		if (planNeeds !== null && typeof planNeeds !== 'function') throw new TypeError('planNeeds must be a function');
 		this.#planNeeds = planNeeds;
-		this.#habits = new Habits({ portalStock, descentStock, body: {
+		this.#habits = new Habits({ environment, portalStock, descentStock, body: {
 			latest: (agentId) => this.#observations.get(agentId),
 			acting: (agentId) => this.#actions.has(agentId),
 			blocking: (agentId) => this.#blockingToolRuns.has(agentId),
 			reflexFiring: (agentId) => this.#reflexes.firing(agentId),
+			now: () => this.#clock.now(),
+			instincts: id => this.#reflexes.stance(id) != null && this.#reflexes.isDefault(id, 'default-retreat'),
 			epoch: (agentId) => this.#executionEpoch(agentId),
 			observe: (record, options) => this.#observe(record, options),
 			inspect: (tool, record, options) => this.#inspect(tool, record, options),
@@ -433,12 +438,17 @@ export class NativeToolRuntime {
 	 */
 	#notePublishedSample(record) {
 		const pending = this.#postResultSamples.get(record.agentId);
-		if (pending === undefined || pending.goalRevision !== record.goalRevision || pending.published) return;
+		if (pending === undefined || pending.goalRevision !== record.goalRevision) return;
 		// A forced local update (a synthetic death notice) is stored at the last live sequence, which is no newer
 		// than the result: it must neither satisfy the barrier nor count as proof that the server published.
 		const stored = this.#observations.get(record.agentId);
 		if (stored?.goalRevision !== record.goalRevision || stored.eventSequence <= pending.eventSequence) return;
+		if (pending.published) {
+			this.#legChains.get(record.agentId)?.pickup?.();
+			return;
+		}
 		pending.published = true;
+		pending.publishedTick = stored.observation.world?.gameTime;
 		this.#publicationStreaks.set(record.agentId, (this.#publicationStreaks.get(record.agentId) ?? 0) + 1);
 		pending.wake?.();
 	}
@@ -461,7 +471,6 @@ export class NativeToolRuntime {
 		// mutable coordinator state while avoiding a duplicate deep copy per update.
 		const storedObservation = structuredClone(raw);
 		const dead = storedObservation.death != null || storedObservation.status === 'PLAYER_DEAD' || storedObservation.player?.dead === true;
-		this.#habits.onSample(record.agentId, { dead, nether: storedObservation.world?.dimension === 'minecraft:the_nether' });
 		if (dead && netherKitEnabled()) this.#ironTopUps.delete(record.agentId);
 		if (hasDurableObservationFacts(raw) && raw.ready !== false && raw.death == null && raw.status !== 'PLAYER_DEAD' && raw.player?.dead !== true) {
 			this.#lastLive.set(record.agentId, {
@@ -495,7 +504,11 @@ export class NativeToolRuntime {
 			observation: storedObservation,
 			...(conversation === undefined ? {} : { conversation: structuredClone(conversation) }),
 		});
+		this.#plans.observe(record.agentId, this.#observations.get(record.agentId), force);
 		this.#considerReflexes(record, storedObservation);
+		this.#habits.onSample(record.agentId, { dead, observation: storedObservation, goalRevision: record.goalRevision,
+			nether: storedObservation.world?.dimension === 'minecraft:the_nether',
+			retreatHealth: STANCE_SETTINGS['default-retreat'][this.#reflexes.stance(record.agentId)] });
 		this.#clock.observe?.(storedObservation);
 		return true;
 	}
@@ -667,6 +680,7 @@ export class NativeToolRuntime {
 	 * interruptedBy 'fork' and obtain ends with the stop's own code and line instead of DANGER.
 	 */
 	interruptBlockingTool(agentId, { armNext = false, forkStop = null, steer } = {}) {
+		this.#plans.interrupted(agentId, forkStop === null);
 		if (forkStop === null) {
 			// Advice must yield to danger before the asynchronous action interruption marker catches up.
 			const action = this.#actions.get(agentId);
@@ -864,6 +878,18 @@ export class NativeToolRuntime {
 		validateRecord(record);
 		validateRequest(request, record);
 		if (lifecycleGeneration !== null && (!Number.isSafeInteger(lifecycleGeneration) || lifecycleGeneration < 0)) throw new TypeError('lifecycleGeneration must be a nonnegative safe integer or null');
+		// Reserve before any asynchronous gate, habit, intent or order can affect the body.
+		// A reply between a leg's receipt and its following push owns the next move.
+		const chain = this.#legChains.get(record.agentId);
+		if (chain?.goalRevision === record.goalRevision && chain.currentId && !this.#actions.has(record.agentId)
+			&& (STOOD_STILL_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat'
+				|| ['cancel_action', 'replace_action'].includes(request.tool.kind) && request.tool.goalRevision === chain.goalRevision && chain.ids.has(request.tool.actionId))) {
+			chain.replied = true;
+			chain.release?.();
+		}
+		const plan = this.#plans.claim(request.tool.after === undefined ? request : this.#withLegChainHandle(record, request), this.#actions.get(record.agentId)?.actionId);
+		if (plan?.refused) return { state: 'NOT_STARTED', reasonCode: 'PLAN_SLOT_CLOSED', message: plan.refused };
+		if (plan) return this.#executePlanned(plan, request, request.tool, record, lifecycleGeneration);
 		const idleSince = STOOD_STILL_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat'
 			&& !this.#actions.has(record.agentId) ? this.#bodyIdleSince.get(record.agentId) : undefined;
 		const arrivedAt = Date.now();
@@ -948,8 +974,12 @@ export class NativeToolRuntime {
 			// The model's follow-up read, taken once the body work has ended. A call still running (interrupted by
 			// danger) returns without it: the model decides about the body first.
 			const { inspectAfter, ...tool } = request.tool;
+			const epoch = this.#executionEpoch(record.agentId);
 			const result = await this.#executeTool({ ...request, tool }, record, lifecycleGeneration);
 			if (result === null || typeof result !== 'object' || result.state === 'RUNNING' || result.state === 'PREPARING') return result;
+			if (record.state === 'DEAD' && this.#executionEpoch(record.agentId) !== epoch) {
+				return { ...result, inspected: { state: 'FAILED', reasonCode: 'STALE_NATIVE_TOOL', message: 'The death turn ended before inspection.' } };
+			}
 			let inspected;
 			try { inspected = { state: 'SUCCEEDED', reasonCode: 'INSPECTED', ...await this.#inspect(inspectAfter, record) }; }
 			catch (error) { inspected = { state: 'FAILED', reasonCode: error?.code ?? 'INSPECTION_FAILED', message: String(error?.message ?? error).slice(0, 512) }; }
@@ -966,6 +996,10 @@ export class NativeToolRuntime {
 		}
 		// Every leg's handle names its keepGoing chain, so status, cancel, replace and after reach the leg running now.
 		request = this.#withLegChainHandle(record, request);
+		// One shot can become a long count fight. Check that effective order before
+		// yielding and keep the original tool so single:true survives to dispatch.
+		const recovery = this.#habits.protectRetreat({ tool: this.effectiveTool(request.tool, record) }, record);
+		if (recovery !== null) return recovery;
 		if (REFLEX_YIELD_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat' && this.#reflexes.firing(record.agentId)) {
 			const epoch = this.#executionEpoch(record.agentId);
 			await this.#sendReflexes(record, { yieldFiring: true });
@@ -1033,7 +1067,7 @@ export class NativeToolRuntime {
 			const result = await this.#executeTool(request, record, lifecycleGeneration);
 			return result !== null && typeof result === 'object' ? { ...result, replacedAction: endedLeg } : result;
 		}
-		const older = this.#olderOrder(record, request);
+		const older = request.plan ? null : this.#olderOrder(record, request);
 		if (older !== null) {
 			this.#holdCancelGate(record, { ...request.tool, kind: 'replace_action', actionId: older.actionId });
 			const expectedEpoch = this.#executionEpoch(record.agentId) + 1;
@@ -1126,6 +1160,7 @@ export class NativeToolRuntime {
 	 */
 	async #executeStep(request, record, lifecycleGeneration) {
 		const { step, reflexes: entries, ...tool } = request.tool;
+		const originalMine = step.mineOnArrival ? mineTarget(tool.arguments, this.#observations.get(record.agentId)?.observation ?? {}) : undefined;
 		const reflexes = entries === undefined ? null : await this.#setReflexes(record, entries);
 		const background = tool.kind === 'start_action';
 		const entry = { goalRevision: record.goalRevision, verb: step.verb, ...(step.seen === undefined ? {} : { seen: step.seen }), intentId: null, actionId: null, seenWoken: false, orderId: null };
@@ -1145,7 +1180,7 @@ export class NativeToolRuntime {
 		}
 		entry.orderId = this.#orders.beginStep(record.agentId, { goalRevision: record.goalRevision, verb: step.verb, target: tool.arguments ?? null, why: step.why });
 		let result;
-		try { result = await this.#executeTool({ ...request, tool }, record, lifecycleGeneration); }
+		try { result = await this.#executeTool({ ...request, tool, planStep: step, originalMine }, record, lifecycleGeneration); }
 		catch (error) { this.#orders.end(record.agentId, entry.orderId, { error }); throw reflexes === null ? error : Object.assign(error, { reflexes }); }
 		finally { if (this.#steps.get(record.agentId) === entry && !this.#jobs.holds(entry)) this.#steps.delete(record.agentId); }
 		// A background job keeps this entry and ends its order itself (skill-jobs.mjs).
@@ -1154,7 +1189,15 @@ export class NativeToolRuntime {
 		if (result === null || typeof result !== 'object') return result;
 		if (admitted && !job) await this.#beginStep(record, entry, result.actionId, step);
 		const { seen: _seen, ...shown } = step;
-		return { ...result, step: { ...shown, ...(admitted ? { started: true, next: STEP_RUNNING_NOTE } : {}) }, ...(reflexes === null ? {} : { reflexes }), ...(replaced === null ? {} : { replacedAction: replaced }) };
+		const active = this.#actions.get(record.agentId);
+		const invitation = admitted && !job && active?.actionId === result.actionId ? this.#plans.invitation(record.agentId, result.actionId) : null;
+		const suggestedStep = invitation && this.#plans.suggestedStep(record.agentId, result.actionId);
+		if (step.mineOnArrival && suggestedStep) {
+			const mine = normalizeMinecraftToolCall('do_step', suggestedStep);
+			const plan = this.#plans.claim({ ...request, tool: mine }, result.actionId);
+			if (plan && !plan.refused) return this.#executePlanned(plan, request, mine, record, lifecycleGeneration);
+		}
+		return { ...result, step: { ...shown, ...(suggestedStep ? { suggestedStep } : {}), ...(step.mineOnArrival ? { mineQueued: false } : {}), ...(admitted ? { started: true, next: invitation ?? STEP_RUNNING_NOTE } : {}) }, ...(reflexes === null ? {} : { reflexes }), ...(replaced === null ? {} : { replacedAction: replaced }) };
 	}
 
 	async #beginStep(record, entry, actionId, step) {
@@ -1338,10 +1381,16 @@ export class NativeToolRuntime {
 		let resolved = null;
 		if (active?.actionId === after && active.goalRevision === record.goalRevision) {
 			this.#answerLegChain(record, after);
-			const settled = await this.#awaitPredecessor(record, active);
+			// This call waits for a step with its own time limit: its own time starts once that one has ended.
+			const renew = () => { try { request.renewLease?.(); } catch { /* the lease is the planner's */ } };
+			const renewing = setInterval(renew, LEASE_RENEW_MS);
+			const settled = await this.#awaitPredecessor(record, active).finally(() => { clearInterval(renewing); renew(); });
 			if (settled.type === 'error') throw settled.error;
 			if (settled.type === 'interruption') {
 				const status = this.#actionStatus(record, after);
+				if (request.plan && RUNNING_ACTION_STATES.has(status.state)) this.#plans.release(request.plan);
+				if (settled.forkStop) return { state: 'NOT_STARTED', ...settled.forkStop, interruptedBy: 'fork', predecessor: status,
+					recoveryHint: 'The planned action did not start. Check the predecessor and stop or replace it before changing course.' };
 				if (RUNNING_ACTION_STATES.has(status.state)) {
 					return { state: 'NOT_STARTED', reasonCode: 'AFTER_INTERRUPTED', interruptedBy: 'danger', predecessor: status,
 						recoveryHint: `${tool.actionType} did not start. replaceAction with actionId ${after} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.` };
@@ -1370,9 +1419,28 @@ export class NativeToolRuntime {
 		this.#executionEpoch(record.agentId), resolved);
 	}
 
+	async #executePlanned(plan, request, tool, record, lifecycleGeneration) {
+		try { return await this.#executeAfter({ ...request, plan, tool: { ...tool, after: plan.after } }, record, lifecycleGeneration); }
+		finally { this.#plans.settle(plan); }
+	}
+
+	#planReady(plan, record, reserved = undefined) {
+		if (plan.sent) return true;
+		// A queued chat reserves the communications channel, leaving the body free.
+		const body = reserved?.actionType === 'chat' ? undefined : reserved;
+		return this.#actions.get(record.agentId) === body && (plan.urgent || !this.#reflexes.firing(record.agentId) && !this.#armedDangerInterrupts.has(record.agentId))
+			&& this.#plans.valid(plan, record, this.#executionEpoch(record.agentId), this.#terminalActionReceipt(record, plan.after, plan.goalRevision));
+	}
+
 	async #executeAfterSuccess(request, record, lifecycleGeneration, predecessor) {
+		if (request.plan) await this.#plans.wait(request.plan);
+		const followUpReady = request.plan ? this.#planReady(request.plan, record)
+			: !getSwitch('orders.concurrentPlan', this.#environment).value || this.#plans.allowsUnclaimed(record.agentId, predecessor, request.tool);
+		if (!followUpReady) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor,
+			message: `${request.tool.actionType} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
+		if (turned !== null && request.plan) this.#plans.sent(request.plan);
 		const result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration);
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
@@ -1385,19 +1453,28 @@ export class NativeToolRuntime {
 		return reply;
 	}
 
-	/** The predecessor's terminal result, or a danger interruption of this wait (as a blocking body tool sees one). */
+	/** An open turn waiting for this specific body action can receive a stall through the same call. */
+	waitingForStep(record) {
+		const active = this.#actions.get(record.agentId);
+		return active?.goalRevision === record.goalRevision && this.#blockingToolRuns.get(record.agentId)?.waitingFor === active.actionId;
+	}
+
 	#awaitPredecessor(record, active) {
-		const settle = (interruption) => Promise.race([
-			active.result.then((value) => ({ type: 'result', value }), (error) => ({ type: 'error', error })),
-			interruption.then(() => ({ type: 'interruption' })),
+		const settle = run => Promise.race([
+			active.result.then(value => ({ type: 'result', value }), error => ({ type: 'error', error })),
+			run.interruption.then(() => ({ type: 'interruption', forkStop: run.forkStop })),
 		]);
 		const existing = this.#blockingToolRuns.get(record.agentId);
-		return existing === undefined ? this.#withBlockingToolRun(record, (run) => settle(run.interruption)) : settle(existing.interruption);
+		if (existing) return settle(existing);
+		return this.#withBlockingToolRun(record, run => {
+			run.waitingFor = active.actionId;
+			return settle(run);
+		});
 	}
 
 	/**
-	 * keepGoing: run the leg as asked; each time a leg succeeds with progress, the same leg starts again at once, so the
-	 * body keeps going while the model reads the result. The chain ends at the model's next body call, cancelAction,
+	 * keepGoing: after progress, repeat the leg while the model reads the result. A counted dig waits for its drops.
+	 * The chain ends at the model's next body call, cancelAction,
 	 * replaceAction or after; at a leg that sees its requested target, fails, is interrupted or makes no progress;
 	 * or after MAX_KEEP_GOING_LEGS.
 	 */
@@ -1442,19 +1519,68 @@ export class NativeToolRuntime {
 		};
 		if (outcome?.state !== 'SUCCEEDED') return stop(outcome?.state ?? 'UNKNOWN');
 		// Seeing the requested landmark completes the whole trip, even when this leg made progress.
-		if (outcome.reasonCode === 'TARGET_SEEN') return stop(outcome.reasonCode);
+		if (['TARGET_SEEN', 'DIMENSION_TRANSITION'].includes(outcome.reasonCode)) return stop(outcome.reasonCode);
 		if (previous.interruptedBy !== undefined) return stop('INTERRUPTED');
 		if (chain.legs >= MAX_KEEP_GOING_LEGS) return stop('LEG_LIMIT');
-		const from = previous.startPosition?.position;
-		const ended = this.#bodyEnds.get(agentId);
-		const to = ended?.goalRevision === chain.goalRevision ? ended.position : null;
-		if (from == null || to == null || Math.hypot(to.x - from.x, to.y - from.y, to.z - from.z) < KEEP_GOING_MIN_PROGRESS_BLOCKS) return stop('NO_PROGRESS');
+		// Real walk and tunnel receipts usually lack position. Never substitute an
+		// earlier action's endpoint or an in-flight observation for this leg's end.
+		const pending = this.#postResultSamples.get(agentId);
+		if (pending?.result !== outcome) return stop('STALE_PLAN');
+		const until = chain.request.planStep?.until;
+		if (!pending.published && (!observationPosition(outcome.actionObservation) || until?.startsWith('has:'))) {
+			pending.publication ??= new Promise(resolve => { pending.wake = resolve; });
+			let timer;
+			const released = new Promise(resolve => { chain.release = resolve; timer = setTimeout(resolve, LEG_PUBLICATION_MS); });
+			try { await Promise.race([pending.publication, released]); }
+			finally { clearTimeout(timer); chain.release = null; }
+			if (chain.replied || this.#legChains.get(agentId) !== chain) return;
+			if (!pending.published) return stop('NO_FRESH_POSITION');
+		}
+		const checkLeg = () => {
+			const latest = this.#observations.get(agentId);
+			if (chain.replied || this.#legChains.get(agentId) !== chain || this.#postResultSamples.get(agentId) !== pending
+				|| latest?.goalRevision !== chain.goalRevision || record.goalRevision !== chain.goalRevision
+				|| pending.published && Number.isFinite(pending.endedAt) && !(latest.observation.observedAtEpochMs >= pending.endedAt))
+				return 'STALE_PLAN';
+			if (this.#armedDangerInterrupts.has(agentId)) return 'DANGER';
+			return continuationStop(previous, outcome, latest.observation, pending.published, until);
+		};
+		const reason = checkLeg();
+		if (reason) return stop(reason);
+		// The first post-physics sample can still show a short inventory while
+		// the last block's drop is on the ground. Wait in game ticks, never
+		// assuming that a wall-clock delay means the game has advanced.
+		if (previous.actionType === 'dig_to' && outcome.reasonCode === 'DIG_LIMIT_REACHED' && until?.startsWith('has:')) {
+			const start = pending.publishedTick;
+			if (!Number.isSafeInteger(start) || start < 0) return stop('COUNT_UNKNOWN');
+			const stopped = await new Promise(resolve => {
+				const finish = result => {
+					clearTimeout(timer);
+					chain.release = chain.pickup = null;
+					resolve(result);
+				};
+				const timer = setTimeout(() => finish('COUNT_UNKNOWN'), LEG_PUBLICATION_MS);
+				chain.release = () => finish('STALE_PLAN');
+				chain.pickup = () => {
+					const issue = checkLeg();
+					if (issue) return finish(issue);
+					const now = this.#observations.get(agentId).observation.world.gameTime;
+					if (!Number.isSafeInteger(now) || now < start) return finish('STALE_PLAN');
+					if (now - start >= DIG_PICKUP_TICKS) finish(null);
+				};
+				chain.pickup();
+			});
+			if (chain.replied || this.#legChains.get(agentId) !== chain) return;
+			const issue = stopped ?? checkLeg();
+			if (issue) return stop(issue);
+		}
 		if (this.#actions.has(agentId) || this.#completions.has(agentId) || this.#sequenceFinishReservations.has(agentId) || this.#sweeps.has(agentId)) return stop('BODY_BUSY');
 		const current = this.#registry?.get(agentId);
 		if (this.#registry !== null && current?.goalRevision !== chain.goalRevision) return stop('STALE_PLAN');
 		this.#pendingLegChains.set(agentId, chain);
 		try {
-			await this.#executeAction({ ...chain.request, callId: `${chain.request.callId ?? 'keep-going'}-leg${chain.legs + 1}` }, chain.record, chain.request.tool, null, false, null, { issuer: 'skill_leg' });
+			const next = await this.#executeAction({ ...chain.request, callId: `${chain.request.callId ?? 'keep-going'}-leg${chain.legs + 1}` }, chain.record, chain.request.tool, null, false, null, { issuer: 'skill_leg', checkLeg });
+			if (chain.currentId === previous.actionId) return stop(next?.reasonCode ?? 'LEG_NOT_STARTED');
 			this.#trace('native_keep_going_leg_started', { agentId, goalRevision: chain.goalRevision, actionId: chain.currentId, leg: chain.legs });
 		} catch (error) { stop(error?.code ?? 'LEG_NOT_STARTED'); }
 		finally { if (this.#pendingLegChains.get(agentId) === chain) this.#pendingLegChains.delete(agentId); }
@@ -1751,15 +1877,19 @@ export class NativeToolRuntime {
 	}
 
 	#retainReceipt(record, active, result) {
-		const existing = this.#receipts.get(record.agentId)?.findLast((entry) => entry.actionId === active.actionId);
+		const receipts = this.#receipts.get(record.agentId) ?? [];
+		const index = receipts.findLastIndex(entry => entry.actionId === active.actionId);
+		const existing = receipts[index];
 		if (existing?.source === 'server_action_result' && result.source !== 'server_action_result') return existing;
 		const receipt = { actionId: active.actionId, goalRevision: active.goalRevision, actionType: active.actionType, ...result };
 		if (result.state === 'UNKNOWN') this.#receiptRequests.set(receipt, {
 			arguments: structuredClone(active.arguments), startPosition: structuredClone(active.startPosition),
 			inSequence: active.inSequence,
 		});
-		const receipts = (this.#receipts.get(record.agentId) ?? []).filter((entry) => entry.actionId !== active.actionId);
-		receipts.push(receipt);
+		// Correct history in place. A delayed result must never become the
+		// latest body action or authorize a follow-up to a superseded trip.
+		if (index < 0) receipts.push(receipt);
+		else receipts[index] = receipt;
 		this.#receipts.set(record.agentId, receipts.slice(-64));
 		return receipt;
 	}
@@ -1926,7 +2056,7 @@ export class NativeToolRuntime {
 		return result;
 	}
 
-	async #executeLookAround(request, record, tool, executionEpoch, blockingRun, { ground = false } = {}) {
+	async #executeLookAround(request, record, tool, executionEpoch, blockingRun, { ground = false, untilSeen = null } = {}) {
 		const source = this.#observations.get(record.agentId)?.observation ?? {};
 		const input = source.interaction?.input ?? {};
 		const selectedSlot = Number.isSafeInteger(input.selectedSlot) && input.selectedSlot >= 0 && input.selectedSlot <= 8
@@ -1954,6 +2084,15 @@ export class NativeToolRuntime {
 			if (result.state !== 'SUCCEEDED') return { state: result.state, completed: results.length, failedAt: index, results, ...sweepSightings(views) };
 			const facts = await this.#observe(record, { includeMetadata: false, afterResult: result, deliver: false });
 			if (facts.freshness.fresh !== true) throw codedError('FRESH_OBSERVATION_REQUIRED', 'Camera sweep needs a fresh observation at each heading');
+			// A search may stop turning at a target. Confirm it in a new sample before
+			// giving up the remaining headings; a vanished target costs no extra turn.
+			if (index + 1 < tool.steps && untilSeen?.(facts.observation)) {
+				const next = await this.#observe(record, { includeMetadata: false, deliver: false });
+				if (blockingRun.interruptedBy !== null) return { state: 'INTERRUPTED', completed: results.length };
+				const seen = next.freshness.fresh && next.observation.observedAtEpochMs > facts.observation.observedAtEpochMs
+					&& untilSeen(next.observation);
+				if (seen) return { state: 'SUCCEEDED', completed: results.length, seen };
+			}
 			views.push(sweepView(facts, action.arguments));
 			// Each heading is surveyed only once the body faces it: no free 360.
 			if (tool.survey !== undefined) surveys.push({ yaw: action.arguments.yaw, result: await this.#inspect({ kind: 'inspect', ...tool.survey }, record, { withSearch: false }) });
@@ -2144,7 +2283,7 @@ export class NativeToolRuntime {
 				try { request.extendLease?.((tool.arguments?.timeoutMs ?? 0) + FULL_IRON_TRIP_MS); } catch { /* the lease is the planner's */ }
 			}
 			kit = await keepKit(body, (item, count = 1, timeoutMs = KIT_CRAFT_TIMEOUT_MS) => runObtain({ item, count, timeoutMs }, body, { ...stations, loads: kitLoads }),
-				{ stopped: () => interrupted() || !current(), reserved, stop, topUp, onTopUp: () => {
+				{ stopped: () => interrupted() || !current(), reserved, stop, pendingStations: stations.placed, topUp, onTopUp: () => {
 					this.#ironTopUps.set(record.agentId, this.#stepNow());
 					this.#trace('native_iron_topup', { agentId: record.agentId, goalRevision: record.goalRevision, after: String(tool.arguments?.item ?? '') });
 				} });
@@ -2192,6 +2331,7 @@ export class NativeToolRuntime {
 		const wanted = new Set(blockIds);
 		const now = this.#stepNow, startedAt = now();
 		const failed = new Set(), triedItems = new Set(), reasons = [];
+		let floor = null, steppedAside = false;
 		let last = null, broken = 0, picked = 0, misses = 0, steps = 0, held = 0, startHeld = null, lookedUp = null, sweeps = 0, farWalks = 0;
 		const step = async (call, label) => {
 			if (this.#executionEpoch(record.agentId) !== executionEpoch) throw codedError('NATIVE_ACTION_CANCELLED', 'gather cancelled before its next step');
@@ -2230,8 +2370,50 @@ export class NativeToolRuntime {
 			if (misses >= 3) return end('FAILED', 'GATHER_STUCK', `3 targets in a row out of reach (${reasons.slice(-3).join('; ')})`);
 			const body = gatherBodyAt(o);
 			if (body === null) throw codedError('FRESH_OBSERVATION_REQUIRED', 'gather needs the body position');
+			// A refused floor block gets at most one ordinary walk per gather. Each action comes back through
+			// the fresh sample, inventory and time checks above. Turn back before checking both cells again.
+			let retry = null;
+			if (floor) {
+				const { target, stand } = floor, p = o.player;
+				if (blockingRun.interruptedBy) return end('INTERRUPTED', blockingRun.forkStop?.reasonCode ?? 'DANGER', 'Gather interrupted');
+				// A different wanted block already in reach needs no walk, whatever is near.
+				const other = stand ? null : gatherTarget({ blocks: o.blocks }, wanted, radius, body, last, failed);
+				if (other && gatherInReach(body, other)) { floor = null; misses += 1; continue; }
+				if (request.goalRevision !== record.goalRevision || !floor.worldId || !floor.dimension || o.world?.worldId !== floor.worldId || o.world.dimension !== floor.dimension
+					|| !Array.isArray(o.inventory?.items) || o.continuity?.rememberedSections?.includes('inventory')
+					|| p?.onGround !== true || p.dead || !Number.isFinite(health) || !(health >= floor.health)
+					|| p.onFire || p.inLava || p.inWater || p.suffocating || p.recentDamage || p.harm || p.clouds?.length
+					|| p.hazard || p.heardLava || p.lavaSeen || p.lavaFlow || p.incomingProjectiles?.length || hostileIsDanger(o)) {
+					// Not a place for the careful step aside, or no longer one: leave this block and go on.
+					floor = null; misses += 1; continue;
+				}
+				if (now() + 1_000 >= startedAt + timeoutMs) return end('TIMED_OUT', 'GATHER_TIMEOUT', 'No time left to mine from the side');
+				if (!stand) {
+					const side = gatherSide(o, target);
+					if (!side) { floor = null; misses += 1; continue; }
+					steppedAside = true;
+					floor.stand = side;
+					const move = await step({ name: 'moveTo', arguments: { x: side.x + 0.5, y: side.y + 1, z: side.z + 0.5, sprint: false,
+						tolerance: 0.15, timeoutMs: gatherStepTimeout(4_000, startedAt + timeoutMs, now()) } }, 'step aside');
+					if (move.interruptedBy || RUNNING_ACTION_STATES.has(move.state)) return move;
+					// No way onto that block: go on to the next target, as after any other walk that fails.
+					if (move.state !== 'SUCCEEDED') { reasons.push(`step aside: ${move.reasonCode ?? 'no move'}`); floor = null; misses += 1; continue; }
+					if (move.executionStarted !== true || move.physicalAttempted !== true) return end('FAILED', 'UNSEEN_BELOW', 'No verified step aside');
+					continue;
+				}
+				if (!floor.aimed) {
+					const aim = await step({ name: 'act', arguments: { actionType: 'look_at', arguments: { x: target.x + 0.5, y: target.y + 0.5, z: target.z + 0.5 } } }, 'look back');
+					if (aim.interruptedBy || RUNNING_ACTION_STATES.has(aim.state)) return aim;
+					if (aim.state !== 'SUCCEEDED') { reasons.push(`look back: ${aim.reasonCode ?? 'no turn'}`); floor = null; misses += 1; continue; }
+					floor.aimed = true;
+					continue;
+				}
+				if (!gatherSide(o, target, stand)) { reasons.push('UNSEEN_BELOW: could not verify the block and separate footing'); floor = null; misses += 1; continue; }
+				retry = target;
+				floor = null;
+			}
 			// Drops first: a broken log's item lies at the trunk until it is walked over.
-			const drop = (o.items ?? []).filter((row) => counted.has(row?.itemId) && typeof row.stableId === 'string' && !triedItems.has(row.stableId)
+			const drop = retry ? undefined : (o.items ?? []).filter((row) => counted.has(row?.itemId) && typeof row.stableId === 'string' && !triedItems.has(row.stableId)
 				&& [row.x, row.y, row.z].every(Number.isFinite) && Math.hypot(row.x - body.x, row.y - body.y, row.z - body.z) <= 8)
 				.sort((a, b) => Math.hypot(a.x - body.x, a.z - body.z) - Math.hypot(b.x - body.x, b.z - body.z))[0];
 			if (drop !== undefined) {
@@ -2240,7 +2422,7 @@ export class NativeToolRuntime {
 				if (result?.state === 'SUCCEEDED') picked += 1;
 				continue;
 			}
-			let target = gatherTarget(o, wanted, radius, body, last, failed);
+			let target = retry ?? gatherTarget(o, wanted, radius, body, last, failed);
 			// Nothing within the 6-block observation: as a player, look up the trunk just cut (its next log hides in the
 			// leaves), then search what is in view out to 24 blocks, then look round once and search every heading.
 			if (target === null && last !== null && lookedUp !== `${last.x},${last.y},${last.z}`) {
@@ -2281,7 +2463,7 @@ export class NativeToolRuntime {
 				const far = rows.sort((a, b) => Math.hypot(a.x - body.x, a.z - body.z) - Math.hypot(b.x - body.x, b.z - body.z))[0];
 				if (far !== undefined) target = { x: far.x, y: far.y, z: far.z, blockId: far.blockId, far: true };
 			}
-			if (target === null) return end(broken > 0 ? 'SUCCEEDED' : 'FAILED', 'NO_TARGET', `No seen ${[...wanted].map((id) => id.replace(/^minecraft:/, '')).join('/')} within ${radius} blocks${broken > 0 ? ' any more' : ''}: look around or move closer, then gather again`);
+			if (target === null) return end(broken > 0 && (!steppedAside || held > startHeld) ? 'SUCCEEDED' : 'FAILED', 'NO_TARGET', `No seen ${[...wanted].map((id) => id.replace(/^minecraft:/, '')).join('/')} within ${radius} blocks${broken > 0 ? ' any more' : ''}: look around or move closer, then gather again`);
 			const key = `${target.x},${target.y},${target.z}`;
 			if (!gatherInReach(body, target)) {
 				const stand = gatherStand(o, wanted, target, body);
@@ -2300,14 +2482,20 @@ export class NativeToolRuntime {
 					continue;
 				}
 			}
-			const result = await step({ name: 'mine', arguments: { x: target.x, y: target.y, z: target.z, expectedBlockId: target.blockId, autoAim: true, timeoutMs: gatherStepTimeout(15_000, startedAt + timeoutMs, now()) } }, 'break');
+			const result = await step({ name: 'mine', arguments: { x: target.x, y: target.y, z: target.z, expectedBlockId: target.blockId, autoAim: !retry, timeoutMs: gatherStepTimeout(15_000, startedAt + timeoutMs, now()) } }, 'break');
+			if (retry && (result.interruptedBy || RUNNING_ACTION_STATES.has(result.state))) return result;
 			// Broken but nothing dropped for want of the right tool (a worn-out pickaxe, stone by hand): a player sees nothing
 			// fall and stops. Scripted gate seed 1: 22 stone blocks punched by hand, 8 s each, for no cobblestone.
 			if (result?.state === 'SUCCEEDED' && /no block drops without correct tool/i.test(String(result?.message ?? '')))
 				return end('FAILED', 'NO_TOOL', `${target.blockId.replace(/^minecraft:/, '')} at ${key} broke with no drop: ${String(result.message).match(/needs [^;]+/)?.[0] ?? 'the right tool is not held'}`);
 			if (result?.state === 'SUCCEEDED') { broken += 1; last = target; misses = 0; sweeps = 0; continue; }
 			reasons.push(`${key}: ${result?.reasonCode ?? 'not broken'}`);
+			// Keep the key excluded even on a successful retry. A falling drop can leave stale memory of the block.
 			failed.add(key);
+			if (!steppedAside && refusedGatherFloor(result, target)) {
+				floor = { target, worldId: o.world?.worldId, dimension: o.world?.dimension, health };
+				continue;
+			}
 			misses += 1;
 		}
 	}
@@ -2350,12 +2538,12 @@ export class NativeToolRuntime {
 				return this.#withResources(agentId, facts.observation ?? {});
 			},
 			resources: (query = {}) => this.resourcesFor(agentId, query, latest()),
-			look: async ({ pitch, survey }) => {
+			look: async ({ pitch, survey, untilSeen }) => {
 				live();
 				steps += 1;
 				const yaw = Number.isFinite(latest().player?.yaw) ? latest().player.yaw : 0;
 				const sweep = normalizeMinecraftToolCall('lookAround', { centerYaw: ((yaw + 180) % 360 + 360) % 360 - 180, pitch, steps: 4, ticksPerStep: 2, survey });
-				try { return await this.#executeLookAround(request, record, sweep, executionEpoch, blockingRun, { ground: true }); }
+				try { return await this.#executeLookAround(request, record, sweep, executionEpoch, blockingRun, { ground: true, untilSeen }); }
 				catch (error) { if (error?.code === 'INSPECTION_UNAVAILABLE') return null; throw error; }
 			},
 			act: async (actionType, args, { watch = null } = {}) => {
@@ -2473,6 +2661,13 @@ export class NativeToolRuntime {
 			for (let index = 0; index < request.tool.actions.length; index += 1) {
 				if (this.#executionEpoch(record.agentId) !== executionEpoch) throw codedError('NATIVE_ACTION_CANCELLED', 'Native sequence cancelled before its next action');
 				const action = request.tool.actions[index];
+				const recovery = this.#habits.protectRetreat({ tool: action }, record);
+				if (recovery) {
+					notStarted = request.tool.actions.slice(index).map(step => ({ actionType: step.actionType, state: 'NOT_STARTED', reasonCode: recovery.reasonCode }));
+					const interrupted = { state: recovery.state, reasonCode: recovery.reasonCode, message: recovery.message, completed: results.length, results, notStarted,
+						...(finishToken === null ? {} : { finish: { state: 'SKIPPED', reasonCode: 'INTERRUPTED' } }) };
+					return hasPostActionFacts ? this.#withPostAction(record, interrupted, executionEpoch, lastResult) : interrupted;
+				}
 				// Classified before dispatch: eating the last food removes the evidence that it was food.
 				// After an earlier step the hand may have changed (select, swap, control) before its observation arrives, so a
 				// later use_item takes the sample rather than trusting the cached hand.
@@ -2541,7 +2736,9 @@ export class NativeToolRuntime {
 		return planCountDefault(tool, { needs, entities });
 	}
 
-	async #executeAction(request, record, tool, sequenceIndex = null, waitForCompletion = true, sequenceFinishToken = null, { issued = null, issuer = null } = {}) {
+	async #executeAction(request, record, tool, sequenceIndex = null, waitForCompletion = true, sequenceFinishToken = null, { issued = null, issuer = null, checkLeg = null } = {}) {
+		if (request.plan && !this.#planReady(request.plan, record)) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED',
+			message: `${tool.actionType} was not started: ${this.#plans.lost(request.plan)}. Send it without after if it is still right.` };
 		// All native routes, including replacement, meet here.
 		tool = constrainNavigationAction(tool, record.currentGoalSpec);
 		// A fight the model called directly on a mob whose drop its plan counts runs to that count (plan-count.mjs).
@@ -2555,6 +2752,9 @@ export class NativeToolRuntime {
 				if (durationMs !== null) { try { request.extendLease?.(durationMs); } catch { /* the lease is the planner's */ } }
 			}
 		}
+		// An intervening push during yield, cancellation or rest can start a retreat.
+		const recovery = this.#habits.protectRetreat({ tool }, record);
+		if (recovery) return recovery;
 		// Classified before dispatch: eating the last food removes the evidence that it was food.
 		const sampleAfter = sequenceIndex === null && this.#needsPostActionFacts(record, tool);
 		const communication = tool.actionType === 'chat';
@@ -2614,6 +2814,7 @@ export class NativeToolRuntime {
 		const blockingRun = waitForCompletion ? this.#blockingToolRuns.get(record.agentId) ?? null : null;
 		const startedFrom = record.goalRevision === this.#observations.get(record.agentId)?.goalRevision ? observationPosition(this.#observations.get(record.agentId)?.observation) : null;
 		const active = { actionId, goalRevision: record.goalRevision, actionType: tool.actionType, arguments: structuredClone(tool.arguments), from: startedFrom, worldId: this.#worldId(record), dimension: this.#dimension(record), result, resolve: resolveAction, reject: rejectAction, dispatched: false, dispatchPending: true, startPosition: this.#startSample(record, latest), ...(ORE_LEAD_STEPS.has(tool.actionType) && latest?.goalRevision === record.goalRevision ? { startVeins: oreLeadRows(latest.observation) } : {}), ...(sequenceIndex === null ? {} : { inSequence: sequenceIndex + 1 }), ...(waitForCompletion ? { awaited: true } : {}) };
+		if (active.actionType === 'respawn') active.traceId = traceId;
 		if (blockingRun !== null) {
 			blockingRun.trackAction(result, tool.actionType);
 		}
@@ -2633,6 +2834,8 @@ export class NativeToolRuntime {
 		}
 		if (TRAVEL_ACTIONS.has(tool.actionType)) this.#occupancy.beginTravel?.(record.agentId);
 		const failPublication = async (error) => {
+			// A late socket error cannot put a retired respawn back into the new body's receipts.
+			if (active.respawnDelivery) return;
 			if (actionMap.get(record.agentId) === active) actionMap.delete(record.agentId);
 			const completed = this.#receipts.get(record.agentId)?.findLast((entry) => entry.actionId === actionId && entry.source === 'server_action_result');
 			if (completed !== undefined) return;
@@ -2665,6 +2868,24 @@ export class NativeToolRuntime {
 			if (this.#registry !== null && (current === null || current === undefined || current.goalRevision !== record.goalRevision)) {
 				throw codedError('STALE_PLAN', 'Native action became stale before bridge send');
 			}
+			if (request.plan && !this.#planReady(request.plan, record, active)) throw codedError('STALE_PLAN', 'Follow-up invalidated before bridge send');
+			if (request.plan) this.#plans.sent(request.plan);
+			// A push can change the footing, the count or the dimension while the
+			// dispatch is written. Recheck before letting the body move again.
+			if (checkLeg) {
+				const reason = checkLeg();
+				if (reason) throw codedError(reason, 'Continuation stopped before bridge send');
+				payload.provenance.eventSequence = this.#observations.get(record.agentId).eventSequence;
+			}
+			if (latest !== this.#observations.get(record.agentId) && this.#habits.protectRetreat({ tool }, record))
+				throw codedError('RETREAT_RECOVERY', 'Retreat started before bridge send');
+			// Register the next dependency before the bridge can return a result.
+			// A replacement or raw movement has no step wrapper or invitation,
+			// but a later mine can still depend on its arrival.
+			if (sequenceIndex === null && (request.planStep || TRAVEL_ACTIONS.has(active.actionType) || active.actionType === 'dig_to')
+				&& getSwitch('orders.concurrentPlan', this.#environment).value) {
+				this.#plans.offer(request, active, this.#observations.get(record.agentId), executionEpoch, request.originalMine);
+			}
 			active.dispatched = true;
 			const sendStartedAt = performance.now();
 			publication = Promise.resolve(this.#bridge.send('action_command', record.agentId, payload)).then(() => {
@@ -2679,6 +2900,9 @@ export class NativeToolRuntime {
 		if (!waitForCompletion) {
 			await Promise.race([publication, result]);
 			if (active.publicationError !== undefined) throw active.publicationError;
+			// startAction can still be publishing when respawn clears the old body's status handles.
+			if (active.respawnDelivery) return { actionId, goalRevision: active.goalRevision, actionType: active.actionType,
+				...await result, source: 'server_action_result' };
 		}
 		if (!waitForCompletion) return this.#actionStatus(record, actionId);
 		let outcome;
@@ -2746,6 +2970,9 @@ export class NativeToolRuntime {
 			return outcome;
 		}
 		if (!sampleAfter) return outcome;
+		// Let a continuing walk consume its own server push before a blocking
+		// call requests another observation, which can race the publication.
+		if (active.legChain?.release) await active.legChain.decision;
 		const sampleStartedAt = performance.now();
 		const sampled = await this.#withPostAction(record, outcome, executionEpoch, outcome);
 		this.#trace('native_tool_post_action_sampled', { agentId: record.agentId, goalRevision: record.goalRevision, traceId, actionId, callId, waitMs: Math.round((performance.now() - sampleStartedAt) * 10) / 10 });
@@ -2783,8 +3010,7 @@ export class NativeToolRuntime {
 	onActionProgress(record, payload = {}) {
 		const active = [this.#actions.get(record.agentId), this.#communications.get(record.agentId)]
 			.find((entry) => entry?.actionId === payload.actionId);
-		if (active === undefined || active.goalRevision !== record.goalRevision || active.actionId !== payload.actionId) return false;
-		if (payload.goalRevision !== undefined && payload.goalRevision !== active.goalRevision) return false;
+		if (!matchesAction(active, record, payload)) return false;
 		const observation = payload.actionObservation === undefined ? undefined : structuredClone(payload.actionObservation);
 		active.progress = { ...(payload.progress === undefined ? {} : { value: payload.progress }), ...(payload.elapsedMs === undefined ? {} : { elapsedMs: payload.elapsedMs }), ...(observation === undefined ? {} : { actionObservation: modelActionObservation(observation) }) };
 		this.#trace('native_tool_action_progress', {
@@ -2799,8 +3025,31 @@ export class NativeToolRuntime {
 		return true;
 	}
 
+	// Reject conflicting evidence before it can reach either the caller or the durable acknowledgement path.
+	conflictingRespawnReceipt(agentId, payload) {
+		if (payload.commandId !== undefined && payload.commandId !== payload.actionId) return true;
+		if (payload.state === 'SUCCEEDED' && payload.reasonCode !== 'VANILLA_RESPAWNED') return true;
+		const active = this.#pendingRespawns.get(agentId) ?? this.#actions.get(agentId);
+		return active?.actionId === payload.actionId && active?.actionType === 'respawn'
+			&& (!active.dispatched || (payload.traceId !== undefined && active.traceId !== payload.traceId));
+	}
+
+	// Admission can precede or follow the lifecycle change. Only the original caller may hear a detached result.
+	admitRespawnResult(record, payload) {
+		const pending = this.#pendingRespawns.get(record.agentId);
+		const active = pending ?? (record.state === 'DEAD' ? this.#actions.get(record.agentId) : undefined);
+		if (active?.actionType !== 'respawn' || !active.dispatched || !matchesAction(active, record, payload)
+			|| !TERMINAL_ACTION_STATES.has(payload.state)) return false;
+		active.respawnDelivery = true;
+		if (!pending) return this.onActionResult(record, payload);
+		this.#pendingRespawns.delete(record.agentId);
+		clearTimeout(pending.respawnTimer);
+		return this.#settleActionResult(record, pending, payload, { detachedRespawn: true });
+	}
+
 	onActionResult(record, payload = {}) {
 		if (!TERMINAL_ACTION_STATES.has(payload.state)) return false;
+		let historical = false;
 		let actionMap = this.#actions;
 		let active = actionMap.get(record.agentId);
 		if (active?.actionId !== payload.actionId) {
@@ -2808,26 +3057,33 @@ export class NativeToolRuntime {
 			active = actionMap.get(record.agentId);
 		}
 		if (active === undefined || active.actionId !== payload.actionId) {
-			const unresolved = this.#receipts.get(record.agentId)?.findLast((entry) => entry.actionId === payload.actionId && entry.goalRevision === record.goalRevision && entry.state === 'UNKNOWN');
+			const receipts = this.#receipts.get(record.agentId);
+			const unresolved = receipts?.findLast(entry => entry.actionId === payload.actionId && entry.goalRevision === record.goalRevision
+				&& entry.state === 'UNKNOWN' && entry.reasonCode === 'DISPATCH_RESULT_UNKNOWN');
 			active = unresolved === undefined ? undefined : { ...unresolved, ...this.#receiptRequests.get(unresolved), resolve: () => {} };
+			historical = active !== undefined && (this.#actions.has(record.agentId) ||
+				receipts.findLast(entry => entry.goalRevision === record.goalRevision && entry.actionType !== 'chat') !== unresolved);
 		}
-		if (active === undefined || active.goalRevision !== record.goalRevision || active.actionId !== payload.actionId) return false;
-		if (payload.goalRevision !== undefined && payload.goalRevision !== active.goalRevision) return false;
+		if (!matchesAction(active, record, payload)) return false;
 		if (actionMap.get(record.agentId) === active) actionMap.delete(record.agentId);
+		return this.#settleActionResult(record, active, payload, { historical });
+	}
+
+	#settleActionResult(record, active, payload, { historical = false, detachedRespawn = false }) {
 		const observation = payload.actionObservation;
-		const recovery = hasAuthoritativeActionObservation(observation)
+		const recovery = !detachedRespawn && hasAuthoritativeActionObservation(observation)
 			? this.#recovery.snapshot(record.agentId, observation)
 			: null;
 		const state = String(payload.state ?? 'FAILED').slice(0, 64);
 		const reasonCode = String(payload.reasonCode ?? '').slice(0, 128);
 		const failureClass = classifyBodyFailure(reasonCode, state);
-		const travel = TRAVEL_ACTIONS.has(active.actionType) ? this.#travelFacts(record, active, reasonCode, observation, payload.message) : {};
-		const repeatedFailure = active.actionType === 'chat' ? null : this.#repeatedFailures.record(record.agentId, {
+		const travel = !historical && TRAVEL_ACTIONS.has(active.actionType) ? this.#travelFacts(record, active, reasonCode, observation, payload.message) : {};
+		const repeatedFailure = historical || detachedRespawn || active.actionType === 'chat' ? null : this.#repeatedFailures.record(record.agentId, {
 			goalRevision: record.goalRevision, actionType: active.actionType, arguments: active.arguments, state, reasonCode, ...this.#failureStamp(observation) });
 		const rawMessage = payload.message === undefined ? undefined : String(payload.message).slice(0, 2_048);
 		let message = state === 'SUCCEEDED' && reasonCode === 'PORTAL_LIT' && (active.actionType === 'build' && active.arguments?.structure === 'nether_portal'
 			|| active.actionType === 'cast_obsidian' && active.arguments?.frame === true) && active.dimension === 'minecraft:overworld'
-			? `Next stage: ${PORTAL_ENTRY_NEXT}; ${portalEntryPrep()}.${rawMessage ? ` ${rawMessage}` : ''}`.slice(0, 2_048) : rawMessage;
+			? `Next stage: ${portalNextStage(this.#environment)}${rawMessage ? ` ${rawMessage}` : ''}`.slice(0, 2_048) : rawMessage;
 		const currentBody = this.#observations.get(record.agentId)?.observation;
 		const partialFrame = /; frame at (-?\d+),(-?\d+),(-?\d+) axis ([xz]): [1-9]\/10 cells seen cast\b/.exec(rawMessage ?? '');
 		if (state === 'FAILED' && ['NO_STAND_SPOT', 'FRAME_CELL_UNSEEN', 'FRAME_CELL_BLOCKED', 'NO_LAVA_IN_REACH'].includes(reasonCode)
@@ -2870,6 +3126,12 @@ export class NativeToolRuntime {
 			...(failureClass === null ? {} : { failureClass }),
 			...(active.cancelledBy === undefined ? {} : { cancelledBy: active.cancelledBy }),
 		};
+		if (detachedRespawn) {
+			// The coordinator persists and acknowledges the receipt. No handles, observations or follow-ups cross lives.
+			this.#trace('native_tool_action_completed', { agentId: record.agentId, goalRevision: record.goalRevision, actionId: active.actionId, ...result, ...serverTimingTraceFields(payload) });
+			active.resolve(result);
+			return true;
+		}
 		// A blocking call returns this failure itself; views need not repeat it.
 		if (failed && active.awaited) this.#markFailureDelivered(record, active.actionId);
 		if (failed && !active.awaited) {
@@ -2879,8 +3141,9 @@ export class NativeToolRuntime {
 			while (requests.size > 64) requests.delete(requests.keys().next().value);
 		}
 		const endedAt = observationPosition(observation);
-		if (endedAt !== null && active.actionType !== 'chat') this.#bodyEnds.set(record.agentId, { goalRevision: record.goalRevision, position: endedAt,
+		if (!historical && endedAt !== null && active.actionType !== 'chat') this.#bodyEnds.set(record.agentId, { goalRevision: record.goalRevision, position: endedAt,
 			at: this.#clock.at(observation) ?? this.#clock.now() });
+		this.#plans.ended(record.agentId, payload, this.#observations.get(record.agentId)?.eventSequence);
 		this.#retainReceipt(record, active, { ...result, source: 'server_action_result' });
 		// The receipt's cell is in the world and dimension the action was dispatched in, even if the body has moved since.
 		const latest = this.#observations.get(record.agentId)?.observation;
@@ -2905,9 +3168,9 @@ export class NativeToolRuntime {
 		}
 		this.#flushSpatial(record.agentId).catch((error) => this.#trace('native_spatial_memory_failed', { agentId: record.agentId, reasonCode: error?.code ?? 'MEMORY_WRITE_FAILED' }));
 		this.#trace('native_tool_action_completed', { agentId: record.agentId, goalRevision: record.goalRevision, actionId: active.actionId, ...result, ...serverTimingTraceFields(payload) });
-		if (active.actionType !== 'chat') {
+		if (!historical && active.actionType !== 'chat') {
 			const latest = this.#observations.get(record.agentId);
-			this.#postResultSamples.set(record.agentId, { result, goalRevision: record.goalRevision, published: false, wake: null, publication: null,
+			this.#postResultSamples.set(record.agentId, { result, goalRevision: record.goalRevision, endedAt: payload.observedAtEpochMs, published: false, wake: null, publication: null,
 				eventSequence: latest?.goalRevision === record.goalRevision ? latest.eventSequence : 0 });
 		}
 		active.resolve(result);
@@ -2938,16 +3201,30 @@ export class NativeToolRuntime {
 		return true;
 	}
 
-	async dispose(agentId, reason = 'disposed') {
+	#expireRespawn(agentId, active) {
+		if (this.#pendingRespawns.get(agentId) !== active) return;
+		this.#pendingRespawns.delete(agentId);
+		clearTimeout(active.respawnTimer);
+		const error = codedError('NATIVE_ACTION_CANCELLED', 'Respawn lifecycle ended without a matching result');
+		error.failure = failureFacts({ code: error.code, changed: 'unknown', blockedBy: error.message });
+		active.reject(error);
+		void this.#journal('recordUnknown', agentId, active, { reasonCode: 'LIFECYCLE_ENDED_BEFORE_RESULT' })
+			.catch(error => this.#trace('native_receipt_persistence_failed', { agentId, actionId: active.actionId, reasonCode: error?.code ?? 'MEMORY_WRITE_FAILED' }));
+	}
+
+	async dispose(agentId, reason = 'disposed', next = null) {
+		const pending = this.#pendingRespawns.get(agentId);
+		if (pending) this.#expireRespawn(agentId, pending);
 		// A latch that never rejects, so disposeAll can wait for this run without handling its failure for the caller.
 		let settle;
 		const settled = new Promise((resolve) => { settle = resolve; });
 		this.#disposals.add(settled);
-		try { return await this.#disposeOnce(agentId, reason); }
+		try { return await this.#disposeOnce(agentId, reason, next); }
 		finally { this.#disposals.delete(settled); settle(); }
 	}
 
-	async #disposeOnce(agentId, reason) {
+	async #disposeOnce(agentId, reason, next) {
+		this.#plans.forget(agentId);
 		this.#jobs.dispose(agentId);
 		this.#orders.disposing(agentId, [this.#stepRuns.get(agentId), this.#steps.get(agentId)], reason, FORGET_REASONS.test(String(reason)));
 		this.#obtainPlaced.get(agentId)?.approaches.splice(0);
@@ -2971,7 +3248,7 @@ export class NativeToolRuntime {
 		this.#takeovers.delete(agentId);
 		this.#sequenceFinishReservations.delete(agentId);
 		const chain = this.#legChains.get(agentId);
-		if (chain !== undefined) chain.stopped = true;
+		chain?.release?.();
 		this.#legChains.delete(agentId);
 		this.#pendingLegChains.delete(agentId);
 		this.#sweeps.delete(agentId);
@@ -3009,6 +3286,15 @@ export class NativeToolRuntime {
 			const actionMap = running.actionType === 'chat' ? this.#communications : this.#actions;
 			actionMap.delete(agentId);
 			this.#rememberStaleAction(agentId, running);
+			if (reason === 'goal_respawn' && running.actionType === 'respawn' && running.dispatched
+				&& running.goalRevision === next?.goalRevision) {
+				// Release all authority now. The remaining promise is neither a running action nor a reusable receipt.
+				running.respawnDelivery = true;
+				this.#bodyDispatches.delete(running.actionId);
+				this.#pendingRespawns.set(agentId, running);
+				running.respawnTimer = setTimeout(() => this.#expireRespawn(agentId, running), RESPAWN_RECEIPT_GRACE_MS);
+				continue;
+			}
 			running.reject(codedError('NATIVE_ACTION_CANCELLED', `Native action cancelled: ${String(reason).slice(0, 128)}`));
 			if (running.dispatched && !running.cancelling) {
 				try { await this.#bridge.send('action_cancel', agentId, { goalRevision: running.goalRevision, actionId: running.actionId }); }
@@ -3048,6 +3334,7 @@ export class NativeToolRuntime {
 		const agentIds = new Set([
 			...this.#observations.keys(),
 			...this.#actions.keys(),
+			...this.#pendingRespawns.keys(),
 			...this.#communications.keys(),
 			...this.#completions.keys(),
 			...this.#sweeps.keys(),
@@ -3107,41 +3394,6 @@ export class NativeToolRuntime {
 		if (result.verified) await this.#onFinish({ record, request, result, lifecycleGeneration });
 		return result;
 	}
-}
-
-export function constrainGoalBoundNavigation(tool, goalSpec) {
-	if (tool?.kind === 'sequence') {
-		return { ...tool, actions: tool.actions.map((action) => constrainNavigationAction(action, goalSpec)) };
-	}
-	if (tool?.kind === 'action') return constrainNavigationAction(tool, goalSpec);
-	return tool;
-}
-
-function constrainNavigationAction(action, goalSpec) {
-	if (action?.actionType !== 'navigate_to') return action;
-	const args = action.arguments ?? {};
-	const radius = matchingPositionRadius(goalSpec?.predicate, args);
-	if (radius === undefined) return action;
-	if (radius < 0.01) {
-		throw codedError('GOAL_TOLERANCE_UNREPRESENTABLE', 'The active position goal radius is below the navigation tool minimum');
-	}
-	if (args.tolerance <= radius) return action;
-	return { ...action, arguments: { ...args, tolerance: radius } };
-}
-
-function matchingPositionRadius(predicate, args) {
-	if (predicate?.type === 'position_within') {
-		return args.x === predicate.x && args.y === predicate.y && args.z === predicate.z
-			? predicate.radius
-			: undefined;
-	}
-	const children = (predicate?.predicates ?? []).map((child) => matchingPositionRadius(child, args));
-	// any_of is met by any one branch. Only when every branch bounds this same destination is there a mandatory bound,
-	// the loosest; a branch elsewhere or of another kind may already be satisfied, so it imposes none.
-	if (predicate?.type === 'any_of') return children.length > 0 && children.every((radius) => radius !== undefined) ? Math.max(...children) : undefined;
-	// all_of needs every matching bound, so the tightest wins.
-	const bounds = children.filter((radius) => radius !== undefined);
-	return bounds.length === 0 ? undefined : Math.min(...bounds);
 }
 
 function validateRecord(record) {
@@ -3207,36 +3459,7 @@ function mergeDeathObservation(observation, lastLive) {
 }
 
 function safeSegment(value) { return String(value).replace(/[^A-Za-z0-9._:-]/g, '_') || 'item'; }
-/** Java-side clocks of a terminal result for the latency trace: accepted, started and ended. Never shown to the model. */
-function serverTimingTraceFields(payload) {
-	const timing = payload?.timing ?? {};
-	const fields = { javaElapsedMs: payload?.elapsedMs, javaEndedAtEpochMs: payload?.observedAtEpochMs, javaAcceptedAtEpochMs: timing.acceptedAtEpochMs,
-		javaStartedAtEpochMs: timing.startedAtEpochMs, javaStartedTick: timing.startedTick, javaEndedTick: timing.endedTick };
-	return Object.fromEntries(Object.entries(fields).filter(([, value]) => Number.isSafeInteger(value)));
-}
-
-/** Grounding, teleports and break-attribution evidence stay coordinator-side; travel and observed resources carry the facts. */
-function modelActionObservation(value) {
-	const { onGround: _onGround, teleportTick: _teleportTick, revealedBlocks: _revealedBlocks, ...rest } = structuredClone(value);
-	return rest;
-}
-
-function terminalReceipt(active, payload) {
-	return {
-		worldId: active.worldId, actionId: active.actionId, goalRevision: active.goalRevision, actionType: active.actionType,
-		state: payload.state, reasonCode: String(payload.reasonCode ?? '').slice(0, 128),
-		...(payload.cause === undefined ? {} : { cause: payload.cause }),
-		...(typeof payload.executionStarted === 'boolean' ? { executionStarted: payload.executionStarted } : {}),
-		...(typeof payload.physicalAttempted === 'boolean' ? { physicalAttempted: payload.physicalAttempted } : {}),
-		...(payload.actionObservation === undefined ? {} : { actionObservation: structuredClone(payload.actionObservation) }),
-		...(Number.isSafeInteger(payload.actionObservation?.worldTick) ? { tick: payload.actionObservation.worldTick } : {}),
-	};
-}
 function nativeMemoryProvenance(request, record) { return { provider: record.provider, model: record.model, reasoningEffort: record.reasoningEffort, serviceTier: record.serviceTier ?? defaultServiceTier(record.provider), goalRevision: record.goalRevision, turnId: request.turnId, callId: request.callId }; }
-function wrapDegrees(value) {
-	const wrapped = ((value + 180) % 360 + 360) % 360 - 180;
-	return wrapped === -180 ? 180 : wrapped;
-}
 function actionResultKey(goalRevision, actionId) { return `${goalRevision}:${String(actionId ?? '')}`; }
 function withSuccessorId(issued, result) {
 	return result !== null && typeof result === 'object' && typeof result.actionId !== 'string' && typeof issued.actionId === 'string' && TERMINAL_ACTION_STATES.has(result.state)
@@ -3254,228 +3477,6 @@ async function withDeadline(promise, timeoutMs, code, message) {
 	} finally {
 		clearTimeout(timer);
 	}
-}
-
-/**
- * Merges the surveys of a camera sweep: one row per thing (the nearest sighting kept), at most limit per section,
- * nearest first, with bearings turned relative to the final heading so they stay right after the sweep. Far-sight rows
- * are matched by the stable id Minecraft gives each thing; caves and veins (no id) by kind within 8 blocks. Threats are
- * the union over every heading, each at its latest sighting; the biome comes from the last heading.
- */
-export function mergeSurveys(surveys, finalYaw, limit = 4) {
-	const sections = new Map();
-	const threats = new Map();
-	let complete = true;
-	const turn = (row, yaw) => Number.isFinite(row?.bearing) ? { ...row, bearing: Math.round(wrapDegrees(yaw + row.bearing - finalYaw)) } : { ...row };
-	for (const { yaw, result } of surveys) {
-		if (result?.coverage?.complete === false) complete = false;
-		for (const entry of Array.isArray(result?.threats?.entries) ? result.threats.entries : []) {
-			const key = typeof entry?.uuid === 'string' ? entry.uuid : JSON.stringify(entry);
-			threats.delete(key);
-			threats.set(key, turn(entry, yaw));
-		}
-		for (const [section, rows] of Object.entries(result?.survey ?? {})) {
-			if (!Array.isArray(rows)) continue;
-			const merged = sections.get(section) ?? [];
-			sections.set(section, merged);
-			for (const row of rows) {
-				const turned = turn(row, yaw);
-				const index = merged.findIndex((other) => typeof row.id === 'string' ? other.id === row.id
-					: (other.blockId ?? null) === (row.blockId ?? null) && Math.hypot(other.x - row.x, other.y - row.y, other.z - row.z) <= 8);
-				if (index < 0) merged.push(turned);
-				else if ((turned.distance ?? Infinity) < (merged[index].distance ?? Infinity)) merged[index] = turned;
-			}
-		}
-	}
-	const last = surveys.at(-1)?.result ?? {};
-	return {
-		...Object.fromEntries([...sections].map(([section, rows]) => [section, [...rows].sort((left, right) => (left.distance ?? 0) - (right.distance ?? 0)).slice(0, limit)])
-			.filter(([, rows]) => rows.length > 0)),
-		...(last.standingIn === undefined ? {} : { standingIn: last.standingIn }),
-		...(threats.size === 0 && last.threats?.bestWeapon === undefined ? {} : { threats: {
-			entries: [...threats.values()].sort((left, right) => (left.distance ?? 0) - (right.distance ?? 0)),
-			...(last.threats?.bestWeapon === undefined ? {} : { bestWeapon: last.threats.bestWeapon }),
-		} }),
-		headings: surveys.length,
-		complete,
-	};
-}
-
-// Additional sightings share this budget; baseline-listed sightings are retained even when it binds.
-const SWEEP_SAMPLE_BYTES = 1000;
-const SWEEP_HEADING_BYTES = 1400;
-const SWEEP_SECTIONS = ['entities', 'blocks', 'items', 'landmarks'];
-const SWEEP_REPRESENTATIVE_FIELDS = {
-	entities: ['entityType', 'type', 'kind', 'stableId', 'uuid'],
-	blocks: ['blockId', 'type', 'kind', 'stableId', 'uuid'],
-	items: ['itemId', 'type', 'kind', 'stableId', 'uuid'],
-	landmarks: ['blockId', 'itemId', 'type', 'kind', 'stableId', 'uuid'],
-};
-
-// One heading's compact sightings, each identified by what and where it is so a later heading can supersede it.
-// The same coordinates in another dimension are another place, so the dimension is part of the identity.
-const SWEEP_REUSE_MS = 60_000, SWEEP_REUSE_BLOCKS = 8;
-// Missed places kept per agent: enough for a game's worth of searches, oldest dropped first.
-const MISSED_PLACES = 64;
-/** What a look-around asks: pitch and survey, and for a part turn its heading; where a full turn starts does not change what it sees. */
-function sweepKey(tool) {
-	return JSON.stringify([Math.round(tool.pitch / 15), tool.steps >= 4 ? 'full' : Math.round(tool.centerYaw / 45), tool.survey ?? null]);
-}
-
-/**
- * What one heading of a sweep showed of the ground ahead, from its surface samples (landmarks) past the ground at the
- * body's feet (GROUND_AHEAD blocks): how many were open water and how many anything else, and the farthest of those. A
- * search reads it as a player reads the view: all sea that way, or land.
- */
-const GROUND_AHEAD = 12;
-export function groundOfView(view) {
-	const landmarks = view.sections[SWEEP_SECTIONS.indexOf('landmarks')] ?? [];
-	let water = 0, land = 0, farthestLand = 0;
-	for (const { compact } of landmarks) {
-		if (typeof compact.blockId !== 'string' || !(compact.distance >= GROUND_AHEAD)) continue;
-		if (/(^|:)(water|bubble_column|kelp|kelp_plant|seagrass|tall_seagrass)$/.test(compact.blockId)) water += 1;
-		else { land += 1; if (Number.isFinite(compact.distance)) farthestLand = Math.max(farthestLand, compact.distance); }
-	}
-	return { yaw: view.yaw, water, land, farthestLand: Math.round(farthestLand) };
-}
-
-function sweepView(facts, { yaw, pitch }) {
-	const observation = facts.observation;
-	const dimension = observation.world?.dimension ?? null;
-	const sources = SWEEP_SECTIONS.map((section) => observation.continuity?.rememberedSections?.includes(section) ? []
-		: (section === 'landmarks' ? observation.world?.landmarks ?? observation.landmarks : observation[section]) ?? []);
-	const sections = sources.map((entries, sectionIndex) => entries.filter(Boolean).map((entry, index) => {
-			const section = SWEEP_SECTIONS[sectionIndex];
-			const compact = Object.fromEntries(['uuid', 'stableId', 'type', 'entityType', 'itemId', 'blockId', 'kind', 'position', 'x', 'y', 'z', 'distance', 'parentId', 'partName']
-				.filter((field) => entry[field] !== undefined).map((field) => [field, entry[field]]));
-			const baselineBytes = Buffer.byteLength(JSON.stringify(compact), 'utf8');
-			const baselineField = SWEEP_REPRESENTATIVE_FIELDS[section].find((name) => compact[name] !== undefined);
-			const baselineType = baselineField === undefined ? null : `${baselineField}:${JSON.stringify(compact[baselineField])}`;
-			const at = compact.position ?? { x: compact.x, y: compact.y, z: compact.z };
-			const key = compact.uuid ?? compact.stableId ?? (at.x === undefined ? `entry:${index}`
-				: JSON.stringify([compact.entityType ?? compact.type ?? compact.itemId ?? compact.blockId ?? compact.kind, at.x, at.y, at.z]));
-			// A block's stableId is its "x,y,z", which its coordinates already state.
-			if (compact.stableId !== undefined && compact.stableId === `${compact.x},${compact.y},${compact.z}`) delete compact.stableId;
-			// Tenths are finer than a historical sighting needs.
-			for (const field of ['x', 'y', 'z', 'distance']) if (Number.isFinite(compact[field])) compact[field] = Math.round(compact[field] * 10) / 10;
-			if (compact.position !== null && typeof compact.position === 'object') compact.position = Object.fromEntries(Object.entries(compact.position).map(([axis, value]) => [axis, Number.isFinite(value) ? Math.round(value * 10) / 10 : value]));
-			const field = SWEEP_REPRESENTATIVE_FIELDS[section].find((name) => compact[name] !== undefined);
-			return { id: `${dimension}|${section}:${key}`, type: field === undefined ? null : `${section}:${field}:${JSON.stringify(compact[field])}`, compact, baselineBytes, baselineType };
-		}));
-	return { yaw, pitch, eventSequence: facts.eventSequence, observedAtEpochMs: observation.observedAtEpochMs ?? null, dimension, sections,
-		sourceCounts: sources.map((entries) => entries.length) };
-}
-
-// Reproduce the former per-heading admission order and byte accounting before compacting. Keeping its selected
-// identities also preserves repeated terrain that can support a model-chosen destination, not just mobs/types.
-function baselineSweepSightings(view) {
-	const counts = [...view.sourceCounts];
-	let size = Buffer.byteLength(JSON.stringify({ historical: true, yaw: view.yaw, pitch: view.pitch, eventSequence: view.eventSequence,
-		observedAtEpochMs: view.observedAtEpochMs, dimension: view.dimension, ...Object.fromEntries(SWEEP_SECTIONS.map((section) => [section, []])),
-		omitted: Object.fromEntries(SWEEP_SECTIONS.map((section, index) => [section, counts[index]])) }), 'utf8');
-	const passes = [0, 1].map(() => SWEEP_SECTIONS.map(() => []));
-	view.sections.forEach((entries, sectionIndex) => {
-		const seen = new Set();
-		for (const entry of entries) {
-			const pass = entry.baselineType !== null && seen.has(entry.baselineType) ? 1 : 0;
-			if (entry.baselineType !== null) seen.add(entry.baselineType);
-			passes[pass][sectionIndex].push(entry);
-		}
-	});
-	const retained = [];
-	for (const pass of passes) {
-		for (let index = 0; index < Math.max(0, ...pass.map((entries) => entries.length)); index += 1) {
-			for (const [sectionIndex, entries] of pass.entries()) {
-				const entry = entries[index];
-				if (entry === undefined) continue;
-				const omitted = counts[sectionIndex];
-				const grown = size + entry.baselineBytes + (omitted < view.sourceCounts[sectionIndex] ? 1 : 0)
-					+ String(omitted - 1).length - String(omitted).length;
-				if (grown > SWEEP_HEADING_BYTES) continue;
-				size = grown;
-				counts[sectionIndex] -= 1;
-				retained.push(entry.id);
-			}
-		}
-	}
-	return retained;
-}
-
-// Priority order of one heading's sightings, as three passes: the first sighting of each type (interleaved across
-// sections so one dense section cannot crowd out another), then further mobs, then repeated terrain. The type set
-// is the caller's, so the passes can be ranked per heading or across the sweep.
-function sweepPasses(sections, seenTypes) {
-	const bySection = [0, 1, 2].map(() => SWEEP_SECTIONS.map(() => []));
-	sections.forEach((entries, sectionIndex) => entries.forEach((entry) => {
-		const pass = entry.type === null || !seenTypes.has(entry.type) ? 0 : SWEEP_SECTIONS[sectionIndex] === 'entities' ? 1 : 2;
-		if (entry.type !== null) seenTypes.add(entry.type);
-		bySection[pass][sectionIndex].push({ sectionIndex, entry });
-	}));
-	return bySection.map((lists) => Array.from({ length: Math.max(0, ...lists.map((list) => list.length)) }, (_, index) => lists.map((list) => list[index]).filter(Boolean)).flat());
-}
-
-// A heading as the model reads it: empty sections and zero omissions left out, so an absent section means
-// nothing new was seen there.
-function presentSweepHeading(sample, omittedCounts) {
-	const omitted = Object.fromEntries(SWEEP_SECTIONS.map((section, index) => [section, omittedCounts[index]]).filter(([, count]) => count > 0));
-	return { ...Object.fromEntries(Object.entries(sample).filter(([, value]) => !Array.isArray(value) || value.length > 0)),
-		...(Object.keys(omitted).length === 0 ? {} : { omitted }) };
-}
-
-/**
- * Historical sightings preserve each heading without presenting earlier targets as current facts. Neighbouring
- * headings overlap, so each sighting is listed once, under the last heading that saw it (its newest facts); the
- * same coordinates in another dimension are another place. Every sighting admitted by the former per-heading
- * budget stays listed; additional sightings share one budget across the sweep, so a crowded heading
- * can use room a bare one left, and omitted counts only what that budget left out.
- */
-function sweepSightings(views) {
-	const dimension = views[0]?.dimension ?? null;
-	const lastSeen = new Map();
-	views.forEach((view, heading) => view.sections.forEach((entries) => entries.forEach(({ id }) => lastSeen.set(id, heading))));
-	const sources = views.map((view, heading) => {
-		const listed = new Set();
-		return view.sections.map((entries) => entries.filter(({ id }) => {
-			if (lastSeen.get(id) !== heading || listed.has(id)) return false;
-			listed.add(id);
-			return true;
-		}));
-	});
-	const frame = (view) => ({ yaw: view.yaw, pitch: view.pitch, eventSequence: view.eventSequence, observedAtEpochMs: view.observedAtEpochMs,
-		...(view.dimension === dimension ? {} : { dimension: view.dimension }), ...Object.fromEntries(SWEEP_SECTIONS.map((section) => [section, []])) });
-	const measure = (sample, omittedCounts) => Buffer.byteLength(JSON.stringify(presentSweepHeading(sample, omittedCounts)), 'utf8');
-	const guaranteed = new Set(views.flatMap(baselineSweepSightings));
-	// The guaranteed sightings are listed first; then the shared budget admits more in the same priority order,
-	// interleaved across headings. These remain historical sightings, not chosen targets.
-	const seenTypes = new Set();
-	const passes = sources.map((sections) => sweepPasses(sections, seenTypes));
-	const samples = views.map(frame);
-	const omittedCounts = (heading) => sources[heading].map((entries, sectionIndex) => entries.length - samples[heading][SWEEP_SECTIONS[sectionIndex]].length);
-	// The presented sweep is a fixed frame plus comma-joined samples, so only the changed heading is re-measured.
-	const sizes = samples.map((_, heading) => measure(samples[heading], omittedCounts(heading)));
-	let total = Buffer.byteLength(JSON.stringify({ historical: true, dimension, samples: [] }), 'utf8') + Math.max(0, samples.length - 1) + sizes.reduce((sum, size) => sum + size, 0);
-	const budget = SWEEP_SAMPLE_BYTES * views.length;
-	for (const tier of ['guaranteed', 'shared']) {
-		for (const pass of [0, 1, 2]) {
-			const longest = Math.max(0, ...passes.map((headingPasses) => headingPasses[pass].length));
-			for (let index = 0; index < longest; index += 1) {
-				for (const [heading, headingPasses] of passes.entries()) {
-					const item = headingPasses[pass][index];
-					if (item === undefined || guaranteed.has(item.entry.id) !== (tier === 'guaranteed')) continue;
-					const section = SWEEP_SECTIONS[item.sectionIndex];
-					// Listing an entry adds its bytes and a comma; its omitted count loses at most a digit, or its whole key
-					// (with the omitted object) when it is the last one left out.
-					const lastOmitted = omittedCounts(heading)[item.sectionIndex] === 1;
-					if (tier === 'shared' && total + Buffer.byteLength(JSON.stringify(item.entry.compact), 'utf8') - (lastOmitted ? 48 : 0) > budget) continue;
-					samples[heading][section].push(item.entry.compact);
-					const size = measure(samples[heading], omittedCounts(heading));
-					if (tier === 'shared' && total - sizes[heading] + size > budget) samples[heading][section].pop();
-					else { total += size - sizes[heading]; sizes[heading] = size; }
-				}
-			}
-		}
-	}
-	return { historical: true, dimension, samples: samples.map((sample, heading) => presentSweepHeading(sample, omittedCounts(heading))) };
 }
 
 // What is held, as item counts: two samples with the same key hold the same items (slots and wear aside). Null without

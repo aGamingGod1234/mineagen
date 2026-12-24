@@ -673,6 +673,49 @@ test('gate B-2: a smelt waits for fuel that covers it: planks are crafted from a
 	assert.ok(body.calls.findIndex(([type]) => type === 'craft_inventory') < body.calls.findIndex(([type]) => type === 'furnace_transaction'), 'planks before the load');
 });
 
+test('split plank stacks cook the full order without burning the log reserve', async () => {
+	const body = simulatedBody({ start: { beef: 10, furnace: 1, oak_planks: 4, birch_planks: 4, oak_log: 12, stone_pickaxe: 1, stick: 8 } });
+	const result = await runObtain({ item: 'cooked_beef', count: 10 }, body, { now: ticking() });
+	assert.equal(result.state, 'SUCCEEDED', result.message);
+	assert.equal(body.inv.get('cooked_beef'), 10);
+	assert.equal(body.inv.get('oak_log'), 12);
+	const loads = body.calls.filter(([type, args]) => type === 'furnace_transaction' && args.operation === 'load').map(([, args]) => args);
+	assert.deepEqual(loads.map(load => [load.count, load.fuelCount]), [[6, 4], [4, 3]]);
+	assert.deepEqual(loads.map(load => bare(load.expectedFuelItemId)).sort(), ['birch_planks', 'oak_planks']);
+	assert.ok(loads.every(load => load.inventorySlot !== load.fuelSlot));
+});
+
+test('a large stack of fireproof planks cannot hide a smaller stack of usable fuel', async () => {
+	const body = simulatedBody({ start: { raw_iron: 3, furnace: 1, crimson_planks: 32, oak_planks: 2, spruce_log: 4 } });
+	const result = await runObtain({ item: 'iron_ingot', count: 3 }, body, { now: ticking() });
+	assert.equal(result.state, 'SUCCEEDED', result.message);
+	assert.equal(body.inv.get('iron_ingot'), 3);
+	assert.equal(body.inv.get('crimson_planks'), 32);
+	assert.equal(body.inv.get('spruce_log'), 4);
+	assert.equal(body.inv.get('oak_planks'), 0);
+});
+
+test('fireproof planks can make sticks but cannot cover the fuel demand', async () => {
+	const body = simulatedBody({ start: { raw_iron: 3, furnace: 1, warped_planks: 32, spruce_log: 4 } });
+	const result = await runObtain({ item: 'iron_ingot', count: 3 }, body, { now: ticking() });
+	assert.equal(result.state, 'SUCCEEDED', result.message);
+	assert.equal(body.inv.get('iron_ingot'), 3);
+	assert.equal(body.inv.get('warped_planks'), 32);
+	assert.equal(body.inv.get('spruce_log'), 3);
+	assert.equal(body.inv.get('spruce_planks'), 2);
+	assert.ok(!body.calls.some(([type]) => type === 'gather' || type === 'search'));
+});
+
+test('one stack of coal still covers the order ahead of planks and logs', async () => {
+	const body = simulatedBody({ start: { raw_iron: 10, furnace: 1, oak_planks: 12, oak_log: 12, coal: 2 } });
+	const result = await runObtain({ item: 'iron_ingot', count: 10 }, body, { now: ticking() });
+	assert.equal(result.state, 'SUCCEEDED', result.message);
+	assert.equal(body.inv.get('iron_ingot'), 10);
+	assert.equal(body.inv.get('coal'), 0);
+	assert.equal(body.inv.get('oak_planks'), 12);
+	assert.equal(body.inv.get('oak_log'), 12);
+});
+
 test('gate B-2: with too little wood and coal ore in view, the fuel is coal from the mine, not a climb for a log', () => {
 	const plan = planObtain({ ids: ['iron_pickaxe'], count: 1 }, { held: new Map([['raw_iron', 3], ['stone_pickaxe', 1], ['crafting_table', 1], ['furnace', 1], ['stick', 2], ['spruce_planks', 1]]), seen: new Set(['coal_ore']) });
 	assert.deepEqual(plan.needs.map((need) => need.accept[0]), ['coal']);
@@ -756,7 +799,13 @@ test('gate B-1: a body on a tree canopy breaks the leaves under its feet down to
 	body.blocksNear = async () => (feetY > 70 ? [{ blockId: 'minecraft:birch_leaves', x: 0, y: feetY - 1, z: 0 }] : [{ blockId: 'minecraft:grass_block', x: 0, y: 69, z: 0 }]);
 	const act = body.act;
 	body.act = async (type, args) => {
-		if (type === 'break_block' && /_leaves$/.test(args.expectedBlockId ?? '')) { body.calls.push([type, args]); feetY -= 1; return { state: 'SUCCEEDED' }; }
+		if (type === 'break_block' && /_leaves$/.test(args.expectedBlockId ?? '')) {
+			body.calls.push([type, args]);
+			// The server refuses the only block under the feet while the cell below it is hidden.
+			if (args.acceptLavaRisk !== true) return { state: 'FAILED', reasonCode: 'UNSEEN_BELOW' };
+			feetY -= 1;
+			return { state: 'SUCCEEDED' };
+		}
 		return act(type, args);
 	};
 	const result = await runObtain({ item: 'oak_planks', count: 4 }, body, { now: (() => { let t = 0; return () => (t += 100); })() });
@@ -2443,4 +2492,67 @@ test('an iron pickaxe trip mines the next vein at hand for the kit once its own 
 	assert.equal(veins.length, 2, `both veins at hand: ${veins.join(' ')}`);
 	assert.ok((body.inv.get('raw_iron') ?? 0) + (body.inv.get('iron_ingot') ?? 0) >= 5, 'iron for the kit kept beside the pickaxe');
 	assert.equal(body.calls.filter(([type]) => type === 'search').length, 0, 'no fresh search for the kit');
+});
+
+function smeltWithMemory(row, { start = {}, fail = false, missed = [] } = {}) {
+	const body = simulatedBody({ start: { raw_iron: 3, stone_pickaxe: 1, furnace: 1, ...start } });
+	const observe = body.observe;
+	body.observe = async () => {
+		const o = await observe();
+		return { ...o, player: { ...o.player, skyOpen: true }, world: { dimension: 'minecraft:overworld' },
+			seenResources: [{ kind: 'block', id: 'minecraft:coal_ore', x: 3, y: 64, z: 0, ...row }] };
+	};
+	body.missedPlaces = () => missed;
+	body.mine = async (args) => {
+		body.calls.push(['mine', args]);
+		if (fail) return { state: 'FAILED', reasonCode: 'NO_STANCE' };
+		body.inv.set('coal', 1);
+		return { state: 'SUCCEEDED', reasonCode: 'VEIN_MINED' };
+	};
+	return body;
+}
+
+test('a cheap remembered vein can fuel a surface smelt without becoming visible or promising a yield', async () => {
+	for (const id of ['minecraft:coal_ore', 'minecraft:deepslate_coal_ore']) {
+		const body = smeltWithMemory({ id, x: 12 });
+		const result = await runObtain({ item: 'iron_ingot', count: 3 }, body, { now: ticking() });
+		assert.equal(result.state, 'SUCCEEDED', result.message);
+		const walk = body.calls.find(([type]) => type === 'travel_to')?.[1];
+		assert.equal(walk?.stopWhenSeen, id, 'approach as a remembered source');
+		assert.equal(body.calls.find(([type]) => type === 'mine')?.[1].x, 12);
+		assert.equal(body.calls.find(([type, args]) => type === 'furnace_transaction' && args.operation === 'load')[1].expectedFuelItemId, 'minecraft:coal');
+		assert.equal(body.calls.some(([type]) => type === 'gather' || type === 'search'), false);
+	}
+});
+
+test('surface fuel skips unusable memories, spends held fuel first and falls back to wood after a failed approach', async () => {
+	for (const [row, options, mines] of [[{ x: 120 }, {}, 0], [{ y: 1, enclosed: true }, {}, 0], [{ stale: true }, {}, 0],
+		[{ dimension: 'minecraft:the_nether' }, {}, 0], [{}, { missed: [{ x: 3, y: 64, z: 1, why: 'unreachable' }] }, 0],
+		[{}, { start: { coal: 1 } }, 0], [{}, { start: { oak_planks: 6 } }, 0], [{}, { fail: true }, 1]]) {
+		const body = smeltWithMemory(row, options);
+		const result = await runObtain({ item: 'iron_ingot', count: 3 }, body, { now: ticking() });
+		assert.equal(result.state, 'SUCCEEDED', result.message);
+		assert.equal(body.calls.filter(([type]) => type === 'mine').length, mines, JSON.stringify({ row, options }));
+		assert.equal(body.calls.some(([type]) => type === 'search'), false, 'no blind coal search');
+		assert.equal(body.calls.some(([type]) => type === 'gather'), !options.start, 'logs only when needed');
+	}
+});
+
+test('an ore lead withdrawn between locating and mining is replanned before the swing', async () => {
+	const body = smeltWithMemory({});
+	const observe = body.observe;
+	let changed = false;
+	body.observe = async () => {
+		const o = await observe();
+		return changed ? { ...o, seenResources: [], interaction: { rayTarget: { type: 'block', x: 3, y: 64, z: 0, blockId: 'minecraft:stone' } } } : o;
+	};
+	const result = await runObtain({ item: 'iron_ingot', count: 3 }, body, { now: ticking(), locate: async (...args) => {
+		const where = await locate(...args);
+		if (where?.remembered) changed = true;
+		return where;
+	} });
+	assert.equal(changed, true);
+	assert.equal(result.state, 'SUCCEEDED', result.message);
+	assert.equal(body.calls.some(([type]) => type === 'mine'), false);
+	assert.ok(body.calls.some(([type]) => type === 'gather'));
 });

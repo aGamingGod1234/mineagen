@@ -1,5 +1,6 @@
 import { MAX_REMEMBERED_ITEMS, RECENT_BYTES, RECENT_ROWS, mergedItemSightings, observedBlocks, observedItems, resourceFilter, seenAge } from './seen-resource-facts.mjs';
-import { FactLifecycle, ageText, deadSample, directBlockEvidence, evidenceClock, freshEvidence, invalidated } from './fact-provenance.mjs';
+import { FactLifecycle, ageText, deadSample, directBlockEvidence, evidenceClock, freshEvidence, newerEvidence, invalidated } from './fact-provenance.mjs';
+import { occupiedOreCell, SOLID_ORE } from './seen-resources.mjs';
 export { observedBlocks } from './seen-resource-facts.mjs';
 import { createHash, randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
@@ -253,17 +254,26 @@ export class ObservedMemoryStore {
 				...(block.fullCube !== undefined ? { fullCube: block.fullCube } : sameBlock && !changed && previous.fullCube !== undefined ? { fullCube: previous.fullCube } : {}),
 				...(Number.isFinite(rowEpoch) ? { seenAtEpochMs: rowEpoch } : {}), ...(blockState ? { blockState, blockStateObservedTick } : {}), firstSeenTick: Math.min(previous?.firstSeenTick ?? rowTick, rowTick), lastSeenTick: rowTick });
 		}
-		// The rows were stored above; the crosshair's hit cell, the other direct evidence, can only disprove.
+		// A tunnel can break the ore the player then stands inside. Withdraw it without inventing an air row.
+		const feet = occupiedOreCell(observation, evidence);
+		const ore = feet === null ? null : scope.blocks.get(feet);
+		if (ore && SOLID_ORE.test(ore.blockId)
+			&& newerEvidence({ lastSeenTick: ore.lastSeenTick, observedAtEpochMs: ore.seenAtEpochMs }, evidenceClock(null, observation))) {
+			evidence.set(feet, { via: 'feet', blockId: 'unknown' });
+		}
+		// The rows were stored above. A crosshair hit or an occupied ore cell can only disprove.
 		for (const [key, hit] of evidence) {
 			const block = hit.via === 'ray' ? scope.blocks.get(key) : undefined;
-			if (block && block.lastSeenTick !== tick && block.blockId !== hit.blockId && freshEvidence({ lastSeenTick: block.lastSeenTick, observedAtEpochMs: block.seenAtEpochMs }, evidenceClock(hit, observation))) {
+			const contradicted = block && block.lastSeenTick !== tick && block.blockId !== hit.blockId
+				&& freshEvidence({ lastSeenTick: block.lastSeenTick, observedAtEpochMs: block.seenAtEpochMs }, evidenceClock(hit, observation));
+			if (hit.via === 'feet' || contradicted) {
 				scope.blocks.delete(key);
 				// Session-only and bounded: enough to order delayed rows against this disproof.
 				scope.rayDisproofs ??= new Map();
 				scope.rayDisproofs.delete(key);
 				scope.rayDisproofs.set(key, evidenceClock(hit, observation));
 				trim(scope.rayDisproofs, MAX_RAY_DISPROOFS);
-				contradictSurface(scope.search, key, 'unknown');
+				if (hit.via !== 'feet' || !scope.search.surfaceCells.get(key)?.above) contradictSurface(scope.search, key, 'unknown');
 			}
 		}
 		trim(scope.blocks, this.#maximumBlocks);
@@ -288,6 +298,13 @@ export class ObservedMemoryStore {
 			const sample = observeSearch(scope.search, observation, position, tick, blockLookup(scope), sightingAt);
 			if (agent.travel?.scope === key) advanceTravel(agent.travel.measure, sample);
 		} else recordSightings(scope.search, observation?.sighted && typeof observation.sighted === 'object' ? observation.sighted : {}, tick, sightingAt, seenWith(observation));
+		// A vein can have a sighting without a local block row. Retire the exact sighting too.
+		if (feet !== null && !ore) for (const row of scope.search.sightings.values()) {
+			if (row.kind === 'vein' && SOLID_ORE.test(row.what) && `${row.x},${row.y},${row.z}` === feet) {
+				evidence.set(feet, { via: 'feet', blockId: 'unknown' });
+				break;
+			}
+		}
 		// After this sample's sightings are recorded: a vein, lava pool or point of interest whose own block a row now
 		// shows as something else is gone, even if a cached row in the same sample still names it.
 		if (scope.search.sightings.size > 0 && evidence.size > 0) contradictSightings(scope.search, (x, y, z) => {

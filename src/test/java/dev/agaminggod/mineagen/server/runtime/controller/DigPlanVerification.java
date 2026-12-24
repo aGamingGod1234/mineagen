@@ -44,6 +44,20 @@ public final class DigPlanVerification {
 				.equals(List.of(new BlockPos(10, 65, -4), new BlockPos(10, 66, -4), new BlockPos(10, 66, -3))),
 				"a step up opens the next step's feet at eye level, then its head, then the jump headroom over the body");
 		assertions++;
+		for (Direction heading : List.of(Direction.NORTH, Direction.SOUTH, Direction.EAST, Direction.WEST)) {
+			var up = ServerDigController.Pattern.STAIRS_UP;
+			var stair = ServerDigController.stepCells(up, feet, heading);
+			BlockPos opening = feet.relative(heading).above();
+			check(opening.equals(ServerDigController.stairPlug(up, stair, opening))
+					&& opening.equals(ServerDigController.stairPlug(up, stair, opening.above())),
+					"water refilling either stair cell calls for the same plug at eye level toward " + heading);
+			check(ServerDigController.stairPlug(up, stair, feet.above(2)) == null,
+					"water coming down directly over the body cannot be stopped by plugging the stair");
+			var tunnel = ServerDigController.Pattern.TUNNEL;
+			check(ServerDigController.stairPlug(tunnel, ServerDigController.stepCells(tunnel, feet, heading), opening) == null,
+					"level tunnels keep their normal water checks");
+			assertions += 3;
+		}
 		check(ServerDigController.stepTarget(ServerDigController.Pattern.STAIRS_UP, feet, Direction.NORTH).equals(new BlockPos(10, 65, -4)),
 				"a step up stands on the block ahead");
 		assertions++;

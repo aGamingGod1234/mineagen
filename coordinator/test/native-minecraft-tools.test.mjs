@@ -884,7 +884,11 @@ test('do_step maps each verb to the call it runs and rejects a step it cannot ru
 	const named = normalizeMinecraftToolCall('do_step', { verb: 'mine', target: { x: 1, y: 2, z: 3, expectedBlockId: 'minecraft:spruce_log' }, why: 'x' });
 	assert.equal(named.arguments.expectedBlockId, undefined, 'a vein mine takes the block it starts on');
 	assert.match(toolAdjustments(named)['target.expectedBlockId'], /ignored/);
-	// until "seen:<block>": travel_to and dig_to stop on it in the body; other background verbs keep it for the wake; other text is a label.
+	for (const until of ['has:minecraft:blaze_rod*7', 'has:blaze_rod*7'])
+		assert.equal(step('travel_to', { x: 10, z: 2 }, { until }).step.until, 'has:minecraft:blaze_rod*7');
+	for (const until of ['has:mod:ore*7', 'has:iron_ore*2 or turn back', 'has:#logs*7', 'has:oak_log|birch_log*7'])
+		assert.equal(step('travel_to', { x: 10, z: 2 }, { until }).step.until, until);
+	// until "seen:<block>": travel_to and dig_to stop on it in the body; other background verbs keep it for the wake.
 	assert.equal(step('dig_to', { y: 16 }, { until: 'seen:iron_ore' }).arguments.stopWhenSeen, 'minecraft:iron_ore');
 	assert.equal(step('travel_to', { x: 0, z: 400 }, { until: 'seen:minecraft:nether_bricks' }).arguments.stopWhenSeen, 'minecraft:nether_bricks');
 	assert.equal(step('dig_to', { y: 16, stopWhenSeen: 'minecraft:iron_ore' }, { until: 'seen:iron_ore' }).arguments.stopWhenSeen, 'minecraft:iron_ore');

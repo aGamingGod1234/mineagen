@@ -1,3 +1,4 @@
+import { canHeal, finishFirst, urgentRetreat } from './retreat-recovery.mjs';
 import { RULE_LIFETIMES, lifetimeEnded, lifetimeStart } from './danger-contexts.mjs';
 import { getSwitch } from './switches.mjs';
 
@@ -21,7 +22,8 @@ export const DEFAULT_REFLEXES = Object.freeze([
 	// Priority 6 sits under default-retreat and over default-defend, so a draw takes the body from defend's stand.
 	{ id: 'default-arrow-dodge', kind: 'trigger', priority: 6, when: [{ type: 'incoming_projectile', withinS: 0.6, drawn: true }], do: { type: 'dodge' }, maxMs: 10_000, ttlMs: 3_600_000 },
 	// Air and fire must interrupt a retreat already in progress; only a strictly higher priority preempts.
-	{ id: 'default-retreat', kind: 'trigger', priority: 7, when: [{ type: 'health_below', value: 7 }, { type: 'hostile_near', within: 6 }], do: { type: 'sprint_away', blocks: 10 }, cooldownMs: 5_000, ttlMs: 3_600_000 },
+	// 7 s: up to 3 s behind a shield while archers shoot, then the 4 s run it always had.
+	{ id: 'default-retreat', kind: 'trigger', priority: 7, when: [{ type: 'health_below', value: 7 }, { type: 'hostile_near', within: 6 }], do: { type: 'sprint_away', blocks: 10 }, maxMs: 7_000, cooldownMs: 5_000, ttlMs: 3_600_000 },
 	// Health regrows only at hunger 18+.
 	{ id: 'default-eat', kind: 'stance', priority: 3, when: [{ type: 'hunger_below', value: 18 }, { type: 'hostile_near', within: 8, not: true }], do: { type: 'eat' }, cooldownMs: 20_000, ttlMs: 3_600_000 },
 	{ id: 'default-defend', kind: 'stance', priority: 5, when: [{ type: 'attacked', withinS: 4 }], do: { type: 'defend' }, ttlMs: 3_600_000 },
@@ -77,7 +79,7 @@ export const STANCE_SETTINGS = Object.freeze({
 	'default-retreat': Object.freeze({ condition: 'health_below', steady: 7, fight: 4, cautious: 10, fortress: 14 }),
 	'default-cover': Object.freeze({ condition: 'health_below', steady: 6, fight: 4, cautious: 9, fortress: 12 }),
 	'default-blaze-cover': Object.freeze({ condition: 'health_below', steady: 11, fight: 8, cautious: 14, fortress: 16 }),
-	// Health regrows only at hunger 18+, so eat below 18 in every stance.
+	// The normal hunger floor in every stance. Wounded bodies can top up for faster healing.
 	'default-eat': Object.freeze({ condition: 'hunger_below', steady: 18, fight: 18, cautious: 18, fortress: 18 }),
 });
 /** The eat stance's no-hostile range in the cautious stance (kit.rekit). */
@@ -106,6 +108,10 @@ export function resolveAutoStance(observation, previous = 'steady') {
 	const dimension = observation?.world?.dimension;
 	// Before fight: a fight's lower floors are what let wither skeletons kill on fortress decks.
 	if (dimension === 'minecraft:the_nether' && nearestWither(observation) <= (previous === 'fortress' ? FORTRESS_CLEAR_RANGE : FORTRESS_WITHER_RANGE)) return 'fortress';
+	// A pursuer can land another hit before the normal stance dwell. Keep the higher
+	// floor during recovery even if the old fight is still active under the sprint. A body that
+	// cannot heal gains nothing by leaving a fight, so it keeps the fight's own floor.
+	if (finishFirst() && canHeal(observation) && (urgentRetreat(observation) || previous === 'cautious' && observation?.player?.health < CAUTIOUS_CLEAR_HEALTH)) return 'cautious';
 	if (action?.active === true && STANCE_FIGHTS.has(action.actionType)) return 'fight';
 	if (dimension === 'minecraft:the_nether' || dimension === 'minecraft:the_end') return 'cautious';
 	const health = observation?.player?.health;
@@ -118,7 +124,7 @@ export const UNARMOURED_FIGHT_ARMOUR = 6;
 const UNARMOURED_FLOOR_RULES = new Set(['default-retreat', 'default-cover']);
 
 /** `armor` is the body's armour points. */
-export function materializeDefault(rule, stance = 'steady', armor = null) {
+export function materializeDefault(rule, stance = 'steady', armor = null, health = null) {
 	const copy = structuredClone(rule);
 	const setting = STANCE_SETTINGS[rule.id];
 	if (setting === undefined || !STANCES.includes(stance)) return copy;
@@ -129,7 +135,12 @@ export function materializeDefault(rule, stance = 'steady', armor = null) {
 	for (const condition of copy.when) if (condition.type === setting.condition && condition.not !== true) condition.value = setting[floorStance];
 	// kit.rekit: hurt (cautious), eat with a mob 4 blocks off rather than 8: a retreat's 10-block sprint leaves a chaser about that close.
 	if (rule.id === 'default-eat' && stance === 'cautious' && getSwitch('kit.rekit').value) {
-		for (const condition of copy.when) if (condition.type === 'hostile_near' && condition.not === true) condition.within = EAT_HURT_HOSTILE_RANGE;
+		// Full hunger plus saturation enables rapid regeneration. Change only a number,
+		// so the mod carries an ongoing meal and its cooldown through the transition.
+		for (const condition of copy.when) {
+			if (condition.type === 'hunger_below' && finishFirst() && Number.isFinite(health) && health < CAUTIOUS_CLEAR_HEALTH) condition.value = 20;
+			if (condition.type === 'hostile_near' && condition.not === true) condition.within = EAT_HURT_HOSTILE_RANGE;
+		}
 	}
 	return copy;
 }
@@ -517,7 +528,7 @@ export class ReflexBook {
 		for (const rule of gone) { agent.rules.delete(rule.id); agent.defaults.delete(rule.id); }
 		const missing = [...this.#defaults, ...here].filter((rule) => !agent.rules.has(rule.id) && !agent.declined.has(rule.id));
 		for (const rule of missing) {
-			agent.rules.set(rule.id, this.#instincts ? materializeDefault(rule, agent.stance, observation?.player?.armor) : structuredClone(rule));
+			agent.rules.set(rule.id, this.#instincts ? materializeDefault(rule, agent.stance, observation?.player?.armor, observation?.player?.health) : structuredClone(rule));
 			agent.defaults.add(rule.id);
 		}
 		const lastBreath = this.#syncLastBreath(agent.rules, agent.defaults, agent.declined);
@@ -549,13 +560,13 @@ export class ReflexBook {
 		const candidate = resolveAutoStance(observation, agent.stance);
 		if (candidate === agent.stance) agent.pendingStance = null;
 		// fortress takes effect at once: a wither skeleton closes 16 blocks in about the 3 s dwell.
-		else if (now || candidate === 'fortress') { agent.stance = candidate; agent.pendingStance = null; }
+		else if (now || candidate === 'fortress' || urgentRetreat(observation)) { agent.stance = candidate; agent.pendingStance = null; }
 		else if (agent.pendingStance !== candidate) { agent.pendingStance = candidate; agent.pendingSince = this.#now(); }
 		else if (this.#now() - agent.pendingSince >= STANCE_DWELL_MS) { agent.stance = candidate; agent.pendingStance = null; }
 		let changed = false;
 		for (const base of this.#defaults) {
 			if (!agent.defaults.has(base.id) || !agent.rules.has(base.id)) continue;
-			const next = materializeDefault(base, agent.stance, observation?.player?.armor);
+			const next = materializeDefault(base, agent.stance, observation?.player?.armor, observation?.player?.health);
 			if (JSON.stringify(next) === JSON.stringify(agent.rules.get(base.id))) continue;
 			agent.rules.set(base.id, next);
 			changed = true;
@@ -670,17 +681,20 @@ export class ReflexBook {
 		this.#pours.set(agentId, pours.filter(p => !(p.x === x && p.y === y && p.z === z && p.dimension === dimension)));
 	}
 
-	// A scooped source turns to air, and the observation lists no air rows, so a scoop is read from the inventory: one more
-	// water bucket than the last sample forgets the nearest remembered pour within a bucket's reach.
+	// A scoop leaves air, which has no block row. Require an empty bucket to
+	// become a full one nearby. Picking up a spare must not erase the source.
 	#forgetScoopedPour(agentId, before, after) {
 		const pours = this.#pours.get(agentId);
 		// Both samples must carry the inventory: one without it would read as zero buckets and the next as a scoop.
 		if (!pours?.length || !Array.isArray(before?.inventory?.items) || !Array.isArray(after?.inventory?.items)) return;
-		const buckets = sample => sample.inventory.items
-			.reduce((sum, item) => sum + (item?.itemId === 'minecraft:water_bucket' && Number.isFinite(item.count) ? item.count : 0), 0);
-		if (buckets(after) <= buckets(before)) return;
-		const at = after.position ?? after.player?.position;
 		const dimension = after.world?.dimension ?? null;
+		if ((before.world?.dimension ?? null) !== dimension || before.world?.worldId !== after.world?.worldId) return;
+		const count = (sample, id) => sample.inventory.items
+			.reduce((sum, item) => sum + (item?.itemId === id && Number.isFinite(item.count) ? item.count : 0), 0);
+		if (count(after, 'minecraft:water_bucket') <= count(before, 'minecraft:water_bucket')
+			|| count(after, 'minecraft:bucket') >= count(before, 'minecraft:bucket')) return;
+		// adaptObservation stores the wire position directly on the player.
+		const at = after.position ?? after.player?.position ?? after.player;
 		if (![at?.x, at?.y, at?.z].every(Number.isFinite)) return;
 		const reach = p => p.dimension === dimension ? Math.hypot(p.x + 0.5 - at.x, p.y + 0.5 - at.y, p.z + 0.5 - at.z) : Infinity;
 		// A pour the new sample still lists as a water source was not the one scooped.
@@ -717,7 +731,12 @@ export class ReflexBook {
 	/** One wake line: installed rules and the firing reports since the last wake (consumed). Null when there is nothing. */
 	takeReport(agentId) {
 		const agent = this.#agents.get(agentId);
-		if (agent === undefined || (agent.rules.size === 0 && agent.pending.length === 0)) return null;
+		if (agent === undefined) return null;
+		// A carried edit takes effect even if the associated move is refused.
+		// Keep a missing default visible until it is replaced or rearmed.
+		const off = [...this.#defaults, ...this.#dimensionDefaults[agent.dimension] ?? []]
+			.filter(rule => agent.declined.has(rule.id) && !agent.rules.has(rule.id)).map(rule => rule.id);
+		if (agent.rules.size === 0 && agent.pending.length === 0 && off.length === 0) return null;
 		// Lifetime next to each id: its context, or the seconds left once the ttl is near (default 600 s when unset).
 		const armed = this.list(agentId).map((row) => `${row.id}${row.kind === 'stance' ? '(stance)' : ''}${row.state === 'disabled' ? '(disabled)' : ''}${row.lacks ? `(${row.lacks})` : ''}${row.lasts !== undefined ? `(${LASTS_TEXT[row.lasts]})`
 			: Number.isFinite(row.expiresInS) && row.expiresInS <= EXPIRY_WARNING_S ? `(expires in ${row.expiresInS} s)` : ''}`);
@@ -727,7 +746,8 @@ export class ReflexBook {
 		agent.pending = [];
 		const error = agent.status?.error ? `; mod rejected the set: ${agent.status.error}` : '';
 		const stance = this.#instincts && agent.defaults.size > 0 ? `; stance ${agent.stance} (auto)` : '';
-		const head = `${armed.length > 0 ? `armed ${armed.join(', ')}` : 'none armed'}${stance}${expired.length > 0 ? `; expired: ${expired.join(', ')}` : ''}`;
+		const disabled = off.length ? `switched off: ${off.join(', ')}; ` : '';
+		const head = `${disabled}${armed.length > 0 ? `armed ${armed.join(', ')}` : 'none armed'}${stance}${expired.length > 0 ? `; expired: ${expired.join(', ')}` : ''}`;
 		let line = `${head}${reports.length > 0 ? `; fired: ${reports.join('; ')}` : ''}${error}`;
 		while (Buffer.byteLength(line, 'utf8') > MAX_REFLEX_REPORT_BYTES && reports.length > 1) {
 			reports.shift();

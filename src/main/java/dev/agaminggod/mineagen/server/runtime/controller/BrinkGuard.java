@@ -210,11 +210,17 @@ public final class BrinkGuard {
 				+ " (below: " + memory.savedBelow + ")";
 	}
 
-	/** The lethal or unseen drop a body takes when the only block under it breaks; null for a seen survivable fall. */
-	public static Fall dropThroughFloor(ServerPlayer player) {
-		return fall(ObservedTerrain.of(player), player.getBoundingBox().move(0.0D, -1.0D, 0.0D), player.level().getMinY(),
-				(x, y, z) -> VoidColumn.below(player.level(), x, y, z), player.fallDistance + 1.0D,
-				player.getHealth() + player.getAbsorptionAmount());
+	/** The lethal or unseen drop a body takes when the only block under it breaks; null for a seen survivable fall or water. */
+	public static Fall dropThroughFloor(ServerPlayer player, BlockPos removed) {
+		// Scan from the bottom of the removed block. Moving down a whole block would skip the cell
+		// immediately below a bottom slab, including a possible landing or lava.
+		AABB box = player.getBoundingBox();
+		double height = box.minY - removed.getY();
+		int blocks = Mth.ceil(height - 1.0E-7D);
+		Fall lower = fall(ObservedTerrain.of(player), box.move(0.0D, -height, 0.0D), player.level().getMinY(),
+				(x, y, z) -> VoidColumn.below(player.level(), x, y, z), player.fallDistance + blocks,
+				player.getHealth() + player.getAbsorptionAmount(), true);
+		return lower == null || lower.unknown() ? lower : new Fall(lower.below(), lower.drop() + blocks);
 	}
 
 	private static boolean destinationBelow(ServerPlayer player, Memory memory) {
@@ -702,7 +708,7 @@ public final class BrinkGuard {
 	}
 
 	/** Vanilla's Player.canFallAtLeast for the body's box shifted by (dx, dz): nothing under it within a step. */
-	static boolean unsupported(ServerPlayer player, double dx, double dz) {
+	public static boolean unsupported(ServerPlayer player, double dx, double dz) {
 		return unsupportedAt(player, player.getBoundingBox().move(dx, 0.0D, dz));
 	}
 
@@ -863,6 +869,13 @@ public final class BrinkGuard {
 
 	/** As above over a view of the terrain, for a body that has fallen {@code fallen} blocks with {@code health} left. */
 	static Fall fall(WalkabilityView world, AABB box, int minY, VoidProbe voidBelow, double fallen, double health) {
+		return fall(world, box, minY, voidBelow, fallen, health, false);
+	}
+
+	/** As above; with {@code waterCatches}, water met before any other landing takes the fall's damage away, as in vanilla. */
+	static Fall fall(WalkabilityView world, AABB box, int minY, VoidProbe voidBelow, double fallen, double health,
+			boolean waterCatches) {
+		int water = Integer.MAX_VALUE;
 		int feetY = Mth.floor(box.minY + 1.0E-4D);
 		int land = Integer.MAX_VALUE, burn = Integer.MAX_VALUE, voids = 0, columns = 0;
 		String burnKind = null;
@@ -903,12 +916,14 @@ public final class BrinkGuard {
 					// A hanging vine is handhold, not a landing; releasing it still falls through this column.
 					if (cell == WalkabilityView.Cell.CLEAR || cell == WalkabilityView.Cell.CLIMBABLE) continue;
 					// Floor, wall or water ends the fall here.
-					land = Math.min(land, depth);
+					if (waterCatches && cell == WalkabilityView.Cell.WATER) water = Math.min(water, depth);
+					else land = Math.min(land, depth);
 					break;
 				}
 			}
 		}
-		if (burnKind != null && burn <= land) return new Fall(burnKind, burn - 1);
+		if (burnKind != null && burn <= Math.min(land, water)) return new Fall(burnKind, burn - 1);
+		if (water < land) return null;
 		if (land == Integer.MAX_VALUE) {
 			if (columns > 0 && voids == columns) return new Fall("void", SafeStep.MAX_COUNTED_DROP);
 			// No landing known under any column: a drop whose bottom the player has not seen.

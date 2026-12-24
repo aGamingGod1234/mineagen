@@ -100,3 +100,19 @@ test('under cover the provider wake carries now.up with the last open sky and th
 	const encoded = decodeModelFacts(JSON.parse(encodeNativeEventInput(planner.requests.at(-1).input, new ModelObservationViews()).split('\n')[1]));
 	assert.equal(encoded.now.up, event.now.up);
 });
+
+test('sighting a perched dragon turns an ordinary entity update into an urgent landing alert', async t => {
+	const { validateProtocolV2Payload } = await import('../src/protocol-v2.mjs');
+	const { wake, planner } = await coordinator(t);
+	const dimension = 'minecraft:the_end';
+	await wake(wire(1, { dimension }));
+	const sample = wire(2, { dimension });
+	const uuid = '00000000-0000-4000-8000-0000000000a1';
+	sample.payload.view.yaw = 135; // Face the fountain from (10, 64, 10).
+	sample.payload.changedFacts = ['entities.' + uuid];
+	sample.payload.entities = [{ uuid, type: 'minecraft:ender_dragon', name: 'Ender Dragon', perceivedBy: 'sight',
+		position: { x: 0, y: 68, z: 0 }, distance: Math.hypot(10, 4, 10), alive: true, appearance: { motion: 'perched' } }];
+	sample.payload = validateProtocolV2Payload('observation', sample.payload);
+	const landing = await wake(sample);
+	assert.deepEqual([landing.trigger, planner.requests.at(-1).priority], ['dragon_perched', 'urgent']);
+});

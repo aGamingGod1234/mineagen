@@ -146,9 +146,9 @@ test('an older cache is imported only where build, prefix, wake, profile and run
 		const row = (caseId, sample, rendered) => ({ schemaVersion: 1, kind: 'decision-eval-sample', caseId, sample, provider: 'fake', model: 'claude-opus-5-5', effort: 'low', viewIdMode: 'option',
 			build: { commit: written.build.commit, dirty: false }, rendered, calls: [], stop: 'turn_end', error: null, usage: { costUsd: 0.05 } });
 		const good = { prefixSha256: written.renders['imp-1'] && written.build.prefixSha256, encodedSha256: written.renders['imp-1'].encodedSha256, sentMatches: true };
-		await writeFile(path.join(old, 'imp-1-0000.jsonl'), `${JSON.stringify(row('imp-1', 0, good))}\n`);
+		await writeFile(path.join(old, 'imp-1-0123456789abcdef.jsonl'), `${JSON.stringify(row('imp-1', 0, good))}\n`);
 		// Same case, but a different wake: must not be imported.
-		await writeFile(path.join(old, 'imp-2-0000.jsonl'), `${JSON.stringify(row('imp-2', 0, { ...good, encodedSha256: 'f'.repeat(64) }))}\n`);
+		await writeFile(path.join(old, 'imp-2-0123456789abcdef.jsonl'), `${JSON.stringify(row('imp-2', 0, { ...good, encodedSha256: 'f'.repeat(64) }))}\n`);
 		const report = async (extra) => JSON.parse((await call(['--cases', file, '--provider', 'fake', '--samples', '1', '--cache-dir', path.join(root, 'cache'), '--import-cache', path.join(root, 'old-cache'), '--cache-report', ...extra])).stdout.trim().split('\n').pop());
 		if (written.build.dirty) {
 			assert.equal((await report(['--import-runtime', 'fake'])).cached, 0, 'a dirty build never imports: its old samples may come from other code');

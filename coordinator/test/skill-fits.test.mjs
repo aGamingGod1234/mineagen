@@ -21,7 +21,7 @@ const goldKit = [item('gold_ingot', 32), item('golden_boots', 1, 'feet')];
 
 test('fight_until blaze: rods open, in the Nether, a spawner or blaze within 24 m, a weapon', () => {
 	const gear = [item('iron_sword'), item('bow'), item('arrow', 40)];
-	const spawner = { blockId: 'minecraft:spawner', x: 8, y: 64, z: 0 };
+	const spawner = { blockId: 'minecraft:spawner', x: 8, y: 64, z: 0, appearance: { mob: 'minecraft:blaze' } };
 	assert.equal(skillFitsLine({ observation: sample({ items: gear, blocks: [spawner] }), needs: [rods] }),
 		'fight_until mob:minecraft:blaze untilItem:minecraft:blaze_rod untilCount:6 (spawner 8 m, iron_sword, bow + 40 arrows, rods 1/6)');
 	// A remembered blaze spawner counts; a blaze in view is the fact when no spawner is near.
@@ -47,7 +47,7 @@ test('at a blaze spawner, skillFits finishes a dragon plan’s rods before an av
 		predicate: { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon' },
 	} };
 	await views.observe(r, sample({ items: [item('iron_sword'), item('blaze_rod')],
-		blocks: [{ blockId: 'minecraft:spawner', x: 8, y: 64, z: 0 }], entities: [mob('enderman', 6)] }));
+		blocks: [{ blockId: 'minecraft:spawner', x: 8, y: 64, z: 0, appearance: { mob: 'minecraft:blaze' } }], entities: [mob('enderman', 6)] }));
 	await views.operate(r, normalizeMinecraftToolCall('taskPlan', { operation: 'replace', plan: { steps: [
 		step('pearls', 'has:minecraft:ender_pearl*12'), step('rods', 'has:minecraft:blaze_rod*6 | has:minecraft:ender_eye*12'),
 	] } }));

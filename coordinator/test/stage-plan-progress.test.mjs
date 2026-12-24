@@ -280,3 +280,21 @@ test('a walk that stopped on sight of a spawner meets the seen-spawner step with
  now += 1000; await views.observe(record, sample(now, nether));
  assert.match(views.continuity(record).plan, /^open rods\[.*\]; done fortress/);
 });
+
+for (const variant of ['replay', 'old world', 'old revision', 'seven plus one replay', 'eight attempts']) {
+ test('count failed attempts only once in the current world and goal - ' + variant, async () => {
+  const views = new LiveTaskViews({ now: () => T0 });
+  await views.observe(record, sample(T0));
+  const receipts = Array.from({ length: REPEAT_COUNT }, (_, index) => ({
+   goalRevision: variant === 'old revision' ? 0 : 1, worldId: variant === 'old world' ? 'earlier' : 'w1',
+   actionType: 'travel_to', actionId: 'walk-' + (variant === 'replay' ? 0 : variant === 'seven plus one replay' ? index % 7 : index),
+   state: 'FAILED', reasonCode: 'NO_ROUTE', executionStarted: true, observedAtEpochMs: T0 + 100 * index,
+  }));
+  for (const receipt of receipts) await views.actionReceipt(record, receipt);
+  assert.equal(views.progressWake(record), variant === 'eight attempts' ? 'repeated_result' : null);
+  if (variant === 'seven plus one replay') {
+   await views.actionReceipt(record, { ...receipts[0], actionId: 'new', observedAtEpochMs: T0 + 1000 });
+   assert.equal(views.progressWake(record), 'repeated_result');
+  }
+ });
+}

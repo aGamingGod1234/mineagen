@@ -34,6 +34,7 @@ public final class DurableActionJournalVerification {
 		UUID goalId = UUID.randomUUID();
 		ServerActionRequest request = request(agentId, 8L, "action-accepted", "step-accepted", 1L);
 		verifyTickGroupCommit(directory, agentId, goalId);
+		verifyReceiptDrain(directory, agentId, goalId);
 		verifyCrashBoundaries(directory);
 
 		DurableActionJournal accepted = DurableActionJournal.open(path);
@@ -179,7 +180,7 @@ public final class DurableActionJournalVerification {
 		} catch (IOException exception) {
 			throw new AssertionError(exception);
 		}
-		return 70;
+		return 76;
 	}
 
 	private static void verifyCrashBoundaries(Path directory) {
@@ -269,6 +270,28 @@ public final class DurableActionJournalVerification {
 			throw new AssertionError("could not run journal crash worker", exception);
 		} catch (IOException exception) {
 			throw new AssertionError("could not run journal crash worker", exception);
+		}
+	}
+
+	private static void verifyReceiptDrain(Path directory, AgentId agentId, UUID goalId) {
+		Path path = directory.resolve("receipt-drain.journal");
+		ServerActionRequest action = request(agentId, 8L, "last-action", "last-step", 1L);
+		ServerActionResult terminal = result(action, "DONE");
+		try (DurableActionJournal journal = DurableActionJournal.open(path)) {
+			journal.acceptForTick(action, goalId);
+			if (!journal.hasPendingReceipts(agentId)) throw new AssertionError("Staged input still needs a receipt");
+			if (journal.hasPendingReceipts(AgentId.random())) throw new AssertionError("The drain is scoped to the player");
+			journal.flushTickGroup();
+			if (!journal.hasPendingReceipts(agentId)) throw new AssertionError("Accepted input still needs a receipt");
+			journal.terminalIfAcceptedForTick(terminal);
+			journal.flushTickGroup();
+			journal.queueAcknowledgement(agentId, action.goalRevision(), action.actionId());
+			if (!journal.hasPendingReceipts(agentId)) throw new AssertionError("A queued ACK is not durable");
+			journal.flushTickGroup();
+			if (journal.hasPendingReceipts(agentId)) throw new AssertionError("Forced ACK must release teardown");
+		}
+		try (DurableActionJournal reopened = DurableActionJournal.open(path)) {
+			assertEntry(reopened, DurableActionJournal.Phase.ACKNOWLEDGED, action, terminal);
 		}
 	}
 

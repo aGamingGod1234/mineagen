@@ -23,7 +23,8 @@ async function probe(run, { position = saved.before.position, frame = null, heal
    const moving = payload.actionType === 'travel_to'; if (moving) moves.push(payload.arguments);
    const receipt = moving ? moves.length === 1 ? saved.receipt : { state: 'FAILED', reasonCode: 'NO_TOOL' }
     : { state: 'SUCCEEDED', reasonCode: 'CONTROL_SEGMENT_COMPLETED' };
-   queueMicrotask(() => runtime.onActionResult(record, { ...receipt, actionId: payload.actionId,
+   // Rebind every identifier on the historical result to the command this fixture sent.
+   queueMicrotask(() => runtime.onActionResult(record, { ...receipt, actionId: payload.actionId, commandId: payload.actionId, traceId: payload.traceId,
     goalRevision: record.goalRevision, executionStarted: true, physicalAttempted: true }));
   } },
  });

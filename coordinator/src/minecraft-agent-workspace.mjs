@@ -4,6 +4,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { applyWindowsOwnerOnlyDacl } from './private-artifact-permissions.mjs';
+import { crossingEnabled } from './portal-readiness.mjs';
 import { getSwitch } from './switches.mjs';
 
 const AGENTS_TEMPLATE = 'AGENTS.md';
@@ -11,7 +12,8 @@ const SKILL_TEMPLATE = path.join('.codex', 'skills', 'minecraft-control', 'SKILL
 const CONTROL_REFERENCE_TEMPLATE = path.join('.codex', 'skills', 'minecraft-control', 'references', 'control-reference.md');
 // The in-game instructions as portal.door and prep.rulesOff change them: the workspace copy swaps these sentences,
 // so an arm's saved workspace AGENTS.md shows what that arm read.
-const KIT_RULE = 'Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16–32 cooked food or at least 128 prepared food points.';
+const KIT_RULE = 'Stock cooked food before mining. Aim for full iron and a shield before lighting. Follow now.route at the portal. If ready, cross safely, step clear and guard the exit. Skip supply trips.';
+const FULL_KIT_RULE = 'Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots, equip a shield in the off hand, and stock 16–32 cooked food or at least 128 prepared food points.';
 const DOOR_FOOD = 'cross with the food you carry: cook raw meat you hold if a furnace is at hand, and with no food at all take one meal from animals already in view. Never leave a lit portal to hunt.';
 const DOOR_RULE = `Before entering the Nether, including after a death, wear an iron-or-better helmet, chestplate, leggings and boots and equip a shield in the off hand, then ${DOOR_FOOD}`;
 const DOOR_ONLY_RULE = `At a lit portal, ${DOOR_FOOD}`;
@@ -23,7 +25,8 @@ const HUNGER_NEAR = 'At hunger or health <=14/20, eat carried food or get nearby
 export function agentInstructions(text, environment = process.env) {
 	const door = getSwitch('portal.door', environment).value;
 	const rulesOff = getSwitch('prep.rulesOff', environment).value;
-	if (!door && !rulesOff) return text;
+	if (crossingEnabled(environment)) return text;
+	if (!door && !rulesOff) return text.replace(KIT_RULE, FULL_KIT_RULE);
 	const swap = (from, to) => {
 		if (!text.includes(from)) throw new Error(`AGENTS.md no longer holds the sentence portal.door or prep.rulesOff replaces: ${from.slice(0, 60)}`);
 		text = text.replace(from, to);

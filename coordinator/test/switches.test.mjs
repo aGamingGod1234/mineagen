@@ -155,6 +155,8 @@ const READS = [
 	['obtain.cleanupGoOn', 'coordinator/src/obtain-runner.mjs', "getSwitch('obtain.cleanupGoOn', process.env)"],
 	['obtain.fillEdge', 'coordinator/src/obtain-runner.mjs', "const FILL_EDGE = getSwitch('obtain.fillEdge').value;"],
 	['route.forestPearls', 'coordinator/src/skill-fits.mjs', "getSwitch('route.forestPearls').value"],
+	['retreat.finishFirst', 'coordinator/src/retreat-recovery.mjs', "getSwitch('retreat.finishFirst').value"],
+	['fortress.focus', 'coordinator/src/fortress-focus.mjs', "getSwitch('fortress.focus').value"],
 	['kit.habit', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.habit', environment)"],
 	['kit.netherEntry', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.netherEntry', environment)"],
 	['fight.blazeSurvival', 'coordinator/src/skill-fits.mjs', "getSwitch('fight.blazeSurvival', environment)"],
@@ -165,8 +167,8 @@ const READS = [
 	['end.highDescent', 'coordinator/src/dragon-fight-facts.mjs', "getSwitch('end.highDescent', environment)"],
 	['stock.foodFloor', 'coordinator/src/skill-fits.mjs', "getSwitch('stock.foodFloor', environment)"],
 	['stock.foodFloor', 'coordinator/src/obtain-runner.mjs', "getSwitch('stock.foodFloor').value"],
-	['stock.portalGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.portalGate').value"],
-	['stock.descentGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentGate').value"],
+	['stock.portalGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.portalGate', this.#environment).value"],
+	['stock.descentGate', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentGate', this.#environment).value"],
 	['stock.descentDayOnly', 'coordinator/src/system1/habits.mjs', "getSwitch('stock.descentDayOnly').value"],
 	['end.bucketHotbar', 'coordinator/src/system1/habits.mjs', "getSwitch('end.bucketHotbar').value"],
 	['end.crystalGone', 'coordinator/src/dragon-fight-facts.mjs', "getSwitch('end.crystalGone', environment)"],
@@ -202,9 +204,14 @@ const READS = [
 	['reflex.holdRun', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexEngine.java', 'Switches.get("reflex.holdRun")'],
 	['reflex.eatThrough', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexScheduler.java', 'Switches.get("reflex.eatThrough")'],
 	['reflex.throwRoom', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.throwRoom")'],
+	['dig.landingCheck', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("dig.landingCheck")'],
+	['reflex.retreatShield', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.retreatShield")'],
+	['travel.directPillar', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.directPillar")'],
+	['pickup.rodStep', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerItemPickupController.java', 'Switches.get("pickup.rodStep")'],
 	['kit.rekit', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.rekit', environment)"],
 	['kit.ironTripArmour', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.ironTripArmour', environment)"],
 	['kit.tripOverrule', 'coordinator/src/kit-habit.mjs', "getSwitch('kit.tripOverrule', environment)"],
+	['portal.readyCrossing', 'coordinator/src/portal-readiness.mjs', "getSwitch('portal.readyCrossing', environment)"],
 	['portal.door', 'coordinator/src/skill-fits.mjs', "getSwitch('portal.door', environment)"],
 	['prep.rulesOff', 'coordinator/src/minecraft-agent-workspace.mjs', "getSwitch('prep.rulesOff', environment)"],
 	['reflex.unarmouredFloor', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.unarmouredFloor')"],
@@ -226,6 +233,7 @@ const READS = [
 	['reflex.lavaCutStep', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/ReflexActions.java', 'Switches.get("reflex.lavaCutStep")'],
 	['body.junkRoom', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/KillDropCollector.java', 'Switches.get("body.junkRoom")'],
 	['orders.clockFollowsGame', 'coordinator/src/dynamic-main.mjs', "getSwitch('orders.clockFollowsGame', coordinatorEnvironment)"],
+	['orders.concurrentPlan', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.concurrentPlan', this.#environment)"],
 	['orders.newerTakesOver', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.newerTakesOver')"],
 	['reflex.respawnRearm', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('reflex.respawnRearm')"],
 	['reflex.airLastBreath', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.airLastBreath')"],
@@ -476,6 +484,10 @@ public class SwitchesParity {
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_REFLEX_HOLD_RUN")).trim()),
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_EAT_THROUGH")).trim()),
 				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_THROW_ROOM")).trim()),
+				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_LANDING_CHECK")).trim()),
+				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_RETREAT_SHIELD")).trim()),
+				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_DIRECT_PILLAR")).trim()),
+				!"off".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_ROD_STEP")).trim()),
 				"true".equalsIgnoreCase(p.getOrDefault("mineagen.watch", "false").trim()), strikeRearm, defaultRearm,
 				(!p.containsKey("mineagen.reflex.airCeiling") && !env.containsKey("MINEAGEN_REFLEX_AIR_CEILING"))
 						|| "true".equalsIgnoreCase(p.get("mineagen.reflex.airCeiling"))
@@ -514,7 +526,7 @@ public class SwitchesParity {
 				// fight.ownShelter is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.fight.ownShelter")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_FIGHT_OWN_SHELTER")).trim()) };
 		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();
@@ -589,5 +601,19 @@ test('the Java Switches mirror resolves and describes the same values as the coo
 		});
 	} finally {
 		rmSync(work, { recursive: true, force: true });
+	}
+});
+
+test('normal play enables planning and portal readiness with independent rollback', () => {
+	const settings = {
+		'orders.concurrentPlan': 'MINEAGEN_CONCURRENT_PLAN',
+		'portal.readyCrossing': 'MINEAGEN_READY_CROSSING',
+	};
+	const defaults = resolveSwitches({});
+	for (const [name, variable] of Object.entries(settings)) {
+		assert.deepEqual(defaults.get(name), { value: true, source: 'default' });
+		const restored = resolveSwitches({ [variable]: 'off' });
+		assert.deepEqual(restored.get(name), { value: false, source: 'env' });
+		for (const other of Object.keys(settings)) if (other !== name) assert.deepEqual(restored.get(other), defaults.get(other));
 	}
 });

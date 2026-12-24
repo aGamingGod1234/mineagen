@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.compat.McCompat;
+import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
 
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
@@ -18,6 +19,17 @@ public final class EndermanGaze {
 
 	/** {@code pitch}, or the nearest pitch below (else above) it whose view along {@code yaw} meets no calm enderman's eyes. */
 	public static float clearPitch(ServerPlayer player, float yaw, float pitch) {
+		return clearPitch(player, yaw, pitch, -60.0F, 60.0F);
+	}
+
+	/** Check the view the body will actually use this tick. Search inside the turn budget so that a
+	 * later clamp cannot move a clear view back onto the same eyes. The inputs are already eased. */
+	public static float clearStepPitch(ServerPlayer player, float yaw, float pitch) {
+		float limit = AgentInputStates.MAX_TURN_STEP_DEGREES;
+		return clearPitch(player, yaw, pitch, Math.max(-90.0F, player.getXRot() - limit), Math.min(90.0F, player.getXRot() + limit));
+	}
+
+	private static float clearPitch(ServerPlayer player, float yaw, float pitch, float min, float max) {
 		if (!LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM.test(player)) return pitch;
 		var endermen = player.level().getEntitiesOfClass(McCompat.ENDERMAN, player.getBoundingBox().inflate(RANGE),
 				enderman -> enderman.isAlive() && enderman.getTarget() != player && !enderman.isInvisibleTo(player));
@@ -26,9 +38,9 @@ public final class EndermanGaze {
 		if (clear(player, eye, endermen, yaw, pitch)) return pitch;
 		for (int step = 1; step <= 12; step++) {
 			float down = pitch + STEP * step;
-			if (down <= 60.0F && clear(player, eye, endermen, yaw, down)) return down;
+			if (down <= max && clear(player, eye, endermen, yaw, down)) return down;
 			float up = pitch - STEP * step;
-			if (up >= -60.0F && clear(player, eye, endermen, yaw, up)) return up;
+			if (up >= min && clear(player, eye, endermen, yaw, up)) return up;
 		}
 		return pitch;
 	}

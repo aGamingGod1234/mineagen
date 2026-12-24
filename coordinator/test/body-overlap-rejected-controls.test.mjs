@@ -9,7 +9,8 @@ const tick = () => new Promise(resolve => setImmediate(resolve));
 function harness() {
 	const sent = [];
 	const runtime = new NativeToolRuntime({ bridge: { send: async (...args) => sent.push(args) } });
-	runtime.updateObservation(record, { player: { x: 0, y: 64, z: 0, health: 20 }, observedAtEpochMs: Date.now() }, { eventSequence: 1 });
+	runtime.updateObservation(record, { ready: true, world: { worldId: 'w', dimension: 'minecraft:overworld' },
+		player: { x: 0, y: 64, z: 0, health: 20, onGround: true }, observedAtEpochMs: 1_000 }, { eventSequence: 1 });
 	let ordinal = 0;
 	return {
 		runtime,
@@ -18,7 +19,7 @@ function harness() {
 		cancels: () => sent.filter(([type]) => type === 'action_cancel').map(([, , payload]) => payload),
 		finish: (actionId, leg, state = 'SUCCEEDED') => runtime.onActionResult(record, {
 			actionId, state, reasonCode: state === 'SUCCEEDED' ? 'ACTION_COMPLETED' : 'ACTION_CANCELLED',
-			actionObservation: { position: { x: 0, y: 64, z: 20 * leg } },
+			actionObservation: { position: { x: 0, y: 64, z: 20 * leg } }, executionStarted: true, physicalAttempted: true,
 		}),
 	};
 }

@@ -123,6 +123,15 @@ export function craftsFromHeld(o, itemId, { reserved = null, count = 1 } = {}) {
 	const ids = [bare(itemId)];
 	const sound = plan => plan.needs.length === 0 && plan.unreachable.length === 0;
 	try {
+		// An optional second shield can wait. Price it together with the next pickaxe's sticks
+		// even underground, where an essential craft may otherwise spend the last planks.
+		if (ids[0] === 'shield' && count > 1) {
+			const held = take(counts);
+			let picks = 0;
+			for (const [id, n] of held) if (/^(stone|copper|iron|diamond|netherite)_pickaxe$/.test(id)) picks += n;
+			const also = picks < 2 ? [{ ids: ['stick'], count: 2 }] : [];
+			return sound(planObtain({ ids, count, also }, { held, dimension: o?.world?.dimension }));
+		}
 		const held = take(keepPickaxeMakings(counts, ids));
 		if (sound(planObtain({ ids, count }, { held, dimension: o?.world?.dimension }))) return true;
 		return o?.player?.skyOpen === false && sound(planObtain({ ids, count }, { held: take(counts), dimension: o?.world?.dimension }));
@@ -133,7 +142,7 @@ export function craftsFromHeld(o, itemId, { reserved = null, count = 1 } = {}) {
  * The next kit step from a fresh observation, or null when the kit is kept or the body is hurt. Equips come first (free),
  * then food in reach, then a shield, then one armour piece from spare iron, then a spare shield in the Overworld.
  */
-export function nextKitStep(o, { reserved = null, topUp = false, triedIronLevel = false } = {}) {
+export function nextKitStep(o, { reserved = null, topUp = false, triedIronLevel = false, pendingStations = [] } = {}) {
 	const items = (o?.inventory?.items ?? []).filter(item => item?.count > 0 && typeof item.itemId === 'string');
 	if (!Array.isArray(o?.inventory?.items)) return null;
 	const health = o?.player?.health;
@@ -237,6 +246,10 @@ export function nextKitStep(o, { reserved = null, topUp = false, triedIronLevel 
 	// so the step asks for one more than the usable ones and crafts exactly one.
 	const routeArmour = worn('chest') && worn('feet');
 	const usable = heldCounts(o).get('shield') ?? 0;
+	// Leave space for recovering our table or furnace. Do not start a second table while the
+	// first is still out. Replacing a broken shield and wearing carried gear stay available.
+	if (usable === 1 && (pendingStations.length > 0 || o.continuity?.rememberedSections?.includes('inventory')
+		|| items.filter(item => numbered(item) || item.slot === 'mainhand').length >= 36)) return null;
 	if (shields.length === 1 && usable <= 1 && routeArmour && spare >= 1 && wood >= 6 && (o.world?.dimension ?? 'minecraft:overworld') === 'minecraft:overworld'
 		&& craftable('minecraft:shield', usable + 1)) return smeltFirst(1, KIT_CRAFT_TIMEOUT_MS + smeltTime(1)) ?? { kind: 'craft', itemId: 'minecraft:shield', count: usable + 1 };
 	return null;
@@ -251,7 +264,7 @@ export function kitHabitEnabled(environment = {}) {
  * Runs kit steps after an obtain; craft(itemId, count, timeoutMs) runs a nested obtain. Stops at the first step that
  * does not succeed, a repeated craft, or the step cap; stop.result is set to the result of the step that did not succeed.
  */
-export async function keepKit(body, craft, { stopped = () => false, reserved = null, stop = {}, topUp = false, onTopUp = () => {} } = {}) {
+export async function keepKit(body, craft, { stopped = () => false, reserved = null, stop = {}, pendingStations = [], topUp = false, onTopUp = () => {} } = {}) {
 	const done = [], crafted = new Set();
 	let toppedUp = false, triedIronLevel = false;
 	const fullTrip = netherKitEnabled();
@@ -261,7 +274,7 @@ export async function keepKit(body, craft, { stopped = () => false, reserved = n
 	const startTopUp = () => { if (!toppedUp) { toppedUp = true; onTopUp(); } };
 	for (let index = 0; index < cap && !stopped(); index += 1) {
 		// A top-up's chestplate may follow its raw iron in the same run (its fuel gathered then); a repeat of either ends the run.
-		const step = nextKitStep(await body.observe(), { reserved, topUp, triedIronLevel });
+		const step = nextKitStep(await body.observe(), { reserved, topUp, triedIronLevel, pendingStations });
 		if (step === null) break;
 		let result;
 		const name = step.itemId.replace(/^minecraft:/, '');

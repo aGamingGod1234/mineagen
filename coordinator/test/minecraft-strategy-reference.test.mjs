@@ -233,11 +233,12 @@ test('the End topic carries a directly valid optional cloud rule without another
  assert.equal(normalized.kind, 'reflexes');
  assert.equal(normalized.reflexes[0].when[0].type, 'cloud_near');
  assert.equal(normalized.reflexes[0].do.type, 'sprint_away');
- assert.equal(normalized.reflexes[0].priority, 8, 'priority9 remains available for a gaze guard');
+ assert.equal(normalized.reflexes[0].priority, 8, 'the optional rule stays below the automatic breath escape');
  assert.equal(normalized.reflexes[0].ttlMs, 3_600_000);
  assert.deepEqual(args, before);
  assert.match(page.reference, /Optional first-call cloud rule/);
- assert.match(page.reference, /refuse unsafe\/unseen footing.*gaze guards need higher priority/);
+ assert.match(page.reference, /refuse unsafe\/unseen footing.*Keep `default-gaze` on/);
+ assert.match(page.reference, /Keep `default-breath` on even in melee/);
  assert.match(page.reference, /Leaving breath precedes eating/);
  assert.ok(Buffer.byteLength(toolResultContent(page).contentItems[0].text) <= 4096);
  const wrong = structuredClone(args);

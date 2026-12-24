@@ -43,3 +43,34 @@ export function gatherStand(observation, wanted, target, body) {
 	const step = Math.abs(dx) >= Math.abs(dz) ? { x: Math.sign(dx) || 1, z: 0 } : { x: 0, z: Math.sign(dz) || 1 };
 	return { x: target.x + 0.5 + step.x, y: footY, z: target.z + 0.5 + step.z };
 }
+
+/** Only an untouched, matching floor refusal can authorize gather to try another stance. */
+export function refusedGatherFloor(result, target) {
+	const hit = result?.actionObservation?.target;
+	return result?.state === 'FAILED' && result.reasonCode === 'UNSEEN_BELOW'
+		&& result.executionStarted === false && result.physicalAttempted === false
+		&& hit?.kind === 'block' && hit.worldChanged === false && hit.expectedId === target.blockId && hit.currentId === target.blockId
+		&& hit.position?.x === target.x && hit.position.y === target.y && hit.position.z === target.z;
+}
+
+// A full outline alone does not make a safe floor (powder snow, magma, falling blocks).
+const STABLE_FLOOR = /^minecraft:(stone|deepslate|cobblestone|cobbled_deepslate|andesite|granite|diorite|tuff|dirt|grass_block|netherrack|blackstone|end_stone|[a-z_]+_planks)$/;
+
+/** A single level step. Recheck the same floor after turning back toward the target. */
+export function gatherSide(o, target, stand = null) {
+	const feet = gatherBodyAt(o);
+	const blocks = o.blocks ?? [];
+	const seen = (row) => row.visible !== false && !row.stale && !row.remembered && row.perceivedBy !== 'sound';
+	if (!feet || feet.y !== target.y + 1 || o.continuity?.rememberedSections?.includes('blocks')
+		|| Math.hypot(o.velocity?.x ?? 0, o.velocity?.z ?? 0) > 0.02
+		|| blocks.some(b => /^minecraft:(lava|fire|soul_fire)$/.test(b.blockId))
+		|| !blocks.some(b => seen(b) && b.x === target.x && b.y === target.y && b.z === target.z && b.blockId === target.blockId)) return null;
+	// A standing player is 0.6 blocks wide. Keep the whole footprint on the selected cube.
+	const from = stand ?? target;
+	if (Math.abs(feet.x - from.x - 0.5) > 0.19 || Math.abs(feet.z - from.z - 0.5) > 0.19) return null;
+	return blocks.find(b => seen(b) && b.y === target.y && Math.abs(b.x - target.x) + Math.abs(b.z - target.z) === 1
+		&& STABLE_FLOOR.test(b.blockId) && !b.fluid && b.replaceable === false && b.boundsTruncated === false
+		&& b.bounds?.some(box => box.minX === 0 && box.minY === 0 && box.minZ === 0 && box.maxX === 1 && box.maxY === 1 && box.maxZ === 1)
+		&& (stand ? b.x === stand.x && b.z === stand.z && b.blockId === stand.blockId : b.placeableFaces?.includes('up'))
+		&& !blocks.some(c => c.x === b.x && c.z === b.z && (c.y === b.y + 1 || c.y === b.y + 2))) ?? null;
+}

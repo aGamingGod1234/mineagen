@@ -34,7 +34,12 @@ for prefix in ("dev.agaminggod.mineagen.server.runtime.input.",
                "dev.agaminggod.mineagen.server.runtime.",
                "net.minecraft.world.phys.shapes.", "net.minecraft.world.level.block."):
     methods = methods.replace(prefix, "")
-click = method(BUILDER.read_text(), "static boolean click(")
+# Door clicks use the adjacent cell by default. Pillars can name a different
+# placement cell. Keep the production delegation intact in the fixture.
+builder = BUILDER.read_text()
+click = "\n".join(method(builder, signature) for signature in (
+    "static boolean click(ServerPlayer player, BlockHitResult hit)",
+    "static boolean click(ServerPlayer player, BlockHitResult hit, BlockPos placed)"))
 
 fixture = r"""
 import java.util.*;
@@ -145,6 +150,15 @@ public class DoorCloseRegression {
   static void check(boolean ok, String message) { if (!ok) throw new AssertionError(message); }
   public static void main(String[] args) {
     int cases = 0;
+    {
+      ServerPlayer p = new ServerPlayer();
+      BlockPos hit = new BlockPos(1,64,0);
+      p.hit = new BlockHitResult(hit,1);
+      check(!TravelBuilder.click(p,p.hit),"a change on the hit cell alone is not adjacent placement");
+      check(TravelBuilder.click(p,p.hit,hit),"an explicit placement cell is checked directly");
+      check(p.gameMode.clicks == 2,"each overload sends exactly one click");
+      cases++;
+    }
     for (Object block : List.of(new DoorBlock(), new FenceGateBlock())) {
       // Hit either half: only the clicked block toggles in this fake, deliberately leaving adjacent air unchanged.
       for (int dy : block instanceof DoorBlock ? new int[]{0,1} : new int[]{0}) {

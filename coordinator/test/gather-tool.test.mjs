@@ -111,3 +111,144 @@ test('gather looks at the sample the server publishes with each break instead of
 	assert.equal(breaks, 5);
 	assert.equal(requests, 1, `${requests} observation requests for ${breaks} breaks`);
 });
+
+async function floorGather({ refusal = {}, change = () => {}, walk = true, retry = true } = {}) {
+	const { NativeToolRuntime } = await import('../src/native-tool-runtime.mjs');
+	const record = { agentId: 'gatherer', provider: 'codex', model: 'test-model', reasoningEffort: 'low', serviceTier: 'fast', goalRevision: 3, currentGoal: 'get cobblestone' };
+	const target = { x: -2, y: 63, z: 1, blockId: 'minecraft:stone' };
+	const support = { ...target, x: -1, blockId: 'minecraft:deepslate', placeableFaces: ['up'], replaceable: false,
+		boundsTruncated: false, bounds: [{ minX: 0, minY: 0, minZ: 0, maxX: 1, maxY: 1, maxZ: 1 }] };
+	const o = { world: { worldId: 'world', dimension: 'minecraft:overworld' }, player: { x: -1.5, y: 64, z: 1.5,
+		health: 20, onGround: true, threats: [] }, inventory: { items: [] }, blocks: [target, support], items: [] };
+	const gain = () => { o.inventory.items = [{ itemId: 'minecraft:cobblestone', count: 1 }]; };
+	const commands = [];
+	let digs = 0, current = record;
+	const runtime = new NativeToolRuntime({
+		registry: { get: () => current },
+		bridge: { send: async (type, agent, command) => {
+			if (type !== 'action_command') return;
+			commands.push(command);
+			const { actionId, actionType, goalRevision } = command;
+			let result = { state: 'SUCCEEDED', reasonCode: 'ACTION_COMPLETED', executionStarted: true, physicalAttempted: true };
+			if (actionType === 'break_block') {
+				if (++digs === 1 || !retry) result = { state: 'FAILED', reasonCode: 'UNSEEN_BELOW', executionStarted: false, physicalAttempted: false,
+					actionObservation: { target: { kind: 'block', position: { x: -2, y: 63, z: 1 }, expectedId: target.blockId, currentId: target.blockId, worldChanged: false } }, ...refusal };
+				else { gain(); result.reasonCode = 'BLOCK_BROKEN'; }
+			}
+			if (actionType === 'navigate_to' && walk) o.player.x = command.arguments.x;
+			change({ actionType, o, digs, gain, result, runtime, steer: () => { current = { ...record, goalRevision: 4 }; } });
+			queueMicrotask(() => runtime.onActionResult(record, { actionId, actionType, goalRevision, ...result }));
+		} },
+		requestObservation: async (_, { afterEventSequence }) => ({ eventSequence: afterEventSequence + 1, observation: structuredClone(o) }),
+	});
+	runtime.updateObservation(record, structuredClone(o), { eventSequence: 1 });
+	const tool = normalizeMinecraftToolCall('gather', { itemId: 'cobblestone', count: 1, blockIds: ['stone'] });
+	const result = await runtime.execute({ agentId: record.agentId, goalRevision: 3, turnId: 'turn', callId: 'call', tool }, record);
+	return { result, commands, digs, walks: commands.filter(c => c.actionType === 'navigate_to').length };
+}
+
+test('gather steps onto a seen neighbour only after the floor gate refused, then breaks the original block once', async () => {
+	const { result, commands } = await floorGather();
+	assert.deepEqual(commands.map(c => c.actionType), ['look_at', 'break_block', 'navigate_to', 'look_at', 'break_block']);
+	assert.equal(result.reasonCode, 'GATHER_DONE');
+	assert.equal(result.broken, 1);
+	const walk = commands[2].arguments;
+	assert.deepEqual([walk.x, walk.y, walk.z, walk.sprint], [-0.5, 64, 1.5, false]);
+	for (const { arguments: a } of [commands[1], commands[4]]) {
+		assert.deepEqual([a.x, a.y, a.z, a.expectedBlockId], [-2, 63, 1, 'minecraft:stone']);
+		assert.equal(a.acceptLavaRisk, undefined);
+	}
+});
+
+test('gather needs an unattempted matching refusal and a currently seen, safe, clear stance', async () => {
+	for (const refusal of [{ reasonCode: 'PROTECTION_DENIED' }, { physicalAttempted: true }, { executionStarted: true },
+		{ physicalAttempted: undefined }, { actionObservation: undefined }]) assert.equal((await floorGather({ refusal })).walks, 0);
+	for (const unsafe of [o => { o.blocks[1].blockId = 'minecraft:stone_slab'; }, o => { o.blocks[1].blockId = 'minecraft:oak_fence'; },
+		o => { o.blocks[1].blockId = 'minecraft:magma_block'; }, o => { o.blocks[1].placeableFaces = []; },
+		o => { o.blocks[1].bounds[0].maxY = 0.5; }, o => { o.blocks[1].boundsTruncated = true; }, o => { o.blocks[1].stale = true; },
+		o => { o.velocity = { x: 0.2, z: 0 }; }, o => { o.blocks[1].fluid = { type: 'minecraft:water' }; },
+		o => o.blocks.push({ ...o.blocks[1], y: 65 }), o => { o.player.onGround = false; }, o => { o.player.heardLava = { distance: 3 }; },
+		o => { o.continuity = { rememberedSections: ['blocks'] }; }, o => { o.player.threats = [{ distance: 3, type: 'minecraft:zombie' }]; }]) {
+		const run = await floorGather({ change: ({ o, digs }) => { if (digs) unsafe(o); } });
+		assert.equal(run.walks, 0, String(unsafe));
+	}
+});
+
+test('gather checks the arrival, danger, inventory, target and support again before swinging, with one retry at most', async () => {
+	assert.equal((await floorGather({ walk: false })).digs, 1);
+	for (const change of [({ o }) => { o.player.onFire = true; }, ({ o }) => { o.player.health--; }, ({ o }) => { o.world.worldId = 'elsewhere'; },
+		({ o }) => { o.blocks[0].blockId = 'minecraft:dirt'; }, ({ o }) => { o.blocks.pop(); }, ({ gain }) => gain(),
+		({ o }) => { o.player.threats = [{ type: 'minecraft:zombie', distance: 1 }]; }]) {
+		const run = await floorGather({ change: (ctx) => { if (ctx.actionType === 'look_at' && ctx.digs) change(ctx); } });
+		assert.equal(run.walks, 1);
+		assert.equal(run.digs, 1, String(change));
+	}
+	const stopped = await floorGather({ retry: false });
+	assert.equal(stopped.digs, 2);
+	assert.equal(stopped.walks, 1);
+});
+
+test('gather stops for an interrupted or unverified walk and counts no success for a lost drop', async () => {
+	const interrupted = await floorGather({ change: ({ actionType, runtime }) => {
+		if (actionType === 'navigate_to') runtime.interruptBlockingTool('gatherer');
+	} });
+	assert.equal(interrupted.commands.at(-1).actionType, 'navigate_to');
+	const unverified = await floorGather({ change: ({ actionType, result }) => {
+		if (actionType === 'navigate_to') delete result.physicalAttempted;
+	} });
+	assert.equal(unverified.commands.at(-1).actionType, 'navigate_to');
+	const lost = await floorGather({ change: ({ digs, o }) => { if (digs === 2) o.inventory.items = []; } });
+	assert.equal(lost.digs, 2, 'do not mine a stale sighting of the removed block');
+	assert.equal(lost.result.state, 'FAILED');
+	assert.equal(lost.result.held, 0);
+});
+
+test('gather keeps an adjacent wanted block ahead of a walk and never follows a superseded order', async () => {
+	const beside = await floorGather({ change: ({ digs, o }) => { if (digs === 1) o.blocks[1].blockId = 'minecraft:stone'; } });
+	assert.equal(beside.walks, 0);
+	assert.equal(beside.commands.at(-1).arguments.x, -1);
+	await assert.rejects(floorGather({ change: ({ actionType, steer }) => { if (actionType === 'navigate_to') steer(); } }), { code: 'STALE_NATIVE_TOOL' });
+	const mismatch = await floorGather({ change: ({ digs, result }) => {
+		if (digs === 1 && result.actionObservation) result.actionObservation.target.position.x++;
+	} });
+	assert.equal(mismatch.walks, 0);
+});
+
+for (const [name, near] of [
+	['lava heard', (o) => { o.player.heardLava = { distance: 11 }; }],
+	['lava seen a moment ago', (o) => { o.player.lavaSeen = { distance: 9 }; }],
+	['a recent hit', (o) => { o.player.recentDamage = { source: 'fall' }; }],
+	['a zombie close by', (o) => { o.player.threats = [{ type: 'minecraft:zombie', distance: 3 }]; }],
+]) test(`${name} does not end a gather while another wanted block is in reach`, async () => {
+	const { result, commands, walks } = await floorGather({ change: ({ digs, o }) => {
+		if (digs === 1) o.blocks[1].blockId = 'minecraft:stone';
+		near(o);
+	} });
+	assert.equal(walks, 0);
+	assert.equal(commands.at(-1).arguments.x, -1);
+	assert.equal(result.reasonCode, 'GATHER_DONE');
+});
+
+test('a failed step aside goes on to the next wanted block', async () => {
+	const { result, commands } = await floorGather({ walk: false, change: ({ actionType, o, result }) => {
+		if (actionType !== 'navigate_to') return;
+		Object.assign(result, { state: 'FAILED', reasonCode: 'NO_PATH' });
+		o.blocks.push({ ...o.blocks[0], x: -2, z: 2 });
+	} });
+	assert.deepEqual([commands.at(-1).arguments.x, commands.at(-1).arguments.z], [-2, 2]);
+	assert.equal(result.reasonCode, 'GATHER_DONE');
+});
+
+test('danger or a lost footing after the step aside goes on to the next wanted block', async () => {
+	for (const spoil of [(o) => { o.player.heardLava = { distance: 11 }; }, (o) => { o.player.recentDamage = { source: 'fall' }; },
+		(o) => { o.player.threats = [{ type: 'minecraft:zombie', distance: 3 }]; }, (o) => { o.blocks.splice(0, 1); }]) {
+		const { result, commands, walks } = await floorGather({ change: ({ actionType, o, digs }) => {
+			if (actionType !== 'look_at' || digs !== 1 || o.blocks.some((b) => b.z === 2)) return;
+			o.blocks.push({ ...o.blocks[0], x: -1, z: 2 });
+			spoil(o);
+		} });
+		assert.equal(walks, 1, String(spoil));
+		assert.deepEqual([commands.at(-1).actionType, commands.at(-1).arguments.x, commands.at(-1).arguments.z], ['break_block', -1, 2], String(spoil));
+		assert.equal(result.reasonCode, 'GATHER_DONE', String(spoil));
+	}
+});

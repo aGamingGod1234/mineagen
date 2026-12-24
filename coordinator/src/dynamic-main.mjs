@@ -83,6 +83,7 @@ import * as strategyReference from './minecraft-strategy-reference.mjs';
 import { BodyPace } from './body-pace.mjs';
 import { ownThrows } from './find-search.mjs';
 import { killTraceFields } from './kill-trace.mjs';
+import { TaskRequests } from './task-requests.mjs';
 import { DeathRecorder } from './death-record.mjs';
 import { codedRuntimeError, loadDynamicConfig, normalizeDynamicConfig, parseDynamicCliArguments, positiveInteger, resolveDynamicCliRuntime } from './dynamic-config.mjs';
 import { createVoiceSupervisor } from './voice-worker.mjs';
@@ -183,8 +184,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#confirmationActivity = new Set();
 	#confirmationWorkAuthority = new Map();
 	// takeTask round trips awaiting Minecraft's task_request_result, keyed by requestId.
-	#taskRequests = new Map();
-	#taskRequestTimeoutMs;
+	#taskRequests;
 	#supervisedObservationRequests = new Map();
 	#conversationWakeTransactions = new Map();
 	#goalSpecRequests = new Map();
@@ -244,7 +244,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#lastRosterTraceAt = 0;
 	#dangerSteerIntervalMs;
 
-	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, paceEmptyTurns = false, goalStartsBeforePlan = false, clockFollowsGame = false, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
+	constructor({ registry, scheduler, codexService, planner, bridge, healthRegistry, latencyRegistry, goalSupervisor, memoryDirectory = null, experience = null, runtimeSessionId, traceWriter = null, providerTurnRecorder = null, decisionLog = null, bodyPace = null, runtimeGeneration = null, runtimeHooks = {}, providerCliHealth = null, providerDiscovery = null, controlNow = () => performance.now(), epochNow = Date.now, setStatusInterval = defaultStatusInterval, clearStatusInterval = clearInterval, healthSampler = undefined, setGoalSpecTimeout = defaultGoalSpecTimeout, clearGoalSpecTimeout = clearTimeout, setSteerTimeout = setTimeout, clearSteerTimeout = clearTimeout, setWakeHoldTimeout = defaultGoalSpecTimeout, clearWakeHoldTimeout = clearTimeout, reflexDefaults = DEFAULT_REFLEXES, reflexInstincts = false, kitHabit = false, paceEmptyTurns = false, goalStartsBeforePlan = false, clockFollowsGame = false, environment = process.env, taskRequestTimeoutMs = DEFAULT_TASK_REQUEST_TIMEOUT_MS, connectionOperationCap = DEFAULT_CONNECTION_OPERATION_CAP, agentOperationCap = DEFAULT_AGENT_OPERATION_CAP, goalSpecRequestCap = connectionOperationCap, maxPendingAgentOperations = DEFAULT_MAX_PENDING_AGENT_OPERATIONS, maxPendingAgentTransactions = DEFAULT_MAX_PENDING_AGENT_TRANSACTIONS, nativeClock = undefined, thinkFreezeFactory = null, dangerSteerIntervalMs = undefined }) {
 		super();
 		if (thinkFreezeFactory !== null && typeof thinkFreezeFactory !== 'function') throw new TypeError('thinkFreezeFactory must be a function or null');
 		this.#thinkFreezeFactory = thinkFreezeFactory;
@@ -286,7 +286,7 @@ export class DynamicCoordinator extends EventEmitter {
 		// One observed memory serves the native tools and the plan's need options (remembered sightings and blocks).
 		const occupancy = new ExplorationOccupancy({ memoryStore: new ObservedMemoryStore({ directory: memoryDirectory }) });
 		this.#observedMemory = occupancy;
-		this.#taskViews = new LiveTaskViews({ directory: memoryDirectory ? path.join(memoryDirectory, 'plans') : null,
+		this.#taskViews = new LiveTaskViews({ environment, directory: memoryDirectory ? path.join(memoryDirectory, 'plans') : null,
 			sources: (record, observation, blockPattern) => occupancy.knownSources(record.agentId, observation, blockPattern), instincts: reflexInstincts });
 		// The player's action bar shows what the step is doing (planning_state.stepStatus); display only.
 		this.#stepStatus = new StepStatusPublisher({ send: (epoch, agentId, payload) => this.#sendForEpoch(epoch, 'planning_state', agentId, payload), line: (record) => this.#taskViews.doingLine(record),
@@ -324,6 +324,7 @@ export class DynamicCoordinator extends EventEmitter {
 			send: (type, agentId, payload) => this.#sendRuntimeMessage(type, agentId, payload),
 		};
 		this.#nativeRuntime = new NativeToolRuntime({
+			environment,
 			// A test's virtual clock (game-clock.mjs shape) for step budgets; production keeps wall time.
 			...(nativeClock === undefined ? {} : { clock: nativeClock }),
 			// The game's rule book arms the default survival rules (ruling 16); a bare runtime has the model's rules only.
@@ -417,7 +418,11 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#clearStatusInterval = requireDependency(clearStatusInterval, 'clearStatusInterval');
 		this.#setGoalSpecTimeout = requireDependency(setGoalSpecTimeout, 'setGoalSpecTimeout');
 		this.#clearGoalSpecTimeout = requireDependency(clearGoalSpecTimeout, 'clearGoalSpecTimeout');
-		this.#taskRequestTimeoutMs = taskRequestTimeoutMs;
+		this.#taskRequests = new TaskRequests({
+			timeoutMs: taskRequestTimeoutMs,
+			send: (...args) => this.#sendForEpoch(...args),
+			trace: (...args) => this.#writeTrace(...args),
+		});
 	}
 
 	get registry() { return this.#registry; }
@@ -631,10 +636,11 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#nativeConfirmationWaits.clear();
 		this.#supervisedObservationRequests.clear();
 		this.#conversationWakeTransactions.clear();
-		this.#settleTaskRequests(undefined, 'COORDINATOR_STOPPING', 'The coordinator is stopping.');
+		this.#taskRequests.cancel(undefined, 'COORDINATOR_STOPPING', 'The coordinator is stopping.');
 		this.#cancelGoalSpecRequests();
 		// Provider stop settles final turn capture before either diagnostic sink closes.
 		await this.#codexService.stop();
+		await this.#beforePlans.flush();
 		if (this.#providerTurnRecorder !== null) {
 			await this.#scheduler.drain?.();
 			await this.#providerTurnRecorder.close();
@@ -745,7 +751,7 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#nativeConfirmationWaits.delete(message.agentId);
 			this.#confirmationActivity.delete(message.agentId);
 			this.#supervisedObservationRequests.delete(message.agentId);
-			this.#settleTaskRequests(message.agentId, 'AGENT_REMOVED', 'This agent was removed.');
+			this.#taskRequests.cancel(message.agentId, 'AGENT_REMOVED', 'This agent was removed.');
 			this.#forgetConversationWakes(message.agentId);
 			this.#cancelGoalSpecRequests(message.agentId);
 			this.#supportedAgentIds.delete(message.agentId);
@@ -818,7 +824,9 @@ export class DynamicCoordinator extends EventEmitter {
 				`Minecraft rejected ${MAX_GOAL_SPEC_CORRECTION_ATTEMPTS + 1} goal translation proposals; the pending draft requires operator correction or cancellation`,
 			), connectionEpoch);
 		});
-		this.#listen('task_view_request', (message, connectionEpoch) => {
+		this.#listen('task_view_request', async (message, connectionEpoch) => {
+			// Right after a restart the saved plan may still be on its way from disk.
+			await this.#taskViews.loaded(message.agentId);
 			const record = this.#registry.get(message.agentId);
 			if (record === null || record.goalRevision !== message.payload.goalRevision) return;
 			return this.#sendForEpoch(connectionEpoch, 'task_view', record.agentId, this.#taskViewWithRoster(record));
@@ -884,7 +892,7 @@ export class DynamicCoordinator extends EventEmitter {
 							context.pending = ++context.generation;
 						}
 						this.#beginGoalControlInterruption(message, connectionEpoch);
-						nativeDisposal = Promise.resolve(this.#nativeRuntime.dispose(previous.agentId, `goal_${message.payload.operation}`));
+						nativeDisposal = Promise.resolve(this.#nativeRuntime.dispose(previous.agentId, `goal_${message.payload.operation}`, record));
 					}
 					lifecycleGeneration = this.#lifecycleGeneration(message.agentId);
 				},
@@ -1202,6 +1210,11 @@ export class DynamicCoordinator extends EventEmitter {
 		});
 		this.#listen('action_result', (message, connectionEpoch) => {
 			const lifecycleGeneration = this.#lifecycleGeneration(message.agentId);
+			const terminal = message.payload;
+			if (terminal.actionType === 'respawn' && this.#nativeRuntime.conflictingRespawnReceipt(message.agentId, terminal)) {
+				this.#emitRuntimeError(codedRuntimeError('UNCORRELATED_ACTION_RECEIPT', 'Invalid respawn receipt; withholding ACK'));
+				return;
+			}
 			// The experience review hears a result that matches the live dispatch when it is admitted, before the queue and
 			// its persistence, so a death admitted right after it (which clears the live dispatch) still sees it.
 			// Anything unmatched waits for durable reconciliation.
@@ -1245,25 +1258,16 @@ export class DynamicCoordinator extends EventEmitter {
 					this.#reconcileReceipt(receipt);
 				}
 			}, { connectionEpoch, terminal: true, onAdmitted: () => {
-				// The next wire event can be respawn lifecycle control, whose admission fences
-				// this body immediately. Consume its exact successful receipt before that fence.
-				const current = this.#registry.get(message.agentId);
-				const active = current && this.#nativeRuntime.runningAction(current);
-				if (current?.state === DynamicAgentState.DEAD && current.goalRevision === message.payload.goalRevision
-					&& active?.actionType === 'respawn'
-					&& active.actionId === message.payload.actionId && message.payload.actionType === 'respawn'
-					&& message.payload.state === 'SUCCEEDED' && message.payload.reasonCode === 'VANILLA_RESPAWNED') {
-					admittedRespawn = this.#nativeRuntime.onActionResult(current, message.payload);
+				// Lifecycle control fences the old body at admission. Settle the caller here in either wire order.
+				if (terminal.actionType === 'respawn') {
+					const current = this.#registry.get(message.agentId);
+					if (current?.goalRevision === terminal.goalRevision) admittedRespawn = this.#nativeRuntime.admitRespawnResult(current, terminal);
 				}
 			} });
 		});
 		this.#listen('task_request_result', (message) => {
 			// Settled directly: the agent queue may be busy applying the goal_control this result follows.
-			const pending = this.#taskRequests.get(message.payload.requestId);
-			if (pending === undefined || pending.agentId !== message.agentId) return;
-			this.#taskRequests.delete(message.payload.requestId);
-			clearTimeout(pending.timer);
-			pending.resolve(message.payload);
+			this.#taskRequests.answer(message);
 		});
 		this.#listen('goal_completion_result', (message, connectionEpoch) => {
 			return this.#enqueueAgent(message.agentId, async () => {
@@ -1282,7 +1286,7 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#retireReceiptReconciliations();
 			this.#verboseTransitions.clearAll();
 			this.#cancelGoalSpecRequests();
-			this.#settleTaskRequests(undefined, 'BRIDGE_DISCONNECTED', 'Lost the connection to Minecraft before it answered.');
+			this.#taskRequests.cancel(undefined, 'BRIDGE_DISCONNECTED', 'Lost the connection to Minecraft before it answered.');
 			for (const record of this.#registry.list()) {
 				const work = this.#providerWork.get(record.agentId);
 				if (work?.kind === 'native') {
@@ -2531,7 +2535,7 @@ export class DynamicCoordinator extends EventEmitter {
 		}
 		// A model tool invocation proves this turn input was consumed, even if the provider fails later.
 		this.#settleFailureDelivery(work.request, true);
-		if (toolRequest.tool.kind === 'take_task') return this.#takeTask(work, toolRequest.tool);
+		if (toolRequest.tool.kind === 'take_task') return this.#taskRequests.adopt(work, toolRequest.tool);
 		let deliveredConfirmationAuthority = false;
 		if (sameSupervisionKey(this.#nativeConfirmationWaits.get(work.agentId), work.supervisionKey)) {
 			const messages = [...(work.request.deliveredPlayerRequests ?? []), ...(work.steeredPlayerRequests ?? [])];
@@ -2664,84 +2668,6 @@ export class DynamicCoordinator extends EventEmitter {
 				&& this.#isLifecycleGenerationCurrent(work.agentId, work.lifecycleGeneration)) {
 				this.#registry.setState(latest.agentId, DynamicAgentState.PLANNING, { goalRevision: latest.goalRevision });
 			}
-		}
-	}
-
-	/**
-	 * The model chose to adopt a player's request. Only a conversation-only turn (no active task)
-	 * may do so, and only for a player message delivered in this turn, so neither the model nor a
-	 * player talking to it can credit someone else. Minecraft owns the decision: it starts or
-	 * resumes the goal through its normal lifecycle (goal_control follows), stages a translation
-	 * draft, or refuses with a reason the model can relay. Nothing here starts work on its own.
-	 */
-	async #takeTask(work, tool) {
-		if (work.request.conversationOnly !== true) {
-			return { state: 'REJECTED', reasonCode: 'TASK_ALREADY_ACTIVE', executed: false,
-				message: 'You already have a task. takeTask only adopts an operator request when you have none; treat an operator message as input to your current task and act on it now (awaiting operator confirmation never blocks this).' };
-		}
-		if (work.taskAdopted !== undefined) return { ...work.taskAdopted, executed: false };
-		const received = [...(work.request.deliveredPlayerRequests ?? []), ...(work.steeredPlayerRequests ?? [])];
-		// Only the operator gives tasks; Minecraft enforces this too.
-		const delivered = received.filter((entry) => entry.operator === true);
-		const senders = [...new Set(delivered.map((entry) => entry.sourceId))];
-		if (tool.requesterId !== undefined && !senders.includes(tool.requesterId)) {
-			const notOperator = received.some((entry) => entry.sourceId === tool.requesterId);
-			return { state: 'REJECTED', reasonCode: notOperator ? 'NOT_OPERATOR' : 'UNKNOWN_REQUESTER', executed: false,
-				message: notOperator ? 'That player is not the operator; only the operator gives you tasks.'
-					: 'That player did not ask you anything in this conversation. Use the sourceId of a message you received.' };
-		}
-		if (tool.requesterId === undefined && senders.length !== 1) {
-			return { state: 'REJECTED', reasonCode: senders.length === 0 ? (received.length > 0 ? 'NOT_OPERATOR' : 'NO_PLAYER_REQUEST') : 'REQUESTER_REQUIRED', executed: false,
-				message: senders.length === 0
-					? (received.length > 0 ? 'Only the operator gives you tasks; no operator message is in this conversation.' : 'No player asked you anything in this conversation. Only adopt a task the operator requested.')
-					: `Several operators messaged you; pass requesterId (one of ${senders.join(', ')}) for the request you adopt.` };
-		}
-		const requesterId = tool.requesterId ?? senders[0];
-		// A model paraphrase could launder another sender's directive through an operator greeting.
-		const asked = delivered.filter((entry) => entry.sourceId === requesterId
-			&& (tool.request === undefined || entry.text === tool.request)).at(-1);
-		if (asked === undefined) return { state: 'REJECTED', reasonCode: 'REQUEST_MISMATCH', executed: false,
-			message: 'request must exactly match delivered operator words; omit it for their latest message. Never credit another sender to the operator.' };
-		const requestId = randomUUID();
-		const outcome = new Promise((resolve) => {
-			const timer = setTimeout(() => this.#settleTaskRequest(requestId, 'TASK_REQUEST_TIMEOUT', 'Minecraft did not answer in time; nothing started. Try again.'), this.#taskRequestTimeoutMs);
-			timer.unref?.();
-			this.#taskRequests.set(requestId, { agentId: work.agentId, resolve, timer });
-		});
-		try {
-			await this.#sendForEpoch(work.connectionEpoch, 'task_request', work.agentId, {
-				requestId, goalRevision: work.goalRevision, requesterId, conversationSequence: asked.sequence,
-				request: asked.text, resume: tool.resume === true,
-			});
-		} catch (error) {
-			this.#settleTaskRequest(requestId, 'TASK_REQUEST_UNSENT', 'The request could not be sent to Minecraft.');
-			throw error;
-		}
-		const result = await outcome;
-		this.#writeTrace('native_task_request', { agentId: work.agentId, goalRevision: work.goalRevision, status: result.status, reasonCode: result.reasonCode });
-		if (result.status === 'rejected') {
-			return { state: 'REJECTED', reasonCode: result.reasonCode, executed: false,
-				message: `${result.message} Tell the player with say.` };
-		}
-		work.taskAdopted = result.status === 'pending'
-			? { state: 'PENDING', reasonCode: result.reasonCode, goalRevision: result.goalRevision, requesterId,
-				message: `${result.message} You may tell the player briefly with say, then end this turn; your task turn starts when the goal does.` }
-			: { state: 'SUCCEEDED', reasonCode: result.reasonCode, goalRevision: result.goalRevision, requesterId,
-				message: 'Minecraft accepted this as your task. End this turn now: your task turn starts immediately with every tool.' };
-		return work.taskAdopted;
-	}
-
-	#settleTaskRequest(requestId, reasonCode, message) {
-		const pending = this.#taskRequests.get(requestId);
-		if (pending === undefined) return;
-		this.#taskRequests.delete(requestId);
-		clearTimeout(pending.timer);
-		pending.resolve({ requestId, status: 'rejected', reasonCode, message, goalRevision: 0 });
-	}
-
-	#settleTaskRequests(agentId, reasonCode, message) {
-		for (const [requestId, pending] of this.#taskRequests) {
-			if (agentId === undefined || pending.agentId === agentId) this.#settleTaskRequest(requestId, reasonCode, message);
 		}
 	}
 
@@ -3597,7 +3523,7 @@ export class DynamicCoordinator extends EventEmitter {
 
 	#invalidateServerInstance(connectionEpoch) {
 		this.#cancelGoalSpecRequests();
-		this.#settleTaskRequests(undefined, 'BRIDGE_DISCONNECTED', 'Minecraft restarted before answering.');
+		this.#taskRequests.cancel(undefined, 'BRIDGE_DISCONNECTED', 'Minecraft restarted before answering.');
 		this.#healthRegistry.reset();
 		this.#conversationMemories.clear();
 		for (const inbox of this.#pendingConversationInboxes.values()) inbox.fence();
@@ -4235,6 +4161,7 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		paceEmptyTurns,
 		goalStartsBeforePlan: getSwitch('goal.startBeforePlan', coordinatorEnvironment).value,
 		clockFollowsGame: getSwitch('orders.clockFollowsGame', coordinatorEnvironment).value,
+		environment: coordinatorEnvironment,
 		thinkFreezeFactory: thinkFreezeEnabled(coordinatorEnvironment) ? (options) => createServerThinkFreeze({ ...options, environment: coordinatorEnvironment }) : null,
 		clearWakeHoldTimeout: dependencies.clearWakeHoldTimeout,
 		...(dependencies.dangerSteerIntervalMs === undefined ? {} : { dangerSteerIntervalMs: dependencies.dangerSteerIntervalMs }),
@@ -4360,7 +4287,7 @@ export function createJsonlAudit(filePath, metadata, dependencies = {}) {
 		.then(() => true, () => { queue.reportFailure(); return false; });
 	// The default 64-row queue overflowed during the connection burst (a dozen catalog snapshots) and silently dropped the
 	// agent_registered row, so the matrix runner never saw the goal start. Registration and goal rows must survive that burst.
-	queue = new BestEffortDiagnosticQueue({ maxPending: 1_024, ...dependencies, ready });
+	queue = new BestEffortDiagnosticQueue({ maxPending: 1_024, retainTimedOutOperation: true, ...dependencies, ready });
 	const requireReady = async () => {
 		if (!await ready) throw new Error('protocol audit directory is unavailable');
 	};
@@ -4387,7 +4314,12 @@ export function createJsonlAudit(filePath, metadata, dependencies = {}) {
 				{ direction: sanitizeDiagnosticValue(direction, { rescanEnv: false }), envelope: sanitizeDiagnosticValue(envelope, { rescanEnv: false }) });
 			const encoded = `${JSON.stringify(row)}\n`;
 			if (CRITICAL_AUDIT_TYPES.has(row.envelope?.type)) writeCritical(encoded);
-			else queue.submit(async () => { await requireReady(); await sink.append(encoded, { encoding: 'utf8', flag: 'a' }); });
+			// A goal stop can still own the file when its cancelled action returns. Wait in the bounded
+			// diagnostics queue so the result precedes its acknowledgement, without delaying play.
+			else queue.submit(async () => {
+				await requireReady();
+				await sink.append(encoded, { encoding: 'utf8', flag: 'a' }, { waitForIdle: true });
+			});
 		} catch { /* invalid audit evidence is observational */ }
 		return Promise.resolve();
 	};

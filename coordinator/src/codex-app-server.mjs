@@ -69,7 +69,6 @@ export function buildCodexArgs(config) {
 		'-c', `model="${model}"`,
 		'-c', `model_reasoning_effort="${effort}"`,
 		'-c', 'model_reasoning_summary="detailed"',
-		'-c', 'model_supports_reasoning_summaries=true',
 		'-c', `service_tier="${serviceTier}"`,
 		// Fast and Ultrafast are paid speed tiers; neither may switch on behind an explicit service_tier.
 		'-c', 'features.fast_mode=false',
@@ -96,8 +95,8 @@ export function buildCodexArgs(config) {
 }
 
 /**
- * The app-server's -c settings for a one-shot `codex exec` (the rubric judges). codex exec 0.177 refuses a -c key it
- * does not know, where the app-server only warns, so the session-only model_supports_reasoning_summaries is left out.
+ * The app-server's -c settings for a one-shot `codex exec` (the rubric judges). Both commands reject unknown keys.
+ * Model capabilities come from the catalogue. Only the requested summary style belongs on the command line.
  * codexCommandPrefix keeps only what starts the CLI itself (a Windows npm entrypoint, say) from a resolved app-server
  * launch: the launch may add app-server-only settings after buildCodexArgs (with OPENAI_API_KEY set, for one).
  */
@@ -107,10 +106,7 @@ export function codexCommandPrefix(args) {
 }
 
 export function buildCodexExecConfigArgs(config) {
-	const args = buildCodexArgs(config).slice(2);
-	const at = args.indexOf('model_supports_reasoning_summaries=true');
-	if (at > 0) args.splice(at - 1, 2);
-	return args;
+	return buildCodexArgs(config).slice(2);
 }
 
 // The longest step limit (obtain, 30 min) plus the margin the Claude tool timeout uses; a test ties it to every step limit.

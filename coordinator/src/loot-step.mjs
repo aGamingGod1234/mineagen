@@ -40,26 +40,36 @@ export async function lootChest(body, cell, { wanted = [], heldItem = 'minecraft
 	let menu = null, stuck = null, read = false, closed = null;
 	const leftWanted = [];
 	try {
-	for (let turn = 0; turn < MAX_TAKES; turn++) {
+	for (let turn = 0; turn <= MAX_TAKES; turn++) {
 		let page;
 		try { page = await body.menu(); } catch (error) { stuck = `menu unreadable: ${String(error?.message ?? error).slice(0, 80)}`; break; }
 		// The runtime's player view names a container screen by menuId (visibleMenu); the raw inspection by type.
 		menu = page?.menu ? { ...page.menu, type: page.menu.menuId ?? page.menu.type } : null;
 		if (!menu || !/chest|generic_9x|barrel/.test(String(menu.type ?? ''))) { stuck = `no chest menu open (${menu?.type ?? 'none'}; page ${Object.keys(page ?? {}).slice(0, 8).join(',')}${page?.state ? ` ${page.state}` : ''})`; menu = null; break; }
+		const chestSlots = menu.slotCount - PLAYER_SLOTS;
+		const slots = pageRows(page).filter((row) => Number.isSafeInteger(row.slot) && row.slot >= 0 && row.slot < chestSlots);
+		if (!Number.isSafeInteger(chestSlots) || chestSlots <= 0 || (!Array.isArray(page.entries) && !page.entries?.$rows)) {
+			stuck = 'incomplete chest inspection';
+			break;
+		}
 		read = true;
-		const chestSlots = Math.max(0, (menu.slotCount ?? 0) - PLAYER_SLOTS);
 		// What the plan asked for first, then what a player keeps: a full inventory takes the wanted stacks.
-		const candidates = pageRows(page).filter((row) => Number.isSafeInteger(row.slot) && row.slot < chestSlots && row.count > 0
+		const candidates = slots.filter((row) => row.count > 0
 			&& bare(row.itemId) !== 'air' && take(row.itemId) && !(taken[`skip:${row.slot}`]));
 		const next = candidates.find((row) => wanted.includes(bare(row.itemId))) ?? candidates[0];
-		if (!next) break;
+		if (!next) {
+			// A paged inspection includes empty slots. A clipped page still shows what can be taken, but is no proof the rest is empty.
+			if (page.coverage && new Set(slots.map((row) => row.slot)).size !== chestSlots) stuck = 'incomplete chest inspection';
+			break;
+		}
+		if (turn === MAX_TAKES) { stuck = 'take limit reached with useful stacks left'; break; }
 		const result = await body.act('menu_click', { menuId: menu.type, containerId: menu.containerId, stateId: menu.stateId, slot: next.slot, button: 0,
 			clickType: 'QUICK_MOVE', expectedItemId: next.itemId, expectedCount: next.count, ...(next.fingerprint ? { expectedFingerprint: next.fingerprint } : {}) });
 		if (['INTERRUPTED', 'CANCELLED', 'TIMED_OUT'].includes(result?.state)) { stuck = `stopped: ${result.reasonCode ?? result.state}`; break; }
 		if (result?.state !== 'SUCCEEDED' || result.reasonCode === 'MENU_INPUT_NO_CHANGE') {
 			taken[`skip:${next.slot}`] = true;
-			// A wanted stack that would not move (no room for it) stays in the chest: the chest is worth coming back to.
-			if (wanted.includes(bare(next.itemId))) leftWanted.push(bare(next.itemId));
+			// A stack the plan needs or the player keeps that would not move makes this a partial visit.
+			leftWanted.push(bare(next.itemId));
 			continue;
 		}
 		taken[bare(next.itemId)] = (taken[bare(next.itemId)] ?? 0) + next.count;
@@ -76,6 +86,6 @@ export async function lootChest(body, cell, { wanted = [], heldItem = 'minecraft
 	}
 	for (const key of Object.keys(taken)) if (key.startsWith('skip:')) delete taken[key];
 	const full = leftWanted.length > 0 ? `no room for ${[...new Set(leftWanted)].join(', ')} left in the chest` : null;
-	return { ok: stuck === null && closed !== false && full === null, read, closed, stopped: (stuck !== null && stuck.startsWith('stopped')) || full !== null, leftWanted, taken,
+	return { ok: stuck === null && closed !== false && full === null, read, closed, stopped: (read && stuck !== null) || full !== null, noRoom: stuck === null && full !== null, leftWanted, taken,
 		why: stuck ?? (closed === false ? 'the chest did not close' : full) };
 }

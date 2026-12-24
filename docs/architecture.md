@@ -56,6 +56,20 @@ Three moments show who should decide what. Each says what happens today and what
 - Today: a failed call disposes the session, and that cancels the body's running walk or dig. Not seen in these games, but during a model outage the body would stand still. An order stopped by danger is mentioned once and then forgotten: of 387 orders cut short, 80 were never picked up again, and about 21 were truly lost.
 - Meant to: a failed call resets the session, not the body. A stopped order stays in memory until the model takes it up again or drops it on purpose.
 
+## Three decisions that span the layers
+
+**One next step ahead.** During a safe long walk, dig, mining or building step the model may name one follow-up. `concurrent-plan.mjs` starts it only after that exact step succeeded, a fresh update from the server agrees and nothing dangerous is near. It is used at most once. When danger or a stall cuts the wait short, the model may name the same step again with `after` while the first one runs. Orders that help in danger (fight, flee, shelter, rest, eat) skip the danger check when named with `after`, and take the place of an ordinary order that waits. A walk to a visible ore or log can include the mining (`mineOnArrival`).
+
+**Finishing a retreat.** When a mob is after the bot at low health, `retreat-recovery.mjs` refuses for up to 8 seconds the orders that would turn it back into the fight. While it still sprints away it also refuses orders to find, gather or make things. Fleeing, shielding, eating and digging in stay allowed. One chase gets one such hold, and only while the bot can heal: with nothing to eat and no regeneration, waiting gains nothing.
+
+**Crossing a lit portal.** The route line gets its advice at a lit portal in view within 8 blocks from `portal-readiness.mjs`. It asks for health and hunger of 18, an offhand shield, an iron or better chestplate and leggings, a pickaxe, a weapon, 32 blocks for cover and 60 food points, or the full food target without a helmet or boots. After a failed food hunt with no animal in view, the route line lets the food go. The check on the walk uses the same list only to let a ready bot through. For any other bot the usual Nether preparation decides: it does not look at health, does not know about that hunt, and sends the bot for missing armour or food until two tries for each have failed. Everywhere else the usual preparation applies.
+
+| Switch | Set to `off` |
+|---|---|
+| `MINEAGEN_CONCURRENT_PLAN` | No follow-up is offered |
+| `MINEAGEN_RETREAT_FINISH` | No hold after a retreat, and the retreat and meal lines stay lower |
+| `MINEAGEN_READY_CROSSING` | The usual Nether preparation applies at the portal too |
+
 ## A body action through the server
 
 ```mermaid
