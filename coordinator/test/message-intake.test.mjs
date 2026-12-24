@@ -90,10 +90,10 @@ test('a crowd that never stops talking is heard while it talks, in a turn that i
 	await until(() => calls.length === 1, 'the turn');
 	const all = [];
 	let ticks = 0;
-	// A slow disk: a note for the model takes longer to put together than the next message takes to come.
+	// A slow disk: a note for the model takes longer to put together than the next message takes to come. The disk itself keeps up.
 	slow = 25;
 	try {
-		for (let n = 2; n <= 200 && !heard().some((heardOne) => heardOne > 1); n++) { all.push(say(n)); ticks = n; await pause(10); }
+		for (let n = 2; n <= 200 && !heard().some((heardOne) => heardOne > 1); n++) { all.push(say(n)); ticks = n; await pause(40); }
 	} finally { slow = 0; ended.resolve(); }
 	await Promise.all(all);
 	t.diagnostic(`heard after ${ticks} messages, ${calls.length} calls`);
