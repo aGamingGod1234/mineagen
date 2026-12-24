@@ -366,21 +366,26 @@ export function judgeSide(names, main, side) {
 			outOfAir: orders.every(order => Number.isFinite(order.lowestAir)) ? played.filter(row => row.orders.some(order => order.lowestAir <= 0)).length : null,
 			causes: played.filter(row => row.deaths > 0).map(row => ({ place: row.name, cause: causesOf(row) })) };
 	};
+	// The first order alone: nothing an earlier one did to the ground or the tools is in it.
+	const first = both.map(name => [main, side].map(rows => Boolean(rows.get(name).orders[0]?.done))), only = (x, y) => first.filter(([a, b]) => a === x && b === y).length;
+	const firstOrders = { places: both.length, main: only(true, true) + only(true, false), side: only(true, true) + only(false, true), p: Number(mcnemar(only(true, false), only(false, true)).toPrecision(3)) };
 	const costs = { main: cost(main), side: cost(side) }, [a, b] = [costs.main.minutesPerFinished, costs.side.minutesPerFinished];
 	const missed = [result.gap > 0 && result.p < 0.05 ? null : 'not shown to finish more', result.deathsB > result.deathsA + SLACK.deaths ? 'more deaths' : null, a === null || b === null ? 'game time unknown' : b > a * SLACK.minutes ? 'more game time per finished order' : null].filter(Boolean);
 	const known = new Set(costs.main.causes.flatMap(death => death.cause));
-	return { ...result, costs, missed, newCauses: [...new Set(costs.side.causes.flatMap(death => death.cause))].filter(cause => cause === 'unknown' || !known.has(cause)), verdict: result.invalid ? 'INVALID' : missed.length ? 'NOT KEPT' : 'KEEP' };
+	return { ...result, costs, firstOrders, missed, newCauses: [...new Set(costs.side.causes.flatMap(death => death.cause))].filter(cause => cause === 'unknown' || !known.has(cause)), verdict: result.invalid ? 'INVALID' : missed.length ? 'NOT KEPT' : 'KEEP' };
 }
 
 /** What compare-places.mjs prints for one side: the verdict first, in words. `look` is a first look, which gives none. */
-export function sideLines(name, { costs, missed, verdict, newCauses, byType, ...result }, { look = false } = {}) {
+export function sideLines(name, { costs, firstOrders, missed, verdict, newCauses, byType, ...result }, { look = false } = {}) {
 	const share = ({ asked = 0, done = 0 } = {}) => asked ? `${Math.round(100 * done / asked)}% of ${asked}` : 'none', word = look && verdict !== 'INVALID' ? 'FIRST LOOK, no verdict' : verdict;
 	const stops = Object.keys({ ...costs.main.stops, ...costs.side.stops }).map(code => [code, costs.main.stops[code] ?? 0, costs.side.stops[code] ?? 0]).sort((x, y) => Math.abs(y[2] - y[1]) - Math.abs(x[2] - x[1]) || y[1] - x[1]);
 	const drowned = ({ causes }) => causes.filter(death => death.cause.includes('drown')).length;
+	const noTool = ({ stops }) => (stops.NO_TOOL ?? 0) + (stops.TOOL_WORN ?? 0);
 	const deaths = costs.side.causes.map(({ place, cause }) => `${place} ${cause.join('+')}`);
 	const strict = (cost, rate) => `${Math.round(10 * (rate - 100 * cost.cameOut / result.orders)) / 10}%`;
 	return [`${name}: ${word}${result.invalid ? ` (${result.invalid})` : !look && missed.length ? ` (${missed.join('; ')})` : ''}`,
 		`  orders finished: main ${result.finishedA}%, ${name} ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places; finished more in ${result.placesBWon}, fewer in ${result.placesAWon}`,
+		`  first orders alone: ${firstOrders.main} to ${firstOrders.side} of ${firstOrders.places} finished (p ${firstOrders.p}); orders lost to a missing or worn-out tool: ${noTool(costs.main)} to ${noTool(costs.side)}`,
 		`  climbs that came out on open ground, counted as finished: ${costs.main.cameOut} and ${costs.side.cameOut} (without them ${strict(costs.main, result.finishedA)} and ${strict(costs.side, result.finishedB)})`,
 		`  deaths ${result.deathsA} to ${result.deathsB}; game-minutes per finished order ${costs.main.minutesPerFinished ?? 'unknown'} to ${costs.side.minutesPerFinished ?? 'unknown'}; blocks placed ${costs.main.blocksPlaced ?? 'unknown'} to ${costs.side.blocksPlaced ?? 'unknown'}; places lost ${result.lostA} and ${result.lostB} of ${result.planned}`,
 		`  drownings ${drowned(costs.main)} to ${drowned(costs.side)}; places where the breath ran out ${costs.main.outOfAir ?? 'unknown'} to ${costs.side.outOfAir ?? 'unknown'}`,
