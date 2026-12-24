@@ -24,7 +24,7 @@ import net.minecraft.world.level.block.state.BlockState;
  * build structure:"plan" as the body reads it (coordinator/src/build-plan.mjs writes it): one symbol a cell, layers bottom
  * to top, rows north to south, "." for a cell to open and a space for one to leave. Offsets are from the plan's 0,0,0.
  */
-final class BuildPlan {
+public final class BuildPlan {
 	static final String SYMBOLS = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 	static final int MAX_SIDE = 48;
 	static final int MAX_BLOCKS = 4_096;
@@ -34,7 +34,22 @@ final class BuildPlan {
 	 * {@code look}: the way the body must look to turn it as drawn, null when any will do.
 	 */
 	record Kind(String item, String block, DesiredBlockState desired, int late, Direction partner, Direction look) {
-		boolean stands(BlockState state) { return state != null && desired.matches(state); }
+		boolean stands(BlockState state) { return state != null && (desired.matches(state) || soil(state)); }
+
+		/** Drawn dirt grows grass, and grass under a wall turns to dirt. */
+		private boolean soil(BlockState state) {
+			return block.equals("minecraft:dirt") && state.is(net.minecraft.world.level.block.Blocks.GRASS_BLOCK)
+					|| block.equals("minecraft:grass_block") && state.is(net.minecraft.world.level.block.Blocks.DIRT);
+		}
+
+		/** Which half of the cell it takes, for stairs, slabs and trapdoors; null when it has none. */
+		Boolean top() { return half(desired); }
+	}
+
+	/** True for the upper half, false for the lower, null when the drawn state names neither. */
+	public static Boolean half(DesiredBlockState desired) {
+		String half = desired.properties().getOrDefault("half", desired.properties().get("type"));
+		return "top".equals(half) ? Boolean.TRUE : "bottom".equals(half) ? Boolean.FALSE : null;
 	}
 
 	/** {@code kind} null: the cell is to be open. */

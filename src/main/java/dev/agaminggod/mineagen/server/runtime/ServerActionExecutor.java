@@ -2168,11 +2168,21 @@ public final class ServerActionExecutor {
 						return planClick(body, at, item, desired);
 					}
 					public String place(ServerPlayer body, BlockPos at, Direction face, String item, DesiredBlockState desired) {
-						return placeBlock(protection, body, at, face, item, desired, true).placed() ? null : "the click did not place it";
+						return placeBlock(protection, body, at, face, item, desired, true, planHalfHit(body, at, face, desired)).placed() ? null : "the click did not place it";
 					}
 					public ServerController clear(ServerPlayer body, BlockPos at, long timeoutMs) { return buildEnvironment(request).clear(body, at, timeoutMs); }
 					public dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.Environment building() { return buildEnvironment(request); }
 				});
+	}
+
+	/** The click on the drawn half of a side face, for stairs and slabs; null when any point of the face will do. */
+	private static BlockHitResult planHalfHit(ServerPlayer body, BlockPos at, Direction face, DesiredBlockState desired) {
+		Boolean top = dev.agaminggod.mineagen.server.runtime.controller.BuildPlan.half(desired);
+		if (top == null || face.getAxis().isVertical()) return null;
+		BlockPos support = placementSupport(at, face);
+		Vec3 point = dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.halfPoint(body, body.getEyePosition(), support, face, top, body.blockInteractionRange());
+		if (point == null) throw new AgentDomainException("TARGET_OBSTRUCTED", "the " + (top ? "upper" : "lower") + " half of that side is not in sight");
+		return new BlockHitResult(point, face, support, false);
 	}
 
 	private static final Direction[] PLAN_FACES = { Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, Direction.DOWN };
@@ -2184,7 +2194,7 @@ public final class ServerActionExecutor {
 			ItemStack stack = body.getMainHandItem();
 			for (Direction face : PLAN_FACES) {
 				try {
-					BlockHitResult hit = placementHit(body, at, face, stack, true, desired);
+					BlockHitResult half = planHalfHit(body, at, face, desired), hit = half != null ? half : placementHit(body, at, face, stack, true, desired);
 					AgentInputState aim = AgentInputStates.lookingAt(body, hit.getLocation(), 0, 0, false, false, false, false, false, InteractionHand.MAIN_HAND);
 					Look look = requiredPlacementLook(body, (BlockItem) stack.getItem(), stack, hit, desired, new Look(aim.yaw(), aim.pitch()));
 					if (look != null && lookDistance(new Look(aim.yaw(), aim.pitch()), look) > 25.0D) throw new AgentDomainException("PLACEMENT_STATE_MISMATCH", "from here it would be turned another way");
@@ -2357,9 +2367,23 @@ public final class ServerActionExecutor {
 			DesiredBlockState desiredBlockState,
 			boolean strictFace
 	) {
+		return placeBlock(protection, player, position, requestedFace, itemId, desiredBlockState, strictFace, null);
+	}
+
+	/** {@code given}: the click already chosen, or null for the first one in sight. */
+	private static PlacementClick placeBlock(
+			ServerProtectionPolicy protection,
+			ServerPlayer player,
+			BlockPos position,
+			Direction requestedFace,
+			String itemId,
+			DesiredBlockState desiredBlockState,
+			boolean strictFace,
+			BlockHitResult given
+	) {
 		validatePlaceBlock(protection, player, position, requestedFace, itemId, strictFace, desiredBlockState);
 		try (PlacementSelection selection = selectPlacementItem(player, itemId)) {
-			BlockHitResult hit = placementHit(player, position, requestedFace, player.getMainHandItem(), strictFace, desiredBlockState);
+			BlockHitResult hit = given != null ? given : placementHit(player, position, requestedFace, player.getMainHandItem(), strictFace, desiredBlockState);
 			ItemStack stack = player.getMainHandItem();
 			// The aim phase already turned the view to a look that yields the requested state; vanilla reads it here.
 			BlockState predicted = predictedPlacementState(player, (BlockItem) stack.getItem(), stack, hit);

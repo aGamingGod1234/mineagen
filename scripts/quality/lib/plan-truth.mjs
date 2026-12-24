@@ -46,7 +46,8 @@ export function planCells(target, at) {
 export async function planTruth(command, target, at, ground) {
 	const { cells, low, high } = planCells(target, at);
 	// A torch asked for as "torch" stands on a wall as wall_torch.
-	const wants = block => /^minecraft:(soul_|redstone_)?torch$/.test(block) ? [block, block.replace(/torch$/, 'wall_torch')] : [block];
+	// Drawn dirt grows grass; grass under a wall turns to dirt.
+	const wants = block => /^minecraft:(dirt|grass_block)$/.test(block) ? ['minecraft:dirt', 'minecraft:grass_block'] : /^minecraft:(soul_|redstone_)?torch$/.test(block) ? [block, block.replace(/torch$/, 'wall_torch')] : [block];
 	const half = cell => cells.some(other => other.block && /_(door|bed)\b/.test(other.block) && (other.block.includes('_door')
 		? other.at[0] === cell.at[0] && other.at[2] === cell.at[2] && other.at[1] === cell.at[1] - 1
 		: other.at[1] === cell.at[1] && Math.abs(other.at[0] - cell.at[0]) + Math.abs(other.at[2] - cell.at[2]) === 1));
