@@ -145,21 +145,20 @@ test('oversized native event input keeps death recovery instead of dropping it',
 	assert.ok(Buffer.byteLength(input, 'utf8') <= 20_000);
 });
 
-test('owed events keep the stopped order, whole and shortened', () => {
-	const stoppedOrder = { verb: 'travel_to', reasonCode: 'NO_ROUTE' };
+test('owed events keep their result, whole and shortened', () => {
 	const owed = (eventSequence, extra = {}) => ({ event: 'action_result', trigger: 'action_result', eventSequence,
-		observation: { eventSequence, lastResult: { actionId: `a${eventSequence}`, state: 'FAILED', reasonCode: 'NO_ROUTE' }, stoppedOrder, player: { x: 1, y: 64, z: 2 }, ...extra } });
+		observation: { eventSequence, lastResult: { actionId: `a${eventSequence}`, state: 'FAILED', reasonCode: 'NO_ROUTE' }, player: { x: 1, y: 64, z: 2 }, ...extra } });
 	const build = (mergedEvents) => payloadOf(buildNativeEventInput(record, {
 		event: 'observation', eventSequence: 100, mergedEvents,
 		observation: { eventSequence: 100, player: { x: 1, y: 64, z: 2 } },
 	}));
 	const whole = build([owed(1)]);
-	assert.deepEqual(whole.mergedEvents[0].observation.stoppedOrder, stoppedOrder, 'an owed event keeps its stopped order');
+	assert.equal(whole.mergedEvents[0].observation.lastResult.reasonCode, 'NO_ROUTE', 'an owed event keeps its result');
 	const padding = { player: { x: 1, y: 64, z: 2, effects: Array.from({ length: 12 }, (_, index) => ({ id: `minecraft:effect_${index}`, amplifier: index, durationTicks: 1_000 + index })) } };
 	const many = build(Array.from({ length: 40 }, (_, index) => owed(index + 1, padding)));
 	const shortened = many.mergedEvents.filter((entry) => entry.shortened === true);
 	assert.ok(shortened.length > 0, 'the owed list outgrew its budget and was shortened');
-	assert.ok(shortened.every((entry) => entry.observation?.stoppedOrder?.reasonCode === 'NO_ROUTE'), 'a shortened owed event keeps its stopped order');
+	assert.ok(shortened.every((entry) => entry.observation?.lastResult?.reasonCode === 'NO_ROUTE'), 'a shortened owed event keeps its result');
 });
 
 test('oversized task memory and observation context never leave a player message undeliverable', () => {
@@ -182,7 +181,6 @@ test('oversized task memory and observation context never leave a player message
 			blocks: Array.from({ length: 32 }, (_, index) => ({ blockId: 'minecraft:oak_leaves', x: index, y: 108, z: 1015, blockState: { distance: '3', persistent: 'false' } })),
 			exploration,
 			ownedPlacements: Array.from({ length: 40 }, (_, index) => ({ blockId: 'minecraft:crafting_table', x: index, y: 107, z: 1016, placedAtTick: 1_000 + index })),
-			stoppedOrder: { verb: 'travel_to', reasonCode: 'NO_ROUTE' },
 		},
 		conversation,
 	});
@@ -200,7 +198,6 @@ test('oversized task memory and observation context never leave a player message
 	assert.ok(payload.contextTrimmed.taskMemory > 16_384, 'the trimmed context names what outgrew the budget');
 	assert.equal(payload.observation.inventory.items.length, 8);
 	assert.equal(payload.observation.blocks, undefined);
-	assert.deepEqual(payload.observation.stoppedOrder, { verb: 'travel_to', reasonCode: 'NO_ROUTE' }, 'the stopped order survives minimal context');
 	assert.equal(payload.observation.snapshotCounts.inventory, 20);
 	assert.equal(payload.observation.omittedRows.inventory, 12, 'omission counts describe the rows minimal context keeps');
 	assert.equal(payload.observation.omittedRows.blocks, 32);
