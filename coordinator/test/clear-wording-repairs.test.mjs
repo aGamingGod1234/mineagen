@@ -51,9 +51,12 @@ test('orders that could mean something else, or that the bot cannot do as asked,
 		['find', { mob: 'minecraft:cow', radius: 40, within: 80 }],
 		['find', { blockId: 'minecraft:lava', yaw: 180, distance: 180, timeoutMs: 90_000 }],
 		['dig_to', { heading: 'east' }],
-		['dig_to', { pattern: 'stairs_down', x: 1, z: 2 }],
+		...['stairs_down', 'staircase', 'stairs', 'Stairs', 'stair_down'].map(pattern => ['dig_to', { pattern, x: 1, z: 2 }]),
+		['dig_to', { x: 1, z: 2, maxShaftY: -50 }],
 	];
 	for (const order of refused) assert.throws(() => step(...order), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' }, JSON.stringify(order));
+	assert.throws(() => step('travel_to', { ...ore, mineOnArrival: true, stopWhenSeen: 'minecraft:lava' }), /needs a plain travel_to/, 'the refusal says what it cannot go with');
+	assert.throws(() => normalizeMinecraftToolCall('act', { actionType: 'dig_to', arguments: { pattern: 'stairs', x: 1, z: 2 } }), { code: 'INVALID_MINECRAFT_TOOL_ARGUMENTS' }, 'stairs outside a step');
 }));
 
 test('the caller\'s arguments are left as they were', () => withSwitch('on', () => {

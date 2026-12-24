@@ -5,19 +5,19 @@ const isPlainObject = (value) => value !== null && typeof value === 'object' && 
 const rename = (target, from, to) => { target[to] = target[from]; delete target[from]; };
 
 /**
- * Slips in one dig whose meaning recorded games settle: after the refusal the AI sent the order returned here.
- * The caller shows the notes. Not here on purpose: a walk to closer than 1 block and a retrace with fightThrough. Two
- * readers found the order the bot can run does less than the AI asked for in those.
+ * Slips in one dig whose meaning is clear from the order itself. asked is the dig as the AI wrote it, before other
+ * repairs; the caller shows the notes. Not here on purpose: a walk to closer than 1 block and a retrace with
+ * fightThrough. Two readers found the order the bot can run does less than the AI asked for in those.
  */
-export function repairClearAction(type, input) {
+export function repairClearAction(type, input, asked = input) {
 	if (type !== 'dig_to' || !isPlainObject(input) || !on()) return { arguments: input };
 	const args = { ...input }, adjusted = {};
 	for (const key of ['x', 'z']) if (Number.isFinite(args[key]) && !Number.isInteger(args[key])) {
 		adjusted[key] = `${Math.floor(args[key])} (the block holding ${args[key]})`;
 		args[key] = Math.floor(args[key]);
 	}
-	// Without y only a tunnel can run.
-	if (args.pattern === undefined && args.y === undefined && (args.x !== undefined || args.z !== undefined)) {
+	// Without y only a tunnel can run. A named pattern, stairs included, or a shaft limit asks for another dig.
+	if (asked?.pattern === undefined && args.pattern === undefined && args.y === undefined && args.maxShaftY === undefined && (args.x !== undefined || args.z !== undefined)) {
 		args.pattern = 'tunnel';
 		adjusted.pattern = 'tunnel (no y given)';
 	}
@@ -29,8 +29,8 @@ export function repairClearStep(args, adjusted) {
 	if (!isPlainObject(args.target) || !on()) return;
 	const target = { ...args.target }, has = key => target[key] !== undefined;
 	const note = (key, text) => { adjusted[`target.${key}`] = text; };
-	if (args.verb === 'travel_to' && typeof target.mineOnArrival === 'boolean' && args.mineOnArrival === undefined
-		&& ['after', 'until', 'keepGoing'].every(key => args[key] === undefined) && !has('stopWhenSeen')) {
+	// Moved also beside a field it cannot go with: the step's own check then says so.
+	if (args.verb === 'travel_to' && typeof target.mineOnArrival === 'boolean' && args.mineOnArrival === undefined) {
 		if (target.mineOnArrival) args.mineOnArrival = true;
 		note('mineOnArrival', 'read as mineOnArrival beside target');
 		delete target.mineOnArrival;
