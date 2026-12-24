@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.Set;
+import net.minecraft.world.entity.Mob;
 
 /**
  * Which hostiles and which damage end a travel_to trip and hand it back to the model. Like a player, the trip passes a mob
