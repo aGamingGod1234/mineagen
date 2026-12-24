@@ -101,13 +101,17 @@ export function nextOrder({ links, id, position, last, body }) {
 	const bucket = [coded.filter(link => link.after.type === last.type), coded, here, links].find(rows => rows.length >= 8) ?? links;
 	const link = bucket[Math.floor(pick * bucket.length)], was = quarterOf(link.after.args, link.after.start.at), is = quarterOf(last.order, last.start);
 	const from = { ...link.next, start: { ...link.next.start, dim: body.dim } }, turn = was === null || is === null ? spare : (is - was + 4) % 4;
-	return { from, turn, again: link.again && link.next.type === last.type, pauseS: link.pauseS };
+	return { from, turn, again: link.again && link.next.type === last.type && sameShape(link.after.args, last.order), pauseS: link.pauseS };
 }
+
+const AIM_KEYS = ['x', 'y', 'z', 'yaw', 'distance', 'heading', 'pattern'];
+/** Two orders name their target the same way: the same pattern, and the same of these given. */
+const sameShape = (a, b) => a.pattern === b.pattern && AIM_KEYS.every(key => (a[key] === undefined) === (b[key] === undefined));
 
 /** The last order's target, asked again with the settings (build, stopWhenSeen, ...) of the order the game gave. */
 export function sameTarget(args, last) {
-	const keys = ['x', 'y', 'z', 'yaw', 'distance', 'heading', 'pattern', 'tolerance', 'boundaryX', 'boundaryZ'], aimed = askedAgain(last.order, last.start);
-	return { ...Object.fromEntries(Object.entries(args).filter(([key]) => !keys.includes(key))), ...Object.fromEntries(keys.filter(key => aimed[key] !== undefined).map(key => [key, aimed[key]])) };
+	const aims = ([key]) => AIM_KEYS.includes(key) || key === 'tolerance' || key.startsWith('boundary');
+	return Object.fromEntries([...Object.entries(args).filter(entry => !aims(entry)), ...Object.entries(askedAgain(last.order, last.start)).filter(aims)]);
 }
 
 /**

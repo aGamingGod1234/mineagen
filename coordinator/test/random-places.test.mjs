@@ -112,6 +112,9 @@ test('the next order copies how the games went on, turned to lie the same way to
 	assert.equal(placedOrder(next, body.at).yaw, -180);
 	assert.deepEqual(next, nextOrder({ links, id: 'p', position: 2, last, body }));
 	assert.equal(nextOrder({ links, id: 'p', position: 2, last: { ...last, code: 'ARRIVED', done: true }, body }).from.id, 'ARRIVED');
+	const repeat = links.map(one => ({ ...one, again: true }));
+	assert.equal(nextOrder({ links: repeat, id: 'p', position: 2, last, body }).again, true);
+	assert.equal(nextOrder({ links: repeat, id: 'p', position: 2, last: { ...last, order: { x: 1, z: 2 } }, body }).again, false);
 	assert.equal(quarterOf({ x: 0, z: 9 }, [0, 0, 0]), 0);
 	assert.equal(quarterOf({ y: 5 }, [0, 0, 0]), null);
 	assert.equal(groundOf({ dim: 'minecraft:overworld', at: [0, 20, 0] }), 'under');
