@@ -735,6 +735,8 @@ public final class ServerPlanController implements ServerController {
 			// Nothing but its own leftovers to fetch elsewhere: what can be laid from here goes in before it leaves, but nothing that would hide one of them.
 			List<Work> due = active(player, true);
 			due.removeIf(work -> left.stream().anyMatch(own -> own.trim && own.own && Math.abs(own.at.getX() - work.at.getX()) <= 1 && Math.abs(own.at.getY() - work.at.getY()) <= 1 && Math.abs(own.at.getZ() - work.at.getZ()) <= 1));
+			// What the bag is out of waits for the leftovers that hold it.
+			if (!player.isCreative()) due.removeIf(work -> work.kind != null && ServerBuildController.carried(player, work.kind.item()) == 0);
 			here = activeStage == 0 || activeStage > 3 ? null : workHere(player, due);
 			if (here != null) return here;
 		}
@@ -922,12 +924,22 @@ public final class ServerPlanController implements ServerController {
 		Map<String, Boolean> none = new HashMap<>();
 		boolean any = false;
 		for (Work work : List.copyOf(left)) {
-			if (work.kind == null || !none.computeIfAbsent(work.kind.item(), item -> ServerBuildController.carried(player, item) == 0) || done(player, work)) continue;
+			if (work.kind == null || !none.computeIfAbsent(work.kind.item(), item -> ServerBuildController.carried(player, item) == 0 && !inLeftovers(player, item)) || done(player, work)) continue;
 			work.why = "no " + shortName(work.kind.item()) + " left";
 			drop(work);
 			any = true;
 		}
 		return any;
+	}
+
+	/** Whether a block of its own that still stands, and is still to be taken away, gives this item back. */
+	private boolean inLeftovers(ServerPlayer player, String item) {
+		for (Work work : left) {
+			if (!work.trim || !work.own) continue;
+			BlockState state = known(player, work.at);
+			if (state != null && !state.canBeReplaced() && BuiltInRegistries.ITEM.getKey(state.getBlock().asItem()).toString().equals(item)) return true;
+		}
+		return false;
 	}
 
 	/** The room of a pillar it left standing: its way down, so nothing goes in there while it stands. */
@@ -1114,8 +1126,8 @@ public final class ServerPlanController implements ServerController {
 		}
 		if (!player.isCreative() && ServerBuildController.carried(player, work.kind.item()) == 0) {
 			String none = "no " + shortName(work.kind.item()) + " left";
-			// Some of it may be in the pillar under the feet.
-			if (pillarFoot != null || !towers.isEmpty()) return giveUpHere(player, work, none);
+			// Some of it may be in the pillar under the feet, or in one still to be fetched.
+			if (pillarFoot != null || !towers.isEmpty() || inLeftovers(player, work.kind.item())) return giveUpHere(player, work, none);
 			work.why = none;
 			return drop(work);
 		}
@@ -1838,7 +1850,8 @@ public final class ServerPlanController implements ServerController {
 			half = half.setValue(open, state.getValue(open));
 			trail.put(other, half);
 			lastSeen.put(other.asLong(), half);
-			note.laidUnseen.remove(other.asLong());
+			// Looking for a place, before there is one, it has laid nothing yet.
+			if (note != null) note.laidUnseen.remove(other.asLong());
 		}
 	}
 
