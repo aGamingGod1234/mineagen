@@ -738,7 +738,9 @@ public final class AgentControlScreen extends Screen {
 		if (agent == null) menuOpen = false;
 		if (agent != null) {
 			buttonsLeft = addMainButtons(agent, layout.who());
-			menuLines = menuLines(agent);
+			menuLines = new ArrayList<>(menuLines(agent));
+			while (menuOpen && menuLines.size() < menuRows) menuLines.add("");
+			menuRows = menuOpen ? menuLines.size() : 0;
 			menu = menuBounds(layout, menuLines, buttonsLeft);
 			if (menuOpen) addMenu(menu, menuLines.size());
 		}
@@ -896,6 +898,8 @@ public final class AgentControlScreen extends Screen {
 		return List.copyOf(lines);
 	}
 
+	/** The most lines the open menu has had: it never shrinks, so its buttons stay under the mouse. */
+	private int menuRows;
 	private String menuTaskOf = "";
 	private List<String> menuTask = List.of();
 
@@ -946,7 +950,7 @@ public final class AgentControlScreen extends Screen {
 		ConsoleDraw.frame(graphics, menu.left(), menu.top(), menu.width(), menu.height());
 		int y = menu.top() + MENU_PAD;
 		int room = menu.width() - MENU_PAD * 2;
-		// Fresh every frame; the menu grows at the next tick and never shrinks, so its buttons stay under the mouse.
+		// Fresh every frame; the menu grows at the next tick.
 		if (lines.size() > current.menuLines().size()) widgetRefreshPending = true;
 		for (String line : lines.subList(0, Math.min(lines.size(), current.menuLines().size()))) {
 			if (ConsoleText.width(font, line) > room && menu.width() < current.layout().who().width()) widgetRefreshPending = true;
@@ -2179,6 +2183,14 @@ public final class AgentControlScreen extends Screen {
 		renderNowRows(graphics, agent, area.left() + 10, area.top() + NOW_PAD, area.right() - 10, area.bottom() - NOW_PAD, named, false);
 	}
 
+	/** The last decision comes as the bot's call itself, so it is put into words like the activity. */
+	static String nowText(AgentNowCard.Row row) {
+		if (row.kind() != AgentNowCard.Kind.DECISION || !row.text().contains("{")) return row.text();
+		ActivityText.Line line = ActivityText.of("tool", row.text());
+		String name = line == null ? ActivityText.words(row.text().split("[ {]", 2)[0]) : line.text();
+		return name == null ? "" : name;
+	}
+
 	/** One line per row, or in the narrow context rail a label over up to two lines. */
 	private void renderNowRows(GuiGraphicsExtractor graphics, AgentControlAgent agent, int left, int top, int right, int bottom,
 			boolean named, boolean stacked) {
@@ -2201,7 +2213,7 @@ public final class AgentControlScreen extends Screen {
 				continue;
 			}
 			if (stacked) {
-				List<String> lines = twoLines(row.text(), width);
+				List<String> lines = twoLines(nowText(row), width);
 				if (y + 9 + lines.size() * 10 > bottom) return;
 				ConsoleText.text(graphics, font, row.label(), left, y, MUTED);
 				for (int index = 0; index < lines.size(); index++) {
@@ -2212,7 +2224,7 @@ public final class AgentControlScreen extends Screen {
 			}
 			if (y + NOW_ROW > bottom) return;
 			ConsoleText.text(graphics, font, row.label(), left, y + 3, MUTED);
-			graphics.text(font, ConsoleText.component(fit(row.text(), width - labelColumn)), left + labelColumn, y + 2, color, true);
+			graphics.text(font, ConsoleText.component(fit(nowText(row), width - labelColumn)), left + labelColumn, y + 2, color, true);
 			y += NOW_ROW;
 		}
 	}

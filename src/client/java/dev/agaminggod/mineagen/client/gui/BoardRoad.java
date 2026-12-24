@@ -49,7 +49,8 @@ final class BoardRoad {
 	private static final int EYES = 6;
 
 	private static final Pattern BEAT = Pattern.compile(
-			"(?i)\\b(beat|finish|complete|win)\\b.{0,24}\\b(game|minecraft)\\b|\\b(kill|slay|defeat|beat|fight)\\b.{0,24}\\bdragon\\b");
+			"(?i)\\b(?:beat|finish|complete|win)\\s+(?:(?:the|this|my|whole|entire|vanilla)\\s+){0,3}(?:game|minecraft(?:\\s+game)?)(?=\\s*(?:$|[^\\w\\s]|(?:for|from|by|with|without|and|then|as|in|on|please|now|alone|solo|yourself)\\b))|"
+			+ "\\b(kill|slay|defeat|beat|fight)\\b.{0,24}\\bdragon\\b");
 
 	/** Empty until the world has told how far the bot is. */
 	private List<Stop> dragon = List.of();

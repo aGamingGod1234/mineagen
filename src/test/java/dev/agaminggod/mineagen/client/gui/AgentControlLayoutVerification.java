@@ -153,10 +153,10 @@ public final class AgentControlLayoutVerification {
 	}
 
 	private static int verifyRoad() {
-		for (String goal : List.of("Beat the game", "beat Minecraft", "Please finish the game for me", "Kill the Ender Dragon")) {
+		for (String goal : List.of("Beat the game", "beat Minecraft", "Please finish the game for me", "Kill the Ender Dragon", "Beat Minecraft! Then dance.", "win this whole game")) {
 			assertTrue(BoardRoad.toDragon(goal), "\"" + goal + "\" leads to the dragon");
 		}
-		for (String goal : List.of("Build me a house", "Beat the zombie", "Finish the wall", "Build a dragon statue", "")) {
+		for (String goal : List.of("Build me a house", "Beat the zombie", "Finish the wall", "Build a dragon statue", "Finish the castle in my Minecraft world", "complete the game room", "")) {
 			assertTrue(!BoardRoad.toDragon(goal), "\"" + goal + "\" does not lead to the dragon");
 		}
 		java.util.BitSet reached = new java.util.BitSet();
@@ -192,7 +192,7 @@ public final class AgentControlLayoutVerification {
 		List<BoardRoad.Stop> stretch = BoardRoad.stretch(road, 200);
 		assertTrue(stretch.size() < 9 && stretch.stream().anyMatch(stop -> stop.mark() == BoardRoad.Mark.HERE),
 				"on a narrow screen the stretch round the bot is shown");
-		return 24;
+		return 27;
 	}
 
 	private static int verifyStates() {
@@ -260,7 +260,7 @@ public final class AgentControlLayoutVerification {
 				 "events":[{"stage":"live_tool","message":"mine {\\"blockId\\":\\"minecraft:oak_log\\",\\"count\\":3}","at":5},
 				   {"stage":"live_tool","message":"mine {\\"blockId\\":\\"minecraft:oak_log\\",\\"count\\":3}","at":7},
 				   {"stage":"planner","message":"Planning request queued"},{"stage":"live_delta","message":"looking\nfor trees"},{"stage":"x","message":""}],
-				 "decision":{"action":"Mine the oak","purpose":"planks"}}""").getAsJsonObject();
+				 "decision":{"action":"do_step {\\"target\\":{\\"x\\":-96,\\"z\\":22,\\"stopWhenSeen\\":\\"minecraft:iron_ore\\"},\\"verb\\":\\"travel_to\\"}","purpose":"planks"}}""").getAsJsonObject();
 		com.google.gson.JsonObject usage = new com.google.gson.JsonObject();
 		usage.addProperty("inputTokens", 12_400);
 		view.add("usage", usage);
@@ -277,13 +277,18 @@ public final class AgentControlLayoutVerification {
 		BoardNews news = BoardNews.read(view);
 		assertTrue(news.next(view) == news, "the same live view is read only once");
 		assertTrue(news.next(null) != news && news.next(null).steps().isEmpty(), "a lost live view leaves nothing behind");
-		assertEquals("Mine the oak: planks", BoardLiveView.decision(view), "the next decision shows its action and purpose");
-		assertEquals("", BoardLiveView.decision(null), "no live view means no decision");
+		assertEquals("Mining 3 oak log", news.doing().message(), "what the bot does is its newest call");
+		view.remove("events");
+		assertEquals("Walking until it sees iron ore", BoardNews.read(view).doing().message(), "a call that has left the list still tells what it does, in words");
+		assertEquals("Walking until it sees iron ore", AgentControlScreen.nowText(new dev.agaminggod.mineagen.control.AgentNowCard.Row(
+				dev.agaminggod.mineagen.control.AgentNowCard.Kind.DECISION, "Last decision", BoardNews.read(view).now().decision(),
+				dev.agaminggod.mineagen.control.AgentControlPresentation.StateTone.NEUTRAL)), "the all-agents page says it in the same words");
+		assertTrue(BoardNews.read(null).doing() == null, "no live view means nothing is known");
 		assertEquals("", BoardLiveView.usage(null), "no usage is left out, not shown as zero");
 		assertEquals("12.4k", BoardLiveView.tokens(12_400), "token counts read in thousands");
 		assertEquals("Nether", AgentBody.dimensionLabel("minecraft:the_nether"), "dimensions read by name");
 		assertEquals("Deep dark", AgentBody.dimensionLabel("mod:deep_dark"), "a modded dimension reads in title case");
-		return 14 + ActivityTextVerification.verify();
+		return 16 + ActivityTextVerification.verify();
 	}
 
 	/** Pending feedback is neutral, and a long offline reason gets a measured banner that the Now card stays below. */

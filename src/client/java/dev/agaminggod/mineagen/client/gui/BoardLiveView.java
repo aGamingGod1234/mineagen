@@ -128,7 +128,7 @@ final class BoardLiveView {
 	/** No task, plan, decision, events, error or summary. */
 	static boolean idle(Frame frame) {
 		return frame.agent().currentGoal().isBlank() && frame.agent().lastSummary().isBlank() && frame.attention().isEmpty()
-				&& !frame.dead() && frame.news().steps().isEmpty() && frame.news().events().isEmpty() && frame.news().decision().isEmpty();
+				&& !frame.dead() && frame.news().steps().isEmpty() && frame.news().events().isEmpty() && frame.news().doing() == null;
 	}
 
 	/** Under the idle bot's line. */
@@ -314,17 +314,9 @@ final class BoardLiveView {
 			}
 			PixelMark.BANG.draw(graphics, left + TIMES - 11, panel.top(), frame.attentionColor());
 		}
-		String next = frame.news().decision();
-		if (!next.isEmpty() && capacity > 0) {
-			ConsoleText.text(graphics, font, tr("screen.mineagen.board.next"), left, y, ConsoleTheme.ACCENT);
-			int nextLeft = left + Math.max(TIMES, ConsoleText.width(font, tr("screen.mineagen.board.next")) + 6);
-			ConsoleText.text(graphics, font, ConsoleText.fit(font, next, panel.right() - nextLeft), nextLeft, y, ConsoleTheme.TEXT);
-			y += LINE;
-			capacity--;
-		}
 		List<Event> events = frame.news().events();
 		if (events.isEmpty()) {
-			if (!next.isEmpty() || capacity <= 0) return;
+			if (capacity <= 0) return;
 			String summary = frame.agent().lastSummary();
 			for (String line : wrap(summary.isBlank() ? tr("screen.mineagen.board.no_activity") : summary, width, capacity)) {
 				ConsoleText.text(graphics, font, line, left, y, ConsoleTheme.MUTED);
@@ -333,7 +325,7 @@ final class BoardLiveView {
 			return;
 		}
 		long now = System.currentTimeMillis();
-		boolean newest = next.isEmpty();
+		boolean newest = true;
 		for (Event event : events) {
 			if (capacity <= 0) return;
 			String when = event.at() > 0 ? now - event.at() < 5_000L ? tr("screen.mineagen.board.just_now") : since(now - event.at()) : "";
@@ -342,6 +334,7 @@ final class BoardLiveView {
 			int room = width - TIMES - ConsoleText.width(font, repeats);
 			// The newest may take a second row; the rest are cut to one.
 			List<String> rows = newest && capacity > 1 ? wrap(event.message(), room, 2) : List.of(ConsoleText.fit(font, event.message(), room));
+			if (rows.isEmpty()) continue;
 			boolean trouble = event.kind() == ActivityText.Kind.ERROR || event.kind() == ActivityText.Kind.WARNING;
 			for (String row : rows) {
 				ConsoleText.text(graphics, font, row, left + TIMES, y, trouble ? event.color() : newest ? ConsoleTheme.TEXT : ConsoleTheme.MUTED);
@@ -413,13 +406,11 @@ final class BoardLiveView {
 		};
 	}
 
-	/** The coordinator's next action and why; empty when it has none. */
-	static String decision(JsonObject live) {
-		if (live == null || !(live.get("decision") instanceof JsonObject decision)) return "";
-		String action = string(decision, "action");
-		String purpose = string(decision, "purpose");
-		if (action.isEmpty()) return purpose;
-		return purpose.isEmpty() ? action : action + ": " + purpose;
+	/** The call the bot is in, or its last one, in words; null when there is none a player would know. */
+	static Event call(JsonObject live) {
+		if (live == null || !(live.get("decision") instanceof JsonObject decision)) return null;
+		ActivityText.Line line = ActivityText.of("tool", string(decision, "action"));
+		return line == null ? null : new Event(line.kind(), line.text(), line.job(), line.spot(), kindColor(line.kind()), 0L, 1);
 	}
 
 	/** Thread token totals ("12.4k in  3.1k out"); empty with no usage. */
