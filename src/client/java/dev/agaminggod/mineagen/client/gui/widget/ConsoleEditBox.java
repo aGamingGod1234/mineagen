@@ -2,7 +2,6 @@ package dev.agaminggod.mineagen.client.gui.widget;
 
 import dev.agaminggod.mineagen.client.gui.ConsoleFocusTarget;
 import dev.agaminggod.mineagen.client.gui.ConsoleDraw;
-import dev.agaminggod.mineagen.client.gui.ConsoleMotion;
 import dev.agaminggod.mineagen.client.gui.ConsoleTheme;
 import dev.agaminggod.mineagen.client.gui.ConsoleText;
 import java.util.Objects;
@@ -11,12 +10,13 @@ import net.minecraft.client.gui.GuiGraphicsExtractor;
 import net.minecraft.client.gui.components.EditBox;
 import net.minecraft.network.chat.Component;
 
-/** Single-line editor drawn in the control center style instead of a vanilla text box. */
+/** Single-line editor in the control center's colours. */
 public final class ConsoleEditBox extends EditBox implements ConsoleFocusTarget {
 	private static final int HORIZONTAL_PADDING = 8;
-	private final ConsoleMotion hover = new ConsoleMotion();
 	private final Font font;
 	private boolean secret;
+	/** The end of the selection that is not the cursor; the game keeps it to itself. */
+	private int selectionEnd;
 	private final int outerX;
 	private final int outerY;
 	private final int outerWidth;
@@ -51,13 +51,25 @@ public final class ConsoleEditBox extends EditBox implements ConsoleFocusTarget 
 		this.placeholder = Objects.requireNonNull(placeholder, "placeholder must not be null");
 		this.focusIdentity = Objects.requireNonNull(focusIdentity, "focusIdentity must not be null");
 		setBordered(false);
-		setTextShadow(false);
+		setTextShadow(true);
 		setTextColor(ConsoleTheme.TEXT);
 		setTextColorUneditable(ConsoleTheme.MUTED);
 	}
 
 	public static String maskedText(String value) { return "*".repeat(value.length()); }
 	public static String secretNarration() { return "API key, hidden"; }
+
+	@Override
+	public void setHighlightPos(int position) {
+		super.setHighlightPos(position);
+		selectionEnd = Math.clamp(position, 0, getValue().length());
+	}
+
+	/** Takes over where the player was in {@code before}, the same box before the screen was built again. */
+	public void continueFrom(ConsoleEditBox before) {
+		setCursorPosition(before.getCursorPosition());
+		setHighlightPos(before.selectionEnd);
+	}
 
 	public void maskSecret() {
 		secret = true;
@@ -90,15 +102,11 @@ public final class ConsoleEditBox extends EditBox implements ConsoleFocusTarget 
 			int mouseY,
 			float partialTick
 	) {
-		float lift = ConsoleMotion.smooth(hover.toward(isHovered() || isFocused() ? 1F : 0F, 120));
-		ConsoleDraw.surface(graphics, outerX, outerY, outerWidth, outerHeight, ConsoleDraw.RADIUS_CONTROL,
-				ConsoleDraw.mix(0x66000000, 0x80000000, lift));
-		if (isFocused()) ConsoleDraw.ring(graphics, outerX, outerY, outerWidth, outerHeight, ConsoleDraw.RADIUS_CONTROL, ConsoleDraw.withAlpha(ConsoleTheme.ACCENT, 0.7F));
-		else ConsoleDraw.ring(graphics, outerX, outerY, outerWidth, outerHeight, ConsoleDraw.RADIUS_CONTROL,
-				ConsoleDraw.mix(0x10FFFFFF, 0x1CFFFFFF, lift));
+		ConsoleDraw.well(graphics, outerX, outerY, outerWidth, outerHeight, ConsoleTheme.TRACK);
+		if (isFocused()) ConsoleDraw.ring(graphics, outerX, outerY, outerWidth, outerHeight, ConsoleTheme.FOCUS);
 		if (getValue().isEmpty() && !isFocused()) {
 			ConsoleText.text(graphics, font, placeholder, outerX + HORIZONTAL_PADDING,
-					outerY + (outerHeight - 8) / 2, ConsoleTheme.SUBTLE);
+					outerY + (outerHeight - 8) / 2, ConsoleTheme.MUTED);
 		}
 		super.extractWidgetRenderState(graphics, mouseX, mouseY, partialTick);
 	}

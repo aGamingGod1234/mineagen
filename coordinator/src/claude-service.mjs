@@ -1058,10 +1058,11 @@ ${encoded}`);
 			}
 			return;
 		}
-		if (message?.type === 'assistant' && active !== null && !active.publishedMessage) {
+		if (message?.type === 'assistant' && active !== null && (!active.publishedMessage || writtenByClaudeCode(message))) {
 			const text = (Array.isArray(message.message?.content) ? message.message.content : [])
 				.filter((block) => block?.type === 'text' && typeof block.text === 'string').map((block) => block.text).join('\n').trim();
-			if (text.length > 0) {
+			if (text.length > 0 && writtenByClaudeCode(message)) safeVerbose(active.onVerbose, 'account_problem', text.slice(0, MAX_PUBLIC_AGENT_MESSAGE_CHARS));
+			else if (text.length > 0) {
 				this.#lastAgentText = text.slice(0, 400);
 				active.publishedMessage = true;
 				safeVerbose(active.onVerbose, 'agent_message', text.slice(0, MAX_PUBLIC_AGENT_MESSAGE_CHARS));
@@ -1189,6 +1190,8 @@ ${encoded}`);
 			let commit = () => {};
 			try {
 				tool = normalizeMinecraftToolCall(name, args);
+				// The player's activity list, as on Codex; nothing the model reads.
+				safeVerbose(active.onVerbose, 'live_tool', `${name} ${String(JSON.stringify(args)).slice(0, 1200)}`);
 				active.toolExecutions += 1;
 				try { result = await active.executeTool({
 					agentId: this.agentId,
@@ -1914,6 +1917,14 @@ function claudeTokenUsage(value) {
 		cached: nativeToken(value.cache_read_input_tokens),
 		cacheWrite: nativeToken(value.cache_creation_input_tokens),
 	};
+}
+
+/**
+ * Claude Code reports a failed call as an assistant message of its own. That text is about the account, not the bot's words,
+ * so it is never published as speech: it goes out as an account problem, which only operators can read.
+ */
+function writtenByClaudeCode(message) {
+	return message.error != null || message.isApiErrorMessage === true || message.message?.model === '<synthetic>';
 }
 
 /** Maps Claude Code's error text onto the coordinator's recovery codes so account problems are not retried blindly. */

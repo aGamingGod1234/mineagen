@@ -310,24 +310,34 @@ final class AgentVoice {
 				: "I'm not done yet, so I'll keep going.";
 	}
 
+	/** What a player who cannot control agents reads when the reason is not theirs to see. */
+	static final String CANNOT_THINK = "I can't think right now. An operator needs to take a look.";
+
 	/** The AI itself stopped. Its own words when they are plain, else what the code is known to mean. */
-	static String needsYou(String reasonCode, String exactMessage) {
+	static String needsYou(String reasonCode, String exactMessage) { return "I need you: " + reason(reasonCode, exactMessage); }
+
+	/** The same trouble for someone who can't do anything about it. */
+	static String trouble(String reasonCode, String exactMessage) {
+		String reason = reason(reasonCode, exactMessage);
+		return Character.toUpperCase(reason.charAt(0)) + reason.substring(1);
+	}
+
+	private static String reason(String reasonCode, String exactMessage) {
 		String reason = exactMessage.startsWith("Can't continue: ") ? exactMessage.substring("Can't continue: ".length()) : exactMessage;
 		String code = AgentFeedPolicy.normalize(reasonCode);
-		if (reason.equals(AgentFeedPolicy.plainReason(code) + ".") || CODE.matcher(reason).find()) {
-			reason = code.equals("AUTHENTICATION_REQUIRED") ? "my AI isn't signed in."
-					: code.contains("TIMEOUT") || code.contains("TIMED_OUT") ? "my AI took too long to answer." : "something went wrong with my AI.";
-		}
-		return "I need you: " + reason;
+		if (!reason.equals(AgentFeedPolicy.plainReason(code) + ".") && !CODE.matcher(reason).find()) return reason;
+		return code.equals("AUTHENTICATION_REQUIRED") ? "my AI isn't signed in."
+				: code.contains("TIMEOUT") || code.contains("TIMED_OUT") ? "my AI took too long to answer." : "something went wrong with my AI.";
 	}
 
 	/** The AI program on the computer running the world can't be used; the server log keeps the full reason and every way to fix it. */
-	static String programTrouble(String code, String provider) {
+	static String programTrouble(String code, String provider, String message) {
 		String program = provider.equals("codex") ? "Codex" : provider.equals("claude") ? "Claude Code" : "my AI";
 		String signIn = provider.equals("codex") ? "Run codex login there" : provider.equals("claude") ? "Run claude auth login there" : "Sign in there";
 		return "I need you: " + switch (code) {
 			case "PROVIDER_CLI_UNAUTHENTICATED" -> program + " isn't signed in on the computer running this world. " + signIn + ", then restart Minecraft there too.";
 			case "PROVIDER_CLI_MISSING" -> program + " isn't installed on the computer running this world. Install it there and sign in, then restart Minecraft there too.";
+			case "PROVIDER_ACCOUNT_PROBLEM" -> reason(code, message); // Such as used-up credit, in the program's own words.
 			default -> program + " isn't working on the computer running this world. The reason is in logs/latest.log there.";
 		};
 	}

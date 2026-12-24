@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
+import { waitUntil as until } from './helpers/wait-until.mjs';
 
 const record = { agentId: 'runtime-races', goalRevision: 1, provider: 'codex', model: 'gpt-6-astra', reasoningEffort: 'high',
 	currentGoalSpec: { fingerprint: 'a'.repeat(64) } };
@@ -8,10 +9,6 @@ const observation = { ready: true, player: { x: 0, y: 64, z: 0, health: 20 }, in
 	world: { worldId: 'test-world', dimension: 'minecraft:overworld' } };
 const tick = () => new Promise(resolve => setImmediate(resolve));
 function deferred() { let resolve, reject; const promise = new Promise((done, fail) => { resolve = done; reject = fail; }); return { promise, resolve, reject }; }
-async function until(predicate) {
-	for (let i = 0; i < 100 && !predicate(); i++) await tick();
-	assert.ok(predicate(), 'expected runtime transition');
-}
 function fixture(options = {}) {
 	const sent = [];
 	const runtime = new NativeToolRuntime({

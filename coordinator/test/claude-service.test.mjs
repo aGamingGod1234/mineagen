@@ -15,6 +15,7 @@ import { coordinatorWithProviderAgent, emitLavaObservation, returnLavaResult } f
 import { harness, profile, AGENTS_TEXT, SKILL_TEXT } from './fixtures/claude-service-fixture.mjs';
 import { buildNativeEventInput } from '../src/dynamic-main.mjs';
 import { representativeWake, representativeRecord } from '../src/benchmark/token-budget.mjs';
+import { waitUntil as waitFor } from './helpers/wait-until.mjs';
 
 const nativeEvent = (sequence, change = (wake) => wake) => {
 	const wake = representativeWake(sequence);
@@ -249,13 +250,35 @@ test('a Claude native turn executes Minecraft tools through the coordinator and 
 		assert.equal(executed[0].tool.kind, 'observe');
 		assert.equal(executed[0].agentId, 'claude-a');
 		assert.equal(executed[0].callId, 'toolu_1');
-		assert.deepEqual(verbose.filter(([stage]) => stage !== 'provider_event'), [['agent_message', 'Looking around.']]);
+		assert.deepEqual(verbose.filter(([stage]) => stage !== 'provider_event'), [['agent_message', 'Looking around.'], ['live_tool', 'observe {}']]);
 		// Stamped once the MCP response has left the tool server, so the trace does not count formatting as free.
 		assert.deepEqual(providerEvents(verbose).filter((entry) => entry.event === 'native_provider_tool_result_sent'), [{ event: 'native_provider_tool_result_sent', callId: 'toolu_1' }]);
 		assert.deepEqual(progress.filter((entry) => entry.phase === 'tool_completed'), [{ phase: 'tool_completed', callId: 'toolu_1' }],
 			'the planner sees the same publication boundary as for Codex');
 		assert.equal(agent.sessionMetadata().sessionState, 'warm');
 	} finally { await close(); }
+});
+
+test('an account problem Claude Code reports is the failure reason, never the bot\'s words', async () => {
+	const reason = 'Credit balance is too low';
+	for (const mark of [{ error: 'billing_error' }, { isApiErrorMessage: true }, { model: '<synthetic>' }]) {
+		const { model = 'claude-sonnet-5-6', ...envelope } = mark;
+		const { service, close } = await harness({
+			onUser(child) {
+				child.emitLine({ type: 'assistant', message: { model: 'claude-sonnet-5-6', content: [{ type: 'text', text: 'I will chop this tree.' }] } });
+				child.emitLine({ type: 'assistant', ...envelope, message: { model, content: [{ type: 'text', text: reason }] } });
+				child.emitLine({ type: 'result', subtype: 'success', is_error: true, result: reason, session_id: 'session-1' });
+			},
+		});
+		try {
+			const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
+			const verbose = [];
+			await assert.rejects(agent.act('Goal.', { goalRevision: 0, onVerbose: (stage, message) => verbose.push([stage, message]), executeTool: async () => ({}) }),
+				(error) => error.message.includes(reason));
+			assert.deepEqual(verbose.filter(([stage]) => ['agent_message', 'account_problem'].includes(stage)),
+				[['agent_message', 'I will chop this tree.'], ['account_problem', reason]], JSON.stringify(mark));
+		} finally { await close(); }
+	}
 });
 
 test('a Claude call reports tool_streaming as soon as it starts streaming a tool call', async () => {
@@ -591,15 +614,6 @@ test('without the fast-mode opt-in the priority tier stays an unreported label',
 		assert.notEqual(agent.executionSettings.effective.serviceTier, 'standard');
 	} finally { await close(); }
 });
-
-// The deadline only bounds a failure; a passing test never waits for it, so it carries no behaviour under load.
-async function waitFor(predicate, timeoutMs = 20_000) {
-	const started = Date.now();
-	while (!predicate()) {
-		if (Date.now() - started > timeoutMs) throw new Error('condition was not reached');
-		await new Promise((resolve) => setTimeout(resolve, 5));
-	}
-}
 
 test('pending Claude steers are superseded and built at the next tool boundary', async () => {
 	let captured = null;
@@ -1013,7 +1027,7 @@ test('Claude rotates at a tool boundary and delivers the executed tool result on
 		assert.equal(toolExecutions, 1, 'the game tool runs once');
 		assert.equal(children.length, 2, 'the standby process becomes the active session at the tool boundary');
 		assert.equal(standbyWarmDuringTool, true, 'standby startup overlaps execution of the current tool');
-		await waitFor(() => children[0].exitCode !== null, 1_000);
+		await waitFor(() => children[0].exitCode !== null);
 		assert.notEqual(children[0].exitCode, null, 'the old process retires after its final result drains in the background');
 		assert.match(resumedInput, /^Mid-turn continuation:/);
 		assert.match(resumedInput, /Current turn input to continue:[\s\S]*"event":"observation"/);
@@ -1969,6 +1983,9 @@ test('an interrupt while an exact cancellation is still running keeps its result
 	} finally { releaseCancel(); await close(); }
 });
 
+// The real provider-silence limit in the tests whose control join runs into it. The turn's first message has to arrive
+// within it too, so it leaves room for a pause on a busy machine: 100 ms did not.
+const SHORT_PLANNING_MS = 1_000;
 const withinMs = (promise, ms, label) => {
 	let timer;
 	return Promise.race([
@@ -2020,7 +2037,7 @@ for (const mode of ['warm', 'cold']) {
 				await new Promise((resolve) => setTimeout(resolve, 10));
 				void child.rpc('tools/call', { name: 'cancelAction', arguments: { actionId: 'action-stuck', goalRevision: 0 }, _meta: { 'claudecode/toolUseId': 'toolu_stuck_cancel' } }).catch(() => null);
 			},
-		}, { ...(mode === 'warm' ? { contextRotationTokens: 80_000 } : {}), planningTimeoutMs: 400 });
+		}, { ...(mode === 'warm' ? { contextRotationTokens: 80_000 } : {}), planningTimeoutMs: SHORT_PLANNING_MS });
 		try {
 			const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 			const first = agent.act('Stop it.', { goalRevision: 0, executeTool: async ({ tool, callId }) => {
@@ -2107,7 +2124,7 @@ test('a cold handoff whose control join times out still runs the replacement ses
 			await child.rpc('tools/call', { name: 'observe', arguments: {}, _meta: { 'claudecode/toolUseId': 'replacement-observe' } }).catch(() => null);
 			child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'continued', session_id: 'session-2' });
 		},
-	}, { planningTimeoutMs: 100 });
+	}, { planningTimeoutMs: SHORT_PLANNING_MS });
 	try {
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 		const turn = agent.act('Stop.', { goalRevision: 0, executeTool: async ({ tool, callId }) => {
@@ -2119,7 +2136,7 @@ test('a cold handoff whose control join times out still runs the replacement ses
 		void turn.catch(() => {});
 		await waitFor(() => executed.length === 2);
 		releaseObserve();
-		const outcome = await withinMs(turn.then((result) => result, (error) => error), 2_000, 'the recovered turn');
+		const outcome = await withinMs(turn.then((result) => result, (error) => error), 10_000, 'the recovered turn');
 		assert.match(continuation ?? '', /outcome is not confirmed/);
 		assert.equal(outcome?.status, 'completed', `the replacement turn completes: ${outcome?.code ?? ''}`);
 		assert.ok(executed.includes('replacement-observe'), 'the replacement observe runs despite the stuck old cancellation');
@@ -2157,7 +2174,7 @@ test('a late detached cancellation never retires the replacement session and onl
 			}
 			if (child.exitCode === null) child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'continued', session_id: `session-${index}` });
 		},
-	}, { planningTimeoutMs: 300, contextRotationTokens: 80_000 });
+	}, { planningTimeoutMs: SHORT_PLANNING_MS, contextRotationTokens: 80_000 });
 	try {
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 		const turn = agent.act('Stop.', { goalRevision: 0, executeTool: async ({ callId }) => {
@@ -2172,7 +2189,7 @@ test('a late detached cancellation never retires the replacement session and onl
 		await waitFor(() => inputs.length >= 2);
 		await new Promise((resolve) => setTimeout(resolve, 30));
 		releaseCancel();
-		const result = await withinMs(turn, 3_000, 'the replacement turn');
+		const result = await withinMs(turn, 10_000, 'the replacement turn');
 		await cancelReply;
 		assert.equal(result.status, 'completed');
 		assert.equal(inputs.length, 2, 'the late cancellation starts no extra continuation');
@@ -2220,7 +2237,7 @@ test('a late detached outcome rides on the next mid-turn continuation exactly on
 			}
 			if (child.exitCode === null) child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'continued', session_id: `session-${index}` });
 		},
-	}, { planningTimeoutMs: 300, contextRotationTokens: 80_000 });
+	}, { planningTimeoutMs: SHORT_PLANNING_MS, contextRotationTokens: 80_000 });
 	try {
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 		const turn = agent.act('Stop.', { goalRevision: 0, executeTool: async ({ callId }) => {
@@ -2232,7 +2249,7 @@ test('a late detached outcome rides on the next mid-turn continuation exactly on
 		void turn.catch(() => {});
 		await waitFor(() => executed.length === 2);
 		releaseObserve();
-		const result = await withinMs(turn, 4_000, 'the turn');
+		const result = await withinMs(turn, 10_000, 'the turn');
 		assert.equal(result.status, 'completed');
 		assert.equal(inputs.length, 3, 'only the legitimate boundary adds a continuation');
 		assert.match(inputs[2], /MIDTURN_LATE_MARKER/, 'the late outcome reaches the model in that continuation');
@@ -2267,7 +2284,7 @@ test('a late detached outcome survives an end-of-turn rotation and reaches the n
 			if (inputs.length === 4) { lateUsage(child, 'large', 85_000); await thirdGate; }
 			child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: 'session-x' });
 		},
-	}, { planningTimeoutMs: 300, contextRotationTokens: 80_000 });
+	}, { planningTimeoutMs: SHORT_PLANNING_MS, contextRotationTokens: 80_000 });
 	try {
 		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 		const turn = agent.act('Recover.', { goalRevision: 0, executeTool: async ({ callId }) => {
@@ -2279,7 +2296,7 @@ test('a late detached outcome survives an end-of-turn rotation and reaches the n
 		void turn.catch(() => {});
 		await waitFor(() => executed.length === 2);
 		releaseObserve();
-		await withinMs(turn, 3_000, 'the recovered turn');
+		await withinMs(turn, 10_000, 'the recovered turn');
 		await agent.act('Second recovered turn.', { goalRevision: 0, executeTool: async () => ({}) });
 		const third = agent.act('Third recovered turn.', { goalRevision: 0, executeTool: async () => ({}) });
 		await waitFor(() => inputs.length === 4 && children.length === 3);
@@ -2287,7 +2304,7 @@ test('a late detached outcome survives an end-of-turn rotation and reaches the n
 		releaseCancel();
 		assert.match(JSON.stringify(await cancelReply), /SESSION_ROTATED/);
 		releaseThird();
-		await withinMs(third, 3_000, 'the third turn');
+		await withinMs(third, 10_000, 'the third turn');
 		await waitFor(() => children[1].exitCode !== null);
 		await agent.act('Read historical outcome.', { goalRevision: 0, executeTool: async () => ({}) });
 		assert.match(inputs.at(-1), /ROTATION_LATE_MARKER/, 'end-of-turn rotation keeps the undelivered late outcome');
@@ -2310,6 +2327,27 @@ test('Claude exposes only queued authored body calls to the current action', asy
 			return { state: 'SUCCEEDED' };
 		} });
 		assert.deepEqual(queued, [true, false]);
+	} finally { await close(); }
+});
+
+test('Claude lists each call for the player as it starts, by its plain name and with the reason, and no refused call', async () => {
+	const verbose = [], given = [];
+	const walk = { verb: 'travel_to', target: { x: -96, z: 22 }, why: 'Carry the iron home.' };
+	const { service, close } = await harness({ async onUser(child) {
+		await child.rpc('tools/call', { name: 'no_such_tool', arguments: {}, _meta: { 'claudecode/toolUseId': 'toolu_0' } });
+		given.push(await child.rpc('tools/call', { name: 'do_step', arguments: walk, _meta: { 'claudecode/toolUseId': 'toolu_1' } }));
+		child.emitLine({ type: 'result', subtype: 'success', is_error: false, result: 'done', session_id: 'session-1' });
+	} });
+	try {
+		const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
+		let listedAtStart = null;
+		await agent.act('Go home.', { goalRevision: 0, onVerbose: (stage, message) => verbose.push([stage, message]), executeTool: async () => {
+			listedAtStart = verbose.filter(([stage]) => stage === 'live_tool').length;
+			return { state: 'SUCCEEDED' };
+		} });
+		assert.equal(listedAtStart, 1);
+		assert.deepEqual(verbose.filter(([stage]) => stage === 'live_tool'), [['live_tool', `do_step ${JSON.stringify(walk)}`]]);
+		assert.equal(given.length, 1);
 	} finally { await close(); }
 });
 

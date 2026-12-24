@@ -27,6 +27,7 @@ import dev.agaminggod.mineagen.server.AgentChatReporter;
 import dev.agaminggod.mineagen.server.AgentChatSanitizer;
 import dev.agaminggod.mineagen.server.GoalVerificationDedupe;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.GoalControl;
 import dev.agaminggod.mineagen.server.conversation.ConversationAudience;
 import dev.agaminggod.mineagen.server.conversation.ConversationEvent;
 import dev.agaminggod.mineagen.server.conversation.ConversationKind;
@@ -1821,13 +1822,15 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			record = null;
 		}
 		AgentChatReporter.notice(manager, record, notice.severity(), notice.code(), notice.message());
-		if (record != null) latestAgentNotices.put(agentId, notice);
+		// An error lasts until the coordinator reconnects; a warning was about one moment, so players who join later don't get it.
+		if (record != null && notice.severity().equals("error")) latestAgentNotices.put(agentId, notice);
 		agentNoticeHook.accept(new AcceptedAgentNotice(agentId, record != null, notice));
 	}
 
 	public void replayAgentNotices(ServerPlayer player) {
 		Objects.requireNonNull(player, "player must not be null");
-		for (net.minecraft.network.chat.Component line : pendingAgentNoticeLines(player instanceof carpet.patches.EntityPlayerMPFake)) {
+		for (net.minecraft.network.chat.Component line : pendingAgentNoticeLines(player instanceof carpet.patches.EntityPlayerMPFake,
+				GoalControl.mayControl(player.createCommandSourceStack()))) {
 			try {
 				player.sendSystemMessage(line);
 			} catch (RuntimeException exception) {
@@ -1837,7 +1840,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	}
 
 	/** A joining bot reads the notice's exact words, which its model can look up later; a person gets the plain ones. */
-	List<net.minecraft.network.chat.Component> pendingAgentNoticeLines(boolean bot) {
+	List<net.minecraft.network.chat.Component> pendingAgentNoticeLines(boolean bot, boolean canControl) {
 		List<net.minecraft.network.chat.Component> lines = new java.util.ArrayList<>();
 		for (Map.Entry<AgentId, AgentNotice> entry : latestAgentNotices.entrySet()) {
 			AgentRecord record = null;
@@ -1851,8 +1854,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				continue;
 			}
 			AgentNotice notice = entry.getValue();
-			lines.add(bot ? AgentChatReporter.noticeLine(manager.displayName(record), record.profile().provider(), notice.severity(), notice.message())
-					: AgentChatReporter.noticeForPeople(manager, record, notice.severity(), notice.code()));
+			lines.add(AgentChatReporter.noticeFor(bot, canControl, manager.displayName(record), record.profile().provider(),
+					notice.severity(), notice.code(), notice.message()));
 		}
 		return lines;
 	}
@@ -2119,7 +2122,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		ArrayList<UUID> staleDraftIds = new ArrayList<>();
 		for (PendingGoalDraft draft : manager.goalDrafts()) {
 			AgentRecord record = recordsById.get(draft.agentId());
-			if (record == null || !draft.matches(record)) {
+			// A saved request without words is one the coordinator can never use, so it is not sent again at every reconnect.
+			if (record == null || !draft.matches(record) || ConversationEvent.stripBlank(draft.originalRequest()).isEmpty()) {
 				staleDraftIds.add(draft.draftId());
 			} else if (draft.proposedPredicate().isEmpty()) {
 				goalSpecRequests.add(draft);

@@ -76,11 +76,16 @@ public final class AgentVoiceVerification {
 		says("I'm done with your task.", AgentVoice.done(List.of(operator)));
 
 		says("I need you: Codex isn't signed in on the computer running this world. Run codex login there, then restart Minecraft there too.",
-				AgentVoice.programTrouble("PROVIDER_CLI_UNAUTHENTICATED", "codex"));
+				AgentVoice.programTrouble("PROVIDER_CLI_UNAUTHENTICATED", "codex", ""));
 		says("I need you: Claude Code isn't signed in on the computer running this world. Run claude auth login there, then restart Minecraft there too.",
-				AgentVoice.programTrouble("PROVIDER_CLI_UNAUTHENTICATED", "claude"));
+				AgentVoice.programTrouble("PROVIDER_CLI_UNAUTHENTICATED", "claude", ""));
 		says("I need you: Codex isn't working on the computer running this world. The reason is in logs/latest.log there.",
-				AgentVoice.programTrouble("PROVIDER_CLI_BROKEN", "codex"));
+				AgentVoice.programTrouble("PROVIDER_CLI_BROKEN", "codex", ""));
+		says("I need you: Credit balance is too low", AgentVoice.programTrouble("PROVIDER_ACCOUNT_PROBLEM", "claude", "Credit balance is too low"));
+		says("I need you: something went wrong with my AI.",
+				AgentVoice.programTrouble("PROVIDER_ACCOUNT_PROBLEM", "claude", "API Error: 400 {\"type\":\"error\"}"));
+		says("My AI took too long to answer.", AgentVoice.trouble("REQUEST_TIMED_OUT", "Can't continue: " + AgentFeedPolicy.plainReason("REQUEST_TIMED_OUT") + "."));
+		says("Something went wrong with my AI.", AgentVoice.trouble("CODEX_ROUTE_REFUSED", "Can't continue: codex route refused."));
 		says("I need you: Sign in to Claude again.", AgentVoice.needsYou("PROVIDER_FAILED", "Can't continue: Sign in to Claude again."));
 		says("I need you: something went wrong with my AI.", AgentVoice.needsYou("PROVIDER_FAILED", "Can't continue: provider failed."));
 		says("I need you: something went wrong with my AI.", AgentVoice.needsYou("TURN_FAILED", "Can't continue: turn/start rejected: INVALID_THREAD_ID"));

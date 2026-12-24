@@ -48,7 +48,7 @@ public record ConversationEvent(
 			if (allowEmpty) return "";
 			throw new AgentDomainException("INVALID_CONVERSATION_ID", field + " must not be null");
 		}
-		String normalized = value.trim();
+		String normalized = stripBlank(value);
 		if (!allowEmpty && normalized.isEmpty()) {
 			throw new AgentDomainException("INVALID_CONVERSATION_ID", field + " must not be blank");
 		}
@@ -60,10 +60,24 @@ public record ConversationEvent(
 
 	private static String boundedText(String value) {
 		if (value == null) throw new AgentDomainException("CONVERSATION_EMPTY", "Conversation text must not be null");
-		String normalized = value.strip();
+		String normalized = stripBlank(value);
 		if (normalized.isEmpty()) throw new AgentDomainException("CONVERSATION_EMPTY", "Conversation text must not be blank");
 		int count = normalized.codePointCount(0, normalized.length());
 		if (count <= MAX_TEXT_CODE_POINTS) return normalized;
 		return normalized.substring(0, normalized.offsetByCodePoints(0, MAX_TEXT_CODE_POINTS));
+	}
+
+	/** Text without the blank characters at either end; empty when nobody said anything a conversation can carry. */
+	public static String stripBlank(String value) {
+		int start = 0;
+		int end = value.length();
+		while (start < end && isBlank(value.codePointAt(start))) start += Character.charCount(value.codePointAt(start));
+		while (end > start && isBlank(value.codePointBefore(end))) end -= Character.charCount(value.codePointBefore(end));
+		return value.substring(start, end);
+	}
+
+	/** The same blank characters as protocol-v2.mjs's BLANK_CONVERSATION_TEXT, so neither side accepts what the other refuses. */
+	static boolean isBlank(int codePoint) {
+		return Character.isWhitespace(codePoint) || Character.isSpaceChar(codePoint) || codePoint == 0xFEFF;
 	}
 }

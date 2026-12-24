@@ -138,20 +138,21 @@ public final class AgentChatReporter {
 		return safe.endsWith("redacted.") || safe.equals("Technical details hidden.") || safe.equals("No details.") ? null : safe;
 	}
 
-	/** Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. */
+	/** What a player who cannot control agents reads when an agent cannot think: the reason names the server's tools and folders. */
+	private static final String NOTICE_FOR_OTHERS = "The AI tool this agent uses needs an operator's attention.";
+
+	/**
+	 * Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. Only
+	 * those who can control agents read the reason.
+	 */
 	public static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message) {
-		notice(manager, record, severity, code, message, record == null ? null : noticeForPeople(manager, record, severity, code));
+		notice(manager, record, severity, code, message, NOTICE_FOR_OTHERS, record == null ? null
+				: programTrouble(manager.displayName(record), record.profile().provider(), severity, code, message));
 	}
 
-	/** What people read where the console and the bots get {@link #noticeLine}. */
-	public static Component noticeForPeople(AgentManager manager, AgentRecord record, String severity, String code) {
-		return voiceLine(manager.displayName(record), AgentVoice.programTrouble(code, record.profile().provider()),
-				severity.equals("error") ? AgentVoice.REDSTONE : AgentVoice.LANTERN);
-	}
-
-	private static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message, Component forPeople) {
+	private static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message, String forOthers, ForPeople people) {
 		Objects.requireNonNull(manager, "manager must not be null");
-		if (manager.server() != null && defer(manager.server(), () -> notice(manager, record, severity, code, message, forPeople))) return;
+		if (manager.server() != null && defer(manager.server(), () -> notice(manager, record, severity, code, message, forOthers, people))) return;
 		String level = NOTICE_SEVERITIES.contains(severity) ? severity : "info";
 		String body = readableNotice(message);
 		if (record == null) {
@@ -160,13 +161,59 @@ public final class AgentChatReporter {
 		}
 		String displayName = manager.displayName(record);
 		log(level, "[" + displayName + "] " + code + ": " + body);
-		MinecraftServer server = manager.server();
-		if (server == null) return;
+		if (manager.server() == null) return;
 		try {
-			broadcast(server.getPlayerList(), noticeLine(displayName, record.profile().provider(), level, body), forPeople);
+			tell(manager, record, level, body, forOthers, people);
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not broadcast agent notice {} for {}", code, record.agentId(), exception);
 		}
+	}
+
+	/** What people read in place of a notice's exact words: those who can control agents, and everyone else. */
+	private record ForPeople(Component operators, Component others) { }
+
+	/** The reason an agent cannot go on, in its own voice. Only those who can control agents read the reason itself. */
+	private static ForPeople needsYou(AgentManager manager, AgentRecord record, String reasonCode, String message, String forOthers) {
+		String name = manager.displayName(record);
+		return new ForPeople(voiceLine(name, AgentVoice.needsYou(reasonCode, withoutHomeFolders(message)), AgentVoice.REDSTONE),
+				voiceLine(name, forOthers, AgentVoice.REDSTONE));
+	}
+
+	/**
+	 * Each player online reads the line for them. A bot gets the exact words, since its model can look them up later: the
+	 * reason when the bot may control agents, forOthers when not.
+	 */
+	private static void tell(AgentManager manager, AgentRecord record, String severity, String reason, String forOthers, ForPeople people) {
+		for (var player : manager.server().getPlayerList().getPlayers()) {
+			boolean canControl = GoalControl.mayControl(player.createCommandSourceStack());
+			Component line = player instanceof carpet.patches.EntityPlayerMPFake
+					? lineFor(canControl, manager.displayName(record), record.profile().provider(), severity, reason, forOthers)
+					: canControl ? people.operators() : people.others();
+			PlayerObservationEvents.activityLine(line, player::sendSystemMessage);
+		}
+	}
+
+	/** The AI program behind an agent can't be used. */
+	private static ForPeople programTrouble(String displayName, String provider, String severity, String code, String message) {
+		int color = severity.equals("error") ? AgentVoice.REDSTONE : AgentVoice.LANTERN;
+		return new ForPeople(voiceLine(displayName, AgentVoice.programTrouble(code, provider, withoutHomeFolders(readableNotice(message))), color),
+				voiceLine(displayName, AgentVoice.CANNOT_THINK, color));
+	}
+
+	/** One player's line for a notice on joining, the same one {@link #tell} gives those who are online. */
+	public static Component noticeFor(boolean bot, boolean canControl, String displayName, String provider, String severity, String code, String message) {
+		if (bot) return lineFor(canControl, displayName, provider, severity, message, NOTICE_FOR_OTHERS);
+		ForPeople people = programTrouble(displayName, provider, severity, code, message);
+		return canControl ? people.operators() : people.others();
+	}
+
+	/** Home folders name the machine's user, so nobody's line has them. */
+	private static String withoutHomeFolders(String reason) {
+		return dev.agaminggod.mineagen.control.AgentControlRedaction.redactText(reason, MAX_NOTICE_LENGTH);
+	}
+
+	private static Component lineFor(boolean canControl, String displayName, String provider, String severity, String reason, String forOthers) {
+		return noticeLine(displayName, provider, severity, canControl ? withoutHomeFolders(reason) : forOthers);
 	}
 
 	public static Component noticeLine(String displayName, String provider, String severity, String message) {
@@ -273,14 +320,19 @@ public final class AgentChatReporter {
 		if (defer(manager.server(), () -> failed(manager, record, reasonCode, error))) return;
 		String safe = AgentChatSanitizer.sanitizeMessage(record, error == null ? "" : error);
 		String message = failureMessage(reasonCode, safe);
-		String needsYou = AgentVoice.needsYou(reasonCode, message);
 		if (AgentFeedPolicy.severe(reasonCode)) {
-			notice(manager, record, "error", reasonCode, message, voiceLine(manager.displayName(record), needsYou, AgentVoice.REDSTONE));
+			notice(manager, record, "error", reasonCode, message, NOTICE_FOR_OTHERS, needsYou(manager, record, reasonCode, message, AgentVoice.CANNOT_THINK));
 			return;
 		}
 		AgentFeedPolicy.problem("continue", reasonCode, "")
 				.filter(ignored -> feed(manager).problem(record.agentId().toString(), message, System.currentTimeMillis()))
-				.ifPresent(ignored -> report(manager, record, message, ChatFormatting.RED, needsYou, AgentVoice.REDSTONE));
+				.filter(ignored -> manager.automaticProgress(record.agentId()))
+				// The text is the coordinator's own and can name the server's settings; everyone else reads the plain reason.
+				.ifPresent(ignored -> {
+					log("error", "[" + manager.displayName(record) + "] " + reasonCode + ": " + message);
+					String plain = failureMessage(reasonCode, "");
+					tell(manager, record, "error", message, plain, needsYou(manager, record, reasonCode, message, AgentVoice.trouble(reasonCode, plain)));
+				});
 	}
 
 	static String failureMessage(String reasonCode, String safeError) {
@@ -295,8 +347,9 @@ public final class AgentChatReporter {
 
 	public static void disconnected(AgentManager manager, AgentRecord record) {
 		if (defer(manager.server(), () -> disconnected(manager, record))) return;
-		notice(manager, record, "error", "DISCONNECTED", "Connection lost. Reconnect the coordinator, then resume or restart this task.",
-				Component.literal(manager.displayName(record) + " is away: its AI can't be reached.").withColor(AgentVoice.REDSTONE));
+		Component away = Component.literal(manager.displayName(record) + " is away: its AI can't be reached.").withColor(AgentVoice.REDSTONE);
+		notice(manager, record, "error", "DISCONNECTED", "Connection lost. Reconnect the coordinator, then resume or restart this task.", "Connection lost.",
+				new ForPeople(away, away));
 	}
 
 	private static void report(
