@@ -26,7 +26,7 @@ public final class OwnersWorldFilesVerification {
 		verifyLeavingForGoodIsRemembered();
 		verifyOnlyMineagensFilesGo();
 		verifyWords();
-		return 33;
+		return 38;
 	}
 
 	private static AgentSavedData threeAgents() {
@@ -52,11 +52,13 @@ public final class OwnersWorldFilesVerification {
 		assertEquals(List.of(), read(saved).leftOut(), "a readable file leaves nothing out");
 		JsonObject payload = JsonParser.parseString(saved.getAsJsonArray("payload_chunks").get(0).getAsString()).getAsJsonObject();
 		payload.getAsJsonArray("agents").get(1).getAsJsonObject().addProperty("state", "A_STATE_OF_A_LATER_VERSION");
+		// The agents are saved in the order of their random ids.
+		List<String> all = names(read(saved));
 		saved.add("payload_chunks", JsonOps.INSTANCE.createList(Stream.of(JsonOps.INSTANCE.createString(payload.toString()))));
 		AgentSavedData read = read(saved);
-		assertEquals(List.of("Miner", "Guard"), names(read), "the agents this version can read are still there");
+		assertEquals(List.of(all.get(0), all.get(2)), names(read), "the agents this version can read are still there");
 		assertEquals(1, read.leftOut().size(), "one agent is left out");
-		assertTrue(read.leftOut().getFirst().startsWith("Farmer ("), "the console names the agent that is missing");
+		assertTrue(read.leftOut().getFirst().startsWith(all.get(1) + " ("), "the console names the agent that is missing");
 	}
 
 	private static void verifyUnreadableRestCostsNoAgent() {
