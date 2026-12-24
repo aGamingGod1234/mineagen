@@ -65,7 +65,7 @@ abstract class ServerChoreController implements ServerController {
 	private final LinkedHashSet<BlockPos> gates = new LinkedHashSet<>();
 	private List<UUID> collecting = List.of();
 	private boolean collectCrouched;
-	private final Map<Object, Integer> walks = new HashMap<>();
+	private final Map<Object, Integer> walks = new HashMap<>(), failedWalks = new HashMap<>();
 	private ServerController breaking;
 	private BlockPos breakingAt;
 	private Set<UUID> itemsBefore = Set.of();
@@ -213,13 +213,14 @@ abstract class ServerChoreController implements ServerController {
 	/** Forgets the walks to a target that was reached and is to be gone to again. */
 	protected final void reached(Object target) {
 		walks.remove(target);
+		failedWalks.remove(target);
 	}
 
 	/** One right click on the gate from where it is in reach, else a walk back to it; false when that is done or given up. */
 	private boolean shutGate(ServerPlayer player, long now) {
 		BlockPos gate = gates.getFirst();
 		BlockState state = known(player, gate);
-		if (state == null || !state.hasProperty(BlockStateProperties.OPEN) || !state.getValue(BlockStateProperties.OPEN)) {
+		if (state != null && (!state.hasProperty(BlockStateProperties.OPEN) || !state.getValue(BlockStateProperties.OPEN))) {
 			gates.remove(gate);
 			return false;
 		}
@@ -234,6 +235,7 @@ abstract class ServerChoreController implements ServerController {
 				hands.useBlock(player, gate, face);
 				clicked(player, false);
 				gates.remove(gate);
+				reached(key);
 				return true;
 			} catch (AgentDomainException refused) {
 				clicked(player, false);
@@ -275,7 +277,7 @@ abstract class ServerChoreController implements ServerController {
 		walk.cancel(player);
 		walk = null;
 		if (result.state() != State.SUCCEEDED && walkCrouched) upright.add(walkFor);
-		else if (result.state() != State.SUCCEEDED && walksFor(walkFor) >= 2) skip(walkFor, "no way to it (" + result.reasonCode() + ")");
+		else if (result.state() != State.SUCCEEDED && failedWalks.merge(walkFor, 1, Integer::sum) >= 2) skip(walkFor, "no way to it (" + result.reasonCode() + ")");
 		return null;
 	}
 
@@ -342,6 +344,7 @@ abstract class ServerChoreController implements ServerController {
 		String summary = collector.tick(player, now);
 		if (summary == null) return running();
 		collector.cancel(player);
+		gates.addAll(collector.doorsLeftOpen());
 		collector = null;
 		// Crouched it takes no step down: what lies lower is fetched upright.
 		List<UUID> left = collecting.stream().filter(id -> player.level().getEntity(id) instanceof ItemEntity item && item.isAlive()).toList();

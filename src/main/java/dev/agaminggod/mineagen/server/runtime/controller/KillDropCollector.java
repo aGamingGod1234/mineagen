@@ -41,6 +41,7 @@ public final class KillDropCollector {
 	private java.util.Set<String> keep = java.util.Set.of();
 	private int roomStacks;
 	private boolean refuseLavaGaps, refuseGaps;
+	private final java.util.Set<net.minecraft.core.BlockPos> doorsLeftOpen = new java.util.LinkedHashSet<>();
 	/** A drop over an edge: the walk stops at the brink, the body looks down at it as a player does, then walks again. */
 	private UUID lookingDown;
 	private int lookTicks;
@@ -73,6 +74,11 @@ public final class KillDropCollector {
 	public KillDropCollector refusingLavaGaps() {
 		this.refuseLavaGaps = true;
 		return this;
+	}
+
+	/** Gates and doors the walks opened and left open. */
+	java.util.Set<net.minecraft.core.BlockPos> doorsLeftOpen() {
+		return doorsLeftOpen;
 	}
 
 	/** Each drop's walk goes round gaps instead of jumping them. */
@@ -149,6 +155,7 @@ public final class KillDropCollector {
 				ServerController.TickResult result = current.tick(player, nowEpochMs);
 				if (result.state() == ServerController.State.RUNNING) return null;
 				current.cancel(player);
+				if (current.doorLeftOpen() != null) doorsLeftOpen.add(current.doorLeftOpen());
 				roomStacks += current.thrownForRoom().size();
 				var lastSeen = ObservedDrops.recall(player, currentId);
 				if (mayModify != null && lastSeen != null && LedgeFetch.NO_WAY.contains(result.reasonCode())

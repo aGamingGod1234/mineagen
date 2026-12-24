@@ -94,6 +94,8 @@ try {
 		const { x, z } = await place();
 		await join1(x, z);
 		const y = 200, at = (dx, dy, dz) => `${x + dx} ${y + dy} ${z + dz}`, holds = async (cell, block) => /time is/i.test(await run(`execute if block ${cell} minecraft:${block} run time query gametime`));
+		// Nothing grows meanwhile, so what stands at age 0 afterwards is what was planted.
+		await run('gamerule minecraft:random_tick_speed 0');
 		const room = async (name, build, work) => {
 			const row = { place: 'room', order: `room-${name}` };
 			try {
@@ -126,7 +128,7 @@ try {
 			await kit(['stone_hoe 1']);
 		};
 		const tended = async (row, up, plants) => {
-			await order(row, { job: 'crops' });
+			await order(row, { job: 'crops', radius: 12 });
 			const wheat = await held('wheat'), again = await changed(`fill ${at(-4, up, -4)} ${at(4, up, 4)} minecraft:wheat[age=7] replace minecraft:wheat[age=0]`);
 			const soil = await changed(`fill ${at(-4, up - 1, -4)} ${at(4, up - 1, 4)} minecraft:stone replace minecraft:farmland`);
 			row.world = { wheat, again, soil };
@@ -141,6 +143,7 @@ try {
 			await push(row, done && row.world.gateShut);
 		});
 		await room('raised', async () => { await run(`fill ${at(-5, 0, -5)} ${at(5, 0, 5)} minecraft:dirt`); await field(1); }, async row => push(row, await tended(row, 1, 80)));
+		await run('gamerule minecraft:random_tick_speed 3');
 		await run('forceload remove all');
 	}
 	for (let index = 0; index < places; index++) {
@@ -213,4 +216,4 @@ try {
 const tally = {};
 for (const row of results.rows) { const t = tally[row.order] ??= { orders: 0, done: 0, invalid: 0 }; t.orders++; if (row.error) t.invalid++; else if (row.pass) t.done++; }
 console.log(JSON.stringify({ deaths: results.deaths, thrownAgain: results.thrownAgain, tally }));
-process.exitCode = !results.finished || results.rows.some(row => row.error) ? 2 : results.rows.every(row => row.pass) ? 0 : 1;
+process.exitCode = !results.finished || results.rows.some(row => row.error) ? 2 : results.deaths === 0 && results.rows.every(row => row.pass) ? 0 : 1;

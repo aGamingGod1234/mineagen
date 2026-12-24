@@ -51,6 +51,7 @@ public final class ServerGroveController extends ServerChoreController {
 	/** Where the body stood in this felling, to go back to after a pause; and how often it went. */
 	private Vec3 stood;
 	private int backWalks;
+	private boolean strayed;
 	private int felled, planted, leavesCut;
 	/** The felled tree's place still to be planted, and its species. */
 	private BlockPos stump;
@@ -176,6 +177,7 @@ public final class ServerGroveController extends ServerChoreController {
 		}
 		base = tree;
 		stood = null;
+		strayed = false;
 		kind = speciesOf(logs.get(tree));
 		lying = java.util.stream.Stream.concat(java.util.stream.Stream.of(base), Direction.Plane.HORIZONTAL.stream().map(side -> base.relative(side, 2)))
 				.flatMap(at -> itemsNear(player, at).stream()).map(net.minecraft.world.entity.Entity::getUUID).collect(Collectors.toSet());
@@ -193,6 +195,7 @@ public final class ServerGroveController extends ServerChoreController {
 			}
 			paused = false;
 			backWalks = 0;
+			strayed |= stood != null && player.position().distanceTo(stood) > 1.5D;
 		}
 		TickResult result = felling.tick(player, now);
 		if (player.onGround()) stood = player.position();
@@ -205,6 +208,17 @@ public final class ServerGroveController extends ServerChoreController {
 			scan(player);
 			skip(base, result.reasonCode() + ": " + result.message());
 			return running();
+		}
+		if (strayed) {
+			// It could not get back under the tree, so the cut may have ended with logs still hanging there.
+			scan(player);
+			BlockPos hangs = logs.keySet().stream().filter(at -> at.getX() == base.getX() && at.getZ() == base.getZ() && at.getY() > base.getY()).findFirst().orElse(null);
+			if (hangs != null) {
+				felling.cancel(player);
+				felling = null;
+				skip(base, "cut only in part, logs still hang at " + cell(hangs));
+				return running();
+			}
 		}
 		return felledOne(player);
 	}

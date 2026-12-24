@@ -35,6 +35,7 @@ public final class ServerItemPickupController implements ServerController {
 	private final ElapsedTimeAccumulator elapsedTime;
 	private final ResourceKey<Level> startingDimension;
 	private ServerNavigationController navigation;
+	private net.minecraft.core.BlockPos doorLeftOpen;
 	private Vec3 navigationTarget;
 	private final boolean keepLevel;
 	private RodPickupStep step;
@@ -98,6 +99,11 @@ public final class ServerItemPickupController implements ServerController {
 	public ServerItemPickupController crouched(boolean crouched) {
 		this.crouched = crouched;
 		return this;
+	}
+
+	/** A gate or door this pickup's walk opened and has not shut again; null for none. Read once it has ended. */
+	net.minecraft.core.BlockPos doorLeftOpen() {
+		return doorLeftOpen;
 	}
 
 	public ServerItemPickupController refusesGapJumps(boolean refuse) {
@@ -186,6 +192,7 @@ public final class ServerItemPickupController implements ServerController {
 					navigation,
 					existing -> {
 						replansSpent += existing.stallReplans();
+						if (existing.doorLeftOpen() != null) doorLeftOpen = existing.doorLeftOpen();
 						existing.cancel(player);
 					},
 					// The walk limit is checked before every step and may grow once a route is planned, so the walk itself runs
@@ -278,6 +285,7 @@ public final class ServerItemPickupController implements ServerController {
 	private void stopNavigation(ServerPlayer player) {
 		if (navigation != null) {
 			replansSpent += navigation.stallReplans();
+			if (navigation.doorLeftOpen() != null) doorLeftOpen = navigation.doorLeftOpen();
 			navigation.cancel(player);
 		}
 		navigation = null;

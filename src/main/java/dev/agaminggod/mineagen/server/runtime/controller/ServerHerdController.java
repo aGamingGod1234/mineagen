@@ -66,10 +66,12 @@ public final class ServerHerdController extends ServerChoreController {
 
 	@Override
 	void scan(ServerPlayer player) {
-		for (Animal animal : player.level().getEntitiesOfClass(Animal.class, new AABB(center).inflate(radius), Animal::isAlive)) {
+		// Two parents near the edge can meet past it, so young ones are counted a little further out, before and after.
+		AABB herd = new AABB(center).inflate(radius);
+		for (Animal animal : player.level().getEntitiesOfClass(Animal.class, herd.inflate(PARTNER_WITHIN), Animal::isAlive)) {
 			if (!wanted(animal) || !ObservationVisibility.canSeeEntity(player, animal)) continue;
 			if (animal.isBaby()) young.add(animal.getUUID());
-			else see(animal);
+			else if (herd.intersects(animal.getBoundingBox())) see(animal);
 		}
 	}
 
