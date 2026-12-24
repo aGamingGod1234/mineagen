@@ -206,6 +206,9 @@ final class GroundCells {
 		int cx = (int) Math.floor(x0), cy = (int) Math.floor(y0), cz = (int) Math.floor(z0);
 		int ex = (int) Math.floor(x1), ey = (int) Math.floor(y1), ez = (int) Math.floor(z1);
 		if (!inside(cx, cy, cz) || !inside(ex, ey, ez) || !lets(cx, cy, cz)) return false;
+		BlockState around = states[index(cx, cy, cz)];
+		// With its head in powder snow or leaves the bot sees only those.
+		if (blocksView(around) && !shut(around) && (cx != ex || cy != ey || cz != ez)) return false;
 		double dx = x1 - x0, dy = y1 - y0, dz = z1 - z0;
 		// From block to block: how far along the line the next side of each kind lies, the whole line being 1.
 		double nextX = next(x0, dx), nextY = next(y0, dy), nextZ = next(z0, dz);

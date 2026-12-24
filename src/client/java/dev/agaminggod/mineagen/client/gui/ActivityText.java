@@ -1,7 +1,10 @@
 package dev.agaminggod.mineagen.client.gui;
 
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.AgentActivityPresentation;
+import dev.agaminggod.mineagen.server.AgentChatSanitizer;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -13,12 +16,18 @@ import java.util.regex.Pattern;
 final class ActivityText {
 	enum Kind { ACTION, THOUGHT, SAID, LIFE, WARNING, ERROR }
 
-	record Line(Kind kind, String text) {
+	/** {@code job} is the text in a word or two when the text is the bot's own reason; {@code spot} is where it goes, in numbers. */
+	record Line(Kind kind, String text, String job, String spot) {
+		Line(Kind kind, String text) {
+			this(kind, text, text, "");
+		}
 	}
 
 	private static final Pattern STRING_FIELD = Pattern.compile("\"(\\w+)\"\\s*:\\s*\"([^\"]*)\"");
 	private static final Pattern NUMBER_FIELD = Pattern.compile("\"(\\w+)\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)");
 	private static final Pattern FIRST_IN_ARRAY = Pattern.compile("\"(blockIds|ids|items|itemIds)\"\\s*:\\s*\\[\\s*\"([^\"]+)\"");
+	private static final Pattern WHY = Pattern.compile("\"why\"\\s*:\\s*\"((?:[^\"\\\\]++|\\\\.)*+)\"");
+	private static final Pattern ID = Pattern.compile("#?\\b(?:minecraft|c):[a-z0-9_/]+|\\b[a-z0-9]+(?:_[a-z0-9]+)+\\b");
 	private static final int MAX = 160;
 
 	private ActivityText() {
@@ -63,8 +72,10 @@ final class ActivityText {
 	/** A tool call, {@code name {args...}}: what the bot does, with the object named by the arguments when they name one. */
 	static Line tool(String text) {
 		int space = text.indexOf(' ');
-		String name = (space < 0 ? text : text.substring(0, space)).trim();
+		String name = toolName(text);
 		String args = space < 0 ? "" : text.substring(space + 1);
+		Line toSpot = toSpot(name, args);
+		if (toSpot != null) return toSpot;
 		String phrase = switch (key(name)) {
 			// These wrap a job: the verb or the first action type says which.
 			case "dostep", "step" -> wrapped(firstOf(args, "verb"), target(args), "Working on the plan");
@@ -83,6 +94,54 @@ final class ActivityText {
 			default -> job(name, args);
 		};
 		return phrase == null || phrase.isBlank() ? null : new Line(Kind.ACTION, cap(phrase.trim()));
+	}
+
+	/** The first word of a call, without the server Claude puts before it: {@code mcp__minecraft__observe} is {@code observe}. */
+	static String toolName(String call) {
+		return call.split(" ", 2)[0].replaceFirst("^mcp__.+?__", "");
+	}
+
+	/** Going somewhere reads as the bot's own reason, since the numbers of a spot say little; null for any other tool call. */
+	private static Line toSpot(String tool, String args) {
+		String type, target;
+		switch (key(tool)) {
+			case "dostep", "step" -> {
+				type = firstOf(args, "verb");
+				target = target(args);
+			}
+			case "act", "startaction", "replaceaction" -> {
+				type = firstOf(args, "actionType", "type", "action");
+				target = withoutReflexes(args);
+			}
+			default -> {
+				type = tool;
+				target = withoutReflexes(args);
+			}
+		}
+		boolean walk = walks(type), dig = key(type).equals("digto") && hasSpot(target);
+		if (!walk && !dig) return null;
+		String reason = reason(args);
+		return new Line(Kind.ACTION, cap(reason.isEmpty() ? job(type, target) : sentence(reason)), walk ? "Walking" : "Digging", spot(target));
+	}
+
+	/** The bot wrote it itself, so secrets and technical details are hidden as in chat: empty then, as when it gave none. Ids read as words. */
+	private static String reason(String args) {
+		Matcher why = WHY.matcher(args);
+		if (!why.find()) return "";
+		String reason;
+		try {
+			reason = JsonParser.parseString('"' + why.group(1) + '"').getAsString().replaceAll("\\s+", " ").trim();
+		} catch (JsonParseException broken) {
+			return "";
+		}
+		return AgentChatSanitizer.hides(reason) ? "" : ID.matcher(reason).replaceAll(id -> Matcher.quoteReplacement(name(id.group())));
+	}
+
+	private static boolean walks(String type) {
+		return switch (key(type)) {
+			case "travelto", "moveto", "goto", "walkto", "navigate", "navigateto", "walk", "pathto" -> true;
+			default -> false;
+		};
 	}
 
 	/** A sequence reads as its first action, so a later action's item never lands in the first one's line. */
@@ -129,6 +188,10 @@ final class ActivityText {
 	}
 
 	private static String job(String type, String args) {
+		if (walks(type)) {
+			String sight = firstOf(args, "stopWhenSeen");
+			return sight.isEmpty() ? "Walking" + place(args) : "Walking until it sees " + name(sight);
+		}
 		String block = blockOf(args);
 		String item = firstOf(args, "itemId", "item", "output", "recipe", "recipeId");
 		String entity = firstOf(args, "mob", "entity", "target", "entityId");
@@ -141,9 +204,8 @@ final class ActivityText {
 			case "find" -> "Looking for " + named(firstOf(args, "block", "blockId", "biome", "mob", "structure", "item"), "something");
 			case "digdown" -> "Digging down";
 			case "digto" -> firstOf(args, "pattern").equals("tunnel") ? "Digging a tunnel"
-					: number(args, "x") != Long.MIN_VALUE && number(args, "z") != Long.MIN_VALUE ? "Digging to " + place(args)
+					: hasSpot(args) ? "Digging" + place(args)
 					: number(args, "y") != Long.MIN_VALUE ? "Digging to height " + number(args, "y") : "Digging";
-			case "travelto", "moveto", "goto", "walkto", "navigate", "navigateto", "walk", "pathto" -> "Walking to " + place(args);
 			case "explorefrontier", "explore", "wander" -> "Exploring";
 			case "craft", "craftitem", "crafttable", "craftinventory" -> "Crafting " + amount(count, item, "an item");
 			case "smelt", "smeltitem" -> "Smelting " + amount(count, item, "an item");
@@ -185,11 +247,20 @@ final class ActivityText {
 		return id.isEmpty() ? fallback : name(id);
 	}
 
+	private static boolean hasSpot(String args) {
+		return number(args, "x") != Long.MIN_VALUE && number(args, "z") != Long.MIN_VALUE;
+	}
+
+	private static String spot(String args) {
+		if (!hasSpot(args)) return "";
+		long y = number(args, "y");
+		return number(args, "x") + ", " + (y == Long.MIN_VALUE ? "" : y + ", ") + number(args, "z");
+	}
+
+	/** " to home" when the call names the place, else nothing: it may be walking back, so never "a new spot". */
 	private static String place(String args) {
-		long x = number(args, "x"), y = number(args, "y"), z = number(args, "z");
-		if (x != Long.MIN_VALUE && z != Long.MIN_VALUE) return y != Long.MIN_VALUE ? x + ", " + y + ", " + z : x + ", " + z;
 		String target = firstOf(args, "target", "destination", "label", "name", "blockId");
-		return target.isEmpty() ? "a new spot" : name(target);
+		return target.isEmpty() ? "" : " to " + name(target);
 	}
 
 	/** "minecraft:iron_ore" reads "iron ore". */
