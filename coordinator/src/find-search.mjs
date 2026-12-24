@@ -32,6 +32,8 @@ const IN_ROCK = new Set(['minecraft:gravel']);
 const ROCK_LEGS = 3;
 const HIGH_GROUND_RADIUS = 48;
 const HIGH_GROUND_RISE = 5;
+// Moved this far by a climb, the headings shut before are tried again.
+const NEW_FOOTING = 4;
 const TUNNEL_LEG = 32;
 const MAX_FIGHTS = 3;
 // A mob judged out of the search's way (search-danger.mjs) is passed by up to this many times.
@@ -1661,11 +1663,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			minLegMs: MIN_LEG_MS, buildLeg: BUILD_LEG, buildBudget: BUILD_BUDGET });
 	}
 
-	const frontier = body.frontier(observation);
-	// find.skipClimb: straight to the walks; they show the target as soon as a climb does.
-	const high = skipClimb() ? undefined : (frontier?.candidates ?? []).filter((row) => Number.isFinite(row.dy) && row.dy >= HIGH_GROUND_RISE && row.distance <= HIGH_GROUND_RADIUS && row.blocked !== true)
-		.sort((left, right) => right.dy - left.dy)[0];
-	if (high !== undefined && left() >= MIN_LEG_MS) {
+	let climbed = false;
+	/** One climb a search, to the highest footing in sight, and a look from there: the search's end, or null to go on. */
+	const climbHigh = async () => {
+		climbed = true;
+		const high = (body.frontier(observation)?.candidates ?? []).filter((row) => Number.isFinite(row.dy) && row.dy >= HIGH_GROUND_RISE && row.distance <= HIGH_GROUND_RADIUS && row.blocked !== true)
+			.sort((left, right) => right.dy - left.dy)[0];
+		if (high === undefined || left() < MIN_LEG_MS) return null;
 		const climb = await leg('up to high ground', 'travel_to', { x: high.x + 0.5, y: high.y, z: high.z + 0.5, tolerance: 2, build: false,
 			...(profile.kind === 'block' ? { stopWhenSeen: profile.stopId } : {}) });
 		const ended = await settle(climb);
@@ -1674,6 +1678,12 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			const top = await look(-5);
 			if (top.interrupted || top.seen || top.ended) return settle(top);
 		}
+		return null;
+	};
+	// find.skipClimb: straight to the walks, which show the target as soon as a climb does. It climbs only before it gives up.
+	if (!skipClimb()) {
+		const up = await climbHigh();
+		if (up !== null) return up;
 	}
 	// Legs scale to the radius: a small within still gets straight legs inside it.
 	const legLength = Math.min(SURFACE_LEG, Math.max(MIN_SURFACE_LEG, Math.floor(within / 2)));
@@ -1717,6 +1727,12 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				blocked.clear();
 				avoid.clear();
 				for (const name of stale(at)) avoid.add(name);
+			}
+			if (avoid.size >= Object.keys(HEADING_YAW).length && !climbed) {
+				const up = await climbHigh();
+				if (up !== null) return up;
+				const now = bodyAt(observation);
+				if (Math.hypot(now.x - at.x, now.z - at.z) >= NEW_FOOTING || Math.abs(now.y - at.y) >= HIGH_GROUND_RISE) { blocked.clear(); building = false; continue; }
 			}
 			if (avoid.size >= Object.keys(HEADING_YAW).length) {
 				if (netherCrossing() && BUILD_BUDGET - built < MIN_SURFACE_LEG) return constructionHandBack();

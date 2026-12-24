@@ -202,6 +202,34 @@ test('find.skipClimb goes straight to the walks, high ground in sight or not', a
 	} finally { if (before === undefined) delete process.env.MINEAGEN_FIND_SKIP_CLIMB; else process.env.MINEAGEN_FIND_SKIP_CLIMB = before; }
 });
 
+test('find.skipClimb: with every heading shut the search climbs once and walks on from there before it gives up', async () => {
+	const before = process.env.MINEAGEN_FIND_SKIP_CLIMB;
+	process.env.MINEAGEN_FIND_SKIP_CLIMB = 'on';
+	const arrived = { state: 'SUCCEEDED', reasonCode: 'ARRIVED' }, shut = { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'No seen standing spot ahead gets closer, and build is false' };
+	const run = async (arrives) => {
+		let climbs = 0, result = shut;
+		// Every order is shut in until the climb arrives; the walks after it run their full length south.
+		const travel = () => ({ ms: 5_000, get result() { return result; }, move: (player, args) => {
+			if (args.y === 80) climbs += 1;
+			result = climbs > 0 && arrives ? arrived : shut;
+			return result === shut ? {} : args.y === 80 ? { x: 10.5, y: 80, z: 10.5 } : { z: player.z + 80 };
+		} });
+		const body = fakeBody({ frontier: { candidates: [{ x: 10, y: 80, z: 10, dy: 10, distance: 14 }], coverage: { headings: {} } }, acts: { travel_to: { shift: travel } } });
+		const found = await searchFor({ structure: 'village' }, body);
+		const travels = body.calls.filter((call) => call.actionType === 'travel_to').map((call) => call.args);
+		return { result: found, climbs, at: travels.findIndex((args) => args.y === 80), after: travels.length - 1 - travels.findIndex((args) => args.y === 80) };
+	};
+	try {
+		const up = await run(true);
+		assert.equal(up.climbs, 1);
+		assert.ok(up.at >= 8, 'only after every heading was tried');
+		assert.ok(up.after >= 1, 'and it walks on from the top');
+		const stuck = await run(false);
+		assert.equal(stuck.climbs, 1, 'one climb, no more');
+		assert.equal(stuck.result.reasonCode, 'FIND_BLOCKED');
+	} finally { if (before === undefined) delete process.env.MINEAGEN_FIND_SKIP_CLIMB; else process.env.MINEAGEN_FIND_SKIP_CLIMB = before; }
+});
+
 test('water-5 fixture: a leg left in water with no bank in sight walks back out the way it came before another heading', async () => {
 	const stuck = { result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'In water with no bank seen within 10 blocks, and the way toward the target leaves the water over a drop' },
 		move: (player) => ({ x: player.x + 30, inWater: true }) };
