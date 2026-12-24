@@ -2258,7 +2258,7 @@ export class NativeToolRuntime {
 		// furnace loads it left smelting are this call's to take out. Flooded approaches share this per-agent ledger.
 		// Chests opened and structures searched for loot (loot-sources.mjs) are kept the same way, so no call loots twice.
 		const kept = this.#obtainMemory(record.agentId, this.#observations.get(record.agentId)?.observation ?? null);
-		const stations = { now: this.#stepNow, placed: kept.placed, loads: kept.loads, approaches: kept.approaches, looted: kept.looted };
+		const stations = { now: this.#stepNow, placed: kept.placed, loads: kept.loads, approaches: kept.approaches, looted: kept.looted, bagOnly: tool.arguments.bagOnly };
 		const held = inventoryKey(this.#observations.get(record.agentId)?.observation);
 		// Until the item is in hand the order is the AI's own (order-stops.mjs); the kit trip after it is the habit's.
 		blockingRun.ownOrder = request.habitTurned !== true;
@@ -2266,7 +2266,7 @@ export class NativeToolRuntime {
 		// COMBAT-2: a failed obtain that still changed what is held (iron mined before the search gave out) keeps the kit
 		// too; a time-out or a stop for danger does not, and a failure that changed nothing has nothing new to keep.
 		const changed = result?.state === 'FAILED' && held !== null && inventoryKey(this.#observations.get(record.agentId)?.observation) !== held;
-		if (!this.#kitHabit || !(result?.state === 'SUCCEEDED' || changed) || interrupted() || !current()) return result;
+		if (tool.arguments.bagOnly || !this.#kitHabit || !(result?.state === 'SUCCEEDED' || changed) || interrupted() || !current()) return result;
 		// The kit habit (kit-habit.mjs): from what is held, keep a shield, armour and food in reach before handing back.
 		// What this obtain handed back is kept from kit crafts (obtain iron_ingot count 3 keeps its 3 ingots).
 		const asked = resolveObtainItem(tool.arguments?.item ?? '');

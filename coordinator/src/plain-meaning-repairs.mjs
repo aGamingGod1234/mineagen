@@ -1,4 +1,5 @@
-import { heldCounts, planObtain, resolveObtainItem } from './obtain-plan.mjs';
+import { heldCounts, keepPickaxeMakings, planObtain, resolveObtainItem, OBTAIN_STATIONS } from './obtain-plan.mjs';
+import { nearStation } from './obtain-runner.mjs';
 import { howtoIndex } from './howto.mjs';
 import { adjustedTool, normalizeMinecraftToolCall } from './native-minecraft-tools.mjs';
 import { getSwitch } from './switches.mjs';
@@ -16,6 +17,9 @@ const MEASURES = new Set(['tolerance', 'radius', 'within', 'distance', 'timeoutM
 const WAITING_VERBS = new Set(['obtain', 'gather', 'find', 'craft', 'smelt']);
 /** Used with one press: how long the button is held changes nothing. Food and bows are not here. */
 const ONE_PRESS = /(?:^|:)(?:(?:[a-z_]+_)?bucket|flint_and_steel|fire_charge|ender_pearl|ender_eye|[a-z_]*boat|[a-z_]*raft)$/;
+/** Minecraft's own numbers for what is worn and held in the other hand. */
+const WORN_SLOTS = { 36: 'feet', 37: 'legs', 38: 'chest', 39: 'head', 40: 'offhand' };
+const MAX_BLOCK_SEARCHES = 4;
 const NEUTRAL_CONTROL = { forward: 0, strafe: 0, jump: false, sneak: false, sprint: false, attack: false, use: false, hand: 'main' };
 /** An unlimited search runs up to nine minutes; the AI, refused, set 25 to 120 seconds. */
 const FIND_TIMEOUT_MS = 90_000;
@@ -29,6 +33,16 @@ function fieldsOf(name, args) {
 	return { type: name === 'do_step' ? args.verb : args.actionType, fields: isPlainObject(args[key]) ? args[key] : {}, put: (fields) => ({ ...args, [key]: fields }) };
 }
 
+/** A survey's include list with block ids written as it takes them and no more searches than it runs, or null when that is not what is wrong. */
+function readInclude(include) {
+	if (!Array.isArray(include)) return null;
+	const written = include.map(entry => (/^minecraft:\w+$/.test(entry) ? `blocks:${entry}` : entry));
+	let searches = 0;
+	const kept = written.filter(entry => !String(entry).startsWith('blocks:') || ++searches <= MAX_BLOCK_SEARCHES), left = written.filter(entry => !kept.includes(entry));
+	if (left.length === 0 && written.every((entry, index) => entry === include[index])) return null;
+	return { include: kept, note: left.length === 0 ? `read as ${kept.join(', ')}` : `one look searches ${MAX_BLOCK_SEARCHES} blocks; not searched: ${left.join(', ')}` };
+}
+
 /** One rule's answer to one refusal: the call written again with { field: what was read }, or null when the meaning is not clear. */
 function readAgain(name, args, message) {
 	const { type, fields, put } = fieldsOf(name, args);
@@ -38,6 +52,14 @@ function readAgain(name, args, message) {
 		return { args: put(next), notes };
 	};
 	const drop = (key, why) => set({ [key]: undefined }, { [key]: `left out: ${why}` });
+	if (/^(?:at most \d+ blocks:|include entries are )/.test(message)) {
+		const inside = isPlainObject(args.survey), read = readInclude(inside ? args.survey.include : args.include);
+		return read === null ? null : { args: inside ? { ...args, survey: { ...args.survey, include: read.include } } : { ...args, include: read.include }, notes: { include: read.note } };
+	}
+	if (/^include and exclude are only valid for survey$/.test(message) && isPlainObject(args.inspectAfter)) {
+		const { include: _include, exclude: _exclude, ...look } = args.inspectAfter;
+		return { args: { ...args, inspectAfter: look }, notes: { include: `left out: only the survey section takes it` } };
+	}
 	let match = message.match(/^(?:action\.)?(\w+) must be (?:an integer )?between (-?[\d.]+) and (-?[\d.]+)$/);
 	if (match !== null) {
 		const [, key, low, high] = match, value = fields[key];
@@ -48,18 +70,22 @@ function readAgain(name, args, message) {
 	match = message.match(/^(?:action\.)?(\w+) must be one of ([\w, ]+)$/);
 	if (match !== null && typeof fields[match[1]] === 'string' && fields[match[1]].length >= 4) {
 		// northeast begins with north, prefer begins preferred: one choice fits, or none is taken.
-		const [, key, choices] = match, value = fields[key].toLowerCase();
-		const fits = choices.split(', ').filter(choice => value.startsWith(choice) || choice.startsWith(value));
+		const [, key, choices] = match, value = fields[key].toLowerCase(), all = choices.split(', ');
+		const same = all.filter(choice => choice.toLowerCase() === value), fits = same.length === 1 ? same : all.filter(choice => value.startsWith(choice.toLowerCase()) || choice.toLowerCase().startsWith(value));
 		return fits.length === 1 ? set({ [key]: fits[0] }, { [key]: `${fits[0]} (for ${fields[key]})` }) : null;
 	}
-	if (/^desiredState must be a string$|^action\.desiredState must be a string$/.test(message) && isPlainObject(fields.desiredState)) {
-		const text = Object.entries(fields.desiredState).map(([key, value]) => `${key}=${value}`).join(',');
+	if (/^(?:action\.)?desiredState must be a string$/.test(message) && isPlainObject(fields.desiredState) && typeof fields.itemId === 'string') {
+		// The body wants the block's name first: minecraft:white_bed[facing=west].
+		const text = `${fields.itemId}[${Object.entries(fields.desiredState).map(([key, value]) => `${key}=${value}`).join(',')}]`;
 		return set({ desiredState: text }, { desiredState: `read as ${text}` });
 	}
 	if (/^materials must be /.test(message) && Array.isArray(fields.materials) && fields.materials.length === 1) return set({ materials: fields.materials[0] }, { materials: 'the one block named' });
 	switch (type) {
 		case 'travel_to':
-			if (/^fightThrough does not apply to retrace/.test(message)) return drop('fightThrough', 'a walk back along the known way does not fight on the way');
+			if (/^fightThrough does not apply to retrace/.test(message)) return drop('fightThrough', 'the walk back along the known way does not fight; a mob in the way can stop it');
+			// Portal steps name the dimension they lead to; the place itself is here.
+			if (/^dimension requires retrace:true$/.test(message) && fields.tolerance <= 1) return drop('dimension', 'x,y,z are read in the dimension you are in now; a lit portal there takes you across');
+			if (/^Unknown field 'mineOnArrival'$/.test(message)) return drop('mineOnArrival', 'only do_step travel_to takes it. Mine it when you are there');
 			if (/^Unknown field 'sprint'$/.test(message)) return drop('sprint', 'the walk sets its own pace');
 			if (/^mineOnArrival needs a plain travel_to/.test(message) && name === 'do_step') {
 				const { mineOnArrival: _step, ...rest } = args, { mineOnArrival: _target, ...target } = fields;
@@ -74,13 +100,17 @@ function readAgain(name, args, message) {
 		case 'build_shelter':
 			if (/^Required field 'action\.[xyz]' is missing$/.test(message) && name === 'do_step' && !['x', 'y', 'z'].some(key => fields[key] !== undefined))
 				return { args: { ...args, verb: 'build', target: { structure: 'shelter', ...(fields.itemId === undefined ? {} : { materials: fields.itemId }),
-					...(fields.timeoutMs === undefined ? {} : { timeoutMs: fields.timeoutMs }) } }, notes: { verb: 'read as build structure shelter, here' } };
+					...(fields.timeoutMs === undefined ? {} : { timeoutMs: fields.timeoutMs }) } }, notes: { verb: 'read as build structure shelter: here, its opening on the side you face' } };
 			break;
 		case 'use_item':
 			if (/^Required field 'action\.durationMs' is missing$/.test(message) && ONE_PRESS.test(fields.expectedItemId ?? '')) return set({ durationMs: 100 }, { durationMs: '100 (one press)' });
 			break;
 		case 'interact_block':
+		case 'interact_entity':
 			if (/^Required field 'action\.expectedItemId' is missing$/.test(message)) return set({ expectedItemId: IN_HAND_NOW }, { expectedItemId: 'whatever is in the hand then' });
+			break;
+		case 'equip_item':
+			if (/^(?:action\.)?targetSlot must be /.test(message) && WORN_SLOTS[fields.targetSlot] !== undefined) return set({ targetSlot: WORN_SLOTS[fields.targetSlot] }, { targetSlot: `${WORN_SLOTS[fields.targetSlot]} (slot ${fields.targetSlot})` });
 			break;
 		case 'control': {
 			const missing = Object.keys(NEUTRAL_CONTROL).filter(key => fields[key] === undefined);
@@ -91,6 +121,10 @@ function readAgain(name, args, message) {
 			if (/^Required field 'action\.maxTicks' is missing$/.test(message) && Array.isArray(fields.frames) && fields.frames.every(frame => frame?.ticks > 0)) {
 				const ticks = fields.frames.reduce((sum, frame) => sum + frame.ticks, 0);
 				return set({ maxTicks: ticks }, { maxTicks: `${ticks}, the length of its frames` });
+			}
+			if (/ is missing$|^frames?\b/.test(message) && Array.isArray(fields.frames) && fields.frames.every(isPlainObject)) {
+				const missing = Object.keys(NEUTRAL_CONTROL).filter(key => fields.frames.some(frame => frame[key] === undefined));
+				if (missing.length > 0) return set({ frames: fields.frames.map(frame => ({ ...NEUTRAL_CONTROL, ...frame })) }, { frames: `${missing.join(', ')}: not pressed where a frame does not say` });
 			}
 			break;
 		case 'furnace_transaction': case 'smelt':
@@ -109,17 +143,25 @@ function readAgain(name, args, message) {
 
 /** A search written with a walk's or gather's words. */
 function readFind(args) {
-	const { blockId, block = blockId, radius, within = radius, yaw, distance, timeoutMs, ...rest } = args.target;
-	const named = block !== undefined || ['biome', 'mob', 'structure'].some(key => rest[key] !== undefined);
-	if (!named || Object.keys(rest).some(key => !['biome', 'mob', 'structure', 'throwCap', 'allowEyeReserveUse'].includes(key))) return null;
-	if (yaw !== undefined || distance !== undefined) {
+	const { blockId, item, entityType, radius, within = radius, yaw, distance, timeoutMs, ...rest } = args.target;
+	// The same thing named twice is one thing; two different ones are not read.
+	const bare = (id) => String(id).replace(/^minecraft:/, ''), named = { block: rest.block ?? blockId ?? item, mob: rest.mob ?? entityType };
+	if ([rest.block, blockId, item].some(id => id !== undefined && bare(id) !== bare(named.block)) || [rest.mob, entityType].some(id => id !== undefined && bare(id) !== bare(named.mob))) return null;
+	const { block, mob } = named;
+	delete rest.block; delete rest.mob;
+	if (mob !== undefined) rest.mob = mob;
+	if ((block === undefined && !['biome', 'mob', 'structure'].some(key => rest[key] !== undefined)) || Object.keys(rest).some(key => !['biome', 'mob', 'structure', 'throwCap', 'allowEyeReserveUse'].includes(key))) return null;
+	const until = args.until === `seen:${block}` || args.until === `seen:minecraft:${bare(block)}`;
+	if (distance !== undefined) {
 		// A direction to look in is a walk that stops at the sight of it.
-		if (yaw === undefined || distance === undefined || typeof block !== 'string' || Object.keys(rest).length > 0 || radius !== undefined || args.target.within !== undefined) return null;
+		if (yaw === undefined || typeof block !== 'string' || Object.keys(rest).length > 0 || radius !== undefined || args.target.within !== undefined) return null;
 		return { args: { ...args, verb: 'travel_to', target: { yaw, distance, stopWhenSeen: block, ...(timeoutMs === undefined ? {} : { timeoutMs }) } }, notes: { verb: `read as travel_to that way until ${block} is seen` } };
 	}
-	if (blockId === undefined && radius === undefined) return null;
-	return { args: { ...args, target: { ...rest, ...(block === undefined ? {} : { block }), ...(within === undefined ? {} : { within }), timeoutMs: timeoutMs ?? FIND_TIMEOUT_MS } },
-		notes: { ...(blockId === undefined ? {} : { 'target.blockId': 'read as block' }), ...(radius === undefined ? {} : { 'target.radius': 'read as within' }), ...(timeoutMs === undefined ? { 'target.timeoutMs': `${FIND_TIMEOUT_MS / 1000} s, none was given` } : {}) } };
+	if ([blockId, item, entityType, radius, yaw].every(value => value === undefined) && !until && timeoutMs !== undefined) return null;
+	const { until: _until, ...order } = args;
+	return { args: { ...(until ? order : args), target: { ...rest, ...(block === undefined ? {} : { block }), ...(within === undefined ? {} : { within }), timeoutMs: timeoutMs ?? FIND_TIMEOUT_MS } },
+		notes: { ...(blockId === undefined ? {} : { 'target.blockId': 'read as block' }), ...(item === undefined ? {} : { 'target.item': 'read as block' }), ...(entityType === undefined ? {} : { 'target.entityType': 'read as mob' }),
+			...(yaw === undefined ? {} : { 'target.yaw': 'left out: without a distance the search looks all round' }), ...(until ? { until: 'left out: a find ends at the sight of it' } : {}), ...(radius === undefined ? {} : { 'target.radius': 'read as within' }), ...(timeoutMs === undefined ? { 'target.timeoutMs': `${FIND_TIMEOUT_MS / 1000} s, none was given` } : {}) } };
 }
 
 /** craft or smelt that names the thing to end up with, as obtain does, instead of a recipe or a furnace. */
@@ -128,7 +170,7 @@ function readMake(args) {
 	const thing = item ?? itemId;
 	if (typeof thing !== 'string' || (item !== undefined && itemId !== undefined) || Object.keys(rest).some(key => key !== 'fuel')) return null;
 	return { args: { ...args, verb: 'obtain', target: { item: thing, count, ...(timeoutMs === undefined ? {} : { timeoutMs }) } }, more: args.verb,
-		notes: { verb: `read as: ${args.verb} ${count} more ${thing} from what is held`, ...(rest.fuel === undefined ? {} : { fuel: 'left out: the best fuel held is used' }) } };
+		notes: { verb: `read as: ${args.verb} ${count} more ${thing} from what is held; nothing is fetched`, ...(rest.fuel === undefined ? {} : { fuel: 'left out: fuel held is used' }) } };
 }
 
 /** A sequence is refused for one of its steps; each step is read by itself. */
@@ -205,19 +247,22 @@ export function withItemInHand(tool, observation) {
 
 /**
  * "Craft 2" and "smelt 8" ask for that many more, out of the bag; obtain counts what is held in the end and would go
- * out to look. So: what is held plus as many as the bag makes. { tool, note? }, or { refused } when it makes none.
+ * out to look. So: what is held plus as many as the bag makes with the table and furnace at hand or in it, run with
+ * bagOnly (obtain-runner.mjs), which fetches nothing. A smelt leaves the wood kept for the next pickaxe out of the fire.
+ * { tool, note? }, or { refused } when the bag makes none.
  */
 export function makeFromBag(tool, observation, index = howtoIndex()) {
-	const { more, ...asked } = tool.arguments, held = heldCounts(observation);
-	const target = resolveObtainItem(asked.item, index), have = target.ids.reduce((sum, id) => sum + (held.get(id) ?? 0), 0);
-	const plan = (count) => planObtain({ ids: target.ids, count: have + count }, { held, stations: { crafting_table: true, furnace: true }, index, dimension: observation?.world?.dimension });
+	const { more, ...asked } = tool.arguments, counts = heldCounts(observation), target = resolveObtainItem(asked.item, index);
+	const held = more === 'smelt' ? keepPickaxeMakings(counts, target.ids, index) : counts, have = target.ids.reduce((sum, id) => sum + (counts.get(id) ?? 0), 0);
+	const stations = Object.fromEntries(OBTAIN_STATIONS.map(kind => [kind, observation ? nearStation(observation, kind, []) !== null : false]));
+	const plan = (count) => planObtain({ ids: target.ids, count: have + count }, { held, stations, index, dimension: observation?.world?.dimension });
 	const possible = (count) => { const { needs, unreachable, ops } = plan(count); return needs.length === 0 && unreachable.length === 0 && ops.length > 0; };
 	let count = target.ids.length === 0 ? 0 : asked.count;
 	while (count > 0 && !possible(count)) count -= 1;
 	if (count === 0) {
-		const lacks = target.ids.length === 0 ? [] : plan(1).needs.map(need => `${need.count} ${need.accept[0]}`);
+		const lacks = target.ids.length === 0 ? [] : plan(1).needs.map(need => `${need.count} ${need.accept.length > 3 ? need.accept[0].replace(/^[a-z]+_/, 'any ') : need.accept[0]}`);
 		return { refused: { state: 'NOT_STARTED', reasonCode: 'MATERIALS_NOT_HELD', message: `The bag does not hold what it takes to ${more} ${asked.item}${lacks.length === 0 ? '' : ` (missing ${lacks.join(', ')})`}. `
 			+ `obtain goes and gets it${more === 'smelt' ? '; what is already in a furnace comes out with smelt operation take_output' : ''}.` } };
 	}
-	return { tool: { ...tool, arguments: { ...asked, count: have + count } }, ...(count < asked.count ? { note: `the bag is enough for ${count} of the ${asked.count}` } : {}) };
+	return { tool: { ...tool, arguments: { ...asked, count: have + count, bagOnly: more } }, ...(count < asked.count ? { note: `the bag is enough for ${count} of the ${asked.count}` } : {}) };
 }

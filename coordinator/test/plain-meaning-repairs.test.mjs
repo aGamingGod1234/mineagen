@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
+import { runObtain } from '../src/obtain-runner.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall, toolAdjustments } from '../src/native-minecraft-tools.mjs';
 import { IN_HAND_NOW, makeFromBag, readToolCall, withItemInHand } from '../src/plain-meaning-repairs.mjs';
@@ -19,6 +20,7 @@ const there = { x: 10, y: 20, z: -30 };
 const take = { x: 1, y: 2, z: 3, operation: 'take_output' };
 const neutral = { forward: 1, strafe: 0, jump: true, sneak: false, sprint: false, attack: false, use: false, yaw: 90, pitch: 0, selectedSlot: 2, hand: 'main', ticks: 20 };
 const { strafe: _strafe, sneak: _sneak, hand: _hand, ...pressed } = neutral;
+const click = { menuId: 'minecraft:generic_9x3', containerId: 31, stateId: 1, slot: 19, button: 0, expectedItemId: 'minecraft:golden_helmet', expectedCount: 1, expectedFingerprint: 'a'.repeat(64) };
 // [what the AI wrote, the order it means, the field the answer names]
 const slips = [
 	[step('travel_to', { ...there, tolerance: 0.7 }), step('travel_to', { ...there, tolerance: 1 }), 'tolerance'],
@@ -37,8 +39,20 @@ const slips = [
 	[step('smelt', { ...take, expectedItemId: 'minecraft:iron_ingot' }), step('smelt', take), 'take_output'],
 	[act('use_item', { expectedItemId: 'minecraft:water_bucket' }), act('use_item', { expectedItemId: 'minecraft:water_bucket', durationMs: 100 }), 'durationMs'],
 	[act('control', pressed), act('control', neutral), 'control'],
-	[act('place_block', { ...there, face: 'up', itemId: 'minecraft:brown_bed', desiredState: { facing: 'north' } }), act('place_block', { ...there, face: 'up', itemId: 'minecraft:brown_bed', desiredState: 'facing=north' }), 'desiredState'],
+	[act('place_block', { ...there, face: 'up', itemId: 'minecraft:brown_bed', desiredState: { facing: 'north' } }), act('place_block', { ...there, face: 'up', itemId: 'minecraft:brown_bed', desiredState: 'minecraft:brown_bed[facing=north]' }), 'desiredState'],
 	[['inspect', { section: 'observation', include: ['player'], limit: 4 }], ['inspect', { section: 'observation', limit: 4 }], 'include'],
+	[['act', { actionType: 'wait', arguments: { durationMs: 50 }, inspectAfter: { section: 'inventory', include: ['coal'], limit: 9 } }], ['act', { actionType: 'wait', arguments: { durationMs: 50 }, inspectAfter: { section: 'inventory', limit: 9 } }], 'include'],
+	[['survey', { include: ['poi', 'minecraft:chest', 'blocks:lava', 'blocks:obsidian', 'blocks:gravel', 'blocks:clay'] }], ['survey', { include: ['poi', 'blocks:minecraft:chest', 'blocks:lava', 'blocks:obsidian', 'blocks:gravel'] }], 'include'],
+	[step('find', { block: 'minecraft:lava', within: 12 }), step('find', { block: 'minecraft:lava', within: 16, timeoutMs: 90_000 }), 'within'],
+	[step('find', { blockId: 'minecraft:lava', item: 'lava', timeoutMs: 30_000 }), step('find', { block: 'minecraft:lava', timeoutMs: 30_000 }), 'target.item'],
+	[step('find', { mob: 'cow', entityType: 'minecraft:cow' }), step('find', { mob: 'cow', timeoutMs: 90_000 }), 'target.entityType'],
+	[step('find', { block: 'minecraft:spawner', timeoutMs: 40_000 }, { until: 'seen:minecraft:spawner' }), step('find', { block: 'minecraft:spawner', timeoutMs: 40_000 }), 'until'],
+	[step('find', { block: 'minecraft:lava', yaw: -45 }), step('find', { block: 'minecraft:lava', timeoutMs: 90_000 }), 'target.yaw'],
+	[step('travel_to', { ...there, tolerance: 0.2, dimension: 'minecraft:the_nether' }), step('travel_to', { ...there, tolerance: 1 }), 'dimension'],
+	[['startAction', { actionType: 'travel_to', arguments: { ...there, tolerance: 3, mineOnArrival: true } }], ['startAction', { actionType: 'travel_to', arguments: { ...there, tolerance: 3 } }], 'mineOnArrival'],
+	[act('equip_item', { sourceSlot: 34, targetSlot: 39, expectedItemId: 'minecraft:iron_helmet' }), act('equip_item', { sourceSlot: 34, targetSlot: 'head', expectedItemId: 'minecraft:iron_helmet' }), 'targetSlot'],
+	[act('menu_click', { ...click, clickType: 'quick_move' }), act('menu_click', { ...click, clickType: 'QUICK_MOVE' }), 'clickType'],
+	[act('control_sequence', { frames: [pressed, pressed] }), act('control_sequence', { frames: [neutral, neutral], maxTicks: 40 }), 'frames'],
 	[['capabilities', { topic: 'action:dig_to' }], ['capabilities', { section: 'control', topic: 'action:dig_to' }], 'section'],
 ];
 // Unclear, or it names a place, a slot or a mob: refused as before.
@@ -47,6 +61,9 @@ const unclear = [
 	step('travel_to', { x: 1, z: 2, retrace: true }),
 	step('find', { blockId: 'minecraft:lava', mob: 'minecraft:cow' }),
 	step('find', { block: 'minecraft:lava', x: 1, z: 2 }),
+	step('find', { block: 'minecraft:lava', item: 'minecraft:iron_ore' }),
+	step('travel_to', { ...there, tolerance: 3, dimension: 'minecraft:the_nether' }),
+	step('build_shelter', { ...there, itemId: 'minecraft:dirt' }),
 	step('mine', { ...there, expectedBlockId: 'minecraft:gravel', acceptLavaRisk: true }),
 	step('craft', { item: 'bucket', recipeId: 'minecraft:bucket' }),
 	step('obtain', { item: 'bucket' }, { keepGoing: true, after: 'native:1' }),
@@ -98,7 +115,8 @@ test('"whatever is in the hand" is the item held when the step goes out', () => 
 });
 
 test('craft and smelt that name the thing make that many more, as far as the bag goes', () => withSwitch('on', () => {
-	const from = (verb, target, items) => makeFromBag(readToolCall(...step(verb, target)), { world: { dimension: 'minecraft:overworld' }, inventory: { items: items.map(([itemId, count, more], slot) => ({ itemId: `minecraft:${itemId}`, count, slot, ...more })) } });
+	const near = ['crafting_table', 'furnace'].map((kind, x) => ({ blockId: `minecraft:${kind}`, x, y: 64, z: 2 }));
+	const from = (verb, target, items, blocks = near) => makeFromBag(readToolCall(...step(verb, target)), { world: { dimension: 'minecraft:overworld' }, player: { x: 0.5, y: 64, z: 0.5 }, blocks, inventory: { items: items.map(([itemId, count, more], slot) => ({ itemId: `minecraft:${itemId}`, count, slot, ...more })) } });
 	const total = (made) => made.tool.arguments.count;
 	assert.equal(total(from('craft', { item: 'shield', count: 1 }, [['shield', 1], ['oak_planks', 6], ['iron_ingot', 1]])), 2, 'a spare one');
 	const planks = from('craft', { item: 'oak_planks', count: 21 }, [['oak_log', 4]]);
@@ -106,12 +124,34 @@ test('craft and smelt that name the thing make that many more, as far as the bag
 	assert.match(planks.note, /16 of the 21/);
 	assert.equal(total(from('smelt', { item: 'cooked_beef', count: 17 }, [['cooked_beef', 14], ['beef', 3], ['coal', 1]])), 17, 'three raw ones make it 17');
 	assert.equal(total(from('smelt', { item: 'iron_ingot', count: 8, fuel: 'oak_planks' }, [['raw_iron', 8], ['oak_planks', 12]])), 8);
+	assert.match(from('craft', { item: 'shield', count: 1 }, [['oak_planks', 6], ['iron_ingot', 1]], []).refused.message, /missing 1 any log/, 'no table at hand: its wood is missing too');
+	assert.equal(total(from('craft', { item: 'shield', count: 1 }, [['oak_planks', 6], ['iron_ingot', 1], ['crafting_table', 1]], [])), 1, 'the carried table does');
+	const lastWood = [['stone_pickaxe', 1], ['stick', 2], ['oak_planks', 2]];
+	assert.equal(from('smelt', { item: 'iron_ingot', count: 3 }, [['raw_iron', 3], ...lastWood]).refused?.reasonCode, 'MATERIALS_NOT_HELD', 'the wood of the next pickaxe is no fuel');
+	assert.equal(total(from('craft', { item: 'wooden_sword', count: 1 }, lastWood)), 1, 'a craft may use it');
 	const nothing = from('craft', { item: 'bucket', count: 1 }, [['iron_ingot', 2]]);
 	assert.equal(nothing.refused.reasonCode, 'MATERIALS_NOT_HELD');
 	assert.match(nothing.refused.message, /missing 1 /);
 	assert.match(from('smelt', { item: 'iron_ingot', count: 4 }, [['coal', 4]]).refused.message, /take_output/);
 	assert.equal(from('craft', { item: 'no such thing', count: 1 }, []).refused.reasonCode, 'MATERIALS_NOT_HELD');
 }));
+
+test('an order to make it from the bag never fetches: with too little it ends where a plain obtain goes out', async () => {
+	const tried = async (bagOnly) => {
+		const went = [], gone = (name) => async () => { went.push(name); return { state: 'FAILED', reasonCode: 'NO_SOURCE' }; };
+		let clock = 0;
+		const o = { world: { dimension: 'minecraft:overworld' }, player: { x: 0.5, y: 64, z: 0.5, health: 20, foodLevel: 20, air: 300, maxAir: 300, onGround: true, skyOpen: true }, blocks: [], entities: [], inventory: { selectedSlot: 0, items: [{ itemId: 'minecraft:iron_ingot', slot: 0, count: 2 }] } };
+		const body = { observe: async () => { clock += 1000; return structuredClone(o); }, act: gone('act'), mine: gone('mine'), moveTo: gone('moveTo'), gather: gone('gather'), search: gone('search'), look: gone('look'),
+			survey: async () => ({}), blocksNear: async () => [], stopped: () => false, interrupted: () => false, note: () => {} };
+		const result = await runObtain({ item: 'bucket', timeoutMs: 60_000 }, body, { bagOnly, now: () => clock });
+		return { result, went };
+	};
+	const bag = await tried('craft');
+	assert.deepEqual(bag.went, []);
+	assert.equal(bag.result.state, 'FAILED');
+	assert.match(bag.result.message, /still missing 1 /);
+	assert.ok((await tried(undefined)).went.length > 0);
+});
 
 /** A body whose crafts and walks end as told. */
 async function body(run, { walk = 'SUCCEEDED', items = [] } = {}) {
