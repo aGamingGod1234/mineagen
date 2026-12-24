@@ -430,7 +430,8 @@ public final class ServerPlanController implements ServerController {
 		}
 		site = null;
 		if (best == null) {
-			scouted.add(feet.immutable());
+			// Looking again from the same spot, with the leaves round it cut, is not another spot.
+			if (!scouted.contains(feet)) scouted.add(feet.immutable());
 			noSite = String.format(Locale.ROOT, "No level open ground of %d by %d blocks within %d blocks, looked at from %d spots: from the last, of the places tried %d stood on water, lava or something built, %d were too uneven, %d were not in sight."
 					+ " Travel to open ground, or give at to build here anyway. Nothing was touched", sizeX, sizeZ, SITE_RADIUS, scouted.size(), taken, uneven, unseen);
 			LOGGER.info("[plan] {} finds no place from {}: {} taken, {} uneven, {} unseen", name(player), xyz(feet), taken, uneven, unseen);
@@ -789,7 +790,7 @@ public final class ServerPlanController implements ServerController {
 			BlockPos under = work.at.below();
 			if (work.kind == null || work.prop || drawn.contains(under)) continue;
 			boolean post = !work.kind.needsFloor();
-			if (post && (props.size() >= MAX_PROPS || propped.contains(work.at) || !postInTheAir(player, work))) continue;
+			if (post && (props.size() >= MAX_PROPS || props.containsKey(under) || propped.contains(work.at) || !postInTheAir(player, work))) continue;
 			BlockState state = lastSeen.get(under.asLong());
 			if (state == null || !state.canBeReplaced() || footed.contains(under)) continue;
 			String item = stepBlock(player, 1, null);
@@ -1198,7 +1199,7 @@ public final class ServerPlanController implements ServerController {
 	}
 
 	private static final String DONE = "done";
-	private static final int MAX_LOOKS_A_CELL = 4;
+	private static final int MAX_LOOKS_A_CELL = 4, MAX_LOOKS = 8, WAYS_BACK_CHECKED = 4;
 	private static final double LOOK_RANGE = 14.0D;
 	/** Props waiting at once: more of them without one that found a spot means it is the spot that lacks. */
 	private static final int MAX_PROPS = 4;
@@ -1396,15 +1397,12 @@ public final class ServerPlanController implements ServerController {
 	private boolean goAndLook(ServerPlayer player, Search s, long now) {
 		if (pillarFoot != null) return false;
 		for (Work work : s.active) {
-			if (work.kind == null || wentToLook.getOrDefault(work.at, 0) >= MAX_LOOKS_A_CELL) continue;
+			if (work.kind == null || lookedFrom.size() >= MAX_LOOKS || wentToLook.getOrDefault(work.at, 0) >= MAX_LOOKS_A_CELL || !groundUnseen(player, work.at)) continue;
+			List<BlockPos> edges = new ArrayList<>();
+			for (Node node : s.spots) if (node.at().distSqr(work.at) < LOOK_RANGE * LOOK_RANGE && !lookedFrom.contains(node.at()) && !hangs(player, node.at()) && edgeOfSeen(player, node.at())) edges.add(node.at());
+			edges.sort(Comparator.comparingDouble(at -> at.distSqr(work.at)));
 			BlockPos best = null;
-			double nearest = LOOK_RANGE * LOOK_RANGE;
-			for (Node node : s.spots) {
-				double away = node.at().distSqr(work.at);
-				if (away >= nearest || lookedFrom.contains(node.at()) || hangs(player, node.at()) || !edgeOfSeen(player, node.at())) continue;
-				nearest = away;
-				best = node.at();
-			}
+			for (BlockPos at : edges.subList(0, Math.min(WAYS_BACK_CHECKED, edges.size()))) if (leadsTo(player, at, player.blockPosition())) { best = at; break; }
 			if (best == null) continue;
 			wentToLook.merge(work.at, 1, Integer::sum);
 			lookedFrom.add(best);
@@ -1416,6 +1414,35 @@ public final class ServerPlanController implements ServerController {
 			walkTo(player, best, now);
 			barren--;
 			return true;
+		}
+		return false;
+	}
+
+	/** Whether beside this cell, outside the plan, the ground to stand or step up on was never seen. */
+	private boolean groundUnseen(ServerPlayer player, BlockPos at) {
+		BlockPos low = origin.offset(plan.low), high = origin.offset(plan.high);
+		for (int x = -2; x <= 2; x++) for (int z = -2; z <= 2; z++) {
+			BlockPos over = at.offset(x, 0, z);
+			if (over.getX() >= low.getX() && over.getX() <= high.getX() && over.getZ() >= low.getZ() && over.getZ() <= high.getZ()) continue;
+			for (int down = 0; down <= MAX_PILLAR + 1; down++) {
+				BlockState state = known(player, over.below(down));
+				if (state == null) return true;
+				if (!state.getCollisionShape(player.level(), over.below(down)).isEmpty()) break;
+			}
+		}
+		return false;
+	}
+
+	/** Whether steps lead from one spot to another: down a bank it can go where it cannot come up again. */
+	private boolean leadsTo(ServerPlayer player, BlockPos from, BlockPos to) {
+		ArrayDeque<BlockPos> open = new ArrayDeque<>(List.of(from));
+		Set<BlockPos> seen = new HashSet<>(open);
+		while (!open.isEmpty() && seen.size() < WAY_NODES) {
+			BlockPos at = open.poll();
+			if (at.equals(to)) return true;
+			for (Direction side : Direction.Plane.HORIZONTAL) { BlockPos next = step(player, at, side); if (next != null && inBounds(player, next) && seen.add(next)) open.add(next); }
+			for (BlockPos next : List.of(at.above(), at.below()))
+				if ((climbable(player, at) || climbable(player, next)) && open(player, next) && open(player, next.above()) && seen.add(next)) open.add(next);
 		}
 		return false;
 	}
