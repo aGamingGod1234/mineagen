@@ -47,6 +47,15 @@ test('a paused job is corrected or followed, not dropped', async () => {
 	}
 });
 
+test('a paused job told what comes next can still be corrected in the same turn', async () => {
+	const spruce = { sequence: 4, sourceId: OPERATOR, operator: true, text: 'make it spruce' };
+	const hut = { sequence: 5, sourceId: OPERATOR, operator: true, text: 'after that build a hut' };
+	const { sent, requests, work } = working([spruce, hut], { conversationOnly: true }, { after: 'pending' });
+	assert.equal((await requests.adopt(work, { kind: 'take_task', resume: false, change: 'after', request: hut.text })).state, 'PENDING');
+	assert.equal((await requests.adopt(work, { kind: 'take_task', resume: false, change: 'correct', request: spruce.text })).reasonCode, 'TASK_CORRECTED');
+	assert.deepEqual(sent.map((payload) => payload.change), ['after', 'correct']);
+});
+
 test('what the operator said along with a change is offered once more in the next turn', async (t) => {
 	process.env.MINEAGEN_CHAT_SIDE_JOBS = 'on';
 	t.after(() => { delete process.env.MINEAGEN_CHAT_SIDE_JOBS; });
@@ -83,12 +92,12 @@ test('a public line not meant for the bot counts as someone else speaking', asyn
 	}
 });
 
-function working(entries, request = {}) {
+function working(entries, request = {}, status = {}) {
 	const sent = [];
 	const requests = new TaskRequests({ timeoutMs: 1_000, trace: () => {}, send: async (_epoch, type, _agent, payload) => {
 		sent.push(validateProtocolV2Payload(type, payload));
 		const reasonCode = { after: 'TASK_QUEUED', stop: 'TASK_STOPPED', correct: 'TASK_CORRECTED', instead: 'TASK_STARTED' }[payload.change] ?? 'TASK_STARTED';
-		requests.answer({ agentId: 'agent-a', payload: { requestId: payload.requestId, status: 'accepted', reasonCode, message: 'Done.', goalRevision: 3 } });
+		requests.answer({ agentId: 'agent-a', payload: { requestId: payload.requestId, status: status[payload.change] ?? 'accepted', reasonCode, message: 'Done.', goalRevision: 3 } });
 	} });
 	return { sent, requests, work: { agentId: 'agent-a', goalRevision: 2, connectionEpoch: 1, request: { deliveredPlayerRequests: entries, ...request } } };
 }

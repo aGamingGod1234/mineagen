@@ -669,11 +669,13 @@ public final class AgentManager {
 		if (operation == ModelTaskAdoption.Operation.RESUME) {
 			AgentTransition resumed = savedData.registry().resume(agentId, System.currentTimeMillis());
 			spokenRequests().consume(agentId, request.conversationSequence());
+			carryTalk(record, resumed);
 			return ModelTaskAdoption.Outcome.accepted("TASK_RESUMED", "Resumed the paused task.", resumed.after().goalRevision());
 		}
 		if (operation == ModelTaskAdoption.Operation.STOP) {
 			AgentTransition stopped = stop(agentId.toString());
 			spokenRequests().consume(agentId, request.conversationSequence());
+			carryTalk(record, stopped);
 			return ModelTaskAdoption.Outcome.accepted("TASK_STOPPED", "Stopped the task; it can be resumed.", stopped.after().goalRevision());
 		}
 		if (operation == ModelTaskAdoption.Operation.CORRECT) {
@@ -693,7 +695,7 @@ public final class AgentManager {
 			// The running task keeps its requester, who alone may confirm it.
 			return submission.transition().isPresent()
 					? ModelTaskAdoption.Outcome.accepted("TASK_QUEUED", "It comes after the current task.", record.goalRevision())
-					: ModelTaskAdoption.Outcome.pending("TASK_TRANSLATING",
+					: ModelTaskAdoption.Outcome.pending("TASK_QUEUED",
 							"Minecraft is turning this into a checkable goal; it then waits behind the current task.", record.goalRevision());
 		}
 		if (submission.transition().isPresent()) {
