@@ -186,6 +186,13 @@ const CAVE_WATER_NEAR = 4;
 /** Off only with MINEAGEN_FIND_DRY_START=off: no walk off seen water before the first dig down. */
 export const dryStart = (environment = process.env) => getSwitch('find.dryStart', environment).value;
 const skipClimb = (environment = process.env) => getSwitch('find.skipClimb', environment).value;
+const buildLast = (environment = process.env) => getSwitch('travel.buildLast', environment).value;
+/** The blocks a finished trip bridged, pillared or tunnelled, from its message; a staircase as 16. */
+const builtOf = (message) => (String(message ?? '').match(/\bbridged (\d+), pillared (\d+), tunnelled (\d+)/)?.slice(1) ?? []).reduce((sum, count) => sum + Number(count), 0)
+	+ 16 * Number(String(message ?? '').match(/\bdug (\d+) dig_to staircase/)?.[1] ?? 0);
+/** A walk that built on because there was no way on foot, stopped by what only ends its building (no tool, a full bag, water let in): the shut way it was before. */
+const shutWay = (result, observation) => /no way on foot, so built on from/.test(String(result?.message ?? '')) && (['NO_TOOL', 'TOOL_WORN', 'INVENTORY_FULL'].includes(result.reasonCode)
+	|| (result.reasonCode === 'TUNNEL_FLOODED' && !/lava/i.test(result.message) && observation?.player?.underWater !== true && !(observation?.blocks ?? []).some((row) => row?.blockId === 'minecraft:lava')));
 export const dryFlood = (environment = process.env) => getSwitch('find.dryFlood', environment).value;
 // Blocks a dig_to may be given (schema.mjs maxBlocks) and the cells one step cuts per pattern.
 const MAX_DIG_BLOCKS = 4_096;
@@ -706,6 +713,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		return there;
 	};
 
+	let builtLast = 0;
 	// until(sample): an extra stop for the leg, handed back as no sighting.
 	const leg = async (how, actionType, args, sight = null, { until = null } = {}) => {
 		if (nightEnded === null) {
@@ -719,8 +727,12 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const timeout = Math.min(left(), 600_000, args.timeoutMs ?? Infinity);
 		// Controllers enforce the original circle on every tick, including retrace detours.
 		if (profile.ids.has('minecraft:water') && ['travel_to', 'dig_to'].includes(actionType)) args = { ...args, boundaryX: origin.x, boundaryZ: origin.z, boundaryRadius: within };
+		// Where the walk would end for want of a way on foot it builds on, while the search's building budget lasts. The Nether keeps its own rule.
+		const buildsLast = actionType === 'travel_to' && args.build === false && args.retrace !== true && builtLast < BUILD_BUDGET && observation?.world?.dimension !== 'minecraft:the_nether' && buildLast();
+		if (buildsLast) args = { ...args, buildLast: true };
 		args = roomFor(actionType, args, keep);
 		const result = await body.act(actionType, TIMED.has(actionType) ? { ...args, timeoutMs: Math.max(MIN_LEG_MS, Math.floor(timeout)) } : args, { watch: sight ?? ((sample) => sightingOf(profile, sample, null, excluded) ?? (until?.(sample) ? { until: true } : null)) });
+		if (buildsLast) builtLast += builtOf(result?.message);
 		const entry = { how, actionType, state: result?.state, reasonCode: result?.reasonCode, underWater: /body is under water/i.test(String(result?.message ?? '')),
 			waterAt: result?.reasonCode === 'WATER_AHEAD' ? waterOf(result?.message) : null };
 		legs.push(entry);
@@ -735,6 +747,10 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		if (seenAt !== null && !(excluded?.([seenAt]).size > 0)) {
 			const at = bodyAt(observation);
 			return { seen: { ...seenAt, id: profile.stopId ?? [...profile.ids][0], via: actionType, distance: Math.round(Math.hypot(seenAt.x + 0.5 - at.x, seenAt.y + 0.5 - at.y, seenAt.z + 0.5 - at.z)) }, result };
+		}
+		if (buildsLast && shutWay(result, observation)) {
+			entry.reasonCode = 'NO_ROUTE';
+			return { result: { ...result, reasonCode: 'NO_ROUTE' } };
 		}
 		return { result };
 	};

@@ -94,9 +94,10 @@ export const ACTION_FIELDS = Object.freeze({
 });
 
 // Fields the coordinator adds to its own legs. Nothing the AI reads names them.
+// buildLast: a search's walk with build:false may build once there is no way on foot (travel.buildLast).
 // keep: the stone and dirt an obtain order is collecting, which the body must not throw or leave.
 const KEEP = Object.freeze(['keep']);
-export const OWN_ACTION_FIELDS = Object.freeze({ dig_to: KEEP, travel_to: KEEP, mine_vein: KEEP, pick_up_item: KEEP });
+export const OWN_ACTION_FIELDS = Object.freeze({ dig_to: KEEP, travel_to: Object.freeze([...KEEP, 'buildLast']), mine_vein: KEEP, pick_up_item: KEEP });
 
 export const OPTIONAL_ACTION_FIELDS = Object.freeze({
 	move_to: Object.freeze(['sprint']),

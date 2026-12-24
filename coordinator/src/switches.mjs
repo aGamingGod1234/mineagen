@@ -749,6 +749,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip with a boat in the bag puts it down at wide water where that saves time, rows, gets out at the best landing and takes the boat along; a trip ordered from a boat rows on. Before, no order could ride a boat: travel_to refused as soon as the body was seated. A job players ask for; in 29 recorded games it would have saved at most about 0.2 minutes a game.',
 		readers: ['ServerTravelController.java boatEnabled (per tick of a trip)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Sea crossings on places nobody picked, on against off on one build: more crossings finished, faster, no more deaths, boat still in the bag; then default on and drop the switch.' } }),
+	// BuildLast.java enabled(): per travel_to. find-search.mjs buildLast(): per leg.
+	entry({ name: 'travel.buildLast', env: 'MINEAGEN_TRAVEL_BUILD_LAST', property: 'mineagen.travel.buildLast', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A walk our own search sends with build:false walks as before; where it would stop for want of a way on foot it digs, bridges or pillars on from there, once, at most 64 blocks, to a goal at most 12 up or down, never in the Nether, while the search has built under 64. The AI\'s own build:false stays. Before, it stopped: 208 of 743 such walks on the random places. Turn it on together with body.spareBuilt, or it may dig through what a player built.',
+		readers: ['BuildLast.java enabled (per travel_to)', 'find-search.mjs buildLast (per leg)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with the search\'s walks carrying the field, on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
 	// WaterCrossing.java enabled(): per walk or dig.
 	entry({ name: 'dig.throughWater', env: 'MINEAGEN_DIG_THROUGH_WATER', property: 'mineagen.dig.throughWater', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',

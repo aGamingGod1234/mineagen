@@ -135,7 +135,11 @@ public final class ServerTravelController implements ServerController {
 	private KnockbackHolds knockbackHolds;
 	private final double tolerance;
 	private final long timeoutMs;
-	private final boolean build;
+	private boolean build;
+	/** travel.buildLast: a walk without leave to build gets it where it would stop for want of a way on foot. */
+	private boolean buildLast;
+	/** Where it began to build, or null while it only walks. */
+	private String builtFrom;
 	private final String stopWhenSeen;
 	private final float minHealth;
 	private final BiPredicate<ServerPlayer, BlockPos> mayModify;
@@ -314,6 +318,11 @@ public final class ServerTravelController implements ServerController {
  /** A trip the player asked for, which may take a boat; walks inside other orders stay on foot. */
 	public ServerTravelController mayRow() { mayRow = boatEnabled(); return this; }
 	private boolean mayRow;
+	public ServerTravelController buildLast(boolean wanted) {
+		buildLast = wanted && !build && BuildLast.enabled();
+		return this;
+	}
+
 	/** A remembered route leg needs its actual height, including a shaft's next standing level. */
  ServerTravelController routeLeg() { this.routeLeg=true; return this; }
 
@@ -340,6 +349,16 @@ public final class ServerTravelController implements ServerController {
 			boatLaunches = trip.boatLaunches;
 		}
 		waterMet = trip.waterMet;
+		if (trip.builtFrom != null) {
+			// It built on once already: what it has built counts for the whole order.
+			buildLast = false;
+			build = trip.build;
+			builtFrom = trip.builtFrom;
+			bridged = trip.bridged;
+			pillared = trip.pillared;
+			tunnelled = trip.tunnelled;
+			dugDown = trip.dugDown;
+		}
 		if (!wayOnEnabled()) return;
 		tripGround = trip.tripGround;
 		wayGone = trip.wayGone + (trip.way == null ? 0.0D : trip.way.gone());
@@ -1166,6 +1185,7 @@ public final class ServerTravelController implements ServerController {
 			nearShoreSince = 0L;
 			return swimTick(player, nowEpochMs);
 		}
+		if (builtFrom != null && BuildLast.spent(bridged + pillared + tunnelled, dugDown)) build = false;
 		MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
 		// Navigation opens wooden doors and gates: seen ground behind one is in a leg's reach.
 		MinecraftNavigationWorld legs = new MinecraftNavigationWorld(player.level(), player).opensDoors();
@@ -2806,7 +2826,33 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	private TickResult fail(ServerPlayer player, String code, String message) {
+		if (buildLast && BuildLast.goesOn(code, targetY - player.getY(), inDeepWater(player), inSafetyRecovery())) return buildsOn(player, code, message);
 		return finish(player, ServerController.State.FAILED, code, message);
+	}
+
+	/** No way on foot from here: the trip goes on from this spot as one that may build. */
+	private TickResult buildsOn(ServerPlayer player, String code, String message) {
+		cancel(player);
+		leg = null;
+		way = null;
+		dig = null;
+		move = null;
+		checkpointSearch = null;
+		buildLast = false;
+		build = true;
+		builtFrom = cell(feet(player));
+		wading = false;
+		crossFromLeft = Double.NaN;
+		buildRefusal = null;
+		failedLegs = FAILED_LEGS_BEFORE_BUILD;
+		looks = 0;
+		// Its best may lie behind a wall it walked away from: getting closer counts from here.
+		bestLeft = left(player.position());
+		bestAt = dev.agaminggod.mineagen.server.runtime.GameClock.nowMs();
+		stallWatch.reset();
+		phase = Phase.PLAN;
+		LOGGER.info("BUILD_LAST {} at={} left={} {}", code, builtFrom, format(bestLeft), message);
+		return TickResult.running(progress(player));
 	}
 
 	private TickResult finish(ServerPlayer player, ServerController.State state, String code, String message) {
@@ -2834,6 +2880,7 @@ public final class ServerTravelController implements ServerController {
 				+ (shrugNotes.isEmpty() ? "" : "; shrugged off " + String.join(", ", shrugNotes) + " damage")
 				+ (boat != null && player.getVehicle() instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat ? "; seated in a boat: travel_to rows on from here, dismount gets out" : "")
 				+ (boatNotes.isEmpty() ? "" : "; boat: " + String.join(", ", boatNotes))
+				+ (builtFrom == null ? "" : "; no way on foot, so built on from " + builtFrom)
 				+ (dugDown == 0 ? "" : "; dug " + dugDown + " dig_to staircase(s) toward the target's level")
 				+ (stairsRefused == null ? "" : "; a staircase up met rock it could not mine (" + stairsRefused + "), so it built up instead")
 				+ underTarget(at);

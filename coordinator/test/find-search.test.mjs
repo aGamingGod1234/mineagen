@@ -183,6 +183,39 @@ test('a surface target takes the high ground in sight, then walks straight legs 
 	assert.equal(travels.some((args) => args.fightThrough !== undefined), false, 'travel legs never fight through on their own (review P1 2)');
 });
 
+test('travel.buildLast: walks without leave to build may build where they would end, until the search has built 64 blocks', async () => {
+	const name = 'MINEAGEN_TRAVEL_BUILD_LAST', before = process.env[name];
+	const walks = async (value, start = sample()) => {
+		if (value === null) delete process.env[name]; else process.env[name] = value;
+		const body = fakeBody({ start, frontier: { candidates: [], coverage: { headings: {} } }, acts: { travel_to: Array.from({ length: 40 }, () => ({ ms: 3_000,
+			result: { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'No seen leg gets closer; at 1.0,70.0,1.0; 2 legs, bridged 10, pillared 2, tunnelled 28, 5 blocks in the bag' } })) } });
+		await searchFor({ structure: 'village' }, body);
+		return body.calls.filter((call) => call.actionType === 'travel_to').map((call) => [call.args.build, call.args.buildLast]);
+	};
+	try {
+		assert.ok((await walks(null)).every(([, last]) => last === undefined), 'off: no walk says it');
+		const on = await walks('on'), unbuilt = on.filter(([build]) => build === false);
+		assert.deepEqual(unbuilt.map(([, last]) => last).slice(0, 3), [true, true, undefined], '40 blocks a walk: the third has no budget left');
+		assert.ok(on.every(([build, last]) => build === false || last === undefined), 'a walk that may build does not need it');
+		const ended = async (reasonCode, message, blocks = []) => {
+			const body = fakeBody({ start: sample({ blocks }), frontier: { candidates: [], coverage: { headings: {} } }, 
+				acts: { travel_to: { shift: (args) => ({ ms: 3_000, result: { state: 'FAILED', ...(args.buildLast ? { reasonCode, message } : { reasonCode: 'NO_ROUTE', message: 'No seen leg gets closer' }) } }) } } });
+			const result = await searchFor({ structure: 'village' }, body);
+			return [result.reasonCode, body.calls.filter((call) => call.actionType === 'travel_to').length];
+		};
+		const note = '; no way on foot, so built on from 1,70,1';
+		const shut = await ended('NO_ROUTE', 'No seen leg gets closer');
+		for (const [code, text] of [['NO_TOOL', 'No usable tool'], ['TUNNEL_FLOODED', 'Fluid flowed into the opened tunnel at 2,70,1; not entered']])
+			assert.deepEqual(await ended(code, text + note), shut, `${code} of a walk that built on is a shut way, as without it`);
+		assert.equal((await ended('NO_TOOL', 'No usable tool'))[0], 'FIND_BLOCKED');
+		assert.equal((await ended('TUNNEL_FLOODED', `Lava flowed into the tunnel${note}`))[0], 'FIND_DANGER', 'lava stays a danger');
+		const nether = await walks('on', sample({ world: { dimension: 'minecraft:the_nether', biome: 'minecraft:nether_wastes' } }));
+		assert.ok(nether.every(([, last]) => last === undefined), 'never in the Nether');
+	} finally {
+		if (before === undefined) delete process.env[name]; else process.env[name] = before;
+	}
+});
+
 const withSkipClimb = async (value, run) => {
 	const before = process.env.MINEAGEN_FIND_SKIP_CLIMB;
 	if (value === null) delete process.env.MINEAGEN_FIND_SKIP_CLIMB; else process.env.MINEAGEN_FIND_SKIP_CLIMB = value;
