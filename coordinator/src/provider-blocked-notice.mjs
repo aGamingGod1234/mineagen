@@ -1,7 +1,9 @@
+import { DynamicAgentState } from './agent-registry.mjs';
 import { sanitizeDiagnosticText } from './diagnostic-sanitizer.mjs';
 
 const REPEAT_MS = 10 * 60_000;
 const PROGRAM = Object.freeze({ codex: 'Codex', claude: 'Claude Code' });
+const AT_WORK = new Set([DynamicAgentState.STARTING, DynamicAgentState.PLANNING, DynamicAgentState.ACTING]);
 const MINUTE = 60_000;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
@@ -55,6 +57,14 @@ export class TroubleNotices {
 	blocked(agentId, provider, error, backAt, connectionEpoch) {
 		this.#tell(agentId, blockedTrouble(error.code, error.codexErrorInfo), 'PROVIDER_BLOCKED', connectionEpoch,
 			blockedNoticeText({ provider, code: error.code, errorInfo: error.codexErrorInfo, backAt, now: this.#now() }), { provider });
+	}
+
+	/** The AI program has not come up yet. False for a bot without an order, whose players miss nothing. */
+	notStarted({ agentId, provider, state }, connectionEpoch) {
+		if (!AT_WORK.has(state)) return false;
+		this.#tell(agentId, 'NOT_STARTED', 'PROVIDER_BLOCKED', connectionEpoch,
+			`${PROGRAM[provider] ?? 'My AI'} hasn't started yet. I'll keep trying and carry on by myself once it has.`);
+		return true;
 	}
 
 	/**

@@ -1412,6 +1412,12 @@ export class DynamicCoordinator extends EventEmitter {
 			for (const invalid of providers.invalid) {
 				if (!this.#isConnectionEpochCurrent(connectionEpoch)) return null;
 				const agentId = invalid.agentId ?? invalid.profile?.agentId;
+				const waiting = this.#registry.get(agentId);
+				// A program slow to start is started again (#requestProviderRecovery). An agent_error would end the bot's order in Minecraft for good.
+				if (waiting !== null && classifyRecoveryFailure(invalid).kind === 'infrastructure') {
+					if (this.#troubleNotices.notStarted(waiting, connectionEpoch)) this.#checkProviderCli(waiting, connectionEpoch);
+					continue;
+				}
 				await this.#sendForEpoch(connectionEpoch, 'agent_error', agentId, {
 					goalRevision: this.#registry.get(agentId)?.goalRevision ?? 0,
 					code: sanitizeDiagnosticCode(invalid.code, { fallback: 'INVALID_PROFILE' }),
