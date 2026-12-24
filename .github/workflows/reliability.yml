@@ -170,8 +170,8 @@ jobs:
           .\scripts\test-minecraft-server-loopback-policy.ps1
           .\scripts\test-runtime-target-isolation.ps1
           # Gradle's build includes check. Linux runs check on PRs; Windows runs check on pushes to main.
-          $tasks = @('assemble', 'packageWindowsDistribution')
-          if ($env:GITHUB_EVENT_NAME -eq 'push') { $tasks = @('build', 'packageWindowsDistribution') }
+          $tasks = @('assemble', 'packageWindowsDistribution', 'packageLauncherPack')
+          if ($env:GITHUB_EVENT_NAME -eq 'push') { $tasks = @('build', 'packageWindowsDistribution', 'packageLauncherPack') }
           # Reuse the Gradle daemon when 26.1 and 26.2 will also be packaged in this job with a warm cache.
           $daemonArgs = @('--no-daemon')
           if ($env:GITHUB_EVENT_NAME -eq 'push' -and $env:WIN_ALL_TARGETS -eq 'true' -and $env:GRADLE_CACHE_HIT -eq 'true') {
@@ -219,7 +219,8 @@ jobs:
             }
             # SHA-256 equality guarantees identical contents to $builtMod, already checked above.
             .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
-            .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
+            .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod `
+              -LauncherPackPath ".\build\distributions\mineagen-$env:MOD_VERSION-windows.mrpack"
           } finally {
             $updater.WaitForExit()
             $status = $updater.ExitCode

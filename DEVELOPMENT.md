@@ -70,6 +70,8 @@ Preparation creates `runtime/server` with `online-mode=true` on `127.0.0.1:25565
 
 Build `mineagen-modpack-<version>.zip` with `.\gradlew.bat packageWindowsDistribution`; the Reliability workflow also publishes it when its Windows jobs are enabled. Extract the complete ZIP and follow its `README.md`, which is packaged from `docs/distribution/README.md`. The shipped command is `.\scripts\install-distribution.ps1`; source-only preparation and launcher-profile scripts are deliberately absent. The installer creates `%APPDATA%\.minecraft-mineagen`, installs the exact Mineagen, Mineagen Voice, Fabric API, Fabric Carpet, and Simple Voice Chat JARs, removes older package-owned JARs, and installs the matching coordinator and Node.js runtime. It preserves unrelated mods and restores the previous package files if an update fails.
 
+`.\gradlew.bat packageLauncherPack` builds `mineagen-<version>-windows.mrpack` from the same mods and Node.js runtime. Prism Launcher and the Modrinth app import it and fetch Minecraft, Java and Fabric Loader themselves. It has no installer: the mod unpacks its coordinator into `mineagen-runtime` in the instance folder and finds Node.js there.
+
 ### Provider CLI checks
 
 Install and sign in to the provider CLI on the coordinator machine: Codex CLI or Claude Code. The coordinator probes provider availability when agents register. The manual development launcher below separately requires `codex login status` to succeed.
@@ -88,7 +90,7 @@ The workflow fails unless the tag is `v` followed by `mod_version`. It checks an
 - `mineagen-voice-<version>+mc<target>.jar`, the voice add-on for each target.
 - `SHA256SUMS.txt`, the checksums of those JARs.
 
-The Windows package is best effort. A separate job builds and verifies `mineagen-modpack-<version>.zip` for 26.3 and attaches it with `mineagen-modpack-<version>.zip.sha256` after the release exists. If that job fails, the release keeps only the JARs. Rerunning the failed jobs builds the same tagged commit again and replaces the files of the existing release, so it only helps with a passing problem such as a network error. A fix in the code needs a new version and tag.
+The Windows package is best effort. A separate job builds and verifies `mineagen-modpack-<version>.zip` and `mineagen-<version>-windows.mrpack` for 26.3 and attaches each with its `.sha256` file after the release exists. If that job fails, the release keeps only the JARs. Rerunning the failed jobs builds the same tagged commit again and replaces the files of the existing release, so it only helps with a passing problem such as a network error. A fix in the code needs a new version and tag.
 
 ## Run summonable NPC mode from source
 

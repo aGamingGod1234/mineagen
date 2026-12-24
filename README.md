@@ -21,16 +21,24 @@ Models take seconds to answer, so a fast layer runs in the game in the meantime.
 - Operator permission in the world. In single player, turn on cheats.
 - Optional, for voice: the Mineagen Voice add-on, Simple Voice Chat and an OpenAI API key.
 
-## Quick start (Windows package)
+## Quick start (Windows)
 
-Download the files from the [Releases page](https://github.com/aGamingGod1234/mineagen/releases). On Windows, take `mineagen-modpack-<version>.zip`. For a manual setup, take the mod JAR for your Minecraft version, such as `mineagen-<version>+mc26.3.jar`, and `mineagen-voice-<version>+mc26.3.jar` if you want voice. `SHA256SUMS.txt` lists the JAR checksums, and `mineagen-modpack-<version>.zip.sha256` the package checksum.
+Download from the [Releases page](https://github.com/aGamingGod1234/mineagen/releases).
 
-1. Install Minecraft 26.3 and start it once. Install Java 25 and Fabric Loader for 26.3. Close the launcher.
-2. Sign in to a model CLI: run `codex login` or `claude auth login`.
-3. Extract `mineagen-modpack-<version>.zip` into a new folder and follow its `README.md`. The installer is `.\scripts\install-distribution.ps1`. It creates a separate `.minecraft-mineagen` game folder and a launcher profile.
-4. Start Minecraft with that profile and open a world.
+1. Install [Prism Launcher](https://prismlauncher.org/) or the [Modrinth app](https://modrinth.com/app) and sign in to Minecraft there.
+2. Import `mineagen-<version>-windows.mrpack` as a new instance. The launcher downloads Minecraft, Java and Fabric. The pack holds the mods and Node.js.
+3. Sign in to a model CLI: run `codex login` or `claude auth login`.
+4. Start the instance and open a world.
 5. Press `G` to open the control center and choose **Create an agent**, or type `/mineagen summon`.
 6. Give it a task: `/mineagen start <agent> Build a safe shelter before night`.
+
+### With the official Minecraft Launcher
+
+Use `mineagen-modpack-<version>.zip` in place of the first two steps. Install Minecraft 26.3 and start it once, install Java 25 and Fabric Loader for 26.3, and close the launcher. Extract the ZIP into a new folder and follow its `README.md`. The installer is `.\scripts\install-distribution.ps1`. It creates a separate `.minecraft-mineagen` game folder and a launcher profile.
+
+### By hand
+
+Take the mod JAR for your Minecraft version, such as `mineagen-<version>+mc26.3.jar`, and `mineagen-voice-<version>+mc26.3.jar` if you want voice. `SHA256SUMS.txt` lists the JAR checksums. Each Windows package has its own `.sha256` file.
 
 To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
