@@ -1,0 +1,5 @@
+# #625 A window on the bot and the blocks around it
+
+- **Problem:** We wanted a live look at the bot in its surroundings inside a menu, but a second camera would draw the whole world twice every frame, and it would show caves and ores the bot has never seen.
+- **Solution:** A side thread copies the blocks near the bot, works out which open space the bot can reach, and builds a cutaway drawing from the game's own block models. The picture is rebuilt only when the bot enters another block or something near it changes; otherwise it is only moved.
+- **Result:** 0.1 to 0.3 ms per frame (measured, one run on a machine without a graphics card), 0 rebuilds while the bot stands still, and nothing at all while the screen is closed. A real graphics card's own time was not measured.
