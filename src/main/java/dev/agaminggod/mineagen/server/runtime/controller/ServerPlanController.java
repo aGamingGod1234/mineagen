@@ -191,6 +191,8 @@ public final class ServerPlanController implements ServerController {
 	private final List<Tower> towers = new ArrayList<>();
 	private Tower goingDown;
 	private int leftStanding;
+	private static final float SMALL_FALL = 3.0F;
+	private int falls;
 	private int descendTries, middled = Integer.MIN_VALUE;
 	/** Cells leaned out for in vain, or being leaned out for. */
 	private final Set<BlockPos> leaned = new HashSet<>();
@@ -1408,9 +1410,14 @@ public final class ServerPlanController implements ServerController {
 		legs.clear();
 		if (search != null) for (Node node : search.spots) {
 			if (!node.at().equals(spot)) continue;
-			if (node.walked() <= 3.0D + 1.5D * Math.sqrt(spot.distSqr(player.blockPosition()))) break;
+			boolean straight = node.walked() <= 3.0D + 1.5D * Math.sqrt(spot.distSqr(player.blockPosition()));
 			int n = 0;
-			for (Node at = node.from(); at != null && at.from() != null; at = at.from()) if (++n % 3 == 0 && !hangs(player, at.at())) legs.addFirst(at.at());
+			// Down a ledge it goes landing by landing: a walk that heads for the far end runs on over the next edge too.
+			Node after = node;
+			for (Node at = node.from(); at != null && at.from() != null; after = at, at = at.from()) {
+				boolean ledge = at.at().getY() - after.at().getY() >= 2 || at.from().at().getY() - at.at().getY() >= 2;
+				if ((++n % 3 == 0 && !straight || ledge) && !hangs(player, at.at())) legs.addFirst(at.at());
+			}
 			break;
 		}
 		search = null;
@@ -1672,6 +1679,7 @@ public final class ServerPlanController implements ServerController {
 		return "build plan: " + standing + " of " + total + " blocks stand as drawn at " + xyz(origin) + " (the plan's 0,0,0; from " + xyz(origin.offset(plan.low)) + " to "
 				+ xyz(origin.offset(plan.high)) + "); placed " + placed + ", cleared " + opened + " cells"
 				+ (footed.isEmpty() ? "" : "; put " + footed.size() + " blocks of its own where the ground was missing under a door or carpet")
+				+ (falls > 0 ? "; fell " + falls + " times without much harm" : "")
 				+ (leftStanding > 0 ? "; " + leftStanding + " blocks of its own step-up pillar still stand" : "");
 	}
 
@@ -1685,6 +1693,13 @@ public final class ServerPlanController implements ServerController {
 		float health = player.getHealth();
 		if (health < lastHealth - 0.01F) {
 			String source = player.getLastDamageSource() == null ? "unknown" : player.getLastDamageSource().getMsgId();
+			// A stumble off a step is part of building: noted, and it goes on.
+			if (source.equals("fall") && lastHealth - health <= SMALL_FALL && health >= player.getMaxHealth() * 0.6F) {
+				LOGGER.info("[plan] {} fell for {} at {}", name(player), lastHealth - health, xyz(player.blockPosition()));
+				lastHealth = health;
+				falls++;
+				return null;
+			}
 			return fail(player, "DAMAGE_TAKEN", String.format(Locale.ROOT, "Took %.1f damage (%s); health %.1f", lastHealth - health, source, health) + again());
 		}
 		lastHealth = health;

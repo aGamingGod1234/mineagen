@@ -51,6 +51,10 @@ public final class BuildPlan {
 			if (axis != null) return side.getAxis() == Direction.Axis.byName(axis);
 			if (hanging != null) return side == (hanging.equals("true") ? Direction.UP : Direction.DOWN);
 			boolean ladder = block.endsWith("ladder");
+			Block kind = BuiltInRegistries.BLOCK.getValue(Identifier.tryParse(block));
+			// A hopper's spout points at what was clicked, a rod, a shulker box or a crystal away from it.
+			if (facing != null && kind instanceof net.minecraft.world.level.block.HopperBlock) return facing.equals("down") ? side.getAxis().isVertical() : side == Direction.byName(facing);
+			if (facing != null && byClick(kind)) return side == Direction.byName(facing).getOpposite();
 			if (facing != null && (ladder || block.endsWith("_trapdoor")) && (ladder || side.getAxis().isHorizontal())) return side == Direction.byName(facing).getOpposite();
 			return true;
 		}
@@ -166,12 +170,21 @@ public final class BuildPlan {
 		return new Kind(itemId.contains(":") ? itemId : "minecraft:" + itemId, blockId, desired, late, partner, look(block, desired));
 	}
 
-	/** Stairs, doors, beds and gates turn the way one looks, furnaces and chests face the one who places them; ladders and torches go by the wall. */
+	/** Blocks that point away from the face they are clicked on. */
+	private static boolean byClick(Block block) {
+		return block instanceof net.minecraft.world.level.block.RodBlock || block instanceof net.minecraft.world.level.block.ShulkerBoxBlock || block instanceof net.minecraft.world.level.block.AmethystClusterBlock;
+	}
+
+	/** Stairs, doors, beds, gates and campfires turn the way one looks, furnaces and chests face the one who places them; ladders and torches go by the wall. */
 	private static Direction look(Block block, DesiredBlockState desired) {
 		String facing = desired.properties().get("facing");
 		Direction way = facing == null ? null : Direction.byName(facing);
 		if (way == null || way.getAxis().isVertical()) return null;
-		if (block instanceof StairBlock || block instanceof DoorBlock || block instanceof BedBlock || block instanceof net.minecraft.world.level.block.FenceGateBlock) return way;
+		if (block instanceof StairBlock || block instanceof DoorBlock || block instanceof BedBlock || block instanceof net.minecraft.world.level.block.FenceGateBlock
+				|| block instanceof net.minecraft.world.level.block.CampfireBlock || block instanceof net.minecraft.world.level.block.DecoratedPotBlock || block instanceof net.minecraft.world.level.block.ObserverBlock) return way;
+		// An anvil lies across the look.
+		if (block instanceof net.minecraft.world.level.block.AnvilBlock) return way.getCounterClockWise();
+		if (byClick(block) || block instanceof net.minecraft.world.level.block.HopperBlock) return null;
 		if (block instanceof net.minecraft.world.level.block.LadderBlock || block instanceof net.minecraft.world.level.block.TrapDoorBlock || block instanceof net.minecraft.world.level.block.FaceAttachedHorizontalDirectionalBlock
 				|| block.defaultBlockState().getCollisionShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty()) return null;
 		return way.getOpposite();
