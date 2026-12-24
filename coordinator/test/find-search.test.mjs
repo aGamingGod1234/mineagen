@@ -20,7 +20,7 @@ function fakeBody({ start = sample(), acts = {}, looks = [], frontier = null, kn
 		look: async ({ pitch, survey }) => { calls.push({ look: pitch, include: survey.include }); clock += 2_000; return looks.shift() ?? { state: 'SUCCEEDED', survey: {} }; },
 		act: async (actionType, args) => {
 			calls.push({ actionType, args });
-			const script = acts[actionType]?.shift() ?? { result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } };
+			const script = acts[actionType]?.shift(args) ?? { result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } };
 			clock += script.ms ?? 30_000;
 			if (script.move) observation = { ...observation, player: { ...observation.player, ...script.move(observation.player, args) } };
 			if (script.then) observation = { ...observation, ...script.then };
@@ -206,10 +206,10 @@ test('find.skipClimb begins with a walk where the highest spot is 12 up or more,
 
 test('find.skipClimb: shut in on every side, the search climbs once before it builds or gives up, and walks on from there', async () => {
 	const arrived = { state: 'SUCCEEDED', reasonCode: 'ARRIVED' }, shut = { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'No seen standing spot ahead gets closer, and build is false' };
-	const run = async (arrives, { spot = { x: 10, z: 10 }, wet = false, within } = {}) => {
+	const run = async (arrives, { spot = { x: 10, z: 10 }, wet = false, options = {}, headings = {}, climbMs = 5_000, target = { structure: 'village' }, start = sample() } = {}) => {
 		let climbs = 0, result = shut;
 		// Every order is shut in until the climb arrives; the walks after it run their full length south, or (wet) end in water once.
-		const travel = () => ({ ms: 5_000, get result() { return result; }, move: (player, args) => {
+		const travel = (args) => ({ ms: args.y === 90 ? climbMs : 5_000, get result() { return result; }, move: (player) => {
 			if (args.y === 90) climbs += 1;
 			result = climbs > 0 && arrives ? arrived : shut;
 			if (result === shut) return {};
@@ -217,10 +217,10 @@ test('find.skipClimb: shut in on every side, the search climbs once before it bu
 			if (wet) { wet = false; result = shut; return { x: player.x + 10, inWater: true }; }
 			return { z: player.z + 80, inWater: false };
 		} });
-		const body = fakeBody({ frontier: { candidates: [{ ...spot, y: 90, dy: 20, distance: 14 }], coverage: { headings: {} } }, acts: { travel_to: { shift: travel } } });
-		const found = await searchFor({ structure: 'village' }, body, ...(within === undefined ? [] : [{ within }]));
+		const body = fakeBody({ frontier: { candidates: [{ ...spot, y: 90, dy: 20, distance: 14 }], coverage: { headings } }, start, acts: { travel_to: { shift: travel } } });
+		const found = await searchFor(target, body, options);
 		const travels = body.calls.filter((call) => call.actionType === 'travel_to').map((call) => call.args), at = travels.findIndex((args) => args.y === 90);
-		return { found, climbs, before: travels.slice(0, at), after: travels.slice(at + 1) };
+		return { found, climbs, took: body.now(), before: travels.slice(0, at), after: travels.slice(at + 1) };
 	};
 	await withSkipClimb('on', async () => {
 		const up = await run(true);
@@ -233,6 +233,15 @@ test('find.skipClimb: shut in on every side, the search climbs once before it bu
 		const stuck = await run(false);
 		assert.equal(stuck.climbs, 1, 'one climb, no more');
 		assert.equal(stuck.found.reasonCode, 'FIND_BLOCKED');
+		// Covered least first, so N is the last heading shut and still the current one when the climb begins.
+		const least = await run(true, { headings: Object.fromEntries(['S', 'SW', 'W', 'NW', 'NE', 'E', 'SE', 'N'].map((name, i) => [name, [i * 10, 0]])) });
+		assert.equal(least.after[0].yaw, 0, 'from the top it takes the least covered heading, not the one shut last');
+		assert.equal((await run(true, { spot: { x: 60, z: 0 }, options: { within: 48 } })).climbs, 0, 'no climb outside the search');
+		const late = await run(false, { climbMs: 95_000, options: { timeoutMs: 100_000 } });
+		assert.ok(late.climbs === 1 && late.after.length === 0, 'time gone in the climb: nothing more is begun');
+		assert.equal(late.found.reasonCode, 'FIND_BUDGET');
+		const nether = await run(true, { target: { structure: 'bastion_remnant' }, start: sample({ world: { dimension: 'minecraft:the_nether' } }) });
+		assert.ok(nether.climbs >= 1 && nether.before.length === 0, 'a Nether crossing climbs first, as before');
 	});
 });
 

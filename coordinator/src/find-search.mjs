@@ -1729,11 +1729,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 				if (spot !== undefined) {
 					const ended = await climb(spot);
 					if (ended !== null) return ended;
+					if (left() < MIN_LEG_MS) break;
 					const now = bodyAt(observation);
 					if (now !== null && Math.hypot(now.x - at.x, now.y - at.y, now.z - at.z) >= NEW_FOOTING) {
 						blocked.clear();
 						// Dry footing to come back to, should the next walk end in water.
 						if (observation?.player?.inWater !== true && observation?.player?.underWater !== true) visited.push(now);
+						yaw = chooseHeading(body.frontier(observation)?.coverage?.headings, null, stale(now));
 						continue;
 					}
 				}
