@@ -284,10 +284,9 @@ final class GroundCells {
 		return inside(dx, dy, dz) && open[index(dx, dy, dz)];
 	}
 
-	/** Whether these blocks stop in the air of a hollow under a roof: what lies below is no surface of the land. */
-	boolean goesOnBelow(int dx, int dz) {
-		return !indoors && open(dx, GroundBuilder.BOTTOM, dz) && state(dx, GroundBuilder.BOTTOM, dz).getFluidState().isEmpty()
-				&& highest[(dz + REACH) * SIDE + dx + REACH] >= GroundBuilder.BOTTOM;
+	/** Whether this is the air of a hollow under a roof, seen from outdoors: what lies past it is no surface of the land. */
+	boolean hollow(int dx, int dy, int dz) {
+		return !indoors && open(dx, dy, dz) && state(dx, dy, dz).getFluidState().isEmpty() && highest[(dz + REACH) * SIDE + dx + REACH] > dy;
 	}
 
 	int sky(int dx, int dy, int dz) {

@@ -215,12 +215,13 @@ public final class GroundSightVerification {
 			land.clear();
 			GroundFar whole = GroundFar.of(null, BlockPos.ZERO, camera, plain);
 			check(whole != null && !whole.blocks.isEmpty(), "land far below shows, from " + camera);
+			check(GroundFar.of(null, BlockPos.ZERO, camera, far(height, land, 0)).key != whole.key, "land whose light comes late is looked at again, from " + camera);
 			check(whole.heightAt(80) <= -29 && whole.heightAt(80) >= -35, "the sky begins over the land as high as it lies, from " + camera);
 			int faces = 0;
 			for (long at : whole.blocks.keySet()) {
 				BlockPos pos = BlockPos.of(at);
-				int row = pos.getX() * (camera.ax + camera.bx) + pos.getZ() * (camera.az + camera.bz);
-				check(!GroundBuilder.inBox(row, pos.getY()), "the copied box keeps its own rules at " + pos);
+				int a = pos.getX() * camera.ax + pos.getZ() * camera.az, b = pos.getX() * camera.bx + pos.getZ() * camera.bz;
+				check(!GroundBuilder.inBox(a, b, pos.getY()), "the copied box keeps its own rules at " + pos);
 				if (pos.getY() < height.applyAsInt(pos)) {
 					faces++;
 					land.put(pos, switch (faces % 4) {
@@ -267,6 +268,10 @@ public final class GroundSightVerification {
 	}
 
 	private static GroundFar.Land far(java.util.function.ToIntFunction<BlockPos> height, Map<BlockPos, BlockState> land) {
+		return far(height, land, 15);
+	}
+
+	private static GroundFar.Land far(java.util.function.ToIntFunction<BlockPos> height, Map<BlockPos, BlockState> land, int light) {
 		return new GroundFar.Land() {
 			@Override
 			public int ground(int dx, int dz) {
@@ -276,6 +281,11 @@ public final class GroundSightVerification {
 			@Override
 			public int top(int dx, int dz) {
 				return ground(dx, dz);
+			}
+
+			@Override
+			public int light(int dx, int dy, int dz) {
+				return light;
 			}
 
 			@Override
@@ -479,15 +489,30 @@ public final class GroundSightVerification {
 			check(shut.state(x, low - 1, z).isAir() && dark.state(0, low - 1, 0).isAir(), "solid ground gets no dark floor");
 			check(blocks(pit, 0, camera).state(x, low - 1, z).isAir(), "nor does a cave, whose picture is dark behind");
 			check(blocks(lake, 12, camera).state(x, low - 1, z).isAir(), "nor water, whose floor the far land gives");
+			// One that runs on past the picture's side: a hall down to the last block kept there.
+			int side = GroundBuilder.SPAN, endX = camera.x(-side, -4), endZ = camera.z(-side, -4), pastX = camera.x(-side - 1, -4), pastZ = camera.z(-side - 1, -4);
+			Map<BlockPos, BlockState> run = new HashMap<>(hall);
+			dig(run, Math.min(pastX, nearX), low, Math.min(pastZ, nearZ), Math.max(pastX, nearX), 0, Math.max(pastZ, nearZ));
+			RealGroundBlocks closed = blocks(run, 12, camera);
+			check(closed.cells.open(endX, low + 2, endZ) && closed.state(pastX, low + 2, pastZ).isSolidRender(), "one that runs on past its side ends in the dark there, from " + camera);
+			check(shut.state(pastX, low + 2, pastZ).isAir(), "and solid ground gets no dark wall");
+			GroundFar open = GroundFar.of(null, BlockPos.ZERO, camera, far(at -> -30, Map.of()));
+			check(blocks(run, 12, camera, open).state(pastX, low + 2, pastZ).isAir(), "nor does a hollow that opens onto the land below");
+			GroundFar corner = GroundFar.of(null, BlockPos.ZERO, camera, far(at -> low + 1, Map.of()));
+			check(corner != null && !corner.state(camera.x(-side - 3, 1 - side / 4), low + 1, camera.z(-side - 3, 1 - side / 4)).isAir(), "the land past the box's corners is drawn, from " + camera);
 		}
 	}
 
 	private static RealGroundBlocks blocks(Map<BlockPos, BlockState> dug, int sky, GroundCamera camera) {
+		return blocks(dug, sky, camera, null);
+	}
+
+	private static RealGroundBlocks blocks(Map<BlockPos, BlockState> dug, int sky, GroundCamera camera, GroundFar far) {
 		GroundCells cells = new GroundCells(at -> dug.getOrDefault(at, Blocks.STONE.defaultBlockState()), sky);
 		GroundBuilder builder = new GroundBuilder();
 		builder.findWhatIsSeen(cells, null, EYE);
 		builder.cut(camera);
-		return new RealGroundBlocks(builder, cells, camera, null);
+		return new RealGroundBlocks(builder, cells, camera, far);
 	}
 
 	private static boolean same(RealGroundBlocks one, RealGroundBlocks two) {

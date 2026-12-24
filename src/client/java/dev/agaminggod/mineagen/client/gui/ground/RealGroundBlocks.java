@@ -39,8 +39,8 @@ final class RealGroundBlocks {
 	/** The land far below a high place, null when these cells hold all there is to see. */
 	final GroundFar far;
 	private final BlockState[] states = new BlockState[SIDE * SIDE * (HIGH - LOW + 1)];
-	/** Columns closed with a dark floor, one block below the others: a hollow that goes deeper than the picture. */
-	private final boolean[] pits = new boolean[SIDE * SIDE];
+	/** Where a hollow goes on past the picture, down or away from the viewer: closed there with darkness, one block outside the others. */
+	private final LongSet ends = new LongOpenHashSet();
 	private final byte[] kinds = new byte[states.length];
 	private final byte[] sky = new byte[states.length];
 	private final byte[] block = new byte[states.length];
@@ -63,8 +63,12 @@ final class RealGroundBlocks {
 			if (GroundSight.thing(cells, dx, dy, dz)) things.add(new BlockPos(cells.x + dx, cells.y + dy, cells.z + dz));
 		}
 		for (int a = -REACH; a <= REACH; a++) for (int b = -REACH; b <= REACH; b++) {
-			int dx = camera.x(a, b), dz = camera.z(a, b);
-			if (GroundBuilder.onScreen(a + b, LOW - 1, LOW - 1) && cells.goesOnBelow(dx, dz)) pits[(dz + REACH) * SIDE + dx + REACH] = true;
+			end(a, b, LOW, a, b, LOW - 1);
+			if (a > -REACH && b > -REACH) continue;
+			for (int dy = LOW; dy <= HIGH; dy++) {
+				if (a == -REACH) end(a, b, dy, a - 1, b, dy);
+				if (b == -REACH) end(a, b, dy, a, b - 1, dy);
+			}
 		}
 		for (int at = 0; at < states.length; at++) {
 			if (kinds[at] == OPEN) {
@@ -77,6 +81,13 @@ final class RealGroundBlocks {
 		}
 		spread(sky);
 		spread(block);
+	}
+
+	/** Closes the last cell of a hollow towards the place next to it, unless the land has its open surface there. */
+	private void end(int a, int b, int dy, int toA, int toB, int toY) {
+		if (!GroundBuilder.onScreen(toA + toB, toY, toY) || !cells.hollow(camera.x(a, b), dy, camera.z(a, b))) return;
+		if (toY == dy && far != null && far.ground(toA, toB) < toY) return;
+		ends.add(BlockPos.asLong(camera.x(toA, toB), toY, camera.z(toA, toB)));
 	}
 
 	/** Light runs on from the open cells into what was cut away, one less a block; never out of a hidden cell. */
@@ -101,7 +112,7 @@ final class RealGroundBlocks {
 		for (int sy = cells.y + LOW >> 4; sy <= cells.y + HIGH >> 4; sy++) for (int sz = cells.z - REACH >> 4; sz <= cells.z + REACH >> 4; sz++) {
 			for (int sx = cells.x - REACH >> 4; sx <= cells.x + REACH >> 4; sx++) if (!empty(sx, sy, sz)) sections.add(SectionPos.asLong(sx, sy, sz));
 		}
-		for (int at = 0; at < pits.length; at++) if (pits[at]) sections.add(SectionPos.asLong(cells.x + at % SIDE - REACH >> 4, cells.y + LOW - 1 >> 4, cells.z + at / SIDE - REACH >> 4));
+		for (long at : ends) sections.add(SectionPos.asLong(cells.x + BlockPos.getX(at) >> 4, cells.y + BlockPos.getY(at) >> 4, cells.z + BlockPos.getZ(at) >> 4));
 		return sections;
 	}
 
@@ -114,17 +125,13 @@ final class RealGroundBlocks {
 	}
 
 	private boolean isFar(int dx, int dy, int dz) {
-		return far != null && !GroundBuilder.inBox(dx * (camera.ax + camera.bx) + dz * (camera.az + camera.bz), dy);
-	}
-
-	private boolean pit(int dx, int dy, int dz) {
-		return dy == LOW - 1 && Math.abs(dx) <= REACH && Math.abs(dz) <= REACH && pits[(dz + REACH) * SIDE + dx + REACH];
+		return far != null && !GroundBuilder.inBox(dx * camera.ax + dz * camera.az, dx * camera.bx + dz * camera.bz, dy);
 	}
 
 	BlockState state(int dx, int dy, int dz) {
-		if (pit(dx, dy, dz)) return MOUTH;
-		if (isFar(dx, dy, dz)) return far.state(dx, dy, dz);
 		int at = index(dx, dy, dz);
+		if (at < 0 && !ends.isEmpty() && ends.contains(BlockPos.asLong(dx, dy, dz))) return MOUTH;
+		if (isFar(dx, dy, dz)) return far.state(dx, dy, dz);
 		return at < 0 ? AIR : states[at];
 	}
 
