@@ -37,7 +37,7 @@ import { IRON_KIT_ITEMS, KIT_CRAFT_TIMEOUT_MS, keepKit, netherKitEnabled, tripOv
 import { runInventoryRepair } from './inventory-repair.mjs';
 import { portalNextStage } from './skill-fits.mjs';
 import { nativeOperationRejection } from './native-operation-contract.mjs';
-import { ReflexBook } from './reflexes.mjs';
+import { ReflexBook, STANCE_SETTINGS } from './reflexes.mjs';
 import { hostileIsDanger, searchFor } from './find-search.mjs';
 import { groundOfView, mergeSurveys, sweepKey, sweepSightings, sweepView, wrapDegrees } from './camera-sweep.mjs';
 export { groundOfView, mergeSurveys } from './camera-sweep.mjs';
@@ -320,6 +320,8 @@ export class NativeToolRuntime {
 			acting: (agentId) => this.#actions.has(agentId),
 			blocking: (agentId) => this.#blockingToolRuns.has(agentId),
 			reflexFiring: (agentId) => this.#reflexes.firing(agentId),
+			now: () => this.#clock.now(),
+			instincts: id => this.#reflexes.stance(id) != null && this.#reflexes.isDefault(id, 'default-retreat'),
 			epoch: (agentId) => this.#executionEpoch(agentId),
 			observe: (record, options) => this.#observe(record, options),
 			inspect: (tool, record, options) => this.#inspect(tool, record, options),
@@ -457,7 +459,6 @@ export class NativeToolRuntime {
 		// mutable coordinator state while avoiding a duplicate deep copy per update.
 		const storedObservation = structuredClone(raw);
 		const dead = storedObservation.death != null || storedObservation.status === 'PLAYER_DEAD' || storedObservation.player?.dead === true;
-		this.#habits.onSample(record.agentId, { dead, nether: storedObservation.world?.dimension === 'minecraft:the_nether' });
 		if (dead && netherKitEnabled()) this.#ironTopUps.delete(record.agentId);
 		if (hasDurableObservationFacts(raw) && raw.ready !== false && raw.death == null && raw.status !== 'PLAYER_DEAD' && raw.player?.dead !== true) {
 			this.#lastLive.set(record.agentId, {
@@ -492,6 +493,9 @@ export class NativeToolRuntime {
 			...(conversation === undefined ? {} : { conversation: structuredClone(conversation) }),
 		});
 		this.#considerReflexes(record, storedObservation);
+		this.#habits.onSample(record.agentId, { dead, observation: storedObservation, goalRevision: record.goalRevision,
+			nether: storedObservation.world?.dimension === 'minecraft:the_nether',
+			retreatHealth: STANCE_SETTINGS['default-retreat'][this.#reflexes.stance(record.agentId)] });
 		this.#clock.observe?.(storedObservation);
 		return true;
 	}
@@ -966,6 +970,10 @@ export class NativeToolRuntime {
 		}
 		// Every leg's handle names its keepGoing chain, so status, cancel, replace and after reach the leg running now.
 		request = this.#withLegChainHandle(record, request);
+		// One shot can become a long count fight. Check that effective order before
+		// yielding and keep the original tool so single:true survives to dispatch.
+		const recovery = this.#habits.protectRetreat({ tool: this.effectiveTool(request.tool, record) }, record);
+		if (recovery !== null) return recovery;
 		if (REFLEX_YIELD_KINDS.has(request.tool.kind) && request.tool.actionType !== 'chat' && this.#reflexes.firing(record.agentId)) {
 			const epoch = this.#executionEpoch(record.agentId);
 			await this.#sendReflexes(record, { yieldFiring: true });
@@ -2535,6 +2543,13 @@ export class NativeToolRuntime {
 			for (let index = 0; index < request.tool.actions.length; index += 1) {
 				if (this.#executionEpoch(record.agentId) !== executionEpoch) throw codedError('NATIVE_ACTION_CANCELLED', 'Native sequence cancelled before its next action');
 				const action = request.tool.actions[index];
+				const recovery = this.#habits.protectRetreat({ tool: action }, record);
+				if (recovery) {
+					notStarted = request.tool.actions.slice(index).map(step => ({ actionType: step.actionType, state: 'NOT_STARTED', reasonCode: recovery.reasonCode }));
+					const interrupted = { state: recovery.state, reasonCode: recovery.reasonCode, message: recovery.message, completed: results.length, results, notStarted,
+						...(finishToken === null ? {} : { finish: { state: 'SKIPPED', reasonCode: 'INTERRUPTED' } }) };
+					return hasPostActionFacts ? this.#withPostAction(record, interrupted, executionEpoch, lastResult) : interrupted;
+				}
 				// Classified before dispatch: eating the last food removes the evidence that it was food.
 				// After an earlier step the hand may have changed (select, swap, control) before its observation arrives, so a
 				// later use_item takes the sample rather than trusting the cached hand.
@@ -2617,6 +2632,9 @@ export class NativeToolRuntime {
 				if (durationMs !== null) { try { request.extendLease?.(durationMs); } catch { /* the lease is the planner's */ } }
 			}
 		}
+		// An intervening push during yield, cancellation or rest can start a retreat.
+		const recovery = this.#habits.protectRetreat({ tool }, record);
+		if (recovery) return recovery;
 		// Classified before dispatch: eating the last food removes the evidence that it was food.
 		const sampleAfter = sequenceIndex === null && this.#needsPostActionFacts(record, tool);
 		const communication = tool.actionType === 'chat';

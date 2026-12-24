@@ -250,6 +250,7 @@ export const FAILURE_CODES = Object.freeze({
 	LOW_FOOD: ['threat', null],
 	FALLING_BLOCKS: ['threat', null],
 	// A bailout latches the threshold before retreat; its terminal receipt need not reflect the current health.
+	RETREAT_RECOVERY: ['threat', 'the retreat window has ended', ['now >= episode.until', '&& this.#habits.protectRetreat({ tool }, record)']],
 	LOW_HEALTH_BAILOUT: ['threat', null],
 	// The dragon's own phase (CombatBailout.dragonTakeoff), not a request the model can change.
 	DRAGON_TOOK_OFF: ['entity', null],

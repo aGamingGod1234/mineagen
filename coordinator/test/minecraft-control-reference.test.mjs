@@ -4,7 +4,9 @@ import test from 'node:test';
 
 import { CONTROL_REFERENCE_TOPICS } from '../src/minecraft-control-reference.mjs';
 import { MINECRAFT_DYNAMIC_TOOLS, minecraftCapabilities, normalizeMinecraftToolCall, toolResultContent } from '../src/native-minecraft-tools.mjs';
-import { DEFAULT_REFLEXES } from '../src/reflexes.mjs';
+import { agentInstructions } from '../src/minecraft-agent-workspace.mjs';
+import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
+import { DEFAULT_REFLEXES, DIMENSION_REFLEXES, MAX_REFLEXES, ReflexBook, STANCES, STANCE_SETTINGS } from '../src/reflexes.mjs';
 
 const referenceUrl = new URL('../config/minecraft-agent/.codex/skills/minecraft-control/references/control-reference.md', import.meta.url);
 
@@ -151,7 +153,8 @@ function parseFieldDeclaration(line) {
 test('survival guidance: always-loaded first-call rule and default reflexes, details in the survival topic; eye contracts explain landing and reserves', async () => {
 	const agent = await readFile(new URL('../config/minecraft-agent/AGENTS.md', import.meta.url), 'utf8');
 	const skill = await readFile(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md', import.meta.url), 'utf8');
-	assert.match(agent, /Sixteen reflexes are on from spawn, each respawn and dimension change/);
+	assert.match(agent, /defaults on from spawn/);
+	assert.match(agent, /switch a default off until respawn or dimension change/);
 	assert.match(agent, /When danger already acts on you and no reflex handles it, your first call is the escape or the defence itself, not a lookup\./);
 	const survival = minecraftCapabilities({ section: 'control', topic: 'survival' }).reference;
 	assert.match(survival, /While safe, arm reflexes before exposed work/);
@@ -173,21 +176,91 @@ test('survival guidance: always-loaded first-call rule and default reflexes, det
 	assert.match(eyes, /Keep 12 eyes minus pre-filled frames/);
 });
 
+function controlTopic(topic) {
+	let text = '', offset = 0;
+	for (;;) {
+		const page = minecraftCapabilities({ section: 'control', topic, offset });
+		text += JSON.parse(toolResultContent(page).contentItems[0].text).reference;
+		if (page.nextOffset === undefined) return text;
+		assert.ok(page.nextOffset > offset);
+		offset = page.nextOffset;
+	}
+}
+
+test('Survival guidance matches the armed defaults, priorities and stance thresholds across all reference pages', async () => {
+	const agent = agentInstructions(await readFile(new URL('../config/minecraft-agent/AGENTS.md', import.meta.url), 'utf8'), {});
+	const skill = await readFile(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md', import.meta.url), 'utf8');
+	const rules = controlTopic('tool:reflexes');
+	assert.deepEqual(Object.keys(DIMENSION_REFLEXES), ['minecraft:the_end'], 'document any additional dimension sets');
+	const end = DIMENSION_REFLEXES['minecraft:the_end'];
+	assert.ok(agent.includes(`Keep all ${DEFAULT_REFLEXES.length} defaults`) && agent.includes(`+${end.length} in the End`));
+	assert.ok(rules.includes(`the ${DEFAULT_REFLEXES.length} defaults`) && rules.includes(`at most ${MAX_REFLEXES} rules of your own`));
+	const [base, extra] = rules.split(`The End adds ${end.length} defaults`);
+	assert.ok(extra, 'document the additional End defaults');
+	for (const [section, expected] of [[base, DEFAULT_REFLEXES], [extra, end]]) {
+		const rows = [...section.matchAll(/^- `(default-[\w-]+)` \((\d)(, stance)?\) (.+?) -> (\w+)/gm)];
+		assert.deepEqual(rows.map(([, id]) => id).sort(), expected.map(rule => rule.id).sort());
+		for (const [, id, priority, stance, when, action] of rows) {
+			const rule = expected.find(rule => rule.id === id);
+			assert.deepEqual([Number(priority), stance ? 'stance' : 'trigger', action], [rule.priority, rule.kind, rule.do.type], id);
+			for (const condition of rule.when) {
+				if (condition.not && condition.type === 'health_below') assert.ok(when.includes(`health ${condition.value}+`), id);
+				else assert.ok(when.includes(condition.type), id);
+			}
+		}
+	}
+	for (const stance of STANCES) {
+		const values = ['default-retreat', 'default-cover', 'default-blaze-cover'].map(id => STANCE_SETTINGS[id][stance]);
+		assert.ok(rules.toLowerCase().includes(`${stance} ${values.join('/')}`), stance);
+	}
+	const arrival = minecraftCapabilities({ section: 'strategy', topic: 'end-arrival' }).reference;
+	for (const { id } of end) assert.ok(arrival.includes(id), id);
+	const survival = controlTopic('survival');
+	for (const text of [agent, skill, survival, rules]) {
+		assert.match(text, /even if (?:the move|it) is refused/);
+		assert.match(text, /now\.reflexes/);
+	}
+	const carriers = MINECRAFT_DYNAMIC_TOOLS.filter(tool => tool.name !== 'reflexes' && tool.inputSchema.properties.reflexes);
+	assert.ok(agent.includes('Carry reflexes:[...] on do_step, act or sequence'));
+	assert.deepEqual(carriers.map(tool => tool.name).sort(), ['act', 'do_step', 'sequence']);
+	for (const { name } of carriers) assert.match(controlTopic(`tool:${name}`), /even if .* refused/);
+	for (const text of [agent, skill, survival, rules, arrival, minecraftCapabilities({ section: 'strategy', topic: 'end' }).reference]) {
+		assert.doesNotMatch(text, /(?:twelve|fourteen|12|14) (?:default |automatic )?(?:rules are armed|reflexes|defaults)|switch it off for a fight|drop by id to melee|id["']?:\s*["']default-|within a quarter second/i);
+	}
+});
+
+test('a refused travel step keeps its carried removal and the documented guard restores a personal rule', async t => {
+	const record = { agentId: 'a', provider: 'codex', model: 'test-model', reasoningEffort: 'low', goalRevision: 1, currentGoal: 'survive' };
+	const sent = [];
+	const runtime = new NativeToolRuntime({ reflexBook: new ReflexBook(), bridge: { send: async (type, id, payload) => sent.push({ type, payload }) } });
+	t.after(() => runtime.dispose('a', 'test_complete'));
+	let calls = 0;
+	const run = (name, args) => runtime.execute({ ...record, turnId: 't', callId: String(++calls), tool: normalizeMinecraftToolCall(name, args) }, record);
+	runtime.updateObservation(record, { ready: true, world: { dimension: 'minecraft:overworld' }, player: { health: 20 } }, { eventSequence: 1 });
+	assert.ok(runtime.reflexList(record).some(row => row.id === 'default-defend' && row.default));
+	await assert.rejects(run('do_step', { verb: 'travel_to', target: { yaw: 0, distance: 10 }, why: 'reach shelter',
+		after: 'native:unknown', reflexes: [{ id: 'default-defend', remove: true }] }), { code: 'STALE_ACTION' });
+	assert.ok(!sent.some(message => message.type === 'action_command'));
+	assert.equal(sent.at(-1).type, 'reflex_update');
+	assert.ok(!sent.at(-1).payload.rules.some(rule => rule.id === 'default-defend'));
+	assert.match(runtime.reflexReport(record), /switched off: default-defend/);
+	const listed = await run('reflexes', { reflexes: [] });
+	assert.ok(!listed.reflexes.some(row => row.id === 'default-defend'));
+	assert.ok(listed.reflexes.some(row => row.id === 'default-retreat' && row.default));
+	const example = controlTopic('tool:reflexes').match(/`reflexes\((\{"reflexes":\[\{"id":"guard".*?\]\})\)`/);
+	assert.ok(example);
+	const args = JSON.parse(example[1]);
+	const guard = normalizeMinecraftToolCall('reflexes', args).reflexes[0];
+	const original = DEFAULT_REFLEXES.find(rule => rule.id === 'default-defend');
+	for (const field of ['kind', 'priority', 'when', 'do']) assert.deepEqual(guard[field], original[field]);
+	await run('reflexes', args);
+	assert.ok(runtime.reflexList(record).some(row => row.id === guard.id && !row.default && row.lasts === 'dimension'));
+});
+
 test('reflex guidance does not limit authoring to rules the defaults miss', async () => {
 	const agent = await readFile(new URL('../config/minecraft-agent/AGENTS.md', import.meta.url), 'utf8');
 	const skill = await readFile(new URL('../config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md', import.meta.url), 'utf8');
-	// Whole topics: one call returns only the first page of tool:reflexes.
-	const topic = (name) => {
-		let text = '', offset = 0;
-		for (;;) {
-			const page = minecraftCapabilities({ section: 'control', topic: name, offset });
-			text += page.reference;
-			if (page.nextOffset === undefined) return text;
-			assert.ok(page.nextOffset > offset);
-			offset = page.nextOffset;
-		}
-	};
-	const survival = topic('survival'), reflexes = topic('tool:reflexes');
+	const survival = controlTopic('survival'), reflexes = controlTopic('tool:reflexes');
 	for (const text of [agent, skill, survival, reflexes]) {
 		assert.doesNotMatch(text, /Add a rule only for a danger/);
 		assert.doesNotMatch(text, /only missing (live-authored reflexes|protection|rules)/);
@@ -195,7 +268,7 @@ test('reflex guidance does not limit authoring to rules the defaults miss', asyn
 	}
 	assert.match(agent, /Add rules for any danger they miss \(control topic tool:reflexes\)/);
 	assert.match(skill, /Arm live-authored reflexes on the first body call/);
-	assert.match(skill, /Keep working rules, and revise failed rules by the same id/);
+	assert.match(skill, /Keep working rules, and revise failed rules of your own by the same id/);
 	assert.match(survival, /Keep working definitions unchanged; add missing protection/);
 	assert.match(reflexes, /Author every rule live; no saved or named sets/);
 });
@@ -215,7 +288,7 @@ test('the always-loaded player instructions stay a few KB: the role, steps, the 
 		assert.ok(agent.includes(rule), rule);
 	}
 	assert.equal([...agent.matchAll(/^[1-7]\. /gm)].length, 7, 'seven general rules');
-	for (const { id } of DEFAULT_REFLEXES) assert.ok(agent.includes(id), `the default reflex ${id} is named so the model can switch it off`);
+	assert.deepEqual(agent.match(/\bdefault-[\w-]+/g).sort(), DEFAULT_REFLEXES.map(rule => rule.id).sort());
 });
 
 test('the in-game instructions are model-neutral and name the forks the body stops at', async () => {
