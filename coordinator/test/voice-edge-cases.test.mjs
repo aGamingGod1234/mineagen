@@ -245,16 +245,17 @@ for (const channel of ['tts', 'stt']) {
 
 test('interactive TTS deadline falls back per line without disabling healthy speech', async () => {
 	for (const delay of [10, 10_000]) {
-		let calls = 0;
+		let calls = 0, answered = false;
 		await withWorker({ requestTimeoutMs: 120_000, interactiveTtsTimeoutMs: 1_000,
 			provider: { synthesize: ({ signal, text }) => new Promise((resolve, reject) => {
 				calls++;
-				const timer = setTimeout(() => resolve(validSynthesis()), text === 'healthy followup' ? 10 : delay);
+				const timer = setTimeout(() => { answered = true; resolve(validSynthesis()); }, text === 'healthy followup' ? 10 : delay);
 				signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
 			}) },
 		}, async ({ worker, baseUrl }) => {
 			const response = await fetch(`${baseUrl}/v1/tts`, { method: 'POST', headers: ttsHeaders(), body: JSON.stringify(ttsPayload()) });
 			assert.equal(response.status, delay === 10 ? 200 : 504, 'slow speech returns a text-fallback receipt, not the fake ten-second response');
+			assert.equal(answered, delay === 10, 'the fallback does not wait for the fake ten-second response');
 			assert.equal(calls, 1);
 			if (delay !== 10) {
 				assert.equal(worker.statusSnapshots().find(status => status.component === 'voice:tts').state, 'ready');

@@ -16,6 +16,7 @@ import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
 import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.lang.reflect.Field;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
@@ -2072,6 +2073,7 @@ public final class CoordinatorProcessSupervisorVerification {
 		assertEquals(1, worker.submissions, "construction schedules one dependency maintenance task");
 		Thread resolver = worker.startNext("blocking-dependency-resolution");
 		await(dependencies.started, "blocking dependency resolver started on maintenance worker");
+		assertHoldsNoLock(resolver, "dependency resolution holds no lock a tick could need");
 		assertTicksPrompt(supervisor, 20, "ticks stay prompt while dependency resolution blocks");
 		assertEquals(1, worker.submissions, "ticks coalesce while dependency maintenance is in flight");
 		dependencies.release.countDown();
@@ -2091,6 +2093,7 @@ public final class CoordinatorProcessSupervisorVerification {
 		Thread terminator = worker.startNext("blocking-child-termination");
 		await(launcher.child.terminationStarted, "blocking child termination started on maintenance worker");
 		int submissionsBeforeTicks = worker.submissions;
+		assertHoldsNoLock(terminator, "process-tree termination holds no lock a tick could need");
 		assertTicksPrompt(supervisor, 20, "ticks stay prompt while process-tree termination blocks");
 		assertEquals(submissionsBeforeTicks, worker.submissions,
 				"ticks do not duplicate maintenance while termination is in flight");
@@ -3356,13 +3359,18 @@ public final class CoordinatorProcessSupervisorVerification {
 	}
 
 	/**
-	 * Counts how often this thread slept, joined or parked; a time limit also fails on a busy machine. A held lock is not
-	 * counted, because other checks load classes meanwhile, but a lock held by the blocked worker would never let go here.
+	 * Counts how often this thread slept, joined or parked; a time limit also fails on a busy machine. Time spent at a held
+	 * synchronized lock is not counted, because other checks load classes meanwhile: see assertHoldsNoLock.
 	 */
 	private static void assertNeverWaits(String label, Runnable work) {
 		long before = waitsOfThisThread();
 		work.run();
 		assertEquals(before, waitsOfThisThread(), label);
+	}
+
+	private static void assertHoldsNoLock(Thread worker, String label) {
+		ThreadInfo[] info = ManagementFactory.getThreadMXBean().getThreadInfo(new long[] {worker.threadId()}, true, false);
+		assertEquals("[]", Arrays.toString(info[0].getLockedMonitors()), label);
 	}
 
 	private static long waitsOfThisThread() {

@@ -176,7 +176,10 @@ test('sprint tick rate switches cleanly, reports askedTps, and works in planBenc
 test('fixtureClock high-rate sleep syncs promptly without a 100 ms wall stall', async (t) => {
 	t.mock.timers.enable({ apis: ['Date'] });
 	let ticks = 1000, syncs = 0;
-	const clock = fixtureClock('sprint', () => 400, async (ms) => t.mock.timers.tick(Math.ceil(ms)), async () => {
+	const clock = fixtureClock('sprint', () => 400, async (ms) => {
+		await new Promise((resolve) => setImmediate(resolve));
+		t.mock.timers.tick(Math.ceil(ms));
+	}, async () => {
 		syncs++;
 		ticks += 10;
 		clock.observe(ticks);
