@@ -119,6 +119,23 @@ for (const again of [false, true]) test(`what the bot acts on when the game clos
 	await inbox.close();
 });
 
+test('a turn accepted after its program let go of the mailbox does not write over what the next program saved', DISK_BOUND, async (t) => {
+	const { directory } = await mailbox(t), unread = [], create = () => new PendingConversationInbox({ directory, agentId: 'fixture-agent', together: true, onUnread: (count) => unread.push(count) });
+	const old = create();
+	await old.append('one', entry(1));
+	const { token } = await old.reserve(), other = structuredClone(token);
+	await old.close();
+	let inbox = create();
+	await Promise.all([2, 3].map((n) => inbox.append('one', entry(n))));
+	old.acted(other);
+	assert.equal(await old.commit(token), false);
+	await inbox.close();
+	inbox = create();
+	await inbox.open('one');
+	assert.deepEqual([numbers(await drain(inbox)), unread], [upTo(3), []]);
+	await inbox.close();
+});
+
 test('a damaged index does not hide what a new session leaves behind, and an order said again is no loss', DISK_BOUND, async (t) => {
 	const { directory } = await mailbox(t), unread = [], create = () => new PendingConversationInbox({ directory, agentId: 'fixture-agent', together: true, onUnread: (count) => unread.push(count) });
 	const damage = async (text) => {
@@ -212,10 +229,10 @@ for (const afterwards of [true, false]) test(`the power goes at every single cal
 		disks.set(directory.split(/[\\/]/).at(-1), disk);
 		const seen = { saved: [], shown: [], cleared: [] }, end = play(create(), seen).then(() => 'played');
 		let last = -1, quiet = 0;
-		// Cut: no call ends any more. Two looks without a new call and all that could still happen has happened.
+		// Cut: no call ends any more. Two looks without a new call and with none still running, and all that could still happen has happened.
 		while (await Promise.race([end, new Promise((resolve) => setTimeout(resolve, 5))]) !== 'played') {
 			if (disk.hits === 0) continue;
-			quiet = disk.writes === last ? quiet + 1 : 0;
+			quiet = disk.writes === last && !disk.running ? quiet + 1 : 0;
 			last = disk.writes;
 			if (quiet >= 2) break;
 		}

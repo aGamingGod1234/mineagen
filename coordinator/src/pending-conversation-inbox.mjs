@@ -75,7 +75,7 @@ function storageFailure(error) {
  */
 export class PendingConversationInbox {
 	#directory; #temporary; #disk; #records; #index; #onDamaged; #onHeld; #onUnread; #lane = Promise.resolve();
-	#epoch = 0; #reservations = new Map(); #scan = 0; #closed = false; #together; #gathering = null;
+	#epoch = 0; #reservations = new Map(); #scan = 0; #closed = false; #closing = false; #together; #gathering = null;
 	constructor({ directory = null, agentId, onDamaged = null, onHeld = null, onUnread = null, together = getSwitch('messages.savedTogether').value, storeFactory = (options) => new AtomicAgentStore(options) }) {
 		this.#directory = directory === null ? null : join(directory, `pending-${hash(agentId)}`);
 		this.#temporary = directory === null;
@@ -467,7 +467,8 @@ export class PendingConversationInbox {
 		this.#run(() => this.#noteActed(token)).catch(() => {});
 	}
 	async #noteActed(token) {
-		if (this.#onUnread === null || token === undefined || token.generation !== this.#index?.generation) return;
+		// From the last tidying on the folder may be another program's: a late mark would write over its index.
+		if (this.#closing || this.#onUnread === null || token === undefined || token.generation !== this.#index?.generation) return;
 		const { head, acted = [] } = this.#index, fresh = token.positions.filter((at) => at >= head && !acted.includes(at));
 		if (fresh.length > 0) await this.#save({ ...this.#index, acted: [...acted.filter((at) => at >= head), ...fresh] });
 	}
@@ -517,6 +518,7 @@ export class PendingConversationInbox {
 	async close() {
 		this.fence();
 		await this.#lane;
+		this.#closing = true;
 		try {
 			if (!this.#temporary && await this.#loadedOrDamaged()) {
 				// A file that cannot be read stops the tidying, not the saving of messages held in memory.
