@@ -437,9 +437,13 @@ public final class ServerDigController implements ServerController {
 		return leavesWater(DigWaterExit.enabled() ? new DigWaterExit(escape::apply) : null);
 	}
 
-	/** A dig that is its own order may take dig.longTime's extra time; one inside a walk or an escape keeps to theirs. */
+	/**
+	 * A dig that is its own order may take dig.longTime's extra time; one inside a walk or an escape keeps to theirs. A tunnel
+	 * that only looks for a block has no goal it is known to reach: it ends at the limit it was given.
+	 */
 	public ServerDigController mayTakeLonger() {
-		if (DigOvertime.enabled()) overtime = new DigOvertime(startedAt + timeoutMs);
+		if (DigOvertime.enabled() && !(stopWhenSeen != null && pattern == Pattern.TUNNEL && targetX == null && targetZ == null))
+			overtime = new DigOvertime(startedAt, timeoutMs);
 		return this;
 	}
 
@@ -831,7 +835,7 @@ public final class ServerDigController implements ServerController {
 			releaseInput();
 		}
 		DigWaterExit.State state = waterExit.tick(player, nowEpochMs, overtime == null ? timeoutMs - (nowEpochMs - startedAt)
-				: overtime.remaining(nowEpochMs, timeoutMs - (nowEpochMs - startedAt)));
+				: overtime.remaining(nowEpochMs));
 		if (state == DigWaterExit.State.RUNNING) return TickResult.running(progress(player));
 		if (state == DigWaterExit.State.FAILED) return stop(player, "WATER_AHEAD", "The body went under water at " + cell(waterExit.wentUnder())
 				+ " and found no way out (" + waterExit.how() + ")");
@@ -890,9 +894,10 @@ public final class ServerDigController implements ServerController {
 	/**
 	 * The defence left the body off the dig: the dig's end so far, for the owner to walk back and dig on, or null when
 	 * the dig itself goes on from here: it was hurt by more than a weak mob, or it is on its way out of water or down a drop.
+	 * {@code walksBack}: the owner has the time for that; without it only the end so far counts.
 	 */
-	TickResult movedOff(ServerPlayer player) {
-		if (!meetsLone() || !WeakHits.onlySince(player, healthAt) || gettingOut() || player.isUnderWater() || heldEnd != null || pendingCode != null
+	TickResult movedOff(ServerPlayer player, boolean walksBack) {
+		if (walksBack && !meetsLone() || !WeakHits.onlySince(player, healthAt) || gettingOut() || player.isUnderWater() || heldEnd != null || pendingCode != null
 				|| plannedFall > 0.0F || phase == Phase.SHAFT_FALL) return null;
 		return TickResult.failed("DIG_STUCK", summary(player, "The defence moved the body off the dig"), 0.0D);
 	}

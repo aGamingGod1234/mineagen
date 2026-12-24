@@ -88,6 +88,8 @@ public final class CarryOnController implements ServerController {
 	/** With body.loneMob, where the dig last had the body on its feet, and whether the defence left it somewhere else. */
 	private BlockPos digging;
 	private boolean movedOff;
+	/** The time at the last tick. */
+	private long seenAt;
 	private BlockPos leftTable;
 	/** Why the last mob was not dealt with, for the model. */
 	private String leftToModel;
@@ -120,7 +122,7 @@ public final class CarryOnController implements ServerController {
 	private ServerController made(JsonObject arguments) {
 		ServerController made = maker.apply(arguments);
 		// The dig lets a lone mob come only while somebody here will fight it.
-		if (lone && made instanceof ServerDigController digging) digging.meetsLoneMobs(() -> fights < CarryOnRules.MAX_FIGHTS);
+		if (lone && made instanceof ServerDigController digging) digging.meetsLoneMobs(() -> CarryOnRules.meetsMob(fights, deadline(seenAt) - seenAt, DigOvertime.enabled()));
 		return made;
 	}
 
@@ -131,6 +133,7 @@ public final class CarryOnController implements ServerController {
 
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
+		seenAt = now;
 		if (startFood < 0) {
 			startFood = player.getFoodData().getFoodLevel();
 			startHealth = player.getHealth();
@@ -139,7 +142,14 @@ public final class CarryOnController implements ServerController {
 		if (between != null) return betweenTick(player, now);
 		if (movedOff) {
 			movedOff = false;
-			TickResult off = deadline(now) - now < CarryOnRules.MIN_LEFT_MS || !(inner instanceof ServerDigController own) ? null : own.movedOff(player);
+			boolean walksBack = deadline(now) - now >= CarryOnRules.MIN_LEFT_MS;
+			TickResult off = !walksBack && !DigOvertime.enabled() || !(inner instanceof ServerDigController own) ? null : own.movedOff(player, walksBack);
+			if (off != null && !walksBack) {
+				// A dig in its extra time would go on from a place it never looked at.
+				inner.cancel(player);
+				stopped = off;
+				return timedOut(player);
+			}
 			CarryOnRules.Dug sofar = off == null ? null : CarryOnRules.dug(off.message());
 			if (sofar != null) {
 				inner.cancel(player);
