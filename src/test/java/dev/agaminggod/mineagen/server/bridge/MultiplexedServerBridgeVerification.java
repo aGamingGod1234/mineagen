@@ -1182,8 +1182,8 @@ public final class MultiplexedServerBridgeVerification {
 					Optional.empty(), DraftIntent.CONFIRM_TRANSLATION, 1_001L, idle.goalRevision(), Optional.empty()
 			);
 			assertEquals(
-					"Proposed goal for \"Get a good pickaxe\": Goal set: obtain minecraft:iron_pickaxe. Confirm or cancel draft "
-							+ requestId + ".",
+					"Proposed goal for \"Get a good pickaxe\": Goal set: obtain minecraft:iron_pickaxe. To go ahead, type /mineagen goal confirm "
+							+ requestId + ". To drop it, type /mineagen goal cancel " + requestId + ".",
 					MultiplexedServerBridge.goalProposalMessage(draft, "Goal set:\n obtain minecraft:iron_pickaxe"),
 					"player goal proposal is a readable sentence without raw predicate JSON"
 			);

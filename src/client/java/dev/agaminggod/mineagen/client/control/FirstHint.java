@@ -8,9 +8,9 @@ final class FirstHint {
 	}
 
 	/** Empty when the world has agents, and for a guest who may only look. */
-	static String text(boolean anyAgents, boolean canControl, boolean ownWorld, String key) {
+	static String text(boolean anyAgents, boolean canControl, boolean ownWorld, boolean hardcore, String key) {
 		if (anyAgents) return "";
 		if (canControl) return "Mineagen: press " + key + " to bring an AI player into this world.";
-		return ownWorld ? "Mineagen: an AI player needs cheats on in this world. " + McClientCompat.ALLOW_CHEATS + " Then press " + key + "." : "";
+		return ownWorld ? "Mineagen: an AI player needs cheats on in this world. " + McClientCompat.allowCheats(hardcore) + " Then press " + key + "." : "";
 	}
 }

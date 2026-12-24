@@ -477,7 +477,10 @@ public final class AgentServerRuntime {
 		manager.maintainChunkTickets();
 		VoiceSubsystemRuntime.tick(server);
 		followSpeechReceiver(server);
-		if (server.getTickCount() % 20 == 0) tellMicrophoneIsOff(server);
+		if (server.getTickCount() % 20 == 0) {
+			tellMicrophoneIsOff(server);
+			manager.tellAboutWaitingDead();
+		}
 		maintainPlanningProgress(manager);
 		if (activeBridge != null) activeBridge.endTick();
 		verifyGoals(server, manager);
