@@ -54,7 +54,9 @@ public final class UnfinishedGroundVerification {
 		GroundLevel level = (GroundLevel) unsafe.allocateInstance(GroundLevel.class);
 		level.chunks = (GroundChunks) unsafe.allocateInstance(GroundChunks.class);
 		level.chunks.level = level;
-		level.chunks.resident = (EmptyChunk) unsafe.allocateInstance(EmptyChunk.class);
+		EmptyChunk resident = (EmptyChunk) unsafe.allocateInstance(EmptyChunk.class);
+		resident.level = level;
+		level.chunks.resident = resident;
 		BlockPos here = new BlockPos(0, 64, 0);
 
 		level.ticketed = true;
@@ -105,7 +107,47 @@ public final class UnfinishedGroundVerification {
 		assertFalse(ObservationVisibility.frame(level, player).seesCell(CORNER), "a line to the edge of a block stops at unfinished ground its centre line misses");
 		level.pendingFromChunkX = Integer.MAX_VALUE;
 		assertTrue(ObservationVisibility.frame(level, player).seesCell(CORNER), "and sees the block by that edge once the ground is ready");
-		return 17;
+
+		// The chunk border is at x 16; the crosshair reaches 5 blocks.
+		level.pendingChunkZ = null;
+		look(player, new Vec3(15.9D, 64.0D, 0.5D), -90.0F);
+		level.pendingFromChunkX = 1;
+		assertEquals("miss", ServerObservationCollector.crosshair(player).get("type").getAsString(), "the crosshair stops at unfinished ground");
+		level.pendingFromChunkX = Integer.MAX_VALUE;
+		assertEquals("block", ServerObservationCollector.crosshair(player).get("type").getAsString(), "and rests on the block once the ground is ready");
+
+		look(player, new Vec3(0.5D, 64.0D, 0.5D), -90.0F);
+		GroundPlayer mob = (GroundPlayer) unsafe.allocateInstance(GroundPlayer.class);
+		mob.setId(1032);
+		mob.level = level;
+		look(mob, new Vec3(18.5D, 64.0D, 0.5D), 90.0F);
+		level.pendingFromChunkX = 1;
+		assertEquals(null, ThreatPerception.shotLine(player, mob), "a shot across unfinished ground is neither clear nor blocked");
+		level.pendingFromChunkX = Integer.MAX_VALUE;
+		assertEquals("clear", ThreatPerception.shotLine(player, mob), "and is clear once the ground is ready");
+
+		// Two lava sources in stone on the border, with one open cell across it.
+		BlockPos lava = new BlockPos(15, 64, 5);
+		level.pocket = java.util.Map.of(lava, Blocks.LAVA.defaultBlockState(), lava.west(), Blocks.LAVA.defaultBlockState(),
+				lava.east(), Blocks.AIR.defaultBlockState());
+		level.pendingFromChunkX = 1;
+		var at = new BlockPos.MutableBlockPos();
+		assertFalse(LavaSpread.spreadable(level.chunks, level.chunks.resident, 15, 64, 5, at), "lava is not held to run into unfinished ground");
+		assertTrue(CastLava.usable(level, lava, 10), "a pool that runs into unfinished ground is not called small");
+		level.pendingFromChunkX = Integer.MAX_VALUE;
+		assertTrue(LavaSpread.spreadable(level.chunks, level.chunks.resident, 15, 64, 5, at), "lava runs into the open cell once the ground is ready");
+		assertFalse(CastLava.usable(level, lava, 10), "and the pool is small once all of it is read");
+		return 25;
+	}
+
+	private static void look(GroundPlayer player, Vec3 feet, float yaw) throws ReflectiveOperationException {
+		set(player, "position", feet);
+		set(player, "blockPosition", BlockPos.containing(feet));
+		set(player, "bb", new net.minecraft.world.phys.AABB(feet.x - 0.3D, feet.y, feet.z - 0.3D, feet.x + 0.3D, feet.y + 1.8D, feet.z + 0.3D));
+		set(player, "eyeHeight", 1.62F);
+		set(player, "yRot", yaw);
+		player.xo = feet.x; player.yo = feet.y; player.zo = feet.z;
+		player.yRotO = player.yHeadRot = player.yHeadRotO = yaw;
 	}
 
 	private static FarSight.Sight far(ServerLevel level, Vec3 eye, FarSight.SightCache cache, int clips) {
@@ -130,6 +172,8 @@ public final class UnfinishedGroundVerification {
 		@Override public ServerLevel level() { return level; }
 		@Override public boolean isDescending() { return false; }
 		@Override public ItemStack getMainHandItem() { return ItemStack.EMPTY; }
+		@Override public double blockInteractionRange() { return 5.0D; }
+		@Override public double entityInteractionRange() { return 3.0D; }
 	}
 
 	private static final class GroundLevel extends ServerLevel {
@@ -141,6 +185,8 @@ public final class UnfinishedGroundVerification {
 		int pendingFromChunkX;
 		/** Only this row of chunks is unfinished; null for all. */
 		Integer pendingChunkZ;
+		/** When set, these cells stand in solid stone. */
+		java.util.Map<BlockPos, BlockState> pocket;
 		boolean unfinished(int x, int z) { return x >= pendingFromChunkX && (pendingChunkZ == null || pendingChunkZ == z); }
 		private GroundLevel() { super(null, null, null, null, null, null, false, 0L, List.of(), false); }
 		@Override public ServerChunkCache getChunkSource() { return chunks; }
@@ -150,9 +196,11 @@ public final class UnfinishedGroundVerification {
 		@Override public int getHeight() { return 384; }
 		@Override public int getMinY() { return -64; }
 		@Override public int getMaxY() { return 319; }
+		@Override public List<Entity> getEntities(Entity except, net.minecraft.world.phys.AABB box, java.util.function.Predicate<? super Entity> filter) { return List.of(); }
 		@Override public BlockEntity getBlockEntity(BlockPos position) { return null; }
 		@Override public BlockState getBlockState(BlockPos position) {
 			if (unfinished(position.getX() >> 4, position.getZ() >> 4)) throw new AssertionError("a look waited for unfinished ground at " + position);
+			if (pocket != null) return pocket.getOrDefault(position.immutable(), Blocks.STONE.defaultBlockState());
 			return position.equals(STONE) || position.equals(CORNER) || position.equals(COVER) ? Blocks.STONE.defaultBlockState() : Blocks.AIR.defaultBlockState();
 		}
 		@Override public FluidState getFluidState(BlockPos position) { return getBlockState(position).getFluidState(); }
@@ -170,6 +218,8 @@ public final class UnfinishedGroundVerification {
 
 	private static final class EmptyChunk extends LevelChunk {
 		private EmptyChunk() { super(null, null); }
+		GroundLevel level;
+		@Override public BlockState getBlockState(BlockPos position) { return level.getBlockState(position); }
 		@Override public LevelChunkSection[] getSections() { return new LevelChunkSection[0]; }
 	}
 }

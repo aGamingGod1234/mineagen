@@ -740,7 +740,7 @@ public final class ServerObservationCollector {
 		RawSpatialObservation.Key previous = spatialKeys.put(agentId, key);
 		if (previous != null && !previous.equals(key)) spatialCache.invalidate(previous);
 		RawSpatialObservation raw = spatialCache.getOrCompute(key, level.getGameTime(), () -> rawSpatialObservation(level, agent, position));
-		// Ground still being made changes no revision when it is ready, so a scan that missed it is not kept.
+		// Freshly made ground records a change, but ground that only regains its place in memory does not: a scan that missed it is not kept.
 		if (raw.pending()) spatialCache.invalidate(key);
 		return raw;
 	}
@@ -864,7 +864,7 @@ public final class ServerObservationCollector {
 
 	static JsonObject crosshair(ServerPlayer agent) {
 		double reach = Math.max(agent.blockInteractionRange(), agent.entityInteractionRange());
-		HitResult block = agent.pick(reach, 0.0F, false);
+		HitResult block = agent.pick(readyReach(agent, reach), 0.0F, false);
 		Vec3 eye = agent.getEyePosition();
 		Vec3 view = agent.getViewVector(0.0F).scale(reach);
 		double distanceSquared = block.getType() == HitResult.Type.MISS ? reach * reach : eye.distanceToSqr(block.getLocation());
@@ -883,6 +883,15 @@ public final class ServerObservationCollector {
 			return result;
 		}
 		return rayTarget(block, position -> BuiltInRegistries.BLOCK.getKey(agent.level().getBlockState(position).getBlock()).toString());
+	}
+
+	/** How far along the crosshair every block can be read now: {@code reach}, or short of ground still being made. */
+	private static double readyReach(ServerPlayer agent, double reach) {
+		// The same eye and view as Entity.pick at partial tick 0.
+		Vec3 eye = agent.getEyePosition(0.0F), view = agent.getViewVector(0.0F);
+		double ready = reach;
+		while (ready > 0.0D && !ObservationVisibility.hasLoadedSightPath(agent.level(), eye, eye.add(view.scale(ready)))) ready -= 0.25D;
+		return Math.max(0.0D, ready);
 	}
 
 	private static JsonObject menuIdentity(ServerPlayer agent) {
