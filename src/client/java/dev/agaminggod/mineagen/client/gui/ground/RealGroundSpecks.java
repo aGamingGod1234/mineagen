@@ -32,7 +32,6 @@ import net.minecraft.world.level.block.AbstractFurnaceBlock;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.CampfireBlock;
-import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
@@ -83,7 +82,12 @@ public final class RealGroundSpecks {
 		/** Whether the bot saw it start, where that would tell something: a mob round the corner, or that a furnace with its back to the bot burns. */
 		boolean seen(GroundCells cells) {
 			if (drifts || block != null && !(block instanceof AbstractFurnaceBlock)) return true;
-			return cells.eyesSee(x - cells.x, y - cells.y, z - cells.z);
+			double fromX = x - cells.x, fromY = y - cells.y, fromZ = z - cells.z;
+			int cellX = Mth.floor(fromX), cellY = Mth.floor(fromY), cellZ = Mth.floor(fromZ);
+			if (cells.open(cellX, cellY, cellZ)) return cells.eyesSee(fromX, fromY, fromZ);
+			// The crumbs of a block that the picture still has: what shows of it does so from the side.
+			for (Direction side : Direction.values()) if (cells.eyesSee(cellX + .5 + side.getStepX(), cellY + .5 + side.getStepY(), cellZ + .5 + side.getStepZ())) return true;
+			return false;
 		}
 
 		/** Whether it shows at this place: in the open, and with it the block it comes from. */
@@ -99,7 +103,9 @@ public final class RealGroundSpecks {
 		/** The window's own: nobody else moves it on. */
 		private final boolean own;
 		private Birth birth;
-		private Boolean seen;
+		private boolean seen;
+		/** The view of the land in which that was last looked at. */
+		private GroundCells asked;
 
 		private Speck(Particle particle, boolean own, Birth birth) {
 			this.particle = particle;
@@ -194,9 +200,10 @@ public final class RealGroundSpecks {
 		AABB box = particle.getBoundingBox();
 		double x = (box.minX + box.maxX) / 2, y = box.minY, z = (box.minZ + box.maxZ) / 2;
 		if (eyes.distanceToSqr(x, y, z) > 2 * FURTHEST) return;
+		// Campfires send up their smoke by themselves, unlike the other blocks.
 		BlockPos in = BlockPos.containing(x, y, z);
-		BlockState state = level.getBlockState(in);
-		born.add(new Speck(particle, own, new Birth(x, y, z, in, state.getBlock() instanceof LiquidBlock || state.isAir() ? null : state.getBlock(), false)));
+		Block block = particle instanceof CampfireSmokeParticle && level.getBlockState(in).getBlock() instanceof CampfireBlock fire ? fire : null;
+		born.add(new Speck(particle, own, new Birth(x, y, z, block == null ? null : in, block, false)));
 	}
 
 	/** Brings the air up to the game's time now, for eyes at this place. */
@@ -278,11 +285,6 @@ public final class RealGroundSpecks {
 		}
 	}
 
-	/** For the pictures' checks: how much there is, seen or not. */
-	int count() {
-		return specks.size();
-	}
-
 	/** Those that show, as the game draws them for this camera. */
 	Map<SingleQuadParticle.Layer, List<Quad>> quads(RealGroundBlocks blocks, Vec3 camera, float yaw, Quaternionf orientation, float partial) {
 		if (eye == null) eye = new Eye();
@@ -292,7 +294,10 @@ public final class RealGroundSpecks {
 			if (!(speck.particle instanceof SingleQuadParticle quad)) return false;
 			AABB box = quad.getBoundingBox();
 			if (!speck.birth.shows(blocks, (box.minX + box.maxX) / 2, box.minY, (box.minZ + box.maxZ) / 2)) return false;
-			if (speck.seen == null) speck.seen = speck.birth.seen(blocks.cells);
+			if (!speck.seen && speck.asked != blocks.cells) {
+				speck.asked = blocks.cells;
+				speck.seen = speck.birth.seen(blocks.cells);
+			}
 			if (!speck.seen) return false;
 			try {
 				quad.extract(sheet, eye, partial);

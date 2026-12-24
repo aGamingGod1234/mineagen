@@ -778,6 +778,7 @@ public final class GroundSightVerification {
 			// The dust of a mob, wherever it drifts later, tells of a mob the bot did not see.
 			check(made(1.5, 1, 1.5).seen(room.cells) && made(7.5, 1, .5).seen(room.cells), "the dust of a mob in the room or down the hall shows, from " + camera);
 			check(!made(8.5, 1, 9.5).seen(room.cells) && !made(-6.5, 1, .5).seen(room.cells), "that of one round the corner or in a sealed cave does not");
+			check(made(1.5, -.5, 1.5).seen(room.cells) && !made(8.5, -.5, 9.5).seen(room.cells) && !made(1.5, -2.5, 1.5).seen(room.cells), "the crumbs of a block show when the bot sees a side of it");
 			// Free in the room, with air on every side: a furnace's back to the bot, then its mouth.
 			int side = camera.a(0, 1) + camera.b(0, 1) > 0 ? -1 : 1;
 			BlockPos stands = new BlockPos(0, 0, 2 * side);
