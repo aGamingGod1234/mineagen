@@ -132,6 +132,7 @@ const NOT_LEVELS = new Map([
 	['server/runtime/ServerBarterController.java#PIGLIN_RANGE', 'how far piglins and their drops are looked for'],
 	['server/runtime/ServerBarterController.java#SEEK_RANGE', 'how far the body walks to a calm piglin'],
 	['server/runtime/ServerBarterController.java#THROW_RANGE', 'how near a piglin must be to throw gold to it'],
+	['server/runtime/controller/BackOnTrail.java#NEARER', 'how much nearer its footstep a leg must come'],
 	['server/runtime/controller/CombatPlanning.java#DEFAULT_FIGHT_RANGE', 'the swing reach in a fight'],
 	['server/runtime/controller/CombatPlanning.java#HIT_ANSWER_TICKS', 'how recent a hit is answered at once'],
 	['server/runtime/controller/CombatPlanning.java#NEAREST_SWITCH_MARGIN', 'how much nearer a new target must be to switch'],
