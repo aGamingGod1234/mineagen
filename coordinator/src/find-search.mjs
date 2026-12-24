@@ -27,6 +27,8 @@ const SURFACE_LEG = 80;
 const MIN_SURFACE_LEG = 8;
 const BUILD_LEG = 16;
 const BUILD_BUDGET = 64;
+// Back within this many blocks of an earlier spot counts as the same spot.
+const SAME_SPOT = 6;
 // Surface blocks that also lie in pockets in the rock at every level (gravel blobs in stone).
 const IN_ROCK = new Set(['minecraft:gravel']);
 const ROCK_LEGS = 3;
@@ -1690,6 +1692,14 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 	let yaw = chooseHeading(body.frontier(observation)?.coverage?.headings, null, stale(bodyAt(observation)));
 	const blocked = new Set();
 	let lastBlock = '', building = false, retraces = 0, built = 0;
+	// Walks the ground cut short, by where they started: back at that spot the same walk ends the same way.
+	const cutShort = [];
+	const noteCutShort = (outcome, at, building) => {
+		if (['NO_ROUTE', 'STALLED_IN_PLACE'].includes(outcome.result?.reasonCode)) cutShort.push({ x: at.x, z: at.z, name: headingName(yaw), building });
+	};
+	const recallCutShort = (at) => {
+		for (const row of cutShort) if (row.building === building && Math.hypot(row.x - at.x, row.z - at.z) < SAME_SPOT) blocked.add(row.name);
+	};
 	const netherCrossing = () => crossesNether(profile, observation);
 	// Conservative subset of TravelBuilder.buildingBlock: no wood, falling blocks, valuables or stations.
 	const supportedBlocks = () => (observation?.inventory?.items ?? []).reduce((n, item) =>
@@ -1703,9 +1713,10 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		const before = cellOfBody(bodyAt(observation));
 		const up = await waterToSurface();
 		if (up !== null) return up;
-		if (building && cellOfBody(bodyAt(observation)) !== before) { blocked.clear(); building = false; }
+		if (building && cellOfBody(bodyAt(observation)) !== before) { blocked.clear(); cutShort.length = 0; building = false; }
 		if (left() < MIN_LEG_MS) break;
 		const at = bodyAt(observation);
+		recallCutShort(at);
 		if (!building && ground !== null && at !== null && Math.hypot(ground.at.x - at.x, ground.at.z - at.z) <= 4) {
 			const sea = [...seaHeadings(ground.views)].filter((name) => !blocked.has(name));
 			if (sea.length > 0) progress(`open water seen ${sea.join(', ')}`);
@@ -1717,8 +1728,9 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			if (avoid.size >= Object.keys(HEADING_YAW).length && blocked.size > 0 && !building && BUILD_BUDGET - built >= MIN_SURFACE_LEG) {
 				building = true;
 				blocked.clear();
+				recallCutShort(at);
 				avoid.clear();
-				for (const name of stale(at)) avoid.add(name);
+				for (const name of [...stale(at), ...blocked]) avoid.add(name);
 			}
 			if (avoid.size >= Object.keys(HEADING_YAW).length) {
 				if (netherCrossing() && BUILD_BUDGET - built < MIN_SURFACE_LEG) return constructionHandBack();
@@ -1741,6 +1753,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		if (charged) built += distance;
 		let outcome = await leg(`${building ? 'build' : 'walk'} ${headingName(yaw)}${toWoods}`, 'travel_to', { yaw, distance, build: building,
 			...(profile.kind === 'block' ? { stopWhenSeen: profile.stopId } : {}) });
+		noteCutShort(outcome, at, building);
 		const ended = await settle(outcome);
 		if (ended !== null) return ended;
 		let from = at, after = bodyAt(observation);
@@ -1754,6 +1767,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			built += distance;
 			outcome = await leg(`build ${headingName(yaw)} after blocked walk`, 'travel_to', { yaw, distance, build: true,
 				...(profile.kind === 'block' ? { stopWhenSeen: profile.stopId } : {}) });
+			noteCutShort(outcome, from, true);
 			const stopped = await settle(outcome);
 			if (stopped !== null) return stopped;
 			after = bodyAt(observation);
