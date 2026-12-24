@@ -336,10 +336,10 @@ public final class ServerRetraceController implements ServerController {
   if(leg!=null) leg.resumed(p);
   if(portalLeg!=null) portalLeg.resumed(p);
  }
- /** Whether the leg has long come no nearer to its footstep; never while it gets out of lava, fights or digs its own stairs, or in the air. */
+ /** Whether the leg has long come no nearer to its footstep; never while it gets out of lava, fights, digs its own stairs or builds, or in the air. */
  private boolean paces(ServerPlayer p) {
   WalkedRoute.Point to=path.points().get(legEnd);
-  boolean busy=!(leg instanceof ServerTravelController travel) || travel.inSafetyRecovery() || travel.digging();
+  boolean busy=!(leg instanceof ServerTravelController travel) || travel.inSafetyRecovery() || travel.digging() || travel.building();
   return own.paces(to,p.position().distanceTo(new net.minecraft.world.phys.Vec3(to.x()+0.5,to.y(),to.z()+0.5)),busy) && (p.onGround() || p.isInWater());
  }
  /** Leg stops that mean the waypoint could not be reached from here; damage, health, food and hostile stops are not. */
