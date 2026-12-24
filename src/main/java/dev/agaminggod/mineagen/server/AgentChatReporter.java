@@ -98,7 +98,7 @@ public final class AgentChatReporter {
 						|| record.state() == dev.agaminggod.mineagen.agent.AgentLifecycleState.STARTING;
 				String status = feed.line(id, stepLine(server, record), planning, AgentServerRuntime.awaitingConfirmation(server, record.agentId()), now);
 				if (manager.automaticProgress(record.agentId()) && record.state().isActive() && player.isAlive() && !status.isBlank()) {
-					statuses.add(noticeLine(manager.displayName(record), record.profile().provider(), "info", status));
+					statuses.add(voiceLine(manager.displayName(record), status, AgentVoice.CHALK));
 				}
 			});
 		}
@@ -146,10 +146,10 @@ public final class AgentChatReporter {
 	 * those who can control agents read the reason.
 	 */
 	public static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message) {
-		notice(manager, record, severity, code, message, NOTICE_FOR_OTHERS, null);
+		notice(manager, record, severity, code, message, NOTICE_FOR_OTHERS, record == null ? null
+				: programTrouble(manager.displayName(record), record.profile().provider(), severity, code, message));
 	}
 
-	/** {@code people} is null when people read the notice's own words, as they do when it is replayed to someone who joins. */
 	private static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message, String forOthers, ForPeople people) {
 		Objects.requireNonNull(manager, "manager must not be null");
 		if (manager.server() != null && defer(manager.server(), () -> notice(manager, record, severity, code, message, forOthers, people))) return;
@@ -181,21 +181,32 @@ public final class AgentChatReporter {
 
 	/**
 	 * Each player online reads the line for them. A bot gets the exact words, since its model can look them up later: the
-	 * reason when the bot may control agents, forOthers when not. So does a person when {@code people} is null.
+	 * reason when the bot may control agents, forOthers when not.
 	 */
 	private static void tell(AgentManager manager, AgentRecord record, String severity, String reason, String forOthers, ForPeople people) {
 		for (var player : manager.server().getPlayerList().getPlayers()) {
 			boolean canControl = GoalControl.mayControl(player.createCommandSourceStack());
-			Component line = people == null || player instanceof carpet.patches.EntityPlayerMPFake
+			Component line = player instanceof carpet.patches.EntityPlayerMPFake
 					? lineFor(canControl, manager.displayName(record), record.profile().provider(), severity, reason, forOthers)
 					: canControl ? people.operators() : people.others();
 			PlayerObservationEvents.activityLine(line, player::sendSystemMessage);
 		}
 	}
 
-	/** One player's line for a notice on joining. */
-	public static Component noticeFor(boolean canControl, String displayName, String provider, String severity, String message) {
-		return lineFor(canControl, displayName, provider, severity, message, NOTICE_FOR_OTHERS);
+	/** The AI program behind an agent can't be used. */
+	private static ForPeople programTrouble(String displayName, String provider, String severity, String code, String message) {
+		int color = severity.equals("error") ? AgentVoice.REDSTONE : AgentVoice.LANTERN;
+		boolean account = code.equals("PROVIDER_ACCOUNT_PROBLEM");
+		return new ForPeople(voiceLine(displayName, account ? AgentVoice.accountTrouble(withoutHomeFolders(readableNotice(message)))
+						: AgentVoice.programTrouble(code, provider), color),
+				voiceLine(displayName, account ? AgentVoice.NO_ANSWER : AgentVoice.CANNOT_THINK, color));
+	}
+
+	/** One player's line for a notice on joining, the same one {@link #tell} gives those who are online. */
+	public static Component noticeFor(boolean bot, boolean canControl, String displayName, String provider, String severity, String code, String message) {
+		if (bot) return lineFor(canControl, displayName, provider, severity, message, NOTICE_FOR_OTHERS);
+		ForPeople people = programTrouble(displayName, provider, severity, code, message);
+		return canControl ? people.operators() : people.others();
 	}
 
 	/** Home folders name the machine's user, so nobody's line has them. */
@@ -237,14 +248,33 @@ public final class AgentChatReporter {
 	}
 
 	public static void stillPlanning(AgentManager manager, AgentRecord record) {
-		// Periodic planner heartbeats do not belong in player chat; tick() shows "Thinking... N s" on the action bar.
+		// Periodic planner heartbeats do not belong in player chat; tick() shows "Thinking, N seconds so far" on the action bar.
 	}
 
 	public static void acting(AgentManager manager, AgentRecord record, ServerActionRequest request) {
 		if (defer(manager.server(), () -> acting(manager, record, request))) return;
 		// Speech can run alongside a body action and must not replace its status.
 		if (request.type() != dev.agaminggod.mineagen.protocol.ActionType.CHAT) {
-			feed(manager).acting(record.agentId().toString(), request.actionId(), AgentActivityPresentation.status(request.type(), request.arguments()), System.currentTimeMillis());
+			feed(manager).acting(record.agentId().toString(), request.actionId(), AgentVoice.doing(request.type(), request.arguments(), targetBlock(manager, record, request)), System.currentTimeMillis());
+		}
+	}
+
+	/** The id of the block a job works on, for the action bar only; "" when it names none, or its chunk isn't there: never wait for one here. */
+	private static String targetBlock(AgentManager manager, AgentRecord record, ServerActionRequest request) {
+		switch (request.type()) {
+			case MINE_VEIN, BREAK_BLOCK, INTERACT_BLOCK -> { }
+			default -> { return ""; }
+		}
+		var arguments = request.arguments();
+		try {
+			if (!arguments.has("x") || !arguments.has("y") || !arguments.has("z")) return "";
+			var position = net.minecraft.core.BlockPos.containing(arguments.get("x").getAsDouble(), arguments.get("y").getAsDouble(), arguments.get("z").getAsDouble());
+			var player = manager.findAgentPlayer(record.agentId()).orElse(null);
+			var chunk = player == null ? null : player.level().getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+			var state = chunk == null ? null : chunk.getBlockState(position);
+			return state == null || state.isAir() ? "" : net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+		} catch (RuntimeException notABlock) {
+			return "";
 		}
 	}
 

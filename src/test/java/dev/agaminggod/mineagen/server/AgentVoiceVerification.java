@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server;
 
 import static dev.agaminggod.mineagen.verification.Verify.assertEquals;
+import static dev.agaminggod.mineagen.verification.Verify.assertTrue;
 import static dev.agaminggod.mineagen.verification.Verify.check;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.goal.GoalEvidence.Fact;
@@ -74,18 +75,70 @@ public final class AgentVoiceVerification {
 		says("I'm done. I've got what you asked for: iron ingot x3.", AgentVoice.done(List.of(iron)));
 		says("I'm done with your task.", AgentVoice.done(List.of(operator)));
 
+		says("I need you: Codex isn't signed in on the computer running this world. Run codex login there, then restart Minecraft there too.",
+				AgentVoice.programTrouble("PROVIDER_CLI_UNAUTHENTICATED", "codex"));
+		says("I need you: Claude Code isn't signed in on the computer running this world. Run claude auth login there, then restart Minecraft there too.",
+				AgentVoice.programTrouble("PROVIDER_CLI_UNAUTHENTICATED", "claude"));
+		says("I need you: Codex isn't working on the computer running this world. The reason is in logs/latest.log there.",
+				AgentVoice.programTrouble("PROVIDER_CLI_BROKEN", "codex"));
+		says("My AI can't answer right now. It says: Credit balance is too low.", AgentVoice.accountTrouble("Credit balance is too low"));
+		says("My AI can't answer right now. It says: You've hit your limit · resets 3pm (America/New_York).",
+				AgentVoice.accountTrouble("You've hit your limit · resets 3pm (America/New_York)"));
+		String signIn = " You may have to sign it in again on the computer running this world.", log = " There's more in logs/latest.log on the computer running this world.";
+		// The coordinator blanks out "/login" and "/model", which look like folders to it, so those sentences go.
+		says("My AI can't answer right now. It says: Invalid API key." + signIn, AgentVoice.accountTrouble("Invalid API key · Please run [location redacted]"));
+		says("My AI can't answer right now. It says: Login expired." + signIn, AgentVoice.accountTrouble("Login expired. Please run [location redacted]"));
+		says("My AI can't answer right now. It says: That model isn't available.",
+				AgentVoice.accountTrouble("That model isn't available. Run [location redacted] to pick a different model."));
+		says("My AI can't answer right now. It says: API Error: 401." + signIn + log,
+				AgentVoice.accountTrouble("Please run [location redacted] · API Error: 401 {\"message\":\"No. Not you.\"}"));
+		says("My AI can't answer right now. It says: API Error: 529 Overloaded.", AgentVoice.accountTrouble("API Error: 529 Overloaded."));
+		says("My AI can't answer right now." + log, AgentVoice.accountTrouble("You are out of usage credits, run [location redacted] to keep going"));
 		says("My AI took too long to answer.", AgentVoice.trouble("REQUEST_TIMED_OUT", "Can't continue: " + AgentFeedPolicy.plainReason("REQUEST_TIMED_OUT") + "."));
 		says("Something went wrong with my AI.", AgentVoice.trouble("CODEX_ROUTE_REFUSED", "Can't continue: codex route refused."));
 		says("I need you: Sign in to Claude again.", AgentVoice.needsYou("PROVIDER_FAILED", "Can't continue: Sign in to Claude again."));
 		says("I need you: something went wrong with my AI.", AgentVoice.needsYou("PROVIDER_FAILED", "Can't continue: provider failed."));
 		says("I need you: something went wrong with my AI.", AgentVoice.needsYou("TURN_FAILED", "Can't continue: turn/start rejected: INVALID_THREAD_ID"));
 		says("I need you: my AI isn't signed in.", AgentVoice.needsYou("AUTHENTICATION_REQUIRED", "Can't continue: authentication required."));
+
+		var none = new com.google.gson.JsonObject();
+		says("Mining iron ore", AgentVoice.doing(ActionType.MINE_VEIN, none, "minecraft:iron_ore"));
+		says("Chopping dark oak", AgentVoice.doing(ActionType.MINE_VEIN, none, "minecraft:dark_oak_log"));
+		says("Mining", AgentVoice.doing(ActionType.BREAK_BLOCK, none, ""));
+		says("Mining stone", AgentVoice.doing(ActionType.BREAK_BLOCK, with("expectedBlockId", "minecraft:stone"), ""));
+		says("Mining", AgentVoice.doing(ActionType.BREAK_BLOCK, with("expectedBlockId", "technical\ntext"), ""));
+		says("Crafting iron pickaxe", AgentVoice.doing(ActionType.CRAFT_TABLE, with("recipeId", "minecraft:iron_pickaxe"), ""));
+		says("Building a nether portal", AgentVoice.doing(ActionType.BUILD, with("structure", "nether_portal"), ""));
+		says("Fighting an enderman", AgentVoice.doing(ActionType.FIGHT_UNTIL, with("mob", "minecraft:enderman"), ""));
+		says("Using a crafting table", AgentVoice.doing(ActionType.INTERACT_BLOCK, none, "minecraft:crafting_table"));
+		says("Using a spruce trapdoor", AgentVoice.doing(ActionType.INTERACT_BLOCK, none, "minecraft:spruce_trapdoor"));
+		for (String ground : new String[] {"minecraft:stone", "minecraft:lava", "minecraft:bedrock", ""}) {
+			says("Using a block", AgentVoice.doing(ActionType.INTERACT_BLOCK, none, ground)); // filling or emptying a bucket
+		}
+		says("Chopping crimson", AgentVoice.doing(ActionType.MINE_VEIN, none, "minecraft:crimson_stem"));
+		says("Mining pumpkin stem", AgentVoice.doing(ActionType.BREAK_BLOCK, none, "minecraft:pumpkin_stem"));
+		says("Placing a block", AgentVoice.doing(ActionType.PLACE_BLOCK, none, ""));
+		for (ActionType type : ActionType.values()) {
+			String words = AgentVoice.doing(type, none, "");
+			assertTrue(words.matches("[A-Z][a-z]+(?: [a-z]+)*"), type + " reads as a few plain words: " + words);
+			assertions++;
+		}
+		says("Thinking, 1 second so far", AgentVoice.thinking(1_900));
+		says("Thinking, 1 minute so far", AgentVoice.thinking(119_000));
+		says("Get a bucket before the lava pool", AgentVoice.planStep("bucket: get a bucket before the lava pool; heading @12,40,-7"));
+		says("Beat the game", AgentVoice.planStep("Beat the game"));
 		return assertions;
 	}
 
 	private static void says(String expected, String actual) {
 		assertEquals(expected, actual, "what people read in chat");
 		assertions++;
+	}
+
+	private static com.google.gson.JsonObject with(String key, String value) {
+		var arguments = new com.google.gson.JsonObject();
+		arguments.addProperty(key, value);
+		return arguments;
 	}
 
 	private static String failed(ActionType type, String code, String message) {

@@ -53,19 +53,18 @@ import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Ticks the real {@link ServerFightUntilController} in forest mode on an Unsafe-allocated Nether level and player, as
- * {@link FightWeaponBreakVerification}. The biome and relocation walks go through WarpedForestHunt's test seams: the
- * forest is x < 200, and each walk is a scripted controller that moves the body and ends as told.
+ * Ticks the real {@link ServerFightUntilController} hunting endermen on an Unsafe-allocated Nether level and
+ * player, as {@link FightWeaponBreakVerification}. The biome goes through WarpedForest's test seam.
  */
-public final class ForestHuntTickVerification {
+public final class EndermanHuntTickVerification {
 	private static int assertions;
 	private static final String FOREST = "minecraft:warped_forest";
 
-	private ForestHuntTickVerification() {
+	private EndermanHuntTickVerification() {
 	}
 
 	public static void main(String[] arguments) throws Exception {
-		System.out.println("PASS: " + verify() + " forest hunt tick assertions");
+		System.out.println("PASS: " + verify() + " enderman hunt tick assertions");
 	}
 
 	public static int verify() throws Exception {
@@ -77,10 +76,7 @@ public final class ForestHuntTickVerification {
 		sweptAtField.setAccessible(true);
 		Map<ServerPlayer, Object> savedPlayers = new java.util.IdentityHashMap<>(seenPlayers);
 		long savedSweptAt = sweptAtField.getLong(null);
-		WarpedForestHunt.Probe savedProbe = WarpedForestHunt.probe;
-		WarpedForestHunt.Walks savedWalks = WarpedForestHunt.walks;
-		boolean savedEnabled = WarpedForestHunt.enabled;
-		WarpedForestHunt.enabled = true;
+		WarpedForest.Probe savedProbe = WarpedForest.probe;
 		ServerFightUntilController.DrawWalks savedDraw = ServerFightUntilController.drawWalks;
 		seenPlayers.clear();
 		try {
@@ -89,25 +85,14 @@ public final class ForestHuntTickVerification {
 				@Override public TickResult tick(ServerPlayer body, long nowEpochMs) { return TickResult.failed("NO_ROUTE", "fixture: no terrain", 0.0D); }
 				@Override public void cancel(ServerPlayer body) { }
 			};
-			WarpedForestHunt.probe = (player, at) -> at.getX() < 200 ? FOREST : "minecraft:basalt_deltas";
-			verifyRelocatesAndArrives();
-			verifyEveryHeadingFails();
-			verifyLeavesForestAndWalksBack();
-			verifySafetyStop();
-			verifySpot();
+			WarpedForest.probe = (player, at) -> FOREST;
+			verifyNoTarget();
 			verifyCount();
 			verifyLava();
-			verifyCancel();
-			verifyPauseResume();
-			verifyInterruptedByEnderman();
-			verifyUnreachablePassedOver();
 			verifyFailedPerchBacksOff();
-			verifyNotForest();
 			verifyBareIds();
 		} finally {
-			WarpedForestHunt.probe = savedProbe;
-			WarpedForestHunt.walks = savedWalks;
-			WarpedForestHunt.enabled = savedEnabled;
+			WarpedForest.probe = savedProbe;
 			ServerFightUntilController.drawWalks = savedDraw;
 			seenPlayers.clear();
 			seenPlayers.putAll(savedPlayers);
@@ -116,77 +101,12 @@ public final class ForestHuntTickVerification {
 		return assertions;
 	}
 
-	/** Quiet 12 s, a heading walk that arrives 20 blocks on, the area moves there; no NO_TARGET_SEEN at 30 s; the time cap ends it. */
-	private static void verifyRelocatesAndArrives() throws Exception {
+	/** Nothing in view: NO_TARGET_SEEN after 30 s, in a warped forest as anywhere else. */
+	private static void verifyNoTarget() throws Exception {
 		try (Fixture fixture = Fixture.create()) {
-			List<Vec3> goals = new ArrayList<>();
-			WarpedForestHunt.walks = (goal, mayModify, now) -> { goals.add(goal); return fixture.walk(5, ServerController.State.SUCCEEDED, "ARRIVED", goal); };
-			ServerFightUntilController hunt = fixture.hunt(hunt(60_000L), null);
-			ServerController.TickResult end = fixture.run(hunt, 1_400);
-			check(!goals.isEmpty(), "a quiet spell starts a relocation walk");
-			check(fixture.firstWalkTick >= 240 && fixture.firstWalkTick < 260, "the first walk starts after the 12 s quiet spell, tick " + fixture.firstWalkTick);
-			check(end.state() == ServerController.State.TIMED_OUT && "FIGHT_UNTIL_TIMED_OUT".equals(end.reasonCode()),
-					"no NO_TARGET_SEEN at 30 s: the hunt runs to its time cap: " + end.reasonCode());
-			check(end.message().contains("forest: ") && end.message().contains("arrived") && !end.message().contains("(0 arrived"),
-					"the receipt names the relocations that arrived: " + end.message());
-			check(goals.size() >= 3, "it keeps walking on after each quiet spell: " + goals.size());
-		}
-	}
-
-	/** Every walk NO_ROUTE: FOREST_UNREACHABLE after all headings or 16 walks, never sooner than 30 s. */
-	private static void verifyEveryHeadingFails() throws Exception {
-		try (Fixture fixture = Fixture.create()) {
-			List<Vec3> goals = new ArrayList<>();
-			WarpedForestHunt.walks = (goal, mayModify, now) -> { goals.add(goal); return fixture.walk(2, ServerController.State.FAILED, "NO_ROUTE", null); };
-			ServerFightUntilController hunt = fixture.hunt(hunt(300_000L), null);
-			ServerController.TickResult end = fixture.run(hunt, 6_000);
-			check("FOREST_UNREACHABLE".equals(end.reasonCode()), "all headings failing hands back FOREST_UNREACHABLE: " + end.reasonCode() + " " + end.message());
-			check(goals.size() >= 8 && goals.size() <= WarpedForestHunt.MAX_FAILED_WALKS, "8 to 16 walks were tried, never without end: " + goals.size());
-			check(fixture.ticks * 50L >= ServerFightUntilController.NO_TARGET_MS, "not sooner than the old 30 s: " + fixture.ticks + " ticks");
-		}
-	}
-
-	/** A walk that crosses out of the forest ends that tick; the next walk goes back to the last forest footing. */
-	private static void verifyLeavesForestAndWalksBack() throws Exception {
-		try (Fixture fixture = Fixture.create()) {
-			List<Vec3> goals = new ArrayList<>();
-			WarpedForestHunt.walks = (goal, mayModify, now) -> {
-				goals.add(goal);
-				// The first walk carries the body out of the forest (x 250) and keeps running; later ones arrive.
-				return goals.size() == 1 ? fixture.walk(1_000, ServerController.State.RUNNING, "", new Vec3(250.5D, 64.0D, 0.5D))
-						: fixture.walk(3, ServerController.State.SUCCEEDED, "ARRIVED", goal);
-			};
-			ServerFightUntilController hunt = fixture.hunt(hunt(40_000L), null);
-			fixture.run(hunt, 300);
-			check(fixture.cancelledWalks >= 1, "the walk that left the forest was ended that tick");
-			check(goals.size() >= 2 && Math.abs(WarpedForestHunt.flat(goals.get(1), new Vec3(0.5D, 64.0D, 0.5D)) - WarpedForestHunt.BACK_PAST) < 1.0E-6
-					&& goals.get(1).x < 0.5D, "the next walk goes back past the last forest footing, deeper into the forest: " + goals);
-			check(fixture.player.getX() < 200.0D, "the walk back runs from outside the forest and brings the body back in: x " + fixture.player.getX());
-		}
-	}
-
-	/** A walk stopped for damage after 20 blocks is not credited as arrival. */
-	private static void verifySafetyStop() throws Exception {
-		try (Fixture fixture = Fixture.create()) {
-			WarpedForestHunt.walks = (goal, mayModify, now) -> fixture.walk(3, ServerController.State.FAILED, "TRAVEL_DAMAGED", goal);
-			ServerFightUntilController hunt = fixture.hunt(hunt(20_000L), null);
-			ServerController.TickResult end = fixture.run(hunt, 1_000);
-			check(end.message().contains("(0 arrived, ") && end.message().contains("stopped for safety"), "a damage stop is never an arrival: " + end.message());
-		}
-	}
-
-	/** A model spot with roof:false still waits the quiet spell and walks on; no AREA_CLEARED, no NO_TARGET_SEEN. */
-	private static void verifySpot() throws Exception {
-		try (Fixture fixture = Fixture.create()) {
-			List<Vec3> goals = new ArrayList<>();
-			WarpedForestHunt.walks = (goal, mayModify, now) -> { goals.add(goal); return fixture.walk(3, ServerController.State.SUCCEEDED, "ARRIVED", goal); };
-			JsonObject args = hunt(40_000L);
-			args.addProperty("x", 0.5D);
-			args.addProperty("y", 64.0D);
-			args.addProperty("z", 0.5D);
-			ServerController.TickResult end = fixture.run(fixture.hunt(args, null), 1_000);
-			check(!goals.isEmpty() && fixture.firstWalkTick >= 240, "with a model spot the body still waits 12 s and walks on");
-			check("FIGHT_UNTIL_TIMED_OUT".equals(end.reasonCode()), "no early hand-back with a spot: " + end.reasonCode());
+			ServerController.TickResult end = fixture.run(fixture.hunt(hunt(120_000L), null), 1_000);
+			check("NO_TARGET_SEEN".equals(end.reasonCode()), "a quiet hunt hands back: " + end.reasonCode());
+			check(fixture.ticks * 50L >= ServerFightUntilController.NO_TARGET_MS, "not sooner than 30 s: " + fixture.ticks + " ticks");
 		}
 	}
 
@@ -200,105 +120,20 @@ public final class ForestHuntTickVerification {
 		}
 	}
 
-	/** New lava contact hands back IN_LAVA, before the walk or anything else that tick. */
+	/** New lava contact hands back IN_LAVA. */
 	private static void verifyLava() throws Exception {
 		try (Fixture fixture = Fixture.create()) {
-			WarpedForestHunt.walks = (goal, mayModify, now) -> fixture.walk(1_000, ServerController.State.RUNNING, "", null);
 			ServerFightUntilController hunt = fixture.hunt(hunt(60_000L), null);
 			fixture.run(hunt, 260);
-			check(fixture.walksMade == 1, "a walk is under way");
 			fixture.body.lava(true);
 			ServerController.TickResult end = fixture.run(hunt, 5);
 			check("IN_LAVA".equals(end.reasonCode()), "new lava contact hands back: " + end.reasonCode());
-			check(fixture.cancelledWalks >= 1, "the walk was put down");
-		}
-	}
-
-	/** A model cancel (or a reflex taking the body) puts the relocation walk down. */
-	private static void verifyCancel() throws Exception {
-		try (Fixture fixture = Fixture.create()) {
-			WarpedForestHunt.walks = (goal, mayModify, now) -> fixture.walk(1_000, ServerController.State.RUNNING, "", null);
-			ServerFightUntilController hunt = fixture.hunt(hunt(60_000L), null);
-			fixture.run(hunt, 260);
-			hunt.cancel(fixture.player);
-			check(fixture.cancelledWalks == 1, "cancel puts the relocation walk down");
-		}
-	}
-
-	/** Paused by a model-armed reflex (the action is not ticked) and resumed: the same walk is planned afresh. */
-	private static void verifyPauseResume() throws Exception {
-		try (Fixture fixture = Fixture.create()) {
-			List<Vec3> goals = new ArrayList<>();
-			WarpedForestHunt.walks = (goal, mayModify, now) -> { goals.add(goal); return fixture.walk(1_000, ServerController.State.RUNNING, "", null); };
-			ServerFightUntilController hunt = fixture.hunt(hunt(120_000L), null);
-			fixture.run(hunt, 260);
-			check(goals.size() == 1, "one walk under way before the pause");
-			fixture.level.time += 60;
-			fixture.now += 60 * 50L;
-			hunt.resumed(fixture.player);
-			ServerController.TickResult after = fixture.run(hunt, 2);
-			check(after.state() == ServerController.State.RUNNING, "the hunt goes on after the pause");
-			check(goals.size() == 2 && goals.get(1).equals(goals.get(0)), "the same walk is planned afresh after the pause: " + goals);
-		}
-	}
-
-	/** An enderman met on the way ends the walk and the hunt goes on from there (its area moves). */
-	private static void verifyInterruptedByEnderman() throws Exception {
-		try (Fixture fixture = Fixture.create()) {
-			WarpedForestHunt.walks = (goal, mayModify, now) -> fixture.walk(1_000, ServerController.State.RUNNING, "", new Vec3(20.5D, 64.0D, 0.5D));
-			ServerFightUntilController hunt = fixture.hunt(hunt(60_000L), null);
-			fixture.run(hunt, 260);
-			check(fixture.walksMade == 1, "a walk is under way");
-			FixtureEnderman enderman = fixture.enderman(new Vec3(20.5D, 64.0D, 4.5D), null);
-			fixture.player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, enderman.getEyePosition());
-			fixture.run(hunt, 3);
-			check(fixture.cancelledWalks >= 1, "the enderman in view ended the walk");
-		}
-	}
-
-	/**
-	 * The default pass-over in a forest pearl hunt: an angry enderman the sword cannot reach is tried once, no longer holds
-	 * off the quiet spell, and does not cut the relocation walk short.
-	 */
-	private static void verifyUnreachablePassedOver() throws Exception {
-		List<LivingEntity> engaged = new ArrayList<>();
-		try (Fixture fixture = Fixture.create()) {
-			int[] failedAt = {-1};
-			ServerFightUntilController.scriptedMelee = target -> {
-				engaged.add(target);
-				return new ServerController() {
-					@Override public TickResult tick(ServerPlayer body, long nowEpochMs) {
-						if (failedAt[0] < 0) failedAt[0] = fixture.ticks;
-						return TickResult.failed("NO_SEEN_ROUTE", "scripted: no route through seen terrain to a spot within reach", 0.0D);
-					}
-					@Override public void cancel(ServerPlayer body) { }
-				};
-			};
-			WarpedForestHunt.walks = (goal, mayModify, now) -> fixture.walk(1_000, ServerController.State.RUNNING, "", null);
-			FixtureEnderman ledge = fixture.enderman(new Vec3(2.5D, 68.0D, 4.5D), fixture.player);
-			fixture.player.lookAt(net.minecraft.commands.arguments.EntityAnchorArgument.Anchor.EYES, ledge.getEyePosition());
-			ServerFightUntilController hunt = fixture.hunt(hunt(120_000L), null);
-			// The angry one is awaited and approached first (about 8 s); the body then backs off from it up to
-			// MAX_DRAW_OVERS times, holding DRAW_HOLD_MS each (it never teleports here), then one 12 s quiet spell.
-			ServerController.TickResult end = fixture.run(hunt, 1_600);
-			check(end.state() == ServerController.State.RUNNING, "the hunt goes on: " + end.reasonCode());
-			check(engaged.size() == 1, "the enderman out of reach is tried once, not every tick: " + engaged.size());
-			check(fixture.walksMade == 1, "with only it in view, the quiet spell starts a relocation walk: " + fixture.walksMade + " (failed at tick " + failedAt[0] + "; "
-					+ end.message() + ")");
-			long afterHolds = ServerFightUntilController.MAX_DRAW_OVERS * ServerFightUntilController.DRAW_HOLD_MS / 50L;
-			check(fixture.firstWalkTick - failedAt[0] >= WarpedForestHunt.QUIET_MS / 50L - 2L
-					&& fixture.firstWalkTick - failedAt[0] <= afterHolds + WarpedForestHunt.QUIET_MS / 50L + 80L,
-					"the walk starts one quiet spell after the back-offs end: " + (fixture.firstWalkTick - failedAt[0]) + " ticks");
-			check(fixture.cancelledWalks == 0, "the passed-over enderman does not end the walk");
-		} finally {
-			ServerFightUntilController.scriptedMelee = null;
 		}
 	}
 
 	/** Low health beside an angry enderman, a pillar that does not rise: the body backs off (CombatBailout), not idle. */
 	private static void verifyFailedPerchBacksOff() throws Exception {
 		try (Fixture fixture = Fixture.create()) {
-			WarpedForestHunt.walks = (goal, mayModify, now) -> fixture.walk(1_000, ServerController.State.RUNNING, "", null);
 			fixture.player.getInventory().setItem(3, new ItemStack(Items.COBBLESTONE, 16));
 			fixture.enderman(new Vec3(3.5D, 64.0D, 0.5D), fixture.player);
 			fixture.body.health(5.0F);
@@ -310,28 +145,13 @@ public final class ForestHuntTickVerification {
 		}
 	}
 
-	/** Outside a warped forest: NO_TARGET_SEEN after 30 s, no relocation walk. */
-	private static void verifyNotForest() throws Exception {
-		WarpedForestHunt.Probe forest = WarpedForestHunt.probe;
-		WarpedForestHunt.probe = (player, at) -> "minecraft:basalt_deltas";
-		try (Fixture fixture = Fixture.create()) {
-			WarpedForestHunt.walks = (goal, mayModify, now) -> fixture.walk(3, ServerController.State.SUCCEEDED, "ARRIVED", goal);
-			ServerController.TickResult end = fixture.run(fixture.hunt(hunt(120_000L), null), 1_000);
-			check("NO_TARGET_SEEN".equals(end.reasonCode()) && fixture.walksMade == 0, "a non-forest hunt runs as on base: " + end.reasonCode());
-		} finally {
-			WarpedForestHunt.probe = forest;
-		}
-	}
-
-	/** The model often writes ids without "minecraft:": a bare enderman / ender_pearl hunt still walks the forest. */
+	/** The model often writes ids without "minecraft:": the receipt and the drops of a bare enderman / ender_pearl hunt use the full ids. */
 	private static void verifyBareIds() throws Exception {
 		try (Fixture fixture = Fixture.create()) {
-			WarpedForestHunt.walks = (goal, mayModify, now) -> fixture.walk(5, ServerController.State.SUCCEEDED, "ARRIVED", goal);
-			JsonObject args = hunt(60_000L);
+			JsonObject args = hunt(20_000L);
 			args.addProperty("mob", "enderman");
 			args.addProperty("untilItem", "ender_pearl");
 			ServerController.TickResult end = fixture.run(fixture.hunt(args, null), 1_400);
-			check(fixture.walksMade > 0, "bare ids still start forest walks: " + fixture.walksMade + " " + end.reasonCode());
 			check(end.message().contains("minecraft:enderman: ") && end.message().contains("minecraft:ender_pearl "),
 					"the receipt names the full ids: " + end.message());
 		}
@@ -383,9 +203,6 @@ public final class ForestHuntTickVerification {
 		final ForestBody body;
 		long now = 1_000L;
 		int ticks;
-		int walksMade;
-		int cancelledWalks;
-		int firstWalkTick = -1;
 
 		private Fixture(sun.misc.Unsafe unsafe, MinecraftServer server, ForestLevel level, ServerPlayer player) {
 			this.unsafe = unsafe;
@@ -472,24 +289,6 @@ public final class ForestHuntTickVerification {
 				if (result.state() != ServerController.State.RUNNING) return result;
 			}
 			return result;
-		}
-
-		/** A scripted walk: after ticks it ends as told, the body moved to moveTo (null: stays); RUNNING never ends. */
-		ServerController walk(int length, ServerController.State end, String code, Vec3 moveTo) {
-			walksMade++;
-			if (firstWalkTick < 0) firstWalkTick = ticks;
-			Fixture self = this;
-			return new ServerController() {
-				int ticked;
-				@Override public TickResult tick(ServerPlayer body, long nowEpochMs) {
-					ticked++;
-					if (moveTo != null && end == State.RUNNING && ticked == 1) self.move(moveTo);
-					if (end == State.RUNNING || ticked < length) return TickResult.running(0.0D);
-					if (moveTo != null) self.move(moveTo);
-					return new TickResult(end, code, code, 0.0D);
-				}
-				@Override public void cancel(ServerPlayer body) { cancelledWalks++; }
-			};
 		}
 
 		void move(Vec3 to) {
@@ -619,7 +418,7 @@ public final class ForestHuntTickVerification {
 	}
 
 	private static Class<?> fakeType() throws IOException, IllegalAccessException {
-		try (var input = ForestHuntTickVerification.class.getResourceAsStream("ForestHuntTickVerification$ForestPlayer.class")) {
+		try (var input = EndermanHuntTickVerification.class.getResourceAsStream("EndermanHuntTickVerification$ForestPlayer.class")) {
 			if (input == null) throw new AssertionError("forest fake template is missing");
 			var writer = new ClassWriter(0);
 			new ClassReader(input).accept(new ClassVisitor(Opcodes.ASM9, writer) {
