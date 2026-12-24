@@ -125,7 +125,7 @@ export function partitionShard(files, index, total, weights = defaultShardWeight
 
 // Tests that touch process-wide state or timers run in their own Node process; the rest share batched
 // --test-isolation=none worker processes (sequential inside each bucket, parallel across OS processes).
-const ISOLATE_PATTERN = /\b(?:process\.chdir|syncBuiltinESMExports|setBoatRunner)\b|\bfork\s*\(|\.mock\.(?:timers|module)\b|\bprocess\.env(?:\.[A-Za-z0-9_$]+|\[[^\]]+\])\s*=(?!=)|\bdelete\s+process\.env\b|\bObject\.assign\(\s*process\.env\b|\bprocess\.(?:exit|stdout\.write|stderr\.write|cwd|argv)\s*=(?!=)|\b(?:globalThis|global|console)(?:\.[A-Za-z0-9_$]+|\[[^\]]+\])\s*=(?!=)/;
+const ISOLATE_PATTERN = /\b(?:countWork|process\.chdir|syncBuiltinESMExports|setBoatRunner)\b|\bfork\s*\(|\.mock\.(?:timers|module)\b|\bprocess\.env(?:\.[A-Za-z0-9_$]+|\[[^\]]+\])\s*=(?!=)|\bdelete\s+process\.env\b|\bObject\.assign\(\s*process\.env\b|\bprocess\.(?:exit|stdout\.write|stderr\.write|cwd|argv)\s*=(?!=)|\b(?:globalThis|global|console)(?:\.[A-Za-z0-9_$]+|\[[^\]]+\])\s*=(?!=)/;
 const ISOLATED_TEST_FILES = new Set([
 	'test/trace-writer.test.mjs',
 	'test/recovery-real-process.test.mjs',
