@@ -114,6 +114,7 @@ function numberConstants(text) {
 
 // Names that match but are not a mob range, health level or food level, each with what it is.
 const NOT_LEVELS = new Map([
+	['client/navigation/LocalPathfinder.java#DROP_HURT_COST', 'a path cost for each point of the game\'s fall damage'],
 	['pov/PovVitals.java#MAX_FOOD', 'the game\'s food maximum, for the spectator view'],
 	['server/perception/DeathSiteSight.java#NEAR', 'how close the body must be for the death spot to be drawn'],
 	['server/perception/DropAhead.java#HURTFUL_DROP', 'the game\'s fall damage height'],

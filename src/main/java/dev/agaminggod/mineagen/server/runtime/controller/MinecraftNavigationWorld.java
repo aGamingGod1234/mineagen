@@ -158,6 +158,26 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		return this;
 	}
 
+	private int maxDrop = dev.agaminggod.mineagen.client.navigation.LocalPathfinder.MAX_DROP_BLOCKS;
+
+	/** Routes may drop this far onto firm dry ground (travel.hopDown). */
+	MinecraftNavigationWorld dropsTo(int blocks) {
+		maxDrop = blocks;
+		return this;
+	}
+
+	@Override
+	public int maxDropBlocks() { return maxDrop; }
+
+	@Override
+	public boolean firmLanding(int x, int y, int z) {
+		BlockState ground = stateAt(x, y - 1, z);
+		if (ground == null || ServerDigController.BAD_LANDINGS.contains(net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(ground.getBlock()).toString())) return false;
+		if (!(ground.getBlock() instanceof net.minecraft.world.level.block.FallingBlock)) return true;
+		BlockState under = stateAt(x, y - 2, z);
+		return under != null && !under.getCollisionShape(level, new BlockPos(x, y - 2, z)).isEmpty();
+	}
+
 	boolean planesThroughDoors() {
 		return opensDoors;
 	}

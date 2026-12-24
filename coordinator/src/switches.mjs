@@ -755,6 +755,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'Where water would end a walk or dig (WATER_AHEAD, or TUNNEL_FLOODED by water), the body plans the quickest way past it over the ground it has seen and takes it: it fills what leaks with blocks from the bag, digs those out again where the way goes, wades, swims up, or begins again some way off; at most six times and two minutes an order. It never opens a cell beside seen lava, and with little breath left it goes for air (needs dig.leaveWater). Before, the order ended there.',
 		readers: ['WaterCrossing.java enabled (per walk and dig)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// HopDown.java enabled(): per stop of a trip.
+	entry({ name: 'travel.hopDown', env: 'MINEAGEN_TRAVEL_HOP_DOWN', property: 'mineagen.travel.hopDown', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A trip that would end because no seen spot gets closer, and that may not build, looks once more with drops of four and five blocks allowed (half a heart, a heart), only onto firm seen ground that leads on. Where the bottom is out of sight it sneaks to the edge and looks down first. Never with health under 14, a hostile in view, in water, or for more than four hops and three hearts a trip. Before, routes took three blocks at most, so a trip ended at the top of a drop a player just takes.',
+		readers: ['HopDown.java enabled (per stop of a trip)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Recorded walks that ended beside a drop of four to seven blocks, and the random places, on against off on one build: more orders finished, no more deaths; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
