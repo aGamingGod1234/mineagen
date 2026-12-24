@@ -680,7 +680,7 @@ export class NativeToolRuntime {
 	 * interruptedBy 'fork' and obtain ends with the stop's own code and line instead of DANGER.
 	 */
 	interruptBlockingTool(agentId, { armNext = false, forkStop = null, steer } = {}) {
-		this.#plans.cancel(agentId, 'danger came first');
+		this.#plans.interrupted(agentId, forkStop === null);
 		if (forkStop === null) {
 			// Advice must yield to danger before the asynchronous action interruption marker catches up.
 			const action = this.#actions.get(agentId);
@@ -1388,6 +1388,7 @@ export class NativeToolRuntime {
 			if (settled.type === 'error') throw settled.error;
 			if (settled.type === 'interruption') {
 				const status = this.#actionStatus(record, after);
+				if (request.plan && RUNNING_ACTION_STATES.has(status.state)) this.#plans.release(request.plan);
 				if (settled.forkStop) return { state: 'NOT_STARTED', ...settled.forkStop, interruptedBy: 'fork', predecessor: status,
 					recoveryHint: 'The planned action did not start. Check the predecessor and stop or replace it before changing course.' };
 				if (RUNNING_ACTION_STATES.has(status.state)) {

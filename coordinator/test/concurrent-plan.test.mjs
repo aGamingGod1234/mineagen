@@ -775,3 +775,76 @@ test('waiting for the step before it does not use up the time of the queued call
 	assert.equal(renewed, 13);
 	assert.deepEqual(sent, ['dig_to', 'travel_to']);
 });
+
+for (const [verb, step] of Object.entries({ ...help, dig_to: { ...dig } })) for (const stop of ['danger', 'stall']) {
+	test(`${verb} can be named again after ${stop} cut its wait short, and starts when the walk ends`, async t => {
+		const { sent, record, runtime } = queueHarness(t);
+		const sample = (seq, body = {}) => runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true, ...body } }, { eventSequence: seq });
+		sample(1);
+		const first = await runtime.execute(call(walk, 'walk'), record);
+		const cut = runtime.execute(call({ ...step, after: first.actionId }, 'cut', 'turn-2'), record);
+		await tick();
+		if (stop === 'danger') sample(2, { health: 17, recentDamage: { source: 'minecraft:arrow' } });
+		runtime.interruptBlockingTool(agentId, stop === 'danger' ? {} : { forkStop: { reasonCode: 'SEARCH_STALLED', message: 'The running step stalled.' } });
+		assert.equal((await cut).state, 'NOT_STARTED');
+		sample(3);
+		const again = runtime.execute(call({ ...step, after: first.actionId }, 'again', 'turn-2'), record);
+		await tick();
+		runtime.onActionResult(record, { goalRevision, actionId: first.actionId, eventSequence: 4, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+		sample(5);
+		assert.equal((await again).state, 'RUNNING');
+		assert.deepEqual(sent, ['travel_to', verb]);
+	});
+}
+
+test('danger early in a walk only drops what was queued unseen: a step named later waits and starts', async t => {
+	const { sent, record, runtime } = queueHarness(t);
+	const sample = (seq, body = {}) => runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true, ...body } }, { eventSequence: seq });
+	sample(1);
+	const first = await runtime.execute(call(walk, 'walk'), record);
+	const unseen = runtime.execute(call(dig, 'unseen'), record);
+	await tick();
+	sample(2, { health: 17, recentDamage: { source: 'minecraft:arrow' } });
+	runtime.interruptBlockingTool(agentId);
+	assert.equal((await unseen).state, 'NOT_STARTED');
+	for (let seq = 3; seq < 10; seq++) sample(seq);
+	const refused = await runtime.execute(call(dig, 'unseen-2'), record);
+	assert.match(refused.message, new RegExp(`after:${first.actionId}`));
+	const named = runtime.execute(call({ ...dig, after: first.actionId }, 'named'), record);
+	await tick();
+	runtime.onActionResult(record, { goalRevision, actionId: first.actionId, eventSequence: 10, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+	sample(11);
+	assert.equal((await named).state, 'RUNNING');
+	assert.deepEqual(sent, ['travel_to', 'dig_to']);
+});
+
+test('a hop in the first view after the walk waits for the next view, and a copy of the running dig is refused', async t => {
+	const { sent, record, runtime } = queueHarness(t);
+	const sample = (seq, body = {}) => runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true, ...body } }, { eventSequence: seq });
+	sample(1);
+	const first = await runtime.execute(call(walk, 'walk'), record);
+	const next = runtime.execute(call({ ...dig, after: first.actionId }, 'dig', 'turn-2'), record);
+	await tick();
+	runtime.onActionResult(record, { goalRevision, actionId: first.actionId, eventSequence: 2, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+	sample(3, { onGround: false, fallDistance: 0.4 });
+	sample(4);
+	assert.equal((await next).state, 'RUNNING');
+	assert.match((await runtime.execute(call(dig, 'copy', 'turn-2'), record)).message ?? '', /already runs/);
+	assert.deepEqual(sent, ['travel_to', 'dig_to']);
+});
+
+test('a fight named on the running walk takes the place of a dig that waits for it', async t => {
+	const { sent, record, runtime } = queueHarness(t);
+	const sample = seq => runtime.updateObservation(record, { ...observation, player: { ...observation.player, onGround: true } }, { eventSequence: seq });
+	sample(1);
+	const first = await runtime.execute(call(walk, 'walk'), record);
+	const waiting = runtime.execute(call({ ...dig, after: first.actionId }, 'dig', 'turn-2'), record);
+	await tick();
+	const fight = runtime.execute(call({ ...help.fight_until, after: first.actionId }, 'fight', 'turn-2'), record);
+	await tick();
+	runtime.onActionResult(record, { goalRevision, actionId: first.actionId, eventSequence: 2, state: 'SUCCEEDED', reasonCode: 'ARRIVED' });
+	sample(3);
+	assert.equal((await fight).state, 'RUNNING');
+	assert.equal((await waiting).state, 'NOT_STARTED');
+	assert.deepEqual(sent, ['travel_to', 'fight_until']);
+});
