@@ -2126,7 +2126,9 @@ export class NativeToolRuntime {
 		this.#trace('native_make_from_bag', { agentId: record.agentId, goalRevision: record.goalRevision, asked: tool.arguments, total: whole?.arguments.count ?? null, note: note ?? refused?.message ?? null });
 		if (refused !== undefined) return refused;
 		const result = await this.#executeObtain(request, record, whole, executionEpoch, blockingRun);
-		return note === undefined ? result : { ...result, fromBag: note };
+		// Stopped half-way: obtain would go out for the rest, so the answer names this order instead.
+		const message = result.message?.replaceAll('call obtain again', `give the ${tool.arguments.more} order again for what is still missing`);
+		return { ...result, ...(message === undefined ? {} : { message }), ...(note === undefined ? {} : { fromBag: note }) };
 	}
 
 	async #runObtain(request, record, tool, executionEpoch, blockingRun) {

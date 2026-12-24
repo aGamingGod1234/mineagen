@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 
-import { runObtain } from '../src/obtain-runner.mjs';
+import { runObtain } from './helpers/checked-body.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { normalizeMinecraftToolCall, toolAdjustments } from '../src/native-minecraft-tools.mjs';
 import { restsFirst } from '../src/night-cover.mjs';
@@ -137,6 +137,12 @@ test('craft and smelt that name the thing make that many more, as far as the bag
 	assert.equal(nothing.refused.reasonCode, 'MATERIALS_NOT_HELD');
 	assert.match(nothing.refused.message, /missing 1 /);
 	assert.match(from('smelt', { item: 'iron_ingot', count: 4 }, [['coal', 4]]).refused.message, /take_output/);
+	const melted = (item, held) => from('smelt', { item, count: 2 }, [[held, 2], ['coal', 1]]).tool?.arguments;
+	for (const [item, held, out] of [['raw_iron', 'raw_iron', 'iron_ingot'], ['minecraft:beef', 'beef', 'cooked_beef'], ['oak_log', 'oak_log', 'charcoal'], ['log', 'birch_log', 'charcoal'], ['cobblestone', 'cobblestone', 'stone'], ['stone', 'cobblestone', 'stone'], ['sand', 'sand', 'glass']])
+		assert.deepEqual([melted(item, held)?.item, melted(item, held)?.count], [out, 2], `smelt ${item}: what comes out of the furnace`);
+	assert.equal(melted('iron_pickaxe', 'iron_pickaxe'), undefined, 'a tool is never melted down');
+	assert.match(from('smelt', { item: 'raw_iron', count: 2 }, [['coal', 1]]).refused.message, /smelt iron_ingot \(missing 1 raw_iron/);
+	assert.doesNotMatch(from('craft', { item: 'raw_iron', count: 2 }, [['raw_iron', 2]]).refused.message, /obtain goes/, 'no trip for what it holds');
 	assert.equal(from('craft', { item: 'no such thing', count: 1 }, []).refused.reasonCode, 'MATERIALS_NOT_HELD');
 }));
 
@@ -166,10 +172,10 @@ test('nothing that prepares or judges a trip touches an order from the bag', () 
 }));
 
 /** A body whose crafts and walks end as told. */
-async function body(run, { walk = 'SUCCEEDED', items = [] } = {}) {
+async function body(run, { walk = 'SUCCEEDED', items = [], health = 20 } = {}) {
 	const record = { agentId: 'plain-agent', goalRevision: 1, provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'high', serviceTier: 'default' };
 	const observation = { observedAtEpochMs: Date.now(), world: { dimension: 'minecraft:overworld' },
-		player: { x: 0.5, y: 64, z: 0.5, yaw: 0, health: 20, air: 300, maxAir: 300, onGround: true }, inventory: { selectedSlot: 0, items }, blocks: [] };
+		player: { x: 0.5, y: 64, z: 0.5, yaw: 0, health, air: 300, maxAir: 300, onGround: true }, inventory: { selectedSlot: 0, items }, blocks: [] };
 	const sent = [];
 	let sequence = 1, runtime, walking = null;
 	const end = (actionId, state = 'SUCCEEDED') => runtime.onActionResult(record, { actionId, goalRevision: 1, state, reasonCode: state === 'SUCCEEDED' ? 'ACTION_COMPLETED' : 'PATH_BLOCKED', executionStarted: true });
@@ -196,6 +202,12 @@ test('craft written with the thing runs from the bag; with too little in it noth
 		assert.deepEqual(sent.map(([type]) => type), ['craft_inventory']);
 		assert.match(result.fromBag, /8 of the 40/);
 	}, { items: [{ itemId: 'minecraft:oak_log', slot: 0, count: 2 }] });
+	await body(async ({ order }) => {
+		const result = await order(...step('craft', { item: 'oak_planks', count: 4 }));
+		assert.equal(result.reasonCode, 'LOW_HEALTH', JSON.stringify(result));
+		assert.match(result.message, /then give the craft order again for what is still missing/, 'obtain would go out for the rest');
+		assert.doesNotMatch(result.message, /obtain again/);
+	}, { items: [{ itemId: 'minecraft:oak_log', slot: 0, count: 2 }], health: 3 });
 	await body(async ({ order, sent }) => {
 		const result = await order(...step('craft', { item: 'bucket', count: 1 }));
 		assert.equal(result.reasonCode, 'MATERIALS_NOT_HELD');

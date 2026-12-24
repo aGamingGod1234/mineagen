@@ -165,11 +165,21 @@ function readFind(args) {
 			...(yaw === undefined ? {} : { 'target.yaw': 'left out: without a distance the search looks all round' }), ...(until ? { until: 'left out: a find ends at the sight of it' } : {}), ...(radius === undefined ? {} : { 'target.radius': 'read as within' }), ...(timeoutMs === undefined ? { 'target.timeoutMs': `${FIND_TIMEOUT_MS / 1000} s, none was given` } : {}) } };
 }
 
+/** "smelt 8 raw_iron" names what goes into the furnace: what comes out of it, or the name as it is (worn gear melted down to nuggets is not meant). */
+function smeltedFrom(thing, index = howtoIndex()) {
+	const { ids } = resolveObtainItem(thing, index), cooks = (id) => (index.recipes[id] ?? []).filter(([station]) => station === 'furnace');
+	if (ids.length === 0 || ids.some(id => cooks(id).length > 0)) return thing;
+	const takes = (input) => input.split('|').some(one => ids.includes(one) || index.tags[one]?.some(id => ids.includes(id)));
+	const made = Object.keys(index.recipes).filter(id => !id.endsWith('_nugget') && cooks(id).some(([, , inputs]) => inputs.some(([input]) => takes(input))));
+	return made.length === 1 ? made[0] : thing;
+}
+
 /** craft or smelt that names the thing to end up with, as obtain does, instead of a recipe or a furnace. */
 function readMake(args) {
 	const { item, itemId, count = 1, timeoutMs, ...rest } = args.target;
-	const thing = item ?? itemId;
-	if (typeof thing !== 'string' || (item !== undefined && itemId !== undefined) || Object.keys(rest).some(key => key !== 'fuel')) return null;
+	const named = item ?? itemId;
+	if (typeof named !== 'string' || (item !== undefined && itemId !== undefined) || Object.keys(rest).some(key => key !== 'fuel')) return null;
+	const thing = args.verb === 'smelt' ? smeltedFrom(named) : named;
 	return { args: { ...args, verb: 'obtain', target: { item: thing, count, ...(timeoutMs === undefined ? {} : { timeoutMs }) } }, more: args.verb, fuel: rest.fuel,
 		notes: { verb: `read as: ${args.verb} ${count} more ${thing} from what is held; nothing is fetched`, ...(rest.fuel === undefined ? {} : { fuel: 'any fuel held may be used, this one too' }) } };
 }
@@ -261,9 +271,10 @@ export function makeFromBag(tool, observation, index = howtoIndex()) {
 	let count = target.ids.length === 0 ? 0 : asked.count;
 	while (count > 0 && !possible(count)) count -= 1;
 	if (count === 0) {
-		const lacks = target.ids.length === 0 ? [] : plan(1).needs.map(need => `${need.count} ${need.accept.length > 3 ? need.accept[0].replace(/^[a-z]+_/, 'any ') : need.accept[0]}`);
-		return { refused: { state: 'NOT_STARTED', reasonCode: 'MATERIALS_NOT_HELD', message: `The bag does not hold what it takes to ${more} ${asked.item}${lacks.length === 0 ? '' : ` (missing ${lacks.join(', ')})`}. `
-			+ `obtain goes and gets it${more === 'smelt' ? '; what is already in a furnace comes out with smelt operation take_output' : ''}.` } };
+		const needs = target.ids.length === 0 ? [] : plan(1).needs, itself = have > 0 && needs.some(need => need.accept.some(id => target.ids.includes(id)));
+		const lacks = needs.map(need => `${need.count} ${need.accept.length > 3 ? need.accept[0].replace(/^[a-z]+_/, 'any ') : need.accept[0]}`);
+		return { refused: { state: 'NOT_STARTED', reasonCode: 'MATERIALS_NOT_HELD', message: `The bag does not hold what it takes to ${more} ${asked.item}`
+			+ (itself ? `: it holds ${have} already, and nothing in it makes more.` : `${lacks.length === 0 ? '' : ` (missing ${lacks.join(', ')})`}. obtain goes and gets it${more === 'smelt' ? '; what is already in a furnace comes out with smelt operation take_output' : ''}.`) } };
 	}
 	return { tool: { ...tool, arguments: { ...asked, count: have + count, bagOnly } }, ...(count < asked.count ? { note: `the bag is enough for ${count} of the ${asked.count}` } : {}) };
 }
