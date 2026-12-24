@@ -909,15 +909,20 @@ export class MultiplexedServerBridge extends EventEmitter {
 	#accept(value, socket, connectionEpoch) {
 		let envelope;
 		let payloadError = null;
+		let resultError = null;
 		let corruptSnapshot = false;
 		try {
 			envelope = validateProtocolV2Envelope(value, { direction: 'server_to_coordinator' });
 		} catch (error) {
 			if (!this.#ready) throw error;
 			const header = validateEnvelopeHeader(value, 'server_to_coordinator');
-			if (!SUPERSEDED_INBOUND_TYPES.has(header.type) && !COSTS_ONLY_ITSELF.has(header.type)) throw error;
-			payloadError = error;
-			if (SCHEMA_DRIFT_REPAIRS.has(error)) {
+			const readable = header.type === 'action_result' ? readableActionResult(value.payload) : null;
+			if (readable === null && !SUPERSEDED_INBOUND_TYPES.has(header.type) && !COSTS_ONLY_ITSELF.has(header.type)) throw error;
+			if (readable !== null) {
+				envelope = validateProtocolV2Envelope({ ...value, payload: readable }, { direction: 'server_to_coordinator' });
+				resultError = error;
+			} else payloadError = error;
+			if (readable === null && SCHEMA_DRIFT_REPAIRS.has(error)) {
 				// This copy is never delivered: the whole snapshot is rejected below.
 				const payload = structuredClone(value.payload);
 				for (;;) {
@@ -1011,6 +1016,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 			this.#reportRejectedPayload(envelope, value, payloadError, connectionEpoch);
 			return;
 		}
+		if (resultError !== null) this.#reportRejectedPayload(envelope, value, resultError, connectionEpoch, 'Kept only the outcome of');
 		this.#snapshotRejectionStreaks.delete(streak);
 		if (envelope.type === 'observation' && envelope.payload.eventSequence !== undefined) {
 			this.#acceptedObservationSequence.delete(envelope.agentId);
@@ -1047,7 +1053,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 	}
 
 	/** Report drift only after the normal delivery, identity and revision guards have passed. */
-	#reportRejectedPayload(header, value, error, connectionEpoch) {
+	#reportRejectedPayload(header, value, error, connectionEpoch, what = 'Dropped') {
 		const key = `${header.type}\0${error.message}`;
 		const count = (this.#payloadRejections.get(key) ?? 0) + 1;
 		this.#payloadRejections.delete(key);
@@ -1057,7 +1063,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		if ((count & (count - 1)) !== 0) return;
 		const contextual = withInboundEnvelopeContext(error, value);
 		const rejected = new ProtocolV2Error('INBOUND_MESSAGE_REJECTED',
-			`Dropped one ${header.type}, connection kept (${count} so far with this error): ${error.code ?? 'PROTOCOL_ERROR'} ${contextual.message}`,
+			`${what} one ${header.type}, connection kept (${count} so far with this error): ${error.code ?? 'PROTOCOL_ERROR'} ${contextual.message}`,
 			{ cause: error });
 		this.#emitSafely('messageRejected', { error: rejected, type: header.type, agentId: header.agentId, messageId: header.messageId, count, connectionEpoch });
 	}
@@ -2981,6 +2987,26 @@ function normalizeActionTiming(value) {
 	const keys = ['acceptedAtEpochMs', 'startedAtEpochMs', 'startedTick', 'endedTick'];
 	exactKeys(value, keys, [], 'action_result.timing');
 	return Object.fromEntries(keys.filter((key) => value[key] !== undefined).map((key) => [key, nonnegativeInteger(value[key], `timing.${key}`)]));
+}
+
+/**
+ * What can still be used of a terminal result that fails validation, or null. The server sends a result again on every
+ * connection until it is acknowledged, so refusing one for a detail would close the link for ever. Which action it is, how
+ * it ended and the proof must be right; the facts beside them are left out. The same result always reads the same.
+ */
+function readableActionResult(value) {
+	const { goalRevision, actionId, commandId, actionType, state, replayProof, executionStarted, physicalAttempted } = value;
+	const usable = (read, otherwise) => { try { return read(); } catch { return otherwise; } };
+	return usable(() => normalizeActionResult({
+		goalRevision, actionId, commandId, actionType, state, ...(replayProof === undefined ? {} : { replayProof }),
+		traceId: usable(() => requireTraceId(value.traceId), actionId),
+		reasonCode: usable(() => boundedText(value.reasonCode, 'reasonCode', MAX_REASON_CODE_LENGTH), 'RESULT_UNREADABLE'),
+		message: usable(() => boundedText(value.message, 'message', MAX_RESULT_MESSAGE_LENGTH, 0), ''),
+		elapsedMs: usable(() => nonnegativeInteger(value.elapsedMs, 'elapsedMs'), 0),
+		observedAtEpochMs: usable(() => nonnegativeInteger(value.observedAtEpochMs, 'observedAtEpochMs'), 0),
+		...(typeof executionStarted === 'boolean' ? { executionStarted } : {}),
+		...(typeof physicalAttempted === 'boolean' && (executionStarted === true || !physicalAttempted) ? { physicalAttempted } : {}),
+	}), null);
 }
 
 function terminalResultFingerprint(payload) {

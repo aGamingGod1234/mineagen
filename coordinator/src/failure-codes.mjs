@@ -759,6 +759,7 @@ export const FAILURE_CODES = Object.freeze({
 	RESPAWN_REJECTED: ['internal', 'server-owned respawn did not complete'],
 	RESPAWN_TARGET_CHANGED: ['internal', 'anchor state race between capture and commit'],
 	RESULT_LIMIT: ['internal', 'host action result exceeds canonical size'],
+	RESULT_UNREADABLE: ['internal', 'the reason of a finished action could not be read; its outcome stands'],
 	REVISION_EXHAUSTED: ['internal', 'goal revision counter overflow'],
 	ROLLBACK_FAILED: ['internal', 'rollback after a failed action not proved'],
 	RPC_ERROR: ['internal', 'provider RPC error, not the game request'],
