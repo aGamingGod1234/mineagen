@@ -484,6 +484,7 @@ public final class EndermanHuntTickVerification {
 		@Override public boolean isInLava() { return lava; }
 		@Override public boolean onClimbable() { return false; }
 		@Override public float getHealth() { return health; }
+		@Override public float getAbsorptionAmount() { return 0.0F; }
 		@Override public int getAirSupply() { return 300; }
 		@Override public float getAttackStrengthScale(float partialTick) { return 1.0F; }
 		@Override public double entityInteractionRange() { return 3.0D; }
