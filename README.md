@@ -55,7 +55,7 @@ A hardcore world can't have cheats in 26.2 and 26.3, so use another world there.
 
 1. Install Java 25, Fabric Loader 0.20.1 or newer for your Minecraft version, and Node.js 22 or newer.
 2. Put these into the game's `mods` folder, each for your Minecraft version: Fabric API, Fabric Carpet and `mineagen-<version>+mc<minecraft>.jar`. For voice, add `mineagen-voice-<version>+mc<minecraft>.jar` and [Simple Voice Chat](https://modrinth.com/plugin/simple-voice-chat).
-3. Tell Mineagen where Node.js is; it does not look for it by itself. Type `which node` in a terminal (`where.exe node` on Windows) to see the path. In the Minecraft Launcher, open **Installations**, edit your Fabric installation, choose **More options** and add this to the end of **JVM arguments**, with your path: `-Dmineagen.nodePath=/usr/bin/node`. If the path has a space, as on Windows, copy the file instead: `node.exe` goes to `mineagen-runtime\runtime\toolchains\node\node.exe` in the game folder.
+3. Usually there is nothing to do for Node.js: Mineagen finds it where the installer from nodejs.org or your Linux system puts it. A copy that your own account can change, such as one from Homebrew or nvm, is not used by itself, for safety. If the game says it can't find Node.js, show it the way. Type `which node` in a terminal (`where.exe node` on Windows) to see the path. In the Minecraft Launcher, open **Installations**, edit your Fabric installation, choose **More options** and add this to the end of **JVM arguments**, with your path: `-Dmineagen.nodePath=/usr/bin/node`. If the path has a space, as on Windows, copy the file instead: `node.exe` goes to `mineagen-runtime\runtime\toolchains\node\node.exe` in the game folder.
 4. Install Codex or Claude Code, then sign in: type `codex login` or `claude auth login` in a terminal.
 5. Start the game, open a world [with cheats on](#turn-on-cheats) and press `G`. The first time, the agents need a moment to wake up.
 
@@ -134,7 +134,7 @@ To update, close the game and replace the two JARs in the instance's `mods` fold
 - No agent has beaten the Ender Dragon from a fresh spawn yet. That is the end-to-end test the project works toward. [The goal page](docs/goal-progress.md) has the latest results, and [the architecture notes](docs/architecture.md) show where runs get stuck.
 - Learning from past games is a goal. Agents keep facts, chat and task memory, but it has not been shown to make them better from one game to the next.
 - Agents run on your own Codex or Claude account, so their model calls use that account's usage.
-- Only Windows has a packaged installer. On other systems, [set it up by hand](#set-it-up-by-hand-linux-mac-or-without-the-package).
+- Only Windows has a packaged installer. On other systems, [set it up by hand](#set-it-up-by-hand-linux-mac-or-without-the-package). For a dedicated server, follow [Running a server](docs/server-owners.md).
 - **What leaves your computer.** What an agent notices is sent to the company behind its model, OpenAI (Codex agents) or Anthropic (Claude agents), under your account. That includes the public chat of everyone on the server, messages to the agent, players' names and Minecraft account ids, where the players it can see stand and what they hold and wear, the player list with connection bars and scores, join, death and other server messages, what is in the chests it opens, and the signs and books it reads.
 - **What does not.** Private messages between two players, what other players carry in their bags, their IP addresses, and screenshots are not sent. Mineagen sends nothing to its makers. Do not make an agent an operator: it would then also see the server's command messages.
 - **Voice.** A microphone is heard only if its own player turned it on. That sound goes to the speech service, OpenAI unless you set another one, also for Claude agents. So does the text that agents speak aloud.
@@ -145,6 +145,7 @@ To update, close the game and replace the two JARs in the instance's `mods` fold
 
 ## More
 
+- [Running a server](docs/server-owners.md): setup without the installer, settings, rights, limits, updates and removal.
 - [DEVELOPMENT.md](DEVELOPMENT.md): building, Minecraft targets, tests, the Windows package and detailed behaviour.
 - [ARCHITECTURE.md](ARCHITECTURE.md): a map of every system and how they connect.
 - [docs/architecture.md](docs/architecture.md): the body loop in detail, and where full-game runs get stuck.
