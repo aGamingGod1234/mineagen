@@ -137,6 +137,17 @@ export function firstTries(base, side) {
 /** How often the bot died by its server's own log, one line a death. Every line the game says about the bot is a death but these, so a new way to die is never missed. */
 export const deathsLogged = log => log.split('\n').filter(line => /System chat: Probe (?!(?:joined|left) the game|has (?:made the advancement|completed the challenge|reached the goal))/.test(line)).length;
 
+/**
+ * A server's rows, held against its own log. When the log tells of another number of deaths than they do, or there is none, nobody
+ * knows which of them hides a death: all of them are INVALID, and count for neither side.
+ */
+export function heldToLog(rows, log) {
+	const logged = typeof log === 'string' ? deathsLogged(log) : null, counted = rows.reduce((sum, row) => sum + (row.deaths ?? 0), 0);
+	if (logged === counted) return rows;
+	const why = `its server's log tells of ${logged ?? 'an unknown number of'} deaths, its rows of ${counted}`;
+	return rows.map(row => ({ ...row, integrity: [...(row.integrity ?? []), { file: 'server.log', error: why }], deathsUnsure: why }));
+}
+
 /** The result as a lane reads it. */
 export function answerLines({ name, switches, places, plays }, result, { replayed = [0, 0], onBase = true, stopped = null, note = [] } = {}) {
 	const { costs, minutes, firstOrders, extra } = result, one = value => Math.round(value * 10) / 10, stops = { ...costs.main.stops, ...costs.side.stops };

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { setTimeout as pause } from 'node:timers/promises';
-import { answer, answerLines, deathsLogged, dueLook, firstTries, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from '../../scripts/quality/lib/places-queue.mjs';
+import { answer, answerLines, deathsLogged, dueLook, firstTries, heldToLog, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from '../../scripts/quality/lib/places-queue.mjs';
 import { switchesIn } from '../../scripts/quality/lib/places-side.mjs';
 
 const good = { name: 'fights-1', lane: 'fights', switch: 'body.closeIn', ref: 'a'.repeat(40), jar: '/x/a.jar', places: '/x/places.json' };
@@ -142,4 +142,14 @@ test('a turn of a request changed since then says nothing about the new one', ()
 	assert.equal(playedFor(sides('a', 'b'), sides('a', 'b')), true);
 	assert.equal(playedFor(sides('a', 'b'), sides('a', 'c')), false);
 	assert.equal(playedFor(sides('a', 'b'), undefined), false);
+});
+
+test('plays whose server log tells of other deaths than they do, or of none at all, are lost and never safe', () => {
+	const row = (name, deaths = 0) => ({ name, planned: 4, finished: 4 - deaths, deaths, orders: [] });
+	const line = '[12:00:00] [Render thread/INFO]: System chat: Probe was slain by Zombie\n', rows = [row('a'), row('b', 1)];
+	assert.equal(heldToLog(rows, line), rows);
+	for (const wrong of [line + line, '', null]) assert.ok(heldToLog(rows, wrong).every(one => one.integrity.length === 1 && one.deathsUnsure));
+	const hidden = heldToLog([row('a')], line)[0], result = answer(['a'], 1, { 'a#1': row('a') }, { 'a#1': hidden });
+	assert.deepEqual([result.lostA, result.lostB, result.verdict], [0, 1, 'INVALID']);
+	assert.deepEqual(placeGains(['a'], 1, { 'a#1': row('a') }, { 'a#1': hidden }), [{ gain: 0, whole: false }]);
 });

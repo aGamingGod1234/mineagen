@@ -24,7 +24,7 @@ import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { boatPool, buildBundle, createMachine, destroyMachine, machineState, remote, upload, waitHydrated } from './lib/boat-pool.mjs';
 import { LIVE } from './lib/boat-warm.mjs';
-import { answer, answerLines, deathsLogged, dueLook, firstTries, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from './lib/places-queue.mjs';
+import { answer, answerLines, dueLook, firstTries, heldToLog, nextRequest, nextTurn, oneAtATime, outOfSight, placeGains, playedFor, requestProblem, switchesOf, trueChanges, unproven } from './lib/places-queue.mjs';
 import { withHiddenDeath } from './lib/random-places.mjs';
 import { packCode, scriptsOf, switchesIn, TOOL } from './lib/places-side.mjs';
 import { lithiumJar, targetProperties } from '../prepare-server-template.mjs';
@@ -164,7 +164,7 @@ async function finish(request) {
 	const said = [...new Set(Object.values(own).flatMap(row => row.switchesSaid ?? []))], before = new Set(Object.values(base).flatMap(row => row.switchesSaid ?? [])), other = said.filter(word => !before.has(word) && !Object.keys(request.own).some(key => word.startsWith(`${key}=`)));
 	const unsure = [...Object.values(base), ...Object.values(own)].filter(row => row.deathsUnsure);
 	const { base: one, with: two } = request.sides, build = side => `commit ${side.ref.slice(0, 9)}, jar ${side.sha256.slice(0, 12)}`;
-	const note = [`all eight: ${build(one)}; yours: ${build(two)}`, ...(request.late ? ['the jar is older than the last commit that changed Java: was it built with that change in it?'] : []), ...(request.places.length < 40 ? [`only ${request.places.length} places: too few to see less than a large gain`] : []), ...(other.length ? [`other switches unlike all eight's: ${other.join(' ')}`] : []), ...(unsure.length ? [`DEATHS NOT CERTAIN: ${unsure.length} plays are from servers whose log tells of another number of deaths than the test: ${unsure.slice(0, 5).map(row => row.name).join(', ')}`] : ["deaths checked against each server's own log"]), `rows: ${at('out', request.name)}/base.json and with.json`];
+	const note = [`all eight: ${build(one)}; yours: ${build(two)}`, ...(request.late ? ['the jar is older than the last commit that changed Java: was it built with that change in it?'] : []), ...(request.places.length < 40 ? [`only ${request.places.length} places: too few to see less than a large gain`] : []), ...(other.length ? [`other switches unlike all eight's: ${other.join(' ')}`] : []), ...(unsure.length ? [`INVALID, counted for neither side: ${unsure.length} plays from servers whose log tells of another number of deaths than the test: ${unsure.slice(0, 5).map(row => row.name).join(', ')}`] : ["deaths checked against each server's own log"]), `rows: ${at('out', request.name)}/base.json and with.json`];
 	const lines = answerLines({ name: request.name, switches: request.own, places: request.places.length, plays: request.plays }, result, { replayed: first.lost, onBase: request.onBase !== false, stopped: request.stopped, note });
 	await save(at('out', request.name, 'base.json'), base); await save(at('out', request.name, 'with.json'), own); await save(at('out', request.name, 'result.json'), result);
 	await save(at('out', request.name, 'result.txt'), `${lines.join('\n')}\n`);
@@ -199,13 +199,11 @@ async function harvest(chunk, room) {
 	if (room) for (const server of ['left', 'right']) for (const { world, side } of chunk.plays) for (const again of ['', '.again']) {
 		const dir = path.join(room, server, `${world}-${side}${again}`), summary = await json(path.join(dir, 'result-summary.json')).catch(() => null), rows = (await json(path.join(dir, 'result.json')).catch(() => null))?.map(withHiddenDeath);
 		if (!summary || !rows) continue;
-		// The server's own log must tell of as many deaths as the rows do.
-		const logged = await readFile(path.join(dir, 'run/server.log'), 'utf8').then(deathsLogged, () => null), counted = rows.reduce((sum, row) => sum + (row.deaths ?? 0), 0), unsure = logged === counted ? {} : { deathsUnsure: `its server's log tells of ${logged ?? 'an unknown number of'} deaths, its rows of ${counted}` };
 		const record = mergeSwitchRecords([summary.switches]), list = await registry(chunk.sides[side].ref);
 		const serverSaid = new Set(record.server.flatMap(line => line.split(/\s+/)).map(word => word.replace(/(@env|@property)$/, '')));
 		const unset = unproven(chunk.switches[side], record, key => list[key]?.side === 'coordinator');
 		if (unset.length) { wrongSwitch.push(`${side}: ${unset.join(', ')}`); continue; }
-		for (const row of rows) found.set(`${world}/${side}/${row.name}`, { ...row, ...unsure, serverLost: again !== '', world: row.world.replace(/n\d[abc]$/, ''), switchesSaid: [...serverSaid].filter(word => word.includes('=')) });
+		for (const row of heldToLog(rows, await readFile(path.join(dir, 'run/server.log'), 'utf8').catch(() => null))) found.set(`${world}/${side}/${row.name}`, { ...row, serverLost: again !== '', world: row.world.replace(/n\d[abc]$/, ''), switchesSaid: [...serverSaid].filter(word => word.includes('=')) });
 	}
 	if (wrongSwitch.length) return wrongSwitch;
 	for (const take of chunk.takes) {
