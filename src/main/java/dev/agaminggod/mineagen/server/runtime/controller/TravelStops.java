@@ -112,6 +112,12 @@ public final class TravelStops {
 		return previous != null && previous - distance >= CLOSING_STEP;
 	}
 
+	/** A mob that has to come close to hurt; a rowed boat (8 blocks a second) leaves it behind. */
+	static boolean outrunByBoat(Mob mob) {
+		String type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
+		return !RANGED.contains(type) && !type.endsWith("guardian") && !dev.agaminggod.mineagen.server.perception.ThreatPerception.isRanged(mob);
+	}
+
 	/** Terrain damage with no attacker, at most {@link #MINOR_HIT} and {@link #MINOR_TOTAL} per trip, above minHealth. */
 	public static boolean shrugsOff(String msgId, boolean fromEntity, float lost, float shruggedSoFar, float health, float minHealth) {
 		return !fromEntity && msgId != null && MINOR_SOURCES.contains(msgId) && lost <= MINOR_HIT
