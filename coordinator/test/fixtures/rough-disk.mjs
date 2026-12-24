@@ -38,7 +38,7 @@ async function playOn(directory, { waitMs, commands }) {
 			payload: { goalRevision: payload.goalRevision, actionId: payload.actionId, actionType: payload.actionType, state: 'SUCCEEDED', reasonCode: 'WAITED', eventSequence: ++sequence } }), 5);
 	};
 	await within(run.bridge.deliver('goal_control', { operation: 'start', goalRevision: 1, updatedAtEpochMs: 100, goal: 'Collect logs.' }), 10_000, 'goal').catch((error) => run.errors.push({ code: `goal: ${error.code ?? error.message}` }));
-	const phase = async (message) => {
+	const phase = async (message, wait = waitMs) => {
 		const outcome = { heard: false, acted: false, refused: null, results: [] };
 		sequence = 1000 * message;
 		results.length = 0;
@@ -46,7 +46,7 @@ async function playOn(directory, { waitMs, commands }) {
 		void deliver('observation', observation(sequence, { goalRevision: 1 })).then(() => deliver('conversation_event', event(message, true, 1)));
 		const heard = () => run.calls.some((made) => made.accepted && made.conversation.entries.some((entry) => entry.sequence === message));
 		const acted = () => results.some(({ state }) => state === 'SUCCEEDED');
-		const end = Date.now() + waitMs;
+		const end = Date.now() + wait;
 		while (Date.now() < end && !(heard() && acted())) await new Promise((resolve) => setTimeout(resolve, 10));
 		Object.assign(outcome, { heard: heard(), acted: acted(), results: [...new Set(results.map(({ state, reasonCode }) => `${state} ${reasonCode ?? ''}`))] });
 		return outcome;
@@ -65,7 +65,8 @@ export async function diskCase(healthy, { mode, armedAt, waitMs = 4_000 }) {
 		disks.set(name, disk);
 		let game = await playOn(directory, { waitMs, commands });
 		Object.assign(disk, { mode, writes: 0 });
-		row.during = await game.phase(PENDING + 1);
+		// Nothing can come through a disk that gives nothing back, so that wait stays short.
+		row.during = await game.phase(PENDING + 1, mode === 'gone' ? 4_000 : waitMs);
 		row.hits = disk.hits;
 		disk.mode = null;
 		row.after = await game.phase(PENDING + 2);
@@ -76,7 +77,7 @@ export async function diskCase(healthy, { mode, armedAt, waitMs = 4_000 }) {
 		collect(game);
 		await within(game.run.coordinator.stop(), 30_000, 'stop').catch((error) => row.errors.push(`stop: ${error.code ?? error.message}`));
 	} catch (error) { row.errors.push(`broke: ${error.code ?? error.message}`); }
-	finally { disks.delete(name); await rm(directory, { recursive: true, force: true }); }
+	finally { disks.delete(name); await rm(directory, { recursive: true, force: true, maxRetries: 10 }); }
 	row.lost = [1, 2, 3, 4, 5, 6, 7].filter((n) => !row.delivered.includes(n));
 	// The messages from before the goal are heard again when it starts in the very moment they are marked read, on any disk.
 	row.twice = [...new Set(row.delivered.filter((n, at) => n > PENDING && row.delivered.indexOf(n) !== at))];
@@ -99,7 +100,7 @@ export async function runDiskCases({ cases, seed, shard = 0, shards = 1, paralle
 			for (let next = mine.shift(); next; next = mine.shift()) { const row = { index: next.index, ...await diskCase(healthy, { ...next, waitMs }) }; results.push(row); onCase(row); }
 		}));
 		return results;
-	} finally { await rm(healthy, { recursive: true, force: true }); }
+	} finally { await rm(healthy, { recursive: true, force: true, maxRetries: 10 }); }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
