@@ -11,14 +11,16 @@ public final class ClockProbe {
 	public static void main(String[] args) throws Exception {
 		net.minecraft.SharedConstants.tryDetectVersion();
 		net.minecraft.server.Bootstrap.bootStrap();
-		for (String scene : List.of("clock right, one working", "clock set back 1 h, one working", "clock set back 1 h, both at rest")) {
+		for (String scene : List.of("clock right, one thinking", "clock set back 1 h, one thinking", "clock set back 1 h, one cut off", "clock set back 1 h, one starting", "clock set back 1 h, both at rest")) {
 			long made = System.currentTimeMillis() + (scene.contains("back") ? 3_600_000L : -3_600_000L);
 			Path world = Files.createTempDirectory("clock-probe-");
 			try (var storage = open(world)) {
 				var data = storage.computeIfAbsent(AgentSavedData.TYPE);
 				AgentRecord first = data.registry().create("codex", "gpt-6.1-sol", "low", Optional.of("Builder"), made);
 				data.registry().create("codex", "gpt-6.1-sol", "low", Optional.of("Miner"), made);
-				if (scene.contains("working")) data.registry().start(first.agentId(), "get wood", made);
+				if (!scene.contains("rest")) data.registry().start(first.agentId(), "get wood", made);
+				if (scene.contains("thinking")) data.registry().beginPlanning(first.agentId(), made);
+				if (scene.contains("cut off")) data.registry().disconnect(first.agentId(), made);
 				storage.saveAndJoin();
 			}
 			String opened;
