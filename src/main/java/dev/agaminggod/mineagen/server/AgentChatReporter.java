@@ -140,8 +140,7 @@ public final class AgentChatReporter {
 
 	/** What a player who cannot control agents reads when an agent cannot think: the reason names the server's tools and folders. */
 	private static final String NOTICE_FOR_OTHERS = "The AI tool this agent uses needs an operator's attention.";
-	/** The coordinator's count of messages the bot will never read, with nothing of the server in it: whoever said them reads it. */
-	/** Notices whose own words are for everyone: messages that were lost, and a new task that could not be read. */
+	/** Notices with nothing of the server in them, for whoever spoke: messages the bot will never read, and a new task that could not be read. */
 	private static final java.util.Set<String> FOR_EVERYONE = java.util.Set.of("MESSAGES_NOT_TAKEN", "TASK_NOT_READ");
 
 	/**
