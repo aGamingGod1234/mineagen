@@ -2906,6 +2906,11 @@ export class DynamicCoordinator extends EventEmitter {
 		const probeDeadline = this.#providerProbeDeadlines.get(record.agentId);
 		const now = safeClockRead(this.#epochNow);
 		if (probeDeadline !== undefined && now !== null && now < probeDeadline) {
+			// Nothing else wakes a resting bot, so what was said to it keeps its own timer until the wait is over.
+			if (request.conversationOnly === true && !this.#nativeConversationRecoveries.has(record.agentId)) {
+				this.#waitForProvider(record, request, probeDeadline);
+				return null;
+			}
 			const deferred = this.#deferredProviderRecovery.get(record.agentId);
 			this.#deferredProviderRecovery.set(record.agentId, mergePlannerRequest(deferred, request));
 			return null;
