@@ -184,6 +184,11 @@ final class WaterCrossing {
 		if (stepTicks % 5 == 0) look(player, 2);
 		boolean arrived = arrived(player, step);
 		if (!arrived && moveTicks == 0 && !near(player, step.from())) return again();
+		// Pushed off its place by the water, but not far: back to the middle first, or its clicks fall short.
+		if (!arrived && moveTicks == 0 && step.floor() != null && player.onGround() && off(player, step.from()) > 0.65D) {
+			walkTo(player, step.from());
+			return State.RUNNING;
+		}
 		// Lava showing: a block into it when one goes, and never on this way.
 		for (BlockPos cell : step.cut()) {
 			if (!level.getFluidState(cell).is(FluidTags.LAVA)) continue;
@@ -348,6 +353,17 @@ final class WaterCrossing {
 		return State.RUNNING;
 	}
 
+	private static double off(ServerPlayer player, BlockPos from) {
+		return Math.hypot(player.getX() - from.getX() - 0.5D, player.getZ() - from.getZ() - 0.5D);
+	}
+
+	private void walkTo(ServerPlayer player, BlockPos cell) {
+		Vec3 to = Vec3.atBottomCenterOf(cell);
+		float yaw = AgentInputStates.turnYaw(player.getYRot(), yaw(player, to));
+		boolean facing = Math.abs(AgentInputStates.shortestAngleDelta(yaw, yaw(player, to))) < 25.0F;
+		apply(player, facing ? 1.0F : 0.0F, false, false, false, yaw, player.getXRot(), player.getInventory().getSelectedSlot());
+	}
+
 	private State move(ServerPlayer player, Step step) {
 		if (++moveTicks > MOVE_TICKS) return refuse(step.to());
 		// Falling stone, or a block washed in: open the step again.
@@ -379,7 +395,7 @@ final class WaterCrossing {
 	}
 
 	private static boolean near(ServerPlayer player, BlockPos from) {
-		return Math.hypot(player.getX() - from.getX() - 0.5D, player.getZ() - from.getZ() - 0.5D) < 1.2D && Math.abs(player.getY() - from.getY()) < 1.3D;
+		return off(player, from) < 1.2D && Math.abs(player.getY() - from.getY()) < 1.3D;
 	}
 
 	/** Nothing left to mine: air, water, or a plant the body walks through. */

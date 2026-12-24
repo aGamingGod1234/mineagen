@@ -82,6 +82,7 @@ public final class WaterPlanVerification {
 		wetSpot();
 		lava();
 		breath();
+		edge();
 		return passed;
 	}
 
@@ -129,6 +130,17 @@ public final class WaterPlanVerification {
 			}
 		Rock shut = new Rock().put(Kind.LAVA, -2, 38, -2, 2, 44, 2).put(Kind.SHUT, -1, 39, -1, 1, 42, 1).body();
 		check(way(shut, tunnelTo(20), false, 64) == null, "no way out of a cell with lava all round");
+	}
+
+	private static void edge() {
+		// A stream along the only corridor, with a hole of the given depth beside its second cell.
+		for (int depth : new int[] {2, 8}) {
+			Rock stream = new Rock().put(Kind.FLOW, 1, 40, 0, 3, 40, 0).put(Kind.OPEN, 1, 41, 0, 3, 41, 0).put(Kind.OPEN, 4, 40, 0, 12, 41, 0)
+					.put(Kind.OPEN, 2, 40 - depth, 1, 2, 41, 1).put(Kind.ROCK, 2, 39 - depth, 1, 2, 39 - depth, 1).body();
+			List<Step> along = way(stream, tunnelTo(12), false, 0);
+			boolean beside = along != null && along.stream().anyMatch(step -> step.to().equals(new BlockPos(2, 40, 0)));
+			check(beside == (depth == 2), "wades beside a drop of 2, never of 8: " + depth + " " + along);
+		}
 	}
 
 	private static void breath() {

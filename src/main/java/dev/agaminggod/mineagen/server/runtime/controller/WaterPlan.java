@@ -45,6 +45,8 @@ final class WaterPlan {
 	static final int UNSEEN_STEPS = 5;
 	/** Moves in a row with the head under water: about 7 of the 15 seconds of breath. */
 	static final int MAX_UNDER = 14;
+	/** Water that runs carries the body along: never into it beside a fall longer than this. */
+	static final int SAFE_FALL = 3;
 	/** An end this near water is likely to meet it again at once. */
 	static final int NEAR_WATER = 600;
 
@@ -286,13 +288,26 @@ final class WaterPlan {
 		return false;
 	}
 
+	/** Whether water in the body's place there could wash it over an edge; an edge whose foot was not seen counts as deep. */
+	private boolean carriedOver(BlockPos at, boolean afloat) {
+		int x = at.getX(), y = at.getY(), z = at.getZ();
+		if (!afloat && ground.at(x, y, z) != Kind.FLOW && ground.at(x, y + 1, z) != Kind.FLOW) return false;
+		for (Direction side : Direction.Plane.HORIZONTAL) {
+			int nx = x + side.getStepX(), nz = z + side.getStepZ(), fall = 0;
+			if (!dry(nx, y, nz)) continue;
+			while (fall <= SAFE_FALL && dry(nx, y - 1 - fall, nz)) fall++;
+			if (fall > SAFE_FALL || fall > 0 && ground.at(nx, y - 1 - fall, nz) == Kind.UNKNOWN || ground.at(nx, y - 1 - fall, nz) == Kind.LAVA) return true;
+		}
+		return false;
+	}
+
 	private Kind kind(BlockPos at) {
 		return ground.at(at.getX(), at.getY(), at.getZ());
 	}
 
 	private void go(Node from, Move move, BlockPos to, boolean afloat, List<BlockPos> cut, BlockPos floor, int price, int under, boolean unseen, int put) {
 		int placed = from.placed + put, cost = from.cost + price;
-		if (under > MAX_UNDER || placed > blocks) return;
+		if (under > MAX_UNDER || placed > blocks || carriedOver(to, afloat)) return;
 		long key = key(to.getX(), to.getY(), to.getZ(), afloat);
 		int known = index.get(key);
 		Node node;
