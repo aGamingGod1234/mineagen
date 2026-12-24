@@ -73,8 +73,6 @@ public final class GameThreadWaitVerification {
 	/** Ask Minecraft whether ground is there and then look at it, which stops the game while that ground is still being made. Each is one single call, so whatever is new beside or below it is still named. */
 	private static final Set<String> KNOWN_GROUND = Set.of(
 			"AdvancedInteractionService.requireBlockPreflight > ServerLevel.hasChunkAt",
-			"AgentManager.findRecoverySpawn > ServerLevel.getChunk",
-			"AgentManager.recoveryColumn > ServerLevel.getHeightmapPos",
 			"BreakExposureEvidence.capture > LevelReader.hasChunkAt",
 			"DeathSiteSight.facts > ServerLevel.hasChunkAt",
 			"EdgeExposure.glance > Level.hasChunkAt",
