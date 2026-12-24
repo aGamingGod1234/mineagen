@@ -65,6 +65,7 @@ public final class PickupRouteLimitTickVerification {
 			verifyStraightRoute();
 			verifyCobwebRoute();
 			verifyCrouchedCobwebRoute();
+			verifyDropBehindTheLip();
 		} finally {
 			components.set(holder, original);
 		}
@@ -177,6 +178,43 @@ public final class PickupRouteLimitTickVerification {
 		check("ITEM_PICKUP_TIMED_OUT".equals(late.reasonCode()), "past the crouched walking time the pickup times out: " + late);
 	}
 
+	/**
+	 * A block broken one below the feet: its drop is last seen in the air and lands behind the lip of the hole, out of view.
+	 * From the seen height the lip counts as in reach, and the body once waited there until the pickup timed out.
+	 */
+	private static void verifyDropBehindTheLip() {
+		Vec3 inTheAir = new Vec3(1.13D, 63.9D, 0.5D), landed = new Vec3(1.13D, 63.0D, 0.5D);
+		Vec3 onTheLip = new Vec3(0.4D, 64.0D, 0.5D);
+		check(reach(inTheAir).contains(onTheLip) && !reach(landed).contains(onTheLip), "the lip reaches the drop in the air and not the landed one");
+
+		check(ServerItemPickupController.settled(inTheAir, hole(1, true)).equals(landed), "a drop that fell out of view is looked for on the seen floor below");
+		check(ServerItemPickupController.settled(inTheAir, hole(1, false)).equals(inTheAir), "an unseen floor is not assumed: the drop stays where it was seen");
+		check(ServerItemPickupController.settled(inTheAir, hole(20, true)).equals(inTheAir), "a shaft deeper than the limit is not followed down");
+		check(ServerItemPickupController.settled(landed, hole(1, true)).equals(landed), "a drop on the floor stays put");
+
+		Vec3 overTheRim = new Vec3(1.05D, 64.5D, 0.5D), pastTheRim = new Vec3(1.13D, 64.5D, 0.5D);
+		check(ServerItemPickupController.settled(overTheRim, hole(1, true)).equals(new Vec3(1.05D, 64.0D, 0.5D)), "a drop whose edge is still over the rim rests on the rim");
+		check(ServerItemPickupController.settled(pastTheRim, hole(1, true)).equals(landed), "a drop clear of the rim falls to the floor");
+	}
+
+	private static AABB reach(Vec3 drop) {
+		return ServerItemPickupController.pickupStandingRegion(new AABB(HERE.x - 0.3D, HERE.y, HERE.z - 0.3D, HERE.x + 0.3D, HERE.y + 1.8D, HERE.z + 0.3D), HERE,
+				new AABB(drop.x - 0.125D, drop.y, drop.z - 0.125D, drop.x + 0.125D, drop.y + 0.25D, drop.z + 0.125D));
+	}
+
+	/** Stone up to 63 with a hole {@code depth} deep at 1,0; {@code floorSeen} false hides only the hole's floor. */
+	private static MinecraftNavigationWorld hole(int depth, boolean floorSeen) {
+		CobwebTerrain terrain = new CobwebTerrain(List.of()) {
+			@Override public BlockState getBlockState(BlockPos position) {
+				boolean open = position.getX() == 1 && position.getZ() == 0 && position.getY() < 64 && position.getY() >= 64 - depth;
+				return open ? Blocks.AIR.defaultBlockState() : super.getBlockState(position);
+			}
+			@Override public boolean sees(int x, int y, int z) { return floorSeen || x != 1 || z != 0 || y != 63 - depth; }
+		};
+		return new MinecraftNavigationWorld(terrain,
+				new dev.agaminggod.mineagen.server.perception.SeenTerrain.Reader<>(new dev.agaminggod.mineagen.server.perception.SeenTerrain.Memory<>(), terrain, 1L, null));
+	}
+
 	private static Fixture cobwebFixture(Vec3 dropAt, List<GridPosition> route, long timeoutMs) throws Exception {
 		Fixture fixture = fixture(dropAt, route, timeoutMs);
 		CobwebTerrain terrain = new CobwebTerrain(route);
@@ -186,7 +224,7 @@ public final class PickupRouteLimitTickVerification {
 	}
 
 	/** Stone floor, cobweb in each route cell, air above; all of it in sight. */
-	private static final class CobwebTerrain implements net.minecraft.world.level.BlockGetter,
+	private static class CobwebTerrain implements net.minecraft.world.level.BlockGetter,
 			dev.agaminggod.mineagen.server.perception.SeenTerrain.Source<BlockState> {
 		private final java.util.Set<BlockPos> webs = new java.util.HashSet<>();
 

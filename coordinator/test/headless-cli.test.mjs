@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import path from 'node:path';
-import { pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import test from 'node:test';
 import { MAX_SUMMARY_REPORT_BYTES, hydrateArtifactReport } from '../src/benchmark/report-artifacts.mjs';
 import {
@@ -332,12 +332,12 @@ test('isolates append-only evidence between unselected direct-CLI scenarios', as
 });
 
 test('help is secret-free and importing the module has no execution side effects', () => {
-	const modulePath = path.resolve('src/headless-matrix.mjs');
-	const help = spawnSync(process.execPath, [modulePath, '--help'], { encoding: 'utf8' });
+	const moduleUrl = new URL('../src/headless-matrix.mjs', import.meta.url);
+	const help = spawnSync(process.execPath, [fileURLToPath(moduleUrl), '--help'], { encoding: 'utf8' });
 	assert.equal(help.status, 0);
 	assert.doesNotMatch(help.stdout, /HEADLESS_SECRET|super-secret-value/i);
 	assert.match(help.stdout, /--config/);
-	const imported = spawnSync(process.execPath, ['--input-type=module', '-e', `import ${JSON.stringify(pathToFileURL(modulePath).href)};`], { encoding: 'utf8' });
+	const imported = spawnSync(process.execPath, ['--input-type=module', '-e', `import ${JSON.stringify(moduleUrl.href)};`], { encoding: 'utf8' });
 	assert.equal(imported.status, 0);
 	assert.equal(imported.stdout, '');
 	assert.equal(imported.stderr, '');

@@ -3,9 +3,10 @@ import { FactLifecycle, ageText, deadSample, directBlockEvidence, evidenceClock,
 import { occupiedOreCell, SOLID_ORE } from './seen-resources.mjs';
 export { observedBlocks } from './seen-resource-facts.mjs';
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, unlink } from 'node:fs/promises';
-import { resolve, join } from 'node:path';
+import { copyFile, mkdir, open, readFile, readdir, rename, stat, unlink } from 'node:fs/promises';
+import { basename, resolve, join } from 'node:path';
 import { fileTurn } from './file-turns.mjs';
+import { SeenSave } from './seen-save.mjs';
 import { advanceTravel, contradictSightings, contradictSurface, createSearch, recordPlacement, finishTravel, footings, observeSearch, recordLook, recordSightings, restoreSearch, seenWith, serializeSearch, startTravel } from './search-coverage.mjs';
 
 export const CELL_SIZE = 8;
@@ -35,12 +36,31 @@ export function spatialCellKey(x, y, z) {
 	return [x, y, z].map((value) => Math.floor(value / CELL_SIZE)).join(',');
 }
 
+/** The disk refused (full, locked, unplugged): the file may be fine, so nothing about it may be given up. */
+export const isDiskFault = (error) => typeof error?.syscall === 'string';
+
+const fingerprintOf = (bytes) => createHash('sha256').update(bytes).digest('hex');
+
+/**
+ * Renames a file whose content is unusable to `<name>.damaged` (then `.damaged-2`, ...), so its owner can start again and
+ * nothing is deleted. keep: the owner goes on with part of the content, so the file stays until its next write replaces
+ * it; one that cannot be replaced is copied once, not at every start.
+ */
+export async function setFileAside(file, { keep = false } = {}) {
+	let aside = `${file}.damaged`, latest = null;
+	for (let n = 2; await stat(aside).then(() => true, (error) => { if (error.code !== 'ENOENT') throw error; return false; }); n++) { latest = aside; aside = `${file}.damaged-${n}`; }
+	if (keep && latest !== null && (await readFile(latest)).equals(await readFile(file))) return;
+	await (keep ? copyFile : rename)(file, aside).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+}
+
 /** One coordinator instance owns each agent file; writes replace complete bounded records. */
 export class AtomicAgentStore {
-	#directory; #namespace; #writes = new Map(); #partition; #persistedParts = new Map(); #sync;
+	#directory; #namespace; #writes = new Map(); #partition; #persistedParts = new Map(); #sync; #onDamaged;
 	// sync: false skips file.sync for a store whose folder is deleted on close, where no restart can read it back.
-	constructor({ directory = null, namespace, partition = null, sync = true }) {
+	// onDamaged({ store, file, reason }) hears of every record that was set aside.
+	constructor({ directory = null, namespace, partition = null, sync = true, onDamaged = null }) {
 		this.#directory = directory === null ? null : resolve(directory);
+		this.#onDamaged = onDamaged;
 		this.#namespace = namespace;
 		this.#partition = partition;
 		this.#sync = sync;
@@ -49,16 +69,87 @@ export class AtomicAgentStore {
 		if (this.#directory === null) return null;
 		await this.#writes.get(agentId);
 		const saved = await this.#readRecord(agentId);
-		const keys = saved === null ? null : this.#partition?.keys(saved);
+		const keys = saved === null ? null : this.#partition?.keys(saved, agentId);
 		if (keys == null) return saved;
 		const parts = new Map();
 		for (const key of keys) {
 			const partKey = this.#partitionKey(agentId, key);
-			const entry = await this.#readRecordWithHash(partKey);
+			let entry;
+			try {
+				entry = await this.#readRecordWithHash(partKey);
+				if (entry.value !== null) this.#partition.checkPart(saved, key, entry.value);
+			} catch (error) {
+				// One owner's damaged part costs that owner's records, never the others'.
+				if (isDiskFault(error)) throw error;
+				await this.setAside(partKey, error);
+				continue;
+			}
 			if (entry.fingerprint !== null) this.#persistedParts.set(partKey, entry.fingerprint);
-			parts.set(key, entry.value);
+			if (entry.value !== null) parts.set(key, entry.value);
+			else this.#onDamaged?.({ store: this.#namespace, file: basename(this.#path(partKey)), reason: 'missing' });
 		}
 		return this.#partition.join(saved, parts);
+	}
+	/**
+	 * read() for an owner that must go on without an unusable record. check(value) returns the value to use or throws.
+	 * A damaged record is set aside and reads as { value: null, damaged: true }; a disk fault still throws.
+	 */
+	async recover(agentId, check = (value) => value) {
+		try {
+			const saved = await this.read(agentId);
+			return { value: saved === null ? null : check(saved), damaged: false };
+		} catch (error) {
+			if (isDiskFault(error)) throw error;
+			await this.setAside(agentId, error);
+			return { value: null, damaged: true };
+		}
+	}
+	/** keep: see setFileAside. */
+	async setAside(agentId, error, options) {
+		await this.#aside(this.#path(agentId), error, options);
+		this.#persistedParts.delete(agentId);
+	}
+	/**
+	 * setAside for a record of readAll(), which may belong to an owner at work: a file written since stays, and one the disk
+	 * will not move is only reported, so it stops nobody else.
+	 */
+	async setRecordAside({ name, fingerprint }, error) {
+		const file = join(this.#directory, name);
+		try {
+			await this.#aside(file, error, { unless: async () => fingerprintOf(await readFile(file)) !== fingerprint });
+		} catch (refused) {
+			if (!isDiskFault(refused)) throw refused;
+			if (refused.code !== 'ENOENT') this.#report(file, `${error.message}, not moved: ${refused.code}`);
+		}
+	}
+	async #aside(file, error, { unless = null, ...options } = {}) {
+		if (await fileTurn(file, async () => await unless?.() === true || void await setFileAside(file, options))) return;
+		this.#report(file, String(error?.message ?? error));
+	}
+	#report(file, reason) { this.#onDamaged?.({ store: this.#namespace, file: basename(file), reason: reason.slice(0, 200) }); }
+	/** The part of one owner under this key, or null. Damage is set aside; a disk fault throws. */
+	async readPart(agentId, key, check) {
+		if (this.#directory === null) return null;
+		return (await this.recover(this.#partitionKey(agentId, key), (part) => { check(part); return part; })).value;
+	}
+	/**
+	 * Every record of this store, for an owner whose index is gone: [{ name, value, fingerprint }], value null if
+	 * unreadable. refused(name, error) hears of a file the disk will not read and may throw; without it such a file throws.
+	 */
+	async readAll({ refused = (_name, error) => { throw error; } } = {}) {
+		if (this.#directory === null) return [];
+		const names = await readdir(this.#directory).catch((error) => { if (error.code === 'ENOENT') return []; throw error; });
+		const records = [];
+		for (const name of names) {
+			if (!name.startsWith(`${this.#namespace}-`) || !name.endsWith('.json')) continue;
+			let value = null, bytes;
+			const file = join(this.#directory, name);
+			try { bytes = await fileTurn(file, () => readFile(file)); }
+			catch (error) { if (error.code !== 'ENOENT') refused(name, error); continue; }
+			try { value = JSON.parse(bytes.toString('utf8')); } catch { /* unreadable: value stays null */ }
+			records.push({ name, value, fingerprint: fingerprintOf(bytes) });
+		}
+		return records;
 	}
 	async #readRecord(agentId) {
 		return (await this.#readRecordWithHash(agentId)).value;
@@ -67,10 +158,14 @@ export class AtomicAgentStore {
 		try {
 			const file = this.#path(agentId), bytes = await fileTurn(file, () => readFile(file));
 			if (bytes.length > MAX_FILE_BYTES) throw new Error('MEMORY_FILE_TOO_LARGE');
-			return { value: JSON.parse(bytes.toString('utf8')), fingerprint: createHash('sha256').update(bytes).digest('hex') };
+			const value = JSON.parse(bytes.toString('utf8'));
+			// No owner saves null: read as "nothing saved" it would hide a loss.
+			if (value === null) throw new Error('EMPTY_RECORD');
+			return { value, fingerprint: fingerprintOf(bytes) };
 		} catch (error) { if (error.code === 'ENOENT') return { value: null, fingerprint: null }; throw error; }
 	}
-	write(agentId, value, { dirtyParts = null } = {}) {
+	/** sync false: a record its owner can do without is not forced out; after a power cut it may be missing or damaged. */
+	write(agentId, value, { dirtyParts = null, sync = this.#sync } = {}) {
 		if (this.#directory === null) return Promise.resolve();
 		// Capture every owner record before yielding, preserving snapshot/ACK fences. When the caller names the mutated
 		// partition keys and no prior write is in flight, skip re-serializing unchanged partitions already on disk.
@@ -90,26 +185,26 @@ export class AtomicAgentStore {
 		const pending = previous.catch(() => {}).then(async () => {
 			await mkdir(this.#directory, { recursive: true });
 			for (const [key, bytes] of parts) {
-				const fingerprint = createHash('sha256').update(bytes).digest('hex');
+				const fingerprint = fingerprintOf(bytes);
 				if (this.#persistedParts.get(key) === fingerprint) continue;
-				await this.#writeRecord(key, bytes);
+				await this.#writeRecord(key, bytes, sync);
 				this.#persistedParts.set(key, fingerprint);
 			}
 			// Publish new owners only after their files: a failure leaves the previous manifest intact, and existing owners are
 			// independently atomic records.
-			await this.#writeRecord(agentId, encoded);
+			await this.#writeRecord(agentId, encoded, sync);
 		});
 		this.#writes.set(agentId, pending);
 		return pending.finally(() => { if (this.#writes.get(agentId) === pending) this.#writes.delete(agentId); });
 	}
 	#partitionKey(agentId, key) { return `part:${createHash('sha256').update(JSON.stringify([agentId, key])).digest('hex')}`; }
-	#writeRecord(agentId, encoded) {
+	#writeRecord(agentId, encoded, sync) {
 		const target = this.#path(agentId);
 		return fileTurn(target, async () => {
 			const temporary = `${target}.${randomUUID()}.tmp`;
 			try {
 				const file = await open(temporary, 'wx', 0o600);
-				try { await file.writeFile(encoded, 'utf8'); if (this.#sync) await file.sync(); } finally { await file.close(); }
+				try { await file.writeFile(encoded, 'utf8'); if (sync) await file.sync(); } finally { await file.close(); }
 				await rename(temporary, target);
 			} finally { await unlink(temporary).catch((error) => { if (error.code !== 'ENOENT') throw error; }); }
 		});
@@ -144,12 +239,12 @@ function bucketFill({ actionType, args, state, reasonCode, message }, scope) {
 /** Retains only observations and action failures, partitioned by world, dimension and height. */
 export class ObservedMemoryStore {
 	#agents = new Map(); #loads = new Map(); #loaded = new Set(); #epochs = new Map(); #lifecycles = new Map(); #disk; #maximumCells; #maximumBlocks; #maximumScopes; #staleAfterTicks; #blockedForTicks;
-	constructor({ directory = null, maximumCells = 256, maximumBlocks = 1024, maximumScopes = 16, staleAfterTicks = 1200, blockedForTicks = 200 } = {}) {
+	constructor({ directory = null, onDamaged = null, maximumCells = 256, maximumBlocks = 1024, maximumScopes = 16, staleAfterTicks = 1200, blockedForTicks = 200, changesBytes = undefined } = {}) {
 		for (const value of [maximumCells, maximumBlocks, maximumScopes, staleAfterTicks, blockedForTicks]) {
 			if (!Number.isSafeInteger(value) || value < 1) throw new TypeError('memory bounds must be positive integers');
 		}
 		if (maximumCells > 2048 || maximumBlocks > 2048 || maximumScopes > 32) throw new TypeError('memory capacity exceeds the durable record budget');
-		this.#disk = new AtomicAgentStore({ directory, namespace: 'observed' });
+		this.#disk = new SeenSave({ directory, onDamaged, changesBytes });
 		this.#maximumCells = maximumCells; this.#maximumBlocks = maximumBlocks; this.#maximumScopes = maximumScopes;
 		this.#staleAfterTicks = staleAfterTicks; this.#blockedForTicks = blockedForTicks;
 	}
@@ -161,21 +256,9 @@ export class ObservedMemoryStore {
 		return pending.finally(() => { if (this.#loads.get(agentId) === pending) this.#loads.delete(agentId); });
 	}
 	async #load(agentId, epoch) {
-		const saved = await this.#disk.read(agentId);
+		const { value: scopes } = await this.#disk.recover(agentId, (saved) => this.#restoreScopes(saved));
 		if ((this.#epochs.get(agentId) ?? 0) !== epoch) return;
-		if (saved === null) { this.#loaded.add(agentId); return; }
-		if (saved.version !== 1 || !Array.isArray(saved.scopes)) throw new Error('INVALID_OBSERVED_MEMORY');
-		const scopes = new Map();
-		for (const scope of saved.scopes.slice(-this.#maximumScopes)) {
-			if (typeof scope.worldId !== 'string' || typeof scope.dimension !== 'string' || !Array.isArray(scope.cells) || !Array.isArray(scope.blocks) || !Number.isSafeInteger(scope.tick)) throw new Error('INVALID_OBSERVED_MEMORY');
-			if (scope.worldId.startsWith('session:') || scope.dimension === UNKNOWN_DIMENSION) continue;
-			const cells = new Map(scope.cells.filter(validCell).slice(-this.#maximumCells).map((cell) => [cell.key, projectCell(cell)]));
-			const blocks = new Map(scope.blocks.filter(validBlock).slice(-this.#maximumBlocks).map((block) => [block.key, projectBlock(block)]));
-			const search = restoreSearch(scope.search);
-			// A saved surface that saved blocks disprove is dropped now, before those block records can be evicted.
-			for (const block of blocks.values()) if (search.surfaceCells.size > 0) contradictSurface(search, block.key, block.blockId);
-			scopes.set(scopeKey(scope.worldId, scope.dimension), { worldId: scope.worldId, dimension: scope.dimension, tick: scope.tick, position: observationPosition({ position: scope.position }), cells, blocks, items: new Map(), search });
-		}
+		if (scopes === null) { this.#loaded.add(agentId); return; }
 		const live = this.#agents.get(agentId);
 		if (live) for (const [key, scope] of live.scopes) {
 			const previous = scopes.get(key);
@@ -190,13 +273,29 @@ export class ObservedMemoryStore {
 		this.#agents.set(agentId, agent);
 		this.#loaded.add(agentId);
 	}
+	#restoreScopes(saved) {
+		if (saved.version !== 1 || !Array.isArray(saved.scopes)) throw new Error('INVALID_OBSERVED_MEMORY');
+		const scopes = new Map();
+		for (const scope of saved.scopes.slice(-this.#maximumScopes)) {
+			if (typeof scope.worldId !== 'string' || typeof scope.dimension !== 'string' || !Array.isArray(scope.cells) || !Array.isArray(scope.blocks) || !Number.isSafeInteger(scope.tick)) throw new Error('INVALID_OBSERVED_MEMORY');
+			if (scope.worldId.startsWith('session:') || scope.dimension === UNKNOWN_DIMENSION) continue;
+			const cells = new Map(scope.cells.filter(validCell).slice(-this.#maximumCells).map((cell) => [cell.key, projectCell(cell)]));
+			const blocks = new Map(scope.blocks.filter(validBlock).slice(-this.#maximumBlocks).map((block) => [block.key, projectBlock(unpackTags(block, saved.tagSets))]));
+			const search = restoreSearch(scope.search);
+			// A saved surface that saved blocks disprove is dropped now, before those block records can be evicted.
+			for (const block of blocks.values()) if (search.surfaceCells.size > 0) contradictSurface(search, block.key, block.blockId);
+			scopes.set(scopeKey(scope.worldId, scope.dimension), { worldId: scope.worldId, dimension: scope.dimension, tick: scope.tick, position: observationPosition({ position: scope.position }), cells, blocks, items: new Map(), search });
+		}
+		return scopes;
+	}
 	async flush(agentId) {
 		const epoch = this.#epochs.get(agentId) ?? 0;
 		await this.load(agentId);
 		if ((this.#epochs.get(agentId) ?? 0) !== epoch) return;
 		const agent = this.#agents.get(agentId);
 		// Drops may move or despawn while offline, so only durable block sightings are restored.
-		return this.#disk.write(agentId, { version: 1, scopes: agent ? [...agent.scopes.values()].filter((scope) => !scope.worldId.startsWith('session:') && scope.dimension !== UNKNOWN_DIMENSION).map(({ items: _transientDrops, rayDisproofs: _sessionDisproofs, sampleWallMs: _sessionWall, ...scope }) => ({ ...scope, cells: [...scope.cells.values()], blocks: [...scope.blocks.values()], search: serializeSearch(scope.search) })) : [] });
+		const scopes = agent ? [...agent.scopes.values()].filter((scope) => !scope.worldId.startsWith('session:') && scope.dimension !== UNKNOWN_DIMENSION).map(({ items: _transientDrops, rayDisproofs: _sessionDisproofs, sampleWallMs: _sessionWall, ...scope }) => ({ ...scope, cells: [...scope.cells.values()], blocks: [...scope.blocks.values()], search: serializeSearch(scope.search) })) : [];
+		return this.#disk.write(agentId, scopes, tagTable);
 	}
 	ingest(agentId, observation, { snapshot = true, admitted = false } = {}) {
 		const worldId = observationWorldId(observation), dimension = observationDimension(observation);
@@ -330,9 +429,9 @@ export class ObservedMemoryStore {
 		for (const [kind, values] of [['blocks', scope.blocks], ['items', scope.items]]) {
 			for (const row of values.values()) {
 				const item = kind === 'items';
-				if ((item ? visibleItems : visibleBlocks).has(item ? row.stableId : row.key) || !relevant(row, item)) continue;
+				// The age check is the cheap one and drops most rows, so it comes first.
 				const ageS = seenAge(row, observation, tick);
-				if (ageS === null) continue;
+				if (ageS === null || (item ? visibleItems : visibleBlocks).has(item ? row.stableId : row.key) || !relevant(row, item)) continue;
 				candidates.push({ kind, tick: row.lastSeenTick, row: {
 					...(item ? { stableId: row.stableId, itemId: row.itemId, count: row.count } : { blockId: row.blockId }),
 					x: item ? Math.round(row.x * 10) / 10 : row.x, y: item ? Math.round(row.y * 10) / 10 : row.y, z: item ? Math.round(row.z * 10) / 10 : row.z, src: `seen ${ageText(ageS)}`,
@@ -488,7 +587,7 @@ export class ObservedMemoryStore {
 	}
 	clear(agentId) {
 		for (const id of agentId === undefined ? new Set([...this.#agents.keys(), ...this.#loads.keys(), ...this.#loaded]) : [agentId]) {
-			this.#agents.delete(id); this.#loaded.delete(id); this.#loads.delete(id); this.#lifecycles.delete(id);
+			this.#agents.delete(id); this.#loaded.delete(id); this.#loads.delete(id); this.#lifecycles.delete(id); this.#disk.forget(id);
 			this.#epochs.set(id, (this.#epochs.get(id) ?? 0) + 1);
 		}
 	}
@@ -530,6 +629,23 @@ function validBlock(block) { return block && typeof block.key === 'string' && [b
 function projectCell(cell) {
 	return Object.fromEntries(['key', 'seen', 'visited', 'firstObservedTick', 'lastObservedTick', 'lastSeenTick', 'lastVisitedTick', 'blockedAtTick', 'blockedUntilTick', 'reasonCode'].filter((field) => cell[field] !== undefined).map((field) => [field, cell[field]]));
 }
+/**
+ * Blocks of one kind share one tag list, and the lists were three quarters of a file that is written after every action.
+ * On disk each list is saved once in tagSets and a block names its place there; files from before hold the lists themselves.
+ */
+function tagTable() {
+	const sets = [], byBlock = new Map();
+	const pack = (block) => {
+		if (!Array.isArray(block.tags)) return block;
+		let known = byBlock.get(block.blockId);
+		if (known === undefined) { known = []; byBlock.set(block.blockId, known); }
+		let at = known.find((index) => sets[index] === block.tags || sets[index].length === block.tags.length && sets[index].every((tag, i) => tag === block.tags[i]));
+		if (at === undefined) { at = sets.push(block.tags) - 1; known.push(at); }
+		return { ...block, tags: at };
+	};
+	return { sets, pack };
+}
+const unpackTags = (block, sets) => Number.isSafeInteger(block.tags) ? { ...block, tags: sets?.[block.tags] } : block;
 function projectBlock(block) {
 	return { key: block.key, x: block.x, y: block.y, z: block.z, blockId: block.blockId, ...(typeof block.fullCube === 'boolean' ? { fullCube: block.fullCube } : {}), ...(Array.isArray(block.tags) ? { tags: block.tags.filter(tag => typeof tag === 'string').slice(0, 32) } : {}), ...(Number.isFinite(block.seenAtEpochMs) ? { seenAtEpochMs: block.seenAtEpochMs } : {}), ...(typeof block.blockState === 'string' ? { blockState: block.blockState.slice(0, 1024), blockStateObservedTick: Number.isSafeInteger(block.blockStateObservedTick) && block.blockStateObservedTick >= 0 && block.blockStateObservedTick <= block.lastSeenTick ? block.blockStateObservedTick : block.lastSeenTick } : {}), firstSeenTick: block.firstSeenTick, lastSeenTick: block.lastSeenTick };
 }

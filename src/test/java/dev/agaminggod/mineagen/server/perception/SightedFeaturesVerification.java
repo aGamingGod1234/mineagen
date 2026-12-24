@@ -46,6 +46,7 @@ public final class SightedFeaturesVerification {
 		surveyRequests();
 		seenPartsOnly();
 		stableClusterKeys();
+		nearestPiecesAsSorted();
 		surveysAcknowledge();
 		fogRange();
 		structureSizeFromSeenBlocks();
@@ -489,6 +490,21 @@ public final class SightedFeaturesVerification {
 		var near = FarSight.cluster(List.of(found(10, 64, 0), found(10, 65, 0)), SightedFeaturesVerification::horizontal).getFirst();
 		check(FarSight.seenPart(near, member -> true, SightedFeaturesVerification::horizontal, 16).count() == 2, "up close one seen block is enough");
 		check(FarSight.seenPart(near, member -> false, SightedFeaturesVerification::horizontal, 16).count() == 0, "nothing seen, nothing reported");
+	}
+
+	/** The nearest pieces of a structure are the head of the full stable sort, ties in list order. */
+	private static void nearestPiecesAsSorted() {
+		java.util.Random random = new java.util.Random(7);
+		boolean same = true;
+		for (int round = 0; round < 2_000; round++) {
+			double[] distances = new double[random.nextInt(40)];
+			for (int i = 0; i < distances.length; i++) distances[i] = random.nextInt(12) * 0.5D;
+			int count = random.nextInt(8);
+			int[] sorted = java.util.stream.IntStream.range(0, distances.length).boxed()
+					.sorted(java.util.Comparator.comparingDouble(i -> distances[i])).limit(count).mapToInt(Integer::intValue).toArray();
+			same &= java.util.Arrays.equals(sorted, FarSight.nearest(distances, count));
+		}
+		check(same, "the nearest pieces come out as the full sort would give them, ties included");
 	}
 
 	private static void stableClusterKeys() {

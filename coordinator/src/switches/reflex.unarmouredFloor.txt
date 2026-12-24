@@ -1,0 +1,7 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_UNARMOURED_FLOOR
+reads: off-if:off/trim/any-case
+why: A fight with under 6 armour keeps the steady retreat (7) and cover (6) floors instead of the fight 4; in 8 fresh games on main 069e471, 40 of 42 deaths had no armour on. off is the A/B off arm.
+reader: coordinator/src/reflexes.mjs materializeDefault (per call)

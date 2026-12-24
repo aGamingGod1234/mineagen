@@ -28,7 +28,8 @@ export const MAX_OBSERVATION_TAGS = 32;
 export const MAX_TAG_COUNT_ENTRIES = 128;
 export const LOOPBACK_HOST = '127.0.0.1';
 export const DEFAULT_AGENT_CAP = 16;
-export const DEFAULT_GOAL_QUEUE_CAP = 16;
+/** The game's own limit (AgentConstants.DEFAULT_QUEUE_LIMIT). */
+export const DEFAULT_GOAL_QUEUE_CAP = 32;
 export const DEFAULT_PLANNING_CONCURRENCY = DEFAULT_AGENT_CAP;
 // Codex 'default' is the standard tier; 'priority'/'fast' use the 2x-usage Fast tier and must be chosen explicitly.
 export const DEFAULT_SERVICE_TIER = 'default';
@@ -38,6 +39,8 @@ export function defaultServiceTier(provider) {
 }
 export const DEFAULT_CONNECTION_QUEUE_CAP = 256;
 export const DEFAULT_AGENT_MESSAGE_QUEUE_CAP = 32;
+// What may wait for one agent on its way in: 24 messages from people and as much of everything else as before.
+export const DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP = 40;
 export const MAX_BRIDGE_SECRET_LENGTH = 512;
 
 export const ACTION_FIELDS = Object.freeze({

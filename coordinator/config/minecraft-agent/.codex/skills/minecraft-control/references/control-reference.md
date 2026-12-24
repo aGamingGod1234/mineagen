@@ -159,7 +159,7 @@ build makes one named structure with what you carry (a nether_portal, pillar, br
 {"tool":"do_step","arguments":{"verb":"build","target":{"structure":"nether_portal"},"why":"ten obsidian and flint and steel: the way into the Nether"}}
 ```
 
-A verb outside the list, a missing why, after/keepGoing or until "seen:" on a verb that runs to its result, or an until "seen:" that contradicts target.stopWhenSeen is rejected before anything moves.
+A verb outside the list, a missing why, after on gather, craft, smelt or repair_inventory, keepGoing or until "seen:" on a verb that runs to its result, or an until "seen:" that contradicts target.stopWhenSeen is rejected before anything moves.
 
 ```json executor-bad-call
 {"tool":"do_step","arguments":{"verb":"gather","target":{"itemId":"minecraft:oak_log","count":8},"why":"wood for tools","after":"native:agent-a:3:7"}}
@@ -771,7 +771,7 @@ Gets through the night as a player does; `target` is `{}` (or `{"timeoutMs":6000
 
 Fields: `timeoutMs` (default 600000, the most an action may take).
 
-In the overworld it sleeps in a bed when one is carried or can be crafted from what you carry (3 wool of one colour and 3 planks, at a crafting table in reach, a carried one, or one made from 4 more planks): the bed is placed beside you and sleeping also sets your spawn there. With no bed, or when sleep is refused (a monster within 8 blocks), it walls you in where you stand with 10 or more carried plain blocks, else digs a 1x2 hole beside you, looking at each block before digging the next, and roofs it with what it dug (over a cave or fluid it stops with REST_STUCK instead); at morning it opens the wall (or digs stairs back up) and hands back, but with a hostile within 8 blocks or health under 10 it hands back RESTED still closed in, naming the mobs and your health (opening is your call), and hurt while opening it stops and hands back. Health lost while building is in the result. Underground (more than 4 blocks of ground over your head) the night changes nothing: it returns UNDERGROUND at once so you keep working.
+In the overworld it sleeps in a bed when it sees a free one within 8 blocks (it walks there), or one is carried or can be crafted from what you carry (3 wool of one colour and 3 planks, at a crafting table in reach, a carried one, or one made from 4 more planks): the bed is placed beside you and sleeping also sets your spawn there. With no bed, or when sleep is refused (a monster within 8 blocks), it walls you in where you stand with 10 or more carried plain blocks, else digs a 1x2 hole beside you, looking at each block before digging the next, and roofs it with what it dug (over a cave or fluid it stops with REST_STUCK instead); at morning it opens the wall (or digs stairs back up) and hands back, but with a hostile within 8 blocks or health under 10 it hands back RESTED still closed in, naming the mobs and your health (opening is your call), and hurt while opening it stops and hands back. Health lost while building is in the result. Underground (more than 4 blocks of ground over your head) the night changes nothing: it returns UNDERGROUND at once so you keep working.
 
 Ends: RESTED (slept, or waited out the night in the shelter), UNDERGROUND, REST_NOT_NIGHT (it is day; the result says when night starts), REST_NOT_HERE (the Nether and End: beds explode and there is no night), REST_STUCK (no shelter possible, the walls failed, or attacked inside), REST_TIMEOUT. Each result lists what it did. Cancelled or timed out in bed, it gets up.
 

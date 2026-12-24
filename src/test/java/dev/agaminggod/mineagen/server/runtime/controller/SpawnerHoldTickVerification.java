@@ -23,7 +23,7 @@ import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.phys.Vec3;
 
 /**
- * Ticks the real {@link ServerSpawnerHoldController} on {@link ForestHuntTickVerification}'s level and body. Its breaks
+ * Ticks the real {@link ServerSpawnerHoldController} on {@link EndermanHuntTickVerification}'s level and body. Its breaks
  * are scripted ones that hold the attack key through the real input leases, as build_shelter's do, until the block is
  * gone and they are ticked again, or they are cancelled.
  */
@@ -46,7 +46,7 @@ public final class SpawnerHoldTickVerification {
 		assertions = 0;
 		net.minecraft.SharedConstants.tryDetectVersion();
 		net.minecraft.server.Bootstrap.bootStrap();
-		Map<ServerPlayer, Object> seenPlayers = ForestHuntTickVerification.seenTerrainPlayers();
+		Map<ServerPlayer, Object> seenPlayers = EndermanHuntTickVerification.seenTerrainPlayers();
 		Field sweptAt = SeenTerrain.class.getDeclaredField("sweptAt");
 		sweptAt.setAccessible(true);
 		Map<ServerPlayer, Object> savedPlayers = new IdentityHashMap<>(seenPlayers);
@@ -87,13 +87,13 @@ public final class SpawnerHoldTickVerification {
 			seenPlayers.clear();
 			seenPlayers.putAll(savedPlayers);
 			sweptAt.setLong(null, savedSweptAt);
-			for (var holder : bare) field(net.minecraft.core.Holder.Reference.class, "components").set(holder, null);
+			unbind(bare);
 		}
 		return assertions;
 	}
 
 	/** Unit bootstrap leaves item components unbound; plain stacks of 64 do here. Returned for unbinding. */
-	private static List<net.minecraft.core.Holder.Reference<net.minecraft.world.item.Item>> bindBareItems() {
+	static List<net.minecraft.core.Holder.Reference<net.minecraft.world.item.Item>> bindBareItems() {
 		List<net.minecraft.core.Holder.Reference<net.minecraft.world.item.Item>> bare = new ArrayList<>();
 		for (var item : net.minecraft.core.registries.BuiltInRegistries.ITEM) {
 			var holder = item.builtInRegistryHolder();
@@ -103,6 +103,10 @@ public final class SpawnerHoldTickVerification {
 			bare.add(holder);
 		}
 		return bare;
+	}
+
+	static void unbind(List<net.minecraft.core.Holder.Reference<net.minecraft.world.item.Item>> bare) throws Exception {
+		for (var holder : bare) field(net.minecraft.core.Holder.Reference.class, "components").set(holder, null);
 	}
 
 	/** Breaking out of a pocket: a block gone before its break reports it ends that break, at the last block and between two. */
@@ -713,7 +717,7 @@ public final class SpawnerHoldTickVerification {
 	}
 
 	private static final class Room implements AutoCloseable {
-		final ForestHuntTickVerification.Fixture fixture = ForestHuntTickVerification.Fixture.create();
+		final EndermanHuntTickVerification.Fixture fixture = EndermanHuntTickVerification.Fixture.create();
 		final ServerPlayer player = fixture.player;
 		final List<Break> breaks = new ArrayList<>();
 		boolean breaksFail;
@@ -855,12 +859,10 @@ public final class SpawnerHoldTickVerification {
 		/** The body has just looked at everything near: its seen terrain is the room as it is. */
 		void lookRound() throws Exception {
 			SeenTerrain.of(player);
-			Object state = ForestHuntTickVerification.seenTerrainPlayers().get(player);
+			Object state = EndermanHuntTickVerification.seenTerrainPlayers().get(player);
 			Object memory = field(state.getClass(), "memory").get(state);
-			Method learn = memory.getClass().getDeclaredMethod("learn", long.class, Object.class, long.class, long.class);
-			learn.setAccessible(true);
-			for (BlockPos at : sees != null ? sees : BlockPos.betweenClosed(-12, 62, -12, 14, 70, 12))
-				learn.invoke(memory, at.asLong(), fixture.level.getBlockState(at), fixture.level.time, SeenTerrain.MEMORY_TICKS);
+			dev.agaminggod.mineagen.server.perception.SeenTerrainLessons.teach(memory,
+					sees != null ? sees : BlockPos.betweenClosed(-12, 62, -12, 14, 70, 12), fixture.level::getBlockState, fixture.level.time);
 		}
 
 		private ServerFightUntilController.Roofing roofing() {

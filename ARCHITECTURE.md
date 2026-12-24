@@ -59,7 +59,7 @@ The code is split by what each part is allowed to decide. Think of how a person 
 ```mermaid
 flowchart TB
   S2["System 2: the model<br/>plans, starts, replaces and ends orders"]
-  MEM["Memory and plan<br/>task memory, live task view,<br/>stopped orders"]
+  MEM["Memory and plan<br/>task memory, live task view"]
   CO["Coordinator: plumbing<br/>when to wake, what to show,<br/>tool dispatch, sessions, retries"]
   S1["Reflexes and System 1<br/>one danger sense, reflex rules,<br/>habits, noticing"]
   BODY["Body<br/>controllers tick by tick,<br/>perception, physical stops"]
@@ -100,7 +100,7 @@ Counted on the ten from-scratch games of 20 Dec 2026. Each fix lands behind a sw
 | Danger is defined in at least 13 places, with different thresholds (low health is 8 in the controllers and 10 in `CorneredStand`) | The same mob 8 blocks away ends a walk, leaves a build running, and may or may not wake the model. Tuning one place does not move the others |
 | A stopped order is not kept anywhere. It is mentioned once, then forgotten, and a death or a session refresh wipes it with the conversation | Of 387 orders cut short, 80 were never picked up again, and about 21 were truly lost. Walk-backs to the drops after a death arrived 3 of 9 times |
 | A failed model call cancels the body's running order | Not seen in these games. During a model outage the body would stand still instead of finishing its walk |
-| After a respawn the model pressed itself, the next turn does not open with the respawn lead (where the drops lie and which way): the respawn wake waits for the model's own turn to end, and a later routine wake replaces it in the queue. `wake.respawnLead` (off) keeps it | 0 of 17 respawns showed the lead. The death spot itself still reached the model |
+| After a respawn the model pressed itself, the next turn does not open with the respawn lead (where the drops lie and which way): the respawn wake waits for the model's own turn to end, and a later routine wake replaces it in the queue | 0 of 17 respawns showed the lead. The death spot itself still reached the model |
 | Habits are hidden in tool dispatch: the Nether kit check, portal and descent stock checks, rest-first after a night respawn | The model cannot see why its order turned into something else |
 
 ## One agent turn
@@ -162,7 +162,7 @@ Most controllers implement `ServerController`; the two ranged ones run as transa
 **Body jobs to call, not rewrite.** Some controllers already do a whole move a player makes without thinking. When a change needs one of these moves, start the job instead of building it again from single inputs:
 
 - **Escape**, `ServerEscapeController`: the `escape` action, which the model sends as `do_step escape`. It looks at where the body is and picks a player's way out: swim up to air, walk to a dry bank, fill a flooded shaft, pillar or dig stairs out of a hole, or walk into cover from a shooter. It looks again after each move and hands back once the body has stood safe.
-- **Spawner hold**, `ServerSpawnerHoldController`, with its rules in `SpawnerHold`: a `fight_until` for blaze rods in the Nether, or a `fight_target` on a blaze, with a fortress spawner seen within 24 blocks (with none in view, a `fight_until` looks round for one first). It builds a roofed one-cell shelter 6 to 12 blocks from the spawner, doorway facing it. By default it fights in the open while healthy and goes back into the cell to wall in and heal when hurt; `-Dmineagen.fight.spawnerHoldOpen=false` fights from the cell instead. The hold is on unless `-Dmineagen.fight.spawnerHold=false`; `roof:false` or `sneak:true` keep the ordinary fight, and for `fight_until` so do `pursue:false` or an explicit `x`/`y`/`z`.
+- **Spawner hold**, `ServerSpawnerHoldController`, with its rules in `SpawnerHold`: a `fight_until` for blaze rods in the Nether, or a `fight_target` on a blaze, with a fortress spawner seen within 24 blocks (with none in view, a `fight_until` looks round for one first). It builds a roofed one-cell shelter near the spawner with a two-high doorway, lures blazes to it, fights them from the doorway and waits in cover for the next wave. `-Dmineagen.fight.spawnerKillBox=false` instead puts the cell 6 to 12 blocks off with the doorway facing the spawner, fights in the open while healthy and goes back into the cell to wall in and heal when hurt. The hold is on unless `-Dmineagen.fight.spawnerHold=false`; `roof:false` or `sneak:true` keep the ordinary fight, and for `fight_until` so do `pursue:false` or an explicit `x`/`y`/`z`.
 - **Retrace**, `ServerRetraceController`: `travel_to` with `retrace: true`. It follows the route the body really walked, turn by turn, and each leg is an ordinary travel with its own sight, lava brake and brink guard.
 
 ### Perception
@@ -211,7 +211,7 @@ flowchart TD
 The bridge is one TCP connection on `127.0.0.1`, port 25570 by default, carrying one JSON message per line (protocol version 2). Both ends prove they hold a shared secret with an HMAC challenge before anything else. Each agent's traffic is multiplexed over the same connection.
 
 - Java side: `server/bridge/MultiplexedServerBridge.java`. It also keeps `server/bridge/DurableActionJournal.java`, a checksummed file in the world's data folder. Accepted actions are written to it every tick, and an agent whose acceptance is not on disk yet is held until it is.
-- Node side: `coordinator/src/protocol-v2.mjs`. It refuses any host that is not loopback. `COORDINATOR_TO_SERVER_TYPES` and `SERVER_TO_COORDINATOR_TYPES` list every message type.
+- Node side: `coordinator/src/protocol-v2.mjs` passes on the names of five files: `protocol-checks.mjs` (bounds and shapes), `protocol-observation.mjs` (what the bot sees), `protocol-payloads.mjs` (every other message's content), `protocol-envelope.mjs` (the frame around a message) and `protocol-bridge.mjs` (the connection). It refuses any host that is not loopback. `COORDINATOR_TO_SERVER_TYPES` and `SERVER_TO_COORDINATOR_TYPES` list every message type.
 
 | Direction | Main messages |
 |---|---|
@@ -300,7 +300,7 @@ Memory is its own layer, kept per agent under the coordinator's workspace. It le
 |---|---|---|
 | Notebook | `model-notebook.mjs`, `notebook-action-journal.mjs` | The model's own notes, kept apart from server receipts, saved as a checksummed log |
 | Task memory | `task-memory-store.mjs` | Places, routes, progress, lessons, deaths and trails, through the `taskMemory` tool |
-| Observed memory | `observed-memory-store.mjs` | Where things were seen, in 8-block cells |
+| Observed memory | `observed-memory-store.mjs`, `seen-save.mjs` | Where things were seen, in 8-block cells; each save adds only what changed |
 | Chat | `conversation-memory.mjs` | Chat history, and which messages wake the agent |
 | Experience | `experience-runtime.mjs`, `experience-lessons.mjs`, `experience-store.mjs` | **Flag-gated: `MINEAGEN_EXPERIENCE=lessons`**, off by default. Lessons from death and failure reviews, as rule ids with fixed-vocabulary slots, kept per player profile outside the checkout and carried into later games on other seeds |
 
@@ -415,7 +415,7 @@ flowchart LR
 
 ## Distribution
 
-- `scripts/install-distribution.ps1` is the Windows installer inside the release ZIP. The Gradle task `packageWindowsDistribution` builds that ZIP.
+- `scripts/install-distribution.ps1` is the Windows installer inside the release ZIP. The Gradle task `packageWindowsDistribution` builds that ZIP. `packageLauncherPack` builds the one-file pack for Prism Launcher and the Modrinth app from the same files.
 - `server-template/` is the skeleton for headless test servers; `runtime/` holds local state and is mostly ignored by git.
 - `voice-addon/` is the optional Mineagen Voice mod, which gives agents spatial voice through Simple Voice Chat.
 

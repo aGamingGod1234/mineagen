@@ -12,6 +12,7 @@ test('conversation wake table: DMs from anyone and the operator\'s nearby speech
 	const rows = [
 		['operator DM', event('player_message', 'direct', { operator: true }), true],
 		['other player DM', event('player_message', 'direct'), true],
+		['other player DM over the limit', event('player_message', 'direct', { wakes: false }), false],
 		['agent DM', event('agent_message', 'direct'), true],
 		['agent public chat', event('agent_message', 'public'), false],
 		['agent nearby speech', event('agent_message', 'proximity'), false],
@@ -31,6 +32,9 @@ test('conversation events carry the sender name and an operator flag that is onl
 	assert.equal(Object.hasOwn(validateProtocolV2Payload('conversation_event', event('player_message', 'direct', { operator: false })), 'operator'), false);
 	assert.throws(() => validateProtocolV2Payload('conversation_event', event('player_message', 'direct', { operator: 'yes' })), /operator must be boolean/);
 	assert.equal(canonicalConversationEntry(event('player_message', 'direct', { sourceName: 'Alex' })).sourceName, 'Alex');
+	assert.equal(validateProtocolV2Payload('conversation_event', event('player_message', 'direct', { wakes: false })).wakes, false);
+	assert.equal(Object.hasOwn(validateProtocolV2Payload('conversation_event', event('player_message', 'direct')), 'wakes'), false);
+	assert.throws(() => validateProtocolV2Payload('conversation_event', event('player_message', 'direct', { wakes: 'no' })), /wakes must be boolean/);
 });
 
 test('the model sees who wrote each message and whether they are the operator, without internal routing fields', () => {

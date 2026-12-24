@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.runtime.input.AgentInputStates;
 
+import dev.agaminggod.mineagen.world.LoadedKinds;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.LivingEntity;
 import net.minecraft.world.entity.monster.Monster;
@@ -31,7 +32,7 @@ public final class EndermanGaze {
 
 	private static float clearPitch(ServerPlayer player, float yaw, float pitch, float min, float max) {
 		if (!LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM.test(player)) return pitch;
-		var endermen = player.level().getEntitiesOfClass(McCompat.ENDERMAN, player.getBoundingBox().inflate(RANGE),
+		var endermen = LoadedKinds.near(player.level(), McCompat.ENDERMAN, player.getBoundingBox().inflate(RANGE),
 				enderman -> enderman.isAlive() && enderman.getTarget() != player && !enderman.isInvisibleTo(player));
 		if (endermen.isEmpty()) return pitch;
 		Vec3 eye = player.getEyePosition();
@@ -78,7 +79,7 @@ public final class EndermanGaze {
 	static final int NEAR_LIMIT = 20;
 
 	private static java.util.List<? extends Monster> calm(ServerPlayer player, Vec3 onPurpose) {
-		var endermen = player.level().getEntitiesOfClass(McCompat.ENDERMAN, player.getBoundingBox().inflate(RANGE),
+		var endermen = LoadedKinds.near(player.level(), McCompat.ENDERMAN, player.getBoundingBox().inflate(RANGE),
 				enderman -> enderman.isAlive() && enderman.getTarget() != player && !enderman.isInvisibleTo(player)
 						&& (onPurpose == null || !enderman.getBoundingBox().inflate(0.3D).contains(onPurpose)));
 		return endermen.isEmpty() || LivingEntity.PLAYER_NOT_WEARING_DISGUISE_ITEM.test(player) ? endermen : java.util.Collections.emptyList();

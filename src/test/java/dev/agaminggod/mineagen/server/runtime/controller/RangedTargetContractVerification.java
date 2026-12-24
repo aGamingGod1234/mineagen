@@ -289,6 +289,7 @@ public final class RangedTargetContractVerification {
 		boolean obstructed;
 		private FixtureLevel() { super(null, null, null, null, null, null, false, 0, List.of(), false); }
 		@Override public boolean hasChunkAt(BlockPos position) { return true; }
+		@Override public boolean hasChunk(int x, int z) { return true; }
 		@Override public int getHeight() { return 384; }
 		@Override public int getMinY() { return -64; }
 		@Override public int getMaxY() { return 320; }

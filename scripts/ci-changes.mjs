@@ -17,7 +17,6 @@ export const COORDINATOR_RUNTIME_INCLUDES = Object.freeze([
 	'config/**',
 	'src/**',
 	'scripts/read-decisions.mjs',
-	'node_modules/acorn/**',
 ]);
 
 export const COORDINATOR_RUNTIME_EXCLUDES = Object.freeze([
@@ -25,9 +24,11 @@ export const COORDINATOR_RUNTIME_EXCLUDES = Object.freeze([
 	'**/*.pyc',
 	'config/headless-provider-matrix.json',
 	'src/benchmark/**',
+	'src/decision-eval/**',
 	'src/headless-matrix.mjs',
 	'src/headless-world.mjs',
 	'src/headless-world-spawn.mjs',
+	'src/intervention-audit.mjs',
 ]);
 
 function matchesGlob(file, pattern) {
@@ -67,6 +68,7 @@ const JAVA_SCRIPT_FILES = new Set([
 	'scripts/fetch-libs.sh',
 	'scripts/live-server.py',
 	'scripts/owned-live-server.py',
+	'scripts/side-by-side.py',
 	'scripts/test-door-close.py',
 	'scripts/prepare-server-template.mjs',
 ]);
@@ -114,7 +116,7 @@ const WIN_COORD_SENSITIVE_PATTERNS = [
 	/^coordinator\/scripts\//,
 	/^coordinator\/src\/(?:child-process-lifecycle|owned-windows-job|owned-job-|windows|posix-process|dynamic-main|codex-|claude-|voice|local-speech|provider-|agent-workspace|notebook-|boat-|auth|experience-store)/,
 	/^coordinator\/src\/benchmark\/windows/,
-	/^coordinator\/test\/.*(?:win|process|lifecycle|job|voice|speech|workspace|codex|claude|boat|path|file|auth|notebook|fixture-servers|public-tree)/i,
+	/^coordinator\/test\/.*(?:win|process|lifecycle|job|voice|speech|workspace|codex|claude|boat|path|file|auth|notebook|fixture-servers|public-tree|rough-)/i,
 	/^coordinator\/.*\.ps1$/,
 ];
 
@@ -220,7 +222,7 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 			packaging = true;
 			continue;
 		}
-		if (file === 'LICENSE' || file === 'NOTICE-FONTS.md') {
+		if (file === 'LICENSE') {
 			java263 = true;
 			packaging = true;
 			continue;
@@ -250,6 +252,10 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 			coordFiles = true;
 			coordWinSensitive = true;
 			continue;
+		}
+		if (file.startsWith('coordinator/src/switches/')) {
+			// The mod's jar carries these files too, and Switches.java reads them.
+			java263 = true;
 		}
 		if (isCoordinatorRuntimeFile(file)) {
 			coordRuntime = true;
@@ -386,6 +392,7 @@ function main() {
 			event: { type: 'string', default: process.env.GITHUB_EVENT_NAME ?? 'push' },
 			draft: { type: 'string', default: 'false' },
 			base: { type: 'string', default: '' },
+			target: { type: 'string', default: '' },
 			'github-output': { type: 'string', default: '' },
 			'files-stdin': { type: 'boolean', default: false },
 		},
@@ -397,6 +404,9 @@ function main() {
 	const result = files === null
 		? classifyChanges([], { event: values.event, draft })
 		: classifyChanges(files, { event: values.event, draft });
+
+	// For a job that serves one Minecraft version: whether this diff needs it.
+	if (values.target) result.run_target = result.run_java_targets && JSON.parse(result.mc_matrix).includes(values.target);
 
 	const lines = Object.entries(result).map(([key, value]) => `${key}=${value}`);
 	console.log(`Changed files: ${files === null ? '(unavailable; fail-open)' : files.length}`);

@@ -51,9 +51,9 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 /**
- * The -Dmineagen.fight.skipUnreachable switch ({@link UnreachableTargets}): pure rules first, then the real
+ * Mobs a sword cannot reach are passed over ({@link UnreachableTargets}): pure rules first, then the real
  * {@link ServerFightUntilController} on an Unsafe-allocated level and Carpet-fake body, with each sword engagement's
- * ending scripted through {@link ServerFightUntilController#scriptedMelee}. Every controller case runs with the switch off and on.
+ * ending scripted through {@link ServerFightUntilController#scriptedMelee}.
  */
 public final class SkipUnreachableVerification {
 	private static final java.util.List<Vec3> drawGoals = new java.util.ArrayList<>();
@@ -84,30 +84,25 @@ public final class SkipUnreachableVerification {
 		sweptAtField.setAccessible(true);
 		Map<ServerPlayer, Object> savedPlayers = new java.util.IdentityHashMap<>(seenPlayers);
 		long savedSweptAt = sweptAtField.getLong(null);
-		String savedSwitch = System.getProperty(UnreachableTargets.PROPERTY);
-		// The fixture level has no biomes: these hunts stand outside a warped forest (ForestHuntTickVerification covers it).
-		WarpedForestHunt.Probe savedProbe = WarpedForestHunt.probe;
+		// The fixture level has no biomes: these hunts stand outside a warped forest.
+		WarpedForest.Probe savedProbe = WarpedForest.probe;
 		// The back-off from an angry enderman out of reach ends at once here (the fixture has no terrain to walk);
 		// verifyQuietWithOnlyUnreachableInView checks where it heads.
 		ServerFightUntilController.DrawWalks savedDraw = ServerFightUntilController.drawWalks;
 		ServerFightUntilController.drawWalks = (goal, now) -> { drawGoals.add(goal); return endedWalk(); };
-		WarpedForestHunt.probe = (player, at) -> "minecraft:plains";
+		WarpedForest.probe = (player, at) -> "minecraft:plains";
 		seenPlayers.clear();
 		try {
-			for (boolean on : new boolean[] {false, true}) {
-				verifyPicksReachable(on);
-				verifyQuietWithOnlyUnreachableInView(on);
-				verifyAreaClearedPastUnreachable(on);
-				verifyNamedTargetUnreachable(on);
-			}
+			verifyPicksReachable();
+			verifyQuietWithOnlyUnreachableInView();
+			verifyAreaClearedPastUnreachable();
+			verifyNamedTargetUnreachable();
 			verifyEligibleAfterMoving();
 			verifyRememberedSightingAfterBodyMoves();
 		} finally {
-			WarpedForestHunt.probe = savedProbe;
+			WarpedForest.probe = savedProbe;
 			ServerFightUntilController.drawWalks = savedDraw;
 			ServerFightUntilController.scriptedMelee = null;
-			if (savedSwitch == null) System.clearProperty(UnreachableTargets.PROPERTY);
-			else System.setProperty(UnreachableTargets.PROPERTY, savedSwitch);
 			seenPlayers.clear();
 			seenPlayers.putAll(savedPlayers);
 			sweptAtField.setLong(null, savedSweptAt);
@@ -115,112 +110,84 @@ public final class SkipUnreachableVerification {
 		return assertions;
 	}
 
-	/** The class alone: what is marked, how long it stays passed over, and the switch off. */
+	/** The class alone: what is marked, and how long it stays passed over. */
 	private static void verifyRules() {
 		UUID id = new UUID(0L, 7L);
 		Vec3 mob = new Vec3(0.5D, 68.0D, 5.5D);
 		Vec3 body = new Vec3(0.5D, 64.0D, 0.5D);
-		UnreachableTargets off = new UnreachableTargets(false);
-		check(!off.failed(id, UNREACHABLE, true, false, mob, body, 10) && !off.passedOver(id, mob, body, Integer.MIN_VALUE) && !off.marked(id)
-				&& !off.skipsSighting(id, body),
-				"switch off: nothing is marked or passed over");
-		check(System.getProperty(UnreachableTargets.PROPERTY) != null || UnreachableTargets.fromProperty().enabled(), "the switch is on by default");
-		String saved = System.getProperty(UnreachableTargets.PROPERTY);
-		try {
-			System.setProperty(UnreachableTargets.PROPERTY, "false");
-			check(!UnreachableTargets.fromProperty().enabled(), "-Dmineagen.fight.skipUnreachable=false turns it off");
-			System.clearProperty(UnreachableTargets.PROPERTY);
-			check(UnreachableTargets.fromProperty().enabled(), "with no property it is on");
-		} finally {
-			if (saved == null) System.clearProperty(UnreachableTargets.PROPERTY);
-			else System.setProperty(UnreachableTargets.PROPERTY, saved);
-		}
-
-		UnreachableTargets on = new UnreachableTargets(true);
-		check(!on.failed(id, "APPROACH_BLOCKED", true, false, mob, body, 10), "a blocked step is not an unreachable answer");
-		check(!on.failed(id, "TARGET_ESCAPED", true, false, mob, body, 10), "an escape is not an unreachable answer");
-		check(!on.failed(id, UNREACHABLE, false, false, mob, body, 10), "a bow volley is never marked");
-		check(!on.failed(id, "TARGET_UNREACHABLE", true, true, mob, body, 10), "a blaze fight is never marked");
-		check(on.failures() == 0 && !on.passedOver(id, mob, body, Integer.MIN_VALUE), "nothing marked so far");
-		check(on.failed(id, "TARGET_UNREACHABLE", true, false, mob, body, 10) && on.passedOver(id, mob, body, Integer.MIN_VALUE),
+		UnreachableTargets targets = new UnreachableTargets();
+		check(!targets.failed(id, "APPROACH_BLOCKED", true, false, mob, body, 10), "a blocked step is not an unreachable answer");
+		check(!targets.failed(id, "TARGET_ESCAPED", true, false, mob, body, 10), "an escape is not an unreachable answer");
+		check(!targets.failed(id, UNREACHABLE, false, false, mob, body, 10), "a bow volley is never marked");
+		check(!targets.failed(id, "TARGET_UNREACHABLE", true, true, mob, body, 10), "a blaze fight is never marked");
+		check(targets.failures() == 0 && !targets.passedOver(id, mob, body, Integer.MIN_VALUE), "nothing marked so far");
+		check(targets.failed(id, "TARGET_UNREACHABLE", true, false, mob, body, 10) && targets.passedOver(id, mob, body, Integer.MIN_VALUE),
 				"a sword approach with no route marks the mob");
-		check(on.passedOver(id, mob.add(2.9D, 0.0D, 0.0D), body.add(0.0D, 0.0D, 2.9D), 10), "under 3 blocks of movement it stays passed over");
-		check(on.passedOver(id, mob, body, 9), "a hurt from before the failure does not let it back in");
-		check(!on.passedOver(id, mob.add(0.0D, 0.0D, 3.0D), body, Integer.MIN_VALUE) && !on.marked(id) && on.readmitted() == 1,
+		check(targets.passedOver(id, mob.add(2.9D, 0.0D, 0.0D), body.add(0.0D, 0.0D, 2.9D), 10), "under 3 blocks of movement it stays passed over");
+		check(targets.passedOver(id, mob, body, 9), "a hurt from before the failure does not let it back in");
+		check(!targets.passedOver(id, mob.add(0.0D, 0.0D, 3.0D), body, Integer.MIN_VALUE) && !targets.marked(id) && targets.readmitted() == 1,
 				"the mob 3 blocks from where it failed is a target again");
-		on.failed(id, UNREACHABLE, true, false, mob, body, 20);
-		check(!on.passedOver(id, mob, body.add(3.0D, 0.0D, 0.0D), Integer.MIN_VALUE), "the body 3 blocks from where it failed lets it back in");
-		on.failed(id, UNREACHABLE, true, false, mob, body, 30);
-		check(on.marked(id) && !on.passedOver(id, mob, body, 31), "a hit on the body after the failure lets it back in");
-		on.failed(id, UNREACHABLE, true, false, mob, body, 40);
-		check(on.skipsSighting(id, body.add(2.9D, 0.0D, 0.0D)), "a remembered sighting stays skipped while the body is under 3 blocks away");
-		check(!on.skipsSighting(id, body.add(0.0D, 0.0D, 3.0D)) && !on.marked(id), "the body 3 blocks on lets its remembered sighting back in, the mob unseen");
-		check(on.failures() == 4 && on.readmitted() == 4, "counts for the receipt");
+		targets.failed(id, UNREACHABLE, true, false, mob, body, 20);
+		check(!targets.passedOver(id, mob, body.add(3.0D, 0.0D, 0.0D), Integer.MIN_VALUE), "the body 3 blocks from where it failed lets it back in");
+		targets.failed(id, UNREACHABLE, true, false, mob, body, 30);
+		check(targets.marked(id) && !targets.passedOver(id, mob, body, 31), "a hit on the body after the failure lets it back in");
+		targets.failed(id, UNREACHABLE, true, false, mob, body, 40);
+		check(targets.skipsSighting(id, body.add(2.9D, 0.0D, 0.0D)), "a remembered sighting stays skipped while the body is under 3 blocks away");
+		check(!targets.skipsSighting(id, body.add(0.0D, 0.0D, 3.0D)) && !targets.marked(id), "the body 3 blocks on lets its remembered sighting back in, the mob unseen");
+		check(targets.failures() == 4 && targets.readmitted() == 4, "counts for the receipt");
 	}
 
 	/**
-	 * An angry enderman on an unroutable pillar (nearer, so picked first) and one on open ground. Off: the pillar one is
-	 * kept on, engagement after engagement. On: the next engagement is the reachable one.
+	 * An angry enderman on an unroutable pillar (nearer, so picked first) and one on open ground: the next engagement is
+	 * the reachable one.
 	 */
-	private static void verifyPicksReachable(boolean on) throws Exception {
-		try (Fixture fixture = Fixture.create(on)) {
+	private static void verifyPicksReachable() throws Exception {
+		try (Fixture fixture = Fixture.create()) {
 			FixtureEnderman pillar = fixture.enderman(new Vec3(0.5D, 68.0D, 4.5D), fixture.player);
 			FixtureEnderman ground = fixture.enderman(new Vec3(3.5D, 64.0D, 5.5D), fixture.player);
 			fixture.script(pillar, 3, UNREACHABLE);
 			ServerFightUntilController hunt = fixture.hunt(hunt(60_000L));
 			fixture.run(hunt, 400);
-			String label = on ? "on" : "off";
-			check(!fixture.engaged.isEmpty() && fixture.engaged.get(0) == pillar, label + ": the nearer pillar enderman is tried first: " + fixture.names());
-			if (on) {
-				check(fixture.engaged.size() == 2 && fixture.engaged.get(1) == ground, "on: the reachable one is engaged next: " + fixture.names());
-			} else {
-				check(fixture.engaged.size() >= 20 && !fixture.engaged.contains(ground),
-						"off (today): the unreachable attacker is re-engaged without end and the reachable one waits: " + fixture.engaged.size());
-			}
+			check(!fixture.engaged.isEmpty() && fixture.engaged.get(0) == pillar, "the nearer pillar enderman is tried first: " + fixture.names());
+			check(fixture.engaged.size() == 2 && fixture.engaged.get(1) == ground, "the reachable one is engaged next: " + fixture.names());
 		}
 	}
 
 	/**
-	 * Two angry endermen on pillars, both unreachable. Off: the hunt stays pinned on them to its time cap. On: the hunt hands
-	 * back NO_TARGET_SEEN about 30 s after both failed (not NO_SEEN_ROUTE: out-of-reach attackers are not failures in a row).
+	 * Two angry endermen on pillars, both unreachable: the hunt hands back NO_TARGET_SEEN about 30 s
+	 * after both failed (not NO_SEEN_ROUTE: out-of-reach attackers are not failures in a row).
 	 */
-	private static void verifyQuietWithOnlyUnreachableInView(boolean on) throws Exception {
+	private static void verifyQuietWithOnlyUnreachableInView() throws Exception {
 		drawGoals.clear();
-		try (Fixture fixture = Fixture.create(on)) {
+		try (Fixture fixture = Fixture.create()) {
 			FixtureEnderman left = fixture.enderman(new Vec3(-1.5D, 68.0D, 4.5D), fixture.player);
 			FixtureEnderman right = fixture.enderman(new Vec3(2.5D, 68.0D, 4.5D), fixture.player);
 			fixture.script(left, 3, UNREACHABLE);
 			fixture.script(right, 3, UNREACHABLE);
-			// On, the body first backs off (at most MAX_DRAW_OVERS times, holding DRAW_HOLD_MS after each) for one to teleport
+			// The body first backs off (at most MAX_DRAW_OVERS times, holding DRAW_HOLD_MS after each) for one to teleport
 			// across; the fixture's endermen never move, so the quiet spell follows.
-			ServerFightUntilController hunt = fixture.hunt(hunt(on ? 120_000L : 60_000L));
-			ServerController.TickResult end = fixture.run(hunt, on ? 2_400 : 1_400);
-			if (on) {
-				check(end.state() != ServerController.State.RUNNING && "NO_TARGET_SEEN".equals(end.reasonCode()),
-						"on: the quiet spell runs out with only unreachable endermen in view: " + end.reasonCode());
-				long quietTicks = fixture.ticks - fixture.lastEngagedTick;
-				check(quietTicks >= ServerFightUntilController.NO_TARGET_MS / 50L - 2L,
-						"on: it hands back no sooner than 30 s after the last failed approach: " + quietTicks + " ticks");
-				check(drawGoals.size() == ServerFightUntilController.MAX_DRAW_OVERS, "on: it backs off at most " + ServerFightUntilController.MAX_DRAW_OVERS + " times: " + drawGoals.size());
-				check(fixture.engaged.size() == 2, "on: each was tried once: " + fixture.engaged.size());
-				check(!drawGoals.isEmpty() && drawGoals.stream().allMatch(goal -> Math.abs(Math.hypot(goal.x - left.getX(), goal.z - left.getZ()) - ServerFightUntilController.DRAW_DISTANCE) < 0.5D
-						|| Math.abs(Math.hypot(goal.x - right.getX(), goal.z - right.getZ()) - ServerFightUntilController.DRAW_DISTANCE) < 0.5D),
-						"on: the body backs off to 19 blocks from an angry enderman out of reach, for it to teleport across: " + drawGoals);
-				check(end.message().contains("out of reach: passed over 2 times"), "on: the receipt names it: " + end.message());
-			} else {
-				check("FIGHT_UNTIL_TIMED_OUT".equals(end.reasonCode()), "off (today): pinned to the time cap: " + end.reasonCode());
-				check(fixture.engaged.size() >= 100, "off (today): hundreds of failed approaches: " + fixture.engaged.size());
-				check(!end.message().contains("out of reach: passed over"), "off: the receipt is as today");
-			}
+			ServerFightUntilController hunt = fixture.hunt(hunt(120_000L));
+			ServerController.TickResult end = fixture.run(hunt, 2_400);
+			check(end.state() != ServerController.State.RUNNING && "NO_TARGET_SEEN".equals(end.reasonCode()),
+					"the quiet spell runs out with only unreachable endermen in view: " + end.reasonCode());
+			long quietTicks = fixture.ticks - fixture.lastEngagedTick;
+			check(quietTicks >= ServerFightUntilController.NO_TARGET_MS / 50L - 2L,
+					"it hands back no sooner than 30 s after the last failed approach: " + quietTicks + " ticks");
+			check(drawGoals.size() == ServerFightUntilController.MAX_DRAW_OVERS, "it backs off at most " + ServerFightUntilController.MAX_DRAW_OVERS + " times: " + drawGoals.size());
+			check(fixture.engaged.size() == 2, "each was tried once: " + fixture.engaged.size());
+			check(!drawGoals.isEmpty() && drawGoals.stream().allMatch(goal -> Math.abs(Math.hypot(goal.x - left.getX(), goal.z - left.getZ()) - ServerFightUntilController.DRAW_DISTANCE) < 0.5D
+					|| Math.abs(Math.hypot(goal.x - right.getX(), goal.z - right.getZ()) - ServerFightUntilController.DRAW_DISTANCE) < 0.5D),
+					"the body backs off to 19 blocks from an angry enderman out of reach, for it to teleport across: " + drawGoals);
+			check(end.message().contains("out of reach: passed over 2 times"), "the receipt names it: " + end.message());
 		}
 	}
 
 	/**
-	 * After a kill, a calm enderman on a pillar is stared at, walked in to and found unreachable. Off: it holds off the
-	 * quiet spell while passed over, is tried again and the call ends on two NO_SEEN_ROUTE in a row. On: AREA_CLEARED soon after.
+	 * After a kill, a calm enderman on a pillar is stared at, walked in to and found unreachable: AREA_CLEARED
+	 * soon after.
 	 */
-	private static void verifyAreaClearedPastUnreachable(boolean on) throws Exception {
-		try (Fixture fixture = Fixture.create(on)) {
+	private static void verifyAreaClearedPastUnreachable() throws Exception {
+		try (Fixture fixture = Fixture.create()) {
 			FixtureEnderman ground = fixture.enderman(new Vec3(0.5D, 64.0D, 3.5D), fixture.player);
 			FixtureEnderman pillar = fixture.enderman(new Vec3(2.5D, 68.0D, 6.5D), null);
 			fixture.script(ground, 5, "KILL");
@@ -231,37 +198,31 @@ public final class SkipUnreachableVerification {
 			args.addProperty("z", 0.5D);
 			ServerController.TickResult end = fixture.run(fixture.hunt(args), 1_800);
 			check(fixture.engaged.size() >= 2 && fixture.engaged.get(0) == ground && fixture.engaged.get(1) == pillar,
-					(on ? "on" : "off") + ": killed the reachable one, then tried the pillar one: " + fixture.names());
+					"killed the reachable one, then tried the pillar one: " + fixture.names());
 			long afterFailure = fixture.ticks - fixture.lastEngagedTick;
-			if (on) {
-				check("AREA_CLEARED".equals(end.reasonCode()), "on: the area counts as cleared past the unreachable one: " + end.reasonCode() + " " + end.message());
-				check(afterFailure <= AreaCleared.MAX_QUIET_MS / 50L + 20L, "on: within the look around after its failure: " + afterFailure + " ticks");
-				check(fixture.engaged.size() == 2, "on: not tried again: " + fixture.engaged.size());
-			} else {
-				check("NO_SEEN_ROUTE".equals(end.reasonCode()) && fixture.engaged.size() == 3,
-						"off (today): passed over 15 s, then tried again and two failures in a row end it: " + end.reasonCode() + " " + fixture.engaged.size());
-			}
+			check("AREA_CLEARED".equals(end.reasonCode()), "the area counts as cleared past the unreachable one: " + end.reasonCode() + " " + end.message());
+			check(afterFailure <= AreaCleared.MAX_QUIET_MS / 50L + 20L, "within the look around after its failure: " + afterFailure + " ticks");
+			check(fixture.engaged.size() == 2, "not tried again: " + fixture.engaged.size());
 		}
 	}
 
-	/** fight_target names the pillar enderman first. Off: it is re-engaged without end. On: tried once, then the reachable one. */
-	private static void verifyNamedTargetUnreachable(boolean on) throws Exception {
-		try (Fixture fixture = Fixture.create(on)) {
+	/** fight_target names the pillar enderman first: tried once, then the reachable one. */
+	private static void verifyNamedTargetUnreachable() throws Exception {
+		try (Fixture fixture = Fixture.create()) {
 			FixtureEnderman ground = fixture.enderman(new Vec3(-2.5D, 64.0D, 3.5D), fixture.player);
 			FixtureEnderman pillar = fixture.enderman(new Vec3(0.5D, 68.0D, 4.5D), fixture.player);
 			fixture.script(pillar, 3, UNREACHABLE);
 			ServerFightUntilController hunt = new ServerFightUntilController(fixture.player, hunt(60_000L), ServerProtectionPolicy.TRUSTED_LOCAL_OPERATOR,
 					fixture.now, "fight_target", pillar, null);
 			fixture.run(hunt, 400);
-			check(!fixture.engaged.isEmpty() && fixture.engaged.get(0) == pillar, (on ? "on" : "off") + ": the named pillar enderman is tried first: " + fixture.names());
-			if (on) check(fixture.engaged.size() == 2 && fixture.engaged.get(1) == ground, "on: the named one is not picked again; the reachable one is next: " + fixture.names());
-			else check(fixture.engaged.size() >= 20 && !fixture.engaged.contains(ground), "off (today): the named unreachable one is kept on: " + fixture.engaged.size());
+			check(!fixture.engaged.isEmpty() && fixture.engaged.get(0) == pillar, "the named pillar enderman is tried first: " + fixture.names());
+			check(fixture.engaged.size() == 2 && fixture.engaged.get(1) == ground, "the named one is not picked again; the reachable one is next: " + fixture.names());
 		}
 	}
 
-	/** On: the passed-over enderman is not tried while it shifts 2 blocks, and is tried again once it is 3 from where it failed. */
+	/** The passed-over enderman is not tried while it shifts 2 blocks, and is tried again once it is 3 from where it failed. */
 	private static void verifyEligibleAfterMoving() throws Exception {
-		try (Fixture fixture = Fixture.create(true)) {
+		try (Fixture fixture = Fixture.create()) {
 			Vec3 at = new Vec3(0.5D, 68.0D, 4.5D);
 			FixtureEnderman pillar = fixture.enderman(at, fixture.player);
 			fixture.script(pillar, 3, UNREACHABLE);
@@ -281,11 +242,11 @@ public final class SkipUnreachableVerification {
 	}
 
 	/**
-	 * On: once the passed-over enderman is out of view and the body moves 3+ blocks from where the approach failed, its
+	 * Once the passed-over enderman is out of view and the body moves 3+ blocks from where the approach failed, its
 	 * remembered sighting is a walk target again without being seen first.
 	 */
 	private static void verifyRememberedSightingAfterBodyMoves() throws Exception {
-		try (Fixture fixture = Fixture.create(true)) {
+		try (Fixture fixture = Fixture.create()) {
 			FixtureEnderman pillar = fixture.enderman(new Vec3(0.5D, 68.0D, 4.5D), fixture.player);
 			fixture.script(pillar, 3, UNREACHABLE);
 			ServerFightUntilController hunt = fixture.hunt(hunt(120_000L));
@@ -337,8 +298,7 @@ public final class SkipUnreachableVerification {
 			this.player = player;
 		}
 
-		static Fixture create(boolean on) throws Exception {
-			System.setProperty(UnreachableTargets.PROPERTY, Boolean.toString(on));
+		static Fixture create() throws Exception {
 			Field unsafeField = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
 			unsafeField.setAccessible(true);
 			sun.misc.Unsafe unsafe = (sun.misc.Unsafe) unsafeField.get(null);

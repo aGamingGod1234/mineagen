@@ -2,6 +2,7 @@ package dev.agaminggod.mineagen.server.perception;
 
 import com.google.gson.JsonArray;
 import com.google.gson.JsonObject;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -50,7 +51,7 @@ public final class DeathSiteSight {
 			for (int z = dz - RADIUS; z <= dz + RADIUS; z++) {
 				for (int y = dy - 2; y <= dy + 1; y++) {
 					cursor.set(x, y, z);
-					if (!level.hasChunkAt(cursor)) return null;
+					if (!ReadyChunks.ready(level, cursor)) return null;
 					if (!restingCell(level, cursor)) continue;
 					floors++;
 					BlockPos cell = cursor.immutable();
@@ -88,8 +89,9 @@ public final class DeathSiteSight {
 		return level.getBlockState(below).isFaceSturdy(level, below, Direction.UP);
 	}
 
-	/** The first block the straight look at the cell meets, as its registry id; null when the look meets none. */
+	/** The first block the straight look at the cell meets, as its registry id; null when it meets none or cannot be followed yet. */
 	private static String cover(ServerLevel level, CollisionContext context, Vec3 eye, Vec3 center, BlockPos cell) {
+		if (!ObservationVisibility.hasLoadedSightPath(level, eye, center)) return null;
 		BlockHitResult hit = level.clip(EntityHitboxSight.visualClip(eye, center, context));
 		if (hit.getType() == HitResult.Type.MISS || hit.getBlockPos().equals(cell)) return null;
 		return BuiltInRegistries.BLOCK.getKey(level.getBlockState(hit.getBlockPos()).getBlock()).toString();

@@ -1,0 +1,6 @@
+side: coordinator
+default: off
+status: experimental
+reads: enum:off|lessons
+why: Lessons from earlier games and this game's death review (issue #2 Step 4, #17).
+reader: coordinator/src/experience-store.mjs experienceSettings (startup, throws on an unknown mode)

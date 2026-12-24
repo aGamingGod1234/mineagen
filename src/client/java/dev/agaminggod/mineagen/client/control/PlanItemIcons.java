@@ -61,7 +61,7 @@ public final class PlanItemIcons {
  }
 
  /** Keys come from the step's evidence, never from parsing its label. */
- static String itemId(JsonObject step) {
+ public static String itemId(JsonObject step) {
   String kind = string(step, "kind");
   var value = step.get("evidence");
   if (value != null && value.isJsonObject()) {

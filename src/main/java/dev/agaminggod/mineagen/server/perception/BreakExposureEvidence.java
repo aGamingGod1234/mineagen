@@ -1,6 +1,7 @@
 package dev.agaminggod.mineagen.server.perception;
 
 import dev.agaminggod.mineagen.server.runtime.ServerActionObservation;
+import dev.agaminggod.mineagen.world.ReadyChunks;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Predicate;
@@ -24,7 +25,7 @@ public final class BreakExposureEvidence {
 	}
 
 	public static Snapshot capture(ServerLevel level, ServerPlayer player, BlockPos removed) {
-		return capture(level, CollisionContext.of(player), player.getEyePosition(), player.getViewVector(1.0F), removed, level::hasChunkAt);
+		return capture(level, CollisionContext.of(player), player.getEyePosition(), player.getViewVector(1.0F), removed, cell -> ReadyChunks.ready(level, cell));
 	}
 
 	static Snapshot capture(BlockGetter level, CollisionContext context, Vec3 eye, Vec3 view, BlockPos removed,

@@ -28,12 +28,6 @@ abstract class ServerPlayerGameModeMixin implements dev.agaminggod.mineagen.serv
 	protected ServerPlayer player;
 
 	@Unique
-	private BlockPos mineagen$lastDestroyedBlock;
-
-	@Unique
-	private long mineagen$lastDestroyedGameTime = -1L;
-
-	@Unique
 	private dev.agaminggod.mineagen.server.runtime.ServerActionExecutor.BlockBreakReceipt mineagen$blockBreakReceipt;
 
 	@Unique
@@ -69,7 +63,5 @@ abstract class ServerPlayerGameModeMixin implements dev.agaminggod.mineagen.serv
 			mineagen$blockBreakReceipt = mineagen$blockBreakReceipt.withOutcome(mineagen$breakOutcome.after(player, position));
 			mineagen$breakOutcome = null;
 		}
-		mineagen$lastDestroyedBlock = position.immutable();
-		mineagen$lastDestroyedGameTime = player.level().getGameTime();
 	}
 }

@@ -158,9 +158,8 @@ public final class ProviderApiKeyStore {
 		}
 	}
 
-	static String suffix(Path root, String provider) {
-		String key = read(root, provider);
-		return key == null ? null : key.substring(key.length() - 4);
+	static boolean saved(Path root, String provider) {
+		return read(root, provider) != null;
 	}
 
 	private static String read(Path root, String provider) {
@@ -183,7 +182,7 @@ public final class ProviderApiKeyStore {
 						case "claude" -> "Claude Code / Anthropic";
 						default -> throw new IllegalArgumentException("Unsupported provider");
 					}, 0xA9B4BF, null, null, null, null, null, null, List.of(), "unknown", null, 0L));
-			rows.add(row.withApiKeySuffix(suffix(root, id)));
+			rows.add(row.withApiKeySaved(saved(root, id)));
 		}
 		return new AgentControlSnapshot(snapshot.schemaVersion(), snapshot.canControl(), snapshot.automationAvailable(),
 				snapshot.automationStatus(), snapshot.generatedAtEpochMs(), snapshot.agents(), snapshot.catalog(), rows);
