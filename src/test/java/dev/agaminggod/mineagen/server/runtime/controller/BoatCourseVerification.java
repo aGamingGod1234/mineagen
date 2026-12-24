@@ -21,6 +21,9 @@ public final class BoatCourseVerification {
 		goesRoundAnIsland();
 		keepsOutOfNarrowWater();
 		endsOnTheWater();
+		landsForATargetOnTheBank();
+		leavesASteepCoast();
+		takesUnseenAirForUnknown();
 		goesOnPastSightOnlyWhenCloser();
 		resumesWhereItPaused();
 		savesOnlyOnWideWater();
@@ -61,6 +64,28 @@ public final class BoatCourseVerification {
 		BoatCourse.Course course = course(sea(40, 9), 20, 4, 3.0D);
 		check(course != null && course.arrives() && course.shore() == null, "a target on the water is rowed to: " + course);
 		check(Math.abs(course.end().x() - 20) <= 3, "to within reach of it: " + course.end());
+	}
+
+	private static void landsForATargetOnTheBank() {
+		BoatCourse.Course course = course(sea(40, 9), 42, 4, 4.0D);
+		check(course != null && course.shore() != null && !course.arrives(), "a target on the bank is landed for, not stopped off: " + course);
+	}
+
+	/** Vanilla puts no rider down two blocks up. */
+	private static void leavesASteepCoast() {
+		String[] rows = new String[30];
+		for (int z = 0; z < 30; z++) rows[z] = "~".repeat(12) + "#".repeat(6);
+		check(search(new Map(List.of(rows), ' '), 4, 15, 300, 15, 1.0D) == null, "a coast two blocks high is no landing, and going along it gets no closer");
+		rows[20] = "~".repeat(12) + ".".repeat(6);
+		BoatCourse.Course beach = search(new Map(List.of(rows), ' '), 4, 15, 300, 15, 1.0D);
+		check(beach != null && beach.shore() != null && beach.shore().z() == 20, "the one low place in it is: " + beach);
+	}
+
+	private static void takesUnseenAirForUnknown() {
+		String[] rows = new String[9];
+		java.util.Arrays.fill(rows, "." + "~".repeat(10) + "?".repeat(20));
+		BoatCourse.Course on = search(new Map(List.of(rows)), 2, 4, 200, 4, 1.0D);
+		check(on != null && on.goesOn(), "water seen without the air over it is rowed toward: " + on);
 	}
 
 	private static void goesOnPastSightOnlyWhenCloser() {
@@ -126,7 +151,7 @@ public final class BoatCourseVerification {
 		return search.course();
 	}
 
-	/** '.' ground one step above the water, '~' water, ' ' never seen. Rows go on past the top and bottom of the drawing as {@code beyond}, or as their own edge. */
+	/** '.' ground one step above the water, '#' two steps, '~' water, '?' water with nothing seen over it, ' ' never seen. Rows go on past the top and bottom of the drawing as {@code beyond}, or as their own edge. */
 	private record Map(List<String> rows, char beyond) implements WalkabilityView {
 		Map(List<String> rows) { this(rows, 'e'); }
 
@@ -141,8 +166,9 @@ public final class BoatCourseVerification {
 		@Override public Cell cellAt(GridPosition position) {
 			char here = at(position.x(), position.z());
 			if (here == ' ') return Cell.UNLOADED;
-			if (position.y() > WATER) return Cell.CLEAR;
-			return here == '~' ? Cell.WATER : Cell.SAFE_SUPPORT;
+			if (here == '#' && position.y() == WATER + 1) return Cell.SAFE_SUPPORT;
+			if (position.y() > WATER) return here == '?' ? Cell.UNLOADED : Cell.CLEAR;
+			return here == '~' || here == '?' ? Cell.WATER : Cell.SAFE_SUPPORT;
 		}
 	}
 

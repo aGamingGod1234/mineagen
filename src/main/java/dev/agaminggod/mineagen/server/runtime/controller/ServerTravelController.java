@@ -298,6 +298,9 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	/** A remembered route leg needs its actual height, including a shaft's next standing level. */
+ /** A trip the player asked for, which may take a boat; walks inside other orders stay on foot. */
+	public ServerTravelController mayRow() { mayRow = boatEnabled(); return this; }
+	private boolean mayRow;
  ServerTravelController routeLeg() { this.routeLeg=true; return this; }
 
 	/** The staircase this trip last dug that did not get through; the next trip of the same order goes on from it. */
@@ -318,8 +321,7 @@ public final class ServerTravelController implements ServerController {
 		extraLeftMs = Math.max(0L, trip.startedAt + trip.timeoutMs + trip.extraMs() - startedAt - timeoutMs);
 		digBefore = trip.stoppedDig != null ? trip.stoppedDig : trip.digBefore;
 		if (boatEnabled() && trip.boat != null) {
-			boat = newBoat();
-			boat.keeps(trip.boat.own());
+			boat = trip.boat;
 			noBoat = trip.noBoat;
 			boatLaunches = trip.boatLaunches;
 		}
@@ -466,7 +468,7 @@ public final class ServerTravelController implements ServerController {
 		ticks++;
 		if (!player.isAlive()) return fail(player, "AGENT_DEAD", "Agent player died");
 		if (!ServerNavigationController.remainsInDimension(dimension, player.level().dimension())) return fail(player, "ACTION_DIMENSION_CHANGED", "Agent player changed dimension during travel");
-		if (player.isPassenger() && !(boatEnabled() && !routeLeg && BoatTrip.rows(player)) || player.isFallFlying()) return fail(player, "UNSUPPORTED_NAVIGATION_MODE", "Mounted travel and gliding require player control inputs");
+		if (player.isPassenger() && !(mayRow && BoatTrip.rows(player)) || player.isFallFlying()) return fail(player, "UNSUPPORTED_NAVIGATION_MODE", "Mounted travel and gliding require player control inputs");
 		Vec3 position = player.position();
 		travelled += Math.hypot(position.x - lastPosition.x, position.z - lastPosition.z);
 		lastPosition = position;
@@ -487,7 +489,8 @@ public final class ServerTravelController implements ServerController {
 		if (phase == Phase.FIGHT) return fightTick(player, nowEpochMs);
 		double left = left(position);
 		if (left < bestLeft - PROGRESS_STEP || bestLeft == Double.POSITIVE_INFINITY) { bestLeft = left; bestAt = nowEpochMs; }
-		if (portalLeg || arrived(player)) {
+		// At the boat the trip arrives when the boat says so: landed, and the boat back in the bag.
+		if (portalLeg || !(boat != null && boat.started()) && arrived(player)) {
 			TickResult entering = enterPortal(player, nowEpochMs);
 			if (entering != null) return entering;
 			if (!portalLeg) return finish(player, ServerController.State.SUCCEEDED, "ARRIVED", "Arrived within " + format(tolerance) + " blocks of the target");
@@ -1227,7 +1230,7 @@ public final class ServerTravelController implements ServerController {
 	/** Whether the boat has the body from here on: it is seated, or a boat put down here saves time. The trip walks on while it looks. */
 	private boolean startsBoat(ServerPlayer player) {
 		if (boat != null && boat.started()) return true;
-		if (!boatEnabled() || routeLeg || portalLeg || inSafetyRecovery() || phase != Phase.PLAN && phase != Phase.LOOK && phase != Phase.LEG && phase != Phase.SWIM && phase != Phase.WAY) return false;
+		if (!mayRow || portalLeg || inSafetyRecovery() || phase != Phase.PLAN && phase != Phase.LOOK && phase != Phase.LEG && phase != Phase.SWIM && phase != Phase.WAY) return false;
 		if (!BoatTrip.rows(player) && (noBoat || boatLaunches >= MAX_BOAT_LAUNCHES)) return false;
 		if (boat == null) boat = newBoat();
 		if (!boat.scouts(player)) return false;
@@ -1247,8 +1250,7 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	private TickResult boatTick(ServerPlayer player, long nowEpochMs) {
-		if (nowEpochMs - bestAt >= STALL_MS) return fail(player, "NO_ROUTE", "No closer to the target for " + STALL_MS / 1000 + " s in the boat");
-		BoatTrip.Result result = boat.tick(player, new BoatTrip.Body() {
+		BoatTrip.Body body = new BoatTrip.Body() {
 			@Override public void look(float yaw, float pitch) {
 				apply(player, new AgentInputStates.MotorTarget(yaw, pitch, false, player.isInWater(), false), false, false, false, nowEpochMs);
 			}
@@ -1258,17 +1260,17 @@ public final class ServerTravelController implements ServerController {
 				return select(player, slot, nowEpochMs) >= 0;
 			}
 			@Override public void stop() { releaseInput(player); }
-		}, nowEpochMs);
+			@Override public boolean levelWithTarget() { return !Double.isFinite(targetY) || Math.abs(player.getY() - targetY) <= heightTolerance(); }
+		};
+		boolean stalled = nowEpochMs - bestAt >= STALL_MS;
+		if (stalled) bestAt = nowEpochMs;
+		BoatTrip.Result result = stalled ? boat.quit(player, body) : boat.tick(player, body, nowEpochMs);
 		if (result == BoatTrip.Result.RUNNING) return TickResult.running(progress(player));
-		if (result == BoatTrip.Result.ARRIVED) {
-			if (!Double.isFinite(targetY) || Math.abs(player.getY() - targetY) <= heightTolerance())
-				return finish(player, ServerController.State.SUCCEEDED, "ARRIVED", "Arrived within " + format(tolerance) + " blocks of the target");
-			player.stopRiding();
-			boatNotes.add("got out of the boat over the target, which is at another height");
-		}
+		if (result == BoatTrip.Result.ARRIVED)
+			return finish(player, ServerController.State.SUCCEEDED, "ARRIVED", "Arrived within " + format(tolerance) + " blocks of the target");
 		if (!boat.why().isEmpty()) boatNotes.add(boat.why());
 		if (DEBUG) LOGGER.info("TRAVEL_BOAT {} at={} left={} {}", result, cell(feet(player)), format(left(player.position())), boat.why());
-		noBoat = result != BoatTrip.Result.DONE;
+		noBoat = boat.quits() || result != BoatTrip.Result.DONE;
 		boat.ends(player);
 		releaseInput(player);
 		phase = Phase.PLAN;

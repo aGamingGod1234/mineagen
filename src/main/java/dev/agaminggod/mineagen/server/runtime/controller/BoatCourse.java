@@ -11,7 +11,8 @@ import java.util.function.BooleanSupplier;
 
 /**
  * The way a boat takes over the water seen so far: to the target when it lies on the water, to the landing that leaves the
- * shortest trip in all, or to where sight ends. A boat is wider than a block, so it keeps to water with water all round it.
+ * shortest trip in all, or to where sight ends closer to it than the boat has been. A boat is wider than a block, so it
+ * keeps to water with water all round it.
  */
 final class BoatCourse {
 	/** A block still to walk after landing costs this much against a block rowed (8 blocks a second against about 5). */
@@ -23,8 +24,6 @@ final class BoatCourse {
 	static final int MAX_CELLS = 6_000;
 	/** Water this far from the boat is planned when it gets there. */
 	static final double HORIZON = 64.0D;
-	/** Added to going on past sight where that gets no closer than the boat has been: only when there is no landing. */
-	private static final double AWAY = 100_000.0D;
 	private static final int[] DX = {1, 0, -1, 0, 1, 1, -1, -1}, DZ = {0, 1, 0, -1, 1, -1, 1, -1};
 	private static final double DIAGONAL = Math.sqrt(2.0D);
 
@@ -63,7 +62,7 @@ final class BoatCourse {
 	}
 
 	boolean finished() { return finished; }
-	/** Null when the water is closed in with nowhere to land. Read after {@link #finished()}. */
+	/** Null when nothing seen gets closer and there is nowhere to land. Read after {@link #finished()}. */
 	Course course() { return course; }
 	int cellCount() { return cells.size(); }
 
@@ -77,7 +76,7 @@ final class BoatCourse {
 			if (next.total >= bestTotal) { finish(); return; }
 			cost[1] = 1.0D;
 			int[] at = cells.get(next.cell);
-			if (left(at[0], at[1]) <= Math.max(0.75D, tolerance - 0.5D)) { end(next.cell, cost[0], null, true); finish(); return; }
+			if (left(at[0], at[1]) <= Math.max(0.75D, tolerance - 0.5D) && targetAfloat(world, water, targetX, targetZ)) { end(next.cell, cost[0], null, true); finish(); return; }
 			GridPosition shore = shoreBeside(world, at[0], at[1]);
 			if (shore != null) end(next.cell, cost[0] + LANDING + LAND_PRICE * left(shore.x(), shore.z()), shore, false);
 			expand(world, next.cell, at, cost[0]);
@@ -88,10 +87,12 @@ final class BoatCourse {
 		for (int side = 0; side < 8; side++) {
 			int x = at[0] + DX[side], z = at[1] + DZ[side];
 			WalkabilityView.Cell cell = world.cellAt(x, water, z);
+			// Water seen without the air over it is not known yet, rather than closed.
+			if (cell == WalkabilityView.Cell.WATER && world.cellAt(x, water + 1, z) == WalkabilityView.Cell.UNLOADED) cell = WalkabilityView.Cell.UNLOADED;
 			if (cell == WalkabilityView.Cell.UNLOADED || Math.hypot(x - startX, z - startZ) > HORIZON) {
 				if (cell != WalkabilityView.Cell.UNLOADED && cell != WalkabilityView.Cell.WATER) continue;
 				double left = left(x, z);
-				if (side < 4) end(from, cost + 1.0D + UNSEEN_PRICE * left + (left < nearer - 2.0D ? 0.0D : AWAY), null, false);
+				if (side < 4 && left < nearer - 2.0D) end(from, cost + 1.0D + UNSEEN_PRICE * left, null, false);
 				continue;
 			}
 			double step = side < 4 ? 1.0D : DIAGONAL;
@@ -100,6 +101,11 @@ final class BoatCourse {
 			else if (Math.max(Math.abs(x - startX), Math.abs(z - startZ)) <= 2 && cell == WalkabilityView.Cell.WATER && world.isBodyClear(x, water + 1, z)
 					&& world.isBodyClear(x, water + 2, z)) reach(x, z, cost + step + 4.0D, from);
 		}
+	}
+
+	/** Whether the target lies on the water rather than on a bank within its tolerance. */
+	static boolean targetAfloat(WalkabilityView world, int water, double targetX, double targetZ) {
+		return world.cellAt((int) Math.floor(targetX), water, (int) Math.floor(targetZ)) == WalkabilityView.Cell.WATER;
 	}
 
 	/** Water with open air for the rider, and nothing a boat's side would catch on in the eight cells round it. */
@@ -113,10 +119,10 @@ final class BoatCourse {
 		return true;
 	}
 
-	/** Standing room two blocks off, level with the water or a step above it: the one that leaves the shorter walk. */
+	/** Standing room two blocks off, level with the water or a step above it, as high as vanilla puts a rider down: the one that leaves the shorter walk. */
 	private GridPosition shoreBeside(WalkabilityView world, int x, int z) {
 		GridPosition best = null;
-		for (int side = 0; side < 4; side++) for (int up = 0; up <= 2; up++) {
+		for (int side = 0; side < 4; side++) for (int up = 0; up <= 1; up++) {
 			int sx = x + 2 * DX[side], sz = z + 2 * DZ[side];
 			if (world.cellAt(sx, water + up, sz) == WalkabilityView.Cell.WATER || !world.isStandable(new GridPosition(sx, water + up, sz))) continue;
 			if (best == null || left(sx, sz) < left(best.x(), best.z())) best = new GridPosition(sx, water + up, sz);

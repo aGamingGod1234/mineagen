@@ -37,6 +37,8 @@ final class BoatTrip {
 		/** Brings the item in this slot to the hand; false when it cannot. */
 		boolean hold(int slot);
 		void stop();
+		/** Whether the target's height allows arriving where the body is. */
+		boolean levelWithTarget();
 	}
 	/** ARRIVED: at the target, still seated. DONE: out of the boat. GAVE_UP: no use of a boat here; the trip goes on without. */
 	enum Result { RUNNING, ARRIVED, DONE, GAVE_UP }
@@ -47,7 +49,13 @@ final class BoatTrip {
 	/** A boat has to save this many seconds. */
 	static final double WORTH = 3.0D;
 	private static final double SEAT_REACH = 2.9D, HALF_BOAT = 0.69D, WATER_TOP = 0.88D;
-	private static final int REPLAN_TICKS = 20, AIM_TICKS = 4, REMEMBER_TICKS = 60, MAX_LAUNCH_TICKS = 60, MAX_BOARD_TICKS = 40, MAX_LAND_TICKS = 80,
+	/** A boat put down has to bring the trip this much closer. */
+	private static final double CLOSER = 8.0D;
+	/** Near a landing the mobs on it count again. */
+	private static final double OFF_SHORE = 12.0D;
+	/** The boat each bot put down and has not taken up again, by the bot's id: the only one it breaks up, in whichever order it lands. */
+	private static final Map<UUID, UUID> OWN = new java.util.concurrent.ConcurrentHashMap<>();
+	private static final int REPLAN_TICKS = 20, AIM_TICKS = 4, REMEMBER_TICKS = 60, MAX_LAUNCH_TICKS = 60, MAX_BOARD_TICKS = 80, MAX_LAND_TICKS = 80,
 			MAX_BREAK_TICKS = 80, MAX_NO_COURSE = 3;
 	private static final long COLLECT_MS = 6_000L, SLICE_NANOS = 1_500_000L;
 	// All bots' courses share one slice of a server tick.
@@ -66,8 +74,7 @@ final class BoatTrip {
 	private int cursor, aim, replanAt;
 	private double nearest = Double.POSITIVE_INFINITY;
 	private AbstractBoat boat;
-	/** The boat this order put down: the only one it takes along. */
-	private UUID own;
+	private boolean launched, quits;
 	private float lastBoatYaw;
 	private ServerItemPickupController pickup;
 	private String why = "";
@@ -101,28 +108,32 @@ final class BoatTrip {
 	String why() { return why; }
 	/** It has the body, rather than only looking over the water while the trip walks on. */
 	boolean started() { return step != null; }
-	boolean rowing() { return step == Step.ROW || step == Step.LAND; }
-	UUID own() { return own; }
-	void keeps(UUID boat) { own = boat; }
+	/** Under way on open water, where a mob that has to come close is left behind. */
+	boolean rowing() { return step == Step.ROW && course != null && boat != null && (course.shore() == null || off(boat.position(), course.end()) > OFF_SHORE); }
+	/** No boat again in this order: this one did not get it closer. */
+	boolean quits() { return quits; }
 
-	/** Lets go of everything but the seat and what the order learnt: rowing goes on when the trip does. */
+	/** Lets go of everything but the seat and what the order learnt. When the trip goes on it rows on, or takes up the boat it had got out of. */
 	void cancel(ServerPlayer player) {
 		if (pickup != null) pickup.cancel(player);
 		pickup = null;
 		search = null;
-		if (step != Step.ROW) step = null;
+		if (step == Step.LAUNCH) step = null;
+		else if (step == Step.LAND) go(Step.ROW);
+		else if (step != null && step != Step.ROW) go(Step.BREAK);
 	}
 
 	/** The boat's part is over: the trip has the body again. */
 	void ends(ServerPlayer player) {
 		cancel(player);
 		step = null;
+		course = null;
 	}
 
 	/** What the order's own report says of the boat; empty when none was used. */
 	String report(ServerPlayer player) {
-		if (rowed < 1.0D && own == null) return "";
-		String kept = own == null ? "" : boat != null && player.getVehicle() == boat ? ", still in it" : boats(player) >= bagged ? ", boat back in the bag" : ", boat not in the bag";
+		if (rowed < 1.0D && !launched) return "";
+		String kept = !launched ? "" : boat != null && player.getVehicle() == boat ? ", still in it" : boats(player) >= bagged ? ", boat back in the bag" : ", boat not in the bag";
 		return "rowed " + Math.round(rowed) + " blocks" + kept;
 	}
 
@@ -135,6 +146,7 @@ final class BoatTrip {
 			boat = (AbstractBoat) player.getControlledVehicle();
 			lastBoatYaw = boat.getYRot();
 			nearest = left(player.position());
+			course = null;
 			go(Step.ROW);
 			return true;
 		}
@@ -149,12 +161,15 @@ final class BoatTrip {
 		if (!advances(player)) return false;
 		BoatCourse.Course found = search.course();
 		search = null;
-		if (found == null || !reaches(player, launch) || !mayModify.test(player, new BlockPos(launch.x(), launch.y(), launch.z()))) return false;
+		if (found == null || found.left() > left(launch) - CLOSER || !reaches(player, launch) || !mayModify.test(player, new BlockPos(launch.x(), launch.y(), launch.z()))) return false;
 		double saved = saved(searchWorld, player.getX(), player.getZ(), found);
 		if (ServerTravelController.DEBUG) LOGGER.info("BOAT_SCOUT launch={} end={} shore={} sailed={} saves={}s", launch, found.end(), found.shore(), Math.round(found.sailed()), Math.round(saved));
 		if (saved < WORTH) return false;
 		course = found;
 		nearest = left(player.position());
+		noCourse = 0;
+		rowedFrom = null;
+		why = "";
 		go(Step.LAUNCH);
 		return true;
 	}
@@ -201,7 +216,8 @@ final class BoatTrip {
 		for (AbstractBoat near : player.level().getEntitiesOfClass(AbstractBoat.class, player.getBoundingBox().inflate(6.0D), at -> at.isAlive() && at.getPassengers().isEmpty()))
 			if (near.tickCount <= 1 && (boat == null || near.distanceToSqr(spot) < boat.distanceToSqr(spot))) boat = near;
 		if (boat == null) return gaveUp(body, "the boat put down was not found");
-		own = boat.getUUID();
+		OWN.put(player.getUUID(), boat.getUUID());
+		launched = true;
 		go(Step.BOARD);
 		return Result.RUNNING;
 	}
@@ -238,11 +254,16 @@ final class BoatTrip {
 		rowedFrom = at;
 		double left = left(at);
 		nearest = Math.min(nearest, left);
-		if (left <= tolerance) {
-			body.row(player.getYRot(), 10.0F, false, 0);
-			return Result.ARRIVED;
-		}
 		int x = Mth.floor(at.x), z = Mth.floor(at.z), water = waterCell(player, boat);
+		if (left <= tolerance && BoatCourse.targetAfloat(new MinecraftNavigationWorld(player.level(), player).withWalkedGround(ground), water, targetX, targetZ)) {
+			if (body.levelWithTarget()) {
+				body.row(player.getYRot(), 10.0F, false, 0);
+				return Result.ARRIVED;
+			}
+			why = "got out over the target, which is at another height";
+			quits = true;
+			return getsOut(player, body);
+		}
 		if (search == null && stepTicks >= replanAt) search(x, water, z, nearest, new MinecraftNavigationWorld(player.level(), player).withWalkedGround(ground));
 		if (search != null && advances(player)) {
 			BoatCourse.Course found = search.course();
@@ -254,7 +275,8 @@ final class BoatTrip {
 				cursor = aim = 0;
 			}
 			if (noCourse >= MAX_NO_COURSE) {
-				why = "the water is closed in";
+				why = "no water seen gets closer and there is no landing";
+				quits = true;
 				return getsOut(player, body);
 			}
 		}
@@ -273,6 +295,15 @@ final class BoatTrip {
 		if (stepTicks % AIM_TICKS == 0 || aim <= cursor) aim = BoatCourse.aimAt(new MinecraftNavigationWorld(player.level(), player).withWalkedGround(ground), way, at.x, at.z, Math.min(cursor + 1, way.size() - 1), 10);
 		steer(body, at, way.get(aim), turned);
 		return Result.RUNNING;
+	}
+
+	/** A minute without getting closer: out of the boat, which comes along, and on without one. */
+	Result quit(ServerPlayer player, Body body) {
+		why = "no closer to the target for a while in the boat";
+		quits = true;
+		if (step == Step.ROW || step == Step.LAND) return getsOut(player, body);
+		body.stop();
+		return Result.GAVE_UP;
 	}
 
 	private void steer(Body body, Vec3 at, GridPosition to, float turned) {
@@ -309,13 +340,18 @@ final class BoatTrip {
 
 	/** Out of the boat: this order's own boat is broken up and taken along, anyone else's stays. */
 	private Result leaves(ServerPlayer player) {
-		if (boat == null || !boat.isAlive() || !boat.getUUID().equals(own) || !boat.getPassengers().isEmpty() || !mayModify.test(player, boat.blockPosition())) return Result.DONE;
+		if (boat == null || !boat.isAlive() || !boat.getUUID().equals(OWN.get(player.getUUID())) || !boat.getPassengers().isEmpty() || !mayModify.test(player, boat.blockPosition())) return Result.DONE;
 		go(Step.BREAK);
 		return Result.RUNNING;
 	}
 
 	private Result breakUp(ServerPlayer player, Body body) {
+		if (rows(player)) {
+			go(Step.ROW);
+			return Result.RUNNING;
+		}
 		if (!boat.isAlive()) {
+			OWN.remove(player.getUUID(), boat.getUUID());
 			ItemStack dropped = boat.getPickResult();
 			ItemEntity item = null;
 			for (ItemEntity near : player.level().getEntitiesOfClass(ItemEntity.class, boat.getBoundingBox().inflate(3.0D), at -> at.isAlive() && dropped != null && at.getItem().is(dropped.getItem())))
@@ -349,7 +385,7 @@ final class BoatTrip {
 		return Result.DONE;
 	}
 
-	/** One blow of a sword or an axe breaks a boat; a bare hand takes about eight. */
+	/** A blow or two of a sword or an axe breaks a boat; a bare hand takes about eight. */
 	private static int weapon(ServerPlayer player) {
 		for (int slot = 0; slot < 9; slot++) {
 			ItemStack held = player.getInventory().getItem(slot);
