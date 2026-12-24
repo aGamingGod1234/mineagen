@@ -169,6 +169,10 @@ export const SWITCHES = Object.freeze([
 	entry({ name: 'route.forestPearls', env: 'MINEAGEN_ROUTE_FOREST_PEARLS', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
 		reason: 'In the Nether, standing in a warped forest with pearls short, the route line names the enderman hunt there before the fortress.',
 		readers: ['coordinator/src/skill-fits.mjs routeLine (per call, process.env)'] }),
+	// coordinator/src/fortress-focus.mjs focusOn: per call.
+	entry({ name: 'fortress.focus', env: 'MINEAGEN_FORTRESS_FOCUS', side: 'coordinator', default: true, parser: OFF_WORD, status: 'default-on',
+		reason: 'With a fortress seen nearby and blaze rods still short, the search for its spawner leads the plan and the route for two minutes, through a retreat or a rest, and advice to fight waits while the body is in danger. Off leads as before.',
+		readers: ['coordinator/src/fortress-focus.mjs focusOn (per call)'] }),
 	// coordinator/src/obtain-runner.mjs FILL_EDGE: read once at module load.
 	entry({ name: 'obtain.fillEdge', env: 'MINEAGEN_OBTAIN_FILL_EDGE', side: 'coordinator', default: true, parser: OFF_EXACT, status: 'default-on',
 		reason: 'A walk to water that ends at an edge over water 3-8 blocks below digs down beside the drop and fills there (room kit-gate-6); off is the A/B off arm.',
