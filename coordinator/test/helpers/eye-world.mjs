@@ -1,10 +1,11 @@
 // A flat made-up world with one stronghold: eyes fly 12 blocks straight at its chunk corner (headings to a tenth of a degree,
-// as the mod reports them), walks go 100 blocks an order, and stone bricks show only where the staircase goes down.
+// as the mod reports them), walks go 100 blocks an order and are refused outside the search circle, and stone bricks show only
+// where the staircase goes down. `roof` and `biome` say what is over and under a place.
 import { checkedSearchBody, searchFor } from './checked-body.mjs';
 
 const tenth = v => Math.round(v * 10) / 10;
-export function eyeWorld({ corner, start = { x: 0, z: 0 }, eyes = 16, stride = 100, keep = () => true, floor = 20, blocked = () => false }) {
-	let clock = 0, flown = 0, walked = 0;
+export function eyeWorld({ corner, start = { x: 0, z: 0 }, eyes = 16, stride = 100, keep = () => true, floor = 20, blocked = () => false, roof = () => false, biome = () => 'minecraft:plains' }) {
+	let clock = 0, flown = 0, walked = 0, sky = null;
 	const o = { player: { x: start.x, y: 70, z: start.z, yaw: 0, health: 20, skyOpen: true, threats: [] }, world: { dimension: 'minecraft:overworld' },
 		inventory: { selectedSlot: 0, items: [{ itemId: 'minecraft:ender_eye', count: eyes, slot: 0 }] }, perception: { events: [] }, blocks: [], items: [] };
 	const calls = [], throwsAt = [], digsAt = [];
@@ -26,13 +27,21 @@ export function eyeWorld({ corner, start = { x: 0, z: 0 }, eyes = 16, stride = 1
 		walked += go; clock += go * 230;
 		return go === d;
 	};
-	const body = checkedSearchBody({ calls, o, eyeSearchState: {}, now: () => clock, observe: async () => structuredClone(o), look: async () => ({ survey: {} }), progress: () => {},
+	const settle = () => {
+		const p = o.player;
+		if (p.y >= 70) p.skyOpen = !roof(p.x, p.z);
+		if (p.skyOpen) sky = { x: p.x, y: p.y, z: p.z };
+		o.world.biome = biome(p.x, p.z);
+	};
+	const outside = args => args.boundaryRadius !== undefined && Math.hypot(o.player.x - args.boundaryX, o.player.z - args.boundaryZ) + 2 >= args.boundaryRadius;
+	const body = checkedSearchBody({ calls, o, eyeSearchState: {}, now: () => clock, openSky: () => sky && { ...sky }, observe: async () => { settle(); return structuredClone(o); }, look: async () => ({ survey: {} }), progress: () => {},
 		act: async (type, args, options) => {
 			calls.push({ type, args }); clock += 200;
 			let result = { state: 'SUCCEEDED', reasonCode: 'ARRIVED' };
 			if (type === 'use_item') throwEye();
 			if (type === 'travel_to' || type === 'move_to') {
-				if (blocked(args.x, args.z)) result = { state: 'FAILED', reasonCode: 'NO_PATH' };
+				if (outside(args)) result = { state: 'FAILED', reasonCode: 'SEARCH_BOUNDARY' };
+				else if (blocked(args.x, args.z)) result = { state: 'FAILED', reasonCode: 'NO_PATH' };
 				else if (!walk(args.x, args.z)) result = { state: 'FAILED', reasonCode: 'TRAVEL_TIMEOUT' };
 			}
 			if (type === 'pick_up_item') { const drop = o.items.find(r => r.stableId === args.targetSelector); if (drop) { walk(drop.x, drop.z); o.items = []; o.inventory.items[0].count++; } }

@@ -67,8 +67,8 @@ function corners(lines) {
 }
 /**
  * The chunk corners every seen eye can have flown to, nearest the newest throw first. An older eye that fits no spot with the
- * newer ones flew to another stronghold and is left out. Empty: this world does not follow the usual rule, or every spot
- * that fits was dug at in vain (rejected).
+ * newer ones flew to another stronghold and is left out. Empty: this world does not follow the usual rule, or the eyes
+ * still point at a spot that was dug at in vain (rejected): a leftover beside it would be no better known.
  */
 export function eyeSpots(lines, rejected = []) {
 	if (!lines.length) return [];
@@ -78,10 +78,8 @@ export function eyeSpots(lines, rejected = []) {
 		if (!more.length) break;
 		from--; spots = more;
 	}
-	return spots.filter(spot => !rejected.some(r => r.x === spot.x && r.z === spot.z));
+	return spots.some(spot => rejected.some(r => r.x === spot.x && r.z === spot.z)) ? [] : spots;
 }
-/** Whether two eyes can have flown to one and the same corner. */
-export const fitTogether = (a, b) => corners([a, b]).length > 0;
 /** The one spot known, if any: the only one left, or the one a sinking eye came down on. */
 export function knownSpot(spots, flight = null) {
 	if (spots.length === 1) return spots[0];
