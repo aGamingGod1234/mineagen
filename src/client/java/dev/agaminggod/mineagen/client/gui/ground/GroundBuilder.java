@@ -367,9 +367,9 @@ final class GroundBuilder {
 		return down(row, 2, low) >= -ABOVE && down(row, 0, high + 1) <= BELOW;
 	}
 
-	/** Whether the copied box holds this height of this row, so that the land far below leaves it alone. */
-	static boolean inBox(int row, int y) {
-		return row >= FIRST_ROW && y >= BOTTOM;
+	/** Whether the copied box holds this height of this column, so that the land far below leaves it alone. */
+	static boolean inBox(int a, int b, int y) {
+		return a + b >= FIRST_ROW && y >= BOTTOM && Math.abs(a) <= SPAN && Math.abs(b) <= SPAN;
 	}
 
 	private static final int HOLE = 0xFF080809;

@@ -26,7 +26,7 @@ final class GroundFar extends GroundView {
 	static final float FURTHEST = -FIRST_ROW * .70711F;
 	private static final int HALF_WIDTH = 23;
 	private static final int WIDE = 2 * HALF_WIDTH + 1;
-	private static final int NONE = Integer.MIN_VALUE;
+	static final int NONE = Integer.MIN_VALUE;
 	/** The tallest piece of one cliff's face, and of the plants on top, that is drawn. */
 	private static final int FACE = 48;
 	private static final int PLANTS = 24;
@@ -85,7 +85,7 @@ final class GroundFar extends GroundView {
 			int even = side + (row + side & 1), a = (row + even) / 2, b = (row - even) / 2, at = land.ground(camera.x(a, b), camera.z(a, b));
 			if (at == NONE) continue;
 			// Past the box, or in it but a sea that goes deeper than it.
-			int low = GroundBuilder.inBox(row, at) ? GroundBuilder.BOTTOM - 1 : at;
+			int low = GroundBuilder.inBox(a, b, at) ? GroundBuilder.BOTTOM - 1 : at;
 			boolean deep = low < at && !land.state(camera.x(a, b), low, camera.z(a, b)).getFluidState().isEmpty();
 			if ((low == at || deep) && GroundBuilder.onScreen(row, low, low)) {
 				GroundFar far = new GroundFar(level, centre, camera, land);
@@ -153,7 +153,7 @@ final class GroundFar extends GroundView {
 		return (row - FIRST_ROW) * WIDE + side + HALF_WIDTH;
 	}
 
-	private int ground(int a, int b) {
+	int ground(int a, int b) {
 		int row = a + b, side = a - b;
 		return row < FIRST_ROW || row > LAST_ROW || Math.abs(side) > HALF_WIDTH ? NONE : ground[column(row, side)];
 	}
@@ -169,7 +169,7 @@ final class GroundFar extends GroundView {
 	}
 
 	private int add(int a, int b, int y, BlockState state) {
-		if (GroundBuilder.inBox(a + b, y) || !GroundBuilder.onScreen(a + b, y, y)) return 0;
+		if (GroundBuilder.inBox(a, b, y) || !GroundBuilder.onScreen(a + b, y, y)) return 0;
 		int x = camera.x(a, b), z = camera.z(a, b);
 		blocks.put(BlockPos.asLong(x, y, z), state == null ? GroundBuilder.rock(level, centre.getY() + y) : state);
 		return (x * 31 + y) * 31 + z ^ System.identityHashCode(state);

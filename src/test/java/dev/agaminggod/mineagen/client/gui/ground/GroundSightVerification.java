@@ -219,8 +219,8 @@ public final class GroundSightVerification {
 			int faces = 0;
 			for (long at : whole.blocks.keySet()) {
 				BlockPos pos = BlockPos.of(at);
-				int row = pos.getX() * (camera.ax + camera.bx) + pos.getZ() * (camera.az + camera.bz);
-				check(!GroundBuilder.inBox(row, pos.getY()), "the copied box keeps its own rules at " + pos);
+				int a = pos.getX() * camera.ax + pos.getZ() * camera.az, b = pos.getX() * camera.bx + pos.getZ() * camera.bz;
+				check(!GroundBuilder.inBox(a, b, pos.getY()), "the copied box keeps its own rules at " + pos);
 				if (pos.getY() < height.applyAsInt(pos)) {
 					faces++;
 					land.put(pos, switch (faces % 4) {
@@ -479,15 +479,30 @@ public final class GroundSightVerification {
 			check(shut.state(x, low - 1, z).isAir() && dark.state(0, low - 1, 0).isAir(), "solid ground gets no dark floor");
 			check(blocks(pit, 0, camera).state(x, low - 1, z).isAir(), "nor does a cave, whose picture is dark behind");
 			check(blocks(lake, 12, camera).state(x, low - 1, z).isAir(), "nor water, whose floor the far land gives");
+			// One that runs on past the picture's side: a hall down to the last block kept there.
+			int side = GroundBuilder.SPAN, endX = camera.x(-side, -4), endZ = camera.z(-side, -4), pastX = camera.x(-side - 1, -4), pastZ = camera.z(-side - 1, -4);
+			Map<BlockPos, BlockState> run = new HashMap<>(hall);
+			dig(run, Math.min(pastX, nearX), low, Math.min(pastZ, nearZ), Math.max(pastX, nearX), 0, Math.max(pastZ, nearZ));
+			RealGroundBlocks closed = blocks(run, 12, camera);
+			check(closed.cells.open(endX, low + 2, endZ) && closed.state(pastX, low + 2, pastZ).isSolidRender(), "one that runs on past its side ends in the dark there, from " + camera);
+			check(shut.state(pastX, low + 2, pastZ).isAir(), "and solid ground gets no dark wall");
+			GroundFar open = GroundFar.of(null, BlockPos.ZERO, camera, far(at -> -30, Map.of()));
+			check(blocks(run, 12, camera, open).state(pastX, low + 2, pastZ).isAir(), "nor does a hollow that opens onto the land below");
+			GroundFar corner = GroundFar.of(null, BlockPos.ZERO, camera, far(at -> low + 1, Map.of()));
+			check(corner != null && !corner.state(camera.x(-side - 3, 1 - side / 4), low + 1, camera.z(-side - 3, 1 - side / 4)).isAir(), "the land past the box's corners is drawn, from " + camera);
 		}
 	}
 
 	private static RealGroundBlocks blocks(Map<BlockPos, BlockState> dug, int sky, GroundCamera camera) {
+		return blocks(dug, sky, camera, null);
+	}
+
+	private static RealGroundBlocks blocks(Map<BlockPos, BlockState> dug, int sky, GroundCamera camera, GroundFar far) {
 		GroundCells cells = new GroundCells(at -> dug.getOrDefault(at, Blocks.STONE.defaultBlockState()), sky);
 		GroundBuilder builder = new GroundBuilder();
 		builder.findWhatIsSeen(cells, null, EYE);
 		builder.cut(camera);
-		return new RealGroundBlocks(builder, cells, camera, null);
+		return new RealGroundBlocks(builder, cells, camera, far);
 	}
 
 	private static boolean same(RealGroundBlocks one, RealGroundBlocks two) {
