@@ -39,6 +39,7 @@ public final class GameThreadWaitVerification {
 			Map.entry("DurableActionJournal.recoverFailedAppend", "after a failed write"),
 			Map.entry("lock JournalDiskSync.file", "only that rewrite and closing the record wait for a running force"),
 			Map.entry("RouteMemory.finishWrites", "saves at the stop"),
+			Map.entry("GoneForGood.clear", "deletes Mineagen's files when the server has stopped, after /mineagen removeall confirm"),
 			Map.entry("RouteMemory.awaitWrites", "only after 'save-all flush', whose word is that everything lies on the disk when it answers; Minecraft waits for its own files in the same command"),
 			Map.entry("OfflineAgentPlayers.stageConnectedLegacyMigration", MIGRATED),
 			Map.entry("OfflineAgentPlayers.completeConnectedLegacyMigration", MIGRATED),
