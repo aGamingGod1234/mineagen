@@ -61,7 +61,7 @@ async function remembered({ notebook, tasks, seen, inbox }) {
 const OWN = { notebook: ['notes', 'actions', 'finished'], 'notebook-log': ['actions', 'finished'], 'seen-blocks': ['blocks'], 'mailbox-page': ['messages'] };
 
 export async function repairCase(healthy, before, { damaged, stop, armedAt }) {
-	const directory = await mkdtemp(join(tmpdir(), 'rough-disk-')), reports = [], row = { files: damaged.map(({ file, damage }) => `${file.kind} ${damage}`), stop, armedAt, wrong: [] };
+	const directory = await mkdtemp(join(tmpdir(), 'rough-disk-')), reports = [], row = { files: damaged.map(({ file, damage }) => `${file.kind} ${damage}`), stop, armedAt, hits: 0, wrong: [] };
 	const allowed = new Set();
 	const disk = { mode: null, armedAt, writes: 0, hits: 0, every: true };
 	disks.set(diskName(directory), disk);
@@ -80,10 +80,16 @@ export async function repairCase(healthy, before, { damaged, stop, armedAt }) {
 			await stores.inbox.open(SESSION).catch(() => {});
 			await stores.seen.load(AGENT).catch(() => {});
 			await stores.tasks.flush().catch(() => {});
+			row.hits = disk.hits;
+			if (stop === 'crash') {
+				// A dead program tries nothing again: its stores stop while no disk call works any more.
+				disk.armedAt = -1;
+				await stores.notebook.close().catch(() => {});
+				await stores.inbox.close().catch(() => {});
+				stores = openStores(directory, reports);
+			}
 			disk.mode = null;
-			if (stop === 'crash') stores = openStores(directory, reports);
 		}
-		row.hits = disk.hits;
 		// Play on: every store writes once more, which must not write over anything still good.
 		await stores.notebook.writeNote(AGENT, { worldId: WORLD, key: 'later', text: 'written after' });
 		await stores.notebook.recordDispatch(AGENT, action('later'));

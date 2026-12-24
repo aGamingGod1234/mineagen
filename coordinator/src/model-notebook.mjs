@@ -2,6 +2,7 @@ import { codePointLength } from './text-length.mjs';
 import { NotebookActionJournal, emptyNotebook } from './notebook-action-journal.mjs';
 import { normalizeProviderId, assertProviderServiceTier } from './provider-identity.mjs';
 import { MAX_ACTION_ARGUMENT_BYTES, validateAction } from './schema.mjs';
+import { isDiskFault } from './observed-memory-store.mjs';
 import { isDeepStrictEqual, types as nodeTypes } from 'node:util';
 import { performance } from 'node:perf_hooks';
 const TERMINAL_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIMED_OUT']);
@@ -25,14 +26,18 @@ const MAX_TERMINAL_BYTES = Buffer.byteLength(JSON.stringify({
 // AtomicAgentStore's 4 MiB ceiling, including for legacy 4 MB pending snapshots.
 const TERMINAL_RESERVE_BYTES = MAX_TERMINAL_BYTES + 1 + 3 * String(Number.MAX_SAFE_INTEGER).length;
 
-/** Model notes and server receipts remain distinct records; neither can assert current world truth. */
+/**
+ * Model notes and server receipts remain distinct records; neither can assert current world truth.
+ * While the disk refuses, notes and dispatches stay in memory and the bot plays on; the first write the disk takes again
+ * saves everything. A server result still fails then: its answer lets the server forget it, so its caller must try again.
+ */
 export class ModelNotebook {
-	#disk; #agents = new Map(); #pending = new Map(); #loads = new Map(); #ambiguous = new Map(); #maximumNotes; #maximumReceipts; #maximumBytes;
-	constructor({ directory = null, onDamaged = null, maximumNotes = 64, maximumReceipts = 128, maximumBytes = 3_500_000 } = {}) {
+	#disk; #agents = new Map(); #pending = new Map(); #loads = new Map(); #ambiguous = new Map(); #held = new Map(); #onHeld; #maximumNotes; #maximumReceipts; #maximumBytes;
+	constructor({ directory = null, onDamaged = null, onHeld = null, maximumNotes = 64, maximumReceipts = 128, maximumBytes = 3_500_000 } = {}) {
 		for (const value of [maximumNotes, maximumReceipts]) if (!Number.isSafeInteger(value) || value < 1 || value > 1024) throw new TypeError('notebook bounds must be 1..1024');
 		if (!Number.isSafeInteger(maximumBytes) || maximumBytes < 4096 || maximumBytes > MAX_NOTEBOOK_BYTES) throw new TypeError('notebook byte budget must be 4096..4000000');
 		this.#maximumNotes = maximumNotes; this.#maximumReceipts = maximumReceipts;
-		this.#maximumBytes = maximumBytes;
+		this.#maximumBytes = maximumBytes; this.#onHeld = onHeld;
 		this.#disk = new NotebookActionJournal({ directory, onDamaged });
 	}
 	writeNote(agentId, note) {
@@ -48,7 +53,7 @@ export class ModelNotebook {
 	}
 	recordReceipt(agentId, receipt) {
 		if (!TERMINAL_STATES.has(receipt.state)) throw new TypeError('Authoritative receipts require a terminal server action state');
-		return this.#recordAction(agentId, actionRecord(receipt, 'server_action_result', receipt.state, receipt.reasonCode));
+		return this.#recordAction(agentId, actionRecord(receipt, 'server_action_result', receipt.state, receipt.reasonCode), { mustSave: true });
 	}
 	recordDispatch(agentId, receipt, options = {}) {
 		return this.#recordAction(agentId, actionRecord(receipt, 'coordinator_dispatch', 'DISPATCHED', 'AWAITING_AUTHORITATIVE_RESULT'), options);
@@ -130,7 +135,7 @@ export class ModelNotebook {
 			return { removed, revision: state.revision };
 		});
 	}
-	#mutate(agentId, operation, { action = false, onWritten = null, timing = {} } = {}) {
+	#mutate(agentId, operation, { action = false, mustSave = false, onWritten = null, timing = {} } = {}) {
 		const queuedAt = performance.now();
 		const previous = this.#pending.get(agentId) ?? Promise.resolve();
 		const pending = previous.catch(() => {}).then(async () => {
@@ -143,22 +148,74 @@ export class ModelNotebook {
 			const result = operation(state);
 			// Every accepted mutation advances the revision. Retry-only operations
 			// must still run in this queue, but need no bounding or durable rewrite.
-			if (state.revision === committed.revision) { onWritten?.(); return structuredClone(result); }
+			if (state.revision === committed.revision) {
+				// Known already is not saved already: this answer too lets the server forget the result.
+				if (mustSave && this.#held.has(agentId)) { await this.#disk.startOver(agentId, committed); this.#release(agentId); }
+				onWritten?.();
+				return structuredClone(result);
+			}
 			this.#bound(state, result);
 			timing.prepareMs = performance.now() - prepareAt;
-			if (action) {
+			if (this.#held.has(agentId)) {
+				try { await this.#disk.startOver(agentId, state); this.#release(agentId); }
+				catch (error) { if (mustSave || !isDiskFault(error)) throw error; }
+				onWritten?.();
+			} else if (action) {
 				try { await this.#disk.append(agentId, committed, state, { onWritten, timing }); }
 				catch (error) {
+					if (isDiskFault(error)) {
+						// Whatever part of the record reached the disk is replaced by startOver before anything else is appended.
+						this.#hold(agentId, error);
+						if (mustSave) throw error;
+						onWritten?.();
+						this.#agents.set(agentId, state);
+						return structuredClone(result);
+					}
 					// Session-only entries never reach disk; keep them in case this append committed.
 					if (this.#disk.requiresReload(agentId)) this.#ambiguous.set(agentId, { attempted: state, cached: committed });
 					throw error;
 				}
-			} else await this.#disk.checkpoint(agentId, state);
+			} else {
+				try { await this.#disk.checkpoint(agentId, state); }
+				catch (error) { if (!isDiskFault(error)) throw error; this.#hold(agentId, error); }
+			}
 			this.#agents.set(agentId, state);
 			return structuredClone(result);
 		});
 		this.#pending.set(agentId, pending);
 		return pending.finally(() => { if (this.#pending.get(agentId) === pending) this.#pending.delete(agentId); });
+	}
+	#hold(agentId, error) {
+		if (this.#held.has(agentId)) return;
+		this.#held.set(agentId, null);
+		this.#onHeld?.(error);
+		this.#retryLater(agentId, 1_000);
+	}
+	#release(agentId) {
+		clearTimeout(this.#held.get(agentId));
+		this.#held.delete(agentId);
+		this.#onHeld?.(null);
+	}
+	#retryLater(agentId, delay) {
+		const timer = setTimeout(() => { this.flush(agentId).catch(() => { if (this.#held.has(agentId)) this.#retryLater(agentId, Math.min(5_000, delay * 2)); }); }, delay);
+		timer.unref?.();
+		this.#held.set(agentId, timer);
+	}
+	/** Saves what the disk refused before, of one agent or all; throws while it still refuses. */
+	async flush(agentId) {
+		for (const held of agentId === undefined ? [...this.#held.keys()] : [agentId]) {
+			const pending = (this.#pending.get(held) ?? Promise.resolve()).catch(() => {}).then(async () => {
+				if (!this.#held.has(held)) return;
+				await this.#disk.startOver(held, await this.#load(held));
+				this.#release(held);
+			});
+			this.#pending.set(held, pending);
+			await pending.finally(() => { if (this.#pending.get(held) === pending) this.#pending.delete(held); });
+		}
+	}
+	/** flush() for an owner that stops: nothing is tried again after it. */
+	async close() {
+		try { await this.flush(); } finally { for (const timer of this.#held.values()) clearTimeout(timer); this.#held.clear(); }
 	}
 	async #committed(agentId) {
 		// Reloading must run in the mutation queue so no append is in flight while the log is replayed.
@@ -166,8 +223,8 @@ export class ModelNotebook {
 		try { await this.#pending.get(agentId); }
 		catch (error) {
 			// A write-ahead dispatch may fail sync while this reader is waiting for it.
-			if (!this.#requiresReload(agentId)) throw error;
-			await this.#mutate(agentId, () => null);
+			if (this.#requiresReload(agentId)) await this.#mutate(agentId, () => null);
+			else if (!this.#held.has(agentId)) throw error;
 		}
 		return this.#load(agentId);
 	}
@@ -175,7 +232,7 @@ export class ModelNotebook {
 	 * An ambiguous append (failed rollback or close after a synced write) may have committed a revision the
 	 * cache lacks. Replay and re-sync the journal before anything else uses or reuses that revision.
 	 */
-	#requiresReload(agentId) { return this.#disk.requiresReload(agentId) || this.#ambiguous.has(agentId); }
+	#requiresReload(agentId) { return !this.#held.has(agentId) && (this.#disk.requiresReload(agentId) || this.#ambiguous.has(agentId)); }
 	async #reload(agentId) {
 		const carried = this.#ambiguous.get(agentId);
 		const attempted = carried?.attempted;
@@ -211,8 +268,10 @@ export class ModelNotebook {
 				this.#bound(state);
 				// A changed retention setting (or a resolved legacy entry) is a materialized
 				// migration, not an unlogged baseline for subsequent deltas.
-				if (resolvedLegacy || evictions(state) !== previousEvictions) await this.#disk.checkpoint(agentId, state);
+				let refused = this.#disk.unsynced(agentId);
+				if (resolvedLegacy || evictions(state) !== previousEvictions) await this.#disk.checkpoint(agentId, state).catch((error) => { if (!isDiskFault(error)) throw error; refused = error; });
 				this.#agents.set(agentId, state);
+				if (refused !== null) this.#hold(agentId, refused);
 				return state;
 			});
 			this.#loads.set(agentId, pending);
