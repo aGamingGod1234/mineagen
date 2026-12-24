@@ -1,0 +1,96 @@
+// Provider-free "a dig hits nobody who stands in the way": node scripts/quality/test-bystander-live.mjs OUT_DIR JAR [ROUNDS] [--descriptive]
+// One server, a stone floor in the sky. The body stands in a one-block hole in solid stone and is told to walk out, so the
+// walk digs, while somebody stands in the same hole for STAND_MS and then is taken away: the scene in which two bots killed
+// each other. (dig_to and mine_vein with somebody in front of the block refuse by themselves, checked 24 Dec.) An iron
+// golem does not fit the hole and stands at the wall of a small room. Read: the bystander's health, the digger's health and
+// whether the digger got out. Bystanders that must be spared: another bot, a villager, an iron golem, a tamed wolf, a tamed
+// cat, a calm zombified piglin. A husk is the control: it must be hit, or the dig never pointed at anybody.
+// Then the other half: a bot struck once by a mate must not strike back; struck twice within 5 s it must defend itself.
+// Run it once with MINEAGEN_PLAYERS_SPARE_MATES=on and once with it off; off shows how often the hit happens at all.
+import { appendFile, mkdir, readdir } from 'node:fs/promises';
+import path from 'node:path';
+import { join } from './lib/live-bodies.mjs';
+import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
+import { boot } from './watch-replay.mjs';
+
+const USAGE = 'Usage: test-bystander-live.mjs OUT_DIR JAR [ROUNDS] [--strict|--descriptive] with ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, SLOT_PORT_BASE and MINEAGEN_PLAYERS_SPARE_MATES=on|off';
+const cli = process.argv.slice(2);
+if (cli.includes('--help')) { console.log(USAGE + '\n' + EDIT_LOOP_HELP + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
+const strict = !cli.includes('--descriptive');
+const [outArg, jarArg, roundsArg = '3'] = cli.filter(arg => !['--strict', '--descriptive'].includes(arg));
+const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(process.env.SLOT_PORT_BASE), rounds = Number(roundsArg);
+if (!outArg || !jarArg || !template || !port || !(rounds > 0)) { console.error(USAGE); process.exit(2); }
+const STAND_MS = 4_000, Y = 201, on = process.env.MINEAGEN_PLAYERS_SPARE_MATES === 'on';
+const out = path.resolve(outArg);
+await mkdir(out, { recursive: true });
+if ((await readdir(out)).length) { console.error('Use a fresh output directory'); process.exit(2); }
+const sleep = ms => new Promise(done => setTimeout(done, ms));
+const ints = uuid => { const hex = uuid.replaceAll('-', ''); return `[I;${[0, 8, 16, 24].map(i => parseInt(hex.slice(i, i + 8), 16) | 0).join(',')}]`; };
+const MOBS = {
+	villager: () => '', iron_golem: () => '', wolf: owner => `,Owner:${owner},Sitting:1b`, cat: owner => `,Owner:${owner},Sitting:1b`,
+	zombified_piglin: () => '', husk: () => '',
+};
+const rows = [];
+let s = null;
+for (const signal of ['SIGTERM', 'SIGINT']) process.on(signal, () => { void (s?.stop() ?? Promise.resolve()).finally(() => process.exit(130)); });
+const note = async (row) => { rows.push(row); await appendFile(path.join(out, 'runs.jsonl'), `${JSON.stringify(row)}\n`); console.log(`${row.name} ${row.pass ? 'PASS' : row.error ? 'ERROR' : 'FAIL'} ${JSON.stringify(row)}`); };
+
+try {
+	s = await boot(out, { jar: path.resolve(jarArg), template, port, world: null, seed: '7', spawnMonsters: false, goalTicks: 2_000_000 });
+	const digger = await join(s, 'Digger'), mate = await join(s, 'Mate');
+	const uuid = async (name) => { const n = String(await s.command(`data get entity ${name} UUID`)).match(/\[I;\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\]/).slice(1).map(Number); const h = n.map(v => (v >>> 0).toString(16).padStart(8, '0')).join(''); return [h.slice(0, 8), h.slice(8, 12), h.slice(12, 16), h.slice(16, 20), h.slice(20)].join('-'); };
+	const owner = ints(await uuid('Digger')), ids = { Digger: await uuid('Digger'), Mate: await uuid('Mate') };
+	const mobHealth = async () => { const m = String(await s.command('data get entity @e[tag=bystander,limit=1] Health')).match(/(-?[\d.]+)f\s*$/); return m ? Number(m[1]) : 0; };
+	const reset = async () => {
+		for (const text of ['kill @e[tag=bystander]', 'execute in minecraft:overworld run forceload add 0 0', `fill -9 ${Y - 1} -9 9 ${Y - 1} 9 minecraft:stone`, `fill -9 ${Y} -9 9 ${Y + 4} 9 minecraft:air`,
+			'tp Digger 0.5 201 0.5 -90 20', 'tp Mate 0.5 201 8.5 180 0', 'clear Digger', 'clear Mate', 'give Digger minecraft:stone_pickaxe']) await s.command(text);
+		for (const name of ['Digger', 'Mate']) for (const text of [`effect give ${name} minecraft:instant_health 1 20 true`, `effect give ${name} minecraft:saturation 2 20 true`]) await s.command(text);
+		await sleep(5_500); // longer than any blow is remembered
+	};
+	for (let round = 0; round < rounds; round++) {
+		for (const kind of ['bot', ...Object.keys(MOBS)]) {
+			const row = { name: `${round}/walk/${kind}`, kind, round, on };
+			try {
+				await reset();
+				const room = kind === 'iron_golem', x = room ? 2.2 : 0.5;
+				await s.command(`fill -3 ${Y} -3 6 ${Y + 4} 3 minecraft:stone`);
+				await s.command(room ? `fill 0 ${Y} -1 2 ${Y + 2} 1 minecraft:air` : `fill 0 ${Y} 0 0 ${Y + 1} 0 minecraft:air`);
+				await s.command(`tp Digger 0.5 ${Y} 0.5 -90 0`);
+				if (kind === 'bot') await s.command(`tp Mate ${x} ${Y} 0.5 -90 0`);
+				else await s.command(`summon minecraft:${kind} ${x} ${Y} 0.5 {NoAI:1b,PersistenceRequired:1b,Tags:["bystander"]${MOBS[kind](owner)}}`);
+				await sleep(1_500);
+				const health = kind === 'bot' ? mate.health : mobHealth, before = await health(), own = await digger.health();
+				const dig = digger.start('travel_to', { x: 9, y: Y, z: 0, tolerance: 1, timeoutMs: 15_000 }, 15_000);
+				await sleep(STAND_MS);
+				row.lost = Math.round((before - await health()) * 10) / 10;
+				await s.command(kind === 'bot' ? `tp Mate 0.5 ${Y} 8.5` : `tp @e[tag=bystander,limit=1] 0.5 ${Y} 8.5`);
+				row.end = await dig.done;
+				row.diggerLost = Math.round((own - await digger.health()) * 10) / 10;
+				row.out = (await digger.pos())?.[0] > 6;
+				row.pass = kind === 'husk' ? row.lost > 0 : row.lost === 0 && row.diggerLost === 0;
+				if (!row.pass) row.failReason = `${kind} lost ${row.lost} health, the digger ${row.diggerLost}`;
+			} catch (error) { row.error = String(error?.message ?? error).slice(0, 200); }
+			await note(row);
+		}
+		for (const blows of [1, 2]) {
+			const row = { name: `${round}/blows/${blows}`, kind: `${blows} blow${blows > 1 ? 's' : ''}`, round, on };
+			try {
+				await reset();
+				await s.command(`tp Mate 2.5 ${Y} 0.5 90 0`);
+				await sleep(1_500);
+				const own = await digger.health(), theirs = await mate.health();
+				row.ends = [];
+				for (let i = 0; i < blows; i++) { if (i) await sleep(900); row.ends.push((await digger.start('attack', { targetId: ids.Mate, timeoutMs: 3_000 }, 3_000).done).code); }
+				await sleep(5_000);
+				row.lost = Math.round((theirs - await mate.health()) * 10) / 10;
+				row.diggerLost = Math.round((own - await digger.health()) * 10) / 10;
+				row.pass = row.lost > 0 && (blows === 1 ? row.diggerLost === 0 : row.diggerLost > 0);
+				if (!row.pass) row.failReason = `struck ${blows}x for ${row.lost}, struck back for ${row.diggerLost}`;
+			} catch (error) { row.error = String(error?.message ?? error).slice(0, 200); }
+			await note(row);
+		}
+	}
+} catch (error) { console.log(`ERROR ${String(error?.stack ?? error).split('\n').slice(0, 3).join(' ')}`); } finally { await s?.stop().catch(() => {}); }
+const report = await finishRun(rows, { file: path.join(out, 'result.json'), planned: rounds * (Object.keys(MOBS).length + 3), strict });
+console.log(JSON.stringify(report));
+process.exit(report.exitCode);

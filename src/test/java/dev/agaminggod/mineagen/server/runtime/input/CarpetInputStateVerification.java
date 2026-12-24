@@ -30,7 +30,7 @@ public final class CarpetInputStateVerification {
 	public static int verify() {
 		try {
 			return verifyMovementAndRelease() + verifyAttackPressAndHold() + verifyAttackTargetHandoff()
-					+ verifyOperatorClickOnlyMelee() + verifyHeldJump() + verifyAuthoredWaterRise();
+					+ verifyOperatorClickOnlyMelee() + verifyHeldJump() + verifyAuthoredWaterRise() + verifySparedMate();
 		} catch (ReflectiveOperationException exception) {
 			throw new AssertionError("could not inspect pinned Carpet action state", exception);
 		}
@@ -185,6 +185,35 @@ public final class CarpetInputStateVerification {
 		tick(player, actions(player.pack).get(EntityPlayerActionPack.ActionType.ATTACK), target);
 		check(player.hits == 1, "clearing the operator mark restores press melee for model control");
 		return 4;
+	}
+
+	/** players.spareMates: a press to dig waits while a player stands in the crosshair, then mines; off, it hits as before. */
+	private static int verifySparedMate() throws ReflectiveOperationException {
+		FixturePlayer player = player();
+		HitResult mate = new EntityHitResult(player(), Vec3.ZERO);
+		AgentInputState held = state(false, false, false, true), idle = state(false, false, false, false);
+		String before = System.getProperty("mineagen.players.spareMates");
+		try {
+			System.setProperty("mineagen.players.spareMates", "true");
+			CarpetInputStateSink.applyHeldActions(player.pack, null, held);
+			EntityPlayerActionPack.Action press = actions(player.pack).get(EntityPlayerActionPack.ActionType.ATTACK);
+			check(Boolean.FALSE.equals(tick(player, press, mate)) && player.hits == 0 && player.swings == 0, "a press to dig never lands on a player in the way");
+			tick(player, press, new BlockHitResult(Vec3.ZERO, Direction.UP, BlockPos.ZERO, false));
+			check(player.originalTicks == 1, "the held key mines once the way is clear");
+			System.setProperty("mineagen.players.spareMates", "false");
+			CarpetInputStateSink.applyHeldActions(player.pack, held, idle);
+			CarpetInputStateSink.applyHeldActions(player.pack, idle, held);
+			tick(player, actions(player.pack).get(EntityPlayerActionPack.ActionType.ATTACK), mate);
+			check(player.hits == 1, "switched off, the press hits as before");
+		} finally {
+			if (before == null) System.clearProperty("mineagen.players.spareMates"); else System.setProperty("mineagen.players.spareMates", before);
+		}
+		SpareMates.Blows one = new SpareMates.Blows(Long.MIN_VALUE, 1000L), two = one.then(1013L);
+		check(!one.attack(1000L) && !one.attack(1050L), "one blow is a slip");
+		check(two.attack(1013L) && two.attack(1113L), "a second aimed blow is an attack, remembered for 100 ticks");
+		check(!two.attack(1114L), "and forgotten after them");
+		check(!one.then(1101L).attack(1101L), "two slips more than 100 ticks apart are two slips");
+		return 7;
 	}
 
 	private static Boolean tick(FixturePlayer player, EntityPlayerActionPack.Action action, HitResult target) {
