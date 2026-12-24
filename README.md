@@ -45,7 +45,7 @@ To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 A new world: choose **Allow Cheats: ON** while you create it. A world you already have, from the pause menu (`Esc`):
 
-- 26.3: **World Options**, then **Allow Cheats**.
+- 26.3 and 26.4: **World Options**, then **Allow Cheats**.
 - 26.2: **Options**, **World Options**, then **Allow Cheats**.
 - 26.1: **Open to LAN**, **Allow Cheats: ON**, then **Start LAN World**. It lasts until you leave the world.
 
