@@ -45,11 +45,15 @@ public final class BuildPlan {
 		/** Which half of the cell it takes, for stairs, slabs and trapdoors; null when it has none. */
 		Boolean top() { return half(desired); }
 
-		/** The way it lies, for logs, pillars and chains: only a face along it gives that; null when any will do. */
-		Direction.Axis axis() { return desired.properties().containsKey("axis") ? Direction.Axis.byName(desired.properties().get("axis")) : null; }
-
-		/** Whether a click on what lies to {@code side} can give it as drawn. */
-		boolean from(Direction side) { return axis() == null || side.getAxis() == axis(); }
+		/** Whether a click on what lies to {@code side} can give it as drawn: logs lie along the clicked face, a hung lantern needs its ceiling, a ladder its wall. */
+		boolean from(Direction side) {
+			String axis = desired.properties().get("axis"), hanging = desired.properties().get("hanging"), facing = desired.properties().get("facing");
+			if (axis != null) return side.getAxis() == Direction.Axis.byName(axis);
+			if (hanging != null) return side == (hanging.equals("true") ? Direction.UP : Direction.DOWN);
+			boolean ladder = block.endsWith("ladder");
+			if (facing != null && (ladder || block.endsWith("_trapdoor")) && (ladder || side.getAxis().isHorizontal())) return side == Direction.byName(facing).getOpposite();
+			return true;
+		}
 	}
 
 	/** True for the upper half, false for the lower, null when the drawn state names neither. */
