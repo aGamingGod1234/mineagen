@@ -8,7 +8,7 @@ You need Java 25, Node.js 22 or newer, and the Codex CLI or Claude Code on the c
 
 1. Install a [Fabric server](https://fabricmc.net/use/server/) for Minecraft 26.1.x, 26.2 or 26.3 with Fabric Loader 0.20.1 or newer. Start it once and accept the Minecraft EULA.
 2. Put these into `mods`, each for your Minecraft version: Fabric API, Fabric Carpet and `mineagen-<version>+mc<minecraft>.jar`. For voice, add `mineagen-voice-<version>+mc<minecraft>.jar` and Simple Voice Chat.
-3. Tell Mineagen where Node.js is, with its full path: add `-Dmineagen.nodePath=/usr/bin/node` before `-jar` in your start command. Mineagen does not look for `node` by itself. Instead you can put Node.js into the server folder, so that `mineagen-runtime/runtime/toolchains/node/bin/node` exists (on Windows `mineagen-runtime\runtime\toolchains\node\node.exe`).
+3. Node.js from your system's packages or the nodejs.org installer is found by itself (`/usr/bin/node`, `/usr/local/bin/node`, `C:\Program Files\nodejs\node.exe`), as long as only the system can change it. On some older Debian systems the group `staff` may write into `/usr/local/bin`, so a Node.js there is passed over. For any other copy, such as one from nvm, give its full path: add `-Dmineagen.nodePath=/path/to/node` before `-jar` in your start command. Instead you can put Node.js into the server folder, so that `mineagen-runtime/runtime/toolchains/node/bin/node` exists (on Windows `mineagen-runtime\runtime\toolchains\node\node.exe`).
 4. Sign in to the AI **as the system user that runs the server**: `codex login` or `claude auth login`. If the server runs as a service, it needs that user's home folder, and `codex` or `claude` must be on the service's `PATH`.
 5. Start the server. It unpacks its AI side into `mineagen-runtime`. Give yourself operator rights with `op <your name>`, then type `/mineagen summon`.
 
@@ -51,7 +51,7 @@ The file is strict: a misspelled name, a comment or a number in quotes is refuse
 
 | What you read | What to do |
 |---|---|
-| Node.js was not found | Check the path in step 3 of the setup. |
+| Node.js was not found, or is too old | Install Node.js 22 or newer for the whole system, or give the path as in step 3 of the setup. |
 | The settings file has a mistake | Correct the entry it names and save. |
 | Another program or server has Mineagen's port | Give this server its own `bridge.port` and `voice.port`. |
 | The AI stopped several times in a row | Look into the error log. It tries again every 10 minutes, or as soon as you change the settings file. |
