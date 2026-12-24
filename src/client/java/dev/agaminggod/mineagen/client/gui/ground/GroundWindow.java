@@ -68,7 +68,11 @@ public final class GroundWindow {
 	private LivingEntity body;
 	private ClientLevel level;
 	private BlockPos centre;
-	private long lookedAt;
+	/** In game time, which stands still while the game is paused; {@link #NOT_YET} looks again whatever the time. */
+	private long lookedAt = NOT_YET;
+	private static final long NOT_YET = Long.MAX_VALUE;
+	/** Whether the game's own renderer was still at work here at the last frame. */
+	private boolean byTheGame = true;
 	private long farAt;
 	private long turnedAt;
 	private final RealGroundLife life = new RealGroundLife();
@@ -106,7 +110,10 @@ public final class GroundWindow {
 			shown = fresh;
 		}
 		// The game's own drawing has just failed: start again with the plain picture.
-		if (shown != null && shown.real != null && !RealGroundRenderer.works()) forget();
+		if (!RealGroundRenderer.works() && (byTheGame || shown != null && shown.real != null)) {
+			byTheGame = false;
+			forget();
+		}
 		look(entity, at, edge);
 		if (shown == null) return;
 		last = at;
@@ -172,6 +179,7 @@ public final class GroundWindow {
 		builder = new GroundBuilder();
 		shown = null;
 		centre = null;
+		lookedAt = NOT_YET;
 		picture = null;
 		finished.set(null);
 		life.forget();
