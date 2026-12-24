@@ -67,7 +67,7 @@ public final class LevelReads implements BlockGetter {
 		if (direct || level.isOutsideBuildHeight(y) || Math.abs(x) > WORLD_EDGE || Math.abs(z) > WORLD_EDGE) return level.getBlockState(position);
 		int cx = x >> 4, cy = y >> 4, cz = z >> 4;
 		if (!held || cx != chunkX || cz != chunkZ || cy != sectionY) {
-			if (chunk == null || cx != chunkX || cz != chunkZ) chunk = level.getChunkSource().getChunkNow(cx, cz);
+			if (chunk == null || cx != chunkX || cz != chunkZ) chunk = ReadyChunks.chunk(level, cx, cz);
 			// A chunk of another kind (an empty or a stand-in one) answers for itself.
 			if (chunk == null || chunk.getClass() != LevelChunk.class) {
 				held = false;

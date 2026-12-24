@@ -1,9 +1,15 @@
 package dev.agaminggod.mineagen.world;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import net.minecraft.core.BlockPos;
+import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerChunkCache;
 import net.minecraft.server.level.ServerLevel;
+import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
@@ -14,24 +20,91 @@ import net.minecraft.world.level.chunk.LevelChunk;
  * not reached a player's screen either, so it counts as not loaded.
  */
 public final class ReadyChunks {
+	/** Whether this server's chunk holders report drops below full status (false for verification doubles). */
+	private static final boolean DEMOTIONS_REPORTED = ChunkDemotionHook.class.isAssignableFrom(ChunkHolder.class);
+	/** Only touched on the server thread. */
+	private static final Map<ServerLevel, Known> KNOWN = WorldMemory.perWorld(new IdentityHashMap<>());
+
 	private ReadyChunks() {
+	}
+
+	/**
+	 * Chunks of one level found ready, one slot a chunk. A ready chunk stays the same object until it drops below full
+	 * status, and it is forgotten there; that a chunk is not ready is never kept.
+	 */
+	static final class Known {
+		private static final int SIDE = 64;
+		private final long[] keys = new long[SIDE * SIDE];
+		private final LevelChunk[] chunks = new LevelChunk[SIDE * SIDE];
+		/** Dropped in tick {@link #droppedAt}: until the drop is through, the game still answers with the old chunk. */
+		private final LongOpenHashSet dropped = new LongOpenHashSet();
+		private int droppedAt;
+
+		private static int slot(int chunkX, int chunkZ) {
+			return (chunkX & SIDE - 1) * SIDE | chunkZ & SIDE - 1;
+		}
+
+		LevelChunk get(int chunkX, int chunkZ) {
+			int slot = slot(chunkX, chunkZ);
+			return keys[slot] == ChunkPos.pack(chunkX, chunkZ) ? chunks[slot] : null;
+		}
+
+		void put(int chunkX, int chunkZ, LevelChunk chunk, int tick) {
+			long key = ChunkPos.pack(chunkX, chunkZ);
+			if (!dropped.isEmpty()) {
+				if (tick != droppedAt) dropped.clear();
+				else if (dropped.contains(key)) return;
+			}
+			int slot = slot(chunkX, chunkZ);
+			keys[slot] = key;
+			chunks[slot] = chunk;
+		}
+
+		void forget(long key, int tick) {
+			if (tick != droppedAt) dropped.clear();
+			droppedAt = tick;
+			dropped.add(key);
+			int slot = slot(ChunkPos.getX(key), ChunkPos.getZ(key));
+			if (keys[slot] == key) chunks[slot] = null;
+		}
+	}
+
+	/** A chunk of {@code level} dropped a full status (ChunkHolderDemotionMixin, on the server thread). */
+	public static void demoted(ServerLevel level, long key) {
+		Known known = KNOWN.get(level);
+		if (known != null) known.forget(key, level.getServer().getTickCount());
+	}
+
+	/** The game's own {@code getChunkNow}, without asking again for a chunk already known to be ready. */
+	public static LevelChunk chunk(ServerLevel level, int chunkX, int chunkZ) {
+		return chunk(level, level.getChunkSource(), chunkX, chunkZ);
+	}
+
+	private static LevelChunk chunk(ServerLevel level, ServerChunkCache source, int chunkX, int chunkZ) {
+		MinecraftServer running = DEMOTIONS_REPORTED ? level.getServer() : null;
+		if (running == null || !running.isSameThread()) return source.getChunkNow(chunkX, chunkZ);
+		Known known = KNOWN.get(level);
+		if (known == null) KNOWN.put(level, known = new Known());
+		LevelChunk chunk = known.get(chunkX, chunkZ);
+		if (chunk == null && (chunk = source.getChunkNow(chunkX, chunkZ)) != null) known.put(chunkX, chunkZ, chunk, running.getTickCount());
+		return chunk;
 	}
 
 	public static boolean ready(Level level, BlockPos position) {
 		ServerChunkCache source = askable(level);
-		return source == null ? level.hasChunkAt(position) : source.getChunkNow(position.getX() >> 4, position.getZ() >> 4) != null;
+		return source == null ? level.hasChunkAt(position) : chunk((ServerLevel) level, source, position.getX() >> 4, position.getZ() >> 4) != null;
 	}
 
 	public static boolean ready(Level level, int chunkX, int chunkZ) {
 		ServerChunkCache source = askable(level);
-		return source == null ? level.hasChunk(chunkX, chunkZ) : source.getChunkNow(chunkX, chunkZ) != null;
+		return source == null ? level.hasChunk(chunkX, chunkZ) : chunk((ServerLevel) level, source, chunkX, chunkZ) != null;
 	}
 
 	/** The block here now, or null when its chunk cannot be read right now. The position must be inside the build height. */
 	public static BlockState state(ServerLevel level, BlockPos position) {
 		ServerChunkCache source = askable(level);
 		if (source == null) return level.hasChunkAt(position) ? level.getBlockState(position) : null;
-		LevelChunk chunk = source.getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+		LevelChunk chunk = chunk(level, source, position.getX() >> 4, position.getZ() >> 4);
 		return chunk == null ? null : chunk.getBlockState(position);
 	}
 

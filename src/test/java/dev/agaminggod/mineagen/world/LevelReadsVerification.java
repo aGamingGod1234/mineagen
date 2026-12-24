@@ -104,7 +104,47 @@ public final class LevelReadsVerification {
 		}
 		assertEquals(0, wrong, "every ray ends where the game's own ray ends");
 		assertTrue(hits > 10_000 && hits < RAYS - 5_000, "the rays both hit and missed, " + hits);
-		return 10;
+		return 10 + readyChunksKept(random);
+	}
+
+	/** The ready chunks kept against a plain model of the game: chunks come, go in a tick, and come back as another object. */
+	private static int readyChunksKept(Random random) throws ReflectiveOperationException {
+		ReadyChunks.Known known = new ReadyChunks.Known();
+		assertTrue(known.get(0, 0) == null, "an empty slot is no chunk, also for chunk 0 0");
+		LevelChunk one = chunk(), other = chunk();
+		known.put(-3, 5, one, 1);
+		assertTrue(known.get(-3, 5) == one && known.get(-3 + 64, 5) == null, "a chunk is not taken for the one sharing its slot");
+		known.forget(ChunkPos.pack(-3 + 64, 5), 1);
+		assertTrue(known.get(-3, 5) == one, "a drop of the chunk sharing its slot leaves it");
+		known.forget(ChunkPos.pack(-3, 5), 2);
+		known.put(-3, 5, one, 2);
+		assertTrue(known.get(-3, 5) == null, "a dropped chunk is not kept again in the tick it drops");
+		known.put(-3, 5, other, 3);
+		assertTrue(known.get(-3, 5) == other, "it is kept again from the next tick");
+
+		Map<Long, LevelChunk> ready = new HashMap<>();
+		int wrong = 0, kept = 0;
+		for (int tick = 4; tick < 4_004; tick++) {
+			for (int i = 0; i < 30; i++) {
+				// Few enough columns to come back often, 64 apart so that many share a slot.
+				int x = random.nextInt(-2, 2) * 64 + random.nextInt(3), z = random.nextInt(-2, 2) * 64 - random.nextInt(3);
+				long key = ChunkPos.pack(x, z);
+				if (random.nextInt(8) == 0) {
+					known.forget(key, tick);
+					LevelChunk old = ready.remove(key);
+					// Code running inside the drop still gets the old chunk from the game.
+					if (old != null) known.put(x, z, old, tick);
+				} else if (random.nextInt(4) == 0) {
+					if (ready.putIfAbsent(key, random.nextBoolean() ? one : other) == null) continue;
+				}
+				LevelChunk now = ready.get(key), answer = known.get(x, z);
+				if (answer != null) { kept++; if (answer != now) wrong++; }
+				else if (now != null) known.put(x, z, now, tick);
+			}
+		}
+		assertEquals(0, wrong, "a kept chunk is always the one the game has");
+		assertTrue(kept > 5_000, "chunks were kept, " + kept);
+		return 7;
 	}
 
 	private static Vec3 point(Random random) {

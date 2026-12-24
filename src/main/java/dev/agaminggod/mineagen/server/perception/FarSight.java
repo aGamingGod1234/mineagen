@@ -388,7 +388,7 @@ public final class FarSight {
 
 	private static LevelChunk chunkNow(ServerLevel level, int x, int z, Long2ObjectOpenHashMap<LevelChunk> held) {
 		LevelChunk chunk = held.get(ChunkPos.pack(x, z));
-		return chunk != null ? chunk : level.getChunkSource().getChunkNow(x, z);
+		return chunk != null ? chunk : ReadyChunks.chunk(level, x, z);
 	}
 
 	private static final class ChunkScan {
@@ -546,7 +546,7 @@ public final class FarSight {
 
 	/** Whether a block was written after generation while its chunk has been loaded (a player's or a mob's change). */
 	static boolean changedSinceLoad(ServerLevel level, BlockPos position) {
-		LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+		LevelChunk chunk = ReadyChunks.chunk(level, position.getX() >> 4, position.getZ() >> 4);
 		return chunk instanceof ChunkMutationRevisionAccess access && access.mineagen$changedSinceLoad(position);
 	}
 
@@ -660,7 +660,7 @@ public final class FarSight {
 			if (ny < level.getMinY() || ny > level.getMaxY()) neighbour = Blocks.AIR.defaultBlockState();
 			else if (nx >> 4 == chunk.getPos().x() && nz >> 4 == chunk.getPos().z()) neighbour = chunk.getBlockState(cursor.set(nx, ny, nz));
 			else {
-				LevelChunk other = level.getChunkSource().getChunkNow(nx >> 4, nz >> 4);
+				LevelChunk other = ReadyChunks.chunk(level, nx >> 4, nz >> 4);
 				if (other == null) continue;
 				neighbour = other.getBlockState(cursor.set(nx, ny, nz));
 			}
@@ -846,7 +846,7 @@ public final class FarSight {
 
 		/** Never loads the chunk. */
 		BlockState loadedState(BlockPos position) {
-			LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+			LevelChunk chunk = ReadyChunks.chunk(level, position.getX() >> 4, position.getZ() >> 4);
 			return chunk == null ? null : chunk.getBlockState(position);
 		}
 
@@ -1047,7 +1047,7 @@ public final class FarSight {
 			for (int[] offset : CHUNK_OFFSETS) {
 				// Most of the square is out of range or not loaded: the arithmetic comes before the lookup.
 				if (horizontalDistanceToChunk(eye, eyeChunkX + offset[0], eyeChunkZ + offset[1]) > RANGE) continue;
-				LevelChunk chunk = level.getChunkSource().getChunkNow(eyeChunkX + offset[0], eyeChunkZ + offset[1]);
+				LevelChunk chunk = ReadyChunks.chunk(level, eyeChunkX + offset[0], eyeChunkZ + offset[1]);
 				if (chunk != null) loaded.add(chunk);
 			}
 			List<StartView> starts = new ArrayList<>();
@@ -1164,7 +1164,7 @@ public final class FarSight {
 					var id = registry.getKey(references.getKey());
 					String key = id + "@" + ChunkPos.getX(reference) + "," + ChunkPos.getZ(reference);
 					if (!seen.add(key)) continue;
-					LevelChunk startChunk = level.getChunkSource().getChunkNow(ChunkPos.getX(reference), ChunkPos.getZ(reference));
+					LevelChunk startChunk = ReadyChunks.chunk(level, ChunkPos.getX(reference), ChunkPos.getZ(reference));
 					if (startChunk == null) continue;
 					StructureStart start = startChunk.getStartForStructure(references.getKey());
 					if (start == null || !start.isValid()) continue;
@@ -1591,7 +1591,7 @@ public final class FarSight {
 			int opened = 0;
 			// Far sight runs off the server thread: read the chunk's existing block entity, never create or wait for one.
 			if (NOTABLE_BLOCK_IDS.contains(id)) {
-				LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+				LevelChunk chunk = ReadyChunks.chunk(level, position.getX() >> 4, position.getZ() >> 4);
 				var entity = chunk == null ? null : chunk.getBlockEntities().get(position);
 				if (entity instanceof net.minecraft.world.level.block.entity.RandomizableContainerBlockEntity box) opened = box.getLootTable() == null ? 1 : 0;
 			}
@@ -1649,7 +1649,7 @@ public final class FarSight {
 		List<SectionRef> sections = new ArrayList<>();
 		for (int cx = (center.getX() - SMALL_SIGHT) >> 4; cx <= (center.getX() + SMALL_SIGHT) >> 4; cx++) {
 			for (int cz = (center.getZ() - SMALL_SIGHT) >> 4; cz <= (center.getZ() + SMALL_SIGHT) >> 4; cz++) {
-				LevelChunk chunk = level.getChunkSource().getChunkNow(cx, cz);
+				LevelChunk chunk = ReadyChunks.chunk(level, cx, cz);
 				if (chunk == null) continue;
 				for (int sectionIndex = 0; sectionIndex < chunk.getSections().length; sectionIndex++) {
 					int minY = chunk.getSectionYFromSectionIndex(sectionIndex) << 4;
@@ -1718,7 +1718,7 @@ public final class FarSight {
 	}
 
 	static String biomeAt(ServerLevel level, BlockPos position) {
-		LevelChunk chunk = level.getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+		LevelChunk chunk = ReadyChunks.chunk(level, position.getX() >> 4, position.getZ() >> 4);
 		if (chunk == null) return null;
 		return chunk.getNoiseBiome(QuartPos.fromBlock(position.getX()), QuartPos.fromBlock(position.getY()), QuartPos.fromBlock(position.getZ()))
 				.unwrapKey().map(key -> key.identifier().toString()).orElse(null);
