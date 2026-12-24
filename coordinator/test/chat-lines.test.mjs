@@ -5,6 +5,8 @@ import { TaskRequests } from '../src/task-requests.mjs';
 import { validateProtocolV2Payload } from '../src/protocol-v2.mjs';
 import { conversationWakes, canonicalConversationEntry } from '../src/conversation-memory.mjs';
 import { buildNativeEventInput } from '../src/dynamic-main.mjs';
+import { renderWake } from '../src/decision-eval/render.mjs';
+import { factToWireObservation } from './fixtures/dynamic-main-fixture.mjs';
 
 const OPERATOR = '11111111-1111-4111-8111-111111111111';
 const ON = { MINEAGEN_CHAT_SIDE_JOBS: 'on' };
@@ -59,4 +61,15 @@ test('a working bot changes its task only for an operator and only when it says 
 	assert.equal((await other.requests.adopt(other.work, { kind: 'take_task', resume: false, change: 'replace' })).reasonCode, 'NOT_OPERATOR');
 	assert.equal(other.sent.length, 0);
 	assert.throws(() => validateProtocolV2Payload('task_request', { requestId: 'r', goalRevision: 0, requesterId: OPERATOR, conversationSequence: 1, request: 'x', resume: false, change: 'maybe' }), /change must be/);
+});
+
+test('a spoken-to bot is shown what it carries', async () => {
+	const seen = factToWireObservation({ player: { health: 13 }, inventory: { items: [{ itemId: 'minecraft:bread', count: 3 }] } }, 1, 1, true, 1_800_000_000_000);
+	const { input, event } = await renderWake({ id: 'chat-scene', family: 'chat', causeClass: 'chat', split: 'train', expect: { good: [{ tool: 'say' }] },
+		state: { observation: seen, agent: { goal: 'chop wood' }, wake: { conversation: [
+			{ kind: 'player_message', sourceId: OPERATOR, sourceName: 'Alex', scope: 'direct', text: 'how are you', operator: true }] } } });
+	const shown = JSON.parse(input.slice(input.indexOf('\n') + 1));
+	assert.equal(event, 'player_message');
+	assert.equal(shown.conversation.entries[0].text, 'how are you');
+	assert.match(JSON.stringify(shown.observation.inventory), /bread/);
 });
