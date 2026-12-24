@@ -1939,6 +1939,8 @@ final class ReflexActions {
 		/** Ends of the head fight that mean the perch is over, not that the run failed. */
 		static final Set<String> PERCH_OVER = Set.of("DRAGON_TOOK_OFF", "TARGET_KILLED", "TARGET_GONE");
 		private dev.agaminggod.mineagen.server.runtime.controller.ServerFightController fight;
+		/** end.meetLanding: on its way to where the head comes down, before the dragon sits. */
+		private dev.agaminggod.mineagen.server.runtime.controller.DragonLanding.Meeting meeting;
 
 		static boolean weapon(String id) {
 			return id != null && (id.endsWith("_sword") || id.endsWith("_axe"));
@@ -1956,6 +1958,19 @@ final class ReflexActions {
 			if (fight == null) {
 				net.minecraft.world.entity.boss.enderdragon.EnderDragonPart head = head(context.focus());
 				if (head == null) return Step.done("no perched dragon head in sight");
+				if (dev.agaminggod.mineagen.server.runtime.controller.DragonLanding.on()) {
+					if (dev.agaminggod.mineagen.server.runtime.controller.DragonLanding.landing(head.parentMob)) {
+						if (meeting == null) meeting = new dev.agaminggod.mineagen.server.runtime.controller.DragonLanding.Meeting();
+						String doing = meeting.tick(player, head.parentMob, now);
+						if (doing != null) return Step.running(doing);
+						// Its flight can no longer be told ahead: no head fight under a dragon still in the air.
+						meeting.end(player, head.parentMob);
+						meeting = null;
+						return Step.done("lost the landing dragon's way down");
+					}
+					if (meeting != null) meeting.end(player, head.parentMob);
+					meeting = null;
+				}
 				fight = new dev.agaminggod.mineagen.server.runtime.controller.ServerFightController(head.parentMob, null, null, false,
 						dev.agaminggod.mineagen.server.runtime.controller.CombatPlanning.TargetPolicy.NAMED, false, true, false, false,
 						STRIKE_MS, now).strikingPart(head);
@@ -1980,6 +1995,8 @@ final class ReflexActions {
 
 		@Override
 		public void end(ServerPlayer player) {
+			if (meeting != null) meeting.end(player, null);
+			meeting = null;
 			if (fight != null) fight.cancel(player);
 			fight = null;
 		}
