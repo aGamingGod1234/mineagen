@@ -52,6 +52,15 @@ test('every file the shipped coordinator imports ships with it', () => {
 	assert.deepEqual(missing, []);
 });
 
+test('a gameplay switch file runs the Java build as well, because the jar carries it', () => {
+	const res = classifyChanges(['coordinator/src/switches/dig.layFloor.txt'], { event: 'pull_request', draft: false });
+	assert.equal(res.run_java_targets, true);
+	assert.equal(res.mc_matrix, JSON.stringify(['26.3']));
+	assert.equal(res.run_node_tests, true);
+	const code = classifyChanges(['coordinator/src/switches.mjs'], { event: 'pull_request', draft: false });
+	assert.equal(code.run_java_targets, false);
+});
+
 test('docs-only changes skip all test jobs except docs/distribution', () => {
 	assert.equal(isDocOnly('docs/goal-progress.md'), true);
 	assert.equal(isDocOnly('README.md'), true);
