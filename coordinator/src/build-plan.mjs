@@ -11,7 +11,7 @@ export const MAX_PLAN_BYTES = 30_000;
 const SYMBOLS = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 /** In a wire row: air to clear, and a cell the plan says nothing about. */
 const AIR = '.', LEAVE = ' ';
-const SHAPES = Object.freeze(['box', 'walls', 'shell', 'cells', 'clear', 'roof']);
+const SHAPES = Object.freeze(['box', 'walls', 'shell', 'cells', 'clear', 'roof', 'layers']);
 const STEP = Object.freeze({ north: [0, 0, -1], south: [0, 0, 1], west: [-1, 0, 0], east: [1, 0, 0] });
 
 export class BuildPlanError extends Error {}
@@ -53,10 +53,10 @@ export function compileBuildPlan({ parts, layers, key }) {
 		if (cells.size > MAX_PLAN_CELLS * 4) bad(`the plan is too big: at most ${MAX_PLAN_CELLS} blocks; build it in parts`);
 	};
 	if (layers !== undefined) readLayers(layers, key, put);
-	else if (key !== undefined) bad('key goes with layers; in parts, name each block');
+	else if (key !== undefined && !(Array.isArray(parts) && parts.some((part) => part?.layers !== undefined))) bad('key goes with layers; in parts, name each block');
 	if (parts !== undefined) {
 		if (!Array.isArray(parts) || parts.length === 0 || parts.length > 256) bad('parts must be a list of 1 to 256 shapes');
-		parts.forEach((part, index) => readPart(part, `parts[${index}]`, put));
+		parts.forEach((part, index) => readPart(part, `parts[${index}]`, put, key));
 	}
 	// A door's top half and a bed's head come with the block itself: whatever a wall or floor put there makes way.
 	for (const { x, y, z, block } of [...cells.values()]) {
@@ -105,9 +105,9 @@ export function compileBuildPlan({ parts, layers, key }) {
 	return compiled;
 }
 
-function readLayers(layers, key, put) {
-	if (!Array.isArray(layers) || layers.length === 0 || layers.length > MAX_PLAN_SIDE) bad(`layers must be a list of 1 to ${MAX_PLAN_SIDE} layers, bottom first`);
-	if (key === null || typeof key !== 'object' || Array.isArray(key)) bad('layers need key: which symbol is which block, such as {"#":"cobblestone"}');
+function readLayers(layers, key, put, where = 'layers') {
+	if (!Array.isArray(layers) || layers.length === 0 || layers.length > MAX_PLAN_SIDE) bad(`${where} must be a list of 1 to ${MAX_PLAN_SIDE} layers, bottom first`);
+	if (key === null || typeof key !== 'object' || Array.isArray(key)) bad(`${where} need key: which symbol is which block, such as {"#":"cobblestone"}`);
 	const blocks = new Map();
 	for (const [symbol, name] of Object.entries(key)) {
 		if ([...symbol].length !== 1 || symbol === LEAVE) bad(`key "${symbol}" must be one character, not a space (a space leaves the cell as it is)`);
@@ -116,25 +116,31 @@ function readLayers(layers, key, put) {
 	if (!blocks.has(AIR)) blocks.set(AIR, null);
 	layers.forEach((layer, y) => {
 		const rows = typeof layer === 'string' ? layer.split('\n') : layer;
-		if (!Array.isArray(rows) || rows.length > MAX_PLAN_SIDE) bad(`layers[${y}] must be a list of at most ${MAX_PLAN_SIDE} rows, north to south`);
+		if (!Array.isArray(rows) || rows.length > MAX_PLAN_SIDE) bad(`${where}[${y}] must be a list of at most ${MAX_PLAN_SIDE} rows, north to south`);
 		rows.forEach((row, z) => {
-			if (typeof row !== 'string') bad(`layers[${y}][${z}] must be text, one character a cell, west to east`);
+			if (typeof row !== 'string') bad(`${where}[${y}][${z}] must be text, one character a cell, west to east`);
 			[...row].forEach((symbol, x) => {
 				if (symbol === LEAVE) return;
-				if (!blocks.has(symbol)) bad(`layers[${y}][${z}] uses "${symbol}", which key does not name`);
-				if (x >= MAX_PLAN_SIDE) bad(`layers[${y}][${z}] is longer than ${MAX_PLAN_SIDE}`);
+				if (!blocks.has(symbol)) bad(`${where}[${y}][${z}] uses "${symbol}", which key does not name`);
+				if (x >= MAX_PLAN_SIDE) bad(`${where}[${y}][${z}] is longer than ${MAX_PLAN_SIDE}`);
 				put(x, y, z, blocks.get(symbol));
 			});
 		});
 	});
 }
 
-function readPart(part, where, put) {
+function readPart(part, where, put, key) {
 	if (part === null || typeof part !== 'object' || Array.isArray(part)) bad(`${where} must be an object`);
 	const shapes = SHAPES.filter((shape) => Object.hasOwn(part, shape));
 	if (shapes.length !== 1) bad(`${where} needs exactly one of ${SHAPES.join(', ')}`);
 	const [shape] = shapes;
 	const allowed = shape === 'clear' ? [shape] : shape === 'roof' ? [shape, 'block', 'fill', 'top', 'ridge', 'overhang'] : [shape, 'block'];
+	// A drawing among the shapes: its own key, or the order's.
+	if (shape === 'layers') {
+		if (Object.keys(part).some((name) => name !== 'layers' && name !== 'key')) bad(`${where}: layers take only a key`);
+		readLayers(part.layers, part.key ?? key, put, `${where}.layers`);
+		return;
+	}
 	const extra = Object.keys(part).filter((name) => !allowed.includes(name));
 	if (extra.length > 0) bad(`${where}: ${extra.join(', ')} ${extra.length === 1 ? 'is' : 'are'} not known for ${shape}`);
 	const block = shape === 'clear' ? null : planBlock(part.block, where);
@@ -196,9 +202,9 @@ export const BUILD_PLAN_TOPIC = `### build plan
 
 A whole building in one order: do_step build {structure:"plan", at?, parts, partial?}. You design it; the body picks the order, walks round it, clears what is in the way, steps up on blocks it takes away again, and places everything from your bag.
 
-\`parts\`: shapes laid one after another, later ones over earlier ones. Cells are the plan's own whole numbers: x east, y up, z south, from 0,0,0. y 0 is the ground row: a floor there is set into the ground, so a door at y 1 is walked straight into. Shapes, each [x1,y1,z1,x2,y2,z2] with a \`block\`: \`box\` (solid: a floor, a path, a wall), \`walls\` (the four sides), \`shell\` (all six sides). \`cells\` [[x,y,z],...] for single blocks. \`clear\` [..] takes away what stands there (an archway, a cellar). \`roof\` [x1,y,z1,x2,z2] over those walls: \`block\` a kind of stairs, \`fill\` closes the gable ends, \`overhang\` 0 to 2. Or draw it: \`layers\` (bottom first, rows north to south, one character a cell, "." clears, a space leaves it) with \`key\` {"#":"cobblestone"}.
+\`parts\`: shapes laid one after another, later ones over earlier ones. Cells are the plan's own whole numbers: x east, y up, z south, from 0,0,0. y 0 is the ground row: a floor there is set into the ground, so a door at y 1 is walked straight into. Shapes, each [x1,y1,z1,x2,y2,z2] with a \`block\`: \`box\` (solid: a floor, a path, a wall), \`walls\` (the four sides), \`shell\` (all six sides). \`cells\` [[x,y,z],...] for single blocks. \`clear\` [..] takes away what stands there (an archway, a cellar). \`roof\` [x1,y,z1,x2,z2] over those walls: \`block\` a kind of stairs, \`fill\` closes the gable ends, \`overhang\` 0 to 2; its ridge runs along the longer side. Or draw it, in place of \`parts\` or as one of them: {"layers":[["###","#.#"],...],"key":{"#":"cobblestone"}}, the first layer is y 0, rows north to south, one character a cell, "." clears, a space leaves it.
 
-\`block\`: an item you can place, with a state where it matters: "oak_door[facing=south]" (set the lower half only; facing is the way you look when walking in), "red_bed[facing=north]" (the foot; the head lies that way), "oak_stairs[facing=east]", "oak_slab[type=top]". Torches: just "torch", the body puts it on the wall or floor beside it.
+\`block\`: an item you can place, with a state where it matters: "oak_door[facing=south]" (set the lower half only; facing is the way you look when walking in), "red_bed[facing=north]" (the foot; the head lies that way), "oak_stairs[facing=east]", "oak_slab[type=top]" (stairs rise toward their facing; chests, furnaces and ladders face you when you use them). Torches: just "torch", the body puts it on the wall or floor beside it.
 
 \`at\` {x,y,z}: where the plan's 0,0,0 goes, y the ground block's own height. Left out, the body picks the flattest seen ground near you. One order: at most ${MAX_PLAN_SIDE} long each way, ${MAX_PLAN_CELLS} blocks.
 

@@ -37,6 +37,17 @@ test('layers and key read as drawn, south rows last, a space leaves the cell', (
 	assert.deepEqual(plan.blocks, { 'minecraft:stone_bricks': 13 });
 });
 
+test('a drawing may stand among the shapes, with its own key or the order\'s', () => {
+	const alone = compileBuildPlan({ layers: [['###', '#.#']], key: { '#': 'cobblestone' } });
+	const drawn = { layers: [['###', '#.#']], key: { '#': 'cobblestone' } };
+	assert.deepEqual(compileBuildPlan({ parts: [drawn] }), alone);
+	assert.deepEqual(compileBuildPlan({ parts: [{ layers: drawn.layers }], key: drawn.key }), alone);
+	assert.equal(at(compileBuildPlan({ parts: [drawn, { cells: [1, 0, 1], block: 'glass' }] }), 1, 0, 1), 'glass');
+	assert.throws(() => compileBuildPlan({ parts: [{ layers: drawn.layers }] }), /parts\[0\]\.layers need key/);
+	assert.throws(() => compileBuildPlan({ parts: [{ ...drawn, block: 'dirt' }] }), /only a key/);
+	assert.throws(() => compileBuildPlan({ parts: [{ box: [0, 0, 0, 1, 0, 1], block: 'dirt' }], key: drawn.key }), /key goes with layers/);
+});
+
 test('a roof of odd width has one ridge row, and shapes below y 0 move the ground row', () => {
 	const roof = compileBuildPlan({ parts: [{ roof: [0, 0, 0, 2, 8], block: 'spruce_stairs', top: 'spruce_slab', fill: 'spruce_planks' }] });
 	assert.equal(at(roof, 0, 0, 4), 'spruce_stairs[facing=east]');
