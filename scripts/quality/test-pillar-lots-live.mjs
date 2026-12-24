@@ -8,6 +8,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { judged, lookAbout, lotRandom, order, ready, round } from './test-place-spots-live.mjs';
+import { unshownTickRate } from './watch-replay.mjs';
 
 const AGENT = 'Placer', BLOCKS = 32, TOOLS = { iron: 'iron_pickaxe', stone: 'stone_pickaxe', none: null };
 const USAGE = 'test-pillar-lots-live.mjs OUT_DIR --jar MOD.jar --seeds a,b with SLOT_PORT_BASE, ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME';
@@ -66,4 +67,4 @@ async function play(sides, lot) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) await round(process.argv.slice(2),
-	{ usage: USAGE, grounds: ['surface', 'gallery'], draw: drawPillar, play, property: 'mineagen.build.pillarThrough', lost: 'stood up off, not on' });
+	{ usage: USAGE, grounds: ['surface', 'gallery'], draw: drawPillar, play, property: 'mineagen.build.pillarThrough', lost: 'stood up off, not on', tickRate: unshownTickRate('no round of it was played at both rates') });
