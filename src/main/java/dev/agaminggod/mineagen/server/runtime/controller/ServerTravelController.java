@@ -1349,8 +1349,13 @@ public final class ServerTravelController implements ServerController {
 		boolean crossed = dig == lastCrossing;
 		stoppedDig = result.state() == State.SUCCEEDED || crossed ? null : dig;
 		dig = null;
-		if (crossed && result.state() != State.SUCCEEDED) return ("TUNNEL_FLOODED".equals(result.reasonCode()) || "LAVA_AHEAD".equals(result.reasonCode())) && player.onGround() && !player.isInWater()
-				? retreat(player, nowEpochMs, result.reasonCode(), "Water in the way: " + result.message()) : fail(player, result.reasonCode(), "Water in the way: " + result.message());
+		if (crossed && result.state() != State.SUCCEEDED) {
+			String why = "Water in the way: " + result.message();
+			if (!"TUNNEL_FLOODED".equals(result.reasonCode()) && !"LAVA_AHEAD".equals(result.reasonCode()) || !player.onGround() || player.isInWater()) return fail(player, result.reasonCode(), why);
+			// Null: it has a step to the next cell to take, from the next tick on.
+			TickResult back = retreat(player, nowEpochMs, result.reasonCode(), why);
+			return back != null ? back : TickResult.running(progress(player));
+		}
 		if (!crossed) dugDown++;
 		// Out under open sky: no staircase up starts again on this spot (it would end at once).
 		if (ServerDigController.OPEN_SKY_REACHED.equals(result.reasonCode())) surfacedAt = player.position();
