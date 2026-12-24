@@ -109,7 +109,7 @@ final class GroundBuilder {
 		this.light = light;
 		findWhatIsSeen(cells, before == null ? null : before.cells, eye);
 		camera = current == null || mayTurn ? choose(yaw, current) : current;
-		GroundFar below = GroundFar.of(cells, camera);
+		GroundFar below = GroundFar.of(cells, camera, light);
 		mesh = new GroundMesh(cells, camera, edge, light, below == null ? 0 : below.key, set);
 		cut(camera);
 		if (compiler != null) {
