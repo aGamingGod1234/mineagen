@@ -9,6 +9,7 @@
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { drawLot, judged, lotRandom, order, round, stand } from './test-place-spots-live.mjs';
+import { unshownTickRate } from './watch-replay.mjs';
 
 const BLOCKS = 32, PLAN = 9, NEAR = 3, WAYS = { north: [0, -1], south: [0, 1], west: [-1, 0], east: [1, 0] };
 const USAGE = 'test-shelter-lots-live.mjs OUT_DIR --jar MOD.jar --seeds a,b with SLOT_PORT_BASE, ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME';
@@ -50,4 +51,4 @@ async function play(sides, lot) {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) await round(process.argv.slice(2),
-	{ usage: USAGE, grounds: ['natural', 'platform'], draw: drawShelter, play, property: 'mineagen.build.shelterHere', lost: 'closed off, not on' });
+	{ usage: USAGE, grounds: ['natural', 'platform'], draw: drawShelter, play, property: 'mineagen.build.shelterHere', lost: 'closed off, not on', tickRate: unshownTickRate('no round of it was played at both rates') });
