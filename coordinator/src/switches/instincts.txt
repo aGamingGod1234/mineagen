@@ -1,0 +1,7 @@
+side: both
+default: on
+status: default-on
+reads: list-has:instincts
+why: Issue 2 Step 2 instincts arm: stance, heal, pace, fight-through, weapon and food (#24). All 300 practice rooms x10, 23 Nov: passes 2,786 of 3,203 off against 2,811 of 3,218 on, deaths 75 against 63; one room changed: travel fights through a zombie instead of stopping (#185).
+reader: coordinator/src/reflexes.mjs instinctsEnabled (per call; env only)
+reader: Instincts.java enabled (per call; property or env)

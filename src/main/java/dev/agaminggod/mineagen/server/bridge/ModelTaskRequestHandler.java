@@ -3,9 +3,7 @@ package dev.agaminggod.mineagen.server.bridge;
 import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
-import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoption;
-import java.util.HashSet;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -56,10 +54,7 @@ final class ModelTaskRequestHandler {
 	}
 
 	static ModelTaskAdoption.TaskRequest decode(JsonObject payload, String requestId) {
-		ModelTaskAdoption.Change change = change(payload);
-		Set<String> keys = payload == null ? Set.of() : new HashSet<>(payload.keySet());
-		if (change != ModelTaskAdoption.Change.NONE) keys.remove("change");
-		if (!keys.equals(KEYS)) invalid("task_request must carry exactly " + KEYS);
+		if (payload == null || !payload.keySet().equals(KEYS)) invalid("task_request must carry exactly " + KEYS);
 		UUID requesterId;
 		try {
 			requesterId = UUID.fromString(text(payload, "requesterId", 36).orElseThrow());
@@ -71,19 +66,7 @@ final class ModelTaskRequestHandler {
 		JsonElement resume = payload.get("resume");
 		if (!resume.isJsonPrimitive() || !resume.getAsJsonPrimitive().isBoolean()) invalid("resume must be a boolean");
 		return new ModelTaskAdoption.TaskRequest(requestId, nonnegative(payload, "goalRevision"), requesterId,
-				nonnegative(payload, "conversationSequence"), request, resume.getAsBoolean(), change);
-	}
-
-	/** chat.sideJobs: "instead", "after", "correct" or "stop"; with the switch off the key is refused like any other unknown one. */
-	private static ModelTaskAdoption.Change change(JsonObject payload) {
-		if (payload == null || !payload.has("change") || !Switches.get("chat.sideJobs")) return ModelTaskAdoption.Change.NONE;
-		return switch (text(payload, "change", 16).orElse("")) {
-			case "instead" -> ModelTaskAdoption.Change.REPLACE;
-			case "after" -> ModelTaskAdoption.Change.AFTER;
-			case "correct" -> ModelTaskAdoption.Change.CORRECT;
-			case "stop" -> ModelTaskAdoption.Change.STOP;
-			default -> ModelTaskAdoption.Change.NONE;
-		};
+				nonnegative(payload, "conversationSequence"), request, resume.getAsBoolean());
 	}
 
 	private static long nonnegative(JsonObject payload, String field) {

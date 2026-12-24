@@ -23,9 +23,6 @@
 // OBTAIN_HANDBACK=answer the stand-in answers a NIGHT hand-back with do_step rest, as the night wake tells the model.
 // PLAN `kitHabit: true` runs the kit habit after each obtain (shield, armour, food in reach), as in a game; its steps
 // land in row.log and the result message.
-// PLAN `together: true` puts every lane's body on the same item at the same spot at the same moment (bots sharing one place):
-// each lane plays every item, and none starts before all stand ready. `lanes: 1` with it is the lone control on the same spots.
-// An item with its own `seed` plays only in that world; `{agent}` in a setup command is the body's name.
 // --descriptive reports without an acceptance exit code.
 // FIXTURE_TICK_RATE runs the obtains faster: the seed's setup runs at 20 TPS, and the server runs at the raised rate
 // while any lane's body is in an obtain run (lanes share one server, so a lane's run setup can overlap another lane's
@@ -48,6 +45,7 @@ import { HeadlessRconClient } from '../../coordinator/src/headless-rcon.mjs';
 import { parseSavedWorldSpawn } from '../../coordinator/src/headless-world-spawn.mjs';
 import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 import { MOD_JAR } from './mod-jar.mjs';
+import { surfaceTp } from './lib/place-body.mjs';
 import { damageCounter, recordDamageEvidence, deathCounter, deathEvidence } from './lib/damage-counter.mjs';
 import { getSwitch } from '../../coordinator/src/switches.mjs';
 
@@ -71,9 +69,7 @@ const results = [];
 const lanes = Math.min(plan.lanes ?? 4, 4);
 const rowsFile = path.join(out, 'runs.jsonl');
 // Every seed runs every item once; a seed or lane that never started leaves rows missing, which reads as invalid.
-const together = plan.together === true;
-const itemsFor = (seed) => plan.items.filter((item) => item.seed === undefined || String(item.seed) === String(seed));
-const planned = plan.seeds.reduce((sum, seed) => sum + itemsFor(seed).length, 0) * (together ? lanes : 1);
+const planned = plan.seeds.length * plan.items.length;
 
 // One seed's broken server must not end the matrix.
 process.on('unhandledRejection', (error) => console.log(`[harness] unhandled: ${String(error?.message ?? error).slice(0, 200)}`));
@@ -119,19 +115,15 @@ for (const [seedIndex, seed] of plan.seeds.entries()) {
 		await s.command('difficulty normal');
 		await s.command('time set 0');
 		const queues = Array.from({ length: lanes }, () => []);
-		itemsFor(seed).forEach((item, index) => { if (together) for (const queue of queues) queue.push(item); else queues[index % lanes].push(item); });
+		plan.items.forEach((item, index) => queues[index % lanes].push(item));
 		let spotIndex = 0;
 		const nextSpot = () => { const n = spotIndex++; if (n === 0) return [sx, sz]; const ring = Math.floor((n - 1) / 8) + 1, angle = ((n - 1) % 8) * Math.PI / 4 + ring * 0.4; return [Math.round(sx + Math.cos(angle) * SPACING * ring), Math.round(sz + Math.sin(angle) * SPACING * ring)]; };
 		// Bodies join one at a time (each registration is matched to its summon), then work in parallel.
 		const agents = [];
 		for (let lane = 0; lane < lanes; lane++) agents.push(await joinAgent(s, lane, nextSpot).catch((error) => { console.log(`[seed ${seed}] lane ${lane} could not start: ${error.message}`); return null; }));
-		// The same spots however many bodies joined, so a lone control stands where the company stood.
-		if (together) spotIndex = 9;
-		const company = together ? companyOf(agents.filter(Boolean).length, () => landSpot(s, nextSpot)) : null;
 		// A lane that cannot start or breaks down leaves the others running.
-		await Promise.all(queues.map((queue, lane) => agents[lane] === null ? null : runLane(s, agents[lane], queue, seed, seedIndex, nextSpot, company)
-			.catch((error) => console.log(`[seed ${seed}] lane ${lane} stopped: ${String(error?.message ?? error).slice(0, 200)}`))
-			.finally(() => company?.leave())));
+		await Promise.all(queues.map((queue, lane) => agents[lane] === null ? null : runLane(s, agents[lane], queue, seed, seedIndex, nextSpot)
+			.catch((error) => console.log(`[seed ${seed}] lane ${lane} stopped: ${String(error?.message ?? error).slice(0, 200)}`))));
 	} catch (error) {
 		console.log(`[seed ${seed}] ERROR ${String(error?.stack ?? error).split('\n')[0]}`);
 	} finally {
@@ -151,27 +143,6 @@ if (report.status === 'FAIL' && minHeldRate < 1) {
 console.log(JSON.stringify(report));
 // Bridge sockets and timers can outlive the last server; the exit code is the report's.
 process.exit(report.exitCode);
-
-/**
- * Lanes that play the same item side by side. spot(index): the one dry spot all of them use. gather(step): resolves once
- * every lane still in company has reached that step. leave(): a lane that stopped no longer holds the others up.
- */
-function companyOf(size, findSpot) {
-	const spots = new Map(), steps = new Map();
-	let present = size;
-	const open = () => { for (const step of steps.values()) if (step.count >= present) step.release(); };
-	return {
-		spot: (index) => { if (!spots.has(index)) spots.set(index, findSpot()); return spots.get(index); },
-		gather: (key) => {
-			if (!steps.has(key)) { let release; const done = new Promise(resolve => { release = resolve; }); steps.set(key, { count: 0, release, done }); }
-			const step = steps.get(key);
-			step.count += 1;
-			open();
-			return step.done;
-		},
-		leave: () => { present -= 1; open(); },
-	};
-}
 
 async function surfaceAt(s, x, z) {
 	await s.command(`forceload add ${x} ${z}`);
@@ -233,7 +204,7 @@ async function joinAgent(s, lane, nextSpot) {
 	return { name, record, runtime, spot, latest: () => latest, log, actions, resetLog: () => { log.length = 0; actions.length = 0; logStart = s.clock.now(); } };
 }
 
-async function runLane(s, agent, queue, seed, seedIndex, nextSpot, company = null) {
+async function runLane(s, agent, queue, seed, seedIndex, nextSpot) {
 	const { name, record, runtime } = agent;
 	const lane = Number(name.slice(2));
 	let spot = agent.spot;
@@ -244,10 +215,9 @@ async function runLane(s, agent, queue, seed, seedIndex, nextSpot, company = nul
 	const now = () => s.clock.now();
 	let previous = null;
 	for (const [index, entry] of queue.entries()) {
-		if (company !== null) spot = Array.isArray(entry.at) ? spot : await company.spot(index);
-		else if (index > 0) spot = await landSpot(s, nextSpot);
-		const row = { seed: String(seed), seedIndex, lane, ...(entry.id === undefined ? {} : { id: entry.id }), item: entry.item, count: entry.count ?? 1, budgetMs: entry.budgetMs, spot, ...(company === null ? {} : { together: lanes, index }), startedAt: Date.now() };
-		let inPlay = false, begun = false;
+		if (index > 0) spot = await landSpot(s, nextSpot);
+		const row = { seed: String(seed), seedIndex, lane, item: entry.item, count: entry.count ?? 1, budgetMs: entry.budgetMs, spot, startedAt: Date.now() };
+		let inPlay = false;
 		try {
 			// A body that died after the previous run handed back (no model here to answer the danger) respawns first;
 			// that death is the previous run's hand-back, recorded apart from deaths during an obtain.
@@ -268,11 +238,10 @@ async function runLane(s, agent, queue, seed, seedIndex, nextSpot, company = nul
 				spot = [Math.floor(ax), Math.floor(az)];
 				row.spot = spot;
 				// A built spot (a leaf canopy 26 blocks up): its commands run before the body is put there.
-				for (const command of entry.setup ?? []) await s.command(command.replaceAll('{agent}', name));
+				for (const command of entry.setup ?? []) await s.command(command);
 				// No y: the surface there (a spot whose recorded cell was dug by that game's own body).
-				// In company the one cell takes them all; bodies push each other apart as players do.
 				await s.command(ay === null ? `execute in minecraft:overworld positioned ${ax} 0 ${az} positioned over motion_blocking_no_leaves run tp ${name} ~ ~ ~` : `tp ${name} ${ax} ${ay} ${az}`);
-			} else await s.command(`execute in minecraft:overworld positioned ${spot[0]} 0 ${spot[1]} positioned over motion_blocking_no_leaves run tp ${name} ~0.5 ~ ~0.5`);
+			} else await s.command(surfaceTp(name, spot[0], spot[1]));
 			// `below: Y`: after a moment on the surface (so the body knows its way up), a sealed stone pocket at Y under the spot.
 			if (Number.isFinite(entry.below) && !Array.isArray(entry.at)) {
 				await s.clock.sleep(2000);
@@ -287,10 +256,10 @@ async function runLane(s, agent, queue, seed, seedIndex, nextSpot, company = nul
 			// Game time: another lane may be playing at the raised rate meanwhile (plain wall time at 20 TPS).
 			await s.clock.sleep(2500);
 			// Never start in water: a spot that put the body in it is replaced by the next dry one.
-			for (let retry = 0; retry < 6 && company === null && !Array.isArray(entry.at) && /passed/i.test(await s.command(`execute as ${name} at @s if block ~ ~ ~ minecraft:water`).catch(() => '')); retry++) {
+			for (let retry = 0; retry < 6 && !Array.isArray(entry.at) && /passed/i.test(await s.command(`execute as ${name} at @s if block ~ ~ ~ minecraft:water`).catch(() => '')); retry++) {
 				spot = await landSpot(s, nextSpot);
 				row.spot = spot;
-				await s.command(`execute in minecraft:overworld positioned ${spot[0]} 0 ${spot[1]} positioned over motion_blocking_no_leaves run tp ${name} ~0.5 ~ ~0.5`);
+				await s.command(surfaceTp(name, spot[0], spot[1]));
 				await s.clock.sleep(2500);
 			}
 			const kitted = (entry.kit ?? []).length;
@@ -299,7 +268,6 @@ async function runLane(s, agent, queue, seed, seedIndex, nextSpot, company = nul
 			if (Array.isArray(entry.respawnInto)) await respawnIntoPack(s, agent, entry.respawnInto, row);
 			row.start = await pos();
 			const damageBefore = await readDamage();
-			if (company !== null) { begun = true; await company.gather(`start-${index}`); }
 			inPlay = true;
 			await s.playRate(+1);
 			const healthBefore = await health(), deathsBefore = await deaths(), t0 = now(), wall0 = Date.now(), timer = await s.gameTimer();
@@ -418,8 +386,6 @@ async function runLane(s, agent, queue, seed, seedIndex, nextSpot, company = nul
 			console.log(`[${seed} L${lane}] ${entry.item}: ERROR ${row.error.split('\n')[0]}`);
 		}
 		if (inPlay) await s.playRate(-1).catch(() => {});
-		// A lane whose setup failed still lets the others start, and the next item waits until every body is done with this one.
-		if (company !== null) { if (!begun) void company.gather(`start-${index}`); await company.gather(`end-${index}`); }
 		await s.command(`forceload remove ${spot[0]} ${spot[1]}`).catch(() => {});
 		results.push(row);
 		previous = row;

@@ -42,7 +42,7 @@ final class PosixCoordinatorSession {
 					.filter(ProcessHandle::isAlive)
 					.orElseThrow(() -> new IOException("POSIX coordinator gate exited before ownership was recorded"));
 			CoordinatorProcessOwnership.ProcessIdentity rootIdentity = identity(root, "coordinator gate");
-			return new Started(process, session, rootIdentity, claim);
+			return new Started(process, session, rootIdentity, root, claim);
 		} catch (IOException | RuntimeException failure) {
 			terminateStarted(process);
 			throw failure;
@@ -240,13 +240,20 @@ final class PosixCoordinatorSession {
 			Process process,
 			CoordinatorProcessOwnership.ProcessIdentity sessionIdentity,
 			CoordinatorProcessOwnership.ProcessIdentity rootIdentity,
+			ProcessHandle root,
 			Path claim
 	) {
 		Started {
 			Objects.requireNonNull(process, "session supervisor process must not be null");
 			Objects.requireNonNull(sessionIdentity, "session supervisor identity must not be null");
 			Objects.requireNonNull(rootIdentity, "coordinator root identity must not be null");
+			Objects.requireNonNull(root, "coordinator root process must not be null");
 			claim = Objects.requireNonNull(claim, "session claim must not be null").toAbsolutePath().normalize();
+		}
+
+		/** Asked every tick. Java remembers when this process began, so another one that got its number later does not count. */
+		boolean rootAlive() {
+			return root.isAlive();
 		}
 
 		void release() throws IOException {

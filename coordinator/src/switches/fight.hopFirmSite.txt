@@ -1,0 +1,7 @@
+side: server
+default: off
+status: default-off
+env: none
+reads: on-if:true/any-case
+why: With fight.huntHop: a hop-hunt with no firm shelter site near (walls on seen ground, doorway and the cell past it walkable) hops to new ground before building instead of walling itself in where it stands. In the fifth hop rooms 85 of 92 hops that never left their cell started inside a half-built shelter whose walls covered the way in and whose doorway faced a drop. Stays off: see fight.shelterStare for the numbers of the whole set.
+reader: ServerFightUntilController.java HOP_FIRM_SITE (class load)

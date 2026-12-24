@@ -31,14 +31,6 @@ public final class CarryOnRules {
 	static final int MAX_PASSES = 8;
 	/** An order with less time left than this is handed back instead of carried on. */
 	static final long MIN_LEFT_MS = 3_000L;
-
-	/**
-	 * Whether a dig may let a lone mob come: only while its owner would still fight it. Past its limit (dig.longTime) the
-	 * owner deals with nothing more, so the dig stops for that mob from afar as it always did.
-	 */
-	static boolean meetsMob(int fights, long leftMs, boolean longTime) {
-		return fights < MAX_FIGHTS && (!longTime || leftMs >= MIN_LEFT_MS);
-	}
 	/** Health a fight inside an order starts with at least. */
 	static final float FIGHT_HEALTH = ThreatPerception.ORDER_FIGHT_HEALTH;
 	/** A fight inside an order is broken off at this health, sooner than the model's own fights: the work is worth less than the body. */

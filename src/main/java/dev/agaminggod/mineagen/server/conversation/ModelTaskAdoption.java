@@ -17,10 +17,7 @@ import java.util.stream.Stream;
  * panel and speech paths do that), and a taken-over agent accepts no new task.
  */
 public final class ModelTaskAdoption {
-	public enum Operation { START, RESUME, REPLACE, QUEUE, CORRECT, STOP }
-
-	/** chat.sideJobs: what the operator wants done with the task the bot is on. NONE: nothing was said about it. */
-	public enum Change { NONE, REPLACE, AFTER, CORRECT, STOP }
+	public enum Operation { START, RESUME }
 
 	private ModelTaskAdoption() {
 	}
@@ -48,27 +45,6 @@ public final class ModelTaskAdoption {
 				"I cannot take a task while " + state.name().toLowerCase(java.util.Locale.ROOT) + ".");
 	}
 
-	/**
-	 * As above, and with chat.sideJobs an operator may also end the running task for this one, put this one after it,
-	 * add these words to it, or stop it (it stays paused, to be resumed). A paused task is still the task: it can be
-	 * corrected, which takes it up again, and another can wait behind it.
-	 */
-	public static Operation operation(AgentLifecycleState state, boolean resumeRequested, Change change, boolean operator, boolean reserved) {
-		if (change == Change.NONE || resumeRequested || reserved || !operator) return operation(state, resumeRequested, operator, reserved);
-		boolean paused = state == AgentLifecycleState.PAUSED && (change == Change.CORRECT || change == Change.AFTER);
-		if (!state.isActive() && !paused) {
-			if (change == Change.STOP || change == Change.CORRECT) throw new AgentDomainException("NOTHING_TO_STOP", "I have no running task.");
-			return operation(state, false, true, false);
-		}
-		return switch (change) {
-			case REPLACE -> Operation.REPLACE;
-			case AFTER -> Operation.QUEUE;
-			case CORRECT -> Operation.CORRECT;
-			case STOP -> Operation.STOP;
-			case NONE -> throw new AssertionError("handled above");
-		};
-	}
-
 	/** The requester must have sent a message Minecraft delivered this goal revision, so the model cannot credit anyone else. */
 	public static void requireSpokenBy(Optional<SpokenRequest> spoken, UUID requesterId, long goalRevision, String text) {
 		Objects.requireNonNull(requesterId, "requesterId must not be null");
@@ -92,13 +68,8 @@ public final class ModelTaskAdoption {
 	}
 
 	public record TaskRequest(String requestId, long goalRevision, UUID requesterId, long conversationSequence,
-			String request, boolean resume, Change change) {
-		public TaskRequest(String requestId, long goalRevision, UUID requesterId, long conversationSequence, String request, boolean resume) {
-			this(requestId, goalRevision, requesterId, conversationSequence, request, resume, Change.NONE);
-		}
-
+			String request, boolean resume) {
 		public TaskRequest {
-			Objects.requireNonNull(change, "change must not be null");
 			Objects.requireNonNull(requestId, "requestId must not be null");
 			Objects.requireNonNull(requesterId, "requesterId must not be null");
 			Objects.requireNonNull(request, "request must not be null");
@@ -135,9 +106,7 @@ public final class ModelTaskAdoption {
 
 		public synchronized void record(ConversationEvent event) {
 			Objects.requireNonNull(event, "event must not be null");
-			// chat.hearsName: an operator's line in ordinary chat that was meant for this bot counts too.
-			boolean heard = event.wake() == ConversationEvent.Wake.WAKE && event.operator();
-			if (!heard && !ConversationWakePolicy.isPlayerGoalChannel(event.kind(), event.audience())) return;
+			if (!ConversationWakePolicy.isPlayerGoalChannel(event.kind(), event.audience())) return;
 			UUID sourceId;
 			try {
 				sourceId = UUID.fromString(event.sourceId());
@@ -152,16 +121,6 @@ public final class ModelTaskAdoption {
 		public synchronized Optional<SpokenRequest> find(AgentId agentId, long sequence) {
 			return Stream.of(byOperators, byAgent).map(kept -> kept.get(agentId)).filter(Objects::nonNull)
 					.flatMap(ArrayDeque::stream).filter(entry -> entry.sequence() == sequence).findFirst();
-		}
-
-		/** The task changed, but what operators said before it did was said about this same work: it may still be acted on. */
-		public synchronized void carry(AgentId agentId, long fromRevision, long toRevision) {
-			ArrayDeque<SpokenRequest> recent = byOperators.get(agentId);
-			if (recent == null) return;
-			List<SpokenRequest> kept = recent.stream().map(entry -> entry.goalRevision() != fromRevision ? entry
-					: new SpokenRequest(entry.sequence(), entry.sourceId(), toRevision, entry.text())).toList();
-			recent.clear();
-			recent.addAll(kept);
 		}
 
 		/** One message adopts at most one task. */

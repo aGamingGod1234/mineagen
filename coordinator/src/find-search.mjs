@@ -32,10 +32,6 @@ const IN_ROCK = new Set(['minecraft:gravel']);
 const ROCK_LEGS = 3;
 const HIGH_GROUND_RADIUS = 48;
 const HIGH_GROUND_RISE = 5;
-// find.skipClimb: the tallest climb a search begins with; of 91 taller ones recorded, 6 arrived and 53 found no way up.
-const LOW_CLIMB = 11;
-// Moved this far by a climb, the headings shut before are tried again.
-const NEW_FOOTING = 4;
 const TUNNEL_LEG = 32;
 const MAX_FIGHTS = 3;
 // A mob judged out of the search's way (search-danger.mjs) is passed by up to this many times.
@@ -185,11 +181,14 @@ const HOSTILE_TYPE = (type) => MELEE.test(String(type)) || RANGED.has(type) || /
 const CAVE_WATER_NEAR = 4;
 /** Off only with MINEAGEN_FIND_DRY_START=off: no walk off seen water before the first dig down. */
 export const dryStart = (environment = process.env) => getSwitch('find.dryStart', environment).value;
-const skipClimb = (environment = process.env) => getSwitch('find.skipClimb', environment).value;
 export const dryFlood = (environment = process.env) => getSwitch('find.dryFlood', environment).value;
 // Blocks a dig_to may be given (schema.mjs maxBlocks) and the cells one step cuts per pattern.
 const MAX_DIG_BLOCKS = 4_096;
 const STEP_CELLS = Object.freeze({ tunnel: 2, stairs_down: 3, stairs_up: 3, steep_down: 4 });
+/** Steps a dig to a known place gets on top of its distance, for a turn, fallen gravel or a wall it goes round. */
+export const SPARE_STEPS = 4;
+/** maxBlocks for a dig that has `steps` to go. */
+export const digBlocks = (pattern, steps) => Math.min(MAX_DIG_BLOCKS, STEP_CELLS[pattern] * steps);
 // Water under a dig down above the target's band: walk WET_WALK blocks clear of it before the next dig down, at most this many times;
 // inside the band, the search stays at that level.
 const MAX_WET_TUNNELS = 3;
@@ -256,7 +255,7 @@ export function findProfile(target, dimension = 'minecraft:overworld') {
 		return { kind, label: name, ids: new Set([name]), depth: null, surface: true, sections: ['structures', 'poi'] };
 	}
 	const main = id(value);
-	if (kind === 'mob') return { kind, label: bare(main), ids: new Set([main, ...(Array.isArray(target.also) ? target.also.map((other) => id(other)) : [])]), ...(target.grown === true ? { grown: true } : {}), depth: null, surface: true, sections: ['structures'] };
+	if (kind === 'mob') return { kind, label: bare(main), ids: new Set([main]), depth: null, surface: true, sections: ['structures'] };
 	if (kind === 'biome') return { kind, label: bare(main), ids: new Set([main]), depth: null, surface: true, sections: ['biomes'] };
 	const ids = new Set([main]);
 	const name = bare(main);
@@ -324,7 +323,7 @@ export function sightingOf(profile, observation, survey = null, exclude = null) 
 	} else if (profile.kind === 'mob') {
 		if (!remembered.includes('entities')) {
 			for (const row of rows(observation, 'entities')) {
-				if (profile.ids.has(row.type) && row.alive !== false && row.perceivedBy !== 'sound' && !(profile.grown && (row.baby === true || row.appearance?.baby === true))) add(cellOf(row), row.type, 'sight');
+				if (profile.ids.has(row.type) && row.alive !== false && row.perceivedBy !== 'sound') add(cellOf(row), row.type, 'sight');
 			}
 		}
 	} else if (profile.kind === 'biome') {
@@ -1304,13 +1303,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			if (up.seen || up.interrupted || !SHUT_WAY.has(up.result?.reasonCode) || observation?.player?.underWater === true || at === null || at.y >= top.y - 3) return settle(up);
 			const rise = Math.ceil(top.y - at.y);
 			const stair = await leg(`stairs up ${away.name} out of the flooded way`, 'dig_to', { pattern: 'stairs_up', y: Math.floor(top.y), heading: away.name,
-				maxBlocks: Math.min(MAX_DIG_BLOCKS, STEP_CELLS.stairs_up * (rise + 4)), stopWhenSeen: profile.stopId, discard: DISCARD });
+				maxBlocks: digBlocks('stairs_up', rise + SPARE_STEPS), stopWhenSeen: profile.stopId, discard: DISCARD });
 			const ended = await settle(stair);
 			if (ended !== null || stair.seen || stair.interrupted) return ended;
 			// A stair top under cover is a 1-wide cut no walk gets out of: on up until out in the open.
 			if (top === origin || stair.result?.reasonCode !== 'DIG_GOAL_REACHED' || observation?.player?.skyOpen !== false || afloat()) return null;
 			return settle(await leg(`stairs on up ${away.name} to the open sky`, 'dig_to', { pattern: 'stairs_up', y: Math.floor(top.y) + SKY_CLIMB, heading: away.name,
-				maxBlocks: Math.min(MAX_DIG_BLOCKS, STEP_CELLS.stairs_up * (SKY_CLIMB + 4)), stopWhenSeen: profile.stopId, discard: DISCARD }));
+				maxBlocks: digBlocks('stairs_up', SKY_CLIMB + SPARE_STEPS), stopWhenSeen: profile.stopId, discard: DISCARD }));
 		};
 		const wetHeadings = new Set();
 		// Given back to the wet digs once a dig down has begun, so a later dig that meets water still has its ways off.
@@ -1340,7 +1339,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		};
 		let reversals = 0;
 		const exhausted = () => reversals >= 2 || stepsLeft(heading) < 1;
-		const cap = (pattern) => pattern === 'shaft' ? {} : { maxBlocks: Math.min(MAX_DIG_BLOCKS, STEP_CELLS[pattern] * stepsLeft(heading)) };
+		const cap = (pattern) => pattern === 'shaft' ? {} : { maxBlocks: digBlocks(pattern, stepsLeft(heading)) };
 		const tunnelBlocks = () => cap('tunnel').maxBlocks;
 		const descentCap = (pattern) => cap(pattern);
 		// Ores only: lava keeps its own band and rock searches have no depth.
@@ -1422,7 +1421,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 							wetHeadings.add(side.name);
 							heading = side; base = heading; turns = 0;
 							const out = await leg(`tunnel ${side.name} off the wet spot`, 'dig_to', { pattern: 'tunnel', heading: side.name,
-								maxBlocks: STEP_CELLS.tunnel * Math.min(WET_SIDE_TUNNEL, stepsLeft(side)), stopWhenSeen: profile.stopId, discard: DISCARD });
+								maxBlocks: digBlocks('tunnel', Math.min(WET_SIDE_TUNNEL, stepsLeft(side))), stopWhenSeen: profile.stopId, discard: DISCARD });
 							const sided = await settle(out);
 							if (sided !== null) return sided;
 							counted = legs.length;
@@ -1477,7 +1476,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 					if (!afloat() && stepped !== null && stepped.y < wetSky.y - 3) {
 						const up = await leg('stairs up out of the flooded shaft', 'dig_to', { pattern: 'stairs_up', y: Math.floor(wetSky.y),
 							heading: nearestCardinal(Number.isFinite(observation?.player?.yaw) ? observation.player.yaw : 0).name,
-							maxBlocks: Math.min(MAX_DIG_BLOCKS, STEP_CELLS.stairs_up * (Math.ceil(wetSky.y - stepped.y) + 4)), stopWhenSeen: profile.stopId, discard: DISCARD });
+							maxBlocks: digBlocks('stairs_up', Math.ceil(wetSky.y - stepped.y) + SPARE_STEPS), stopWhenSeen: profile.stopId, discard: DISCARD });
 						ended = await settle(up);
 						if (ended !== null) return ended;
 					}
@@ -1665,26 +1664,18 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			minLegMs: MIN_LEG_MS, buildLeg: BUILD_LEG, buildBudget: BUILD_BUDGET });
 	}
 
-	const highest = (fits = () => true) => (body.frontier(observation)?.candidates ?? []).filter((row) => Number.isFinite(row.dy) && row.dy >= HIGH_GROUND_RISE && row.distance <= HIGH_GROUND_RADIUS && row.blocked !== true && fits(row))
+	const frontier = body.frontier(observation);
+	const high = (frontier?.candidates ?? []).filter((row) => Number.isFinite(row.dy) && row.dy >= HIGH_GROUND_RISE && row.distance <= HIGH_GROUND_RADIUS && row.blocked !== true)
 		.sort((left, right) => right.dy - left.dy)[0];
-	/** To a high spot and a look from there: the search's end, or null to go on. */
-	const climb = async (high) => {
-		const up = await leg('up to high ground', 'travel_to', { x: high.x + 0.5, y: high.y, z: high.z + 0.5, tolerance: 2, build: false,
+	if (high !== undefined && left() >= MIN_LEG_MS) {
+		const climb = await leg('up to high ground', 'travel_to', { x: high.x + 0.5, y: high.y, z: high.z + 0.5, tolerance: 2, build: false,
 			...(profile.kind === 'block' ? { stopWhenSeen: profile.stopId } : {}) });
-		const ended = await settle(up);
+		const ended = await settle(climb);
 		if (ended !== null) return ended;
-		if (up.result?.reasonCode === 'ARRIVED') {
+		if (climb.result?.reasonCode === 'ARRIVED') {
 			const top = await look(-5);
 			if (top.interrupted || top.seen || top.ended) return settle(top);
 		}
-		return null;
-	};
-	const high = highest();
-	// Skipped at the start, a tall climb is still tried once when every heading is shut. A Nether crossing climbs first, as before.
-	let climbLater = high !== undefined && high.dy > LOW_CLIMB && skipClimb() && !crossesNether(profile, observation);
-	if (high !== undefined && !climbLater && left() >= MIN_LEG_MS) {
-		const ended = await climb(high);
-		if (ended !== null) return ended;
 	}
 	// Legs scale to the radius: a small within still gets straight legs inside it.
 	const legLength = Math.min(SURFACE_LEG, Math.max(MIN_SURFACE_LEG, Math.floor(within / 2)));
@@ -1722,24 +1713,6 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		}
 		if (blocked.has(headingName(yaw)) || !fresh(at, yaw)) {
 			const avoid = new Set([...stale(at), ...blocked]);
-			// The climb the search did not begin with, before it digs or gives up.
-			if (avoid.size >= Object.keys(HEADING_YAW).length && climbLater) {
-				climbLater = false;
-				const spot = left() < MIN_LEG_MS ? undefined : highest((row) => insideBoundary({ x: row.x + 0.5, z: row.z + 0.5 }));
-				if (spot !== undefined) {
-					const ended = await climb(spot);
-					if (ended !== null) return ended;
-					if (left() < MIN_LEG_MS) break;
-					const now = bodyAt(observation);
-					if (now !== null && Math.hypot(now.x - at.x, now.y - at.y, now.z - at.z) >= NEW_FOOTING) {
-						blocked.clear();
-						// Dry footing to come back to, should the next walk end in water.
-						if (observation?.player?.inWater !== true && observation?.player?.underWater !== true) visited.push(now);
-						yaw = chooseHeading(body.frontier(observation)?.coverage?.headings, null, stale(now));
-						continue;
-					}
-				}
-			}
 			// Once, let the legs bridge, pillar and tunnel (build) before handing back, while the building budget lasts.
 			if (avoid.size >= Object.keys(HEADING_YAW).length && blocked.size > 0 && !building && BUILD_BUDGET - built >= MIN_SURFACE_LEG) {
 				building = true;

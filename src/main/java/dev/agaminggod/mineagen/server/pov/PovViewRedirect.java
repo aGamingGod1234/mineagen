@@ -15,6 +15,8 @@ import net.minecraft.world.phys.Vec3;
  * (agent offline or in another level) every helper returns the vanilla value.
  */
 public final class PovViewRedirect {
+	private static volatile boolean chunkViewFollows;
+
 	private PovViewRedirect() {
 	}
 
@@ -31,6 +33,17 @@ public final class PovViewRedirect {
 	public static ChunkPos chunkAnchor(ServerPlayer player, ChunkPos fallback) {
 		ServerPlayer anchor = anchorOf(player);
 		return anchor == null ? fallback : anchor.chunkPosition();
+	}
+
+	/** {@link #chunkAnchor} for the chunk map, which asks for every player on every tick unless another mod replaced it. */
+	public static ChunkPos chunkViewAnchor(ServerPlayer player, ChunkPos fallback) {
+		chunkViewFollows = true;
+		return chunkAnchor(player, fallback);
+	}
+
+	/** False when another mod replaced the chunk map's sending, so a viewer only receives the land around its own body. */
+	public static boolean chunkViewFollows() {
+		return chunkViewFollows;
 	}
 
 	public static Vec3 positionAnchor(ServerPlayer player, Vec3 fallback) {

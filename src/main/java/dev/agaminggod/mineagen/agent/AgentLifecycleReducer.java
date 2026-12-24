@@ -126,15 +126,8 @@ public final class AgentLifecycleReducer {
 	}
 
 	public static AgentTransition steer(AgentRecord current, String instruction, long nowEpochMs) {
-		return steered(current, requireUnfinishedGoal(current, "steer").steer(instruction, nowEpochMs), nowEpochMs);
-	}
-
-	/** Steers with a change to the goal itself; see {@link AgentGoal#correct}. */
-	public static AgentTransition correct(AgentRecord current, String instruction, long nowEpochMs) {
-		return steered(current, requireUnfinishedGoal(current, "correct").correct(instruction, nowEpochMs), nowEpochMs);
-	}
-
-	private static AgentTransition steered(AgentRecord current, AgentGoal steered, long nowEpochMs) {
+		AgentGoal currentGoal = requireUnfinishedGoal(current, "steer");
+		AgentGoal steered = currentGoal.steer(instruction, nowEpochMs);
 		AgentRecord revised = current.withLifecycle(
 				current.state() == AgentLifecycleState.DEAD ? AgentLifecycleState.DEAD : AgentLifecycleState.STARTING,
 				Optional.of(steered),

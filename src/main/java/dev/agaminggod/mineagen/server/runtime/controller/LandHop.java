@@ -29,7 +29,7 @@ final class LandHop {
 	private LandHop() {
 	}
 
-	/** One line each time the rule acts, in every game: {@code steered}, {@code refused} (a jump not begun), {@code stopped} (a step not taken) or {@code landed}. */
+	/** One line each time the rule acts, in every game: {@code steered}, {@code refused} (a jump not begun) or {@code landed}. */
 	static void log(ServerPlayer player, String what, BrinkGuard.Fall fall) {
 		LOGGER.info("LAND_HOP {} {} at={} v={} below={}", player.getName().getString(), what, player.position(), player.getDeltaMovement(),
 				fall == null ? "floor" : fall.below() + " " + fall.drop());
@@ -71,33 +71,15 @@ final class LandHop {
 				}
 			}
 			boolean stopped = dy != vy;
-			boolean floor = stopped && vy < 0.0D && LavaStep.blocked(read, grip(at).move(0.0D, -0.05D, 0.0D), 0.0D);
+			boolean floor = stopped && vy < 0.0D && LavaStep.blocked(read, at.inflate(-GRIP, 0.0D, -GRIP).move(0.0D, -0.05D, 0.0D), 0.0D);
 			return new Flight(at, dx * LavaStep.AIR_DRAG, ((stopped ? 0.0D : vy) - LavaStep.GRAVITY) * LavaStep.VERTICAL_DRAG, dz * LavaStep.AIR_DRAG,
 					fallen + Math.max(0.0D, -dy), floor);
 		}
 	}
 
-	/** The part of the box that must have floor under it to hold the body: all but {@link #GRIP} at each side. */
-	static AABB grip(AABB box) {
-		return box.inflate(-GRIP, 0.0D, -GRIP);
-	}
-
-	/** The damage that is too much for a body with this much health: half of it. */
+	/** The damage that counts as deadly for a body with this much health. */
 	static double mayLose(double health) {
-		return Math.max(Math.min(health, SMALL_FALL), health * dev.agaminggod.mineagen.server.perception.ThreatPerception.HOP_FALL_SHARE);
-	}
-
-	/**
-	 * What a step off the floor to {@code over} costs when it costs too much (see {@link #mayLose}), or null: the edge guard itself
-	 * stops only a fall that takes all the health there is. Water, a ladder or a vine under the edge carries the body down.
-	 */
-	static BrinkGuard.Fall costlyStep(ServerPlayer player, dev.agaminggod.mineagen.client.navigation.WalkabilityView world, AABB over) {
-		var level = player.level();
-		if (player.hasEffect(net.minecraft.world.effect.MobEffects.SLOW_FALLING)
-				|| level.getBlockState(BlockPos.containing(over.getCenter().x, over.minY - 0.5D, over.getCenter().z)).is(net.minecraft.tags.BlockTags.CLIMBABLE)) return null;
-		BrinkGuard.Fall fall = BrinkGuard.fall(world, over, level.getMinY(), (x, y, z) -> VoidColumn.below(level, x, y, z), player.fallDistance,
-				mayLose(player.getHealth() + player.getAbsorptionAmount()), true);
-		return fall != null && "drop".equals(fall.below()) ? fall : null;
+		return Math.max(Math.min(health, SMALL_FALL), health - dev.agaminggod.mineagen.server.perception.ThreatPerception.HOP_FALL_HEALTH);
 	}
 
 	/** Whether the box touches an End portal or gateway: it takes the body before anything under it (a stronghold's lava) can. */

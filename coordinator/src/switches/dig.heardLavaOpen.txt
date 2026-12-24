@@ -1,0 +1,9 @@
+side: server
+default: on
+status: default-on
+reads: off-if:false/trim/any-case
+property reads: off-if:false
+why: A level dig_to tunnel that is not a lava search, carrying a block to plug with, breaks a block whose only lava is heard beside it (not above it, not below the feet) instead of ending LAVA_AHEAD; the lava the opening shows is plugged as before, and the dig then goes on; a level tunnel that plugs lava it sees goes on the same way. Lava seen on three or more sides of the plug is a lake and still ends the leg. Lava heard above, stairs and shafts down (they plug and stop) and lava searches are unchanged; until 18 Dec stairs and shafts also dug on after a plug, wider than this text said. Stronghold wall room (18 Dec, twice 10 a side): reached 0 of 10 off v 10 of 10 on both times, deaths 0 v 0, lava contact 0 v 0; level-tunnel dig rooms plug and dig on with 0 deaths, 0 lava contact, 0 damage, and the shaft and stairs rooms stop as before. Six-switch check (18-19 Dec, all six on v off, same code both arms, practice rooms with no model): stage rooms portal-lava 562/740 v 560/740, iron-kit 347/370 v 341/370, travel 155/158 v 157/159; no stage lower. false is the A/B off arm.
+reader: ServerDigController.java heardLavaOpenEnabled (per call)
+retire by: 2027-01-31
+retire test: On by default since 19 Dec. Keep it if a paired fresh-game check shows no rise in lava deaths or burns; then drop this label.

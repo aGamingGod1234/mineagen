@@ -1,3 +1,4 @@
+import groovy.json.JsonOutput
 import java.security.MessageDigest
 
 plugins {
@@ -124,7 +125,21 @@ tasks.register('verifyLocalDependencies') {
 	}
 }
 
+// One file per gameplay switch, joined into the jar for Switches.java in the order coordinator/src/switches.mjs uses.
+def joinSwitchFiles = tasks.register('joinSwitchFiles') {
+	def folder = layout.projectDirectory.dir('coordinator/src/switches')
+	def joined = layout.buildDirectory.file('generated/switches/mineagen-switches.txt')
+	inputs.dir(folder).withPathSensitivity(PathSensitivity.RELATIVE)
+	outputs.file(joined)
+	doLast {
+		def files = folder.asFile.listFiles().findAll { it.name.endsWith('.txt') }.sort { it.name[0..-5] }
+		if (files.isEmpty()) throw new GradleException("No switch files in ${folder.asFile}")
+		joined.get().asFile.setText(files.collect { "[${it.name[0..-5]}]\n${it.getText('UTF-8').trim()}\n" }.join('\n'), 'UTF-8')
+	}
+}
+
 processResources {
+	from(joinSwitchFiles)
 	def version = project.version
 	def minecraftRange = project.minecraft_dependency
 	def carpetRange = project.carpet_dependency
@@ -155,24 +170,20 @@ def coordinatorRuntimeIncludes = [
 	'config/**',
 	'src/**',
 	'scripts/read-decisions.mjs',
-	'node_modules/acorn/**',
 ]
 def coordinatorRuntimeExcludes = [
 	'**/__pycache__/**',
 	'**/*.pyc',
-	// Keep benchmark and headless experiments in the repository, but do not ship them in the production coordinator runtime.
+	// Keep benchmark, headless and decision test code in the repository, but do not ship it in the production coordinator runtime.
 	'config/headless-provider-matrix.json',
 	'src/benchmark/**',
+	'src/decision-eval/**',
 	'src/headless-matrix.mjs',
 	'src/headless-world.mjs',
 	'src/headless-world-spawn.mjs',
+	'src/intervention-audit.mjs',
 ]
 def coordinatorDirectory = layout.projectDirectory.dir('coordinator')
-def coordinatorPackageJson = coordinatorDirectory.file('package.json')
-def coordinatorPackageLock = coordinatorDirectory.file('package-lock.json')
-def coordinatorAcornDirectory = coordinatorDirectory.dir('node_modules/acorn')
-def coordinatorAcornPackage = coordinatorDirectory.file('node_modules/acorn/package.json')
-def coordinatorAcornModule = coordinatorDirectory.file('node_modules/acorn/dist/acorn.mjs')
 def coordinatorManifest = layout.buildDirectory.file('generated/coordinator/coordinator-manifest.txt')
 def isWindowsHost = System.getProperty('os.name', '').toLowerCase(Locale.ROOT).contains('win')
 def nodeRuntimeInstaller = layout.projectDirectory.file('scripts/install-node-runtime.ps1')
@@ -194,52 +205,9 @@ if (isWindowsHost) {
 	}
 }
 
-tasks.register('installCoordinatorProductionDependencies', Exec) {
-	group = 'build setup'
-	description = 'Installs the coordinator production dependencies exactly as locked for packaging.'
-	workingDir coordinatorDirectory
-	def isWindows = isWindowsHost
-	def npmExecutable = isWindows ? 'npm.cmd' : 'npm'
-	commandLine npmExecutable, 'ci', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund', '--prefer-offline'
-	ignoreExitValue = true
-	inputs.files(coordinatorPackageJson, coordinatorPackageLock)
-			.withPathSensitivity(PathSensitivity.RELATIVE)
-	outputs.dir(coordinatorAcornDirectory)
-
-	doFirst {
-		def path = System.getenv('PATH')
-		def available = path != null && path
-				.split(java.util.regex.Pattern.quote(File.pathSeparator))
-				.find { entry ->
-					def executable = new File(entry, npmExecutable)
-					!entry.isBlank() && executable.isFile() && (isWindows || executable.canExecute())
-				}
-		if (!available) {
-			throw new GradleException(
-					'Coordinator packaging requires npm on PATH to install locked production dependencies.'
-			)
-		}
-	}
-
-	doLast {
-		if (executionResult.get().exitValue != 0) {
-			throw new GradleException('Coordinator packaging failed because npm ci did not complete successfully.')
-		}
-		def missing = [coordinatorAcornPackage, coordinatorAcornModule]
-				.collect { it.asFile }
-				.findAll { !it.isFile() }
-		if (!missing.isEmpty()) {
-			throw new GradleException(
-					'Coordinator packaging failed because npm ci did not install the required Acorn runtime.'
-			)
-		}
-	}
-}
-
 tasks.register('generateCoordinatorManifest') {
 	group = 'build'
 	description = 'Generates the deterministic runtime coordinator file manifest.'
-	dependsOn tasks.named('installCoordinatorProductionDependencies')
 	inputs.files(fileTree(coordinatorDirectory) {
 		coordinatorRuntimeIncludes.each { include it }
 		coordinatorRuntimeExcludes.each { exclude it }
@@ -274,7 +242,6 @@ jar {
 	from("LICENSE") {
 		rename { "${it}_${archiveName}" }
 	}
-	from("NOTICE-FONTS.md")
 	from("coordinator") {
 		into "mineagen/coordinator"
 		coordinatorRuntimeIncludes.each { include it }
@@ -320,7 +287,7 @@ tasks.register('generateDistributionMetadata') {
 tasks.register('stageWindowsDistribution', Sync) {
 	group = 'distribution'
 	description = 'Stages the self-contained Windows mod pack with its verified Node.js runtime.'
-	dependsOn tasks.named('jar'), project(':voice-addon').tasks.named('jar'), tasks.named('assembleWindowsNodeRuntime'), tasks.named('installCoordinatorProductionDependencies'), tasks.named('generateCoordinatorManifest'), tasks.named('generateDistributionMetadata')
+	dependsOn tasks.named('jar'), project(':voice-addon').tasks.named('jar'), tasks.named('assembleWindowsNodeRuntime'), tasks.named('generateCoordinatorManifest'), tasks.named('generateDistributionMetadata')
 	onlyIf { isWindowsHost }
 	into stagedStandaloneDistribution
 
@@ -356,7 +323,7 @@ tasks.register('stageWindowsDistribution', Sync) {
 		inputs.property 'distributionGuideVersions', guideVersions
 		filter { String line -> guideVersions.inject(line) { text, token, value -> text.replace(token, value) } }
 	}
-	from('LICENSE', 'NOTICE-FONTS.md')
+	from("LICENSE")
 }
 
 tasks.register('packageWindowsDistribution', Zip) {
@@ -366,6 +333,52 @@ tasks.register('packageWindowsDistribution', Zip) {
 	onlyIf { isWindowsHost }
 	from stagedStandaloneDistribution
 	archiveFileName = "${standaloneDistributionName}.zip"
+	destinationDirectory = layout.buildDirectory.dir('distributions')
+	preserveFileTimestamps = false
+	reproducibleFileOrder = true
+}
+
+// One file that Prism Launcher and the Modrinth app import: they fetch Java, Minecraft and Fabric Loader themselves.
+// It holds the same mods and Node.js runtime as the Windows ZIP. Node.js sits where NodeRuntimeLocator looks for it.
+def launcherPackIndex = layout.buildDirectory.file('generated/launcher-pack/modrinth.index.json')
+
+tasks.register('generateLauncherPackIndex') {
+	group = 'distribution'
+	description = 'Writes the index that tells a launcher which Minecraft and Fabric Loader the pack needs.'
+	def index = [
+			formatVersion: 1,
+			game         : 'minecraft',
+			versionId    : project.version.toString(),
+			name         : 'Mineagen',
+			summary      : 'AI agents that play Minecraft beside you.',
+			files        : [],
+			dependencies : [minecraft: project.minecraft_version, 'fabric-loader': project.loader_version]
+	]
+	inputs.property 'index', index.toString()
+	outputs.file launcherPackIndex
+
+	doLast {
+		def output = launcherPackIndex.get().asFile
+		output.parentFile.mkdirs()
+		output.setText(JsonOutput.prettyPrint(JsonOutput.toJson(index)) + '\n', 'UTF-8')
+	}
+}
+
+tasks.register('packageLauncherPack', Zip) {
+	group = 'distribution'
+	description = 'Builds the one-file Windows pack for Prism Launcher and the Modrinth app.'
+	dependsOn tasks.named('stageWindowsDistribution'), tasks.named('generateLauncherPackIndex')
+	onlyIf { isWindowsHost }
+	from(launcherPackIndex)
+	from(stagedStandaloneDistribution) {
+		include 'mods/**'
+		into 'overrides'
+	}
+	from(stagedStandaloneDistribution) {
+		include 'runtime/toolchains/node/**'
+		into 'overrides/mineagen-runtime'
+	}
+	archiveFileName = "mineagen-${project.version}-windows.mrpack"
 	destinationDirectory = layout.buildDirectory.dir('distributions')
 	preserveFileTimestamps = false
 	reproducibleFileOrder = true
@@ -398,6 +411,15 @@ def coreVerificationClassFile = layout.buildDirectory.file(
 	"classes/java/test/${coreVerificationMainClass.replace('.', '/')}.class"
 )
 
+// A switch file that is missing or cannot be read stops the build here, so no such jar is made.
+def checkSwitchFiles = tasks.register('checkSwitchFiles', JavaExec) {
+	dependsOn tasks.named('compileJava'), joinSwitchFiles
+	classpath = files(sourceSets.main.java.classesDirectory, layout.buildDirectory.dir('generated/switches'))
+	mainClass = 'dev.agaminggod.mineagen.server.Switches'
+	args 'src/main/java', 'src/client/java', 'coordinator/src'
+}
+tasks.named('jar') { dependsOn checkSwitchFiles }
+
 tasks.register('verifyShippingCore', JavaExec) {
 	group = 'verification'
 	description = 'Runs controller/reflex contracts with production classes loaded from the shipping jar.'
@@ -415,8 +437,7 @@ def strategyGuide = layout.projectDirectory.file('coordinator/config/minecraft-a
 tasks.register('verifyCore', JavaExec) {
 	group = 'verification'
 	description = 'Runs core verification, including the coordinator startup smoke test.'
-	// The startup fixture stages node_modules/acorn even when verifyCore runs before assemble.
-	dependsOn tasks.named('testClasses'), tasks.named('installCoordinatorProductionDependencies')
+	dependsOn tasks.named('testClasses'), checkSwitchFiles
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass.set(coreVerificationMainClass)
 	jvmArgs '-XX:TieredStopAtLevel=1', '--enable-native-access=ALL-UNNAMED'
@@ -455,7 +476,10 @@ tasks.register('verifyCore', JavaExec) {
 	}
 }
 
+// The checks here are verification mains, not JUnit tests. Without one the test task only spends seconds looking for some.
 tasks.named('test') {
+	def sources = sourceSets.test.java
+	onlyIf('there are JUnit tests') { sources.files.any { it.getText('UTF-8').contains('org.junit') } }
 	failOnNoDiscoveredTests = false
 }
 
@@ -663,6 +687,29 @@ if (project.mc_compat in ['26.1', '26.2']) {
 					'test_pov_agent_lighting.PovAgentLightingRegression.test_available_vanilla_callers_derive_light_from_operator',
 					'test_pov_map_visibility.PovMapVisibilityRegression.test_exact_target_map_visibility_invocations'
 		}
+	}
+}
+
+// What runServer would start, written down so scripts/live-server.py --from-build can boot it without a second Gradle.
+tasks.register('writeServerLaunch') {
+	group = 'verification'
+	description = 'Writes the development server command that runServer would run to build/live-server/launch-<target>.json.'
+	def run = tasks.named('runServer')
+	def launch = layout.buildDirectory.file("live-server/launch-${project.mc_compat}.json")
+	dependsOn { run.get().taskDependencies.getDependencies(run.get()) }
+	dependsOn ':voice-addon:jar'
+	outputs.file(launch)
+	outputs.upToDateWhen { false }
+	doLast {
+		def server = run.get()
+		launch.get().asFile.text = groovy.json.JsonOutput.toJson([
+			java     : server.javaLauncher.get().executablePath.asFile.absolutePath,
+			// Loom passes the class path through a file that only runServer itself writes.
+			jvmArgs  : server.allJvmArgs*.toString().findAll { !it.startsWith('@') },
+			classpath: server.classpath.files*.absolutePath,
+			mainClass: server.mainClass.get(),
+			args     : server.argumentProviders.collectMany { it.asArguments().toList() }*.toString()
+		])
 	}
 }
 

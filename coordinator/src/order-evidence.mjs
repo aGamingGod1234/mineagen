@@ -1,6 +1,5 @@
 import index from '../config/howto-index.json' with { type: 'json' };
 import { deadSample, unreadySample } from './fact-provenance.mjs';
-import { mealHeld } from './meal-rule.mjs';
 import { heldCounts, resolveObtainItem } from './obtain-plan.mjs';
 import { parsePlanCheck } from './plan-checks.mjs';
 
@@ -79,7 +78,6 @@ export function verifyOrder(order, result, observation) {
 		if (order.verb === 'obtain') {
 			const counts = heldCounts(observation);
 			held = (goal.members ?? [item.slice('minecraft:'.length)]).reduce((n, id) => n + (counts.get(id) ?? 0), 0);
-			held = Math.max(held, mealHeld(item, asked, counts));
 		} else held = observation.inventory.items.reduce((n, row) => n + (itemId(row.itemId) === item ? row.count : 0), 0);
 	} else {
 		// Failed or interrupted obtains can retain an earlier count when the final observation failed.

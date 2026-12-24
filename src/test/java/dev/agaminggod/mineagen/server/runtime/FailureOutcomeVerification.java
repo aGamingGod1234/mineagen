@@ -102,8 +102,6 @@ public final class FailureOutcomeVerification {
 		check(ServerActionExecutor.placementBodyObstruction(EmptyBlockGetter.INSTANCE, destination,
 				Blocks.SHORT_GRASS.defaultBlockState(), standingInside).isEmpty(),
 				"noncolliding placed outlines do not invent a body collision"); assertions++;
-		check(ServerActionExecutor.missingPlacementSupport(destination, Direction.UP).contains("120,70,-652 (requested face up)"),
-				"support feedback names the requested destination and face"); assertions++;
 		check(AdvancedInteractionService.missingMenuMessage("minecraft:air", destination).contains("minecraft:air at 120,70,-652 has no menu"),
 				"a missing furnace reports the current block rather than suggesting an unsupported furnace menu"); assertions++;
 		return assertions;

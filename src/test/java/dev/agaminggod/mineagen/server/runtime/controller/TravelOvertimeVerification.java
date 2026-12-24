@@ -27,22 +27,7 @@ public final class TravelOvertimeVerification {
 		check(!stuck.goesOn(60_000L, 10.0D, 8.0D), "only the last 15 s count, not a good start");
 		for (long requested : new long[] {1_000L, 10_000L, 60_000L, 80_000L, 83_000L, 90_000L, 120_000L, 300_000L, 600_000L})
 			check(TravelOvertime.extraMs(requested) >= 20_000L && (requested + TravelOvertime.extraMs(requested)) * 1.1D < Math.max(125_000L, requested + Math.max(30_000L, requested / 2)), "with a tenth to spare inside the coordinator's wait for " + requested);
-		String property = "mineagen.travel.overtime", before = System.getProperty(property);
-		try {
-			System.setProperty(property, "true");
-			check(!walk().takesLonger(), "a walk inside a rest or an escape keeps to its limit");
-			check(walk().mayTakeLonger().takesLonger(), "a travel_to may take longer");
-			System.setProperty(property, "false");
-			check(!walk().mayTakeLonger().takesLonger(), "off: none may");
-		} finally {
-			if (before == null) System.clearProperty(property);
-			else System.setProperty(property, before);
-		}
 		return assertions;
-	}
-
-	private static ServerTravelController walk() {
-		return new ServerTravelController(40.5D, Double.NaN, 0.5D, 1.0D, 5_000L, false, null, null, (body, at) -> true, 0L);
 	}
 
 	/** A trip of {@code timeoutMs} that comes {@code pace} blocks a second closer and is asked at its limit, {@code from} blocks off at the start. */

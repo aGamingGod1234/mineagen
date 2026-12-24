@@ -83,7 +83,7 @@
  *       "trigger": "damage",                   // expected trigger; the build classifies the observation itself and
  *                                              // the render reports a mismatch instead of forcing it
  *       "dangerSummary": { ... } | null,       // informational (folded hits are rebuilt from the observations)
- *       "conversation": [ { ... } ]            // messages delivered just after the case observation
+ *       "conversation": [ { ... } ]            // unread conversation entries: not replayable yet (render fails)
  *     },
  *     "lifecycle": [ { "beforeObservation": 2, "payload": { "operation": "dead", "death": {...} } } ],
  *                                              // optional (v1.5, additive): recorded goal_control dead/respawn

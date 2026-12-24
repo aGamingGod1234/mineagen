@@ -28,7 +28,6 @@ import dev.agaminggod.mineagen.server.goal.GoalSubmissionFlow;
 import dev.agaminggod.mineagen.server.goal.DraftIntent;
 import dev.agaminggod.mineagen.agent.AgentEntity;
 import dev.agaminggod.mineagen.server.conversation.ConversationEvent;
-import dev.agaminggod.mineagen.server.conversation.HeardName;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoption;
 import dev.agaminggod.mineagen.server.conversation.PendingConversationWake;
 import dev.agaminggod.mineagen.server.pov.AgentControlReservations;
@@ -81,6 +80,8 @@ public final class AgentManager {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AgentManager.class);
 	private static final Map<MinecraftServer, AgentManager> INSTANCES = WorldMemory.perWorld(new WeakHashMap<>());
 	private static final int AGENT_TICKET_RADIUS = 2;
+	/** A search looks this many chunks round the one the bot was in; within the ticket's radius, so the ticket loads them all. */
+	private static final int RECOVERY_CHUNK_RADIUS = 1;
 	private static final long PLAYER_SPAWN_TIMEOUT_MS = 10_000L;
 	private static final int MAX_PLAYER_NAME_ALLOCATION_ATTEMPTS = 64;
 	private static final long VANILLA_DEATH_REMOVAL_GRACE_MS = 1_000L;
@@ -110,6 +111,8 @@ public final class AgentManager {
 	private Map<AgentId, OfflineAgentPlayers.LegacyBodyMigration> pendingLegacyMigrations = new LinkedHashMap<>();
 	private Set<AgentId> pendingLegacyCanonicalRemovals = new LinkedHashSet<>();
 	private Map<AgentId, ServerPlayer> retainedDeadPlayers = new LinkedHashMap<>();
+	/** The ground kept loaded for a bot on its way back into the world, until its body stands there. Created lazily. */
+	private Map<AgentId, Set<AgentChunkTicket>> recoveryGround;
 	private final Set<AgentId> pendingAgentRegistrations = ConcurrentHashMap.newKeySet();
 	// Items each body carried at its last death, so "get my gear back" can name them. Memory only; created lazily.
 	private Map<AgentId, List<String>> itemsAtLastDeath;
@@ -168,6 +171,11 @@ public final class AgentManager {
 		return legacyBodyLookupAtEpochMs;
 	}
 
+	private synchronized Map<AgentId, Set<AgentChunkTicket>> recoveryGround() {
+		if (recoveryGround == null) recoveryGround = new LinkedHashMap<>();
+		return recoveryGround;
+	}
+
 	private synchronized Map<AgentId, WorldIdentityApplication> worldIdentityApplications() {
 		if (worldIdentityApplications == null) worldIdentityApplications = new LinkedHashMap<>();
 		return worldIdentityApplications;
@@ -186,6 +194,7 @@ public final class AgentManager {
 				this::releasePendingVerifiedRespawns,
 				() -> retainedDeadPlayers().clear(),
 				this::releaseChunkTickets,
+				() -> List.copyOf(recoveryGround().keySet()).forEach(this::releaseRecoveryGround),
 				() -> savedData.setRuntimeHooks(AgentRuntimeHooks.NO_OP),
 				() -> AgentInputRuntime.release(server)
 		);
@@ -233,7 +242,10 @@ public final class AgentManager {
 				.map(player -> player.getGameProfile().name())
 				.toList();
 		AgentRecord created;
+		int allowed = AgentServerRuntime.agentLimit(server);
 		synchronized (registry) {
+			// The owner's limit holds for new agents only; the ones already here stay.
+			if (registry.records().size() >= allowed) throw new AgentDomainException("AGENT_LIMIT_REACHED", "Agent limit reached: " + allowed);
 			created = allocatePlayerName(livePlayerNames, unavailableNames ->
 					runtimeHooks.withinPublicationBoundary(() -> {
 					AgentRecord record = registry.create(
@@ -288,6 +300,21 @@ public final class AgentManager {
 			throw exception;
 		}
 	}
+
+	/** A dedicated server guards the ground around its spawn point from everyone but operators, and nothing else tells its owner. */
+	private void tellAboutSpawnProtection(ServerPlayer agent) {
+		if (spawnProtectionTold || !server.isUnderSpawnProtection(agent.level(), agent.blockPosition(), agent)) return;
+		spawnProtectionTold = true;
+		String told = CommandVoice.spawnProtected(agent.getGameProfile().name());
+		LOGGER.warn("{}", told);
+		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+			if (!(player instanceof carpet.patches.EntityPlayerMPFake) && GoalControl.mayControl(player.createCommandSourceStack())) {
+				player.sendSystemMessage(net.minecraft.network.chat.Component.literal(told));
+			}
+		}
+	}
+
+	private boolean spawnProtectionTold;
 
 	boolean hasPendingPlayerName(String name) {
 		return cancelledPlayerSpawns.active(System.currentTimeMillis()).stream().anyMatch(entry ->
@@ -424,9 +451,6 @@ public final class AgentManager {
 				draft.originalRequest(), predicate, draft.createdAtTick());
 		validateGoalForActivation(spec);
 		long now = System.currentTimeMillis();
-		// The job it was to wait behind never began, so nothing would ever start it.
-		if (operation == GoalDraftResolution.Operation.QUEUE && record.state() == dev.agaminggod.mineagen.agent.AgentLifecycleState.IDLE
-				&& Switches.get("chat.sideJobs") && !startComing(record)) operation = GoalDraftResolution.Operation.START;
 		AgentTransition transition = switch (operation) {
 			case START -> savedData.registry().start(draft.agentId(), spec, advisoryRoute, now);
 			case REPLACE -> savedData.registry().replace(draft.agentId(), spec, advisoryRoute, now);
@@ -434,7 +458,6 @@ public final class AgentManager {
 			case CANCEL -> throw new AssertionError("cancel handled above");
 		};
 		savedData.removeGoalDraft(draftId);
-		if (operation != GoalDraftResolution.Operation.QUEUE) carryTalk(record, transition);
 		return Optional.of(new GoalDraftResult(operation, draft.agentId(), Optional.of(transition)));
 	}
 
@@ -620,7 +643,6 @@ public final class AgentManager {
 				spec -> switch (operation) {
 					case START -> savedData.registry().start(record.agentId(), spec, System.currentTimeMillis());
 					case QUEUE -> savedData.registry().queue(record.agentId(), spec, System.currentTimeMillis());
-					case REPLACE -> savedData.registry().replace(record.agentId(), spec, System.currentTimeMillis());
 				},
 				() -> translatedSubmissionDraft(record, prompt, sourceLevel, requestingPlayerId, operation),
 				this::stageGoalDraft,
@@ -644,7 +666,7 @@ public final class AgentManager {
 		AgentRecord record = savedData.registry().require(Objects.requireNonNull(agentId, "agentId must not be null"));
 		if (record.goalRevision() != request.goalRevision()) {
 			// A newer goal (e.g. speech routing started the same message) is already running.
-			if (record.state().isActive() && request.change() == ModelTaskAdoption.Change.NONE) {
+			if (record.state().isActive()) {
 				return ModelTaskAdoption.Outcome.accepted("TASK_ALREADY_ACTIVE", "A task is already running; continue with it.", record.goalRevision());
 			}
 			throw new AgentDomainException("STALE_REVISION", "My task changed before this request arrived; check again.");
@@ -655,69 +677,27 @@ public final class AgentManager {
 		if (requester == null) {
 			throw new AgentDomainException("REQUESTER_OFFLINE", "The player who asked is no longer online.");
 		}
-		// chat.hearsName: a line in ordinary chat may open with the bot's name; the task is what follows it.
-		String task = HeardName.on() ? HeardName.withoutName(request.request(), heardNames(record)) : request.request();
-		ModelTaskAdoption.requireRequestedOperation(task, request.resume());
+		ModelTaskAdoption.requireRequestedOperation(request.request(), request.resume());
 		ModelTaskAdoption.Operation operation = ModelTaskAdoption.operation(
-				record.state(), request.resume(), request.change(), GoalControl.mayControl(requester.createCommandSourceStack()),
+				record.state(), request.resume(), GoalControl.mayControl(requester.createCommandSourceStack()),
 				AgentControlReservations.isReserved(server, agentId));
 		AgentControlReservations.requireUnreserved(server, agentId);
-		// "After that" while the first job is still being made checkable: it waits behind that one.
-		if (request.change() == ModelTaskAdoption.Change.AFTER && operation == ModelTaskAdoption.Operation.START && startComing(record)) {
-			operation = ModelTaskAdoption.Operation.QUEUE;
-		}
 		if (operation == ModelTaskAdoption.Operation.RESUME) {
 			AgentTransition resumed = savedData.registry().resume(agentId, System.currentTimeMillis());
 			spokenRequests().consume(agentId, request.conversationSequence());
-			carryTalk(record, resumed);
 			return ModelTaskAdoption.Outcome.accepted("TASK_RESUMED", "Resumed the paused task.", resumed.after().goalRevision());
 		}
-		if (operation == ModelTaskAdoption.Operation.STOP) {
-			AgentTransition stopped = stop(agentId.toString());
-			spokenRequests().consume(agentId, request.conversationSequence());
-			carryTalk(record, stopped);
-			return ModelTaskAdoption.Outcome.accepted("TASK_STOPPED", "Stopped the task; it can be resumed.", stopped.after().goalRevision());
-		}
-		if (operation == ModelTaskAdoption.Operation.CORRECT) {
-			AgentTransition corrected = savedData.registry().correct(agentId, task, System.currentTimeMillis());
-			spokenRequests().consume(agentId, request.conversationSequence());
-			carryTalk(record, corrected);
-			return ModelTaskAdoption.Outcome.accepted("TASK_CORRECTED", "Added to the task; it goes on.", corrected.after().goalRevision());
-		}
-		GoalSubmission submission = submitGoal(agentId.toString(), task, requester.level(),
-				Optional.of(request.requesterId()), switch (operation) {
-					case REPLACE -> GoalSubmission.Operation.REPLACE;
-					case QUEUE -> GoalSubmission.Operation.QUEUE;
-					default -> GoalSubmission.Operation.START;
-				}, requestSink);
+		GoalSubmission submission = submitGoal(agentId.toString(), request.request(), requester.level(),
+				Optional.of(request.requesterId()), GoalSubmission.Operation.START, requestSink);
 		spokenRequests().consume(agentId, request.conversationSequence());
-		if (operation == ModelTaskAdoption.Operation.QUEUE) {
-			// The running task keeps its requester, who alone may confirm it.
-			return submission.transition().isPresent()
-					? ModelTaskAdoption.Outcome.accepted("TASK_QUEUED", "It comes after the current task.", record.goalRevision())
-					: ModelTaskAdoption.Outcome.pending("TASK_QUEUED",
-							"Minecraft is turning this into a checkable goal; it then waits behind the current task.", record.goalRevision());
-		}
 		if (submission.transition().isPresent()) {
 			AgentRecord started = submission.transition().orElseThrow().after();
-			carryTalk(record, submission.transition().orElseThrow());
 			started.currentGoal().ifPresent(goal -> modelTaskRequesters().startedGoal(agentId, goal.goalId(), request.requesterId()));
 			return ModelTaskAdoption.Outcome.accepted("TASK_STARTED", "Started the task.", started.goalRevision());
 		}
 		modelTaskRequesters().pendingDraft(agentId, submission.pendingDraft().orElseThrow().draftId(), request.requesterId());
 		return ModelTaskAdoption.Outcome.pending("TASK_TRANSLATING",
 				"Minecraft is turning this into a checkable goal; it starts by itself once validated.", record.goalRevision());
-	}
-
-	/** chat.sideJobs: "make it spruce" and "after that build a hut" said together; the second still counts after the first. */
-	private void carryTalk(AgentRecord before, AgentTransition change) {
-		if (Switches.get("chat.sideJobs")) spokenRequests().carry(before.agentId(), before.goalRevision(), change.after().goalRevision());
-	}
-
-	/** True while a request to start is still being turned into a checkable goal. */
-	private boolean startComing(AgentRecord record) {
-		return savedData.goalDrafts().stream().anyMatch(draft -> draft.matches(record)
-				&& (draft.intent() == DraftIntent.TRANSLATE_START || draft.intent() == DraftIntent.TRANSLATE_REPLACE));
 	}
 
 	private boolean currentGoalAuthority(UUID playerId) {
@@ -742,11 +722,7 @@ public final class AgentManager {
 				UUID.randomUUID(), record.agentId(), requester, prompt,
 				sourceLevel.dimension().identifier().toString(),
 				candidateIds, constraint, Optional.empty(),
-				switch (operation) {
-					case START -> DraftIntent.TRANSLATE_START;
-					case QUEUE -> DraftIntent.TRANSLATE_QUEUE;
-					case REPLACE -> DraftIntent.TRANSLATE_REPLACE;
-				},
+				operation == GoalSubmission.Operation.START ? DraftIntent.TRANSLATE_START : DraftIntent.TRANSLATE_QUEUE,
 				server.getTickCount(), record.goalRevision(), PendingGoalDraft.expectedGoalIdFor(record)
 		);
 	}
@@ -775,7 +751,7 @@ public final class AgentManager {
 	public AgentTransition steer(String selector, String prompt) {
 		AgentRecord record = resolve(selector);
 		AgentControlReservations.requireUnreserved(server, record.agentId());
-		return savedData.registry().steer(record.agentId(), prompt, System.currentTimeMillis());
+		return savedData.registry().steer(record.agentId(), GoalCompiler.requireWords(prompt), System.currentTimeMillis());
 	}
 
 	private VanillaRespawnAttempt beginVanillaRespawn(AgentId agentId) {
@@ -1002,6 +978,7 @@ public final class AgentManager {
 		long now = System.currentTimeMillis();
 		RecoveryAttemptGate recoveryAttempts = new RecoveryAttemptGate();
 		tickVerifiedRespawns(now);
+		releaseUnneededRecoveryGround();
 		for (PendingSpawnCancellationLedger.Cancellation cancellation : cancelledPlayerSpawns.active(now)) {
 			try {
 				OfflineAgentPlayers.find(server, cancellation.agentId(), cancellation.profile())
@@ -1086,7 +1063,7 @@ public final class AgentManager {
 			}
 			if (player.isPresent() && player.get().isAlive()) {
 				pendingPlayerSpawns.remove(record.agentId());
-				seenPlayers.add(record.agentId());
+				if (seenPlayers.add(record.agentId())) tellAboutSpawnProtection(player.get());
 				AgentRecord attached = record;
 				if (record.entityUuid().filter(player.get().getUUID()::equals).isEmpty()
 						|| record.entityLocation().isEmpty()) {
@@ -1121,7 +1098,7 @@ public final class AgentManager {
 				}
 				AgentRecord recoveryTarget = prepareMissingPlayer(savedData.registry(), record,
 						seenPlayers.contains(record.agentId()), pendingEntityRecoveries, now);
-				if (!recoveryAttempts.tryClaim()) continue;
+				if (!recoveryGroundReady(recoveryTarget) || !recoveryAttempts.tryClaim()) continue;
 				recoverOfflinePlayer(recoveryTarget, now);
 			}
 		}
@@ -1438,7 +1415,10 @@ public final class AgentManager {
 			} else {
 				recovery = Optional.empty();
 			}
-			if (recovery.isEmpty()) recovery = findOverworldSpawnRecovery();
+			if (recovery.isEmpty()) {
+				if (!spawnGroundReady(record.agentId())) return false;
+				recovery = findOverworldSpawnRecovery();
+			}
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not search for a safe recovery position for agent {}", record.agentId().value(), exception);
 			scheduleRecoveryRetry(record.agentId(), now);
@@ -1475,6 +1455,72 @@ public final class AgentManager {
 		pendingPlayerSpawns.put(agentId, now + RECOVERY_RETRY_DELAY_MS);
 	}
 
+	/** Whether the ground {@link #recoverOfflinePlayer} looks at first for this bot is there; asks for it if not. */
+	private boolean recoveryGroundReady(AgentRecord record) {
+		// Its own place had no safe spot, so the world's spawn was asked for: no second long search before that is there.
+		if (recoveryGround().getOrDefault(record.agentId(), Set.of()).contains(spawnGround())
+				&& !spawnGroundReady(record.agentId())) return false;
+		Optional<AgentEntity> legacy = findAgentEntity(record.agentId());
+		if (legacy.isPresent() && legacy.get().level() instanceof ServerLevel level) {
+			AgentRecoverySpawnPolicy.ChunkPosition chunk =
+					AgentRecoverySpawnPolicy.chunkContaining(legacy.get().getX(), legacy.get().getZ());
+			return groundReady(record.agentId(), level, chunk.x(), chunk.z());
+		}
+		Optional<AgentEntityLocation> location = record.entityLocation();
+		Optional<ServerLevel> level = location.flatMap(at -> findLevel(at.dimension()));
+		if (level.isEmpty()) return spawnGroundReady(record.agentId());
+		return groundReady(record.agentId(), level.orElseThrow(), location.orElseThrow().chunkX(), location.orElseThrow().chunkZ());
+	}
+
+	private boolean spawnGroundReady(AgentId agentId) {
+		AgentChunkTicket spawn = spawnGround();
+		return groundReady(agentId, spawn.level(), spawn.position().x(), spawn.position().z());
+	}
+
+	private AgentChunkTicket spawnGround() {
+		ServerLevel overworld = server.overworld();
+		BlockPos spawn = overworld.getRespawnData().pos();
+		return new AgentChunkTicket(overworld, new ChunkPos(spawn.getX() >> 4, spawn.getZ() >> 4));
+	}
+
+	/** The nine chunks a recovery search may look at. While one is missing they are loaded beside the game, and the world goes on. */
+	private boolean groundReady(AgentId agentId, ServerLevel level, int chunkX, int chunkZ) {
+		if (recoveryGroundLoaded(level, chunkX, chunkZ)) return true;
+		AgentChunkTicket ticket = new AgentChunkTicket(level, new ChunkPos(chunkX, chunkZ));
+		if (recoveryGround().computeIfAbsent(agentId, ignored -> new LinkedHashSet<>()).add(ticket)) {
+			retainChunkTicket(ticket);
+			LOGGER.info("Loading the ground where agent {} comes back", agentId.value());
+		}
+		return false;
+	}
+
+	static boolean recoveryGroundLoaded(ServerLevel level, int chunkX, int chunkZ) {
+		for (int x = chunkX - RECOVERY_CHUNK_RADIUS; x <= chunkX + RECOVERY_CHUNK_RADIUS; x++) {
+			for (int z = chunkZ - RECOVERY_CHUNK_RADIUS; z <= chunkZ + RECOVERY_CHUNK_RADIUS; z++) {
+				if (level.getChunkSource().getChunkNow(x, z) == null) return false;
+			}
+		}
+		return true;
+	}
+
+	/** A bot that stands in the world again holds its own ground; one that died or was removed needs none. */
+	private void releaseUnneededRecoveryGround() {
+		if (recoveryGround().isEmpty()) return;
+		Set<AgentId> missing = new LinkedHashSet<>();
+		for (AgentRecord record : records()) {
+			if (record.state() != dev.agaminggod.mineagen.agent.AgentLifecycleState.DEAD
+					&& findAgentPlayer(record.agentId()).isEmpty()) missing.add(record.agentId());
+		}
+		for (AgentId agentId : List.copyOf(recoveryGround().keySet())) {
+			if (!missing.contains(agentId)) releaseRecoveryGround(agentId);
+		}
+	}
+
+	private void releaseRecoveryGround(AgentId agentId) {
+		Set<AgentChunkTicket> tickets = recoveryGround().remove(agentId);
+		if (tickets != null) tickets.forEach(this::releaseChunkTicket);
+	}
+
 	private Optional<RecoverySpawn> findOverworldSpawnRecovery() {
 		ServerLevel overworld = server.overworld();
 		BlockPos spawn = overworld.getRespawnData().pos();
@@ -1498,7 +1544,6 @@ public final class AgentManager {
 	}
 
 	private Optional<RecoverySpawn> findRecoverySpawn(ServerLevel level, AgentEntityLocation location) {
-		if (location.hasExactPosition()) level.getChunk(location.chunkX(), location.chunkZ());
 		Optional<ExactRecoveryCoordinates> exact = exactRecoveryCoordinates(
 				location,
 				(x, y, z) -> recoveryColumnAt(level, (int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z)).safe()
@@ -1571,7 +1616,6 @@ public final class AgentManager {
 			float yaw,
 			float pitch
 	) {
-		level.getChunk(chunkX, chunkZ);
 		int centerX = Math.max(chunkX << 4, Math.min(((chunkX + 1) << 4) - 1, preferredX));
 		int centerZ = Math.max(chunkZ << 4, Math.min(((chunkZ + 1) << 4) - 1, preferredZ));
 		Optional<RecoverySpawn> local = findRecoverySpawnInBounds(
@@ -1588,16 +1632,10 @@ public final class AgentManager {
 		);
 		if (local.isPresent()) return local;
 
-		int chunkRadius = 1;
-		for (int x = chunkX - chunkRadius; x <= chunkX + chunkRadius; x++) {
-			for (int z = chunkZ - chunkRadius; z <= chunkZ + chunkRadius; z++) {
-				if (x != chunkX || z != chunkZ) level.getChunk(x, z);
-			}
-		}
-		int minX = (chunkX - chunkRadius) << 4;
-		int maxX = ((chunkX + chunkRadius + 1) << 4) - 1;
-		int minZ = (chunkZ - chunkRadius) << 4;
-		int maxZ = ((chunkZ + chunkRadius + 1) << 4) - 1;
+		int minX = (chunkX - RECOVERY_CHUNK_RADIUS) << 4;
+		int maxX = ((chunkX + RECOVERY_CHUNK_RADIUS + 1) << 4) - 1;
+		int minZ = (chunkZ - RECOVERY_CHUNK_RADIUS) << 4;
+		int maxZ = ((chunkZ + RECOVERY_CHUNK_RADIUS + 1) << 4) - 1;
 		return findRecoverySpawnInBounds(level, centerX, centerZ, minX, maxX, minZ, maxZ, preferredY, yaw, pitch);
 	}
 
@@ -1631,8 +1669,9 @@ public final class AgentManager {
 			java.util.OptionalInt preferredY
 	) {
 		if (preferredY.isEmpty()) {
-			BlockPos surface = level.getHeightmapPos(Heightmap.Types.WORLD_SURFACE, new BlockPos(x, 0, z));
-			return recoveryCenteredColumnAt(level, x, surface.getY(), z);
+			var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+			if (chunk == null) return new AgentRecoverySpawnPolicy.Column(level.getMinY(), false, false, false, false, false, false, false);
+			return recoveryCenteredColumnAt(level, x, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15) + 1, z);
 		}
 		// Reuse only the successful sample: a chunk load between the two searches can run world tasks,
 		// so failed columns must be reconsidered.
@@ -1832,22 +1871,6 @@ public final class AgentManager {
 	public String displayName(AgentRecord target) {
 		Objects.requireNonNull(target, "target must not be null");
 		return AgentIdentity.displayNameTag(target.profile());
-	}
-
-	/** What this bot answers to in ordinary chat (chat.hearsName). */
-	public Set<List<String>> heardNames(AgentRecord target) {
-		return HeardName.names(target.profile(), otherProfiles(target));
-	}
-
-	/** What the other bots answer to. */
-	public Set<List<String>> otherHeardNames(AgentRecord target) {
-		Set<List<String>> names = new java.util.LinkedHashSet<>();
-		for (AgentRecord other : records()) if (!other.agentId().equals(target.agentId())) names.addAll(heardNames(other));
-		return names;
-	}
-
-	private List<AgentProfile> otherProfiles(AgentRecord target) {
-		return records().stream().filter(other -> !other.agentId().equals(target.agentId())).map(AgentRecord::profile).toList();
 	}
 
 	public AgentRecord resolve(String selector) {

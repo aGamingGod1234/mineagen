@@ -1,0 +1,10 @@
+side: both
+default: on
+status: default-on
+env: MINEAGEN_BLAZE_SURVIVAL
+reads: off-if:false/trim/any-case
+property reads: off-if:false
+why: Blaze fights use cover before a low-health hand-back and step away from the spawner after securing the rod quota.
+reader: ServerFightUntilController.java BLAZE_SURVIVAL (class load)
+reader: ServerSpawnerHoldController.java tick (per tick)
+reader: coordinator/src/skill-fits.mjs routeLine (per call)

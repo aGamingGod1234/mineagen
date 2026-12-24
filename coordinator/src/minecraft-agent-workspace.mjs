@@ -5,7 +5,6 @@ import path from 'node:path';
 
 import { applyWindowsOwnerOnlyDacl } from './private-artifact-permissions.mjs';
 import { crossingEnabled } from './portal-readiness.mjs';
-import { bagReadyInstructions } from './portal-bag.mjs';
 import { getSwitch } from './switches.mjs';
 
 const AGENTS_TEMPLATE = 'AGENTS.md';
@@ -24,7 +23,6 @@ const HUNGER_RULE = 'At hunger or health <=14/20, eat or get food before moving 
 const HUNGER_NEAR = 'At hunger or health <=14/20, eat carried food or get nearby food, then resume.';
 
 export function agentInstructions(text, environment = process.env) {
-	text = bagReadyInstructions(text, environment);
 	const door = getSwitch('portal.door', environment).value;
 	const rulesOff = getSwitch('prep.rulesOff', environment).value;
 	if (crossingEnabled(environment)) return text;

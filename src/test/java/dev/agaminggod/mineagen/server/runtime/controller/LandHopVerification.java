@@ -190,7 +190,7 @@ public final class LandHopVerification {
 	}
 
 	private static void verifyLowHealth() {
-		check(LandHop.mayLose(20.0D) == 10.0D && LandHop.mayLose(2.0D) == 2.0D && LandHop.mayLose(5.0D) == 3.0D, "what a fall may cost");
+		check(LandHop.mayLose(20.0D) == 16.0D && LandHop.mayLose(2.0D) == 2.0D && LandHop.mayLose(5.0D) == 3.0D, "what a fall may cost");
 		// Three blocks down: the most a walk plans.
 		Map<Long, BlockState> lower = ledge();
 		for (int x = -8; x <= 8; x++) for (int z = -8; z <= -1; z++) put(lower, x, 60, z, STONE);

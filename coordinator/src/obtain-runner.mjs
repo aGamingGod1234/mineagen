@@ -1,7 +1,7 @@
 // obtain {item, count}: each round reads a fresh observation, re-plans from what is held (obtain-plan.mjs) and makes one move.
 import { appendFileSync } from 'node:fs';
 import { howtoIndex } from './howto.mjs';
-import { DAMAGE_STOPS, FIGHT_STOPS, DISCARD, LIFE_SAFETY_STOPS, MAX_FIND_TIMEOUT_MS, UNREACHED, UNREACHED_SPOT, caveLog, findProfile, hostileIsDanger, localLivestock, sameVein } from './find-search.mjs';
+import { DAMAGE_STOPS, FIGHT_STOPS, DISCARD, LIFE_SAFETY_STOPS, MAX_FIND_TIMEOUT_MS, SPARE_STEPS, UNREACHED, UNREACHED_SPOT, caveLog, digBlocks, findProfile, hostileIsDanger, localLivestock, pickaxeUses, sameVein } from './find-search.mjs';
 import { threatRows, blazeBlocksErrand } from './search-danger.mjs';
 import { nightMoveStop } from './night-cover.mjs';
 import { REGEN_RESUME_HEALTH, bodyDanger, eatCalls, lowHealthFork } from './fork-rule.mjs';
@@ -11,7 +11,6 @@ import { lootChest } from './loot-step.mjs';
 import { kitLeft } from './skill-fits.mjs';
 import { getSwitch } from './switches.mjs';
 import { cellKey, directBlockEvidence } from './fact-provenance.mjs';
-import { mealOf } from './meal-rule.mjs';
 
 export const OBTAIN_DEFAULT_TIMEOUT_MS = 900_000;
 export const OBTAIN_MAX_TIMEOUT_MS = 1_800_000;
@@ -71,6 +70,15 @@ const CANOPY_REACH = 8;
 const CANOPY_FALL = 5;
 // A drop the body could not walk to that is this close underground is dug to (pick-up stops meaning no standing spot).
 const DROP_DIG = 4;
+// The most blocks one dig to a known ore gets for its distance: about three quarters of a stone pickaxe, as the climb to the iron level.
+const ORE_DIG_MOST = 96;
+// Pickaxe uses a dig longer than the usual one must leave for the vein, as many as one mine call takes.
+const ORE_DIG_KEEP = 24;
+// The usual tunnel to an ore, and how far off its level the body may be for a longer one.
+const ORE_TUNNEL = Object.freeze({ maxBlocks: 32, timeoutMs: 120_000 });
+const ORE_LEVEL = 2;
+// Time a dig gets per block: a stone pickaxe in deepslate cuts about 30 a minute.
+const DIG_BLOCK_MS = 2_000;
 // Mining stops that say the ore is out of reach; a worn or missing tool, or danger, says nothing about reach.
 const OUT_OF_REACH = new Set(['NOTHING_MINED', 'INVALID_VEIN_TARGET', 'NO_STANCE', 'PATH_BLOCKED', 'NO_STANDABLE_PATH', 'NO_ROUTE', 'NO_PROGRESS', 'NO_SEEN_ROUTE']);
 const TOOL_STOPS = new Set(['TOOL_WORN', 'NO_TOOL']);
@@ -138,6 +146,21 @@ function bodyAt(o) {
 	return p && [p.x, p.y, p.z].every(Number.isFinite) ? { x: p.x, y: p.y, z: p.z } : null;
 }
 const eyeDistance = (body, b) => Math.hypot(b.x + 0.5 - body.x, b.y + 0.5 - (body.y + 1.62), b.z + 0.5 - body.z);
+/**
+ * maxBlocks and timeoutMs of a dig to an ore `steps` away: `usual`, or as many blocks as the distance takes when that is within
+ * ORE_DIG_MOST and the pickaxes in `picks` (inventory rows that can mine the ore) pay for it, for the `after` blocks still to dig
+ * once it is done, and for ORE_DIG_KEEP more. An ore too far for that gets the usual dig.
+ */
+export function oreDigLimit(pattern, steps, picks, usual, after = 0) {
+	const blocks = Number.isFinite(steps) ? digBlocks(pattern, Math.ceil(steps) + SPARE_STEPS) : 0;
+	// Infinity is wear nobody told us: not a reason to dig further.
+	const uses = picks.length === 0 ? 0 : pickaxeUses({ inventory: { items: picks } });
+	const longer = blocks > usual.maxBlocks && blocks <= ORE_DIG_MOST && Number.isFinite(uses) && blocks + after + ORE_DIG_KEEP <= uses;
+	const maxBlocks = longer ? blocks : usual.maxBlocks;
+	return { maxBlocks, timeoutMs: Math.max(usual.timeoutMs, maxBlocks * DIG_BLOCK_MS) };
+}
+/** Tunnel steps from the body's cell to a block's column: no diagonal steps, so x and z add up. */
+const tunnelSteps = (body, b) => body === null ? NaN : Math.abs(b.x - Math.floor(body.x)) + Math.abs(b.z - Math.floor(body.z));
 const flatDistance = (body, b) => Math.hypot(b.x + 0.5 - body.x, b.z + 0.5 - body.z);
 
 // The water a step or two off an edge the body stands on, 3-8 blocks below its feet (the mod's edges fact), or null.
@@ -691,9 +714,6 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	let held = new Map(), counts = new Map(), have = 0, startHave = null, rounds = 0, origin = null, noSurface = null, coalShort = false;
 	const label = target.label;
 	const food = target.ids.length > 0 && target.ids.every((member) => FOODS.has(bare(member)));
-	// food.anyMeat: any meat serves an order for one, so all of it counts as held.
-	const meal = mealOf(target.ids, count, { loads, now });
-	if (meal !== null) target.ids = meal.ids;
 	// A non-food obtain recovers at low health itself; while it recovers (active) the coordinator folds the low-health wakes.
 	if (!food) rawBody.recovering?.('armed');
 	// The food hunt's flee line, set once from the health at the first hunt: later rounds never lower it.
@@ -729,7 +749,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			await cleanup().catch(() => {});
 		}
 		const o = await rawBody.observe().catch(() => null);
-		if (o) { held = heldCounts(o); have = meal?.count(held) ?? target.ids.reduce((sum, member) => sum + (held.get(member) ?? 0), 0); }
+		if (o) { held = heldCounts(o); have = target.ids.reduce((sum, member) => sum + (held.get(member) ?? 0), 0); }
 		// The ending is decided after cleanup, from what is true now: danger, damage, low health or the item lost is never reported as obtained.
 		const health = o?.player?.health;
 		const hurt = (lowLeg ? null : danger) ?? bodyDanger(o) ?? (o?.player?.dead || Number.isFinite(health) && health <= 0 ? 'died'
@@ -751,7 +771,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			state = 'FAILED'; reasonCode = 'OBSERVATION_UNAVAILABLE';
 			why = 'Stopped station cleanup because a fresh safety observation was unavailable; decide, then call obtain again';
 		}
-		if (state === 'SUCCEEDED' && (o === null || (meal === null ? have < count : !meal.fed(held)))) {
+		if (state === 'SUCCEEDED' && (o === null || have < count)) {
 			state = 'FAILED'; reasonCode = 'OBTAIN_LOST';
 			why = `${why}, but the inventory now holds ${o === null ? 'an unknown number' : have} (a sample after cleanup)`;
 		}
@@ -762,7 +782,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (placed.length > 0) why += `; workstation recovery incomplete: ${placed.slice(0, 3).map((station) => `${station.kind} ${station.drop ? 'drop' : 'placed'} at ${station.x},${station.y},${station.z}`).join('; ')}`;
 		const seconds = Math.round((now() - startedAt) / 1000);
 		return { state, reasonCode, held: have, asked: count, item: label, seconds, rounds,
-			message: `${why}. Holding ${meal?.text(held) ?? `${have} ${label}`} (asked ${count}) after ${seconds} s and ${rounds} round(s)`,
+			message: `${why}. Holding ${have} ${label} (asked ${count}) after ${seconds} s and ${rounds} round(s)`,
 			steps: fuelDiagnostic === null ? log.slice(-12) : [...log.slice(-11), fuelDiagnostic], stations: { placed: everPlaced, left: placed.length, ...(placed.length ? { pending: placed.map(({ kind, x, y, z, drop }) => ({ kind, x, y, z, state: drop ? 'dropped' : 'placed' })) } : {}), ...(loads.length ? { loaded: loads.length } : {}) },
 			...(swimming ? { inWater: true } : {}), ...extra, ...handle() };
 	};
@@ -1202,12 +1222,6 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			await act('wait', { durationMs: 600 });
 		}
 	};
-	// A meal's hunt that did not end full: whether it was one. The meal counts the empty ones itself, over all the kinds.
-	const mealHunt = async (need) => {
-		if (meal === null || need.kind !== 'kill') return false;
-		if (!meal.brought(heldCounts(await body.observe())) && meal.over) for (const meat of meal.meats) failures.set(`need:${meat}`, 3);
-		return true;
-	};
 	const gatherNeed = async (need) => {
 		if (need.kind === 'loot') return lootNeed(need);
 		await offCanopy();
@@ -1225,13 +1239,12 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			if (roomy(await body.observe()) === false) await makeRoom(new Set([...materialsKeep, ...need.accept.map(bare), ...OBTAIN_STATIONS]), roomy);
 			if (body.interrupted() || body.stopped()) return 'stopped';
 		}
-		let total = heldOf(need.accept.join('|'), counts, index) + (logs ? Math.max(need.count, LOGS_PER_TRIP) : need.count);
+		const total = heldOf(need.accept.join('|'), counts, index) + (logs ? Math.max(need.count, LOGS_PER_TRIP) : need.count);
 		const searched = () => budget.lastSearch ? `${budget.lastSearch.reasonCode ?? budget.lastSearch.state}: ${String(budget.lastSearch.message ?? '').slice(0, 200)}` : 'not in view and no search here';
 		if (need.kind === 'kill') {
 			budget.lastSearch = null;
-			const mob = await (meal === null ? find(need, body, { budget, timeoutMs: left() }) : meal.locate(find, need, body, { budget, timeoutMs: Math.max(5_000, meal.time(counts, left())) }));
+			const mob = await find(need, body, { budget, timeoutMs: left() });
 			if (!mob) return `no ${need.mobs.join('/')} found (${searched()})`;
-			if (meal !== null) ({ need, total } = meal.hunt(need, mob, counts, await body.observe(), left()));
 			// fight_until chases a target only 32 blocks: walk up to the herd first, then fight where the body stands.
 			const o = await body.observe();
 			const at = bodyAt(o);
@@ -1264,7 +1277,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			}
 			const underCover = fresh.player?.skyOpen === false;
 			step(`hunt ${bare(mob.mob)} for ${need.count} ${need.accept[0]}`);
-			const fought = await act('fight_until', { mob: mob.mob, untilItem: id(need.accept[0]), untilCount: total, radius: 24, timeoutMs: meal === null ? 180_000 : Math.max(20_000, Math.min(180_000, meal.time(counts, left()))), ...flee });
+			const fought = await act('fight_until', { mob: mob.mob, untilItem: id(need.accept[0]), untilCount: total, radius: 24, timeoutMs: 180_000, ...flee });
 			// A hunt under cover that ended without the item, not for danger: the next round climbs out instead of trying the same mob again.
 			if (underCover && fought?.state !== 'SUCCEEDED' && fought?.state !== 'INTERRUPTED' && !body.interrupted()) budget.herds.push({ x: mob.x, z: mob.z, y: mob.y });
 			return fought?.state === 'SUCCEEDED' ? null : `fight_until ${bare(mob.mob)}: ${fought?.reasonCode ?? 'failed'}`;
@@ -1373,6 +1386,11 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		const withdrawn = (sample) => where.remembered && !sample.seenResources?.some((row) => row.id === where.blockId
 			&& row.x === where.x && row.y === where.y && row.z === where.z);
 		const lost = 'remembered ore no longer a source';
+		// The pickaxes held that can mine this ore.
+		const oreTools = (sample) => {
+			const able = index.toolSets?.[index.harvest?.[bare(where.blockId)]]?.all;
+			return (sample?.inventory?.items ?? []).filter((row) => /_pickaxe$/.test(row?.itemId ?? '') && (!able?.length || able.includes(bare(row.itemId))));
+		};
 		let o = await body.observe();
 		if (withdrawn(o)) return lost;
 		const at = bodyAt(o);
@@ -1401,13 +1419,19 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			if (ORE_BLOCKS.test(bare(where.blockId)) && here && eyeDistance(here, where) > REACH) {
 				// Ore in the rock the walk could not reach: tunnel straight to it, as a player digs toward an ore in the wall.
 				step(`tunnel to the ${bare(where.blockId)} at ${where.x},${where.y},${where.z}`);
-				if (Math.abs(here.y - where.y) > 2) {
-					const stair = await act('dig_to', { pattern: where.y < here.y ? 'stairs_down' : 'stairs_up', y: where.y, maxBlocks: 48, throughCaves: 'small', timeoutMs: 120_000 });
+				if (Math.abs(here.y - where.y) > ORE_LEVEL) {
+					const pattern = where.y < here.y ? 'stairs_down' : 'stairs_up';
+					// The stairs may lead away from the ore, so the tunnel after them can fall back to the usual one: at least that is paid for.
+					const after = Math.max(ORE_TUNNEL.maxBlocks, digBlocks('tunnel', tunnelSteps(here, where) + SPARE_STEPS));
+					const stair = await act('dig_to', { pattern, y: where.y, throughCaves: 'small', ...oreDigLimit(pattern, Math.abs(here.y - where.y), oreTools(o), { maxBlocks: 48, timeoutMs: 120_000 }, after) });
 					stops.push(stair?.reasonCode);
-					if (rememberFlood(stair, where, await body.observe())) return 'ore approach flooded';
+					o = await body.observe();
+					if (rememberFlood(stair, where, o)) return 'ore approach flooded';
 					if (body.interrupted() || body.stopped()) return 'approach stopped';
 				}
-				const dug = await act('dig_to', { pattern: 'tunnel', x: where.x, z: where.z, maxBlocks: 32, throughCaves: 'small', timeoutMs: 120_000 });
+				// Stairs that stopped short of the ore's level: a longer tunnel would only pass over or under it.
+				const from = bodyAt(o), level = from !== null && Math.abs(from.y - where.y) <= ORE_LEVEL;
+				const dug = await act('dig_to', { pattern: 'tunnel', x: where.x, z: where.z, throughCaves: 'small', ...(level ? oreDigLimit('tunnel', tunnelSteps(from, where), oreTools(o), ORE_TUNNEL) : ORE_TUNNEL) });
 				tunnelReached = dug?.state === 'SUCCEEDED' && dug.reasonCode === 'DIG_GOAL_REACHED';
 				if (dug?.state !== 'SUCCEEDED') { stops.push(dug?.reasonCode); body.note(`tunnel stopped: ${dug?.reasonCode ?? dug?.state} ${String(dug?.message ?? '').slice(0, 140)}`); }
 				o = await body.observe();
@@ -1452,7 +1476,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					if (state === 'gone') return collectOreDrops(retry);
 					if (state !== 'replacement') {
 						step(`dig to the hidden ${bare(where.blockId)} at ${where.x},${where.y},${where.z}`);
-						await act('dig_to', { pattern: 'tunnel', x: where.x, z: where.z, maxBlocks: 6, stopWhenSeen: id(where.blockId), throughCaves: 'small', timeoutMs: 30_000 });
+						await act('dig_to', { pattern: 'tunnel', x: where.x, z: where.z, stopWhenSeen: id(where.blockId), throughCaves: 'small', ...oreDigLimit('tunnel', tunnelSteps(bodyAt(retry), where), oreTools(retry), { maxBlocks: 6, timeoutMs: 30_000 }) });
 						if (body.interrupted() || body.stopped()) return 'stopped';
 						const after = await body.observe();
 						if (countHere(after) >= total) return null;
@@ -2036,14 +2060,13 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		// This sample can satisfy the inventory goal and report danger at the same time.
 		const unsafe = bodyDanger(o);
 		if (unsafe !== null) { danger ??= unsafe; continue; }
-		if (meal?.done(counts, o)) return end('SUCCEEDED', 'OBTAINED', `Enough meat for ${count} ${label}: ${meal.text(counts)}`);
 		// On a kit-iron trip the target alone does not end it: the kit's iron still short is mined from ore at hand first.
 		const kitShort = kitTrip ? kitIronShort(o) : 0;
 		// "At the ore": only while iron ore is in view or known within reach, never a fresh search after the target is held.
 		const topUp = have >= count && kitShort > 0 && (failures.get('need:raw_iron') ?? 0) < 5 && left() > 60_000
 			&& inView({ kind: 'mine', blocks: ['iron_ore', 'deepslate_iron_ore'], mobs: [] }, o, { ...budget, topUp: true }) !== null;
 		budget.topUp = topUp;
-		if (meal === null && have >= count && !topUp) return end('SUCCEEDED', 'OBTAINED', `Obtained ${label}${kitTrip && kitShort > 0 ? `; the kit is still ${kitShort} iron short` : ''}`);
+		if (have >= count && !topUp) return end('SUCCEEDED', 'OBTAINED', `Obtained ${label}${kitTrip && kitShort > 0 ? `; the kit is still ${kitShort} iron short` : ''}`);
 		if (now() - startedAt >= timeoutMs) return end('TIMED_OUT', 'OBTAIN_TIMEOUT', `timeoutMs ${timeoutMs} ran out`);
 		if (capacityStop !== null) return end('FAILED', 'OBTAIN_STUCK', capacityStop);
 		if (nightStop !== null) return end('INTERRUPTED', 'NIGHT', `Waiting for morning: ${nightStop}; call obtain again at dawn or from under cover`);
@@ -2061,7 +2084,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (loads.length > 0) { await collectLoads(); continue; }
 		// A filled bucket: an empty one first (the plan below makes it), then a source to fill it at.
 		const goal = topUp ? { ids: ['raw_iron'], count: (counts.get('raw_iron') ?? 0) + kitShort }
-			: meal !== null ? meal.goal(counts, o, left()) : fluid === null ? { ids: target.ids, count } : (held.get('bucket') ?? 0) > 0 ? null : { ids: ['bucket'], count: 1 };
+			: fluid === null ? { ids: target.ids, count } : (held.get('bucket') ?? 0) > 0 ? null : { ids: ['bucket'], count: 1 };
 		if (goal === null) {
 			if (placed.length > 0) await cleanup();
 			const why = await fillAt();
@@ -2155,7 +2178,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 					counts = heldCounts(await body.observe());
 					ownedMine = false;
 					const why = await gatherNeed(rest);
-					if (why !== null && why !== 'stopped') { failures.set(`why:${rest.accept[0]}`, why); step(why); if (!await mealHunt(rest) && !ownedMine) fail(`need:${rest.accept[0]}`); }
+					if (why !== null && why !== 'stopped') { failures.set(`why:${rest.accept[0]}`, why); step(why); if (!ownedMine) fail(`need:${rest.accept[0]}`); }
 				}
 				continue;
 			}
@@ -2200,7 +2223,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			failures.set(`why:${need.accept[0]}`, why);
 			step(why);
 			// A mob the model owned stopped the mine: the ore is still a pick (seen above), and this round is no try at it.
-			if (!await mealHunt(need) && !ownedMine) fail(needKey(need));
+			if (!ownedMine) fail(needKey(need));
 			if (!triesLeft(need)) for (const source of [...(need.blocks ?? []), ...(need.mobs ?? [])]) spent.add(source);
 		}
 	}

@@ -469,7 +469,6 @@ public final class ServerFightController implements ServerController {
 		if (HotbarWeapons.needsReselection(weaponSlot,
 				weaponSlot < 0 ? 0 : HotbarWeapons.rank(player.getInventory().getItem(weaponSlot)))) {
 			// Also after the chosen weapon breaks mid-fight: its slot stays valid but now holds nothing.
-			HotbarWeapons.takeFromBag(player);
 			weaponSlot = CombatPlanning.bestWeaponSlot(HotbarWeapons.candidates(player), player.getInventory().getSelectedSlot());
 		}
 

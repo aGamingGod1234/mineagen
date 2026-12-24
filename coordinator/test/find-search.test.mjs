@@ -20,7 +20,7 @@ function fakeBody({ start = sample(), acts = {}, looks = [], frontier = null, kn
 		look: async ({ pitch, survey }) => { calls.push({ look: pitch, include: survey.include }); clock += 2_000; return looks.shift() ?? { state: 'SUCCEEDED', survey: {} }; },
 		act: async (actionType, args) => {
 			calls.push({ actionType, args });
-			const script = acts[actionType]?.shift(args) ?? { result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } };
+			const script = acts[actionType]?.shift() ?? { result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } };
 			clock += script.ms ?? 30_000;
 			if (script.move) observation = { ...observation, player: { ...observation.player, ...script.move(observation.player, args) } };
 			if (script.then) observation = { ...observation, ...script.then };
@@ -181,68 +181,6 @@ test('a surface target takes the high ground in sight, then walks straight legs 
 	assert.equal(travels[0].build, false, 'walked to, never dug to (scripted gate seed 3: NO_TOOL there ended the search)');
 	assert.equal(travels[1].yaw, 0, 'then the least covered heading (south)');
 	assert.equal(travels.some((args) => args.fightThrough !== undefined), false, 'travel legs never fight through on their own (review P1 2)');
-});
-
-const withSkipClimb = async (value, run) => {
-	const before = process.env.MINEAGEN_FIND_SKIP_CLIMB;
-	if (value === null) delete process.env.MINEAGEN_FIND_SKIP_CLIMB; else process.env.MINEAGEN_FIND_SKIP_CLIMB = value;
-	try { return await run(); } finally { if (before === undefined) delete process.env.MINEAGEN_FIND_SKIP_CLIMB; else process.env.MINEAGEN_FIND_SKIP_CLIMB = before; }
-};
-
-test('find.skipClimb begins with a walk where the highest spot is 12 up or more, and still climbs a low hill first', async () => {
-	const first = async (dy) => {
-		const body = fakeBody({ frontier: { candidates: [{ x: 10, y: 70 + dy, z: 10, dy, distance: 14 }], coverage: { headings: { S: [0, 0], N: [80, 80] } } },
-			acts: { travel_to: [{ move: (player) => ({ z: player.z + 80 }), result: { state: 'SUCCEEDED', reasonCode: 'ARRIVED' } }] },
-			looks: [{ survey: {} }, { survey: { structures: [{ structure: 'village', x: 20, y: 70, z: 150 }] } }] });
-		assert.equal((await searchFor({ structure: 'village' }, body)).reasonCode, 'FIND_SEEN');
-		return body.calls.find((call) => call.actionType === 'travel_to').args;
-	};
-	await withSkipClimb('on', async () => {
-		assert.deepEqual([(await first(12)).yaw, (await first(12)).y], [0, undefined], 'the walk along the least covered heading');
-		assert.equal((await first(11)).y, 81, 'a low hill first');
-	});
-	await withSkipClimb(null, async () => assert.equal((await first(12)).y, 82, 'off: the climb first, as before'));
-});
-
-test('find.skipClimb: shut in on every side, the search climbs once before it builds or gives up, and walks on from there', async () => {
-	const arrived = { state: 'SUCCEEDED', reasonCode: 'ARRIVED' }, shut = { state: 'FAILED', reasonCode: 'NO_ROUTE', message: 'No seen standing spot ahead gets closer, and build is false' };
-	const run = async (arrives, { spot = { x: 10, z: 10 }, wet = false, options = {}, headings = {}, climbMs = 5_000, target = { structure: 'village' }, start = sample() } = {}) => {
-		let climbs = 0, result = shut;
-		// Every order is shut in until the climb arrives; the walks after it run their full length south, or (wet) end in water once.
-		const travel = (args) => ({ ms: args.y === 90 ? climbMs : 5_000, get result() { return result; }, move: (player) => {
-			if (args.y === 90) climbs += 1;
-			result = climbs > 0 && arrives ? arrived : shut;
-			if (result === shut) return {};
-			if (args.y === 90) return { x: spot.x + 0.5, y: 90, z: spot.z + 0.5, inWater: false };
-			if (wet) { wet = false; result = shut; return { x: player.x + 10, inWater: true }; }
-			return { z: player.z + 80, inWater: false };
-		} });
-		const body = fakeBody({ frontier: { candidates: [{ ...spot, y: 90, dy: 20, distance: 14 }], coverage: { headings } }, start, acts: { travel_to: { shift: travel } } });
-		const found = await searchFor(target, body, options);
-		const travels = body.calls.filter((call) => call.actionType === 'travel_to').map((call) => call.args), at = travels.findIndex((args) => args.y === 90);
-		return { found, climbs, took: body.now(), before: travels.slice(0, at), after: travels.slice(at + 1) };
-	};
-	await withSkipClimb('on', async () => {
-		const up = await run(true);
-		assert.equal(up.climbs, 1);
-		assert.ok(up.before.length >= 4 && up.before.every((args) => args.build === false), 'every heading walked first, nothing built');
-		assert.ok(up.after.length >= 1, 'and it walks on from the top');
-		const wet = await run(true, { wet: true });
-		const back = wet.after.find((args) => args.retrace === true);
-		assert.deepEqual([back?.x, back?.z], [10.5, 10.5], 'out of water it goes back to the top, not down where all was shut');
-		const stuck = await run(false);
-		assert.equal(stuck.climbs, 1, 'one climb, no more');
-		assert.equal(stuck.found.reasonCode, 'FIND_BLOCKED');
-		// Covered least first, so N is the last heading shut and still the current one when the climb begins.
-		const least = await run(true, { headings: Object.fromEntries(['S', 'SW', 'W', 'NW', 'NE', 'E', 'SE', 'N'].map((name, i) => [name, [i * 10, 0]])) });
-		assert.equal(least.after[0].yaw, 0, 'from the top it takes the least covered heading, not the one shut last');
-		assert.equal((await run(true, { spot: { x: 60, z: 0 }, options: { within: 48 } })).climbs, 0, 'no climb outside the search');
-		const late = await run(false, { climbMs: 95_000, options: { timeoutMs: 100_000 } });
-		assert.ok(late.climbs === 1 && late.after.length === 0, 'time gone in the climb: nothing more is begun');
-		assert.equal(late.found.reasonCode, 'FIND_BUDGET');
-		const nether = await run(true, { target: { structure: 'bastion_remnant' }, start: sample({ world: { dimension: 'minecraft:the_nether' } }) });
-		assert.ok(nether.climbs >= 1 && nether.before.length === 0, 'a Nether crossing climbs first, as before');
-	});
 });
 
 test('water-5 fixture: a leg left in water with no bank in sight walks back out the way it came before another heading', async () => {

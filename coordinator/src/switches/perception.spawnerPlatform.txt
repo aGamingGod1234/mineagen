@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+env: none
+reads: off-if:false
+why: Far sight names a fortress's raised spawner platform (structure "nether fortress spawner platform") when a clear line reaches one of its generated blocks within 64 blocks, and the spawner search walks to it. In 26 fortress-entry games 13 never saw the spawner (closest 9.5-34 m) and the rest saw it only at 3-7 m: the platform floor hides it from the bridges below. false drops the rows.
+reader: FarSight.java SPAWNER_PLATFORM (class load)

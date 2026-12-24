@@ -29,12 +29,19 @@ public final class BrinkGuard {
 	static final double[] BRACE_STEPS = {0.35D, 0.7D, 1.05D, BRACE_REACH};
 	private static final double[] LEVEL_BRACE_STEPS = {0.35D, 0.7D, 1.05D, BRACE_REACH, 2.0D, 2.7D};
 
+	/** Trial only. */
+	static int mends;
+
 	private static final Map<ServerPlayer, Memory> MEMORY = WorldMemory.perBody();
 
 	private BrinkGuard() { }
 
-	public record Keys(float forward, float strafe, boolean sneak, boolean braced, boolean jumpRefused, boolean lowerShield) {
+	public record Keys(float forward, float strafe, boolean sneak, boolean braced, boolean jumpRefused, boolean lowerShield, boolean sprint) {
 		public Keys(float forward, float strafe, boolean sneak, boolean braced) { this(forward, strafe, sneak, braced, false, false); }
+
+		public Keys(float forward, float strafe, boolean sneak, boolean braced, boolean jumpRefused, boolean lowerShield) {
+			this(forward, strafe, sneak, braced, jumpRefused, lowerShield, false);
+		}
 	}
 
 	/** Absence of a winner differs from an authored frame, including an interaction. */
@@ -383,12 +390,17 @@ public final class BrinkGuard {
 			if (dx * dx + dz * dz > 1.0E-4D) {
 				world = ObservedTerrain.of(player);
 				Fall landing = shoveLanding(player, world, to.y);
+				boolean shield = shieldRaised(player);
+				ShoveBack.Back back = ShoveBack.ON ? ShoveBack.back(player, to, unseenDropAllowed(player, memory), landing, forward, strafe, sneak, shield) : null;
+				if (back != null) landing = back.from();
 				if (landing != null) {
-					float[] keys = keysToward(player.getYRot(), dx, dz);
+					float[] keys = back != null ? new float[] {back.forward(), back.strafe()} : keysToward(player.getYRot(), dx, dz);
+					boolean sprint = back != null && back.sprint();
+					if (back != null && onGround) ShoveBack.log(player, back);
 					if (!"walked back after a hit".equals(memory.savedWhat) || player.level().getGameTime() - memory.savedTime > SAVED_FACT_TICKS)
 						saved(player, memory, "walked back after a hit", landing);
 					memory.sneakSet = false;
-					return new Keys(keys[0], keys[1], false, true, false, shieldRaised(player));
+					return new Keys(keys[0], keys[1], false, true, false, shield, sprint);
 				}
 			}
 		}
@@ -446,6 +458,10 @@ public final class BrinkGuard {
 					// Settled: crouched, so a slide over the lip is clipped. A click on a block while crouched is vanilla's
 					// secondary use (no chest opens): that tick stays upright.
 					hold = (!keepLevel || idle) && !clickUse;
+					if (ShoveBack.ON && hold && idle && !refuseJump && ShoveBack.standsUpright(player, settled)) {
+						memory.sneakSet = false;
+						return new Keys(forward, strafe, sneak, true);
+					}
 				}
 			} else if (keepLevel && player.onGround()) {
 				// The last supported interior point survives an incoming hit even while movement keys are held.
@@ -459,22 +475,16 @@ public final class BrinkGuard {
 		if (!hold && moving && (memory.ownJump == 0 || LandHop.ON && !jump) && player.onGround()) {
 			double[] heading = worldHeading(player.getYRot(), keysForward, keysStrafe);
 			double dx = (motion.x + heading[0] * INPUT_ACCELERATION) * 2.0D, dz = (motion.z + heading[1] * INPUT_ACCELERATION) * 2.0D;
-			AABB over = player.getBoundingBox().move(dx, 0.0D, dz);
-			boolean off = unsupportedAt(player, over);
-			// A hair of floor under the box in two ticks is none: the body slides past it upright (LandHop.GRIP).
-			if (!off && LandHop.ON) {
-				over = LandHop.grip(over);
-				off = unsupportedAt(player, over);
+			if ((mends & 2) != 0) for (int part = 1; part < 6; part++) if (unsupported(player, dx * part / 6.0D, dz * part / 6.0D)) {
+				dx *= part / 6.0D;
+				dz *= part / 6.0D;
+				break;
 			}
-			if (off) {
+			if (unsupported(player, dx, dz)) {
 				if (world == null) world = ObservedTerrain.of(player);
+				AABB over = player.getBoundingBox().move(dx, 0.0D, dz);
 				Fall drop = fall(player, world, over);
 				if (drop == null && guardKeys) drop = hurtingFall(player, world, over);
-				if (drop == null && LandHop.ON) {
-					drop = LandHop.costlyStep(player, world, over);
-					if (drop != null && (!"stopped at an edge".equals(memory.savedWhat) || player.level().getGameTime() - memory.savedTime > SAVED_FACT_TICKS))
-						LandHop.log(player, "stopped", drop);
-				}
 				boolean refused = drop != null && (!drop.unknown() || !unseenDropAllowed(player, memory));
 				hold = keepLevel || refused;
 				// The move learns why its keys stopped (savedSince is appended to the action's result).
@@ -571,7 +581,9 @@ public final class BrinkGuard {
 		double[] shift = shoveDisplacement(v.x, v.y, v.z, player.getY() - floorY);
 		AABB landing = player.getBoundingBox().move(shift[0], floorY - player.getY(), shift[1]);
 		if (!unsupportedAt(player, landing)) return null;
-		return fall(player, world, landing);
+		Fall deadly = fall(player, world, landing);
+		return deadly != null || !ShoveBack.ON ? deadly : ShoveBack.costly(hurtingFall(player, world, landing), player.fallDistance,
+				player.getHealth() + player.getAbsorptionAmount());
 	}
 
 	/** Horizontal (x, z) a keyless hop still covers from motion (vx, vy, vz) at {@code above} blocks over its floor. */

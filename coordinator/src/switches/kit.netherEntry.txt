@@ -1,0 +1,9 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_NETHER_KIT
+reads: off-if:off/trim/any-case
+why: Mine the full armour set on the iron trip and stock or equip the required shield, armour and cooked food before each Overworld portal crossing.
+reader: coordinator/src/kit-habit.mjs netherKitEnabled (per call)
+reader: coordinator/src/system1/habits.mjs #netherKitGate (per call)
+reader: coordinator/src/skill-fits.mjs routeLine (per call)

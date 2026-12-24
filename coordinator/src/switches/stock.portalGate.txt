@@ -1,0 +1,7 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_PORTAL_STOCK_GATE
+reads: off-if:off/trim/any-case
+why: A walk into a lit Overworld portal while the route still asks for the surface food or wood minimum runs that obtain instead (twice per life at most); a refusal the model could repeat was walked past 16 of 17 times (#268); off leaves the minimum as route advice.
+reader: coordinator/src/system1/habits.mjs #portalStockGate (per call)

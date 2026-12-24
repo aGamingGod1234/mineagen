@@ -14,7 +14,6 @@ final class AgentFeedPolicy {
 	static final long STATUS_STALE_MS = 30_000L;
 	/** The body moving this far (squared, in blocks) from where progress was last seen counts as progress. */
 	static final double PROGRESS_MOVE_SQUARED = 1.0;
-	static final String STEP_SEPARATOR = " · ";
 	static final long OVERLAY_REFRESH_MS = 2_500L;
 	static final long EXTERNAL_OVERLAY_MS = 3_000L;
 	static final Set<String> IMPORTANT_ITEMS = Set.of("minecraft:raw_iron", "minecraft:iron_ingot",
@@ -63,16 +62,24 @@ final class AgentFeedPolicy {
 		};
 
 		// Obstructions are observed facts, not a runtime guess about the next plan.
-		var obstruction = java.util.regex.Pattern.compile("(?:Seen obstruction: |; )(minecraft:[a-z0-9_]+)(?: at [^;]+)? is in the way|Seen obstruction: (minecraft:[a-z0-9_]+)").matcher(detail);
-		if (obstruction.find()) {
-			String block = obstruction.group(1) == null ? obstruction.group(2) : obstruction.group(1);
-			return java.util.Optional.of("Can't reach the target: blocked by " + block.substring(block.indexOf(':') + 1).replace('_', ' ') + ".");
-		}
+		String block = obstruction(detail);
+		if (block != null) return java.util.Optional.of("Can't reach the target: blocked by " + block + ".");
 		if (detail.startsWith("No part of it is visible within reach")) return java.util.Optional.of("Can't reach the target from here.");
 		if (problem != null) return java.util.Optional.of(problem);
 		if (!shouldAnnounceFailure(reason)) return java.util.Optional.empty();
 		return java.util.Optional.of("Couldn't " + action + ": " + plainReason(reason) + ".");
 	}
+
+	/** The block the executor saw in the way ("oak leaves"), or null when it named none. */
+	static String obstruction(String detail) {
+		var seen = OBSTRUCTION.matcher(detail);
+		if (!seen.find()) return null;
+		String block = seen.group(1) == null ? seen.group(2) : seen.group(1);
+		return block.substring(block.indexOf(':') + 1).replace('_', ' ');
+	}
+
+	private static final java.util.regex.Pattern OBSTRUCTION = java.util.regex.Pattern.compile(
+			"(?:Seen obstruction: |; )(minecraft:[a-z0-9_]+)(?: at [^;]+)? is in the way|Seen obstruction: (minecraft:[a-z0-9_]+)");
 
 	static boolean shouldAnnounceFailure(String reasonCode) {
 		if (reasonCode == null || reasonCode.isBlank()) return true;
@@ -167,28 +174,15 @@ final class AgentFeedPolicy {
 		return agent.activity + (agent.count > 0 ? " ×" + agent.count : "");
 	}
 
-	/** The action bar line: the running action, else "Thinking... 40 s" while it plans, then the coordinator's step line. */
-	String line(String id, String stepStatus, boolean planning, long now) {
-		return line(id, stepStatus, planning, false, now);
-	}
-
-	/** A finished goal awaiting the operator's confirmation leads with {@link #WAITING_FOR_CONFIRMATION}, not a thinking timer. */
+	/** The action bar line: the running action, else what the agent waits on or how long it has been thinking, else its plan's step. */
 	String line(String id, String stepStatus, boolean planning, boolean awaitingConfirmation, long now) {
 		Agent agent = agent(id);
 		if (!planning || awaitingConfirmation) agent.planningSince = -1;
 		else if (agent.planningSince < 0) agent.planningSince = now;
-		String step = stepStatus == null ? "" : stepStatus.strip();
 		String action = status(id, now);
-		String lead = !action.isEmpty() ? action : awaitingConfirmation ? WAITING_FOR_CONFIRMATION : planning ? thinking(now - agent.planningSince) : "";
-		if (lead.isEmpty()) return step;
-		return step.isEmpty() ? lead : lead + STEP_SEPARATOR + step;
-	}
-
-	static final String WAITING_FOR_CONFIRMATION = "Waiting for your confirmation";
-
-	static String thinking(long elapsedMs) {
-		long seconds = Math.max(0, elapsedMs) / 1_000L;
-		return "Thinking... " + (seconds < 60 ? seconds + " s" : seconds / 60 + " min " + seconds % 60 + " s");
+		if (!action.isEmpty()) return action;
+		if (awaitingConfirmation) return "Needs you";
+		return planning ? AgentVoice.thinking(now - agent.planningSince) : AgentVoice.planStep(stepStatus);
 	}
 
 	List<String> items(String id, Set<String> inventory) {

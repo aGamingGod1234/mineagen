@@ -10,7 +10,7 @@ import java.util.Set;
 
 public final class AgentControlCommandBuilder {
 	public static final String ROOT = "mineagen";
-	private static final Set<String> AGENT_OPERATIONS = Set.of("stop", "resume", "respawn", "remove", "status", "auto");
+	private static final Set<String> AGENT_OPERATIONS = Set.of("stop", "resume", "respawn", "remove", "status", "auto", "spectate", "takeover");
 	private static final Set<String> PROMPT_OPERATIONS = Set.of("start", "queue", "steer");
 
 	private AgentControlCommandBuilder() {
@@ -41,14 +41,14 @@ public final class AgentControlCommandBuilder {
 	) {
 		String checkedProvider = AgentControlCatalog.requireProvider(provider);
 		String checkedModel = requireToken(model, "model", AgentConstants.MAX_MODEL_LENGTH);
-		String checkedReasoning = requireToken(reasoning, "reasoning", AgentConstants.MAX_REASONING_LENGTH);
-		String checkedTier = requireToken(serviceTier, "speed mode", 24);
+		String checkedReasoning = requireToken(reasoning, "thinking level", AgentConstants.MAX_REASONING_LENGTH);
+		String checkedTier = requireToken(serviceTier, "speed", 24);
 		if (!AgentControlCatalog.serviceTiers(checkedProvider, checkedModel).contains(checkedTier)) {
-			throw new IllegalArgumentException("speed mode is unavailable for this provider/model");
+			throw new IllegalArgumentException("This AI can't run at that speed. Pick another speed.");
 		}
 		String normalizedName = normalizeOptional(optionalName);
 		if (normalizedName.length() > AgentConstants.MAX_USER_NAME_LENGTH) {
-			throw new IllegalArgumentException("name exceeds the supported length");
+			throw new IllegalArgumentException("That name is too long. Keep it to " + AgentConstants.MAX_USER_NAME_LENGTH + " letters.");
 		}
 		String encodedName = normalizedName.isEmpty() ? "\"\"" : StringArgumentType.escapeIfRequired(normalizedName);
 		return ROOT + " summon-configured "
@@ -80,7 +80,7 @@ public final class AgentControlCommandBuilder {
 	private static String requireToken(String value, String field, int maximumLength) {
 		String checked = Objects.requireNonNull(value, field + " must not be null").strip();
 		if (checked.isEmpty() || checked.length() > maximumLength || checked.codePoints().anyMatch(Character::isISOControl)) {
-			throw new IllegalArgumentException(field + " is invalid");
+			throw new IllegalArgumentException("Pick a " + field + " first.");
 		}
 		return checked;
 	}
@@ -95,10 +95,10 @@ public final class AgentControlCommandBuilder {
 	private static String normalizePrompt(String value) {
 		String normalized = Objects.requireNonNull(value, "prompt must not be null").strip().replaceAll("\\s+", " ");
 		if (normalized.isEmpty()) {
-			throw new IllegalArgumentException("prompt must not be blank");
+			throw new IllegalArgumentException("Type a task first.");
 		}
 		if (normalized.length() > AgentConstants.MAX_PROMPT_LENGTH) {
-			throw new IllegalArgumentException("prompt exceeds the supported length");
+			throw new IllegalArgumentException("That task is too long. Keep it under " + AgentConstants.MAX_PROMPT_LENGTH + " letters.");
 		}
 		return normalized;
 	}

@@ -18,7 +18,6 @@ import { createExecutionSettings } from './provider-identity.mjs';
 import { ToolResponseSummary } from './tool-response-summary.mjs';
 import { NativeCallLog } from './native-call-log.mjs';
 import { ContextCarryOver, DEFAULT_CONTEXT_ROTATION_TOKENS } from './context-carry-over.mjs';
-import { errandOrder } from './portal-bag.mjs';
 import { createSilenceDeadline, nativeToken, resolveSteerInput, validateControlProtocol, withDeadline } from './provider-common.mjs';
 
 const DEFAULT_PLANNING_TIMEOUT_MS = 45_000;
@@ -1454,7 +1453,7 @@ export function isNativeBodyTool(tool) {
 
 function isBlockingNativeTool(tool) {
 	return tool?.kind === 'sequence' || tool?.kind === 'lookAround' || tool?.kind === 'gather' || tool?.kind === 'find' || tool?.kind === 'obtain'
-		|| tool?.kind === 'action' && tool.actionType !== 'chat' || errandOrder(tool);
+		|| tool?.kind === 'action' && tool.actionType !== 'chat';
 }
 
 

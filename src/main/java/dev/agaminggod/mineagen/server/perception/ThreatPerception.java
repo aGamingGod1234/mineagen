@@ -101,8 +101,6 @@ public final class ThreatPerception {
 	public static final float OWED_LOW_HEALTH = 10.0F;
 	/** A water hold keeps its pour while an angry enderman is this close, whatever it targets. */
 	public static final double WATER_HOLD_MOB_CLOSE = 6.0D;
-	/** Warped forest walks keep this far from where a hostile or a hit stopped one. */
-	public static final double WARPED_MOB_KEEP = 24.0D;
 	/** Health a fight inside an order starts with at least. */
 	public static final float ORDER_FIGHT_HEALTH = 12.0F;
 	/** A fight inside an order is broken off at this health, sooner than the model's own fights: the work is worth less than the body. */
@@ -113,20 +111,14 @@ public final class ThreatPerception {
 	public static final double ORDER_CRAFT_CLOSE = 5.0D;
 	/** Bows reach 15 blocks and tridents 20. */
 	public static final double ORDER_SHOT_RANGE = 20.0D;
+	/** At an edge the body waits upright for a hit from this far: a ghast shoots from 64 blocks, a mob that hits by hand is there within a second from 6. */
+	public static final double SHOVE_SHOT_RANGE = 64.0D, SHOVE_MELEE_RANGE = 6.0D;
+	/** A body in the air treats a fall that leaves this health or less as deadly and looks for other floor (LandHop). */
+	public static final float HOP_FALL_HEALTH = 4.0F;
 	/** Mobs counted as in the same fight are within this many blocks. */
 	public static final double ORDER_PACK_RANGE = 12.0D;
 	/** As far as a walk itself looks for mobs after the body. */
 	public static final double ORDER_STRANGER_RANGE = 48.0D;
-	/** A walk stops for a mob within 6 blocks and a dig within 4; one further off is not gone out to. */
-	public static final double ORDER_LONE_NEAR = 6.0D;
-	/** Any mob this near is there, path or not. */
-	public static final double PASS_MOB_CLOSE = 4.0D;
-	/** A creeper lights at 3 and its blast reaches 6, and a walk may come 2 blocks nearer to it between two looks. */
-	public static final double PASS_CREEPER_DIG = 5.0D, PASS_CREEPER_WALK = 7.0D;
-	/** A mob is passed only with at least this much health. */
-	public static final float PASS_MOB_HEALTH = 10.0F;
-	/** The share of its health a body will not lose to a fall it can still avoid: half (LandHop). */
-	public static final float HOP_FALL_SHARE = 0.5F;
 
 	public record Entry(String uuid, String type, double distance, double bearing, boolean targeting,
 			boolean swelling, boolean lineOfSight, List<String> signals, double risk, Map<String, Double> riskFactors,

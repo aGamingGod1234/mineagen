@@ -195,7 +195,7 @@ export async function renderWake(testCase, { provider = 'claude', model = 'claud
 	validateCase(testCase);
 	checkWording(wording);
 	const agent = testCase.state.agent;
-	const conversation = testCase.state.wake?.conversation ?? [];
+	if (testCase.state.wake?.conversation?.length > 0) throw new DecisionEvalRenderError('RENDER_UNSUPPORTED', `case ${testCase.id}: unread conversation replay is not supported yet`);
 	const tools = setupTools(testCase);
 	const previous = casePreviousObservations(testCase);
 	// A plan or intent is written by a setup turn on the first wake. Without an earlier observation that wake is
@@ -308,13 +308,7 @@ export async function renderWake(testCase, { provider = 'claude', model = 'claud
 					await drainTurns(false);
 				}
 				await deliver('observation', { agentId: AGENT_ID, connectionEpoch: 1, payload: observationPayload(raw, sequences[index]) });
-				await drainTurns(index === target && conversation.length === 0);
-			}
-			// Messages arrive just after the case observation, through the coordinator's own inbox; the last one's wake is captured.
-			for (const [index, message] of conversation.entries()) {
-				await deliver('conversation_event', { agentId: AGENT_ID, connectionEpoch: 1, payload: {
-					recipientId: AGENT_ID, goalRevision: GOAL_REVISION, observedAtEpochMs: clock.now, ...message, sequence: index + 1 } });
-				await drainTurns(index === conversation.length - 1);
+				await drainTurns(index === target);
 			}
 			// No wake for the case observation yet: let supervision run on, and answer its observation requests with
 			// the case observation re-sampled (the state a live server would report a moment later).

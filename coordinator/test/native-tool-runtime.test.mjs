@@ -11,6 +11,7 @@ import { decodeModelFacts } from '../src/model-fact-encoding.mjs';
 import { validWhenFor } from '../src/failure-schema.mjs';
 import { ModelNotebook } from '../src/model-notebook.mjs';
 import { adaptObservation } from '../src/observation-adapter.mjs';
+import { waitUntil as eventually } from './helpers/wait-until.mjs';
 
 function record(overrides = {}) {
 	const fields = {
@@ -360,16 +361,21 @@ test('an armed danger interrupt lets quick authored sequence steps finish and re
 	assert.equal(runtime.onActionResult(record(), { actionId: sent[2][2].actionId, goalRevision: 3, state: 'SUCCEEDED', reasonCode: 'TARGET_KILLED' }), true);
 });
 
-test('a danger interrupt on a lasting sequence step returns within the settle budget', async () => {
+test('a danger interrupt on a lasting sequence step returns within the settle budget', async (t) => {
+	t.mock.timers.enable({ apis: ['setTimeout', 'Date'] });
 	const sent = [];
 	const runtime = new NativeToolRuntime({ registry: testRegistry, bridge: { send: async (...args) => sent.push(args) }, sequenceStepSettleMs: 30 });
 	runtime.interruptBlockingTool('agent-a', { armNext: true });
-	const startedAt = performance.now();
-	const early = await runtime.execute(nativeCall({ kind: 'sequence', actions: [
+	let early = null, waited = 0;
+	runtime.execute(nativeCall({ kind: 'sequence', actions: [
 		{ actionType: 'navigate_to', arguments: { x: 8, y: 64, z: 8, timeoutMs: 30_000 } },
 		{ actionType: 'wait', arguments: { durationMs: 1_000 } },
-	] }), record());
-	assert.ok(performance.now() - startedAt < 1_000);
+	] }), record()).then((result) => { early = result; });
+	for (; early === null && waited < 1_000; waited++) {
+		for (let turn = 0; turn < 4; turn++) await new Promise((resolve) => setImmediate(resolve));
+		if (early === null) t.mock.timers.tick(1);
+	}
+	assert.ok(early !== null, `no answer after ${waited} ms`);
 	assert.equal(early.state, 'RUNNING');
 	assert.deepEqual(early.sequence, { runningStep: 1, completedSteps: 0, remainingSteps: 1 });
 	assert.match(early.recoveryHint, /Later steps were not started/);
@@ -2313,15 +2319,6 @@ test('a superseded post-result request cannot repopulate a disposed goal', async
 });
 
 const navigate = { kind: 'action', actionType: 'navigate_to', arguments: { x: 1, y: 64, z: 0, tolerance: 1, sprint: false, timeoutMs: 1000 } };
-// The deadline only bounds a failure; a passing test never waits for it.
-async function eventually(predicate, timeoutMs = 20_000) {
-	const started = Date.now();
-	while (!predicate()) {
-		if (Date.now() - started > timeoutMs) throw new Error('condition was not reached');
-		await new Promise((resolve) => setTimeout(resolve, 5));
-	}
-}
-
 // Runs one navigate_to whose result is followed by the server's publication, as the Java bridge does in the same tick.
 async function publishedAction(runtime, sent, sequence) {
 	const pending = runtime.execute(nativeCall(navigate), record());

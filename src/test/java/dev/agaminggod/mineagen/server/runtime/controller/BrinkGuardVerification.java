@@ -38,13 +38,6 @@ public final class BrinkGuardVerification {
 		assertions++;
 		check(BrinkGuard.fall(world, body(-1.5D, 1.5D), -64, voids, 0.0D, 20.0D) == null, "a 10-block fall at full health is survivable");
 		assertions++;
-		// Twenty-two blocks cost 19 of 20 health: survivable for the guard, too much for body.landHop (half the health).
-		WalkabilityView ledgeBelow = position -> position.y() <= (position.z() <= 0 ? 63 : 41) ? WalkabilityView.Cell.SAFE_SUPPORT : WalkabilityView.Cell.CLEAR;
-		check(BrinkGuard.fall(ledgeBelow, body(0.5D, 1.5D), -64, voids, 0.0D, 20.0D, true) == null
-				&& BrinkGuard.fall(ledgeBelow, body(0.5D, 1.5D), -64, voids, 0.0D, LandHop.mayLose(20.0D), true) != null, "a fall that costs nearly all the health is a costly step");
-		assertions++;
-		check(BrinkGuard.fall(world, body(-1.5D, 1.5D), -64, voids, 0.0D, LandHop.mayLose(20.0D), true) == null, "ten blocks down at full health is no costly step");
-		assertions++;
 		BrinkGuard.Fall deep = BrinkGuard.fall(world, body(-1.5D, 1.5D), -64, voids, 0.0D, 6.0D);
 		check(deep != null && deep.below().equals("drop") && deep.drop() == 10, "a 10-block fall (7 damage) kills a body with 6 health");
 		assertions++;

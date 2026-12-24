@@ -126,7 +126,7 @@ public final class CarpetInputStateSink implements InputStateSink {
 		// Continuous Carpet attacks omit entity hits but reset attack strength every tick.
 		// A held key mines continuously; melee requires a press (release/repress repeats it).
 		// Operator takeover sends each melee click separately, so its held key never hits entities.
-		if (!press || meleeByClickOnly(player) || SpareMates.holdsBlow(player, entityHit.getEntity())
+		if (!press || meleeByClickOnly(player)
 				|| !player.isWithinEntityInteractionRange(entityHit.getEntity(), 0.0D)) return false;
 		player.attack(entityHit.getEntity());
 		ArmSwing.attack(player, InteractionHand.MAIN_HAND);

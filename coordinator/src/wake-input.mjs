@@ -6,7 +6,7 @@ import { presentEventHealing, presentEventObservation } from './event-observatio
 import { compactProjectileObservation } from './projectile-attention.mjs';
 import { encodeModelFacts, withoutHeardSoundEvents } from './model-fact-encoding.mjs';
 import { NEW_CONTEXT_EVENT_INSTRUCTION, ROUTINE_NEW_CONTEXT_EVENT_INSTRUCTION } from './native-event-instructions.mjs';
-import { respawnLead } from './respawn-recovery.mjs';
+import { quotedCause, respawnLead } from './respawn-recovery.mjs';
 import { withToolWear } from './resource-facts.mjs';
 import { situationFacts } from './situation-facts.mjs';
 import { combatFacts } from './combat-facts.mjs';
@@ -15,8 +15,6 @@ import { arrivalFacts, reportsDimensionChange } from './arrival-facts.mjs';
 import { DRAGON_PERCHED_TRIGGER, dragonPerchLine } from './dragon-fight-facts.mjs';
 import { SITUATION_CHANGED_FIELD, STRATEGY_POINTER_FIELD } from './situation-changes.mjs';
 import { nightFor } from './night-cover.mjs';
-import { chatLine } from './chat-lines.mjs';
-import { provenance } from './fact-provenance.mjs';
 import { dangerGlance } from './danger-glance.mjs';
 import { asArray, hudFacts, inHazardContact, LAVA_FLOW_TRIGGER, lavaFlowLine } from './observation-facts.mjs';
 import { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION, compactHealingForEvent, DANGER_DECISION_TRIGGERS, dangerFactLine, FIRE_CONTACT_INSTRUCTION, HAZARD_CONTACT_INSTRUCTION, HEALING_EVENT_TRIGGERS, healingFacts, lowEligibleBody, nativeSteerInterruption, NO_TASK_DANGER_INSTRUCTION, NO_TASK_HEAL_INSTRUCTION, survivalFactLine, TASK_HEAL_INSTRUCTION, threatOutlook } from './danger-lines.mjs';
@@ -26,7 +24,7 @@ import { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION
 // action reported. Its copy of the world (blocks, mobs, inventory, landmarks) is left out: the wake's own
 // observation is always the newest, and in a long step 86 owed copies made one wake 1 MB.
 const HISTORICAL_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'player', 'perception', 'currentAction', 'lastResult', 'toolBroke',
-	'death', 'deathScreen', 'recovery', 'failureClass', 'stoppedOrder'];
+	'death', 'deathScreen', 'recovery', 'failureClass'];
 // Wake bytes reserved for the oldest unread message: the longest text the protocol admits (MAX_CONVERSATION_LENGTH code
 // points), JSON-escaped, with its sender fields fits well inside. A chat line is a few hundred bytes.
 const OLDEST_MESSAGE_ALLOWANCE_BYTES = 8_192;
@@ -50,7 +48,7 @@ function newestFirst(entry, eventSequence, observation) {
 export const MAX_OWED_EVENT_BYTES = 16_384;
 // job: a background obtain or find's end or stop, whose result (already capped, skill-jobs.mjs) no later wake repeats.
 const OWED_CORE_KEYS = ['event', 'trigger', 'eventSequence', 'notice', 'danger', 'dangerSinceLastUpdate', 'threatOutlook', 'healing', 'job'];
-const OWED_CORE_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'lastResult', 'toolBroke', 'death', 'deathScreen', 'recovery', 'failureClass', 'stoppedOrder', 'world'];
+const OWED_CORE_OBSERVATION_KEYS = ['observedAtEpochMs', 'eventSequence', 'lastResult', 'toolBroke', 'death', 'deathScreen', 'recovery', 'failureClass', 'world'];
 const OWED_DANGER_KEYS = ['combat', 'noRuleFor'];
 const OWED_THREAT_KEYS = ['threats', 'threatsOmitted'];
 const OWED_DANGER_HUD_KEYS = [...OWED_THREAT_KEYS, 'health', 'lastAttacker', 'recentDamage', 'inLava', 'onFire', 'suffocating', 'air'];
@@ -227,7 +225,6 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 		...(optionRows === null ? {} : { options: optionRows.values }),
 		...(observation.failureClass === undefined ? {} : { failureClass: observation.failureClass }),
 		...(observation.continuity === undefined ? {} : { continuity: observation.continuity }),
-		...(observation.stoppedOrder === undefined ? {} : { stoppedOrder: observation.stoppedOrder }),
 		...(observation.lastLiveInventory === undefined ? {} : { lastLiveInventory: observation.lastLiveInventory }),
 		resultCoverage: {
 			inventory: eventArrayCoverage(inventorySource, inventoryRows.values),
@@ -241,9 +238,9 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 		...(leanDanger ? { omittedForDanger: LEAN_DANGER_NOTE } : {}),
 	};
 	const conversationEntries = Array.isArray(conversation) ? conversation : (Array.isArray(conversation?.entries) ? conversation.entries : []);
-	// recipientId is always this agent, goalRevision and wakes:false are bookkeeping; the sender's name and operator flag stay.
+	// recipientId is always this agent, goalRevision and wakes are bookkeeping; the sender's name and operator flag stay.
 	const unreadEntries = boundedEventArray(conversationEntries, Number.POSITIVE_INFINITY).values
-		.map(({ recipientId, goalRevision, wakes, ...entry }) => (wakes === true ? { ...entry, toYou: true } : entry));
+		.map(({ recipientId, goalRevision, wakes, ...entry }) => entry);
 	const unreadConversation = Array.isArray(conversation)
 		? { mode: 'unread', baseSequence: null, nextSequence: conversation.at(-1)?.sequence ?? -1, entries: unreadEntries, omittedEntries: 0 }
 		: {
@@ -414,9 +411,6 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 					: newContext === true && !DANGER_DECISION_TRIGGERS.has(trigger)
 						? NEW_CONTEXT_EVENT_INSTRUCTION
 						: GENERIC_FACTS_INSTRUCTION;
-	const chat = chatLine(unreadConversation.entries, {
-		task: awaitingConfirmation ? 'done' : !conversationOnly ? 'running' : record?.state === 'PAUSED' ? 'paused' : null });
-	if (chat !== null) instruction = instruction === GENERIC_FACTS_INSTRUCTION ? `Live Minecraft event: ${chat}` : `${instruction} ${chat}`;
 	if (oreLead !== null) instruction = instruction === GENERIC_FACTS_INSTRUCTION
 		? `Needed ore on your way: ${oreLead}` : `${instruction} Needed ore on your way: ${oreLead}`;
 	// Danger and hazard lines stay as they are; the contexts field still rides on those wakes.
@@ -453,7 +447,7 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 	}
 	// Survival facts and finished-goal ownership must both reach the model, including lava/fire wakes.
 	if (awaitingConfirmation) {
-		if (!instruction.includes(AWAITING_CONFIRMATION_EVENT_INSTRUCTION)) instruction += ` ${AWAITING_CONFIRMATION_EVENT_INSTRUCTION}`;
+		if (instruction !== AWAITING_CONFIRMATION_EVENT_INSTRUCTION) instruction += ` ${AWAITING_CONFIRMATION_EVENT_INSTRUCTION}`;
 		if (confirmationFacts?.some(fact => fact.type !== 'operator_confirmed' && fact.satisfied === true)) {
 			instruction += ' Minecraft verified the factual goal conditions at your last finish check (completion.factsAtFinish). Only operator confirmation remains; keep waiting without repeating the work.';
 		}
@@ -573,7 +567,7 @@ function deathInstruction(event, observation, taskMemory, name) {
 	if (!(player.dead === true || event === 'player_death' && player.dead !== false && !(player.health > 0))) return null;
 	const raw = typeof observation.death?.cause === 'string' ? observation.death.cause.trim() : '';
 	// Vanilla death messages begin with the player's name.
-	const cause = (typeof name === 'string' && name.length > 0 && raw.startsWith(`${name} `) ? raw.slice(name.length + 1) : raw).replace(/^was /, '') || 'cause unknown';
+	const cause = quotedCause((typeof name === 'string' && name.length > 0 && raw.startsWith(`${name} `) ? raw.slice(name.length + 1) : raw).replace(/^was /, '')) ?? 'cause unknown';
 	// Respawning at night lands an empty-handed body in the pack that killed it (game 13: 4 deaths in 3 minutes).
 	const night = nightFor({ ...observation, player: { ...player, dead: false, armor: 0 } }) === 'night' ? ` ${RESPAWN_NIGHT_LINE}` : '';
 	return `Died: ${cause}. While dead only respawn acts. Respawn keeps the goal; then choose dropped-item recovery or re-kit from fresh inventory.${night}${respawnSurroundings(observation, taskMemory)}`;
@@ -670,7 +664,7 @@ export const CONTEXT_ENTRY_TRIGGER = 'context_entry';
 export const UUID_TEXT = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const DEFAULT_TASK_REQUEST_TIMEOUT_MS = 10_000;
 const MINIMAL_TASK_MEMORY_BYTES = 2_048;
-const MINIMAL_OBSERVATION_FIELDS = new Set(['observedAtEpochMs', 'eventSequence', 'freshness', 'ready', 'status', 'player', 'inventory', 'sighted', 'leftBehind', 'ownStairs', 'descent', 'currentAction', 'lastResult', 'death', 'deathScreen', 'recovery', 'failureClass', 'continuity', 'resultCoverage', 'stoppedOrder']);
+const MINIMAL_OBSERVATION_FIELDS = new Set(['observedAtEpochMs', 'eventSequence', 'freshness', 'ready', 'status', 'player', 'inventory', 'sighted', 'leftBehind', 'ownStairs', 'descent', 'currentAction', 'lastResult', 'death', 'deathScreen', 'recovery', 'failureClass', 'continuity', 'resultCoverage']);
 
 function fitsWithOldestMessage(payload, budgetBytes) {
 	const probe = { ...payload, conversation: { ...payload.conversation, entries: payload.conversation.entries.slice(0, 1) } };

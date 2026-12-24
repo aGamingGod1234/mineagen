@@ -102,3 +102,19 @@ test('readStart reads the start with commands anchored at the body, and an unrea
 	assert.equal(checkStart({ mobs: [{ type: 'minecraft:skeleton', min: 2 }] }, any).ok, true);
 	await assert.rejects(readStart(command, 'Probe; kill @e', SPEC), /player name/);
 });
+
+test('a cell that is not air is read, though the game answers a failed test after execute at with nothing', async () => {
+	// Vanilla: "execute at NAME if block ..." says "Test passed" or, when it fails, sends no text at all.
+	const game = (feet) => async text => {
+		if (/^data get entity Probe Pos/.test(text)) return 'Probe has the following entity data: [0.5d, 64.9375d, 0.5d]';
+		if (/OnGround/.test(text)) return 'Test passed';
+		const [, eyes, word, block] = /^execute at Probe (anchored eyes positioned \^ \^ \^ )?(if|unless) block ~ ~ ~ (\S+)$/.exec(text) ?? [];
+		if (!word) return '';
+		const holds = (eyes ? '#minecraft:air' : feet) === block;
+		return holds === (word === 'if') ? 'Test passed' : '';
+	};
+	const spec = { footing: { notIn: ['leaves', 'fluid'], solidBelow: true } };
+	assert.deepEqual(checkStart(spec, await readStart(game('minecraft:dirt_path'), 'Probe', spec)), { ok: true, failures: [] });
+	assert.equal(checkStart(spec, await readStart(game('minecraft:water'), 'Probe', spec)).ok, false);
+	assert.match(checkStart(spec, await readStart(async () => '', 'Probe', spec)).failures[0].reason, /unknown/);
+});

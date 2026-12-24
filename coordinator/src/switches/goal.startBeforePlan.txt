@@ -1,0 +1,8 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off/trim/any-case
+why: A new request starts as soon as its goal is written, and the route plan written behind it joins the game when it is done. Off, the bot stands still until the whole answer is there: 47 to 48 seconds in 4 of 4 recorded full games, of which the goal itself is the first twentieth of the text (24 of 24 recorded answers). A plan the bot writes for itself in the meantime stays. A plan cut off by a pause, a lost connection or a coordinator restart (it takes most of the first minute to arrive) is asked for once more when the goal goes on.
+reader: coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)
+retire by: 2027-01-31
+retire test: On by default since 22 Dec, after 6 paired fresh starts of 10 minutes each: first move 10 to 12 s after the request against 37 to 51 s, sooner in 6 of 6; stone pickaxe sooner in 4, 6 s later in 1, none in either run of the sixth (too few to prove a difference); no death in either. Make permanent once nightly full games with it on start this fast and every plan still arrives.
