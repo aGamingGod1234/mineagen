@@ -125,7 +125,9 @@ public final class ServerRetraceController implements ServerController {
     boolean joining=index==0 && path.join()>0;
     boolean navigate=lookedOut || rememberedClimb || p.onClimbable() || alignVertical || joining;
     // First see the remembered ladder from adjacent ground; the navigation goal is its supported landing.
-    if(rememberedClimb && !p.onClimbable() && !lookedOut) {
+    if(own!=null && !own.mayTurn()) {
+     LOGGER.info("[back on trail] at {} sets off without having turned to {}",RouteMemory.point(p),target);
+    } else if(rememberedClimb && !p.onClimbable() && !lookedOut) {
      if(!ServerLookController.turnToward(p,new net.minecraft.world.phys.Vec3(next.x()+0.5,p.getY()+1.0,next.z()+0.5))) return TickResult.running(progress());
     } else if(navigate && horizontal>0.4 && Math.abs(p.getY()-target.y())<=2 && !ServerLookController.turnToward(p,new net.minecraft.world.phys.Vec3(target.x()+0.5,target.y()+1.0,target.z()+0.5))) return TickResult.running(progress());
     boolean down=target.y()<p.getY()-0.6 && horizontal<0.8;
@@ -339,7 +341,7 @@ public final class ServerRetraceController implements ServerController {
  /** Whether the leg has long come no nearer to its footstep; never while it gets out of lava, fights, digs its own stairs or builds, or in the air. */
  private boolean paces(ServerPlayer p) {
   WalkedRoute.Point to=path.points().get(legEnd);
-  boolean busy=!(leg instanceof ServerTravelController travel) || travel.inSafetyRecovery() || travel.digging() || travel.building();
+  boolean busy=leg instanceof ServerTravelController travel?travel.inSafetyRecovery() || travel.digging() || travel.building():!(leg instanceof ServerNavigationController);
   return own.paces(to,p.position().distanceTo(new net.minecraft.world.phys.Vec3(to.x()+0.5,to.y(),to.z()+0.5)),busy) && (p.onGround() || p.isInWater());
  }
  /** Leg stops that mean the waypoint could not be reached from here; damage, health, food and hostile stops are not. */

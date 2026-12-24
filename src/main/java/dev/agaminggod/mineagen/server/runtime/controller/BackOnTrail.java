@@ -21,6 +21,8 @@ final class BackOnTrail {
 	static final double STAIRS_FROM = 2.0D;
 	/** Ticks a leg may go without coming this much nearer to its footstep. */
 	static final int PACE_TICKS = 500;
+	/** A head turns right round in about a second. */
+	static final int TURN_TICKS = 60;
 	static final double NEARER = 0.5D;
 
 	/** Leg stops that only mean this way to the footstep did not work; hits, mobs, health, food, breath and lava are not among them. */
@@ -39,6 +41,7 @@ final class BackOnTrail {
 	private WalkedRoute.Point watched;
 	private double nearest;
 	private int still;
+	private int turned;
 
 	static boolean enabled() { return dev.agaminggod.mineagen.server.Switches.get("travel.backOnTrail"); }
 
@@ -75,6 +78,12 @@ final class BackOnTrail {
 		return ++still >= PACE_TICKS;
 	}
 
+	/** Whether a leg may still wait for the head to turn before it sets off; something else may keep turning it away. */
+	boolean mayTurn() { return turned++ < TURN_TICKS; }
+
 	/** A new leg begins: it gets the full time again. */
-	void begins() { watched = null; }
+	void begins() {
+		watched = null;
+		turned = 0;
+	}
 }

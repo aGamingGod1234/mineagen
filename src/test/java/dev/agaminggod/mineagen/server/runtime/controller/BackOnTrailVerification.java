@@ -59,6 +59,11 @@ public final class BackOnTrailVerification {
 		for (int tick = 0; tick < 400; tick++) ended |= pace.paces(at(0), 3.4D, false);
 		check(!ended && !pace.paces(at(1), 9.0D, false), "so does the next footstep");
 		n += 3;
+		for (int tick = 0; tick < BackOnTrail.TURN_TICKS; tick++) early |= !pace.mayTurn();
+		check(!early && !pace.mayTurn(), "a head that something keeps turning away does not hold the walk for ever");
+		pace.begins();
+		check(pace.mayTurn(), "the next leg may turn again");
+		n += 2;
 		return n;
 	}
 }
