@@ -152,6 +152,8 @@ export class DynamicCoordinator extends EventEmitter {
 	#conversationMemories = new Map();
 	#pendingConversationInboxes = new Map();
 	#memoryDirectory;
+	/** A saved file that could not be used was renamed to `<name>.damaged`; the bot plays on with the rest. */
+	#onDamagedSave = (damage) => this.#writeTrace('saved_file_damaged', damage);
 	#nativeConversationRecoveries = new Map();
 	#nativeObservationSignatures = new Map();
 	#paceEmptyTurns;
@@ -275,7 +277,7 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#planner = requireDependency(planner, 'planner');
 		this.#bridge = requireDependency(bridge, 'bridge');
 		this.#inspections = new InspectionClient({ send: (type, agentId, payload, options) => this.#sendForEpoch(options.connectionEpoch, type, agentId, payload) });
-		this.#playerMemory = new RuntimeMemoryContext({ notebook: new ModelNotebook({ directory: memoryDirectory }), taskMemory: new TaskMemoryStore({ directory: memoryDirectory }), sessionId: runtimeSessionId,
+		this.#playerMemory = new RuntimeMemoryContext({ notebook: new ModelNotebook({ directory: memoryDirectory, onDamaged: this.#onDamagedSave }), taskMemory: new TaskMemoryStore({ directory: memoryDirectory, onDamaged: this.#onDamagedSave }), sessionId: runtimeSessionId,
 			// MINEAGEN_EXPERIENCE (default off): lessons from this profile's earlier games and this game's own death review.
 			experience: createExperience(experience, { trace: (event, fields) => this.#writeTrace(event, fields) }),
 			onReceipt: async (identity, receipt) => {
@@ -286,7 +288,7 @@ export class DynamicCoordinator extends EventEmitter {
 				}
 			} });
 		// One observed memory serves the native tools and the plan's need options (remembered sightings and blocks).
-		const occupancy = new ExplorationOccupancy({ memoryStore: new ObservedMemoryStore({ directory: memoryDirectory }) });
+		const occupancy = new ExplorationOccupancy({ memoryStore: new ObservedMemoryStore({ directory: memoryDirectory, onDamaged: this.#onDamagedSave }) });
 		this.#observedMemory = occupancy;
 		this.#taskViews = new LiveTaskViews({ environment, directory: memoryDirectory ? path.join(memoryDirectory, 'plans') : null,
 			sources: (record, observation, blockPattern) => occupancy.knownSources(record.agentId, observation, blockPattern), instincts: reflexInstincts });
@@ -3726,7 +3728,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#pendingConversationInbox(agentId) {
 		let inbox = this.#pendingConversationInboxes.get(agentId);
 		if (!inbox) {
-			inbox = new PendingConversationInbox({ directory: this.#memoryDirectory, agentId });
+			inbox = new PendingConversationInbox({ directory: this.#memoryDirectory, agentId, onDamaged: this.#onDamagedSave });
 			this.#pendingConversationInboxes.set(agentId, inbox);
 		}
 		return inbox;
