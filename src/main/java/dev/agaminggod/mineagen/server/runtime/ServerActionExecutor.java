@@ -2176,18 +2176,19 @@ public final class ServerActionExecutor {
 	}
 
 	/** The click on the drawn half of a side face, for stairs and slabs; null when any point of the face will do. */
-	private static BlockHitResult planHalfHit(ServerPlayer body, BlockPos at, Direction face, DesiredBlockState desired) {
+	private static BlockHitResult planHalfHit(ServerPlayer body, BlockPos at, Direction face, ItemStack stack, DesiredBlockState desired) {
 		Boolean top = dev.agaminggod.mineagen.server.runtime.controller.BuildPlan.half(desired);
 		if (top == null || face.getAxis().isVertical()) return null;
 		BlockPos support = placementSupport(at, face);
-		Vec3 point = dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.halfPoint(body, body.getEyePosition(), support, face, top, body.blockInteractionRange());
+		Vec3 point = dev.agaminggod.mineagen.server.runtime.controller.ServerPlanController.halfPoint(body, body.getEyePosition(), support, face, top,
+				stack.getItem() instanceof BlockItem item && item.getBlock() instanceof net.minecraft.world.level.block.StairBlock ? Direction.byName(desired.properties().getOrDefault("facing", "")) : null, body.blockInteractionRange());
 		if (point == null) throw new AgentDomainException("TARGET_OBSTRUCTED", "the " + (top ? "upper" : "lower") + " half of that side is not in sight");
 		return new BlockHitResult(point, face, support, false);
 	}
 
 	/** The click a plan block needs: on its drawn half, or where the look at it turns it as drawn; null when any point will do. */
 	private static BlockHitResult planHit(ServerPlayer body, BlockPos at, Direction face, ItemStack stack, DesiredBlockState desired) {
-		BlockHitResult half = planHalfHit(body, at, face, desired);
+		BlockHitResult half = planHalfHit(body, at, face, stack, desired);
 		String facing = desired.properties().get("facing");
 		if (half != null || facing == null || !(stack.getItem() instanceof BlockItem item)) return half;
 		BlockPos support = placementSupport(at, face);

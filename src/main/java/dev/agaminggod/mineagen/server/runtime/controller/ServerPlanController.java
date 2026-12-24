@@ -684,7 +684,7 @@ public final class ServerPlanController implements ServerController {
 				// The clicked half of a side decides the half that stands; a floor gives the lower one, a ceiling the upper.
 				if (side.getAxis().isVertical() ? top == (side == Direction.UP) && holds(player, support, null)
 						&& TargetSightline.block(player.level(), CollisionContext.of(player), eye, support, reach, side.getOpposite()) != null
-						: holds(player, support, null) && halfPoint(player, eye, support, side.getOpposite(), top, reach) != null) return true;
+						: holds(player, support, null) && halfPoint(player, eye, support, side.getOpposite(), top, null, reach) != null) return true;
 				continue;
 			}
 			if (holds(player, support, null) && TargetSightline.block(player.level(), CollisionContext.of(player), eye, support, reach, side.getOpposite()) != null) return true;
@@ -692,9 +692,10 @@ public final class ServerPlanController implements ServerController {
 		return false;
 	}
 
-	/** A point in the upper or lower half of {@code face} of {@code support} that the eye meets first; null when none is in sight. */
-	public static Vec3 halfPoint(ServerPlayer player, Vec3 eye, BlockPos support, Direction face, boolean top, double reach) {
-		for (double up : new double[] { 0.75D, 0.6D, 0.9D }) for (double along : new double[] { 0.5D, 0.2D, 0.8D }) {
+	/** A point in the upper or lower half of {@code face} of {@code support} that the eye meets first, best one it meets looking {@code look}; null when none is in sight. */
+	public static Vec3 halfPoint(ServerPlayer player, Vec3 eye, BlockPos support, Direction face, boolean top, Direction look, double reach) {
+		Vec3 any = null;
+		for (double up : new double[] { 0.75D, 0.6D, 0.9D }) for (double along : new double[] { 0.5D, 0.2D, 0.8D, 0.06D, 0.94D }) {
 			double y = top ? up : 1.0D - up;
 			Vec3 point = new Vec3(support.getX() + (face.getAxis() == Direction.Axis.X ? face.getStepX() > 0 ? 1.0D : 0.0D : along), support.getY() + y,
 					support.getZ() + (face.getAxis() == Direction.Axis.Z ? face.getStepZ() > 0 ? 1.0D : 0.0D : along));
@@ -702,9 +703,12 @@ public final class ServerPlanController implements ServerController {
 			var hit = player.level().clip(new net.minecraft.world.level.ClipContext(eye, point.add(point.subtract(eye).normalize().scale(0.05D)),
 					net.minecraft.world.level.ClipContext.Block.OUTLINE, net.minecraft.world.level.ClipContext.Fluid.NONE, CollisionContext.of(player)));
 			if (hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK && hit.getBlockPos().equals(support) && hit.getDirection() == face
-					&& (hit.getLocation().y - support.getY() > 0.5D) == top) return hit.getLocation();
+					&& (hit.getLocation().y - support.getY() > 0.5D) == top) {
+				if (look == null || Direction.getApproximateNearest(point.x - eye.x, 0.0D, point.z - eye.z) == look) return hit.getLocation();
+				if (any == null) any = hit.getLocation();
+			}
 		}
-		return null;
+		return any;
 	}
 
 	/** A block to click against, as last seen. */

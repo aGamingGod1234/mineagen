@@ -100,6 +100,8 @@ async function changed(command, ground, inside) {
 		}
 		// Gravel and sand hanging over a cave fall in the copy as soon as it is made.
 		for (const loose of LOOSE) if (passed(await command(`execute if block ${cell.join(' ')} ${loose}`))) return null;
+		// Cactus and cane grow by themselves.
+		for (const grown of ['minecraft:cactus', 'minecraft:sugar_cane']) if (passed(await command(`execute if block ${cell.join(' ')} ${grown}`))) return null;
 		// Covered grass turns to dirt, grass spreads, leaves count their distance to a trunk.
 		for (const live of ['#minecraft:leaves', '#minecraft:replaceable']) if (passed(await command(`execute if block ${was} ${live}`)) && passed(await command(`execute if block ${cell.join(' ')} ${live}`))) return null;
 		const soil = async at => { for (const kind of SOIL) if (passed(await command(`execute if block ${at} ${kind}`))) return true; return false; };
