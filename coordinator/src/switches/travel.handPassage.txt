@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+why: After losing its last pickaxe in the Nether, the bot can clear a short netherrack or basalt wall by hand to keep travelling. No-pick wall rooms (one build, off v on, 10 pairs each): crossed 0/20 off v 20/20 on, deaths 0 v 0.
+reader: ServerTravelController.java handPassageEnabled (per call)
+retire by: 2027-01-10
+retire test: Compare paired Nether trips without a pickaxe. Keep the rule if more trips reach the far side of the wall without increasing lava contact or deaths.

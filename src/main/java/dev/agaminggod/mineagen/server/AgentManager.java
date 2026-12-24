@@ -26,7 +26,6 @@ import dev.agaminggod.mineagen.server.goal.GoalSpecRequestSink;
 import dev.agaminggod.mineagen.server.goal.GoalSubmission;
 import dev.agaminggod.mineagen.server.goal.GoalSubmissionFlow;
 import dev.agaminggod.mineagen.server.goal.DraftIntent;
-import dev.agaminggod.mineagen.agent.AgentEntity;
 import dev.agaminggod.mineagen.server.conversation.ConversationEvent;
 import dev.agaminggod.mineagen.server.conversation.ModelTaskAdoption;
 import dev.agaminggod.mineagen.server.conversation.PendingConversationWake;
@@ -80,6 +79,8 @@ public final class AgentManager {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AgentManager.class);
 	private static final Map<MinecraftServer, AgentManager> INSTANCES = WorldMemory.perWorld(new WeakHashMap<>());
 	private static final int AGENT_TICKET_RADIUS = 2;
+	/** A search looks this many chunks round the one the bot was in; within the ticket's radius, so the ticket loads them all. */
+	private static final int RECOVERY_CHUNK_RADIUS = 1;
 	private static final long PLAYER_SPAWN_TIMEOUT_MS = 10_000L;
 	private static final int MAX_PLAYER_NAME_ALLOCATION_ATTEMPTS = 64;
 	private static final long VANILLA_DEATH_REMOVAL_GRACE_MS = 1_000L;
@@ -109,6 +110,8 @@ public final class AgentManager {
 	private Map<AgentId, OfflineAgentPlayers.LegacyBodyMigration> pendingLegacyMigrations = new LinkedHashMap<>();
 	private Set<AgentId> pendingLegacyCanonicalRemovals = new LinkedHashSet<>();
 	private Map<AgentId, ServerPlayer> retainedDeadPlayers = new LinkedHashMap<>();
+	/** The ground kept loaded for a bot on its way back into the world, until its body stands there. Created lazily. */
+	private Map<AgentId, Set<AgentChunkTicket>> recoveryGround;
 	private final Set<AgentId> pendingAgentRegistrations = ConcurrentHashMap.newKeySet();
 	// Items each body carried at its last death, so "get my gear back" can name them. Memory only; created lazily.
 	private Map<AgentId, List<String>> itemsAtLastDeath;
@@ -167,6 +170,11 @@ public final class AgentManager {
 		return legacyBodyLookupAtEpochMs;
 	}
 
+	private synchronized Map<AgentId, Set<AgentChunkTicket>> recoveryGround() {
+		if (recoveryGround == null) recoveryGround = new LinkedHashMap<>();
+		return recoveryGround;
+	}
+
 	private synchronized Map<AgentId, WorldIdentityApplication> worldIdentityApplications() {
 		if (worldIdentityApplications == null) worldIdentityApplications = new LinkedHashMap<>();
 		return worldIdentityApplications;
@@ -185,6 +193,7 @@ public final class AgentManager {
 				this::releasePendingVerifiedRespawns,
 				() -> retainedDeadPlayers().clear(),
 				this::releaseChunkTickets,
+				() -> List.copyOf(recoveryGround().keySet()).forEach(this::releaseRecoveryGround),
 				() -> savedData.setRuntimeHooks(AgentRuntimeHooks.NO_OP),
 				() -> AgentInputRuntime.release(server)
 		);
@@ -232,7 +241,10 @@ public final class AgentManager {
 				.map(player -> player.getGameProfile().name())
 				.toList();
 		AgentRecord created;
+		int allowed = AgentServerRuntime.agentLimit(server);
 		synchronized (registry) {
+			// The owner's limit holds for new agents only; the ones already here stay.
+			if (registry.records().size() >= allowed) throw new AgentDomainException("AGENT_LIMIT_REACHED", "Agent limit reached: " + allowed);
 			created = allocatePlayerName(livePlayerNames, unavailableNames ->
 					runtimeHooks.withinPublicationBoundary(() -> {
 					AgentRecord record = registry.create(
@@ -287,6 +299,54 @@ public final class AgentManager {
 			throw exception;
 		}
 	}
+
+	/** A dedicated server guards the ground around its spawn point from everyone but operators, and nothing else tells its owner. */
+	private void tellAboutSpawnProtection(ServerPlayer agent) {
+		if (spawnProtectionTold || !server.isUnderSpawnProtection(agent.level(), agent.blockPosition(), agent)) return;
+		spawnProtectionTold = true;
+		String told = CommandVoice.spawnProtected(agent.getGameProfile().name());
+		LOGGER.warn("{}", told);
+		tellOperators(told);
+	}
+
+	private boolean spawnProtectionTold;
+
+	/** Whether anybody who may give commands was there to read it. */
+	private boolean tellOperators(String line) {
+		boolean heard = false;
+		for (ServerPlayer player : server.getPlayerList().getPlayers()) {
+			if (!(player instanceof carpet.patches.EntityPlayerMPFake) && GoalControl.mayControl(player.createCommandSourceStack())) {
+				player.sendSystemMessage(net.minecraft.network.chat.Component.literal(line));
+				heard = true;
+			}
+		}
+		return heard;
+	}
+
+	/** Once per death: an agent with a task and an AI decides about its respawn itself, any other lies there until a person acts. */
+	void tellAboutWaitingDead() {
+		long now = System.currentTimeMillis();
+		boolean thinking = AgentServerRuntime.automationAvailable(server);
+		List<AgentRecord> records = records();
+		deathsTold.keySet().retainAll(records.stream().map(AgentRecord::agentId).toList());
+		for (AgentRecord record : records) {
+			if (!waitsForAPerson(record, thinking, now) || AgentControlReservations.isReserved(server, record.agentId())
+					|| pendingVerifiedRespawns.containsKey(record.agentId())) continue;
+			long diedAt = record.deathSnapshot().orElseThrow().diedAtEpochMs();
+			if (Long.valueOf(diedAt).equals(deathsTold.get(record.agentId()))) continue;
+			if (tellOperators(CommandVoice.waitsDead(CommandVoice.Who.of(displayName(record), record)))) deathsTold.put(record.agentId(), diedAt);
+		}
+	}
+
+	static boolean waitsForAPerson(AgentRecord record, boolean thinking, long now) {
+		return record.state() == dev.agaminggod.mineagen.agent.AgentLifecycleState.DEAD
+				&& record.respawnPolicy() == dev.agaminggod.mineagen.agent.RespawnPolicy.PAUSE_UNTIL_RESPAWN
+				&& (record.currentGoal().isEmpty() || !thinking)
+				&& record.deathSnapshot().filter(death -> now - death.diedAtEpochMs() >= WAITING_DEAD_MS).isPresent();
+	}
+
+	private static final long WAITING_DEAD_MS = 30_000L;
+	private final Map<AgentId, Long> deathsTold = new LinkedHashMap<>();
 
 	boolean hasPendingPlayerName(String name) {
 		return cancelledPlayerSpawns.active(System.currentTimeMillis()).stream().anyMatch(entry ->
@@ -723,7 +783,7 @@ public final class AgentManager {
 	public AgentTransition steer(String selector, String prompt) {
 		AgentRecord record = resolve(selector);
 		AgentControlReservations.requireUnreserved(server, record.agentId());
-		return savedData.registry().steer(record.agentId(), prompt, System.currentTimeMillis());
+		return savedData.registry().steer(record.agentId(), GoalCompiler.requireWords(prompt), System.currentTimeMillis());
 	}
 
 	private VanillaRespawnAttempt beginVanillaRespawn(AgentId agentId) {
@@ -950,6 +1010,7 @@ public final class AgentManager {
 		long now = System.currentTimeMillis();
 		RecoveryAttemptGate recoveryAttempts = new RecoveryAttemptGate();
 		tickVerifiedRespawns(now);
+		releaseUnneededRecoveryGround();
 		for (PendingSpawnCancellationLedger.Cancellation cancellation : cancelledPlayerSpawns.active(now)) {
 			try {
 				OfflineAgentPlayers.find(server, cancellation.agentId(), cancellation.profile())
@@ -1034,7 +1095,7 @@ public final class AgentManager {
 			}
 			if (player.isPresent() && player.get().isAlive()) {
 				pendingPlayerSpawns.remove(record.agentId());
-				seenPlayers.add(record.agentId());
+				if (seenPlayers.add(record.agentId())) tellAboutSpawnProtection(player.get());
 				AgentRecord attached = record;
 				if (record.entityUuid().filter(player.get().getUUID()::equals).isEmpty()
 						|| record.entityLocation().isEmpty()) {
@@ -1069,7 +1130,7 @@ public final class AgentManager {
 				}
 				AgentRecord recoveryTarget = prepareMissingPlayer(savedData.registry(), record,
 						seenPlayers.contains(record.agentId()), pendingEntityRecoveries, now);
-				if (!recoveryAttempts.tryClaim()) continue;
+				if (!recoveryGroundReady(recoveryTarget) || !recoveryAttempts.tryClaim()) continue;
 				recoverOfflinePlayer(recoveryTarget, now);
 			}
 		}
@@ -1361,32 +1422,17 @@ public final class AgentManager {
 	private boolean recoverOfflinePlayer(AgentRecord record, long now) {
 		Optional<RecoverySpawn> recovery;
 		try {
-			Optional<AgentEntity> legacy = findAgentEntity(record.agentId());
-			if (legacy.isPresent() && legacy.get().level() instanceof ServerLevel legacyLevel) {
-				AgentEntity legacyEntity = legacy.get();
-				Vec3 legacyPosition = legacyEntity.position();
-				AgentRecoverySpawnPolicy.ChunkPosition chunk =
-						AgentRecoverySpawnPolicy.chunkContaining(legacyPosition.x, legacyPosition.z);
-				AgentEntityLocation legacyLocation = AgentEntityLocation.exact(
-						legacyLevel.dimension().identifier().toString(),
-						chunk.x(),
-						chunk.z(),
-						legacyPosition.x,
-						legacyPosition.y,
-						legacyPosition.z,
-						legacyEntity.getYRot(),
-						legacyEntity.getXRot()
-				);
-				legacy.get().discard();
-				recovery = findRecoverySpawn(legacyLevel, legacyLocation);
-			} else if (record.entityLocation().isPresent()) {
+			if (record.entityLocation().isPresent()) {
 				AgentEntityLocation location = record.entityLocation().orElseThrow();
 				recovery = findLevel(location.dimension())
 						.flatMap(level -> findRecoverySpawn(level, location));
 			} else {
 				recovery = Optional.empty();
 			}
-			if (recovery.isEmpty()) recovery = findOverworldSpawnRecovery();
+			if (recovery.isEmpty()) {
+				if (!spawnGroundReady(record.agentId())) return false;
+				recovery = findOverworldSpawnRecovery();
+			}
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not search for a safe recovery position for agent {}", record.agentId().value(), exception);
 			scheduleRecoveryRetry(record.agentId(), now);
@@ -1423,6 +1469,66 @@ public final class AgentManager {
 		pendingPlayerSpawns.put(agentId, now + RECOVERY_RETRY_DELAY_MS);
 	}
 
+	/** Whether the ground {@link #recoverOfflinePlayer} looks at first for this bot is there; asks for it if not. */
+	private boolean recoveryGroundReady(AgentRecord record) {
+		// Its own place had no safe spot, so the world's spawn was asked for: no second long search before that is there.
+		if (recoveryGround().getOrDefault(record.agentId(), Set.of()).contains(spawnGround())
+				&& !spawnGroundReady(record.agentId())) return false;
+		Optional<AgentEntityLocation> location = record.entityLocation();
+		Optional<ServerLevel> level = location.flatMap(at -> findLevel(at.dimension()));
+		if (level.isEmpty()) return spawnGroundReady(record.agentId());
+		return groundReady(record.agentId(), level.orElseThrow(), location.orElseThrow().chunkX(), location.orElseThrow().chunkZ());
+	}
+
+	private boolean spawnGroundReady(AgentId agentId) {
+		AgentChunkTicket spawn = spawnGround();
+		return groundReady(agentId, spawn.level(), spawn.position().x(), spawn.position().z());
+	}
+
+	private AgentChunkTicket spawnGround() {
+		ServerLevel overworld = server.overworld();
+		BlockPos spawn = overworld.getRespawnData().pos();
+		return new AgentChunkTicket(overworld, new ChunkPos(spawn.getX() >> 4, spawn.getZ() >> 4));
+	}
+
+	/** The nine chunks a recovery search may look at. While one is missing they are loaded beside the game, and the world goes on. */
+	private boolean groundReady(AgentId agentId, ServerLevel level, int chunkX, int chunkZ) {
+		if (recoveryGroundLoaded(level, chunkX, chunkZ)) return true;
+		AgentChunkTicket ticket = new AgentChunkTicket(level, new ChunkPos(chunkX, chunkZ));
+		if (recoveryGround().computeIfAbsent(agentId, ignored -> new LinkedHashSet<>()).add(ticket)) {
+			retainChunkTicket(ticket);
+			LOGGER.info("Loading the ground where agent {} comes back", agentId.value());
+		}
+		return false;
+	}
+
+	static boolean recoveryGroundLoaded(ServerLevel level, int chunkX, int chunkZ) {
+		for (int x = chunkX - RECOVERY_CHUNK_RADIUS; x <= chunkX + RECOVERY_CHUNK_RADIUS; x++) {
+			for (int z = chunkZ - RECOVERY_CHUNK_RADIUS; z <= chunkZ + RECOVERY_CHUNK_RADIUS; z++) {
+				if (level.getChunkSource().getChunkNow(x, z) == null) return false;
+			}
+		}
+		return true;
+	}
+
+	/** A bot that stands in the world again holds its own ground; one that died or was removed needs none. */
+	private void releaseUnneededRecoveryGround() {
+		if (recoveryGround().isEmpty()) return;
+		Set<AgentId> missing = new LinkedHashSet<>();
+		for (AgentRecord record : records()) {
+			if (record.state() != dev.agaminggod.mineagen.agent.AgentLifecycleState.DEAD
+					&& findAgentPlayer(record.agentId()).isEmpty()) missing.add(record.agentId());
+		}
+		for (AgentId agentId : List.copyOf(recoveryGround().keySet())) {
+			if (!missing.contains(agentId)) releaseRecoveryGround(agentId);
+		}
+	}
+
+	private void releaseRecoveryGround(AgentId agentId) {
+		Set<AgentChunkTicket> tickets = recoveryGround().remove(agentId);
+		if (tickets != null) tickets.forEach(this::releaseChunkTicket);
+	}
+
 	private Optional<RecoverySpawn> findOverworldSpawnRecovery() {
 		ServerLevel overworld = server.overworld();
 		BlockPos spawn = overworld.getRespawnData().pos();
@@ -1446,7 +1552,6 @@ public final class AgentManager {
 	}
 
 	private Optional<RecoverySpawn> findRecoverySpawn(ServerLevel level, AgentEntityLocation location) {
-		if (location.hasExactPosition()) level.getChunk(location.chunkX(), location.chunkZ());
 		Optional<ExactRecoveryCoordinates> exact = exactRecoveryCoordinates(
 				location,
 				(x, y, z) -> recoveryColumnAt(level, (int) Math.floor(x), (int) Math.floor(y), (int) Math.floor(z)).safe()
@@ -1519,7 +1624,6 @@ public final class AgentManager {
 			float yaw,
 			float pitch
 	) {
-		level.getChunk(chunkX, chunkZ);
 		int centerX = Math.max(chunkX << 4, Math.min(((chunkX + 1) << 4) - 1, preferredX));
 		int centerZ = Math.max(chunkZ << 4, Math.min(((chunkZ + 1) << 4) - 1, preferredZ));
 		Optional<RecoverySpawn> local = findRecoverySpawnInBounds(
@@ -1536,16 +1640,10 @@ public final class AgentManager {
 		);
 		if (local.isPresent()) return local;
 
-		int chunkRadius = 1;
-		for (int x = chunkX - chunkRadius; x <= chunkX + chunkRadius; x++) {
-			for (int z = chunkZ - chunkRadius; z <= chunkZ + chunkRadius; z++) {
-				if (x != chunkX || z != chunkZ) level.getChunk(x, z);
-			}
-		}
-		int minX = (chunkX - chunkRadius) << 4;
-		int maxX = ((chunkX + chunkRadius + 1) << 4) - 1;
-		int minZ = (chunkZ - chunkRadius) << 4;
-		int maxZ = ((chunkZ + chunkRadius + 1) << 4) - 1;
+		int minX = (chunkX - RECOVERY_CHUNK_RADIUS) << 4;
+		int maxX = ((chunkX + RECOVERY_CHUNK_RADIUS + 1) << 4) - 1;
+		int minZ = (chunkZ - RECOVERY_CHUNK_RADIUS) << 4;
+		int maxZ = ((chunkZ + RECOVERY_CHUNK_RADIUS + 1) << 4) - 1;
 		return findRecoverySpawnInBounds(level, centerX, centerZ, minX, maxX, minZ, maxZ, preferredY, yaw, pitch);
 	}
 
@@ -1579,8 +1677,9 @@ public final class AgentManager {
 			java.util.OptionalInt preferredY
 	) {
 		if (preferredY.isEmpty()) {
-			BlockPos surface = level.getHeightmapPos(Heightmap.Types.WORLD_SURFACE, new BlockPos(x, 0, z));
-			return recoveryCenteredColumnAt(level, x, surface.getY(), z);
+			var chunk = level.getChunkSource().getChunkNow(x >> 4, z >> 4);
+			if (chunk == null) return new AgentRecoverySpawnPolicy.Column(level.getMinY(), false, false, false, false, false, false, false);
+			return recoveryCenteredColumnAt(level, x, chunk.getHeight(Heightmap.Types.WORLD_SURFACE, x & 15, z & 15) + 1, z);
 		}
 		// Reuse only the successful sample: a chunk load between the two searches can run world tasks,
 		// so failed columns must be reconsidered.
@@ -1749,6 +1848,7 @@ public final class AgentManager {
 				() -> worldIdentityApplications().remove(record.agentId()),
 				() -> savedData.clearConversationWake(record.agentId()),
 				() -> savedData.clearGoalDrafts(record.agentId()),
+				() -> savedData.bodiesRemoved(AgentSavedData.bodies(record)),
 				() -> OfflineAgentPlayers.invalidateIdentity(record.agentId())
 		);
 		return removed;
@@ -1835,55 +1935,9 @@ public final class AgentManager {
 		return server;
 	}
 
-	public Optional<AgentEntity> findAgentEntity(AgentId agentId) {
-		AgentRecord record = savedData.registry().require(agentId);
-		return findEntity(record)
-				.filter(AgentEntity.class::isInstance)
-				.map(AgentEntity.class::cast)
-				.or(() -> findLoadedAgentEntity(agentId));
-	}
-
 	public Optional<ServerPlayer> findAgentPlayer(AgentId agentId) {
 		AgentRecord record = savedData.registry().require(agentId);
 		return OfflineAgentPlayers.find(server, agentId, record.profile());
-	}
-
-	private Optional<AgentEntity> findLoadedAgentEntity(AgentId agentId) {
-		for (ServerLevel level : server.getAllLevels()) {
-			for (Entity entity : level.getAllEntities()) {
-				if (entity instanceof AgentEntity agentEntity
-						&& agentEntity.getAgentId().filter(agentId::equals).isPresent()) {
-					return Optional.of(agentEntity);
-				}
-			}
-		}
-		return Optional.empty();
-	}
-
-	private Optional<Entity> findEntity(AgentRecord record) {
-		Optional<AgentEntityRecoveryTarget> recoveryTarget = AgentEntityRecoveryTarget.from(record);
-		if (recoveryTarget.isPresent()) {
-			AgentEntityRecoveryTarget target = recoveryTarget.orElseThrow();
-			Optional<ServerLevel> level = findLevel(target.location().dimension());
-			if (level.isPresent()) {
-				Entity entity = level.orElseThrow().getEntity(target.entityUuid());
-				if (entity != null) {
-					return Optional.of(entity);
-				}
-			}
-		}
-		return record.entityUuid().flatMap(this::findEntity);
-	}
-
-	private Optional<Entity> findEntity(UUID entityUuid) {
-		for (ServerLevel level : server.getAllLevels()) {
-			for (Entity entity : level.getAllEntities()) {
-				if (entity.getUUID().equals(entityUuid)) {
-					return Optional.of(entity);
-				}
-			}
-		}
-		return Optional.empty();
 	}
 
 	private void restoreChunkTicket(AgentRecord record) {

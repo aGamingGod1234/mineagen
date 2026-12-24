@@ -19,6 +19,11 @@ public final class McClientCompat {
 	private McClientCompat() {
 	}
 
+	/** Where this version keeps the switch that lets a world's host use operator commands. */
+	public static String allowCheats(boolean hardcore) {
+		return hardcore ? "Minecraft doesn't allow them in a hardcore world, so open another one." : "Press Esc, World Options and turn on Allow Cheats.";
+	}
+
 	public static final InputConstants.Type KEYBOARD = InputConstants.Type.KEYBOARD;
 
 	/** Ticks the HUD still blinks the hearts after a hit. */
@@ -102,5 +107,15 @@ public final class McClientCompat {
 		try (var mapped = buffer.map(true, false)) {
 			reader.accept(mapped.data());
 		}
+	}
+
+	/** Who is how far with digging which block; the level keeps it since 26.2, its renderer before. */
+	public static it.unimi.dsi.fastutil.longs.Long2ObjectMap<java.util.SortedSet<net.minecraft.server.level.BlockDestructionProgress>> destructionProgress(net.minecraft.client.multiplayer.ClientLevel level) {
+		return level.destructionProgress();
+	}
+
+	/** Whether a boss in sight draws the game's haze in, as the Ender Dragon does. */
+	public static boolean bossHaze(net.minecraft.client.Minecraft client) {
+		return client.gui.hud.getBossOverlay().shouldCreateWorldFog();
 	}
 }

@@ -78,6 +78,11 @@ final class BoardLiveView {
 	record Vitals(int x, boolean hotbar) {
 	}
 
+	/** The hotbar keeps its place in the middle with buttons from {@code buttonsLeft} on. */
+	static boolean leavesHotbar(AgentControlLayout.Bounds who, int buttonsLeft) {
+		return buttonsLeft - VITALS_GAP >= (who.left() + who.right() + HOTBAR_WIDTH) / 2;
+	}
+
 	/** In the middle, pushed left by the buttons, and never so far that the name has no room. */
 	static Vitals vitals(AgentControlLayout.Bounds who, int buttonsLeft, boolean hotbar) {
 		int limit = buttonsLeft - VITALS_GAP;
@@ -314,8 +319,8 @@ final class BoardLiveView {
 			}
 			PixelMark.BANG.draw(graphics, left + TIMES - 11, panel.top(), frame.attentionColor());
 		}
-		List<Event> events = frame.news().events();
-		if (events.isEmpty()) {
+		List<Event> events = before(frame.news(), frame.state());
+		if (frame.news().events().isEmpty()) {
 			if (capacity <= 0) return;
 			String summary = frame.agent().lastSummary();
 			for (String line : wrap(summary.isBlank() ? tr("screen.mineagen.board.no_activity") : summary, width, capacity)) {
@@ -346,6 +351,13 @@ final class BoardLiveView {
 		}
 	}
 
+	/** The list without what the bot is at now, when the line under its name says that already. */
+	static List<Event> before(BoardNews news, BoardState state) {
+		Event doing = news.doing();
+		if (doing == null || !doing.message().equals(state.detail()) && !doing.message().equals(state.word())) return news.events();
+		return news.events().stream().filter(event -> event != doing).toList();
+	}
+
 	/** Room for how long ago, right-aligned before each line. */
 	private static final int TIMES = 30;
 
@@ -370,6 +382,11 @@ final class BoardLiveView {
 	}
 
 	record Event(ActivityText.Kind kind, String message, String job, String spot, int color, long at, int repeats) {
+		/** Something it did, not something it thought or said. */
+		boolean did() {
+			return kind == ActivityText.Kind.ACTION || kind == ActivityText.Kind.ASIDE;
+		}
+
 		boolean thought() {
 			return kind == ActivityText.Kind.THOUGHT;
 		}
@@ -398,7 +415,7 @@ final class BoardLiveView {
 
 	static int kindColor(ActivityText.Kind kind) {
 		return switch (kind) {
-			case ACTION -> ConsoleTheme.TEXT;
+			case ACTION, ASIDE -> ConsoleTheme.TEXT;
 			case THOUGHT, LIFE -> ConsoleTheme.MUTED;
 			case SAID -> 0xFFB9E6C6;
 			case WARNING -> ConsoleTheme.WARNING;

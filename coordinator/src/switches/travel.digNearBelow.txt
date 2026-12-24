@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A trip with a loose arrival band (3 blocks or more) digs a staircase as soon as the target is below that band. Before, 3 to 4 blocks above it the trip had not arrived and did not dig either, so it circled until the stall. In 24 full games on main (18 to 22 Dec) 7 trips in 4 games stalled 3 to 5 blocks above the target, 10 minutes in all; how many had this cause is not known.
+reader: ServerTravelController.java digNearBelow (per call)
+retire by: 2027-01-31
+retire test: The near-below room (scripts/quality/trip-stop-spots.json), on against off on one build: the trip arrives; then default on and drop the switch.

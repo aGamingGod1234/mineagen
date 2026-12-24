@@ -26,4 +26,8 @@ public final class AgentPlayerSkins {
 			return Optional.of(new PlayerSkin(new ClientAsset.ResourceTexture(id, id), null, null, PlayerModelType.WIDE, false));
 		});
 	}
+
+	public static Identifier textureFor(AgentVisualIdentity.Resolved identity) {
+		return Identifier.parse(AgentVisualIdentity.renderTexturePath(identity));
+	}
 }

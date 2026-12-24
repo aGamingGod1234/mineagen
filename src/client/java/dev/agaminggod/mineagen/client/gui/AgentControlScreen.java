@@ -65,6 +65,7 @@ public final class AgentControlScreen extends Screen {
 	private String keyDraft = "";
 	private ConsoleEditBox keyInput;
 	private static final int PROVIDER_KEY_ROW_HEIGHT = 44;
+	private static final int KEY_BUTTON_GAP = 8;
 	private static final int TITLE_BLOCK = 44;
 	private static final int FORM_GAP = 10;
 	private static final int LABEL_HEIGHT = 12;
@@ -77,7 +78,16 @@ public final class AgentControlScreen extends Screen {
 	private AgentControlLayout.Bounds overviewNow;
 	/** How long each agent has been in its state while this client watched. */
 	private static final dev.agaminggod.mineagen.control.AgentStateClock STATE_CLOCK = new dev.agaminggod.mineagen.control.AgentStateClock();
-	private static final String KEY_BILLING_NOTE = "An API key bills per token. Without one, the tool's signed-in plan is used.";
+	private static final String WAKING = "Your agents are still waking up.";
+	private static final String CANNOT_THINK = "Your agents can't think right now.";
+	private static final String NO_AI = "To play, an agent needs Codex or Claude Code on the computer running this world. "
+			+ "Get one at openai.com/codex or claude.com/claude-code, then press Rescan.";
+	private static final String LOOK_ONLY = "You can only look. Ask whoever runs this world to make you an operator.";
+	private static final String CHECKING = "Looking for Codex and Claude Code...";
+	private static final String SIGN_IN_FIRST = "No AI is signed in yet. Press Sign-in & keys below, then sign in there or add an API key.";
+	private static final String SIGN_IN_THERE = "No AI is signed in yet. Sign in to Codex or Claude Code on the computer running this world, then press Rescan.";
+	private static final String KEYS_NOTE = "How your agents' AI signs in, on the computer running this world.";
+	private static final String KEY_BILLING_NOTE = "With an API key you pay for what it uses. Without one, it uses the plan you're signed in to.";
 	private ConsoleDropdown<String> modelDropdown;
 	private boolean animateProviderPick;
 	/** Nonzero only when the New agent form is taller than the panel (small GUIs). */
@@ -206,7 +216,7 @@ public final class AgentControlScreen extends Screen {
 			// Another operator removed this agent; staying would retarget the page (and a pending Remove).
 			page = Page.OVERVIEW;
 			pageAgentId = "";
-			setFeedback("That agent was removed by someone else. Nothing was changed.", true);
+			setFeedback("Someone else removed that agent, so nothing was changed.", true);
 			widgetRefreshPending = true;
 			rebuildWidgets();
 			return;
@@ -246,6 +256,40 @@ public final class AgentControlScreen extends Screen {
 			setInitialFocus(next);
 		}
 		return true;
+	}
+
+	/** The strip with the arrow at the foot of a drawer that goes on below. */
+	private static final int MORE_BELOW = 11;
+
+	/** Tab inside a drawer taller than its frame scrolls the next row into view; false lets Tab go on as usual. */
+	private boolean tabThroughDrawer(int direction) {
+		int next = drawerWidgets.indexOf(getFocused());
+		if (next < 0 || board == null || board.railScrollMaximum() == 0) return false;
+		do next += direction; while (next >= 0 && next < drawerWidgets.size() && !drawerWidgets.get(next).active);
+		if (next < 0 || next >= drawerWidgets.size()) return false;
+		focusInDrawer(next);
+		return true;
+	}
+
+	/** Tab into the drawer from outside: its first button, or its last one going backwards, scrolled into view. */
+	private void enterDrawer(boolean backwards) {
+		for (int step = 0; step < drawerWidgets.size(); step++) {
+			int index = backwards ? drawerWidgets.size() - 1 - step : step;
+			if (!drawerWidgets.get(index).active) continue;
+			focusInDrawer(index);
+			return;
+		}
+	}
+
+	private void focusInDrawer(int next) {
+		AbstractWidget widget = drawerWidgets.get(next);
+		int target = scrollToReveal(railScroll, widget.getY() + railScroll, widget.getBottom() + railScroll,
+				board.railView().top(), board.railView().bottom() - MORE_BELOW, board.railScrollMaximum());
+		if (target != railScroll) {
+			railScroll = target;
+			rebuildWidgets();
+		}
+		if (next < drawerWidgets.size()) setInitialFocus(drawerWidgets.get(next));
 	}
 
 	/** Smallest scroll change that brings {@code top..bottom} (unscrolled y) fully into view. */
@@ -331,7 +375,13 @@ public final class AgentControlScreen extends Screen {
 		if (shownInset() != builtBannerInset) widgetRefreshPending = true;
 		pollBoard();
 		updateTaskButtons();
-		if (widgetRefreshPending && minecraft != null && !textEditorFocused()) rebuildWidgets();
+		// A message that needs its own row must not wait until the player stops typing.
+		boolean messageWaits = page == Page.OVERVIEW && shownInset() != builtBannerInset;
+		if (widgetRefreshPending && minecraft != null && (messageWaits || !textEditorFocused())) {
+			ConsoleEditBox typing = page == Page.OVERVIEW && textEditorFocused() ? taskInput : null;
+			rebuildWidgets();
+			if (typing != null && taskInput != null) taskInput.continueFrom(typing);
+		}
 		if (page == Page.MANAGE && (shownPlanWindowEnabled != dev.agaminggod.mineagen.client.control.LiveAgentWindows.planEnabled()
 				|| shownTerminalEnabled != dev.agaminggod.mineagen.client.control.LiveAgentWindows.terminalEnabled())) rebuildWidgets();
 	}
@@ -341,14 +391,14 @@ public final class AgentControlScreen extends Screen {
 		MutableComponent narration = getTitle().copy();
 		if (snapshot == null) {
 			appendNarration(narration, Component.literal(AgentControlClient.snapshotError()
-					.orElse("Loading agent roster")));
+					.orElse("Loading your agents...")));
 		} else if (!snapshot.canControl()) {
-			appendNarration(narration, Component.literal("View only. Operator permission is required to make changes"));
+			appendNarration(narration, Component.literal(lookOnly()));
 		}
 		switch (page) {
 			case OVERVIEW, ROSTER -> appendAgentNarration(narration, selectedAgent(), true);
 			case CREATE -> appendNarration(narration, Component.literal(createNarration(provider, model)));
-			case KEYS -> appendNarration(narration, Component.literal("Sign-in and API keys for each model tool"));
+			case KEYS -> appendNarration(narration, Component.literal(KEYS_NOTE));
 			case TASK, MANAGE, REMOVE_CONFIRM -> appendAgentNarration(narration, selectedAgent(), false);
 		}
 		if (!feedback.isBlank()) appendNarration(narration, Component.literal(feedback));
@@ -359,11 +409,11 @@ public final class AgentControlScreen extends Screen {
 	static String createNarration(String provider, String model) {
 		boolean known = provider != null && model != null && !model.isBlank()
 				&& AgentControlCatalog.providers().contains(provider.toLowerCase(Locale.ROOT));
-		if (!known) return "Create an agent, scanning for providers";
+		if (!known) return "New agent, still looking for Codex and Claude Code";
 		try {
-			return "Create an agent, " + capitalize(provider) + ", " + AgentControlCatalog.displayName(provider, model);
+			return "New agent, " + capitalize(provider) + ", " + AgentControlCatalog.displayName(provider, model);
 		} catch (IllegalArgumentException unknownModel) {
-			return "Create an agent, " + capitalize(provider);
+			return "New agent, " + capitalize(provider);
 		}
 	}
 
@@ -378,7 +428,7 @@ public final class AgentControlScreen extends Screen {
 		appendNarration(narration, Component.literal(agent.currentGoal().isBlank()
 				? "No current task" : "Task: " + agent.currentGoal()));
 		if (!agent.lastError().isBlank()) {
-			appendNarration(narration, Component.literal("Needs attention: " + agent.lastError()));
+			appendNarration(narration, Component.literal("Needs you: " + agent.lastError()));
 		}
 	}
 
@@ -467,7 +517,6 @@ public final class AgentControlScreen extends Screen {
 		if (page == Page.OVERVIEW && computeOpen && board != null && !inside(board.layout().drawer(), event.x(), event.y())
 				&& (computePill == null || !computePill.isMouseOver(event.x(), event.y()))) {
 			computeOpen = false;
-			consentPending = false;
 			rebuildWidgets();
 			return true;
 		}
@@ -501,12 +550,39 @@ public final class AgentControlScreen extends Screen {
 		if (event.key() == InputConstants.KEY_TAB && page == Page.CREATE && createScrollMaximum > 0) {
 			return tabThroughScrolledForm(event.hasShiftDown() ? -1 : 1);
 		}
+		if (event.key() == InputConstants.KEY_TAB && page == Page.OVERVIEW && computeOpen && tabThroughDrawer(event.hasShiftDown() ? -1 : 1)) return true;
+		if (heldKey.ignores(event.key())) return true;
+		boolean menu = menuOpen, drawer = computeOpen, question = consentPending, inDrawer = drawerWidgets.contains(getFocused());
+		boolean handled;
 		inputRebuild.enter();
 		try {
-			return dispatchKey(event);
+			handled = dispatchKey(event);
 		} finally {
+			if (menu != menuOpen || drawer != computeOpen || question != consentPending) heldKey.changedPanel(event.key());
 			if (inputRebuild.exit()) rebuildWidgets();
 		}
+		if (event.key() == InputConstants.KEY_TAB && page == Page.OVERVIEW && computeOpen && !inDrawer && drawerWidgets.contains(getFocused())) {
+			enterDrawer(event.hasShiftDown());
+		}
+		return handled;
+	}
+
+	/** A key held down that opened, closed or changed a panel must not press the button it lands on, such as "Switch to boat". */
+	static final class HeldKey {
+		private static final int NONE = Integer.MIN_VALUE;
+		private int key = NONE;
+
+		boolean ignores(int pressed) { return pressed == key; }
+
+		void changedPanel(int pressed) { key = pressed; }
+
+		void released(int released) { if (released == key) key = NONE; }
+	}
+
+	@Override
+	public boolean keyReleased(KeyEvent event) {
+		heldKey.released(event.key());
+		return super.keyReleased(event);
 	}
 
 	private boolean dispatchKey(KeyEvent event) {
@@ -522,7 +598,6 @@ public final class AgentControlScreen extends Screen {
 			}
 			if (page == Page.OVERVIEW && computeOpen) {
 				computeOpen = false;
-				consentPending = false;
 				rebuildWidgets();
 				return true;
 			}
@@ -621,6 +696,7 @@ public final class AgentControlScreen extends Screen {
 	private final List<AbstractWidget> drawerWidgets = new ArrayList<>();
 	/** Behind the "..." button: details and the actions a player needs less often. */
 	private boolean menuOpen;
+	private final HeldKey heldKey = new HeldKey();
 	private ConsoleButton menuButton;
 	private final List<AbstractWidget> menuWidgets = new ArrayList<>();
 	/** The menu or drawer was opened by keyboard: the next rebuild moves focus into it. */
@@ -693,6 +769,8 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	private void initBoard() {
+		// A question the player closed is not agreed to: it must be asked again.
+		if (!computeOpen) consentPending = false;
 		if (!boatRead) readBoat();
 		drawerWidgets.clear();
 		menuWidgets.clear();
@@ -741,14 +819,15 @@ public final class AgentControlScreen extends Screen {
 			menuLines = new ArrayList<>(menuLines(agent));
 			while (menuOpen && menuLines.size() < menuRows) menuLines.add("");
 			menuRows = menuOpen ? menuLines.size() : 0;
-			menu = menuBounds(layout, menuLines, buttonsLeft);
+			menu = menuBounds(layout, menuLines);
 			if (menuOpen) addMenu(menu, menuLines.size());
 		}
 		if (idle) addIdeas(layout.lower());
 		if (agents.isEmpty() && snapshot != null) {
 			String label = tr("screen.mineagen.board.create_first");
 			int w = ConsoleButton.fittedWidth(font, label, true);
-			ConsoleButton first = primaryButton(label, (layout.window().left() + layout.window().right() - w) / 2, emptyStateTop(layout) + 74, w,
+			ConsoleButton first = primaryButton(label, (layout.window().left() + layout.window().right() - w) / 2, emptyStateTop(layout) + 63
+					+ 11 * emptyDetail(firstStep(), layout.window().width()).size(), w,
 					MissionBoardLayout.ROW, () -> show(Page.CREATE)).withIcon(PixelMark.PLUS);
 			first.active = canControl();
 			addRenderableWidget(first);
@@ -786,7 +865,7 @@ public final class AgentControlScreen extends Screen {
 			boolean chosen = tab.index() == selected;
 			String state = BoardState.of(agent, null, -1L).word();
 			addRenderableWidget(new BoardTab(font, tab.x(), frameTop, tab.width(),
-					dev.agaminggod.mineagen.client.render.AgentRenderer.textureFor(
+					dev.agaminggod.mineagen.client.render.AgentPlayerSkins.textureFor(
 							AgentVisualIdentity.resolve(agent.provider(), agent.model(), agent.skinVariant())),
 					agentMark(agent), tab.named() ? agent.displayName() : "", chosen, agent.displayName() + ", " + state, agent.agentId(), () -> {
 						selectAgent(agent.agentId());
@@ -865,9 +944,38 @@ public final class AgentControlScreen extends Screen {
 		x -= 3 + w;
 		ConsoleButton main = consoleButton(Component.literal(label), x, y, w, MissionBoardLayout.ROW, false, () -> submitBoardOperation(operation));
 		main.active = canControl() && AgentControlActions.supports(agent, operation) && (!operation.equals("resume") || canUseAutomation());
+		String takeLabel = tr("screen.mineagen.board.take_over"), watchLabel = tr("screen.mineagen.board.watch");
+		int takeWidth = ConsoleButton.fittedWidth(font, takeLabel, false), watchWidth = ConsoleButton.fittedWidth(font, watchLabel, false);
+		viewsInMenu = !BoardLiveView.leavesHotbar(who, x - 6 - takeWidth - watchWidth);
+		if (!viewsInMenu) {
+			x -= 3 + takeWidth;
+			ConsoleButton take = viewButton(takeLabel, "takeover", x, y, takeWidth);
+			x -= 3 + watchWidth;
+			addRenderableWidget(viewButton(watchLabel, "spectate", x, y, watchWidth));
+			addRenderableWidget(take);
+		}
 		addRenderableWidget(main);
 		addRenderableWidget(menuButton);
 		return x;
+	}
+
+	/** Watch and Take over are in the "..." menu, because beside the others they would push the hotbar out. */
+	private boolean viewsInMenu;
+
+	private ConsoleButton viewButton(String label, String operation, int x, int y, int width) {
+		ConsoleButton button = consoleButton(Component.literal(label), x, y, width, MissionBoardLayout.ROW, false, () -> enterView(operation));
+		button.active = canControl();
+		return button;
+	}
+
+	/** The same command a player can type; the server answers in chat, so the screen makes way for the view. */
+	private void enterView(String operation) {
+		AgentControlAgent agent = selectedAgent();
+		if (agent == null || minecraft.getConnection() == null) return;
+		minecraft.getConnection().sendCommand(AgentControlCommandBuilder.agent(operation, agent.agentId()));
+		clearKeyDraft();
+		// Not onClose: the screen it was opened from would cover the view.
+		dev.agaminggod.mineagen.client.compat.McClientCompat.setScreen(minecraft, null);
 	}
 
 	private static final int MENU_LINE = 11;
@@ -915,11 +1023,11 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	/** Under the "..." button, moved up as far as it must to stay inside the frame. */
-	private AgentControlLayout.Bounds menuBounds(MissionBoardLayout layout, List<String> lines, int buttonsLeft) {
+	private AgentControlLayout.Bounds menuBounds(MissionBoardLayout layout, List<String> lines) {
 		int widest = Math.max(120, 2 * ConsoleButton.fittedWidth(font, tr("screen.mineagen.board.all_agents"), false) + 3);
 		for (String line : lines) widest = Math.max(widest, ConsoleText.width(font, line));
 		int w = Math.min(layout.who().width(), widest + MENU_PAD * 2);
-		int h = MENU_PAD * 2 + lines.size() * MENU_LINE + 3 + MissionBoardLayout.ROW;
+		int h = MENU_PAD * 2 + lines.size() * MENU_LINE + 3 + MissionBoardLayout.ROW + (viewsInMenu ? MissionBoardLayout.ROW + 3 : 0);
 		int right = layout.who().right();
 		int top = Math.max(layout.shell().panelTop(), Math.min(layout.who().top() + 9 + MissionBoardLayout.ROW + 2, layout.frame().bottom() - 4 - h));
 		return new AgentControlLayout.Bounds(right - w, top, right, top + h);
@@ -928,12 +1036,19 @@ public final class AgentControlScreen extends Screen {
 	private void addMenu(AgentControlLayout.Bounds menu, int lines) {
 		int y = menu.top() + MENU_PAD + lines * MENU_LINE + 3;
 		int left = menu.left() + MENU_PAD, w = (menu.width() - MENU_PAD * 2 - 3) / 2;
+		List<ConsoleButton> buttons = new ArrayList<>();
+		if (viewsInMenu) {
+			buttons.add(viewButton(tr("screen.mineagen.board.watch"), "spectate", left, y, w));
+			buttons.add(viewButton(tr("screen.mineagen.board.take_over"), "takeover", menu.right() - MENU_PAD - w, y, w));
+			y += MissionBoardLayout.ROW + 3;
+		}
 		ConsoleButton manage = consoleButton(Component.translatable("screen.mineagen.board.manage"), left, y, w, MissionBoardLayout.ROW, false,
 				() -> show(Page.MANAGE));
 		manage.active = canControl();
 		ConsoleButton all = consoleButton(Component.translatable("screen.mineagen.board.all_agents"), menu.right() - MENU_PAD - w, y, w,
 				MissionBoardLayout.ROW, false, () -> show(Page.ROSTER));
-		for (ConsoleButton button : List.of(manage, all)) {
+		buttons.addAll(List.of(manage, all));
+		for (ConsoleButton button : buttons) {
 			menuWidgets.add(button);
 			addWidget(button);
 		}
@@ -1002,7 +1117,8 @@ public final class AgentControlScreen extends Screen {
 		taskInput.setMaxLength(AgentConstants.MAX_PROMPT_LENGTH);
 		taskInput.setValue(prompt);
 		taskInput.setResponder(value -> prompt = value);
-		taskInput.setEditable(agent != null && canUseAutomation());
+		// Send and Later show that nothing can be sent now; a started text may still be finished.
+		taskInput.setEditable(agent != null && (canUseAutomation() || !prompt.isEmpty()));
 		addRenderableWidget(taskInput);
 		ConsoleButton queue = consoleButton(later, row.left() + boxWidth + 8, row.top(), laterWidth, MissionBoardLayout.ROW, false,
 				() -> submitBoardPrompt("queue"));
@@ -1086,12 +1202,13 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	private void addRailWidgets(Rail rail) {
-		boolean host = boatStatus != null;
+		boolean host = boatStatus != null && serverCanControl();
+		String notHost = boatStatus != null ? lookOnly() : tr("screen.mineagen.boat.local_only");
 		ConsoleSegmented<String> runsOn = new ConsoleSegmented<>(font, rail.left(), rail.switchY(), rail.width(), MissionBoardLayout.ROW,
 				tr("screen.mineagen.board.runs_on"), List.of("local", "boat"), shownRunsOnBoat() ? "boat" : "local",
 				value -> value.equals("boat") ? tr("screen.mineagen.board.boat") : tr("screen.mineagen.board.this_pc"), this::changeRunsOn);
 		runsOn.active = host && !consentPending;
-		if (!host) runsOn.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("screen.mineagen.boat.local_only")));
+		if (!host) runsOn.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(notHost)));
 		addDrawer(runsOn);
 		if (rail.consentY() >= 0) {
 			int y = rail.consentY() + rail.consentLines().size() * 10 + 4;
@@ -1137,7 +1254,7 @@ public final class AgentControlScreen extends Screen {
 					() -> boatRailAction(row.signInAction(), tr("screen.mineagen.boat.opening", tr(row.nameKey()))));
 			signIn.active = host;
 			signIn.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
-					tr(row.statusKey()) + (host ? "" : ". " + tr("screen.mineagen.boat.local_only")))));
+					tr(row.statusKey()) + (host ? "" : ". " + notHost))));
 			addDrawer(signIn);
 		}
 	}
@@ -1210,7 +1327,7 @@ public final class AgentControlScreen extends Screen {
 		AgentControlAgent agent = selectedAgent();
 		if (agent == null || rejectPendingMutation()) return;
 		if (!canUseAutomation()) {
-			setFeedback(snapshot == null ? "Automation is not ready" : snapshot.automationStatus(), true);
+			setFeedback(cannotThink(snapshot, "Try again in a few seconds."), true);
 			return;
 		}
 		try {
@@ -1258,7 +1375,7 @@ public final class AgentControlScreen extends Screen {
 			Optional<String> error = snapshot == null ? AgentControlClient.snapshotError() : Optional.empty();
 			String title = snapshot != null ? tr("screen.mineagen.board.empty.title")
 					: error.isPresent() ? tr("screen.mineagen.board.unreachable") : tr("screen.mineagen.board.loading");
-			String detail = snapshot != null ? tr("screen.mineagen.board.empty.detail") : error.orElse("");
+			String detail = snapshot != null ? firstStep() : error.orElse("");
 			renderEmptyStateAt(graphics, layout.window().left(), layout.window().right(), emptyStateTop(layout), title, detail,
 					error.isPresent() ? ERROR : MUTED);
 			return;
@@ -1318,7 +1435,7 @@ public final class AgentControlScreen extends Screen {
 		}
 		if (railScroll < current.railScrollMaximum()) {
 			// A clear strip, so the arrow never sits on a name.
-			graphics.fill(drawer.left() + 2, view.bottom() - 11, drawer.right() - 3, view.bottom(), ConsoleTheme.POPUP);
+			graphics.fill(drawer.left() + 2, view.bottom() - MORE_BELOW, drawer.right() - 3, view.bottom(), ConsoleTheme.POPUP);
 			PixelMark.DOWN.draw(graphics, (view.left() + view.right()) / 2 - 3, view.bottom() - 7, MUTED);
 		}
 	}
@@ -1626,7 +1743,8 @@ public final class AgentControlScreen extends Screen {
 		y += cardRows * (cardHeight + 6) - 6 + FORM_GAP;
 		if (AgentControlCatalog.isEmpty()) {
 			emptyCreateTop = y;
-			return finishCreateBody(bodyStart, y + 30);
+			String reason = noAiReason(rows, AgentControlClient.canSaveProviderApiKey());
+			return finishCreateBody(bodyStart, y + Math.max(30, font.split(ConsoleText.component(reason), width).size() * 9 + 3));
 		}
 
 		addFormLabel("Model", x, y);
@@ -1669,7 +1787,7 @@ public final class AgentControlScreen extends Screen {
 
 		addFormLabel("Name", x, y);
 		y += LABEL_HEIGHT;
-		nameInput = consoleEditBox(x, y, width, 22, "agent-name", Component.literal("Optional. We'll pick one if you leave it empty"));
+		nameInput = consoleEditBox(x, y, width, 22, "agent-name", Component.literal("Leave it empty and it gets one"));
 		nameInput.setMaxLength(AgentConstants.MAX_USER_NAME_LENGTH);
 		nameInput.setValue(name);
 		nameInput.setResponder(value -> name = value);
@@ -1743,11 +1861,11 @@ public final class AgentControlScreen extends Screen {
 		int top = createScroll == 0 ? Math.max(layout().contentTop(), y) : y;
 		ConsoleButton rescan = ghostButton("Rescan", right - width + 8, top, width, 14, () -> {
 			AgentControlClient.requestProviderRescan();
-			setFeedback("Checking the server machine for model tools...", false);
+			setFeedback("Looking for Codex and Claude Code...", false);
 		}).withIcon(PixelMark.TURNING);
 		rescan.active = canControl();
 		rescan.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
-				"Check the server machine again for model tools, how they sign in and their models. Starts no model calls.")));
+				"Look again for Codex and Claude Code. This costs nothing.")));
 		addRenderableWidget(rescan);
 	}
 
@@ -1763,18 +1881,27 @@ public final class AgentControlScreen extends Screen {
 		for (var row : AgentControlCatalog.providerRows()) {
 			String id = row.id();
 			boolean editing = editingKeyProvider.equals(id);
-			ConsoleButton action = consoleButton(editing ? "Cancel" : row.apiKeySuffix() == null ? "Add API key" : "Remove key",
+			ConsoleButton action = consoleButton(editing ? "Cancel" : row.apiKeySaved() ? "Remove key" : "Add API key",
 					x + width - 104, y + 9, 96, 22, false, () -> {
 						if (editing) { clearKeyDraft(); rebuildWidgets(); }
-						else if (row.apiKeySuffix() != null) submitProviderKey(id, "");
+						else if (row.apiKeySaved()) submitProviderKey(id, "");
 						else { clearKeyDraft(); editingKeyProvider = id; rebuildWidgets(); }
 					});
 			// A missing tool can't use a new key, but a key saved earlier must stay removable.
 			action.active = canControl() && (editing || localKeys)
-					&& (row.apiKeySuffix() != null || !Boolean.FALSE.equals(row.installed()));
+					&& (row.apiKeySaved() || !Boolean.FALSE.equals(row.installed()));
 			action.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(keyStatusLine(row) + ". " + (localKeys
-					? "A key set in the server's environment overrides a key saved here."
+					? "If the computer already has a key set for all programs, that one is used first."
 					: AgentControlClient.LOCAL_KEY_ONLY_REASON + " On a dedicated server, use the tool's own login or environment variables there."))));
+			if (offersSignIn(row, localKeys, serverCanControl())) {
+				int signInWidth = signInWidth(width, ConsoleButton.fittedWidth(font, "Sign in", false));
+				String name = tr("screen.mineagen.provider." + id);
+				ConsoleButton signIn = consoleButton(Component.literal("Sign in"), x + width - 104 - KEY_BUTTON_GAP - signInWidth, y + 9, signInWidth, 22,
+						false, () -> boatRailAction("sign_in:" + id, tr("screen.mineagen.boat.opening", name)));
+				signIn.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal(
+						"Opens your browser to sign in to " + name + ". It uses the plan you already have.")));
+				addRenderableWidget(signIn);
+			}
 			addRenderableWidget(action);
 			if (editing) {
 				keyInput = new ConsoleEditBox(font, x + 8, y + 42, width - 90, 22,
@@ -1782,16 +1909,30 @@ public final class AgentControlScreen extends Screen {
 				keyInput.maskSecret();
 				keyInput.setMaxLength(512);
 				keyInput.setValue(keyDraft);
-				keyInput.setResponder(value -> keyDraft = value);
 				keyInput.setEditable(canControl());
 				addRenderableWidget(keyInput);
 				ConsoleButton save = primaryButton("Save", x + width - 76, y + 42, 68, 22, () -> submitProviderKey(id, keyDraft));
-				save.active = canControl() && localKeys;
+				// An empty save would remove the key and read as success.
+				save.active = canControl() && localKeys && !keyDraft.isBlank();
+				keyInput.setResponder(value -> {
+					keyDraft = value;
+					save.active = canControl() && localKeys && !value.isBlank();
+				});
 				addRenderableWidget(save);
 			}
 			y += PROVIDER_KEY_ROW_HEIGHT + (editing ? 30 : 0);
 		}
 		addBackFooter();
+	}
+
+	/** The browser opens on the computer running the world, so only its own player, and only when allowed to change things, gets the button. */
+	static boolean offersSignIn(dev.agaminggod.mineagen.control.AgentControlProvider row, boolean host, boolean allowed) {
+		return host && allowed && List.of("codex", "claude").contains(row.id()) && BoatPanelPresentation.modelRow(row.id(), row).signIn();
+	}
+
+	/** On a narrow page the button is only as wide as its word, so the row's own text keeps its room. */
+	static int signInWidth(int pageWidth, int fitted) {
+		return pageWidth < 360 ? fitted : Math.max(70, fitted);
 	}
 
 	private void clearKeyDraft() {
@@ -1803,10 +1944,10 @@ public final class AgentControlScreen extends Screen {
 
 	private void submitProviderKey(String id, String value) {
 		boolean local = AgentControlClient.canSaveProviderApiKey();
-		boolean sent = local && AgentControlClient.setProviderApiKey(id, value);
+		boolean sent = local && AgentControlClient.setProviderApiKey(id, value.strip());
 		clearKeyDraft();
-		setFeedback(sent ? "Key change sent. Checking the tools again..."
-				: local ? "Could not send the key change." : AgentControlClient.LOCAL_KEY_ONLY_REASON, !sent);
+		setFeedback(sent ? value.isBlank() ? "Removing the key..." : "Saving the key..."
+				: local ? "The key wasn't changed. Try again." : AgentControlClient.LOCAL_KEY_ONLY_REASON, !sent);
 		rebuildWidgets();
 	}
 
@@ -1814,17 +1955,19 @@ public final class AgentControlScreen extends Screen {
 		return row.label();
 	}
 
-	/** How the tool signs in. The reported account name is never shown: the plan or the key's last four say enough. */
+	/** How the tool signs in. The reported account name is never shown: the plan or a saved key says enough. */
 	static String providerSignIn(dev.agaminggod.mineagen.control.AgentControlProvider row) {
-		if (row.apiKeySuffix() != null) return "API key ····" + row.apiKeySuffix();
+		if (row.apiKeySaved()) return "API key saved";
 		if (Boolean.FALSE.equals(row.installed()) || Boolean.FALSE.equals(row.signedIn())) return "";
 		if (row.plan() != null && !row.plan().isBlank()) return capitalize(row.plan()) + " plan";
 		return Boolean.TRUE.equals(row.signedIn()) ? "Signed in" : "";
 	}
 
 	static String keyStatusLine(dev.agaminggod.mineagen.control.AgentControlProvider row) {
-		if (Boolean.FALSE.equals(row.installed())) return "Not installed. An API key can't replace the tool itself";
-		if (Boolean.FALSE.equals(row.signedIn()) && row.apiKeySuffix() == null) return "Not signed in. Run the tool's login there, or add an API key";
+		if (Boolean.FALSE.equals(row.installed())) return "Not installed. A key alone isn't enough, so install it first";
+		if (Boolean.FALSE.equals(row.signedIn()) && !row.apiKeySaved()) return AgentControlClient.canSaveProviderApiKey()
+				? "Not signed in"
+				: "Not signed in. That's done on the computer running this world";
 		String signIn = providerSignIn(row);
 		return providerStatus(row) + (signIn.isBlank() ? "" : "  ·  " + signIn);
 	}
@@ -1887,12 +2030,15 @@ public final class AgentControlScreen extends Screen {
 		int x = layout.formLeft();
 		int width = layout.formWidth();
 		int y = bodyTop();
-		ConsoleText.text(graphics, font, "Model tools on the server machine", x, y + 1, MUTED);
+		ConsoleText.text(graphics, font, "On the computer running this world", x, y + 1, MUTED);
 		y += LABEL_HEIGHT + 2;
 		if (AgentControlCatalog.providerRows().isEmpty()) {
-			graphics.text(font, ConsoleText.component("No model tool found yet. Install Codex CLI or Claude Code there, then rescan."),
-					x, y + 4, MUTED, true);
-			y += 24;
+			y += 4;
+			for (String line : wrap(aiAway() ? cannotThink(snapshot, "Codex and Claude Code show up here in a moment.") : NO_AI, width)) {
+				ConsoleText.text(graphics, font, line, x, y, MUTED);
+				y += 11;
+			}
+			y += 9;
 		}
 		for (var row : AgentControlCatalog.providerRows()) {
 			boolean editing = editingKeyProvider.equals(row.id());
@@ -1900,15 +2046,17 @@ public final class AgentControlScreen extends Screen {
 			ConsoleDraw.hairline(graphics, x, x + width, y + rowHeight, ConsoleTheme.HAIRLINE);
 			renderProviderMark(graphics, row.id(), row.label(), x + 8, y + 10, 20);
 			String title = row.label() + (row.version() == null ? "" : "  v" + row.version());
-			graphics.text(font, ConsoleText.component(fit(title, width - 150)), x + 36, y + 9, TEXT, true);
+			int signInRoom = offersSignIn(row, AgentControlClient.canSaveProviderApiKey(), serverCanControl())
+					? KEY_BUTTON_GAP + signInWidth(width, ConsoleButton.fittedWidth(font, "Sign in", false)) : 0;
+			graphics.text(font, ConsoleText.component(fit(title, width - 150 - signInRoom)), x + 36, y + 9, TEXT, true);
 			ConsoleDraw.surface(graphics, x + 36, y + 24, 4, 4, providerStatusColor(row));
 			// The button's tooltip carries the full sentence.
-			ConsoleText.text(graphics, font, fitLabel(keyStatusLine(row), width - 43 - 112), x + 43, y + 22, MUTED);
+			ConsoleText.text(graphics, font, fitLabel(keyStatusLine(row), width - 43 - 112 - signInRoom), x + 43, y + 22, MUTED);
 			y += PROVIDER_KEY_ROW_HEIGHT + (editing ? 30 : 0);
 		}
 		// Off the host machine a key cannot be saved, so that reason replaces the billing note.
 		String note = AgentControlClient.canSaveProviderApiKey()
-				? KEY_BILLING_NOTE + " A key set in the server's environment overrides one saved here."
+				? KEY_BILLING_NOTE + " If the computer already has a key set for all programs, that one is used first."
 				: AgentControlClient.LOCAL_KEY_ONLY_REASON;
 		int lineY = y + 6;
 		for (String line : wrap(note, width)) {
@@ -1935,15 +2083,17 @@ public final class AgentControlScreen extends Screen {
 		int width = layout.contentWidth();
 		// The editor sits 6 px inside its drawn surface (renderInputSurfaces).
 		int promptY = bodyTop() + 6;
-		int promptHeight = Math.max(40, layout.contentBottom() - promptY - ROW_HEIGHT - 6 - FORM_GAP);
+		// Without its AI, a line under the box says why the buttons are off.
+		int promptHeight = Math.max(40, layout.contentBottom() - promptY - ROW_HEIGHT - 6 - FORM_GAP - (aiAway() ? 12 : 0));
 		promptInput = multiLineInput(x + 6, promptY, width - 12, promptHeight, "Agent task",
-				"Describe a clear outcome, for example: Build a safe shelter before night");
+				"Say what you want, like: Build a safe shelter before night");
 		addRenderableWidget(promptInput);
 		int buttonWidth = (width - GAP * 2) / 3;
 		int actionY = layout.contentBottom() - ROW_HEIGHT;
 		for (int index = 0; index < 3; index++) {
 			String operation = List.of("start", "queue", "steer").get(index);
-			String label = List.of("Start now", "Add to queue", "Adjust current task").get(index);
+			String label = List.of("Do it now", "Add to its list", "Change what it's doing").get(index);
+			if (index == 2 && ConsoleButton.fittedWidth(font, label, true) > buttonWidth) label = "Change its task";
 			ConsoleButton action = index == 0
 					? primaryButton(label,
 							x + index * (buttonWidth + GAP), actionY, buttonWidth, ROW_HEIGHT,
@@ -1968,10 +2118,16 @@ public final class AgentControlScreen extends Screen {
 		int y = layout.footerY();
 		addRenderableWidget(consoleButton("Keep agent", layout.contentLeft(), y, buttonWidth, ROW_HEIGHT,
 				false, () -> show(Page.MANAGE)));
-		ConsoleButton remove = dangerButton("Remove permanently", layout.contentRight() - buttonWidth, y,
+		ConsoleButton remove = dangerButton("Remove for good", layout.contentRight() - buttonWidth, y,
 				buttonWidth, ROW_HEIGHT, this::submitConfirmedRemove).withIcon(PixelMark.BIN);
 		remove.active = canControl();
 		addRenderableWidget(remove);
+	}
+
+	/** The short form is for the smallest screens, where the long one would lose its On or Off. */
+	private String progressLabel(boolean on, int room) {
+		String label = "Tells you what it's doing: " + (on ? "On" : "Off");
+		return ConsoleButton.fittedWidth(font, label, false) <= room ? label : "Tells you: " + (on ? "On" : "Off");
 	}
 
 	private void initManage() {
@@ -1997,7 +2153,7 @@ public final class AgentControlScreen extends Screen {
 		top += LABEL_HEIGHT;
 		for (int index = 0; index < 3; index++) {
 			String operation = List.of("stop", "resume", "respawn").get(index);
-			String label = List.of("Pause work", "Resume work", "Respawn").get(index);
+			String label = List.of("Pause", "Resume", "Respawn").get(index);
 			ConsoleButton action = consoleButton(label,
 					x + index * (buttonWidth + GAP), top, buttonWidth, ROW_HEIGHT, false,
 					() -> submitAgentOperation(operation))
@@ -2008,7 +2164,7 @@ public final class AgentControlScreen extends Screen {
 			addRenderableWidget(action);
 		}
 		ConsoleButton automatic = consoleButton(
-				agent.automaticProgress() ? "Automatic progress: On" : "Automatic progress: Off",
+				progressLabel(agent.automaticProgress(), half),
 				x, behaviourTop + LABEL_HEIGHT, half, ROW_HEIGHT, agent.automaticProgress(),
 				() -> submitAgentOperation("auto"));
 		automatic.active = canControl();
@@ -2026,7 +2182,7 @@ public final class AgentControlScreen extends Screen {
 				});
 		planWindow.withIcon(PixelMark.MAP);
 		planWindow.active = canControl();
-		planWindow.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal("Open the selected agent's live dependency map in a separate window. Closing it leaves the task running.")));
+		planWindow.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal("See its whole plan in its own window. Closing that doesn't stop it.")));
 		addRenderableWidget(planWindow);
 		ConsoleButton terminalWindow = consoleButton("Model terminal: " + (dev.agaminggod.mineagen.client.control.LiveAgentWindows.terminalEnabled() ? "On" : "Off"),
 				x + half + GAP, windowsTop + LABEL_HEIGHT, half, ROW_HEIGHT,
@@ -2036,7 +2192,7 @@ public final class AgentControlScreen extends Screen {
 				});
 		terminalWindow.withIcon(PixelMark.PROMPT);
 		terminalWindow.active = canControl();
-		terminalWindow.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal("View the agent's model output, tools and usage, whichever provider runs it. This starts no additional model calls.")));
+		terminalWindow.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.literal("See everything it thinks and does, as it happens. Looking costs nothing.")));
 		addRenderableWidget(terminalWindow);
 		addBackFooter();
 	}
@@ -2123,13 +2279,13 @@ public final class AgentControlScreen extends Screen {
 		};
 		String help = switch (page) {
 			case OVERVIEW, ROSTER -> snapshot == null || snapshot.agents().isEmpty()
-					? "Agents play the game for you. Create one to get started."
+					? "Agents play the game for you. Press New agent to bring one in."
 					: snapshot.agents().size() + (snapshot.agents().size() == 1 ? " agent" : " agents") + ". Pick one to give it a task or manage it.";
-			case CREATE -> "Pick a brain, choose how it thinks, and drop it into your world.";
-			case KEYS -> "How each model tool on the server machine signs in.";
-			case TASK -> agent == null ? "" : AgentControlPresentation.stateLabel(agent) + ". Describe one clear outcome; you can queue more later.";
+			case CREATE -> "Pick its AI, give it a name, and drop it into your world.";
+			case KEYS -> "How your agents' AI signs in.";
+			case TASK -> agent == null ? "" : AgentControlPresentation.stateLabel(agent) + ". Ask for one thing at a time; you can add more after it.";
 			case MANAGE -> agent == null ? "" : AgentControlPresentation.profileLabel(agent) + "  ·  " + AgentControlPresentation.stateLabel(agent);
-			case REMOVE_CONFIRM -> "This deletes the agent and its saved progress. It can't be undone.";
+			case REMOVE_CONFIRM -> "";
 		};
 		int x = page == Page.CREATE || page == Page.KEYS ? layout.formLeft() : layout.contentLeft();
 		int available = page == Page.CREATE || page == Page.KEYS ? layout.formWidth() : layout.contentWidth();
@@ -2150,13 +2306,13 @@ public final class AgentControlScreen extends Screen {
 		if (snapshot == null) {
 			Optional<String> error = AgentControlClient.snapshotError();
 			renderEmptyState(graphics, layout.canvasLeft(), layout.canvasRight(), top,
-					error.isPresent() ? "Can't reach the agents" : "Loading your agents...",
+					error.isPresent() ? tr("screen.mineagen.board.unreachable") : tr("screen.mineagen.board.loading"),
 					error.orElse(""), error.isPresent() ? ERROR : MUTED);
 			return;
 		}
 		if (snapshot.agents().isEmpty()) {
-			renderEmptyState(graphics, layout.canvasLeft(), layout.canvasRight(), top, "No agents yet",
-					"Create one, choose its brain, then give it a clear task.", MUTED);
+			renderEmptyState(graphics, layout.canvasLeft(), layout.canvasRight(), top, tr("screen.mineagen.board.empty.title"),
+					firstStep(), MUTED);
 			return;
 		}
 		AgentControlAgent selected = selectedAgent();
@@ -2247,13 +2403,19 @@ public final class AgentControlScreen extends Screen {
 		renderEmptyStateAt(graphics, left, right, top + Math.max(16, (layout().contentBottom() - top) / 2 - 30), title, detail, detailColor);
 	}
 
+	private List<String> emptyDetail(String detail, int room) {
+		return capBannerLines(wrap(detail, room), 2, room, value -> ConsoleText.width(font, value));
+	}
+
 	private void renderEmptyStateAt(GuiGraphicsExtractor graphics, int left, int right, int y, String title, String detail, int detailColor) {
 		int center = (left + right) / 2;
 		ConsoleDraw.well(graphics, center - 9, y + 14, 18, 18, ConsoleTheme.TRACK);
 		PixelMark.PERSON.drawIn(graphics, center - 9, y + 14, 18, MUTED);
 		Component heading = ConsoleText.component(title);
 		graphics.text(font, heading, center - font.width(heading) / 2, y + 42, TEXT, true);
-		if (!detail.isBlank()) ConsoleText.centered(graphics, font, fit(detail, right - left), center, y + 56, detailColor);
+		if (detail.isBlank()) return;
+		List<String> lines = emptyDetail(detail, right - left);
+		for (int index = 0; index < lines.size(); index++) ConsoleText.centered(graphics, font, lines.get(index), center, y + 56 + index * 11, detailColor);
 	}
 
 	private void renderCreate(GuiGraphicsExtractor graphics) {
@@ -2268,10 +2430,9 @@ public final class AgentControlScreen extends Screen {
 		int y = emptyCreateTop;
 		// With the coordinator down nothing can scan, so its own reason is the answer,
 		// not "no tool found", which sends a player with working tools to the wrong place.
-		String message = snapshot != null && !snapshot.automationAvailable() ? snapshot.automationStatus()
-				: AgentControlCatalog.providerRows().isEmpty()
-				? "No model tool found on the server machine yet. Install Codex CLI or Claude Code there, then rescan."
-				: "None of these tools can run an agent yet. Sign one in, or add an API key under Sign-in & keys.";
+		if (snapshot != null && status().danger() && !snapshot.automationAvailable() && bannerHoldsAll()) return;
+		String message = snapshot != null && !snapshot.automationAvailable() ? cannotThink(snapshot, "Codex and Claude Code show up here in a moment.")
+				: noAiReason(AgentControlCatalog.providerRows(), AgentControlClient.canSaveProviderApiKey());
 		int color = snapshot != null && !snapshot.automationAvailable() && !snapshot.automationStarting() ? ERROR : MUTED;
 		graphics.textWithWordWrap(font, ConsoleText.component(message), x, y, width, color);
 	}
@@ -2280,10 +2441,12 @@ public final class AgentControlScreen extends Screen {
 		AgentControlAgent agent = selectedAgent();
 		if (agent == null) return;
 		AgentControlLayout layout = layout();
-		if (!canUseAutomation()) {
-			graphics.text(font, ConsoleText.component("Tasks are off until automation is ready."), contentLeft(),
-					layout.contentBottom() - ROW_HEIGHT - 14,
-					snapshot != null && snapshot.automationStarting() ? MUTED : ERROR, true);
+		if (aiAway()) {
+			boolean waking = snapshot == null || snapshot.automationStarting();
+			String text = waking ? WAKING + " You can give them a task in a moment." : CANNOT_THINK;
+			if (ConsoleText.width(font, text) > layout.contentWidth()) text = WAKING;
+			graphics.text(font, ConsoleText.component(text), contentLeft(),
+					layout.contentBottom() - ROW_HEIGHT - 14, waking ? MUTED : ERROR, true);
 		}
 	}
 
@@ -2306,9 +2469,10 @@ public final class AgentControlScreen extends Screen {
 		ConsoleDraw.surface(graphics, left, top, width, 60, ConsoleTheme.DANGER_SURFACE);
 		PixelMark.BIN.drawIn(graphics, left + 14, top + 12, 12, ERROR);
 		graphics.text(font, ConsoleText.component("Remove " + fit(agent.displayName(), width - 60)), left + 34, top + 14, TEXT, true);
-		graphics.text(font, ConsoleText.component("Its saved progress is deleted too. This can't be undone."), left + 34, top + 30, MUTED, true);
-		graphics.text(font, ConsoleText.component("Choose Keep agent to go back without changing anything."), left + 34, top + 42,
-				MUTED, true);
+		// On the smallest screens the first sentence takes both lines.
+		List<String> lines = new ArrayList<>(wrap("It leaves your world for good, and its saved progress goes too.", width - 34 - 8));
+		lines.add("Press Keep agent if you've changed your mind.");
+		for (int index = 0; index < 2; index++) ConsoleText.text(graphics, font, lines.get(index), left + 34, top + 30 + index * 12, MUTED);
 	}
 
 	private void renderInputSurfaces(GuiGraphicsExtractor graphics) {
@@ -2336,21 +2500,66 @@ public final class AgentControlScreen extends Screen {
 			return new Status(feedback, toneColor(tone), shortText, feedbackError);
 		}
 		if (mutationState.mutationPending()) {
-			return new Status("Waiting for the server...", toneColor(AgentControlResult.Tone.PENDING), "Waiting...", false);
+			return new Status("Waiting for your world...", toneColor(AgentControlResult.Tone.PENDING), "Waiting...", false);
 		}
 		if (snapshot == null) return new Status("Connecting", ConsoleTheme.WARNING, "Connecting", false);
 		if (!snapshot.canControl()) {
-			return new Status("View only. Operator permission is needed to make changes", ConsoleTheme.WARNING, "View only", false);
+			return new Status(lookOnly(), ConsoleTheme.WARNING, "View only", false);
 		}
 		if (!snapshot.automationAvailable()) return automationStatus(snapshot);
 		return new Status("Online", SUCCESS, "Online", false);
+	}
+
+	/** The host of a world without cheats is an operator nowhere, so that word would send them nowhere. */
+	private static String lookOnly() {
+		return AgentControlClient.canSaveProviderApiKey() ? "Cheats are off, so you can only look. "
+				+ dev.agaminggod.mineagen.client.compat.McClientCompat.allowCheats(AgentControlClient.hardcoreWorld()) : LOOK_ONLY;
+	}
+
+	/** Why no AI can be picked, and the way to one. {@code host}: this player's own computer runs the world. */
+	static String noAiReason(List<dev.agaminggod.mineagen.control.AgentControlProvider> rows, boolean host) {
+		if (rows.isEmpty()) return NO_AI;
+		if (rows.stream().anyMatch(row -> row.installed() == null)) return CHECKING;
+		if (rows.stream().allMatch(row -> Boolean.FALSE.equals(row.installed()))) return NO_AI;
+		return host ? SIGN_IN_FIRST : SIGN_IN_THERE;
+	}
+
+	/** The first page without agents: the first step this player has to take. */
+	static String firstStepKey(List<dev.agaminggod.mineagen.control.AgentControlProvider> rows, boolean anyReady, boolean host) {
+		if (anyReady || rows.isEmpty() || rows.stream().anyMatch(row -> row.installed() == null)) return "screen.mineagen.board.empty.detail";
+		if (rows.stream().allMatch(row -> Boolean.FALSE.equals(row.installed()))) return "screen.mineagen.board.empty.install";
+		return host ? "screen.mineagen.board.empty.sign_in" : "screen.mineagen.board.empty.sign_in_there";
+	}
+
+	private static String firstStep() {
+		return tr(firstStepKey(AgentControlCatalog.providerRows(), !AgentControlCatalog.isEmpty(), AgentControlClient.canSaveProviderApiKey()));
 	}
 
 	/** Red only when automation has failed; while it starts, the same tone as connecting to the server. */
 	static Status automationStatus(AgentControlSnapshot snapshot) {
 		return snapshot.automationStarting()
 				? new Status("Starting", ConsoleTheme.WARNING, "Starting", false)
-				: new Status(snapshot.automationStatus(), ERROR, "Automation offline", true);
+				: new Status(cannotThink(snapshot, ""), ERROR, "Away", true);
+	}
+
+	/** Why the agents can't take a task: still waking up, followed by {@code whenWaking}, or away with what to do about it. */
+	static String cannotThink(AgentControlSnapshot snapshot, String whenWaking) {
+		if (snapshot == null || snapshot.automationStarting()) return WAKING + " " + whenWaking;
+		if (!snapshot.canControl()) return lookOnly();
+		return CANNOT_THINK + " " + plainReason(snapshot.automationStatus().replaceFirst("^Automation is offline[.:] *", ""));
+	}
+
+	private static final String LOG = "the reason is in logs/mineagen-coordinator-error.log or logs/latest.log.";
+	private static final java.util.regex.Pattern STOPPED_OFTEN = java.util.regex.Pattern.compile("^Coordinator stopped repeatedly; retrying every (\\d+ minutes)\\..*");
+
+	/** The server's reason in a player's words. One that names what is missing, such as Node.js, stays as it is. */
+	private static String plainReason(String reason) {
+		var often = STOPPED_OFTEN.matcher(reason);
+		if (often.matches()) return "They stopped several times in a row, so they try again every " + often.group(1) + "; " + LOG;
+		if (reason.startsWith("Minecraft is set not to start the coordinator")) return "This Minecraft is set not to start them on its own.";
+		// The bridge could not open, which leaves nothing in the log.
+		if (reason.startsWith("Restart Minecraft after checking the bridge")) return "Restart Minecraft to wake them up.";
+		return reason.isBlank() || reason.startsWith("Restart Minecraft after") ? "Restart Minecraft to wake them up; if that doesn't help, " + LOG : reason;
 	}
 
 	/** Only a server-confirmed line is a success; a line the screen wrote itself is pending. */
@@ -2422,8 +2631,9 @@ public final class AgentControlScreen extends Screen {
 		if (max == 0) return List.of();
 		List<String> kept = new java.util.ArrayList<>(lines.subList(0, max - 1));
 		String rest = String.join(" ", lines.subList(max - 1, lines.size()));
-		while (!rest.isEmpty() && measure.applyAsInt(rest + "...") > width) rest = rest.substring(0, rest.length() - 1);
-		kept.add(rest.stripTrailing() + "...");
+		int end = rest.length();
+		while (end > 0 && measure.applyAsInt(rest.substring(0, end) + "...") > width) end--;
+		kept.add(ConsoleText.atWord(rest, end) + "...");
 		return List.copyOf(kept);
 	}
 
@@ -2460,6 +2670,13 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	/** While a focused text box defers the rebuild, the header shows the text shortened instead. */
+	/** False too when a small screen cut the text short. */
+	private boolean bannerHoldsAll() {
+		List<String> lines = bannerLines();
+		return bannerHolds(lines) && lines.equals(AgentControlResult.wrap(status().text(), bannerTextWidth(AgentControlLayout.calculate(width, height)),
+				value -> ConsoleText.width(font, value)));
+	}
+
 	private boolean bannerHolds(List<String> lines) {
 		return !lines.isEmpty() && builtBannerInset >= bannerInset(lines.size());
 	}
@@ -2502,7 +2719,7 @@ public final class AgentControlScreen extends Screen {
 		if (agent == null) return;
 		if (rejectPendingMutation()) return;
 		if (!canUseAutomation()) {
-			setFeedback(snapshot == null ? "Automation is not ready" : snapshot.automationStatus(), true);
+			setFeedback(cannotThink(snapshot, "Try again in a few seconds."), true);
 			return;
 		}
 		try {
@@ -2539,23 +2756,23 @@ public final class AgentControlScreen extends Screen {
 	private boolean send(String command, String pendingMessage) {
 		if (rejectPendingMutation()) return false;
 		if (!serverCanControl()) {
-			setFeedback("View only. Operator permission is required to make changes.", true);
+			setFeedback(lookOnly(), true);
 			return false;
 		}
 		OptionalLong receipt = AgentControlClient.sendCommandWithReceipt(command);
 		if (receipt.isPresent()) {
 			mutationState = mutationState.beginMutation(receipt.getAsLong());
-			setFeedback(pendingMessage + " Awaiting server update.", false);
+			setFeedback(pendingMessage, false);
 			rebuildWidgets();
 			return true;
 		}
-		setFeedback("Not connected to a compatible server", true);
+		setFeedback("This server doesn't have a matching Mineagen, so there's nothing to control.", true);
 		return false;
 	}
 
 	private boolean rejectPendingMutation() {
 		if (!mutationState.mutationPending()) return false;
-		setFeedback("Wait for the current server update before sending another command.", true);
+		setFeedback("Hang on, your last change is still going through.", true);
 		return true;
 	}
 
@@ -2806,6 +3023,11 @@ public final class AgentControlScreen extends Screen {
 		return snapshot != null && snapshot.canControl();
 	}
 
+	/** The AI side is starting or down. An order on its way, or only being allowed to look, is not that. */
+	private boolean aiAway() {
+		return snapshot == null || !snapshot.automationAvailable();
+	}
+
 	private boolean canUseAutomation() {
 		return canControl() && snapshot.automationAvailable();
 	}
@@ -2829,9 +3051,7 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	private String fit(String value, int available) {
-		if (font.width(value) <= available) return value;
-		String suffix = "...";
-		return font.plainSubstrByWidth(value, Math.max(1, available - font.width(suffix))) + suffix;
+		return ConsoleText.fit(font, value, available);
 	}
 
 	record CreateSelection(String provider, String model, String reasoning, String serviceTier) {

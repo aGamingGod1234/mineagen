@@ -174,8 +174,14 @@ public final class AgentControlVerification {
 			AgentControlSnapshotPayload.CODEC.encode(buffer, AgentControlSnapshotPayload.fromSnapshot(saturated));
 			assertEquals(saturated, AgentControlSnapshotPayload.CODEC.decode(buffer).snapshot(),
 					"maximum aggregate round trips through the actual packet string codec");
+			String later = AgentControlSnapshotCodec.encode(new AgentControlSnapshot(AgentControlSnapshot.SCHEMA_VERSION, true, true, "ready",
+					1L, List.of(), List.of())).replace("\"schemaVersion\":" + AgentControlSnapshot.SCHEMA_VERSION, "\"schemaVersion\":99");
+			assertTrue(later.contains("99"), "the snapshot is one of a later Mineagen");
+			net.minecraft.network.codec.ByteBufCodecs.stringUtf8(AgentControlSnapshotCodec.MAX_ENCODED_BYTES).encode(buffer, later);
+			assertEquals(null, AgentControlSnapshotPayload.CODEC.decode(buffer).snapshot(),
+					"a server with a later Mineagen does not throw the player out");
 		} finally { buffer.release(); }
-		return 4;
+		return 6;
 	}
 
 	private static int verifyProviderPresets() {
@@ -243,6 +249,8 @@ public final class AgentControlVerification {
 				AgentControlCommandBuilder.agent("respawn", AGENT_UUID),
 				"dead-agent respawn command"
 		);
+		assertEquals("mineagen spectate " + AGENT_UUID, AgentControlCommandBuilder.agent("spectate", AGENT_UUID), "watch command");
+		assertEquals("mineagen takeover " + AGENT_UUID, AgentControlCommandBuilder.agent("takeover", AGENT_UUID), "take over command");
 		expectFailure(
 				() -> AgentControlCommandBuilder.agent("remove;op", AGENT_UUID),
 				"operation allowlist"
@@ -251,7 +259,7 @@ public final class AgentControlVerification {
 				() -> AgentControlCommandBuilder.prompt("start", AGENT_UUID, " "),
 				"blank prompt"
 		);
-		return 8;
+		return 10;
 	}
 
 	private static int verifySelectionStability() {

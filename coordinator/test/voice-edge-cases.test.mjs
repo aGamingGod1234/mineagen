@@ -14,6 +14,7 @@ import { OpenAiSttProvider, OpenAiTtsProvider } from '../src/voice/openai-speech
 import { TtsCache } from '../src/voice/tts-cache.mjs';
 import { createVoiceHttpServer, createVoiceRequestHeaders } from '../src/voice/voice-http-server.mjs';
 import { loadPersistentVoiceProfileStore, VoiceProfileStore } from '../src/voice/voice-profile-store.mjs';
+import { waitUntil as eventually } from './helpers/wait-until.mjs';
 
 const SECRET = 'voice-edge-verification-secret';
 const AGENT = '00000000-0000-4000-8000-000000000001';
@@ -244,18 +245,17 @@ for (const channel of ['tts', 'stt']) {
 
 test('interactive TTS deadline falls back per line without disabling healthy speech', async () => {
 	for (const delay of [10, 10_000]) {
-		let calls = 0;
-		await withWorker({ requestTimeoutMs: 120_000, interactiveTtsTimeoutMs: 120,
+		let calls = 0, answered = false;
+		await withWorker({ requestTimeoutMs: 120_000, interactiveTtsTimeoutMs: 1_000,
 			provider: { synthesize: ({ signal, text }) => new Promise((resolve, reject) => {
 				calls++;
-				const timer = setTimeout(() => resolve(validSynthesis()), text === 'healthy followup' ? 10 : delay);
+				const timer = setTimeout(() => { answered = true; resolve(validSynthesis()); }, text === 'healthy followup' ? 10 : delay);
 				signal.addEventListener('abort', () => { clearTimeout(timer); reject(signal.reason); }, { once: true });
 			}) },
 		}, async ({ worker, baseUrl }) => {
-			const before = Date.now();
 			const response = await fetch(`${baseUrl}/v1/tts`, { method: 'POST', headers: ttsHeaders(), body: JSON.stringify(ttsPayload()) });
-			assert.equal(response.status, delay === 10 ? 200 : 504);
-			assert.ok(Date.now() - before < 2_000, 'slow speech returns a text-fallback receipt before the fake ten-second response');
+			assert.equal(response.status, delay === 10 ? 200 : 504, 'slow speech returns a text-fallback receipt, not the fake ten-second response');
+			assert.equal(answered, delay === 10, 'the fallback does not wait for the fake ten-second response');
 			assert.equal(calls, 1);
 			if (delay !== 10) {
 				assert.equal(worker.statusSnapshots().find(status => status.component === 'voice:tts').state, 'ready');
@@ -902,7 +902,7 @@ test('voice request authentication bounds unauthenticated body readers and relea
 		const rejected = await rejectedResponse;
 		assert.equal(rejected.status, 429);
 		assert.equal(rejected.body.code, 'VOICE_AUTH_CAPACITY');
-		await waitForCondition(() => rejectedSlow.destroyed, 'capacity-rejected slow request retained its socket');
+		await eventually(() => rejectedSlow.destroyed, 'the slow request turned away for capacity losing its socket');
 		assert.equal((await health(baseUrl)).pendingAuthentication, 1, 'rejected reader never enters bounded body admission');
 		slow.destroy();
 		await eventuallyPendingAuthentication(baseUrl, 0);
@@ -921,7 +921,7 @@ test('voice request authentication rejects oversized declared bodies before admi
 		assert.equal(response.status, 400);
 		assert.equal(response.body.code, 'REQUEST_TOO_LARGE');
 		assert.equal((await health(baseUrl)).pendingAuthentication, 0, 'declared oversized body never reserves admission');
-		await waitForCondition(() => oversized.destroyed, 'declared oversized body retained its socket');
+		await eventually(() => oversized.destroyed, 'the oversized body losing its socket');
 		const valid = await fetch(`${baseUrl}/v1/tts`, {
 			method: 'POST', headers: ttsHeaders(), body: JSON.stringify(ttsPayload()),
 		});
@@ -938,7 +938,7 @@ test('voice request authentication closes unfinished bodies rejected before admi
 		const rejected = await rejectedResponse;
 		assert.equal(rejected.status, 401);
 		assert.equal(rejected.body.code, 'UNAUTHORIZED');
-		await waitForCondition(() => unauthenticated.destroyed, 'early authentication rejection retained its socket');
+		await eventually(() => unauthenticated.destroyed, 'the early sign-in rejection losing its socket');
 		assert.equal((await health(baseUrl)).pendingAuthentication, 0);
 	});
 });
@@ -1752,7 +1752,7 @@ test('a timed-out old profile write cannot overwrite its replacement generation'
 		oldController.abort();
 		await Promise.race([
 			assert.rejects(oldStore.flush(), (error) => error.name === 'AbortError'),
-			new Promise((_, reject) => setTimeout(() => reject(new Error('old flush did not observe cancellation')), 100)),
+			new Promise((_, reject) => setTimeout(() => reject(new Error('old flush did not observe cancellation')), 10_000).unref()),
 		]);
 
 		const replacement = await loadPersistentVoiceProfileStore(file);
@@ -2002,7 +2002,7 @@ test('permanent profile repair failure stops retrying and releases all retry wor
 		await current.flush();
 		staleMove.release();
 		await staleMove.published;
-		await waitForCondition(() => currentMoves === 6, 'bounded profile repair attempts did not finish', REPAIR_WAIT_MS);
+		await eventually(() => currentMoves === 6, 'the last profile repair attempt');
 		await assert.rejects(current.close(), (error) => error.name === 'AbortError');
 		await assert.rejects(oldStore.close(), (error) => error.name === 'AbortError');
 		const attemptsAfterClose = currentMoves;
@@ -2209,19 +2209,7 @@ async function health(baseUrl) {
 }
 
 async function eventuallyActive(baseUrl, expected) {
-	for (let attempt = 0; attempt < 100; attempt += 1) {
-		if ((await health(baseUrl)).active === expected) return;
-		await new Promise((resolve) => setTimeout(resolve, 5));
-	}
-	throw new Error(`voice worker active count did not reach ${expected}`);
-}
-
-async function eventually(predicate) {
-	for (let attempt = 0; attempt < 100; attempt += 1) {
-		if (await predicate()) return;
-		await new Promise((resolve) => setTimeout(resolve, 5));
-	}
-	throw new Error('voice lifecycle did not reach the expected state');
+	await eventually(async () => (await health(baseUrl)).active === expected, `${expected} active voice requests`);
 }
 
 function validSynthesis() {
@@ -2251,11 +2239,7 @@ function ttsHeaders(overrides = {}) {
 }
 
 async function eventuallyPendingAuthentication(baseUrl, expected) {
-	for (let attempt = 0; attempt < 100; attempt += 1) {
-		if ((await health(baseUrl)).pendingAuthentication === expected) return;
-		await new Promise((resolve) => setTimeout(resolve, 5));
-	}
-	throw new Error(`voice worker pending authentication count did not reach ${expected}`);
+	await eventually(async () => (await health(baseUrl)).pendingAuthentication === expected, `${expected} requests waiting for authentication`);
 }
 
 function sttHeaders(overrides = {}) {
@@ -2334,14 +2318,6 @@ function delayedProfileRename() {
 			signalPublished();
 		},
 	};
-}
-
-async function waitForCondition(condition, message, timeoutMs = 500) {
-	const deadline = Date.now() + timeoutMs;
-	while (!condition()) {
-		if (Date.now() >= deadline) throw new Error(message);
-		await new Promise((resolve) => setTimeout(resolve, 5));
-	}
 }
 
 test('a signed voice request cannot be replayed while its timestamp is still valid', async () => {

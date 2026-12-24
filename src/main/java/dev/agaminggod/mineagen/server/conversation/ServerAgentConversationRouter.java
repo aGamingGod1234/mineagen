@@ -7,6 +7,7 @@ import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.server.AgentManager;
+import dev.agaminggod.mineagen.server.CommandVoice;
 import dev.agaminggod.mineagen.server.GoalControl;
 import dev.agaminggod.mineagen.agent.goal.GoalSpec;
 import dev.agaminggod.mineagen.server.goal.DraftIntent;
@@ -38,6 +39,7 @@ public final class ServerAgentConversationRouter {
 	private final GoalSpecRequestSink goalSpecRequestSink;
 	private final GoalCompiler goalCompiler = new GoalCompiler();
 	private final Map<AgentId, Long> sequences = new LinkedHashMap<>();
+	private final WakeLimit wakeLimit = new WakeLimit();
 
 	public ServerAgentConversationRouter(AgentManager manager, ConversationEventSink eventSink) {
 		this(manager, eventSink, draft -> { });
@@ -139,6 +141,9 @@ public final class ServerAgentConversationRouter {
 				Objects.requireNonNull(recipientAgentId, "recipientAgentId must not be null")
 		);
 		OnlineParticipant recipient = resolveRecipient(recipientAgentId.toString());
+		long now = System.currentTimeMillis();
+		boolean mayWake = GoalControl.mayControl(source.createCommandSourceStack())
+				|| wakeLimit.allows(recipientAgentId, source.getUUID().toString(), now);
 		ConversationEvent event = new ConversationEvent(
 				recipientAgentId,
 				source.getUUID().toString(),
@@ -147,9 +152,10 @@ public final class ServerAgentConversationRouter {
 				ConversationKind.PLAYER_MESSAGE,
 				text,
 				recipientRecord.goalRevision(),
-				System.currentTimeMillis(),
+				now,
 				0L,
-				dimensionId(source)
+				dimensionId(source), "", false,
+				mayWake ? ConversationEvent.Wake.USUAL : ConversationEvent.Wake.CONTEXT
 		);
 		DeliveryReceipt receipt = deliverFrom(
 				source,
@@ -162,6 +168,7 @@ public final class ServerAgentConversationRouter {
 		if (!vanillaAlreadyEchoed && !receipt.deliveredIds().contains(source.getUUID().toString())) {
 			source.sendSystemMessage(directComponent(source.getScoreboardName(), recipient.displayName(), event.text(), false));
 		}
+		if (!mayWake) source.sendSystemMessage(Component.literal(WakeLimit.waits(recipient.displayName())));
 		return receipt;
 	}
 
@@ -225,6 +232,7 @@ public final class ServerAgentConversationRouter {
 
 	public void removeAgent(AgentId agentId) {
 		sequences.remove(Objects.requireNonNull(agentId, "agentId must not be null"));
+		wakeLimit.removeAgent(agentId);
 	}
 
 	private DeliveryReceipt deliverFrom(
@@ -265,7 +273,10 @@ public final class ServerAgentConversationRouter {
 			if (participant == null) continue;
 			boolean mirror = receipt.mirroredOperatorIds().contains(deliveredId);
 			boolean seenThroughBody = mirror && PovMessageRelay.relaysAnyTo(participant.player().getUUID(), agentBodies);
-			if (deliverToPlayers && !seenThroughBody && !suppressedPlayerIds.contains(participant.player().getUUID().toString())) {
+			// The "[DM]" line on a bot's own screen wakes it too, so a message over the limit goes to its inbox only.
+			boolean inboxOnly = participant.agentRecord() != null && event.wake() == ConversationEvent.Wake.CONTEXT;
+			if (deliverToPlayers && inboxOnly) PovMessageRelay.show(participant.player(), component(event, sourceName, recipientName, mirror));
+			if (deliverToPlayers && !inboxOnly && !seenThroughBody && !suppressedPlayerIds.contains(participant.player().getUUID().toString())) {
 				if (event.audience() == ConversationAudience.DIRECT
 						&& !mirror
 						&& participant.agentRecord() == null) {
@@ -330,7 +341,7 @@ public final class ServerAgentConversationRouter {
 				target.goalRevision(),
 				System.currentTimeMillis(),
 				sequence,
-				source.dimensionId(), sourceName(source), isOperatorPlayer(source)
+				source.dimensionId(), sourceName(source), isOperatorPlayer(source), source.wake()
 		);
 		GoalRoute route = reserved ? GoalRoute.EVENT_ONLY : routePlayerGoal(target, delivered, sourceLevel);
 		if (route.publish()) {
@@ -353,7 +364,7 @@ public final class ServerAgentConversationRouter {
 		if (operator && ConversationWakePolicy.isPlayerGoalChannel(event.kind(), event.audience())
 				&& ConversationWakePolicy.isCompletionConfirmation(event.text())
 				&& dev.agaminggod.mineagen.server.AgentServerRuntime.confirmCurrentGoalFromSpeech(manager.server(), target.agentId())) {
-			notifyRequester(requestingPlayerId(event), "Confirmed. Minecraft will finish this goal after checking its requirements.");
+			notifyRequester(requestingPlayerId(event), CommandVoice.confirmed(who(target)));
 			return GoalRoute.CONSUMED;
 		}
 		// Only the operator gives goals; anyone else's message stays conversation the model may answer.
@@ -380,7 +391,7 @@ public final class ServerAgentConversationRouter {
 							target, event, sourceLevel, Optional.empty(), intent);
 					manager.stageGoalDraft(draft);
 					goalSpecRequestSink.publish(draft);
-					notifyRequester(draft, "I understood the goal and will start it after validation.");
+					notifyRequester(draft, CommandVoice.reading("start", who(target)));
 				},
 				message -> notifyRequester(requestingPlayerId(event), message)
 		);
@@ -466,6 +477,10 @@ public final class ServerAgentConversationRouter {
 			);
 		}
 		return Map.copyOf(titles);
+	}
+
+	private CommandVoice.Who who(AgentRecord target) {
+		return CommandVoice.Who.of(manager.displayName(target), target);
 	}
 
 	private void notifyRequester(PendingGoalDraft draft, String message) {

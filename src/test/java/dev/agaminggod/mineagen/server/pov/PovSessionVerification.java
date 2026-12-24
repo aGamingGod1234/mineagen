@@ -92,12 +92,21 @@ public final class PovSessionVerification {
 		check(PovCommands.exitCommand(PovMode.SPECTATE).equals("/mineagen spectate exit")
 				&& PovCommands.exitCommand(PovMode.TAKEOVER).equals("/mineagen takeover exit"),
 				"exit hints name /mineagen spectate and /mineagen takeover");
-		check(PovCommands.startMessage(PovMode.SPECTATE, "Alex", false).equals("Viewing Alex. Type /mineagen spectate exit to return."),
+		check(PovCommands.startMessage(PovMode.SPECTATE, "Alex", false).equals("You're watching Alex now. Type /mineagen spectate exit to go back."),
 				"spectate start message");
-		check(PovCommands.startMessage(PovMode.TAKEOVER, "Alex", false).equals("You are controlling Alex. Its model is paused until you type"
-				+ " /mineagen takeover exit. Your own body stays here; if it loses 2 hearts the takeover ends."), "takeover start message");
-		check(PovCommands.startMessage(PovMode.TAKEOVER, "Alex", true).equals("You are already in Alex's view. Type /mineagen takeover exit to return."),
+		check(PovCommands.startMessage(PovMode.TAKEOVER, "Alex", false).equals("You're playing as Alex now, and its AI waits until you type"
+				+ " /mineagen takeover exit. Your own body stays here, so if it loses 2 hearts you go back to it."), "takeover start message");
+		check(PovCommands.startMessage(PovMode.TAKEOVER, "Alex", true).equals("You're already playing as Alex. Type /mineagen takeover exit to go back."),
 				"repeat start message");
+		check(PovCommands.refusal("AGENT_NOT_FOUND", "Unknown agent: Rock").equals("There's no agent called Rock. Press Tab to see who's here."),
+				"a refusal from outside this package loses its code");
+		check(PovCommands.refusal("POV_NOT_ACTIVE", "You're already in your own body.").equals("You're already in your own body."),
+				"this package's own refusals show as written");
+		for (PovExitReason reason : PovExitReason.values()) {
+			check(!reason.message().matches(".*(?:[a-z]_|[A-Z]_|:[a-z]|session|scenario).*") && reason.message().endsWith("."), "plain exit reason: " + reason);
+		}
+		check(PovCommands.viewRangeWarning("Alex", true).isEmpty(), "a view that follows the agent carries no range warning");
+		check(PovCommands.viewRangeWarning("Alex", false).contains("stay near Alex"), "a view another mod keeps on the body says to stay near");
 		check(!PovCommands.startMessage(PovMode.SPECTATE, "Alex", false).contains("vanilla"), "the start message carries no vanilla disclaimer");
 	}
 
@@ -198,10 +207,11 @@ public final class PovSessionVerification {
 				"an absent agent is not judged by dimension");
 		expectExit(observe(PovMode.SPECTATE).agentElsewhere().operatorDimensionChanged(), PovExitReason.OPERATOR_DIMENSION_CHANGED,
 				"a spectator's own unplanned dimension change still ends the session");
-		check(PovExitReason.agentDimensionMessage("minecraft:the_nether", PovMode.TAKEOVER, "Alex").equals(
-				"Agent moved to minecraft:the_nether. Run /mineagen takeover Alex again once you are in the same dimension."),
-				"dimension message names the command to re-run");
-		check(PovExitReason.agentDimensionMessage("minecraft:the_end", PovMode.SPECTATE, "Alex").contains("/mineagen spectate Alex"),
+		check(PovExitReason.agentDimensionMessage("minecraft:the_nether", PovMode.TAKEOVER, "Rook 2", "Rook_2").equals(
+				"Rook 2 went to the Nether. Go there too, then type /mineagen takeover Rook_2 again."),
+				"dimension message shows the agent's name and the command to re-run");
+		check(PovExitReason.place("twilightforest:twilight_forest").equals("the twilight forest"), "a modded dimension reads as words");
+		check(PovExitReason.agentDimensionMessage("minecraft:the_end", PovMode.SPECTATE, "Alex", "Alex").contains("/mineagen spectate Alex"),
 				"spectate hint names /mineagen spectate");
 		expectThrows(() -> new PovExitReason.Observation(PovMode.TAKEOVER, true, true, true, false, Double.NaN,
 				true, true, false, 0.0D), "observation rejects non-finite movement");

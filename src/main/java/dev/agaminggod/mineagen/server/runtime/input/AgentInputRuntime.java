@@ -18,7 +18,7 @@ import org.slf4j.LoggerFactory;
 public final class AgentInputRuntime {
 	private static final Logger LOGGER = LoggerFactory.getLogger(AgentInputRuntime.class);
 	private static final Map<MinecraftServer, LeasedServerInputController> CONTROLLERS = WorldMemory.perWorld(new WeakHashMap<>());
-	private static final Map<ServerPlayer, ShieldHold> SHIELDS = WorldMemory.perBody();
+	private static final Map<ServerPlayer, ShieldHold> SHIELDS = WorldMemory.perLife();
 
 	private AgentInputRuntime() {
 	}

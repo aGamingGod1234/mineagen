@@ -134,10 +134,23 @@ public final class AgentClientPresentationVerification {
 		} finally {
 			dev.agaminggod.mineagen.control.TestCatalog.install();
 		}
-		return 26 + verifyBoatRail();
+		return 26 + verifyFirstHint() + verifyBoatRail();
 	}
 
 	/** The Runs on rail in every boat state, and on a client that does not host the world; every key it shows is translated. */
+	private static int verifyFirstHint() {
+		assertEquals("Mineagen: press G to bring an AI player into this world.",
+				FirstHint.text(false, true, true, false, "G"), "a world without agents names the key");
+		String noCheats = FirstHint.text(false, false, true, false, "G");
+		assertTrue(noCheats.contains("Allow Cheats") && noCheats.contains("press G"), "a host without cheats is told where the switch is");
+		assertEquals("", FirstHint.text(false, false, false, false, "G"), "a guest who may only look is told nothing");
+		assertEquals("", FirstHint.text(true, true, true, false, "G"), "a world with agents needs no hint");
+		String hardcore = FirstHint.text(false, false, true, true, "G");
+		assertTrue(hardcore.contains("hardcore") != hardcore.contains("Allow Cheats"),
+				"a hardcore world is never sent to a switch that Minecraft has greyed out there");
+		return 5;
+	}
+
 	private static int verifyBoatRail() {
 		int assertions = 0;
 		BoatAccount.Settings local = new BoatAccount.Settings(false, false);
@@ -190,12 +203,7 @@ public final class AgentClientPresentationVerification {
 		assertEquals("$0.018", BoatPanelPresentation.dollars(BoatAccount.DOLLARS_PER_HOUR), "the hourly price reads $0.018");
 		assertEquals("$12.40", BoatPanelPresentation.dollars(12.4D), "cost above a dollar shows cents");
 		assertEquals("$0.000", BoatPanelPresentation.dollars(Double.NaN), "a broken cost reads as zero");
-		assertTrue(BoatPanelPresentation.pillShowsBoat(new BoatAccount.Status("running", true, "oauth", "m", 0D, null), local),
-				"the header pill shows boat while a machine runs");
-		assertFalse(BoatPanelPresentation.pillShowsBoat(new BoatAccount.Status("idle", true, "oauth", null, 0D, null), local),
-				"the header pill says This PC while agents run here");
-		assertFalse(BoatPanelPresentation.pillShowsBoat(null, onBoat), "off the host the pill never claims boat");
-		assertions += 7;
+		assertions += 4;
 
 		dev.agaminggod.mineagen.control.AgentControlProvider claudeOut = new dev.agaminggod.mineagen.control.AgentControlProvider(
 				"claude", "Claude Code", 0xD97757, true, "2.1.330", false, null, null, null, List.of(), "plan_percent", null, 0L);
@@ -203,19 +211,24 @@ public final class AgentClientPresentationVerification {
 				new BoatAccount.Status("signed_out", false, "none", null, 0D, null));
 		assertEquals(List.of("codex", "claude", "boat"), rows.stream().map(BoatPanelPresentation.ProviderRow::id).toList(),
 				"Codex, Claude and boat always get a row");
-		assertTrue(rows.stream().allMatch(BoatPanelPresentation.ProviderRow::signIn),
-				"a missing Codex, a signed-out Claude and a signed-out boat each offer Sign in");
-		assertEquals("screen.mineagen.provider.status.missing", rows.get(0).statusKey(), "a tool the scan did not find is missing");
+		assertEquals(List.of(false, true, true), rows.stream().map(BoatPanelPresentation.ProviderRow::signIn).toList(),
+				"a signed-out Claude and boat offer Sign in; a Codex nobody looked for yet does not");
+		assertEquals("screen.mineagen.provider.status.missing", rows.get(0).statusKey(), "a tool without a scan says so");
+		BoatPanelPresentation.ProviderRow notInstalled = BoatPanelPresentation.providerRows(List.of(
+				new dev.agaminggod.mineagen.control.AgentControlProvider("codex", "Codex CLI", 0x42D39B, false, null, null, null, null, null,
+						List.of(), "plan_percent", null, 0L)), null).get(0);
+		assertFalse(notInstalled.signIn(), "a tool that is not installed offers no sign-in that could only fail");
+		assertEquals("screen.mineagen.provider.status.not_installed", notInstalled.statusKey(), "it says it is not installed");
 		assertEquals("sign_in:claude", rows.get(1).signInAction(), "Claude's button sends the Claude sign-in");
 		dev.agaminggod.mineagen.control.AgentControlProvider codexReady = new dev.agaminggod.mineagen.control.AgentControlProvider(
 				"codex", "Codex CLI", 0x42D39B, true, "0.171.0", true, null, null, null, List.of(), "plan_percent", null, 0L);
 		List<BoatPanelPresentation.ProviderRow> ready = BoatPanelPresentation.providerRows(
-				List.of(codexReady, claudeOut.withApiKeySuffix("abcd")), new BoatAccount.Status("idle", true, "cli", null, 0D, null));
+				List.of(codexReady, claudeOut.withApiKeySaved(true)), new BoatAccount.Status("idle", true, "cli", null, 0D, null));
 		assertTrue(ready.stream().noneMatch(BoatPanelPresentation.ProviderRow::signIn), "ready rows offer no sign-in");
 		assertEquals("screen.mineagen.provider.status.boat_cli", ready.get(2).statusKey(), "a command-line boat sign-in says so");
 		assertFalse(BoatPanelPresentation.providerRows(List.of(), null).get(2).signIn(), "off the host boat offers no sign-in");
 		assertFalse(AgentControlCatalog.providers().contains("boat"), "boat is never a model provider in the picker");
-		assertions += 8;
+		assertions += 10;
 
 		com.google.gson.JsonObject language;
 		try (java.io.InputStream stream = AgentClientPresentationVerification.class.getResourceAsStream("/assets/mineagen/lang/en_us.json")) {

@@ -655,7 +655,7 @@ test('a restored roster provider is reconciled and promoted without restarting t
 		attempts += 1;
 		const valid = attempts === 1 ? [] : reconciledRegistry.records;
 		const invalid = attempts === 1
-			? [{ profile: reconciledRegistry.records[0], code: 'PROVIDER_TIMEOUT', message: 'provider timed out authorization=profile-secret at C:\\private\\profile.json' }]
+			? [{ profile: reconciledRegistry.records[0], code: 'MODEL_UNAVAILABLE', message: 'provider timed out authorization=profile-secret at C:\\private\\profile.json' }]
 			: [];
 		return { registry: reconciledRegistry, complete: Promise.resolve({
 			registry: reconciledRegistry,
@@ -676,7 +676,7 @@ test('a restored roster provider is reconciled and promoted without restarting t
 		bridge.emit('ready', { connectionEpoch: 1, serverInstanceId: 'test', registry: [record()] });
 		await eventually(() => bridge.sent.some(({ type }) => type === 'agent_error'));
 		const agentError = bridge.sent.find(({ type }) => type === 'agent_error');
-		assert.equal(agentError.payload.code, 'PROVIDER_TIMEOUT');
+		assert.equal(agentError.payload.code, 'MODEL_UNAVAILABLE');
 		assert.doesNotMatch(agentError.payload.message, /profile-secret|private/);
 		assert.equal(bridge.sent.some(({ type }) => type === 'agent_ready'), false);
 
@@ -708,7 +708,7 @@ test('provider recovery reattaches the live roster instead of replaying the hand
 		const unavailable = restored ? [] : records.filter(({ agentId }) => agentId === 'agent-b');
 		return {
 			valid: records.filter((entry) => !unavailable.includes(entry)),
-			invalid: unavailable.map((profile) => ({ agentId: profile.agentId, profile, code: 'PROVIDER_TIMEOUT' })),
+			invalid: unavailable.map((profile) => ({ agentId: profile.agentId, profile, code: 'MODEL_UNAVAILABLE' })),
 			catalog: { models: [] },
 		};
 	};
@@ -760,7 +760,7 @@ test('provider recovery keeps removed agents absent', async () => {
 	provider.removeAgent = async () => true;
 	provider.reconcile = async (records) => {
 		const unavailable = restored ? [] : records.filter(({ agentId }) => agentId === 'agent-b');
-		return { valid: records.filter((entry) => !unavailable.includes(entry)), invalid: unavailable.map((profile) => ({ agentId: profile.agentId, profile, code: 'PROVIDER_TIMEOUT' })), catalog: { models: [] } };
+		return { valid: records.filter((entry) => !unavailable.includes(entry)), invalid: unavailable.map((profile) => ({ agentId: profile.agentId, profile, code: 'MODEL_UNAVAILABLE' })), catalog: { models: [] } };
 	};
 	const planner = new AgentPlanner({ registry, scheduler: new PlanningScheduler(), codexService: provider });
 	const coordinator = createDynamicCoordinator(

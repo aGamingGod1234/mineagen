@@ -1,0 +1,7 @@
+side: coordinator
+default: off
+status: default-off
+why: An obtain or find step returns RUNNING at once and runs on as a background job; its end wakes the model with the result the call would have returned, as a background step's end does. Off, the call holds the model until the job ends. 10 recorded games: these calls ran a median 86 s (up to 15 min), the model sat inside one for 589 of about 1,798 game-minutes and only 3 inputs reached it then, and 181 results of jobs past 30 s were dropped once the exec yield had ended the turn.
+reader: coordinator/src/skill-jobs.mjs SkillJobs.start (per obtain or find call)
+retire by: 2027-01-31
+retire test: Paired full games, on against off: fewer dropped step results and more inputs reaching the model during obtain and find, with progress and deaths no worse; then default on.

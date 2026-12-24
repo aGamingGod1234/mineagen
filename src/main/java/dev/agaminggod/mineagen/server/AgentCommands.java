@@ -6,6 +6,7 @@ import com.mojang.brigadier.arguments.IntegerArgumentType;
 import com.mojang.brigadier.arguments.DoubleArgumentType;
 import com.mojang.brigadier.context.CommandContext;
 import com.mojang.brigadier.exceptions.CommandSyntaxException;
+import com.mojang.brigadier.exceptions.SimpleCommandExceptionType;
 import com.mojang.brigadier.exceptions.DynamicCommandExceptionType;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.agent.AgentGameMode;
@@ -13,6 +14,8 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.AgentTransition;
 import dev.agaminggod.mineagen.control.AgentControlCommandBuilder;
+import dev.agaminggod.mineagen.control.AgentControlModelOption;
+import dev.agaminggod.mineagen.mixin.CommandSourceStackAccessor;
 import dev.agaminggod.mineagen.pov.PovMode;
 import dev.agaminggod.mineagen.server.pov.PovCommands;
 import dev.agaminggod.mineagen.server.goal.GoalDraftChoice;
@@ -26,9 +29,12 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.commands.Commands;
 import net.minecraft.commands.SharedSuggestionProvider;
 import net.minecraft.network.chat.Component;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.phys.Vec3;
+import dev.agaminggod.mineagen.server.voice.SpeechReceiver;
+import dev.agaminggod.mineagen.server.voice.VoiceConsentChoices;
 import dev.agaminggod.mineagen.server.voice.VoiceConsentRegistry;
 import dev.agaminggod.mineagen.server.voice.VoiceDirector;
 import dev.agaminggod.mineagen.server.voice.VoiceProfile;
@@ -72,9 +78,10 @@ public final class AgentCommands {
 	static void register(CommandDispatcher<CommandSourceStack> dispatcher) {
 		dispatcher.register(
 				Commands.literal(AgentControlCommandBuilder.ROOT)
+						.executes(AgentCommands::howToBegin)
 						.then(Commands.literal("summon")
 								.requires(GoalControl::mayControl)
-								.executes(context -> summon(context, PROVIDER_CODEX, DEFAULT_MODEL, DEFAULT_REASONING, Optional.empty()))
+								.executes(AgentCommands::summonDefault)
 								.then(providerSummon(PROVIDER_CLAUDE))
 								.then(Commands.argument(ARGUMENT_MODEL, AgentModelArgumentType.model())
 										.then(Commands.argument(ARGUMENT_REASONING, StringArgumentType.word())
@@ -123,6 +130,7 @@ public final class AgentCommands {
 						.then(Commands.literal("remove")
 								.requires(GoalControl::mayControl)
 								.then(agentArgument().executes(AgentCommands::remove)))
+						.then(GoneForGood.command())
 						.then(Commands.literal("auto")
 								.requires(GoalControl::mayControl)
 								.then(agentArgument().executes(AgentCommands::toggleAutomatic)))
@@ -181,10 +189,7 @@ public final class AgentCommands {
 		try {
 			AgentRecord record = manager(context).resolve(StringArgumentType.getString(context, ARGUMENT_AGENT));
 			AgentServerRuntime.confirmCurrentGoal(context.getSource().getServer(), record.agentId());
-			context.getSource().sendSuccess(
-					() -> Component.literal("Confirmed completion for " + manager(context).displayName(record) + "."),
-					false
-			);
+			tell(context, "Confirmed completion for " + manager(context).displayName(record) + ".", CommandVoice.confirmed(who(context, record)));
 			return 1;
 		} catch (AgentDomainException exception) {
 			throw commandFailure(context, exception);
@@ -218,7 +223,7 @@ public final class AgentCommands {
 			Optional<AgentManager.GoalDraftResult> resolved = manager(context).resolveGoalDraft(
 					draftId, actorId, GoalControl.mayControl(context.getSource()), choice);
 			if (resolved.isEmpty()) {
-				context.getSource().sendSuccess(() -> Component.literal("Goal draft was already resolved."), false);
+				tell(context, "Goal draft was already resolved.", "That one has already been answered.");
 				return 0;
 			}
 			AgentManager.GoalDraftResult result = resolved.orElseThrow();
@@ -233,13 +238,13 @@ public final class AgentCommands {
 					transition
 			));
 			if (result.operation() == dev.agaminggod.mineagen.server.goal.GoalDraftResolution.Operation.CANCEL) {
-				context.getSource().sendSuccess(() -> Component.literal("Cancelled goal draft " + draftId + "."), false);
+				tell(context, "Cancelled goal draft " + draftId + ".", "Okay, that task is off.");
 			}
 			return 1;
 		} catch (AgentDomainException exception) {
 			throw commandFailure(context, exception);
 		} catch (IllegalArgumentException exception) {
-			throw COMMAND_FAILURE.create("INVALID_GOAL_DRAFT_ID: Draft ID must be a UUID");
+			throw refused(context, "INVALID_GOAL_DRAFT_ID", "Draft ID must be a UUID");
 		} catch (RuntimeException exception) {
 			throw unexpectedFailure(context, "goal draft", exception);
 		}
@@ -260,7 +265,8 @@ public final class AgentCommands {
 			VoiceProfile settings = speed == null ? VoiceProfile.inheritingSpeed(profileId, tone, radius)
 					: new VoiceProfile(profileId, tone, speed, radius);
 			VoiceDirector.setProfile(context.getSource().getServer(), agentId, settings);
-			context.getSource().sendSuccess(() -> Component.literal("Voice profile set for " + manager(context).displayName(agent) + "."), false);
+			tell(context, "Voice profile set for " + manager(context).displayName(agent) + ".",
+					manager(context).displayName(agent) + " has a new voice.");
 			return 1;
 		} catch (AgentDomainException exception) {
 			throw commandFailure(context, exception);
@@ -305,7 +311,8 @@ public final class AgentCommands {
 	}
 
 	private static int listVoiceProfiles(CommandContext<CommandSourceStack> context) {
-		context.getSource().sendSuccess(() -> Component.literal("Voice catalog: " + String.join("; ", VoiceCatalog.choices().stream().map(choice -> choice.label() + " (" + choice.id() + ")").toList())), false);
+		String voices = String.join("; ", VoiceCatalog.choices().stream().map(choice -> choice.label() + " (" + choice.id() + ")").toList());
+		tell(context, "Voice catalog: " + voices, "Voices you can pick: " + voices);
 		return 1;
 	}
 
@@ -429,6 +436,36 @@ public final class AgentCommands {
 				));
 	}
 
+	private static int howToBegin(CommandContext<CommandSourceStack> context) {
+		CommandSourceStack source = context.getSource();
+		String line = CommandVoice.howToBegin(GoalControl.mayControl(source), source.getServer().isDedicatedServer(),
+				!manager(context).records().isEmpty());
+		tell(context, line, line);
+		return 1;
+	}
+
+	private static int summonDefault(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+		Brain brain = defaultBrain(AgentServerRuntime.modelCatalog(context.getSource().getServer()));
+		if (!brain.provider().equals(PROVIDER_CODEX) && typedByPerson(context.getSource())) {
+			context.getSource().sendSuccess(() -> Component.literal(CommandVoice.otherBrain(brain.provider())), false);
+		}
+		return summon(context, brain.provider(), brain.model(), brain.reasoning(), Optional.empty());
+	}
+
+	/** The usual AI, or the first one that can run here when that one can't: someone with only Claude Code gets an agent too. */
+	static Brain defaultBrain(List<AgentControlModelOption> catalog) {
+		Brain usual = new Brain(PROVIDER_CODEX, DEFAULT_MODEL, DEFAULT_REASONING);
+		if (catalog.isEmpty() || catalog.stream().anyMatch(option -> option.provider().equals(usual.provider())
+				&& option.model().equals(usual.model()) && option.reasoningEfforts().contains(usual.reasoning()))) return usual;
+		AgentControlModelOption first = catalog.stream().filter(option -> option.provider().equals(usual.provider())).findFirst()
+				.orElse(catalog.getFirst());
+		return new Brain(first.provider(), first.model(), first.reasoningEfforts().contains(DEFAULT_REASONING)
+				? DEFAULT_REASONING : first.reasoningEfforts().getFirst());
+	}
+
+	record Brain(String provider, String model, String reasoning) {
+	}
+
 	private static int summon(
 			CommandContext<CommandSourceStack> context,
 			String provider,
@@ -471,17 +508,17 @@ public final class AgentCommands {
 			// Vanilla may load chunks asynchronously. Never wait for that work on the server thread.
 			var placement = AgentSpawnPlacement.availableNear(source.getLevel(), source.getPosition(), source.getEntity().getLookAngle());
 			if (!placement.isDone()) {
-				source.sendSuccess(() -> Component.literal("Finding a player spawn position nearby."), false);
+				tell(context, "Finding a player spawn position nearby.", "Looking for a good spot nearby.");
 			}
 			placement.whenCompleteAsync((position, failure) -> {
 				if (failure != null) {
-					reportSummonFailure(source, failure);
+					reportSummonFailure(context, failure);
 					return;
 				}
 				try {
 					summonAt(context, position, provider, model, reasoning, serviceTier, userName, gameMode);
 				} catch (RuntimeException exception) {
-					reportSummonFailure(source, exception);
+					reportSummonFailure(context, exception);
 				}
 			}, source.getServer());
 			return 1;
@@ -500,23 +537,22 @@ public final class AgentCommands {
 		AgentManager manager = manager(context);
 		AgentRecord record = manager.summon(context.getSource().getLevel(), position,
 				provider, model, reasoning, serviceTier, userName, gameMode);
-		succeed(context, "Creating " + manager.displayName(record) + ". It will be ready when its player joins.");
+		MinecraftServer server = context.getSource().getServer();
+		CommandVoice.Who who = who(context, record);
+		tell(context, "Creating " + manager.displayName(record) + ". It will be ready when its player joins.",
+				CommandVoice.createdInChat(who, AgentServerRuntime.automationAvailable(server) ? "" : AgentServerRuntime.automationStatus(server)));
+		AgentControlSync.recordResult(context.getSource(), true, CommandVoice.creating(who));
 		return 1;
 	}
 
-	private static void reportSummonFailure(CommandSourceStack source, Throwable failure) {
+	private static void reportSummonFailure(CommandContext<CommandSourceStack> context, Throwable failure) {
 		while (failure instanceof CompletionException && failure.getCause() != null) {
 			failure = failure.getCause();
 		}
-		if (failure instanceof AgentDomainException exception) {
-			source.sendFailure(Component.literal(exception.code() + ": " + exception.getMessage()));
-			AgentControlSync.recordResult(source, false, exception.getMessage());
-		} else {
-			LOGGER.error("Unexpected /{} summon failure", AgentControlCommandBuilder.ROOT, failure);
-			source.sendFailure(Component.literal("INTERNAL_ERROR: summon failed; see the server log"));
-			AgentControlSync.recordResult(source, false,
-					"Something went wrong on the server while creating the agent. Nothing was created; the server log has details.");
-		}
+		CommandSyntaxException reported = failure instanceof AgentDomainException exception
+				? commandFailure(context, exception)
+				: unexpectedFailure(context, "summon", failure);
+		context.getSource().sendFailure(net.minecraft.network.chat.ComponentUtils.fromMessage(reported.getRawMessage()));
 	}
 
 	private static int runPromptOperation(
@@ -559,7 +595,8 @@ public final class AgentCommands {
 				// Not a confirmed result (the draft may still be refused), so nothing is recorded for the Control Center.
 				String interpreting = "The coordinator is interpreting the goal for " + name
 						+ ". It will " + operationName + " automatically after server validation.";
-				context.getSource().sendSuccess(() -> Component.literal(interpreting), false);
+				tell(context, interpreting, CommandVoice.reading(operationName,
+						who(context, manager(context).registry().require(draft.agentId()))));
 			}
 			return 1;
 		} catch (AgentDomainException exception) {
@@ -592,34 +629,44 @@ public final class AgentCommands {
 
 	private static int voiceConsent(CommandContext<CommandSourceStack> context, boolean enabled) throws CommandSyntaxException {
 		ServerPlayer player = requirePlayer(context);
-		requireVoiceAvailable(context.getSource());
-		if (enabled) VoiceConsentRegistry.grant(context.getSource().getServer(), player.getUUID());
-		else VoiceConsentRegistry.revoke(context.getSource().getServer(), player.getUUID());
-		context.getSource().sendSuccess(
-				() -> Component.literal(voiceConsentConfirmation(enabled)),
-				false
-		);
+		// Turning a microphone off always works: for anyone, and also while voice itself is not running.
+		if (enabled) {
+			if (((CommandSourceStackAccessor) context.getSource()).mineagen$getSource() != player.commandSource()) throw NOT_YOUR_MICROPHONE.create();
+			requireVoiceAvailable(context);
+		}
+		SpeechReceiver receiver = AgentServerRuntime.speechReceiver(context.getSource().getServer());
+		VoiceConsentChoices.choose(context.getSource().getServer(), player.getUUID(), enabled, receiver);
+		// To the player, not to whoever ran the command, and also with command feedback switched off.
+		player.sendSystemMessage(Component.literal(voiceConsentConfirmation(enabled, receiver)));
 		return enabled ? 1 : 0;
 	}
 
-	static String voiceConsentConfirmation(boolean enabled) {
-		return "Agent voice transcription " + (enabled ? "enabled for this session." : "disabled.");
+	static final String MICROPHONE_OFF_NOTICE =
+			"Agents can't hear your microphone. To let them, type /mineagen voice-consent on";
+
+	private static final SimpleCommandExceptionType NOT_YOUR_MICROPHONE = new SimpleCommandExceptionType(
+			Component.literal("Only a player can turn their own microphone on, by typing the command"));
+
+	static String voiceConsentConfirmation(boolean enabled, SpeechReceiver receiver) {
+		return enabled
+				? "Agents can now hear your microphone on this world, also after you rejoin. What you say near them " + receiver.sentence() + ". Turn it off with /mineagen voice-consent off"
+				: "Agents can't hear your microphone on this world.";
 	}
 
 	private static int voiceConsentStatus(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
 		ServerPlayer player = requirePlayer(context);
-		requireVoiceAvailable(context.getSource());
 		boolean enabled = VoiceConsentRegistry.granted(context.getSource().getServer(), player.getUUID());
+		String receiver = AgentServerRuntime.speechReceiver(context.getSource().getServer()).sentence();
 		context.getSource().sendSuccess(
-				() -> Component.literal("Agent voice transcription is " + (enabled ? "enabled." : "disabled.")),
+				() -> Component.literal(enabled ? "Agents can hear your microphone. What you say near them " + receiver + "." : "Agents can't hear your microphone."),
 				false
 		);
 		return enabled ? 1 : 0;
 	}
 
-	private static void requireVoiceAvailable(CommandSourceStack source) throws CommandSyntaxException {
-		if (!VoiceSubsystemRuntime.available(source.getServer())) {
-			throw COMMAND_FAILURE.create(voiceUnavailableMessage());
+	private static void requireVoiceAvailable(CommandContext<CommandSourceStack> context) throws CommandSyntaxException {
+		if (!VoiceSubsystemRuntime.available(context.getSource().getServer())) {
+			throw failure(context, voiceUnavailableMessage(), CommandVoice.refusal("VOICE_UNAVAILABLE", "", null));
 		}
 	}
 
@@ -663,7 +710,7 @@ public final class AgentCommands {
 				suffix = " Receipts: " + record.agentId() + (pending ? " pending." : " settled.");
 			}
 			String line = formatStatus(record) + suffix;
-			context.getSource().sendSuccess(() -> Component.literal(line), false);
+			tell(context, line, status(context, record));
 			return 1;
 		} catch (AgentDomainException exception) {
 			throw commandFailure(context, exception);
@@ -690,11 +737,12 @@ public final class AgentCommands {
 	private static int statusAll(CommandContext<CommandSourceStack> context) {
 		List<AgentRecord> records = manager(context).records();
 		if (records.isEmpty()) {
-			context.getSource().sendSuccess(() -> Component.literal("You have not created any agents yet."), false);
+			tell(context, "You have not created any agents yet.",
+					"Nobody's here yet. Type /" + AgentControlCommandBuilder.ROOT + " summon to bring a player into your world.");
 			return 0;
 		}
 		for (AgentRecord record : records) {
-			context.getSource().sendSuccess(() -> Component.literal(formatStatus(record)), false);
+			tell(context, formatStatus(record), status(context, record));
 		}
 		return records.size();
 	}
@@ -703,7 +751,7 @@ public final class AgentCommands {
 		try {
 			AgentManager manager = manager(context);
 			AgentRecord removed = manager.remove(StringArgumentType.getString(context, ARGUMENT_AGENT));
-			succeed(context, "Removed " + manager.displayName(removed) + ".");
+			succeed(context, "Removed " + manager.displayName(removed) + ".", CommandVoice.removed(who(context, removed)));
 			return 1;
 		} catch (AgentDomainException exception) {
 			throw commandFailure(context, exception);
@@ -716,7 +764,7 @@ public final class AgentCommands {
 		try {
 			AgentManager manager = manager(context);
 			AgentRecord record = manager.requestRespawn(StringArgumentType.getString(context, ARGUMENT_AGENT));
-			succeed(context, "Respawning " + manager.displayName(record) + "...");
+			succeed(context, "Respawning " + manager.displayName(record) + "...", CommandVoice.respawning(who(context, record)));
 			return 1;
 		} catch (AgentDomainException exception) {
 			throw commandFailure(context, exception);
@@ -729,7 +777,8 @@ public final class AgentCommands {
 		try {
 			String selector = StringArgumentType.getString(context, ARGUMENT_AGENT);
 			boolean enabled = manager(context).toggleAutomaticProgress(selector);
-			succeed(context, "Automatic agent progress " + (enabled ? "enabled" : "disabled"));
+			succeed(context, "Automatic agent progress " + (enabled ? "enabled" : "disabled"),
+					CommandVoice.talkative(enabled, who(context, manager(context).resolve(selector))));
 			return enabled ? 1 : 0;
 		} catch (AgentDomainException exception) {
 			throw commandFailure(context, exception);
@@ -755,7 +804,15 @@ public final class AgentCommands {
 			case "resume" -> "Resuming " + name + "...";
 			default -> "Updated " + name + ".";
 		};
-		succeed(context, message);
+		CommandVoice.Who who = who(context, transition.after());
+		String answer = CommandVoice.transition(operation, who, transition.before() != transition.after(), transition.after().queuedGoals().size());
+		tell(context, message, operation.equals("stop") ? answer + CommandVoice.howToGoOn(who) : answer);
+		AgentControlSync.recordResult(context.getSource(), true, answer);
+	}
+
+	private static String status(CommandContext<CommandSourceStack> context, AgentRecord record) {
+		return CommandVoice.status(who(context, record), record.currentGoal().map(goal -> goal.prompt()).orElse(""), record.queuedGoals().size(),
+				AgentServerRuntime.awaitingConfirmation(context.getSource().getServer(), record.agentId()));
 	}
 
 	private static String formatStatus(AgentRecord record) {
@@ -770,24 +827,65 @@ public final class AgentCommands {
 		return AgentManager.get(context.getSource().getServer());
 	}
 
-	/** Chat keeps the coded refusal; the Control Center gets the plain reason through the player's snapshot. */
+	private static CommandVoice.Who who(CommandContext<CommandSourceStack> context, AgentRecord record) {
+		return CommandVoice.Who.of(manager(context).displayName(record), record);
+	}
+
+	/** The agent the command names, or null when it names none or one that isn't there. */
+	private static CommandVoice.Who named(CommandContext<CommandSourceStack> context) {
+		try {
+			return who(context, manager(context).resolve(StringArgumentType.getString(context, ARGUMENT_AGENT)));
+		} catch (IllegalArgumentException absent) {
+			return null;
+		}
+	}
+
 	private static CommandSyntaxException commandFailure(CommandContext<CommandSourceStack> context, AgentDomainException exception) {
-		AgentControlSync.recordResult(context.getSource(), false, exception.getMessage());
-		return COMMAND_FAILURE.create(exception.code() + ": " + exception.getMessage());
+		return refused(context, exception.code(), exception.getMessage());
+	}
+
+	private static CommandSyntaxException refused(CommandContext<CommandSourceStack> context, String code, String message) {
+		return failure(context, code + ": " + message, CommandVoice.refusal(code, reason(context.getSource().getServer(), code, message), named(context)));
+	}
+
+	/** A lost link doesn't say whether the AI side is still starting or off for good; the status does. */
+	private static String reason(MinecraftServer server, String code, String message) {
+		return code.equals("COORDINATOR_DISCONNECTED") && !AgentServerRuntime.automationAvailable(server)
+				? AgentServerRuntime.automationStatus(server) : message;
+	}
+
+	/** What /msg answers when it can't reach the agent. An agent that whispers keeps the words it knows. */
+	public static String whisperRefusal(CommandSourceStack source, AgentRecord target, AgentDomainException exception) {
+		if (!typedByPerson(source)) return "Agent DM failed: " + exception.getMessage();
+		return CommandVoice.refusal(exception.code(), reason(source.getServer(), exception.code(), exception.getMessage()),
+				CommandVoice.Who.of(AgentManager.get(source.getServer()).displayName(target), target));
 	}
 
 	private static CommandSyntaxException unexpectedFailure(
-			CommandContext<CommandSourceStack> context, String operation, RuntimeException exception) {
+			CommandContext<CommandSourceStack> context, String operation, Throwable exception) {
 		LOGGER.error("Unexpected /{} {} failure", AgentControlCommandBuilder.ROOT, operation, exception);
-		AgentControlSync.recordResult(context.getSource(), false,
-				"Something went wrong on the server while trying to " + operation + ". Nothing was changed; the server log has details.");
-		return COMMAND_FAILURE.create("INTERNAL_ERROR: " + operation + " failed; see the server log");
+		return failure(context, "INTERNAL_ERROR: " + operation + " failed; see the server log", CommandVoice.WENT_WRONG);
 	}
 
-	/** Sends {@code message} to chat and records it as the accepted result the Control Center shows. */
-	private static void succeed(CommandContext<CommandSourceStack> context, String message) {
-		context.getSource().sendSuccess(() -> Component.literal(message), false);
-		AgentControlSync.recordResult(context.getSource(), true, message);
+	private static CommandSyntaxException failure(CommandContext<CommandSourceStack> context, String exact, String forPeople) {
+		AgentControlSync.recordResult(context.getSource(), false, forPeople);
+		return COMMAND_FAILURE.create(typedByPerson(context.getSource()) ? forPeople : exact);
+	}
+
+	/** Answers the command and records the answer as the accepted result the Control Center shows. */
+	private static void succeed(CommandContext<CommandSourceStack> context, String exact, String forPeople) {
+		tell(context, exact, forPeople);
+		AgentControlSync.recordResult(context.getSource(), true, forPeople);
+	}
+
+	/** The console keeps {@code exact}, which the test tools match; a person gets {@code forPeople}. */
+	private static void tell(CommandContext<CommandSourceStack> context, String exact, String forPeople) {
+		String line = typedByPerson(context.getSource()) ? forPeople : exact;
+		context.getSource().sendSuccess(() -> Component.literal(line), false);
+	}
+
+	private static boolean typedByPerson(CommandSourceStack source) {
+		return source.getEntity() instanceof ServerPlayer player && !(player instanceof carpet.patches.EntityPlayerMPFake);
 	}
 
 	@FunctionalInterface

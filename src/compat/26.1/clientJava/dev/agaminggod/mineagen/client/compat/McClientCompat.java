@@ -5,6 +5,7 @@ import com.mojang.blaze3d.platform.IconSet;
 import com.mojang.blaze3d.platform.InputConstants;
 import com.mojang.blaze3d.systems.GpuDevice;
 import com.mojang.blaze3d.textures.GpuTexture;
+import dev.agaminggod.mineagen.client.compat.mixin.LevelRendererProgressAccessor;
 import java.io.IOException;
 import java.io.InputStream;
 import java.util.List;
@@ -16,6 +17,11 @@ import net.minecraft.world.entity.player.Player;
 
 public final class McClientCompat {
 	private McClientCompat() {
+	}
+
+	/** Where this version keeps the switch that lets a world's host use operator commands. */
+	public static String allowCheats(boolean hardcore) {
+		return "Press Esc, Open to LAN, turn on Allow Cheats and start it.";
 	}
 
 	public static final InputConstants.Type KEYBOARD = InputConstants.Type.KEYSYM;
@@ -105,5 +111,15 @@ public final class McClientCompat {
 		try (var mapped = com.mojang.blaze3d.systems.RenderSystem.getDevice().createCommandEncoder().mapBuffer(buffer, true, false)) {
 			reader.accept(mapped.data());
 		}
+	}
+
+	/** Who is how far with digging which block; the level keeps it since 26.2, its renderer before. */
+	public static it.unimi.dsi.fastutil.longs.Long2ObjectMap<java.util.SortedSet<net.minecraft.server.level.BlockDestructionProgress>> destructionProgress(net.minecraft.client.multiplayer.ClientLevel level) {
+		return ((LevelRendererProgressAccessor) Minecraft.getInstance().levelRenderer).mineagen$destructionProgress();
+	}
+
+	/** Whether a boss in sight draws the game's haze in, as the Ender Dragon does. */
+	public static boolean bossHaze(net.minecraft.client.Minecraft client) {
+		return client.gui.getBossOverlay().shouldCreateWorldFog();
 	}
 }

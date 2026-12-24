@@ -2127,7 +2127,11 @@ test('a failed native turn keeps the typed provider error: used-up allowance and
 		[{ responseStreamDisconnected: { httpStatusCode: 429 } }, 'RATE_LIMITED'],
 		['unauthorized', 'PROVIDER_NOT_AUTHENTICATED'],
 		[{ httpConnectionFailed: { httpStatusCode: 401 } }, 'PROVIDER_NOT_AUTHENTICATED'],
-		['serverOverloaded', 'TURN_FAILED'],
+		['serverOverloaded', 'PROVIDER_UNAVAILABLE'],
+		['internalServerError', 'PROVIDER_UNAVAILABLE'],
+		[{ httpConnectionFailed: { httpStatusCode: 503 } }, 'PROVIDER_UNAVAILABLE'],
+		[{ httpConnectionFailed: { httpStatusCode: null } }, 'PROVIDER_UNAVAILABLE'],
+		[{ responseStreamDisconnected: { httpStatusCode: null } }, 'TURN_FAILED'],
 		[null, 'TURN_FAILED'],
 	];
 	for (const [index, [codexErrorInfo, code]] of cases.entries()) {
@@ -2141,5 +2145,26 @@ test('a failed native turn keeps the typed provider error: used-up allowance and
 			assert.equal(error.rateLimited === true, code === 'RATE_LIMITED');
 			return true;
 		});
+	}
+});
+
+test('a turn ends after the first five refused requests, not after thirty, and Codex is told to stop', async (t) => {
+	for (const controlProtocol of ['native_tools', 'goal_spec']) {
+		const transport = new FakeSharedTransport();
+		transport.autoComplete = false;
+		const service = new CodexService({ cwd: 'C:\\workspace', contextRotationTokens: 0 }, { transport });
+		t.after(() => service.stop());
+		const agent = await service.createAgent(profile('refused'), { controlProtocol });
+		const turn = controlProtocol === 'goal_spec' ? agent.decide('plan', { goalRevision: 0, outputSchema: {}, parseOutput: JSON.parse }) : agent.act('observe', { goalRevision: 0, executeTool: async () => ({ state: 'SUCCEEDED' }) });
+		await new Promise((resolve) => setImmediate(resolve));
+		const reconnecting = (httpStatusCode, willRetry = true) => transport.emit('notification', { method: 'error', params: { threadId: 'thread-1', turnId: 'turn-1', willRetry,
+			error: { message: 'Reconnecting... 1/5', codexErrorInfo: { responseStreamDisconnected: { httpStatusCode } } } } });
+		// A broken connection is still Codex's to mend.
+		reconnecting(null);
+		await new Promise((resolve) => setImmediate(resolve));
+		assert.equal(transport.calls.some(({ method }) => method === 'turn/interrupt'), false);
+		reconnecting(503);
+		await assert.rejects(turn, { code: 'PROVIDER_UNAVAILABLE', providerRefused: true });
+		assert.equal(transport.calls.filter(({ method }) => method === 'turn/interrupt').length, 1);
 	}
 });

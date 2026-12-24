@@ -37,12 +37,15 @@ public final class AgentControlClient {
 			KEY_CATEGORY
 	));
 	private static final AgentControlSnapshotStore SNAPSHOTS = AgentClientRoster.snapshots();
+	/** One hint per start of the game, so a player who leaves their world empty is not told again and again. */
+	private static boolean hinted;
 	private static Preferences preferences = Preferences.defaults();
 	private static boolean catalogAuthoritative;
 	private static boolean registered;
 	private static int refreshCountdown;
 	private static int snapshotContentHash;
 	private static String snapshotError = "";
+	private static boolean serverHasOtherVersion;
 	private static final SnapshotAcknowledgements SNAPSHOT_ACKNOWLEDGEMENTS = new SnapshotAcknowledgements();
 
 	private AgentControlClient() {
@@ -87,6 +90,7 @@ public final class AgentControlClient {
 	}
 
 	public static Optional<String> snapshotError() {
+		if (serverHasOtherVersion) return Optional.of("This server has another version of Mineagen. Ask its owner which one, and use the same.");
 		return Optional.of(snapshotError).filter(value -> !value.isBlank());
 	}
 
@@ -101,6 +105,11 @@ public final class AgentControlClient {
 		Minecraft minecraft = Minecraft.getInstance();
 		var listener = minecraft.getConnection();
 		return minecraft.hasSingleplayerServer() && listener != null && listener.getConnection().isMemoryConnection();
+	}
+
+	public static boolean hardcoreWorld() {
+		var level = Minecraft.getInstance().level;
+		return level != null && level.getLevelData().isHardcore();
 	}
 
 	/** Sent as a serverbound payload so the key stays out of command and chat logs. */
@@ -188,7 +197,8 @@ public final class AgentControlClient {
 	}
 
 	private static void acceptSnapshot(AgentControlSnapshot nextSnapshot) {
-		Objects.requireNonNull(nextSnapshot, "nextSnapshot must not be null");
+		serverHasOtherVersion = nextSnapshot == null;
+		if (nextSnapshot == null) return;
 		long acknowledgedMutationId = SNAPSHOT_ACKNOWLEDGEMENTS.acceptSnapshot();
 		AgentControlSnapshot previous = SNAPSHOTS.current().orElse(null);
 		if (!SnapshotRevisionPolicy.isNewer(previous, nextSnapshot)) return;
@@ -198,6 +208,12 @@ public final class AgentControlClient {
 		snapshotError = "";
 		int nextContentHash = contentHash(nextSnapshot);
 		Minecraft client = Minecraft.getInstance();
+		if (previous == null && !hinted && client.player != null && !OPEN_CONTROL.isUnbound()) {
+			String hint = FirstHint.text(!nextSnapshot.agents().isEmpty(), nextSnapshot.canControl(), canSaveProviderApiKey(), hardcoreWorld(),
+					OPEN_CONTROL.getTranslatedKeyMessage().getString());
+			hinted = !hint.isEmpty();
+			if (hinted) client.player.sendSystemMessage(net.minecraft.network.chat.Component.literal(hint));
+		}
 		if (previous != null && snapshotContentHash == nextContentHash && sameContent(previous, nextSnapshot)) {
 			if (McClientCompat.screen(client) instanceof AgentControlScreen screen) {
 				screen.acceptSnapshot(nextSnapshot, acknowledgedMutationId, false);
@@ -221,6 +237,7 @@ public final class AgentControlClient {
 		refreshCountdown = 0;
 		snapshotContentHash = 0;
 		snapshotError = "";
+		serverHasOtherVersion = false;
 		SNAPSHOT_ACKNOWLEDGEMENTS.clear();
 	}
 
