@@ -9,6 +9,7 @@ import java.util.Set;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.server.dedicated.DedicatedServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.phys.AABB;
@@ -54,6 +55,7 @@ public final class FailureBlocker {
 	}
 
 	private static String blocker(ServerPlayer player, ActionType type, JsonObject arguments, String reasonCode) {
+		if (reasonCode.equals("PROTECTION_DENIED")) return protectedSpawn(player, arguments);
 		if (!arguments.has("x") || !arguments.has("y") || !arguments.has("z")) return "";
 		Vec3 eye = player.getEyePosition();
 		if (TRAVEL_TIMEOUT.contains(reasonCode) && TRAVEL.contains(type)) {
@@ -70,6 +72,20 @@ public final class FailureBlocker {
 			return in == null ? "" : sightFact(BuiltInRegistries.BLOCK.getKey(player.level().getBlockState(in).getBlock()).toString(), in);
 		}
 		return "";
+	}
+
+	/** Only a dedicated server with an operator protects ground, so in a single-player world this is always empty. */
+	private static String protectedSpawn(ServerPlayer player, JsonObject arguments) {
+		BlockPos at = arguments.has("x") && arguments.has("y") && arguments.has("z")
+				? BlockPos.containing(arguments.get("x").getAsDouble(), arguments.get("y").getAsDouble(), arguments.get("z").getAsDouble())
+				: player.blockPosition();
+		if (!(player.level().getServer() instanceof DedicatedServer server) || !server.isUnderSpawnProtection(player.level(), at, player)) return "";
+		return protectedFact(server.spawnProtectionRadius(), player.level().getRespawnData().pos());
+	}
+
+	static String protectedFact(int radius, BlockPos spawn) {
+		return "this server lets nobody but its operators dig, build or open anything within " + radius + " blocks of x " + spawn.getX() + ", z " + spawn.getZ()
+				+ "; it works further out";
 	}
 
 	/** The block between eye and target, only when the crosshair is on it now, its chunk is loaded and no lava is in between. */
