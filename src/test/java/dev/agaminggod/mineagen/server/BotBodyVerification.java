@@ -8,6 +8,8 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.agent.AgentIdentity;
 import dev.agaminggod.mineagen.agent.AgentRecord;
 import dev.agaminggod.mineagen.agent.AgentRegistry;
+import com.google.gson.JsonElement;
+import com.mojang.serialization.JsonOps;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -33,7 +35,7 @@ public final class BotBodyVerification {
 
 	public static int verify() {
 		try {
-			return names() + bodies() + removal() + places() + heights();
+			return names() + remembered() + bodies() + removal() + places() + heights();
 		} catch (IOException exception) {
 			throw new AssertionError(exception);
 		}
@@ -72,6 +74,25 @@ public final class BotBodyVerification {
 			}
 		}
 		return checks + 1;
+	}
+
+	/** Everybody who ever came into the world keeps their name, however it is typed, also after a restart. */
+	private static int remembered() {
+		WorldPlayerNames names = new WorldPlayerNames();
+		assertEquals(false, names.isDirty(), "nobody came in, nothing to save");
+		for (String name : List.of("Steve", "alex", "Steve")) {
+			boolean known = names.contains(name);
+			names.setDirty(false);
+			names.remember(name, new UUID(11L, name.hashCode()));
+			assertEquals(!known, names.isDirty(), "the world saves who came in, once: " + name);
+		}
+		JsonElement saved = WorldPlayerNames.CODEC.encodeStart(JsonOps.INSTANCE, names).getOrThrow();
+		WorldPlayerNames opened = WorldPlayerNames.CODEC.parse(JsonOps.INSTANCE, saved).getOrThrow();
+		for (WorldPlayerNames world : List.of(names, opened)) {
+			for (String taken : List.of("Steve", "STEVE", "Alex")) assertTrue(world.contains(taken), "a player's name is taken: " + taken);
+			assertEquals(false, world.contains("Miner"), "a name nobody used is free");
+		}
+		return 12;
 	}
 
 	private static int bodies() {

@@ -208,6 +208,7 @@ public final class SavedBotsVerification {
 				case 36 -> {
 					List<PendingGoalDraft> drafts = data.goalDrafts();
 					if (drafts.isEmpty()) data.clearGoalDrafts(id);
+					else if (random.nextInt(4) == 0) data.clearGoalDrafts(drafts.getFirst().agentId());
 					else if (random.nextBoolean()) assertTrue(data.removeGoalDraft(drafts.getFirst().draftId()), at("an open question is removed"));
 					else data.updateGoalDraftProposal(drafts.getLast().draftId(), drafts.getLast().agentId(), predicate(0));
 				}
@@ -333,7 +334,9 @@ public final class SavedBotsVerification {
 		private void creditDragons() {
 			for (AgentSavedData.PendingDragonKill kill : dragons.values()) {
 				Optional<AgentId> expected = stillFor(kill) ? Optional.of(kill.agentId()) : Optional.empty();
+				data.setDirty(false);
 				assertEquals(expected, data.finishDragonKill(kill.dragonId(), kill.dimension(), true), at("the dragon counts for its bot"));
+				if (expected.isPresent()) assertTrue(data.isDirty(), at("a counted dragon is saved, or it counts again after a restart"));
 				assertEquals(Optional.empty(), data.finishDragonKill(kill.dragonId(), kill.dimension(), true), at("a dragon counts once"));
 				checks += 2;
 			}
