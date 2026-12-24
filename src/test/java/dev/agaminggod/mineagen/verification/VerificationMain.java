@@ -633,6 +633,14 @@ public final class VerificationMain {
 				"maxBlocks",
 				"mine_vein maxBlocks is at most 64"
 		);
+		assertDecodedType("farm", "\"job\":\"milk\",\"timeoutMs\":600000", ActionType.FARM);
+		assertDecodedType("farm", "\"job\":\"crops\",\"what\":\"wheat\",\"count\":12,\"x\":4,\"y\":64,\"z\":-2,\"radius\":12,\"timeoutMs\":600000", ActionType.FARM);
+		expectProtocolException(
+				() -> decodeArguments("farm", "\"job\":\"trees\",\"radius\":40,\"timeoutMs\":600000"),
+				"OUT_OF_RANGE",
+				"radius",
+				"farm radius is at most 16"
+		);
 		assertDecodedType("build", "\"structure\":\"nether_portal\",\"timeoutMs\":300000", ActionType.BUILD);
 		assertDecodedType("build", "\"structure\":\"bridge\",\"x\":8,\"y\":64,\"z\":0,\"itemId\":\"minecraft:cobblestone\",\"size\":12,\"timeoutMs\":300000", ActionType.BUILD);
 		expectProtocolException(

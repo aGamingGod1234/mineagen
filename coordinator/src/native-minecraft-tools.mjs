@@ -38,10 +38,12 @@ const MAX_LOOK_AROUND_TICKS = 20;
 const MAX_SEQUENCE_FINISH_BYTES = 4_096;
 const INVENTORY_FACT_FIELDS = ['selectedSlot', 'selectedItem', 'selectedItemId', 'selectedItemCount', 'tagCounts'];
 const COMPACT_ROW_FIELDS = ['uuid', 'stableId', 'type', 'typeId', 'name', 'slot', 'position', 'x', 'y', 'z', 'distance', 'distanceSquared', 'blockId', 'itemId', 'count', 'damage', 'maxDamage', 'usesLeft', 'tags', 'fingerprint', 'hotbar', 'displayName', 'maxStackSize', 'health', 'maxHealth', 'hostile', 'alive', 'targetingAgent', 'swelling', 'fuse', 'appearance', 'perceivedBy', 'potentialRisk', 'risk', 'expectedHitDamage', 'blastDamageIfBroken', 'arrowFromHere', 'withinInteractionRange', 'capabilities', 'velocity', 'bounds', 'pickable', 'parentId', 'partName', 'state', 'bearing', 'elevation', 'omittedFields'];
-const NATIVE_ACTION_TYPES = Object.freeze(Object.keys(ACTION_FIELDS));
+// work.farm: off, no tool, enum or capability names farm, and a farm call is refused as an unknown verb.
+const FARM_ON = getSwitch('work.farm').value;
+const NATIVE_ACTION_TYPES = Object.freeze(Object.keys(ACTION_FIELDS).filter(type => type !== 'farm' || FARM_ON));
 // Generated from the validated field table, so the first call can be well-formed without a reference read.
 // escape runs only as do_step escape: one way in keeps the action enum (embedded four times in the tool list) short.
-export const STEP_ONLY_ACTIONS = Object.freeze(new Set(['escape']));
+export const STEP_ONLY_ACTIONS = Object.freeze(new Set(['escape', ...(FARM_ON ? ['farm'] : [])]));
 const ACTION_TYPE_SCHEMA = Object.freeze({ type: 'string', enum: NATIVE_ACTION_TYPES.filter(type => !STEP_ONLY_ACTIONS.has(type)) });
 // Any body call may carry rules: arming them must not cost the call that answers the danger itself.
 const REFLEXES_SCHEMA = Object.freeze({ type: 'array', maxItems: MAX_REFLEXES, items: { type: 'object' }, description: 'Optional per-tick reflex rules installed before this call acts; see control topic tool:reflexes.' });
@@ -51,7 +53,8 @@ const KEEP_GOING_SCHEMA = Object.freeze({ type: 'boolean' });
 // do_step verbs: the long body actions that run as one step on their own, plus crafting and smelting. Each maps to the
 // call it runs; the background ones return a handle at once, the rest their result.
 export const STEP_VERBS = Object.freeze({ travel_to: 'travel_to', dig_to: 'dig_to', mine: 'mine_vein', cast_obsidian: 'cast_obsidian', fight_until: 'fight_until',
-	build: 'build', build_shelter: 'build_shelter', barter_until: 'barter_until', rest: 'rest', gather: 'gather', find: 'find', craft: 'craft', smelt: 'furnace_transaction', obtain: 'obtain', repair_inventory: 'repair_inventory', escape: 'escape' });
+	build: 'build', build_shelter: 'build_shelter', barter_until: 'barter_until', rest: 'rest', gather: 'gather', find: 'find', craft: 'craft', smelt: 'furnace_transaction', obtain: 'obtain', repair_inventory: 'repair_inventory', escape: 'escape', ...(FARM_ON ? { farm: 'farm' } : {}) });
+const FARM_HELP = ', farm {job:crops|breed|shear|milk|trees,what?,count?,x?,y?,z?,radius?} (background: tends what is near, or near x,y,z, once and says when to come back; crops harvests ripe, replants, tills and waters: what wheat|carrots|potatoes|beetroots|nether_wart, count plots; breed count pairs of what animal; trees fells and replants)';
 const FOREGROUND_VERBS = new Set(['gather', 'find', 'craft', 'smelt', 'obtain', 'repair_inventory']);
 export const STEP_WHY_LENGTH = 100;
 export const STEP_SEEN_PATTERN = /^seen:((?:[a-z0-9_.-]+:)?[a-z0-9_./-]+)$/;
@@ -80,9 +83,9 @@ export function minecraftCapabilities({ section = 'all', topic, offset } = {}) {
 	if (section === 'strategy') return minecraftStrategyReference({ topic });
 	return {
 		version: 1,
-		actions: Object.entries(ACTION_FIELDS).map(([actionType, fields]) => ({ actionType, fields: [...fields], requiredFields: fields.filter((field) => !(OPTIONAL_ACTION_FIELDS[actionType] ?? []).includes(field)), optionalFields: [...(OPTIONAL_ACTION_FIELDS[actionType] ?? [])], ...conditionalActionFields(actionType),
+		actions: Object.entries(ACTION_FIELDS).filter(([actionType]) => NATIVE_ACTION_TYPES.includes(actionType)).map(([actionType, fields]) => ({ actionType, fields: [...fields], requiredFields: fields.filter((field) => !(OPTIONAL_ACTION_FIELDS[actionType] ?? []).includes(field)), optionalFields: [...(OPTIONAL_ACTION_FIELDS[actionType] ?? [])], ...conditionalActionFields(actionType),
 			// A step-only action is called as its do_step verb (defaults filled), never through act.
-			...(STEP_ONLY_ACTIONS.has(actionType) ? { call: `do_step {verb:"${actionType}",target:{}}` } : {}) })),
+			...(STEP_ONLY_ACTIONS.has(actionType) ? { call: `do_step {verb:"${actionType}",target:{${actionType === 'farm' ? 'job:"crops"' : ''}}}` } : {}) })),
 		controlConditions: { ...CONTROL_BRANCH_CONDITIONS },
 		inspectionSections: [...INSPECTION_SECTIONS],
 		controlReference: { tool: 'capabilities', arguments: { section: 'control' } },
@@ -107,7 +110,7 @@ export const MINECRAFT_DYNAMIC_TOOLS = Object.freeze([
 	tool('do_step', { ...objectSchema({
 		verb: { type: 'string', enum: Object.keys(STEP_VERBS) },
 		mineOnArrival: { type: 'boolean', description: 'travel_to: mine the visible ore or log at target after safe arrival.' },
-		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' },
+		target: { type: 'object', properties: { allowComponentLoss: { type: 'boolean', enum: [true], description: 'Required true for repair_inventory: explicitly accept loss of names, non-curse enchantments and other components.' } }, description: 'Verb arguments: act fields (mine x,y,z: vein/tree; craft recipeId,count, table x,y,z if needed; smelt furnace_transaction), gather, find {block|biome|mob|structure,within?,throwCap?,allowEyeReserveUse? (true spends eye reserve)}, build {structure:nether_portal|pillar|bridge|shelter,at?,materials?,size?}, obtain {item,count}, or repair_inventory {menuId,containerId,stateId,itemId,inputs:[{slot,fingerprint},{slot,fingerprint}],allowComponentLoss:true} from inspected inventory menu slots.' + (FARM_ON ? FARM_HELP : '') },
 		why: { type: 'string', minLength: 1, maxLength: STEP_WHY_LENGTH },
 		until: { type: 'string', minLength: 1, maxLength: INTENT_FIELDS.until },
 		after: AFTER_SCHEMA,
@@ -710,6 +713,7 @@ function normalizeMinecraftToolArguments(name, value) {
 			if (args.actionType === 'build_shelter') actionArguments = { timeoutMs: 120_000, ...actionArguments };
 			if (args.actionType === 'dig_to' || args.actionType === 'rest') actionArguments = { timeoutMs: 600_000, ...actionArguments };
 			if (args.actionType === 'mine_vein') actionArguments = { timeoutMs: 120_000, ...actionArguments };
+			if (args.actionType === 'farm') actionArguments = { timeoutMs: 600_000, ...actionArguments };
 			if (args.actionType === 'cast_obsidian' || args.actionType === 'barter_until' || args.actionType === 'build') actionArguments = { timeoutMs: 300_000, ...actionArguments };
 			// A left-out timeout costs a rejected call and a model turn, so every action that requires one gets a 30 s default the
 			// model can still override. Actions whose timeout is optional keep their own longer defaults.
@@ -860,6 +864,8 @@ function normalizeStep(args) {
 		body = { kind: 'repair_inventory', arguments: structuredClone(target) };
 	}
 	// escape is kept out of the model-facing actionType enum, which the startAction argument repair enforces.
+	else if (args.verb === 'farm') body = normalizeMinecraftToolArguments('startAction', { actionType: 'farm', arguments: target,
+		...(args.after === undefined ? {} : { after: args.after }), ...(args.keepGoing === undefined ? {} : { keepGoing: args.keepGoing }) });
 	else if (args.verb === 'escape') body = normalizeMinecraftToolArguments('startAction', { actionType: 'escape', arguments: target });
 	else if (background) {
 		body = normalizeMinecraftToolCall('startAction', { actionType: STEP_VERBS[args.verb], arguments: args.verb === 'build' ? buildArguments(target) : target,

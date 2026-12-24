@@ -85,7 +85,7 @@ export function nightMoveStop(observation, actionType, args = {}, { environment 
 
 /** What a fresh body walks, digs or gathers with: the errands a night respawn rests before. */
 const ERRAND_KINDS = new Set(['obtain', 'find', 'gather', 'lookAround', 'repair_inventory']);
-const ERRAND_ACTIONS = new Set(['travel_to', 'navigate_to', 'dig_to', 'mine_vein', 'build', 'build_shelter', 'fight_until', 'barter_until', 'cast_obsidian']);
+const ERRAND_ACTIONS = new Set(['travel_to', 'navigate_to', 'dig_to', 'mine_vein', 'build', 'build_shelter', 'fight_until', 'barter_until', 'cast_obsidian', 'farm']);
 
 function errandOf(tool) {
 	if (ERRAND_KINDS.has(tool?.kind)) return true;

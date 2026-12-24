@@ -1963,7 +1963,7 @@ public final class ServerActionExecutor {
 
 	/** farm (switch work.farm): one job on a field, a herd or a grove, by break_block and right clicks. */
 	private ServerController farmController(ServerActionRequest parent, JsonObject arguments) {
-		if (!dev.agaminggod.mineagen.server.Switches.get("work.farm")) throw new AgentDomainException("ACTION_UNAVAILABLE", "farm is switched off (work.farm)");
+		if (!dev.agaminggod.mineagen.server.Switches.get("work.farm")) throw new AgentDomainException("UNSUPPORTED_ACTION", "farm is switched off (work.farm)");
 		return dev.agaminggod.mineagen.server.runtime.controller.FarmJobs.start(string(arguments, "job"), nullableString(arguments, "what"),
 				arguments.has("count") ? integer(arguments, "count") : null, arguments.has("x") ? blockPosition(arguments) : null,
 				arguments.has("radius") ? integer(arguments, "radius") : null, integer(arguments, "timeoutMs"), GameClock.nowMs(),

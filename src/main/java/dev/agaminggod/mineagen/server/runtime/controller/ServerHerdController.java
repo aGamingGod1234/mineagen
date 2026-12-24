@@ -31,7 +31,7 @@ import net.minecraft.world.phys.shapes.CollisionContext;
 /** farm jobs breed, shear and milk: walks up to seen grown animals and right-clicks each with the food, shears or bucket. */
 public final class ServerHerdController extends ServerChoreController {
 	/** Vanilla partners find each other within 8 blocks. */
-	private static final double PARTNER_RANGE = 8.0D;
+	private static final double PARTNER_WITHIN = 8.0D;
 	private static final double CLICK_FROM = 2.0D;
 	private static final int MOST_WALKS = 6, MOST_CLICKS = 4;
 	/** Two fed animals walk together and need three seconds of courting. */
@@ -99,7 +99,7 @@ public final class ServerHerdController extends ServerChoreController {
 			List<Animal> free = free(player, animal -> !animal.isInLove());
 			Animal first = null, second = null;
 			for (Animal one : free) {
-				second = free.stream().filter(other -> other != one && other.distanceTo(one) <= PARTNER_RANGE)
+				second = free.stream().filter(other -> other != one && other.distanceTo(one) <= PARTNER_WITHIN)
 						.min(Comparator.comparingDouble(one::distanceTo)).orElse(null);
 				if (second != null) {
 					first = one;
@@ -207,7 +207,7 @@ public final class ServerHerdController extends ServerChoreController {
 		if (!(player.level().getEntity(id) instanceof Animal animal) || !animal.isAlive()) return null;
 		if (ObservationVisibility.canSeeEntity(player, animal)) grown.put(id, animal.position());
 		Vec3 last = grown.get(id);
-		return last != null && last.distanceTo(animal.position()) <= PARTNER_RANGE ? animal : null;
+		return last != null && last.distanceTo(animal.position()) <= PARTNER_WITHIN ? animal : null;
 	}
 
 	/** Walks up, turns and right-clicks; {@code took} tells whether it worked, {@code then} counts it. */

@@ -21,6 +21,7 @@ import {
 import { getSwitch } from './switches.mjs';
 
 const ACTION_TYPES = new Set(Object.keys(ACTION_FIELDS));
+const FARM_JOBS = ['crops', 'breed', 'shear', 'milk', 'trees'];
 const FACES = new Set(BLOCK_FACES);
 const TRUSTED_ACTIONS = new WeakSet();
 export const MAX_ACTION_ARGUMENT_BYTES = 32_768;
@@ -183,6 +184,14 @@ export function validateAction(value) {
 		case 'barter_until':
 			requireText(action.itemId, 'action.itemId', MAX_IDENTIFIER_LENGTH);
 			requireIntRange(action.count, 'action.count', 1, 64);
+			requireDuration(action.timeoutMs, 'action.timeoutMs');
+			break;
+		case 'farm':
+			requireOneOf(action.job, 'action.job', FARM_JOBS);
+			if (action.what !== undefined) requireText(action.what, 'action.what', 64);
+			if (action.count !== undefined) requireIntRange(action.count, 'action.count', 1, 64);
+			if (action.x !== undefined || action.y !== undefined || action.z !== undefined) requireCoordinates(action, true, 'action');
+			if (action.radius !== undefined) requireIntRange(action.radius, 'action.radius', 4, 16);
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		case 'attack':

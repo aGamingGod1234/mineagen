@@ -40,7 +40,7 @@ abstract class ServerChoreController implements ServerController {
 	private static final int CLICK_GAP_TICKS = 4;
 	private static final int SCAN_TICKS = 20;
 	private static final int LOOK_HEADINGS = 4;
-	private static final double DROP_RANGE = 2.0D;
+	private static final double DROP_SEARCH = 2.0D;
 
 	protected final FarmJobs.Hands hands;
 	protected final long startedAt;
@@ -237,7 +237,7 @@ abstract class ServerChoreController implements ServerController {
 	}
 
 	protected static List<ItemEntity> itemsNear(ServerPlayer player, BlockPos at) {
-		return player.level().getEntitiesOfClass(ItemEntity.class, new AABB(at).inflate(DROP_RANGE),
+		return player.level().getEntitiesOfClass(ItemEntity.class, new AABB(at).inflate(DROP_SEARCH),
 				item -> item.isAlive() && !item.getItem().isEmpty());
 	}
 
