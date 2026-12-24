@@ -312,6 +312,8 @@ Use practice rooms, decision evals or checkpoint games for those ([Start at the 
 
 It refuses a switch the commit does not have, a jar built from another commit and places of a sealed batch; it goes on where it was after a restart or a lost machine, and it calls an answer INVALID when a server did not report the switch. Whoever asks for the most gets no more machines than the others.
 
+Every lane leans on the same plays of the base, so one unlucky base play tilts every answer. `"plays": 2` or `3` in `base.json` plays the base that often in every request's places, and `"alone": true` in a request plays only the side with its switches: use it to play a base again where it matters. An answer always counts the average of all the plays the base has there and says how many; answers given before are written anew in `result-more.txt`.
+
 The recorded orders come from `random-places-pool.mjs`, which reads the recordings of full games. They are game records and stay in the private archive (`$ARENA_PRIVATE_INPUTS/random-places/pool.jsonl`, or `--pool`).
 
 ## Practice-room benchmark
