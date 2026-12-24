@@ -2276,6 +2276,10 @@ public final class ServerActionExecutor {
 				return plainWalk(request, player, x, y, z, tolerance, timeoutMs);
 			}
 
+			@Override public ServerController wayOut(double x, double y, double z, double tolerance, long timeoutMs) {
+				return buildingWalk(request, player, x, y, z, tolerance, timeoutMs);
+			}
+
 			@Override public String drop(ServerPlayer body, int slot, int count) {
 				AdvancedInteractionService.Result thrown = advancedInteractions.drop(body, slot, count);
 				return thrown.succeeded() ? null : thrown.reasonCode() + " " + thrown.message();
@@ -2335,6 +2339,17 @@ public final class ServerActionExecutor {
 								true, false, false, timeoutMs, GameClock.nowMs()).modelFight().answeringHits(protection::mayInteractWithEntity);
 					}
 				});
+	}
+
+	/** The ordinary walk with all it may do, blocks and stairs: the way out of a hole. y NaN for any height. */
+	private ServerController buildingWalk(ServerActionRequest request, ServerPlayer player, double x, double y, double z, double tolerance, long timeoutMs) {
+		JsonObject trip = new JsonObject();
+		trip.addProperty("x", x);
+		if (!Double.isNaN(y)) trip.addProperty("y", y);
+		trip.addProperty("z", z);
+		trip.addProperty("tolerance", tolerance);
+		trip.addProperty("timeoutMs", timeoutMs);
+		return carriesOn(request, trip, false, timeoutMs, order -> travelController(request, player, order));
 	}
 
 	private dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController travelController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {

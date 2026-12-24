@@ -36,6 +36,9 @@ public final class ServerFollowController implements ServerController {
 		/** A walk of the ordinary kind (its own stops, fights and carry-ons) that places and digs nothing; y NaN for any height. */
 		ServerController walk(double x, double y, double z, double tolerance, long timeoutMs);
 
+		/** The same that may lay blocks and dig stairs: the way out of a hole or a cave, far from the player. */
+		ServerController wayOut(double x, double y, double z, double tolerance, long timeoutMs);
+
 		/** The ordinary Q-drop of one stack; null when thrown, else why not. */
 		String drop(ServerPlayer player, int slot, int count);
 	}
@@ -59,6 +62,9 @@ public final class ServerFollowController implements ServerController {
 	/** In earshot and in clear line the player is known without facing them. */
 	static final double BESIDE = 16.0D;
 	static final double BAR_LEG = 32.0D;
+	/** Further from the player than this the body may dig and lay blocks once its feet alone found no way, and it stops that much short of them: never at their house. */
+	static final double WAY_OUT = 8.0D;
+	static final int WAY_OUT_AFTER = 2;
 	static final long REAIM_MS = 600L;
 	static final long LEG_MS = 60_000L;
 	static final long RETRY_MS = 1_000L;
@@ -86,6 +92,7 @@ public final class ServerFollowController implements ServerController {
 	private long legStart;
 	private boolean legByBar;
 	private boolean legNear;
+	private boolean legOut;
 	/** The straight walk to a seen player failed: the ordinary travel takes over until the player has moved on. */
 	private boolean straightFailed;
 	private Vec3 lastSeen;
@@ -274,6 +281,7 @@ public final class ServerFollowController implements ServerController {
 			if (seen) {
 				boolean outOfReach = legNear && !nearWalk(player, away);
 				if (legByBar || outOfReach || lastGround.distanceTo(legGoal) > Math.max(1.5D, 0.3D * away)) {
+					if (legOut) failures = 0;
 					dropLeg(player);
 					return null;
 				}
@@ -286,12 +294,18 @@ public final class ServerFollowController implements ServerController {
 		if (result.state() == State.RUNNING) return null;
 		boolean near = legNear;
 		boolean byBar = legByBar;
+		boolean out = legOut;
 		Vec3 goal = legGoal;
 		dropLeg(player);
 		if (DANGER.contains(result.reasonCode())) {
 			return end(player, partly(TickResult.failed(result.reasonCode(), "On the way to " + mateName + ": " + result.message(), progress(elapsed))));
 		}
 		if (result.state() == State.SUCCEEDED) {
+			// Out of the hole: on foot again from here.
+			if (out) {
+				failures = 0;
+				return null;
+			}
 			if (!seen && !byBar) lastSeenReached = true;
 			// Arrived and still not beside them (a wall, a ledge above): the same walk again would end the same.
 			if (seen && lastGround.distanceTo(goal) <= 0.5D) return failed(player, goal, away, "arrived below, above or behind a wall from them", elapsed);
@@ -345,7 +359,9 @@ public final class ServerFollowController implements ServerController {
 				double stop = Math.max(ROOM, (gift == null ? distance : 2.5D) - 0.5D);
 				begin(near ? new ServerNavigationController(goal, Math.min(stop, 8.0D), left > distance + 3.0D, nowEpochMs, 20_000L, true)
 								.keepsKnockbackMargin(new KnockbackHolds())
+						: out(left) ? hands.wayOut(goal.x, goal.y, goal.z, WAY_OUT - 2.0D, LEG_MS)
 						: hands.walk(goal.x, goal.y, goal.z, seen ? stop : 1.5D, LEG_MS), goal, near, false, elapsed);
+				legOut = !near && out(left);
 				return TickResult.running(progress(elapsed));
 			}
 		}
@@ -368,8 +384,13 @@ public final class ServerFollowController implements ServerController {
 			return stopped != null ? stopped : TickResult.running(progress(elapsed));
 		}
 		Vec3 goal = new Vec3(player.getX() + dx / flat * BAR_LEG, player.getY(), player.getZ() + dz / flat * BAR_LEG);
-		begin(hands.walk(goal.x, Double.NaN, goal.z, 3.0D, LEG_MS), goal, false, true, elapsed);
+		begin(out(flat) ? hands.wayOut(goal.x, Double.NaN, goal.z, 3.0D, LEG_MS) : hands.walk(goal.x, Double.NaN, goal.z, 3.0D, LEG_MS), goal, false, true, elapsed);
+		legOut = out(flat);
 		return TickResult.running(progress(elapsed));
+	}
+
+	private boolean out(double left) {
+		return failures >= WAY_OUT_AFTER && left > WAY_OUT;
 	}
 
 	private boolean nearWalk(ServerPlayer player, double away) {
@@ -382,6 +403,7 @@ public final class ServerFollowController implements ServerController {
 		legGoal = goal;
 		legNear = near;
 		legByBar = byBar;
+		legOut = false;
 		legStart = elapsed;
 	}
 

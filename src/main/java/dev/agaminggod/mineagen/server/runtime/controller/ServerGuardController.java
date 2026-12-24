@@ -41,10 +41,13 @@ public final class ServerGuardController implements ServerController {
 		ServerController fight(Mob mob, float fleeAtHealth, long timeoutMs);
 	}
 
-	/** A mob is met before it is on them; one that shoots is met from its own range. */
+	/** Mobs further from the guarded one than this are nobody's business yet. */
 	static final double WATCH = ThreatPerception.GUARD_WATCH_RANGE;
-	/** Neither the mob nor the body goes further from the guarded one than this in a fight. */
+	/** A mob is let come this near and met there, so that the body stays by the guarded one; one that shoots or blows up is gone out to. */
+	static final double MEET = ThreatPerception.GUARD_MEET_RANGE;
+	/** This much further off it is let go: a mob that runs down a cave is not chased into it. */
 	static final double LEASH = ThreatPerception.GUARD_LEASH;
+	static final double SELF = ThreatPerception.GUARD_SELF_RANGE;
 	static final double AT_POST = 2.5D;
 	static final int LOOK_EVERY = 5;
 	/** At a post, how long it faces one way before the next. */
@@ -156,13 +159,17 @@ public final class ServerGuardController implements ServerController {
 
 	/** Hostiles the body knows of that go for the guarded one or for itself, or stand close by with a clear line to them. */
 	private static List<Mob> threats(ServerPlayer player, ServerPlayer ward, Vec3 middle) {
-		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(WATCH + LEASH),
-				mob -> mob.isAlive() && (onBody(player, mob) || middle != null && mob.position().distanceTo(middle) <= WATCH) && hostile(mob, player, ward) && known(player, mob));
+		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(2.0D * WATCH),
+				mob -> mob.isAlive() && (onBody(player, mob) || atThem(mob, middle, 0.0D)) && hostile(mob, player, ward) && known(player, mob));
 	}
 
 	/** Goes for the body itself, from near: met wherever the guarded one is, since a guard who is beaten guards nobody. */
 	private static boolean onBody(ServerPlayer player, Mob mob) {
-		return mob.getTarget() == player && player.distanceTo(mob) <= WATCH;
+		return mob.getTarget() == player && player.distanceTo(mob) <= (ThreatPerception.isRanged(mob) ? MEET : SELF);
+	}
+
+	private static boolean atThem(Mob mob, Vec3 middle, double more) {
+		return middle != null && mob.position().distanceTo(middle) <= (ThreatPerception.isRanged(mob) || mob instanceof Creeper ? WATCH : MEET) + more;
 	}
 
 	private static boolean hostile(Mob mob, ServerPlayer player, ServerPlayer ward) {
@@ -184,7 +191,7 @@ public final class ServerGuardController implements ServerController {
 
 	private TickResult fightTick(ServerPlayer player, Vec3 middle, long now, long elapsed) {
 		// The body never turns its back on a mob that is on it: not when the guarded player walks on, not when they die.
-		boolean strayed = foe.isAlive() && !onBody(player, foe) && (middle == null || foe.position().distanceTo(middle) > LEASH);
+		boolean strayed = foe.isAlive() && !onBody(player, foe) && !atThem(foe, middle, LEASH);
 		TickResult result = strayed ? null : fight.tick(player, now);
 		if (result != null && result.state() == State.RUNNING) return null;
 		fight.cancel(player);
