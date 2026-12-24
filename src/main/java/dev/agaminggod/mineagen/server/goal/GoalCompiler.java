@@ -309,12 +309,6 @@ public final class GoalCompiler {
 		};
 	}
 
-	/** The one spoken compound goal that maps to a single server-constrained result without a player's choice. */
-	public static boolean isDeterministicTranslation(String request) {
-		String command = normalizedCommand(request);
-		return BEAT_GAME_TRANSLATION.matcher(command).matches() && !BEAT_GAME.matcher(command).matches();
-	}
-
 	/** Speech changes the goal when the agent is idle or the caller authorized replacement (an operator's request). */
 	public static boolean consumePlayerSpeechAsGoal(boolean hasActiveGoal, String text, boolean replaceOrQueueOptIn) {
 		if (replaceOrQueueOptIn) return looksLikeGoalRequest(text) || isLiveSteeringRequest(text);

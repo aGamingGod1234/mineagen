@@ -405,7 +405,7 @@ try {
 	const summary = {
 		kind: 'decision-eval-check', runId, verdict, screenVerdict: firstScreenVerdict, newScreen, confirmation: confirmation === null ? null
 			: { verdict: confirmation.verdict, reasons: confirmation.reasons, units: confirmation.units, overall: confirmation.overall },
-		split: args.split, quick: args.quick, preflight: args.preflight, samples, confirmSamples,
+		split: args.split, quick: args.quick, preflight: args.preflight, samplesPerCase: samples, confirmSamples,
 		builds: Object.fromEntries(Object.entries(builds).map(([arm, build]) => [arm, { spec: build.spec, commit: build.commit, temporary: build.temporary }])),
 		profile: { provider: args.provider, model: args.model ?? 'claude-opus-5-5', effort: args.effort, viewSession: args['random-view-id'] ? 'random' : 'eval-fixed' },
 		wallMs: Math.round(performance.now() - startedAt), playerPhaseMs, gradingMs, phases, stages,

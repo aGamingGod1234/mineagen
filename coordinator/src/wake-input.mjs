@@ -15,7 +15,6 @@ import { arrivalFacts, reportsDimensionChange } from './arrival-facts.mjs';
 import { DRAGON_PERCHED_TRIGGER, dragonPerchLine } from './dragon-fight-facts.mjs';
 import { SITUATION_CHANGED_FIELD, STRATEGY_POINTER_FIELD } from './situation-changes.mjs';
 import { nightFor } from './night-cover.mjs';
-import { provenance } from './fact-provenance.mjs';
 import { dangerGlance } from './danger-glance.mjs';
 import { asArray, hudFacts, inHazardContact, LAVA_FLOW_TRIGGER, lavaFlowLine } from './observation-facts.mjs';
 import { AWAITING_CONFIRMATION_EVENT_INSTRUCTION, burnFacts, BURNING_INSTRUCTION, compactHealingForEvent, DANGER_DECISION_TRIGGERS, dangerFactLine, FIRE_CONTACT_INSTRUCTION, HAZARD_CONTACT_INSTRUCTION, HEALING_EVENT_TRIGGERS, healingFacts, lowEligibleBody, nativeSteerInterruption, NO_TASK_DANGER_INSTRUCTION, NO_TASK_HEAL_INSTRUCTION, survivalFactLine, TASK_HEAL_INSTRUCTION, threatOutlook } from './danger-lines.mjs';
@@ -239,9 +238,9 @@ export function buildNativeEventInput(record, { event, trigger, job = null, merg
 		...(leanDanger ? { omittedForDanger: LEAN_DANGER_NOTE } : {}),
 	};
 	const conversationEntries = Array.isArray(conversation) ? conversation : (Array.isArray(conversation?.entries) ? conversation.entries : []);
-	// recipientId is always this agent and goalRevision is bookkeeping; the sender's name and operator flag stay.
+	// recipientId is always this agent, goalRevision and wakes are bookkeeping; the sender's name and operator flag stay.
 	const unreadEntries = boundedEventArray(conversationEntries, Number.POSITIVE_INFINITY).values
-		.map(({ recipientId, goalRevision, ...entry }) => entry);
+		.map(({ recipientId, goalRevision, wakes, ...entry }) => entry);
 	const unreadConversation = Array.isArray(conversation)
 		? { mode: 'unread', baseSequence: null, nextSequence: conversation.at(-1)?.sequence ?? -1, entries: unreadEntries, omittedEntries: 0 }
 		: {

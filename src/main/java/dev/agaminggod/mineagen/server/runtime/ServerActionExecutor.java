@@ -1391,13 +1391,6 @@ public final class ServerActionExecutor {
 		return TargetSightline.entity(player, target, player.getAttackRangeWith(player.getMainHandItem()).effectiveMaxRange(player));
 	}
 
-	/** The crosshair ray meets {@code box} (or the eye is inside it); reach is left to the vanilla attack. */
-	static boolean crosshairOnBox(Vec3 eye, Vec3 look, net.minecraft.world.phys.AABB box) {
-		if (box.contains(eye)) return true;
-		double length = eye.distanceTo(box.getCenter()) + box.getSize();
-		return box.clip(eye, eye.add(look.normalize().scale(length))).isPresent();
-	}
-
 	private static Vec3 entityInteractionAimPoint(ServerPlayer player, Entity target, JsonObject arguments) {
 		return arguments.has("hitX") && !arguments.get("hitX").isJsonNull() ? target.position().add(
 				number(arguments, "hitX"), number(arguments, "hitY"), number(arguments, "hitZ")
@@ -1551,12 +1544,6 @@ public final class ServerActionExecutor {
 		throw new AgentDomainException("ITEM_NOT_FOUND", "Agent does not have " + itemId);
 	}
 
-	static String placementSupportMessage(BlockPos destination, Direction face) {
-		if (face == null) return "Destination " + cell(destination) + " needs a reachable visible neighbour face; none found";
-		return "Destination " + cell(destination) + " needs the " + face.getSerializedName() + " face of support at "
-				+ cell(destination.relative(face.getOpposite())) + "; no reachable visible face there. Move to see that face or choose another support/face";
-	}
-
 	/** Names the carried slot so the repair can copy it; slots past 35 are armor/offhand, which select_tool cannot take. */
 	static String notInHotbarMessage(String itemId, int slot) {
 		return slot <= 35
@@ -1644,12 +1631,6 @@ public final class ServerActionExecutor {
 				+ "; repair=clear this occupied cell or choose an empty destination; x,y,z is the empty cell the block goes into, not the block you click";
 		return emptyBeyond == null ? message
 				: message + ". Empty cell on its " + face.getSerializedName() + " face: " + cell(emptyBeyond);
-	}
-
-	static String missingPlacementSupport(BlockPos destination, Direction face) {
-		return "No reachable visible support face places into " + cell(destination)
-				+ " (requested face " + (face == null ? "any" : face.getSerializedName()) + ")"
-				+ "; support=" + (face == null ? "unspecified" : cell(placementSupport(destination, face)));
 	}
 
 	private static AgentDomainException placementFailure(String code, Cause cause, BlockPos destination, Direction face, String facts) {
@@ -1980,6 +1961,10 @@ public final class ServerActionExecutor {
 			public dev.agaminggod.mineagen.server.runtime.controller.ServerController travel(ServerPlayer body, BlockPos to, long timeoutMs) {
 				return new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(to.getX() + 0.5D, to.getY(), to.getZ() + 0.5D, 1.0D, timeoutMs,
 						true, null, null, (player, cell) -> protection.mayModifyBlock(player, player.level(), cell), GameClock.nowMs());
+			}
+			public dev.agaminggod.mineagen.server.runtime.controller.ServerController walk(ServerPlayer body, BlockPos to, long timeoutMs) {
+				return new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(to.getX() + 0.5D, to.getY(), to.getZ() + 0.5D, 1.0D, timeoutMs,
+						false, null, null, (player, cell) -> false, GameClock.nowMs());
 			}
 			public dev.agaminggod.mineagen.server.runtime.controller.ServerController seal(BlockPos center, Direction opening, String itemId, long timeoutMs, long now) {
 				return roofing.seal(center, opening, itemId, timeoutMs, now);
