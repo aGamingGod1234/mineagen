@@ -713,6 +713,7 @@ export const FAILURE_CODES = Object.freeze({
 	PROCESS_TERMINATION_FAILED: ['internal', 'provider process cleanup fault'],
 	PROMOTED_GOAL_MISMATCH: ['internal', 'goal queue bookkeeping'],
 	PROTOCOL_ERROR: ['internal', 'bridge protocol fault, not the request'],
+	PROVIDER_ACCOUNT_PROBLEM: ['internal', 'provider account state, not the request'],
 	PROVIDER_ERROR: ['internal', 'provider transport or session fault'],
 	PROVIDER_MISMATCH: ['internal', 'operator profile configuration'],
 	PROVIDER_NOT_AUTHENTICATED: ['internal', 'provider sign-in expired, not the request'],
