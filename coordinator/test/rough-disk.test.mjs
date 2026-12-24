@@ -14,7 +14,7 @@ installDiskFaults();
 async function folder(t) {
 	const directory = await mkdtemp(join(tmpdir(), 'rough-disk-')), name = diskName(directory);
 	t.after(async () => { disks.delete(name); await rm(directory, { recursive: true, force: true }); });
-	return { directory, refuse: (mode, armedAt = 0) => disks.set(name, { mode, armedAt, writes: 0, hits: 0 }), work: () => disks.delete(name) };
+	return { directory, refuse: (mode, armedAt = 0, only) => disks.set(name, { mode, armedAt, only, writes: 0, hits: 0 }), work: () => disks.delete(name) };
 }
 const action = (n) => ({ worldId: 'world-one', actionId: `action-${n}`, actionType: 'wait', goalRevision: 0, arguments: { durationMs: 1 } });
 const note = (key) => ({ worldId: 'world-one', key, text: key });
@@ -114,6 +114,36 @@ for (const mode of ['full', 'half', 'readonly']) test(`notebook: a program that 
 	await notebook.close();
 	assert.deepEqual([told.length, told.at(-1)], [2, null]);
 	assert.equal((await new ModelNotebook({ directory }).query('bot', { worldId: 'world-one' })).total, 2);
+});
+
+test('stopping: one file that still fails costs neither another bot its notes nor a mailbox its other messages', async (t) => {
+	const { directory, refuse } = await folder(t);
+	const notebook = new ModelNotebook({ directory });
+	for (const bot of ['a', 'b']) await notebook.recordDispatch(bot, action(1));
+	const [first] = (await readdir(directory)).filter((name) => name.includes(createHash('sha256').update('a').digest('hex')));
+	refuse('readonly', -1);
+	for (const bot of ['a', 'b']) await notebook.recordDispatch(bot, action(2));
+	assert.ok(first, 'the file of the first bot');
+	refuse('gone', -1, new RegExp(first));
+	await assert.rejects(notebook.close(), { code: 'EIO' });
+	refuse(null);
+	assert.equal((await new ModelNotebook({ directory }).findReceipt('b', { actionId: 'action-2' }))?.state, 'DISPATCHED');
+
+	const mail = join(directory, 'mail'), create = () => new PendingConversationInbox({ directory: mail, agentId: 'a' });
+	const files = async () => (await readdir(mail, { recursive: true })).filter((name) => name.endsWith('.json'));
+	const before = create();
+	await before.open('one');
+	const empty = new Set(await files());
+	await before.append('one', entry(1)); await before.close();
+	const pages = (await files()).filter((name) => !empty.has(name)), inbox = create();
+	await inbox.open('one'); refuse('readonly', -1);
+	await inbox.append('one', entry(2));
+	refuse('gone', -1, new RegExp(pages.map((name) => name.split(/[\\/]/).at(-1)).join('|')));
+	await assert.rejects(inbox.close(), { code: 'EIO' });
+	refuse(null);
+	const again = create(); await again.open('one');
+	assert.deepEqual(await drain(again), [entry(1), entry(2)]);
+	await again.close();
 });
 
 test('a bot whose disk refuses goes on hearing and acting, and loses and repeats nothing', { timeout: 300_000 }, async () => {
