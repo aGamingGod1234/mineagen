@@ -63,7 +63,6 @@ public final class Switches {
 		new Switch("reflex.plugInflow", null, "mineagen.reflex.plugInflow", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		new Switch("perception.spawnerPlatform", null, "mineagen.perception.spawnerPlatform", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		new Switch("fight.spawnerHold", null, "mineagen.fight.spawnerHold", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("fight.spawnerHoldOpen", null, "mineagen.fight.spawnerHoldOpen", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		new Switch("fight.spawnerKillBox", null, "mineagen.fight.spawnerKillBox", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		new Switch("fight.blazeSurvival", "MINEAGEN_BLAZE_SURVIVAL", "mineagen.fight.blazeSurvival", "both", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
 		new Switch("fight.forestHunt", null, "mineagen.fight.forestHunt", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
@@ -74,7 +73,6 @@ public final class Switches {
 		new Switch("fight.hopShelterReturn", null, "mineagen.fight.hopShelterReturn", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
 		new Switch("fight.hopFirmSite", null, "mineagen.fight.hopFirmSite", "server", false, JAVA_GET_BOOLEAN, null, "default-off"),
 		new Switch("fight.fullIds", null, "mineagen.fight.fullIds", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
-		new Switch("fight.skipUnreachable", null, "mineagen.fight.skipUnreachable", "server", true, JAVA_NOT_FALSE_EXACT, null, "default-on"),
 		new Switch("killPosition", null, "mineagen.killPosition", "server", true, NOT_FALSE_WORD, null, "default-on"),
 		new Switch("fight.holdBailRetreat", "MINEAGEN_HOLD_BAIL_RETREAT", null, "server", true, OFF_WORD, null, "default-on"),
 		new Switch("rest.softGround", "MINEAGEN_REST_SOFT_GROUND", null, "server", true, OFF_WORD, null, "default-on"),
@@ -100,7 +98,6 @@ public final class Switches {
 		new Switch("travel.digNearBelow", "MINEAGEN_TRAVEL_DIG_NEAR_BELOW", "mineagen.travel.digNearBelow", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("build.castInstead", "MINEAGEN_BUILD_CAST_INSTEAD", "mineagen.build.castInstead", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		new Switch("travel.toolBeforeOre", "MINEAGEN_TRAVEL_TOOL_BEFORE_ORE", "mineagen.travel.toolBeforeOre", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
-		new Switch("frame.clearLine", "MINEAGEN_FRAME_CLEAR_LINE", "mineagen.frame.clearLine", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("fight.ownShelter", "MINEAGEN_FIGHT_OWN_SHELTER", "mineagen.fight.ownShelter", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);
 

@@ -244,13 +244,12 @@ export function coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnPro
 			const configFile = path.join(sessionRoot, 'coordinator-config.json');
 			await writeFile(configFile, JSON.stringify(expand(config)), { mode: 0o600 });
 			const childEnv = { PATH: process.env.PATH, HOME: process.env.HOME, LANG: process.env.LANG ?? 'C.UTF-8', ...expand(env) };
+			mirrors = mirror.map(entry => ({ name: String(entry.name), file: inside(expand(entry.path)), offset: 0 }));
+			for (const entry of mirrors) await mkdir(path.dirname(entry.file), { recursive: true, mode: 0o700 });
 			const out = await open(path.join(sessionRoot, 'coordinator.log'), 'a', 0o600);
 			child = spawnProcess(process.execPath, [path.join(coordinatorRoot, 'src/dynamic-main.mjs'), '--config', configFile],
 				{ cwd: coordinatorRoot, env: childEnv, detached: true, stdio: ['ignore', out.fd, out.fd] });
-			await out.close();
 			startedAt = Date.now();
-			mirrors = mirror.map(entry => ({ name: String(entry.name), file: inside(expand(entry.path)), offset: 0 }));
-			for (const entry of mirrors) await mkdir(path.dirname(entry.file), { recursive: true, mode: 0o700 });
 			mirrorTimer = setInterval(() => { void pump(); }, mirrorIntervalMs ?? (mirrors.length ? 500 : 5_000));
 			const started = child;
 			child.once('exit', (code, signal) => {
@@ -261,7 +260,9 @@ export function coordinatorSession({ sessionRoot, coordinatorRoot, log, spawnPro
 					.then(text => send(`exited:${JSON.stringify({ code, signal, tail: text.slice(-1200) })}`));
 			});
 			log('session-started', { pid: child.pid, files: files.length });
-			return { pid: child.pid };
+			// The child can exit while the parent's log handle is closing.
+			await out.close();
+			return { pid: started.pid };
 		},
 	};
 }

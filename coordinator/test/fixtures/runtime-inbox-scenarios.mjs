@@ -169,10 +169,12 @@ async function failedAdmission() {
   const {mkdtemp,writeFile,rm}=await import('node:fs/promises');
   const {tmpdir}=await import('node:os'); const {join}=await import('node:path');
   const directory=await mkdtemp(join(tmpdir(),'inbox-admission-fault-'));
-  const blocked=join(directory,'blocked'); await writeFile(blocked,'fixture');
+  const {createHash}=await import('node:crypto');
+  // A file where the mailbox folder belongs cannot be read as one on any system.
+  await writeFile(join(directory,`pending-${createHash('sha256').update('agent-a').digest('hex')}`),'fixture');
   let f;
   try {
-    f=await fixture({memoryDirectory:blocked});
+    f=await fixture({memoryDirectory:directory});
     await assert.rejects(f.bridge.deliver('conversation_event',event(1)),{code:'CONVERSATION_STORAGE_FAILED'});
     await assert.rejects(f.bridge.deliver('conversation_wake',{transactionId:'00000000-0000-0000-0000-000000000024',event:event(2),control:{operation:'start',goalRevision:1,updatedAtEpochMs:2,goal:'Respond.'}}),{code:'CONVERSATION_STORAGE_FAILED'});
     assert.equal(f.calls.length,0,'failed admission never starts the model');

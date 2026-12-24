@@ -62,13 +62,6 @@ public record CoordinatorStatusSnapshot(
 		return nowEpochMs >= receivedAtEpochMs && maximumAgeMs >= 0L && nowEpochMs - receivedAtEpochMs <= maximumAgeMs;
 	}
 
-	public boolean supports(String agentId, String provider, String model, String reasoningEffort) {
-		return profiles.stream().anyMatch(profile -> profile.agentId().equals(agentId)
-				&& profile.provider().equals(provider)
-				&& profile.model().equals(model)
-				&& profile.reasoningEffort().equals(reasoningEffort));
-	}
-
 	public record SupportedProfile(String agentId, String provider, String model, String reasoningEffort, String serviceTier) {
 		public SupportedProfile {
 			agentId = nonblank(agentId, "agentId");

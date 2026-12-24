@@ -96,6 +96,7 @@ export function validateTaskStep(v) {
 
 function pendingPlan(plan) { const checked = validateTaskPlan(plan); for (const step of checked.steps) step.status = 'pending'; return checked; }
 
+const PLAN_UNREAD = 'not read yet: any saved plan loads with the next full look at the world';
 /** A factual, persistent view of agent-authored plans; never chooses game actions. */
 export class LiveTaskViews {
  #directory; #states = new Map(); #advice = new Map(); #writes = Promise.resolve(); #now; #sources; #progressTiming; #instincts; #environment;
@@ -136,13 +137,13 @@ export class LiveTaskViews {
  }
  #newState(record, fresh = false) {
   // Steering changes the planner prompt, not the immutable task or its saved scope.
-  return { taskIdentity: taskIdentity(record), goal: record.currentGoalSpec?.originalRequest ?? record.currentGoal ?? '', goalRevision: record.goalRevision, plan: null, revision: 0, events: [], sequence: 0, usage: null, usageSample: null, allowance: null, worldId: null, observation: null, scope: null, loading: null, lastObserved: {}, worldProof: {}, presenceProof: {}, deathLosses: {}, known: emptyKnown(), verified: false, fresh, intent: null, planFocus: null, workHeading: null, stall: null, broken: 0, counted: [], breaks: [], gains: [], ownPoi: [], dimensionSince: null, deaths: 0, portalDeaths: null, wasDead: false, results: [], foodHandback: null, woodHandback: null, effect: null, liveInventory: null, liveDimension: null, samples: [], lifecycle: new FactLifecycle(), progress: null, alarms: {}, repeats: [], repeatAlarmed: {}, intentLog: [] };
+  return { taskIdentity: taskIdentity(record), goal: record.currentGoalSpec?.originalRequest ?? record.currentGoal ?? '', goalRevision: record.goalRevision, plan: null, revision: 0, events: [], sequence: 0, usage: null, usageSample: null, allowance: null, worldId: null, observation: null, scope: null, loading: null, lastObserved: {}, worldProof: {}, presenceProof: {}, deathLosses: {}, known: emptyKnown(), verified: false, fresh, read: false, unseen: false, intent: null, planFocus: null, workHeading: null, stall: null, broken: 0, counted: [], breaks: [], gains: [], ownPoi: [], dimensionSince: null, deaths: 0, portalDeaths: null, wasDead: false, results: [], foodHandback: null, woodHandback: null, effect: null, liveInventory: null, liveDimension: null, samples: [], lifecycle: new FactLifecycle(), progress: null, alarms: {}, repeats: [], repeatAlarmed: {}, intentLog: [] };
  }
  async #load(record, state) {
   if (!state.worldId) return;
   const scope = createHash('sha256').update(JSON.stringify([state.worldId, record.agentId, state.goal])).digest('hex');
   if (state.scope === scope) { await state.loading; return; }
-  state.scope = scope;
+  state.scope = scope; state.read = false;
   state.loading = (async () => {
    let saved = null;
    if (this.#directory && !state.fresh) {
@@ -150,10 +151,13 @@ export class LiveTaskViews {
     catch (e) { if (e.code !== 'ENOENT' && this.#states.get(record.agentId) === state && state.scope === scope) this.event(record, 'status', 'Saved plan unavailable; the agent can publish a fresh plan.'); }
    }
    if (this.#states.get(record.agentId) !== state || state.scope !== scope) return;
-   const wasFresh = state.fresh; state.fresh = false;
+   const wasFresh = state.fresh; state.fresh = false; state.read = true;
    if (saved?.plan) {
     try {
      state.plan = validateTaskPlan(saved.plan);
+     // A turn begun before this read knows nothing of the plan, so it must see it before it may replace it.
+     // A plan read does not count: the same reply may already carry the replacement.
+     state.unseen = state.plan.steps.length > 0;
      state.revision = Number.isSafeInteger(saved.revision) ? Math.max(0, saved.revision) : 0;
      state.lastObserved = Object.fromEntries(Object.entries(saved.lastObserved ?? {}).filter(([id, at]) => state.plan.steps.some(s => s.id === id) && Number.isSafeInteger(at) && at >= 0));
      state.worldProof = Object.fromEntries(state.plan.steps.filter(s => s.kind === 'world' && s.check === null && saved.worldProof?.[s.id] === worldProofKey(s, state.plan.steps)).map(s => [s.id, saved.worldProof[s.id]]));
@@ -200,7 +204,7 @@ export class LiveTaskViews {
   // evidence). An unready or bodiless sample, even one naming another world, only makes current facts unknown.
   if (!currentSample(observation)) { this.#state(record).observation = { ready: false }; return; }
   const state = this.#state(record), world = observation.world?.worldId ?? null;
-  if (world && state.worldId && world !== state.worldId) { state.plan = null; state.revision = 0; state.scope = null; state.lastObserved={}; state.worldProof = {}; state.presenceProof = {}; state.deathLosses = {}; state.known=emptyKnown(); state.verified=false; state.usage=null; state.usageSample=null; state.intent = null; state.planFocus = null; state.workHeading = null; state.deaths = 0; state.portalDeaths = null; state.results = []; state.foodHandback = null; state.woodHandback = null; state.effect = null; state.liveInventory = null; state.liveDimension = null; state.samples = []; state.openSky = null; state.ownPoi = []; state.breaks = []; state.gains = []; state.intentLog = []; resetProgress(state); }
+  if (world && state.worldId && world !== state.worldId) { state.plan = null; state.unseen = false; state.revision = 0; state.scope = null; state.lastObserved={}; state.worldProof = {}; state.presenceProof = {}; state.deathLosses = {}; state.known=emptyKnown(); state.verified=false; state.usage=null; state.usageSample=null; state.intent = null; state.planFocus = null; state.workHeading = null; state.deaths = 0; state.portalDeaths = null; state.results = []; state.foodHandback = null; state.woodHandback = null; state.effect = null; state.liveInventory = null; state.liveDimension = null; state.samples = []; state.openSky = null; state.ownPoi = []; state.breaks = []; state.gains = []; state.intentLog = []; resetProgress(state); }
   if (world) state.worldId = world;
   state.observation = observation;
   // The wire carries position; the adapted observation carries it as player.x/y/z (as #memory reads it).
@@ -467,6 +471,11 @@ export class LiveTaskViews {
   if (tool.operation === 'replace') {
    if (!record.currentGoal) throw new Error('No active goal to replan');
    if (!state.worldId) throw new Error('A fresh world observation is required before saving a plan');
+   if (state.unseen) {
+    state.unseen = false;
+    return { state: 'FAILED', reasonCode: 'SAVED_PLAN_UNSEEN', executionStarted: false, message: 'Nothing was replaced. No turn has begun with your saved plan since the restart; it is in plan. Keep it, or send taskPlan replace again.',
+     goal: state.goal, revision: state.revision, plan: structuredClone(state.plan) };
+   }
    const plan = validateTaskPlan(tool.plan);
    authored = plan.steps.map(s => ({ ...s }));
    // Evidence, not an asserted green inventory/world node, supplies factual completion.
@@ -512,7 +521,7 @@ export class LiveTaskViews {
   // Points at on-demand strategy topics relevant to unfinished steps; reading them stays the model's choice.
   const strategy = strategyHints({ goal: state.goal, plan: state.plan, dimension: state.observation?.world?.dimension });
   const options = this.#options(record, state);
-  return { goal: state.goal, revision: state.revision, plan: structuredClone(state.plan), advisory: true, ...(prerequisites === null ? {} : { prerequisites }), ...(options === null ? {} : { options }), ...(checked === null ? {} : { checked }), ...(strategy === null ? {} : { strategy }) };
+  return { goal: state.goal, ...(this.#unread(state) ? { note: PLAN_UNREAD } : {}), revision: state.revision, plan: structuredClone(state.plan), advisory: true, ...(prerequisites === null ? {} : { prerequisites }), ...(options === null ? {} : { options }), ...(checked === null ? {} : { checked }), ...(strategy === null ? {} : { strategy }) };
  }
  async receipt(record, { advancementId, entityType, advancements = [], verifiedKills = [] } = {}) {
   const state = this.#state(record); await this.#load(record, state);
@@ -740,6 +749,14 @@ export class LiveTaskViews {
   if (omitted.size > 0) line += `; +${omitted.size} more`;
   return line;
  }
+ /** After a restart, until the first full look names the world, a saved plan may exist that no one has read yet. */
+ #unread(state) { return this.#directory !== null && !state.fresh && !state.read && state.plan === null; }
+ /** The saved plan an input being built now shows for the first time, as a token for planShown once a turn began with it; else null. */
+ planToShow(record) {
+  const state = record.currentGoal ? this.#state(record) : null;
+  return state?.unseen && this.#progressLine(state) !== null ? state : null;
+ }
+ planShown(token) { token.unseen = false; }
  /** The wake header: the model's working intent, checked against the plan and observed facts. */
  continuity(record, { observation = null, noGuard = false, annotate = null } = {}) {
   if (!record.currentGoal) return null;
@@ -764,7 +781,7 @@ export class LiveTaskViews {
   const guardThreatsNear = nearThreats.length, guardThreatsTargeting = nearThreats.filter(t => t.targeting === true).length;
   const stepProgress = progressFacts(current, Number.isFinite(current.observation?.observedAtEpochMs) ? current.observation.observedAtEpochMs : this.#now(), progressFocus(current));
   const route = this.#routeNow(record, current, state);
-  return composeContinuityHeader({ goal: record.currentGoal, intent: state.intent, evidence: intentEvidence(state), since, progress: this.#progressLine(state), route, stepProgress: stepProgress.progress ?? null, repeats: stepProgress.repeats ?? null, search: stepProgress.search ?? null, ...this.#memoryFacts(record, state, shown, observation?.recovery ?? null), results: state.results, running, effect: state.effect, noGuard, guardThreatsNear, guardThreatsTargeting, annotate });
+  return composeContinuityHeader({ goal: record.currentGoal, intent: state.intent, evidence: intentEvidence(state), since, progress: this.#unread(current) ? PLAN_UNREAD : this.#progressLine(state), route, stepProgress: stepProgress.progress ?? null, repeats: stepProgress.repeats ?? null, search: stepProgress.search ?? null, ...this.#memoryFacts(record, state, shown, observation?.recovery ?? null), results: state.results, running, effect: state.effect, noGuard, guardThreatsNear, guardThreatsTargeting, annotate });
  }
  // The route reads the sample the plan line reads: a queued observation evicted from the sample cache would name a
  // step the plan already counts as met (an older inventory before a craft).
