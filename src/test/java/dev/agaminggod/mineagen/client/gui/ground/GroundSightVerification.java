@@ -712,6 +712,18 @@ public final class GroundSightVerification {
 				check(most > 0, state + " really smokes");
 				check(RealGroundSmoke.puffs(here.smoke, here.cells, 24_001.5).equals(RealGroundSmoke.puffs(here.smoke, here.cells, 24_001.5)), "the same moment looks the same");
 			}
+			// Under the open sky, but with a roof over the campfire.
+			if (sky >= 12) {
+				Map<BlockPos, BlockState> roofed = cave();
+				BlockPos fire = new BlockPos(camera.x(-1, -1), 0, camera.z(-1, -1));
+				roofed.put(fire, Blocks.CAMPFIRE.defaultBlockState().setValue(BlockStateProperties.SIGNAL_FIRE, true));
+				dig(roofed, fire.getX(), 4, fire.getZ(), fire.getX(), GroundCells.HIGH, fire.getZ());
+				RealGroundBlocks under = blocks(roofed, sky, camera);
+				check(under.cells.open(fire.getX(), 5, fire.getZ()) && RealGroundSmoke.puffs(under.smoke, under.cells, 24_000).stream().allMatch(puff -> puff.y() < 3), "a campfire's smoke stops at the roof, from " + camera);
+				roofed.put(fire.above(3), Blocks.AIR.defaultBlockState());
+				under = blocks(roofed, sky, camera);
+				check(RealGroundSmoke.puffs(under.smoke, under.cells, 24_000).stream().anyMatch(puff -> puff.y() > 4), "and goes on through a hole in it");
+			}
 			// In the room's south wall, its mouth to the room and then away from it.
 			Map<BlockPos, BlockState> dug = cave();
 			int side = camera.a(0, 1) + camera.b(0, 1) > 0 ? -3 : 3;

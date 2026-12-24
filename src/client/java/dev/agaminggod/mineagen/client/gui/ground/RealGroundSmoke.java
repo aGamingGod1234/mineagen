@@ -134,14 +134,15 @@ public final class RealGroundSmoke {
 		return List.copyOf(sources.subList(0, Math.min(SOURCES, sources.size())));
 	}
 
-	/** Everything in the air at this time, in ticks. Only in open cells: smoke under a ceiling ends there. */
+	/** Everything in the air at this time, in ticks. Only in open cells with a free way from what burns: smoke under a roof ends there and does not go on above it. */
 	static List<Puff> puffs(List<Source> sources, GroundCells cells, double time) {
 		List<Puff> puffs = new ArrayList<>();
 		for (Source source : sources) {
 			double turn = time / source.every + (source.seed >>> 40) / (double) (1 << 24);
 			for (long n = (long) Math.floor(turn); (turn - n) * source.every < source.kind.longest; n--) {
 				Puff puff = puff(source, n, (turn - n) * source.every);
-				if (puff == null || !cells.open((int) Math.floor(puff.x), (int) Math.floor(puff.y), (int) Math.floor(puff.z))) continue;
+				if (puff == null || !cells.open((int) Math.floor(puff.x), (int) Math.floor(puff.y), (int) Math.floor(puff.z))
+						|| !cells.inView(source.x + source.wide / 2, source.y, source.z + source.deep / 2, puff.x, puff.y, puff.z)) continue;
 				puffs.add(puff);
 				if (puffs.size() == MOST) return puffs;
 			}
