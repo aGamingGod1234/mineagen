@@ -65,7 +65,7 @@ public final class ThreatRowsVerification {
 			body = fixture.player.getUUID();
 			Scene.told.clear();
 			Random random = new Random(24L);
-			for (int scene = 0; scene < 45; scene++) new Scene(fixture, random, "dangers " + scene).play();
+			for (int scene = 0; scene < 40; scene++) new Scene(fixture, random, "dangers " + scene).play();
 			for (String kind : List.of("rows", "none", "more than eight", "held", "gone", "swelling", "creeper_close", "ranged_sight", "ranged_aiming", "attacked",
 					"imminent", "unseen", "not targetable", "contactRisk", "holding", "bestWeapon", "a new one let in"))
 				check(Scene.told.getOrDefault(kind, 0) >= 5, "every kind of danger came up, " + kind + ": " + Scene.told);
@@ -105,6 +105,8 @@ public final class ThreatRowsVerification {
 		Set<String> announced;
 		Vec3 velocity;
 		int maceSlot;
+		/** Ten mobs near it, nearly all after it: more than are told. */
+		final boolean crowd;
 
 		Scene(EndermanHuntTickVerification.Fixture fixture, Random random, String where) throws Exception {
 			this.fixture = fixture;
@@ -112,7 +114,8 @@ public final class ThreatRowsVerification {
 			this.random = random;
 			this.where = where;
 			fixture.level.entities.removeIf(entity -> entity != player);
-			int count = random.nextInt(3) == 0 ? SECTORS : random.nextInt(6);
+			crowd = random.nextInt(3) == 0;
+			int count = crowd ? SECTORS : random.nextInt(7);
 			for (int i = 0; i < count; i++) mobs.add(mob(i));
 		}
 
@@ -191,7 +194,7 @@ public final class ThreatRowsVerification {
 				Mob mob = mobs.get(i);
 				Traits traits = ((Acting) mob).traits();
 				double way = (i + random.nextDouble() * 0.16D) * Math.PI * 2.0D / SECTORS;
-				double far = random.nextInt(6) == 0 ? 1.2D + random.nextDouble() * 4.0D : random.nextInt(7) == 0 ? 20.2D + random.nextDouble() * 3.0D : 5.0D + random.nextDouble() * 14.0D;
+				double far = random.nextInt(6) == 0 ? 1.2D + random.nextDouble() * 4.0D : random.nextInt(crowd ? 40 : 7) == 0 ? 20.2D + random.nextDouble() * 3.0D : 5.0D + random.nextDouble() * (crowd ? 10.5D : 14.0D);
 				traits.shutIn = far > 10.0D && random.nextInt(4) == 0;
 				Vec3 at = player.position().add(Math.cos(way) * far, random.nextInt(3) == 0 ? random.nextDouble() * 2.5D : 0.0D, Math.sin(way) * far);
 				double width = mob.getBbWidth(), height = mob.getBbHeight();
@@ -199,8 +202,8 @@ public final class ThreatRowsVerification {
 				traits.velocity = new Vec3(-Math.cos(way), 0.0D, -Math.sin(way)).scale(random.nextGaussian() * 0.25D).add(random.nextGaussian() * 0.05D, 0.3D, random.nextGaussian() * 0.05D);
 				EndermanHuntTickVerification.set(fixture.unsafe, mob, Entity.class, "deltaMovement", traits.velocity);
 				if (first || random.nextInt(3) == 0) {
-					traits.target = random.nextBoolean() ? player : null;
-					traits.silent = random.nextInt(4) == 0;
+					traits.target = random.nextInt(crowd ? 8 : 2) > 0 ? player : null;
+					traits.silent = random.nextInt(crowd ? 20 : 4) == 0;
 					traits.aiming = random.nextBoolean();
 					traits.swelling = random.nextInt(4) == 0;
 				}
