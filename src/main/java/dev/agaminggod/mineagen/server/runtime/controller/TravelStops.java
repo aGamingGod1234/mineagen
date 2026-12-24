@@ -60,6 +60,12 @@ public final class TravelStops {
 		if (!(own instanceof net.minecraft.world.entity.ai.navigation.GroundPathNavigation)
 				|| own instanceof net.minecraft.world.entity.ai.navigation.WallClimberNavigation) return false;
 		if (Math.abs(mob.getY() - player.getY()) < 2.0D || mob.distanceTo(player) <= 2.0D) return false;
+		return pathFallsShort(player, mob);
+	}
+
+	/** Whether the game's own path search ends short of the body for this ground mob, asked at most once a second while both stand still. */
+	private static boolean pathFallsShort(net.minecraft.server.level.ServerPlayer player, net.minecraft.world.entity.Mob mob) {
+		net.minecraft.world.entity.ai.navigation.PathNavigation own = mob.getNavigation();
 		long now = player.level().getGameTime();
 		long bodyAt = player.blockPosition().asLong(), mobAt = mob.blockPosition().asLong();
 		long[] kept = REACH.get(mob);
@@ -76,6 +82,67 @@ public final class TravelStops {
 		boolean unreachable = path != null && !path.canReach();
 		REACH.put(mob, new long[] {now, unreachable ? 1L : 0L, bodyAt, mobAt});
 		return unreachable;
+	}
+
+	/** Mobs that only get to the body on foot: with no path to it they cannot hurt it. Not endermen (teleport), wardens (a blast through walls), spiders (climb) or slimes (hop without a path). */
+	static final Set<String> ON_FOOT = Set.of("minecraft:zombie", "minecraft:husk", "minecraft:zombie_villager", "minecraft:zombified_piglin",
+			"minecraft:creeper", "minecraft:wither_skeleton", "minecraft:hoglin", "minecraft:zoglin", "minecraft:piglin", "minecraft:piglin_brute",
+			"minecraft:vindicator", "minecraft:silverfish");
+	/** Mobs that have to come nearer first, wherever they climb, swim or hop. */
+	static final Set<String> FAR_WALKERS = Set.of("minecraft:zombie", "minecraft:husk", "minecraft:zombie_villager", "minecraft:drowned",
+			"minecraft:creeper", "minecraft:spider", "minecraft:cave_spider", "minecraft:silverfish", "minecraft:slime");
+	static final double PASS_CLOSE = ThreatPerception.PASS_MOB_CLOSE, PASS_CREEPER = ThreatPerception.PASS_CREEPER_DIG,
+			PASS_CREEPER_WALK = ThreatPerception.PASS_CREEPER_WALK;
+	/** A walk goes on while a walker is further than this: it stops for it when it gets here. */
+	static final double PASS_FAR = 12.0D;
+	/** More mobs than this after the body are a crowd, which is the model's call. */
+	static final int PASS_HUNTERS = 3;
+	static final float PASS_HEALTH = ThreatPerception.PASS_MOB_HEALTH;
+	static final int PASS_HIT_TICKS = 200;
+
+	/**
+	 * With body.passMob, a mob the order goes on past, since it cannot get at the body from where it is: far off on a walk,
+	 * or on foot with no path here. Asked again at every look, so it counts from the moment it finds a way.
+	 */
+	public static boolean passes(net.minecraft.server.level.ServerPlayer player, net.minecraft.world.entity.Mob mob, boolean walk, boolean digsDown) {
+		if (!dev.agaminggod.mineagen.server.Switches.get("body.passMob")) return false;
+		String type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
+		// The game forgets who hit the body after 5 s, and at once when another mob hits it.
+		long now = player.level().getGameTime();
+		long last = dev.agaminggod.mineagen.server.perception.AggressionLedger.server().lastHit(player.getUUID(), mob.getUUID(), now);
+		double distance = mob.distanceTo(player);
+		if (!mayPass(type, distance, ThreatPerception.isRanged(mob), last != Long.MIN_VALUE && now - last < PASS_HIT_TICKS, player.getHealth(), walk)) return false;
+		// A dig going down goes to the creeper, whether or not it can come up.
+		if (digsDown && type.equals("minecraft:creeper") && mob.getY() < player.getY() - 1.0D) return false;
+		if (player.level().getEntitiesOfClass(net.minecraft.world.entity.Mob.class, player.getBoundingBox().inflate(ThreatPerception.RANGE),
+				near -> near.isAlive() && near.getTarget() == player).size() > PASS_HUNTERS) return false;
+		return farOff(type, distance, walk) || ON_FOOT.contains(type) && pathFallsShort(player, mob);
+	}
+
+	/** What stops the order whatever the way here: low health, a shooter, one that has hit the body, one right here. */
+	static boolean mayPass(String type, double distance, boolean ranged, boolean hit, float health, boolean walk) {
+		return health >= PASS_HEALTH && !ranged && !hit
+				&& distance > (!type.equals("minecraft:creeper") ? PASS_CLOSE : walk ? PASS_CREEPER_WALK : PASS_CREEPER);
+	}
+
+	/** With body.loneMob, how near one weak mob comes before the order turns to it: in reach of a sword within a step, so it is never chased. */
+	static final double LONE_FIGHT = 4.0D;
+
+	/**
+	 * With body.loneMob, one weak melee mob the body beats where it stands: nobody else near who can get here, a sword or axe
+	 * anywhere in the bag, 12 health and {@link #SAFE_HITS} of its hits to spare. The order goes on until it is here, fights it and goes on.
+	 */
+	public static boolean lone(net.minecraft.server.level.ServerPlayer player, net.minecraft.world.entity.Mob mob, float minHealth) {
+		if (!dev.agaminggod.mineagen.server.Switches.get("body.loneMob")) return false;
+		String type = net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
+		float health = player.getHealth() + player.getAbsorptionAmount();
+		if (health < CarryOnRules.FIGHT_HEALTH || ThreatPerception.isRanged(mob) || player.isInWater()
+				|| !beatable(type, 0, CarryOnController.canDraw(player), health, minHealth, dev.agaminggod.mineagen.server.perception.ThreatDamage.expectedHit(mob, player).damage())) return false;
+		return CarryOnController.pack(player, mob).size() == 1;
+	}
+
+	static boolean farOff(String type, double distance, boolean walk) {
+		return walk && distance > PASS_FAR && FAR_WALKERS.contains(type);
 	}
 
 	/** Melee mobs a body with a sword or axe beats one at a time: the instincts arm fights them on the route. */

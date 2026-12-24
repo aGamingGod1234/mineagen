@@ -665,6 +665,42 @@ export const SWITCHES = Object.freeze([
 		reason: 'A dig walks right off the lip of its next step, and mines on as it comes to rest, when uncut rock in view behind that step stops it. Before, it let go of forward before the lip, stopped, and pressed again.',
 		readers: ['DigPace.java enabled (per tick of a step)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigOvertime.java enabled(): per dig order.
+	entry({ name: 'dig.longTime', env: 'MINEAGEN_DIG_LONG_TIME', property: 'mineagen.dig.longTime', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig_to whose timeoutMs runs out goes on for up to 90 s more, and never more than three times that limit, only while the pace of its last 45 s of digging gets it to its goal inside that time, give or take 20 s; a dig that slowed or is too far off stops at its limit as before, and so does a tunnel that only looks for a block. The clocks of the coordinator follow the game for it as with orders.clockFollowsGame. In the third look at 151 practice places 8 digs ran out of time, 6 of them digging at full pace with 8 to 23 levels or 10 blocks left.',
+		readers: ['DigOvertime.java enabled (per dig_to)', 'coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths and no more game time per finished order; then default on and drop the switch.' } }),
+	// TravelStops.java passes(): per mob, at every look of a walk or dig.
+	entry({ name: 'body.passMob', env: 'MINEAGEN_PASS_MOB', property: 'mineagen.body.passMob', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A travel_to or dig_to goes on past a mob that cannot get at the body from where it is: one that comes on foot (zombies, creepers, piglins, hoglins, vindicators) and whose own path search finds no way here, on any level, and on a walk any walker more than 12 blocks off. It still stops for a mob within 4 blocks (a creeper within 5 at a dig and 7 on a walk), a creeper below a dig that goes down, a shooter, one that hit the body in the last 10 s, more than three mobs after the body, health under 10, and every flyer, spider near by, enderman and warden. A melee mob at least 2 blocks above or below with no way here was passed before this switch, whatever the health. Looked at again every few ticks, so a mob that finds a way stops the order then. In the third look at 151 practice places a near mob ended 37 orders a player would have gone on with.',
+		readers: ['TravelStops.java passes (per mob a walk, dig or carried-on order looks at)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
+	// ServerActionExecutor.java carriesOn() and TravelStops.java lone(): per walk or dig, per mob.
+	entry({ name: 'body.loneMob', env: 'MINEAGEN_LONE_MOB', property: 'mineagen.body.loneMob', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'One weak melee mob (a zombie, a spider and their kin) no longer ends a dig_to: the dig goes on until the mob is within 4 blocks, the body fights it there and goes on with the same order. A travel_to does the same for one within 6 blocks when the sword or axe is not on the hotbar. Only with nobody else near who can get at the body, a sword or axe in the bag, 12 health and three of its hits to spare, out of water; a second mob joining hands the stop back, and so does fightThrough:false. At most four fights an order, broken off at 9 health, and only within 3 blocks of where the order stopped. When the defence meets the mob first, what that costs does not end the dig. Never chased: in the third look at 151 practice places most fights that went out to a mob ended unable to get at it, and 2 of 14 such orders finished.',
+		readers: ['ServerActionExecutor.java carriesOn (per travel_to and dig_to)', 'TravelStops.java lone (per mob near a dig or a carried-on order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
+	// TimeBack.java enabled(): per walk or dig.
+	entry({ name: 'body.timeBack', env: 'MINEAGEN_TIME_BACK', property: 'mineagen.body.timeBack', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'What a travel_to or dig_to spends on a fight, a new pickaxe or the way back to its work no longer counts against its timeoutMs, up to 60 s an order. Needs body.carryOnTool, body.carryOnMob or body.loneMob. Together with a switch that gives an order more time the order still ends no later than those alone allow, or 60 s past its limit. The clocks of the coordinator follow the game for it as with orders.clockFollowsGame. In the third look at 151 practice places 6 of 37 orders that ran out of time did so right after the body had dealt with a stop.',
+		readers: ['TimeBack.java enabled (per travel_to and dig_to)', 'coordinator/src/dynamic-main.mjs createDynamicCoordinator (at start)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths and no more game time per finished order; then default on and drop the switch.' } }),
+	// AirFirst.java call(): every reflex tick in water.
+	entry({ name: 'reflex.airFirst', env: 'MINEAGEN_AIR_FIRST', property: 'mineagen.reflex.airFirst', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'In water, air and the way out come before the stand against a mob. Attacked under water with less than 10 s of air left and a way to air known, the body swims up at once, whatever the order is (default-air alone waits for 3 bubbles). On a walk that swims, default-defend and the arrow dodge leave the walk running while no mob is in sword reach, and a hit does not end that walk above its minHealth. On practice place 0131 a drowned held a swimming body 31 times for 50 s while its air ran down, and it died; the same place had 33 pauses in an earlier look.',
+		readers: ['AirFirst.java on (per reflex tick, and per hit on a walk)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The swimming places with a drowned near, on against off: fewer deaths and less time held in water, and no more health lost on the shared round; then default on and drop the switch.' } }),
+	// HotbarWeapons.java takeFromBag(): when a fight picks its weapon, and each tick of the defence.
+	entry({ name: 'fight.bagSword', env: 'MINEAGEN_BAG_SWORD', property: 'mineagen.fight.bagSword', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A fight and the defence only looked for a weapon on the hotbar. With neither sword, axe nor spear there, the best one in the backpack now takes an empty slot, else plain material, else a stack of blocks (never food, tools, buckets or pearls). In 26 recorded full games 13 fights away from blaze spawners ran 3 s or more with a pickaxe or an empty hand while a stone sword lay in the bag, in 5 games, and 2 of 9 deaths in a fight were among them.',
+		readers: ['HotbarWeapons.java takeFromBag (per fight, and per tick of the defence)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Fights that start with the sword in the backpack, on against off: more mobs killed and no more health lost; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

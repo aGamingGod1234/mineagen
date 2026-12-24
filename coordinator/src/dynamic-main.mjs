@@ -4160,7 +4160,9 @@ export function createDynamicCoordinator(configValue, dependencies = {}) {
 		kitHabit: kitHabitEnabled(coordinatorEnvironment),
 		paceEmptyTurns,
 		goalStartsBeforePlan: getSwitch('goal.startBeforePlan', coordinatorEnvironment).value,
-		clockFollowsGame: getSwitch('orders.clockFollowsGame', coordinatorEnvironment).value,
+		// An order in its extra time outlasts the turn's clock (its timeoutMs and 5 s), so those switches need this one.
+		clockFollowsGame: getSwitch('orders.clockFollowsGame', coordinatorEnvironment).value || getSwitch('dig.longTime', coordinatorEnvironment).value
+			|| getSwitch('body.timeBack', coordinatorEnvironment).value,
 		environment: coordinatorEnvironment,
 		thinkFreezeFactory: thinkFreezeEnabled(coordinatorEnvironment) ? (options) => createServerThinkFreeze({ ...options, environment: coordinatorEnvironment }) : null,
 		clearWakeHoldTimeout: dependencies.clearWakeHoldTimeout,

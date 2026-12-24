@@ -855,7 +855,7 @@ public final class ServerActionExecutor {
 			}
 			case DIG_TO -> {
 				JsonObject dig = arguments.deepCopy();
-				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order)));
+				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(request, order).mayTakeLonger()));
 			}
 			case MINE_VEIN -> {
 				BlockPos at = blockPosition(arguments);
@@ -2239,15 +2239,17 @@ public final class ServerActionExecutor {
 						arguments, y, x, z, digTimeoutMs, player.blockPosition().getY())));
 	}
 
-	/** The walk or dig itself, or with body.carryOnTool or body.carryOnMob the same one that deals with those stops and goes on. */
+	/** The walk or dig itself, or with body.carryOnTool, body.carryOnMob or body.loneMob the same one that deals with those stops and goes on. */
 	private ServerController carriesOn(ServerActionRequest request, JsonObject order, boolean dig, long defaultTimeoutMs, java.util.function.Function<JsonObject, ServerController> maker) {
 		boolean tools = dev.agaminggod.mineagen.server.Switches.get("body.carryOnTool");
 		// An explicit fightThrough:false keeps every mob stop, as on a plain walk.
-		boolean mobs = dev.agaminggod.mineagen.server.Switches.get("body.carryOnMob") && !(order.has("fightThrough") && !bool(order, "fightThrough"));
-		if (!tools && !mobs) return maker.apply(order);
+		boolean mayFight = !(order.has("fightThrough") && !bool(order, "fightThrough"));
+		boolean mobs = mayFight && dev.agaminggod.mineagen.server.Switches.get("body.carryOnMob");
+		boolean lone = mayFight && dev.agaminggod.mineagen.server.Switches.get("body.loneMob");
+		if (!tools && !mobs && !lone) return maker.apply(order);
 		long timeoutMs = order.has("timeoutMs") ? integer(order, "timeoutMs") : defaultTimeoutMs;
 		float minHealth = order.has("minHealth") ? (float) number(order, "minHealth") : dev.agaminggod.mineagen.server.perception.ThreatPerception.DIG_LOW_HEALTH;
-		return new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController(order, dig, timeoutMs, minHealth, GameClock.nowMs(), tools, mobs, maker,
+		return new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController(order, dig, timeoutMs, minHealth, GameClock.nowMs(), tools, mobs, lone, maker,
 				new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController.Hands() {
 					public dev.agaminggod.mineagen.server.runtime.controller.ServerRestController.Environment environment() {
 						return restEnvironment(request);

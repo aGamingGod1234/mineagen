@@ -328,6 +328,10 @@ public final class ServerDigController implements ServerController {
 	private String afterPlaceCode;
 	private int startY;
 	private float lastHealth = Float.NaN;
+	/** body.loneMob: whether the order's owner fights one weak mob that comes here ({@link #meetsLoneMobs}). */
+	private java.util.function.BooleanSupplier meetsLone;
+	/** With an owner that meets lone mobs, the game tick health was last read at. */
+	private long healthAt;
 	/** Each sensed hostile's distance when first sensed and at the last check, for {@link #stopsDig}. */
 	private final java.util.Map<java.util.UUID, double[]> hostileDistances = new java.util.HashMap<>();
 	private float startHealth = Float.NaN;
@@ -364,6 +368,8 @@ public final class ServerDigController implements ServerController {
 	/** dig.roundWater: the steps dug, to go back along when every side here is wet; null when off. */
 	private DigRoundWater round = DigRoundWater.enabled() ? new DigRoundWater() : null;
 	private ServerNavigationController backWalk;
+	/** dig.longTime: whether this dig goes on past its limit; null when off or when the dig is part of another order. */
+	private DigOvertime overtime;
 
 	/** A dig begun again: where the one before it stopped and at which of the body's ticks, and the height of its tunnel. */
 	private BlockPos wentOnFrom;
@@ -378,6 +384,7 @@ public final class ServerDigController implements ServerController {
 	@Override
 	public void goesOnFrom(ServerController before) {
 		if (!(before instanceof ServerDigController dig)) return;
+		if (overtime != null && dig.overtime != null) overtime.goesOnFrom(dig.overtime);
 		if (DigRoundOre.enabled()) leftOres.addAll(dig.leftOres);
 		if (dig.round != null && round != null) {
 			round = dig.round;
@@ -428,6 +435,16 @@ public final class ServerDigController implements ServerController {
 
 	public ServerDigController leavesWater(java.util.function.BiFunction<Long, Long, ServerController> escape) {
 		return leavesWater(DigWaterExit.enabled() ? new DigWaterExit(escape::apply) : null);
+	}
+
+	/**
+	 * A dig that is its own order may take dig.longTime's extra time; one inside a walk or an escape keeps to theirs. A tunnel
+	 * that only looks for a block has no goal it is known to reach: it ends at the limit it was given.
+	 */
+	public ServerDigController mayTakeLonger() {
+		if (DigOvertime.enabled() && !(stopWhenSeen != null && pattern == Pattern.TUNNEL && targetX == null && targetZ == null))
+			overtime = new DigOvertime(startedAt, timeoutMs);
+		return this;
 	}
 
 	/** escape's own stairs: a dig that escape started never starts another escape. */
@@ -487,6 +504,7 @@ public final class ServerDigController implements ServerController {
 				|| player.isInLava() || player.isUnderWater() || threat(player, false) != null) return result;
 		heldEnd = result;
 		heldHealth = player.getHealth() + player.getAbsorptionAmount();
+		readHealth(player);
 		return TickResult.running(progress(player));
 	}
 
@@ -500,6 +518,7 @@ public final class ServerDigController implements ServerController {
 		float health = player.getHealth() + player.getAbsorptionAmount();
 		if (health < heldHealth - 0.01F) return stop(player, "DAMAGE_TAKEN", "Took " + fmt(heldHealth - health) + " damage; health " + fmt(player.getHealth()));
 		heldHealth = health;
+		readHealth(player);
 		return null;
 	}
 
@@ -580,6 +599,7 @@ public final class ServerDigController implements ServerController {
 						+ (pattern.down() ? "stairs_up" : "stairs_down") + " or leave pattern out"), progress(player));
 			lastHealth = player.getHealth();
 			startHealth = lastHealth;
+			readHealth(player);
 			// A same-column x/z goal has no bearing; plan() still steers toward any horizontal displacement.
 			if (heading == null) heading = player.getDirection();
 			if (ordered == null && pattern == Pattern.TUNNEL && targetX == null && targetZ == null) ordered = heading;
@@ -602,7 +622,7 @@ public final class ServerDigController implements ServerController {
 			return phase == Phase.RECENTER ? back : finishStop(player);
 		}
 		long elapsed = nowEpochMs - startedAt;
-		if (elapsed >= timeoutMs) return TickResult.timedOut("ACTION_TIMED_OUT", summary(player, "Dig timed out"), progress(player));
+		if (elapsed >= timeoutMs && (overtime == null || !overtime.goesOn(nowEpochMs, !gettingOut() && backWalk == null))) return TickResult.timedOut("ACTION_TIMED_OUT", summary(player, "Dig timed out"), progress(player));
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
 		if (waterExit != null && waterExit.handles(player) && !finishesSeal(player)) return leaveWater(player, nowEpochMs);
@@ -622,6 +642,7 @@ public final class ServerDigController implements ServerController {
 			phaseTicks = 0;
 			phase = Phase.PASS_LOOK;
 		}
+		if (overtime != null && phase != Phase.PASS_LOOK) overtime.digs(toGo(player));
 		throwForDropInReach(player);
 		return switch (phase) {
 			case START -> plan(player);
@@ -791,6 +812,11 @@ public final class ServerDigController implements ServerController {
 
 	@Override
 	public void resumed(ServerPlayer player) {
+		// The defence met the mob first: what its blows cost was that fight's own. Any other hurt, and low health, still stops the dig.
+		if (meetsLone() && WeakHits.onlySince(player, healthAt)) {
+			lastHealth = player.getHealth();
+			heldHealth = player.getHealth() + player.getAbsorptionAmount();
+		}
 		if (waterExit != null) waterExit.resumed(player);
 		if (backWalk != null) backWalk.resumed(player);
 	}
@@ -808,7 +834,8 @@ public final class ServerDigController implements ServerController {
 			backWalk = null;
 			releaseInput();
 		}
-		DigWaterExit.State state = waterExit.tick(player, nowEpochMs, timeoutMs - (nowEpochMs - startedAt));
+		DigWaterExit.State state = waterExit.tick(player, nowEpochMs, overtime == null ? timeoutMs - (nowEpochMs - startedAt)
+				: overtime.remaining(nowEpochMs, timeoutMs - (nowEpochMs - startedAt)));
 		if (state == DigWaterExit.State.RUNNING) return TickResult.running(progress(player));
 		if (state == DigWaterExit.State.FAILED) return stop(player, "WATER_AHEAD", "The body went under water at " + cell(waterExit.wentUnder())
 				+ " and found no way out (" + waterExit.how() + ")");
@@ -851,6 +878,30 @@ public final class ServerDigController implements ServerController {
 	}
 
 
+	private boolean meetsLone() {
+		return meetsLone != null && meetsLone.getAsBoolean();
+	}
+
+	private void readHealth(ServerPlayer player) {
+		if (meetsLone != null) healthAt = player.level().getGameTime();
+	}
+
+	/** One weak mob on its way here does not stop the dig while this holds: the owner fights it once it stands in reach. */
+	void meetsLoneMobs(java.util.function.BooleanSupplier owner) {
+		meetsLone = owner;
+	}
+
+	/**
+	 * The defence left the body off the dig: the dig's end so far, for the owner to walk back and dig on, or null when
+	 * the dig itself goes on from here: it was hurt by more than a weak mob, or it is on its way out of water or down a drop.
+	 * {@code walksBack}: the owner has the time for that; without it only the end so far counts.
+	 */
+	TickResult movedOff(ServerPlayer player, boolean walksBack) {
+		if (walksBack && !meetsLone() || !WeakHits.onlySince(player, healthAt) || gettingOut() || player.isUnderWater() || heldEnd != null || pendingCode != null
+				|| plannedFall > 0.0F || phase == Phase.SHAFT_FALL) return null;
+		return TickResult.failed("DIG_STUCK", summary(player, "The defence moved the body off the dig"), 0.0D);
+	}
+
 	private TickResult danger(ServerPlayer player) {
 		float health = player.getHealth();
 		boolean gettingOut = gettingOut();
@@ -864,6 +915,7 @@ public final class ServerDigController implements ServerController {
 			}
 		}
 		lastHealth = health;
+		readHealth(player);
 		// Stopping now would leave the body under water: mobs are the way out's own to judge, the rest waits for dry ground.
 		if (gettingOut) return null;
 		// Eyes under water: the breath is running out, so the model decides.
@@ -892,7 +944,8 @@ public final class ServerDigController implements ServerController {
 	private Mob threat(ServerPlayer player, boolean climbing) {
 		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(HOSTILE_RANGE),
 				mob -> player.distanceTo(mob) <= HOSTILE_RANGE && ThreatPerception.isSensedThreat(player, mob)
-						&& stopsDig(player, mob, hostileDistances, false, climbing))
+						&& stopsDig(player, mob, hostileDistances, false, climbing) && !TravelStops.passes(player, mob, false, active == Pattern.STAIRS_DOWN || active == Pattern.STEEP_DOWN || active == Pattern.SHAFT)
+						&& !(meetsLone() && player.distanceTo(mob) > TravelStops.LONE_FIGHT && TravelStops.lone(player, mob, ThreatPerception.DIG_LOW_HEALTH)))
 				.stream().min((a, b) -> Double.compare(player.distanceTo(a), player.distanceTo(b))).orElse(null);
 	}
 
@@ -2562,6 +2615,11 @@ public final class ServerDigController implements ServerController {
 		noteOre(blockId(ore), cell);
 		blockedCell = cell;
 		return turnFrom(player, blockId(ore) + " it cannot harvest");
+	}
+
+	/** What is left for {@link DigOvertime}: the way to the goal, or for a tunnel without one the blocks its order may still mine. */
+	private int toGo(ServerPlayer player) {
+		return pattern == Pattern.TUNNEL && targetX == null && targetZ == null ? maxBlocks - blocksMined : left(player.blockPosition());
 	}
 
 	/** Blocks still to go: in height for a dig to a level, along the floor for one to a column, else along the ordered heading. */

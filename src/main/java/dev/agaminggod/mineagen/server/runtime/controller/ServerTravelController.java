@@ -676,6 +676,9 @@ public final class ServerTravelController implements ServerController {
 			lastHealth = health;
 			return null;
 		}
+		// reflex.airFirst: the defence left the swim running, so the hit is taken as a firing of it would take it. Low health still stops the walk.
+		if (health < lastHealth - 1.0E-3F && health > minHealth && player.getLastDamageSource() != null && player.getLastDamageSource().getEntity() instanceof Mob
+				&& dev.agaminggod.mineagen.server.runtime.reflex.AirFirst.swimsOn(player)) lastHealth = health;
 		if (health < lastHealth - 1.0E-3F) {
 			var source = player.getLastDamageSource();
 			String cause = source == null ? "unknown" : source.getMsgId()
@@ -714,6 +717,8 @@ public final class ServerTravelController implements ServerController {
 					passedHostiles.add(mob.getUUID());
 					continue;
 				}
+				// With body.passMob, one that would stop it but has no way here. Asked last: it costs a path search.
+				if (!fightThrough && TravelStops.passes(player, mob, true, false)) { passedHostiles.add(mob.getUUID()); continue; }
 				if (fightThrough || fightsBeatable && beatableNow(player, mob, seen) || fightsEndermanNow(player, mob)) {
 					// Fought once it closes in or hits. One only beatable is judged again each sample, so a pack still stops the trip.
 					if (distance > HOSTILE_CLOSE) { if (fightThrough) knownHostiles.add(mob.getUUID()); continue; }
