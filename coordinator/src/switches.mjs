@@ -728,6 +728,16 @@ export const SWITCHES = Object.freeze([
 		reason: 'Once the bag can build a portal (flint and steel, two buckets, a pickaxe) the next step is the portal: food, wood, iron and armour only as quick steps where the body stands, and build nether_portal finds its own lava. In 29 recorded games the bag was ready a median 12 minutes after flint and steel, and the next step named the portal in 42 of the about 630 minutes it stayed ready.',
 		readers: ['coordinator/src/portal-bag.mjs bagReadyStep, portalErrand, errandOrder, skipsIronTrip (per call)', 'coordinator/src/portal-bag.mjs bagReadyInstructions (per workspace)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'One AI decision at each of the 62 recorded ready-bag moments, then staged plays from saved moments, both ways: default on when the portal is lit within 30 minutes clearly more often and no more bots die within 15 minutes of entering the Nether; else delete.' } }),
+	entry({ name: 'chat.hearsName', env: 'MINEAGEN_CHAT_HEARS_NAME', property: 'mineagen.chat.hearsName', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: "A player's line in ordinary chat wakes the bot it is meant for: it says the bot's name, that player spoke to the bot in the last minute, or the bot is the one beside them (nearest within 16 blocks, or the only bot with the only player). The AI answers in ordinary chat or stays silent. An operator's line can become a task; everyone else's is talk, under the same limit as whispers. Off, ordinary chat is read only when something else wakes the bot: of 160 written player lines 97 were not heard when said, and 90 of those expected an answer.",
+		readers: ['HeardName.java on (per message)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'With it on, at least 80 of 84 written ordinary lines that expect an answer get one within 30 seconds in a live room, at most 2 of 7 that do not get one, and a game with nobody talking plays the same; then default on and drop the switch.' } }),
+	entry({ name: 'chat.sideJobs', env: 'MINEAGEN_CHAT_SIDE_JOBS', property: 'mineagen.chat.sideJobs', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: "While the bot has a task, an operator's request goes to the AI instead of replacing the task when its first word is on a list (get, make, bring). The AI does it first and goes back, or calls takeTask with change after, correct, instead or stop. Off, 'bring me my stuff' ends the task it was on and nothing keeps that task.",
+		readers: ['chat-lines.mjs sideJobs (per call; the takeTask field when the process starts)', 'ServerAgentConversationRouter.java routePlayerGoal (per message)', 'ModelTaskRequestHandler.java change (per request)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'On the written lines said to a working bot the AI keeps, queues or ends the task as the writer marked it in at least 9 of 10, against the word list, and no task is lost that the line did not call off; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

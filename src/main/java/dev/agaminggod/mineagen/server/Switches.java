@@ -122,7 +122,9 @@ public final class Switches {
 		new Switch("reflex.airFirst", "MINEAGEN_AIR_FIRST", "mineagen.reflex.airFirst", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("fight.bagSword", "MINEAGEN_BAG_SWORD", "mineagen.fight.bagSword", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("players.spareMates", "MINEAGEN_PLAYERS_SPARE_MATES", "mineagen.players.spareMates", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
-		new Switch("travel.lowRoofSwim", "MINEAGEN_TRAVEL_LOW_ROOF_SWIM", "mineagen.travel.lowRoofSwim", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
+		new Switch("travel.lowRoofSwim", "MINEAGEN_TRAVEL_LOW_ROOF_SWIM", "mineagen.travel.lowRoofSwim", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("chat.hearsName", "MINEAGEN_CHAT_HEARS_NAME", "mineagen.chat.hearsName", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("chat.sideJobs", "MINEAGEN_CHAT_SIDE_JOBS", "mineagen.chat.sideJobs", "both", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);
 
 	private static final Map<String, Switch> BY_NAME = byName();
