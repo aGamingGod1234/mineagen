@@ -205,6 +205,10 @@ public final class ObservationVisibility {
 		}
 
 		private boolean traceCell(BlockPos cell) {
+			// One question for all its rays; a shape reaches at most one block out of its cell.
+			if (loadedAround(eye.x, eye.z, cell.getX() - 1, cell.getZ() - 1, cell.getX() + 2, cell.getZ() + 2, (x, z) -> ReadyChunks.ready(level, x, z))) {
+				return ObservationVisibility.seesCell(reads.startLoaded(), context(), eye, normalizedView, cell);
+			}
 			return hasLoadedSightPath(level, eye, cell.getX() + 0.5D, cell.getY() + 0.5D, cell.getZ() + 0.5D)
 					&& ObservationVisibility.seesCell(reads.start(), context(), eye, normalizedView, cell);
 		}
@@ -468,7 +472,7 @@ public final class ObservationVisibility {
 
 	/** Every ray of a cell is asked, not only the one to its centre: near a chunk corner they cross different chunks. */
 	static boolean hasLoadedSightPath(BlockGetter level, Vec3 origin, Vec3 target) {
-		return !(LevelReads.level(level) instanceof ServerLevel server) || hasLoadedSightPath(server, origin, target.x, target.y, target.z);
+		return level instanceof LevelReads reads && reads.loadedAround() || !(LevelReads.level(level) instanceof ServerLevel server) || hasLoadedSightPath(server, origin, target.x, target.y, target.z);
 	}
 
 	private static boolean hasLoadedSightPath(ServerLevel level, Vec3 origin, double tx, double ty, double tz) {
@@ -486,8 +490,13 @@ public final class ObservationVisibility {
 	 * following it; false decides nothing. The margin covers the ends vanilla clipping adds and ties at a chunk corner.
 	 */
 	static boolean touchesOnlyLoaded(Vec3 origin, double tx, double tz, ChunkTest loaded) {
-		int west = Mth.floor(Math.min(origin.x, tx) - 1.0E-3D) >> 4, east = Mth.floor(Math.max(origin.x, tx) + 1.0E-3D) >> 4;
-		int north = Mth.floor(Math.min(origin.z, tz) - 1.0E-3D) >> 4, south = Mth.floor(Math.max(origin.z, tz) + 1.0E-3D) >> 4;
+		return loadedAround(origin.x, origin.z, tx, tz, tx, tz, loaded);
+	}
+
+	/** {@link #touchesOnlyLoaded} for every ray from this column into the box. */
+	private static boolean loadedAround(double x0, double z0, double minX, double minZ, double maxX, double maxZ, ChunkTest loaded) {
+		int west = Mth.floor(Math.min(x0, minX) - 1.0E-3D) >> 4, east = Mth.floor(Math.max(x0, maxX) + 1.0E-3D) >> 4;
+		int north = Mth.floor(Math.min(z0, minZ) - 1.0E-3D) >> 4, south = Mth.floor(Math.max(z0, maxZ) + 1.0E-3D) >> 4;
 		if (east - west > 1 || south - north > 1) return false;
 		for (int x = west; x <= east; x++) for (int z = north; z <= south; z++) if (!loaded.test(x, z)) return false;
 		return true;

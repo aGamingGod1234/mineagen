@@ -27,6 +27,7 @@ public final class LevelReads implements BlockGetter {
 	/** Debug worlds and verification doubles answer for themselves. */
 	private final boolean direct;
 	private boolean held;
+	private boolean loadedAround;
 	private int chunkX, sectionY, chunkZ;
 	private LevelChunk chunk;
 	private LevelChunkSection section;
@@ -40,7 +41,19 @@ public final class LevelReads implements BlockGetter {
 		held = false;
 		chunk = null;
 		section = null;
+		loadedAround = false;
 		return this;
+	}
+
+	/** {@link #start}, for a check whose every ray is known to stay on loaded ground. */
+	public LevelReads startLoaded() {
+		start();
+		loadedAround = true;
+		return this;
+	}
+
+	public boolean loadedAround() {
+		return loadedAround;
 	}
 
 	/** What block shapes are asked with: some of them test for the real level. */
