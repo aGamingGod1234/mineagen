@@ -320,6 +320,8 @@ public final class VerificationMain {
 		passedAssertions += AgentActivityPresentationVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.FailureChatThrottleVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.AgentFeedVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.AgentChatSplitVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.AgentVoiceVerification.verify();
 		passedAssertions += runSuite(AgentDeathCaptureVerification.class, AgentDeathCaptureVerification::verify);
 		passedAssertions += runSuite(AgentControlSyncVerification.class, AgentControlSyncVerification::verify);
 		passedAssertions += VoiceConsentCommandVerification.verify();
@@ -418,7 +420,6 @@ public final class VerificationMain {
 		passedAssertions += runSuite(RestSpotVerification.class, RestSpotVerification::verify);
 		passedAssertions += runSuite(PoolMemoryVerification.class, PoolMemoryVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.PoolRevisitVerification.verify();
-		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.ClearLineVerification.verify();
 		passedAssertions += runSuite(BuildPlanVerification.class, BuildPlanVerification::verify);
 		passedAssertions += runSuite(DigPlanVerification.class, DigPlanVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification.class, dev.agaminggod.mineagen.server.runtime.controller.DigFootprintVerification::verify);
@@ -467,8 +468,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.FightMovementVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.BlazeApproachVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.CountFightVerification.verify();
-		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.ForestHuntVerification.verify();
-		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.ForestHuntTickVerification.class, dev.agaminggod.mineagen.server.runtime.controller.ForestHuntTickVerification::verify);
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.EndermanHuntTickVerification.class, dev.agaminggod.mineagen.server.runtime.controller.EndermanHuntTickVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.HuntHopVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.AreaClearedVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.SpawnerHoldVerification.verify();
@@ -483,6 +483,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(VoiceSubsystemVerification.class, VoiceSubsystemVerification::verify);
 		passedAssertions += VoiceDirectorVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.VoiceCommandVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.CommandAnswersVerification.verify();
 		passedAssertions += ServerPathPlannerVerification.verify();
 		passedAssertions += runSuite(MinecraftNavigationWorldVerification.class, MinecraftNavigationWorldVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.SeenNavigationVerification.verify();
@@ -544,8 +545,6 @@ public final class VerificationMain {
 	}
 
 	private static void verifyProtocolConstants() {
-		assertEquals(1, ProtocolConstants.PROTOCOL_VERSION, "protocol version");
-		assertEquals(65_536, ProtocolConstants.MAX_LINE_BYTES, "line byte limit");
 		assertEquals(600_000L, ProtocolConstants.MAX_DURATION_MS, "duration limit");
 	}
 

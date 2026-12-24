@@ -252,6 +252,9 @@ test('Windows-sensitive coordinator or script changes trigger Windows coordinato
 	assert.equal(ps1.run_node_tests, true);
 	assert.equal(ps1.win_coord, true);
 	assert.equal(ps1.win_pkg, true);
+
+	// These write many small files; #671 passed on Linux and failed on the slower Windows disk once it was on main.
+	assert.equal(classifyChanges(['coordinator/test/fixtures/rough-line.mjs'], { event: 'pull_request', draft: false }).win_coord, true);
 });
 
 test('Java-referenced coordinator and quality fixtures trigger the owning Java verification', () => {

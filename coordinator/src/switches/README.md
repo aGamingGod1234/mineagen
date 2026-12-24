@@ -20,7 +20,7 @@ retire test: The test and the result that keeps it, and what happens to the swit
 - `status`: `default-on`, `default-off`, `experimental`, `diagnostic` or `deprecated`.
 - `reader`: one line per place that reads it, with when it is read.
 - `retire by` (a Singapore date) and `retire test` go together. After that date the tests fail until the switch is removed, made permanent or given a later date.
-- To remove a switch, delete its file and the code that reads it. For a switch from before 25 Dec 2026, also delete its rows in `coordinator/test/switches.test.mjs`.
+- To remove a switch, delete its file and the code that reads it. For a switch from before 25 Dec 2026, also delete its rows in `coordinator/test/switches.test.mjs`. Add a line to `scripts/quality/lib/retired-switches.mjs`, so that a test run that still asks for it is refused.
 
 Older switches have extra lines: `env` or `property` (a different name, or `none`), and `reads` or `property reads` (how the typed value is read). New switches don't need them.
 

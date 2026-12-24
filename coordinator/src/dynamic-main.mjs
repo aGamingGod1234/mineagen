@@ -67,7 +67,6 @@ import { heldToolBreak } from './held-tool-break.mjs';
 import { SituationChangeTracker } from './situation-changes.mjs';
 import { ContextEntryTracker, uncoveredDangers } from './danger-contexts.mjs';
 import { STALL_STOP_CODE, WakeFilter, countSkillKinds } from './wake-filter.mjs';
-import { withoutOrderDip } from './order-stops.mjs';
 import { routeStepWake } from './step-wake-routing.mjs';
 import { normalizeMinecraftToolCall } from './native-minecraft-tools.mjs';
 import { searchHoldsSteer } from './search-danger.mjs';
@@ -987,7 +986,6 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#listen('observation', (message, connectionEpoch) => {
 			// On arrival, before the agent's queue: a death's trace row carries the last 10 s of live samples, whatever the goal state.
 			this.#deathRecorder.observe(message.agentId, message.payload?.observation ?? message.payload);
-			const receiptMonotonicMs = safeClockRead(this.#controlNow);
 			const lifecycleGeneration = this.#lifecycleGeneration(message.agentId);
 			return this.#enqueueAgent(message.agentId, async () => {
 				if (!this.#isConnectionEpochCurrent(connectionEpoch)) return;
@@ -1030,8 +1028,7 @@ export class DynamicCoordinator extends EventEmitter {
 				if (!noTask && observation.ready === true) this.#askLostPlanAgain(record);
 				this.#stepStatus.update(record, connectionEpoch);
 				const heard = this.#withoutSoundOnlyAttention(record.agentId, message.payload, wireObservation);
-				const dipped = withoutOrderDip(heard, { record, observation, player: wireObservation?.player, runtime: this.#nativeRuntime, wakeFilter: this.#wakeFilter, trace: (row) => this.#writeTrace('native_wake_filtered', row) });
-				const classified = classifyObservationTrigger(this.#withoutOwnSightings(record.agentId, dipped, wireObservation), wireObservation, worldSignals);
+				const classified = classifyObservationTrigger(this.#withoutOwnSightings(record.agentId, heard, wireObservation), wireObservation, worldSignals);
 				let pendingAttention = this.#pendingAttention.get(record.agentId);
 				if (pendingAttention?.goalRevision === record.goalRevision && pendingAttention.trigger === 'movement_loop') {
 					pendingAttention = this.#settleProvisionalLoopAttention(record, pendingAttention, worldSignals, classified);
@@ -1293,6 +1290,7 @@ export class DynamicCoordinator extends EventEmitter {
 			this.#inspections.cancel(undefined, 'BRIDGE_DISCONNECTED');
 			void this.#playerMemory.markUnknown(undefined, 'BRIDGE_DISCONNECTED').catch((error) => this.#emitRuntimeError(error));
 			this.#connected = false;
+			this.#dropWaitingAgentOperations();
 			this.#retireReceiptReconciliations();
 			this.#verboseTransitions.clearAll();
 			this.#cancelGoalSpecRequests();
@@ -2545,6 +2543,8 @@ export class DynamicCoordinator extends EventEmitter {
 		}
 		// A model tool invocation proves this turn input was consumed, even if the provider fails later.
 		this.#settleFailureDelivery(work.request, true);
+		// A saved plan counts as seen only from the input its turn began with: a reply already on its way may not know a steer.
+		if (work.request?.planToShow) this.#taskViews.planShown(work.request.planToShow);
 		if (toolRequest.tool.kind === 'take_task') return this.#taskRequests.adopt(work, toolRequest.tool);
 		let deliveredConfirmationAuthority = false;
 		if (sameSupervisionKey(this.#nativeConfirmationWaits.get(work.agentId), work.supervisionKey)) {
@@ -2612,7 +2612,11 @@ export class DynamicCoordinator extends EventEmitter {
 			// A step says why in game chat as it starts (it also stays in the decision log as the call's own argument): a step
 			// that runs to its result as it begins, a background step once its action is admitted (a rejected one says nothing).
 			const announceStep = () => this.#publishVerbose(record.agentId, record.goalRevision, 'decision', sanitizePublicNarrative(`${toolRequest.tool.step.verb.replace(/_/g, ' ')}: ${toolRequest.tool.step.why}`), work.connectionEpoch);
-			if (toolRequest.tool.step !== undefined && toolRequest.tool.kind !== 'start_action') announceStep();
+			if (toolRequest.tool.step !== undefined && toolRequest.tool.kind !== 'start_action') {
+				// One that waits for the running step is announced when its turn comes.
+				if (toolRequest.tool.after !== undefined) toolRequest.onTurn = announceStep;
+				else announceStep();
+			}
 			result = await this.#nativeRuntime.execute(toolRequest, record, { lifecycleGeneration: work.lifecycleGeneration });
 			// A stalled obtain hands back with its looping walk still running (a fork stop keeps the leg): that walk is the
 			// stuck part, so it is cancelled first, as the model would, and obtain can be called again at once.
@@ -3022,12 +3026,13 @@ export class DynamicCoordinator extends EventEmitter {
 		let reject;
 		const promise = new Promise((resolveValue, rejectValue) => { resolve = resolveValue; reject = rejectValue; });
 		const waiter = {
+			releaseCapacity,
 			resolve: (value) => { releaseCapacity(); resolve(value); },
 			reject: (error) => { releaseCapacity(); reject(error); },
 		};
 		let queue = this.#agentOperations.get(agentId);
 		if (queue === undefined) {
-			queue = { items: [], drainPromise: null };
+			queue = { items: [], running: null, drainPromise: null };
 			this.#agentOperations.set(agentId, queue);
 		}
 		const tail = queue.items.at(-1);
@@ -3064,7 +3069,7 @@ export class DynamicCoordinator extends EventEmitter {
 			} catch (error) {
 				waiter.reject(error);
 				promise.catch((caught) => this.#reportAgentError(agentId, caught, connectionEpoch));
-				if (queue.items.length === 0 && this.#agentOperations.get(agentId) === queue) this.#agentOperations.delete(agentId);
+				if (queue.drainPromise === null) this.#agentOperations.delete(agentId);
 				return promise;
 			}
 			queue.items.push({ operation, waitForReconciliation, connectionEpoch, coalesceKey, terminal, terminalKey, transactional, waiters: [waiter] });
@@ -3077,6 +3082,7 @@ export class DynamicCoordinator extends EventEmitter {
 	async #drainAgentOperations(agentId, queue) {
 		while (queue.items.length > 0) {
 			const item = queue.items.shift();
+			queue.running = item;
 			try {
 				if (this.#isConnectionEpochCurrent(item.connectionEpoch) && item.waitForReconciliation) await this.#reconciliation;
 				const value = this.#isConnectionEpochCurrent(item.connectionEpoch) ? await item.operation() : undefined;
@@ -3085,7 +3091,17 @@ export class DynamicCoordinator extends EventEmitter {
 				for (const waiter of item.waiters) waiter.reject(error);
 			}
 		}
+		queue.running = null;
 		if (this.#agentOperations.get(agentId) === queue) this.#agentOperations.delete(agentId);
+	}
+
+	/** What waited for a closed link never runs. Without this it keeps its places on a slow disk, and the next link's messages, an operator's too, find none. */
+	#dropWaitingAgentOperations() {
+		for (const queue of this.#agentOperations.values()) {
+			for (const item of queue.items.splice(0)) for (const waiter of item.waiters) waiter.resolve(undefined);
+			// One may be in the middle of a disk write: it ends by itself, but its place belongs to the next link.
+			for (const waiter of queue.running?.waiters ?? []) waiter.releaseCapacity();
+		}
 	}
 
 	#reserveAgentOperation(agentId) {
@@ -3767,6 +3783,7 @@ export class DynamicCoordinator extends EventEmitter {
 		if (!isCurrent()) throw Object.assign(new Error('Native input belongs to an obsolete lifecycle'), { code: 'STALE_PLAN' });
 		this.#settleMovementLoopDelivery(request, false);
 		this.#settleFailureDelivery(request, false);
+		delete request.planToShow;
 		delete request.nativeConversationDelivery;
 		request.deliveredPlayerRequests = [];
 		const inbox = this.#pendingConversationInbox(record.agentId);
@@ -3826,6 +3843,7 @@ export class DynamicCoordinator extends EventEmitter {
 			});
 			const builtPayload = JSON.parse(input.slice(input.indexOf('\n') + 1));
 			request.survivalFacts = builtPayload;
+			if (builtPayload.now?.plan !== undefined || builtPayload.progress !== undefined) request.planToShow = this.#taskViews.planToShow(record);
 			this.#noteAssessmentBuilt(record, request, input, builtPayload);
 			if (movementLoop && (builtPayload.movementLoop === true || builtPayload.trigger === 'movement_loop')) {
 				loopState.movementLoopDelivery = { version: loopState.movementLoopVersion };

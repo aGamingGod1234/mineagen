@@ -1,7 +1,0 @@
-side: coordinator
-default: off
-status: default-off
-why: Useful ore seen while an obtain works toward the item the AI asked for no longer ends it: obtain runs on, free to mine that ore if it is after the metal, and the ore line comes with its result. The kit trip after the item is in hand, and the AI's own walks, are still ended by it. 24 recorded games: useful ore ended 166 of 1,198 obtain runs. 111 of those came while the order still worked toward its item, 61 of them already after that metal, and are the ones this keeps running (by the phase recorded, not a replay of the samples); the 55 in the kit trip still end it. Staged AI test, 22 Dec, 32 pairs with both order switches on against off (bar p < 0.05): the item was in hand within 5 minutes in 21 of 32 against 14 of 32 (p = 0.13); 15 of 23 against 12 of 23 where ore was the stop. Not passed, so it stays off.
-reader: coordinator/src/order-stops.mjs keepOre (per ore sighting in an obtain)
-retire by: 2027-01-31
-retire test: Paired full games, on against off: more obtain runs finish and the item comes sooner, with deaths no higher; then default on.

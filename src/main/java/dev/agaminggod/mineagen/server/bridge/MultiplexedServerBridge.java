@@ -852,8 +852,20 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	public void onServerStopping() {
 		JsonObject payload = new JsonObject();
 		payload.addProperty("reason", "server_stopping");
-		send("shutdown", "server", payload);
-		close();
+		// Closes the bridge even when the notice fails.
+		try (MultiplexedServerBridge closing = this) {
+			try {
+				closing.send("shutdown", "server", payload);
+			} catch (BridgeProtocolException exception) {
+				// A missed notice must not interrupt Minecraft before it saves the world.
+				switch (exception.code()) {
+					case "COORDINATOR_DISCONNECTED" -> LOGGER.debug("Coordinator disconnected before the shutdown notice");
+					case "AGENT_BACKPRESSURE", "CONNECTION_BACKPRESSURE" ->
+							LOGGER.warn("Could not queue the coordinator shutdown notice ({})", exception.code());
+					default -> throw exception;
+				}
+			}
+		}
 	}
 
 	@Override
@@ -1829,7 +1841,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 
 	public void replayAgentNotices(ServerPlayer player) {
 		Objects.requireNonNull(player, "player must not be null");
-		for (net.minecraft.network.chat.Component line : pendingAgentNoticeLines(GoalControl.mayControl(player.createCommandSourceStack()))) {
+		for (net.minecraft.network.chat.Component line : pendingAgentNoticeLines(player instanceof carpet.patches.EntityPlayerMPFake,
+				GoalControl.mayControl(player.createCommandSourceStack()))) {
 			try {
 				player.sendSystemMessage(line);
 			} catch (RuntimeException exception) {
@@ -1838,7 +1851,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
-	List<net.minecraft.network.chat.Component> pendingAgentNoticeLines(boolean canControl) {
+	/** A joining bot reads the notice's exact words, which its model can look up later; a person gets the plain ones. */
+	List<net.minecraft.network.chat.Component> pendingAgentNoticeLines(boolean bot, boolean canControl) {
 		List<net.minecraft.network.chat.Component> lines = new java.util.ArrayList<>();
 		for (Map.Entry<AgentId, AgentNotice> entry : latestAgentNotices.entrySet()) {
 			AgentRecord record = null;
@@ -1852,7 +1866,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 				continue;
 			}
 			AgentNotice notice = entry.getValue();
-			lines.add(AgentChatReporter.noticeFor(canControl, manager.displayName(record), record.profile().provider(), notice.severity(), notice.message()));
+			lines.add(AgentChatReporter.noticeFor(bot, canControl, manager.displayName(record), record.profile().provider(),
+					notice.severity(), notice.code(), notice.message()));
 		}
 		return lines;
 	}

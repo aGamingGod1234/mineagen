@@ -1,7 +1,0 @@
-side: server
-default: on
-status: default-on
-env: none
-reads: off-if:false
-why: 21 Nov room benchmark: the unreachable-enderman room passed 0 of 10 off and 10 of 10 on (added off in #39).
-reader: UnreachableTargets.java fromProperty (per call)
