@@ -65,6 +65,11 @@ export class TaskRequests {
 					: `Several operators messaged you; pass requesterId (one of ${senders.join(', ')}) for the request you adopt.` };
 		}
 		const requesterId = tool.requesterId ?? senders[0];
+		// Someone else spoke too, so ending the goal needs the operator's own words quoted, not just the fact that they spoke.
+		if ((change === 'instead' || change === 'stop') && tool.request === undefined && received.length > delivered.length) {
+			return { state: 'REJECTED', reasonCode: 'REQUEST_MISMATCH', executed: false,
+				message: 'Another player spoke too. Only the operator ends your goal: pass request with their exact words that ask for it, or keep your goal.' };
+		}
 		// A model paraphrase could launder another sender's directive through an operator greeting.
 		const asked = delivered.filter((entry) => entry.sourceId === requesterId
 			&& (tool.request === undefined || entry.text === tool.request)).at(-1);

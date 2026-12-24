@@ -66,6 +66,22 @@ test('a working bot changes its task only for an operator and only when it says 
 	assert.throws(() => validateProtocolV2Payload('task_request', { requestId: 'r', goalRevision: 0, requesterId: OPERATOR, conversationSequence: 1, request: 'x', resume: false, change: 'maybe' }), /change must be/);
 });
 
+test('a player who is not an operator cannot end or swap the task, alone or beside an operator who said something else', async () => {
+	const player = { sequence: 5, sourceId: '22222222-2222-4222-8222-222222222222', operator: false, text: 'stop, drop that and come here' };
+	const thanks = { sequence: 4, sourceId: OPERATOR, operator: true, text: 'thanks!' };
+	const tries = [{}, { requesterId: player.sourceId }, { request: player.text }, { requesterId: OPERATOR, request: player.text }];
+	for (const heard of [[player], [thanks, player], [player, thanks]]) {
+		for (const change of ['instead', 'stop']) for (const extra of tries) {
+			const { sent, requests, work } = working(heard);
+			assert.equal((await requests.adopt(work, { kind: 'take_task', resume: false, change, ...extra })).state, 'REJECTED');
+			assert.equal(sent.length, 0);
+		}
+	}
+	const { sent, requests, work } = working([{ ...thanks, text: 'stop please' }, player]);
+	assert.equal((await requests.adopt(work, { kind: 'take_task', resume: false, change: 'stop', request: 'stop please' })).reasonCode, 'TASK_STOPPED');
+	assert.equal(sent[0].requesterId, OPERATOR, 'the operator is still heard while others talk');
+});
+
 test('a spoken-to bot is shown what it carries', async () => {
 	const seen = factToWireObservation({ player: { health: 13 }, inventory: { items: [{ itemId: 'minecraft:bread', count: 3 }] } }, 1, 1, true, 1_800_000_000_000);
 	const { input, event } = await renderWake({ id: 'chat-scene', family: 'chat', causeClass: 'chat', split: 'train', expect: { good: [{ tool: 'say' }] },
