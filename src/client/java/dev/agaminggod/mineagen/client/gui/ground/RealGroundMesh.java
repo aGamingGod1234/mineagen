@@ -9,6 +9,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import net.minecraft.client.renderer.SectionBufferBuilderPack;
+import net.minecraft.client.renderer.block.BlockModelLighter;
 import net.minecraft.client.renderer.chunk.ChunkSectionLayer;
 import net.minecraft.client.renderer.chunk.SectionCompiler;
 import net.minecraft.core.BlockPos;
@@ -51,6 +52,9 @@ public final class RealGroundMesh {
 				made.release();
 				pack.clearAll();
 			}
+		} finally {
+			// A mod's block that throws halfway would leave its light behind for the game's own work on this thread.
+			BlockModelLighter.clearCache();
 		}
 		Matrix4f view = view(camera);
 		parts.forEach((layer, list) -> {

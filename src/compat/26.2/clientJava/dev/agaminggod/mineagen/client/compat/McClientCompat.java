@@ -107,4 +107,9 @@ public final class McClientCompat {
 	public static it.unimi.dsi.fastutil.longs.Long2ObjectMap<java.util.SortedSet<net.minecraft.server.level.BlockDestructionProgress>> destructionProgress(net.minecraft.client.multiplayer.ClientLevel level) {
 		return level.destructionProgress();
 	}
+
+	/** Whether a boss in sight draws the game's haze in, as the Ender Dragon does. */
+	public static boolean bossHaze(net.minecraft.client.Minecraft client) {
+		return client.gui.hud.getBossOverlay().shouldCreateWorldFog();
+	}
 }
