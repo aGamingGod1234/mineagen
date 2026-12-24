@@ -76,7 +76,7 @@ To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 | Command | What it does |
 |---|---|
-| `/mineagen voice-consent on`, `off` or `status` | Allow the agents to hear your microphone, or stop it. |
+| `/mineagen voice-consent on`, `off` or `status` | Allow the agents to hear your microphone, or stop it. It is off until you turn it on, for operators and the host too, and your choice is kept on that world. |
 | `/mineagen voice profiles` | List the available voices. |
 | `/mineagen voice profile <agent> <voice> [tone] [speed] [radius]` | Save an agent's voice. |
 | `/mineagen voice say <agent> <text>` | Make an agent say a line in its voice. |

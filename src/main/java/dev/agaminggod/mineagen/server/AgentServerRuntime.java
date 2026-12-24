@@ -12,6 +12,7 @@ import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.server.conversation.DeliveryReceipt;
 import dev.agaminggod.mineagen.server.conversation.ServerAgentConversationRouter;
 import dev.agaminggod.mineagen.server.voice.VoiceSubsystemRuntime;
+import dev.agaminggod.mineagen.server.voice.VoiceConsentChoices;
 import dev.agaminggod.mineagen.server.voice.VoiceConsentRegistry;
 import dev.agaminggod.mineagen.server.goal.GoalVerificationRuntime;
 import dev.agaminggod.mineagen.server.goal.GoalSubmission;
@@ -147,7 +148,10 @@ public final class AgentServerRuntime {
 			PovSessionRuntime.onPlayerJoin(handler.getPlayer());
 			dev.agaminggod.mineagen.server.audit.InterventionAuditHook.playerJoined(server, handler.getPlayer());
 			WorldPlayerNames.get(server).remember(handler.getPlayer().getGameProfile().name(), handler.getPlayer().getUUID());
-			VoiceConsentRegistry.playerConnected(server, handler.getPlayer().getUUID());
+			if (!(handler.getPlayer() instanceof carpet.patches.EntityPlayerMPFake)) {
+				VoiceConsentRegistry.playerConnected(server, handler.getPlayer().getUUID(),
+						VoiceConsentChoices.get(server).of(handler.getPlayer().getUUID()));
+			}
 			MultiplexedServerBridge bridge = bridge(server);
 			if (bridge != null) bridge.replayAgentNotices(handler.getPlayer());
 		});
@@ -458,9 +462,18 @@ public final class AgentServerRuntime {
 		AgentChatReporter.tick(manager);
 		manager.maintainChunkTickets();
 		VoiceSubsystemRuntime.tick(server);
+		if (server.getTickCount() % 20 == 0) tellMicrophoneIsOff(server);
 		maintainPlanningProgress(manager);
 		if (activeBridge != null) activeBridge.endTick();
 		verifyGoals(server, manager);
+	}
+
+	/** Waits for voice chat to connect, which is after the join. A player without voice chat is told nothing. */
+	private static void tellMicrophoneIsOff(MinecraftServer server) {
+		for (UUID playerId : VoiceConsentRegistry.takeUntold(server, id -> VoiceSubsystemRuntime.canReceive(server, id))) {
+			ServerPlayer player = server.getPlayerList().getPlayer(playerId);
+			if (player != null) player.sendSystemMessage(net.minecraft.network.chat.Component.literal(AgentCommands.MICROPHONE_OFF_NOTICE));
+		}
 	}
 
 	private static void maintainPlanningProgress(AgentManager manager) {

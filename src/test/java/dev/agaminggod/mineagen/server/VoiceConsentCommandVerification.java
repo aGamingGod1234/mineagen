@@ -6,21 +6,26 @@ public final class VoiceConsentCommandVerification {
 
 	public static int verify() {
 		assertEquals(
-				"Agent voice transcription enabled for this session.",
+				"Agents can now hear your microphone on this world, also after you rejoin. What you say near them goes to the speech service this server uses. Turn it off with /mineagen voice-consent off",
 				AgentCommands.voiceConsentConfirmation(true),
-				"voice consent confirmation states its connection-scoped lifetime"
+				"turning the microphone on says how long it lasts, where speech goes and how to stop it"
 		);
 		assertEquals(
-				"Agent voice transcription disabled.",
+				"Agents can't hear your microphone on this world. Turn it on with /mineagen voice-consent on",
 				AgentCommands.voiceConsentConfirmation(false),
-				"voice consent revocation remains explicit"
+				"turning the microphone off is confirmed plainly"
+		);
+		assertEquals(
+				"Agents can't hear your microphone. To let them, type /mineagen voice-consent on",
+				AgentCommands.MICROPHONE_OFF_NOTICE,
+				"the join line names the command that changes it"
 		);
 		assertEquals(
 				"VOICE_UNAVAILABLE: Install and start the Mineagen Voice add-on with Simple Voice Chat",
 				AgentCommands.voiceUnavailableMessage(),
 				"missing optional voice components report an actionable error"
 		);
-		return 3;
+		return 4;
 	}
 
 	private static void assertEquals(String expected, String actual, String label) {

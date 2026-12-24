@@ -15,6 +15,45 @@ public final class VoiceSubsystemVerification {
 	private VoiceSubsystemVerification() {
 	}
 
+	private static int verifyMicrophoneStaysOffUntilChosen(UUID player) {
+		VoiceConsentChoices choices = new VoiceConsentChoices();
+		VoiceConsentRegistry.playerConnected(null, player, choices.of(player));
+		check(!VoiceConsentRegistry.granted(null, player), "joining never turns a microphone on");
+		check(VoiceConsentRegistry.takeUntold(null, id -> false).isEmpty(), "a player without voice chat is told nothing");
+		check(VoiceConsentRegistry.takeUntold(null, id -> true).equals(List.of(player)), "a player with voice chat who never chose is told");
+		check(VoiceConsentRegistry.takeUntold(null, id -> true).isEmpty(), "they are told once per join");
+		VoiceConsentRegistry.playerDisconnected(null, player);
+		VoiceConsentRegistry.playerConnected(null, player, choices.of(player));
+		VoiceConsentRegistry.playerDisconnected(null, player);
+		check(VoiceConsentRegistry.takeUntold(null, id -> true).isEmpty(), "a player who left is not told");
+
+		choices.set(player, true);
+		choices = savedAndLoaded(choices);
+		VoiceConsentRegistry.playerConnected(null, player, choices.of(player));
+		check(VoiceConsentRegistry.granted(null, player), "a saved on is kept after a restart and a rejoin");
+		check(VoiceConsentRegistry.takeUntold(null, id -> true).isEmpty(), "a player who chose on is told nothing");
+		check(!VoiceConsentRegistry.granted(null, UUID.randomUUID()), "one player's choice is only theirs");
+		VoiceConsentRegistry.playerDisconnected(null, player);
+		check(!VoiceConsentRegistry.granted(null, player), "speech still on its way is dropped once the player leaves");
+
+		choices.set(player, false);
+		choices = savedAndLoaded(choices);
+		VoiceConsentRegistry.playerConnected(null, player, choices.of(player));
+		check(!VoiceConsentRegistry.granted(null, player), "a saved off is kept after a restart and a rejoin");
+		check(VoiceConsentRegistry.takeUntold(null, id -> true).isEmpty(), "a player who chose off is told nothing");
+		VoiceConsentRegistry.playerDisconnected(null, player);
+		return 11;
+	}
+
+	private static VoiceConsentChoices savedAndLoaded(VoiceConsentChoices choices) {
+		var json = VoiceConsentChoices.CODEC.encodeStart(com.mojang.serialization.JsonOps.INSTANCE, choices).getOrThrow();
+		return VoiceConsentChoices.CODEC.parse(com.mojang.serialization.JsonOps.INSTANCE, json).getOrThrow();
+	}
+
+	private static void check(boolean condition, String label) {
+		if (!condition) throw new AssertionError(label);
+	}
+
 	public static int verify() {
 		int assertions = 0;
 		UUID humanPlayer = UUID.randomUUID();
@@ -23,22 +62,7 @@ public final class VoiceSubsystemVerification {
 			throw new AssertionError("Human proximity transcription must default to disabled");
 		}
 		assertions++;
-		VoiceConsentRegistry.playerConnected(null, humanPlayer);
-		if (!VoiceConsentRegistry.granted(null, humanPlayer)) {
-			throw new AssertionError("Joining must make agent voice transcription ready without a command");
-		}
-		assertions++;
-		VoiceConsentRegistry.revoke(null, humanPlayer);
-		if (VoiceConsentRegistry.granted(null, humanPlayer)) {
-			throw new AssertionError("Explicit voice opt-out must remain effective for the connection");
-		}
-		assertions++;
-		VoiceConsentRegistry.playerConnected(null, humanPlayer);
-		VoiceConsentRegistry.playerDisconnected(null, humanPlayer);
-		if (VoiceConsentRegistry.granted(null, humanPlayer)) {
-			throw new AssertionError("Disconnect must revoke consent before a later connection");
-		}
-		assertions++;
+		assertions += verifyMicrophoneStaysOffUntilChosen(humanPlayer);
 		if (!AgentServerRuntime.deliverHumanSpeech(null, humanPlayer, "must stay private", false)
 				.deliveredIds().isEmpty()) {
 			throw new AssertionError("Revoked consent must fence buffered or in-flight speech delivery");
