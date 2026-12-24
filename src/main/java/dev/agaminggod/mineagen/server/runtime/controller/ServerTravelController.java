@@ -254,6 +254,7 @@ public final class ServerTravelController implements ServerController {
 	private boolean noWayAfloat;
 	private TravelOvertime overtime;
 	private boolean inOvertime;
+	private boolean takesLonger;
 	private double wayGone, wayBudget = Double.NaN;
 	private static final int MAX_SURFACINGS = 3;
 	private int surfacings;
@@ -284,6 +285,14 @@ public final class ServerTravelController implements ServerController {
 		this.mayModify = Objects.requireNonNull(mayModify, "mayModify must not be null");
 		this.startedAt = startedAt;
 	}
+
+	/** A walk that is its own order may take travel.overtime's extra time; one inside a rest, an escape, a cast or a hunt keeps to the limit it was given. */
+	public ServerTravelController mayTakeLonger() {
+		takesLonger = overtimeEnabled();
+		return this;
+	}
+
+	boolean takesLonger() { return takesLonger; }
 
 	/** A remembered route leg needs its actual height, including a shaft's next standing level. */
  ServerTravelController routeLeg() { this.routeLeg=true; return this; }
@@ -641,7 +650,7 @@ public final class ServerTravelController implements ServerController {
 
 	private boolean timeIsUp(ServerPlayer player, long nowEpochMs) {
 		boolean over = nowEpochMs - startedAt >= timeoutMs;
-		if (routeLeg || !overtimeEnabled()) return over;
+		if (!takesLonger) return over;
 		if (overtime == null) overtime = new TravelOvertime(startedAt, timeoutMs, extraMs());
 		double left = left(player.position());
 		overtime.observe(nowEpochMs, left);
@@ -1272,9 +1281,10 @@ public final class ServerTravelController implements ServerController {
 		return TickResult.running(progress(player));
 	}
 
-	/** The step into a portal takes over from a way round. */
+	/** The step into a portal or away from lava takes over from a way round; what it walked stays spent. */
 	private void dropWay(ServerPlayer player) {
 		if (way == null) return;
+		wayGone += way.gone();
 		way.cancel(player);
 		way = null;
 		if (phase == Phase.WAY) phase = Phase.PLAN;
@@ -1286,7 +1296,7 @@ public final class ServerTravelController implements ServerController {
 	private TickResult startDig(ServerPlayer player, long nowEpochMs) {
 		releaseInput(player);
 		try {
-			dig = descent.dig((int) Math.floor(targetY), (int) Math.floor(targetX), (int) Math.floor(targetZ), Math.max(1L, timeoutMs + (overtimeEnabled() ? extraMs() : 0L) - (nowEpochMs - startedAt)));
+			dig = descent.dig((int) Math.floor(targetY), (int) Math.floor(targetX), (int) Math.floor(targetZ), Math.max(1L, timeoutMs + (takesLonger ? extraMs() : 0L) - (nowEpochMs - startedAt)));
 		} catch (dev.agaminggod.mineagen.agent.AgentDomainException refused) {
 			return fail(player, refused.code(), "No seen way " + (targetY > player.getY() ? "up" : "down") + " gets closer; digging there was refused: " + refused.getMessage());
 		}
@@ -1699,7 +1709,7 @@ public final class ServerTravelController implements ServerController {
 		GridPosition here = feet(player);
 		if (!world.lavaFillsNext(here)) return null;
 		if (leg != null) { leg.cancel(player); leg = null; }
-		if (way != null) { way.cancel(player); way = null; }
+		dropWay(player);
 		if (retreatCode != null) {
 			if (++retreats > MAX_RETREATS) return fail(player, retreatCode, retreatWhy + "; the lava kept coming after " + MAX_RETREATS + " retreats");
 			return retreat(player, nowEpochMs, retreatCode, retreatWhy);

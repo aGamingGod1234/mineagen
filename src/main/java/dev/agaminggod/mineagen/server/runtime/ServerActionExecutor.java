@@ -2233,6 +2233,7 @@ public final class ServerActionExecutor {
 				.fightsBeatable(!arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled())
 				.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
 				.keepsKnockbackMargin()
+				.mayTakeLonger()
 				.descend((y, x, z, digTimeoutMs) -> digController(request, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
 						arguments, y, x, z, digTimeoutMs, player.blockPosition().getY())));
 	}
