@@ -8,6 +8,7 @@ import { syncCalls, syncCallsFrom } from './helpers/sync-calls.mjs';
 // here with how often it happens, and what it cost when this was written (a fast disk, a busy small computer).
 const ALLOWED = {
 	'as the files load, before a game': ['minecraft-control-reference.mjs: (load) > readFileSync', 'minecraft-strategy-reference.mjs: (load) > readFileSync'],
+	'as the files load, before a game: one small file per gameplay switch, 97 files, 53 KB, 1 to 5 ms': ['readFileSync', 'readdirSync'].map((call) => `switches.mjs: switchFiles > ${call}`),
 	'once at the start: which way the AI is reached, 2 to 5 ms': ['codex-route.mjs: codexRoute > readFileSync'],
 	'once at the start, and only with the shared experience on: where its folder really is': ['lstatSync', 'readlinkSync', 'realpathSync'].map((call) => `experience-store.mjs: realPathOf > ${call}`),
 	'once in a game, at the first question about a recipe or a source: 5 ms, 316 KB': ['howto.mjs: howtoIndex > readFileSync'],

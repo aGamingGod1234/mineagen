@@ -51,6 +51,7 @@ public final class GameThreadWaitVerification {
 			Map.entry("VoiceDirectorSavedData.get", SAVED),
 			Map.entry("WorldPlayerNames.get", SAVED),
 			Map.entry("AgentVisualIdentity.loadManifest", "once, at the first use of the class: a small file out of the mod's own jar"),
+			Map.entry("Switches.load", "once, at the first use of the class: a small file out of the mod's own jar"),
 			Map.entry("PlayerTextInteraction.FilteredEdit.tick", "asked only once the answer is there")
 	);
 	private static final String BRIDGE = "when the link to the AI side is set up: at the start, when its port or secret changed, and at each new try after a failed one: ";

@@ -21,3 +21,13 @@ test('rows of the branch\'s own switches are carried over, any other line is nam
 	].join('\n');
 	assert.deepEqual(leftOver(diff, ['dig.layFloor']), ["+	['route.eyesHold', 'coordinator/src/moved.mjs', 'z'],", "+test('something new', () => {"]);
 });
+
+test('a line that uses a new switch but is no list row is named', () => {
+	const rows = ["+	entry({ name: 'dig.layFloor', side: 'server', default: false, parser: ON_WORD, status: 'experimental',",
+		'+			new Switch("dig.layFloor", null, "mineagen.dig.layFloor", "server", false, JAVA_GET_BOOLEAN, null, "experimental"),',
+		'+				"true".equalsIgnoreCase(p.get("mineagen.dig.layFloor")),',
+		'+		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "fight.recover", "watch", "dig.layFloor" };'];
+	const uses = ["-export const PREP_RULES = Object.freeze(['stock.foodFloor', 'stock.portalGate']);", "+export const PREP_RULES = Object.freeze(['stock.foodFloor', 'stock.portalGate', 'dig.layFloor']);",
+		"+	assert.equal(getSwitch('dig.layFloor', {}).value, false);", '+		if (Switches.get("dig.layFloor")) return;'];
+	assert.deepEqual(leftOver([...rows, ...uses].join('\n'), ['dig.layFloor']), uses);
+});

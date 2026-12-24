@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // For a branch from before each switch was a file of its own: after `git merge origin/main` (stopped on conflicts, or
 // just committed), writes the branch's new, changed and removed switches to coordinator/src/switches/ and takes main's
-// version of the three files that held the old lists. Prints every line of the branch it does not carry over, and exits
-// with 1 when something is left to do by hand. Delete this script once no open branch has the old lists.
+// version of the three files that held the old lists. Prints every line of the branch it does not carry over, comments
+// aside, and exits with 1 when something is left to do by hand. Delete this script once no open branch has the old lists.
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -55,17 +55,22 @@ export function plan(base, old, current) {
 	return { write, remove, clash };
 }
 
-/** Lines the branch changed in the old list files that are not rows of a switch it added or removed. */
+/** Lines the branch changed in the old list files, but for comments and the list rows of a switch it added or removed. */
 export function leftOver(diff, names) {
 	const bare = (line) => line.slice(1).trim().replace(/(,| \};?)$/, '');
 	const lines = diff.split('\n').filter((line) => /^[+-](?![+-]{2} )/.test(line) && line.slice(1).trim());
 	const kept = (line) => lines.some((other) => other[0] !== line[0] && other.includes(bare(line)));
-	const words = names.flatMap((name) => [`'${name}'`, `"${name}"`, `mineagen.${name}"`]);
+	// The shapes a row had in the old lists; any other line that names the switch does something of its own.
+	const row = (line) => names.some((name) => (/^(entry\(\{ name: |\['|'[\w.]+': \{|new Switch\()/.test(line)
+			&& [`name: '${name}'`, `['${name}', `, `'${name}': {`, `new Switch("${name}"`].some((word) => line.includes(word)))
+		|| (/^!?"\w+"\.equals/.test(line) && line.includes(`"mineagen.${name}"`)));
+	const nameList = (line) => /^(String\[\] names = \{ )?("[\w.]+", ){5,}/.test(line);
 	return lines.filter((line) => !kept(line)
 		&& !/^(\/\/|parser:|propertyParser:|status:|reason:|readers:|temporary:|properties: \[\[)/.test(bare(line))
-		&& !(line.match(/"[\w.]+",/g)?.length > 5)
-		&& !words.some((word) => line.includes(word)));
+		&& !nameList(bare(line)) && !row(bare(line)));
 }
+
+let wrote = false;
 
 async function main() {
 	process.chdir(git('rev-parse', '--show-toplevel').trim());
@@ -88,6 +93,7 @@ async function main() {
 	} finally {
 		rmSync(temporary, { recursive: true, force: true });
 	}
+	wrote = true;
 	for (const [name, text] of result.write) writeFileSync(`${FOLDER}${name}.txt`, text);
 	for (const name of result.remove) rmSync(`${FOLDER}${name}.txt`, { force: true });
 	const touched = [...result.write.keys(), ...result.remove].map((name) => `${FOLDER}${name}.txt`);
@@ -105,5 +111,5 @@ async function main() {
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) {
-	main().catch((error) => { console.error(`Nothing was changed: ${error.message}`); process.exitCode = 1; });
+	main().catch((error) => { console.error(`${wrote ? 'Stopped partway, files are already changed (see git status)' : 'Nothing was changed'}: ${error.message}`); process.exitCode = 1; });
 }
