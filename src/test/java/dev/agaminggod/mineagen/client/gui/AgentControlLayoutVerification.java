@@ -399,6 +399,15 @@ public final class AgentControlLayoutVerification {
 		assertEquals(10, AgentControlScreen.scrollToReveal(40, 50, 72, 40, 172, 60),
 				"tabbing back to a control above the view scrolls up to it");
 		assertEquals(60, AgentControlScreen.scrollToReveal(0, 300, 322, 40, 172, 60), "the scroll never passes its end");
+		AgentControlScreen.HeldKey held = new AgentControlScreen.HeldKey();
+		assertTrue(!held.ignores(257), "a key works while no panel has changed");
+		held.changedPanel(257);
+		assertTrue(held.ignores(257), "holding Enter after it opened a panel presses nothing in it");
+		assertTrue(!held.ignores(258), "other keys go on working meanwhile");
+		held.released(258);
+		assertTrue(held.ignores(257), "letting go of another key changes nothing");
+		held.released(257);
+		assertTrue(!held.ignores(257), "once let go, the key works again");
 		DeferredRebuild gate = new DeferredRebuild();
 		assertTrue(gate.request(), "outside input a rebuild runs at once");
 		gate.enter();
