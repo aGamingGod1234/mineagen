@@ -116,10 +116,10 @@ public final class TravelStallTickVerification {
 		String property = "mineagen.travel.buildLast", before = System.getProperty(property);
 		try {
 			System.clearProperty(property);
-			check("STALLED_IN_PLACE".equals(trip(false).buildLast(true).tick(player(), 10_000L).reasonCode()), "switched off: the walk stops as before");
+			check("STALLED_IN_PLACE".equals(trip(false).buildLast(64).tick(player(), 10_000L).reasonCode()), "switched off: the walk stops as before");
 			System.setProperty(property, "true");
-			check("STALLED_IN_PLACE".equals(trip(false).buildLast(false).tick(player(), 10_000L).reasonCode()), "an order without the field stops as before");
-			ServerTravelController trip = trip(false).buildLast(true);
+			check("STALLED_IN_PLACE".equals(trip(false).buildLast(0).tick(player(), 10_000L).reasonCode()), "an order without the field stops as before");
+			ServerTravelController trip = trip(false).buildLast(64);
 			ServerController.TickResult on = trip.tick(player(), 10_000L);
 			check(on.state() == ServerController.State.RUNNING && get(trip, "phase") == phase("PLAN") && Boolean.TRUE.equals(get(trip, "build")),
 					"it goes on from there, building: " + on);
@@ -127,9 +127,9 @@ public final class TravelStallTickVerification {
 			set(trip, "ticks", TravelStallWatch.WINDOW_TICKS - 1);
 			ServerController.TickResult again = trip.tick(player(), 20_000L);
 			check("STALLED_IN_PLACE".equals(again.reasonCode()) && again.message().contains("no way on foot, so built on from 0,64,0"), "once, and the end says what it did: " + again);
-			ServerTravelController rest = trip(false).buildLast(true);
+			ServerTravelController rest = trip(false).buildLast(64);
 			rest.goesOnFrom(trip);
-			check(Boolean.TRUE.equals(get(rest, "build")) && Boolean.FALSE.equals(get(rest, "buildLast")) && get(rest, "builtFrom").equals(get(trip, "builtFrom")), "what is left of an order after a stop goes on building, not once more");
+			check(Boolean.TRUE.equals(get(rest, "build")) && get(rest, "builtFrom").equals(get(trip, "builtFrom")), "what is left of an order after a stop goes on building, not once more");
 		} finally {
 			if (before == null) System.clearProperty(property);
 			else System.setProperty(property, before);
@@ -139,7 +139,7 @@ public final class TravelStallTickVerification {
 		check(!BuildLast.goesOn("NO_ROUTE", 0.0D, true, false) && !BuildLast.goesOn("NO_ROUTE", 0.0D, false, true), "nor a swimming body or one backing off from lava");
 		check(!BuildLast.goesOn("HOSTILE_NEAR", 0.0D, false, false), "nor a walk stopped by a mob");
 		check(!BuildLast.goesOn("NO_ROUTE", -13.0D, false, false), "nor one far below");
-		check(!BuildLast.spent(47, 1) && BuildLast.spent(48, 1) && BuildLast.spent(64, 0), "64 blocks, a staircase as 16, and it is on foot again");
+		check(!BuildLast.spent(47, 1, 64) && BuildLast.spent(48, 1, 64) && BuildLast.spent(8, 0, 8), "so many blocks, a staircase as 16, and it is on foot again");
 	}
 
 	private static Object phase(String name) throws ReflectiveOperationException {

@@ -195,7 +195,7 @@ test('travel.buildLast: walks without leave to build may build where they would 
 	try {
 		assert.ok((await walks(null)).every(([, last]) => last === undefined), 'off: no walk says it');
 		const on = await walks('on'), unbuilt = on.filter(([build]) => build === false);
-		assert.deepEqual(unbuilt.map(([, last]) => last).slice(0, 3), [true, true, undefined], '40 blocks a walk: the third has no budget left');
+		assert.deepEqual(unbuilt.map(([, last]) => last).slice(0, 3), [16, 16, undefined], '16 along a heading; with 40 built a walk the third has no budget left');
 		assert.ok(on.every(([build, last]) => build === false || last === undefined), 'a walk that may build does not need it');
 		const ended = async (reasonCode, message, blocks = []) => {
 			const body = fakeBody({ start: sample({ blocks }), frontier: { candidates: [], coverage: { headings: {} } }, 

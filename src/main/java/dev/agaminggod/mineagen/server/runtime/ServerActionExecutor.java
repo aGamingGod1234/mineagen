@@ -2234,7 +2234,7 @@ public final class ServerActionExecutor {
 				.fightsBeatable(!arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled())
 				.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
 				.keepsKnockbackMargin()
-				.buildLast(arguments.has("buildLast") && bool(arguments, "buildLast"))
+				.buildLast(arguments.has("buildLast") ? integer(arguments, "buildLast") : 0)
 				.mayTakeLonger()
 				.mayRow()
 				.descend((y, x, z, digTimeoutMs) -> digController(request, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(

@@ -399,7 +399,7 @@ public final class ProtocolCodec {
 		}
 		if (present(command, FIELD_TOLERANCE)) requireFiniteRange(command, FIELD_TOLERANCE, 1.0D, 64.0D);
 		if (present(command, "build")) requireBoolean(command, "build");
-		if (present(command, "buildLast")) requireBoolean(command, "buildLast");
+		if (present(command, "buildLast")) requireIntegralRange(command, "buildLast", 1, 64);
   if (present(command,"retrace")) requireBoolean(command,"retrace");
   if (present(command,"dimension")) requireIdentifier(command,"dimension");
   if (present(command,"retrace") && command.get("retrace").getAsBoolean()) {

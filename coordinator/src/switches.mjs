@@ -752,7 +752,7 @@ export const SWITCHES = Object.freeze([
 	// BuildLast.java enabled(): per travel_to. find-search.mjs buildLast(): per leg.
 	entry({ name: 'travel.buildLast', env: 'MINEAGEN_TRAVEL_BUILD_LAST', property: 'mineagen.travel.buildLast', side: 'both', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'A walk our own search sends with build:false walks as before; where it would stop for want of a way on foot it digs, bridges or pillars on from there, once, at most 64 blocks, to a goal at most 12 up or down, never in the Nether, while the search has built under 64. The AI\'s own build:false stays. Before, it stopped: 208 of 743 such walks on the random places. Turn it on together with body.spareBuilt, or it may dig through what a player built.',
+		reason: 'A walk our own search sends with build:false walks as before; where it would stop for want of a way on foot it digs, bridges or pillars on from there, once, at most 64 blocks to a spot and 16 along a heading (another heading may be open), to a goal at most 12 up or down, never in the Nether, while the search has built under 64. The AI\'s own build:false stays. Before, it stopped: 208 of 743 such walks on the random places. Turn it on together with body.spareBuilt, or it may dig through what a player built.',
 		readers: ['BuildLast.java enabled (per travel_to)', 'find-search.mjs buildLast (per leg)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with the search\'s walks carrying the field, on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
 	// WaterCrossing.java enabled(): per walk or dig.

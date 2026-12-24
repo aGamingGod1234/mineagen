@@ -136,8 +136,8 @@ public final class ServerTravelController implements ServerController {
 	private final double tolerance;
 	private final long timeoutMs;
 	private boolean build;
-	/** travel.buildLast: a walk without leave to build gets it where it would stop for want of a way on foot. */
-	private boolean buildLast;
+	/** travel.buildLast: a walk without leave to build gets it, for so many blocks, where it would stop for want of a way on foot; 0: never. */
+	private int buildLast;
 	/** Where it began to build, or null while it only walks. */
 	private String builtFrom;
 	private final String stopWhenSeen;
@@ -318,8 +318,8 @@ public final class ServerTravelController implements ServerController {
  /** A trip the player asked for, which may take a boat; walks inside other orders stay on foot. */
 	public ServerTravelController mayRow() { mayRow = boatEnabled(); return this; }
 	private boolean mayRow;
-	public ServerTravelController buildLast(boolean wanted) {
-		buildLast = wanted && !build && BuildLast.enabled();
+	public ServerTravelController buildLast(int blocks) {
+		buildLast = !build && BuildLast.enabled() ? blocks : 0;
 		return this;
 	}
 
@@ -351,7 +351,7 @@ public final class ServerTravelController implements ServerController {
 		waterMet = trip.waterMet;
 		if (trip.builtFrom != null) {
 			// It built on once already: what it has built counts for the whole order.
-			buildLast = false;
+			buildLast = trip.buildLast;
 			build = trip.build;
 			builtFrom = trip.builtFrom;
 			bridged = trip.bridged;
@@ -1185,7 +1185,7 @@ public final class ServerTravelController implements ServerController {
 			nearShoreSince = 0L;
 			return swimTick(player, nowEpochMs);
 		}
-		if (builtFrom != null && BuildLast.spent(bridged + pillared + tunnelled, dugDown)) build = false;
+		if (builtFrom != null && BuildLast.spent(bridged + pillared + tunnelled, dugDown, buildLast)) build = false;
 		MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
 		// Navigation opens wooden doors and gates: seen ground behind one is in a leg's reach.
 		MinecraftNavigationWorld legs = new MinecraftNavigationWorld(player.level(), player).opensDoors();
@@ -2826,7 +2826,7 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	private TickResult fail(ServerPlayer player, String code, String message) {
-		if (buildLast && BuildLast.goesOn(code, targetY - player.getY(), inDeepWater(player), inSafetyRecovery())) return buildsOn(player, code, message);
+		if (buildLast > 0 && builtFrom == null && BuildLast.goesOn(code, targetY - player.getY(), inDeepWater(player), inSafetyRecovery())) return buildsOn(player, code, message);
 		return finish(player, ServerController.State.FAILED, code, message);
 	}
 
@@ -2838,7 +2838,6 @@ public final class ServerTravelController implements ServerController {
 		dig = null;
 		move = null;
 		checkpointSearch = null;
-		buildLast = false;
 		build = true;
 		builtFrom = cell(feet(player));
 		wading = false;
