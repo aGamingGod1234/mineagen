@@ -526,3 +526,29 @@ test('without a card, a user stop still reads every unfinished or lost copy as "
 		assert.deepEqual(result.outcomes.slice(0, 2).map(outcome => [outcome.room, outcome.lost, outcome.reason, outcome.attempts]), [['a.c1', true, 'batch stopped', 2], ['a.c2', true, 'batch stopped', 1]]);
 	} finally { await rm(out, { recursive: true, force: true }); }
 });
+
+test('a batch whose first 8 rooms give an arm no valid run stops there and says so', async () => {
+	const invalid = (name, arm) => [{ ...row(`spot-${name}`, true), measurementStatus: 'INVALID', measurementReason: `${arm} never started its AI` }];
+	const play = async (judge, options = {}) => {
+		const out = await mkdtemp(path.join(os.tmpdir(), 'room-barren-'));
+		try {
+			const { pool, started } = scriptedPool(out, () => true);
+			pool.fetch = async (vm, roomName) => {
+				for (const arm of ['new', 'old']) await writeArm(out, roomName, arm, judge(roomName, arm) ? [row(`spot-${roomName}`, true)] : invalid(roomName, arm));
+				return { seconds: 5, arms: { new: { exit: 0, seconds: 5 }, old: { exit: 0, seconds: 5 } }, machine: {} };
+			};
+			const result = await runBatch({ batch: { name: 't', code: 'abc12345' }, rooms: commands(['a', 'b'], 10), arms: [{ name: 'new' }, { name: 'old' }], pool, vms: 1, out, pollMs: 1, log: () => {}, ...options });
+			return { result, started: started.length };
+		} finally { await rm(out, { recursive: true, force: true }); }
+	};
+	const one = await play((name, arm) => arm === 'new');
+	assert.equal(one.started, 8);
+	assert.deepEqual(one.result.barren, { arms: ['old'], rooms: 8 });
+	assert.equal(one.result.outcomes.filter(outcome => outcome.skipped).length, 12);
+	assert.match(one.result.text, /STOPPED, NO ANSWER: the first 8 rooms gave no valid run on old\..*12 rooms not played/);
+	// One valid run on each arm among the first 8 is enough to play on, and the watch can be switched off.
+	const late = await play((name, arm) => arm === 'new' || name === 'a.c8');
+	assert.deepEqual([late.started, late.result.barren], [20, null]);
+	const off = await play(() => false, { barrenAfter: null });
+	assert.deepEqual([off.started, off.result.barren], [20, null]);
+});

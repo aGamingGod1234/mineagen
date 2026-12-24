@@ -516,6 +516,32 @@ export async function armResult(dir, run = {}, { linePlanned = 1, script = null,
 	return ['PASS', 'FAIL'].includes(verdict) ? { pass: verdict === 'PASS', deaths: known(row.deaths), damage: known(row.damageTaken) } : null;
 }
 
+/** After this many rooms without one valid run on some arm, a batch stops: it can no longer answer anything. */
+export const BARREN_AFTER = 8;
+
+/**
+ * Watches for a batch that plays for nothing. update(room, outcome) reads a room that came home (or was lost for good);
+ * reached() turns true once `after` rooms are in and some arm has no PASS or FAIL in any of them, for example because its
+ * AI never started. One valid run on every arm switches the watch off for the rest of the batch.
+ */
+export function barrenWatch({ arms, out, after = BARREN_AFTER, meta = {}, code = null, countValid = armValidRuns, log = () => {} }) {
+	const valid = Object.fromEntries(arms.map(arm => [arm, 0]));
+	let rooms = 0, empty = null;
+	const update = async (room, outcome) => {
+		if (empty || arms.every(arm => valid[arm])) return;
+		const counts = outcome?.lost ? arms.map(() => 0) : await Promise.all(arms.map(async arm => (await countValid(path.join(out, 'rooms', room.room, arm), outcome?.arms?.[arm] ?? {},
+			{ linePlanned: room.plannedByArm?.[arm] ?? room.planned, script: lineScript(room, arm), code, bar: roomBar(meta, room.room) })).valid));
+		arms.forEach((arm, i) => { valid[arm] += counts[i]; });
+		rooms++;
+		const none = arms.filter(arm => !valid[arm]);
+		if (empty || rooms < after || !none.length) return;
+		empty = { arms: none, rooms };
+		log(`STOPPING: ${reason()}; no further room starts`);
+	};
+	const reason = () => `the first ${empty.rooms} rooms gave no valid run on ${empty.arms.join(', ')}`;
+	return { update, reached: () => empty !== null, reason, report: () => empty };
+}
+
 /**
  * --valid N: plays more copies of a repeat group (both arms side by side, so the arms stay paired) until every arm has N
  * valid runs, never past 2N planned runs an arm. Runs a copy plays are the line's selector count until a copy's own
