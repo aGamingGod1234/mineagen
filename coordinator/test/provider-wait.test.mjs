@@ -49,7 +49,8 @@ async function server({ bots, refusesFor, resting = [], body = null }) {
 		run.bridge.emit('goal_control', { agentId, payload: { operation: 'start', goalRevision: 1, goal: 'Collect wood.' } });
 		look(agentId);
 	}
-	await eventually(() => tries.length >= 1);
+	// Nobody has been refused yet, so every bot asks once; a turn that starts late would otherwise count at a later time.
+	await eventually(() => tries.length >= bots);
 	await settle();
 	return {
 		run, registry, names, tries, worked, look, settle, stop: () => run.coordinator.stop(),
