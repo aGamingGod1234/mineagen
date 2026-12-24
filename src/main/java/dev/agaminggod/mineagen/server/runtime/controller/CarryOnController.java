@@ -5,6 +5,7 @@ import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.server.perception.ThreatDamage;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
+import dev.agaminggod.mineagen.server.runtime.AdvancedInteractionService;
 import dev.agaminggod.mineagen.server.runtime.reflex.Instincts;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -21,6 +22,8 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Creeper;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.level.block.state.BlockState;
 
 /**
@@ -64,6 +67,7 @@ public final class CarryOnController implements ServerController {
 	private final List<String> log = new ArrayList<>();
 	private int toolsMade;
 	private int fights;
+	private int passes;
 	private int minedBefore;
 	private int startFood = -1;
 
@@ -94,6 +98,12 @@ public final class CarryOnController implements ServerController {
 		if (result.state() != State.FAILED || !player.isAlive() || deadline - now < CarryOnRules.MIN_LEFT_MS) return report(result);
 		CarryOnRules.Dug done = dig ? CarryOnRules.dug(result.message()) : null;
 		if (dig && done == null) return report(result);
+		if (mobs && !dig && farOff(player, result)) {
+			inner.cancel(player);
+			stopped = result;
+			passes++;
+			return goOn(player, now);
+		}
 		ServerController next = answer(player, result, now);
 		if (next == null) return report(result);
 		inner.cancel(player);
@@ -102,6 +112,13 @@ public final class CarryOnController implements ServerController {
 		dug = done;
 		between = next;
 		return TickResult.running(result.progress());
+	}
+
+	/** A walker still far away: a walk begun again knows it, so it stops only for that mob up close or for its hit. */
+	private boolean farOff(ServerPlayer player, TickResult result) {
+		UUID named = result.reasonCode().equals("HOSTILE_NEAR") ? CarryOnRules.mob(result.message()) : null;
+		return named != null && player.level().getEntity(named) instanceof Mob mob
+				&& CarryOnRules.walksOn(type(mob), player.distanceTo(mob), passes, player.getHealth(), minHealth);
 	}
 
 	/** What deals with this stop, or null to hand it back. */
@@ -122,12 +139,36 @@ public final class CarryOnController implements ServerController {
 		};
 	}
 
-	private static boolean armed(ServerPlayer player) {
-		for (int slot = 0; slot < 9; slot++) {
-			String id = BuiltInRegistries.ITEM.getKey(player.getInventory().getItem(slot).getItem()).getPath();
-			if (id.endsWith("_sword") || id.endsWith("_axe")) return true;
+	private static boolean weapon(ServerPlayer player, int slot) {
+		String id = BuiltInRegistries.ITEM.getKey(player.getInventory().getItem(slot).getItem()).getPath();
+		return id.endsWith("_sword") || id.endsWith("_axe");
+	}
+
+	/** Where a sword or axe is: on the hotbar, else in the backpack, else -1. */
+	private static int weaponSlot(ServerPlayer player) {
+		for (int slot = 0; slot < 36; slot++) if (weapon(player, slot)) return slot;
+		return -1;
+	}
+
+	/** Takes a backpack weapon onto the hotbar, over an empty slot or a stack of blocks. */
+	private static boolean draw(ServerPlayer player) {
+		int from = weaponSlot(player);
+		if (from < 9) return from >= 0;
+		int to = -1;
+		for (int slot = 8; slot >= 0; slot--) {
+			ItemStack held = player.getInventory().getItem(slot);
+			if (held.isEmpty()) {
+				to = slot;
+				break;
+			}
+			if (to < 0 && held.getItem() instanceof BlockItem) to = slot;
 		}
-		return false;
+		return to >= 0 && AdvancedInteractionService.swapIntoHotbar(player, from, to) == null;
+	}
+
+	/** One the body could not get at is left alone until it stands in reach. */
+	private boolean passed(ServerPlayer player, Mob mob) {
+		return outOfReach.contains(mob.getUUID()) && player.distanceTo(mob) > CarryOnRules.IN_REACH;
 	}
 
 	private static String type(Mob mob) {
@@ -147,7 +188,7 @@ public final class CarryOnController implements ServerController {
 
 	/** A sensed hostile that comes before crafting: hunting the body, or close. */
 	private Mob hunter(ServerPlayer player) {
-		return pack(player, null).stream().filter(mob -> !outOfReach.contains(mob.getUUID()))
+		return pack(player, null).stream().filter(mob -> !passed(player, mob))
 				.filter(mob -> mob.getTarget() == player || player.distanceTo(mob) <= CarryOnRules.CRAFT_CLOSE)
 				.min(Comparator.comparingDouble(player::distanceTo)).orElse(null);
 	}
@@ -159,7 +200,7 @@ public final class CarryOnController implements ServerController {
 		Mob mob = named != null ? player.level().getEntity(named) instanceof Mob seen ? seen : null
 				: player.getLastHurtByMob() instanceof Mob hitter && player.tickCount - player.getLastHurtByMobTimestamp() < 20 ? hitter : null;
 		// Too far to come: a mob is met where the work is, never chased.
-		if (mob == null || !mob.isAlive() || outOfReach.contains(mob.getUUID()) || player.distanceTo(mob) > CarryOnRules.PACK_RANGE) return null;
+		if (mob == null || !mob.isAlive() || passed(player, mob) || player.distanceTo(mob) > CarryOnRules.PACK_RANGE) return null;
 		List<Mob> pack = pack(player, mob);
 		if (mob instanceof Creeper creeper) {
 			if (!CarryOnRules.waitsForCreeper(types(pack), creeper.isPowered(), dig, Instincts.enabled(), !player.isInWater() && roomFrom(player, creeper),
@@ -169,7 +210,7 @@ public final class CarryOnController implements ServerController {
 			return new CreeperWait(creeper, player.getHealth(), Math.min(now + CreeperWait.WAIT_MS, deadline));
 		}
 		double hits = pack.stream().mapToDouble(near -> ThreatDamage.expectedHit(near, player).damage()).sum();
-		if (!CarryOnRules.fights(types(pack), hits, armed(player), player.getHealth() + player.getAbsorptionAmount(), minHealth)) return null;
+		if (!CarryOnRules.fights(types(pack), hits, weaponSlot(player) >= 0, player.getHealth() + player.getAbsorptionAmount(), minHealth) || !draw(player)) return null;
 		doing = Between.FIGHT;
 		facing = mob;
 		try {
@@ -315,10 +356,12 @@ public final class CarryOnController implements ServerController {
 	}
 
 	private TickResult report(TickResult result) {
-		if (result.state() == State.RUNNING || log.isEmpty()) return result;
+		if (result.state() == State.RUNNING || log.isEmpty() && passes == 0) return result;
 		// A new danger's words do not hold what the dig had broken by its own stop.
 		int before = minedBefore + (dug != null && result != stopped ? dug.blocks() : 0);
-		return new TickResult(result.state(), result.reasonCode(), result.message() + "; on the way: " + String.join(", ", log)
+		List<String> notes = new ArrayList<>(log);
+		if (passes > 0) notes.add("went on past " + passes + " mob(s) far off");
+		return new TickResult(result.state(), result.reasonCode(), result.message() + "; on the way: " + String.join(", ", notes)
 				+ (before > 0 ? "; " + before + " blocks mined before that" : ""), result.progress(), result.nextWaypoint());
 	}
 

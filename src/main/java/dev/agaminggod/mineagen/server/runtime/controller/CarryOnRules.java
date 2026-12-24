@@ -27,6 +27,7 @@ public final class CarryOnRules {
 	/** Most pickaxes made and most mobs fought inside one order: past that the order is not going well, so the model decides. */
 	static final int MAX_TOOLS = 3;
 	static final int MAX_FIGHTS = 4;
+	static final int MAX_PASSES = 8;
 	/** An order with less time left than this is handed back instead of carried on. */
 	static final long MIN_LEFT_MS = 3_000L;
 	/** Health a fight inside an order starts with at least. */
@@ -39,6 +40,8 @@ public final class CarryOnRules {
 	static final double CREEPER_ROOM = 7.0D;
 	/** While a pickaxe is made, a hostile hunting the body, or any this near, comes first. */
 	static final double CRAFT_CLOSE = 5.0D;
+	/** A mob the body could not get at is fought after all once it stands this near. */
+	static final double IN_REACH = 3.5D;
 	/** Mobs counted as in the same fight are within this many blocks. */
 	static final double PACK_RANGE = 12.0D;
 	static final int MAX_PACK = 3;
@@ -63,7 +66,7 @@ public final class CarryOnRules {
 
 	/**
 	 * Whether the body fights now: every hostile within {@link #PACK_RANGE} is one it can beat, at most {@link #MAX_PACK} of
-	 * them, a weapon in reach, and health for {@link TravelStops#SAFE_HITS} hits from each.
+	 * them, a sword or axe in the bag, and health for {@link TravelStops#SAFE_HITS} hits from each.
 	 */
 	static boolean fights(java.util.List<String> pack, double hitsTogether, boolean weapon, float health, float minHealth) {
 		return !pack.isEmpty() && pack.size() <= MAX_PACK && weapon && FIGHTABLE.containsAll(pack)
@@ -78,12 +81,18 @@ public final class CarryOnRules {
 		return pack.size() == 1 && !charged && !dig && instincts && roomToRun && health >= FIGHT_HEALTH && health > minHealth;
 	}
 
+	/** Whether a walk goes on though a mob is after the body: one that walks, further than a fight reaches. Shooters of fire, flyers and the like are the model's call. */
+	static boolean walksOn(String mob, double distance, int passes, float health, float minHealth) {
+		return distance > PACK_RANGE && passes < MAX_PASSES && (FIGHTABLE.contains(mob) || mob.equals("minecraft:creeper"))
+				&& health >= FIGHT_HEALTH && health > minHealth;
+	}
+
 	/** Whether a fight that has begun is still the one it began as: no creeper, witch or fourth mob joined. */
 	static boolean stillFights(java.util.List<String> pack) {
 		return pack.size() <= MAX_PACK && FIGHTABLE.containsAll(pack);
 	}
 
-	private static final Pattern BLOCK = Pattern.compile("\\b(minecraft:[a-z0-9_]+)");
+	private static final Pattern BLOCK = Pattern.compile("(?<!dimension=)\\b(minecraft:[a-z0-9_]+)");
 	private static final Pattern MOB = Pattern.compile("minecraft:[a-z0-9_]+ ([0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})");
 	private static final Pattern DUG = Pattern.compile(" heading (north|south|east|west|none); (\\d+) blocks mined in \\d+ steps");
 

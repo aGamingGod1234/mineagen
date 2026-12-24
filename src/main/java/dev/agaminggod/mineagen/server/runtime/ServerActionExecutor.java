@@ -838,32 +838,23 @@ public final class ServerActionExecutor {
 						: dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.headingTarget(
 								player.position(), number(arguments, "yaw"), number(arguments, "distance"));
 				if (arguments.has("retrace") && bool(arguments, "retrace")) {
-     yield ActiveAction.controller(request, player, new dev.agaminggod.mineagen.server.runtime.controller.ServerRetraceController(
-       arguments.has("dimension") ? string(arguments,"dimension") : player.level().dimension().identifier().toString(),
-       target[0], number(arguments,"y"), target[1], arguments.has("tolerance") ? number(arguments,"tolerance") : 1,
-       arguments.has("timeoutMs") ? integer(arguments,"timeoutMs") : 300_000L,
-       !arguments.has("build") || bool(arguments,"build"), nullableString(arguments,"stopWhenSeen"),
-       arguments.has("minHealth") ? (float)number(arguments,"minHealth") : null,
-       (body, cell) -> protection.mayModifyBlock(body,body.level(),cell),
-       toY -> {
-        JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "keep", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
-        return digController(shaft);
-       },GameClock.nowMs()).resumeWith(arguments.toString())
-       // Off (the default): retrace legs keep no fight settings and stop for any hostile.
-       .fights(dev.agaminggod.mineagen.server.Switches.get("travel.retraceFightThrough"),arguments.has("fightThrough") && bool(arguments,"fightThrough"),
-        !arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled(),
-        arguments.has("fightThrough") && !bool(arguments,"fightThrough")));
-    }
+					JsonObject back = arguments.deepCopy();
+					back.remove("yaw");
+					back.remove("distance");
+					back.addProperty("x", target[0]);
+					back.addProperty("z", target[1]);
+					yield ActiveAction.controller(request, player, carriesOn(request, back, false, RETRACE_TIMEOUT_MS, order -> retraceController(player, order, arguments.toString())));
+				}
 				JsonObject trip = arguments.deepCopy();
 				trip.remove("yaw");
 				trip.remove("distance");
 				trip.addProperty("x", target[0]);
 				trip.addProperty("z", target[1]);
-				yield ActiveAction.controller(request, player, carriesOn(request, trip, false, order -> travelController(player, order)));
+				yield ActiveAction.controller(request, player, carriesOn(request, trip, false, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.DEFAULT_TIMEOUT_MS, order -> travelController(player, order)));
 			}
 			case DIG_TO -> {
 				JsonObject dig = arguments.deepCopy();
-				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, order -> digController(order)));
+				yield ActiveAction.controller(request, player, carriesOn(request, dig, true, DIG_TIMEOUT_MS, order -> digController(order)));
 			}
 			case MINE_VEIN -> {
 				BlockPos at = blockPosition(arguments);
@@ -2206,6 +2197,28 @@ public final class ServerActionExecutor {
 		};
 	}
 
+	private static final long RETRACE_TIMEOUT_MS = 300_000L;
+	private static final long DIG_TIMEOUT_MS = 600_000L;
+
+	/** {@code asked}: the order as the model gave it, for the advice on how to go on. */
+	private dev.agaminggod.mineagen.server.runtime.controller.ServerRetraceController retraceController(ServerPlayer player, JsonObject arguments, String asked) {
+		return new dev.agaminggod.mineagen.server.runtime.controller.ServerRetraceController(
+       arguments.has("dimension") ? string(arguments,"dimension") : player.level().dimension().identifier().toString(),
+       number(arguments,"x"), number(arguments,"y"), number(arguments,"z"), arguments.has("tolerance") ? number(arguments,"tolerance") : 1,
+       arguments.has("timeoutMs") ? integer(arguments,"timeoutMs") : RETRACE_TIMEOUT_MS,
+       !arguments.has("build") || bool(arguments,"build"), nullableString(arguments,"stopWhenSeen"),
+       arguments.has("minHealth") ? (float)number(arguments,"minHealth") : null,
+       (body, cell) -> protection.mayModifyBlock(body,body.level(),cell),
+       toY -> {
+        JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "keep", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
+        return digController(shaft);
+       },GameClock.nowMs()).resumeWith(asked)
+       // Off (the default): retrace legs keep no fight settings and stop for any hostile.
+       .fights(dev.agaminggod.mineagen.server.Switches.get("travel.retraceFightThrough"),arguments.has("fightThrough") && bool(arguments,"fightThrough"),
+        !arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled(),
+        arguments.has("fightThrough") && !bool(arguments,"fightThrough"));
+	}
+
 	private dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController travelController(ServerPlayer player, JsonObject arguments) {
 		return new dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController(
 				number(arguments, "x"), arguments.has("y") ? number(arguments, "y") : Double.NaN, number(arguments, "z"),
@@ -2225,12 +2238,12 @@ public final class ServerActionExecutor {
 	}
 
 	/** The walk or dig itself, or with body.carryOnTool or body.carryOnMob the same one that deals with those stops and goes on. */
-	private ServerController carriesOn(ServerActionRequest request, JsonObject order, boolean dig, java.util.function.Function<JsonObject, ServerController> maker) {
+	private ServerController carriesOn(ServerActionRequest request, JsonObject order, boolean dig, long defaultTimeoutMs, java.util.function.Function<JsonObject, ServerController> maker) {
 		boolean tools = dev.agaminggod.mineagen.server.Switches.get("body.carryOnTool");
 		// An explicit fightThrough:false keeps every mob stop, as on a plain walk.
 		boolean mobs = dev.agaminggod.mineagen.server.Switches.get("body.carryOnMob") && !(order.has("fightThrough") && !bool(order, "fightThrough"));
 		if (!tools && !mobs) return maker.apply(order);
-		long timeoutMs = order.has("timeoutMs") ? integer(order, "timeoutMs") : dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.DEFAULT_TIMEOUT_MS;
+		long timeoutMs = order.has("timeoutMs") ? integer(order, "timeoutMs") : defaultTimeoutMs;
 		float minHealth = order.has("minHealth") ? (float) number(order, "minHealth") : dev.agaminggod.mineagen.server.perception.ThreatPerception.DIG_LOW_HEALTH;
 		return new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController(order, dig, timeoutMs, minHealth, GameClock.nowMs(), tools, mobs, maker,
 				new dev.agaminggod.mineagen.server.runtime.controller.CarryOnController.Hands() {
@@ -2279,7 +2292,7 @@ public final class ServerActionExecutor {
 			var dig = new ServerDigController(ServerDigController.Pattern.parse(nullableString(arguments, "pattern")), y, x, z,
 					heading == null ? null : Direction.byName(heading),
 					arguments.has("maxBlocks") ? integer(arguments, "maxBlocks") : 1024,
-					arguments.has("timeoutMs") ? integer(arguments, "timeoutMs") : 600_000L, GameClock.nowMs(), environment,
+					arguments.has("timeoutMs") ? integer(arguments, "timeoutMs") : DIG_TIMEOUT_MS, GameClock.nowMs(), environment,
 					arguments.has("throughCaves") && arguments.get("throughCaves").isJsonPrimitive() && arguments.get("throughCaves").getAsJsonPrimitive().isBoolean() && bool(arguments, "throughCaves"),
 					arguments.has("maxShaftY") ? (int) Math.floor(number(arguments, "maxShaftY")) : ServerDigController.DEFAULT_MAX_SHAFT_Y,
 					nullableString(arguments, "stopWhenSeen"))

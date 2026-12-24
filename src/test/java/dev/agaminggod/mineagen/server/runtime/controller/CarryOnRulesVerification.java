@@ -32,6 +32,7 @@ public final class CarryOnRulesVerification {
 		that("minecraft:deepslate".equals(CarryOnRules.block("A tunnel heading needs a usable tool: minecraft:deepslate at 1,2,3; no harvesting tool in slots 0-35")), "walk stop block");
 		that("minecraft:redstone_ore".equals(CarryOnRules.block("Stopped: minecraft:redstone_ore at 1,2,3 not broken: selected minecraft:stone_pickaxe would yield no block drops")), "ore stop block");
 		that("minecraft:andesite".equals(CarryOnRules.block("Every hotbar tool for minecraft:andesite has 2 or fewer uses left")), "worn stop block");
+		that("minecraft:stone".equals(CarryOnRules.block("Retrace 1/2 toward Point[dimension=minecraft:overworld, x=1, y=2, z=3]: A tunnel heading needs a usable tool: minecraft:stone at 1,2,3")), "a retraced walk's block");
 		that(CarryOnRules.block("Fell") == null, "no block named");
 		that(CarryOnRules.mob("minecraft:zombie 0a789539-f52c-4f07-99b7-98b5d85c1f80 9.7 blocks away").toString().equals("0a789539-f52c-4f07-99b7-98b5d85c1f80"), "the mob named");
 		that(CarryOnRules.mob("Took 3.0 damage (arrow from minecraft:skeleton); health 9.0") == null, "a hit names no single mob");
@@ -81,6 +82,12 @@ public final class CarryOnRulesVerification {
 		that(!CarryOnRules.fights(List.of("minecraft:zombie", "minecraft:skeleton", "minecraft:spider"), 9.0D, true, 20.0F, 8.0F), "three that hit for 9 together are too much");
 		that(!CarryOnRules.fights(List.of("minecraft:zombie", "minecraft:zombie", "minecraft:zombie", "minecraft:zombie"), 1.0D, true, 20.0F, 8.0F), "four are a crowd");
 		that(!CarryOnRules.fights(List.of(), 0.0D, true, 20.0F, 8.0F), "nobody to fight");
+		that(CarryOnRules.walksOn("minecraft:drowned", 30.0D, 0, 20.0F, 8.0F), "a drowned 30 blocks off stops no walk");
+		that(CarryOnRules.walksOn("minecraft:creeper", 14.0D, 3, 20.0F, 8.0F), "nor does a creeper 14 blocks off");
+		that(!CarryOnRules.walksOn("minecraft:zombie", 11.0D, 0, 20.0F, 8.0F), "a near one is dealt with");
+		that(!CarryOnRules.walksOn("minecraft:blaze", 20.0D, 0, 20.0F, 8.0F), "a blaze goes to the model");
+		that(!CarryOnRules.walksOn("minecraft:zombie", 20.0D, 0, 11.0F, 8.0F), "not when hurt");
+		that(!CarryOnRules.walksOn("minecraft:zombie", 20.0D, CarryOnRules.MAX_PASSES, 20.0F, 8.0F), "not without end");
 		that(CarryOnRules.stillFights(List.of("minecraft:zombie", "minecraft:skeleton")), "a second one it can beat");
 		that(CarryOnRules.stillFights(List.of()), "all dead");
 		that(!CarryOnRules.stillFights(List.of("minecraft:zombie", "minecraft:creeper")), "a creeper joined");
