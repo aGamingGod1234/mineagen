@@ -73,7 +73,9 @@ public final class SpawnerBoxVerification {
 			for (Direction door : Direction.Plane.HORIZONTAL) {
 				play((way, straight) -> verifyWhichRodsAreWorthIt(way), door, null);
 				play((way, straight) -> verifyBlazeAtTheDoor(way), door, null);
+				play((way, straight) -> verifyWhichBlazeItHits(way), door, null);
 				play((way, straight) -> verifyTurnsBackForABlaze(way), door, null);
+				play((way, straight) -> verifyGivesUpARodItCannotReach(way), door, null);
 			}
 			play((way, straight) -> verifyGivesUpAPeekItCannotReach(way), Direction.EAST, null);
 		} finally {
@@ -269,10 +271,52 @@ public final class SpawnerBoxVerification {
 				check(blaze.getBoundingBox().inflate(0.01D).clip(eye, eye.add(room.look().scale(4.0D))).isPresent(), "it looks at the blaze: " + room);
 			}
 			check(room.box.swings() >= 25, "it hits the blaze at its door: " + room.box.facts());
+			check(blaze.hits == room.box.swings() && room.body().armSwings() == blaze.hits, "every swing it tells of lands: " + blaze.hits + ", " + room.box.facts());
 			room.mayFight = false;
 			int before = room.box.swings();
 			for (int tick = 0; tick < 5; tick++) room.tick();
 			check(room.box.swings() == before, "not one it may not touch: " + room.box.facts());
+		}
+	}
+
+	/** Told of one blaze it hits that one and any that is after it; a dead one counts as a kill and is let be. */
+	private static void verifyWhichBlazeItHits(Direction door) throws Exception {
+		blazeAtTheDoor("nobody named", door, true, false, false);
+		blazeAtTheDoor("another one named, and it wants nothing", door, false, true, false);
+		blazeAtTheDoor("another one named, but it is after the body", door, true, true, true);
+		try (Room room = new Room(door, null)) {
+			FixtureBlaze blaze = room.blaze(room.out(0.6D), false);
+			blaze.target = null;
+			blaze.lives = 3;
+			room.named = blaze;
+			for (int tick = 0; tick < 20; tick++) room.tick();
+			check(blaze.hits == 3 && room.box.facts().contains(" 3 sword swings, 1 blaze kills"), "three hits and it is dead: " + blaze.hits + ", " + room.box.facts());
+		}
+	}
+
+	private static void blazeAtTheDoor(String told, Direction door, boolean hit, boolean otherNamed, boolean after) throws Exception {
+		try (Room room = new Room(door, null)) {
+			FixtureBlaze blaze = room.blaze(room.out(0.6D), false);
+			if (!after) blaze.target = null;
+			if (otherNamed) room.named = room.blaze(room.out(9.0D), false);
+			for (int tick = 0; tick < 20; tick++) room.tick();
+			check(blaze.hits > 10 == hit && (hit || blaze.hits == 0), "a blaze at the door, " + told + ": " + blaze.hits + " hits, " + room);
+		}
+	}
+
+	/** A trip that gets nowhere is given up, a longer one later, and tried again after a rest. */
+	private static void verifyGivesUpARodItCannotReach(Direction door) throws Exception {
+		for (boolean far : new boolean[] {false, true}) try (Room room = new Room(door, null)) {
+			if (far) room.shield();
+			room.rod(room.out(far ? 5.2D : 3.0D));
+			room.stuck = true;
+			int trip = 0, rest = 0;
+			for (int tick = 0; tick < 10 && !room.box.pickingUp(); tick++) room.tick();
+			for (; trip < 400 && room.box.pickingUp(); trip++) room.tick();
+			check(far ? trip >= 180 && trip <= 200 : trip >= 140 && trip <= 160, "a trip that gets nowhere is given up: " + trip + " ticks, " + room);
+			if (far) continue;
+			for (; rest < 100 && !room.box.pickingUp(); rest++) room.tick();
+			check(rest >= 10 && rest <= 14, "and tried again after a rest: " + rest + " ticks, " + room);
 		}
 	}
 
@@ -338,6 +382,7 @@ public final class SpawnerBoxVerification {
 		final Direction door, mouth;
 		final BlockPos spawner;
 		boolean mayCollect = true, mayTake = true, mayFight = true, stuck, taught;
+		LivingEntity named;
 		Vec3 eye;
 
 		Room(Direction door, Direction mouth) throws Exception {
@@ -350,6 +395,11 @@ public final class SpawnerBoxVerification {
 			if (mouth != null) for (var wall : ServerShelterController.turnWalls(CELL.relative(door), door, mouth)) set(wall.at(), true);
 			fixture.move(Vec3.atBottomCenterOf(CELL));
 			eye = player.getEyePosition();
+			body().onHit(target -> ((FixtureBlaze) target).hit());
+		}
+
+		EndermanHuntTickVerification.ForestBody body() {
+			return (EndermanHuntTickVerification.ForestBody) player;
 		}
 
 		Direction outward() {
@@ -405,6 +455,7 @@ public final class SpawnerBoxVerification {
 		FixtureBlaze blaze(Vec3 at, boolean burning) throws Exception {
 			FixtureBlaze blaze = other(at, McEntityTypes.BLAZE);
 			blaze.burning = burning;
+			blaze.lives = 1_000;
 			blaze.target = player;
 			if (burning) charged.put(blaze.getUUID(), fixture.level.time);
 			return blaze;
@@ -464,7 +515,7 @@ public final class SpawnerBoxVerification {
 			fixture.level.time++;
 			eye = player.getEyePosition();
 			boolean goes = back ? box.retreat(player, CELL, door, mouth)
-					: box.tick(player, CELL, door, mouth, spawner, null, rodItem, mayCollect, policy(), charged);
+					: box.tick(player, CELL, door, mouth, spawner, named, rodItem, mayCollect, policy(), charged);
 			AgentInputState keys = keys();
 			if (keys == null) return goes;
 			player.setYRot(keys.yaw());
@@ -521,6 +572,12 @@ public final class SpawnerBoxVerification {
 		private EndermanHuntTickVerification.ForestLevel fixtureLevel;
 		private LivingEntity target;
 		private boolean burning;
+		private int lives, hits;
+
+		private void hit() {
+			hits++;
+			lives--;
+		}
 
 		private FixtureBlaze() {
 			super(null, null);
@@ -528,7 +585,7 @@ public final class SpawnerBoxVerification {
 
 		@Override public Level level() { return fixtureLevel; }
 		@Override public boolean isAlive() { return true; }
-		@Override public boolean isDeadOrDying() { return false; }
+		@Override public boolean isDeadOrDying() { return lives <= 0; }
 		@Override public boolean isOnFire() { return burning; }
 		@Override public boolean isInvisibleTo(Player observer) { return false; }
 		@Override public boolean hasLineOfSight(Entity entity) { return true; }

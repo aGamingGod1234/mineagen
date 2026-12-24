@@ -415,6 +415,8 @@ public final class EndermanHuntTickVerification {
 		void health(float health);
 		void lava(boolean lava);
 		void airborne(boolean airborne);
+		void onHit(java.util.function.Consumer<Entity> onHit);
+		int armSwings();
 	}
 
 	private static Class<?> fakeType() throws IOException, IllegalAccessException {
@@ -439,6 +441,8 @@ public final class EndermanHuntTickVerification {
 		private float health;
 		private boolean lava;
 		private boolean airborne;
+		private java.util.function.Consumer<Entity> onHit;
+		private int armSwings;
 
 		private ForestPlayer() {
 			super(null, null, null, null);
@@ -448,6 +452,8 @@ public final class EndermanHuntTickVerification {
 		@Override public void health(float health) { this.health = health; }
 		@Override public void lava(boolean lava) { this.lava = lava; }
 		@Override public void airborne(boolean airborne) { this.airborne = airborne; }
+		@Override public void onHit(java.util.function.Consumer<Entity> onHit) { this.onHit = onHit; }
+		@Override public int armSwings() { return armSwings; }
 		@Override public EntityPlayerActionPack getActionPack() { return pack; }
 		@Override public void invalidateEntityObjectReference() { }
 		@Override public boolean isInvalidEntityObject() { return false; }
@@ -467,10 +473,10 @@ public final class EndermanHuntTickVerification {
 		@Override public int getAirSupply() { return 300; }
 		@Override public float getAttackStrengthScale(float partialTick) { return 1.0F; }
 		@Override public double entityInteractionRange() { return 3.0D; }
-		@Override public void attack(Entity target) { }
+		@Override public void attack(Entity target) { if (onHit != null) onHit.accept(target); }
 		// The arm swing, which would tell watchers of it: 26.3 has the first, 26.1 and 26.2 the second.
-		public boolean swing(net.minecraft.world.InteractionHand hand, net.minecraft.world.item.component.SwingAnimation animation, boolean toSelf) { return true; }
-		public void swing(net.minecraft.world.InteractionHand hand, boolean toSelf) { }
+		public boolean swing(net.minecraft.world.InteractionHand hand, net.minecraft.world.item.component.SwingAnimation animation, boolean toSelf) { armSwings++; return true; }
+		public void swing(net.minecraft.world.InteractionHand hand, boolean toSelf) { armSwings++; }
 		@Override public void setShiftKeyDown(boolean value) { }
 		@Override public void setSprinting(boolean value) { }
 		@Override public boolean isShiftKeyDown() { return false; }
