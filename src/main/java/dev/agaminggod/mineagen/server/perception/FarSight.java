@@ -376,9 +376,19 @@ public final class FarSight {
 
 	/** The loaded chunks west, east, north and south of {@code chunk}; null where one is not loaded. */
 	private static LevelChunk[] beside(ServerLevel level, LevelChunk chunk) {
+		return beside(level, chunk, new Long2ObjectOpenHashMap<>());
+	}
+
+	/** {@link #beside} that first looks among chunks this look already holds. */
+	private static LevelChunk[] beside(ServerLevel level, LevelChunk chunk, Long2ObjectOpenHashMap<LevelChunk> held) {
 		int x = chunk.getPos().x(), z = chunk.getPos().z();
-		var source = level.getChunkSource();
-		return new LevelChunk[]{source.getChunkNow(x - 1, z), source.getChunkNow(x + 1, z), source.getChunkNow(x, z - 1), source.getChunkNow(x, z + 1)};
+		return new LevelChunk[]{chunkNow(level, x - 1, z, held), chunkNow(level, x + 1, z, held),
+				chunkNow(level, x, z - 1, held), chunkNow(level, x, z + 1, held)};
+	}
+
+	private static LevelChunk chunkNow(ServerLevel level, int x, int z, Long2ObjectOpenHashMap<LevelChunk> held) {
+		LevelChunk chunk = held.get(ChunkPos.pack(x, z));
+		return chunk != null ? chunk : level.getChunkSource().getChunkNow(x, z);
 	}
 
 	private static final class ChunkScan {
@@ -1035,8 +1045,10 @@ public final class FarSight {
 			if (request.clips() == 0) return Result.EMPTY;
 			List<LevelChunk> loaded = new ArrayList<>();
 			for (int[] offset : CHUNK_OFFSETS) {
+				// Most of the square is out of range or not loaded: the arithmetic comes before the lookup.
+				if (horizontalDistanceToChunk(eye, eyeChunkX + offset[0], eyeChunkZ + offset[1]) > RANGE) continue;
 				LevelChunk chunk = level.getChunkSource().getChunkNow(eyeChunkX + offset[0], eyeChunkZ + offset[1]);
-				if (chunk != null && horizontalDistanceToChunk(eye, chunk.getPos()) <= RANGE) loaded.add(chunk);
+				if (chunk != null) loaded.add(chunk);
 			}
 			List<StartView> starts = new ArrayList<>();
 			Map<Long, List<BoundingBox>> structureBoxes = new Long2ObjectOpenHashMap<>();
@@ -1124,8 +1136,12 @@ public final class FarSight {
 	}
 
 	private static double horizontalDistanceToChunk(Vec3 eye, ChunkPos chunk) {
-		double dx = Math.max(0.0D, Math.max(chunk.getMinBlockX() - eye.x, eye.x - (chunk.getMaxBlockX() + 1)));
-		double dz = Math.max(0.0D, Math.max(chunk.getMinBlockZ() - eye.z, eye.z - (chunk.getMaxBlockZ() + 1)));
+		return horizontalDistanceToChunk(eye, chunk.x(), chunk.z());
+	}
+
+	private static double horizontalDistanceToChunk(Vec3 eye, int chunkX, int chunkZ) {
+		double dx = Math.max(0.0D, Math.max((chunkX << 4) - eye.x, eye.x - ((chunkX << 4) + 16)));
+		double dz = Math.max(0.0D, Math.max((chunkZ << 4) - eye.z, eye.z - ((chunkZ << 4) + 16)));
 		return Math.sqrt(dx * dx + dz * dz);
 	}
 
@@ -1178,6 +1194,8 @@ public final class FarSight {
 			Map<Long, List<BoundingBox>> structureBoxes) {
 		boolean complete = true;
 		int eyeY = Mth.floor(eye.y);
+		Long2ObjectOpenHashMap<LevelChunk> held = new Long2ObjectOpenHashMap<>(loaded.size());
+		for (LevelChunk chunk : loaded) held.put(chunk.getPos().pack(), chunk);
 		for (LevelChunk chunk : loaded) {
 			ChunkScan scan = index.scanOf(chunk);
 			LevelChunk[] beside = null;
@@ -1191,7 +1209,7 @@ public final class FarSight {
 				if (minY + 15 >= eyeY - FAR_VERTICAL_BAND && minY <= eyeY + FAR_VERTICAL_BAND) wanted |= FAR_KINDS;
 				if (near && minY + 15 >= eyeY - ORE_VERTICAL_BAND && minY <= eyeY + ORE_VERTICAL_BAND) wanted |= NEAR_KINDS;
 				if (wanted == 0) continue;
-				if (beside == null) beside = beside(level, chunk);
+				if (beside == null) beside = beside(level, chunk, held);
 				if (!scanSection(level, index, chunk, beside, scan, sectionIndex, wanted, dimensionClass)) complete = false;
 				SectionScan section = scan.sections[sectionIndex];
 				if (section == null) continue;
