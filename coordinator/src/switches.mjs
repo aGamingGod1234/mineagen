@@ -550,11 +550,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'A trip with no seen spot closer to its target looks for a way round, on foot or swimming, over all the ground it has seen on this trip, before it stops; it digs and places nothing. Before, a walk only ever took legs that ended closer, so a lake, a cliff or a cave bend ended it.',
 		readers: ['ServerTravelController.java wayOnEnabled (per stop of a trip)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The random-places round (test-random-places-live.mjs), on against off on one build: more orders finished, no more deaths and no more game time per finished order; then default on.' } }),
-	// ServerTravelController.java overtimeEnabled(): per tick of a trip.
+	// ServerTravelController.java mayTakeLonger(): per travel_to.
 	entry({ name: 'travel.overtime', env: 'MINEAGEN_TRAVEL_OVERTIME', property: 'mineagen.travel.overtime', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'A trip whose timeoutMs runs out goes on for 20 to 40 s more, only while its pace of the last 15 s gets it to the target inside that time. In 24 full games on main 124 trips ran out of time with their distance known; 62 would have arrived within the same time again.',
-		readers: ['ServerTravelController.java overtimeEnabled (per tick of a trip)'],
+		reason: 'A travel_to whose timeoutMs runs out goes on for 20 to 40 s more, only while its pace of the last 15 s gets it to the target inside that time. A walk inside a rest, an escape, a cast or a hunt keeps to its limit. In 24 full games on main 124 trips ran out of time with their distance known; 62 would have arrived within the same time again.',
+		readers: ['ServerTravelController.java overtimeEnabled (per travel_to)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The random-places round (test-random-places-live.mjs), on against off on one build: more orders finished, no more deaths and no more game time per finished order; then default on.' } }),
 	// ServerBuildController.java castsInstead() and ServerActionExecutor.java CAST_OBSIDIAN: per call.
 	entry({ name: 'build.castInstead', env: 'MINEAGEN_BUILD_CAST_INSTEAD', property: 'mineagen.build.castInstead', side: 'server', default: true, parser: Object.freeze({ ...ON_WORD, unset: true }),
