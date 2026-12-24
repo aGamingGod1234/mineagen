@@ -24,4 +24,6 @@ retire test: The test and the result that keeps it, and what happens to the swit
 
 Older switches have extra lines: `env` or `property` (a different name, or `none`), and `reads` or `property reads` (how the typed value is read). New switches don't need them.
 
-A line that cannot be read stops the coordinator and the server at start.
+A line that cannot be read, or a switch the code names without a file, fails the build (`checkSwitchFiles`) and the tests. The coordinator and the server also refuse to start on one.
+
+A branch from before these files: `git merge origin/main`, then `node scripts/move-switches-to-files.mjs`. It writes the branch's switches as files and names anything left to do by hand.
