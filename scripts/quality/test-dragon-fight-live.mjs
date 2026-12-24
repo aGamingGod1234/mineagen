@@ -32,7 +32,7 @@ import { finishRun, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 
 const root = fileURLToPath(new URL('../..', import.meta.url));
 const cli = process.argv.slice(2);
-if (cli.includes('--help')) { console.log('Usage: test-dragon-fight-live.mjs OUT_DIR [JAR] [--no-bow] [--survive] [--no-endermen] [--mixed-blocks] [--descriptive]\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
+if (cli.includes('--help')) { console.log('Usage: test-dragon-fight-live.mjs OUT_DIR [JAR] [--no-bow] [--survive] [--no-endermen] [--mixed-blocks] [--cages] [--descriptive]\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
 const strict = !cli.includes('--descriptive');
 const BOW = !cli.includes('--no-bow'), SURVIVE = cli.includes('--survive');
 // --no-endermen (bring-up only, never judged): endermen are removed every sample, so perch and crystal work can be measured
@@ -78,7 +78,10 @@ const PERCH_DEALT = 40, PERCH_LOST = 4;
 const SKY_WAIT = cli.includes('--sky-wait');
 // --crystal (practice room): the fight up to the last crystal down, endermen about. Pass: alive with a full water bucket
 // when the tenth crystal breaks, within CRYSTAL_MS (wave 5: 42 of 122 runs died before then, 19 of them to endermen).
-const CRYSTAL = cli.includes('--crystal');
+// --cages (practice room): only the two caged crystals stand, set up anew (bars, crystals) for each of REPEATS runs, and the
+// body starts on the island floor. Pass: alive when both are down, within CAGES_MS. The timeline gives the time of each.
+const CAGES = cli.includes('--cages');
+const CRYSTAL = CAGES || cli.includes('--crystal');
 const [outArg, jarArg] = cli.filter(arg => !arg.startsWith('--'));
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(process.env.SLOT_PORT_BASE);
 if (!outArg || !template || !port || !process.env.JAVA_HOME) { console.error('Usage: OUT_DIR [JAR] [--no-bow] [--survive] under slot.sh live with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME'); process.exit(2); }
@@ -87,7 +90,7 @@ await mkdir(out, { recursive: true });
 if ((await readdir(out)).length) { console.error('Use a fresh output directory'); process.exit(2); }
 const sleep = ms => new Promise(done => setTimeout(done, ms));
 const AGENT = 'Slayer';
-const FIGHT_MS = 20 * 60_000, SURVIVE_MS = 10 * 60_000, PERCH_MS = 5 * 60_000, CRYSTAL_MS = 12 * 60_000;
+const FIGHT_MS = 20 * 60_000, SURVIVE_MS = 10 * 60_000, PERCH_MS = 5 * 60_000, CRYSTAL_MS = 12 * 60_000, CAGES_MS = 8 * 60_000;
 // The vanilla arrival platform: 5x5 obsidian at y48 centred on 100,0, feet at y49.
 const PLATFORM = { x: 100.5, y: 49, z: 0.5 };
 // Open ground a player waits on for the perch: 10-15 blocks from the fountain (DRAGON_FINISH_FACTS).
@@ -95,9 +98,9 @@ const WAIT_SPOT = { x: 12.5, z: 0.5 };
 const SURVIVE_SPOT = { x: 20.5, z: 20.5 };
 const end = (s, text) => s.command(`execute in minecraft:the_end run ${text}`);
 const number = text => Number((/(-?\d+(?:\.\d+)?)[fdb]?\s*$/.exec(String(text).trim()) ?? [])[1]);
-const results = { arm: `${SURVIVE ? 'survive' : PERCH ? 'perch' : CRYSTAL ? 'crystal' : 'fight'}-${BOW ? 'bow' : 'no-bow'}${NO_ENDERMEN ? '-no-endermen' : ''}${OLD_CRYSTALS ? '-old-crystals' : ''}${CAGED_FIRST ? '-caged-first' : ''}`, noEndermen: NO_ENDERMEN,
+const results = { arm: `${SURVIVE ? 'survive' : PERCH ? 'perch' : CAGES ? 'cages' : CRYSTAL ? 'crystal' : 'fight'}-${BOW ? 'bow' : 'no-bow'}${NO_ENDERMEN ? '-no-endermen' : ''}${OLD_CRYSTALS ? '-old-crystals' : ''}${CAGED_FIRST ? '-caged-first' : ''}`, noEndermen: NO_ENDERMEN,
 	crystalPhase: OLD_CRYSTALS ? 'old' : 'positioned', mode: SURVIVE ? 'survive' : 'fight', bow: BOW,
-	bar: SURVIVE ? 'alive after 10 game min, no void fall' : CRYSTAL ? 'alive with a water bucket when the last crystal breaks, within 12 game min' : 'dragon killed and body alive within 20 game min of arrival',
+	bar: SURVIVE ? 'alive after 10 game min, no void fall' : CAGES ? 'alive when both caged crystals are down, within 8 game min' : CRYSTAL ? 'alive with a water bucket when the last crystal breaks, within 12 game min' : 'dragon killed and body alive within 20 game min of arrival',
 	jar: path.resolve(jarArg ?? path.join(root, MOD_JAR)), runs: [] };
 const repeats = Math.max(1, Number(process.env.REPEATS ?? 1));
 
@@ -217,10 +220,21 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 				await s.command(MIXED_BLOCKS ? `give ${AGENT} minecraft:end_stone 18` : `give ${AGENT} minecraft:cobblestone 64`);
 				if (BOW) { await s.command(`item replace entity ${AGENT} hotbar.1 with minecraft:bow`); await s.command(`give ${AGENT} minecraft:arrow 64`); }
 				let place = PLATFORM;
-				if (SURVIVE) place = { x: SURVIVE_SPOT.x, y: await groundY(SURVIVE_SPOT.x, SURVIVE_SPOT.z), z: SURVIVE_SPOT.z };
+				if (SURVIVE || CAGES) place = { x: SURVIVE_SPOT.x, y: await groundY(SURVIVE_SPOT.x, SURVIVE_SPOT.z), z: SURVIVE_SPOT.z };
 				else {
 					await end(s, 'fill 98 48 -2 102 48 2 minecraft:obsidian');
 					await end(s, 'fill 98 49 -2 102 51 2 minecraft:air');
+				}
+				if (CAGES) {
+					// Every bar back, no column left from the run before, one crystal in each cage and none anywhere else.
+					await end(s, 'kill @e[type=minecraft:end_crystal]');
+					for (const spot of cagedSpots) {
+						const [x, y, z] = [spot.x, spot.y, spot.z].map(Math.floor);
+						await end(s, `fill ${x - 6} ${y - 14} ${z - 6} ${x + 6} ${y + 4} ${z + 6} minecraft:air replace minecraft:cobblestone`);
+						for (const [a, b] of [[[-2, -1, -2], [2, 2, -2]], [[-2, -1, 2], [2, 2, 2]], [[-2, -1, -2], [-2, 2, 2]], [[2, -1, -2], [2, 2, 2]], [[-2, 2, -2], [2, 2, 2]]])
+							await end(s, `fill ${x + a[0]} ${y + a[1]} ${z + a[2]} ${x + b[0]} ${y + b[1]} ${z + b[2]} minecraft:iron_bars`);
+						await end(s, `summon minecraft:end_crystal ${spot.x} ${y} ${spot.z} {ShowBottom:0b}`);
+					}
 				}
 				let at = null;
 				for (let attempt = 0; attempt < 5; attempt++) {
@@ -233,6 +247,7 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 				row.placed = at?.world?.dimension === 'minecraft:the_end' && Math.hypot(at.player.x - place.x, at.player.z - place.z) < 1.5;
 				let dragon = NaN;
 				for (let wait = 0; wait < 60 && !Number.isFinite(dragon); wait++) { await sleep(1000); dragon = await dragonHealth(); }
+				if (CAGES && Number.isFinite(dragon)) { await end(s, 'data modify entity @e[type=minecraft:ender_dragon,limit=1] Health set value 200f'); dragon = await dragonHealth(); }
 				row.start = { health: at?.player?.health, dragonHealth: dragon, crystals: await crystalsLeft() };
 				// Entering the End arms its defaults through the runtime's ReflexBook.
 				for (let wait = 0; wait < 40 && !(latest?.reflexes?.rules ?? []).some(rule => /^default-/.test(rule.id) && /breath|void|gaze|ender/.test(rule.id)); wait++) { await s.observe(); await sleep(250); }
@@ -246,7 +261,7 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 				// A world clock that stops while RCON still answers would hold the loop forever: three windows of wall time end it,
 				// and the run is invalid ('world clock unreadable').
 				const inWindow = async () => (played = Date.now() - wall0 > 3 * limit ? Infinity : await timer.elapsed().catch(() => Infinity)) < limit;
-				const limit = SURVIVE ? SURVIVE_MS : PERCH ? PERCH_MS : CRYSTAL ? CRYSTAL_MS : FIGHT_MS;
+				const limit = SURVIVE ? SURVIVE_MS : PERCH ? PERCH_MS : CAGES ? CAGES_MS : CRYSTAL ? CRYSTAL_MS : FIGHT_MS;
 				const log = [], tried = new Set();
 				let dead = false, killed = false, minY = place.y, shots = 0, crystalBreaks = 0, meleeHits = 0, flyingShots = 0, passes = 0;
 				// The dragon's lowest health and the drops between samples: crystals heal damage back, so the end health hides it.
@@ -617,7 +632,7 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 				// as a player waiting for the landing does: a perch out of view is never seen (the --perch watch, 3 of 3 perches with
 				// the eyes on the sky: no head seen, no swing). --sky-wait keeps the sky sweep throughout.
 				const waitLook = async me => {
-					const crystalsOpen = seenCrystals.size < 10 && !PERCH || [...seenCrystals.values()].some(c => !c.gone);
+					const crystalsOpen = seenCrystals.size < (CAGES ? 2 : 10) && !PERCH || [...seenCrystals.values()].some(c => !c.gone);
 					if (SKY_WAIT || crystalsOpen) {
 						const turn = ((now() - t0) / 4000) % (2 * Math.PI);
 						return act('look_at', { x: me.x + Math.cos(turn) * 20, y: me.y + 40, z: me.z + Math.sin(turn) * 20 });
@@ -874,7 +889,7 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 				// Arrows spent through the last command too (a dead body has dropped its bag: its count stays the last one seen).
 				if (!row.died) { const last = await view().catch(() => null); const n = (last?.inventory?.items ?? []).filter(i => /^minecraft:(arrow|spectral_arrow|tipped_arrow)$/.test(i.itemId)).reduce((sum, i) => sum + i.count, 0); if (last?.inventory && Number.isFinite(n)) arrowsNow = n; }
 				const cagedEnd = await cagedLeft().catch(() => NaN);
-				Object.assign(row, { cagedBroken: cagedSpots.length - cagedEnd, openBroken: Number.isFinite(row.crystalsLeft) ? 10 - cagedSpots.length - (row.crystalsLeft - cagedEnd) : null,
+				Object.assign(row, { cagedBroken: cagedSpots.length - cagedEnd, openBroken: Number.isFinite(row.crystalsLeft) && !CAGES ? 10 - cagedSpots.length - (row.crystalsLeft - cagedEnd) : null,
 					crystalsClearedAt: clearedAt, clutchArmed, arrowsUsed: Number.isFinite(arrowsStart) && Number.isFinite(arrowsNow) ? arrowsStart - arrowsNow : null, crystalTimeline, hurtLog,
 					deathMessages: await readFile(path.join(out, 'server-0', 'server.log'), 'utf8').then(text => text.split('\n').filter(line => new RegExp(`System chat: ${AGENT} (was|fell|hit|died|blew|burned|tried|went|walked|drowned|experienced|froze|starved|suffocated|withered|didn)`).test(line)).map(line => line.replace(/^.*System chat: /, ''))).catch(() => null) });
 				row.deaths = row.deathEvidence.deaths;
@@ -882,13 +897,13 @@ for await (const { server: s, error: bootError } of warmBoots([{ name: 'dragon-f
 				row.staleRefusals = staleRefusals;
 				row.observeMisses = observeMisses;
 				// A fresh fight starts with a full dragon and all ten crystals; a repeat after a lost fight does not.
-				const fresh = Number.isFinite(dragon) && dragon >= 200 && row.start.crystals === 10;
-				const missing = [!row.deathEvidence.valid && 'death counter unreadable', !row.placed && `body not placed on the ${SURVIVE ? 'island' : 'arrival platform'}`,
+				const fresh = Number.isFinite(dragon) && dragon >= 200 && row.start.crystals === (CAGES ? cagedSpots.length : 10) && (!CAGES || cagedSpots.length === 2);
+				const missing = [!row.deathEvidence.valid && 'death counter unreadable', !row.placed && `body not placed on the ${SURVIVE || CAGES ? 'island' : 'arrival platform'}`,
 					!Number.isFinite(dragon) && 'no dragon at the start', !fresh && Number.isFinite(dragon) && `not a fresh fight (dragon ${dragon}, crystals ${row.start.crystals})`,
 					!row.armed.includes('default-breath') && 'the End reflexes never armed', row.harnessErrors > 0 && `${row.harnessErrors} harness error(s) sending commands`, observeMisses > 2 && `${observeMisses} live samples lost`,
 					!Number.isFinite(played) && 'world clock unreadable'].filter(Boolean);
 				if (missing.length) row.error = `not exercised: ${missing.join('; ')}`;
-				row.pass = SURVIVE ? !row.died && !row.voidFall : CRYSTAL ? !row.died && !row.voidFall && clearedAt !== null && row.bucketAtClear === true : PERCH ? !row.died && row.perches.length === PERCHES && row.perches.every(p => p.pass) : row.killed && !row.died;
+				row.pass = SURVIVE ? !row.died && !row.voidFall : CRYSTAL ? !row.died && !row.voidFall && clearedAt !== null && (CAGES || row.bucketAtClear === true) : PERCH ? !row.died && row.perches.length === PERCHES && row.perches.every(p => p.pass) : row.killed && !row.died;
 					if (PERCH && !row.error && !row.died && row.perches.some(p => p.sat === null)) row.error = 'not exercised: the dragon never perched';
 				row.failReason = row.pass ? null : row.died ? 'died' : row.voidFall ? 'void fall' : SURVIVE ? null : CRYSTAL ? (clearedAt === null ? 'crystals still up at the window end' : 'no water bucket when the last crystal broke') : PERCH ? 'a perch dealt under 40 or cost 4 or more' : Number.isFinite(row.killSeenLateMs) ? 'dragon killed after the window' : 'dragon alive at the window end';
 				row.finishedAt = Date.now();
