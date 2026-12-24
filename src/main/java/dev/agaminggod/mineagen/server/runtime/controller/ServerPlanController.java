@@ -649,7 +649,7 @@ public final class ServerPlanController implements ServerController {
 		// Its own pillars, still to be taken down, are in its hands again before they are needed.
 		Map<String, Integer> stacked = new HashMap<>();
 		int high = 0;
-		for (Tower tower : note.towers) for (BlockPos at = tower.foot(); at.getY() < tower.top().getY(); at = at.above()) {
+		if (note != null) for (Tower tower : note.towers) for (BlockPos at = tower.foot(); at.getY() < tower.top().getY(); at = at.above()) {
 			BlockState state = known(player, at);
 			if (state == null || state.canBeReplaced()) continue;
 			stacked.merge(BuiltInRegistries.ITEM.getKey(state.getBlock().asItem()).toString(), 1, Integer::sum);
