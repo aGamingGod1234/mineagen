@@ -381,7 +381,18 @@ public final class AgentControlScreen extends Screen {
 	protected void rebuildWidgets() {
 		if (!inputRebuild.request()) return;
 		String focusKey = getFocused() instanceof AbstractWidget widget ? ConsoleFocusIdentity.of(widget) : "";
+		boolean inMenu = menuWidgets.contains(getFocused());
 		super.rebuildWidgets();
+		if (menuTakesFocus && menuOpen && !menuWidgets.isEmpty()) {
+			menuTakesFocus = false;
+			menuWidgets.stream().filter(widget -> widget.active).findFirst().ifPresent(this::setInitialFocus);
+			return;
+		}
+		menuTakesFocus = false;
+		if (inMenu && !menuOpen && menuButton != null) {
+			setInitialFocus(menuButton);
+			return;
+		}
 		if (focusKey.isBlank()) return;
 		children().stream()
 				.filter(AbstractWidget.class::isInstance)
@@ -601,6 +612,8 @@ public final class AgentControlScreen extends Screen {
 	private boolean menuOpen;
 	private ConsoleButton menuButton;
 	private final List<AbstractWidget> menuWidgets = new ArrayList<>();
+	/** Opened by keyboard: the next rebuild moves focus into it. */
+	private boolean menuTakesFocus;
 	private ConsoleEditBox taskInput;
 	private Board board;
 
@@ -824,8 +837,8 @@ public final class AgentControlScreen extends Screen {
 		menuButton = consoleButton(Component.literal("..."), x, y, MissionBoardLayout.ROW, MissionBoardLayout.ROW, false, () -> {
 			menuOpen = !menuOpen;
 			computeOpen = false;
+			menuTakesFocus = menuOpen && minecraft.getLastInputType().isKeyboard();
 			rebuildWidgets();
-			if (menuOpen && !menuWidgets.isEmpty() && minecraft.getLastInputType().isKeyboard()) setInitialFocus(menuWidgets.getFirst());
 		});
 		menuButton.setTooltip(net.minecraft.client.gui.components.Tooltip.create(Component.translatable("screen.mineagen.board.menu")));
 		String operation = AgentControlActions.supports(agent, "respawn") ? "respawn"
