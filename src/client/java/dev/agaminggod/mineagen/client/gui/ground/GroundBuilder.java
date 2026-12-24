@@ -79,7 +79,7 @@ final class GroundBuilder {
 		findWhatIsSeen(cells, before == null ? null : before.cells, eye);
 		camera = current == null || mayTurn ? choose(yaw, current) : current;
 		mesh = new GroundMesh(cells, camera, edge, dayStep, set);
-		columns();
+		cut(camera);
 		if (compiler == null) draw();
 		else mesh.real = new RealGroundMesh(new RealGroundBlocks(this, cells, camera), camera, compiler);
 		return mesh;
@@ -146,8 +146,7 @@ final class GroundBuilder {
 		double bestScore = 0, currentScore = Double.NEGATIVE_INFINITY;
 		float fx = (float) -Math.sin(Math.toRadians(yaw)), fz = (float) Math.cos(Math.toRadians(yaw));
 		for (GroundCamera corner : GroundCamera.values()) {
-			camera = corner;
-			columns();
+			cut(corner);
 			double open = 0;
 			for (int a = -SPAN; a <= SPAN; a++) for (int b = -SPAN; b <= SPAN; b++) {
 				if (!inRegion(a, b)) continue;
@@ -183,6 +182,12 @@ final class GroundBuilder {
 	}
 
 	// ---- What stays and what is cut away ----
+
+	/** Decides what stays, seen from this corner; {@link #findWhatIsSeen} comes first. */
+	void cut(GroundCamera corner) {
+		camera = corner;
+		columns();
+	}
 
 	private static boolean inRegion(int a, int b) {
 		return a - b >= -HALF_WIDTH && a - b <= HALF_WIDTH && a + b >= FIRST_ROW && a + b <= LAST_ROW;

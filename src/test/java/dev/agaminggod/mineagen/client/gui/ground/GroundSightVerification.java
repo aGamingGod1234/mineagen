@@ -34,6 +34,7 @@ public final class GroundSightVerification {
 		mobsAndItems();
 		chests();
 		frames();
+		secondCamera();
 		return checks;
 	}
 
@@ -266,6 +267,41 @@ public final class GroundSightVerification {
 			check(!thing(dug, 0, 0, -9), "not once the passage is shut");
 		}
 		check(!thing(cave(), 0, 0, 0), "air is no chest");
+	}
+
+	/** The game's own renderer is handed the same blocks, light and chests whatever lies where the bot has not looked. */
+	private static void secondCamera() {
+		BlockState[] secrets = {Blocks.LAVA.defaultBlockState(), Blocks.CHEST.defaultBlockState(), Blocks.TORCH.defaultBlockState(), Blocks.SPAWNER.defaultBlockState(), Blocks.WATER.defaultBlockState()};
+		Map<BlockPos, BlockState> plain = cave(), whole = cave(), loud = cave();
+		for (BlockPos at : BlockPos.betweenClosed(-9, 0, -2, -6, 2, 2)) {
+			whole.remove(at);
+			loud.put(at.immutable(), secrets[Math.floorMod(at.getX() + at.getY() + at.getZ(), secrets.length)]);
+		}
+		for (BlockPos at : new BlockPos[] {new BlockPos(-10, 1, 0), new BlockPos(-4, 1, 1), new BlockPos(1, -3, 2), new BlockPos(5, 0, -4)}) loud.put(at, Blocks.DIAMOND_ORE.defaultBlockState());
+		Map<BlockPos, BlockState> open = cave();
+		open.put(new BlockPos(1, 0, -1), Blocks.LAVA.defaultBlockState());
+		for (int sky : new int[] {0, 12}) for (GroundCamera camera : GroundCamera.values()) {
+			RealGroundBlocks rock = blocks(whole, sky, camera);
+			check(same(rock, blocks(plain, sky, camera)), "a sealed cave is rock to the second camera, from " + camera);
+			check(same(rock, blocks(loud, sky, camera)), "and lava, a chest, a torch, water or an ore out of sight changes nothing, from " + camera);
+			check(!same(rock, blocks(open, sky, camera)), "while lava in the bot's own room does, from " + camera);
+			check(rock.sky(1, 1, 1) == sky && rock.sky(-7, 1, 0) < Math.max(sky, 7), "the room keeps its light, and the sealed cave's own never comes out");
+		}
+	}
+
+	private static RealGroundBlocks blocks(Map<BlockPos, BlockState> dug, int sky, GroundCamera camera) {
+		GroundCells cells = new GroundCells(at -> dug.getOrDefault(at, Blocks.STONE.defaultBlockState()), sky);
+		GroundBuilder builder = new GroundBuilder();
+		builder.findWhatIsSeen(cells, null, EYE);
+		builder.cut(camera);
+		return new RealGroundBlocks(builder, cells, camera);
+	}
+
+	private static boolean same(RealGroundBlocks one, RealGroundBlocks two) {
+		for (int y = RealGroundBlocks.LOW; y <= RealGroundBlocks.HIGH; y++) for (int z = -RealGroundBlocks.REACH; z <= RealGroundBlocks.REACH; z++) for (int x = -RealGroundBlocks.REACH; x <= RealGroundBlocks.REACH; x++) {
+			if (one.state(x, y, z) != two.state(x, y, z) || one.sky(x, y, z) != two.sky(x, y, z) || one.block(x, y, z) != two.block(x, y, z)) return false;
+		}
+		return one.things.equals(two.things);
 	}
 
 	private static boolean thing(Map<BlockPos, BlockState> dug, int x, int y, int z) {
