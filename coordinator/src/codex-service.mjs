@@ -7,7 +7,8 @@ import { presentFailures, toolErrorResult } from './failure-schema.mjs';
 import { DEFAULT_AGENT_CAP, DEFAULT_SERVICE_TIER } from './constants.mjs';
 import { ModelCatalogCache } from './model-catalog-cache.mjs';
 import { parseCodexAccount, parseCodexRateLimits } from './provider-discovery.mjs';
-import { MAX_TOOL_RESULT_BYTES, NATIVE_AGENT_INSTRUCTIONS, annotateAdjustments, normalizeMinecraftToolCall, MINECRAFT_DYNAMIC_TOOLS, toolAdjustments, toolResultContent } from './native-minecraft-tools.mjs';
+import { MAX_TOOL_RESULT_BYTES, NATIVE_AGENT_INSTRUCTIONS, annotateAdjustments, MINECRAFT_DYNAMIC_TOOLS, toolAdjustments, toolResultContent } from './native-minecraft-tools.mjs';
+import { readToolCall } from './plain-meaning-repairs.mjs';
 import { encodeModelFacts, encodeNativeEventInput, ModelObservationViews, presentHeardSounds, roundModelNumbers } from './model-fact-encoding.mjs';
 import { presentToolWear } from './resource-facts.mjs';
 import { createSessionMetadata, profileFingerprint } from './provider-session.mjs';
@@ -1599,7 +1600,7 @@ function createNativeTurnCollector({ paceEmptyTurns, callLog: initialCallLog = n
 		const requestArrivedAt = requestArrivals.get(request) ?? performance.now();
 		let tool;
 		let normalizationError;
-		try { tool = normalizeMinecraftToolCall(params.tool, params.arguments); }
+		try { tool = readToolCall(params.tool, params.arguments, (read) => providerEvent('native_order_read', read)); }
 		catch (error) { normalizationError = error; providerEvent('native_tool_rejected', { toolName: params.tool, reason: String(error?.message ?? error).slice(0, 512) }); }
 		const schedulingClass = nativeToolSchedulingClass(tool);
 		const bodyToken = {};

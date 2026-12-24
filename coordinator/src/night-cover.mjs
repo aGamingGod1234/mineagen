@@ -1,6 +1,7 @@
 // Night as a player without armour plays it: off the surface by dusk, back out at dawn.
 const DAY_TICKS = 24_000;
 import { getSwitch } from './switches.mjs';
+import { madeFromBag } from './bag-order.mjs';
 /** Mobs spawn on open ground from dusk; sunrise burns zombies and skeletons from about here. */
 export const NIGHT_FROM = 12_000;
 export const NIGHT_UNTIL = 23_500;
@@ -88,7 +89,7 @@ const ERRAND_KINDS = new Set(['obtain', 'find', 'gather', 'lookAround', 'repair_
 const ERRAND_ACTIONS = new Set(['travel_to', 'navigate_to', 'dig_to', 'mine_vein', 'build', 'build_shelter', 'fight_until', 'barter_until', 'cast_obsidian']);
 
 function errandOf(tool) {
-	if (ERRAND_KINDS.has(tool?.kind)) return true;
+	if (ERRAND_KINDS.has(tool?.kind)) return !madeFromBag(tool);
 	const action = tool?.kind === 'sequence' ? tool.actions?.[0] : ['action', 'start_action'].includes(tool?.kind) ? tool : null;
 	if (!ERRAND_ACTIONS.has(action?.actionType)) return false;
 	// A way down is cover already.

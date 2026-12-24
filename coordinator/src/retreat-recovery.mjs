@@ -1,6 +1,7 @@
 import { bodyDanger, carriedFoodToEat, naturalRegeneration, REGEN_RESUME_HEALTH } from './fork-rule.mjs';
 import { ENGAGE_CLOSE, threatRows } from './search-danger.mjs';
 import { getSwitch } from './switches.mjs';
+import { madeFromBag } from './bag-order.mjs';
 
 // Give one sprint and a meal time to finish. A chaser still there after this needs a new decision.
 // Require a recent sample before refusing an order, even when the last sighting was dangerous.
@@ -98,7 +99,7 @@ export function retreatInterruption(episode, o, tool, now) {
 	if (!episode.holds || now >= episode.until || now - episode.at > FRESH_MS || !liveRetreatSample(o) || bodyDanger(o)) return null;
 	// A resource errand can yield the mod's sprint too. Keep food searches available
 	// once it finishes, even if health is still low.
-	const errand = sprinting(o) && ['find', 'obtain', 'gather'].includes(tool.kind);
+	const errand = sprinting(o) && !madeFromBag(tool) && ['find', 'obtain', 'gather'].includes(tool.kind);
 	// Only the first step can yield the reflex now. Recheck each later step at dispatch.
 	const action = tool.kind === 'sequence' ? tool.actions[0] : tool;
 	const rangedHunt = action?.actionType === 'use_ranged' && action.arguments?.untilItem !== undefined;

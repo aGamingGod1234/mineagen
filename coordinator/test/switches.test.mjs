@@ -235,6 +235,7 @@ const READS = [
 	['orders.clockFollowsGame', 'coordinator/src/dynamic-main.mjs', "getSwitch('orders.clockFollowsGame', coordinatorEnvironment)"],
 	['orders.concurrentPlan', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.concurrentPlan', this.#environment)"],
 	['orders.clearWording', 'coordinator/src/clear-wording-repairs.mjs', "getSwitch('orders.clearWording').value"],
+	['orders.plainMeaning', 'coordinator/src/plain-meaning-repairs.mjs', "getSwitch('orders.plainMeaning').value"],
 	['orders.newerTakesOver', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('orders.newerTakesOver')"],
 	['reflex.respawnRearm', 'coordinator/src/native-tool-runtime.mjs', "getSwitch('reflex.respawnRearm')"],
 	['reflex.airLastBreath', 'coordinator/src/reflexes.mjs', "getSwitch('reflex.airLastBreath')"],

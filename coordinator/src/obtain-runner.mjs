@@ -254,7 +254,7 @@ export function seenIds(o) {
 }
 
 /** A station block in view now within walking reach, the one this run placed first; never one it has picked up. */
-function nearStation(o, kind, placed, removed = new Set()) {
+export function nearStation(o, kind, placed, removed = new Set()) {
 	const body = bodyAt(o);
 	if (body === null || o.continuity?.rememberedSections?.includes('blocks')) return null;
 	const rows = (o.blocks ?? []).filter((row) => row?.blockId === id(kind) && [row.x, row.y, row.z].every(Number.isSafeInteger) && !removed.has(`${row.x},${row.y},${row.z}`)
@@ -523,7 +523,7 @@ export async function locate(need, body, { budget, timeoutMs }) {
  * Runs obtain to its end. body: { observe(), act(actionType, args), mine(args), moveTo(args), gather(args),
  * survey(include), stopped(), interrupted(), note(text) }. Returns { state, reasonCode, message, held, ... }.
  */
-export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TIMEOUT_MS }, rawBody, { index = howtoIndex(), now = Date.now, locate: find = locate, placed = [], loads = [], approaches = [], looted = { opened: [], searched: [], structures: [], misses: {} } } = {}) {
+export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TIMEOUT_MS }, rawBody, { index = howtoIndex(), now = Date.now, locate: find = locate, placed = [], loads = [], approaches = [], looted = { opened: [], searched: [], structures: [], misses: {} }, bagOnly = undefined } = {}) {
 	looted.misses ??= {};
 	looted.doors ??= [];
 	// The deadline holds everywhere: past it nothing more is dispatched (cleanup alone gets a short grace to pick up what was placed).
@@ -2018,7 +2018,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			o = await body.observe();
 		}
 		counts = heldCounts(o);
-		held = keepPickaxeMakings(counts, target.ids, index);
+		held = bagOnly === 'all' ? counts : keepPickaxeMakings(counts, target.ids, index);
 		have = target.ids.reduce((sum, member) => sum + (counts.get(member) ?? 0), 0);
 		startHave ??= have;
 		origin ??= o.player?.skyOpen === false ? null : bodyAt(o);
@@ -2072,7 +2072,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		try {
 			rememberStructures(looted, o);
 			// Three loot steps that came to nothing: chests drop out of this call's plans, so the other ways are planned again.
-			const loot = !OBTAIN_COSTS || (failures.get('loot') ?? 0) >= 3 ? [] : lootInSight(o);
+			const loot = !OBTAIN_COSTS || bagOnly || (failures.get('loot') ?? 0) >= 3 ? [] : lootInSight(o);
 			const places = OBTAIN_COSTS ? seenPlaces(o) : null;
 			// The food the trip down still lacks: a village's bread is then worth the visit before the trip, not after.
 			const foodShort = OBTAIN_COSTS ? tripFoodShort(counts) : 0;
@@ -2081,17 +2081,17 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			const weighed = `plan: ${plan.needs.map((need) => `${need.kind} ${need.count} ${need.accept[0]}`).join(', ') || 'crafts only'}; loot known: ${loot.length === 0 ? 'none' : loot.slice(0, 3).map((row) => `${row.kind === 'chest' ? 'chest' : row.name} ${Math.round(row.distance)}m`).join(', ')}`;
 			if (weighed !== lastWeighed) { lastWeighed = weighed; step(weighed); }
 			// At the ore for an iron tool, the rest of the route's kit iron comes in the same trip: a second trip down costs the whole descent again.
-			const extra = OBTAIN_COSTS && !topUp ? kitIronExtra(o, plan) : 0;
+			const extra = OBTAIN_COSTS && !topUp && !bagOnly ? kitIronExtra(o, plan) : 0;
 			if (extra > 0) kitTrip = true;
 			if (extra > 0) plan = planObtain({ ...goal, also: [{ ids: ['raw_iron'], count: extra }] }, { held, seen, stations, index, coalFirst, dimension: o.world?.dimension, loot, gear: gearOf(o), places, food: foodShort });
 			// The wood kept back for the next pickaxes never sends the body up for wood from under cover: there it is spent on what this call needs.
 			const woodNeed = (candidate) => candidate.accept.some((member) => /(_log|_wood|_planks|^stick)$/.test(bare(member)));
-			if (held !== counts && o.player?.skyOpen === false && plan.needs.some(woodNeed)) {
+			if (held !== counts && !bagOnly && o.player?.skyOpen === false && plan.needs.some(woodNeed)) {
 				const full = planObtain(goal, { held: counts, seen, stations, index, coalFirst, dimension: o.world?.dimension, loot, gear: gearOf(o), places });
 				if (!full.needs.some(woodNeed)) { plan = full; held = counts; }
 			}
 			// Not once its own craft has failed twice (no table spot underground): then the goal goes on without the spare pickaxe.
-			if (goal !== null && !sound && o.player?.skyOpen === false && !target.ids.some((one) => /_pickaxe$/.test(one))
+			if (goal !== null && !sound && !bagOnly && o.player?.skyOpen === false && !target.ids.some((one) => /_pickaxe$/.test(one))
 				&& !(failures.get('op:stone_pickaxe') >= 2)) {
 				const spare = planObtain({ ids: ['stone_pickaxe'], count: 1 }, { held: counts, seen, stations, index, coalFirst, dimension: o.world?.dimension, places });
 				if (spare.needs.length === 0 && spare.unreachable.length === 0 && spare.ops.length > 0) {
@@ -2127,7 +2127,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		};
 		const ready = plan.ops.filter((candidate) => !(failures.get(`op:${candidate.outputs[0]}`) >= 2) && stationReady(candidate) && readyTimes(candidate, held, index) > 0);
 		const op = ready.find((candidate) => candidate.kind !== 'smelt') ?? ready.find((candidate) => candidate.kind === 'smelt' && smeltReady(candidate));
-		if (!op) {
+		if (!op && !bagOnly) {
 			const early = ready.find((candidate) => candidate.kind === 'smelt' && !overlapped.has(candidate.outputs[0]) && readyTimes(candidate, held, index) >= 2 && !smeltReady(candidate));
 			const input = early ? (early.inputs[0].spec.startsWith('#') ? index.tags[early.inputs[0].spec] ?? [] : early.inputs[0].spec.split('|')) : [];
 			const rest = early ? plan.needs.find((candidate) => !candidate.tool && triesLeft(candidate) && candidate.accept.some((accepted) => input.includes(accepted))) : null;
@@ -2159,7 +2159,8 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 			continue;
 		}
 		// Then one raw need in full: the cheapest whose tool is held (logs before stone before ore).
-		const need = plan.needs.filter((candidate) => !candidate.tool && triesLeft(candidate)).sort((a, b) => tries(a) - tries(b) || depth(a) - depth(b))[0];
+		// bagOnly: an order to make it from what is held never fetches anything ('all' spends all of it, 'spare' keeps the next pickaxe's wood).
+		const need = bagOnly ? undefined : plan.needs.filter((candidate) => !candidate.tool && triesLeft(candidate)).sort((a, b) => tries(a) - tries(b) || depth(a) - depth(b))[0];
 		if (!need) {
 			const blocked = plan.ops.filter((candidate) => readyTimes(candidate, held, index) > 0 && !stationReady(candidate)).map((candidate) => `${candidate.outputs[0]} needs a ${candidate.station}`);
 			const failedOps = plan.ops.filter((candidate) => failures.get(`op:${candidate.outputs[0]}`) >= 2).map((candidate) => `${candidate.kind} ${candidate.outputs[0]} failed: ${failures.get(`why:${candidate.outputs[0]}`)}`);

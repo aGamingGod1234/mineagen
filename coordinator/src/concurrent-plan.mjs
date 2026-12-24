@@ -13,6 +13,8 @@ const urgent = tool => defence.test(tool.actionType) || /^(rest|build_shelter|us
 // How long a queued step waits for the first view after the step before it, as a repeating walk does.
 const FRESH_VIEW_MS = 1_500;
 const refuse = message => ({ refused: message });
+// These take a fresh look before every move of their own (they carry after only with orders.plainMeaning).
+const looksItself = new Set(['obtain', 'gather', 'find']);
 const sameOrder = (a, b) => a.actionType === b.actionType && JSON.stringify(a.arguments) === JSON.stringify(b.arguments);
 
 // Offer only the exact destination. Nearby ore may be on the far side of a wall.
@@ -125,7 +127,7 @@ export class ConcurrentPlans {
 		} else if (held && !(runs && answer && !held.urgent)) {
 			return refuse(runs ? 'One step already waits for the running one. End your turn, or stop that step first.' : `after:${tool.after} was already used. Send the step without after.`);
 		}
-		if (!needsPlan(slot, tool)) return null;
+		if (!needsPlan(slot, tool) || looksItself.has(tool.kind)) return null;
 		if (explicit && slot.cancelled && !answer) {
 			return refuse(`Not started: ${slot.why ?? 'the evidence for it is gone'}. ${runs ? 'End your turn, or stop the running step first.' : 'Send the step without after if it is still right.'}`);
 		}
@@ -171,7 +173,7 @@ export class ConcurrentPlans {
 	// A receipt can outlive its movement evidence. Never fall back to bare
 	// success if the count or mine checks have expired with the old body.
 	allowsUnclaimed(agentId, predecessor, tool) {
-		if (urgent(tool) || !movement.has(predecessor.actionType)) return true;
+		if (urgent(tool) || looksItself.has(tool.kind) || !movement.has(predecessor.actionType)) return true;
 		const slot = this.#slots.get(agentId);
 		return slot?.after === predecessor.actionId && !needsPlan(slot, tool);
 	}

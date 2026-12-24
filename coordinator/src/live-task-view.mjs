@@ -25,6 +25,7 @@ import { routeIronShort } from './kit-habit.mjs';
 import { deathSiteSight, dropLoss, recoveryRoute } from './respawn-recovery.mjs';
 import { lightLine, upLine, toolsLine, picksLine, sleepLine, spawnLine, castingLine, frameLine } from './wake-body-facts.mjs';
 import { noteAttempt, noteIntent, progressFacts, resetProgress, takeProgressWake, trackProgress } from './step-progress.mjs';
+import { madeFromBag } from './bag-order.mjs';
 
 // The material a tool or armour tier is made of, as a need-sources resource name.
 const TIER_RESOURCE = Object.freeze({ stone: 'cobblestone', iron: 'iron', golden: 'gold', diamond: 'diamond' });
@@ -286,6 +287,7 @@ export class LiveTaskViews {
   * after a restart the step heads the route again until the next one.
   */
  noteFoodHandback(record, tool, result) {
+  if (madeFromBag(tool)) return false;
   this.#noteKitHandback(record, tool, result);
   const food = foodStockHandback(tool, result), wood = !food && woodStockHandback(tool, result);
   if (!beatsTheGame(record.currentGoalSpec) || !food && !wood) return false;
