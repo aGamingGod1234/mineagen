@@ -7,7 +7,7 @@ import path from 'node:path';
 
 import { terminateChildProcess, spawnOwnedProcess as nodeSpawn } from './child-process-lifecycle.mjs';
 import { ClaudeToolServer } from './claude-tool-server.mjs';
-import { DEFAULT_CONTEXT_ROTATION_TOKENS, ToolDigests } from './context-carry-over.mjs';
+import { DEFAULT_CONTEXT_ROTATION_TOKENS, ToolDigests, conversationLine } from './context-carry-over.mjs';
 import { FailureCarryOver, correlateFailureEvent, shareVisibleFailureFields } from './failure-carry-over.mjs';
 import { HandoffBudget } from './handoff-budget.mjs';
 import { goalSpecInstructions, nativeInstructions, nativeRecoveryInstructions, nativeToolSchedulingClass, isNativeBodyTool, presentNativeToolResult } from './codex-service.mjs';
@@ -1493,9 +1493,7 @@ ${encoded}`);
 			this.#failureCarryOver.noteEnvelope(correlateFailureEvent(event));
 		}
 		for (const entry of Array.isArray(value?.conversation?.entries) ? value.conversation.entries : []) {
-			const speaker = typeof entry?.sourceName === 'string' ? entry.sourceName : typeof entry?.sourceId === 'string' ? entry.sourceId : entry?.kind ?? 'message';
-			if (typeof entry?.text !== 'string') continue;
-			this.#recentConversation.push(`${truncate(String(speaker), 48)}: ${truncate(entry.text, 200)}`);
+			if (typeof entry?.text === 'string') this.#recentConversation.push(conversationLine(entry));
 		}
 		if (this.#recentConversation.length > CARRY_OVER_CONVERSATION) this.#recentConversation.splice(0, this.#recentConversation.length - CARRY_OVER_CONVERSATION);
 	}

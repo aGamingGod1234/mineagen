@@ -12,18 +12,27 @@ const flat = (a, b) => Math.round(Math.hypot(a.x - b.x, a.z - b.z));
 const finite = (p) => [p?.x, p?.y, p?.z].every(Number.isFinite);
 export const dimensionName = (id) => DIMENSION_NAMES[id] ?? id;
 
-/** 'void' or 'lava' when the death itself destroyed the drops (vanilla death messages), else null. */
+/**
+ * 'void' or 'lava' when the death itself destroyed the drops (vanilla death messages), else null. Only the words right
+ * after the player's name say how it died; names of mobs and items come later in the message.
+ */
 export function dropLoss(death) {
-	const cause = typeof death?.cause === 'string' ? death.cause : '';
-	if (/fell out of the world|didn't want to live in the same world as/.test(cause)) return 'void';
+	const cause = typeof death?.cause === 'string' ? death.cause.trim() : '';
+	if (/^\S+ (fell out of the world|didn't want to live in the same world as)/.test(cause)) return 'void';
 	if (Number.isFinite(death?.y) && Number.isFinite(MIN_Y[death?.dimensionId]) && death.y < MIN_Y[death.dimensionId]) return 'void';
-	if (/tried to swim in lava/.test(cause)) return 'lava';
+	if (/^\S+ tried to swim in lava/.test(cause)) return 'lava';
 	return null;
+}
+
+/** A death message carries names players chose, so it stands in quotes in the bot's own text. Null when empty. */
+export function quotedCause(cause) {
+	if (cause.length === 0) return null;
+	return JSON.stringify(cause.length > 160 ? `${cause.slice(0, 160).toWellFormed()}...` : cause);
 }
 
 export function deathCause(death) {
 	const cause = typeof death?.cause === 'string' ? death.cause.trim() : '';
-	return cause.replace(/^\S+ (was )?/, '') || 'unknown cause';
+	return quotedCause(cause.replace(/^\S+ (was )?/, '')) ?? 'unknown cause';
 }
 
 export function portalInView(observation, blockId) {
