@@ -1,6 +1,5 @@
 package dev.agaminggod.mineagen.client.gui;
 
-import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.control.AgentControlActions;
 import dev.agaminggod.mineagen.control.AgentControlAgent;
 import dev.agaminggod.mineagen.control.AgentControlPresentation;
@@ -9,7 +8,7 @@ import net.minecraft.network.chat.Component;
 /** One word for what a bot is doing, its sign, and a line that says what to do about it. Only this screen shows these. */
 public record BoardState(ConsoleDraw.StateMark mark, String word, String detail) {
 	/** {@code elapsedMs} is the time in this state, below 0 when not known. */
-	static BoardState of(AgentControlAgent agent, JsonObject live, long elapsedMs) {
+	static BoardState of(AgentControlAgent agent, BoardNews news, long elapsedMs) {
 		AgentControlPresentation.StateCue cue = AgentControlPresentation.stateCue(agent.state());
 		ConsoleDraw.StateMark mark = ConsoleDraw.stateMark(cue);
 		// The server keeps the last answer until the next one, so it counts only while the bot is still deciding.
@@ -20,7 +19,7 @@ public record BoardState(ConsoleDraw.StateMark mark, String word, String detail)
 		return switch (cue) {
 			case STARTING -> new BoardState(mark, tr("waking"), tr("waking.detail"));
 			case THINKING -> new BoardState(mark, tr("thinking"), elapsedMs < 1_000L ? "" : soFar(elapsedMs));
-			case WORKING -> new BoardState(mark, action(live), "");
+			case WORKING -> working(mark, news == null ? null : news.doing());
 			case PAUSED -> new BoardState(mark, tr("paused"), AgentControlActions.supports(agent, "resume") ? tr("paused.detail") : "");
 			case DONE -> new BoardState(mark, tr("done"), "");
 			case DEAD -> new BoardState(mark, tr("died"), tr("died.detail"));
@@ -30,9 +29,9 @@ public record BoardState(ConsoleDraw.StateMark mark, String word, String detail)
 		};
 	}
 
-	private static String action(JsonObject live) {
-		return BoardLiveView.events(live).stream().filter(event -> event.kind() == ActivityText.Kind.ACTION)
-				.map(BoardLiveView.Event::message).findFirst().orElseGet(() -> tr("working"));
+	private static BoardState working(ConsoleDraw.StateMark mark, BoardLiveView.Event doing) {
+		if (doing == null) return new BoardState(mark, tr("working"), "");
+		return new BoardState(mark, doing.job(), doing.job().equals(doing.message()) ? "" : doing.message());
 	}
 
 	private static String soFar(long elapsedMs) {
