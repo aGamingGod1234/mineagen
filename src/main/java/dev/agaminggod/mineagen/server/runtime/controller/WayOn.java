@@ -1,6 +1,8 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
+import dev.agaminggod.mineagen.client.navigation.LocalPathfinder;
+import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -26,6 +28,8 @@ final class WayOn {
 		void stop();
 		/** Stands still while thinking: afloat it keeps the head up, on magma it stays crouched. */
 		void idle();
+		/** Creeps to the brink of the block the body stands on, eyes down; crouching holds it there. */
+		void lean(float yaw);
 	}
 	/** SURFACE: the head stays under water, so the trip swims up to air first. STOPPED: a leg ended on {@link #stopCode()}. */
 	enum Result { RUNNING, CLOSER, NO_WAY, SURFACE, STOPPED }
@@ -45,7 +49,7 @@ final class WayOn {
 	private static final long SLICE_NANOS = 3_000_000L;
 	private static final int REMEMBER_TICKS = 60, REMEMBERED_CELLS = 200_000, REMEMBERED_REACH = 96;
 	/** Looks and searches in one spot, and the head under water before a search, end after this many ticks. */
-	private static final int MAX_THINK_TICKS = 200, MAX_UNDER_TICKS = 20, MAX_WAIT_TICKS = 400;
+	private static final int MAX_LEAN_TICKS = 30, MAX_THINK_TICKS = 200, MAX_UNDER_TICKS = 20, MAX_WAIT_TICKS = 400;
 	// All bots' searches share one slice of a server tick.
 	private static int slicedTick;
 	private static long slicedNanos;
@@ -62,6 +66,10 @@ final class WayOn {
 	private WayOnSearch.Way way;
 	private int cursor, ways, failedLegs, ticks, lookTicks, thinkTicks, waitTicks, underTicks;
 	private boolean looking;
+	// The open cell over the brink being looked down from.
+	private GridPosition brink;
+	private float leanYaw;
+	private int leanTicks;
 	private float lookYaw, lookPitch;
 	private ServerNavigationController leg;
 	private final KnockbackHolds knockbackHolds;
@@ -100,6 +108,7 @@ final class WayOn {
 		way = null;
 		search = null;
 		looking = false;
+		brink = null;
 		looked.clear();
 	}
 
@@ -120,6 +129,17 @@ final class WayOn {
 		last = position;
 		if (ticks++ % REMEMBER_TICKS == 0) remember(player, ground);
 		if (leg != null) return walk(player, body, nowEpochMs);
+		if (brink != null) {
+			thinkTicks++;
+			if (!player.onGround() || floorSeen(player) || ++leanTicks > MAX_LEAN_TICKS) {
+				if (ServerTravelController.DEBUG) LOGGER.info("WAY_ON_LEAN at={} over={} ticks={} seen={}", feet(player), brink, leanTicks, floorSeen(player));
+				brink = null;
+				remember(player, ground);
+				return Result.RUNNING;
+			}
+			body.lean(leanYaw);
+			return Result.RUNNING;
+		}
 		if (looking) {
 			body.look(lookYaw, lookPitch);
 			thinkTicks++;
@@ -169,6 +189,7 @@ final class WayOn {
 		if (found.cells().size() < 2 && !found.arrives()) {
 			// The body already stands where sight ends and has looked there.
 			tried.add(found.end());
+			leansOver(player, found);
 			return Result.RUNNING;
 		}
 		way = found;
@@ -183,6 +204,29 @@ final class WayOn {
 		double dx = unseen.x() + 0.5D - eye.x, dz = unseen.z() + 0.5D - eye.z, flat = Math.hypot(dx, dz);
 		if (flat < 1.0D) return false;
 		return look(player, body, (float) Math.toDegrees(Math.atan2(-dx, dz)), (float) Math.toDegrees(-Math.atan2(unseen.y() + 0.5D - eye.y, flat)));
+	}
+
+	/** The way ends over a drop whose floor the block underfoot hides: the body leans out to look down it. */
+	private void leansOver(ServerPlayer player, WayOnSearch.Way ended) {
+		GridPosition over = ended.unseen(), end = ended.end();
+		if (!player.onGround() || over == null || Math.abs(over.x() - end.x()) + Math.abs(over.z() - end.z()) != 1 || over.y() != end.y()
+				|| Math.hypot(player.getX() - end.x() - 0.5D, player.getZ() - end.z() - 0.5D) > 1.0D || Math.abs(player.getY() - end.y()) > 1.0D) return;
+		MinecraftNavigationWorld now = new MinecraftNavigationWorld(player.level(), player).withWalkedGround(ground);
+		if (now.cellAt(over.x(), over.y(), over.z()) != WalkabilityView.Cell.CLEAR) return;
+		brink = over;
+		leanYaw = (float) Math.toDegrees(Math.atan2(end.x() - over.x(), over.z() - end.z()));
+		leanTicks = 0;
+	}
+
+	/** Whether every cell from the brink down to the first floor or water within a safe drop is seen now. */
+	private boolean floorSeen(ServerPlayer player) {
+		MinecraftNavigationWorld now = new MinecraftNavigationWorld(player.level(), player).withWalkedGround(ground);
+		for (int drop = 1; drop <= LocalPathfinder.MAX_DROP_BLOCKS + 1; drop++) {
+			WalkabilityView.Cell under = now.cellAt(brink.x(), brink.y() - drop, brink.z());
+			if (under == WalkabilityView.Cell.UNLOADED) return false;
+			if (under != WalkabilityView.Cell.CLEAR) return true;
+		}
+		return true;
 	}
 
 	private boolean look(ServerPlayer player, Body body, float yaw, float pitch) {
@@ -246,7 +290,10 @@ final class WayOn {
 			if (++failedLegs >= MAX_FAILED_LEGS) return noWay(result.reasonCode() + " on the way round: " + result.message().split(";")[0]);
 			tried.add(way.end());
 		} else if (!lastLeg) return nextLeg(player, body, nowEpochMs);
-		else if (!way.arrives()) tried.add(way.end());
+		else if (!way.arrives()) {
+			tried.add(way.end());
+			leansOver(player, way);
+		}
 		// An arrival ends the trip before the next way is looked for; four that did not are no way.
 		else if (++failedLegs >= MAX_FAILED_LEGS) return noWay("the last block could not be reached");
 		way = null;

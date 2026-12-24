@@ -470,6 +470,9 @@ public final class ServerTravelController implements ServerController {
 				failedLegs = FAILED_LEGS_BEFORE_BUILD;
 				phase = Phase.PLAN;
 				stallWatch.reset();
+			} else if (phase != Phase.WAY && phase != Phase.SWIM && startsWay(player)) {
+				stallWatch.reset();
+				return wayTick(player, nowEpochMs);
 			} else return fail(player, "STALLED_IN_PLACE", String.format(Locale.ROOT,
 					"Feet moved %.1f blocks in %.0f s with no block placed or mined", stallWatch.moved(position.x, position.y, position.z),
 					TravelStallWatch.WINDOW_TICKS / 20.0D) + (buildRefusal == null ? "" : "; building cannot continue: " + buildRefusal) + lastFailureText());
@@ -1178,6 +1181,9 @@ public final class ServerTravelController implements ServerController {
 			@Override public void idle() {
 				if (player.isInWater() || onMagma(player)) look(player.getYRot(), player.getXRot());
 				else releaseInput(player);
+			}
+			@Override public void lean(float yaw) {
+				apply(player, new AgentInputStates.MotorTarget(yaw, 75.0F, true, false, false), true, false, false, nowEpochMs);
 			}
 		}, nowEpochMs);
 		if (result == WayOn.Result.RUNNING) return TickResult.running(progress(player));
@@ -2463,7 +2469,7 @@ public final class ServerTravelController implements ServerController {
 		leg = null;
 		move = null;
 		releaseInput(player);
-		long remaining = timeoutMs - (nowEpochMs - startedAt);
+		long remaining = timeoutMs + (inOvertime ? TravelOvertime.extraMs(timeoutMs) : 0L) - (nowEpochMs - startedAt);
 		fight = new ServerFightController(mob, null, minHealth,
 				CombatPlanning.followThrough(null, CombatPlanning.TargetPolicy.NAMED), CombatPlanning.TargetPolicy.NAMED,
 				false, true, false, false, Math.max(1_000L, Math.min(FIGHT_TIMEOUT_MS, remaining)), nowEpochMs);
