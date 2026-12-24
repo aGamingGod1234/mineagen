@@ -25,6 +25,8 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.IronBarsBlock;
+import net.minecraft.world.level.block.LeavesBlock;
 import net.minecraft.world.level.block.RenderShape;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.material.FluidState;
@@ -122,7 +124,7 @@ final class GroundBuilder {
 		if (ore(state)) return seenOres.contains(key(dx, dy, dz)) ? state : rock(dy);
 		if (plain) return state;
 		boolean ground = state.isSolidRender() && (state.is(BlockTags.BASE_STONE_OVERWORLD) || state.is(BlockTags.BASE_STONE_NETHER)
-				|| state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) || state.is(BlockTags.TERRACOTTA) || state.is(BlockTags.LOGS)
+				|| state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) && !state.is(Blocks.SUSPICIOUS_SAND) || state.is(BlockTags.TERRACOTTA) || state.is(BlockTags.LOGS)
 				|| state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.GRAVEL) || state.is(Blocks.SANDSTONE) || state.is(Blocks.END_STONE)
 				|| state.is(Blocks.SOUL_SOIL));
 		return ground ? state : rock(dy);
@@ -378,6 +380,11 @@ final class GroundBuilder {
 		return (across(a[1], b[1]) - x0) * (down(a[2], b[2], y[2]) - y0) - (down(a[1], b[1], y[1]) - y0) * (across(a[2], b[2]) - x0);
 	}
 
+	/** Whether the side between these two is hidden or, as in leaves and glass panes, not drawn; a low slab leaves one of a high slab bare. */
+	static boolean joined(BlockState state, BlockState beside) {
+		return beside == state || beside.is(state.getBlock()) && (state.getBlock() instanceof LeavesBlock || state.getBlock() instanceof IronBarsBlock);
+	}
+
 	private void paint(Face face, int a, int b, int y, BlockState state, boolean open, float fade, float glow) {
 		int kind = face.kind;
 		if (kind == LOOSE) {
@@ -391,7 +398,7 @@ final class GroundBuilder {
 		if (edge) {
 			if (solid(na, nb, ny)) return;
 			BlockState beside = open ? stateAt(na, nb, ny) : null;
-			if (beside != null && beside.is(state.getBlock()) && keep(na, nb, ny)) return;
+			if (beside != null && joined(state, beside) && keep(na, nb, ny)) return;
 		}
 		if (edge && !openAt(na, nb, ny)) {
 			cut(face, a, b, y, na, nb, ny, fade);
