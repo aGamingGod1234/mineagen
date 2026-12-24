@@ -47,3 +47,16 @@ test('eight steaks are a trip\'s food at the lit portal too: no hunt for the nin
 	assert.notEqual(netherFoodNeed(sample([...READY, steaks(5)], { entities: [cow] }), 0, FOOD), null);
 	assert.notEqual(netherFoodNeed(sample([...READY, steaks(3)]), 0, FOOD), null);
 });
+
+test('portal.bagReady: a lit portal asks for the same 64 points as the step that built it', () => {
+	const known = { ...emptyKnown(), frames: [{ lit: true, dimension: 'minecraft:overworld', x: 40, y: 64, z: 0 }] };
+	const ten = sample([...READY, steaks(10)]), three = sample([...READY, steaks(3)]);
+	assert.match(line(ten, {}, { known }), /before entering the portal \(food 158\/256 points/);
+	for (const environment of [PORTAL, BOTH]) {
+		assert.doesNotMatch(line(ten, environment, { known }), /food \d+\/\d+ points \(minimum/);
+		assert.doesNotMatch(line(sample([...READY, steaks(5)], { entities: [cow] }), environment, { known }), /cooked_beef/);
+		assert.equal(netherFoodNeed(sample([...READY, steaks(5)], { entities: [cow] }), 0, environment), null);
+		assert.notEqual(netherFoodNeed(three, 0, environment), null);
+	}
+	assert.match(line(three, PORTAL, { known }), /before entering the portal \(food 47\/64 points/);
+});

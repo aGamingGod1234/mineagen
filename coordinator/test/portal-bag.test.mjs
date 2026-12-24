@@ -59,10 +59,10 @@ test('food and logs only on the surface by day, and only from what is there', ()
 	for (const bag of [READY, without('oak_log')]) assert.doesNotMatch(line(sample(bag, { entities: [cow] })), /before going down/);
 });
 
-test('a lit portal or a Nether visit is not this rule\'s', () => {
+test('at a lit portal the rule sets only the food asked for, and it says nothing in the Nether', () => {
 	const lit = emptyKnown();
 	lit.frames.push({ dimension: 'minecraft:overworld', x: 0, y: 60, z: 0, axis: 'x', obsidian: 10, needed: 10, lit: true });
-	assert.equal(line(sample(), { known: lit }), line(sample(), { known: lit, environment: {} }));
+	assert.equal(line(sample(), { known: lit }), line(sample(), { known: lit, environment: {} }).replace('/256 points', '/64 points'));
 	assert.equal(bagReadyStep({}, sample(READY, { dimension: 'minecraft:the_nether' }), ON), null);
 });
 

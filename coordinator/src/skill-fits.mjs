@@ -1,6 +1,6 @@
 import { completeInventory } from './order-evidence.mjs';
 import { crossingEnabled, portalReadiness } from './portal-readiness.mjs';
-import { bagReadyStep } from './portal-bag.mjs';
+import { PORTAL_KIT, bagReadyOn, bagReadyStep } from './portal-bag.mjs';
 import { MEAL_POINTS, anyMeatOn, foodForTrip } from './meal-rule.mjs';
 import { approachAdvice, fortressDanger } from './fortress-focus.mjs';
 import { blazeCages } from './spawner-evidence.mjs';
@@ -192,8 +192,10 @@ const NETHER_FOOD_COUNT = 16;
 export const NETHER_FOOD_POINTS = 128;
 // The food carried back through the portal after a death past the portal stage or on a return trip (back): with
 // kit.netherEntry on it is the kit's own number, so the route and both portal gates ask for one amount.
-const portalFloor = (f, back) => floorFor(f, back && f.netherKit ? NETHER_FOOD_POINTS : FOOD_FLOOR_PORTAL);
-const portalFoodHeld = (f, back) => back && f.netherKit && !f.anyMeat ? f.kitFoodHeld : floorHeld(f, FOOD_FLOOR_PORTAL);
+const portalFloor = (f, back) => f.bagReady && !f.anyMeat ? PORTAL_KIT.food : floorFor(f, back && f.netherKit ? NETHER_FOOD_POINTS : FOOD_FLOOR_PORTAL);
+// portal.bagReady: the lit portal asks for no more than the step that built it did, whatever is in view.
+const portalFoodHeld = (f, back) => f.bagReady ? f.foodPoints >= PORTAL_KIT.food
+	: back && f.netherKit && !f.anyMeat ? f.kitFoodHeld : floorHeld(f, FOOD_FLOOR_PORTAL);
 // food.anyMeat: one amount for the mine, the first portal and the way back. An order asks for MEAL_POINTS, and the step
 // lets go at four steaks once no grown animal is in view.
 const floorFor = (f, usual) => f.anyMeat ? MEAL_POINTS : usual;
@@ -206,7 +208,7 @@ export function netherFoodNeed(o, tried = 0, environment = process.env) {
 	const points = foodPoints(cooked);
 	if (portions >= NETHER_FOOD_COUNT || points >= NETHER_FOOD_POINTS) return null;
 	// The same amount the step before the portal let go at: no second hunt at the frame for the last steak.
-	if (anyMeatOn(environment) && foodForTrip(points, nearbyMeat(o) !== null)) return null;
+	if (bagReadyOn(environment) ? points >= PORTAL_KIT.food : anyMeatOn(environment) && foodForTrip(points, nearbyMeat(o) !== null)) return null;
 	const seen = meatInView(o);
 	const count = id => items.filter(item => item.itemId === `minecraft:${id}`).reduce((sum, item) => sum + item.count, 0);
 	const options = [...MEATS].sort((a, b) => count(b) - count(a) || (seen[b] ?? 0) - (seen[a] ?? 0)
@@ -496,7 +498,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 	const facts = { count, foodNeeded: foodAdviceNeeded(o), foodHandedBack: foodHandedBack === true, food: count(EDIBLE), cookedMeat: count(COOKED_MEAT), rawMeat: count(RAW_FOOD), nearbyMeat: nearbyMeat(o), blocks: count(MOULD), wood: count(/^minecraft:([a-z_]+_(log|planks|stem))$/), iron: count(/^minecraft:(iron_ingot|raw_iron)$/),
 		buckets: count(/^minecraft:(bucket|water_bucket|lava_bucket)$/), pools: (known.lavaPools ?? []).filter(p => p?.dimension === dimension).length,
 		below: belowGround(o), woodHandedBack: woodHandedBack === true, logs: count(/^minecraft:[a-z_]+_log$/), ingots: count(/^minecraft:iron_ingot$/),
-		floorOn: foodFloorOn(environment), anyMeat: anyMeatOn(environment), door: doorOn(environment), foodPoints: foodPoints(items), meatInView: meatInView(o),
+		floorOn: foodFloorOn(environment), anyMeat: anyMeatOn(environment), bagReady: bagReadyOn(environment), door: doorOn(environment), foodPoints: foodPoints(items), meatInView: meatInView(o),
 		woodLogs: count(/^minecraft:[a-z_]+_(log|stem)$/) + count(/^minecraft:[a-z_]+_planks$/) / 4 };
 	const worn = new Set(items.filter(i => ['head', 'chest', 'legs', 'feet'].includes(i.slot)).map(i => i.slot));
 	const carriedId = re => items.find(i => !['head', 'chest', 'legs', 'feet'].includes(i.slot) && re.test(i.itemId ?? ''))?.itemId?.replace(/^minecraft:/, '') ?? null;
