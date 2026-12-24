@@ -140,6 +140,14 @@ final class BoardLiveView {
 		}
 	}
 
+	/** Where the "more below" arrow is centred: between the two columns when they sit side by side, so it is never on their text. */
+	static int moreCueCentre(AgentControlLayout.Bounds live, boolean idle) {
+		Parts parts = parts(live, idle);
+		return !idle && parts.activity().left() > parts.mission().right()
+				? (parts.mission().right() + parts.activity().left()) / 2
+				: (live.left() + live.right()) / 2;
+	}
+
 	/** No task, plan, decision, events, error or summary. */
 	static boolean idle(Frame frame) {
 		return frame.agent().currentGoal().isBlank() && frame.agent().lastSummary().isBlank() && frame.attention().isEmpty()

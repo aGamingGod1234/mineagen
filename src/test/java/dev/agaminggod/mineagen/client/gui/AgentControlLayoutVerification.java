@@ -133,6 +133,10 @@ public final class AgentControlLayoutVerification {
 				"at GUI scale 3 Mission and Activity sit side by side");
 		MissionBoardLayout scaleFour = MissionBoardLayout.calculate(480, 270);
 		assertTrue(scaleFour.centre().width() >= BoardLiveView.SIDE_BY_SIDE, "at GUI scale 4 Mission and Activity still sit side by side");
+		BoardLiveView.Parts scaleFourParts = BoardLiveView.parts(scaleFour.centre(), false);
+		int moreCue = BoardLiveView.moreCueCentre(scaleFour.centre(), false);
+		assertTrue(moreCue - 6 >= scaleFourParts.mission().right() && moreCue + 6 <= scaleFourParts.activity().left(),
+				"the 12px \"more below\" arrow stays between Mission and Activity, never on their text");
 		assertTrue(scaleFour.centreScrollMaximum(AgentControlScreen.LIVE_NATURAL + 60) == Math.max(0,
 				AgentControlScreen.LIVE_NATURAL + 60 - scaleFour.centre().height()), "a live view taller than its column scrolls exactly as far as it overflows");
 		MissionBoardLayout banner = MissionBoardLayout.calculate(640, 360, AgentControlScreen.bannerInset(2));
@@ -167,7 +171,7 @@ public final class AgentControlLayoutVerification {
 				"idle", true, "oauth", null, 0D, "quota reached");
 		assertTrue(AgentControlScreen.newError(signedIn, failed), "a new machine error opens the drawer");
 		assertTrue(!AgentControlScreen.newError(failed, failed), "the same error does not reopen a drawer the player closed");
-		return assertions + 4 + 11 + 3 + 2 + verifyLiveViewData();
+		return assertions + 5 + 11 + 3 + 2 + verifyLiveViewData();
 	}
 
 	private static int verifyLiveViewData() {
