@@ -30,8 +30,8 @@ public final class PlanOrderVerification {
 		check(plan.materials().equals(Map.of("minecraft:cobblestone", 6, "minecraft:oak_door", 1, "minecraft:oak_stairs", 1, "minecraft:torch", 1, "minecraft:red_bed", 1)), "materials " + plan.materials());
 
 		BuildPlan.Kind door = cells.get(new BlockPos(0, 0, 4)), stair = cells.get(new BlockPos(1, 1, 5)), torch = cells.get(new BlockPos(-1, 0, 5)), bed = cells.get(new BlockPos(1, 0, 5));
-		check(door.late() == 2 && door.partner() == Direction.UP, "a door goes in last and brings its upper half");
-		check(torch.late() == 1 && bed.late() == 1 && stair.late() == 0, "what leans on the rest comes after it");
+		check(door.late() > torch.late() && door.partner() == Direction.UP, "a door goes in last and brings its upper half");
+		check(stair.late() == 0 && bed.late() > stair.late() && torch.late() > bed.late(), "what leans on the rest comes after it, torches after the furniture");
 		check(stair.look() == Direction.EAST && door.look() == Direction.NORTH && torch.look() == null, "stairs and doors turn the way one looks");
 		check(bed.partner() == Direction.WEST, "a bed's head lies the way it faces");
 		BlockState east = Blocks.OAK_STAIRS.defaultBlockState().setValue(StairBlock.FACING, Direction.EAST);
