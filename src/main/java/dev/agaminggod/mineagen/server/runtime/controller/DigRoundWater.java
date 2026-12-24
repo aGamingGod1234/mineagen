@@ -1,0 +1,60 @@
+package dev.agaminggod.mineagen.server.runtime.controller;
+
+import java.util.ArrayDeque;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+
+/**
+ * A dig that meets a body of water walls off the cell that opened onto it and digs round it, as a player does: another
+ * heading, a climb a few steps level first so it comes out from under the water, or a few steps back when every side is wet.
+ */
+final class DigRoundWater {
+	/** Steps one dig goes back up its own cut to start round the water from there. */
+	static final int MAX_BACKS = 6;
+	/** Level steps a climb takes from under the water before it goes up again. */
+	static final int LEVEL_STEPS = 4;
+	static final long BACK_MS = 8_000L;
+
+	/** One step dug: the feet it left and the heading it took. */
+	record Step(BlockPos from, Direction heading) { }
+
+	private final ArrayDeque<Step> trail = new ArrayDeque<>();
+	private int backs;
+	private int level;
+
+	/** Off unless -Dmineagen.dig.roundWater=true. */
+	static boolean enabled() {
+		return dev.agaminggod.mineagen.server.Switches.get("dig.roundWater");
+	}
+
+	void stepped(BlockPos from, Direction heading) {
+		trail.push(new Step(from.immutable(), heading));
+		if (level > 0) level--;
+	}
+
+	/** The body went somewhere the steps do not lead back from. */
+	void forget() {
+		trail.clear();
+		level = 0;
+	}
+
+	void levelOff() {
+		level = LEVEL_STEPS;
+	}
+
+	boolean level() {
+		return level > 0;
+	}
+
+	/** The step to undo, or null when there is none or the dig went back often enough. */
+	Step back() {
+		if (backs >= MAX_BACKS || trail.isEmpty()) return null;
+		backs++;
+		return trail.pop();
+	}
+
+	/** The heading that led to where the last step left from, or null at the start of the dig. */
+	Direction arrivedBy() {
+		return trail.isEmpty() ? null : trail.peek().heading();
+	}
+}

@@ -342,8 +342,29 @@ public final class ServerDigController implements ServerController {
 	private final List<BlockPos> heardDropped = new ArrayList<>();
 	/** This step's shape when it turns toward heard lava, else null. */
 	private Pattern heardStep;
+	/** dig.roundWater: this step of a climb is a level one, out from under water. */
+	private boolean levelStep;
 	private String lastTool;
 	private boolean started;
+	/** dig.leaveWater: gets the body out when its eyes go under; null when off or when escape itself digs. */
+	private DigWaterExit waterExit;
+	/** dig.roundWater: the steps dug, to go back along when every side here is wet; null when off. */
+	private final DigRoundWater round = DigRoundWater.enabled() ? new DigRoundWater() : null;
+	private ServerNavigationController backWalk;
+
+	ServerDigController leavesWater(DigWaterExit exit) {
+		this.waterExit = exit;
+		return this;
+	}
+
+	public ServerDigController leavesWater(java.util.function.BiFunction<Long, Long, ServerController> escape) {
+		return leavesWater(DigWaterExit.enabled() ? new DigWaterExit(escape::apply) : null);
+	}
+
+	/** escape's own stairs: a dig that escape started never starts another escape. */
+	public ServerDigController staysInEscape() {
+		return leavesWater((DigWaterExit) null);
+	}
 
 	public ServerDigController(Pattern pattern, Integer targetY, Integer targetX, Integer targetZ, Direction heading,
 			int maxBlocks, long timeoutMs, long startedAt, Environment environment) {
@@ -392,6 +413,7 @@ public final class ServerDigController implements ServerController {
 			return cutShort(danger, end, heldThrows);
 		}
 		TickResult result = digTick(player, nowEpochMs);
+		if (result.state() != State.RUNNING) cancelWalks(player);
 		if (result.state() == State.RUNNING || roomOwed.isEmpty() || !KillDropCollector.junkRoom() || !calmEnd(result) || !promisedNear(player)
 				|| player.isInLava() || player.isUnderWater() || threat(player, false) != null) return result;
 		heldEnd = result;
@@ -511,6 +533,8 @@ public final class ServerDigController implements ServerController {
 		if (elapsed >= timeoutMs) return TickResult.timedOut("ACTION_TIMED_OUT", summary(player, "Dig timed out"), progress(player));
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
+		if (waterExit != null && waterExit.handles(player)) return leaveWater(player, nowEpochMs);
+		if (backWalk != null) return walkBack(player, nowEpochMs);
 		TickResult sight = sight(player, nowEpochMs);
 		if (sight != null) return sight;
 		// Blocks only: a fluid target keeps its own source-only sighting (sight()), which this look does not apply.
@@ -662,7 +686,7 @@ public final class ServerDigController implements ServerController {
 	}
 
 	private Pattern stepShape() {
-		return heardStep != null ? heardStep : active;
+		return heardStep != null ? heardStep : levelStep ? Pattern.TUNNEL : active;
 	}
 
 	static Pattern heardShape(BlockPos heard, BlockPos at, Pattern active) {
@@ -681,7 +705,46 @@ public final class ServerDigController implements ServerController {
 
 	@Override
 	public void cancel(ServerPlayer player) {
+		cancelWalks(player);
 		releaseInput();
+	}
+
+	private void cancelWalks(ServerPlayer player) {
+		if (waterExit != null) waterExit.cancel(player);
+		if (backWalk != null) backWalk.cancel(player);
+		backWalk = null;
+	}
+
+	/** dig.leaveWater: out onto dry footing first, then on to the same goal from there. */
+	private TickResult leaveWater(ServerPlayer player, long nowEpochMs) {
+		if (!waterExit.running()) {
+			if (backWalk != null) backWalk.cancel(player);
+			backWalk = null;
+			releaseInput();
+		}
+		DigWaterExit.State state = waterExit.tick(player, nowEpochMs, timeoutMs - (nowEpochMs - startedAt));
+		if (state == DigWaterExit.State.RUNNING) return TickResult.running(progress(player));
+		if (state == DigWaterExit.State.FAILED) return stop(player, "WATER_AHEAD", "The body went under water at " + cell(waterExit.wentUnder())
+				+ " and found no way out (" + waterExit.how() + ")");
+		BlockPos dry = player.blockPosition();
+		if (notes.size() < 8) notes.add("got out of water at " + cell(waterExit.wentUnder()) + " and dug on from " + cell(dry));
+		if (active == Pattern.SHAFT) { twoColumn = true; active = Pattern.STAIRS_DOWN; }
+		heading = DigWaterExit.onward(waterExit.wentUnder(), dry, heading, towardTarget(targetX, targetZ, dry));
+		detourSteps = DETOUR_STEPS;
+		restartHere();
+		return TickResult.running(progress(player));
+	}
+
+	/** Forgets the step in progress: the next plan starts from where the body stands. */
+	private void restartHere() {
+		sealing = turnAfterSeal = floorAfterPlace = mineAfterPlace = crossNext = false;
+		crossSteps = 0;
+		mining = null;
+		triedAt = null;
+		lastStepHeading = null;
+		if (round != null) round.forget();
+		phase = Phase.START;
+		phaseTicks = 0;
 	}
 
 
@@ -698,7 +761,7 @@ public final class ServerDigController implements ServerController {
 		}
 		lastHealth = health;
 		// Eyes under water: the breath is running out, so the model decides.
-		if (player.isUnderWater()) return stop(player, "WATER_AHEAD", "The body is under water at " + cell(player.blockPosition())
+		if (player.isUnderWater() && (waterExit == null || !waterExit.handles(player))) return stop(player, "WATER_AHEAD", "The body is under water at " + cell(player.blockPosition())
 				+ " (air " + player.getAirSupply() + "/" + player.getMaxAirSupply() + "); not digging on");
 		if (health <= LOW_HEALTH && !(startHealth <= LOW_HEALTH)) return stop(player, "LOW_HEALTH", "Health " + fmt(health) + " is at or below " + fmt(LOW_HEALTH));
 		if (player.getFoodData().getFoodLevel() <= LOW_FOOD)
@@ -811,7 +874,8 @@ public final class ServerDigController implements ServerController {
 			TickResult shaft = planShaft(player);
 			if (shaft != null) return shaft;
 		}
-		Pattern shape = crossNext ? Pattern.TUNNEL : heardShape != null ? heardShape : active;
+		levelStep = round != null && round.level() && active == Pattern.STAIRS_UP;
+		Pattern shape = crossNext || levelStep ? Pattern.TUNNEL : heardShape != null ? heardShape : active;
 		cells = stepCells(shape, feet, heading);
 		BlockState atFeet = player.level().getBlockState(feet);
 		if (shape == Pattern.SHAFT && !open(player.level(), feet, atFeet) && atFeet.getFluidState().isEmpty()) cells = List.of(feet, feet.below());
@@ -1059,6 +1123,7 @@ public final class ServerDigController implements ServerController {
 				&& !isBody(player, opening) && player.level().getBlockState(opening).canBeReplaced()) {
 			String block = filler(player);
 			Direction face = block == null ? null : supportFace(player, opening);
+			if (face != null && round != null) return sealAndTurn(player, opening, face, block, why);
 			if (face != null) return startPlace(player, opening, face, block, "WATER_AHEAD", why);
 		}
 		return stop(player, "WATER_AHEAD", why);
@@ -1504,8 +1569,10 @@ public final class ServerDigController implements ServerController {
 			}
 		}
 		// A level tunnel toward a goal that meets a cave floor: a player bridges over it rather than turning back.
-		if (!down && shape == Pattern.TUNNEL && throughCaves && crossSteps < MAX_CROSS && filler(player) != null && !poolUnder(player, next.below())
-				&& !goalOverOpen(player)) {
+		boolean laysFloor = !down && shape == Pattern.TUNNEL && DigLayFloor.enabled()
+				&& !DigLayFloor.lavaUnder(next.below(), at -> SeenTerrain.of(player).known(at.getX(), at.getY(), at.getZ()));
+		if (!down && shape == Pattern.TUNNEL && crossSteps < MAX_CROSS && filler(player) != null
+				&& (laysFloor || throughCaves && !poolUnder(player, next.below()) && !goalOverOpen(player))) {
 			// An edge past a floor that holds (seen open beyond it): step onto that lip first; the crossing starts at the gap.
 			BlockPos lip = next.below();
 			if (holds(player, SeenTerrain.of(player), lip, player.level().getBlockState(lip))) return step(player);
@@ -1709,6 +1776,7 @@ public final class ServerDigController implements ServerController {
 		boolean inCell = at.getX() == next.getX() && at.getZ() == next.getZ() && at.getY() <= next.getY();
 		if (inCell && player.onGround() && player.getDeltaMovement().horizontalDistance() < 0.1D) {
 			steps++;
+			if (round != null) round.stepped(feet, heading);
 			lastStepHeading = heading;
 			if (detourSteps > 0) detourSteps--;
 			if (crossNext) {
@@ -2224,6 +2292,10 @@ public final class ServerDigController implements ServerController {
 	/** Water trickling into the cut is sealed with a carried block, at its seen feeder when there is one; a lake is the model's call. */
 	private TickResult sealWater(ServerPlayer player, BlockPos opening, BlockPos fluid, String what) {
 		if (!sealFluids) return null;
+		if (round != null && sealsThisStep >= MAX_SEALS_PER_STEP && seals < MAX_SEALS) {
+			afterPlace = what + "; water keeps coming after " + sealsThisStep + " blocks placed into it";
+			return turnFromWater(player);
+		}
 		if (sealsThisStep >= MAX_SEALS_PER_STEP || seals >= MAX_SEALS)
 			return stop(player, "WATER_AHEAD", what + "; water keeps coming after " + seals + " blocks placed into it (a lake or aquifer); not going further");
 		BlockPos target = fluid;
@@ -2249,6 +2321,8 @@ public final class ServerDigController implements ServerController {
 			BlockState near = around.known(beside.getX(), beside.getY(), beside.getZ());
 			if (near != null && near.getFluidState().is(FluidTags.WATER) && !cut.contains(beside) && !cells.contains(beside)) wet++;
 		}
+		TickResult past = round != null && wet >= 3 ? roundWater(player, opening, target, what + "; water on " + wet + " sides of it") : null;
+		if (past != null) return past;
 		if (wet >= 3) return stop(player, "WATER_AHEAD", what + "; water on " + wet + " sides of it: a body of water (an aquifer or lake), not a trickle; not going further");
 		String filler = filler(player);
 		if (filler == null) return null;
@@ -2274,6 +2348,60 @@ public final class ServerDigController implements ServerController {
 		return startPlace(player, opening, wall, filler, null, what + "; walled off the opened cell");
 	}
 
+	/** dig.roundWater: closes the cell that opened onto a body of water and turns; null when no block goes in. */
+	private TickResult roundWater(ServerPlayer player, BlockPos opening, BlockPos water, String what) {
+		BlockState inOpening = opening == null ? null : player.level().getBlockState(opening);
+		// Not mined yet, or water that stood there before the dig: nothing was opened, so nothing needs a block. A cell that
+		// flooded as it broke is still the one being mined.
+		boolean opened = opening != null && (cut.contains(opening) || mining != null && cellIndex < cells.size() && opening.equals(cells.get(cellIndex)));
+		if (opening != null && !isBody(player, opening) && (!inOpening.canBeReplaced() || !opened && inOpening.getFluidState().is(FluidTags.WATER))) {
+			afterPlace = what + "; left " + cell(opening) + " as it was";
+			return turnFromWater(player);
+		}
+		String filler = filler(player);
+		if (filler == null) return null;
+		for (BlockPos at : opening == null || opening.equals(water) ? List.of(water) : List.of(opening, water)) {
+			if (isBody(player, at) || at.distToCenterSqr(player.getEyePosition()) > 20.0D || !player.level().getBlockState(at).canBeReplaced()) continue;
+			Direction face = supportFace(player, at);
+			if (face != null) return sealAndTurn(player, at, face, filler, what + "; walled it off");
+		}
+		return null;
+	}
+
+	private TickResult sealAndTurn(ServerPlayer player, BlockPos at, Direction face, String filler, String what) {
+		sealing = true;
+		sealingCode = "WATER_AHEAD";
+		turnAfterSeal = true;
+		return startPlace(player, at, face, filler, null, what);
+	}
+
+	/** dig.roundWater: every side here is wet, so back along the last step and round from there; null when it cannot. */
+	private TickResult stepBack(ServerPlayer player) {
+		DigRoundWater.Step step = round == null || !player.onGround() ? null : round.back();
+		if (step == null) return null;
+		releaseInput();
+		heading = step.heading();
+		feet = step.from();
+		triedAt = feet;
+		triedHere.clear();
+		lastStepHeading = round.arrivedBy();
+		backAt = lastStepHeading == null ? null : lastStepHeading.getOpposite();
+		blockedAt = heading;
+		backWalk = new ServerNavigationController(Vec3.atBottomCenterOf(feet), 0.35D, false, dev.agaminggod.mineagen.server.runtime.GameClock.nowMs(), DigRoundWater.BACK_MS, false);
+		return TickResult.running(progress(player));
+	}
+
+	private TickResult walkBack(ServerPlayer player, long nowEpochMs) {
+		TickResult walked = backWalk.tick(player, nowEpochMs);
+		if (walked.state() == State.RUNNING) return TickResult.running(progress(player));
+		backWalk.cancel(player);
+		backWalk = null;
+		if (walked.state() != State.SUCCEEDED || !player.blockPosition().equals(feet))
+			return stop(player, "WATER_AHEAD", afterPlace + "; no other heading there is dry, and the way back to " + cell(feet) + " is shut (" + walked.reasonCode() + ")");
+		if (notes.size() < 8) notes.add("stepped back to " + cell(feet) + " to go round water");
+		return turnFromWater(player);
+	}
+
 	/** After walling off a cell that let water in: dig on along another heading (never back up the cut), else stop. */
 	private TickResult turnFromWater(ServerPlayer player) {
 		if (feet == null) feet = player.blockPosition();
@@ -2284,9 +2412,13 @@ public final class ServerDigController implements ServerController {
 			blockedAt = heading;
 		}
 		triedHere.add(heading);
-		if (turns < MAX_TURNS) for (Direction side : new Direction[] { heading.getClockWise(), heading.getCounterClockWise() }) {
+		// Nothing is dug behind the first step, so straight back is a way round too.
+		if (round != null && lastStepHeading == null) backAt = null;
+		List<Direction> sides = round != null ? DigWaterExit.sides(heading, backAt) : List.of(heading.getClockWise(), heading.getCounterClockWise());
+		if (turns < MAX_TURNS) for (Direction side : sides) {
 			if (triedHere.contains(side) || side == backAt) continue;
 			turns++;
+			if (round != null && active == Pattern.STAIRS_UP) round.levelOff();
 			if (notes.size() < 8) notes.add("walled off water and turned " + side.getName() + " at y" + feet.getY());
 			heading = side;
 			detourSteps = DETOUR_STEPS;
@@ -2294,6 +2426,8 @@ public final class ServerDigController implements ServerController {
 			phaseTicks = 0;
 			return TickResult.running(progress(player));
 		}
+		TickResult back = turns < MAX_TURNS ? stepBack(player) : null;
+		if (back != null) return back;
 		return stop(player, "WATER_AHEAD", afterPlace + "; no other heading here is dry (tried "
 				+ String.join(", ", triedHere.stream().map(Direction::getName).toList()) + ")");
 	}

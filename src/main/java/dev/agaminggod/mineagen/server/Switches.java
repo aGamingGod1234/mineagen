@@ -102,7 +102,10 @@ public final class Switches {
 		new Switch("build.castInstead", "MINEAGEN_BUILD_CAST_INSTEAD", "mineagen.build.castInstead", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		new Switch("travel.toolBeforeOre", "MINEAGEN_TRAVEL_TOOL_BEFORE_ORE", "mineagen.travel.toolBeforeOre", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		new Switch("frame.clearLine", "MINEAGEN_FRAME_CLEAR_LINE", "mineagen.frame.clearLine", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
-		new Switch("fight.ownShelter", "MINEAGEN_FIGHT_OWN_SHELTER", "mineagen.fight.ownShelter", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
+		new Switch("fight.ownShelter", "MINEAGEN_FIGHT_OWN_SHELTER", "mineagen.fight.ownShelter", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("dig.leaveWater", "MINEAGEN_DIG_LEAVE_WATER", "mineagen.dig.leaveWater", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("dig.roundWater", "MINEAGEN_DIG_ROUND_WATER", "mineagen.dig.roundWater", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("dig.layFloor", "MINEAGEN_DIG_LAY_FLOOR", "mineagen.dig.layFloor", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental")
 	);
 
 	private static final Map<String, Switch> BY_NAME = byName();

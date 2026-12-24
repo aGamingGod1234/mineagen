@@ -593,6 +593,24 @@ export const SWITCHES = Object.freeze([
 		reason: 'Asked to fight at a blaze spawner again, the bot goes back into the shelter it finished there (within 8 blocks), after mining what blocks the way in or its cell; in the fight it mines a blocked way out open, and clears a block that turns up in its cell. Before, it only used that shelter when it still stood in it or at an open doorway, never looked at the way out, and with a block in its cell stood in the doorway for the whole fight. An emergency wall-in never replaces the finished shelter. Not gone back to: one whose last fight ended quiet, breached or failed, or where it died. The end message says why it did not go back. In 24 full games on main (18 to 22 Dec) 14 blaze fights ended with no safe site, 8 of them (3 games) near a shelter used before; those rules leave out 7 of the 8. Two more fights sat 90 s in a shelter whose way out was blocked; it can open one of the two.',
 		readers: ['ServerSpawnerHoldController.java ownShelterOn (chooseSite, backToOwnShelter, mouthShut, hold and reopen, per call)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Rooms with it on against off on one build: more rods or less health lost, no spawner or shelter wall mined, no body stuck outside its own shelter. Then full games with it on: no blaze fight ends with no safe site near a shelter it can use, and none sits out a fight behind a blocked way out; then default on and drop the switch.' } }),
+	// DigWaterExit.java enabled(): per dig.
+	entry({ name: 'dig.leaveWater', env: 'MINEAGEN_DIG_LEAVE_WATER', property: 'mineagen.dig.leaveWater', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig whose eyes go under water gets the body out with the moves of escape and digs on to the same goal from dry footing, at most 4 times a dig. Before, it ended WATER_AHEAD at once, also when the order began with the head under water.',
+		readers: ['DigWaterExit.java enabled (per dig)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigRoundWater.java enabled(): per dig.
+	entry({ name: 'dig.roundWater', env: 'MINEAGEN_DIG_ROUND_WATER', property: 'mineagen.dig.roundWater', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig that opens onto a body of water (water on three or more sides) closes the opened cell and digs on along another heading; a climb goes four steps level first, and with every side wet it goes back up to six steps and round from there. Before, it ended WATER_AHEAD without trying another side.',
+		readers: ['DigRoundWater.java enabled (per dig)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigLayFloor.java enabled(): per dig.
+	entry({ name: 'dig.layFloor', env: 'MINEAGEN_DIG_LAY_FLOOR', property: 'mineagen.dig.layFloor', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A level tunnel that comes out over a gap lays floor across it at its own height, up to 12 steps, also with throughCaves false, over water, and when its goal is over the gap; never over lava seen below. Before, it ended CAVE_OPENING at the edge.',
+		readers: ['DigLayFloor.java enabled (per dig)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
