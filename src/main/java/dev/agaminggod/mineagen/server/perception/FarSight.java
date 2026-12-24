@@ -1385,10 +1385,6 @@ public final class FarSight {
 		return rows;
 	}
 
-	/**
-	 * A structure is seen when a clear line toward one of its pieces ends on a built block of it that was there since
-	 * generation. Near ones are named; far ones list the built blocks seen and their extent ({@link #seenSpan}).
-	 */
 	/** The indices of the {@code count} smallest distances, nearest first and equal ones in list order: the head of a stable sort. */
 	static int[] nearest(double[] distances, int count) {
 		int[] head = new int[Math.min(count, distances.length)];
@@ -1402,6 +1398,10 @@ public final class FarSight {
 		return head;
 	}
 
+	/**
+	 * A structure is seen when a clear line toward one of its pieces ends on a built block of it that was there since
+	 * generation. Near ones are named; far ones list the built blocks seen and their extent ({@link #seenSpan}).
+	 */
 	private static List<Row> structureRows(ServerLevel level, Sight sight, List<StartView> starts, int limit) {
 		List<Row> rows = new ArrayList<>();
 		int examined = 0;
