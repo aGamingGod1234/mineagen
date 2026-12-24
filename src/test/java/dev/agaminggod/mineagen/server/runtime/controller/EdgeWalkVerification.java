@@ -114,9 +114,9 @@ public final class EdgeWalkVerification {
 					falls.merge(kind, 1, Integer::sum);
 					StringBuilder why = new StringBuilder();
 					double[] heading = keys == null ? new double[2] : BrinkGuard.worldHeading(keys.yaw(), keys.forward(), keys.strafe());
-					if (tookJump) for (int air = 8; air <= 15; air++) {
-						double[] shift = BrinkGuard.jumpDisplacement(tookSpeed.x, tookSpeed.z, heading, keys != null && keys.sprint() && !keys.sneak() && keys.forward() > 0.0F, air);
-						why.append(' ').append(air).append(footing(deck, took.x + shift[0], took.z + shift[1]) ? "=floor" : "=open");
+					if (tookJump) for (int aloft = 8; aloft <= 15; aloft++) {
+						double[] shift = BrinkGuard.jumpDisplacement(tookSpeed.x, tookSpeed.z, heading, keys != null && keys.sprint() && !keys.sneak() && keys.forward() > 0.0F, aloft);
+						why.append(" ").append(aloft).append(footing(deck, took.x + shift[0], took.z + shift[1]) ? "=floor" : "=open");
 					} else for (int part = 0; part <= 10; part++) {
 						double x = took.x + (tookSpeed.x + heading[0] * 0.13D) * part / 5.0D, z = took.z + (tookSpeed.z + heading[1] * 0.13D) * part / 5.0D;
 						why.append(footing(deck, x, z) ? '#' : '.');
