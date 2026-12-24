@@ -26,7 +26,23 @@ public final class HuntHopVerification {
 		verifyHeightKept();
 		verifyNothingKnown();
 		verifyOldGroundRetry();
+		verifyLavaNear();
+		verifyShelterReuse();
 		return assertions;
+	}
+
+	private static void verifyLavaNear() {
+		net.minecraft.core.BlockPos feet = new net.minecraft.core.BlockPos(0, 64, 0);
+		net.minecraft.world.level.block.state.BlockState lava = net.minecraft.world.level.block.Blocks.LAVA.defaultBlockState();
+		check(!HuntHop.lavaNear((x, y, z) -> null, feet), "nothing seen: no lava near");
+		check(HuntHop.lavaNear((x, y, z) -> x == 2 && y == 62 && z == -1 ? lava : null, feet), "lava two blocks out and two down is near");
+		check(!HuntHop.lavaNear((x, y, z) -> x == 3 && y == 64 && z == 0 ? lava : null, feet), "lava three blocks out is not");
+		check(!HuntHop.lavaNear((x, y, z) -> x == 0 && y == 61 && z == 0 ? lava : null, feet), "lava three below is not");
+	}
+
+	private static void verifyShelterReuse() {
+		check(HuntHop.reuse(true, 15.0D) && !HuntHop.reuse(false, 3.0D) && !HuntHop.reuse(true, 17.0D),
+				"a standing shelter within 16 blocks is walked back into instead of building another");
 	}
 
 	private static void verifySighting() {
