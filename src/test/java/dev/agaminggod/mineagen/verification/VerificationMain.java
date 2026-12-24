@@ -236,9 +236,21 @@ public final class VerificationMain {
 		RESULTS.println("PASS: all " + PARTS + " verification parts");
 	}
 
-	private static int runSuite(Class<?> suite, Callable<Integer> verify) throws Exception {
-		int count = verify.call();
-		if (count <= 0) throw new AssertionError(suite.getSimpleName() + " returned " + count + " assertions");
+	/** Suites that failed in this part. The part runs on, so one run names every failing suite, and then fails. */
+	private static final List<String> FAILED_SUITES = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+
+	private static int runSuite(Class<?> suite, Callable<Integer> verify) {
+		int count;
+		try {
+			count = verify.call();
+			if (count <= 0) throw new AssertionError(suite.getSimpleName() + " returned " + count + " assertions");
+		} catch (Exception | AssertionError failure) {
+			FAILED_SUITES.add(suite.getSimpleName());
+			java.io.StringWriter trace = new java.io.StringWriter();
+			failure.printStackTrace(new java.io.PrintWriter(trace, true));
+			RESULTS.println("FAIL: Java suite " + suite.getSimpleName() + System.lineSeparator() + trace);
+			return 0;
+		}
 		RESULTS.println("PASS: Java suite " + suite.getSimpleName() + " " + count);
 		return count;
 	}
@@ -269,6 +281,8 @@ public final class VerificationMain {
 			net.minecraft.server.Bootstrap.bootStrap();
 			// The mod bundles no model catalog; verifications run against a discovered-looking one.
 			dev.agaminggod.mineagen.control.TestCatalog.install();
+			// Part 1 sets these in its own goal compiler suite; the suites of the other parts count on them as well.
+			if (part != 1) GoalCompilerVerification.bindFixtureItems();
 			if (part == 1) {
 			pendingChecks.add(parallelChecks.submit(() -> runSuite(SightBlockersVerification.class, SightBlockersVerification::verify)));
 			pendingChecks.add(parallelChecks.submit(LocalPathfinderVerification::verify));
@@ -578,6 +592,7 @@ public final class VerificationMain {
 			parallelChecks.shutdownNow();
 		}
 
+		if (!FAILED_SUITES.isEmpty()) throw new AssertionError("failed suites in part " + part + ": " + String.join(", ", FAILED_SUITES));
 		RESULTS.println("PASS: " + passedAssertions + " protocol and core assertions in part " + part);
 		RESULTS.println(completionMarker(part));
 	}
