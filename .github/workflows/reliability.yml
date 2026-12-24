@@ -194,6 +194,11 @@ jobs:
           key: gradle-${{ runner.os }}-mc26.3-${{ steps.cache-key.outputs.hash263 }}
       - name: Verify package contents and Windows installers
         shell: powershell
+        # The runner's own temp folder is on the faster disk. On one machine, three times each: updater test 31-35 s there,
+        # 42-47 s in the user's temp folder; installer test 17-18 s, 22-35 s.
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
           $ProgressPreference = 'SilentlyContinue'
           $builtMod = ".\build\libs\mineagen-$env:MOD_VERSION.jar"
@@ -230,6 +235,9 @@ jobs:
           if ($status -ne 0) { throw "Normal-profile updater test failed with exit code $status." }
       - name: Boot exact staged Fabric mod set
         shell: powershell
+        env:
+          TEMP: ${{ runner.temp }}
+          TMP: ${{ runner.temp }}
         run: |
           .\scripts\verify-distribution-fabric-boot.ps1 `
             -PackageRoot (Join-Path $env:RUNNER_TEMP 'mineagen-standalone') `
