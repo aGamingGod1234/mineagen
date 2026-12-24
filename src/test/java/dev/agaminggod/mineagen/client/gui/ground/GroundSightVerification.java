@@ -33,6 +33,7 @@ public final class GroundSightVerification {
 		standIns();
 		mobsAndItems();
 		chests();
+		frames();
 		return checks;
 	}
 
@@ -231,6 +232,21 @@ public final class GroundSightVerification {
 		Map<BlockPos, BlockState> house = cave();
 		dig(house, -2, -4, -2, 2, -2, 2);
 		check(!sees(house, .5, -4, .5, 1.95), "a zombie in a cellar under the bot's feet does not");
+	}
+
+	/** A frame or painting shows from its front alone, and nothing beyond the haze. */
+	private static void frames() {
+		for (GroundCamera camera : GroundCamera.values()) {
+			int fronts = 0;
+			for (Direction front : Direction.Plane.HORIZONTAL) {
+				boolean shows = RealGroundLife.shows(camera, 3, -4, front);
+				if (shows) fronts++;
+				check(shows != RealGroundLife.shows(camera, 3, -4, front.getOpposite()), "a frame shows from one side only");
+			}
+			check(fronts == 2, "two of four walls face the window");
+			check(RealGroundLife.shows(camera, 3, -4, Direction.UP) && RealGroundLife.shows(camera, -16, 16, null), "a frame on the floor shows, and a mob near the edge");
+			check(!RealGroundLife.shows(camera, 20, 20, null), "a mob beyond the haze does not");
+		}
 	}
 
 	/** Chests and their like show where a block of stone would, no further and no less. */
