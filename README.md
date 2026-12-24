@@ -36,13 +36,13 @@ To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 
 ### One file for Prism Launcher or the Modrinth app
 
-`mineagen-<version>-windows.mrpack` replaces steps 1 and 3 above. No release has this file yet; you can build it on Windows with `.\gradlew.bat packageLauncherPack`.
+`mineagen-<version>-windows.mrpack` replaces steps 1 and 3 above. No release has this file yet; [DEVELOPMENT.md](DEVELOPMENT.md#the-windows-release-zip) says how to build it on Windows.
 
 1. Install [Prism Launcher](https://prismlauncher.org/) or the [Modrinth app](https://modrinth.com/app) and sign in to Minecraft there.
 2. Import the file as a new instance. The launcher downloads Minecraft, Java and Fabric; the file holds the mods and Node.js. The launcher warns about mods that are not hosted on Modrinth. If you trust where you got the file, accept the warning.
 3. Set the instance's memory to at least 4 GB (4096 MB), then start it.
 
-To update, close the game and replace the two Mineagen JARs in the instance's `mods` folder. Your worlds and agents stay. Importing a newer file makes a second instance without them.
+To update, close the game and replace the two JARs in the instance's `mods` folder whose names start with `mineagen` with the same two of the newer version. Your worlds and agents stay. Importing a newer file makes a second instance without them.
 
 ## Commands
 

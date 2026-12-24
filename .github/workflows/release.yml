@@ -174,7 +174,7 @@ jobs:
           {
             echo "## Which file to download"
             echo
-            echo "- Windows, easiest: \`mineagen-$VERSION-windows.mrpack\` for Minecraft $DEFAULT_MC. Import it in Prism Launcher or the Modrinth app; Java and Fabric come with it."
+            echo "- Windows, easiest: \`mineagen-$VERSION-windows.mrpack\` for Minecraft $DEFAULT_MC. Import it in Prism Launcher or the Modrinth app; the launcher downloads Java and Fabric itself."
             echo "- Windows with the official launcher: \`mineagen-modpack-$VERSION.zip\` for Minecraft $DEFAULT_MC, with an installer. A later job attaches both Windows files a few minutes after the release; if that build failed, they are missing and the JARs below still work."
             echo "- Other systems or a manual install: the mod JAR for your Minecraft version. \`mineagen-$VERSION+mc$DEFAULT_MC.jar\` is for $DEFAULT_MC, \`+mc26.2\` for 26.2 and \`+mc26.1\` for 26.1 to 26.1.2."
             echo "- Optional voice add-on: \`mineagen-voice-$VERSION+mc<version>.jar\` for the same Minecraft version. It needs Simple Voice Chat."
