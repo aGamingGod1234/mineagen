@@ -1257,6 +1257,7 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		let base = null, turns = 0;
 		const turn = () => { base ??= heading; turns += 1; heading = CARDINALS[(CARDINALS.indexOf(base) + [1, 3, 2][(turns - 1) % 3]) % 4]; };
 		const stuck = new Set();
+		let barrenRun = 0;
 		const inBand = (y) => profile.ids.has('minecraft:lava') ? y <= profile.depth + 20 : Math.abs(y - bandY) <= CAVE_BAND;
 		let previous = null, idle = 0, relocations = 0, idleWhy = null, counted = 0;
 		let level = false, wetTunnels = 0;
@@ -1645,10 +1646,12 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 			}
 			const after = bodyAt(observation);
 			if (Math.hypot(after.x - here.x, after.z - here.z) < 1) stuck.add(`${spot}:${heading.name}`);
-			// Ore only forms in ore-bearing rock.
+			// Ore only forms in ore-bearing rock. One turn may find the edge of rock that holds none; turning after every
+			// tunnel in it digs a square back to the start, so from the second on it goes straight until it is out.
 			const barren = profile.kind === 'block' && !profile.ids.has('minecraft:lava') && oreRockShare(outcome.result?.message) < 0.5;
 			if (['DIG_LIMIT_REACHED', 'DIG_GOAL_REACHED'].includes(code)) { base = heading; turns = 0; }
-			if (!['DIG_LIMIT_REACHED', 'DIG_GOAL_REACHED'].includes(code) || barren) {
+			barrenRun = barren ? barrenRun + 1 : 0;
+			if (!['DIG_LIMIT_REACHED', 'DIG_GOAL_REACHED'].includes(code) || barrenRun === 1) {
 				if (code === 'CAVE_OPENING') { const cave = await look(25); if (cave.interrupted || cave.seen || cave.ended) return settle(cave); }
 				turn();
 			}
