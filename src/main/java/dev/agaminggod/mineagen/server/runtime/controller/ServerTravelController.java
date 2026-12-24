@@ -307,10 +307,10 @@ public final class ServerTravelController implements ServerController {
 
 	boolean takesLonger() { return takesLonger; }
 
-	/** A remembered route leg needs its actual height, including a shaft's next standing level. */
  /** A trip the player asked for, which may take a boat; walks inside other orders stay on foot. */
 	public ServerTravelController mayRow() { mayRow = boatEnabled(); return this; }
 	private boolean mayRow;
+	/** A remembered route leg needs its actual height, including a shaft's next standing level. */
  ServerTravelController routeLeg() { this.routeLeg=true; return this; }
 
 	/** The staircase this trip last dug that did not get through; the next trip of the same order goes on from it. */
