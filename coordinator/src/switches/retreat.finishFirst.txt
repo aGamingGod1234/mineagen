@@ -1,0 +1,7 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_RETREAT_FINISH
+reads: off-if:off/trim/any-case
+why: A body chased at low health that can still heal finishes its escape or meal first: for up to 8 s a new fight, a rod hunt or a walk straight into the chaser is refused, and it uses the careful retreat and meal lines at once. Off is as before.
+reader: coordinator/src/retreat-recovery.mjs finishFirst (per call)

@@ -1,0 +1,8 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_FOOD_FLOOR
+reads: off-if:off/trim/any-case
+why: Surface stock once: 8 fresh games of 25 Nov left the Nether for food in 3 of 5 saves and entered it with no food 14 of 20 times; the route now holds a food-points and wood minimum before the descent and the portal; off is the A/B off arm.
+reader: coordinator/src/skill-fits.mjs foodFloorOn (per call)
+reader: coordinator/src/obtain-runner.mjs gatherNeed (per call)

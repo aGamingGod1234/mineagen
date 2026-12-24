@@ -1,0 +1,9 @@
+side: server
+default: on
+status: default-on
+reads: off-if:false/trim/any-case
+property reads: off-if:false
+why: In lava with no landing it can climb to (the only one seen is two up, none is seen, or half a second of swimming closes no distance), the lava reflex makes one: it puts a held block into the lava beside it and climbs onto it, or with no block or no face to place on mines a two-high step into the wall beside it; then it walks off clear of the pool, and it keeps the body from the model until it is out. Portal-pool practice rooms from recorded deaths: 0 of 30 died with it on against 11 of 30 on main, all of the gap in one pool shape (one deep under a landing two up). false is the A/B off arm.
+reader: ReflexActions.java LeaveFire.cutStepEnabled (per call)
+retire by: 2027-01-31
+retire test: The one-mob portal-pool rooms (a magma cube or ghast beside the pool): no more deaths with it on than off; then make it permanent.

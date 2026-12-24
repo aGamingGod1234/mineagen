@@ -1,0 +1,7 @@
+side: server
+default: off
+status: default-off
+env: none
+reads: on-if:true/any-case
+why: A roof-asked enderman hunt with no enderman seen for 30 s hops up to 6 times to ground it already walked or saw standable, toward the last enderman seen or heard, and hunts from there, instead of handing back NO_TARGET_SEEN. On the warped-forest save points 55% of hunting time was standing with no enderman seen or heard (10 Dec cause look). Stays off: see fight.shelterStare for the numbers of the whole set.
+reader: ServerFightUntilController.java HUNT_HOP (class load)

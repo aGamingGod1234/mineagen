@@ -1,0 +1,7 @@
+side: coordinator
+default: off
+status: default-off
+env: MINEAGEN_PACE_EMPTY_TURNS
+reads: on-if:on
+why: Repeated silence near lava used hundreds of idle turns. Check for delayed orders before enabling slower retries.
+reader: coordinator/src/dynamic-main.mjs createDynamicCoordinator (at startup)
