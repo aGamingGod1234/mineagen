@@ -346,19 +346,25 @@ final class AgentVoice {
 
 	/**
 	 * The AI program refused, such as for an expired login, used-up credit or too many requests. Some of these pass by
-	 * themselves, so this asks for nobody. It keeps the program's own words, less the parts that are data or were blanked out.
+	 * themselves, so this asks for nobody. It keeps the program's own sentences, less any the coordinator blanked a part of
+	 * ("Please run [location redacted]" was "/login") and the raw data at the end, which the log does have.
 	 */
 	static String accountTrouble(String message) {
-		var plain = new java.util.ArrayList<String>();
-		String[] parts = message.strip().split(" · ");
-		for (String part : parts) if (!DATA.matcher(part).find()) plain.add(part);
-		boolean whole = plain.size() == parts.length;
-		String words = plain.isEmpty() ? DATA.split(parts[0], 2)[0].strip() : String.join(" · ", plain);
-		return NO_ANSWER + (words.isEmpty() ? "" : " It says: " + words + (words.matches("(?s).*[.!?]") ? "" : "."))
-				+ (whole ? "" : " The full reason is in logs/latest.log on the computer running this world.");
+		int data = message.indexOf('{');
+		var parts = new java.util.ArrayList<String>();
+		for (String part : (data < 0 ? message : message.substring(0, data)).strip().split(" · ")) {
+			String kept = java.util.Arrays.stream(part.strip().split("(?<=[.!?])\\s+")).filter(sentence -> !BLANKED.matcher(sentence).find())
+					.collect(java.util.stream.Collectors.joining(" "));
+			if (!kept.isEmpty()) parts.add(kept);
+		}
+		String words = String.join(" · ", parts);
+		return NO_ANSWER + (words.isEmpty() ? "" : " It says: " + words + (words.matches(".*[.!?]") ? "" : "."))
+				+ (SIGN_IN.matcher(message).find() ? " You may have to sign it in again on the computer running this world." : "")
+				+ (data < 0 ? "" : " There's more in logs/latest.log on the computer running this world.");
 	}
 
-	private static final Pattern DATA = Pattern.compile("[{}<>\\[\\]]");
+	private static final Pattern BLANKED = Pattern.compile("[\\[\\]<>]");
+	private static final Pattern SIGN_IN = Pattern.compile("(?i)\\blog(?:ged)? ?in\\b|\\bsign(?:ed)? ?in\\b|api key|oauth|authenticat|\\b401\\b");
 	private static final Pattern CODE = Pattern.compile("[A-Za-z0-9]+_[A-Za-z0-9_]+|[{}<>\\[\\]]");
 
 	private static String amount(String expected) {

@@ -84,11 +84,16 @@ public final class AgentVoiceVerification {
 		says("My AI can't answer right now. It says: Credit balance is too low.", AgentVoice.accountTrouble("Credit balance is too low"));
 		says("My AI can't answer right now. It says: You've hit your limit · resets 3pm (America/New_York).",
 				AgentVoice.accountTrouble("You've hit your limit · resets 3pm (America/New_York)"));
-		String log = " The full reason is in logs/latest.log on the computer running this world.";
-		// The coordinator blanks out "/login", which looks like a folder to it.
-		says("My AI can't answer right now. It says: Invalid API key." + log, AgentVoice.accountTrouble("Invalid API key · Please run [location redacted]"));
-		says("My AI can't answer right now. It says: API Error: 400." + log, AgentVoice.accountTrouble("API Error: 400 {\"type\":\"error\"}"));
-		says("My AI can't answer right now." + log, AgentVoice.accountTrouble("[REDACTED]"));
+		String signIn = " You may have to sign it in again on the computer running this world.", log = " There's more in logs/latest.log on the computer running this world.";
+		// The coordinator blanks out "/login" and "/model", which look like folders to it, so those sentences go.
+		says("My AI can't answer right now. It says: Invalid API key." + signIn, AgentVoice.accountTrouble("Invalid API key · Please run [location redacted]"));
+		says("My AI can't answer right now. It says: Login expired." + signIn, AgentVoice.accountTrouble("Login expired. Please run [location redacted]"));
+		says("My AI can't answer right now. It says: That model isn't available.",
+				AgentVoice.accountTrouble("That model isn't available. Run [location redacted] to pick a different model."));
+		says("My AI can't answer right now. It says: API Error: 401." + signIn + log,
+				AgentVoice.accountTrouble("Please run [location redacted] · API Error: 401 {\"message\":\"No. Not you.\"}"));
+		says("My AI can't answer right now. It says: API Error: 529 Overloaded.", AgentVoice.accountTrouble("API Error: 529 Overloaded."));
+		says("My AI can't answer right now.", AgentVoice.accountTrouble("[REDACTED]"));
 		says("My AI took too long to answer.", AgentVoice.trouble("REQUEST_TIMED_OUT", "Can't continue: " + AgentFeedPolicy.plainReason("REQUEST_TIMED_OUT") + "."));
 		says("Something went wrong with my AI.", AgentVoice.trouble("CODEX_ROUTE_REFUSED", "Can't continue: codex route refused."));
 		says("I need you: Sign in to Claude again.", AgentVoice.needsYou("PROVIDER_FAILED", "Can't continue: Sign in to Claude again."));
