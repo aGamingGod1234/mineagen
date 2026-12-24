@@ -35,10 +35,24 @@ public final class ShoveBackVerification {
 		check(!ShoveBack.sprints(1.0F, true, false), "no sprint in the crouched pose");
 		check(!ShoveBack.sprints(1.0F, false, true), "no sprint while an item slows the body");
 
+		verifyLooking();
 		verifyBridge();
 		verifyBesideTheLastStep();
 		verifyOrderLeadsOut();
 		return assertions;
+	}
+
+	/** It looks on the first tick already, stays upright while the threat lasts and a while after, and starts anew after a death. */
+	private static void verifyLooking() {
+		ShoveBack.Memory memory = new ShoveBack.Memory();
+		int[] looks = {0};
+		check(memory.threatened(500, () -> ++looks[0] > 0), "a threat on the first look counts at once");
+		check(memory.threatened(501, () -> ++looks[0] > 0) && looks[0] == 1, "no second look on the next tick");
+		check(memory.threatened(500 + ShoveBack.LOOK_TICKS, () -> ++looks[0] < 0) && looks[0] == 2, "the threat gone, it stays upright a while");
+		check(!memory.threatened(500 + ShoveBack.STAY_TICKS, () -> false), "then it crouches again");
+		check(memory.begins(700) && !memory.begins(701) && memory.begins(800), "one line a stay");
+		check(memory.threatened(3, () -> true), "a body back from a death looks again");
+		check(!new ShoveBack.Memory().threatened(0, () -> false), "nothing there, nothing changes");
 	}
 
 	/** The usual push, 0.40 a tick, sideways off the middle of a one-wide bridge. The body looks at what hit it, so forward is the way back. */

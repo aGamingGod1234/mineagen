@@ -26,6 +26,8 @@ final class ShoveBack {
 	static final int LOOK_TICKS = 4;
 	/** Ticks the body stays upright after the last such look: a blaze pauses 5 s between its bursts, a ghast 3. */
 	static final int STAY_TICKS = 100;
+	/** The edge guard lets a body drift 0.12 before it walks it back; a slide this far must still leave it on its floor. */
+	static final double SLIDE = 0.2D;
 	/** A fall that takes this part of the health left is turned back from. */
 	static final double COSTLY_PART = 0.5D;
 	/** Vanilla: a crouched body's keys count 0.3, one using an item 0.2; ground friction 0.6 beside the air's drag; a sprint pushes 0.026 for 0.02 in the air. */
@@ -36,31 +38,49 @@ final class ShoveBack {
 	private static final Logger LOGGER = LoggerFactory.getLogger("mineagen/shove-back");
 	private static final Map<ServerPlayer, Memory> MEMORY = WorldMemory.perBody();
 
-	private static final class Memory {
-		private int look = Integer.MIN_VALUE;
-		private int until = Integer.MIN_VALUE;
-		private int upright = Integer.MIN_VALUE;
+	/** What a body at an edge remembers of what can hit it. Ticks are the body's own count, which starts at 0 again after a death. */
+	static final class Memory {
+		private static final int NEVER = -1;
+		private int looked = NEVER, until = NEVER, upright = NEVER;
+
+		/** Whether something can hit the body now: asked every {@link #LOOK_TICKS}, believed for {@link #STAY_TICKS} after the last yes. */
+		boolean threatened(int now, java.util.function.BooleanSupplier hitCanCome) {
+			if (now < looked) looked = until = upright = NEVER;
+			if (looked == NEVER || now - looked >= LOOK_TICKS) {
+				looked = now;
+				if (hitCanCome.getAsBoolean()) until = now + STAY_TICKS;
+			}
+			return until != NEVER && now < until;
+		}
+
+		/** Whether this tick begins a stay upright, for the log. */
+		boolean begins(int now) {
+			boolean begins = upright == NEVER || now - upright > LOOK_TICKS;
+			upright = now;
+			return begins;
+		}
 	}
 
 	private ShoveBack() {
 	}
 
-	/** Whether the edge guard leaves its settled body upright. Magma burns an upright body, and a moving one could slide off. */
+	/**
+	 * Whether the edge guard leaves its settled body upright. Magma burns an upright body, a moving one could slide off, and one
+	 * that hardly stands on its floor any more ({@link #SLIDE}) keeps the crouch, which holds small slides.
+	 */
 	static boolean standsUpright(ServerPlayer player, boolean settled) {
-		if (!settled || !player.onGround() || BrinkGuard.onMagma(player)) return false;
+		if (!settled || !player.onGround() || BrinkGuard.onMagma(player) || slidesOff(player)) return false;
 		Memory memory = MEMORY.computeIfAbsent(player, ignored -> new Memory());
-		int now = player.tickCount;
-		// A respawned body counts its ticks from 0 again.
-		if (now < memory.look || now - memory.look >= LOOK_TICKS) {
-			if (now < memory.look) memory.until = memory.upright = Integer.MIN_VALUE;
-			memory.look = now;
-			if (hitCanCome(player)) memory.until = now + STAY_TICKS;
-		}
-		if (now >= memory.until) return false;
-		if (memory.upright == Integer.MIN_VALUE || now - memory.upright > LOOK_TICKS)
-			LOGGER.info("SHOVE_BACK upright at an edge at={}", player.blockPosition().toShortString());
-		memory.upright = now;
+		if (!memory.threatened(player.tickCount, () -> hitCanCome(player))) return false;
+		if (memory.begins(player.tickCount)) LOGGER.info("SHOVE_BACK upright at an edge at={}", player.blockPosition().toShortString());
 		return true;
+	}
+
+	/** A slide of {@link #SLIDE} some way takes the whole body off its floor. */
+	private static boolean slidesOff(ServerPlayer player) {
+		for (int x = -1; x <= 1; x++) for (int z = -1; z <= 1; z++)
+			if ((x != 0 || z != 0) && BrinkGuard.unsupported(player, x * SLIDE, z * SLIDE)) return true;
+		return false;
 	}
 
 	/** Something after this body can hit or shoot it from where it is, or did so lately. */
