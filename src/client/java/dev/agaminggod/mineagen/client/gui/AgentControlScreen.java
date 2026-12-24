@@ -257,6 +257,21 @@ public final class AgentControlScreen extends Screen {
 		if (next < 0 || board == null || board.railScrollMaximum() == 0) return false;
 		do next += direction; while (next >= 0 && next < drawerWidgets.size() && !drawerWidgets.get(next).active);
 		if (next < 0 || next >= drawerWidgets.size()) return false;
+		focusInDrawer(next);
+		return true;
+	}
+
+	/** Tab into the drawer from outside: its first button, or its last one going backwards, scrolled into view. */
+	private void enterDrawer(boolean backwards) {
+		for (int step = 0; step < drawerWidgets.size(); step++) {
+			int index = backwards ? drawerWidgets.size() - 1 - step : step;
+			if (!drawerWidgets.get(index).active) continue;
+			focusInDrawer(index);
+			return;
+		}
+	}
+
+	private void focusInDrawer(int next) {
 		AbstractWidget widget = drawerWidgets.get(next);
 		int target = scrollToReveal(railScroll, widget.getY() + railScroll, widget.getBottom() + railScroll,
 				board.railView().top(), board.railView().bottom() - MORE_BELOW, board.railScrollMaximum());
@@ -265,7 +280,6 @@ public final class AgentControlScreen extends Screen {
 			rebuildWidgets();
 		}
 		if (next < drawerWidgets.size()) setInitialFocus(drawerWidgets.get(next));
-		return true;
 	}
 
 	/** Smallest scroll change that brings {@code top..bottom} (unscrolled y) fully into view. */
@@ -356,11 +370,7 @@ public final class AgentControlScreen extends Screen {
 		if (widgetRefreshPending && minecraft != null && (messageWaits || !textEditorFocused())) {
 			ConsoleEditBox typing = page == Page.OVERVIEW && textEditorFocused() ? taskInput : null;
 			rebuildWidgets();
-			if (typing != null && taskInput != null) {
-				taskInput.continueFrom(typing);
-				// Send and Later show that nothing can be sent now; the text may still be finished.
-				if (selectedAgent() != null) taskInput.setEditable(true);
-			}
+			if (typing != null && taskInput != null) taskInput.continueFrom(typing);
 		}
 		if (page == Page.MANAGE && (shownPlanWindowEnabled != dev.agaminggod.mineagen.client.control.LiveAgentWindows.planEnabled()
 				|| shownTerminalEnabled != dev.agaminggod.mineagen.client.control.LiveAgentWindows.terminalEnabled())) rebuildWidgets();
@@ -497,7 +507,6 @@ public final class AgentControlScreen extends Screen {
 		if (page == Page.OVERVIEW && computeOpen && board != null && !inside(board.layout().drawer(), event.x(), event.y())
 				&& (computePill == null || !computePill.isMouseOver(event.x(), event.y()))) {
 			computeOpen = false;
-			consentPending = false;
 			rebuildWidgets();
 			return true;
 		}
@@ -532,21 +541,37 @@ public final class AgentControlScreen extends Screen {
 			return tabThroughScrolledForm(event.hasShiftDown() ? -1 : 1);
 		}
 		if (event.key() == InputConstants.KEY_TAB && page == Page.OVERVIEW && computeOpen && tabThroughDrawer(event.hasShiftDown() ? -1 : 1)) return true;
-		// Holding the key that opened the menu must not press the button it lands on.
-		if (event.key() == menuKey) return true;
-		boolean closed = !menuOpen;
+		if (heldKey.ignores(event.key())) return true;
+		boolean menu = menuOpen, drawer = computeOpen, question = consentPending, inDrawer = drawerWidgets.contains(getFocused());
+		boolean handled;
 		inputRebuild.enter();
 		try {
-			return dispatchKey(event);
+			handled = dispatchKey(event);
 		} finally {
-			if (closed && menuOpen) menuKey = event.key();
+			if (menu != menuOpen || drawer != computeOpen || question != consentPending) heldKey.changedPanel(event.key());
 			if (inputRebuild.exit()) rebuildWidgets();
 		}
+		if (event.key() == InputConstants.KEY_TAB && page == Page.OVERVIEW && computeOpen && !inDrawer && drawerWidgets.contains(getFocused())) {
+			enterDrawer(event.hasShiftDown());
+		}
+		return handled;
+	}
+
+	/** A key held down that opened, closed or changed a panel must not press the button it lands on, such as "Switch to boat". */
+	static final class HeldKey {
+		private static final int NONE = Integer.MIN_VALUE;
+		private int key = NONE;
+
+		boolean ignores(int pressed) { return pressed == key; }
+
+		void changedPanel(int pressed) { key = pressed; }
+
+		void released(int released) { if (released == key) key = NONE; }
 	}
 
 	@Override
 	public boolean keyReleased(KeyEvent event) {
-		if (event.key() == menuKey) menuKey = NO_KEY;
+		heldKey.released(event.key());
 		return super.keyReleased(event);
 	}
 
@@ -563,7 +588,6 @@ public final class AgentControlScreen extends Screen {
 			}
 			if (page == Page.OVERVIEW && computeOpen) {
 				computeOpen = false;
-				consentPending = false;
 				rebuildWidgets();
 				return true;
 			}
@@ -662,9 +686,7 @@ public final class AgentControlScreen extends Screen {
 	private final List<AbstractWidget> drawerWidgets = new ArrayList<>();
 	/** Behind the "..." button: details and the actions a player needs less often. */
 	private boolean menuOpen;
-	private static final int NO_KEY = Integer.MIN_VALUE;
-	/** The key that opened the menu, while it is held down. */
-	private int menuKey = NO_KEY;
+	private final HeldKey heldKey = new HeldKey();
 	private ConsoleButton menuButton;
 	private final List<AbstractWidget> menuWidgets = new ArrayList<>();
 	/** The menu or drawer was opened by keyboard: the next rebuild moves focus into it. */
@@ -737,6 +759,8 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	private void initBoard() {
+		// A question the player closed is not agreed to: it must be asked again.
+		if (!computeOpen) consentPending = false;
 		if (!boatRead) readBoat();
 		drawerWidgets.clear();
 		menuWidgets.clear();
@@ -1082,7 +1106,8 @@ public final class AgentControlScreen extends Screen {
 		taskInput.setMaxLength(AgentConstants.MAX_PROMPT_LENGTH);
 		taskInput.setValue(prompt);
 		taskInput.setResponder(value -> prompt = value);
-		taskInput.setEditable(agent != null && canUseAutomation());
+		// Send and Later show that nothing can be sent now; a started text may still be finished.
+		taskInput.setEditable(agent != null && (canUseAutomation() || !prompt.isEmpty()));
 		addRenderableWidget(taskInput);
 		ConsoleButton queue = consoleButton(later, row.left() + boxWidth + 8, row.top(), laterWidth, MissionBoardLayout.ROW, false,
 				() -> submitBoardPrompt("queue"));
