@@ -950,7 +950,7 @@ public final class ServerPlanController implements ServerController {
 			newSpot();
 			return running();
 		}
-		if (cutLeaves(player, s.active) || prop(player, s.active)) {
+		if (bare(player, s.active) || prop(player, s.active)) {
 			triedSpots.clear();
 			search = null;
 			phase = Phase.WORK;
@@ -1072,10 +1072,18 @@ public final class ServerPlanController implements ServerController {
 		return work.kind.look() != way && holds(player, spot.below(), s.holds) && open(player, spot.relative(way)) && open(player, spot.relative(way).above());
 	}
 
-	/** Leaves round the cells that found no spot hide them: they are cut. */
-	private boolean cutLeaves(ServerPlayer player, List<Work> active) {
+	/** What grew over or round the cells that found no spot hides them: the earth on top of one is dug, leaves are cut. */
+	private boolean bare(ServerPlayer player, List<Work> active) {
 		boolean any = false;
 		for (Work work : active) {
+			BlockPos over = work.at.above();
+			BlockState lid = work.kind == null ? null : known(player, over);
+			if (lid != null && natural(lid) && !drawn.contains(over) && uncovered.add(over)) {
+				Work trim = new Work(over, null);
+				trim.trim = true;
+				left.add(trim);
+				any = true;
+			}
 			if (work.kind == null || digs(player, work)) continue;
 			for (BlockPos at : BlockPos.betweenClosed(work.at.offset(-3, -2, -3), work.at.offset(3, 2, 3))) {
 				BlockState state = lastSeen.get(at.asLong());
