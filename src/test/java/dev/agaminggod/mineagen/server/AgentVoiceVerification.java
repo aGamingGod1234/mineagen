@@ -93,7 +93,7 @@ public final class AgentVoiceVerification {
 		says("My AI can't answer right now. It says: API Error: 401." + signIn + log,
 				AgentVoice.accountTrouble("Please run [location redacted] · API Error: 401 {\"message\":\"No. Not you.\"}"));
 		says("My AI can't answer right now. It says: API Error: 529 Overloaded.", AgentVoice.accountTrouble("API Error: 529 Overloaded."));
-		says("My AI can't answer right now.", AgentVoice.accountTrouble("[REDACTED]"));
+		says("My AI can't answer right now." + log, AgentVoice.accountTrouble("You are out of usage credits, run [location redacted] to keep going"));
 		says("My AI took too long to answer.", AgentVoice.trouble("REQUEST_TIMED_OUT", "Can't continue: " + AgentFeedPolicy.plainReason("REQUEST_TIMED_OUT") + "."));
 		says("Something went wrong with my AI.", AgentVoice.trouble("CODEX_ROUTE_REFUSED", "Can't continue: codex route refused."));
 		says("I need you: Sign in to Claude again.", AgentVoice.needsYou("PROVIDER_FAILED", "Can't continue: Sign in to Claude again."));

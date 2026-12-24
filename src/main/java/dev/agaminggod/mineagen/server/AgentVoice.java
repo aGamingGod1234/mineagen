@@ -360,7 +360,7 @@ final class AgentVoice {
 		String words = String.join(" · ", parts);
 		return NO_ANSWER + (words.isEmpty() ? "" : " It says: " + words + (words.matches(".*[.!?]") ? "" : "."))
 				+ (SIGN_IN.matcher(message).find() ? " You may have to sign it in again on the computer running this world." : "")
-				+ (data < 0 ? "" : " There's more in logs/latest.log on the computer running this world.");
+				+ (data < 0 && !words.isEmpty() ? "" : " There's more in logs/latest.log on the computer running this world.");
 	}
 
 	private static final Pattern BLANKED = Pattern.compile("[\\[\\]<>]");
