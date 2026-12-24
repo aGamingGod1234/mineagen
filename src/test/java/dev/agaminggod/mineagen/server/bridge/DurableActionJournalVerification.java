@@ -241,11 +241,13 @@ public final class DurableActionJournalVerification {
 		Path argumentFile = journal.resolveSibling(journal.getFileName() + ".args");
 		Path outputFile = journal.resolveSibling(journal.getFileName() + ".worker.log");
 		String runtimeClassPath = System.getProperty("java.class.path").replace("\r", "").replace("\n", "");
-		String gsonJar = java.util.Arrays.stream(runtimeClassPath.split(java.util.regex.Pattern.quote(java.io.File.pathSeparator)))
-				.filter(entry -> Path.of(entry).getFileName().toString().matches("gson-[0-9.]+\\.jar")).findFirst()
-				.orElseThrow(() -> new AssertionError("could not find Gson on the verification classpath"));
+		String libraries = java.util.stream.Stream.of("gson-[0-9.]+\\.jar", "slf4j-api-[0-9.]+\\.jar")
+				.map(name -> java.util.Arrays.stream(runtimeClassPath.split(java.util.regex.Pattern.quote(java.io.File.pathSeparator)))
+						.filter(entry -> Path.of(entry).getFileName().toString().matches(name)).findFirst()
+						.orElseThrow(() -> new AssertionError("could not find " + name + " on the verification classpath")))
+				.collect(java.util.stream.Collectors.joining(java.io.File.pathSeparator));
 		String classPath = (Path.of("build", "classes", "java", "test").toAbsolutePath() + java.io.File.pathSeparator
-				+ Path.of("build", "classes", "java", "main").toAbsolutePath() + java.io.File.pathSeparator + gsonJar)
+				+ Path.of("build", "classes", "java", "main").toAbsolutePath() + java.io.File.pathSeparator + libraries)
 				.replace('\\', '/');
 		String journalArgument = journal.toAbsolutePath().normalize().toString().replace('\\', '/');
 		String markerArgument = marker.toAbsolutePath().normalize().toString().replace('\\', '/');
