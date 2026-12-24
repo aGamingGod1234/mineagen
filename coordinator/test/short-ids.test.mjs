@@ -109,14 +109,14 @@ test('a Codex turn: handles out, exact ids in, full ids again with the switch of
 			},
 			async respond(id, response) { this.replies.push(response); },
 		});
-		const seen = [], events = [];
+		const seen = [], events = [], recorded = [];
 		const before = process.env.MINEAGEN_CODEX_SHORT_IDS;
 		if (value === null) delete process.env.MINEAGEN_CODEX_SHORT_IDS; else process.env.MINEAGEN_CODEX_SHORT_IDS = value;
 		const service = new CodexService({ cwd: process.cwd() }, { transport });
 		try {
 			const agent = await service.createAgent({ agentId: 'agent-short', model: 'gpt-6.2-sol', reasoningEffort: 'low', serviceTier: 'priority' }, { controlProtocol: 'native_tools' });
 			await agent.setGoalRevision(3);
-			const turn = agent.act(input, { goalRevision: 3, onVerbose: (_stage, event) => events.push(event),
+			const turn = agent.act(input, { goalRevision: 3, captureCalls: { now: () => 0, onEvent: (event) => recorded.push(event) }, onVerbose: (_stage, event) => events.push(event),
 				executeTool: async ({ tool }) => { seen.push(tool); return { state: 'RUNNING', actionId: action(8), message: `Replaced ${action(7)}` }; } });
 			await new Promise((resolve) => setImmediate(resolve));
 			transport.emit('serverRequest', { id: 5, method: 'item/tool/call', params: { threadId: 'thread-1', turnId: 'turn-1', callId: 'c1', tool: 'replaceAction', arguments: sent } });
@@ -127,7 +127,7 @@ test('a Codex turn: handles out, exact ids in, full ids again with the switch of
 			await service.stop();
 			if (before === undefined) delete process.env.MINEAGEN_CODEX_SHORT_IDS; else process.env.MINEAGEN_CODEX_SHORT_IDS = before;
 		}
-		return { seen, read: transport.calls.find(({ method }) => method === 'turn/start').params.input[0].text, reply: transport.replies[0].contentItems[0].text, restored: events.filter((event) => event.includes('native_provider_short_ids_restored')).length };
+		return { seen, record: JSON.stringify(recorded), read: transport.calls.find(({ method }) => method === 'turn/start').params.input[0].text, reply: transport.replies[0].contentItems[0].text, restored: events.filter((event) => event.includes('native_provider_short_ids_restored')).length };
 	};
 	const call = (actionId, targetId) => ({ actionId, goalRevision: 3, actionType: 'fight_target', arguments: { targetId, timeoutMs: 15000 } });
 	const off = await play(null, call(action(7), ZOMBIE));
@@ -140,5 +140,7 @@ test('a Codex turn: handles out, exact ids in, full ids again with the switch of
 	assert.match(on.reply, /Replaced a7/);
 	assert.doesNotMatch(on.read + on.reply, /native:/);
 	assert.match(off.reply, /native:/);
+	assert.match(on.record, /native:/);
+	assert.equal(on.record, off.record, 'the recording reads the same on and off');
 	assert.deepEqual([off.restored, on.restored], [0, 1]);
 });
