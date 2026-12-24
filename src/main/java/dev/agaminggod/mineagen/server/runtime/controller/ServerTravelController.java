@@ -85,7 +85,7 @@ public final class ServerTravelController implements ServerController {
 	private static final int SIGHT_YAWS = 13, SIGHT_PITCHES = 7;
 	private static final float SIGHT_YAW_SPAN = 120.0F, SIGHT_PITCH_SPAN = 60.0F;
 
-	private enum Phase { PLAN, LOOK, LEG, BUILD, WATCH, FIGHT, DIG, SWIM, CUT }
+	private enum Phase { PLAN, LOOK, LEG, BUILD, WATCH, FIGHT, DIG, SWIM, CUT, WAY }
 
 	/** A dig_to staircase toward a target below, run by the executor's own dig controller. */
 	public interface Descent {
@@ -95,6 +95,7 @@ public final class ServerTravelController implements ServerController {
 	static final int MAX_DIGS = 3;
 	/** Staircase-up stops that mean the rock ahead cannot be mined with what is carried; the trip builds on instead. */
 	static final java.util.Set<String> UNMINEABLE_STOPS = java.util.Set.of("NO_TOOL", "UNBREAKABLE");
+	private static final java.util.Set<String> ROUND_THE_DIG = java.util.Set.of("WATER_AHEAD", "CAVE_OPENING", "DIG_STUCK");
 	private String stairsRefused;
 	private Descent descent;
 	private ServerController dig;
@@ -245,6 +246,21 @@ public final class ServerTravelController implements ServerController {
 	private float wadeYaw;
 	private double crossFromLeft = Double.NaN;
 	private AgentInputStates.MotorState motor;
+	/** travel.wayOn: the way round being taken, and the ground this trip has seen. */
+	private WayOn way;
+	private java.util.Map<BlockPos, BlockState> tripGround;
+	private boolean noWayOn;
+	private TravelOvertime overtime;
+	private boolean inOvertime;
+	private double wayGone, wayBudget = Double.NaN;
+	/** Off: a trip with no seen spot closer looks for a way round, on foot or swimming, before it stops. */
+	static boolean overtimeEnabled() {
+		return Boolean.TRUE.equals(dev.agaminggod.mineagen.server.Switches.get("travel.overtime"));
+	}
+
+	static boolean wayOnEnabled() {
+		return Boolean.TRUE.equals(dev.agaminggod.mineagen.server.Switches.get("travel.wayOn"));
+	}
 
 	public ServerTravelController(double targetX, double targetY, double targetZ, double tolerance, long timeoutMs,
 			boolean build, String stopWhenSeen, Float minHealth, BiPredicate<ServerPlayer, BlockPos> mayModify, long startedAt) {
@@ -404,7 +420,7 @@ public final class ServerTravelController implements ServerController {
 		// read as stalled forward travel: building on toward the target would send the body back at the hazard.
 		boolean standsOnPurpose = retreatCode != null || phase == Phase.FIGHT || phase == Phase.WATCH || phase == Phase.DIG || portalLeg;
 		if (standsOnPurpose) stallWatch.reset();
-		else if (leg != null && leg.heldForKnockback()) stallWatch.excuse(1);
+		else if (leg != null && leg.heldForKnockback() || way != null && way.heldForKnockback()) stallWatch.excuse(1);
 		TravelStallWatch.Verdict still = standsOnPurpose ? null : stallWatch.observe(ticks, position.x, position.y, position.z, work);
 		if (phase == Phase.FIGHT) return fightTick(player, nowEpochMs);
 		double left = left(position);
@@ -416,7 +432,9 @@ public final class ServerTravelController implements ServerController {
 		}
 		TickResult stop = stopOrTimeout(player, nowEpochMs);
 		if (stop != null) return stop;
-		if (nowEpochMs - bestAt >= STALL_MS) return fail(player, buildRefusal == null ? "NO_ROUTE" : buildRefusalCode, "No closer to the target for " + STALL_MS / 1000 + " s"
+		if (nowEpochMs - bestAt >= STALL_MS && phase != Phase.WAY && phase != Phase.SWIM && startsWay(player)) return wayTick(player, nowEpochMs);
+		// A way round leads away from the target first; it has its own limits.
+		if (nowEpochMs - bestAt >= STALL_MS && phase != Phase.WAY) return fail(player, buildRefusal == null ? "NO_ROUTE" : buildRefusalCode, "No closer to the target for " + STALL_MS / 1000 + " s"
 				+ (buildRefusal == null ? "" : "; building cannot continue: " + buildRefusal) + lastFailureText());
 		if (still == TravelStallWatch.Verdict.STALLED && cutBambooEnabled() && bambooTried < MAX_BAMBOO_CUTS) {
 			List<BlockPos> stalks = bambooInWay(player);
@@ -463,6 +481,7 @@ public final class ServerTravelController implements ServerController {
 			case DIG -> digTick(player, nowEpochMs);
 			case SWIM -> swimTick(player, nowEpochMs);
 			case CUT -> cutTick(player, nowEpochMs);
+			case WAY -> wayTick(player, nowEpochMs);
 		};
 	}
 
@@ -565,10 +584,22 @@ public final class ServerTravelController implements ServerController {
 		return player.onGround() || player.isInWater();
 	}
 
+	private boolean timeIsUp(ServerPlayer player, long nowEpochMs) {
+		boolean over = nowEpochMs - startedAt >= timeoutMs;
+		if (routeLeg || !overtimeEnabled()) return over;
+		if (overtime == null) overtime = new TravelOvertime(startedAt, timeoutMs);
+		double left = left(player.position());
+		overtime.observe(nowEpochMs, left);
+		if (!over || !overtime.goesOn(nowEpochMs, left, Math.max(0.0D, left - tolerance))) return over;
+		if (DEBUG && !inOvertime) LOGGER.info("TRAVEL_OVERTIME at={} left={}", cell(feet(player)), format(left));
+		inOvertime = true;
+		return false;
+	}
+
 	private TickResult stopOrTimeout(ServerPlayer player, long nowEpochMs) {
 		TickResult stop = stopCheck(player, nowEpochMs);
 		if (stop != null) return stop;
-		if (nowEpochMs - startedAt >= timeoutMs) return finish(player, ServerController.State.TIMED_OUT, "TRAVEL_TIMEOUT", withLavaStep("The trip's timeoutMs ran out before arrival", lavaStepDetail));
+		if (timeIsUp(player, nowEpochMs)) return finish(player, ServerController.State.TIMED_OUT, "TRAVEL_TIMEOUT", withLavaStep("The trip's timeoutMs ran out before arrival", lavaStepDetail));
 		return null;
 	}
 
@@ -1004,8 +1035,13 @@ public final class ServerTravelController implements ServerController {
 		if (onMagma(player)) apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), true, false, false, nowEpochMs);
 		else releaseInput(player);
 		if (!player.onGround() && !player.isInWater()) return TickResult.running(progress(player));
+		if (way != null) {
+			phase = Phase.WAY;
+			return wayTick(player, nowEpochMs);
+		}
 		// A body afloat or under water swims out first: legs, building and digging all start from footing.
 		if (inDeepWater(player)) {
+			if (!player.isUnderWater() && startsWay(player)) return wayTick(player, nowEpochMs);
 			phase = Phase.SWIM;
 			swimStartedAt = nowEpochMs;
 			shore = null;
@@ -1023,6 +1059,7 @@ public final class ServerTravelController implements ServerController {
    if(!build) return fail(player,"NO_ROUTE","This remembered shaft needs blocks to pillar up; build is false");
    return startBuild(player,world,nowEpochMs);
   }
+  if (failedLegs >= MAX_FAILED_LEGS && startsWay(player)) return wayTick(player, nowEpochMs);
   if (failedLegs >= MAX_FAILED_LEGS) return fail(player, buildRefusal == null ? "NO_ROUTE" : buildRefusalCode, "No seen leg gets closer"
 				+ (buildRefusal == null ? "" : ", and building cannot continue: " + buildRefusal) + lastFailureText());
 		boolean ascent = directAscent(player);
@@ -1066,6 +1103,7 @@ public final class ServerTravelController implements ServerController {
 			if (!build) return fail(player, "NO_ROUTE", "No walkable way up and building is disabled");
 			return startBuild(player, world, nowEpochMs);
 		}
+		if (!onMagma(player) && (buildRefusal != null || !build) && startsWay(player)) return wayTick(player, nowEpochMs);
 		if (!onMagma(player) && failedLegs < MAX_FAILED_LEGS && (buildRefusal != null || !build)) {
 			GridPosition detour = TravelCheckpoints.detour(legs, player.getX(), player.getY(), player.getZ(), targetX, targetZ, this::isRefused);
 			if (detour != null) {
@@ -1097,11 +1135,53 @@ public final class ServerTravelController implements ServerController {
 		return startBuild(player, world, nowEpochMs);
 	}
 
+	/** Turns the trip to {@link WayOn}. Every way it takes ends closer than the trip has been, inside one budget of blocks; after it found none it is not asked again. */
+	private boolean startsWay(ServerPlayer player) {
+		if (!wayOnEnabled() || routeLeg || noWayOn || !player.onGround() && !player.isInWater()) return false;
+		if (leg != null) leg.cancel(player);
+		leg = null;
+		move = null;
+		releaseInput(player);
+		if (tripGround == null) tripGround = new java.util.HashMap<>();
+		double best = Math.min(bestLeft, left(player.position()));
+		if (Double.isNaN(wayBudget)) wayBudget = WayOn.budget(best);
+		way = new WayOn(targetX, targetY, targetZ, tolerance, heightTolerance(), best, wayBudget - wayGone, tripGround);
+		phase = Phase.WAY;
+		return true;
+	}
+
+	private TickResult wayTick(ServerPlayer player, long nowEpochMs) {
+		WayOn.Result result = way.tick(player, new WayOn.Body() {
+			@Override public void look(float yaw, float pitch) {
+				apply(player, new AgentInputStates.MotorTarget(yaw, pitch, false, player.isInWater(), false), player.onGround(), false, false, nowEpochMs);
+			}
+			@Override public void stop() { releaseInput(player); }
+		}, nowEpochMs);
+		if (result == WayOn.Result.RUNNING) return TickResult.running(progress(player));
+		String why = way.why();
+		wayGone += way.gone();
+		releaseInput(player);
+		way.cancel(player);
+		way = null;
+		if (DEBUG) LOGGER.info("TRAVEL_WAY_ON {} at={} left={} {}", result, cell(feet(player)), format(left(player.position())), result == WayOn.Result.NO_WAY ? why : "");
+		phase = Phase.PLAN;
+		failedLegs = 0;
+		looks = 0;
+		refused.clear();
+		buildRefusal = null;
+		checkpointSearch = null;
+		bestAt = nowEpochMs;
+		if (result == WayOn.Result.CLOSER) return TickResult.running(progress(player));
+		noWayOn = true;
+		if (build || inDeepWater(player)) return TickResult.running(progress(player));
+		return fail(player, "NO_ROUTE", "No seen standing spot ahead gets closer, build is false, and " + why);
+	}
+
 	/** A stairs dig_to toward the target's x/z and y, then walking legs again from there. */
 	private TickResult startDig(ServerPlayer player, long nowEpochMs) {
 		releaseInput(player);
 		try {
-			dig = descent.dig((int) Math.floor(targetY), (int) Math.floor(targetX), (int) Math.floor(targetZ), Math.max(1L, timeoutMs - (nowEpochMs - startedAt)));
+			dig = descent.dig((int) Math.floor(targetY), (int) Math.floor(targetX), (int) Math.floor(targetZ), Math.max(1L, timeoutMs + (overtimeEnabled() ? TravelOvertime.extraMs(timeoutMs) : 0L) - (nowEpochMs - startedAt)));
 		} catch (dev.agaminggod.mineagen.agent.AgentDomainException refused) {
 			return fail(player, refused.code(), "No seen way " + (targetY > player.getY() ? "up" : "down") + " gets closer; digging there was refused: " + refused.getMessage());
 		}
@@ -1124,6 +1204,8 @@ public final class ServerTravelController implements ServerController {
 			phase = Phase.PLAN;
 			return TickResult.running(progress(player));
 		}
+		// Water or a cave where the staircase wanted to go: a player walks round it and tries from the other side.
+		if (result.state() != State.SUCCEEDED && ROUND_THE_DIG.contains(result.reasonCode()) && startsWay(player)) return TickResult.running(progress(player));
 		if (result.state() != State.SUCCEEDED) return fail(player, result.reasonCode(), "Digging down toward y " + (int) Math.floor(targetY) + ": " + result.message());
 		failedLegs = 0;
 		looks = 0;
@@ -1509,6 +1591,7 @@ public final class ServerTravelController implements ServerController {
 		GridPosition here = feet(player);
 		if (!world.lavaFillsNext(here)) return null;
 		if (leg != null) { leg.cancel(player); leg = null; }
+		if (way != null) { way.cancel(player); way = null; }
 		if (retreatCode != null) {
 			if (++retreats > MAX_RETREATS) return fail(player, retreatCode, retreatWhy + "; the lava kept coming after " + MAX_RETREATS + " retreats");
 			return retreat(player, nowEpochMs, retreatCode, retreatWhy);
@@ -2295,6 +2378,7 @@ public final class ServerTravelController implements ServerController {
 
 	@Override
 	public void cancel(ServerPlayer player) {
+		if (way != null) way.cancel(player);
 		if (leg != null) leg.cancel(player);
 		leg = null;
 		if (dig != null) dig.cancel(player);
@@ -2314,7 +2398,8 @@ public final class ServerTravelController implements ServerController {
 		stallWatch.reset();
 		lastHealth = player.getHealth();
 		bestAt = dev.agaminggod.mineagen.server.runtime.GameClock.nowMs();
-		if (phase == Phase.LEG || phase == Phase.BUILD || phase == Phase.LOOK) {
+		if (phase == Phase.LEG || phase == Phase.BUILD || phase == Phase.LOOK || phase == Phase.WAY) {
+			if (way != null) way.cancel(player);
 			if (leg != null) leg.cancel(player);
 			leg = null;
 			move = null;
@@ -2326,6 +2411,7 @@ public final class ServerTravelController implements ServerController {
 
 
 	private TickResult engage(ServerPlayer player, Mob mob, String why, long nowEpochMs) {
+		if (way != null) way.cancel(player);
 		if (leg != null) leg.cancel(player);
 		leg = null;
 		move = null;
@@ -2342,7 +2428,7 @@ public final class ServerTravelController implements ServerController {
 	}
 
 	private TickResult fightTick(ServerPlayer player, long nowEpochMs) {
-		if (nowEpochMs - startedAt >= timeoutMs) {
+		if (timeIsUp(player, nowEpochMs)) {
 			return finish(player, ServerController.State.TIMED_OUT, "TRAVEL_TIMEOUT", withLavaStep("The trip's timeoutMs ran out while fighting " + fightLabel, lavaStepDetail));
 		}
 		TickResult result = fight.tick(player, nowEpochMs);

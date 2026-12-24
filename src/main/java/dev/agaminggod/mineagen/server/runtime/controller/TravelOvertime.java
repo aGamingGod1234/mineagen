@@ -1,0 +1,45 @@
+package dev.agaminggod.mineagen.server.runtime.controller;
+
+/**
+ * Whether a trip whose timeoutMs ran out goes on to its end: only while its pace of the last {@link #WINDOW_MS} gets it
+ * there inside {@link #extraMs}. A trip that slowed, turned away or is too far off stops at its limit as before.
+ */
+final class TravelOvertime {
+	static final long WINDOW_MS = 15_000L, SAMPLE_MS = 1_000L, MIN_EXTRA_MS = 20_000L, MAX_EXTRA_MS = 40_000L;
+	/** Slower than this is standing about, not travelling (blocks a second). */
+	static final double MIN_PACE = 0.1D;
+	private static final int SLOTS = (int) (WINDOW_MS / SAMPLE_MS) + 1;
+
+	private final long startedAt, timeoutMs;
+	private final long[] at = new long[SLOTS];
+	private final double[] left = new double[SLOTS];
+	private int samples;
+
+	TravelOvertime(long startedAt, long timeoutMs) {
+		this.startedAt = startedAt;
+		this.timeoutMs = timeoutMs;
+	}
+
+	/** The time again, at least 20 s and at most 40 s: the coordinator waits for every action at least that much past its timeoutMs. */
+	static long extraMs(long timeoutMs) {
+		return Math.max(MIN_EXTRA_MS, Math.min(MAX_EXTRA_MS, timeoutMs));
+	}
+
+	/** One trip tick with {@code blocksLeft} to the target. */
+	void observe(long now, double blocksLeft) {
+		if (samples > 0 && now - at[(samples - 1) % SLOTS] < SAMPLE_MS) return;
+		at[samples % SLOTS] = now;
+		left[samples++ % SLOTS] = blocksLeft;
+	}
+
+	/** {@code toGo}: blocks still to go before the trip counts as arrived. */
+	boolean goesOn(long now, double blocksLeft, double toGo) {
+		long remaining = startedAt + timeoutMs + extraMs(timeoutMs) - now;
+		if (remaining <= 0L || samples == 0) return false;
+		int oldest = samples <= SLOTS ? 0 : samples % SLOTS;
+		long over = now - at[oldest];
+		if (over < SAMPLE_MS) return false;
+		double pace = (left[oldest] - blocksLeft) * 1_000.0D / over;
+		return pace >= MIN_PACE && toGo / pace * 1_000.0D <= remaining;
+	}
+}

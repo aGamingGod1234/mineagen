@@ -99,6 +99,8 @@ public final class Switches {
 		new Switch("reflex.lavaCutStep", "MINEAGEN_REFLEX_LAVA_CUT_STEP", "mineagen.reflex.lavaCutStep", "server", true, NOT_FALSE_WORD, JAVA_NOT_FALSE_EXACT, "default-on"),
 		new Switch("body.junkRoom", "MINEAGEN_JUNK_ROOM", "mineagen.body.junkRoom", "both", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		new Switch("travel.digNearBelow", "MINEAGEN_TRAVEL_DIG_NEAR_BELOW", "mineagen.travel.digNearBelow", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("travel.wayOn", "MINEAGEN_TRAVEL_WAY_ON", "mineagen.travel.wayOn", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
+		new Switch("travel.overtime", "MINEAGEN_TRAVEL_OVERTIME", "mineagen.travel.overtime", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),
 		new Switch("build.castInstead", "MINEAGEN_BUILD_CAST_INSTEAD", "mineagen.build.castInstead", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		new Switch("travel.toolBeforeOre", "MINEAGEN_TRAVEL_TOOL_BEFORE_ORE", "mineagen.travel.toolBeforeOre", "server", true, ON_WORD, JAVA_GET_BOOLEAN, "default-on"),
 		new Switch("frame.clearLine", "MINEAGEN_FRAME_CLEAR_LINE", "mineagen.frame.clearLine", "server", false, ON_WORD, JAVA_GET_BOOLEAN, "experimental"),

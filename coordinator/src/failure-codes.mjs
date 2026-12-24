@@ -348,7 +348,7 @@ export const FAILURE_CODES = Object.freeze({
 	UNLISTED_GOAL_IDENTIFIER: ['rule', 'every identifier is in the server candidate list', ['candidates.has(identifier)']],
 	// travel_to's stall watchdog: feet moved under a block in 10 s with no block placed or mined.
 	STALLED_IN_PLACE: ['cell', null],
-	TRAVEL_TIMEOUT: ['handle', 'the trip arrives before its timeoutMs', ['nowEpochMs - startedAt >= timeoutMs', 'result.reasonCode().equals("TRAVEL_TIMEOUT")', 'left <= 0L', 'elapsed - rodExitStarted >= ROD_EXIT_MS', 'elapsed - rodExitStarted >= BOX_EXIT_MS']],
+	TRAVEL_TIMEOUT: ['handle', 'the trip arrives before its timeoutMs', ['nowEpochMs - startedAt >= timeoutMs', 'timeIsUp(player, nowEpochMs)', 'result.reasonCode().equals("TRAVEL_TIMEOUT")', 'left <= 0L', 'elapsed - rodExitStarted >= ROD_EXIT_MS', 'elapsed - rodExitStarted >= BOX_EXIT_MS']],
 	ACTION_ALREADY_ACTIVE: ['handle', 'no other action of yours is in flight', ['actionInFlight']],
 	// obtain: a body call it made raised instead of returning a result; the message names the call.
 	ACTION_ERROR: ['internal', 'a body call inside obtain raised an error'],
