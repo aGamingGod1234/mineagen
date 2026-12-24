@@ -49,3 +49,37 @@ test('a shield about to break counts as none: the spare step asks for one usable
 	// 4 ingots less the missing bucket's 3: 1 spare, exactly one shield's iron.
 	assert.deepEqual(nextKitStep(o), { kind: 'craft', itemId: 'minecraft:shield', count: 1 });
 });
+
+test('a spare waits for station recovery and a free slot, a first shield does not', () => {
+	const packed = body([...KIT, ...WORN, ['iron_ingot', 1, 10], ...WOOD]);
+	const pendingStations = [{ kind: 'furnace', drop: true }, { kind: 'crafting_table' }];
+	assert.equal(nextKitStep(packed, { pendingStations }), null);
+	assert.deepEqual(nextKitStep(packed, { pendingStations: [] }), SPARE);
+	const slots = new Set(packed.inventory.items.map(item => item.slot));
+	for (let slot = 1; slot < 36; slot++) {
+		if (!slots.has(slot)) packed.inventory.items.push({ slot, itemId: 'minecraft:stone', count: 64 });
+	}
+	assert.equal(nextKitStep(packed), null);
+	packed.inventory.items.pop();
+	assert.deepEqual(nextKitStep(packed), SPARE);
+	packed.inventory.items = packed.inventory.items.filter(item => item.slot !== 'offhand');
+	assert.deepEqual(nextKitStep(packed, { pendingStations }), { kind: 'craft', itemId: 'minecraft:shield' });
+});
+
+test('under cover a spare shield leaves a way to replace the pickaxe', () => {
+	const miner = body([...KIT, ...WORN, ['iron_ingot', 1, 10], ['oak_planks', 6, 11], ['crafting_table', 1, 12]]);
+	miner.player.skyOpen = false;
+	assert.equal(nextKitStep(miner), null);
+	miner.inventory.items.push({ slot: 5, itemId: 'minecraft:stick', count: 2 });
+	assert.deepEqual(nextKitStep(miner), SPARE);
+	miner.inventory.items.pop();
+	miner.inventory.items.push({ slot: 5, itemId: 'minecraft:stone_pickaxe', count: 1 });
+	assert.deepEqual(nextKitStep(miner), SPARE);
+	Object.assign(miner.inventory.items.at(-1), { damage: 129, maxDamage: 131 });
+	assert.equal(nextKitStep(miner), null);
+	miner.inventory.items = miner.inventory.items.filter(item => item.slot !== 'mainhand');
+	miner.inventory.items.find(item => item.itemId === 'minecraft:iron_ingot').count = 4;
+	assert.equal(nextKitStep(miner), null);
+	miner.inventory.items.find(item => item.itemId === 'minecraft:oak_planks').count = 8;
+	assert.deepEqual(nextKitStep(miner), SPARE);
+});

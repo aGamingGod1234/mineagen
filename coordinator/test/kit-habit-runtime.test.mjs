@@ -14,7 +14,7 @@ const RECIPES = {
 	'minecraft:iron_boots': { iron: 4, planks: 0, slot: 8 },
 };
 
-async function obtainBucket({ kitHabit, iron = 4, health = 20, items = null, selectedSlot = 0, target = { item: 'bucket', timeoutMs: 60000 }, onEquip = null, craftRoom = 0 }) {
+async function obtainBucket({ kitHabit, iron = 4, health = 20, items = null, selectedSlot = 0, target = { item: 'bucket', timeoutMs: 60000 }, onEquip = null, craftRoom = 0, loseTable = false }) {
 	const record = { agentId: 'kit-agent', goalRevision: 1, provider: 'codex', model: 'gpt-6.1-sol', reasoningEffort: 'low', serviceTier: 'default' };
 	let sequence = 1;
 	const commands = [];
@@ -43,7 +43,7 @@ async function obtainBucket({ kitHabit, iron = 4, health = 20, items = null, sel
 			if (p.actionType === 'break_block') {
 				const table = block => block.x === a.x && block.y === a.y && block.z === a.z && block.blockId === 'minecraft:crafting_table';
 				// Only a placed table comes back: other blocks broken here drop nothing this replay counts.
-				if (observation.blocks.some(table)) observation.inventory.items.push({ itemId: 'minecraft:crafting_table', slot: 1, count: 1 });
+				if (!loseTable && observation.blocks.some(table)) observation.inventory.items.push({ itemId: 'minecraft:crafting_table', slot: 1, count: 1 });
 				observation.blocks = observation.blocks.filter(block => !table(block));
 			}
 			if (p.actionType === 'craft_table') {
@@ -194,4 +194,16 @@ test('danger during kit upkeep after a failed obtain keeps the failure as the re
 	assert.equal(result.running?.actionId, actionId);
 	assert.match(result.message, /kit upkeep stopped for danger after the obtain failed/);
 	assert.doesNotMatch(result.message, /after the item was obtained/);
+});
+
+test('do not build another table for a second shield while the first table is still on the ground', async () => {
+	const items = [{ itemId: 'minecraft:iron_pickaxe', slot: 'mainhand', count: 1 }, { itemId: 'minecraft:shield', slot: 'offhand', count: 1 },
+		{ itemId: 'minecraft:iron_chestplate', slot: 'chest', count: 1 }, { itemId: 'minecraft:iron_boots', slot: 'feet', count: 1 },
+		{ itemId: 'minecraft:flint_and_steel', slot: 14, count: 1 }, { itemId: 'minecraft:bucket', slot: 13, count: 1 },
+		{ itemId: 'minecraft:iron_ingot', slot: 10, count: 4 }, { itemId: 'minecraft:oak_planks', slot: 11, count: 16 }, { itemId: 'minecraft:crafting_table', slot: 1, count: 1 }];
+	const { result, commands } = await obtainBucket({ kitHabit: true, items, loseTable: true, target: { item: 'bucket', count: 2, timeoutMs: 60000 } });
+	assert.equal(result.state, 'SUCCEEDED', result.message);
+	assert.equal(result.stations.pending[0].state, 'dropped');
+	assert.deepEqual(commands.filter(c => c.actionType?.startsWith('craft_')).map(c => c.arguments.recipeId), ['minecraft:bucket']);
+	assert.equal(result.kit, undefined);
 });

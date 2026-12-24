@@ -5,7 +5,7 @@ import { howtoIndex } from './howto.mjs';
 import { fortressSpawnerSearch, netherCrossing as crossesNether, walkFortressFloor } from './find-fortress.mjs';
 import { eyeTarget, eyesHeld, followEyes } from './find-eyes.mjs';
 import { portalTarget, strongholdNearby, findPortalRoom } from './find-portal-room.mjs';
-import { nightMoveStop } from './night-cover.mjs';
+import { nightFor, nightMoveStop } from './night-cover.mjs';
 import { ENGAGE_CLOSE, SEARCH_LOW_HEALTH, creeperNear, pursuedByPack, searchDanger, threatRows } from './search-danger.mjs';
 import { getSwitch } from './switches.mjs';
 import { bucketHotbarMove } from './end-readiness.mjs';
@@ -335,6 +335,24 @@ export function sightingOf(profile, observation, survey = null, exclude = null) 
 	return found.filter((row) => out === null || !out.has(row)).sort((left, right) => left.distance - right.distance)[0] ?? null;
 }
 
+// Stop a search turn only for the requested livestock close enough to hunt from here.
+// Earlier headings in the compact sweep are history, so use direct samples while facing it.
+export function localLivestock(profile, sample, worldId) {
+	const at = bodyAt(sample), player = sample?.player;
+	if (!at || !worldId || sample.world?.worldId !== worldId || sample.world.dimension !== 'minecraft:overworld'
+		|| player.onFire || player.inLava
+		|| sample.ready !== true || player.dead || player.onGround !== true || player.inWater || player.underWater
+		|| !(player.health > SEARCH_LOW_HEALTH) || !Number.isFinite(sample.world.dayTime) || nightFor(sample) !== null
+		|| sample.continuity?.rememberedSections?.some(key => ['player', 'world', 'entities'].includes(key))
+		|| creeperNear(sample) || searchDanger(sample)) return null;
+	const entities = (sample.entities ?? []).filter(row => profile.ids.has(row?.type) && row.alive === true && row.perceivedBy === 'sight'
+		&& row.visible !== false && !row.remembered && !row.stale && !row.baby && !row.appearance?.baby
+		&& [row.x, row.y, row.z].every(Number.isFinite)
+		&& Math.abs(row.y - at.y) <= 2 && Math.hypot(row.x - at.x, row.y - at.y, row.z - at.z) <= 8);
+	const seen = sightingOf(profile, { ...sample, entities });
+	return seen && { ...seen, confirmedAtEpochMs: sample.observedAtEpochMs };
+}
+
 /** Rows touching by a face, edge or corner, as the vein miner joins ore. Nearness alone is not the vein. */
 export function sameVein(cells, rows) {
 	const touches = (a, b) => Math.abs(a.x - b.x) <= 1 && Math.abs(a.y - b.y) <= 1 && Math.abs(a.z - b.z) <= 1;
@@ -636,8 +654,13 @@ async function searchLegs(target, body, { timeoutMs = DEFAULT_FIND_TIMEOUT_MS, w
 		if (met !== null) return { ended: met };
 		looks += 1;
 		progress('look around');
-		const result = await body.look({ pitch, survey: { include: profile.sections.slice(0, 8), limit: 8 } });
+		const livestock = profile.kind === 'mob' && ['cow', 'pig', 'sheep', 'chicken'].includes(profile.label);
+		const untilSeen = livestock ? sample => sample.observedAtEpochMs > observation.observedAtEpochMs
+			&& localLivestock(profile, sample, observation.world?.worldId) : null;
+		const result = await body.look({ pitch, survey: { include: profile.sections.slice(0, 8), limit: 8 }, untilSeen });
 		if (result?.interruptedBy !== undefined) return { interrupted: result };
+		if (untilSeen && result?.state === 'INTERRUPTED') return { ended: handBack('INTERRUPTED', 'FIND_DANGER', 'Interrupted while checking a sighting') };
+		if (untilSeen && result?.state === 'SUCCEEDED' && result.seen) return { seen: result.seen };
 		lookedFrom = bodyAt(observation);
 		lastSurvey = result?.survey ?? null;
 		// Every heading of the sweep: the last frame alone misses one beside a cave seen earlier in the turn.
