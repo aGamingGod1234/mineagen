@@ -1,5 +1,6 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import carpet.script.utils.Tracer;
 import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.runtime.OreHarvestFacts;
 import java.util.function.BiPredicate;
@@ -11,6 +12,7 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.level.block.Fallable;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.HitResult;
 
 /**
  * The pace of a walk's tunnel, never its shape. A cut whose every wall is in view, dry and firm needs no wait for a flow
@@ -77,10 +79,13 @@ final class TunnelPace {
 		return player.getEyePosition().distanceTo(net.minecraft.world.phys.Vec3.atCenterOf(ahead)) > 4.5D ? null : ahead;
 	}
 
-	/** Whether the crosshair is on the block to mine, and so the attack key goes down. */
+	/** Whether the crosshair is on the block to mine, with no creature before it, and so the attack key goes down. */
 	boolean press(ServerPlayer player, BlockPos block) {
-		BlockHitResult hit = TravelBuilder.crosshair(player);
-		return pressed = hit != null && hit.getBlockPos().equals(block);
+		return press(Tracer.rayTrace(player, 1.0F, player.blockInteractionRange(), false), block);
+	}
+
+	boolean press(HitResult crosshair, BlockPos block) {
+		return pressed = crosshair instanceof BlockHitResult hit && hit.getType() == HitResult.Type.BLOCK && hit.getBlockPos().equals(block);
 	}
 
 	/** On arrival: whether the key is still down with its block gone, so that it would start on whatever stands behind. */
