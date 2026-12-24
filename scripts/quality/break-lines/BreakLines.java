@@ -190,8 +190,8 @@ public final class BreakLines {
 	}
 
 	static Object bigger(Object constant) {
-		if (constant instanceof Double d && d != 0) return d * 2;
-		if (constant instanceof Float f && f != 0) return f * 2;
+		if (constant instanceof Double d && d != 0 && Double.isFinite(d)) return d * 2;
+		if (constant instanceof Float f && f != 0 && Float.isFinite(f)) return f * 2;
 		if (constant instanceof Integer i && i > 2) return i * 2;
 		if (constant instanceof Long l && l > 2) return l * 2;
 		return null;
@@ -219,8 +219,10 @@ public final class BreakLines {
 				else if (insn instanceof LdcInsnNode ldc && bigger(ldc.cst) != null) found.add(new Break(0, cls, method.name, method.desc, line, at, "number", ldc.cst + " doubled"));
 				else if (pushed(insn) != null) found.add(new Break(0, cls, method.name, method.desc, line, at, "number", pushed(insn) + " doubled"));
 				else if (op == Opcodes.IRETURN && returns.getSort() == Type.BOOLEAN) {
-					found.add(new Break(0, cls, method.name, method.desc, line, at, "yes", "always answers yes"));
-					found.add(new Break(0, cls, method.name, method.desc, line, at, "no", "always answers no"));
+					// "return true" turned into yes is no break. A joined answer (a && b) has a label before the return.
+					int before = insn.getPrevious() == null ? -1 : insn.getPrevious().getOpcode();
+					if (before != Opcodes.ICONST_1) found.add(new Break(0, cls, method.name, method.desc, line, at, "yes", "always answers yes"));
+					if (before != Opcodes.ICONST_0) found.add(new Break(0, cls, method.name, method.desc, line, at, "no", "always answers no"));
 				} else if (insn instanceof MethodInsnNode call && call.desc.endsWith(")V") && !call.name.equals("<init>")
 						&& !call.name.equals("close") && !call.name.equals("addSuppressed") && !call.owner.contains("/slf4j/"))
 					found.add(new Break(0, cls, method.name, method.desc, line, at, "skip", "call to " + call.name + " left out"));
