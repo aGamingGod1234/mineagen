@@ -191,7 +191,6 @@ public final class ServerPlanController implements ServerController {
 	private final List<Tower> towers = new ArrayList<>();
 	private Tower goingDown;
 	private int leftStanding;
-	private static final float SMALL_FALL = 3.0F;
 	private int falls;
 	private int descendTries, middled = Integer.MIN_VALUE;
 	/** Cells leaned out for in vain, or being leaned out for. */
@@ -1255,7 +1254,7 @@ public final class ServerPlanController implements ServerController {
 		int checks = Math.min(SCORE_CHECKS, near.size()), seen = 0;
 		for (int i = 0; i < checks; i++) {
 			Work work = near.get(i * near.size() / checks);
-			if (known(player, work.at) == null && work.kind == null || (digs(player, work) ? TargetSightline.block(player.level(), CollisionContext.of(player), eye, work.at, reach, null) != null : sees(player, eye, work))) seen++;
+			if (known(player, work.at) == null && work.kind == null ? !hidden(player, eye, work.at) : (digs(player, work) ? TargetSightline.block(player.level(), CollisionContext.of(player), eye, work.at, reach, null) != null : sees(player, eye, work))) seen++;
 		}
 		return seen == 0 ? 0.0D : Math.min(30.0D, near.size() * (double) seen / checks);
 	}
@@ -1266,6 +1265,12 @@ public final class ServerPlanController implements ServerController {
 	}
 
 	/** Geometry only: the eye lies outside a face that borders the cell, in reach of it. */
+	/** Whether something already seen stands between the eye and a cell not seen yet. */
+	private boolean hidden(ServerPlayer player, Vec3 eye, BlockPos at) {
+		var hit = player.level().clip(new net.minecraft.world.level.ClipContext(eye, Vec3.atCenterOf(at), net.minecraft.world.level.ClipContext.Block.OUTLINE, net.minecraft.world.level.ClipContext.Fluid.NONE, CollisionContext.of(player)));
+		return hit.getType() == net.minecraft.world.phys.HitResult.Type.BLOCK && !hit.getBlockPos().equals(at) && known(player, hit.getBlockPos()) != null;
+	}
+
 	private boolean turnedTo(ServerPlayer player, Vec3 eye, Work work, double reach, Map<BlockPos, Boolean> cache) {
 		BlockPos cell = work.at;
 		for (Direction side : Direction.values()) {
@@ -1715,7 +1720,7 @@ public final class ServerPlanController implements ServerController {
 		if (health < lastHealth - 0.01F) {
 			String source = player.getLastDamageSource() == null ? "unknown" : player.getLastDamageSource().getMsgId();
 			// A stumble off a step is part of building: noted, and it goes on.
-			if (source.equals("fall") && lastHealth - health <= SMALL_FALL && health >= player.getMaxHealth() * 0.6F) {
+			if (source.equals("fall") && lastHealth - health <= ThreatPerception.BUILD_SMALL_FALL && health >= ThreatPerception.BUILD_FALL_HEALTH) {
 				LOGGER.info("[plan] {} fell for {} at {}", name(player), lastHealth - health, xyz(player.blockPosition()));
 				lastHealth = health;
 				falls++;

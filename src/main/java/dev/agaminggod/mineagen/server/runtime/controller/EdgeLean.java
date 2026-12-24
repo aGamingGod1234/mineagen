@@ -90,7 +90,7 @@ final class EdgeLean implements ServerController {
 			}
 			case 1 -> aim(player, now);
 			default -> {
-				if (Math.abs(out(player)) <= BACK && (item.isEmpty() ? Math.abs(side(player)) <= BACK : true) || ticks > MOVE_TICKS) yield end(player, stands ? TickResult.succeeded("LAID", "laid over the edge") : TickResult.failed("LEAN_FAILED", why, 0.0D));
+				if (Math.abs(out(player)) <= BACK && (item.isEmpty() ? Math.abs(side(player)) <= BACK : true) || ticks > MOVE_TICKS) yield end(player, stands ? TickResult.succeeded("LAID", "laid over the edge") : TickResult.failed("BUILD_BLOCKED", why, 0.0D));
 				move(player, Math.abs(out(player)) <= BACK ? 0 : out(player) > 0.0D ? -1 : 1, now);
 				yield TickResult.running(0.9D);
 			}
