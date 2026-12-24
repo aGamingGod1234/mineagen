@@ -122,17 +122,22 @@ public final class AgentNoticeVerification {
 						noticePayload("warning", "PROVIDER_CLI_UNAUTHENTICATED", "unknown agent is logged only")
 				));
 				send(socket, codec, new BridgeEnvelope(
+						2, helloAck.serverInstanceId(), record.agentId().toString(), "agent_notice", "agent-notice-3",
+						noticePayload("warning", "PROVIDER_ACCOUNT_PROBLEM", "a passing problem")
+				));
+				send(socket, codec, new BridgeEnvelope(
 						2, helloAck.serverInstanceId(), "server", "heartbeat", "agent-notice-heartbeat", new JsonObject()
 				));
 				BridgeEnvelope response = MultiplexedServerBridgeVerification.pollBridgeResponse(bridge, socket, reader, codec);
 				assertEquals("heartbeat", response.type(), "agent notices preserve the authenticated session");
 				// Server tasks swallow RuntimeExceptions, so the heartbeat alone cannot prove delivery.
-				assertEquals(2, accepted.size(), "both notices reached the reporter path before the heartbeat");
+				assertEquals(3, accepted.size(), "all notices reached the reporter path before the heartbeat");
 				assertEquals(record.agentId(), accepted.get(0).agentId(), "the idle agent notice is attributed to its agent");
 				assertEquals(true, accepted.get(0).known(), "the idle agent is resolved from the registry");
 				assertEquals("PROVIDER_CLI_MISSING", accepted.get(0).notice().code(), "the idle agent notice keeps its code");
 				assertEquals(MESSAGE, accepted.get(0).notice().message(), "the idle agent notice keeps its message");
 				assertEquals(false, accepted.get(1).known(), "an unknown agent is accepted and logged only");
+				// The third, a warning, must neither be replayed nor hide the error that still stands.
 				List<Component> replay = bridge.pendingAgentNoticeLines(true);
 				assertEquals(1, replay.size(), "only notices for registered agents are replayed to late joiners");
 				assertEquals("[" + manager.displayName(record) + "] " + MESSAGE, replay.getFirst().getString(),

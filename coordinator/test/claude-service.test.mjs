@@ -265,6 +265,7 @@ test('an account problem Claude Code reports is the failure reason, never the bo
 		const { model = 'claude-sonnet-5-6', ...envelope } = mark;
 		const { service, close } = await harness({
 			onUser(child) {
+				child.emitLine({ type: 'assistant', message: { model: 'claude-sonnet-5-6', content: [{ type: 'text', text: 'I will chop this tree.' }] } });
 				child.emitLine({ type: 'assistant', ...envelope, message: { model, content: [{ type: 'text', text: reason }] } });
 				child.emitLine({ type: 'result', subtype: 'success', is_error: true, result: reason, session_id: 'session-1' });
 			},
@@ -273,8 +274,9 @@ test('an account problem Claude Code reports is the failure reason, never the bo
 			const agent = await service.createAgent(profile(), { controlProtocol: 'native_tools' });
 			const verbose = [];
 			await assert.rejects(agent.act('Goal.', { goalRevision: 0, onVerbose: (stage, message) => verbose.push([stage, message]), executeTool: async () => ({}) }),
-				(error) => error.message.includes(reason), 'operators still get the reason');
-			assert.deepEqual(verbose.filter(([stage]) => stage === 'agent_message'), [], JSON.stringify(mark));
+				(error) => error.message.includes(reason));
+			assert.deepEqual(verbose.filter(([stage]) => ['agent_message', 'account_problem'].includes(stage)),
+				[['agent_message', 'I will chop this tree.'], ['account_problem', reason]], JSON.stringify(mark));
 		} finally { await close(); }
 	}
 });

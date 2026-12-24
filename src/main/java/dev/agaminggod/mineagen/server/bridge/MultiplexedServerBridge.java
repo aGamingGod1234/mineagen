@@ -1822,7 +1822,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			record = null;
 		}
 		AgentChatReporter.notice(manager, record, notice.severity(), notice.code(), notice.message());
-		if (record != null) latestAgentNotices.put(agentId, notice);
+		// An error lasts until the coordinator reconnects; a warning was about one moment, so players who join later don't get it.
+		if (record != null && notice.severity().equals("error")) latestAgentNotices.put(agentId, notice);
 		agentNoticeHook.accept(new AcceptedAgentNotice(agentId, record != null, notice));
 	}
 
