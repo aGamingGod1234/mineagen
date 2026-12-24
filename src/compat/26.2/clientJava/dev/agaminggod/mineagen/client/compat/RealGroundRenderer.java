@@ -59,7 +59,6 @@ import net.minecraft.world.phys.Vec3;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fStack;
 import org.joml.Quaternionf;
-import org.joml.Vector4f;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -69,12 +68,7 @@ import org.slf4j.LoggerFactory;
  */
 public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroundState> {
 	private static final Logger LOGGER = LoggerFactory.getLogger(RealGroundRenderer.class);
-	private static final Vector4f CAVE = new Vector4f(.035F, .031F, .043F, 1F);
-	/** Blocks from the bot where the haze begins, and where it has swallowed everything. */
-	private static final float HAZE_OUTDOORS = 16F;
-	private static final float HAZE_INDOORS = 11F;
-	private static final float HAZE_END = 23F;
-	/** Farther than anything drawn: this part of the game's fog stays out. */
+	/** Farther than anything drawn: the clouds' and the sky's own haze stay out. */
 	private static final float NEVER = 600F;
 	private static final int FOG_BYTES = 48;
 	private static final int FOG_USED = 40;
@@ -165,9 +159,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		GpuDevice device = RenderSystem.getDevice();
 		load(state.mesh(), device);
 		size(device, width, height);
-		Vector4f back = state.indoors() ? CAVE : new Vector4f(minecraft.gameRenderer.gameRenderState().levelRenderState.cameraRenderState.fogData.color);
-		back.w = 1F;
-		device.createCommandEncoder().clearColorAndDepthTextures(colour, back, depth, 0.0);
+		device.createCommandEncoder().clearColorAndDepthTextures(colour, state.haze().colour(), depth, 0.0);
 
 		GpuBufferSlice oldFog = RenderSystem.getShaderFog(), oldLights = RenderSystem.getShaderLights();
 		GpuBuffer oldGlobals = RenderSystem.getGlobalSettingsUniform();
@@ -181,7 +173,7 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 			globals.update(width, height, .75, state.time(), new Partial(state.partial()), 0, state.camera(), minecraft.options.textureFiltering().get() == TextureFilteringMethod.RGSS);
 			RenderSystem.setProjectionMatrix(projection.getBuffer(state.flat()), ProjectionType.ORTHOGRAPHIC);
 			stack.set(state.view());
-			RenderSystem.setShaderFog(fog(device, back, state.indoors()));
+			RenderSystem.setShaderFog(fog(device, state.haze()));
 			minecraft.gameRenderer.lighting().setupFor(Lighting.Entry.LEVEL);
 			submit(state, minecraft);
 
@@ -253,10 +245,11 @@ public final class RealGroundRenderer extends PictureInPictureRenderer<RealGroun
 		return cave.getTextureView();
 	}
 
-	private GpuBufferSlice fog(GpuDevice device, Vector4f back, boolean indoors) {
+	private GpuBufferSlice fog(GpuDevice device, RealGroundState.Haze haze) {
 		if (fog == null) fog = device.createBuffer(() -> "mineagen window fog", GpuBuffer.USAGE_UNIFORM | GpuBuffer.USAGE_COPY_DST, FOG_BYTES);
 		ByteBuffer bytes = staged(FOG_BYTES);
-		bytes.putFloat(back.x).putFloat(back.y).putFloat(back.z).putFloat(1F).putFloat(indoors ? HAZE_INDOORS : HAZE_OUTDOORS).putFloat(HAZE_END);
+		bytes.putFloat(haze.colour().x).putFloat(haze.colour().y).putFloat(haze.colour().z).putFloat(1F)
+				.putFloat(haze.airStart()).putFloat(haze.airEnd()).putFloat(haze.landStart()).putFloat(haze.landEnd());
 		while (bytes.hasRemaining()) bytes.putFloat(NEVER);
 		device.createCommandEncoder().writeToBuffer(fog.slice(), bytes.flip());
 		return fog.slice(0, FOG_USED);
