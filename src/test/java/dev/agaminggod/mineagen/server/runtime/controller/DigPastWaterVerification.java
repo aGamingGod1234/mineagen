@@ -54,6 +54,14 @@ public final class DigPastWaterVerification {
 		steep.stepped(new BlockPos(0, 42, 0), Direction.EAST);
 		check(steep.back(40) == null && steep.back(41) != null, "no way back up a two-block step");
 
+		DigRoundWater under = new DigRoundWater();
+		for (int run : new int[] {4, 8, 16, 16}) {
+			under.levelOff();
+			int went = 0;
+			while (under.level()) { under.stepped(new BlockPos(went, 40, 0), Direction.EAST); went++; }
+			check(went == run, "further level each time the climb meets the lake again");
+		}
+
 		var air = Blocks.AIR.defaultBlockState();
 		var stone = Blocks.STONE.defaultBlockState();
 		check(DigLayFloor.lavaUnder(wet, at -> at.getY() > 30 ? air : Blocks.LAVA.defaultBlockState()), "lava under the gap refuses the floor");

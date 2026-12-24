@@ -347,6 +347,8 @@ public final class ServerDigController implements ServerController {
 	/** The direction of a tunnel ordered without a place to reach, and whether water turned the dig off it. */
 	private Direction ordered;
 	private boolean offCourse;
+	/** The cell water or an ore stopped the dig at, which a level way on may not reopen. */
+	private BlockPos blockedCell;
 	/** The height of the cut the water came into. */
 	private int floodedAt;
 	/** Breath (300 is full) above which a block on its way into a leak still goes in before the body gets out. */
@@ -1273,7 +1275,10 @@ public final class ServerDigController implements ServerController {
 		// The best hotbar tool first: a stone pickaxe in hand must not stop the dig at diamond ore with an iron one carried.
 		int slot = toolSlot(player, state);
 		String harvestStop = slot >= 0 ? null : dev.agaminggod.mineagen.server.runtime.OreHarvestFacts.stopReason(player, state, cell);
-		if (harvestStop != null) return stop(player, "ORE_TOOL_REQUIRED", harvestStop);
+		if (harvestStop != null) {
+			TickResult past = DigRoundOre.enabled() && !blockId(state).equals(stopWhenSeen) ? roundOre(player, cell, state, harvestStop) : null;
+			return past != null ? past : stop(player, "ORE_TOOL_REQUIRED", harvestStop);
+		}
 		if (slot == -2) return stop(player, "NO_TOOL", "No hotbar tool can harvest " + blockId(state) + " at " + cell(cell) + toolHint(player, state));
 		if (slot == -3) return stop(player, "TOOL_WORN", "Every hotbar tool for " + blockId(state) + " has " + MiningTools.WORN_USES + " or fewer uses left" + toolHint(player, state));
 		if (slot >= 0) lastTool = itemId(player.getInventory().getItem(slot));
@@ -2341,6 +2346,7 @@ public final class ServerDigController implements ServerController {
 	/** Water trickling into the cut is sealed with a carried block, at its seen feeder when there is one; a lake is the model's call. */
 	private TickResult sealWater(ServerPlayer player, BlockPos opening, BlockPos fluid, String what) {
 		if (!sealFluids) return null;
+		blockedCell = opening;
 		if (round != null && sealsThisStep >= MAX_SEALS_PER_STEP && seals < MAX_SEALS) {
 			TickResult past = roundWater(player, opening, fluid, what + "; water keeps coming after " + sealsThisStep + " blocks placed into it");
 			if (past != null) return past;
@@ -2454,8 +2460,26 @@ public final class ServerDigController implements ServerController {
 		return turnFromWater(player);
 	}
 
+	/** dig.roundOre: leaves an ore no carried tool can harvest in the wall and digs on beside it; null when no way is left. */
+	private TickResult roundOre(ServerPlayer player, BlockPos cell, BlockState ore, String why) {
+		if (active == Pattern.SHAFT || twoColumn) return null;
+		noteOre(blockId(ore), cell);
+		blockedCell = cell;
+		return turnFrom(player, blockId(ore) + " it cannot harvest");
+	}
+
 	/** After walling off a cell that let water in: dig on along another heading (never back up the cut), else stop. */
 	private TickResult turnFromWater(ServerPlayer player) {
+		TickResult turned = turnFrom(player, null);
+		if (turned != null) return turned;
+		TickResult back = turns < MAX_TURNS ? stepBack(player) : null;
+		if (back != null) return back;
+		return stop(player, "WATER_AHEAD", afterPlace + "; no other heading here is dry (tried "
+				+ String.join(", ", triedHere.stream().map(Direction::getName).toList()) + ")");
+	}
+
+	/** Digs on along another heading, or level the same way for a climb with the trouble overhead; null when none is left. */
+	private TickResult turnFrom(ServerPlayer player, String ore) {
 		if (feet == null) feet = player.blockPosition();
 		if (!feet.equals(triedAt)) {
 			triedAt = feet;
@@ -2463,6 +2487,18 @@ public final class ServerDigController implements ServerController {
 			if (round != null) triedHere.addAll(round.tried(feet));
 			backAt = (lastStepHeading != null ? lastStepHeading : heading).getOpposite();
 			blockedAt = heading;
+		}
+		// Trouble overhead: a climb goes on level the same way, further each time, to come out from under a lake.
+		if (round != null && active == Pattern.STAIRS_UP && !levelStep && turns < MAX_TURNS && blockedCell != null
+				&& !stepCells(Pattern.TUNNEL, feet, heading).contains(blockedCell)) {
+			turns++;
+			round.levelOff();
+			if (notes.size() < 8) notes.add("went on level under " + (ore == null ? "water" : ore) + " at y" + feet.getY());
+			detourSteps = DETOUR_STEPS;
+			phase = Phase.START;
+			phaseTicks = 0;
+			mining = null;
+			return TickResult.running(progress(player));
 		}
 		triedHere.add(heading);
 		if (round != null) round.tried(feet).add(heading);
@@ -2473,18 +2509,16 @@ public final class ServerDigController implements ServerController {
 			if (triedHere.contains(side) || side == backAt) continue;
 			turns++;
 			if (round != null && active == Pattern.STAIRS_UP) round.levelOff();
-			if (notes.size() < 8) notes.add("walled off water and turned " + side.getName() + " at y" + feet.getY());
+			if (notes.size() < 8) notes.add((ore == null ? "walled off water" : "left " + ore) + " and turned " + side.getName() + " at y" + feet.getY());
 			heading = side;
-			offCourse = round != null;
+			offCourse = round != null || ore != null;
+			mining = ore == null ? mining : null;
 			detourSteps = DETOUR_STEPS;
 			phase = Phase.START;
 			phaseTicks = 0;
 			return TickResult.running(progress(player));
 		}
-		TickResult back = turns < MAX_TURNS ? stepBack(player) : null;
-		if (back != null) return back;
-		return stop(player, "WATER_AHEAD", afterPlace + "; no other heading here is dry (tried "
-				+ String.join(", ", triedHere.stream().map(Direction::getName).toList()) + ")");
+		return null;
 	}
 
 	/**

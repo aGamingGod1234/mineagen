@@ -15,7 +15,7 @@ import net.minecraft.core.Direction;
 final class DigRoundWater {
 	/** Steps one dig goes back up its own cut to start round the water from there. */
 	static final int MAX_BACKS = 6;
-	/** Level steps a climb takes from under the water before it goes up again. */
+	/** Level steps a climb takes from under the water before it goes up again: twice as many each next time, up to four times. */
 	static final int LEVEL_STEPS = 4;
 	static final long BACK_MS = 8_000L;
 
@@ -26,6 +26,7 @@ final class DigRoundWater {
 	private final Map<BlockPos, Set<Direction>> tried = new HashMap<>();
 	private int backs;
 	private int level;
+	private int levels;
 
 	/** Off unless -Dmineagen.dig.roundWater=true. */
 	static boolean enabled() {
@@ -44,7 +45,7 @@ final class DigRoundWater {
 	}
 
 	void levelOff() {
-		level = LEVEL_STEPS;
+		level = LEVEL_STEPS << Math.min(levels++, 2);
 	}
 
 	boolean level() {

@@ -611,6 +611,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A level tunnel that comes out over a gap lays floor across it at its own height, up to 12 steps, also with throughCaves false, over water, and when its goal is over the gap; never over lava seen below. Before, it ended CAVE_OPENING at the edge.',
 		readers: ['DigLayFloor.java enabled (per dig)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigRoundOre.java enabled(): per dig.
+	entry({ name: 'dig.roundOre', env: 'MINEAGEN_DIG_ROUND_ORE', property: 'mineagen.dig.roundOre', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig that meets an ore no carried tool can harvest leaves it in the wall, notes it and digs round it. Before, it ended ORE_TOOL_REQUIRED there. The ore the order looks for still ends it.',
+		readers: ['DigRoundOre.java enabled (per dig)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
