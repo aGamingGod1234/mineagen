@@ -12,7 +12,7 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * Whether a bow shot reaches its target or meets a block first, for a few hundred shots past random walls: the answer
- * must be the one an arrow flown in small steps gives. On {@link ForestHuntTickVerification}'s level and body.
+ * must be the one an arrow flown in small steps gives. On {@link EndermanHuntTickVerification}'s level and body.
  */
 public final class BowShotVerification {
 	private static final int SUBSTEPS = 40;
@@ -28,7 +28,7 @@ public final class BowShotVerification {
 		net.minecraft.SharedConstants.tryDetectVersion();
 		net.minecraft.server.Bootstrap.bootStrap();
 		var bare = SpawnerHoldTickVerification.bindBareItems();
-		try (var world = ForestHuntTickVerification.Fixture.create()) {
+		try (var world = EndermanHuntTickVerification.Fixture.create()) {
 			verifyShots(world);
 			verifyShotStraightUp(world);
 		} finally {
@@ -44,7 +44,7 @@ public final class BowShotVerification {
 		}
 	}
 
-	private static End fly(ForestHuntTickVerification.Fixture world, Vec3 eye, Vec3 direction, Vec3 shift, AABB body) {
+	private static End fly(EndermanHuntTickVerification.Fixture world, Vec3 eye, Vec3 direction, Vec3 shift, AABB body) {
 		Vec3 at = eye.add(0.0D, -0.1D, 0.0D).add(shift), velocity = direction.normalize().scale(3.0D);
 		for (int tick = 0; tick < 60; tick++) {
 			for (int part = 0; part < SUBSTEPS; part++) {
@@ -60,7 +60,7 @@ public final class BowShotVerification {
 	}
 
 	/** The one answer of the flight and its neighbours a little to every side, or null for a graze. */
-	private static End clearly(ForestHuntTickVerification.Fixture world, Vec3 eye, Vec3 direction, AABB body) {
+	private static End clearly(EndermanHuntTickVerification.Fixture world, Vec3 eye, Vec3 direction, AABB body) {
 		End end = fly(world, eye, direction, Vec3.ZERO, body);
 		for (int side = 0; side < 6; side++) {
 			double step = side % 2 == 0 ? GRAZE : -GRAZE;
@@ -74,7 +74,7 @@ public final class BowShotVerification {
 		return Math.hypot(a.x - b.x, a.z - b.z);
 	}
 
-	private static void verifyShots(ForestHuntTickVerification.Fixture world) throws Exception {
+	private static void verifyShots(EndermanHuntTickVerification.Fixture world) throws Exception {
 		Random random = new Random(24L);
 		int reached = 0, stopped = 0, past = 0, scattered = 0;
 		for (int shot = 0; shot < 400; shot++) {
@@ -148,7 +148,7 @@ public final class BowShotVerification {
 		return new Vec3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), Math.cos(yaw) * Math.cos(pitch));
 	}
 
-	private static void verifyShotStraightUp(ForestHuntTickVerification.Fixture world) throws Exception {
+	private static void verifyShotStraightUp(EndermanHuntTickVerification.Fixture world) throws Exception {
 		world.level.blocks.clear();
 		world.move(new Vec3(10.5D, 64.0D, -7.5D));
 		Entity target = world.enderman(new Vec3(10.5D, 80.0D, -7.5D), null);

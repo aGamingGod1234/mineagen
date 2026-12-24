@@ -330,6 +330,41 @@ final class AgentVoice {
 				: code.contains("TIMEOUT") || code.contains("TIMED_OUT") ? "my AI took too long to answer." : "something went wrong with my AI.";
 	}
 
+	/** The AI program on the computer running the world can't be used; the server log keeps the full reason and every way to fix it. */
+	static String programTrouble(String code, String provider) {
+		String program = provider.equals("codex") ? "Codex" : provider.equals("claude") ? "Claude Code" : "my AI";
+		String signIn = provider.equals("codex") ? "Run codex login there" : provider.equals("claude") ? "Run claude auth login there" : "Sign in there";
+		return "I need you: " + switch (code) {
+			case "PROVIDER_CLI_UNAUTHENTICATED" -> program + " isn't signed in on the computer running this world. " + signIn + ", then restart Minecraft there too.";
+			case "PROVIDER_CLI_MISSING" -> program + " isn't installed on the computer running this world. Install it there and sign in, then restart Minecraft there too.";
+			default -> program + " isn't working on the computer running this world. The reason is in logs/latest.log there.";
+		};
+	}
+
+	/** What a player who cannot control agents reads for {@link #accountTrouble}. */
+	static final String NO_ANSWER = "My AI can't answer right now.";
+
+	/**
+	 * The AI program refused, such as for an expired login, used-up credit or too many requests. Some of these pass by
+	 * themselves, so this asks for nobody. It keeps the program's own sentences, less any the coordinator blanked a part of
+	 * ("Please run [location redacted]" was "/login") and the raw data at the end, which the log does have.
+	 */
+	static String accountTrouble(String message) {
+		int data = message.indexOf('{');
+		var parts = new java.util.ArrayList<String>();
+		for (String part : (data < 0 ? message : message.substring(0, data)).strip().split(" · ")) {
+			String kept = java.util.Arrays.stream(part.strip().split("(?<=[.!?])\\s+")).filter(sentence -> !BLANKED.matcher(sentence).find())
+					.collect(java.util.stream.Collectors.joining(" "));
+			if (!kept.isEmpty()) parts.add(kept);
+		}
+		String words = String.join(" · ", parts);
+		return NO_ANSWER + (words.isEmpty() ? "" : " It says: " + words + (words.matches(".*[.!?]") ? "" : "."))
+				+ (SIGN_IN.matcher(message).find() ? " You may have to sign it in again on the computer running this world." : "")
+				+ (data < 0 && !words.isEmpty() ? "" : " There's more in logs/latest.log on the computer running this world.");
+	}
+
+	private static final Pattern BLANKED = Pattern.compile("[\\[\\]<>]");
+	private static final Pattern SIGN_IN = Pattern.compile("(?i)\\blog(?:ged)? ?in\\b|\\bsign(?:ed)? ?in\\b|api key|oauth|authenticat|\\b401\\b");
 	private static final Pattern CODE = Pattern.compile("[A-Za-z0-9]+_[A-Za-z0-9_]+|[{}<>\\[\\]]");
 
 	private static String amount(String expected) {

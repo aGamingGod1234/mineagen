@@ -32,6 +32,7 @@ class SurvivalPlanner extends ScriptedPlanner {
 	}
 	async run(request) {
 		await seen(request, { x: 0, y: 79, z: 0, blockId: 'minecraft:oak_log' }, 'a view of the log');
+		const hidden = hideDrop();
 		await super.run(request);
 		if (this.results[0]?.state !== 'SUCCEEDED') {
 			// The result names only the last reason. What each step of the order did, and what the bot saw last, say why.
@@ -40,6 +41,9 @@ class SurvivalPlanner extends ScriptedPlanner {
 		}
 		assert.equal(this.results[0]?.state, 'SUCCEEDED', JSON.stringify(this.results));
 		await until(() => commands.length && commands.length === acknowledgements.length, 'gather acknowledgements');
+		const moved = await hidden;
+		console.error(/^Modified entity data/.test(moved) ? 'The log lay behind the lip.'
+			: `The log was gone before it could be moved, so this game does not test the lip: ${moved}`);
 		await world(1);
 		gathered(request.agentId, request.goalRevision);
 		await checkMining(request);
@@ -74,6 +78,15 @@ bridge.send = async (type, agentId, payload, ...rest) => {
 bridge.on('action_result', ({ agentId, payload }) => terminals.push({ agentId, ...payload }));
 let lastView = null;
 bridge.on('observation', ({ payload }) => { lastView = payload; });
+
+// The bot digs the log from the block west of it, one block higher. A log that lands at the west wall of that hole is
+// behind the lip, out of the bot's view; by chance that is about 1 game in 50. Put it there every time.
+async function hideDrop() {
+	await new Promise(resolve => bridge.on('action_result', ({ payload }) => {
+		if (payload.actionType === 'break_block' && payload.state === 'SUCCEEDED') resolve();
+	}));
+	return command('execute positioned 0.5 79 0.5 as @e[type=item,distance=..3] run data merge entity @s {Motion:[0.0d,0.0d,0.0d],Pos:[0.13d,79.0d,0.5d]}');
+}
 
 async function until(predicate, label, timeout = 10000) {
 	const end = Date.now() + timeout;
