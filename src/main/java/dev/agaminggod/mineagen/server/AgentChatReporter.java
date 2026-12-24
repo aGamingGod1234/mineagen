@@ -98,7 +98,7 @@ public final class AgentChatReporter {
 						|| record.state() == dev.agaminggod.mineagen.agent.AgentLifecycleState.STARTING;
 				String status = feed.line(id, stepLine(server, record), planning, AgentServerRuntime.awaitingConfirmation(server, record.agentId()), now);
 				if (manager.automaticProgress(record.agentId()) && record.state().isActive() && player.isAlive() && !status.isBlank()) {
-					statuses.add(noticeLine(manager.displayName(record), record.profile().provider(), "info", status));
+					statuses.add(voiceLine(manager.displayName(record), status, AgentVoice.CHALK));
 				}
 			});
 		}
@@ -237,14 +237,33 @@ public final class AgentChatReporter {
 	}
 
 	public static void stillPlanning(AgentManager manager, AgentRecord record) {
-		// Periodic planner heartbeats do not belong in player chat; tick() shows "Thinking... N s" on the action bar.
+		// Periodic planner heartbeats do not belong in player chat; tick() shows "Thinking, N seconds so far" on the action bar.
 	}
 
 	public static void acting(AgentManager manager, AgentRecord record, ServerActionRequest request) {
 		if (defer(manager.server(), () -> acting(manager, record, request))) return;
 		// Speech can run alongside a body action and must not replace its status.
 		if (request.type() != dev.agaminggod.mineagen.protocol.ActionType.CHAT) {
-			feed(manager).acting(record.agentId().toString(), request.actionId(), AgentActivityPresentation.status(request.type(), request.arguments()), System.currentTimeMillis());
+			feed(manager).acting(record.agentId().toString(), request.actionId(), AgentVoice.doing(request.type(), request.arguments(), targetBlock(manager, record, request)), System.currentTimeMillis());
+		}
+	}
+
+	/** The id of the block a job works on, for the action bar only; "" when it names none, or its chunk isn't there: never wait for one here. */
+	private static String targetBlock(AgentManager manager, AgentRecord record, ServerActionRequest request) {
+		switch (request.type()) {
+			case MINE_VEIN, BREAK_BLOCK, INTERACT_BLOCK -> { }
+			default -> { return ""; }
+		}
+		var arguments = request.arguments();
+		try {
+			if (!arguments.has("x") || !arguments.has("y") || !arguments.has("z")) return "";
+			var position = net.minecraft.core.BlockPos.containing(arguments.get("x").getAsDouble(), arguments.get("y").getAsDouble(), arguments.get("z").getAsDouble());
+			var player = manager.findAgentPlayer(record.agentId()).orElse(null);
+			var chunk = player == null ? null : player.level().getChunkSource().getChunkNow(position.getX() >> 4, position.getZ() >> 4);
+			var state = chunk == null ? null : chunk.getBlockState(position);
+			return state == null || state.isAir() ? "" : net.minecraft.core.registries.BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+		} catch (RuntimeException notABlock) {
+			return "";
 		}
 	}
 
