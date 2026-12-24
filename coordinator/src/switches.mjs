@@ -653,6 +653,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A pillar the AI orders steps to the middle of its block before each jump and digs out the block over the head, with the best tool in the bag, then looks into the opening before it goes on. It leaves doors, chests, building blocks (a roof), protected and very hard blocks, a block with water or lava seen on or beside it or lava heard behind it, and sand or gravel that may bring more down; then the pillar stops as before and says why. When a fluid shows in the opening it puts a block back. Pillars escape and the portal builds raise for themselves stay as before. In 39 recorded games 14 of the 27 pillars that began and failed stopped under a leaf or a block of rock (one reader).',
 		readers: ['PillarThrough.java of (per build pillar)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same new places with it on against off: more pillars reach the asked height (p below 0.05), with no more deaths, falls or health lost; then default on and drop the switch.' } }),
+	// ShelterHere.java of(): per build_shelter the AI orders.
+	entry({ name: 'build.shelterHere', env: 'MINEAGEN_BUILD_SHELTER_HERE', property: 'mineagen.build.shelterHere', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A build_shelter the AI orders goes up where the body can stand: when the asked cell has no whole floor or no way to it and the body is within 3 blocks of it, the walls go round the nearest cell the body can stand in, and the answer says so. A wall with no ground under it gets its floor first, laid crouched over the edge from the side of the block underfoot, never over lava seen below nor over a deep drop with a monster near. The walls reflexes and fights raise stay as before. In 39 recorded games 18 of 60 shelter orders ended for one of these two reasons.',
+		readers: ['ShelterHere.java of (per build_shelter)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same new places with it on against off: more shelters stand closed round the body (p below 0.05), with no more deaths, falls or health lost; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

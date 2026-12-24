@@ -126,7 +126,7 @@ export async function ready(s, [x, z]) {
 }
 
 /** Puts the body at the lot and lets it look round, or says why the lot cannot be played. */
-async function stand(s, lot) {
+export async function stand(s, lot) {
 	const [x, z] = lot.column, there = `execute positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves`;
 	await ready(s, lot.column);
 	let feet;
@@ -147,7 +147,7 @@ async function stand(s, lot) {
 		feet = Math.floor(at[1] + 0.01);
 		await s.command(`tp ${AGENT} ${x + 0.5 + lot.off[0]} ${at[1]} ${z + 0.5 + lot.off[1]} ${lot.yaw} 20`);
 	}
-	await s.command(`item replace entity ${AGENT} weapon.mainhand with minecraft:${lot.item} 16`);
+	await s.command(`item replace entity ${AGENT} weapon.mainhand with minecraft:${lot.item} ${lot.count ?? 16}`);
 	await s.idleSleep(600);
 	await lookAbout(s, x, feet, z);
 	return { feet, at: await s.vector('Pos') };

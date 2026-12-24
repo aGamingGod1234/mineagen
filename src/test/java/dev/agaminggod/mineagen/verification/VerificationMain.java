@@ -434,6 +434,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.BreakSightlineVerification.class, dev.agaminggod.mineagen.server.runtime.BreakSightlineVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.PlaceStepVerification.class, dev.agaminggod.mineagen.server.runtime.PlaceStepVerification::verify);
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.PillarThroughVerification.class, dev.agaminggod.mineagen.server.runtime.controller.PillarThroughVerification::verify);
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.ShelterHereVerification.class, dev.agaminggod.mineagen.server.runtime.controller.ShelterHereVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.perception.BreakExposureEvidenceVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.SeenTerrainVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.DropAheadVerification.verify();

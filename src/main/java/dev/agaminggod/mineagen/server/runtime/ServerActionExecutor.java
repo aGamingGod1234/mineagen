@@ -2043,7 +2043,7 @@ public final class ServerActionExecutor {
 			throw new AgentDomainException("INVALID_SHELTER_BLOCK", "Shelter walls need a carried full solid block that does not fall");
 		return new dev.agaminggod.mineagen.server.runtime.controller.ServerShelterController(blockPosition(arguments),
 				Direction.byName(string(arguments, "opening")), !arguments.has("roof") || bool(arguments, "roof"),
-				integer(arguments, "timeoutMs"), GameClock.nowMs(), shelterEnvironment(parent, item));
+				integer(arguments, "timeoutMs"), GameClock.nowMs(), shelterEnvironment(parent, item)).here();
 	}
 
 	/** A break through the ordinary gates for clearing. {@code lavaBelowOnly}: lava under the block does not refuse it (lava never flows up). */
@@ -2096,6 +2096,9 @@ public final class ServerActionExecutor {
 			public String place(ServerPlayer body, BlockPos at, Direction face) {
 				return placeBlock(protection, body, at, face, item, DesiredBlockState.parse(null, expectedBlockId(item)), false).placed()
 						? null : "Vanilla placement did not place a block";
+			}
+			public dev.agaminggod.mineagen.server.runtime.controller.ServerController lay(BlockPos at, Direction face, long until, java.util.function.Consumer<AgentInputState> press, Runnable let) {
+				return new LedgeLay(at, face, until, this, press, let);
 			}
 		};
 	}
