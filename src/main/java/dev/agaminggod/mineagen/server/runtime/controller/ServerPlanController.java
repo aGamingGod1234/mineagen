@@ -989,6 +989,7 @@ public final class ServerPlanController implements ServerController {
 	}
 
 	private void newSpot() {
+		wayFrom = null;
 		stuckHere.clear();
 		lookedHere.clear();
 		current = null;
