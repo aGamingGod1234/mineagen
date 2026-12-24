@@ -189,6 +189,7 @@ public final class ServerTravelController implements ServerController {
 	private boolean centred, stepSneak;
 	private int stepSpan = 1;
 	private int tunnelWatch, tunnelReach;
+	private final TunnelPace pace = new TunnelPace();
 	private BlockPos handPassageBase;
 	// A basalt block takes 125 ticks by hand; slower conditions (mining in midair) are refused.
 	private static final int HAND_PASSAGE_TICKS = 130;
@@ -1850,7 +1851,10 @@ public final class ServerTravelController implements ServerController {
 		}
 		double dx = goal.x() + 0.5D - player.getX(), dz = goal.z() + 0.5D - player.getZ();
 		// Done on the goal's column within a block of its height: soul sand, slabs or a stale cell can put the feet a level off.
-		if (stepArrived(player.position(), feet(player), goal, player.onGround())) return moveDone(player, nowEpochMs);
+		if (stepArrived(player.position(), feet(player), goal, player.onGround())) {
+			if (pace.letGo(player)) apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), false, false, false), stepSneak, false, false, nowEpochMs);
+			return moveDone(player, nowEpochMs);
+		}
 		if (moveTicks > 80) return moveFailed(player, "Could not step onto " + cell(goal));
 		if (moveTicks == 1) {
 			MinecraftNavigationWorld world = new MinecraftNavigationWorld(player.level(), player);
@@ -1861,11 +1865,51 @@ public final class ServerTravelController implements ServerController {
 			stepSneak = move.kind() == TravelBuilder.Kind.CROSS
 					|| move.count() == 0 && Math.abs(lateral) > STEP_LINE && (edgeBeside(world, moveFeet) || edgeBeside(world, goal))
 					|| !world.isStandable(past) && !wallRunout || world.exposureCost(past) > 0;
+			pace.walksTo(TunnelPace.enabled() && tunnelGoesOn(player, world, goal, direction) ? new BlockPos(past.x(), past.y() + 1, past.z()) : null);
+		}
+		BlockPos ahead = pace.mineAhead(player, mayModify), flooded = pace.flooded(player);
+		if (flooded != null) {
+			// As in a tunnel step: lava is plugged with a block first, else the body backs off.
+			if (LavaStep.lava(player.level().getBlockState(flooded))) {
+				Boolean plugged = plugLava(player, flooded, nowEpochMs);
+				if (plugged == null) return null;
+				if (plugged) return fail(player, "TUNNEL_LAVA_PLUGGED", "Lava flowed into the opened tunnel at " + cell(flooded)
+						+ "; plugged it with a block and did not go on this way");
+			}
+			releaseInput(player);
+			return retreat(player, nowEpochMs, "TUNNEL_FLOODED", "Fluid flowed into the opened tunnel at " + cell(flooded) + "; not entered");
+		}
+		if (pace.lavaBehind(player)) {
+			// The step ends in the cell the body is in; the move after it is judged from there with the lava in view.
+			stepSpan = Math.clamp(marchedCells(moveFeet, feet(player)), 1, stepSpan);
+			pace.walksTo(null);
+			goal = moveFeet.offset(direction.getStepX() * stepSpan, 0, direction.getStepZ() * stepSpan);
+			dx = goal.x() + 0.5D - player.getX();
+			dz = goal.z() + 0.5D - player.getZ();
+		}
+		if (ahead != null) {
+			float[] look = TravelBuilder.lookAt(player.getEyePosition(), TravelBuilder.miningAim(player.getEyePosition(), ahead));
+			apply(player, new AgentInputStates.MotorTarget(look[0], look[1], true, false, stepSpan >= 4 && dx * dx + dz * dz > 4.0D && !stepSneak
+					&& player.getFoodData().getFoodLevel() > SPRINT_FOOD, (float) Math.toDegrees(Math.atan2(-dx, dz))), stepSneak, pace.press(player, ahead), false, nowEpochMs);
+			return null;
 		}
 		float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
 		boolean jump = goal.y() > moveFeet.y() && player.onGround() && dx * dx + dz * dz < 1.44D && feet(player).y() < goal.y();
 		apply(player, new AgentInputStates.MotorTarget(yaw, 30.0F, true, jump, stepSpan >= 4 && dx * dx + dz * dz > 4.0D && !stepSneak && player.getFoodData().getFoodLevel() > SPRINT_FOOD), stepSneak, false, false, nowEpochMs);
 		return null;
+	}
+
+	/** Whether this level run is still a tunnel past {@code goal}, by the same questions {@link #moveDone} asks on arrival there. */
+	private boolean tunnelGoesOn(ServerPlayer player, MinecraftNavigationWorld world, GridPosition goal, Direction direction) {
+		if (move.kind() != TravelBuilder.Kind.STEP || move.count() != 0 || routeLeg || retreatCode != null || direction != buildDirection
+				|| buildRun + marchedCells(moveFeet, goal) >= BUILD_RUN) return false;
+		Vec3 there = new Vec3(goal.x() + 0.5D, player.getY(), goal.z() + 0.5D);
+		// The trip ends on the way there once it counts as arrived: nothing past that is touched.
+		if (left(there) <= tolerance && (!Double.isFinite(targetY) || Math.abs(goal.y() - targetY) <= heightTolerance())) return false;
+		if (left(there.add(direction.getStepX(), 0.0D, direction.getStepZ())) >= left(there)) return false;
+		TravelBuilder.Plan next = TravelBuilder.decide(world, states(world), goal, direction, TravelBuilder.blockSlot(player) >= 0,
+				Double.isFinite(targetY) ? (int) Math.floor(targetY) - goal.y() : 0);
+		return next.possible() && next.kind() == TravelBuilder.Kind.TUNNEL && tunnelRefusal(player, world, goal, direction) == null;
 	}
 
 	/** A batched step spends its actual cells; a stationary mining or fire-clearing move spends none. */
@@ -2124,7 +2168,9 @@ public final class ServerTravelController implements ServerController {
 		}
 		if (target == null) {
 			// The watch window follows the last mining input in the batch; no freshly mined cell is entered while it runs.
-			if (tunnelWatch++ < TUNNEL_WATCH_TICKS) {
+			// A closed-in cut still gets one tick: the attack key comes up before anything stands in the crosshair behind it.
+			int watch = TunnelPace.enabled() && TunnelPace.closedIn(player, body.relative(direction.getOpposite()), direction, tunnelReach) ? 1 : TUNNEL_WATCH_TICKS;
+			if (tunnelWatch++ < watch) {
 				BlockPos end = body.relative(direction, Math.max(0, tunnelReach - 1));
 				float[] into = TravelBuilder.lookAt(player.getEyePosition(), Vec3.atCenterOf(end).add(direction.getStepX() * 0.5D, 0, direction.getStepZ() * 0.5D));
 				apply(player, new AgentInputStates.MotorTarget(into[0], into[1], false, false, false), true, false, false, nowEpochMs);

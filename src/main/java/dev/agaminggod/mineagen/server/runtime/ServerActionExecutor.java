@@ -34,6 +34,7 @@ import dev.agaminggod.mineagen.server.runtime.input.ControlSequence;
 import dev.agaminggod.mineagen.server.runtime.input.SneakSettling;
 import dev.agaminggod.mineagen.server.runtime.controller.ThrowPreview;
 import dev.agaminggod.mineagen.server.runtime.controller.ServerRangedUseController;
+import dev.agaminggod.mineagen.server.runtime.input.DigPause;
 import dev.agaminggod.mineagen.server.runtime.input.InputLease;
 import dev.agaminggod.mineagen.server.runtime.input.InputOwner;
 import dev.agaminggod.mineagen.server.runtime.input.LeasedServerInputController;
@@ -4258,11 +4259,11 @@ public final class ServerActionExecutor {
 		}
 
 		/**
-		 * Carpet's 5-tick blockHitDelay after a break is vanilla's destroyDelay, which only throttles a held attack key; a
-		 * freshly pressed key starts at once, as every break action presses anew.
+		 * Carpet's 5-tick blockHitDelay after a break is vanilla's destroyDelay. Without body.digPauseKept every break
+		 * action drops it; with it only a block that breaks at the first touch does, as on a client.
 		 */
 		private void clearPostBreakDelay() {
-			((EntityPlayerActionPackAccessor) (Object) OfflineAgentPlayers.actions(player)).mineagen$setBlockHitDelay(0);
+			DigPause.press(player, block);
 		}
 
 		/** A changed plant counts only with this action's removal receipt; the next target is revalidated afterward. */

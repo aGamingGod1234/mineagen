@@ -641,6 +641,30 @@ export const SWITCHES = Object.freeze([
 		reason: 'A travel_to or dig_to that stops for a mob near or a hit from one fights it and goes on with the same order (a dig walks back to where it stopped first), its own time still counting; at most four fights an order. It fights only with a sword or axe in the bag, 12 health, health for three hits from every mob near, and up to three mobs near that it can all beat on foot (zombies, skeletons, spiders, drowned, silverfish, slimes); it stays within 10 blocks of where it stopped and breaks off at 9 health. On a walk with room to run it lets a lone creeper come and steps out of the blast. A walk goes on past a walking mob more than 12 blocks off (20 when it holds a bow or trident) and stops for it only up close (176 of 435 recorded mob stops were for a mob that far). Witches, endermen and flyers still stop the order, and so does fightThrough:false. A mob it cannot get at is passed once, and fought if it comes within 3.5 blocks. In 24 full games on main (18 to 22 Dec) 308 walks and digs ended for a mob near.',
 		readers: ['ServerActionExecutor.java carriesOn (per travel_to and dig_to)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths and no more health lost for each finished order; then default on and drop the switch.' } }),
+	// HeldDigKey.java enabled(): per tick, while a pause runs.
+	entry({ name: 'body.fasterHands', env: 'MINEAGEN_BODY_FASTER_HANDS', property: 'mineagen.body.fasterHands', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'The pause of a quarter second after each broken block runs while the body turns to the next block or steps on, as for a player who keeps the attack key held. Before, it began only once the crosshair was on the next block. The pause itself and the mining speed stay the ones of the game.',
+		readers: ['HeldDigKey.java enabled (per tick while a pause runs)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// TunnelPace.java enabled(): per tunnel step.
+	entry({ name: 'travel.tunnelPace', env: 'MINEAGEN_TRAVEL_TUNNEL_PACE', property: 'mineagen.travel.tunnelPace', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A walk that tunnels goes straight into the cut when every block around it is in view, dry, whole and not loose (sand and gravel wait), and mines the next block while it walks up to it. Before, it always stood 12 ticks looking in and walked with the pick at rest.',
+		readers: ['TunnelPace.java enabled (per tunnel step)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigPause.java enabled(): per block a break action or an operator's click starts on.
+	entry({ name: 'body.digPauseKept', env: 'MINEAGEN_BODY_DIG_PAUSE_KEPT', property: 'mineagen.body.digPauseKept', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A break action and an operator click wait out the pause of a quarter second after the last broken block, as a player has to. A block that breaks at the first touch still breaks inside it. Before, both dropped the pause, which no player can do.',
+		readers: ['DigPause.java enabled (per block started)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: no fewer orders finished and no more deaths; it takes away an unfair gain, so it need not win; then default on and drop the switch.' } }),
+	// DigPace.java enabled(): per tick of a dig's walk into the next step.
+	entry({ name: 'dig.stepPace', env: 'MINEAGEN_DIG_STEP_PACE', property: 'mineagen.dig.stepPace', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A dig walks right off the lip of its next step, and mines on as it comes to rest, when uncut rock in view behind that step stops it. Before, it let go of forward before the lip, stopped, and pressed again.',
+		readers: ['DigPace.java enabled (per tick of a step)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
