@@ -3,6 +3,7 @@
 
 import { heldCounts, keepPickaxeMakings, planObtain } from './obtain-plan.mjs';
 import { getSwitch } from './switches.mjs';
+import { enoughForTheWork } from './enough-work.mjs';
 
 /** The habit stays out of the way while hurt: low health is recovery's job, not kit's. */
 export const KIT_MIN_HEALTH = 10;
@@ -274,7 +275,8 @@ export async function keepKit(body, craft, { stopped = () => false, reserved = n
 	const startTopUp = () => { if (!toppedUp) { toppedUp = true; onTopUp(); } };
 	for (let index = 0; index < cap && !stopped(); index += 1) {
 		// A top-up's chestplate may follow its raw iron in the same run (its fuel gathered then); a repeat of either ends the run.
-		const step = nextKitStep(await body.observe(), { reserved, topUp, triedIronLevel, pendingStations });
+		const o = await body.observe();
+		const step = nextKitStep(o, { reserved, topUp, triedIronLevel, pendingStations });
 		if (step === null) break;
 		let result;
 		const name = step.itemId.replace(/^minecraft:/, '');
@@ -283,7 +285,8 @@ export async function keepKit(body, craft, { stopped = () => false, reserved = n
 		else if (step.kind === 'dig') {
 			triedIronLevel = true;
 			startTopUp();
-			result = await body.act('dig_to', IRON_LEVEL_STAIRS);
+			const stairs = getSwitch('orders.enoughForTheWork').value ? enoughForTheWork('dig_to', IRON_LEVEL_STAIRS, o.position ?? o.player?.position ?? o.player) : IRON_LEVEL_STAIRS;
+			result = await body.act('dig_to', stairs);
 			done.push(`stairs toward y16 for iron (${result?.reasonCode ?? result?.state ?? 'no result'})`);
 			if (['SUCCEEDED', 'FAILED', 'TIMED_OUT'].includes(result?.state)) continue;
 		}
