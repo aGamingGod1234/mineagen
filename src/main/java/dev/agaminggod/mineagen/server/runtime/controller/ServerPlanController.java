@@ -535,12 +535,12 @@ public final class ServerPlanController implements ServerController {
 		// A fire in its hearth, a chest in a niche: with a wall behind and on both sides, it can only be turned as drawn while the back is open.
 		held.clear();
 		for (Work work : left) {
-			if (work.kind == null || work.kind.look() == null || work.kind.partner() != null) continue;
+			if (work.kind == null || work.kind.look() == null || work.kind.partner() != null || work.kind.late() == 0) continue;
 			BlockPos back = work.at.relative(work.kind.look().getOpposite());
 			if (!solidPlan.contains(back) || !solidPlan.contains(work.at.relative(work.kind.look().getClockWise())) || !solidPlan.contains(work.at.relative(work.kind.look().getCounterClockWise()))) continue;
 			work.early = true;
 			held.put(back, work);
-			held.put(back.above(), work);
+			if (solidPlan.contains(back.above())) held.put(back.above(), work);
 		}
 		int up = Math.min(MAX_PILLAR, plan.high.getY() - 3);
 		TickResult missing = missing(player, need, up > 0 && need.isEmpty() ? 0 : up);
