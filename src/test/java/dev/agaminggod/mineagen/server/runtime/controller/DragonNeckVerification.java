@@ -76,7 +76,34 @@ public final class DragonNeckVerification {
 		n++;
 		check(DragonNeck.approach(flat, 5.5D, 63, 0.0D, 9.0D, breath::unsafeCell).isEmpty(), "it does not walk for nothing");
 		n++;
+		int[] reads = {0};
+		WalkabilityView open = cell -> { reads[0]++; return cell.y() < 60 ? WalkabilityView.Cell.SAFE_SUPPORT : WalkabilityView.Cell.CLEAR; };
+		check(!DragonNeck.approach(open, 5.5D, 63, 0.0D, 30.0D, cell -> false).isEmpty() && reads[0] < 600, "it reads the nearest columns only, not the whole ground round the dragon (" + reads[0] + ")");
+		n++;
+		// Steps: 2.7 clear under the head at 60 (it crouches), a block lower it stands.
+		check(DragonNeck.blockedStep(step(6, 60, 6, 59, TraversalType.DROP_DOWN), low), "a crouched body does not step down a block");
+		n++;
+		check(!DragonNeck.blockedStep(step(12, 60, 11, 59, TraversalType.DROP_DOWN), low), "clear of the dragon it does");
+		n++;
+		check(DragonNeck.blockedStep(step(8, 59, 7, 60, TraversalType.JUMP_UP), low), "nor does it jump up under the head");
+		n++;
+		check(!DragonNeck.blockedStep(step(13, 59, 12, 60, TraversalType.JUMP_UP), low), "clear of the dragon it does");
+		n++;
+		check(!DragonNeck.blockedStep(way(9, 8, 7, 6), low), "level ground under the head is walked, crouched");
+		n++;
+		check(high.rises(6.5D, 60.0D, 0.0D, 0.0D) && !high.unsafe(6.5D, 60.0D, 0.0D), "where it stands under the head it does not jump");
+		n++;
+		check(new DragonPerchSafety.Zones(dragon(65.1D), none, true, none).rises(6.5D, 61.2D, 0.0D, 0.0D) && !new DragonPerchSafety.Zones(dragon(65.1D), none, true, none).rises(6.5D, 60.0D, 0.0D, 0.0D),
+				"a jump is judged at a standing body's height");
+		n++;
+		check(DragonNeck.breathBeside(List.of(circle), 5.5D, 0.0D) && !DragonNeck.breathBeside(List.of(new DragonPerchSafety.Circle(25.0D, 60.0D, 0.0D, 5.0D)), 5.5D, 0.0D),
+				"only breath beside the neck is waited out");
+		n++;
 		return n;
+	}
+
+	private static List<PathNode> step(int x, int y, int toX, int toY, TraversalType how) {
+		return List.of(new PathNode(new GridPosition(x, y, 0), TraversalType.START), new PathNode(new GridPosition(toX, toY, 0), how));
 	}
 
 	private static List<PathNode> way(int... xs) {

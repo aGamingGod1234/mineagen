@@ -4,6 +4,7 @@ import carpet.patches.EntityPlayerMPFake;
 import dev.agaminggod.mineagen.agent.AgentId;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard;
+import dev.agaminggod.mineagen.server.runtime.controller.DragonNeck;
 import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.WeakHashMap;
@@ -99,7 +100,8 @@ public final class ModelPlayerInputBridge {
 		// The sprint the body will really take this tick (the action pack drops a held sprint key the same way).
 		boolean sprintKey = state != null && state.sprint() && !state.sneak() && VanillaSprint.enoughFood(player.isPassenger(),
 				player.getFoodData().getFoodLevel(), player.getAbilities().mayfly);
-		return BrinkGuard.tick(player, forward, strafe, sneak, jump, clickUse, inputPresence(state), sprintKey);
+		DragonNeck.liftLow(player);
+		return DragonNeck.staysLow(player, BrinkGuard.tick(player, forward, strafe, sneak, jump, clickUse, inputPresence(state), sprintKey));
 	}
 
 	static BrinkGuard.InputPresence inputPresence(AgentInputState state) {

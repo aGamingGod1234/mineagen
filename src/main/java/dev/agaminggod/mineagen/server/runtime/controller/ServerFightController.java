@@ -191,6 +191,13 @@ public final class ServerFightController implements ServerController {
 	/** No spot to hit from for now: the breath on the ground or the turning head goes away by itself. */
 	private boolean waitingForSpot;
 	private int neckHits, neckCrouchTicks, neckLeaves, neckWaitTicks;
+	/** Ticks of the wait running now; it ends for good at DragonNeck.WAIT_TICKS. */
+	private int neckWait;
+	/** Where the last route led: the body walks on to its middle, not only over its edge. */
+	private GridPosition neckSpot;
+	/** Spots whose way needs a step no body makes under the dragon, for the neck where it was then. */
+	private final Set<GridPosition> neckBlocked = new java.util.HashSet<>();
+	private Vec3 neckBlockedAt;
 	private List<PathNode> route;
 	private boolean keepBlazeRouteLevel;
 	/** The spawner hold's defend: its blaze approach stays on the cell's deck (no one-block steps). */
@@ -402,8 +409,10 @@ public final class ServerFightController implements ServerController {
 		ticksOnTarget++;
 		if (strike instanceof net.minecraft.world.entity.boss.enderdragon.EnderDragonPart dragonPart) {
 			var phase = dragonPart.parentMob.getPhaseManager().getCurrentPhase();
-			if (phase.isSitting()) dragonSat = true;
-			if (neckStrike && phase.isSitting()) strike = DragonNeck.part(strike);
+			if (phase.isSitting()) {
+				dragonSat = true;
+				if (neckStrike) strike = DragonNeck.part(strike);
+			}
 			// A fight started as it lifts off (it still looks perched for a moment) steps clear too.
 			else if (dragonSat || phase.getPhase() == net.minecraft.world.entity.boss.enderdragon.phases.EnderDragonPhase.TAKEOFF) {
 				BrinkGuard.keepLevel(player, this, false);
@@ -452,7 +461,7 @@ public final class ServerFightController implements ServerController {
 		if (perchZones != null) {
 			// Where the breath is, not only how many clouds, moves the safe spots: search again.
 			int breathKey = perchZones.breath().stream().mapToInt(c -> java.util.Objects.hash(Math.round(c.x()), Math.round(c.y()), Math.round(c.z()))).sum();
-			if (breathKey != perchBreathSeen) { perchBreathSeen = breathKey; recheckRequested = true; lastReachTick = Long.MIN_VALUE / 2; }
+			if (breathKey != perchBreathSeen) { perchBreathSeen = breathKey; recheckRequested = true; lastReachTick = Long.MIN_VALUE / 2; neckBlocked.clear(); }
 			// Inside the head, neck, wings or breath (standing, or knocked up into them): no swing from here, walk to a safe spot.
 			if (perchZones.unsafe(player.getX(), player.getY(), player.getZ())) {
 				if (canHit && player.onGround()) { recheckRequested = true; lastReachTick = Long.MIN_VALUE / 2; }
@@ -468,10 +477,12 @@ public final class ServerFightController implements ServerController {
 		if (canHit) {
 			holdingForReach = false;
 			unseenRoute = null;
+			neckWait = 0;
 			clock.progressed();
 		} else if (waitingForSpot) {
 			clock.progressed();
 			neckWaitTicks++;
+			neckWait++;
 		}
 		if (pursue && !blazeWait && clock.observe(distance) >= SwimPlanning.unreachableTicks(
 				SwimPlanning.floatJump(player.isInWater(), player.onGround(), player.isUnderWater()), UNREACHABLE_TICKS)) {
@@ -539,16 +550,19 @@ public final class ServerFightController implements ServerController {
 				: waypoint != null && step.forward() > 0.0F ? routeForward(player, waypoint, step.forward(), yawError)
 				: safeForward(player, step.forward(), yaw, yawError);
 		float strafe = footwork == null ? 0.0F : footwork.strafe();
-		if (leavingBreath && canHit && waypoint != null && routeForward(player, waypoint, 1.0F, 0.0F) > 0.0F) {
-			// Sideways or backwards to the spot beside the neck, eyes and sword on it.
-			float[] keys = BrinkGuard.keysToward(yaw, waypoint.position().x() + 0.5D - player.getX(), waypoint.position().z() + 0.5D - player.getZ());
+		// Sideways or backwards to the spot beside the neck, eyes and sword on it.
+		GridPosition sidle = !neck || !pursue ? null : waypoint == null ? unsettledSpot(player, canHit)
+				: leavingBreath && canHit && routeForward(player, waypoint, 1.0F, 0.0F) > 0.0F ? waypoint.position() : null;
+		if (sidle != null) {
+			float[] keys = BrinkGuard.keysToward(yaw, sidle.x() + 0.5D - player.getX(), sidle.z() + 0.5D - player.getZ());
 			double[] way = BrinkGuard.worldHeading(yaw, keys[0], keys[1]);
-			if (!perchZones.unsafe(player.getX() + way[0] * 0.6D, player.getY(), player.getZ() + way[1] * 0.6D)) {
+			if (perchZones.unsafe(player.getX(), player.getY(), player.getZ())
+					|| !perchZones.unsafe(player.getX() + way[0] * 0.6D, player.getY(), player.getZ() + way[1] * 0.6D)) {
 				forward = keys[0];
 				strafe = keys[1];
-			}
+			} else sidle = null;
 		}
-		if (perchZones != null && forward != 0.0F && !perchZones.unsafe(player.getX(), player.getY(), player.getZ())) {
+		if (perchZones != null && sidle == null && forward != 0.0F && !perchZones.unsafe(player.getX(), player.getY(), player.getZ())) {
 			// No step that would carry a safe body into the head, neck, wings or breath.
 			double rad = Math.toRadians(yaw), way = Math.signum(forward) * 0.6D;
 			if (perchZones.unsafe(player.getX() - Math.sin(rad) * way, player.getY(), player.getZ() + Math.cos(rad) * way)) forward = 0.0F;
@@ -607,7 +621,8 @@ public final class ServerFightController implements ServerController {
 						player.onGround())));
 		// By a perched dragon a jump lifts the body into its neck, head or wings: only a route step-up that stays clear.
 		if (jump && perchZones != null && (footwork != null && footwork.jump() || waypoint == null
-				|| perchZones.unsafe(player.getX(), player.getY() + DragonPerchSafety.JUMP_RISE, player.getZ()))) jump = false;
+				|| (neck ? perchZones.rises(player.getX(), player.getY(), player.getZ(), 0.0D)
+						: perchZones.unsafe(player.getX(), player.getY() + DragonPerchSafety.JUMP_RISE, player.getZ())))) jump = false;
 		// Sprint follows the movement actually applied: a vanilla client drops it without forward input.
 		boolean sprint = (step.sprint() && forward > 0.0F && food > 6)
 				|| SwimPlanning.swimSprint(inWater, player.isUnderWater(), forward, food);
@@ -656,7 +671,11 @@ public final class ServerFightController implements ServerController {
 
 	/** The strike at a perched dragon this tick: whether the breath a roar announces comes down here, and where to go then. */
 	private void senseNeck(ServerPlayer player, net.minecraft.world.entity.boss.enderdragon.EnderDragon dragon) {
-		DragonNeck.striking(player);
+		DragonNeck.striking(player, dragon);
+		if (neckBlockedAt == null || neckBlockedAt.distanceTo(strike.position()) > STALE_TARGET_MOVE) {
+			neckBlocked.clear();
+			neckBlockedAt = strike.position();
+		}
 		if (perchZones.coming().isEmpty()) leaveRefused = false;
 		boolean leave = !leaveRefused && perchZones.coming(player.getX(), player.getY(), player.getZ(), 0.0D);
 		if (leave && !leavingBreath) {
@@ -668,7 +687,7 @@ public final class ServerFightController implements ServerController {
 		}
 		leavingBreath = leave;
 		// Its breath lies there or it is still turning: what is out of reach now is not out of reach for good.
-		if (waitingForSpot && perchZones.breath().isEmpty() && !DragonNeck.scanning(dragon)) waitingForSpot = false;
+		if (waitingForSpot && !DragonNeck.passes(dragon, strike, perchZones, neckWait)) waitingForSpot = false;
 	}
 
 	/** A strike at the neck found no spot or no clean way: true when that is no answer yet (stay, or look again shortly). */
@@ -676,21 +695,49 @@ public final class ServerFightController implements ServerController {
 		if (perchZones == null || !perchZones.low()) return false;
 		waitingForSpot = false;
 		DragonPerchSafety.Zones zones = perchZones;
-		if (verdict == MeleeReach.Verdict.REACHABLE && !DragonNeck.crosses(plan.nodes(), zones::unsafeCell)) return false;
+		neckSpot = null;
+		if (verdict == MeleeReach.Verdict.REACHABLE) {
+			List<PathNode> nodes = plan.nodes();
+			GridPosition spot = nodes.getLast().position();
+			if (DragonNeck.blockedStep(nodes, zones)) {
+				// It cannot jump up under the dragon, nor step down while it crouches: another spot, or none.
+				neckBlocked.add(spot);
+				for (GridPosition cell : lastReach.goals) if (cell.y() == spot.y() && zones.risesCell(cell) && spot.y() > nodes.getFirst().position().y()) neckBlocked.add(cell);
+				recheckRequested = true;
+				dropNeckRoute();
+				return true;
+			}
+			if (!DragonNeck.crosses(nodes, zones::unsafeCell)) {
+				neckSpot = spot;
+				return false;
+			}
+		}
 		if (leavingBreath) {
 			// Nowhere to go: hit until the breath comes; the breath reflex takes the body out then.
 			leaveRefused = true;
 			leavingBreath = false;
 		} else {
 			var dragon = DragonPerchSafety.perched(strike);
-			if (dragon == null || zones.breath().isEmpty() && !DragonNeck.scanning(dragon)) return false;
+			if (dragon == null || !DragonNeck.passes(dragon, strike, zones, neckWait)) return false;
 			waitingForSpot = true;
 			recheckRequested = true;
 		}
+		dropNeckRoute();
+		return true;
+	}
+
+	private void dropNeckRoute() {
 		route = null;
 		unseenRoute = null;
 		holdingForReach = false;
-		return true;
+	}
+
+	/** The spot the route led to, while the body stands over its edge and is still in the way or out of reach. */
+	private GridPosition unsettledSpot(ServerPlayer player, boolean canHit) {
+		if (neckSpot == null || route != null || CombatMoveText.feet(player).y() != neckSpot.y()
+				|| canHit && !leavingBreath) return null;
+		double off = CombatMoveText.horizontal(player.position(), neckSpot.x() + 0.5D, neckSpot.z() + 0.5D);
+		return off > 0.15D && off < 1.0D ? neckSpot : null;
 	}
 
 	/** A short step on this level, read only from seen/touched footing. BrinkGuard also catches coasting and shoves. */
@@ -904,7 +951,7 @@ public final class ServerFightController implements ServerController {
 		if (start == null) return false;
 		AABB box = strike.getBoundingBox();
 		double range = player.getAttackRangeWith(player.getMainHandItem()).effectiveMaxRange(player);
-		MeleeReach.ReachCells cells = reachCells(player, view, box, range, perchZones, leavingBreath);
+		MeleeReach.ReachCells cells = reachCells(player, view, box, range, perchZones, leavingBreath, Set.copyOf(neckBlocked));
 		reachCheck = new ReachCheck(view, cells, start, new GridPosition(Mth.floor(strike.getX()), Mth.floor(strike.getY()),
 				Mth.floor(strike.getZ())), strike.position(), box, MeleeReach.searchRadius(distance),
 				SwimPlanning.breathNodes(player.getAirSupply()));
@@ -933,13 +980,13 @@ public final class ServerFightController implements ServerController {
 	}
 
 	private static MeleeReach.ReachCells reachCells(ServerPlayer player, ObservedTerrain view, AABB box, double range,
-			DragonPerchSafety.Zones perch, boolean leavingBreath) {
+			DragonPerchSafety.Zones perch, boolean leavingBreath, Set<GridPosition> blocked) {
 		AcquiredGeometry geometry = new AcquiredGeometry(player.level(), pos -> view.stateAt(new GridPosition(pos.getX(), pos.getY(), pos.getZ())));
 		double minimum = player.getAttackRangeWith(player.getMainHandItem()).effectiveMinRange(player)
 				- player.getAttackRangeWith(player.getMainHandItem()).hitboxMargin();
 		return new MeleeReach.ReachCells(box.minX, box.minY, box.minZ, box.maxX, box.maxY, box.maxZ, range,
 				// knownHit may be null (an unseen hit line): passed through as unknown, never unboxed.
-				cell -> perch != null && (perch.unsafeCell(cell) || leavingBreath && perch.coming(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D, DragonPerchSafety.LOW_CELL_SLACK)) ? Boolean.FALSE
+				cell -> perch != null && (perch.unsafeCell(cell) || blocked.contains(cell) || leavingBreath && perch.coming(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D, DragonPerchSafety.LOW_CELL_SLACK)) ? Boolean.FALSE
 						: MeleeReach.knownHit(cell, perch != null && perch.crouchCell(cell) ? DragonNeck.CROUCH_EYE : MeleeReach.EYE_HEIGHT, box, Math.max(0, minimum), range, geometry));
 	}
 
@@ -1486,7 +1533,7 @@ public final class ServerFightController implements ServerController {
 		ObservedTerrain view = ObservedTerrain.of(player);
 		AABB box = strike.getBoundingBox();
 		MeleeReach.ReachCells cells = reachCells(player, view, box,
-				player.getAttackRangeWith(player.getMainHandItem()).effectiveMaxRange(player), perchZones, false);
+				player.getAttackRangeWith(player.getMainHandItem()).effectiveMaxRange(player), perchZones, false, Set.of());
 		cells.advance(view, () -> true);
 		ReachCheck fresh = new ReachCheck(view, cells, CombatMoveText.feet(player), CombatMoveText.feet(player),
 				strike.position(), box, 0, 0);

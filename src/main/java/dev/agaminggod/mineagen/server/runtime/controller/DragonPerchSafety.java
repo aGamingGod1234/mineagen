@@ -54,6 +54,11 @@ public final class DragonPerchSafety {
 
 		public boolean crouchCell(GridPosition cell) { return crouch(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D, LOW_CELL_SLACK); }
 
+		/** A jump from here takes the body, upright, into the boxes. */
+		public boolean rises(double x, double feetY, double z, double slack) { return touches(x, feetY + JUMP_RISE, z, 0.3D + slack, STANDING + LOW_HEAD_MARGIN); }
+
+		public boolean risesCell(GridPosition cell) { return rises(cell.x() + 0.5D, cell.y(), cell.z() + 0.5D, LOW_CELL_SLACK); }
+
 		/** Ground the breath comes down on when this roar ends. */
 		public boolean coming(double x, double feetY, double z, double slack) {
 			for (Circle c : coming) if (feetY < c.y() + 1.0D && feetY + STANDING > c.y() - 1.0D && Math.hypot(x - c.x(), z - c.z()) <= c.radius() + LOW_CLOUD_MARGIN + slack) return true;
