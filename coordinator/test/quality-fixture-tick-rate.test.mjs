@@ -217,8 +217,8 @@ test('unshownTickRate keeps a fixture that missed the A/B bar at 20 unless an A/
 
 // The 21 Nov 20 vs 60 TPS A/B (10 runs a side, same jar): SAME_GAME_AT_60 played the same game at 60, so they take
 // FIXTURE_TICK_RATE. Every other converted fixture stays at 20 through unshownTickRate until an A/B shows it.
-// Escape, iron-kit and barter-room (its model turns) use wall time for play. The other fixtures manage their own rates (see the README).
-const NEVER_RAISED = ['barter-odds', 'barter-room', 'escape', 'iron-kit', 'lag-clock', 'rest'];
+// Escape, iron-kit, barter-room (its model turns) and refused-message (its link to the AI) use wall time for play. The other fixtures manage their own rates (see the README).
+const NEVER_RAISED = ['barter-odds', 'barter-room', 'escape', 'iron-kit', 'lag-clock', 'refused-message', 'rest'];
 test('only fixtures the A/B showed at 60 TPS take FIXTURE_TICK_RATE; the rest stay at 20', async () => {
 	const { readdir } = await import('node:fs/promises');
 	const dir = new URL('../../scripts/quality/', import.meta.url);
