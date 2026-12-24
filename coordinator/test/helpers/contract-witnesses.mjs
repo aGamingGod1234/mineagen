@@ -16,6 +16,7 @@ export function contractWitnesses() {
 		inspect: [{ section: 'survey', include: ['structures'], exclude: ['built'], limit: 1 }, { section: 'item', slot: 0 }, { section: 'block', x: 0, y: 64, z: 0 }, { section: 'events', afterSequence: 1 }, { section: 'entities', entityType: 'minecraft:zombie' }, { section: 'recipes', outputItemId: 'minecraft:stick' }, { section: 'recipes', recipeId: 'minecraft:stick' }],
 		gather: [{ itemId: 'minecraft:oak_log', count: 6, blockIds: ['minecraft:oak_log', 'minecraft:birch_log'], radius: 16, timeoutMs: 120000 }],
 		do_step: [{ verb: 'travel_to', target: { yaw: 90, distance: 48 }, why: 'explore east for exposed iron', until: 'iron seen', after: 'native:agent-a:3:7', keepGoing: true },
+			{ verb: 'travel_to', target: { x: 6, y: 64, z: 0, tolerance: 3 }, why: 'Approach iron', mineOnArrival: true },
 			{ verb: 'repair_inventory', target: { menuId: 'minecraft:inventory', containerId: 0, stateId: 7, itemId: 'minecraft:stone_pickaxe', inputs: [{ slot: 12, fingerprint: 'a'.repeat(64) }, { slot: 40, fingerprint: 'a'.repeat(64) }], allowComponentLoss: true }, why: 'repair observed picks; accept component loss' },
 			{ verb: 'obtain', target: { item: 'iron_pickaxe', count: 1, timeoutMs: 900000 }, why: 'iron tools for the route' }],
 		actionStatus: [{ actionId: 'action-1' }], cancelAction: [{ actionId: 'action-1', goalRevision: 1 }],

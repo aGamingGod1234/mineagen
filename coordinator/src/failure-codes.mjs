@@ -373,6 +373,8 @@ export const FAILURE_CODES = Object.freeze({
 	STALE_ACTION: ['handle', 'the id names this goal\'s live or last body action', ['matchesCancellation', 'tool.goalRevision !== goalRevision', 'action?.goalRevision !== tool.goalRevision', 'action.actionId !== tool.actionId', 'receipt === null']],
 	// act/startAction after:<actionId>: the queued step starts only once that action succeeds.
 	AFTER_INTERRUPTED: ['threat', null],
+	PLAN_INVALIDATED: ['handle', 'the prepared move is still safe and confirmed', ['!this.#planReady(request.plan, record)', 'if (!followUpReady) return']],
+	PLAN_SLOT_CLOSED: ['handle', 'one invited background step is still available', ['plan === false']],
 	PREDECESSOR_NOT_SUCCEEDED: ['handle', 'the after: action ended SUCCEEDED', ["predecessor.state === 'SUCCEEDED'"]],
 	STALE_FACTS: ['handle', null],
 	TASK_REQUEST_PENDING: ['handle', 'the previous request has been answered', ['work.submittingTask']],
