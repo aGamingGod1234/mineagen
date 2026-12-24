@@ -248,6 +248,23 @@ public final class AgentControlScreen extends Screen {
 		return true;
 	}
 
+	/** Tab inside a drawer taller than its frame scrolls the next row into view; false lets Tab go on as usual. */
+	private boolean tabThroughDrawer(int direction) {
+		int next = drawerWidgets.indexOf(getFocused());
+		if (next < 0 || board == null || board.railScrollMaximum() == 0) return false;
+		do next += direction; while (next >= 0 && next < drawerWidgets.size() && !drawerWidgets.get(next).active);
+		if (next < 0 || next >= drawerWidgets.size()) return false;
+		AbstractWidget widget = drawerWidgets.get(next);
+		int target = scrollToReveal(railScroll, widget.getY() + railScroll, widget.getBottom() + railScroll,
+				board.railView().top(), board.railView().bottom(), board.railScrollMaximum());
+		if (target != railScroll) {
+			railScroll = target;
+			rebuildWidgets();
+		}
+		if (next < drawerWidgets.size()) setInitialFocus(drawerWidgets.get(next));
+		return true;
+	}
+
 	/** Smallest scroll change that brings {@code top..bottom} (unscrolled y) fully into view. */
 	static int scrollToReveal(int scroll, int top, int bottom, int viewTop, int viewBottom, int maximum) {
 		int next = scroll;
@@ -331,7 +348,13 @@ public final class AgentControlScreen extends Screen {
 		if (shownInset() != builtBannerInset) widgetRefreshPending = true;
 		pollBoard();
 		updateTaskButtons();
-		if (widgetRefreshPending && minecraft != null && !textEditorFocused()) rebuildWidgets();
+		// A message that needs its own row must not wait until the player stops typing.
+		boolean messageWaits = page == Page.OVERVIEW && shownInset() != builtBannerInset;
+		if (widgetRefreshPending && minecraft != null && (messageWaits || !textEditorFocused())) {
+			int cursor = taskInput != null && taskInput.isFocused() ? taskInput.getCursorPosition() : -1;
+			rebuildWidgets();
+			if (cursor >= 0 && taskInput != null) taskInput.setCursorPosition(cursor);
+		}
 		if (page == Page.MANAGE && (shownPlanWindowEnabled != dev.agaminggod.mineagen.client.control.LiveAgentWindows.planEnabled()
 				|| shownTerminalEnabled != dev.agaminggod.mineagen.client.control.LiveAgentWindows.terminalEnabled())) rebuildWidgets();
 	}
@@ -501,6 +524,7 @@ public final class AgentControlScreen extends Screen {
 		if (event.key() == InputConstants.KEY_TAB && page == Page.CREATE && createScrollMaximum > 0) {
 			return tabThroughScrolledForm(event.hasShiftDown() ? -1 : 1);
 		}
+		if (event.key() == InputConstants.KEY_TAB && page == Page.OVERVIEW && computeOpen && tabThroughDrawer(event.hasShiftDown() ? -1 : 1)) return true;
 		inputRebuild.enter();
 		try {
 			return dispatchKey(event);
@@ -741,7 +765,7 @@ public final class AgentControlScreen extends Screen {
 			menuLines = new ArrayList<>(menuLines(agent));
 			while (menuOpen && menuLines.size() < menuRows) menuLines.add("");
 			menuRows = menuOpen ? menuLines.size() : 0;
-			menu = menuBounds(layout, menuLines, buttonsLeft);
+			menu = menuBounds(layout, menuLines);
 			if (menuOpen) addMenu(menu, menuLines.size());
 		}
 		if (idle) addIdeas(layout.lower());
@@ -944,7 +968,7 @@ public final class AgentControlScreen extends Screen {
 	}
 
 	/** Under the "..." button, moved up as far as it must to stay inside the frame. */
-	private AgentControlLayout.Bounds menuBounds(MissionBoardLayout layout, List<String> lines, int buttonsLeft) {
+	private AgentControlLayout.Bounds menuBounds(MissionBoardLayout layout, List<String> lines) {
 		int widest = Math.max(120, 2 * ConsoleButton.fittedWidth(font, tr("screen.mineagen.board.all_agents"), false) + 3);
 		for (String line : lines) widest = Math.max(widest, ConsoleText.width(font, line));
 		int w = Math.min(layout.who().width(), widest + MENU_PAD * 2);
