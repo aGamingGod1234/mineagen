@@ -26,6 +26,8 @@ public final class WaterPlanVerification {
 	private static final class Rock implements WaterPlan.Ground {
 		final Map<BlockPos, Kind> put = new HashMap<>();
 		Kind rest = Kind.ROCK;
+		int sea = Integer.MAX_VALUE;
+		final Set<BlockPos> loose = new HashSet<>();
 
 		Rock put(Kind kind, int x0, int y0, int z0, int x1, int y1, int z1) {
 			for (int x = x0; x <= x1; x++) for (int y = y0; y <= y1; y++) for (int z = z0; z <= z1; z++) put.put(new BlockPos(x, y, z), kind);
@@ -39,6 +41,8 @@ public final class WaterPlanVerification {
 
 		@Override public Kind at(int x, int y, int z) { return put.getOrDefault(new BlockPos(x, y, z), rest); }
 		@Override public int mine(int x, int y, int z) { return MINE; }
+		@Override public boolean loose(int x, int y, int z) { return loose.contains(new BlockPos(x, y, z)); }
+		@Override public int sea() { return sea; }
 	}
 
 	/** A tunnel at y40 along +x to {@code x}. */
@@ -79,6 +83,8 @@ public final class WaterPlanVerification {
 		passed = 0;
 		pocket();
 		lakeOverhead();
+		lakeFloor();
+		openWater();
 		wetSpot();
 		lava();
 		breath();
@@ -105,6 +111,42 @@ public final class WaterPlanVerification {
 		List<Step> up = way(lake, upTo(46), false, 64);
 		check(up != null && end(up).getY() >= 46, "up past a lake to its shore: " + up);
 		check(lake.at(end(up).getX(), end(up).getY() - 1, end(up).getZ()) != Kind.WATER || up.getLast().floor() != null, "and ends on something to stand on");
+	}
+
+	/** No step opens a cell under water that has nothing beside it to hold a block, but to swim up through it. */
+	private static void lakeFloor() {
+		Rock lake = new Rock().put(Kind.WATER, -20, 43, -20, 20, 60, 20).body();
+		for (boolean unseen : new boolean[] {false, true}) {
+			// Seen only straight over the head, as from below: the water beside it is not taken for a wall.
+			if (unseen) {
+				lake = new Rock().put(Kind.UNKNOWN, -20, 43, -20, 20, 60, 20).put(Kind.WATER, -2, 43, -2, 2, 43, 2).body();
+			}
+			List<Step> way = way(lake, upTo(80), false, 64);
+			if (way != null) for (Step step : way) if (step.move() != Move.RISE) for (BlockPos cell : step.cut())
+				check(step.cut().contains(cell.above()) || lake.at(cell.getX(), cell.getY() + 1, cell.getZ()) != Kind.WATER, "the floor of a lake stays shut: " + unseen + " " + step);
+		}
+		Rock tried = new Rock().put(Kind.WATER, 2, 42, 0, 2, 42, 0).body();
+		check(way(tried, tunnelTo(20), false, 64).stream().anyMatch(step -> step.to().equals(new BlockPos(2, 40, 0))), "a drip in the roof with rock round it is filled");
+		tried.loose.add(new BlockPos(2, 42, 0));
+		check(way(tried, tunnelTo(20), false, 64).stream().noneMatch(step -> step.to().equals(new BlockPos(2, 40, 0))), "but not opened again once it took no block");
+	}
+
+	/** Out on a lake with no shore in sight. */
+	private static void openWater() {
+		Rock lake = new Rock().put(Kind.WATER, -8, 34, -8, 8, 45, 8).put(Kind.UNKNOWN, -8, 46, -8, 8, 60, 8);
+		lake.rest = Kind.SHUT;
+		check(way(lake, tunnelTo(60), true, 64) == null, "never ends in the water");
+		WaterPlan.Goal floats = new WaterPlan.Goal() {
+			@Override public int rest(int x, int y, int z) { return Math.max(0, 60 - x) * TUNNEL; }
+			@Override public boolean mayEnd(int x, int y, int z) { return true; }
+			@Override public boolean mayFloat(int x, int y, int z) { return true; }
+		};
+		lake.sea = 46;
+		List<Step> out = way(lake, floats, true, 64);
+		check(out != null && end(out).getY() == 45 && end(out).getX() > 0 && out.getLast().floor() == null, "comes up to look round, on its way: " + (out == null ? null : out.size() + " steps, last " + out.getLast()));
+		Rock shore = new Rock().put(Kind.WATER, -20, 30, -20, 5, 45, 20).put(Kind.OPEN, -20, 46, -20, 20, 60, 20);
+		List<Step> ashore = way(shore, floats, true, 64);
+		check(ashore != null && ashore.getLast().floor() != null && end(ashore).getX() > 5, "straight to a shore in sight: " + ashore);
 	}
 
 	private static void wetSpot() {

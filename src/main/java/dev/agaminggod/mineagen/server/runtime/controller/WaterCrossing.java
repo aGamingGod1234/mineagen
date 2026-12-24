@@ -60,6 +60,10 @@ final class WaterCrossing {
 	static final int START_AIR = 180;
 	private static final int CELLS_PER_TICK = 400;
 	private static final int LOOK_REACH = 4, RECALL_REACH = 9;
+	/** From the top of the water the shore shows further off than a dig looks. */
+	private static final int SHORE_REACH = 24;
+	private static final int MAX_FLOATS = 6, FLOATS_APART = 8;
+	private static final int PLUG_TICKS = 40;
 	private static final int AIM_TICKS = 20;
 	private static final int STEP_TICKS = 500;
 	private static final int MOVE_TICKS = 100;
@@ -75,6 +79,13 @@ final class WaterCrossing {
 	private Map<BlockPos, Integer> tries = new HashMap<>();
 	/** Cells not to be mined now: lava behind them, or no tool for them. */
 	private final Set<Long> shut = new HashSet<>();
+	/** Water that took no block: nothing beside it holds one. */
+	private Set<Long> loose = new HashSet<>();
+	/** Where the body has come up and looked round. */
+	private List<BlockPos> floated = new ArrayList<>();
+	/** The opened cell such water comes in by: shut again before anything else. */
+	private BlockPos plug;
+	private int plugTicks;
 	private Used used = new Used();
 	private int mined;
 
@@ -87,7 +98,7 @@ final class WaterCrossing {
 	private WaterPlan plan;
 	private List<Step> steps;
 	private int at;
-	private BlockPos began;
+	private BlockPos began, planned;
 	private Direction lastWay;
 	private String why = "";
 	private int stepTicks, moveTicks, aimTicks;
@@ -112,6 +123,8 @@ final class WaterCrossing {
 		refused = before.refused;
 		ends = before.ends;
 		tries = before.tries;
+		loose = before.loose;
+		floated = before.floated;
 		used = before.used;
 	}
 
@@ -132,8 +145,14 @@ final class WaterCrossing {
 		goal = new WaterPlan.Goal() {
 			@Override public int rest(int x, int y, int z) { return toward.rest(x, y, z); }
 			@Override public boolean mayEnd(int x, int y, int z) { return toward.mayEnd(x, y, z) && !ends.contains(new BlockPos(x, y, z)); }
+			@Override public boolean mayFloat(int x, int y, int z) {
+				if (floated.size() >= MAX_FLOATS || planned.distManhattan(new BlockPos(x, y, z)) < 3) return false;
+				for (BlockPos before : floated) if (before.distManhattan(new BlockPos(x, y, z)) < FLOATS_APART) return false;
+				return true;
+			}
 		};
-		began = player.blockPosition();
+		began = planned = player.blockPosition();
+		plug = null;
 		lastWay = null;
 		plan = null;
 		steps = null;
@@ -144,6 +163,7 @@ final class WaterCrossing {
 	State tick(ServerPlayer player) {
 		if (++used.ticks > MAX_TICKS) return fail(player, "it took over " + MAX_TICKS / 20 + " s");
 		if (player.isUnderWater() && !breathes(player)) return fail(player, "short of breath");
+		if (plug != null) return plug(player);
 		if (steps == null) return plan(player);
 		if (at >= steps.size()) return past(player);
 		return step(player, steps.get(at));
@@ -156,9 +176,14 @@ final class WaterCrossing {
 			if (!player.onGround() && !player.isInWater()) return State.RUNNING;
 			if (++used.plans > MAX_PLANS) return fail(player, "planned " + MAX_PLANS + " times");
 			look(player, LOOK_REACH);
+			if (player.isInWater()) lookFromWater(player);
+			planned = player.blockPosition();
+			int sea = player.level().getSeaLevel();
 			plan = new WaterPlan(new WaterPlan.Ground() {
 				@Override public Kind at(int x, int y, int z) { long key = BlockPos.asLong(x, y, z); return shut.contains(key) ? Kind.SHUT : seen.getOrDefault(key, Kind.UNKNOWN); }
 				@Override public int mine(int x, int y, int z) { return price.get(BlockPos.asLong(x, y, z)); }
+				@Override public boolean loose(int x, int y, int z) { return loose.contains(BlockPos.asLong(x, y, z)); }
+				@Override public int sea() { return sea; }
 			}, goal, player.blockPosition(), !player.onGround() && player.isInWater(),
 					player.isUnderWater() ? Math.max(0, (300 - player.getAirSupply()) * 5) : 0, Math.min(hands.fillers(player), MAX_SEALS - used.seals), refused::contains);
 		}
@@ -215,6 +240,7 @@ final class WaterCrossing {
 			BlockPos leak = leak(player, step, arrived);
 			// A water plant has to go before a block fits in its place.
 			if (leak != null) return level.getBlockState(leak).canBeReplaced() ? fill(player, leak, true) : mine(player, leak, level.getBlockState(leak));
+			if (!arrived && moveTicks == 0 && floods(player, step)) return State.RUNNING;
 		}
 		if (arrived) return next(player, step);
 		if (moveTicks == 0) {
@@ -274,13 +300,16 @@ final class WaterCrossing {
 		// Something new about the water, or the end of what was seen: is this still the best way?
 		if (at >= steps.size() || wetter || step.unseen()) {
 			if (standsDry(player) && goal.mayEnd(step.to().getX(), step.to().getY(), step.to().getZ()) && at >= steps.size()) return past(player);
-			return again();
+			return at >= steps.size() && step.floor() == null ? past(player) : again();
 		}
 		return State.RUNNING;
 	}
 
 	private State past(ServerPlayer player) {
-		if (!standsDry(player)) return again();
+		if (!standsDry(player)) {
+			if (steps != null && !steps.isEmpty() && steps.getLast().floor() == null) floated.add(steps.getLast().to());
+			return again();
+		}
 		ends.add(player.blockPosition());
 		stop(player);
 		return State.PAST;
@@ -332,8 +361,16 @@ final class WaterCrossing {
 				tries.merge(cell, 1, Integer::sum);
 				return State.RUNNING;
 			}
-			// The floor ahead shows only from the edge of the one underfoot.
 			aim(cell);
+			BlockPos from = steps.get(at).from();
+			// A floor at the height of the feet shows from where the body stands: out of its cell, never toward it.
+			if (cell.getY() >= from.getY()) {
+				if (block == null || aimTicks++ >= AIM_TICKS) return refuse(steps.get(at).to());
+				if (off(player, from) > 0.15D) walkTo(player, from);
+				else turn(player, Vec3.atCenterOf(cell), false);
+				return State.RUNNING;
+			}
+			// The floor ahead shows only from the edge of the one underfoot.
 			if (block != null && !inBody(player, cell) && aimTicks++ < 2 * AIM_TICKS) {
 				lean(player, cell);
 				return State.RUNNING;
@@ -347,11 +384,48 @@ final class WaterCrossing {
 		if (!turn(player, spot, false) && ++aimTicks < AIM_TICKS) return State.RUNNING;
 		tries.merge(cell.immutable(), 1, Integer::sum);
 		aimedAt = null;
-		if (hands.place(player, cell, face, block) == null) {
+		String refusal = hands.place(player, cell, face, block);
+		if (refusal == null) {
 			used.seals++;
 			note(player, cell, player.level().getBlockState(cell));
-		}
+		} else if (ServerTravelController.DEBUG) LOGGER.info("WATER_NO_PLACE {} against {} at={} {}", text(cell), text(support), player.position(), refusal);
 		return State.RUNNING;
+	}
+
+	/** Water over the feet has come into the cut and nothing takes a block there: remember it, and shut the cut it comes in by. */
+	private boolean floods(ServerPlayer player, Step step) {
+		if (used.seals >= MAX_SEALS || hands.filler(player) == null) return false;
+		ServerLevel level = player.level();
+		SeenTerrain.Reader<BlockState> sight = SeenTerrain.of(player);
+		for (BlockPos cell : step.cut()) {
+			if (!free(level, cell, level.getBlockState(cell)) || inBody(player, cell)) continue;
+			for (Direction side : Direction.values()) {
+				BlockPos beside = cell.relative(side);
+				if (beside.getY() <= step.to().getY() || step.cut().contains(beside) || !still(level, beside) || inBody(player, beside)
+						|| !sight.seesNow(beside.getX(), beside.getY(), beside.getZ()) || loose.contains(beside.asLong())) continue;
+				// Still to be filled from here.
+				if (tries.getOrDefault(beside, 0) < 2 && beside.distToCenterSqr(player.getEyePosition()) <= REACH * REACH && face(player, beside) != null) continue;
+				loose.add(beside.asLong());
+				plug = cell.immutable();
+				plugTicks = 0;
+			}
+		}
+		if (plug != null && ServerTravelController.DEBUG) LOGGER.info("WATER_LOOSE over {} at={}", text(plug), text(player.blockPosition()));
+		return plug != null;
+	}
+
+	private State plug(ServerPlayer player) {
+		ServerLevel level = player.level();
+		String block = hands.filler(player);
+		if (block == null || ++plugTicks > PLUG_TICKS || !free(level, plug, level.getBlockState(plug)) || inBody(player, plug) || tries.getOrDefault(plug, 0) >= 4) {
+			plug = null;
+			return again();
+		}
+		if (face(player, plug) == null) {
+			turn(player, Vec3.atCenterOf(plug), false);
+			return State.RUNNING;
+		}
+		return fill(player, plug, true);
 	}
 
 	private void aim(BlockPos cell) {
@@ -405,7 +479,7 @@ final class WaterCrossing {
 		Vec3 to = Vec3.atBottomCenterOf(cell);
 		float yaw = AgentInputStates.turnYaw(player.getYRot(), yaw(player, to));
 		boolean facing = Math.abs(AgentInputStates.shortestAngleDelta(yaw, yaw(player, to))) < 25.0F;
-		apply(player, facing ? 1.0F : 0.0F, false, false, false, yaw, player.getXRot(), player.getInventory().getSelectedSlot());
+		apply(player, facing ? 1.0F : 0.0F, floats(player), false, false, yaw, player.getXRot(), player.getInventory().getSelectedSlot());
 	}
 
 	private State move(ServerPlayer player, Step step) {
@@ -493,6 +567,17 @@ final class WaterCrossing {
 			if (state != null) wetter |= note(player, cell, state);
 		}
 		return wetter;
+	}
+
+	/** Up through the water to its top, and from the top to its shores. */
+	private void lookFromWater(ServerPlayer player) {
+		BlockPos body = player.blockPosition();
+		int reach = player.isUnderWater() ? 0 : SHORE_REACH;
+		for (int dy = reach == 0 ? 1 : -2; dy <= (reach == 0 ? SHORE_REACH : 3); dy++) for (int dx = -reach; dx <= reach; dx++) for (int dz = -reach; dz <= reach; dz++) {
+			BlockPos cell = body.offset(dx, dy, dz);
+			BlockState state = SeenTerrain.remembered(player, cell.getX(), cell.getY(), cell.getZ());
+			if (state != null) note(player, cell, state);
+		}
 	}
 
 	/** What the order saw in its last seconds, further off, without looking again. */
