@@ -345,3 +345,12 @@ test('threat wakes offer supported cover after a blocked escape without choosing
  assert.match(input.split('\n')[0], /After blocked flight or a failed cover search, build cover or open a different exit/);
  assert.deepEqual(observation, before);
 });
+
+test('a wake named respawn opens with where the drops lie; a routine wake with the same facts does not', () => {
+ const observation = { player: { x: 0, y: 64, z: 0, health: 20 }, position: { x: 0, y: 64, z: 0 }, world: { dimension: 'minecraft:overworld' }, inventory: { items: [] }, observedAtEpochMs: 2_001,
+  recovery: { lastDeath: { x: 30, y: 64, z: 0, dimensionId: 'minecraft:overworld', cause: 'Probe was slain by Zombie', diedAtEpochMs: 1_000 },
+   lastLostInventory: [{ itemId: 'minecraft:iron_pickaxe', count: 1 }], dropTicking: { tickedSeconds: 20, tickingNow: false, simulationDistance: 6 } } };
+ const input = (trigger) => buildNativeEventInput(record, { event: 'observation', trigger, newContext: true, observation });
+ assert.match(input('respawn'), /Respawned\. Your drops wait/);
+ assert.doesNotMatch(input('observation'), /Respawned\. Your drops wait/);
+});
