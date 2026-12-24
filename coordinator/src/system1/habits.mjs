@@ -9,7 +9,8 @@ import { missingNetherEquipment, netherKitEnabled } from '../kit-habit.mjs';
 import { nightFor, restsFirst } from '../night-cover.mjs';
 import { crossingEnabled, leavingPortal } from '../portal-readiness.mjs';
 import { completeInventory } from '../order-evidence.mjs';
-import { crossingPlan, doorOn, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
+import { crossingPlan, doorOn, foodPoints, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
+import { anyMeatOn, huntFirst } from '../meal-rule.mjs';
 
 /**
  * Habits: the steps System 1 adds before the model's order runs, as a player checks the kit before a portal or rests
@@ -325,7 +326,7 @@ export class Habits {
 		// and each errand here counts as it starts: the first one that does not succeed lets the crossing through.
 		const door = doorOn(this.#environment);
 		const attempts = door ? 1 : NETHER_KIT_ATTEMPTS;
-		const food = door ? null : netherFoodNeed(sample);
+		const food = door ? null : netherFoodNeed(sample, 0, this.#environment);
 		const equip = missing.find(piece => piece.carried);
 		const ironWork = missing.find(piece => !piece.carried);
 		const deficit = (key, progress) => {
@@ -370,7 +371,7 @@ export class Habits {
 			}
 		} else {
 			const gettingIron = ironWork && ironTries < attempts;
-			const { item, count } = gettingIron ? { item: ironWork.itemId, count: 1 } : netherFoodNeed(sample, foodTries);
+			const { item, count } = gettingIron ? { item: ironWork.itemId, count: 1 } : netherFoodNeed(sample, foodTries, this.#environment);
 			target = `obtain ${count} ${item.replace(/^minecraft:/, '')}`;
 			const obtain = normalizeMinecraftToolCall('do_step', { verb: 'obtain', target: { item, count }, why: 'Nether kit before crossing' });
 			next = { ...obtain, arguments: { ...obtain.arguments, timeoutMs: NETHER_KIT_OBTAIN_MS } };
@@ -471,6 +472,9 @@ export class Habits {
 		const seeks = tool?.kind === 'find' && DESCENT_FINDS.test(String(tool.arguments?.block ?? ''));
 		if (!down && !mines && !seeks) return null;
 		if (getSwitch('stock.descentDayOnly').value && getSwitch('night.cover').value && nightFor(latest) !== null) return null;
+		// food.anyMeat: the hunt takes the order's place only by day, for a hungry bag, with a grown animal in view. Of 67
+		// recorded hunts put here 40 ended because it was night and one brought food.
+		if (anyMeatOn(this.#environment) && !huntFirst(latest, foodPoints(latest?.inventory?.items ?? []))) return null;
 		let stock = null;
 		try { stock = this.#descentStock(record); } catch { return null; }
 		if (stock === null || typeof stock?.item !== 'string' || !Number.isSafeInteger(stock.count)) return null;

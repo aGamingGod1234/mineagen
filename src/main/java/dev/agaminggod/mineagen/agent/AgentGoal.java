@@ -93,6 +93,29 @@ public record AgentGoal(
 		return new AgentGoal(goalId, prompt, revised, spec, status, evidence, createdAtEpochMs, nowEpochMs);
 	}
 
+	/**
+	 * Steers, and also lets go of a check the words may have changed ("make it 2 stacks"): the goal then ends when the
+	 * operator says it is done. Beating the game and advancements keep their check.
+	 */
+	public AgentGoal correct(String instruction, long nowEpochMs) {
+		AgentGoal steered = steer(instruction, nowEpochMs);
+		if (keepsCheck(spec.completion())) return steered;
+		return new AgentGoal(goalId, prompt, steered.steeringInstructions(),
+				GoalSpec.create(prompt, new GoalPredicate.OperatorConfirmed(), spec.createdAtTick()),
+				status, evidence, createdAtEpochMs, nowEpochMs);
+	}
+
+	private static boolean keepsCheck(GoalPredicate check) {
+		return switch (check) {
+			case GoalPredicate.AllOf all -> all.predicates().stream().anyMatch(AgentGoal::keepsCheck);
+			case GoalPredicate.AnyOf any -> any.predicates().stream().anyMatch(AgentGoal::keepsCheck);
+			case GoalPredicate.EntityKilledByAgent kill -> kill.entityType().equals("minecraft:ender_dragon");
+			case GoalPredicate.AdvancementGranted ignored -> true;
+			case GoalPredicate.OperatorConfirmed ignored -> true;
+			default -> false;
+		};
+	}
+
 	/** Guidance for a fresh coordinator context, independent of provider history. */
 	public String plannerPrompt() {
 		if (steeringInstructions.isEmpty()) return prompt;

@@ -87,9 +87,18 @@ public record PendingGoalDraft(
 
 	public boolean matches(AgentRecord record) {
 		Objects.requireNonNull(record, "record must not be null");
+		// chat.sideJobs: a job that waits behind the current one does not care what becomes of that one.
+		if (intent == DraftIntent.TRANSLATE_QUEUE && dev.agaminggod.mineagen.server.Switches.get("chat.sideJobs")) return record.agentId().equals(agentId);
 		return record.agentId().equals(agentId)
 				&& record.goalRevision() == expectedGoalRevision
 				&& expectedGoalIdFor(record).equals(expectedGoalId);
+	}
+
+	/** A newer request from the same player takes the place of this one, unless either is a job to wait in line (chat.sideJobs). */
+	public boolean replacedBy(PendingGoalDraft newer) {
+		if (!agentId.equals(newer.agentId) || !requestingPlayerId.equals(newer.requestingPlayerId)) return false;
+		boolean waits = intent == DraftIntent.TRANSLATE_QUEUE || newer.intent == DraftIntent.TRANSLATE_QUEUE;
+		return !(waits && dev.agaminggod.mineagen.server.Switches.get("chat.sideJobs"));
 	}
 
 	public static Optional<UUID> expectedGoalIdFor(AgentRecord record) {

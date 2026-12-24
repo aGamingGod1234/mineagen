@@ -164,6 +164,7 @@ const NOT_LEVELS = new Map([
 	['server/runtime/controller/SpawnerKillBox.java#CLOSE_ENOUGH', 'how near a walk point counts as reached'],
 	['server/runtime/controller/SpawnerKillBox.java#SHIELDED_PICKUP_RANGE', 'how far a pickup walks out with a shield'],
 	['server/runtime/controller/SwimPlanning.java#AQUATIC_THREAT_WATER_PENALTY_DEGREES', 'a steering angle'],
+	['server/runtime/controller/TravelStops.java#PASS_HIT_TICKS', 'how long a hit is remembered before a mob is passed'],
 	['server/runtime/controller/WarpedForestHunt.java#FOREST_RANGE', 'how far a search may lead'],
 	['server/runtime/controller/WarpedForestHunt.java#LAVA_NEAR', 'how near seen lava is, a physical fact the body owns'],
 	['server/runtime/reflex/ReflexActions.java#MELEE_INLAND_TICKS', 'how long a step in off an edge may take'],

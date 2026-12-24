@@ -22,8 +22,6 @@ import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.util.Mth;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.monster.Creeper;
-import net.minecraft.world.item.BlockItem;
-import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.ProjectileWeaponItem;
 import net.minecraft.world.level.block.state.BlockState;
@@ -46,16 +44,23 @@ public final class CarryOnController implements ServerController {
 
 	private static final long FIGHT_MS = 30_000L;
 	private static final long BACK_MS = 30_000L;
-	private static final int LOW_FOOD = 6;
+	private static final int LOW_FOOD = ThreatPerception.TRAVEL_LOW_FOOD;
+	private static final double LONE_NEAR = ThreatPerception.ORDER_LONE_NEAR;
+	/** It is fought where the work is: a step or two, never a walk after it. */
+	private static final double LONE_LEASH = 3.0D;
 	/** As far as a walk itself looks for mobs after the body. */
-	private static final double STRANGER_RANGE = 48.0D;
+	private static final double STRANGER_RANGE = ThreatPerception.ORDER_STRANGER_RANGE;
 
 	private final Function<JsonObject, ServerController> maker;
 	private final Hands hands;
 	private final boolean dig;
 	private final boolean tools;
 	private final boolean mobs;
-	private final long deadline;
+	/** With body.loneMob: only one weak mob that has come within reach is fought. */
+	private final boolean lone;
+	/** The order's own limit; {@link #deadline(long)} is when it ends. */
+	private final long limitAt;
+	private final TimeBack timeBack = new TimeBack(TimeBack.enabled());
 	private final float minHealth;
 	private JsonObject order;
 	private ServerController inner;
@@ -79,22 +84,46 @@ public final class CarryOnController implements ServerController {
 	private final Set<UUID> knownFromStart = new HashSet<>();
 	/** Health at the last look on the way back to a dig. */
 	private float healthSeen;
+	private long healthSeenAt;
+	/** With body.loneMob, where the dig last had the body on its feet, and whether the defence left it somewhere else. */
+	private BlockPos digging;
+	private boolean movedOff;
+	/** The time at the last tick. */
+	private long seenAt;
 	private BlockPos leftTable;
 	/** Why the last mob was not dealt with, for the model. */
 	private String leftToModel;
 
 	/** {@code order}: the arguments with every aim already fixed (no yaw and distance), since they are read again from elsewhere. */
-	public CarryOnController(JsonObject order, boolean dig, long timeoutMs, float minHealth, long now, boolean tools, boolean mobs,
+	public CarryOnController(JsonObject order, boolean dig, long timeoutMs, float minHealth, long now, boolean tools, boolean mobs, boolean lone,
 			Function<JsonObject, ServerController> maker, Hands hands) {
 		this.order = order;
 		this.dig = dig;
-		this.deadline = now + timeoutMs;
+		this.limitAt = now + timeoutMs;
 		this.minHealth = minHealth;
 		this.tools = tools;
 		this.mobs = mobs;
+		this.lone = lone;
 		this.maker = maker;
 		this.hands = hands;
-		this.inner = maker.apply(order);
+		this.inner = made(order);
+	}
+
+	/** When the order's time is up: its own limit, and body.timeBack's minute at most. */
+	private long deadline(long now) {
+		return limitAt + timeBack.given(now);
+	}
+
+	/** The end of what comes between: the order's time stands still for it while there is any left to give back. */
+	private long latest() {
+		return limitAt + timeBack.most();
+	}
+
+	private ServerController made(JsonObject arguments) {
+		ServerController made = maker.apply(arguments);
+		// The dig lets a lone mob come only while somebody here will fight it.
+		if (lone && made instanceof ServerDigController digging) digging.meetsLoneMobs(() -> CarryOnRules.meetsMob(fights, deadline(seenAt) - seenAt, DigOvertime.enabled()));
+		return made;
 	}
 
 	/** The controller moving the body now: the executor's hazard and report rules look at that one. */
@@ -104,14 +133,35 @@ public final class CarryOnController implements ServerController {
 
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
+		seenAt = now;
 		if (startFood < 0) {
 			startFood = player.getFoodData().getFoodLevel();
 			startHealth = player.getHealth();
 			for (Mob mob : strangers(player)) knownFromStart.add(mob.getUUID());
 		}
 		if (between != null) return betweenTick(player, now);
+		if (movedOff) {
+			movedOff = false;
+			boolean walksBack = deadline(now) - now >= CarryOnRules.MIN_LEFT_MS;
+			TickResult off = !walksBack && !DigOvertime.enabled() || !(inner instanceof ServerDigController own) ? null : own.movedOff(player, walksBack);
+			if (off != null && !walksBack) {
+				// A dig in its extra time would go on from a place it never looked at.
+				inner.cancel(player);
+				stopped = off;
+				return timedOut(player);
+			}
+			CarryOnRules.Dug sofar = off == null ? null : CarryOnRules.dug(off.message());
+			if (sofar != null) {
+				inner.cancel(player);
+				stopped = off;
+				stoppedAt = digging;
+				dug = sofar;
+				return back(player, now);
+			}
+		}
 		TickResult result = inner.tick(player, now);
-		if (result.state() != State.FAILED || !player.isAlive() || deadline - now < CarryOnRules.MIN_LEFT_MS) return report(result);
+		if (lone && dig && player.onGround()) digging = player.blockPosition();
+		if (result.state() != State.FAILED || !player.isAlive() || deadline(now) - now < CarryOnRules.MIN_LEFT_MS) return report(result);
 		CarryOnRules.Dug done = dig ? CarryOnRules.dug(result.message()) : null;
 		if (dig && done == null) return report(result);
 		if (mobs && !dig && farOff(player, result)) {
@@ -127,6 +177,7 @@ public final class CarryOnController implements ServerController {
 		stoppedAt = player.blockPosition();
 		dug = done;
 		between = next;
+		timeBack.stops(now);
 		return TickResult.running(result.progress());
 	}
 
@@ -142,9 +193,10 @@ public final class CarryOnController implements ServerController {
 	}
 
 	/** Hostiles after the body that are the model's call: a walk begun again would take them as known and pass them. */
-	private static List<Mob> strangers(ServerPlayer player) {
+	private List<Mob> strangers(ServerPlayer player) {
 		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(STRANGER_RANGE), mob -> mob.isAlive() && mob.getTarget() == player
-				&& !CarryOnRules.walker(type(mob)) && ThreatPerception.isHostileTo(mob, player) && ThreatPerception.isSensedThreat(player, mob));
+				&& (!CarryOnRules.walker(type(mob)) || lone && !mobs && (ThreatPerception.isRanged(mob) || mob instanceof Creeper && player.distanceTo(mob) <= CarryOnRules.PACK_RANGE))
+				&& ThreatPerception.isHostileTo(mob, player) && ThreatPerception.isSensedThreat(player, mob));
 	}
 
 	/** What deals with this stop, or null to hand it back. */
@@ -159,13 +211,13 @@ public final class CarryOnController implements ServerController {
 				if (!tools || toolsMade >= CarryOnRules.MAX_TOOLS) yield null;
 				// A mob on the body comes before crafting; the order then stops for its pickaxe again.
 				Mob hunter = hunter(player);
-				if (hunter != null) yield mobs ? fight(player, near(player, hunter), now) : null;
+				if (hunter != null) yield mobs || comesAlone(player, hunter) ? fight(player, near(player, hunter), now) : null;
 				String id = CarryOnRules.block(result.message());
 				BlockState block = id == null ? null : BuiltInRegistries.BLOCK.getValue(Identifier.parse(id)).defaultBlockState();
 				doing = Between.PICKAXE;
 				yield block == null ? null : PickaxeKit.forBlock(player, block, hands.environment(), hands::mayDrop, KillDropCollector.kept(order), leftTable);
 			}
-			case MOB -> mobs ? fight(player, result, now) : null;
+			case MOB -> mobs || comesAlone(player, blamed(player, result)) ? fight(player, result, now) : null;
 			case ASK -> null;
 		};
 	}
@@ -176,24 +228,22 @@ public final class CarryOnController implements ServerController {
 	}
 
 	/** Where a sword or axe is: on the hotbar, else in the backpack, else -1. */
-	private static int weaponSlot(ServerPlayer player) {
+	static int weaponSlot(ServerPlayer player) {
 		for (int slot = 0; slot < 36; slot++) if (weapon(player, slot)) return slot;
 		return -1;
 	}
 
-	/** Takes a backpack weapon onto the hotbar, over an empty slot or a stack of blocks. */
+	/** A weapon on the hotbar, or one in the backpack that the defence and the fight take out (fight.bagSword) and a slot it may take. */
+	static boolean canDraw(ServerPlayer player) {
+		int from = weaponSlot(player);
+		return from >= 0 && (from < 9 || dev.agaminggod.mineagen.server.Switches.get("fight.bagSword") && HotbarWeapons.room(player) >= 0);
+	}
+
+	/** Takes a backpack weapon onto the hotbar. */
 	private static boolean draw(ServerPlayer player) {
 		int from = weaponSlot(player);
 		if (from < 9) return from >= 0;
-		int to = -1;
-		for (int slot = 8; slot >= 0; slot--) {
-			ItemStack held = player.getInventory().getItem(slot);
-			if (held.isEmpty()) {
-				to = slot;
-				break;
-			}
-			if (to < 0 && held.getItem() instanceof BlockItem) to = slot;
-		}
+		int to = HotbarWeapons.room(player);
 		return to >= 0 && AdvancedInteractionService.swapIntoHotbar(player, from, to) == null;
 	}
 
@@ -206,11 +256,12 @@ public final class CarryOnController implements ServerController {
 		return BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
 	}
 
-	/** Every hostile the body senses near enough to join in; {@code named} counts sensed or not, while it lives. */
-	private static List<Mob> pack(ServerPlayer player, Mob named) {
+	/** Every hostile the body senses near enough to join in, but for one with no way here (body.passMob); {@code named} counts sensed or not, while it lives. */
+	static List<Mob> pack(ServerPlayer player, Mob named) {
 		return player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(CarryOnRules.PACK_RANGE),
 				near -> near.isAlive() && player.distanceTo(near) <= CarryOnRules.PACK_RANGE
-						&& (near == named || ThreatPerception.isHostileTo(near, player) && ThreatPerception.isSensedThreat(player, near)));
+						&& (near == named || ThreatPerception.isHostileTo(near, player) && ThreatPerception.isSensedThreat(player, near)
+						&& !TravelStops.passes(player, near, false, false)));
 	}
 
 	private static List<String> types(List<Mob> pack) {
@@ -224,14 +275,22 @@ public final class CarryOnController implements ServerController {
 				.min(Comparator.comparingDouble(player::distanceTo)).orElse(null);
 	}
 
+	/** The mob a stop is about. A hit names none in its message: the one that dealt it, or nobody (a fall, a fire), which is the model's call. */
+	private static Mob blamed(ServerPlayer player, TickResult result) {
+		UUID named = CarryOnRules.mob(result.message());
+		return named != null ? player.level().getEntity(named) instanceof Mob seen ? seen : null
+				: player.getLastHurtByMob() instanceof Mob hitter && player.tickCount - player.getLastHurtByMobTimestamp() < 20 ? hitter : null;
+	}
+
+	private boolean comesAlone(ServerPlayer player, Mob mob) {
+		return lone && mob != null && mob.isAlive() && player.distanceTo(mob) <= LONE_NEAR && TravelStops.lone(player, mob, minHealth);
+	}
+
 	private ServerController fight(ServerPlayer player, TickResult result, long now) {
 		leftToModel = fights + " mobs dealt with already";
 		if (fights >= CarryOnRules.MAX_FIGHTS) return null;
 		leftToModel = null;
-		UUID named = CarryOnRules.mob(result.message());
-		// A hit names no mob in its message: the one that dealt it, or nobody (a fall, a fire), which is the model's call.
-		Mob mob = named != null ? player.level().getEntity(named) instanceof Mob seen ? seen : null
-				: player.getLastHurtByMob() instanceof Mob hitter && player.tickCount - player.getLastHurtByMobTimestamp() < 20 ? hitter : null;
+		Mob mob = blamed(player, result);
 		// Too far to come: a mob is met where the work is, never chased.
 		if (mob == null || !mob.isAlive() || passed(player, mob) || player.distanceTo(mob) > CarryOnRules.PACK_RANGE) return null;
 		List<Mob> pack = pack(player, mob);
@@ -243,7 +302,7 @@ public final class CarryOnController implements ServerController {
 			}
 			doing = Between.CREEPER;
 			facing = mob;
-			return new CreeperWait(creeper, player.getHealth(), Math.min(now + CreeperWait.WAIT_MS, deadline));
+			return new CreeperWait(creeper, player.getHealth(), Math.min(now + CreeperWait.WAIT_MS, latest()));
 		}
 		double hits = pack.stream().mapToDouble(near -> ThreatDamage.expectedHit(near, player).damage()).sum();
 		leftToModel = CarryOnRules.refuses(types(pack), hits, weaponSlot(player) >= 0, player.getHealth() + player.getAbsorptionAmount(), minHealth);
@@ -251,7 +310,7 @@ public final class CarryOnController implements ServerController {
 		doing = Between.FIGHT;
 		facing = mob;
 		try {
-			return hands.fight(mob, Math.max(minHealth, CarryOnRules.FLEE_HEALTH), Math.min(FIGHT_MS, deadline - now));
+			return hands.fight(mob, Math.max(minHealth, CarryOnRules.FLEE_HEALTH), Math.min(FIGHT_MS, latest() - now));
 		} catch (AgentDomainException refused) {
 			return null;
 		}
@@ -275,6 +334,7 @@ public final class CarryOnController implements ServerController {
 		if (doing == Between.BACK) {
 			float before = healthSeen;
 			healthSeen = player.getHealth();
+			healthSeenAt = player.level().getGameTime();
 			if (healthSeen < before - 0.01F) return TickResult.failed("DAMAGE_TAKEN", String.format(Locale.ROOT, "Took %.1f damage on the way back to the dig; health %.1f",
 					before - healthSeen, healthSeen), 0.0D);
 		}
@@ -283,11 +343,14 @@ public final class CarryOnController implements ServerController {
 		return switch (doing) {
 			case PICKAXE, BACK -> {
 				Mob hunter = hunter(player);
+				// On the way back, as at the dig itself, a lone weak mob is let come.
+				if (hunter != null && doing == Between.BACK && lone && !mobs && player.distanceTo(hunter) > LONE_NEAR && fights < CarryOnRules.MAX_FIGHTS
+						&& TravelStops.lone(player, hunter, minHealth)) hunter = null;
 				yield hunter == null ? null : near(player, hunter);
 			}
 			case FIGHT, CREEPER -> {
 				List<Mob> pack = pack(player, facing);
-				if (doing == Between.FIGHT ? CarryOnRules.stillFights(types(pack)) : pack.size() <= 1) yield null;
+				if (doing == Between.FIGHT && mobs ? CarryOnRules.stillFights(types(pack)) : pack.size() <= 1) yield null;
 				Mob worst = pack.stream().filter(mob -> mob != facing).min(Comparator.<Mob>comparingInt(mob -> CarryOnRules.FIGHTABLE.contains(type(mob)) ? 1 : 0)
 						.thenComparingDouble(player::distanceTo)).orElse(facing);
 				yield near(player, worst);
@@ -312,7 +375,7 @@ public final class CarryOnController implements ServerController {
 	}
 
 	private TickResult betweenTick(ServerPlayer player, long now) {
-		if (now >= deadline && !bailingOut()) return timedOut(player);
+		if (now >= deadline(now) && !bailingOut()) return timedOut(player);
 		TickResult danger = newDanger(player);
 		if (danger != null) return meanwhile(player, danger, now);
 		TickResult result;
@@ -321,7 +384,9 @@ public final class CarryOnController implements ServerController {
 		} catch (AgentDomainException refused) {
 			result = TickResult.failed(refused.code(), String.valueOf(refused.getMessage()), 0.0D);
 		}
-		if (result.state() == State.RUNNING && doing == Between.FIGHT && !bailingOut() && !player.blockPosition().closerThan(stoppedAt, CarryOnRules.LEASH))
+		if (result.state() == State.RUNNING && doing == Between.FIGHT && !bailingOut() && !player.blockPosition().closerThan(stoppedAt, mobs ? CarryOnRules.LEASH : LONE_LEASH)
+				// A blow can throw the body that far: a mob still in reach is fought, not walked away from.
+				&& (mobs || player.distanceTo(facing) > CarryOnRules.IN_REACH))
 			result = TickResult.failed("APPROACH_BLOCKED", "it would not come", 0.0D);
 		if (result.state() == State.RUNNING) return TickResult.running(stopped.progress());
 		if (!player.isAlive()) return report(result);
@@ -384,8 +449,10 @@ public final class CarryOnController implements ServerController {
 		if (hurt != null) return hurt;
 		if (dig && !player.blockPosition().equals(stoppedAt)) {
 			doing = Between.BACK;
+			timeBack.stops(now);
 			healthSeen = player.getHealth();
-			between = hands.back(stoppedAt, Math.min(BACK_MS, deadline - now));
+			healthSeenAt = player.level().getGameTime();
+			between = hands.back(stoppedAt, Math.min(BACK_MS, latest() - now));
 			return TickResult.running(stopped.progress());
 		}
 		return goOn(player, now);
@@ -404,13 +471,14 @@ public final class CarryOnController implements ServerController {
 		if (hurt != null) return hurt;
 		int food = player.getFoodData().getFoodLevel();
 		if (food <= LOW_FOOD && startFood > LOW_FOOD) return report(TickResult.failed("LOW_FOOD", "Food fell to " + food + "; sprinting needs more than " + LOW_FOOD, stopped.progress()));
-		if (deadline - now < CarryOnRules.MIN_LEFT_MS) return timedOut(player);
-		JsonObject left = CarryOnRules.left(order, deadline - now, dug);
+		timeBack.goesOn(now);
+		if (deadline(now) - now < CarryOnRules.MIN_LEFT_MS) return timedOut(player);
+		JsonObject left = CarryOnRules.left(order, deadline(now) - now, dug);
 		if (left == null) return report(TickResult.succeeded("DIG_LIMIT_REACHED", "Mined the maxBlocks limit before the goal; call dig_to again to go on"));
 		if (!dig) for (Mob mob : strangers(player)) if (!knownFromStart.contains(mob.getUUID())) return report(near(player, mob));
 		ServerController before = inner;
 		try {
-			inner = maker.apply(left);
+			inner = made(left);
 			inner.goesOnFrom(before);
 		} catch (AgentDomainException refused) {
 			return handBack(player, stopped, refused.code());
@@ -448,7 +516,14 @@ public final class CarryOnController implements ServerController {
 
 	@Override
 	public void resumed(ServerPlayer player) {
-		if (between != null) between.resumed(player);
-		else inner.resumed(player);
+		if (between != null) {
+			between.resumed(player);
+			// The defence fought on the way back: what a weak mob's blows cost was that fight's own.
+			if (lone && !mobs && doing == Between.BACK && fights < CarryOnRules.MAX_FIGHTS && WeakHits.onlySince(player, healthSeenAt)) healthSeen = player.getHealth();
+			return;
+		}
+		// Its step was checked from where it stood: from anywhere else the body goes back first.
+		movedOff = lone && dig && digging != null && !player.blockPosition().closerThan(digging, 2.0D);
+		inner.resumed(player);
 	}
 }

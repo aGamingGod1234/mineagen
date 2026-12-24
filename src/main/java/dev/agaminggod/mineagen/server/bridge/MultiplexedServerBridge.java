@@ -223,6 +223,9 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 	private final ArrayDeque<Long> preauthAccepts = new ArrayDeque<>();
 	private final Map<AgentId, RecoveryObservationIdentity> recoveryObservationIdentities = new HashMap<>();
 	private final Map<UUID, ActivatedGoalSpecRequest> activatedGoalSpecRequests = new LinkedHashMap<>();
+	/** As many as the coordinator tries: the first answer and its corrections (MAX_GOAL_SPEC_CORRECTION_ATTEMPTS). */
+	private static final int MAX_WAITING_JOB_REFUSALS = 4;
+	private final java.util.Map<UUID, Integer> waitingJobRefusals = new java.util.HashMap<>();
 	// Latest launch notice per agent, replayed to players who join after it was broadcast.
 	private final Map<AgentId, AgentNotice> latestAgentNotices = new java.util.concurrent.ConcurrentHashMap<>();
 	// Latest step status per agent, kept with the goal revision it was sent for so a goal change makes it stale.
@@ -769,7 +772,17 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			send("goal_control", transition.after().agentId().toString(), goalControlPayload(transition, operation));
 			return null;
 		});
+		askAgainForWaitingJobs(transition);
 		actionJournal.retainGoalForTick(transition.after().agentId(), logicalGoalId(transition.after()));
+	}
+
+	/** chat.sideJobs: the coordinator drops every translation when the goal changes; a job that waits in line is still wanted. */
+	private void askAgainForWaitingJobs(AgentTransition transition) {
+		if (transition.after().goalRevision() == transition.before().goalRevision() || !dev.agaminggod.mineagen.server.Switches.get("chat.sideJobs")) return;
+		for (PendingGoalDraft draft : manager.goalDrafts()) {
+			if (draft.agentId().equals(transition.after().agentId()) && draft.proposedPredicate().isEmpty()
+					&& draft.intent() == dev.agaminggod.mineagen.server.goal.DraftIntent.TRANSLATE_QUEUE) publishGoalSpecRequest(draft);
+		}
 	}
 
 	void setHandshakeSnapshotHookForVerification(Runnable hook) {
@@ -1417,7 +1430,23 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		} catch (AgentDomainException | BridgeProtocolException exception) {
 			String code = exception instanceof AgentDomainException domain ? domain.code() : ((BridgeProtocolException) exception).code();
 			sendGoalSpecResult(agentId, requestIdValue, "rejected", code);
+			forgetHopelessWaitingJob(requestId, agentId);
 		}
+	}
+
+	/** chat.sideJobs: a waiting job nobody can make checkable is dropped, and the player is told, instead of being asked for at every goal change. */
+	private void forgetHopelessWaitingJob(UUID requestId, AgentId agentId) {
+		if (!dev.agaminggod.mineagen.server.Switches.get("chat.sideJobs")) return;
+		PendingGoalDraft draft = manager.goalDraft(requestId).orElse(null);
+		if (draft == null || !draft.agentId().equals(agentId) || draft.proposedPredicate().isPresent()
+				|| draft.intent() != dev.agaminggod.mineagen.server.goal.DraftIntent.TRANSLATE_QUEUE) return;
+		waitingJobRefusals.keySet().removeIf(id -> manager.goalDraft(id).isEmpty());
+		if (waitingJobRefusals.merge(requestId, 1, Integer::sum) < MAX_WAITING_JOB_REFUSALS) return;
+		waitingJobRefusals.remove(requestId);
+		manager.removeGoalDraft(requestId);
+		ServerPlayer player = manager.server() == null ? null : manager.server().getPlayerList().getPlayer(draft.requestingPlayerId());
+		if (player != null) player.sendSystemMessage(net.minecraft.network.chat.Component.literal(
+				manager.displayName(manager.registry().require(agentId)) + " could not work out \"" + draft.originalRequest() + "\" and will not do it. Try saying it another way."));
 	}
 
 	/** Starts, resumes, drafts or refuses a player's request; every identifiable request is answered. */
@@ -2989,6 +3018,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		payload.addProperty("text", event.text());
 		payload.addProperty("goalRevision", event.goalRevision());
 		payload.addProperty("observedAtEpochMs", event.observedAtEpochMs());
+		// Sent only when Minecraft decided against the usual rule: over the sender's limit, or ordinary chat meant for this bot.
+		if (event.wake() != ConversationEvent.Wake.USUAL) payload.addProperty("wakes", event.wake() == ConversationEvent.Wake.WAKE);
 		return payload;
 	}
 
@@ -3024,7 +3055,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			observationPublication.retainConversationSource(event.agentId(), event.sourceId());
 		}
 		// Public chat and others' nearby speech ride the next wake as context; they never wake the agent.
-		if (!ConversationWakePolicy.wakesRecipient(event.kind(), event.audience(), conversationRouter.isOperatorPlayer(event))) return;
+		if (!ConversationWakePolicy.wakes(event, conversationRouter.isOperatorPlayer(event))) return;
 		observationPublication.markAttention(event.agentId());
 		queueUrgentObservation(event.agentId());
 	}

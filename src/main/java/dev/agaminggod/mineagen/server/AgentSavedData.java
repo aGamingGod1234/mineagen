@@ -282,8 +282,7 @@ public final class AgentSavedData extends SavedData {
 		if (goalDrafts.containsKey(draft.draftId())) {
 			throw new AgentDomainException("DUPLICATE_GOAL_DRAFT", "Goal draft identity already exists");
 		}
-		goalDrafts.entrySet().removeIf(entry -> entry.getValue().agentId().equals(draft.agentId())
-				&& entry.getValue().requestingPlayerId().equals(draft.requestingPlayerId()));
+		goalDrafts.entrySet().removeIf(entry -> entry.getValue().replacedBy(draft));
 		pruneStaleGoalDrafts();
 		if (goalDrafts.size() >= registry.maxAgents() * 2) {
 			throw new AgentDomainException("GOAL_DRAFT_LIMIT_REACHED", "Too many pending goal clarifications");
