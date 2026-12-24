@@ -56,6 +56,7 @@ public final class WorldMemory {
 	static synchronized void register() {
 		if (registered) return;
 		ServerPlayerEvents.LEAVE.register(WorldMemory::left);
+		ServerPlayerEvents.AFTER_RESPAWN.register((dead, body, alive) -> respawned(body));
 		ServerTickEvents.END_SERVER_TICK.register(server -> forgetLeft());
 		// The last event of a server: its players are gone and its world is saved. One server runs at a time in a game.
 		// A single-player world sends its bots away after its last tick; a dedicated server leaves them on its list.
@@ -65,6 +66,21 @@ public final class WorldMemory {
 			forgetAll();
 		});
 		registered = true;
+	}
+
+	/**
+	 * The new body has the id of the old one, so every map finds its memory, but still holds the old body as the weak key:
+	 * once that one is collected the memory would go with it. Filed again under the new body, it stays.
+	 */
+	static void respawned(ServerPlayer body) {
+		for (Map<ServerPlayer, ?> map : BODIES) fileUnder(map, body);
+	}
+
+	private static <V> void fileUnder(Map<ServerPlayer, V> map, ServerPlayer body) {
+		synchronized (map) {
+			V value = map.remove(body);
+			if (value != null) map.put(body, value);
+		}
 	}
 
 	static void left(ServerPlayer player) {
