@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, mcnemar, placedOrder, playable, rankSeen, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, groundOf, mcnemar, nextOrder, placedOrder, quarterOf, recordedRuns, sameTarget, signFlip, playable, rankSeen, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -86,4 +86,41 @@ test('the paired test matches exact values', () => {
 	assert.ok(Math.abs(mcnemar(0, 6) - 0.03125) < 1e-12);
 	assert.ok(Math.abs(mcnemar(3, 12) - 0.03515625) < 1e-12);
 	assert.ok(mcnemar(20, 60) < 1e-4);
+});
+
+const move = (min, at, args, more = {}) => ({ ...order(args, { at }), id: String(min), min, ms: 1000, msg: '', endAt: at, ...more });
+
+test('a first ask is one given where nothing had failed close by, and each order knows the one before it', () => {
+	const pool = [
+		move(1, [0, 64, 0], { x: 30, z: 0 }), move(1.1, [2, 64, 0], { x: 31, z: 1, build: true }), move(1.2, [3, 64, 0], { x: 0, z: 40 }, { state: 'SUCCEEDED', code: 'ARRIVED', endAt: [0, 64, 40] }),
+		move(2, [0, 64, 40], { x: 5, z: 40 }, { state: 'CANCELLED', code: 'ACTION_CANCELLED' }), move(3, [0, 64, 41], { x: 9, z: 60 }), move(4, [400, 64, 0], { x: 420, z: 0 })
+	];
+	const { first, links } = recordedRuns(pool);
+	assert.deepEqual(first.map(row => row.min), [1, 3, 4]);
+	assert.deepEqual(links.map(link => [link.next.id, link.again, link.after.done]), [['1.1', true, false], ['1.2', false, false], ['3', false, true]]);
+	assert.equal(links[0].pauseS, 5);
+});
+
+test('the next order copies how the games went on, turned to lie the same way to the last order', () => {
+	const link = (code, args, more = {}) => ({ after: { type: 'travel_to', code, done: code === 'ARRIVED', args: { yaw: 0, distance: 20 }, start: { at: [0, 64, 0] } }, ground: 'top', again: false, pauseS: 1,
+		next: { game: 'g', id: code, type: 'travel_to', args, start: { at: [0, 64, 0], dim: 'minecraft:overworld' } }, ...more });
+	const links = [...Array(8).fill(link('NO_ROUTE', { yaw: 90, distance: 10 })), ...Array(8).fill(link('ARRIVED', { x: 0, z: 12 }))];
+	const last = { type: 'travel_to', code: 'NO_ROUTE', done: false, order: { yaw: 90, distance: 40 }, start: [100, 64, 100] }, body = { at: [90, 64, 100], dim: 'minecraft:overworld' };
+	const next = nextOrder({ links, id: 'p', position: 2, last, body });
+	assert.equal(next.from.id, 'NO_ROUTE');
+	assert.equal(next.turn, 1);
+	assert.equal(placedOrder(next, body.at).yaw, -180);
+	assert.deepEqual(next, nextOrder({ links, id: 'p', position: 2, last, body }));
+	assert.equal(nextOrder({ links, id: 'p', position: 2, last: { ...last, code: 'ARRIVED', done: true }, body }).from.id, 'ARRIVED');
+	assert.equal(quarterOf({ x: 0, z: 9 }, [0, 0, 0]), 0);
+	assert.equal(quarterOf({ y: 5 }, [0, 0, 0]), null);
+	assert.equal(groundOf({ dim: 'minecraft:overworld', at: [0, 20, 0] }), 'under');
+	assert.deepEqual(sameTarget({ x: 1, z: 2, build: true, timeoutMs: 9 }, last), { build: true, timeoutMs: 9, x: 60, z: 100, tolerance: 3 });
+});
+
+test('the paired test on places is exact', () => {
+	assert.equal(signFlip([]), 1);
+	assert.equal(signFlip([1, 1, 1]), 0.25);
+	assert.equal(signFlip([2, -1, 0]), 1);
+	assert.ok(Math.abs(signFlip([1, 1, 1, 1, 1, 1, 1, -1]) - mcnemar(7, 1)) < 1e-12);
 });

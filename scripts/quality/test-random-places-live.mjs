@@ -9,11 +9,11 @@
 //       (OUT_DIR/result.json rows, .place). A place with no fitting start (deep sea, lava in the walls) is dropped here,
 //       before any arm plays it. --freeze DRAW.json BATCH_OUT/ARM/result.json --out PLACES.json joins them.
 //   PLACES.json OUT_DIR JAR --world wNNN
-//       plays the frozen places: every arm gets the same world, start, bag, health, food, hour, mobs and order.
-//       pass is the first ask, as full games count an order. An order not finished is asked again up to twice from where
-//       the body then stands (row.again, row.finishedBy: the ask that finished it, or 0): how it gets out of a spot it is stuck in.
+//       plays the frozen places: every arm gets the same world, start, bag, health, food, hour, mobs and first order.
+//       Then three more orders (--orders at the draw) with nothing reset, each drawn as the games followed an order that
+//       ended that way, asking again for the same target as often as they did (nextOrder). row.finished counts them.
 //   --compare A/result.json B/result.json
-//       pairs two arms place by place.
+//       orders finished, compared place by place: the place is the unit, however many orders it holds.
 // Launch the middle two under slot.sh live (SLOT_PORT_BASE) with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME.
 // FIXTURE_TICK_RATE sets the clock while the body plays; setup runs at 20.
 import { readFile, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
@@ -23,19 +23,19 @@ import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counte
 import { finishRun } from './lib/fixture-run.mjs';
 import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, mcnemar, placedOrder, randomFrom, rankSeen, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, bagCommands, drawPlaces, nextOrder, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, signFlip, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
 const has = name => argv.includes(name);
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
-const USAGE = 'Usage: test-random-places-live.mjs PLACES.json OUT_DIR JAR --world wNNN [--survey] | --draw POOL.jsonl --batch NAME --places N --out FILE | --freeze DRAW.json RESULT.json --out FILE | --compare A.json B.json [--by-third-ask]';
+const USAGE = 'Usage: test-random-places-live.mjs PLACES.json OUT_DIR JAR --world wNNN [--survey] | --draw POOL.jsonl --batch NAME --places N [--orders 4] --out FILE | --freeze DRAW.json RESULT.json --out FILE | --compare A.json B.json';
 if (has('--help')) { console.log(USAGE); process.exit(0); }
 
 if (has('--draw')) {
 	const pool = (await readFile(flag('--draw'), 'utf8')).split('\n').filter(Boolean).map(line => JSON.parse(line));
 	const worlds = drawPlaces({ pool, batch: flag('--batch'), places: Number(flag('--places')), perWorld: Number(flag('--per-world', 8)) });
-	await writeFile(flag('--out'), JSON.stringify({ batch: flag('--batch'), worlds }));
+	await writeFile(flag('--out'), JSON.stringify({ batch: flag('--batch'), orders: Number(flag('--orders', 4)), worlds, links: recordedRuns(pool).links }));
 	const kinds = {};
 	for (const place of worlds.flatMap(world => world.places)) { const key = `${place.from.type} ${place.kind}`; kinds[key] = (kinds[key] ?? 0) + 1; }
 	console.log(JSON.stringify({ worlds: worlds.length, kinds }));
@@ -58,18 +58,13 @@ if (has('--freeze')) {
 }
 if (has('--compare')) {
 	const at = argv.indexOf('--compare'), [a, b] = [await json(argv[at + 1]), await json(argv[at + 2])], other = new Map(b.map(row => [row.name, row]));
-	// --by-third-ask counts an order finished on any of its three asks.
-	const done = row => has('--by-third-ask') ? row.finishedBy > 0 : row.pass;
-	const usable = row => row && !row.error && !row.integrity?.length && typeof row.pass === 'boolean';
-	const count = { pairs: 0, unpaired: 0, bothDone: 0, neither: 0, onlyA: 0, onlyB: 0 };
-	for (const row of a) {
-		const twin = other.get(row.name);
-		if (!usable(row) || !usable(twin)) { count.unpaired++; continue; }
-		count.pairs++;
-		count[done(row) ? done(twin) ? 'bothDone' : 'onlyA' : done(twin) ? 'onlyB' : 'neither']++;
-	}
-	const rate = n => count.pairs ? Math.round(1000 * n / count.pairs) / 10 : null;
-	console.log(JSON.stringify({ ...count, doneA: rate(count.bothDone + count.onlyA), doneB: rate(count.bothDone + count.onlyB), p: Number(mcnemar(count.onlyA, count.onlyB).toPrecision(3)) }));
+	const usable = row => row && !row.error && !row.integrity?.length && Number.isInteger(row.finished);
+	const pairs = a.filter(row => usable(row) && usable(other.get(row.name))).map(row => [row, other.get(row.name)]);
+	const total = i => pairs.reduce((sum, pair) => sum + pair[i].finished, 0), asked = pairs.reduce((sum, [row]) => sum + row.planned, 0), rate = n => asked ? Math.round(1000 * n / asked) / 10 : null;
+	const differences = pairs.map(([one, two]) => two.finished - one.finished);
+	console.log(JSON.stringify({ places: pairs.length, lost: a.length - pairs.length, orders: asked, finishedA: rate(total(0)), finishedB: rate(total(1)), gap: rate(total(1) - total(0)),
+		placesAWon: differences.filter(d => d < 0).length, placesBWon: differences.filter(d => d > 0).length, deathsA: pairs.reduce((n, [row]) => n + row.deaths, 0), deathsB: pairs.reduce((n, [, row]) => n + row.deaths, 0),
+		p: Number(signFlip(differences).toPrecision(3)) }));
 	process.exit(0);
 }
 
@@ -79,7 +74,7 @@ const [placesFile, outArg, jarArg] = argv.filter((value, i) => !value.startsWith
 const template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port = Number(process.env.SLOT_PORT_BASE);
 if (!placesFile || !outArg || !jarArg || !flag('--world') || !template || !port || !process.env.JAVA_HOME) { console.error(USAGE); process.exit(2); }
 const surveying = has('--survey');
-const world = (await json(placesFile)).worlds.find(row => row.world === flag('--world'));
+const drawn = await json(placesFile), world = drawn.worlds.find(row => row.world === flag('--world'));
 if (!world) { console.error(`no world ${flag('--world')}`); process.exit(2); }
 const out = path.resolve(outArg);
 await mkdir(out, { recursive: true });
@@ -292,38 +287,58 @@ async function play(place, row) {
 	row.startedFrom = { at: at.map(v => round(v)), hp: before.player?.health, food: before.player?.food ?? before.player?.foodLevel, dim: before.world?.dimension };
 	if (Math.hypot(at[0] - start[0], at[2] - start[2]) > 3 || Math.abs(at[1] - start[1]) > 4) throw new Error(`not at the start: ${row.startedFrom.at} for ${start}`);
 	const readDamage = await damageCounter(command, AGENT), damageBefore = await readDamage(), deathsBefore = await deaths();
+	if (deathsBefore === null) throw new Error('death counter unreadable');
+	const planned = drawn.links?.length ? drawn.orders : 1;
+	row.planned = planned;
+	row.orders = [];
+	// One after another with nothing reset: the ground, bag, health and hunger are what the last order left. A death ends
+	// the place, and the orders it never got to count as not finished.
+	let last = null;
+	for (let nth = 1; nth <= planned && await deaths() === deathsBefore; nth++) {
+		const asked = nth === 1 ? { from, order, start } : await following(place, nth, last);
+		const ended = await ask(asked.from.type, asked.order);
+		if (ended.outcome === 'unknown') throw new Error(`no rule for ${ended.state} ${ended.code}`);
+		const died = await deaths() !== deathsBefore, done = ended.outcome === 'done' && !died;
+		row.orders.push({ position: nth, type: asked.from.type, order: asked.order, start: asked.start, again: asked.again, pauseS: asked.pauseS, recorded: { game: asked.from.game, id: asked.from.id }, ...ended, done, died, end: (await position())?.map(v => round(v)) ?? null });
+		last = { type: asked.from.type, code: ended.code, done, order: asked.order, start: asked.start };
+	}
+	const deathsAfter = await deaths();
+	row.finished = row.orders.filter(one => one.done).length;
+	Object.assign(row, { deaths: deathsAfter === null ? null : deathsAfter - deathsBefore, ...damageEvidence(damageBefore, await readDamage()) });
+	if (row.deaths === null) row.integrity = [{ file: 'scoreboard', error: 'death counter unreadable' }];
+	row.pass = row.finished === planned;
+	row[row.pass ? 'passReason' : 'failReason'] = `${row.finished} of ${planned}: ${row.orders.map(one => one.code).join(', ')}`;
+}
+
+/** Gives one order at the fast clock and says how it ended. */
+async function ask(type, order) {
 	await s.fastRate();
 	const timer = await s.gameTimer({ worldTicks: true }), wall = Date.now(), limit = (order.timeoutMs ?? 120_000) + 60_000;
-	let result;
-	try { result = await s.act(from.type, order, limit * Math.max(1, 20 / s.tickRate)); } finally {
-		row.rates = await timer.rates().catch(() => null);
+	let result, rates = null;
+	try { result = await s.act(type, order, limit * Math.max(1, 20 / s.tickRate)); } finally {
+		rates = await timer.rates().catch(() => null);
 		await s.normalRate();
 	}
-	row.gameSeconds = Number.isFinite(result.elapsedMs) ? round(result.elapsedMs / 1000, 1) : null;
-	row.wallSeconds = round((Date.now() - wall) / 1000, 1);
-	const outcome = classifyMove({ actionType: from.type, state: result.state, reasonCode: result.reasonCode, message: result.message, args: order });
-	const deathsAfter = await deaths();
-	Object.assign(row, { state: result.state, code: result.reasonCode, message: String(result.message ?? '').slice(0, 600), outcome, end: (await position())?.map(v => round(v)) ?? null,
-		deaths: deathsAfter === null || deathsBefore === null ? null : deathsAfter - deathsBefore, ...damageEvidence(damageBefore, await readDamage()) });
-	if (row.deaths === null) row.integrity = [{ file: 'scoreboard', error: 'death counter unreadable' }];
-	if (outcome === 'unknown') throw new Error(`no rule for ${result.state} ${result.reasonCode}`);
-	row.pass = outcome === 'done' && row.deaths === 0;
-	row[row.pass ? 'passReason' : 'failReason'] = `${outcome} ${result.reasonCode}`;
-	row.finishedBy = row.pass ? 1 : 0;
-	row.again = [];
-	const repeat = askedAgain(order, start);
-	for (let ask = 2; ask <= 3 && !row.finishedBy; ask++) {
-		if (await deaths() !== deathsBefore) break;
-		await s.fastRate();
-		// A fault here is noted and never touches the first ask's result.
-		const next = await s.act(from.type, repeat, limit * Math.max(1, 20 / s.tickRate)).catch(error => ({ state: 'ERROR', reasonCode: String(error?.message ?? error).slice(0, 120) }));
-		await s.normalRate();
-		const ended = classifyMove({ actionType: from.type, state: next.state, reasonCode: next.reasonCode, message: next.message, args: repeat });
-		row.again.push({ state: next.state, code: next.reasonCode, outcome: ended, message: String(next.message ?? '').slice(0, 300) });
-		if (next.state === 'ERROR') break;
-		if (ended === 'done' && await deaths() === deathsBefore) row.finishedBy = ask;
+	return { state: result.state, code: result.reasonCode, message: String(result.message ?? '').slice(0, 600), rates,
+		outcome: classifyMove({ actionType: type, state: result.state, reasonCode: result.reasonCode, message: result.message, args: order }),
+		gameSeconds: Number.isFinite(result.elapsedMs) ? round(result.elapsedMs / 1000, 1) : null, wallSeconds: round((Date.now() - wall) / 1000, 1) };
+}
+
+/** The next order of a place, after the pause its game had there (at most 20 s), from wherever the body now is. */
+async function following(place, nth, last) {
+	const dim = place.from.start.dim;
+	const next = nextOrder({ links: drawn.links, id: place.id, position: nth, last, body: { at: await position(), dim } });
+	if (next.pauseS > 0) { await s.fastRate(); await s.idleSleep(next.pauseS * 1000); await s.normalRate(); }
+	const start = (await position()).map(v => round(v)), want = aim(next);
+	if (next.again) return { ...next, start, order: sameTarget(next.from.args, last) };
+	let target = null;
+	if (next.from.type === 'travel_to' && aimsAtSeen(want)) {
+		// Something in view at about the recorded distance; with nothing like it in view, the recorded offset stands.
+		const flat = Math.hypot(want.dx, want.dz);
+		target = rankSeen(await lookRound(start), start, want).find(seen => Math.abs(Math.hypot(seen.x + 0.5 - start[0], seen.z + 0.5 - start[2]) - flat) <= Math.max(2, flat / 2) && Math.abs(seen.y + 1 - start[1] - want.dy) <= 4) ?? null;
+		if (target && await passes(`execute in ${dim} if block ${target.x} ${target.y + 1} ${target.z} #minecraft:air`)) target = { ...target, y: target.y + 1 };
 	}
-	row.deathsInAll = await deaths().then(after => after === null || deathsBefore === null ? null : after - deathsBefore);
+	return { ...next, start, order: placedOrder(next, start, target) };
 }
 
 const results = path.join(out, 'result.json');

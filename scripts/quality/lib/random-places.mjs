@@ -3,6 +3,7 @@
 // Everything here is a pure function of the batch name and the pool, so a batch can be drawn again exactly, and a batch
 // under another name shares no world with it.
 import { createHash } from 'node:crypto';
+import { classifyMove } from './breakdowns.mjs';
 
 /** A repeatable random number generator (sfc32) seeded by text. */
 export function randomFrom(text) {
@@ -36,9 +37,85 @@ export function startKind(start, random) {
 	return start.water && start.at[1] >= UNDERGROUND_BELOW ? 'water' : 'surface';
 }
 
-/** Draws worlds of `perWorld` places each. Orders are drawn evenly from the pool, so the batch copies the games' own mix. */
+const apart = (a, b) => a && b ? Math.hypot(...a.map((v, i) => v - b[i])) : Infinity;
+/** Where a recorded order pointed on the map, or null when it named only a heading or a depth. */
+const goalOf = ({ args, start: { at } }) => Number.isFinite(args.x) && Number.isFinite(args.z) ? [args.x, args.z]
+	: Number.isFinite(args.yaw) && Number.isFinite(args.distance) ? [at[0] - Math.sin(args.yaw * Math.PI / 180) * args.distance, at[2] + Math.cos(args.yaw * Math.PI / 180) * args.distance] : null;
+const sameAim = (a, b) => {
+	if (a.type !== b.type) return false;
+	const [p, q] = [goalOf(a), goalOf(b)];
+	return p && q ? Math.hypot(p[0] - q[0], p[1] - q[1]) <= 4 : !p && !q && ['pattern', 'heading', 'y'].every(key => a.args[key] === b.args[key]);
+};
+/** Three grounds the next order is matched on: the Nether, below y 60, or above it. */
+export const groundOf = ({ dim, at }) => dim !== OVERWORLD ? 'nether' : at[1] < UNDERGROUND_BELOW ? 'under' : 'top';
+/** Closer than this to where an order failed, asking again is not a first ask. */
+export const NEAR_FAILURE = 8;
+
+/**
+ * What the games say about order after order. `first`: orders given where nothing had failed within 8 blocks before.
+ * `links`: each order with the one before it, when the bot had not been moved in between (a death, a portal). An order
+ * the AI itself cancelled counts on neither side.
+ */
+export function recordedRuns(pool) {
+	const first = [], links = [], games = new Map();
+	for (const row of pool) if (row.start?.at && row.start.dim && row.state) games.set(row.game, [...games.get(row.game) ?? [], row]);
+	for (const rows of games.values()) {
+		const failed = [];
+		let last = null;
+		for (const row of rows.sort((a, b) => a.min - b.min)) {
+			const outcome = classifyMove({ actionType: row.type, state: row.state, reasonCode: row.code, message: row.msg, args: row.args });
+			if (outcome === 'superseded') continue;
+			const { at, dim } = row.start;
+			if (playable(row)) {
+				if (!failed.some(old => old.start.dim === dim && Math.min(apart(old.endAt, at), apart(old.start.at, at)) <= NEAR_FAILURE)) first.push(row);
+				if (last && last.row.start.dim === dim && apart(last.row.endAt ?? last.row.start.at, at) <= 16) links.push({
+					after: { type: last.row.type, code: last.row.code, done: last.outcome === 'done', args: last.row.args, start: { at: last.row.start.at, dim } }, ground: groundOf(row.start),
+					next: { game: row.game, id: row.id, type: row.type, args: row.args, state: row.state, code: row.code, done: outcome === 'done', start: { at, dim } },
+					again: sameAim(last.row, row), pauseS: Math.round(Math.max(0, Math.min(20, (row.min - last.row.min) * 60 - (last.row.ms ?? 0) / 1000)) * 10) / 10
+				});
+			}
+			if (outcome !== 'done') failed.push(row);
+			last = { row, outcome };
+		}
+	}
+	return { first, links };
+}
+
+/** The quarter turn (south, west, north, east) an order points, or null when it points nowhere. */
+export function quarterOf(args, at) {
+	if (HEADINGS.includes(args.heading)) return HEADINGS.indexOf(args.heading);
+	const yaw = Number.isFinite(args.yaw) ? args.yaw : Number.isFinite(args.x) && Number.isFinite(args.z) && Math.hypot(args.x - at[0], args.z - at[2]) >= 1
+		? Math.atan2(-(args.x - at[0]), args.z - at[2]) * 180 / Math.PI : null;
+	return yaw === null ? null : (Math.round(yaw / 90) % 4 + 4) % 4;
+}
+
+/**
+ * The order that follows: one that a full game gave after an order of the same type that ended with the same code on the
+ * same ground, turned so that it lies to the last order as it did there. A side that ends an order the same way draws
+ * the same next order. `last` is { type, code, done, order, start }, `body` is { at, dim } now. An order that asked again
+ * for the same target in its game (`again`) asks again for ours.
+ */
+export function nextOrder({ links, id, position, last, body }) {
+	const random = randomFrom(`${id}/order/${position}`), pick = random(), spare = Math.floor(random() * 4), ground = groundOf(body);
+	const here = links.filter(link => link.ground === ground && link.after.done === last.done), coded = here.filter(link => link.after.code === last.code);
+	const bucket = [coded.filter(link => link.after.type === last.type), coded, here, links].find(rows => rows.length >= 8) ?? links;
+	const link = bucket[Math.floor(pick * bucket.length)], was = quarterOf(link.after.args, link.after.start.at), is = quarterOf(last.order, last.start);
+	const from = { ...link.next, start: { ...link.next.start, dim: body.dim } }, turn = was === null || is === null ? spare : (is - was + 4) % 4;
+	return { from, turn, again: link.again && link.next.type === last.type, pauseS: link.pauseS };
+}
+
+/** The last order's target, asked again with the settings (build, stopWhenSeen, ...) of the order the game gave. */
+export function sameTarget(args, last) {
+	const keys = ['x', 'y', 'z', 'yaw', 'distance', 'heading', 'pattern', 'tolerance', 'boundaryX', 'boundaryZ'], aimed = askedAgain(last.order, last.start);
+	return { ...Object.fromEntries(Object.entries(args).filter(([key]) => !keys.includes(key))), ...Object.fromEntries(keys.filter(key => aimed[key] !== undefined).map(key => [key, aimed[key]])) };
+}
+
+/**
+ * Draws worlds of `perWorld` places each. A place's first order is a first ask from the games, drawn evenly, so the batch
+ * copies their mix; nextOrder() gives the ones after it.
+ */
 export function drawPlaces({ pool, batch, places, perWorld = 8 }) {
-	const rows = pool.filter(playable);
+	const rows = recordedRuns(pool).first;
 	if (!rows.length) throw new Error('the pool holds no playable order');
 	const worlds = [];
 	for (let n = 0; n < places; n++) {
@@ -150,6 +227,23 @@ export function bagCommands(agent, { bag = [], sel = 0 }) {
 		: Number(slot) < 9 ? `hotbar.${slot}` : `inventory.${Number(slot) - 9}`;
 	return bag.filter(([, item, count]) => item && item !== 'air' && count > 0)
 		.map(([slot, item, count, damage]) => `item replace entity ${agent} ${place(slot)} with minecraft:${item}${damage > 0 ? `[minecraft:damage=${damage}]` : ''} ${count}`);
+}
+
+/**
+ * Two-sided exact sign-flip test on whole-number differences, one per place: how often giving each place's difference a
+ * random sign makes a total at least this far from zero.
+ */
+export function signFlip(differences) {
+	const sizes = differences.map(Math.abs).filter(size => size > 0), total = Math.abs(differences.reduce((sum, value) => sum + value, 0));
+	const reach = sizes.reduce((sum, size) => sum + size, 0);
+	let chance = new Float64Array(2 * reach + 1);
+	chance[reach] = 1;
+	for (const size of sizes) {
+		const next = new Float64Array(chance.length);
+		for (let i = 0; i < chance.length; i++) if (chance[i]) { next[i - size] += chance[i] / 2; next[i + size] += chance[i] / 2; }
+		chance = next;
+	}
+	return Math.min(1, chance.reduce((sum, value, i) => sum + (Math.abs(i - reach) >= total ? value : 0), 0));
 }
 
 /** Two-sided exact McNemar test on the places where only one side finished. */
