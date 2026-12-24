@@ -126,7 +126,7 @@ public final class ServerDigController implements ServerController {
 	/** Ticks a cut beside loose blocks waits before its floor is judged: vanilla's 2-tick fall delay and a margin. */
 	private static final int LOOSE_SETTLE_TICKS = 4;
 	private static final int PLACE_ATTEMPTS = 3;
-	private static final int SWIMMER_ATTEMPTS = 60;
+	private static final int SWIMMER_TICKS = 60;
 	/** A crouched lean to a block's edge: the eye is past its side face within about a second. */
 	private static final int EYE_LEAN_TICKS = 30;
 	private static final int STEP_OUT_TICKS = 20;
@@ -322,6 +322,8 @@ public final class ServerDigController implements ServerController {
 	private int stepOutTicks;
 	private String placeRefusal;
 	private int replans;
+	private int swims;
+	private final Set<BlockPos> leftOres = new HashSet<>();
 	private String afterPlace;
 	private String afterPlaceCode;
 	private int startY;
@@ -1173,7 +1175,10 @@ public final class ServerDigController implements ServerController {
 				&& !isBody(player, opening) && player.level().getBlockState(opening).canBeReplaced()) {
 			String block = filler(player);
 			Direction face = block == null ? null : supportFace(player, opening);
-			if (face != null && round != null) return sealAndTurn(player, opening, face, block, why);
+			if (face != null && round != null) {
+				blockedCell = opening;
+				return sealAndTurn(player, opening, face, block, why);
+			}
 			if (face != null) return startPlace(player, opening, face, block, "WATER_AHEAD", why);
 		}
 		return stop(player, "WATER_AHEAD", why);
@@ -1283,7 +1288,7 @@ public final class ServerDigController implements ServerController {
 		int slot = toolSlot(player, state);
 		String harvestStop = slot >= 0 ? null : dev.agaminggod.mineagen.server.runtime.OreHarvestFacts.stopReason(player, state, cell);
 		if (harvestStop != null) {
-			TickResult past = DigRoundOre.enabled() && !blockId(state).equals(stopWhenSeen) ? roundOre(player, cell, state, harvestStop) : null;
+			TickResult past = DigRoundOre.enabled() && !DigRoundOre.sameOre(blockId(state), stopWhenSeen) ? roundOre(player, cell, state, harvestStop) : null;
 			return past != null ? past : stop(player, "ORE_TOOL_REQUIRED", harvestStop);
 		}
 		if (slot == -2) return stop(player, "NO_TOOL", "No hotbar tool can harvest " + blockId(state) + " at " + cell(cell) + toolHint(player, state));
@@ -1726,6 +1731,7 @@ public final class ServerDigController implements ServerController {
 		placeAttempts = 0;
 		leanTicks = 0;
 		stepOutTicks = 0;
+		swims = 0;
 		afterPlaceCode = code;
 		afterPlace = message;
 		phase = Phase.PLACE;
@@ -1785,10 +1791,11 @@ public final class ServerDigController implements ServerController {
 			placed = placeRefusal == null;
 		}
 		// A fish or squid that came in with the water swims on: wait for it before giving the plug up.
-		boolean swimmer = !placed && sealing && round != null && placeRefusal.contains("another entity");
-		if (!placed && ++placeAttempts < (swimmer ? SWIMMER_ATTEMPTS : PLACE_ATTEMPTS)) return TickResult.running(progress(player));
-		// Knocked away from the edge it builds from: plan again from where the body stands.
+		if (!placed && sealing && round != null && placeRefusal.contains("another entity") && swims++ < SWIMMER_TICKS) return TickResult.running(progress(player));
+		if (!placed && ++placeAttempts < PLACE_ATTEMPTS) return TickResult.running(progress(player));
+		// Knocked away from the edge it builds from: plan again from where the body stands, at the tunnel's own height.
 		if (!placed && !sealing && afterPlaceCode == null && DigLayFloor.enabled() && feet != null
+				&& (pattern != Pattern.TUNNEL || player.blockPosition().getY() == feet.getY())
 				&& player.position().distanceTo(Vec3.atBottomCenterOf(feet)) > 1.5D && replans++ < 2) {
 			restartHere();
 			return TickResult.running(progress(player));
@@ -2383,6 +2390,9 @@ public final class ServerDigController implements ServerController {
 				}
 			}
 		}
+		// The water is in the body's own cell, where no block goes: get out of it first.
+		if (isBody(player, target) && player.isInWater() && waterExit != null && waterExit.more())
+			return leaveWater(player, dev.agaminggod.mineagen.server.runtime.GameClock.nowMs());
 		if (isBody(player, target) || target.distToCenterSqr(player.getEyePosition()) > 20.0D) return null;
 		// Water on three or more sides of the cell is a body of water (an aquifer, a lake), not a trickle: the model's call.
 		SeenTerrain.Reader<BlockState> around = SeenTerrain.of(player);
@@ -2439,9 +2449,6 @@ public final class ServerDigController implements ServerController {
 			Direction face = supportFace(player, at);
 			if (face != null) return sealAndTurn(player, at, face, filler, what + "; walled it off");
 		}
-		// The water is in the body's own cell, where no block goes: get out of it first.
-		if (isBody(player, water) && player.isInWater() && waterExit != null && waterExit.more())
-			return leaveWater(player, dev.agaminggod.mineagen.server.runtime.GameClock.nowMs());
 		return null;
 	}
 
@@ -2483,6 +2490,11 @@ public final class ServerDigController implements ServerController {
 	/** dig.roundOre: leaves an ore no carried tool can harvest in the wall and digs on beside it; null when no way is left. */
 	private TickResult roundOre(ServerPlayer player, BlockPos cell, BlockState ore, String why) {
 		if (active == Pattern.SHAFT || twoColumn) return null;
+		// Straight overhead it is in the way whatever the heading; in the goal's own column there is no way beside it; met
+		// again, the way round led back to it.
+		if (round == null && active == Pattern.STAIRS_UP && feet != null && cell.equals(feet.above(2))) return null;
+		if ((targetX != null || targetZ != null) && (targetX == null || targetX == cell.getX()) && (targetZ == null || targetZ == cell.getZ())) return null;
+		if (!leftOres.add(cell.immutable())) return null;
 		noteOre(blockId(ore), cell);
 		blockedCell = cell;
 		return turnFrom(player, blockId(ore) + " it cannot harvest");
@@ -2521,7 +2533,8 @@ public final class ServerDigController implements ServerController {
 		if (round != null && active == Pattern.STAIRS_UP && !levelStep && turns < MAX_TURNS && blockedCell != null
 				&& !stepCells(Pattern.TUNNEL, feet, heading).contains(blockedCell)) {
 			turns++;
-			round.levelOff();
+			// Held for the whole run: turning to the goal's column on every step would lead it round in a ring.
+			detourSteps = round.levelOff(ore == null);
 			if (notes.size() < 8) notes.add("went on level under " + (ore == null ? "water" : ore) + " at y" + feet.getY());
 			phase = Phase.START;
 			phaseTicks = 0;
@@ -2536,12 +2549,12 @@ public final class ServerDigController implements ServerController {
 		if (turns < MAX_TURNS) for (Direction side : sides) {
 			if (triedHere.contains(side) || side == backAt) continue;
 			turns++;
-			if (round != null && active == Pattern.STAIRS_UP) round.levelOff();
+			int level = round != null && active == Pattern.STAIRS_UP ? round.levelOff(ore == null) : 0;
 			if (notes.size() < 8) notes.add((ore == null ? "walled off water" : "left " + ore) + " and turned " + side.getName() + " at y" + feet.getY());
 			heading = side;
-			offCourse = round != null || ore != null;
+			offCourse |= round != null || ore != null;
 			mining = ore == null ? mining : null;
-			detourSteps = round != null && ore == null ? round.detour(DETOUR_STEPS) : DETOUR_STEPS;
+			detourSteps = Math.max(level, round != null && ore == null ? round.detour(DETOUR_STEPS) : DETOUR_STEPS);
 			phase = Phase.START;
 			phaseTicks = 0;
 			return TickResult.running(progress(player));

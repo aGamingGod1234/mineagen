@@ -33,7 +33,7 @@ public final class DigPastWaterVerification {
 
 		DigRoundWater round = new DigRoundWater();
 		check(round.back(40) == null && round.arrivedBy() == null, "no steps dug, none to go back");
-		round.levelOff();
+		round.levelOff(true);
 		for (int step = 0; step < DigRoundWater.LEVEL_STEPS; step++) {
 			check(round.level(), "level while under the water");
 			round.stepped(new BlockPos(step, 40, 0), Direction.EAST);
@@ -56,7 +56,7 @@ public final class DigPastWaterVerification {
 
 		DigRoundWater under = new DigRoundWater();
 		for (int run : new int[] {4, 8, 16, 16}) {
-			under.levelOff();
+			check(under.levelOff(true) == run, "says how long it goes level");
 			int went = 0;
 			while (under.level()) { under.stepped(new BlockPos(went, 40, 0), Direction.EAST); went++; }
 			check(went == run, "further level each time the climb meets the lake again");
@@ -66,10 +66,16 @@ public final class DigPastWaterVerification {
 		lake.plugged(wet);
 		check(lake.holdsWater(new BlockPos(0, 40, 0)) && !lake.holdsWater(dry), "its own plugs stay in");
 		for (int meet = 1; meet <= DigRoundWater.MAX_MEETS; meet++) {
-			check(lake.another(20 - meet, meet * 2_000L), "a bounded number of turns for water, however long, while it comes nearer");
+			check(lake.another(20, meet), "a bounded number of turns for water");
 			check(lake.detour(4) == (meet < 3 ? 4 : meet < 6 ? 8 : 16), "a longer way along the water each few times");
 		}
-		check(!lake.another(1, 30_000L), "then it stops");
+		check(!lake.another(20, 20L), "then it stops");
+		DigRoundWater deep = new DigRoundWater();
+		for (int meet = 1; meet <= 3 * DigRoundWater.MAX_MEETS; meet++)
+			check(deep.another(100 - meet, meet * 2_000L), "water met again and again does not stop a dig that comes nearer");
+		check(under.levelOff(false) == DigRoundWater.LEVEL_STEPS, "an ore overhead takes a short run, however much water came before");
+		check(DigRoundOre.sameOre("minecraft:deepslate_diamond_ore", "minecraft:diamond_ore") && !DigRoundOre.sameOre("minecraft:copper_ore", "minecraft:diamond_ore")
+				&& !DigRoundOre.sameOre("minecraft:copper_ore", null), "the ore looked for in either rock is not passed");
 		DigRoundWater endless = new DigRoundWater();
 		check(endless.another(20, 5_000L) && endless.another(20, 5_000L + DigRoundWater.NO_GAIN_TICKS), "a detour has its time");
 		check(!endless.another(21, 5_001L + DigRoundWater.NO_GAIN_TICKS), "a dig that came no nearer along the water stops");

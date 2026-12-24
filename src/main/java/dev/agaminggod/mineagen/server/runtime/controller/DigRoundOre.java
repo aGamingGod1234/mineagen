@@ -12,4 +12,9 @@ final class DigRoundOre {
 	static boolean enabled() {
 		return dev.agaminggod.mineagen.server.Switches.get("dig.roundOre");
 	}
+
+	/** The same ore in stone or deepslate: an order for one looks for both. */
+	static boolean sameOre(String ore, String wanted) {
+		return wanted != null && ore.replace("deepslate_", "").equals(wanted.replace("deepslate_", ""));
+	}
 }

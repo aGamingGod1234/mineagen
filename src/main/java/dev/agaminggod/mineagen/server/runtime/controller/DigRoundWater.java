@@ -18,10 +18,10 @@ final class DigRoundWater {
 	static final int MAX_BACKS = 6;
 	/** Level steps a climb takes from under the water before it goes up again: twice as many each next time, up to four times. */
 	static final int LEVEL_STEPS = 4;
-	/** Times one dig turns for water before it stops: water met this often has no end the dig can find. */
+	/** Times a dig turns for water without coming nearer its goal before it stops: such water has no end the dig can find. */
 	static final int MAX_MEETS = 10;
 	/** Game ticks a dig may go round water without coming nearer its goal, counted when it meets water again. */
-	static final int NO_GAIN_TICKS = 900;
+	static final int NO_GAIN_TICKS = 1_200;
 	static final long BACK_MS = 8_000L;
 
 	/** One step dug: the feet it left and the heading it took. */
@@ -53,8 +53,10 @@ final class DigRoundWater {
 		level = 0;
 	}
 
-	void levelOff() {
-		level = LEVEL_STEPS << Math.min(levels++, 2);
+	/** Goes on level and says for how many steps; only water makes the next run longer. */
+	int levelOff(boolean water) {
+		level = LEVEL_STEPS << (water ? Math.min(levels++, 2) : 0);
+		return level;
 	}
 
 	boolean level() {
@@ -78,6 +80,7 @@ final class DigRoundWater {
 		if (meets++ == 0 || left < nearest) {
 			nearest = left;
 			gainedAt = tick;
+			meets = 1;
 		}
 		return meets <= MAX_MEETS && tick - gainedAt <= NO_GAIN_TICKS;
 	}
