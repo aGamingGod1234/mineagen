@@ -1,0 +1,6 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off
+why: A walk to water goes in 10 s legs and fills at the first source in reach; off is the one 90 s walk to the sighting, for A/B rooms.
+reader: coordinator/src/obtain-runner.mjs FILL_LEGS (module load, process.env only)

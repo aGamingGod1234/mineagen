@@ -1,0 +1,6 @@
+side: coordinator
+default: off
+status: experimental
+why: Turns the Nether preparation rules off as one group (stock.foodFloor, stock.portalGate, stock.descentGate, kit.netherEntry, kit.ironTripArmour) and drops the kit sentence from the in-game instructions, for an A/B of the rules together.
+reader: coordinator/src/switches.mjs resolveOne (per call)
+reader: coordinator/src/minecraft-agent-workspace.mjs #prepare (per workspace)

@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: Asked to fight at a blaze spawner again, the bot goes back into the shelter it finished there (within 8 blocks), after mining what blocks the way in or its cell; in the fight it mines a blocked way out open, and clears a block that turns up in its cell. Before, it only used that shelter when it still stood in it or at an open doorway, never looked at the way out, and with a block in its cell stood in the doorway for the whole fight. An emergency wall-in never replaces the finished shelter. Not gone back to: one whose last fight ended quiet, breached or failed, or where it died. The end message says why it did not go back. In 24 full games on main (18 to 22 Dec) 14 blaze fights ended with no safe site, 8 of them (3 games) near a shelter used before; those rules leave out 7 of the 8. Two more fights sat 90 s in a shelter whose way out was blocked; it can open one of the two.
+reader: ServerSpawnerHoldController.java ownShelterOn (chooseSite, backToOwnShelter, mouthShut, hold and reopen, per call)
+retire by: 2027-01-31
+retire test: Rooms with it on against off on one build: more rods or less health lost, no spawner or shelter wall mined, no body stuck outside its own shelter. Then full games with it on: no blaze fight ends with no safe site near a shelter it can use, and none sits out a fight behind a blocked way out; then default on and drop the switch.

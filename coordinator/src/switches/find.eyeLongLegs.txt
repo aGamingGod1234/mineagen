@@ -1,0 +1,7 @@
+side: coordinator
+default: on
+status: default-on
+env: MINEAGEN_EYE_LONG_LEGS
+reads: off-if:off/trim/any-case
+why: The eye search walks up to 300 blocks between throws while the eye keeps its bearing or the throw's crossing puts the stronghold far ahead, counts its search circle from the last throw, and walks on instead of throwing over the sea: a 27 Nov twelve-eyes game threw 8 eyes 60 blocks apart on one bearing over an ocean, lost 7 and never reached a stronghold about 1,000 blocks off; off is the A/B off arm.
+reader: coordinator/src/find-eyes.mjs longLegs (per call)
