@@ -3821,8 +3821,16 @@ test('an unchanged inventory marker expands from the last full inventory, and no
 	const marker = { ...full, inventory: { unchanged: 'h1' } };
 	const expanded = expandInventoryMarker(baselines, 'agent-a', marker);
 	assert.deepEqual(expanded.inventory, full.inventory);
-	assert.notEqual(expanded.inventory, baselines.get('agent-a').inventory, 'each expansion is a private copy');
-	assert.equal(validateProtocolV2Payload('observation', expanded).inventory.items.length, full.inventory.items.length);
+	const checked = validateProtocolV2Payload('observation', expanded).inventory;
+	assert.deepEqual(checked, validateProtocolV2Payload('observation', full).inventory);
+	assert.ok(Object.isFrozen(checked) && Object.isFrozen(checked.items), 'a shared inventory cannot be written to');
+	const again = validateProtocolV2Payload('observation', expandInventoryMarker(baselines, 'agent-a', marker)).inventory;
+	assert.equal(again, checked, 'an unchanged inventory is checked once and shared');
+	const changed = { ...full.inventory, items: [] };
+	const next = expandInventoryMarker(baselines, 'agent-a', { ...full, inventory: changed, inventoryHash: 'h2' });
+	assert.deepEqual(validateProtocolV2Payload('observation', next).inventory.items, [], 'a new inventory replaces it');
+	assert.equal(expandInventoryMarker(baselines, 'agent-a', marker), null, 'the old hash is no longer kept');
+	expandInventoryMarker(baselines, 'agent-a', { ...full, inventoryHash: 'h1' });
 	assert.equal(expandInventoryMarker(baselines, 'agent-a', { ...full, inventory: { unchanged: 'other' } }), null, 'an unknown hash is a miss');
 	assert.equal(expandInventoryMarker(baselines, 'agent-b', marker), null, 'baselines are per agent');
 	const badHash = { ...full, inventoryHash: 7 };
