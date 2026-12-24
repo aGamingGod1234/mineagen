@@ -93,6 +93,11 @@ public final class LavaStep {
 
 	/** Whether the box overlaps a shape part it cannot step onto; a fence post the box only clips is no wall. */
 	static boolean blocked(Read read, AABB box) {
+		return blocked(read, box, STEP_HEIGHT);
+	}
+
+	/** As above, for a body that steps up {@code lift} at most: none in the air. */
+	static boolean blocked(Read read, AABB box, double lift) {
 		AABB body = box.deflate(1.0E-3D);
 		for (int y = Mth.floor(body.minY); y <= Mth.floor(body.maxY); y++) {
 			for (int x = Mth.floor(body.minX); x <= Mth.floor(body.maxX); x++) {
@@ -103,7 +108,7 @@ public final class LavaStep {
 					if (shape.isEmpty()) continue;
 					for (AABB part : shape.toAabbs()) {
 						AABB placed = part.move(x, y, z);
-						if (placed.intersects(body) && placed.maxY > body.minY + STEP_HEIGHT) return true;
+						if (placed.intersects(body) && placed.maxY > body.minY + lift) return true;
 					}
 				}
 			}
@@ -153,11 +158,15 @@ public final class LavaStep {
 
 	/** Movement along {@code axis} (0 x, 1 y, 2 z) up to the block in the way, kept 0.001 short as vanilla rests. */
 	private static double clip(Read read, AABB box, double x, double y, double z, int axis, double v) {
-		if (!blocked(read, shifted(box, x, y, z, axis, v))) return v;
+		return clip(read, box, x, y, z, axis, v, STEP_HEIGHT);
+	}
+
+	static double clip(Read read, AABB box, double x, double y, double z, int axis, double v, double lift) {
+		if (!blocked(read, shifted(box, x, y, z, axis, v), lift)) return v;
 		double clear = 0.0D, stop = 1.0D;
 		for (int step = 0; step < 10; step++) {
 			double mid = (clear + stop) / 2.0D;
-			if (blocked(read, shifted(box, x, y, z, axis, v * mid))) stop = mid; else clear = mid;
+			if (blocked(read, shifted(box, x, y, z, axis, v * mid), lift)) stop = mid; else clear = mid;
 		}
 		return Math.copySign(Math.max(0.0D, Math.abs(v) * clear - 1.0E-3D), v);
 	}
@@ -168,8 +177,8 @@ public final class LavaStep {
 
 	/** Vanilla jump: 0.42 up at take-off, then gravity 0.08 and vertical drag 0.98 a tick; horizontal air drag 0.91. */
 	static final double JUMP_VELOCITY = 0.42D;
-	private static final double GRAVITY = 0.08D;
-	private static final double VERTICAL_DRAG = 0.98D;
+	static final double GRAVITY = 0.08D;
+	static final double VERTICAL_DRAG = 0.98D;
 	static final double AIR_DRAG = 0.91D;
 
 	/** Why a seal or plug may not place into {@code target} against {@code support}: a normal placement's gates. */

@@ -603,6 +603,18 @@ export const SWITCHES = Object.freeze([
 		reason: 'A travel_to or dig_to that stops for a mob near or a hit from one fights it and goes on with the same order (a dig walks back to where it stopped first), its own time still counting; at most four fights an order. It fights only with a sword or axe in the bag, 12 health, health for three hits from every mob near, and up to three mobs near that it can all beat on foot (zombies, skeletons, spiders, drowned, silverfish, slimes); it stays within 10 blocks of where it stopped and breaks off at 9 health. On a walk with room to run it lets a lone creeper come and steps out of the blast. A walk goes on past a walking mob more than 12 blocks off (20 when it holds a bow or trident) and stops for it only up close (176 of 435 recorded mob stops were for a mob that far). Witches, endermen and flyers still stop the order, and so does fightThrough:false. A mob it cannot get at is passed once, and fought if it comes within 3.5 blocks. In 24 full games on main (18 to 22 Dec) 308 walks and digs ended for a mob near.',
 		readers: ['ServerActionExecutor.java carriesOn (per travel_to and dig_to)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'A shared round of about 400 new places finishes more orders with it on (p below 0.05) with no more deaths and no more health lost for each finished order; then default on and drop the switch.' } }),
+	// LandHop.java ON: read once at class load.
+	entry({ name: 'body.landHop', env: 'MINEAGEN_LAND_HOP', property: 'mineagen.body.landHop', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A body in the air whose own keys would bring it down over lava, the void, a fall that leaves 4 health or less or, in the Nether, an unseen bottom is steered onto floor it can still reach, whoever gave the move. It waits while floor stays in reach two ticks later, so planned jumps and walkers that turn in the air keep their keys. A jump beside a wall that no keys could bring down on floor is not begun. Once down, the edge guard watches the lip at once instead of half a second after the jump. In 36 full games (108 hours) both deadly falls by own steps were hops: one slid along a wall past the end of the floor, one lost its keys halfway.',
+		readers: ['LandHop.java ON (class load)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Random Nether places nobody picked, on against off on one build: fewer deadly falls, orders finished no more than 2 points fewer and minutes at most 5% more; then default on and drop the switch.' } }),
+	// ShoveBack.java ON: read once at class load.
+	entry({ name: 'body.shoveBack', env: 'MINEAGEN_SHOVE_BACK', property: 'mineagen.body.shoveBack', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A body standing still at a deadly edge stays upright while a mob after it can hit or shoot it, and sprints on the way back when a hit throws it over; it also turns back from a fall that would cost half its health. The edge guard crouched there before, which does not stop a hit (it lifts the body) and slows the first step back to 0.3. An order\'s own crouch, as on a bridge being built, stays. In 36 full games 6 bodies were pushed over an edge in the Nether and died.',
+		readers: ['ShoveBack.java ON (class load)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Edges with real mobs that hit, places nobody picked, on against off on one build: fewer bodies over the edge and fewer deaths, no more own steps over it, orders no fewer and minutes at most 5% more; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
