@@ -1,16 +1,15 @@
 package dev.agaminggod.mineagen.server.runtime.controller;
 
+import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.UUID;
 import java.util.function.Function;
 import java.util.function.Supplier;
 import net.minecraft.core.BlockPos;
@@ -56,7 +55,7 @@ public final class EscapeWalls implements ServerController {
 	private static final double CREEPER_NEAR = 6.0D;
 	private static final String NO_BLOCKS = "too few blocks of one kind that it could dig out of again";
 	/** Bodies closing themselves in, with the game tick they last worked on it. Server thread only. */
-	private static final Map<UUID, Long> BUILDING = new HashMap<>();
+	private static final Map<ServerPlayer, Long> BUILDING = WorldMemory.perBody();
 
 	private final ServerController ordinary;
 	private final ServerFightUntilController.Roofing hands;
@@ -109,7 +108,7 @@ public final class EscapeWalls implements ServerController {
 	 * built box. A creeper this near ends that; its blast opens the box.
 	 */
 	public static boolean building(ServerPlayer player) {
-		Long at = BUILDING.get(player.getUUID());
+		Long at = BUILDING.get(player);
 		return at != null && Math.abs(player.level().getGameTime() - at) <= 2L && player.level().getEntitiesOfClass(Creeper.class,
 				player.getBoundingBox().inflate(CREEPER_NEAR), creeper -> creeper.isAlive() && creeper.getTarget() == player).isEmpty();
 	}
@@ -118,11 +117,11 @@ public final class EscapeWalls implements ServerController {
 	public TickResult tick(ServerPlayer player, long now) {
 		if (began == 0L) began = now;
 		if (walls != null || pause > 0) {
-			BUILDING.put(player.getUUID(), player.level().getGameTime());
+			BUILDING.put(player, player.level().getGameTime());
 			return build(player, now);
 		}
 		if (glance != null) {
-			BUILDING.put(player.getUUID(), player.level().getGameTime());
+			BUILDING.put(player, player.level().getGameTime());
 			// Once on it, the view is held 3 ticks; the cells round the body are asked for then, or they are not remembered.
 			boolean aligned = ServerLookController.turnToward(player, Vec3.atCenterOf(glance).add(0.0D, 0.5D, 0.0D));
 			seeRound(player);
@@ -378,7 +377,7 @@ public final class EscapeWalls implements ServerController {
 		if (walls != null) walls.cancel(player);
 		walls = null;
 		pause = 0;
-		BUILDING.remove(player.getUUID());
+		BUILDING.remove(player);
 		ordinary.cancel(player);
 	}
 
