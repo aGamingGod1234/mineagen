@@ -174,6 +174,38 @@ test('danger in the middle leaves the bottles in the stand and says where; asked
 	assert.equal(w.state.bag.get(10).n, 1, 'one wart in all');
 });
 
+test('an order stopped before it has read the stand still remembers the bottles in it', async () => {
+	for (const second of ['a mob', 'too short', 'the screen stays shut']) {
+		let waits = 0, mob = false, shut = false;
+		const w = world({ bag: { ...makings, ...waters }, onAct: (type, _args, state) => {
+			if (type === 'wait' && ++waits === 14 || mob && type === 'interact_block') { state.stop = true; return { state: 'INTERRUPTED', reasonCode: 'DANGER' }; }
+			return shut && type === 'interact_block' ? { state: 'FAILED', reasonCode: 'NO_CHANGE' } : null;
+		} });
+		assert.equal((await w.run('fire_resistance')).reasonCode, 'DANGER');
+		w.state.stop = false;
+		mob = second === 'a mob'; shut = second === 'the screen stays shut';
+		const between = await w.run('fire_resistance', 3, {}, second === 'too short' ? 0 : undefined);
+		assert.notEqual(between.state, 'SUCCEEDED', second);
+		assert.equal(w.brewing.length, 1, second);
+		w.state.stop = mob = shut = false;
+		const third = await w.run('fire_resistance');
+		assert.equal(third.reasonCode, 'BREWED', `${second}: ${JSON.stringify(third)}`);
+		assert.equal(has(w.state, 'fire_resistance'), 3);
+		assert.deepEqual(w.brewing, []);
+	}
+});
+
+test('a stand somebody uses while the bot fetches is left alone, and our bottles somebody took are forgotten', async () => {
+	const used = world({ bag: { ...makings, 1: { id: 'glass_bottle', n: 3 } }, water: [{ x: 6, y: 63, z: 0 }], onAct: (type, _args, state) => { if (type === 'use_item') state.stand[0] = potion('swiftness'); return null; } });
+	const busy = await used.run('fire_resistance');
+	assert.equal(busy.reasonCode, 'STAND_BUSY', JSON.stringify(busy));
+	assert.deepEqual(used.state.stand, [potion('swiftness'), null, null, null, null]);
+	const gone = world({ bag: { ...makings, ...waters } });
+	gone.brewing.push({ x: 3, y: 64, z: 0, dimension: 'minecraft:overworld', worldId: null, slots: [0, 1, 2], kinds: ['awkward'] });
+	assert.equal((await gone.run('fire_resistance')).reasonCode, 'BREWED');
+	assert.deepEqual(gone.brewing, []);
+});
+
 test('somebody else\'s brew is left alone', async () => {
 	for (const inside of [[potion('swiftness'), null, null, null, null], [null, null, null, { id: 'sugar' }, null], [potion('water'), potion('awkward'), null, null, null],
 		[potion('fire_resistance'), potion('fire_resistance'), potion('fire_resistance'), null, null], [potion('awkward'), potion('awkward'), potion('awkward'), null, null], [potion('awkward'), null, null, { id: 'magma_cream' }, null]]) {

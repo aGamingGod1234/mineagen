@@ -80,10 +80,11 @@ export async function runBrew({ brew, count = BREW_MOST, timeoutMs = BREW_DEFAUL
 	let brewed = 0, way = null, inside = null, lit = null;
 	const end = (state, reasonCode, message, extra = {}) => ({ state, reasonCode, item: `potion:${potion}`, potion: potionName(potion), brewed, ...extra, message,
 		...(visit.running === null ? {} : { running: visit.running }) });
-	// inside: our bottles in the stand, { slots, stage, cooking: whether the next ingredient went in }.
-	const where = () => (inside === null ? '' : ` ${inside.slots.length} x ${potionName(way.stages[inside.stage])} in the brewing stand at ${cellKey(visit.at)}: ask again to go on with them.`);
+	// inside: our bottles in a stand, { at: that stand, slots, stage, cooking: whether the next ingredient went in }.
+	const where = () => (inside === null ? '' : ` ${inside.slots.length} x ${potionName(way.stages[inside.stage])} in the brewing stand at ${cellKey(inside.at)}: ask again to go on with them.`);
 	const place = (o) => ({ dimension: o.world?.dimension ?? null, worldId: o.world?.worldId ?? null });
-	const ours = (o) => brewing.findIndex((row) => visit.at !== null && cellKey(row) === cellKey(visit.at) && row.dimension === place(o).dimension && row.worldId === place(o).worldId);
+	const ours = (o, at = visit.at) => brewing.findIndex((row) => at !== null && cellKey(row) === cellKey(at) && row.dimension === place(o).dimension && row.worldId === place(o).worldId);
+	const forget = (o, at) => { const known = ours(o, at); if (known >= 0) brewing.splice(known, 1); };
 	const halted = () => { const stop = visit.halted(); return end(stop.state, stop.reasonCode ?? 'BREW_TIMED_OUT', `${stop.why}; ${brewed} of ${wanted} brewed.${where()}`); };
 	const fetched = async (item, n) => {
 		const got = await obtain(item, n, Math.max(30_000, left() - STAND_MS));
@@ -230,20 +231,24 @@ export async function runBrew({ brew, count = BREW_MOST, timeoutMs = BREW_DEFAUL
 			|| waiting !== null && bare(waiting.itemId) !== way.ingredients[stage] ? 'busy' : stage;
 	};
 
+	const busy = (open) => end('FAILED', 'STAND_BUSY', `The brewing stand at ${cellKey(visit.at)} holds something else (${open.rows.filter(Boolean).map((row) => nameOf(row) || bare(row.itemId)).join(', ')}): empty it or name another.${where()}`);
 	const work = async () => {
-		let stage = null;
+		let stage = null, own;
 		if (inView !== null) {
 			const away = await stand();
 			if (away !== null) return away;
-			const own = brewing[ours(await body.observe())];
+			const here = await body.observe();
+			own = brewing[ours(here)];
 			// Only our own brew is waited out; a stand somebody else uses is said to be busy at once.
 			const open = own === undefined ? await page() : await wait((one) => !(one.menu.details?.brewingTicks > 0));
 			if (open === null) return over() ? halted() : end('FAILED', 'NOT_BREWED', `The brewing stand could not be read (${visit.lastWhy ?? 'it brews without end'}).`);
 			const there = lying(open, own);
-			if (there === 'busy') return end('FAILED', 'STAND_BUSY', `The brewing stand at ${cellKey(visit.at)} holds something else (${open.rows.filter(Boolean).map((row) => nameOf(row) || bare(row.itemId)).join(', ')}): empty it or name another.`);
+			if (there === 'busy') return busy(open);
+			// Only now is it known what became of our bottles; an order that ended before this look still remembers them.
+			forget(here, visit.at);
 			stage = there;
 			lit = open.menu.details?.fuel > 0 || open.rows[FUEL_SLOT] !== null;
-			if (stage !== null) inside = { slots: own.slots, stage, cooking: false };
+			if (stage !== null) inside = { at: visit.at, slots: own.slots, stage, cooking: false };
 		}
 		const goOn = stage !== null, short = goOn ? 0 : from.short, sample = await body.observe();
 		const cannot = beyond(goOn ? stage : from.stage, short, sample);
@@ -267,19 +272,22 @@ export async function runBrew({ brew, count = BREW_MOST, timeoutMs = BREW_DEFAUL
 		}
 		let open = await page();
 		if (open === null) return over() ? halted() : end('FAILED', 'NOT_BREWED', `The brewing stand could not be read (${visit.lastWhy ?? 'the screen closed'}).`);
+		// Somebody may have used the stand meanwhile, or this is another one than the one looked at first.
+		const still = lying(open, goOn && cellKey(inside.at) === cellKey(visit.at) ? own : undefined);
+		if (still !== stage) return still === null ? end('FAILED', 'NOT_BREWED', `The stand at ${cellKey(visit.at)} is empty.${where()}`) : busy(open);
 		if (!goOn) {
 			if (from.short > 0) return end('FAILED', 'NO_BOTTLES', `${from.slots.length} of ${wanted} bottles are still in the bag at the stand.`);
 			stage = from.stage;
 			for (const [n, slot] of from.slots.entries()) {
 				if (!await visit.move(brewSlot(slot), n, 1, 'potion')) return over() ? halted() : end('FAILED', 'NOT_BREWED', `A bottle did not go into the stand (${visit.lastWhy ?? 'no answer'}).${where()}`);
-				inside = { slots: [...inside?.slots ?? [], n], stage, cooking: false };
+				inside = { at: visit.at, slots: [...inside?.slots ?? [], n], stage, cooking: false };
 			}
 			open = await page();
 			if (open === null || potionRows(open).length === 0) return over() ? halted() : end('FAILED', 'NO_BOTTLES', 'No water bottle went into the stand.');
 		}
 		// The ingredient of this step may have been in the stand already; what the way still takes was fetched above.
 		const n = potionRows(open).length;
-		inside = { slots: potionRows(open).map((row) => row.slot), stage, cooking: false };
+		inside = { at: visit.at, slots: potionRows(open).map((row) => row.slot), stage, cooking: false };
 		for (; stage < last; stage++) {
 			const ingredient = way.ingredients[stage];
 			step(`brew ${n} x ${potionName(way.stages[stage + 1])} with ${ingredient}`);
@@ -309,11 +317,13 @@ export async function runBrew({ brew, count = BREW_MOST, timeoutMs = BREW_DEFAUL
 	finally {
 		if (!await visit.shut()) step('the brewing screen may still be open');
 		// Which bottles are ours is remembered for the next order; a brew that runs now may be over by then.
-		const o = await body.observe(), known = ours(o);
-		if (known >= 0) brewing.splice(known, 1);
-		if (inside !== null) brewing.push({ x: visit.at.x, y: visit.at.y, z: visit.at.z, ...place(o), slots: inside.slots, kinds: [way.stages[inside.stage], ...(inside.cooking ? [way.stages[inside.stage + 1]] : [])] });
+		if (inside !== null) {
+			const o = await body.observe(), { x, y, z } = inside.at;
+			forget(o, inside.at);
+			brewing.push({ x, y, z, ...place(o), slots: inside.slots, kinds: [way.stages[inside.stage], ...(inside.cooking ? [way.stages[inside.stage + 1]] : [])] });
+		}
 		// A stand with something in it stays: breaking it would spill the potions.
-		if (inside !== null) for (const station of placed.filter((row) => row.kind === STAND && visit.at !== null && cellKey(row) === cellKey(visit.at))) placed.splice(placed.indexOf(station), 1);
+		if (inside !== null) for (const station of placed.filter((row) => row.kind === STAND && cellKey(row) === cellKey(inside.at))) placed.splice(placed.indexOf(station), 1);
 	}
 	result.message += await visit.pickUp(obtain);
 	if (visit.running !== null) result.running = visit.running;
