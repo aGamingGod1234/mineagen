@@ -423,8 +423,8 @@ try {
 						if (left < 1000) { await s.clock.sleep(Math.max(0, left)); continue; }
 						const askedAt = s.clock.now();
 						const r = await s.act('escape', { timeoutMs: left }, left + 15000).catch(error => ({ state: 'ERROR', message: String(error?.message ?? error) }));
-						const line = await clearLine(mob);
-						row.calls.push({ state: r.state, reasonCode: r.reasonCode, ms: s.clock.now() - askedAt, line, message: String(r.message ?? '').slice(0, 300) });
+						const ms = s.clock.now() - askedAt, line = await clearLine(mob);
+						row.calls.push({ state: r.state, reasonCode: r.reasonCode, ms, line, message: String(r.message ?? '').slice(0, 300) });
 						await s.clock.sleep(Math.max(0, Math.min(THINK_S * 1000, WINDOW_S * 1000 - (s.clock.now() - t0))));
 					} else await s.clock.sleep(1000);
 				}

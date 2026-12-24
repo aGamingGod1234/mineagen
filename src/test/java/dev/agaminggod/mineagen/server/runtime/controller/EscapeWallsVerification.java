@@ -31,6 +31,8 @@ public final class EscapeWallsVerification {
 		check(EscapeWalls.blocks(spot, deck) == 10 && EscapeWalls.blocks(spot.south(), deck) == -1, "the middle of a narrow bridge, never its edge");
 		check(EscapeWalls.blocks(spot, at -> at.getY() < (at.getX() == 1 ? 62 : 64) ? Seen.SOLID : Seen.OPEN) == 12, "a drop of two is footed up");
 		check(EscapeWalls.blocks(spot, at -> at.getY() < 64 ? at.getX() == 1 ? Seen.UNKNOWN : Seen.SOLID : Seen.OPEN) == -1, "ground nobody looked at is not built on");
+		check(EscapeWalls.least(spot, at -> at.getY() < 64 ? Seen.UNKNOWN : Seen.OPEN) == 10, "too few blocks is known before looking down");
+		check(EscapeWalls.least(spot, at -> at.getY() < 64 && at.getY() > 60 && at.getX() == 0 && at.getZ() == 0 ? Seen.SOLID : Seen.OPEN) == -1, "a lone pillar is no spot, looked at or not");
 		check(EscapeWalls.acting(ordinary) == ordinary && EscapeWalls.acting(new EscapeWalls(ordinary, null, 0L, false, true)) == ordinary, "the fire rule looks at the escape itself");
 		return assertions;
 	}

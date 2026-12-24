@@ -651,6 +651,7 @@ public final class ReflexEngine {
 		// A stand inside a flee, or inside an escape whose climb a mob blocked: running or taking cover there only hands
 		// the attackers free hits, so the back-off rules wait; hazard flinches still interrupt.
 		boolean wallsGoUp = activeType == ActionType.ESCAPE && dev.agaminggod.mineagen.server.runtime.controller.EscapeWalls.building(player);
+		boolean wallsPlaced = wallsGoUp && dev.agaminggod.mineagen.server.runtime.controller.EscapeWalls.placing(player);
 		boolean cornered = wallsGoUp || active != null && (active.type() == ActionType.FLEE_FROM || active.type() == ActionType.ESCAPE)
 				&& dev.agaminggod.mineagen.server.runtime.controller.CorneredStand.standing(player)
 				// A blaze spawner hold owns the body for its whole run: its roofed cell is the cover, and the fortress floor kills.
@@ -667,7 +668,7 @@ public final class ReflexEngine {
 				|| ReflexActions.WallIn.sheltered(player);
 		// Defend also stands aside while a cast is half done (lava not yet cooled, water not yet scooped back), or the lava
 		// flows onto the body.
-		boolean escapingShooter = wallsGoUp || activeType == ActionType.ESCAPE && !EscapeMoves.shooters(player).isEmpty()
+		boolean escapingShooter = wallsPlaced || activeType == ActionType.ESCAPE && !EscapeMoves.shooters(player).isEmpty()
 				|| activeType == ActionType.BUILD && dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.castCellOpen(player);
 		AirFirst.Call water = AirFirst.call(player, activeType, agent.memory,
 				agent.scheduler.activeRules().stream().anyMatch(ReflexEngine::ownAir));
@@ -714,7 +715,7 @@ public final class ReflexEngine {
 			truth = shieldGate(agent.scheduler, rule, truth, firingBlocksShots);
 			truth = dodgeGate(agent.scheduler, rule, truth, activeType, escapingShooter || water.aside(), firingMoves);
 			truth = chaseGate(agent.scheduler, rule, truth, fleeingWithChaser);
-			truth = shelterGate(agent.scheduler, rule, truth, sheltered);
+			truth = shelterGate(agent.scheduler, rule, truth, sheltered || wallsPlaced);
 			owedDropsGate(agent.scheduler, rule, truth);
 			// A default back-off rule does not pause a cornered flee's stand: running there only hands out free hits.
 			if (truth && cornered && backsOffWhenWeaker(rule)) truth = false;

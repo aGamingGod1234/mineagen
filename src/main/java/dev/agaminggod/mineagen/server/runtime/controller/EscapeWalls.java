@@ -51,28 +51,33 @@ public final class EscapeWalls implements ServerController {
 	private static final int GLANCES = 12;
 	/** How long the ordinary escape may look for cover from a near shooter before the walls go up. */
 	private static final long COVER_MS = 3_000L;
-	private static final int MOB_WAITS = 6, MOB_WAIT_TICKS = 8;
-	private static final double CREEPER_NEAR = 6.0D;
+	private static final int WAITS = 6, WAIT_TICKS = 8;
+	/** Spots left behind while building that do not cost a try. */
+	private static final int MOVES = 3;
 	private static final String NO_BLOCKS = "too few blocks of one kind that it could dig out of again";
-	/** Bodies closing themselves in, with the game tick they last worked on it. Server thread only. */
-	private static final Map<ServerPlayer, Long> BUILDING = WorldMemory.perBody();
+	/** The game tick a body last worked on closing itself in, and whether it was at it or let a mob out of the way. */
+	private record Work(long tick, boolean placing) { }
+	private static final Map<ServerPlayer, Work> BUILDING = WorldMemory.perBody();
 
 	private final ServerController ordinary;
 	private final ServerFightUntilController.Roofing hands;
 	private final long deadline;
 	private final boolean builds, honest;
-	private ServerController walls;
+	private ServerController walls, sealer;
 	private BlockPos center;
 	private int tries = TRIES;
 	private final Set<BlockPos> glanced = new HashSet<>();
 	private BlockPos glance;
 	private int glanceHeld, glanceTicks, glances;
-	private long began;
+	/** When a near shooter was first in sight. */
+	private long shotAt;
 	/** The ordinary escape's last answer, kept while the body looks down before the walls. */
 	private TickResult ended;
+	/** The body looked down since that answer: it is asked again before it is given. */
+	private boolean looked;
 	private String material;
 	private Direction closing;
-	private int pause, occupied;
+	private int pause, waits, worked, moves;
 	/** Why no walls stand, for the answer and the log; and the mobs that were after the body when they went up. */
 	private String why = "", outside = "";
 
@@ -100,32 +105,41 @@ public final class EscapeWalls implements ServerController {
 
 	/** The controller moving the body now: the walls while they go up put out fire themselves, as every shelter does. */
 	static ServerController acting(ServerController controller) {
-		return !(controller instanceof EscapeWalls escape) ? controller : escape.walls != null ? escape.walls : escape.ordinary;
+		return !(controller instanceof EscapeWalls escape) ? controller : escape.walls != null || escape.pause > 0 ? escape.sealer : escape.ordinary;
 	}
 
 	/**
-	 * True while this body closes itself in: the rules that fight, dodge or back off wait then, or they pull it out of a half
-	 * built box. A creeper this near ends that; its blast opens the box.
+	 * True while this body closes itself in: the rules that back off wait then, or they pull it out of a half built box. A
+	 * creeper this near ends that; its blast opens the box.
 	 */
 	public static boolean building(ServerPlayer player) {
-		Long at = BUILDING.get(player);
-		return at != null && Math.abs(player.level().getGameTime() - at) <= 2L && player.level().getEntitiesOfClass(Creeper.class,
-				player.getBoundingBox().inflate(CREEPER_NEAR), creeper -> creeper.isAlive() && creeper.getTarget() == player).isEmpty();
+		Work work = BUILDING.get(player);
+		return work != null && Math.abs(player.level().getGameTime() - work.tick()) <= 2L && player.level().getEntitiesOfClass(Creeper.class,
+				player.getBoundingBox().inflate(ThreatPerception.ORDER_CREEPER_ROOM), creeper -> creeper.isAlive() && creeper.getTarget() == player).isEmpty();
+	}
+
+	/** True while blocks go in: the rules that fight, dodge or raise the shield wait too. A mob in a wall's place is fought. */
+	public static boolean placing(ServerPlayer player) {
+		return building(player) && BUILDING.get(player).placing();
+	}
+
+	private static void working(ServerPlayer player, boolean placing) {
+		BUILDING.put(player, new Work(player.level().getGameTime(), placing));
 	}
 
 	@Override
 	public TickResult tick(ServerPlayer player, long now) {
-		if (began == 0L) began = now;
-		if (walls != null || pause > 0) {
-			BUILDING.put(player, player.level().getGameTime());
-			return build(player, now);
-		}
+		if (walls != null || pause > 0) return build(player, now);
 		if (glance != null) {
-			BUILDING.put(player, player.level().getGameTime());
+			// With a mob on it the body may fight instead: a look closes nothing.
+			if (!touched(player)) working(player, true);
 			// Once on it, the view is held 3 ticks; the cells round the body are asked for then, or they are not remembered.
 			boolean aligned = ServerLookController.turnToward(player, Vec3.atCenterOf(glance).add(0.0D, 0.5D, 0.0D));
 			seeRound(player);
-			if (aligned && ++glanceHeld >= 3 || ++glanceTicks > 20) glance = null;
+			if (aligned && ++glanceHeld >= 3 || ++glanceTicks > 20) {
+				glance = null;
+				looked = true;
+			}
 			return TickResult.running(0.2D);
 		}
 		if (ended == null) {
@@ -134,11 +148,14 @@ public final class EscapeWalls implements ServerController {
 			TickResult result = ordinary.tick(player, now);
 			if (result.state() == State.RUNNING || !checks(result.reasonCode()) || !player.isAlive()) return result;
 			ended = result;
+			looked = false;
 		}
 		List<Mob> left = hunters(player);
 		if (!left.isEmpty() && builds && tries > 0 && start(player, now)) return TickResult.running(0.6D);
 		TickResult result = ended;
 		ended = null;
+		// That look took up to a second, and the danger may have changed.
+		if (looked) return TickResult.running(0.6D);
 		return left.isEmpty() || !honest ? result : exposed(left, result.state() == State.SUCCEEDED ? "" : result.message());
 	}
 
@@ -148,8 +165,9 @@ public final class EscapeWalls implements ServerController {
 	}
 
 	private boolean unanswered(ServerPlayer player, long now) {
-		boolean coverFailed = now - began > COVER_MS;
-		for (Mob mob : hunters(player)) if (coverFailed || !ThreatPerception.isRanged(mob) || player.distanceTo(mob) > ServerEscapeController.SHOOTER_RANGE) return true;
+		List<Mob> hunting = hunters(player);
+		if (shotAt == 0L && !hunting.isEmpty()) shotAt = now;
+		for (Mob mob : hunting) if (now - shotAt > COVER_MS || !ThreatPerception.isRanged(mob) || player.distanceTo(mob) > ServerEscapeController.SHOOTER_RANGE) return true;
 		return false;
 	}
 
@@ -158,12 +176,14 @@ public final class EscapeWalls implements ServerController {
 		List<Mob> hunting = hunters(player);
 		BlockPos cell = null;
 		String block = null, no = null;
+		int least = least(BlockPos.containing(player.getX(), player.getY() + 0.2D, player.getZ()), seen(player));
 		if (!player.onGround() || player.isInWater() || player.isInLava()) no = "not on dry ground";
 		else if (!HazardExits.fireResistant(player) && (player.isOnFire() || HazardExits.contact(player) != null)) no = "burning or on hot ground";
 		// Its blast opens the box: the creeper rules step back from it.
 		else if (hunting.stream().anyMatch(mob -> mob instanceof Creeper)) no = "a creeper comes";
 		else if (deadline - now < BUILD_MS / 4) no = "no time left";
-		else if (block(player, 1) == null) no = NO_BLOCKS;
+		else if (least < 0) no = "no spot here whose sides can be closed";
+		else if (block(player, Math.max(1, least)) == null) no = NO_BLOCKS + " (" + least + " or more needed)";
 		else if (glanceDown(player)) return true;
 		else if ((cell = cell(player)) == null) no = "no spot here whose sides can be closed";
 		else if (occupied(player, cell)) no = "a mob stands where a wall goes";
@@ -176,14 +196,38 @@ public final class EscapeWalls implements ServerController {
 		tries--;
 		why = "";
 		ended = null;
-		occupied = 0;
+		waits = worked = 0;
 		material = block;
 		closing = away(player, hunting);
-		ordinary.cancel(player);
+		rest(player);
 		center = cell;
 		outside = names(hunting);
-		walls = hands.seal(cell, closing, block, Math.min(BUILD_MS, deadline - now), now);
+		seal(now);
 		LOGGER.info("ESCAPE_WALLS starts at {} at health {}: {}", cell.toShortString(), health(player), outside);
+		return true;
+	}
+
+	/** The ordinary escape stands aside: a move cut short here is not a move that failed. */
+	private void rest(ServerPlayer player) {
+		ordinary.resumed(player);
+		ordinary.cancel(player);
+	}
+
+	/** One time limit for a build, the waits for a mob in the way included. */
+	private void seal(long now) {
+		sealer = walls = hands.seal(center, closing, material, Math.max(1L, Math.min(BUILD_MS - worked * 50L, deadline - now)), now);
+	}
+
+	/** True when something moved the body well off the spot: it looks again from where it stands instead of walking back to the mob. */
+	private boolean left(ServerPlayer player) {
+		if (walls == null && pause == 0 || Math.max(Math.abs(player.getX() - center.getX() - 0.5D), Math.abs(player.getZ() - center.getZ() - 0.5D)) <= OFF_SPOT) return false;
+		if (walls != null) walls.cancel(player);
+		walls = null;
+		pause = 0;
+		// Not this build's fault: the try is given back, a few times.
+		if (moves++ < MOVES) tries = Math.min(TRIES, tries + 1);
+		why = "moved off the spot while they went up";
+		LOGGER.info("ESCAPE_WALLS moved off {} to {} at health {}", center.toShortString(), player.blockPosition().toShortString(), health(player));
 		return true;
 	}
 
@@ -197,20 +241,25 @@ public final class EscapeWalls implements ServerController {
 	}
 
 	private TickResult build(ServerPlayer player, long now) {
+		glanced.clear();
+		if (left(player)) return TickResult.running(0.5D);
+		worked++;
+		working(player, pause == 0);
 		if (pause > 0) {
-			if (--pause == 0) walls = hands.seal(center, closing, material, Math.max(1L, Math.min(BUILD_MS, deadline - now)), now);
+			if (--pause == 0) seal(now);
 			return TickResult.running(0.5D);
 		}
 		TickResult result = walls.tick(player, now);
 		if (result.state() == State.RUNNING) return TickResult.running(0.6D);
 		walls.cancel(player);
 		walls = null;
-		// A cube hops through a wall's place and on: what stands stays, and the rest goes up when it has gone.
-		if (result.state() != State.SUCCEEDED && player.isAlive() && occupied(player, center) && occupied++ < MOB_WAITS && now < deadline) {
-			pause = MOB_WAIT_TICKS;
+		// A cube hops through a wall's place and on, or is fought off it: what stands stays, and the rest goes up after.
+		if (result.state() != State.SUCCEEDED && player.isAlive() && result.message().contains(ServerShelterController.IN_THE_WAY)
+				&& waits++ < WAITS && worked * 50L < BUILD_MS && now < deadline) {
+			pause = WAIT_TICKS;
+			working(player, false);
 			return TickResult.running(0.5D);
 		}
-		glanced.clear();
 		boolean closed = result.state() == State.SUCCEEDED && closed(player, center);
 		LOGGER.info("ESCAPE_WALLS {} {} at {} at health {}", result.reasonCode(), closed ? "closed" : "open", player.blockPosition().toShortString(), health(player));
 		if (!player.isAlive()) return result;
@@ -265,12 +314,29 @@ public final class EscapeWalls implements ServerController {
 			BlockPos low = feet.relative(side), ground = low.below();
 			if (seen.apply(low) == ServerShelterController.Seen.SOLID || seen.apply(ground) != ServerShelterController.Seen.UNKNOWN || !glanced.add(ground)) continue;
 			glances++;
-			ordinary.cancel(player);
+			rest(player);
 			glance = ground;
 			glanceHeld = glanceTicks = 0;
 			return true;
 		}
 		return false;
+	}
+
+	private static boolean touched(ServerPlayer player) {
+		return !player.level().getEntitiesOfClass(Mob.class, player.getBoundingBox().inflate(1.0D), mob -> mob.isAlive() && mob.getTarget() == player).isEmpty();
+	}
+
+	/** The fewest blocks any spot here could take if all the unseen ground were solid; -1 when none can be closed even then. */
+	static int least(BlockPos feet, Function<BlockPos, ServerShelterController.Seen> seen) {
+		int least = -1;
+		for (int dx = -1; dx <= 1; dx++) for (int dz = -1; dz <= 1; dz++) {
+			int blocks = blocks(feet.offset(dx, 0, dz), at -> {
+				ServerShelterController.Seen known = seen.apply(at);
+				return known == ServerShelterController.Seen.UNKNOWN ? ServerShelterController.Seen.SOLID : known;
+			});
+			if (blocks >= 0 && (least < 0 || blocks < least)) least = blocks;
+		}
+		return least;
 	}
 
 	/** Ground and room within two blocks, remembered only when asked for while in view. */
@@ -383,14 +449,10 @@ public final class EscapeWalls implements ServerController {
 
 	@Override
 	public void resumed(ServerPlayer player) {
-		// A rule moved the body well off the spot: look again from where it stands now instead of walking back to the mob.
-		if (walls != null && Math.max(Math.abs(player.getX() - center.getX() - 0.5D), Math.abs(player.getZ() - center.getZ() - 0.5D)) > OFF_SPOT) {
-			walls.cancel(player);
-			walls = null;
-			// Not this build's fault: the try is given back.
-			tries = Math.min(TRIES, tries + 1);
-			why = "moved off the spot while they went up";
-		}
+		left(player);
+		// A rule had the body: what was seen and answered before that is looked at again.
+		glance = null;
+		ended = null;
 		glanced.clear();
 		if (walls != null) walls.resumed(player);
 		else ordinary.resumed(player);
