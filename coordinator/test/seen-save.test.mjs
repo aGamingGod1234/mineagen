@@ -37,11 +37,14 @@ test('after every save a new start finds exactly what one whole file would have 
 	for (const seed of [1, 2]) {
 		const directory = await folder(t), whole = await folder(t), next = walk(seed);
 		// Small bounds make rows go as well as come; a small limit makes whole files happen on the way.
-		const bounds = { maximumCells: 12, maximumBlocks: 30 };
+		const bounds = { maximumCells: 12, maximumBlocks: 30 }, waiting = [];
 		const memory = new ObservedMemoryStore({ directory, ...bounds, changesBytes: 12_000 }), reference = new ObservedMemoryStore({ directory: whole, ...bounds, changesBytes: 0 });
-		for (let save = 0; save < 80; save++) {
+		for (let save = 0; save < 181; save++) {
 			for (let samples = 0; samples < 3; samples++) { const seen = next(); for (const store of [memory, reference]) store.ingest('a', seen, { snapshot: false, admitted: true }); }
-			await Promise.all([memory.flush('a'), reference.flush('a')]);
+			const saves = [memory.flush('a'), reference.flush('a')];
+			// Two in three saves are asked for while the one before is still being written.
+			if (save % 3 !== 0) { waiting.push(...saves); await Promise.resolve(); continue; }
+			await Promise.all([...waiting.splice(0), ...saves]);
 			assert.deepEqual(await found(directory), await found(whole), `seed ${seed}, save ${save}`);
 		}
 		assert.equal((await readdir(whole)).length, 1, 'the reference writes only whole files');
@@ -79,6 +82,38 @@ test('changes from before a newer whole file count for nothing', async (t) => {
 	await rm(await changesFile(alone));
 	assert.deepEqual(await found(directory, reports), await found(alone));
 	assert.deepEqual(reports, []);
+});
+
+test('saves asked for while a whole one is still waiting keep every block its own tags', async (t) => {
+	const tagTable = () => { const sets = []; return { sets, pack: (block) => { const known = sets.findIndex(([tag]) => tag === block.tags[0]); return { ...block, tags: known < 0 ? sets.push(block.tags) - 1 : known }; } }; };
+	const blocks = (count) => Array.from({ length: count }, (_, n) => ({ key: `${n}`, blockId: `test:kind_${n}`, tags: [`#test:kind_${n}`] }));
+	const cell = { key: '0,0', seen: true };
+	for (const changesBytes of [undefined, 1]) {
+		const directory = await folder(t), save = new SeenSave({ directory, changesBytes }), saves = [];
+		for (let count = 1; count <= 6; count++) {
+			// The first whole file is written here, after two more saves were asked for; three new tag lists follow it.
+			if (count === 4) await saves[0];
+			// The bot moves on at once: its cells are changed in place while the saves wait.
+			cell.lastSeenTick = count;
+			saves.push(save.write('a', [{ worldId: 'w', dimension: 'd', cells: [cell], blocks: blocks(count), search: {} }], tagTable));
+		}
+		cell.lastSeenTick = 99;
+		await Promise.all(saves);
+		const [scope] = await found(directory);
+		assert.deepEqual(scope.blocks, blocks(6));
+		assert.deepEqual(scope.cells, [{ key: '0,0', seen: true, lastSeenTick: 6 }]);
+	}
+});
+
+test('after a damaged line is read past, the next saves are found again', async (t) => {
+	const directory = await folder(t), save = new SeenSave({ directory }), tagTable = () => ({ sets: [], pack: (block) => block });
+	const write = (tick) => save.write('a', [{ worldId: 'w', dimension: 'd', tick, cells: [], blocks: [], search: {} }], tagTable);
+	await write(1); await write(2); await write(3);
+	const file = await changesFile(directory), [first, second] = (await readFile(file, 'utf8')).split('\n');
+	await writeFile(file, `${first}\n${second.replace('"tick":3', '"tick":7')}\n`);
+	assert.equal((await save.recover('a', (saved) => saved)).value.scopes[0].tick, 2);
+	await write(4); await write(5);
+	assert.equal((await found(directory))[0].tick, 5);
 });
 
 test('a save the disk refused is made good by the next one', async (t) => {

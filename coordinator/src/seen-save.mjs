@@ -32,6 +32,8 @@ export class SeenSave {
 		const file = this.#path(agentId);
 		const bytes = await fileTurn(file, () => readFile(file)).catch((error) => { if (error.code === 'ENOENT') return Buffer.alloc(0); throw error; });
 		const report = (reason) => this.#onDamaged?.({ store: 'observed-changes', file: basename(file), reason });
+		// What is found may be less than what this process last saved (a damaged line), so the next save is a whole one.
+		this.forget(agentId);
 		return this.#disk.recover(agentId, (saved) => {
 			const { value, lines, damaged } = withChanges(saved, bytes);
 			if (damaged) report('INVALID_CHANGES');
@@ -45,10 +47,10 @@ export class SeenSave {
 		if (this.#directory === null) return Promise.resolve();
 		let log = this.#logs.get(agentId), save;
 		if (log === undefined || log.broken || log.bytes >= this.#changesBytes) {
-			const tags = tagTable(), value = packed(scopes, tags);
-			log = { id: randomUUID(), lines: 0, bytes: 0, broken: false, tags, picture: pictureOf(value) };
+			const tags = tagTable();
+			log = { id: randomUUID(), lines: 0, bytes: 0, broken: false, tags, picture: pictureOf(packed(scopes, tags)) };
 			this.#logs.set(agentId, log);
-			save = () => this.#disk.write(agentId, { version: 1, save: log.id, tagSets: tags.sets, scopes: value });
+			save = this.#whole(agentId, log, log.id);
 		} else {
 			const known = log.tags.sets.length, before = log.picture, now = pictureOf(packed(scopes, log.tags));
 			const changes = changesOf(before, now), first = log.lines === 0;
@@ -60,13 +62,22 @@ export class SeenSave {
 				log.picture = now; log.bytes += line.length;
 			}
 			// When a save before this one failed, this one goes whole, under a name no line knows.
-			save = () => log.broken ? this.#disk.write(agentId, { version: 1, save: randomUUID(), tagSets: log.tags.sets, scopes: valueOf(now) }) : line === null ? undefined : this.#append(agentId, line, first);
+			const whole = this.#whole(agentId, { ...log, picture: now }, randomUUID());
+			save = () => log.broken ? whole() : line === null ? undefined : this.#append(agentId, line, first);
 		}
 		const pending = (this.#queues.get(agentId) ?? Promise.resolve()).catch(() => {}).then(save).catch((error) => { log.broken = true; throw error; });
 		const settled = pending.catch(() => {});
 		this.#queues.set(agentId, settled);
 		void settled.then(() => { if (this.#queues.get(agentId) === settled) this.#queues.delete(agentId); });
 		return pending;
+	}
+	/**
+	 * A whole save to be made when its turn comes. By then the bot has moved on: its rows changed in place and the next
+	 * save may have added tag lists, so it writes the picture and the lists of this moment, never the live ones.
+	 */
+	#whole(agentId, { picture, tags }, save) {
+		const tagSets = [...tags.sets];
+		return () => this.#disk.write(agentId, { version: 1, save, tagSets, scopes: valueOf(picture) });
 	}
 	/** The next save of this bot is a whole one. */
 	forget(agentId) { this.#logs.delete(agentId); }
@@ -104,7 +115,7 @@ function valueOf(picture) {
 	return [...picture.values()].map(({ rest, fields, lists }) => {
 		const rows = (name) => [...lists[name].values()].map((text) => JSON.parse(text));
 		return { ...JSON.parse(rest), cells: rows('cells'), blocks: rows('blocks'),
-			search: Object.fromEntries([...SEARCH_LISTS.map((name) => [name, rows(name)]), ...Object.entries(fields).map(([name, text]) => [name, JSON.parse(text)])]) };
+			search: Object.fromEntries([...SEARCH_LISTS.filter((name) => lists[name] !== undefined).map((name) => [name, rows(name)]), ...Object.entries(fields).map(([name, text]) => [name, JSON.parse(text)])]) };
 	});
 }
 
