@@ -35,7 +35,8 @@ public final class LeaveSpot implements ServerController {
 	/** A place the body stood on, dry; {@code room}: with ground to step to on three sides or more. */
 	record Spot(BlockPos at, boolean room) { }
 
-	private record End(String dimension, Vec3 at, String code, Cause cause, UUID mob, int tick) { }
+	/** {@code bare}: the bag held nothing to build with. */
+	private record End(String dimension, Vec3 at, String code, Cause cause, UUID mob, int tick, boolean bare) { }
 
 	private static final class Body {
 		private final Deque<Spot> good = new ArrayDeque<>();
@@ -189,6 +190,9 @@ public final class LeaveSpot implements ServerController {
 		body.end = null;
 		if (end == null || !player.isAlive() || player.tickCount < end.tick() || player.tickCount - end.tick() > END_KEPT_TICKS || !end.dimension().equals(body.dimension)) return null;
 		Vec3 here = player.position();
+		// The order itself comes out of the water first; a walk back swims on.
+		if (player.isUnderWater() || player.isInWater() && !player.onGround()) return stays(end, here, "in the water");
+		if (end.cause() == Cause.POCKET && end.bare() && !bare(player)) return stays(end, here, "there is something to build with now");
 		if (end.at().distanceTo(here) > SAME_SPOT || body.left != null && body.left.distanceTo(here) <= SAME_SPOT || aimIsHere(order, here)) return stays(end, here, aimIsHere(order, here) ? "the aim is right here" : body.left != null && body.left.distanceTo(here) <= SAME_SPOT ? "left from here before" : "moved on already");
 		Vec3 mob = null;
 		if (end.cause() == Cause.MOB) {
@@ -215,6 +219,12 @@ public final class LeaveSpot implements ServerController {
 		leaving = end.code() + " at " + BlockPos.containing(here).toShortString().replace(" ", "") + " for " + spot.at().toShortString().replace(" ", "");
 		LOGGER.info("LEAVE_SPOT GOES {}", leaving);
 		return way.to(spot.at(), end.cause() == Cause.MOB, limit);
+	}
+
+	private static boolean bare(ServerPlayer player) {
+		var bag = player.getInventory();
+		for (int slot = 0; slot < bag.getContainerSize(); slot++) if (TravelBuilder.buildingBlock(bag.getItem(slot))) return false;
+		return true;
 	}
 
 	private static ServerController stays(End end, Vec3 here, String why) {
@@ -287,7 +297,8 @@ public final class LeaveSpot implements ServerController {
 			double distance = mob.distanceTo(player);
 			String type = BuiltInRegistries.ENTITY_TYPE.getKey(mob.getType()).toString();
 			Double previous = distances.put(mob.getUUID(), distance);
-			if (closesIn(distance, firstSeen.get(mob.getUUID()), previous, mob.getTarget() == player, type) && !TravelStops.cannotReach(player, mob))
+			if (closesIn(distance, firstSeen.get(mob.getUUID()), previous, mob.getTarget() == player, type) && !TravelStops.cannotReach(player, mob)
+					&& !TravelStops.passes(player, mob, true, false))
 				return TickResult.failed("HOSTILE_NEAR", String.format(Locale.ROOT, "%s %s %.1f blocks away at %.1f,%.1f,%.1f%s", type, mob.getUUID(), distance, mob.getX(), mob.getY(), mob.getZ(),
 						mob.getTarget() == player ? ", targeting you" : ""), 0.0D);
 		}
@@ -296,7 +307,7 @@ public final class LeaveSpot implements ServerController {
 
 	private TickResult ends(ServerPlayer player, Body body, TickResult result) {
 		Cause cause = result.state() == State.SUCCEEDED ? null : cause(result.reasonCode());
-		body.end = cause == null ? null : new End(body.dimension, player.position(), result.reasonCode(), cause, cause == Cause.MOB ? mob(player, result.message()) : null, player.tickCount);
+		body.end = cause == null ? null : new End(body.dimension, player.position(), result.reasonCode(), cause, cause == Cause.MOB ? mob(player, result.message()) : null, player.tickCount, bare(player));
 		return note.isEmpty() ? result : new TickResult(result.state(), result.reasonCode(), result.message() + note, result.progress(), result.nextWaypoint());
 	}
 
