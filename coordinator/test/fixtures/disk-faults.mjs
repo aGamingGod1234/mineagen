@@ -8,6 +8,7 @@ export const diskName = (path) => FOLDER.exec(String(path))?.[0];
 /**
  * folder name -> { mode, armedAt, writes, hits, every }: the disk under that folder fails from its armedAt-th write on;
  * with `every`, from its armedAt-th call of any kind on; with `only`, a pattern, for matching paths alone.
+ * `unsynced`, if given a Set, holds the files whose bytes were never forced out: a power cut can leave them empty.
  */
 export const disks = new Map();
 const fault = (code, syscall, path) => Object.assign(new Error(`${code}: disk fault, ${syscall} '${path}'`), { code, syscall, path, errno: -1 });
@@ -31,7 +32,13 @@ function guard(name, kind, syscall = name) {
 export function installDiskFaults() {
 	Object.assign(fsPromises, {
 		mkdir: guard('mkdir', 'create'), copyFile: guard('copyFile', 'write', 'copyfile'), readFile: guard('readFile', 'read', 'read'), readdir: guard('readdir', 'read', 'scandir'), opendir: guard('opendir', 'read'),
-		rename: guard('rename', 'replace'), unlink: guard('unlink', 'replace'), writeFile: guard('writeFile', 'write', 'write'), appendFile: guard('appendFile', 'write', 'write'), stat: guard('stat', 'read'),
+		rename: async (from, to) => {
+			const mode = failing(from, 'replace');
+			if (mode) return stopped(mode, 'rename', from);
+			await real.rename(from, to);
+			const unsynced = disks.get(diskName(from))?.unsynced;
+			if (unsynced?.delete(String(from))) unsynced.add(String(to)); else unsynced?.delete(String(to));
+		}, unlink: guard('unlink', 'replace'), writeFile: guard('writeFile', 'write', 'write'), appendFile: guard('appendFile', 'write', 'write'), stat: guard('stat', 'read'),
 		open: async (path, flags = 'r', ...rest) => {
 			// On a full disk an existing file still opens; only its next bytes fail.
 			const mode = failing(path, flags === 'r' ? 'read' : 'open');
@@ -41,9 +48,10 @@ export function installDiskFaults() {
 				const broken = failing(path, 'write');
 				if (broken === 'half') { const bytes = Buffer.from(data); await write(bytes.subarray(0, bytes.length >> 1)); }
 				if (broken) return stopped(broken, 'write', path);
+				disks.get(diskName(path))?.unsynced?.add(String(path));
 				return write(data, ...options);
 			};
-			file.sync = async () => { const broken = failing(path, 'sync'); if (broken) return stopped(broken, 'fsync', path); return sync(); };
+			file.sync = async () => { const broken = failing(path, 'sync'); if (broken) return stopped(broken, 'fsync', path); await sync(); disks.get(diskName(path))?.unsynced?.delete(String(path)); };
 			return file;
 		},
 	});

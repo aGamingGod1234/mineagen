@@ -14,14 +14,14 @@ export class HeldRecords {
 	constructor({ disk, last, pathOf, onHeld = null }) { this.#disk = disk; this.#last = last; this.#pathOf = pathOf; this.#onHeld = onHeld; }
 	get holding() { return this.#held.size > 0; }
 	write(key, value) { return this.#change(key, structuredClone(value), () => this.#disk.write(key, value)); }
-	/** Several records at once, in no order: each is saved, or held like a single one. */
+	/** Several records [key, value, options of AtomicAgentStore.write] at once, in no order: each is saved, or held like a single one. */
 	writeAll(records) {
 		return this.#inTurn(async () => {
 			if (this.#held.size > 0) {
 				for (const [key, value] of records) this.#held.set(key, structuredClone(value));
 				await this.#save().catch((error) => { if (!isDiskFault(error)) throw error; this.#retryLater(); });
 			} else {
-				const saved = await Promise.allSettled(records.map(([key, value]) => this.#disk.write(key, value)));
+				const saved = await Promise.allSettled(records.map(([key, value, options]) => this.#disk.write(key, value, options)));
 				const broken = saved.find(({ status, reason }) => status === 'rejected' && !isDiskFault(reason));
 				if (broken) throw broken.reason;
 				for (const [at, { status, reason }] of saved.entries()) if (status === 'rejected') this.#hold(records[at][0], structuredClone(records[at][1]), reason);

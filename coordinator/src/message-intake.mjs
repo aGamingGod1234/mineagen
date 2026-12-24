@@ -1,5 +1,7 @@
 /** How long further lost messages are counted before the game is told of them together. */
 const TELL_EVERY_MS = 5_000;
+/** How soon a full queue is first asked again to let the bot hear a saved message. */
+const ASK_AGAIN_MS = 250;
 const TOO_MANY = /BACKPRESSURE$/;
 
 /** What the players read under the bot's name. Every lost message is in exactly one of these lines. */
@@ -17,7 +19,7 @@ export function lostMessagesLine(count, codes) {
  * No message is lost in silence: the first is told at once, those after it are counted and told together.
  */
 export class MessageIntake {
-	#admit; #heard; #enqueue; #queues; #report; #tell; #known; #setTimer; #clearTimer; #lost = new Map(); #closed = false;
+	#admit; #heard; #enqueue; #queues; #report; #tell; #known; #setTimer; #clearTimer; #lost = new Map(); #unheard = new Map(); #closed = false;
 	/**
 	 * admit(message, epoch): asks for the save before it returns, and settles when it is done. heard(message, admitted): the rest.
 	 * queues: agent id to its waiting work, where holdsMessages marks what has to reach the mailbox before any later message.
@@ -38,8 +40,32 @@ export class MessageIntake {
 			if (saving === null) { this.lost(agentId, null); return; }
 			admitted = await saving;
 		} catch (error) { this.lost(agentId, error); return; }
-		// Saved. A full queue now costs the bot the wake, not the message: it comes with the next turn.
-		await this.#inTurn(agentId, connectionEpoch, () => this.#heard(message, admitted, connectionEpoch)).catch(() => {});
+		// Saved, so from here on only the waking can fail.
+		const item = { message, admitted, connectionEpoch }, unheard = this.#unheard.get(agentId);
+		if (unheard !== undefined) { unheard.items.push(item); return; }
+		try { await this.#inTurn(agentId, connectionEpoch, () => this.#heard(message, admitted)); }
+		catch (error) { if (TOO_MANY.test(error?.code)) this.#hearLater(agentId, item); }
+	}
+	/** The bot's queue is full. A bot at rest has no next turn that would find the message, so the queue is asked again until it has room. */
+	#hearLater(agentId, item) {
+		const unheard = this.#unheard.get(agentId);
+		if (unheard !== undefined) unheard.items.push(item);
+		else if (!this.#closed) this.#askAgain(agentId, { items: [item], timer: null }, ASK_AGAIN_MS);
+	}
+	#askAgain(agentId, unheard, ms) {
+		this.#unheard.set(agentId, unheard);
+		unheard.timer = this.#setTimer(async () => {
+			const items = unheard.items.splice(0);
+			let full = false;
+			if (this.#known(agentId)) {
+				try { await this.#inTurn(agentId, items.at(-1).connectionEpoch, () => { for (const { message, admitted } of items) this.#heard(message, admitted); }); }
+				catch (error) { full = TOO_MANY.test(error?.code); }
+			}
+			if (full) unheard.items.unshift(...items);
+			if (this.#closed || unheard.items.length === 0) this.#unheard.delete(agentId);
+			else this.#askAgain(agentId, unheard, full ? Math.min(TELL_EVERY_MS, ms * 2) : ASK_AGAIN_MS);
+		}, ms);
+		unheard.timer?.unref?.();
 	}
 	#mustWait(agentId) {
 		const queue = this.#queues.get(agentId);
@@ -50,6 +76,11 @@ export class MessageIntake {
 		saving.catch((error) => this.#report(message.agentId, error, connectionEpoch));
 		return saving;
 	}
+	/** What follows a save cannot lose the message any more: a fault in it is only reported. */
+	saved(agentId, remember, connectionEpoch) {
+		try { remember(); } catch (error) { this.#report(agentId, error, connectionEpoch); }
+		return true;
+	}
 	/** The queue reports what fails in it; only its refusal to take anything more is thrown at once. */
 	async #inTurn(agentId, connectionEpoch, operation, holdsMessages = false) {
 		let turn;
@@ -57,13 +88,13 @@ export class MessageIntake {
 		catch (error) { this.#report(agentId, error, connectionEpoch); throw error; }
 		await turn;
 	}
-	/** A message the bot will never read. */
-	lost(agentId, error) {
-		// STALE_PLAN: saved, but the link closed meanwhile. It is read on the next one.
+	/** Messages the bot will never read. */
+	lost(agentId, error, count = 1) {
+		// STALE_PLAN: saved, but the link closed meanwhile. It is read on the next one, or counted there if the game started anew.
 		if (this.#closed || error?.code === 'STALE_PLAN') return;
 		let entry = this.#lost.get(agentId);
 		if (entry === undefined) this.#lost.set(agentId, entry = { count: 0, codes: new Set(), timer: null, telling: false });
-		entry.count++;
+		entry.count += count;
 		entry.codes.add(String(error?.code ?? 'UNKNOWN'));
 		if (!entry.telling) void this.#say(agentId, entry);
 	}
@@ -88,5 +119,7 @@ export class MessageIntake {
 		this.#closed = true;
 		for (const { timer } of this.#lost.values()) if (timer !== null) this.#clearTimer(timer);
 		this.#lost.clear();
+		for (const { timer } of this.#unheard.values()) this.#clearTimer(timer);
+		this.#unheard.clear();
 	}
 }

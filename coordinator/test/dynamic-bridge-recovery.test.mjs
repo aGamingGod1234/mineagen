@@ -467,7 +467,7 @@ test('per-agent transaction intake is bounded and an unadmitted goal control rem
 	};
 	const coordinator = createDynamicCoordinator(
 		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
-		{ bridge, registry, planner, codexService: new FakeProvider(), maxPendingAgentOperations: 1, maxPendingAgentTransactions: 1 },
+		{ bridge, registry, planner, codexService: new FakeProvider(), maxPendingAgentOperations: 1, maxPendingAgentTransactions: 1, env: ONE_BY_ONE },
 	);
 	const errors = [];
 	coordinator.on('runtimeError', (error) => errors.push(error));

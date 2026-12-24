@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
-import { cp, mkdtemp, readdir, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { cp, mkdtemp, readdir, rm, truncate } from 'node:fs/promises';
+import { join, relative } from 'node:path';
 import test from 'node:test';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 import { disks, installDiskFaults } from './fixtures/disk-faults.mjs';
@@ -38,7 +38,7 @@ test('messages that wait for the disk are saved in one go, whatever their number
 		await inbox.close();
 		return { saving, clearing };
 	};
-	assert.deepEqual(await count(true), { saving: 2, clearing: 2 });
+	assert.deepEqual(await count(true), { saving: 2, clearing: 1 });
 	const alone = await count(false);
 	assert.ok(alone.saving >= 40 && alone.clearing >= 40, JSON.stringify(alone));
 });
@@ -67,6 +67,38 @@ test('in a batch, a repeat, a changed repeat and a late one get the answer they 
 		assert.deepEqual(numbers(await drain(inbox)), [1, 2, 5, 6]);
 		await inbox.close();
 	}
+});
+
+test('a new session tells how many messages nobody had read, a removed bot tells nothing', DISK_BOUND, async (t) => {
+	const { directory } = await mailbox(t), unread = [], inbox = new PendingConversationInbox({ directory, agentId: 'fixture-agent', together: true, onUnread: (count) => unread.push(count) });
+	await Promise.all(upTo(5).map((n) => inbox.append('one', entry(n))));
+	const { token } = await inbox.reserve();
+	inbox.trim(token, 2);
+	await inbox.commit(token);
+	await inbox.open('one');
+	assert.deepEqual(unread, []);
+	await inbox.append('two', entry(1));
+	assert.deepEqual(unread, [3]);
+	await inbox.remove();
+	await inbox.open('three');
+	assert.deepEqual(unread, [3]);
+	await inbox.close();
+});
+
+test('a disk that refuses everything after the messages were read does not refuse the mark or the next ones', DISK_BOUND, async (t) => {
+	const { directory, create } = await mailbox(t), first = create();
+	await Promise.all(upTo(3).map((n) => first.append('one', entry(n))));
+	await first.close();
+	const inbox = create();
+	await inbox.open('one');
+	const { token } = await inbox.reserve(), disk = { mode: 'gone', armedAt: 0, writes: 0, hits: 0, every: true };
+	disks.set(directory.split(/[\\/]/).at(-1), disk);
+	assert.equal(await inbox.commit(token), true);
+	assert.deepEqual(await Promise.all(upTo(6, 4).map((n) => inbox.append('one', entry(n)))), Array(3).fill(true));
+	assert.ok(disk.hits > 0);
+	disk.mode = null;
+	assert.deepEqual(numbers(await drain(inbox)), [4, 5, 6]);
+	await inbox.close();
 });
 
 test('a wake and a new session keep their place between waiting messages', DISK_BOUND, async (t) => {
@@ -98,9 +130,9 @@ async function play(inbox, seen) {
 }
 
 for (const afterwards of [true, false]) test(`the power goes at every single call to the disk: nothing called saved is lost unheard, nothing cleared comes twice (then read ${afterwards ? 'the new' : 'the old'} way)`, DISK_BOUND, async (t) => {
-	let calls = Infinity, turn = 0;
+	let calls = Infinity, turn = 0, torn = 0;
 	const cutAt = async (at) => {
-		const { directory, create } = await mailbox(t), disk = { mode: 'cut', armedAt: at, writes: 0, hits: 0, every: true };
+		const { directory, create } = await mailbox(t), disk = { mode: 'cut', armedAt: at, writes: 0, hits: 0, every: true, unsynced: new Set() };
 		disks.set(directory.split(/[\\/]/).at(-1), disk);
 		const seen = { saved: [], shown: [], cleared: [] }, end = play(create(), seen).then(() => 'played');
 		let last = -1, quiet = 0;
@@ -115,7 +147,10 @@ for (const afterwards of [true, false]) test(`the power goes at every single cal
 		const { saved, shown, cleared } = structuredClone(seen);
 		disk.armedAt = Infinity;
 		// What the disk holds, found by the next program. The old one's calls hang on.
-		const next = await mailbox(t, null, directory), after = next.create(afterwards);
+		const next = await mailbox(t, null, directory);
+		// Bytes that were never forced out are gone with the power.
+		for (const file of disk.unsynced) await truncate(join(next.directory, relative(directory, file))).then(() => { torn++; }, (error) => { if (error.code !== 'ENOENT') throw error; });
+		const after = next.create(afterwards);
 		await after.open('one');
 		const found = numbers(await drain(after)), where = `cut at call ${at}: ${JSON.stringify({ saved, shown, cleared, found })}`;
 		assert.deepEqual(saved.filter((n) => !shown.includes(n) && !found.includes(n)), [], `lost, ${where}`);
@@ -131,5 +166,6 @@ for (const afterwards of [true, false]) test(`the power goes at every single cal
 	// Ten at a time: each has its own folder.
 	await Promise.all(Array.from({ length: 10 }, async () => { while (turn < calls) await cutAt(turn++); }));
 	assert.ok(calls > 60, `only ${calls} calls were cut`);
-	t.diagnostic(`${calls} places cut`);
+	assert.ok(torn > 0, 'no file was left empty');
+	t.diagnostic(`${calls} places cut, ${torn} files left empty`);
 });

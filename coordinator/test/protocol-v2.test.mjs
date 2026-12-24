@@ -2878,6 +2878,18 @@ test('messages read but not handed on when the link closes are named', async (t)
 	assert.ok(dropped.every(([agentId, error]) => bots.includes(agentId) && error === null));
 });
 
+test('messages behind a line that closes the link are named', async (t) => {
+	const fixture = await readyBridgeFixture(t), handled = [], dropped = [];
+	fixture.bridge.on('conversation_event', (envelope) => handled.push(envelope.messageId));
+	fixture.bridge.on('conversationDropped', ({ agentId }) => dropped.push(agentId));
+	const say = (sequence) => JSON.stringify(serverEnvelope('conversation_event', 'agent-a', `message-${sequence}`, conversationPayload({ sequence })));
+	fixture.socket.emit('data', `${[say(1), JSON.stringify(serverEnvelope('action_result', 'nobody', 'bad', {})), say(2), say(3), say(4)].join('\n')}\n`);
+	assert.equal(fixture.socket.destroyed, true);
+	fixture.socket.emit('close');
+	await new Promise((resolve) => setImmediate(resolve));
+	assert.equal(handled.length + dropped.length, 4, `handed on ${handled}, named ${dropped.length}`);
+});
+
 test('a crowd around many bots never keeps the link unread', async (t) => {
 	const crowded = Array.from({ length: 20 }, (_, index) => `agent-${index}`);
 	const fixture = await readyBridgeFixture(t, ['agent-a', ...crowded].map((agentId) => registeredRecord(agentId)));

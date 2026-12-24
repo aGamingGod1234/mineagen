@@ -307,9 +307,9 @@ export class MultiplexedServerBridge extends EventEmitter {
 		}
 		this.#receivingData = connectionEpoch;
 		try {
-			for (const value of messages) {
+			for (const [at, value] of messages.entries()) {
 				try {
-					if (!this.#isCurrentConnection(socket, connectionEpoch)) return;
+					if (!this.#isCurrentConnection(socket, connectionEpoch)) { this.#dropConversations(messages.slice(at), connectionEpoch); return; }
 					if (this.#inboundFull(value)) {
 						this.#drainInbound();
 						if (this.#inboundFull(value)) {
@@ -317,12 +317,13 @@ export class MultiplexedServerBridge extends EventEmitter {
 							socket.pause?.();
 							this.#inboundReadPaused = true;
 							await new Promise((resolve) => setImmediate(resolve));
-							if (!this.#isCurrentConnection(socket, connectionEpoch)) return;
+							if (!this.#isCurrentConnection(socket, connectionEpoch)) { this.#dropConversations(messages.slice(at), connectionEpoch); return; }
 						}
 					}
 					if (this.#expandInventoryMarker(value, connectionEpoch)) this.#accept(value, socket, connectionEpoch);
 				} catch (error) {
 					this.#fail(withInboundEnvelopeContext(error, value), socket, connectionEpoch);
+					this.#dropConversations(messages.slice(at), connectionEpoch);
 					return;
 				}
 			}
@@ -718,7 +719,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap
 				|| (this.#inboundQueuedByAgent.get(event.agentId) ?? 0) >= this.#inboundAgentQueueCap) {
 			this.#drainInbound();
-			if (!this.#isCurrentConnection(socket, connectionEpoch)) return;
+			if (!this.#isCurrentConnection(socket, connectionEpoch)) { this.#dropConversations([event], connectionEpoch); return; }
 		}
 		if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap) {
 			throw new ProtocolV2Error('CONNECTION_INBOUND_BACKPRESSURE', 'Connection inbound work queue is full');
@@ -815,13 +816,17 @@ export class MultiplexedServerBridge extends EventEmitter {
 		}
 	}
 
+	/** Messages read but not handed on go with their link: the game does not say them again. */
+	#dropConversations(messages, connectionEpoch) {
+		for (const message of messages) if (message?.type === 'conversation_event') this.#emitSafely('conversationDropped', { agentId: message.agentId, error: null, connectionEpoch });
+	}
+
 	#clearInboundQueue() {
 		this.#registryTransfer = null;
 		this.#registryFragment = null;
 		for (const entry of this.#inboundEntries) {
 			entry.released = true;
-			// Read but not handed on: it goes with the link, and the game does not say it again.
-			if (!entry.dispatched && entry.event.type === 'conversation_event') this.#emitSafely('conversationDropped', { agentId: entry.event.agentId, error: null, connectionEpoch: entry.connectionEpoch });
+			if (!entry.dispatched) this.#dropConversations([entry.event], entry.connectionEpoch);
 		}
 		this.#inboundQueue = [];
 		this.#inboundEntries.clear();

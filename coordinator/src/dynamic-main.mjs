@@ -263,10 +263,8 @@ export class DynamicCoordinator extends EventEmitter {
 		this.#clockFollowsGame = clockFollowsGame;
 		if (messagesSavedTogether) this.#messageIntake = new MessageIntake({
 			queues: this.#agentOperations, known: (agentId) => this.#registry.has(agentId), heard: (message, admitted) => this.#heardConversation(message, admitted),
-			admit: (message, connectionEpoch) => this.#receiveConversation(message, connectionEpoch),
-			enqueue: (agentId, operation, connectionEpoch, holdsMessages) => this.#enqueueAgent(agentId, operation, { waitForReconciliation: false, connectionEpoch, transactional: true, holdsMessages }),
-			report: (agentId, error, connectionEpoch) => void this.#reportAgentError(agentId, error, connectionEpoch),
-			tell: (agentId, notice) => this.#sendForEpoch(this.#connectionEpoch, 'agent_notice', agentId, notice),
+			admit: (message, connectionEpoch) => this.#receiveConversation(message, connectionEpoch), report: (agentId, error, connectionEpoch) => void this.#reportAgentError(agentId, error, connectionEpoch),
+			enqueue: (agentId, operation, connectionEpoch, holdsMessages) => this.#enqueueAgent(agentId, operation, { waitForReconciliation: false, connectionEpoch, transactional: true, holdsMessages }), tell: (agentId, notice) => this.#sendForEpoch(this.#connectionEpoch, 'agent_notice', agentId, notice),
 		});
 		this.#dangerSteerIntervalMs = dangerSteerIntervalMs;
 		this.#memoryDirectory = memoryDirectory;
@@ -2347,7 +2345,7 @@ export class DynamicCoordinator extends EventEmitter {
 				const record = this.#registry.get(work.agentId);
 				if (record === null || record.goalRevision !== work.goalRevision) throw Object.assign(new Error('Native steering belongs to an obsolete goal'), { code: 'STALE_PLAN' });
 				const buildInput = async () => {
-					while (true) {
+					for (let builds = 1; ; builds++) { // Saved together: started over once at most, else a crowd that never stops is never heard. What came later is steered next.
 						if (work.steerQueued !== null) {
 							deliveryRequest = mergePlannerRequest(deliveryRequest, work.steerQueued);
 							work.steerQueued = null;
@@ -2360,7 +2358,7 @@ export class DynamicCoordinator extends EventEmitter {
 							this.#restoreNativeConversation(deliveryRequest);
 							throw Object.assign(new Error('Native steer input was superseded before delivery'), { code: 'STEER_SUPERSEDED' });
 						}
-						if (work.steerQueued === null) {
+						if (work.steerQueued === null || this.#messageIntake !== null && builds > 1) {
 							this.#noteSurvivalDelivered(work, deliveryRequest, deliveryRequest.survivalFacts);
 							this.#playerMemory.confirmShown(record.agentId, input);
 							return input;
@@ -3747,7 +3745,7 @@ export class DynamicCoordinator extends EventEmitter {
 	#pendingConversationInbox(agentId) {
 		let inbox = this.#pendingConversationInboxes.get(agentId);
 		if (!inbox) {
-			inbox = new PendingConversationInbox({ directory: this.#memoryDirectory, agentId, together: this.#messageIntake !== null, onDamaged: this.#onDamagedSave, onHeld: this.#onHeldSave('messages') });
+			inbox = new PendingConversationInbox({ directory: this.#memoryDirectory, agentId, together: this.#messageIntake !== null, onUnread: this.#messageIntake && ((count) => this.#messageIntake.lost(agentId, null, count)), onDamaged: this.#onDamagedSave, onHeld: this.#onHeldSave('messages') });
 			this.#pendingConversationInboxes.set(agentId, inbox);
 		}
 		return inbox;
@@ -3772,7 +3770,7 @@ export class DynamicCoordinator extends EventEmitter {
 	}
 
 	async #admitConversation(agentId, event, connectionEpoch, wake = null) {
-		const record = this.#registry.get(agentId);
+		const record = this.#registry.get(agentId), beside = this.#messageIntake === null || wake !== null ? null : this.#conversationMemory(agentId);
 		const ingested = record !== null
 			? await this.#pendingConversationInbox(agentId).append(this.#serverInstanceId, event, wake)
 			: true;
@@ -3781,6 +3779,8 @@ export class DynamicCoordinator extends EventEmitter {
 			? await this.#pendingConversationInbox(agentId).needsDelivery(event.sequence) : false;
 		if (!this.#isConnectionEpochCurrent(connectionEpoch)) throw Object.assign(new Error('Conversation admission belongs to an obsolete connection'), { code: 'STALE_PLAN' });
 		if (record !== null && !ingested) return retryPending;
+		// Saved beside the queue, so the bot can be gone by now, and an error here loses no message.
+		if (beside !== null) return beside === this.#conversationMemory(agentId) && this.#messageIntake.saved(agentId, () => beside.ingest(event), connectionEpoch);
 		const historyIngested = this.#conversationMemory(agentId).ingest(event);
 		return record !== null ? ingested : historyIngested;
 	}

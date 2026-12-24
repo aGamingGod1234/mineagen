@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { mkdtemp, rm, opendir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
-import { AtomicAgentStore } from './observed-memory-store.mjs';
+import { AtomicAgentStore, isDiskFault } from './observed-memory-store.mjs';
 import { HeldRecords } from './held-records.mjs';
 import { canonicalConversationEntry, conversationWakes } from './conversation-memory.mjs';
 import { MAX_IDENTIFIER_LENGTH } from './constants.mjs';
@@ -65,16 +65,18 @@ function storageFailure(error) {
  * While the disk refuses, messages are taken, delivered and marked in memory and saved once it works again (HeldRecords).
  * together (switch messages.savedTogether): messages that wait for the disk are saved in one go, and so is the mark that a
  * turn has heard them; a message still counts as taken only once it and the index are saved.
+ * onUnread(count) hears how many messages nobody had read when a new session takes over the mailbox: they go with the old one.
  * A null directory uses isolated temporary disk pages, deleted on close and written without sync.
  */
 export class PendingConversationInbox {
-	#directory; #temporary; #disk; #records; #index; #onDamaged; #onHeld; #lane = Promise.resolve();
+	#directory; #temporary; #disk; #records; #index; #onDamaged; #onHeld; #onUnread; #lane = Promise.resolve();
 	#epoch = 0; #reservations = new Map(); #scan = 0; #closed = false; #together; #gathering = null;
-	constructor({ directory = null, agentId, onDamaged = null, onHeld = null, together = getSwitch('messages.savedTogether').value, storeFactory = (options) => new AtomicAgentStore(options) }) {
+	constructor({ directory = null, agentId, onDamaged = null, onHeld = null, onUnread = null, together = getSwitch('messages.savedTogether').value, storeFactory = (options) => new AtomicAgentStore(options) }) {
 		this.#directory = directory === null ? null : join(directory, `pending-${hash(agentId)}`);
 		this.#temporary = directory === null;
 		this.#onDamaged = onDamaged;
 		this.#onHeld = onHeld;
+		this.#onUnread = onUnread;
 		this.#together = together;
 		this.storeFactory = storeFactory;
 	}
@@ -177,7 +179,7 @@ export class PendingConversationInbox {
 			const garbage = this.#index.garbage;
 			if (this.#together) {
 				for (let at = garbage.head; at < garbage.tail; at++) await this.#deletePage(this.#key(at, garbage.generation), garbage.generation);
-				await this.#save({ ...this.#index, garbage: null });
+				this.#cleared();
 				break;
 			}
 			if (garbage.head === garbage.tail) { await this.#save({ ...this.#index, garbage: null }); break; }
@@ -186,6 +188,8 @@ export class PendingConversationInbox {
 			await this.#save({ ...this.#index, garbage: { ...garbage, head: garbage.head + 1 } });
 		}
 	}
+	/** Not saved for itself: until the next save the index asks for deletions that are done, and deleting again is safe. */
+	#cleared() { this.#index = { ...this.#index, garbage: null }; }
 	async #deletePage(key, generation) {
 		const { value: page } = await this.#records.recover(key, usablePage);
 		if (page?.entry) await this.#delete(`${generation}:sequence:${page.entry.sequence}`);
@@ -210,11 +214,18 @@ export class PendingConversationInbox {
 		await this.#garbage();
 		if (this.#index?.scope === scope) return;
 		this.fence();
-		const old = this.#index;
+		const old = this.#index, unread = this.#onUnread !== null && scope !== null && old !== null && old.scope !== null ? await this.#countUnread() : 0;
 		await this.#save({ version: 1, scope, generation: randomUUID(), head: 0, tail: 0, last: null,
 			garbage: old ? { generation: old.generation, head: old.head, tail: old.tail } : null });
 		this.#scan = 0;
+		if (unread > 0) this.#onUnread(unread);
 		await this.#garbage();
+	}
+	async #countUnread() {
+		let count = 0;
+		// A page that cannot be read now was not read by the bot either.
+		for (let at = this.#index.head; at < this.#index.tail; at++) if (!(await this.#page(at).catch(() => null))?.delivered) count++;
+		return count;
 	}
 	open(scope) { return this.#run(() => this.#scope(scope)); }
 	#matchWake(entry, wake) {
@@ -284,13 +295,13 @@ export class PendingConversationInbox {
 		}
 		return Math.max(1, count);
 	}
-	/** Three steps however many there are: name them, save them side by side, count them in. */
+	/** Three steps however many there are: name them, save them side by side, count them in. A receipt only tells a repeat, so it waits for no disk. */
 	async #appendNew(messages) {
 		const { generation, scope, tail } = this.#index, [first, ...more] = messages.map(({ entry }) => entry.sequence), newest = messages.at(-1);
 		await this.#save({ ...this.#index, staged: { position: tail, sequence: first, more } });
 		await this.#records.writeAll(messages.flatMap(({ entry, digest }, at) => [
 			[this.#key(tail + at), { entry, delivered: false, scope }],
-			[`${generation}:sequence:${entry.sequence}`, { position: tail + at, digest }],
+			[`${generation}:sequence:${entry.sequence}`, { position: tail + at, digest }, { sync: false }],
 		]));
 		await this.#save({ ...this.#index, tail: tail + messages.length, staged: null, last: { sequence: newest.entry.sequence, digest: newest.digest } });
 	}
@@ -438,7 +449,14 @@ export class PendingConversationInbox {
 		if (token.epoch !== this.#epoch) return false;
 		await this.#save({ ...this.#index, head: head + count, garbage: { generation, head, tail: head + count } });
 		this.#reservations.delete(token.id);
-		await this.#reclaim();
+		// The turn knows what its pages held: a disk that will not read them again stops nothing.
+		for (const [at, { sequence }] of token.entries.entries()) {
+			await this.#delete(`${generation}:sequence:${sequence}`);
+			await this.#delete(this.#key(head + at, generation));
+		}
+		this.#cleared();
+		// They are heard. What else could be tidied away is left for later on a disk that refuses.
+		await this.#reclaim().catch((error) => { if (!isDiskFault(error)) throw error; });
 		return true;
 	}
 	async #reclaim() {

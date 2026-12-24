@@ -6,12 +6,12 @@ import test from 'node:test';
 import { bulkTempRoot } from './fixtures/bulk-temp-root.mjs';
 
 // The disk of the mailbox stops at the door while `held` is a promise; everything else goes on.
-let held = null;
-const rename = fsPromises.rename;
-fsPromises.rename = async (from, to) => { if (/[\\/]pending-/.test(String(to))) await held; return rename(from, to); };
+let held = null, slow = 0;
+const rename = fsPromises.rename, pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+fsPromises.rename = async (from, to) => { if (/[\\/]pending-/.test(String(to))) { await held; if (slow > 0) await pause(slow); } return rename(from, to); };
 syncBuiltinESMExports();
 const { MessageIntake, lostMessagesLine } = await import('../src/message-intake.mjs');
-const { event, fixture, until } = await import('./fixtures/runtime-inbox-fixture.mjs');
+const { event, fixture, gate, record, until } = await import('./fixtures/runtime-inbox-fixture.mjs');
 const SWITCH = 'MINEAGEN_MESSAGES_SAVED_TOGETHER', LONG = { timeout: 120_000 };
 
 async function bot(t, together, handlers = {}) {
@@ -70,6 +70,52 @@ test('the link closes while messages wait: what was saved is read on the next li
 	await until(() => heard().length >= 2, 'both on the next link');
 	assert.deepEqual(heard(), [1, 2]);
 	assert.deepEqual(bridge.sent.filter(({ type }) => type === 'agent_notice'), []);
+});
+
+test('the game starts anew while messages wait: none is read, all are told', LONG, async (t) => {
+	const { say, bridge, heard } = await bot(t, true);
+	const open = stopDisk(), all = [say(1), say(2)];
+	bridge.emit('disconnected', { connectionEpoch: 1 });
+	open();
+	await Promise.all(all);
+	bridge.emit('ready', { serverInstanceId: 'r18-server', connectionEpoch: 2, registry: [record()] });
+	await until(() => bridge.sent.some(({ type }) => type === 'agent_notice'), 'the notice');
+	assert.deepEqual(bridge.sent.filter(({ type }) => type === 'agent_notice').map(({ payload }) => payload.message), ['2 messages to me were lost. Please say them again.']);
+	assert.deepEqual(heard(), []);
+});
+
+test('a crowd that never stops talking is heard while it talks, in a turn that is already running', LONG, async (t) => {
+	const ended = gate(), { say, heard, calls } = await bot(t, true, { start: () => ended.promise });
+	await say(1);
+	await until(() => calls.length === 1, 'the turn');
+	const all = [];
+	let ticks = 0;
+	// A slow disk: a note for the model takes longer to put together than the next message takes to come.
+	slow = 25;
+	try {
+		for (let n = 2; n <= 200 && !heard().some((heardOne) => heardOne > 1); n++) { all.push(say(n)); ticks = n; await pause(10); }
+	} finally { slow = 0; ended.resolve(); }
+	await Promise.all(all);
+	t.diagnostic(`heard after ${ticks} messages, ${calls.length} calls`);
+	assert.ok(ticks < 200, 'heard only once the crowd was quiet');
+});
+
+test('a saved message wakes a bot at rest as soon as its full queue has room', LONG, async () => {
+	const heard = [], reports = [], timers = [], calls = [];
+	let room = false;
+	const intake = new MessageIntake({ known: () => true, queues: new Map(), report: (_id, error) => reports.push(error.code), tell: async () => { assert.fail('nothing is lost'); },
+		admit: async () => true, heard: ({ n }) => heard.push(n), setTimer: (run, ms) => { calls.push(ms); timers.push(run); return timers.length; }, clearTimer() {},
+		enqueue: async (_id, operation) => { if (!room) throw Object.assign(new Error('full'), { code: 'AGENT_EVENT_BACKPRESSURE' }); return operation(); } });
+	const tick = async () => { for (const run of timers.splice(0)) await run(); };
+	await Promise.all([1, 2, 3].map((n) => intake.take({ agentId: 'a', n }, 1)));
+	assert.equal(timers.length, 1, 'one clock for all of them');
+	await tick(); await tick();
+	assert.deepEqual([heard, calls], [[], [250, 500, 1_000]]);
+	room = true;
+	await tick();
+	assert.deepEqual([heard, timers.length], [[1, 2, 3], 0]);
+	await intake.take({ agentId: 'a', n: 4 }, 1);
+	assert.deepEqual(heard, [1, 2, 3, 4]);
 });
 
 for (const together of [true, false]) test(`a message the bot cannot take is ${together ? 'told to the game' : 'lost in silence (switch off)'}`, LONG, async (t) => {
