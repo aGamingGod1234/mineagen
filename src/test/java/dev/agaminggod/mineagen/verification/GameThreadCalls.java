@@ -5,12 +5,15 @@ import java.lang.classfile.ClassFile;
 import java.lang.classfile.ClassModel;
 import java.lang.classfile.CodeElement;
 import java.lang.classfile.Instruction;
+import java.lang.classfile.Label;
 import java.lang.classfile.MethodModel;
 import java.lang.classfile.Opcode;
+import java.lang.classfile.instruction.BranchInstruction;
 import java.lang.classfile.instruction.ConstantInstruction;
 import java.lang.classfile.instruction.FieldInstruction;
 import java.lang.classfile.instruction.InvokeDynamicInstruction;
 import java.lang.classfile.instruction.InvokeInstruction;
+import java.lang.classfile.instruction.LabelTarget;
 import java.lang.classfile.instruction.LoadInstruction;
 import java.lang.classfile.instruction.LocalVariable;
 import java.lang.classfile.instruction.MonitorInstruction;
@@ -60,6 +63,12 @@ final class GameThreadCalls {
 	private record Body(Call self, List<Call> calls, List<Handed> handed, List<Held> held) { }
 	/** A lock this method takes, and what it calls and hands on while it has it. */
 	private record Held(String lock, List<Call> calls, List<Handed> handed) { }
+	/** What a value can be: a lambda, or a parameter of the method (index). */
+	private record Value(Lambda lambda, int parameter) { }
+	/** A value made by the instruction {@code at} and not used yet; nothing is known of one without {@code values}. */
+	private record Made(List<Value> values, String shape, int at) { }
+	/** A local variable, from its first to its last instruction. */
+	private record Variable(int slot, int from, int to, String name, String type) { }
 
 	private final Map<String, ClassModel> classes = new HashMap<>();
 	private final Map<String, Body> bodies = new LinkedHashMap<>();
@@ -69,6 +78,8 @@ final class GameThreadCalls {
 	private final Set<String> passedOn = new HashSet<>();
 	/** Parameters that a method keeps in a list or queue, for whoever empties it. */
 	private final Set<String> kept = new HashSet<>();
+	/** Parameters that a method runs itself, or has run at once. A method can do that and pass the same one on. */
+	private final Set<String> runHere = new HashSet<>();
 	private final Map<String, Set<String>> nextCalls = new HashMap<>();
 
 	/** Reads the classes below {@code root} whose name starts with {@code only}. */
@@ -97,6 +108,7 @@ final class GameThreadCalls {
 				if (handed.parameter < 0) continue;
 				if (runsLater(handed)) grew |= kept.add(body.self.id() + '#' + handed.parameter);
 				else if (leavesTheThread(handed)) grew |= passedOn.add(body.self.id() + '#' + handed.parameter);
+				if (runsHere(handed)) grew |= runHere.add(body.self.id() + '#' + handed.parameter);
 			}
 		}
 	}
@@ -110,13 +122,27 @@ final class GameThreadCalls {
 		Call self = new Call(owner, method.methodName().stringValue(), method.methodType().stringValue());
 		MethodTypeDesc type = method.methodTypeSymbol();
 		boolean isStatic = method.flags().has(AccessFlag.STATIC);
-		Map<Integer, Integer> slots = new HashMap<>();
-		Map<Integer, String> locals = new HashMap<>();
+		List<CodeElement> code = method.code().get().elementList();
+		Map<Integer, Variable> parameters = new HashMap<>();
+		Map<Variable, List<Value>> values = new HashMap<>();
+		List<Variable> variables = variables(code);
 		for (int index = 0, slot = isStatic ? 0 : 1; index < type.parameterCount(); index++) {
-			ClassDesc parameter = type.parameterType(index);
-			slots.put(slot, index);
-			locals.put(slot, parameter.descriptorString());
-			slot += parameter.equals(ClassDesc.ofDescriptor("J")) || parameter.equals(ClassDesc.ofDescriptor("D")) ? 2 : 1;
+			String shape = type.parameterType(index).descriptorString();
+			parameters.put(slot, new Variable(slot, 0, code.size(), "parameter " + index, shape));
+			if (shape.startsWith("L")) values.computeIfAbsent(variable(variables, parameters, slot, 0), ignored -> new ArrayList<>()).add(new Value(null, index));
+			slot += shape.equals("J") || shape.equals("D") ? 2 : 1;
+		}
+		Map<Variable, String> copies = new HashMap<>(); // the field a variable was filled from
+		CodeElement previous = null;
+		for (int at = 0; at < code.size(); at++) {
+			if (!(code.get(at) instanceof Instruction)) continue;
+			if (code.get(at) instanceof StoreInstruction store) {
+				Variable variable = variable(variables, parameters, store.slot(), at);
+				Lambda lambda = previous instanceof InvokeDynamicInstruction dynamic ? lambda(dynamic) : null;
+				if (lambda != null) values.computeIfAbsent(variable, ignored -> new ArrayList<>()).add(new Value(lambda, -1));
+				if (previous instanceof FieldInstruction field) copies.put(variable, field.owner().asInternalName() + '.' + field.name().stringValue());
+			}
+			previous = code.get(at);
 		}
 		List<Call> calls = new ArrayList<>();
 		List<Handed> handed = new ArrayList<>();
@@ -124,15 +150,10 @@ final class GameThreadCalls {
 		Map<Integer, Held> open = new LinkedHashMap<>(); // by the last instruction that gives the lock back
 		if (method.flags().has(AccessFlag.SYNCHRONIZED)) held.add(new Held(owner + (isStatic ? ".class" : ""), calls, handed));
 		String object = null;
-		List<Object[]> waiting = new ArrayList<>(); // {lambda or null, parameter index or -1, type descriptor, instruction}
-		List<CodeElement> code = method.code().get().elementList();
+		List<Made> waiting = new ArrayList<>();
+		Map<Label, List<Made>> either = new HashMap<>();
+		Set<Variable> loaded = new HashSet<>();
 		Map<Integer, Integer> releases = releases(code);
-		Map<Integer, String> names = new HashMap<>();
-		for (CodeElement element : code) if (element instanceof LocalVariable local) {
-			locals.put(local.slot(), local.typeSymbol().descriptorString());
-			names.put(local.slot(), local.name().stringValue());
-		}
-		Map<Integer, Object[]> stored = new HashMap<>(); // a lambda in a local variable
 		String pushed = ""; // the type of the value made last, where the code tells it
 		int before = -1; // the instruction that made it
 		for (int at = 0; at < code.size(); at++) {
@@ -140,16 +161,13 @@ final class GameThreadCalls {
 			open.remove(at);
 			switch (element) {
 				case InvokeDynamicInstruction dynamic -> {
-					if (dynamic.bootstrapMethod().owner().displayName().equals("LambdaMetafactory")
-							&& dynamic.bootstrapArgs().get(1) instanceof DirectMethodHandleDesc handle) {
-						String shape = dynamic.typeSymbol().returnType().descriptorString();
-						waiting.add(new Object[] {new Lambda(new Call(internal(handle.owner()), handle.methodName(), handle.lookupDescriptor()), shape), -1, shape, at});
-					}
+					Lambda lambda = lambda(dynamic);
+					if (lambda != null) waiting.add(new Made(List.of(new Value(lambda, -1)), lambda.shape, at));
 				}
 				case FieldInstruction field -> {
 					String type2 = field.type().stringValue();
 					object = lock(type2, field.owner().asInternalName() + '.' + field.name().stringValue());
-					if (type2.startsWith("L") && (field.opcode() == Opcode.GETSTATIC || field.opcode() == Opcode.GETFIELD)) waiting.add(new Object[] {null, -1, type2, at});
+					if (type2.startsWith("L") && (field.opcode() == Opcode.GETSTATIC || field.opcode() == Opcode.GETFIELD)) waiting.add(new Made(List.of(), type2, at));
 					if (field.opcode() == Opcode.GETSTATIC || field.opcode() == Opcode.PUTSTATIC) firstUse(field.owner().asInternalName(), owner, calls, open.values());
 				}
 				case NewObjectInstruction made -> firstUse(made.className().asInternalName(), owner, calls, open.values());
@@ -160,17 +178,35 @@ final class GameThreadCalls {
 					open.put(releases.get(at), taken);
 				}
 				case StoreInstruction store -> {
-					Object[] last = waiting.isEmpty() ? null : waiting.getLast();
-					stored.remove(store.slot());
-					if (last != null && (int) last[3] == before && last[0] != null) stored.put(store.slot(), waiting.removeLast());
+					if (waiting.isEmpty() || waiting.getLast().at != before) break;
+					List<Value> holds = values.computeIfAbsent(variable(variables, parameters, store.slot(), at), ignored -> new ArrayList<>());
+					for (Value value : waiting.removeLast().values) if (!holds.contains(value)) holds.add(value);
+				}
+				// Only asked whether it is there.
+				case BranchInstruction branch when branch.opcode() != Opcode.GOTO && branch.opcode() != Opcode.GOTO_W -> {
+					if (!waiting.isEmpty() && waiting.getLast().at == before) waiting.removeLast();
+				}
+				// "a ? this : that": the first value waits where the second is made.
+				case BranchInstruction branch -> {
+					if (!waiting.isEmpty() && waiting.getLast().at == before) either.computeIfAbsent(branch.target(), ignored -> new ArrayList<>()).add(waiting.removeLast());
+				}
+				case LabelTarget target when either.containsKey(target.label()) -> {
+					List<Made> choices = either.remove(target.label());
+					if (waiting.isEmpty() || waiting.getLast().at != before) waiting.addAll(choices);
+					else {
+						Made last = waiting.removeLast();
+						List<Value> all = new ArrayList<>(last.values);
+						for (Made choice : choices) all.addAll(choice.values);
+						waiting.add(new Made(all, last.shape, last.at));
+					}
 				}
 				case LoadInstruction load -> {
-					String shape = locals.getOrDefault(load.slot(), "");
-					object = load.slot() == 0 && !isStatic ? owner : lock(shape, owner + '.' + names.getOrDefault(load.slot(), "local " + load.slot()));
-					if (stored.containsKey(load.slot())) {
-						Object[] value = stored.get(load.slot());
-						waiting.add(new Object[] {value[0], -1, value[2], at});
-					} else if (shape.startsWith("L")) waiting.add(new Object[] {null, slots.getOrDefault(load.slot(), -1), shape, at});
+					Variable variable = variable(variables, parameters, load.slot(), at);
+					List<Value> holds = values.getOrDefault(variable, List.of());
+					loaded.add(variable);
+					String shape = !variable.type.isEmpty() ? variable.type : holds.stream().filter(one -> one.lambda != null).map(one -> one.lambda.shape).findFirst().orElse("");
+					object = load.slot() == 0 && !isStatic ? owner : lock(shape, copies.getOrDefault(variable, owner + '.' + variable.name));
+					if (shape.startsWith("L")) waiting.add(new Made(holds, shape, at));
 				}
 				case InvokeInstruction invoke -> {
 					Call call = new Call(invoke.owner().asInternalName(), invoke.name().stringValue(), invoke.type().stringValue());
@@ -182,44 +218,79 @@ final class GameThreadCalls {
 					for (int index = takes.parameterCount() - 1; index >= 0; index--) {
 						String shape = takes.parameterType(index).descriptorString();
 						for (int each = waiting.size() - 1; each >= 0; each--) {
-							boolean fits = waiting.get(each)[2].equals(shape)
-									|| shape.equals("Ljava/lang/Object;") && takesAnyLambda(call)
-									&& (waiting.get(each)[0] != null || (int) waiting.get(each)[1] >= 0 && (int) waiting.get(each)[3] == before && runnable((String) waiting.get(each)[2]));
+							Made value = waiting.get(each);
+							boolean lambda = value.values.stream().anyMatch(one -> one.lambda != null);
+							boolean fits = value.shape.equals(shape) || shape.equals("Ljava/lang/Object;") && takesAnyLambda(call)
+									&& (lambda || !value.values.isEmpty() && value.at == before && runnable(value.shape));
 							if (!fits) continue;
-							Object[] value = waiting.remove(each);
-							if (value[0] == null && (int) value[1] < 0) break; // from a field or another call: nobody knows which
-							Handed given = new Handed((Lambda) value[0], (int) value[1], call, index, toTheGame);
-							handed.add(given);
-							for (Held lock : open.values()) lock.handed.add(given);
+							hand(waiting.remove(each), call, index, toTheGame, handed, open.values());
 							break;
 						}
 					}
 					// The object the call is made on is used up too: a lambda run here is this method's own work.
 					if (invoke.opcode() != Opcode.INVOKESTATIC) for (int each = waiting.size() - 1; each >= 0; each--) {
-						if (!waiting.get(each)[2].equals('L' + call.owner + ';')) continue;
-						Object[] value = waiting.remove(each);
-						if (value[0] == null) break;
-						Handed run = new Handed((Lambda) value[0], -1, null, -1, false);
-						handed.add(run);
-						for (Held lock : open.values()) lock.handed.add(run);
+						if (!waiting.get(each).shape.equals('L' + call.owner + ';')) continue;
+						hand(waiting.remove(each), null, -1, false, handed, open.values());
 						break;
 					}
 					String made = takes.returnType().descriptorString();
-					if (made.startsWith("L")) waiting.add(new Object[] {null, -1, made, at});
+					if (made.startsWith("L")) waiting.add(new Made(List.of(), made, at));
 				}
 				default -> { }
 			}
 			if (!(element instanceof Instruction)) continue;
 			before = at;
 			pushed = switch (element) {
-				case LoadInstruction load -> locals.getOrDefault(load.slot(), "");
+				case LoadInstruction load -> variable(variables, parameters, load.slot(), at).type;
 				case FieldInstruction field -> field.type().stringValue();
 				case InvokeInstruction invoke -> invoke.typeSymbol().returnType().descriptorString();
 				default -> "";
 			};
 		}
-		for (Object[] value : waiting) if (value[0] != null) handed.add(new Handed((Lambda) value[0], -1, null, -1, false));
+		either.values().forEach(waiting::addAll);
+		for (Made value : waiting) for (Value one : value.values) if (one.lambda != null) handed.add(new Handed(one.lambda, -1, null, -1, false));
+		values.forEach((variable, holds) -> {
+			if (!loaded.contains(variable)) for (Value one : holds) if (one.lambda != null) handed.add(new Handed(one.lambda, -1, null, -1, false));
+		});
 		bodies.put(self.id(), new Body(self, calls, handed, held));
+	}
+
+	private static void hand(Made value, Call taker, int position, boolean toTheGame, List<Handed> handed, Collection<Held> open) {
+		for (Value one : value.values) {
+			Handed given = new Handed(one.lambda, one.parameter, taker, position, toTheGame);
+			handed.add(given);
+			for (Held lock : open) lock.handed.add(given);
+		}
+	}
+
+	private static Lambda lambda(InvokeDynamicInstruction dynamic) {
+		if (!dynamic.bootstrapMethod().owner().displayName().equals("LambdaMetafactory")
+				|| !(dynamic.bootstrapArgs().get(1) instanceof DirectMethodHandleDesc handle)) return null;
+		return new Lambda(new Call(internal(handle.owner()), handle.methodName(), handle.lookupDescriptor()), dynamic.typeSymbol().returnType().descriptorString());
+	}
+
+	/** The variables as the compiler wrote them down: one slot can serve several, one after the other. */
+	private static List<Variable> variables(List<CodeElement> code) {
+		Map<Label, Integer> labels = new HashMap<>();
+		for (int at = 0; at < code.size(); at++) if (code.get(at) instanceof LabelTarget target) labels.put(target.label(), at);
+		List<Variable> found = new ArrayList<>();
+		for (CodeElement element : code) if (element instanceof LocalVariable local) {
+			found.add(new Variable(local.slot(), labels.getOrDefault(local.startScope(), 0), labels.getOrDefault(local.endScope(), code.size()),
+					local.name().stringValue(), local.type().stringValue()));
+		}
+		return found;
+	}
+
+	/** The variable an instruction uses. The first store into one stands just before its first instruction. */
+	private static Variable variable(List<Variable> variables, Map<Integer, Variable> parameters, int slot, int at) {
+		Variable next = null;
+		for (Variable each : variables) {
+			if (each.slot != slot || each.to <= at) continue;
+			if (each.from <= at) return each;
+			if (next == null || each.from < next.from) next = each;
+		}
+		if (next != null) return next;
+		return parameters.getOrDefault(slot, new Variable(slot, 0, Integer.MAX_VALUE, "local " + slot, ""));
 	}
 
 	/**
@@ -295,6 +366,17 @@ final class GameThreadCalls {
 		return targets(handed.taker).stream().anyMatch(target -> passedOn.contains(target + '#' + handed.position));
 	}
 
+	private boolean runsHere(Handed handed) {
+		if (handed.taker == null) return true;
+		Collection<String> targets = targets(handed.taker);
+		return targets.isEmpty() ? !runsLater(handed) && !leavesTheThread(handed) : targets.stream().anyMatch(target -> runHere.contains(target + '#' + handed.position));
+	}
+
+	/** Nothing of it is done by the method that hands it on. */
+	private boolean onlyLater(Handed handed) {
+		return (runsLater(handed) || leavesTheThread(handed)) && !runsHere(handed);
+	}
+
 	/** The Java library's ways to run something on another thread. */
 	private static boolean startsElsewhere(Call call) {
 		if (!call.owner.startsWith("java/") && !call.owner.equals(WORKERS) && !call.owner.startsWith("com/sun/net/")) return false;
@@ -337,30 +419,34 @@ final class GameThreadCalls {
 	private Collection<String> targets(Call call) {
 		if (!call.owner.startsWith(MOD) && !below.containsKey(call.owner)) return List.of();
 		Set<String> found = new LinkedHashSet<>();
-		for (String owner = call.owner; owner != null && classes.containsKey(owner);
-				owner = classes.get(owner).superclass().map(parent -> parent.asInternalName()).orElse(null)) {
-			String id = owner + '.' + call.name + call.type;
-			if (!bodies.containsKey(id)) continue;
-			found.add(id);
-			break;
-		}
-		if (found.isEmpty()) inherited(call.owner, call.name + call.type, found);
+		String method = call.name + call.type, own = written(call.owner, method);
+		if (own != null) found.add(own);
+		if (found.isEmpty()) inherited(call.owner, method, found);
 		if (call.name.equals("<init>") || call.name.equals("<clinit>")) return found;
 		ArrayDeque<String> open = new ArrayDeque<>(below.getOrDefault(call.owner, Set.of()));
 		Set<String> seen = new HashSet<>();
 		while (!open.isEmpty()) {
 			String owner = open.poll();
 			if (!seen.add(owner)) continue;
-			if (bodies.containsKey(owner + '.' + call.name + call.type)) found.add(owner + '.' + call.name + call.type);
+			String there = written(owner, method); // its own, or from a class above it that knows nothing of the interface
+			if (there != null) found.add(there);
 			open.addAll(below.getOrDefault(owner, Set.of()));
 		}
 		ClassModel owner = classes.get(call.owner);
 		if (owner != null && owner.flags().has(AccessFlag.INTERFACE)) {
 			// An abstract method of one of the mod's own interfaces also ends in every lambda of that shape.
-			boolean unwritten = owner.methods().stream().anyMatch(method -> method.methodName().stringValue().equals(call.name) && method.code().isEmpty());
+			boolean unwritten = owner.methods().stream().anyMatch(each -> each.methodName().stringValue().equals(call.name) && each.code().isEmpty());
 			if (unwritten) lambdasByShape.getOrDefault('L' + call.owner + ';', List.of()).forEach(body -> found.add(body.id()));
 		}
 		return found;
+	}
+
+	/** The method as the class or the nearest class above it writes it. */
+	private String written(String owner, String method) {
+		for (String at = owner; at != null && classes.containsKey(at); at = classes.get(at).superclass().map(parent -> parent.asInternalName()).orElse(null)) {
+			if (bodies.containsKey(at + '.' + method)) return at + '.' + method;
+		}
+		return null;
 	}
 
 	/** A method with a body in an interface of the class or of a class above it. */
@@ -388,7 +474,7 @@ final class GameThreadCalls {
 		for (Call call : calls) next.addAll(targets(call));
 		for (Handed handed : given) {
 			// A lambda of the mod's own shape is followed where it is called.
-			if (handed.lambda == null || handed.lambda.shape.startsWith('L' + MOD) || runsLater(handed) || leavesTheThread(handed)) continue;
+			if (handed.lambda == null || handed.lambda.shape.startsWith('L' + MOD) || onlyLater(handed)) continue;
 			next.addAll(targets(handed.lambda.body));
 		}
 		return next;
@@ -402,7 +488,7 @@ final class GameThreadCalls {
 	private List<Call> calls(List<Call> made, List<Handed> given) {
 		List<Call> calls = new ArrayList<>(made);
 		for (Handed handed : given) {
-			if (handed.lambda != null && !handed.lambda.body.owner.startsWith(MOD) && !leavesTheThread(handed)) calls.add(handed.lambda.body);
+			if (handed.lambda != null && !handed.lambda.body.owner.startsWith(MOD) && (!leavesTheThread(handed) || runsHere(handed))) calls.add(handed.lambda.body);
 		}
 		return calls;
 	}

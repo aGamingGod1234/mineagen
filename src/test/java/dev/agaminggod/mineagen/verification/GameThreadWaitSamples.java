@@ -24,10 +24,12 @@ final class GameThreadWaitSamples {
 			"GameThreadWaitSamples.Disk.close > Files.delete",
 			"GameThreadWaitSamples.Disk.store > Files.writeString",
 			"GameThreadWaitSamples.FirstUse.<clinit> > Files.readString",
+			"GameThreadWaitSamples.Old.drop > Files.deleteIfExists",
 			"GameThreadWaitSamples.Store.clear > Files.newOutputStream",
 			"GameThreadWaitSamples.force > FileChannel.force",
 			"GameThreadWaitSamples.fromElsewhere > Files.copy",
 			"GameThreadWaitSamples.fromElsewhere > Files.move",
+			"GameThreadWaitSamples.fromElsewhere > Files.probeContentType",
 			"GameThreadWaitSamples.fromElsewhere > Files.readAllBytes",
 			"GameThreadWaitSamples.look > Level.hasChunkAt",
 			"GameThreadWaitSamples.report > lock GameThreadWaitSamples.Disk, which another thread holds during GameThreadWaitSamples.Disk.hold > LockSupport.parkNanos",
@@ -35,7 +37,10 @@ final class GameThreadWaitSamples {
 			"GameThreadWaitSamples.report > lock GameThreadWaitSamples.lent, which another thread holds during GameThreadWaitSamples.slowly > GameThreadWaitSamples.slowly > Files.size",
 			"GameThreadWaitSamples.report > lock GameThreadWaitSamples.shared, which another thread holds during GameThreadWaitSamples.slowly > Thread.sleep",
 			"GameThreadWaitSamples.tick > CompletableFuture.join",
+			"GameThreadWaitSamples.tick > Files.createDirectory",
+			"GameThreadWaitSamples.tick > Files.createLink",
 			"GameThreadWaitSamples.tick > Files.createTempFile",
+			"GameThreadWaitSamples.tick > Files.getOwner",
 			"GameThreadWaitSamples.tick > Level.isLoaded",
 			"GameThreadWaitSamples.tick > Thread.sleep"
 	);
@@ -45,6 +50,13 @@ final class GameThreadWaitSamples {
 
 		default void clear() throws IOException { Files.newOutputStream(Path.of("sample")); }
 	}
+
+	/** Knows nothing of the interface its method serves. */
+	static class Old { public void drop() throws IOException { Files.deleteIfExists(Path.of("sample")); } }
+
+	interface Drops { void drop() throws IOException; }
+
+	static final class OldDisk extends Old implements Drops { }
 
 	static final class Disk implements Store, AutoCloseable {
 		synchronized void hold() { LockSupport.parkNanos(1L); }
@@ -71,6 +83,7 @@ final class GameThreadWaitSamples {
 	private final Object left = new Object();
 	private final ArrayDeque<Runnable> forTheTick = new ArrayDeque<>();
 	private final Disk disk = new Disk();
+	private Drops drops;
 	private Runnable unrelated;
 	private AutoCloseable open;
 	private ExecutorService worker;
@@ -90,6 +103,7 @@ final class GameThreadWaitSamples {
 			allowed();
 			open.close();
 			disk.clear();
+			drops.drop();
 			store.store(FirstUse.TEXT);
 		} catch (Exception ignored) { }
 		answer.join();
@@ -99,9 +113,19 @@ final class GameThreadWaitSamples {
 		Runnable here = () -> { try { Files.createTempFile("sample", ""); } catch (IOException ignored) { } };
 		worker.execute(unrelated);
 		here.run();
+		Runnable chosen;
+		if (unrelated == null) chosen = () -> { try { Files.createDirectory(Path.of("sample")); } catch (IOException ignored) { } };
+		else chosen = () -> { };
+		chosen.run();
+		Runnable one = unrelated == null ? () -> { try { Files.getOwner(Path.of("sample")); } catch (IOException ignored) { } } : () -> { };
+		Runnable same = one;
+		same.run();
+		both(() -> { try { Files.createLink(Path.of("sample"), Path.of("other")); } catch (IOException ignored) { } });
+		first(null);
 		// Work for another thread may wait, also when a method of the mod passes it on.
 		worker.execute(this::slowly);
 		worker.execute(disk::hold);
+		worker.execute(store == null ? this::slowly : unrelated);
 		Util.ioPool().execute(this::slowly);
 		CompletableFuture.runAsync(this::slowly, Util.ioPool());
 		worker.execute(() -> fromElsewhere(server));
@@ -111,11 +135,22 @@ final class GameThreadWaitSamples {
 
 	private void later(Runnable task) { worker.submit(task); }
 
+	private void both(Runnable task) {
+		worker.execute(task);
+		task.run();
+	}
+
+	private void first(Runnable task) {
+		if (task == null) task = () -> { try { Files.isHidden(Path.of("sample")); } catch (IOException ignored) { } };
+		worker.execute(task);
+	}
+
 	/** Another thread leaves work for the tick: that work may not wait, and this thread does not do it with the lock in its hand. */
 	private void fromElsewhere(MinecraftServer server) {
 		synchronized (quiet) {
 			leave(() -> { try { Files.copy(Path.of("sample"), Path.of("other")); } catch (IOException ignored) { } });
 			server.execute(() -> { try { Files.move(Path.of("sample"), Path.of("other")); } catch (IOException ignored) { } });
+			server.execute(store == null ? () -> { try { Files.probeContentType(Path.of("sample")); } catch (IOException ignored) { } } : unrelated);
 			answer.whenCompleteAsync((text, failure) -> { try { Files.readAllBytes(Path.of("sample")); } catch (IOException ignored) { } }, server);
 		}
 	}
@@ -139,7 +174,8 @@ final class GameThreadWaitSamples {
 		synchronized (quiet) { store = null; }
 		synchronized (shared) { store = new Disk(); }
 		synchronized (lent) { store = null; }
-		synchronized (left) { store = null; }
+		Object copy = left;
+		synchronized (copy) { store = null; }
 		synchronized (disk) { store = null; }
 	}
 

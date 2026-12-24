@@ -196,7 +196,7 @@ public final class GameThreadWaitVerification {
 	static boolean stopsForGround(Call call) {
 		if (!call.owner().startsWith("net/minecraft/")) return false;
 		return switch (call.name()) {
-			case "hasChunk", "hasChunkAt", "hasChunksAt", "isLoaded", "loadedAndEntityCanStandOn", "getChunk", "getChunkAt" -> true;
+			case "hasChunk", "hasChunkAt", "hasChunksAt", "isLoaded", "loadedAndEntityCanStandOn", "getChunk", "getChunkAt", "getChunkFuture" -> true;
 			case "getHeight", "getHeightmapPos" -> call.type().contains("Heightmap") && !call.owner().endsWith("Chunk");
 			default -> false;
 		};
