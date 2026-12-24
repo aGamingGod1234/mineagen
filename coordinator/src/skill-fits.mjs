@@ -1,6 +1,7 @@
 import { completeInventory } from './order-evidence.mjs';
 import { crossingEnabled, portalReadiness } from './portal-readiness.mjs';
 import { bagReadyStep } from './portal-bag.mjs';
+import { MEAL_POINTS, anyMeatOn, foodForTrip } from './meal-rule.mjs';
 import { approachAdvice, fortressDanger } from './fortress-focus.mjs';
 import { blazeCages } from './spawner-evidence.mjs';
 import { EYE_PLAN } from './eye-plan.mjs';
@@ -186,20 +187,26 @@ const FOOD_POINTS = Object.freeze({ cooked_beef: 15.8, cooked_porkchop: 15.8, go
 	cooked_chicken: 10.2, mushroom_stew: 10.2, beetroot_soup: 10.2, pumpkin_pie: 7.8, bread: 9, baked_potato: 9, cooked_cod: 9, cooked_rabbit: 9,
 	carrot: 6.6, apple: 5.4, beef: 4.8, porkchop: 4.8, rabbit: 4.8, mutton: 3.2, chicken: 3.2, melon_slice: 3.2, sweet_berries: 2.4, glow_berries: 2.4,
 	cod: 2.4, salmon: 2.4, cookie: 2.4, beetroot: 2.2, potato: 1.6, dried_kelp: 1.6 });
-const foodPoints = items => Math.round(items.reduce((sum, i) => sum + (FOOD_POINTS[String(i.itemId ?? '').replace(/^minecraft:/, '')] ?? 0) * i.count, 0));
+export const foodPoints = items => Math.round(items.reduce((sum, i) => sum + (FOOD_POINTS[String(i.itemId ?? '').replace(/^minecraft:/, '')] ?? 0) * i.count, 0));
 const NETHER_FOOD_COUNT = 16;
 export const NETHER_FOOD_POINTS = 128;
 // The food carried back through the portal after a death past the portal stage or on a return trip (back): with
 // kit.netherEntry on it is the kit's own number, so the route and both portal gates ask for one amount.
-const portalFloor = (f, back) => back && f.netherKit ? NETHER_FOOD_POINTS : FOOD_FLOOR_PORTAL;
-const portalFoodHeld = (f, back) => back && f.netherKit ? f.kitFoodHeld : f.foodPoints >= FOOD_FLOOR_PORTAL;
+const portalFloor = (f, back) => floorFor(f, back && f.netherKit ? NETHER_FOOD_POINTS : FOOD_FLOOR_PORTAL);
+const portalFoodHeld = (f, back) => back && f.netherKit && !f.anyMeat ? f.kitFoodHeld : floorHeld(f, FOOD_FLOOR_PORTAL);
+// food.anyMeat: one amount for the mine, the first portal and the way back. An order asks for MEAL_POINTS, and the step
+// lets go at four steaks once no grown animal is in view.
+const floorFor = (f, usual) => f.anyMeat ? MEAL_POINTS : usual;
+const floorHeld = (f, usual) => f.anyMeat ? foodForTrip(f.foodPoints, f.nearbyMeat !== null) : f.foodPoints >= usual;
 
-export function netherFoodNeed(o, tried = 0) {
+export function netherFoodNeed(o, tried = 0, environment = process.env) {
 	const items = o.inventory.items.filter(item => item.count > 0);
 	const cooked = items.filter(item => FOOD.test(item.itemId));
 	const portions = cooked.reduce((sum, item) => sum + item.count, 0);
 	const points = foodPoints(cooked);
 	if (portions >= NETHER_FOOD_COUNT || points >= NETHER_FOOD_POINTS) return null;
+	// The same amount the step before the portal let go at: no second hunt at the frame for the last steak.
+	if (anyMeatOn(environment) && foodForTrip(points, nearbyMeat(o) !== null)) return null;
 	const seen = meatInView(o);
 	const count = id => items.filter(item => item.itemId === `minecraft:${id}`).reduce((sum, item) => sum + item.count, 0);
 	const options = [...MEATS].sort((a, b) => count(b) - count(a) || (seen[b] ?? 0) - (seen[a] ?? 0)
@@ -215,7 +222,7 @@ export function crossingPlan(o, environment = process.env, { foodReleased = fals
 	if (!crossingEnabled(environment) || !completeInventory(o)) return null;
 	// The eat reflex leaves raw chicken alone from hunger 14 up (ReflexActions.topUpLacks): waiting would never end.
 	const eaten = i => i.count > 0 && EDIBLE.test(i.itemId) && !(i.itemId === 'minecraft:chicken' && o.player?.foodLevel >= 14);
-	return portalReadiness(o, { foodNeed: foodReleased ? null : netherFoodNeed(o), foodHeld: o.inventory.items.some(eaten),
+	return portalReadiness(o, { foodNeed: foodReleased ? null : netherFoodNeed(o, 0, environment), foodHeld: o.inventory.items.some(eaten),
 		stored: storedFoodStep(o), givenUp });
 }
 
@@ -291,7 +298,7 @@ export function portalSearchStock(o, floor = FOOD_FLOOR_PORTAL) {
 }
 
 function stockFoodNext(f) {
-	if (f.floorOn) return f.rekit === true ? stockFloorNext(f, portalFloor(f, true), 'before going back') : stockFloorNext(f, FOOD_FLOOR_DESCENT, 'before going down');
+	if (f.floorOn) return f.rekit === true ? stockFloorNext(f, portalFloor(f, true), 'before going back') : stockFloorNext(f, floorFor(f, FOOD_FLOOR_DESCENT), 'before going down');
 	const exact = meat => f.count(new RegExp('^minecraft:' + meat + '$'));
 	const raw = MEATS.find(meat => exact(meat) > 0);
 	const meat = raw ?? f.nearbyMeat;
@@ -340,7 +347,7 @@ const ROUTE = [
 	// Food before stone and furnace, so the bite does not mean a climb back out of a mine. Surface preparation only: down a
 	// mine there is no animal to hunt. stock.foodFloor: a points minimum over every food, not ended by the Nether visit.
 	{ id: 'food_stock', done: 'visited:minecraft:the_nether', rekit: false, next: stockFoodNext,
-		held: f => f.floorOn ? (f.rekit === true ? portalFoodHeld(f, true) : f.foodPoints >= FOOD_FLOOR_DESCENT) || f.below || f.foodHandedBack && f.nearbyMeat === null : f.cookedMeat >= MEAT_STOCK || f.below || f.foodHandedBack && f.nearbyMeat === null || !f.foodNeeded && f.cookedMeat >= MEAT && f.rawMeat === 0 && f.nearbyMeat === null },
+		held: f => f.floorOn ? (f.rekit === true ? portalFoodHeld(f, true) : floorHeld(f, FOOD_FLOOR_DESCENT)) || f.below || f.foodHandedBack && f.nearbyMeat === null : f.cookedMeat >= MEAT_STOCK || f.below || f.foodHandedBack && f.nearbyMeat === null || !f.foodNeeded && f.cookedMeat >= MEAT && f.rawMeat === 0 && f.nearbyMeat === null },
 	{ id: 'stone', done: 'tool:pickaxe:stone+', next: () => ['obtain stone_pickaxe', 'wooden pickaxe, no stone tools'] },
 	{ id: 'furnace', done: 'has:minecraft:furnace*1 | has:minecraft:iron_ingot*3 | tool:pickaxe:iron+', next: f => ['obtain furnace', `stone tools, ${f.count(/^minecraft:cobblestone$/)} cobblestone`] },
 	// One trip down for the whole kit, as a player goes: the wood its crafts and smelting take is carried down first
@@ -489,7 +496,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 	const facts = { count, foodNeeded: foodAdviceNeeded(o), foodHandedBack: foodHandedBack === true, food: count(EDIBLE), cookedMeat: count(COOKED_MEAT), rawMeat: count(RAW_FOOD), nearbyMeat: nearbyMeat(o), blocks: count(MOULD), wood: count(/^minecraft:([a-z_]+_(log|planks|stem))$/), iron: count(/^minecraft:(iron_ingot|raw_iron)$/),
 		buckets: count(/^minecraft:(bucket|water_bucket|lava_bucket)$/), pools: (known.lavaPools ?? []).filter(p => p?.dimension === dimension).length,
 		below: belowGround(o), woodHandedBack: woodHandedBack === true, logs: count(/^minecraft:[a-z_]+_log$/), ingots: count(/^minecraft:iron_ingot$/),
-		floorOn: foodFloorOn(environment), door: doorOn(environment), foodPoints: foodPoints(items), meatInView: meatInView(o),
+		floorOn: foodFloorOn(environment), anyMeat: anyMeatOn(environment), door: doorOn(environment), foodPoints: foodPoints(items), meatInView: meatInView(o),
 		woodLogs: count(/^minecraft:[a-z_]+_(log|stem)$/) + count(/^minecraft:[a-z_]+_planks$/) / 4 };
 	const worn = new Set(items.filter(i => ['head', 'chest', 'legs', 'feet'].includes(i.slot)).map(i => i.slot));
 	const carriedId = re => items.find(i => !['head', 'chest', 'legs', 'feet'].includes(i.slot) && re.test(i.itemId ?? ''))?.itemId?.replace(/^minecraft:/, '') ?? null;
@@ -497,7 +504,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 	const kit = kitLeft(count);
 	const netherKit = netherKitEnabled(environment);
 	const netherEquipment = netherKit && dimension === 'minecraft:overworld' ? missingNetherEquipment(o.inventory) : [];
-	Object.assign(facts, { kitIron: kit.iron, kitParts: kit.parts, kitOther: kit.other, netherKit, netherEquipment, ironLevel: netherKit && needsIronLevel(o), kitFoodHeld: netherKit && Array.isArray(o.inventory?.items) && netherFoodNeed(o) === null });
+	Object.assign(facts, { kitIron: kit.iron, kitParts: kit.parts, kitOther: kit.other, netherKit, netherEquipment, ironLevel: netherKit && needsIronLevel(o), kitFoodHeld: netherKit && Array.isArray(o.inventory?.items) && netherFoodNeed(o, 0, environment) === null });
 	const armourForTrip = netherEquipment.filter(piece => piece.slot !== 'offhand' && !piece.carried)
 		.map(piece => ({ id: piece.itemId.slice(10), count: 1 }));
 	// Planned only when the route reaches the step: a whole-kit obtain plan per wake is not free.
