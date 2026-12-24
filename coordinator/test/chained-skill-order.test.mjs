@@ -1,0 +1,169 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
+import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
+
+const agentId = 'agent-a', goalRevision = 1;
+const step = args => normalizeMinecraftToolCall('do_step', args);
+const dig = { verb: 'dig_to', target: { y: 16 }, why: 'reach iron level' };
+const getItem = (item, after, extra = {}) => ({ verb: 'obtain', target: { item, timeoutMs: 60_000, ...extra }, why: 'next kit item', after });
+const tick = () => new Promise(resolve => setImmediate(resolve));
+
+// One running dig, then an order chained onto it. Every order after the dig is answered at once and only counted.
+async function harness(t, { items = [], environment = {}, first: opening = dig } = {}) {
+	let sequence = 1;
+	const sent = [], traces = [];
+	const record = { agentId, goalRevision, currentGoal: 'Get iron.', provider: 'codex', model: 'test-model', reasoningEffort: 'low' };
+	const world = { ready: true, player: { x: 0.5, y: 64, z: 0.5, health: 20, air: 300, maxAir: 300, onGround: true, skyOpen: true },
+		world: { worldId: 'w', dimension: 'minecraft:overworld' }, entities: [], blocks: [],
+		inventory: { selectedSlot: 0, items: items.map(([itemId, count], slot) => ({ itemId: `minecraft:${itemId}`, count, slot })) } };
+	const view = () => ({ ...structuredClone(world), observedAtEpochMs: sequence * 100 });
+	let first = null;
+	const runtime = new NativeToolRuntime({ environment, trace: (event, fields) => traces.push({ event, ...fields }),
+		requestObservation: async () => { sequence++; return { observation: view(), eventSequence: sequence }; },
+		inspectObservation: async (_record, query) => ({ section: query.section, entries: [], coverage: { hasMore: false }, eventSequence: ++sequence }),
+		bridge: { send: async (type, _id, payload) => {
+			if (type !== 'action_command') return;
+			sent.push(payload);
+			if (first === null) return;
+			if (payload.actionType === 'craft_inventory') world.inventory.items.push({ itemId: 'minecraft:stick', count: 4, slot: 5 });
+			const state = payload.actionType === 'craft_inventory' ? 'SUCCEEDED' : 'FAILED';
+			queueMicrotask(() => runtime.onActionResult(record, { actionId: payload.actionId, goalRevision, state, reasonCode: state === 'SUCCEEDED' ? 'ACTION_COMPLETED' : 'NO_PATH', eventSequence: ++sequence }));
+		} } });
+	t.after(() => runtime.disposeAll());
+	const push = (change = {}) => { Object.assign(world.player, change); sequence++; runtime.updateObservation(record, view(), { eventSequence: sequence }); };
+	push();
+	const call = (args, callId, turnId = 'turn-1') => runtime.execute({ agentId, goalRevision, turnId, callId, tool: step(args) }, record);
+	first = await call(opening, 'dig');
+	assert.equal(first.state, 'RUNNING');
+	const end = (state = 'SUCCEEDED', reasonCode = state === 'SUCCEEDED' ? 'DIG_DONE' : 'PATH_BLOCKED') =>
+		runtime.onActionResult(record, { actionId: first.actionId, goalRevision, state, reasonCode, eventSequence: ++sequence });
+	return { runtime, record, first, call, push, end, sent, traces, world };
+}
+
+test('a get-item or find order may name the running step; keepGoing and the other foreground orders stay refused', () => {
+	assert.deepEqual(step(getItem('stick', 'native:a')).after, 'native:a');
+	assert.equal(step({ verb: 'find', target: { mob: 'pig' }, why: 'food', after: 'native:a' }).after, 'native:a');
+	assert.equal(Object.hasOwn(step({ verb: 'obtain', target: { item: 'stick' }, why: 'sticks' }), 'after'), false);
+	assert.throws(() => step(getItem('stick', '')));
+	assert.throws(() => step({ ...getItem('stick', 'native:a'), keepGoing: true }), /keepGoing applies to the background verbs, not obtain/);
+	assert.throws(() => step({ verb: 'craft', target: { recipeId: 'stick', count: 4 }, why: 'sticks', after: 'native:a' }), /not craft/);
+});
+
+test('a chained get-item order waits for the dig, then runs to its own result', async t => {
+	const { runtime, record, first, call, push, end, sent } = await harness(t, { items: [['oak_planks', 8]] });
+	const pending = call(getItem('stick', first.actionId, { count: 4 }), 'sticks');
+	await tick();
+	assert.deepEqual(sent.map(order => order.actionType), ['dig_to'], 'nothing moves the digging body');
+	assert.equal(runtime.runningStep(record), 'dig_to');
+	end();
+	await tick();
+	assert.equal(sent.length, 1, 'the receipt alone does not start it: a newer view must confirm the body');
+	push();
+	const result = await pending;
+	assert.equal(result.state, 'SUCCEEDED', JSON.stringify(result));
+	assert.equal(result.step.verb, 'obtain');
+	assert.equal(result.predecessor.actionId, first.actionId);
+	assert.deepEqual(sent.map(order => order.actionType), ['dig_to', 'craft_inventory']);
+	assert.equal(runtime.runningStep(record), null);
+});
+
+test('an item already held when its turn comes is reported without a move', async t => {
+	const { first, call, push, end, sent, world } = await harness(t);
+	const pending = call(getItem('stone_pickaxe', first.actionId), 'pick');
+	world.inventory.items.push({ itemId: 'minecraft:stone_pickaxe', count: 1, slot: 0, maxDamage: 131, damage: 0 });
+	end(); push();
+	const result = await pending;
+	assert.equal(result.state, 'SUCCEEDED', JSON.stringify(result));
+	assert.deepEqual(sent.map(order => order.actionType), ['dig_to']);
+});
+
+for (const [name, spoil] of Object.entries({
+	'fails': ({ end, push }) => { end('FAILED'); push(); },
+	'times out': ({ end, push }) => { end('TIMED_OUT', 'ACTION_TIMEOUT'); push(); },
+	'ends in lava': ({ end, push }) => { end(); push({ inLava: true }); },
+	'ends with low health': ({ end, push }) => { end(); push({ health: 6 }); },
+	'ends in another world': ({ end, push, world }) => { end(); world.world.dimension = 'minecraft:the_nether'; push(); },
+	'is stopped by the AI': async ({ runtime, record, first, end }) => {
+		const stopping = runtime.execute({ agentId, goalRevision, turnId: 'turn-2', callId: 'stop', tool: normalizeMinecraftToolCall('cancelAction', { actionId: first.actionId, goalRevision }) }, record);
+		await tick();
+		end('CANCELLED', 'ACTION_CANCELLED');
+		await stopping;
+	},
+})) {
+	test(`the waiting order is dropped when the running step ${name}`, async t => {
+		const play = await harness(t, { items: [['oak_planks', 8]] });
+		const pending = play.call(getItem('stick', play.first.actionId), 'sticks');
+		await tick();
+		await spoil(play);
+		const result = await pending;
+		assert.equal(result.state, 'NOT_STARTED', JSON.stringify(result));
+		assert.doesNotMatch(JSON.stringify(result), /undefined/);
+		assert.deepEqual(play.sent.map(order => order.actionType), ['dig_to']);
+		assert.equal(play.runtime.runningStep(play.record), null);
+	});
+}
+
+test('danger during the wait hands the AI its turn back; the same order can be chained again', async t => {
+	const { runtime, first, call, push, end, sent } = await harness(t, { items: [['oak_planks', 8]] });
+	const pending = call(getItem('stick', first.actionId, { count: 4 }), 'sticks');
+	await tick();
+	runtime.interruptBlockingTool(agentId);
+	const result = await pending;
+	assert.equal(result.state, 'NOT_STARTED');
+	assert.equal(result.interruptedBy, 'danger');
+	assert.match(result.recoveryHint, /^obtain did not start/);
+	assert.deepEqual(sent.map(order => order.actionType), ['dig_to']);
+	const again = call(getItem('stick', first.actionId, { count: 4 }), 'again', 'turn-2');
+	end(); push();
+	assert.equal((await again).state, 'SUCCEEDED');
+	assert.deepEqual(sent.map(order => order.actionType), ['dig_to', 'craft_inventory']);
+});
+
+test('replacing the running step drops the waiting order', async t => {
+	const { runtime, record, first, call, push, end, sent } = await harness(t, { items: [['oak_planks', 8]] });
+	const pending = call(getItem('stick', first.actionId), 'sticks');
+	const settled = pending.then(result => result, error => ({ state: 'NOT_STARTED', error }));
+	await tick();
+	const replacing = runtime.execute({ agentId, goalRevision, turnId: 'turn-2', callId: 'replace', tool: normalizeMinecraftToolCall('replaceAction', { actionId: first.actionId, goalRevision, actionType: 'travel_to', arguments: { x: 0, z: 50 } }) }, record)
+		.catch(error => ({ error }));
+	await tick();
+	end('CANCELLED', 'ACTION_CANCELLED');
+	push();
+	assert.equal((await settled).state, 'NOT_STARTED');
+	await replacing;
+	assert.equal(sent.some(order => order.actionType === 'craft_inventory'), false);
+});
+
+test('a death or a new goal ends the wait with nothing sent', async t => {
+	const { runtime, first, call, sent } = await harness(t, { items: [['oak_planks', 8]] });
+	const settled = call(getItem('stick', first.actionId), 'sticks').then(result => result, error => ({ error }));
+	await tick();
+	await runtime.dispose(agentId, 'goal_dead');
+	const result = await settled;
+	assert.ok(result.error !== undefined || result.state === 'NOT_STARTED', JSON.stringify(result));
+	assert.deepEqual(sent.map(order => order.actionType), ['dig_to']);
+});
+
+test('only one order can wait: a second one on the same step is refused and the first still runs', async t => {
+	const { first, call, push, end, sent } = await harness(t, { items: [['oak_planks', 8]] });
+	const pending = call(getItem('stick', first.actionId, { count: 4 }), 'sticks');
+	const second = await call(getItem('torch', first.actionId), 'torches');
+	assert.equal(second.state, 'NOT_STARTED');
+	assert.equal(second.reasonCode, 'PLAN_SLOT_CLOSED');
+	end(); push();
+	assert.equal((await pending).state, 'SUCCEEDED');
+	assert.deepEqual(sent.map(order => order.actionType), ['dig_to', 'craft_inventory']);
+	const late = await call(getItem('stick', first.actionId, { count: 8 }), 'late');
+	assert.equal(late.state, 'NOT_STARTED', 'the same step starts one follow-up only');
+});
+
+test('with follow-ups off a chained get-item order still starts on success alone', async t => {
+	const { first, call, push, end, sent } = await harness(t, { items: [['oak_planks', 8]], environment: { MINEAGEN_CONCURRENT_PLAN: 'off' } });
+	const pending = call(getItem('stick', first.actionId, { count: 4 }), 'sticks');
+	await tick();
+	assert.equal(sent.length, 1);
+	end(); push();
+	assert.equal((await pending).state, 'SUCCEEDED');
+	assert.equal(sent.length, 2);
+});

@@ -129,7 +129,7 @@ export class ConcurrentPlans {
 		if (explicit && slot.cancelled && !answer) {
 			return refuse(`Not started: ${slot.why ?? 'the evidence for it is gone'}. ${runs ? 'End your turn, or stop the running step first.' : 'Send the step without after if it is still right.'}`);
 		}
-		if (!['start_action', 'action'].includes(tool.kind)) return refuse('Only a single body action can wait here. Send the step without after.');
+		if (!['start_action', 'action', 'obtain', 'find'].includes(tool.kind)) return refuse('Only a single body action can wait here. Send the step without after.');
 		const claim = { slot, tool, explicit, urgent: explicit && answer, after: slot.after, goalRevision: slot.goalRevision, pending: true };
 		if (tool.actionType === 'mine_vein') {
 			const key = cellKey(tool.arguments);

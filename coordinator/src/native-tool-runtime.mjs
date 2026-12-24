@@ -101,6 +101,9 @@ const LEG_PUBLICATION_MS = 1_500;
 const DIG_PICKUP_TICKS = 11;
 const RUNNING_ACTION_STATES = new Set(['RUNNING', 'PREPARING', 'CANCELLING', 'CANCELLATION_UNCONFIRMED']);
 // Body calls that may carry reflex rules to install before they act.
+// Orders of many body moves that can wait for the running step (after).
+const SKILL_KINDS = new Set(['obtain', 'find']);
+const toolName = (tool) => tool.actionType ?? tool.kind;
 const REFLEX_CARRIER_KINDS = new Set(['action', 'sequence', 'gather', 'find', 'obtain']);
 // Rejections about handles or body ownership carry the current handles so the next call can succeed.
 const HANDLE_CONTRACT_CODES = new Set(['STALE_ACTION', 'NATIVE_ACTION_IN_PROGRESS', 'CANCELLATION_IN_PROGRESS']);
@@ -969,6 +972,8 @@ export class NativeToolRuntime {
 	}
 
 	async #executeTool(request, record, lifecycleGeneration) {
+		// A chained obtain or find is no step of its own until its turn comes: the running one keeps that place.
+		if (request.tool.after !== undefined && SKILL_KINDS.has(request.tool.kind)) return this.#executeAfter(this.#withLegChainHandle(record, request), record, lifecycleGeneration);
 		if (request.tool.step !== undefined) return this.#executeStep(request, record, lifecycleGeneration);
 		if (request.tool.inspectAfter !== undefined) {
 			// The model's follow-up read, taken once the body work has ended. A call still running (interrupted by
@@ -1393,7 +1398,7 @@ export class NativeToolRuntime {
 					recoveryHint: 'The planned action did not start. Check the predecessor and stop or replace it before changing course.' };
 				if (RUNNING_ACTION_STATES.has(status.state)) {
 					return { state: 'NOT_STARTED', reasonCode: 'AFTER_INTERRUPTED', interruptedBy: 'danger', predecessor: status,
-						recoveryHint: `${tool.actionType} did not start. replaceAction with actionId ${after} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.` };
+						recoveryHint: `${toolName(tool)} did not start. replaceAction with actionId ${after} and your authored fight_target/flee_from switches now; cancelAction with the same actionId stops it.` };
 				}
 				predecessor = status;
 			} else {
@@ -1412,10 +1417,10 @@ export class NativeToolRuntime {
 		}
 		// The failure reaches the model here, with fresh facts, instead of as a later event.
 		if (isFailureResult(predecessor)) this.#markFailureDelivered(record, after);
-		this.#trace('native_after_not_started', { agentId: record.agentId, goalRevision: record.goalRevision, after, actionType: tool.actionType, predecessorState: predecessor.state, reasonCode: predecessor.reasonCode ?? null });
+		this.#trace('native_after_not_started', { agentId: record.agentId, goalRevision: record.goalRevision, after, actionType: toolName(tool), predecessorState: predecessor.state, reasonCode: predecessor.reasonCode ?? null });
 		const { source: _source, ...receipt } = predecessor;
 		return this.#withPostAction(record, { state: 'NOT_STARTED', reasonCode: 'PREDECESSOR_NOT_SUCCEEDED', predecessor: receipt,
-			message: `${tool.actionType} was not started because ${after} ended ${predecessor.state}${predecessor.reasonCode ? ` ${predecessor.reasonCode}` : ''}; decide from these facts.` },
+			message: `${toolName(tool)} was not started because ${after} ended ${predecessor.state}${predecessor.reasonCode ? ` ${predecessor.reasonCode}` : ''}; decide from these facts.` },
 		this.#executionEpoch(record.agentId), resolved);
 	}
 
@@ -1437,10 +1442,11 @@ export class NativeToolRuntime {
 		const followUpReady = request.plan ? this.#planReady(request.plan, record)
 			: !getSwitch('orders.concurrentPlan', this.#environment).value || this.#plans.allowsUnclaimed(record.agentId, predecessor, request.tool);
 		if (!followUpReady) return { state: 'NOT_STARTED', reasonCode: 'PLAN_INVALIDATED', predecessor,
-			message: `${request.tool.actionType} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
+			message: `${toolName(request.tool)} was not started: ${request.plan ? this.#plans.lost(request.plan) : 'the view that confirmed the step before it is gone'}. Send it without after if it is still right.` };
 		const before = this.#habits.beforeOrder('after', request, record);
 		const { turned } = typeof before?.then === 'function' ? await before : before;
-		if (turned !== null && request.plan) this.#plans.sent(request.plan);
+		// The drop checks are for the first move. A skill's later moves answer to its own checks, as a supply trip's do.
+		if (request.plan && (turned !== null || SKILL_KINDS.has(request.tool.kind))) this.#plans.sent(request.plan);
 		const result = turned?.result ?? await this.#executeTool(turned === null ? request : { ...turned.request, habitTurned: true }, record, lifecycleGeneration);
 		turned?.onResult?.(result);
 		if (result === null || typeof result !== 'object') return result;
