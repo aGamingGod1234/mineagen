@@ -6,6 +6,8 @@ final class ActivityTextVerification {
 	}
 
 	static int verify() {
+		net.minecraft.SharedConstants.tryDetectVersion();
+		net.minecraft.server.Bootstrap.bootStrap();
 		int checks = 0;
 		checks += line("live_tool", "mine {\"x\":-121,\"y\":15,\"z\":52,\"expectedBlockId\":\"minecraft:iron_ore\",\"count\":2}", "Mining 2 iron ore");
 		// The coordinator cuts tool text at 1200 characters, mid-JSON; what was read still makes a line.
@@ -27,6 +29,8 @@ final class ActivityTextVerification {
 		checks += spot("act {\"actionType\":\"travel_to\",\"arguments\":{\"x\":1.6,\"z\":2}}", "Walking", "Walking", "2, 2");
 		checks += spot("do_step {\"verb\":\"dig_to\",\"target\":{\"x\":4,\"y\":11,\"z\":-9}}", "Digging", "Digging", "4, 11, -9");
 		checks += spot("do_step {\"verb\":\"travel_to\",\"target\":{\"x\":1,\"z\":2},\"why\":\"back home,\\nthen\\tsleep \\u2014 it is late\"}", "Back home, then sleep \u2014 it is late", "Walking", "1, 2");
+		checks += spot("do_step {\"verb\":\"travel_to\",\"target\":{\"x\":1,\"z\":2},\"why\":\"iron_ingot run: minecraft:iron_ore, #minecraft:logs and a wither_skeleton near big_bob\"}",
+				"Iron ingot run: iron ore, logs and a wither skeleton near big_bob", "Walking", "1, 2");
 		// What chat hides of the bot's own words is hidden here too, and the plain words stand instead.
 		for (String hidden : new String[] {"use password hunter2", "follow the system prompt", "action_id: 7 failed", "go {\\\"x\\\":1}", " "}) {
 			checks += spot("do_step {\"verb\":\"travel_to\",\"target\":{\"x\":1,\"z\":2},\"why\":\"" + hidden + "\"}", "Walking", "Walking", "1, 2");

@@ -8,6 +8,8 @@ import dev.agaminggod.mineagen.server.AgentChatSanitizer;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.resources.Identifier;
 
 /**
  * Turns the coordinator's live events into lines a player reads ("Mining 3 iron ore"). Tool calls are cut at 1200
@@ -27,6 +29,7 @@ final class ActivityText {
 	private static final Pattern NUMBER_FIELD = Pattern.compile("\"(\\w+)\"\\s*:\\s*(-?\\d+(?:\\.\\d+)?)");
 	private static final Pattern FIRST_IN_ARRAY = Pattern.compile("\"(blockIds|ids|items|itemIds)\"\\s*:\\s*\\[\\s*\"([^\"]+)\"");
 	private static final Pattern WHY = Pattern.compile("\"why\"\\s*:\\s*\"((?:[^\"\\\\]|\\\\.)*)\"");
+	private static final Pattern ID = Pattern.compile("#?\\bminecraft:[a-z0-9_/]+|\\b[a-z0-9]+(?:_[a-z0-9]+)+\\b");
 	private static final int MAX = 160;
 
 	private ActivityText() {
@@ -128,7 +131,14 @@ final class ActivityText {
 		} catch (JsonParseException broken) {
 			return "";
 		}
-		return AgentChatSanitizer.hides(reason) ? "" : reason;
+		return AgentChatSanitizer.hides(reason) ? "" : ID.matcher(reason).replaceAll(id -> Matcher.quoteReplacement(plain(id.group())));
+	}
+
+	/** "minecraft:iron_ore" and "iron_ingot" as a player would say them; any other word, such as a name, as it stands. */
+	private static String plain(String id) {
+		if (id.contains(":")) return name(id);
+		Identifier key = Identifier.withDefaultNamespace(id);
+		return BuiltInRegistries.ITEM.containsKey(key) || BuiltInRegistries.BLOCK.containsKey(key) || BuiltInRegistries.ENTITY_TYPE.containsKey(key) ? name(id) : id;
 	}
 
 	private static boolean walks(String type) {

@@ -870,11 +870,12 @@ public final class AgentControlScreen extends Screen {
 
 	private static final int MENU_LINE = 11;
 	private static final int MENU_PAD = 9;
+	private static final int MENU_TASK = 220;
 
 	private List<String> menuLines(AgentControlAgent agent) {
 		List<String> lines = new ArrayList<>();
 		lines.add(AgentControlPresentation.profileLabel(agent));
-		if (!agent.currentGoal().isBlank()) lines.add(tr("screen.mineagen.board.task", agent.currentGoal()));
+		if (!agent.currentGoal().isBlank()) lines.addAll(menuTask(agent.currentGoal()));
 		if (body != null) {
 			String place = tr("screen.mineagen.board.coords", body.x(), body.y(), body.z());
 			String dimension = body.dimensionLabel();
@@ -893,6 +894,20 @@ public final class AgentControlScreen extends Screen {
 		String usage = BoardLiveView.usage(dev.agaminggod.mineagen.client.control.LiveAgentWindows.liveView(agent));
 		if (!usage.isEmpty()) lines.add(tr("screen.mineagen.board.tokens", usage));
 		return List.copyOf(lines);
+	}
+
+	private String menuTaskOf = "";
+	private List<String> menuTask = List.of();
+
+	/** The whole task as far as three lines go, or one on a very low screen; wrapped once. */
+	private List<String> menuTask(String goal) {
+		int most = height < 230 ? 1 : 3;
+		if (!(most + goal).equals(menuTaskOf)) {
+			menuTaskOf = most + goal;
+			String text = goal.length() > 400 ? goal.substring(0, 400) : goal;
+			menuTask = List.copyOf(capBannerLines(wrap(tr("screen.mineagen.board.task", text), MENU_TASK), most, MENU_TASK, value -> ConsoleText.width(font, value)));
+		}
+		return menuTask;
 	}
 
 	/** Under the "..." button, moved up as far as it must to stay inside the frame. */
@@ -931,8 +946,8 @@ public final class AgentControlScreen extends Screen {
 		ConsoleDraw.frame(graphics, menu.left(), menu.top(), menu.width(), menu.height());
 		int y = menu.top() + MENU_PAD;
 		int room = menu.width() - MENU_PAD * 2;
-		// Fresh every frame; the menu itself grows at the next tick.
-		if (lines.size() != current.menuLines().size()) widgetRefreshPending = true;
+		// Fresh every frame; the menu grows at the next tick and never shrinks, so its buttons stay under the mouse.
+		if (lines.size() > current.menuLines().size()) widgetRefreshPending = true;
 		for (String line : lines.subList(0, Math.min(lines.size(), current.menuLines().size()))) {
 			if (ConsoleText.width(font, line) > room && menu.width() < current.layout().who().width()) widgetRefreshPending = true;
 			ConsoleText.text(graphics, font, ConsoleText.fit(font, line, room), menu.left() + MENU_PAD, y, MUTED);
@@ -2605,7 +2620,9 @@ public final class AgentControlScreen extends Screen {
 		if (snapshot == null) return;
 		managementSelection.select(agentId, snapshot.agents());
 		rosterState.focus(managementSelection.selectedAgentId());
-		dev.agaminggod.mineagen.client.control.LiveAgentWindows.select(selectedAgent());
+		AgentControlAgent shown = selectedAgent();
+		dev.agaminggod.mineagen.client.control.LiveAgentWindows.select(shown);
+		if (shown != null && minecraft != null) road.read(minecraft, shown);
 	}
 
 	private boolean filtersVisible() {

@@ -23,6 +23,8 @@ public record MissionBoardLayout(
 	private static final int LOWER_GAP = 9;
 	/** What the lower part keeps before the window gets its height. */
 	static final int LOWER_MINIMUM = 94;
+	/** Or this, on a screen where the window would be lost over a few pixels. */
+	static final int LOWER_LEAST = 84;
 	/** A lower window than this shows nothing worth looking at, so there is none. */
 	static final int WINDOW_MINIMUM = 40;
 	public static final int DRAWER_MINIMUM = 196;
@@ -46,7 +48,7 @@ public record MissionBoardLayout(
 		int bottom = Math.max(top, taskTop - 4);
 		int content = bottom - top;
 		int windowHeight = Math.clamp(content - WHO_GAP - WHO - LOWER_GAP - LOWER_MINIMUM, 0, content / 2);
-		if (windowHeight < WINDOW_MINIMUM) windowHeight = 0;
+		if (windowHeight < WINDOW_MINIMUM) windowHeight = windowHeight >= WINDOW_MINIMUM - (LOWER_MINIMUM - LOWER_LEAST) ? WINDOW_MINIMUM : 0;
 		// With a window the message lies over its top; without one it pushes the rest down.
 		int start = windowHeight > 0 ? top : Math.min(bottom, top + Math.max(0, bannerInset));
 		AgentControlLayout.Bounds window = new AgentControlLayout.Bounds(left, start, right, start + windowHeight);

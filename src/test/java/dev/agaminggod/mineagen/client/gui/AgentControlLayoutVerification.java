@@ -104,11 +104,11 @@ public final class AgentControlLayoutVerification {
 			assertTrue(board.drawer().bottom() <= board.taskRow().top(), "the drawer leaves the task box free" + at);
 			assertions += 8;
 		}
-		for (int[] size : new int[][] {{960, 540}, {640, 360}, {480, 270}}) {
+		for (int[] size : new int[][] {{960, 540}, {640, 360}, {480, 270}, {455, 256}, {420, 262}}) {
 			String at = " at " + size[0] + "x" + size[1];
 			MissionBoardLayout board = MissionBoardLayout.calculate(size[0], size[1]);
 			assertTrue(board.window().height() >= MissionBoardLayout.WINDOW_MINIMUM, "there is a window on the bot" + at);
-			assertTrue(board.lower().height() >= MissionBoardLayout.LOWER_MINIMUM, "plan and activity keep their rows" + at);
+			assertTrue(board.lower().height() >= (size[1] < 266 ? MissionBoardLayout.LOWER_LEAST : MissionBoardLayout.LOWER_MINIMUM), "plan and activity keep their rows" + at);
 			assertTrue(board.drawer().width() >= MissionBoardLayout.DRAWER_MINIMUM, "the drawer is wide enough for a sign-in button" + at);
 			BoardLiveView.Vitals vitals = BoardLiveView.vitals(board.who(), board.who().right() - 60, true);
 			assertTrue(vitals != null && vitals.hotbar(), "the hotbar fits between name and buttons" + at);
@@ -165,11 +165,25 @@ public final class AgentControlLayoutVerification {
 		reached.set(2);
 		List<BoardRoad.Stop> road = BoardRoad.dragon(reached);
 		assertEquals(9, road.size(), "the road has nine stops");
-		assertEquals(BoardRoad.Mark.DONE, road.get(1).mark(), "a stop skipped on the way lies behind the bot");
+		assertEquals(BoardRoad.Mark.AHEAD, road.get(1).mark(), "a stop skipped on the way is not claimed");
 		assertEquals(BoardRoad.Mark.HERE, road.get(3).mark(), "the bot stands at the first stop after its furthest");
 		assertEquals(BoardRoad.Mark.AHEAD, road.get(4).mark(), "the rest lies ahead");
 		reached.set(8);
-		assertTrue(BoardRoad.dragon(reached).stream().allMatch(stop -> stop.mark() == BoardRoad.Mark.DONE), "with the dragon dead it is all behind");
+		assertTrue(BoardRoad.dragon(reached).stream().noneMatch(stop -> stop.mark() == BoardRoad.Mark.HERE)
+				&& BoardRoad.dragon(reached).getLast().mark() == BoardRoad.Mark.DONE, "with the dragon dead nothing is left to do");
+		java.util.BitSet early = new java.util.BitSet();
+		early.set(0, 3);
+		early.set(6);
+		List<BoardRoad.Stop> stumbled = BoardRoad.dragon(early);
+		assertEquals(BoardRoad.Mark.HERE, stumbled.get(3).mark(), "a bot that stumbles into a stronghold still needs the Nether");
+		assertEquals(BoardRoad.Mark.AHEAD, stumbled.get(5).mark(), "and has no blaze rod");
+		early.set(3, 6);
+		assertEquals(BoardRoad.Mark.HERE, BoardRoad.dragon(early).get(7).mark(), "with the rods too, the End is next");
+		List<BoardLiveView.Step> mixed = new java.util.ArrayList<>();
+		for (int step = 0; step < 12; step++) mixed.add(new BoardLiveView.Step("Step " + step, step == 1 ? "active" : step == 11 ? "complete" : "pending", "stone"));
+		assertTrue(BoardRoad.stretch(BoardRoad.ofPlan(mixed), 448).stream().anyMatch(stop -> stop.mark() == BoardRoad.Mark.HERE),
+				"the step the bot is at is in view even when a later one is done");
+		assertEquals(9, BoardRoad.stretch(road, MissionBoardLayout.calculate(480, 270).lower().width()).size(), "the whole road fits at GUI scale 4 of a 1080p screen");
 		AgentControlLayout.Bounds strip = new AgentControlLayout.Bounds(16, 0, 624, 43);
 		assertEquals(36, BoardRoad.middles(strip, 9, 40)[0], "short names let the road run from edge to edge");
 		int[] columns = BoardRoad.middles(strip, 4, 156);
@@ -178,7 +192,7 @@ public final class AgentControlLayoutVerification {
 		List<BoardRoad.Stop> stretch = BoardRoad.stretch(road, 200);
 		assertTrue(stretch.size() < 9 && stretch.stream().anyMatch(stop -> stop.mark() == BoardRoad.Mark.HERE),
 				"on a narrow screen the stretch round the bot is shown");
-		return 19;
+		return 24;
 	}
 
 	private static int verifyStates() {

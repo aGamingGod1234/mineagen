@@ -22,7 +22,9 @@ final class BoardRoad {
 	/** Frame, gap, name, and the space to what follows. */
 	static final int HEIGHT = 43;
 	private static final int FRAME = 26;
-	private static final int STOP_MINIMUM = 44;
+	/** From one stop to the next, so that "Fortress" fits, and from the road's end to the middle of its last frame. */
+	private static final int STOP_MINIMUM = 50;
+	private static final int END = 20;
 
 	enum Mark { DONE, HERE, AHEAD }
 
@@ -43,6 +45,8 @@ final class BoardRoad {
 			new Leg("eyes", "story/follow_ender_eye", "ender_eye", "task"),
 			new Leg("end", "story/enter_the_end", "ender_pearl", "goal"),
 			new Leg("dragon", "end/kill_dragon", "dragon_egg", "challenge"));
+
+	private static final int EYES = 6;
 
 	private static final Pattern BEAT = Pattern.compile(
 			"(?i)\\b(beat|finish|complete|win)\\b.{0,24}\\b(game|minecraft)\\b|\\b(kill|slay|defeat|beat|fight)\\b.{0,24}\\bdragon\\b");
@@ -80,17 +84,22 @@ final class BoardRoad {
 
 	/** Empty when there is nothing to show. */
 	List<Stop> stops(AgentControlAgent agent, BoardNews news) {
-		return !dragon.isEmpty() && toDragon(agent.currentGoal()) ? dragon : news.road();
+		return !dragon.isEmpty() && agent.agentId().equals(reachedOf) && toDragon(agent.currentGoal()) ? dragon : news.road();
 	}
 
-	/** A leg skipped on the way counts as behind the bot. */
+	/**
+	 * Only what the bot did is done. It stands at the first stop it still needs: one it got past without, such as stone when
+	 * it found iron in a chest, stays grey. "Eyes" is the game's word for being in a stronghold, which it can stumble into early.
+	 */
 	static List<Stop> dragon(BitSet reached) {
-		int here = reached.length();
+		BitSet past = (BitSet) reached.clone();
+		if (past.length() == EYES + 1 && !past.get(EYES - 1)) past.clear(EYES);
+		int here = reached.nextClearBit(past.length());
 		List<Stop> stops = new ArrayList<>(DRAGON.size());
 		for (int index = 0; index < DRAGON.size(); index++) {
 			Leg leg = DRAGON.get(index);
 			stops.add(new Stop(Component.translatable("screen.mineagen.road." + leg.key()).getString(), leg.item(), leg.shape(),
-					index < here ? Mark.DONE : index == here ? Mark.HERE : Mark.AHEAD));
+					reached.get(index) ? Mark.DONE : index == here ? Mark.HERE : Mark.AHEAD));
 		}
 		return stops;
 	}
@@ -109,10 +118,15 @@ final class BoardRoad {
 
 	/** The stretch of the road that fits, with the bot's place in it. */
 	static List<Stop> stretch(List<Stop> stops, int width) {
-		int fit = Math.max(1, width / STOP_MINIMUM);
+		int fit = Math.max(1, (width - 2 * END) / STOP_MINIMUM + 1);
 		if (stops.size() <= fit) return stops;
 		int here = 0;
-		for (int index = 0; index < stops.size(); index++) if (stops.get(index).mark() != Mark.AHEAD) here = index;
+		for (int index = 0; index < stops.size(); index++) {
+			if (stops.get(index).mark() == Mark.DONE) here = index;
+			if (stops.get(index).mark() != Mark.HERE) continue;
+			here = index;
+			break;
+		}
 		int first = Math.clamp(here - fit / 3, 0, stops.size() - fit);
 		return stops.subList(first, first + fit);
 	}
@@ -148,7 +162,7 @@ final class BoardRoad {
 	/** From edge to edge while the names at both ends fit there, else each stop in the middle of its own column. */
 	static int[] middles(AgentControlLayout.Bounds road, int count, int endName) {
 		int[] middle = new int[count];
-		int end = 20;
+		int end = END;
 		if (endName > 2 * (end + OVERHANG)) end = Math.min(road.width() / (2 * count), endName / 2);
 		for (int index = 0; index < count; index++) {
 			middle[index] = road.left() + end + (count == 1 ? 0 : (road.width() - 2 * end) * index / (count - 1));
