@@ -204,6 +204,8 @@ jobs:
             # the user's. Pushes to main keep the user's folder, which is on another drive than the checkout.
             $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Force (Join-Path $env:RUNNER_TEMP 'AppData-Local-Temp-of-runner')).FullName
           }
+          # Gradle's own Java may still be shutting down, and the updater refuses beside a Java process it cannot read.
+          Get-Process -Name java -ErrorAction SilentlyContinue | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
           # The slow normal-profile updater test runs beside the checks that start no Java: it refuses to work beside any
           # javaw.exe, even the installer's own "javaw -version".
           $start = [Diagnostics.ProcessStartInfo]::new()
@@ -236,10 +238,9 @@ jobs:
           .\scripts\prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula
       - name: Boot exact staged Fabric mod set
         shell: powershell
-        env:
-          TEMP: ${{ runner.temp }}
-          TMP: ${{ runner.temp }}
         run: |
+          # As above: only pushes to main keep the test server on another drive than the package.
+          if ($env:GITHUB_EVENT_NAME -eq 'pull_request') { $env:TEMP = $env:TMP = $env:RUNNER_TEMP }
           .\scripts\verify-distribution-fabric-boot.ps1 `
             -PackageRoot (Join-Path $env:RUNNER_TEMP 'mineagen-standalone') `
             -ServerTemplate .\runtime\server-template `
