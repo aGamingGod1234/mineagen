@@ -59,15 +59,20 @@ export async function planTruth(command, target, at, ground) {
 	const wrong = cells.filter((_, i) => !right[i]);
 	const out = { blocks, asDrawn: cells.filter((cell, i) => cell.block !== null && right[i]).length, open: cells.length - blocks,
 		opened: cells.filter((cell, i) => cell.block === null && right[i]).length, wrong: wrong.slice(0, 40).map(cell => `${cell.block?.replace('minecraft:', '') ?? 'open'} at ${cell.at.join(',')}`), outside: null };
-	if (ground) out.outside = await changed(command, ground, cell => cell.every((v, i) => v >= low[i] && v <= high[i]));
+	if (ground) out.outside = await changed(command, near(ground, low, high), cell => cell.every((v, i) => v >= low[i] && v <= high[i]));
 	return out;
 }
+
+/** The copy cut to {@link ROUND} blocks round the plan: farther out leaves fall and water runs on their own. */
+const ROUND = 7;
+const near = (ground, low, high) => ({ low: ground.low.map((v, i) => Math.max(v, low[i] - ROUND)), high: ground.high.map((v, i) => Math.min(v, high[i] + ROUND)) });
 
 /** Cells that differ from the copy, by halving the boxes that differ; at most 200. */
 async function changed(command, ground, inside) {
 	const found = [];
+	if (ground.low.some((v, i) => v > ground.high[i])) return null;
 	let boxes = [];
-	for (let i = 0; i < SLABS; i++) boxes.push([[ground.low[0], ground.low[1] + i * SLAB, ground.low[2]], [ground.high[0], ground.low[1] + (i + 1) * SLAB - 1, ground.high[2]]]);
+	for (let y = ground.low[1]; y <= ground.high[1]; y += SLAB) boxes.push([[ground.low[0], y, ground.low[2]], [ground.high[0], Math.min(ground.high[1], y + SLAB - 1), ground.high[2]]]);
 	while (boxes.length > 0 && found.length < 200) {
 		const same = await all(boxes, async ([a, b]) => passed(await command(`execute if blocks ${a.join(' ')} ${b.join(' ')} ${a[0] + AWAY} ${a[1]} ${a[2]} all`)));
 		const next = [];
