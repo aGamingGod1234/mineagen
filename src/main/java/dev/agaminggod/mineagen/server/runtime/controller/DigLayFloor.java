@@ -2,8 +2,8 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import java.util.function.Function;
 import net.minecraft.core.BlockPos;
-import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.state.BlockState;
+import net.minecraft.world.level.material.Fluids;
 
 /**
  * A level tunnel that comes out over a gap lays floor across it at its own height, as a player does, whatever throughCaves
@@ -26,7 +26,7 @@ final class DigLayFloor {
 			for (int depth = 0; depth < LOOK_DOWN; depth++) {
 				BlockState state = known.apply(floor.offset(dx, -depth, dz));
 				if (state == null) break;
-				if (state.getFluidState().is(FluidTags.LAVA)) return true;
+				if (state.getFluidState().getType().isSame(Fluids.LAVA)) return true;
 				if (!state.isAir() && state.getFluidState().isEmpty()) break;
 			}
 		}
