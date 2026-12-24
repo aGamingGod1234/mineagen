@@ -60,10 +60,15 @@ public final class BridgeAcknowledgementTickVerification {
 			queue.offer(MultiplexedServerBridge.inboundLane("action_result_ack"), () -> acknowledge(bridge, agent, "tick-0"));
 			bridge.startTick();
 			require(journal.persistedEventCountForVerification() == before + 1, "duplicate inbound ACK does not add a commit");
+			// After a power cut the coordinator can still settle an action this record has forgotten.
+			queue.offer(MultiplexedServerBridge.inboundLane("action_result_ack"), () -> acknowledge(bridge, agent, "forgotten"));
+			bridge.startTick();
+			require(journal.persistedEventCountForVerification() == before + 1 && ledger.pendingCount() == 0,
+					"an ACK for an action the record has lost changes nothing");
 		}
 		require(MultiplexedServerBridge.inboundLane("inspection_request") == BoundedServerTaskQueue.Lane.INSPECTION,
 				"production inspection routing uses the post-input lane");
-		return 8;
+		return 9;
 	}
 
 	private static void acknowledge(MultiplexedServerBridge bridge, AgentId agent, String action) {

@@ -12,6 +12,9 @@ import { ModelNotebook } from '../src/model-notebook.mjs';
 import { PendingConversationInbox } from '../src/pending-conversation-inbox.mjs';
 import { bodyTurn, createDynamicCoordinator, FakeBridge, FakeProvider, FakePlanner, RecordingGoalSupervisor, record, DEATH, immutableGoalSpec, eventually, start, resolveNativeSteerInput } from './fixtures/dynamic-main-fixture.mjs';
 
+// Messages that wait in the bot's queue until the one before is saved. Saved together they do not wait there (message-intake.test.mjs).
+const ONE_BY_ONE = { ...process.env, MINEAGEN_MESSAGES_SAVED_TOGETHER: 'off' };
+
 test('acknowledges and idempotently replays one composite conversation wake', async () => {
 	const run = await start();
 	const runtimeErrors = [];
@@ -59,7 +62,7 @@ test('messages that waited for a closed link leave their places to the next link
 		return true;
 	});
 	const registry = [record('agent-a'), record('agent-b')];
-	const run = await start({ initialRegistry: registry, connectionOperationCap: 4, agentOperationCap: 3 });
+	const run = await start({ initialRegistry: registry, connectionOperationCap: 4, agentOperationCap: 3, env: ONE_BY_ONE });
 	const runtimeErrors = [];
 	run.coordinator.on('runtimeError', (error) => runtimeErrors.push(error.code));
 	const operations = [];
@@ -100,7 +103,7 @@ test('a refused goal change does not let the next message pass the one being sav
 		await disk;
 		return true;
 	});
-	const run = await start();
+	const run = await start({ env: ONE_BY_ONE });
 	run.coordinator.on('runtimeError', () => {});
 	const say = (sequence) => run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: {
 		sequence, kind: 'player_message', sourceId: 'player-a', recipientId: 'agent-a', scope: 'direct',
@@ -328,6 +331,35 @@ test('terminal replay preserves three distinct durable receipts and shares exact
 	} finally { await run.coordinator.stop(); }
 });
 
+test('a result the server lost in a power cut stays as stored and is acknowledged', async (t) => {
+	const directory = await mkdtemp(path.join(tmpdir(), 'power-cut-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const notebook = new ModelNotebook({ directory });
+	const identity = { worldId: 'world-a', goalRevision: 0, actionId: 'native:finished', actionType: 'wait', arguments: { durationMs: 1 } };
+	const lost = { ...identity, actionId: 'native:open' };
+	await notebook.recordDispatch('agent-a', identity);
+	await notebook.recordReceipt('agent-a', { ...identity, state: 'SUCCEEDED', reasonCode: 'DONE' });
+	await notebook.recordDispatch('agent-a', lost);
+	const bridge = new FakeBridge();
+	const acknowledged = [];
+	bridge.acknowledgeActionResult = async (_agentId, payload) => { acknowledged.push(payload.actionId); };
+	const run = await start({ bridge, memoryDirectory: directory });
+	const runtimeErrors = [];
+	run.coordinator.on('runtimeError', (error) => runtimeErrors.push(error));
+	try {
+		for (const actionId of [identity.actionId, lost.actionId]) bridge.emit('action_result', { agentId: 'agent-a',
+			payload: { goalRevision: 0, actionId, state: 'FAILED', reasonCode: 'RECOVERY_UNCERTAIN' } });
+		await eventually(() => acknowledged.length === 2);
+		assert.deepEqual(acknowledged, [identity.actionId, lost.actionId]);
+		assert.deepEqual(runtimeErrors, []);
+		const reopened = new ModelNotebook({ directory });
+		const kept = await reopened.findReceipt('agent-a', { actionId: identity.actionId });
+		assert.deepEqual([kept.state, kept.reasonCode], ['SUCCEEDED', 'DONE'], 'the finished action keeps its result');
+		const unknown = await reopened.findReceipt('agent-a', { actionId: lost.actionId });
+		assert.deepEqual([unknown.state, unknown.reasonCode], ['FAILED', 'RECOVERY_UNCERTAIN'], 'an action without a result is told as uncertain');
+	} finally { await run.coordinator.stop(); }
+});
+
 test('per-agent event intake reserves terminal-result capacity under ordinary overflow', async (t) => {
 	const directory = await mkdtemp(path.join(tmpdir(), 'terminal-capacity-receipts-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));
@@ -464,7 +496,7 @@ test('per-agent transaction intake is bounded and an unadmitted goal control rem
 	};
 	const coordinator = createDynamicCoordinator(
 		{ bridge: { port: 25570, secret: 's'.repeat(32) }, codex: {} },
-		{ bridge, registry, planner, codexService: new FakeProvider(), maxPendingAgentOperations: 1, maxPendingAgentTransactions: 1 },
+		{ bridge, registry, planner, codexService: new FakeProvider(), maxPendingAgentOperations: 1, maxPendingAgentTransactions: 1, env: ONE_BY_ONE },
 	);
 	const errors = [];
 	coordinator.on('runtimeError', (error) => errors.push(error));

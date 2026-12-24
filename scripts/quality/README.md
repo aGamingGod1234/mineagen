@@ -304,6 +304,10 @@ Use practice rooms, decision evals or checkpoint games for those ([Start at the 
 
 `"quick": true` in a `--round` file plays both sides on ground made once a machine, with no limit on the clock and with servers kept warm: 9.5 machine-seconds a place and side against 23.5. It missed its proof as a stand-in for the normal way. The same bot's first orders ended differently between the two ways at 3.5% of 403 places (the bar was 3%; two normal runs differ at 2.8%), with no lean to either side. So it may sort ideas, both sides played quick, and never gives a verdict, a share, or a number to set beside a normal round.
 
+Game minutes and the ticks between two orders differ between rounds played before and after the change that slows the clock the moment an order ends (`ask` in `test-random-places-live.mjs`); play both sides of a comparison with the same version of the tool.
+
+A walk moved to a new place is not given where the body already stands, unless the recorded one began at its goal too; another order is drawn. Before that rule 2 to 3 in 100 orders were such free finishes, on every side alike, so a share read before it is up to about a point higher than one read after it. Places surveyed before it keep the free first orders they have.
+
 `places-queue.mjs` keeps that for many people at once: requests are files in a folder, each a change behind one switch, and every one is played against the same base plus that switch. The base plays a place once for everybody. The head of the file gives the folder's layout; a request reads
 
 ```json
@@ -311,6 +315,8 @@ Use practice rooms, decision evals or checkpoint games for those ([Start at the 
 ```
 
 It refuses a switch the commit does not have, a jar built from another commit and places of a sealed batch; it goes on where it was after a restart or a lost machine, and it calls an answer INVALID when a server did not report the switch. Whoever asks for the most gets no more machines than the others.
+
+Every lane leans on the same plays of the base, so one unlucky base play tilts every answer. `"plays": 2` or `3` in `base.json` plays the base that often in every request's places, and `"alone": true` in a request plays only the side with its switches: use it to play a base again where it matters. An answer always counts the average of all the plays the base has there and says how many; answers given before are written anew in `result-more.txt`.
 
 The recorded orders come from `random-places-pool.mjs`, which reads the recordings of full games. They are game records and stay in the private archive (`$ARENA_PRIVATE_INPUTS/random-places/pool.jsonl`, or `--pool`).
 

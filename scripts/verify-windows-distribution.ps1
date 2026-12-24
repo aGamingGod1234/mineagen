@@ -1,7 +1,9 @@
 [CmdletBinding()]
 param(
 	[Parameter(Mandatory)] [string] $ArchivePath,
-	[string] $BuiltJarPath
+	[string] $BuiltJarPath,
+	# The one-file pack for launchers, built from the same files as the ZIP.
+	[string] $LauncherPackPath
 )
 
 Set-StrictMode -Version Latest
@@ -129,6 +131,38 @@ try {
 		$archiveHash = Get-ZipEntrySha256 $entry
 		$builtHash = (Get-FileHash -LiteralPath $resolvedJar -Algorithm SHA256).Hash.ToLowerInvariant()
 		if ($archiveHash -cne $builtHash) { throw 'Distribution Mineagen JAR differs from the built JAR.' }
+	}
+
+	if (-not [string]::IsNullOrWhiteSpace($LauncherPackPath)) {
+		$pack = [IO.Compression.ZipFile]::OpenRead((Resolve-Path -LiteralPath $LauncherPackPath).Path)
+		try {
+			$index = Read-ZipText $pack 'modrinth.index.json' | ConvertFrom-Json
+			if ($index.formatVersion -ne 1 -or $index.game -cne 'minecraft' -or @($index.files).Count -ne 0) {
+				throw 'Launcher pack index is not a self-contained Minecraft pack of format 1.'
+			}
+			if ($index.versionId -cne $properties.mod_version) { throw 'Launcher pack names another Mineagen version than the distribution.' }
+			if (@($index.dependencies.PSObject.Properties).Count -ne 2 -or
+				$index.dependencies.minecraft -cne $properties.minecraft_version -or
+				$index.dependencies.'fabric-loader' -cne $properties.loader_version) {
+				throw 'Launcher pack asks for other Minecraft or Fabric Loader versions than the distribution.'
+			}
+			# Every other file must be one the ZIP holds too, byte for byte, where the launcher and the mod look for it.
+			$expectedPack = @{ 'overrides/mineagen-runtime/runtime/toolchains/node/node.exe' = 'runtime/toolchains/node/node.exe' }
+			foreach ($mod in $expectedMods) { $expectedPack["overrides/$mod"] = $mod }
+			$packFiles = @($pack.Entries | Where-Object { -not $_.FullName.EndsWith('/') -and $_.FullName -cne 'modrinth.index.json' } |
+				ForEach-Object { $_.FullName })
+			if (@(Compare-Object @($expectedPack.Keys | Sort-Object) @($packFiles | Sort-Object)).Count -ne 0) {
+				throw "Launcher pack file set is wrong: $($packFiles -join ', ')"
+			}
+			foreach ($path in $packFiles) {
+				if ((Get-ZipEntrySha256 $pack.GetEntry($path)) -cne (Get-ZipEntrySha256 $archive.GetEntry($expectedPack[$path]))) {
+					throw "Launcher pack file differs from the distribution: $path"
+				}
+			}
+		} finally {
+			$pack.Dispose()
+		}
+		Write-Host "Launcher pack verified: $($packFiles.Count) files"
 	}
 
 	Write-Host "Windows distribution verified: version $($properties.mod_version), $($files.Count) files"

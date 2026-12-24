@@ -1,3 +1,4 @@
+import groovy.json.JsonOutput
 import java.security.MessageDigest
 
 plugins {
@@ -332,6 +333,52 @@ tasks.register('packageWindowsDistribution', Zip) {
 	onlyIf { isWindowsHost }
 	from stagedStandaloneDistribution
 	archiveFileName = "${standaloneDistributionName}.zip"
+	destinationDirectory = layout.buildDirectory.dir('distributions')
+	preserveFileTimestamps = false
+	reproducibleFileOrder = true
+}
+
+// One file that Prism Launcher and the Modrinth app import: they fetch Java, Minecraft and Fabric Loader themselves.
+// It holds the same mods and Node.js runtime as the Windows ZIP. Node.js sits where NodeRuntimeLocator looks for it.
+def launcherPackIndex = layout.buildDirectory.file('generated/launcher-pack/modrinth.index.json')
+
+tasks.register('generateLauncherPackIndex') {
+	group = 'distribution'
+	description = 'Writes the index that tells a launcher which Minecraft and Fabric Loader the pack needs.'
+	def index = [
+			formatVersion: 1,
+			game         : 'minecraft',
+			versionId    : project.version.toString(),
+			name         : 'Mineagen',
+			summary      : 'AI agents that play Minecraft beside you.',
+			files        : [],
+			dependencies : [minecraft: project.minecraft_version, 'fabric-loader': project.loader_version]
+	]
+	inputs.property 'index', index.toString()
+	outputs.file launcherPackIndex
+
+	doLast {
+		def output = launcherPackIndex.get().asFile
+		output.parentFile.mkdirs()
+		output.setText(JsonOutput.prettyPrint(JsonOutput.toJson(index)) + '\n', 'UTF-8')
+	}
+}
+
+tasks.register('packageLauncherPack', Zip) {
+	group = 'distribution'
+	description = 'Builds the one-file Windows pack for Prism Launcher and the Modrinth app.'
+	dependsOn tasks.named('stageWindowsDistribution'), tasks.named('generateLauncherPackIndex')
+	onlyIf { isWindowsHost }
+	from(launcherPackIndex)
+	from(stagedStandaloneDistribution) {
+		include 'mods/**'
+		into 'overrides'
+	}
+	from(stagedStandaloneDistribution) {
+		include 'runtime/toolchains/node/**'
+		into 'overrides/mineagen-runtime'
+	}
+	archiveFileName = "mineagen-${project.version}-windows.mrpack"
 	destinationDirectory = layout.buildDirectory.dir('distributions')
 	preserveFileTimestamps = false
 	reproducibleFileOrder = true
