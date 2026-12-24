@@ -346,6 +346,25 @@ test('threat wakes offer supported cover after a blocked escape without choosing
  assert.deepEqual(observation, before);
 });
 
+test('the AI is told once rows are no longer left out of its view', () => {
+	const views = new ModelObservationViews();
+	// Unchanging facts, so the second look is sent as a list of changes.
+	const steady = { world: { worldId: 'a-world', dimension: 'minecraft:overworld' }, continuity: { phase: 'alive' }, player: { health: 20 },
+		inventory: { items: Array.from({ length: 30 }, (_, slot) => ({ itemId: `minecraft:item_${slot}`, count: slot + 1, slot })) } };
+	const send = (entities) => decodeModelFacts(payloadOf(encodeNativeEventInput(buildNativeEventInput(record, { event: 'observation', observation: { ...steady, entities } }), views)));
+	const cows = Array.from({ length: 40 }, (_, x) => ({ type: 'minecraft:cow', uuid: `cow-${x}`, x, y: 64, z: 0 }));
+	assert.ok(send(cows).observation.omittedRows.entities > 0);
+	const { observationView } = send([]);
+	assert.ok(observationView.remove.includes('omittedRows'), 'the old omission count is taken back');
+});
+
+test('a chat-only wake opens with the same line while the bot is busy', () => {
+	const firstLine = (currentAction, extra) => buildNativeEventInput(record, { event: 'observation', conversationOnly: true, ...extra, observation: { player: { health: 20 }, currentAction } }).split('\n')[0];
+	for (const extra of [{}, { trigger: 'damage', dangerWake: true }, { trigger: 'damage', selfCareWake: true }]) {
+		assert.equal(firstLine({ active: true, actionId: 'a1', actionType: 'move_to' }, extra), firstLine({ active: false }, extra));
+	}
+});
+
 test('a wake named respawn opens with where the drops lie; a routine wake with the same facts does not', () => {
  const observation = { player: { x: 0, y: 64, z: 0, health: 20 }, position: { x: 0, y: 64, z: 0 }, world: { dimension: 'minecraft:overworld' }, inventory: { items: [] }, observedAtEpochMs: 2_001,
   recovery: { lastDeath: { x: 30, y: 64, z: 0, dimensionId: 'minecraft:overworld', cause: 'Probe was slain by Zombie', diedAtEpochMs: 1_000 },

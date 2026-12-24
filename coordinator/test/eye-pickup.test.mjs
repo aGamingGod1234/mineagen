@@ -7,7 +7,7 @@ const EYE = 'minecraft:ender_eye';
 const inv = n => ({ items: n > 0 ? [{ itemId: EYE, count: n }] : [] });
 
 // A body on flat ground: the thrown eye flies 12 blocks along +z and drops at 0,64,12 (or shatters, or flies unseen).
-function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hostile = false, eyes = 4, seenDrop = true, frame = false, walkFails = false, unseen = false, stopShort = 1, reach = Infinity } = {}) {
+function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hostile = false, eyes = 4, seenDrop = true, frame = false, walkFails = false, unseen = false, stopShort = 1, reach = Infinity, player = {} } = {}) {
 	let t = 0, held = eyes - 1, at = { x: 0, y: 64, z: 0 }, lying = outcome === 'dropped' && !frame;
 	const acts = [];
 	let turned = false;
@@ -16,7 +16,7 @@ function fakeBody({ outcome = 'dropped', droppedAt = { x: 0, y: 64, z: 12 }, hos
 		acts,
 		now: () => t,
 		observe: async () => ({
-			player: { ...at, health: 20 }, inventory: inv(held),
+			player: { ...at, health: 20, ...player }, inventory: inv(held),
 			...(frame ? { blocks: [{ blockId: 'minecraft:end_portal_frame', x: 1, y: 64, z: 1 }] } : {}),
 			entities: [...(t < 3000 && !frame && !unseen ? [{ type: 'minecraft:eye_of_ender', x: 0, y: 66, z: 1 + t / 300 }] : []), ...(hostile ? [{ type: 'minecraft:zombie', hostile: true, x: 3, y: 64, z: 0, distance: 3 }] : [])],
 			threats: hostile ? { entries: [{ type: 'minecraft:zombie', distance: 3 }] } : undefined,
@@ -92,6 +92,17 @@ test('a hostile near stops it before any step: the eye is left', async () => {
 	assert.equal(out.outcome, 'stopped');
 	assert.equal(out.stoppedBy, 'HOSTILE_NEAR');
 	assert.deepEqual(body.acts, []);
+});
+
+test('a body in danger of its own leaves the eye: nothing is walked or picked up', async () => {
+	for (const [player, stoppedBy] of [
+		[{ health: 8 }, 'LOW_HEALTH'], [{ inLava: true }, 'IN_LAVA'], [{ hazard: 'lava' }, 'IN_LAVA'], [{ onFire: true }, 'ON_FIRE'],
+		[{ underWater: true, air: 59 }, 'AIR_RESERVE_REACHED'],
+	]) {
+		const body = fakeBody({ player });
+		const out = await pickUpThrownEye(body, { eyesBefore: 4, flightsBefore: [] });
+		assert.deepEqual([out.outcome, out.stoppedBy, body.acts], ['stopped', stoppedBy, []], JSON.stringify(player));
+	}
 });
 
 test('an eye that dropped past 24 blocks is left', async () => {
