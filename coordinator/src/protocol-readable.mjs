@@ -1,3 +1,4 @@
+import { ORDER_LOST } from './agent-registry.mjs';
 import { MAX_IDENTIFIER_LENGTH, MAX_SUMMARY_LENGTH } from './constants.mjs';
 import { boundedText, isPlainObject, nonnegativeInteger, requireIdentifier, revision } from './protocol-checks.mjs';
 import { validateProtocolV2Payload } from './protocol-payloads.mjs';
@@ -8,7 +9,6 @@ import { validateProtocolV2Payload } from './protocol-payloads.mjs';
  * read stands still with an error until it gets a new one, and never works on half an order.
  */
 
-const ORDER_LOST = Object.freeze({ code: 'ORDER_UNREADABLE', message: 'The order this bot had cannot be read. Give it a new one.' });
 const AT_REST = new Set(['IDLE', 'COMPLETED', 'ERROR']);
 
 const usable = (read, otherwise) => { try { return read(); } catch { return otherwise; } };
@@ -52,7 +52,7 @@ export function readableGoalControl(value) {
 	const fields = ['goal', 'goalSpec', 'death', 'resumeGoal'].filter((field) => value[field] !== undefined);
 	const candidate = { ...kept, ...Object.fromEntries(fields.map((field) => [field, value[field]])) };
 	if (reads('goal_control', candidate)) return { payload: candidate, lost: 'details' };
-	if (['start', 'replace', 'steer'].includes(operation)) return { payload: { ...kept, operation: 'fail' }, lost: 'order' };
+	if (['start', 'replace', 'steer'].includes(operation)) return { payload: { ...kept, operation: 'fail', orderLost: true }, lost: 'order' };
 	// The bot goes on with what it has. Minecraft keeps the waiting order and gives it out when its turn comes.
 	if (operation === 'queue' || operation === 'dequeue') return { payload: null, lost: operation === 'queue' ? 'queue' : 'details' };
 	return null;

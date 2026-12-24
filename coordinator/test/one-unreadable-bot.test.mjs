@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import { EventEmitter } from 'node:events';
 import test from 'node:test';
+import { AgentRegistry } from '../src/agent-registry.mjs';
 import { MultiplexedServerBridge, createBridgeAuthenticationProof } from '../src/protocol-v2.mjs';
 import { goalSpecFingerprint } from '../src/goal-spec.mjs';
 
@@ -104,6 +105,20 @@ test('a new order that cannot be read ends the old one, on both sides, and the o
 	assert.equal(run.up(), true);
 	assert.deepEqual(run.got.map(({ agentId, payload }) => [agentId, payload.operation, payload.goalRevision]), [['agent-b', 'fail', 4], ['agent-b', 'fail', 5], ['agent-a', 'resume', 4]]);
 	assert.deepEqual(run.notices().map(({ payload }) => payload.code), ['ORDER_UNREADABLE', 'ORDER_UNREADABLE', 'QUEUE_UNREADABLE']);
+});
+
+test('stopped and told to go on, a bot does not take up the order that an unreadable one replaced', async (t) => {
+	const run = await play(t, [working('agent-b')]);
+	run.game.say('goal_control', 'agent-b', { operation: 'replace', goalRevision: 4, updatedAtEpochMs: 2, goal: NO_WORDS });
+	await turn();
+	const registry = new AgentRegistry();
+	registry.register(working('agent-b', 'Get wood', { queue: [{ goal: 'Get sand', goalRevision: 3 }] }));
+	registry.applyGoalControl('agent-b', run.got.at(-1).payload);
+	registry.applyGoalControl('agent-b', { operation: 'stop', goalRevision: 5, updatedAtEpochMs: 3 });
+	registry.applyGoalControl('agent-b', { operation: 'resume', goalRevision: 6, updatedAtEpochMs: 4 });
+	const { state, currentGoal, lastError, queue } = registry.get('agent-b');
+	assert.deepEqual([state, currentGoal, lastError.code, queue.map(({ goal }) => goal)], ['ERROR', null, 'ORDER_UNREADABLE', ['Get sand']]);
+	assert.equal(registry.applyGoalControl('agent-b', { operation: 'start', goalRevision: 7, updatedAtEpochMs: 5, goal: 'Get stone' }).currentGoal, 'Get stone');
 });
 
 test('a bot made while playing with a record that cannot be read costs only itself', async (t) => {

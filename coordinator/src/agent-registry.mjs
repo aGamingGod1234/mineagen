@@ -35,6 +35,8 @@ const PROMOTION_SOURCE_STATES = new Set([
 	DynamicAgentState.PLANNING,
 	DynamicAgentState.ACTING,
 ]);
+/** The order this bot has in Minecraft cannot be read here. */
+export const ORDER_LOST = Object.freeze({ code: 'ORDER_UNREADABLE', message: 'The order this bot had cannot be read. Give it a new one.' });
 const GOAL_OPERATIONS = new Set(['start', 'replace', 'stop', 'queue', 'dequeue', 'steer', 'resume', 'complete', 'fail', 'disconnect', 'dead', 'respawn']);
 const ALLOWED_STATE_TRANSITIONS = Object.freeze({
 	[DynamicAgentState.IDLE]: new Set([DynamicAgentState.STARTING, DynamicAgentState.ERROR, DynamicAgentState.DEAD, DynamicAgentState.DISCONNECTED]),
@@ -293,6 +295,8 @@ export function reduceGoalControl(recordValue, controlValue, { queueCap = DEFAUL
 	}
 	const now = nonnegativeInteger(controlValue.updatedAtEpochMs ?? Date.now(), 'updatedAtEpochMs');
 	const next = { ...record, goalRevision: revision, updatedAtEpochMs: now, lastError: null };
+	// Minecraft still has the order that cannot be read here, so it can stop it or take it up again. The bot keeps standing until it gets a new one.
+	if (['stop', 'resume', 'disconnect'].includes(operation) && record.currentGoal === null && record.lastError?.code === 'ORDER_UNREADABLE') return { ...next, lastError: record.lastError };
 	if (operation === 'start' || operation === 'replace' || operation === 'steer') {
 		const nextGoal = requirePlannerGoal(controlValue.goal);
 		const promotesQueuedGoal = PROMOTION_SOURCE_STATES.has(record.state)
@@ -331,7 +335,9 @@ export function reduceGoalControl(recordValue, controlValue, { queueCap = DEFAUL
 	}
 	if (operation === 'fail') {
 		next.state = DynamicAgentState.ERROR;
-		next.lastError = normalizeError(controlValue.error ?? { code: 'AGENT_ERROR', message: 'Agent goal failed' });
+		next.lastError = normalizeError(controlValue.error ?? (controlValue.orderLost === true ? ORDER_LOST : { code: 'AGENT_ERROR', message: 'Agent goal failed' }));
+		// The player replaced the old order with one that cannot be read: a later resume must not bring the old one back.
+		if (controlValue.orderLost === true) Object.assign(next, { currentGoal: null, currentGoalSpec: null });
 		return next;
 	}
 	if (operation === 'complete') {
