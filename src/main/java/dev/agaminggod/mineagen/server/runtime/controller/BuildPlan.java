@@ -62,6 +62,12 @@ public final class BuildPlan {
 					|| kind.defaultBlockState().getCollisionShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
 		}
 
+		/** Whether it falls off or cannot be placed with nothing under it, whatever stands beside it. */
+		boolean needsFloor() {
+			Block kind = BuiltInRegistries.BLOCK.getValue(Identifier.tryParse(block));
+			return kind instanceof DoorBlock || kind instanceof net.minecraft.world.level.block.CarpetBlock || kind instanceof net.minecraft.world.level.block.BasePressurePlateBlock;
+		}
+
 		/** Which way the body must look when it clicks what lies to {@code side}, where only that side asks for it. */
 		Direction lookAt(Direction side) {
 			String facing = desired.properties().get("facing");

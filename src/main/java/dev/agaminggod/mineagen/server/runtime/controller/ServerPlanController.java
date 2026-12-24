@@ -201,6 +201,8 @@ public final class ServerPlanController implements ServerController {
 	/** Its own props, each with the cell it was set for, and the cells a prop was tried for. */
 	private final Map<BlockPos, Work> props = new HashMap<>();
 	private final Set<BlockPos> propped = new HashSet<>();
+	/** Holes under doors and carpets, filled so that they stand. */
+	private final Set<BlockPos> footed = new HashSet<>();
 
 	ServerPlanController(BuildPlan plan, BlockPos at, boolean partial, long timeoutMs, long now, Hands hands) {
 		this.plan = plan;
@@ -625,7 +627,7 @@ public final class ServerPlanController implements ServerController {
 		}
 		if (pillarFoot == null && towers.isEmpty() && dropUnsupplied(player)) return running();
 		List<Work> active = active();
-		if (uncover(active)) return running();
+		if (uncover(active) || foot(player, active)) return running();
 		Vec3 eye = player.getEyePosition();
 		double reach = player.blockInteractionRange();
 		List<Work> near = new ArrayList<>();
@@ -674,6 +676,26 @@ public final class ServerPlanController implements ServerController {
 			Work cover = new Work(plant, null);
 			cover.trim = cover.cover = true;
 			left.add(cover);
+			any = true;
+		}
+		return any;
+	}
+
+	/** Where the ground drops away under a door or a carpet and nothing is drawn there, a block of its own goes in, and stays. */
+	private boolean foot(ServerPlayer player, List<Work> active) {
+		boolean any = false;
+		for (Work work : active) {
+			BlockPos under = work.at.below();
+			if (work.kind == null || !work.kind.needsFloor() || drawn.contains(under)) continue;
+			BlockState state = lastSeen.get(under.asLong());
+			if (state == null || !state.canBeReplaced() || footed.contains(under)) continue;
+			String item = stepBlock(player, 1, null);
+			if (item == null) return any;
+			footed.add(under);
+			Work foot = new Work(under, BuildPlan.plain(item));
+			foot.prop = true;
+			left.add(foot);
+			trace(player, "puts a floor at " + xyz(under) + " under " + xyz(work.at));
 			any = true;
 		}
 		return any;
@@ -1649,6 +1671,7 @@ public final class ServerPlanController implements ServerController {
 		if (note == null) return "build plan";
 		return "build plan: " + standing + " of " + total + " blocks stand as drawn at " + xyz(origin) + " (the plan's 0,0,0; from " + xyz(origin.offset(plan.low)) + " to "
 				+ xyz(origin.offset(plan.high)) + "); placed " + placed + ", cleared " + opened + " cells"
+				+ (footed.isEmpty() ? "" : "; put " + footed.size() + " blocks of its own where the ground was missing under a door or carpet")
 				+ (leftStanding > 0 ? "; " + leftStanding + " blocks of its own step-up pillar still stand" : "");
 	}
 
