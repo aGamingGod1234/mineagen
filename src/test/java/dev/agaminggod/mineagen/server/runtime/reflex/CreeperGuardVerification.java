@@ -56,6 +56,8 @@ public final class CreeperGuardVerification {
 			shieldInEitherHandIsRaised();
 			noShieldSwingsWhenCharged();
 			guardEndsWhenTheDangerGoes();
+			blastShieldChoosesInTime();
+			aRunCaughtByTheBlastRaisesTheShield();
 		}
 		return assertions;
 	}
@@ -161,6 +163,47 @@ public final class CreeperGuardVerification {
 		check(blown.status() == DONE && blown.detail().contains("creeper is gone"), "the guard ends when the creeper is gone: " + blown);
 	}
 
+	/** creeper.blockBlast: only late in the fuse, only while the shield still fits, only when the run ends inside the blast. */
+	private static void blastShieldChoosesInTime() {
+		check(BlastShield.ticksLeft(0.0F) == 30 && BlastShield.ticksLeft(1.0F) == 2 && BlastShield.ticksLeft(21.0F / 28.0F) == 9,
+				"the fuse left is read from the swelling");
+		check(!BlastShield.due(10, 2.0D, 0.0D, false), "with time left the run goes first");
+		check(BlastShield.due(9, 2.0D, 0.0D, false), "stuck beside it with 9 ticks left: shield");
+		check(BlastShield.due(6, 2.0D, 0.28D, false), "6 ticks left still fit the shield");
+		check(!BlastShield.due(5, 2.0D, 0.0D, false), "5 ticks left do not: run on");
+		check(!BlastShield.due(9, 3.8D, 0.28D, false), "a sprint that clears the blast is not stopped");
+		check(BlastShield.due(9, 3.0D, 0.28D, false), "a sprint that ends inside the blast is");
+		check(BlastShield.due(9, 4.0D, 3.0D, false), "one tick's push does not count as the run's pace");
+		check(!BlastShield.due(9, 6.2D, -0.5D, false), "outside the blast nothing is raised");
+		check(BlastShield.due(9, 7.0D, 0.28D, true), "a charged creeper's blast reaches twice as far");
+	}
+
+	private static void aRunCaughtByTheBlastRaisesTheShield() throws Exception {
+		Fixture fixture = Fixture.create(2.5D);
+		fixture.player.getInventory().setItem(Inventory.SLOT_OFFHAND, new ItemStack(Items.SHIELD));
+		fixture.player.setYRot(180.0F);
+		fixture.creeper.swelling = 21.0F / 28.0F;
+		ReflexActions.SprintAway run = new ReflexActions.SprintAway(8.0D);
+		run.blockBlast = true;
+		for (int tick = 0; tick < 5; tick++) {
+			ReflexActions.Step step = fixture.tick(run);
+			check(step.status() == RUNNING && step.detail().contains("shield raised"), "the shield comes up at once: " + step);
+			AgentInputState input = fixture.only();
+			check(input.use() && input.hand() == InteractionHand.OFF_HAND, "use is held from the first tick, while it still turns");
+			fixture.creeper.swelling += 1.0F / 28.0F;
+		}
+		check(Math.abs(net.minecraft.util.Mth.wrapDegrees(fixture.player.getYRot() - fixture.yawToCreeper())) < 1.0F,
+				"the body faces the creeper before it blows");
+
+		Fixture bare = Fixture.create(2.5D);
+		bare.creeper.swelling = 21.0F / 28.0F;
+		check(new BlastShield().due(bare.player, bare.creeper) == null, "with no shield in hand the run goes on");
+		bare.player.getInventory().setItem(Inventory.SLOT_OFFHAND, new ItemStack(Items.SHIELD));
+		check(new BlastShield().due(bare.player, bare.creeper) != null, "with one it stops");
+		bare.creeper.swellDir = -1;
+		check(new BlastShield().due(bare.player, bare.creeper) == null, "a fuse going out needs no shield");
+	}
+
 	private static final class Fixture {
 		final GuardPlayer player;
 		final GuardCreeper creeper;
@@ -206,6 +249,7 @@ public final class CreeperGuardVerification {
 			creeper.fixtureLevel = level;
 			creeper.alive = true;
 			creeper.swellDir = 1;
+			creeper.swelling = 0.5F;
 			set(unsafe, creeper, Entity.class, "uuid", UUID.fromString("00000000-0000-4000-8000-000000000348"));
 			set(unsafe, creeper, Entity.class, "level", level);
 			set(unsafe, creeper, LivingEntity.class, "activeEffects", new HashMap<>());
@@ -369,6 +413,7 @@ public final class CreeperGuardVerification {
 		@Override public boolean isUnderWater() { return false; }
 		@Override public boolean isInLava() { return false; }
 		@Override public float getHealth() { return 20.0F; }
+		@Override public net.minecraft.world.item.ItemCooldowns getCooldowns() { return new net.minecraft.world.item.ItemCooldowns(); }
 		@Override public float getAttackStrengthScale(float partialTick) { return charge; }
 		// The raised shield's attacker list reads each mob's swing through a mixin accessor, which this unit run (no
 		// mixins) cannot load; a pinned guard faces its creeper whatever else is near, so the list does not change it.
@@ -385,6 +430,7 @@ public final class CreeperGuardVerification {
 		private GuardLevel fixtureLevel;
 		private boolean alive;
 		private int swellDir;
+		private float swelling = 0.5F;
 
 		private GuardCreeper() {
 			super(null, null);
@@ -393,7 +439,7 @@ public final class CreeperGuardVerification {
 		@Override public Level level() { return fixtureLevel; }
 		@Override public boolean isAlive() { return alive; }
 		@Override public int getSwellDir() { return swellDir; }
-		@Override public float getSwelling(float partialTick) { return swellDir > 0 ? 0.5F : 0.0F; }
+		@Override public float getSwelling(float partialTick) { return swellDir > 0 ? swelling : 0.0F; }
 		@Override public boolean isPowered() { return false; }
 		@Override public boolean isSilent() { return false; }
 		@Override public boolean isInvisibleTo(Player observer) { return false; }

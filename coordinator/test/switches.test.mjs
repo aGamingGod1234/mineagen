@@ -289,6 +289,7 @@ const READS = [
 	['find.skipClimb', 'coordinator/src/find-search.mjs', "getSwitch('find.skipClimb', environment)"],
 	['travel.boat', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/ServerTravelController.java', 'Switches.get("travel.boat")'],
 	['dig.throughWater', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/WaterCrossing.java', 'Switches.get("dig.throughWater")'],
+	['creeper.blockBlast', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/BlastShield.java', 'Switches.get("creeper.blockBlast")'],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {
@@ -411,6 +412,8 @@ test('every reader reads its switch through the registry, and no switch variable
 		'travel.boat': { env: 'MINEAGEN_TRAVEL_BOAT', property: 'mineagen.travel.boat', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['TRUE', true], ['on', false]] },
 		'dig.throughWater': { env: 'MINEAGEN_DIG_THROUGH_WATER', property: 'mineagen.dig.throughWater', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'creeper.blockBlast': { env: 'MINEAGEN_CREEPER_BLOCK_BLAST', property: 'mineagen.creeper.blockBlast', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 	};
 	for (const [name, { env, property, table = [], properties = [] }] of Object.entries(cases)) {
@@ -648,9 +651,11 @@ public class SwitchesParity {
 				// travel.boat is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.travel.boat")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_TRAVEL_BOAT")).trim()),
 				// dig.throughWater is new (no old reader): property true or env on.
-				"true".equalsIgnoreCase(p.get("mineagen.dig.throughWater")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_THROUGH_WATER")).trim()) };
+				"true".equalsIgnoreCase(p.get("mineagen.dig.throughWater")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_THROUGH_WATER")).trim()),
+				// creeper.blockBlast is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.creeper.blockBlast")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_CREEPER_BLOCK_BLAST")).trim()) };
 		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "body.fasterHands", "travel.tunnelPace", "body.digPauseKept", "dig.stepPace", "dig.longTime", "body.passMob", "body.loneMob", "body.timeBack", "reflex.airFirst", "fight.bagSword", "players.spareMates", "travel.lowRoofSwim", "chat.hearsName", "chat.sideJobs", "travel.boat", "dig.throughWater" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "body.fasterHands", "travel.tunnelPace", "body.digPauseKept", "dig.stepPace", "dig.longTime", "body.passMob", "body.loneMob", "body.timeBack", "reflex.airFirst", "fight.bagSword", "players.spareMates", "travel.lowRoofSwim", "chat.hearsName", "chat.sideJobs", "travel.boat", "dig.throughWater", "creeper.blockBlast" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

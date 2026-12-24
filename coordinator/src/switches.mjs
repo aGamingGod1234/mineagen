@@ -755,6 +755,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'Where water would end a walk or dig (WATER_AHEAD, or TUNNEL_FLOODED by water), the body plans the quickest way past it over the ground it has seen and takes it: it fills what leaks with blocks from the bag, digs those out again where the way goes, wades, swims up, or begins again some way off; at most six times and two minutes an order. It never opens a cell beside seen lava, and with little breath left it goes for air (needs dig.leaveWater). Before, the order ended there.',
 		readers: ['WaterCrossing.java enabled (per walk and dig)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// ReflexActions.java SprintAway.blockBlast: once per run from a creeper.
+	entry({ name: 'creeper.blockBlast', env: 'MINEAGEN_CREEPER_BLOCK_BLAST', property: 'mineagen.creeper.blockBlast', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A run from a lit creeper that will not be out of the blast in time turns round and raises the shield in hand, 9 to 6 ticks before the bang; a blocked blast does no harm. Before, the body ran on with its back turned: 95 blasts with the shield down took 446 health and 9 lives in 2,496 practice plays, 23 with it up took none.',
+		readers: ['BlastShield.java enabled (once per creeper run)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: less health lost to creepers, no more deaths and no fewer orders finished; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
