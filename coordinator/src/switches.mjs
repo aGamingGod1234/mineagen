@@ -656,6 +656,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'do_step animal: one order tames a wolf, cat, parrot or horse, brings animals to a place on leads or after their food, saddles and rides a horse, donkey, mule or camel to a place, or tells the bot\'s own pets to stay or follow. An animal with a name, a lead, a saddle, a fence or built walls round it or a built roof over it is left alone until its owner agreed. Also shows tame, saddled, leashed and sitting on animals in view. Off, no tool names it, the body refuses it and views stay as they were.',
 		readers: ['native-minecraft-tools.mjs ANIMALS_ON (once at start)', 'ServerActionExecutor.java animalController (per order)', 'VisibleAppearance.java animal (per view)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'At least 40 requests for a tame, led or ridden animal at unseen places finish more often with it on than with single clicks (p below 0.05) with no more deaths; then default on and drop the switch.' } }),
+	entry({ name: 'work.fishing', env: 'MINEAGEN_WORK_FISHING', property: 'mineagen.work.fishing', side: 'both', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'do_step animal gets one job more, fish: stands at seen open water, throws the rod, reels in when the bobber goes under, and stops at the asked number, at nightfall, on danger, when the last rod breaks or the bag is full. Needs work.animals. Off, no tool names it and the body refuses it.',
+		readers: ['native-minecraft-tools.mjs FISHING (once at start)', 'schema.mjs ANIMAL_JOBS (once at start)', 'AnimalJobs.java start (per order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'At least 24 requests for fish at unseen waters bring the asked number in at least 18 with no death; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

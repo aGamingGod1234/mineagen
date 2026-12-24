@@ -22,6 +22,7 @@ import { getSwitch } from './switches.mjs';
 
 const ACTION_TYPES = new Set(Object.keys(ACTION_FIELDS));
 const FARM_JOBS = ['crops', 'breed', 'shear', 'milk', 'trees', ...(getSwitch('work.farmPick').value ? ['pick'] : [])];
+const ANIMAL_JOBS = ['tame', 'lead', 'ride', 'stay', 'follow', ...(getSwitch('work.fishing').value ? ['fish'] : [])];
 const FACES = new Set(BLOCK_FACES);
 const TRUSTED_ACTIONS = new WeakSet();
 export const MAX_ACTION_ARGUMENT_BYTES = 32_768;
@@ -196,7 +197,7 @@ export function validateAction(value) {
 			requireDuration(action.timeoutMs, 'action.timeoutMs');
 			break;
 		case 'animal':
-			requireOneOf(action.job, 'action.job', ['tame', 'lead', 'ride', 'stay', 'follow']);
+			requireOneOf(action.job, 'action.job', ANIMAL_JOBS);
 			if (action.what !== undefined) requireText(action.what, 'action.what', 64);
 			if (action.count !== undefined) requireIntRange(action.count, 'action.count', 1, 16);
 			if (action.x !== undefined || action.y !== undefined || action.z !== undefined) requireCoordinates(action, true, 'action');

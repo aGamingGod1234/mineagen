@@ -16,7 +16,7 @@ public final class AnimalPlan {
 	private AnimalPlan() {
 	}
 
-	public enum Job { TAME, LEAD, RIDE, STAY, FOLLOW;
+	public enum Job { TAME, LEAD, RIDE, STAY, FOLLOW, FISH;
 		public String wireName() { return name().toLowerCase(Locale.ROOT); }
 
 		public static Job parse(String name) {
@@ -59,6 +59,7 @@ public final class AnimalPlan {
 			case RIDE -> STEERED.contains(type);
 			case STAY, FOLLOW -> SITTING.contains(type);
 			case LEAD -> true;
+			case FISH -> false;
 		};
 	}
 

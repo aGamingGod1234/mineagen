@@ -172,7 +172,7 @@ public final class ProtocolCodec {
 				requireDuration(arguments, FIELD_TIMEOUT_MS);
 			}
 			case ANIMAL -> {
-				requireOneOf(arguments, "job", List.of("tame", "lead", "ride", "stay", "follow"));
+				requireOneOf(arguments, "job", List.of("tame", "lead", "ride", "stay", "follow", "fish"));
 				if (present(arguments, "what")) requireBoundedText(arguments, "what", 64, false);
 				if (present(arguments, FIELD_COUNT)) requireIntegralRange(arguments, FIELD_COUNT, 1, 16);
 				if (present(arguments, FIELD_X) || present(arguments, FIELD_Y) || present(arguments, FIELD_Z)) validateCoordinates(arguments, true);

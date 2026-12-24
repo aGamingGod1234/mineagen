@@ -921,6 +921,9 @@ export const FAILURE_CODES = Object.freeze({
 	ANIMALS_LED: ['ok'],
 	ANIMAL_MOUNTED: ['ok'],
 	RIDE_ARRIVED: ['ok'],
+	// animal job fish (ServerFishController)
+	NO_ROD: ['item', null],
+	FISH_CAUGHT: ['ok'],
 	ITEM_ALREADY_PICKED_UP: ['ok'],
 	ACTION_RUNNING: ['ok'],
 	ANVIL_NAME_SET: ['ok'],
