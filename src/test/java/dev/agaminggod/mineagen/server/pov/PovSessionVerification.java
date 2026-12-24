@@ -205,10 +205,11 @@ public final class PovSessionVerification {
 				"an absent agent is not judged by dimension");
 		expectExit(observe(PovMode.SPECTATE).agentElsewhere().operatorDimensionChanged(), PovExitReason.OPERATOR_DIMENSION_CHANGED,
 				"a spectator's own unplanned dimension change still ends the session");
-		check(PovExitReason.agentDimensionMessage("minecraft:the_nether", PovMode.TAKEOVER, "Alex").equals(
-				"Alex went to the Nether. Go there too, then type /mineagen takeover Alex again."),
-				"dimension message names the command to re-run");
-		check(PovExitReason.agentDimensionMessage("minecraft:the_end", PovMode.SPECTATE, "Alex").contains("/mineagen spectate Alex"),
+		check(PovExitReason.agentDimensionMessage("minecraft:the_nether", PovMode.TAKEOVER, "Rook 2", "Rook_2").equals(
+				"Rook 2 went to the Nether. Go there too, then type /mineagen takeover Rook_2 again."),
+				"dimension message shows the agent's name and the command to re-run");
+		check(PovExitReason.place("twilightforest:twilight_forest").equals("the twilight forest"), "a modded dimension reads as words");
+		check(PovExitReason.agentDimensionMessage("minecraft:the_end", PovMode.SPECTATE, "Alex", "Alex").contains("/mineagen spectate Alex"),
 				"spectate hint names /mineagen spectate");
 		expectThrows(() -> new PovExitReason.Observation(PovMode.TAKEOVER, true, true, true, false, Double.NaN,
 				true, true, false, 0.0D), "observation rejects non-finite movement");

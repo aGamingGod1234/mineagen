@@ -8,7 +8,7 @@ import java.util.Optional;
 /** Why a POV session ended, with the operator-facing explanation. */
 public enum PovExitReason {
 	MANUAL("You're back in your own body."),
-	REPLACED("You switched to another agent."),
+	REPLACED("You switched views."),
 	OPERATOR_DISCONNECTED("You left the game."),
 	OPERATOR_DIED("Your own body died."),
 	OPERATOR_DIMENSION_CHANGED("Your own body went to another dimension."),
@@ -18,7 +18,7 @@ public enum PovExitReason {
 	AGENT_DIMENSION_CHANGED("That agent went to another dimension."),
 	BODY_DAMAGED("Your own body lost 2 hearts, so you're back in it."),
 	CLAIMED_BY_SCENARIO("A test is using that agent now."),
-	SERVER_STOPPING("Your world is closing."),
+	SERVER_STOPPING("The world is closing."),
 	FAILED("Something went wrong, so you're back in your own body. The server log has the details.");
 
 	/** Any larger jump between two ticks is a teleport; the client keeps the body still in both modes. */
@@ -35,9 +35,9 @@ public enum PovExitReason {
 	}
 
 	/** Only a takeover ends on a dimension change; a spectator's body follows the agent. */
-	public static String agentDimensionMessage(String dimensionId, PovMode mode, String agentName) {
+	public static String agentDimensionMessage(String dimensionId, PovMode mode, String agentName, String agentSelector) {
 		String command = "/" + AgentControlCommandBuilder.ROOT + (mode == PovMode.TAKEOVER ? " takeover " : " spectate ");
-		return agentName + " went to " + place(dimensionId) + ". Go there too, then type " + command + agentName + " again.";
+		return agentName + " went to " + place(dimensionId) + ". Go there too, then type " + command + agentSelector + " again.";
 	}
 
 	static String place(String dimensionId) {
@@ -45,7 +45,7 @@ public enum PovExitReason {
 			case "minecraft:the_nether" -> "the Nether";
 			case "minecraft:the_end" -> "the End";
 			case "minecraft:overworld" -> "the Overworld";
-			default -> "another dimension";
+			default -> "the " + dimensionId.substring(dimensionId.indexOf(':') + 1).replaceAll("[_/]", " ").replaceFirst("^the ", "");
 		};
 	}
 

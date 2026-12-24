@@ -174,7 +174,7 @@ public final class PovSessionRuntime {
 		ResourceKey<Level> home = current == null ? operator.level().dimension() : current.homeDimension();
 		if (mode == PovMode.TAKEOVER && agent != null && !agent.level().dimension().equals(home)) {
 			throw new AgentDomainException("POV_DIMENSION_MISMATCH", agentName + " is in "
-					+ PovExitReason.place(agent.level().dimension().identifier().toString()) + ". Go there too, then try again.");
+					+ PovExitReason.place(agent.level().dimension().identifier().toString()) + ". Your own body has to be there too, so go there and try again.");
 		}
 		if (current != null) end(server, state, current, PovExitReason.REPLACED, null, operator);
 
@@ -369,7 +369,7 @@ public final class PovSessionRuntime {
 		if (exit.isPresent()) {
 			String message = exit.get() == PovExitReason.AGENT_DIMENSION_CHANGED
 					? PovExitReason.agentDimensionMessage(agent.level().dimension().identifier().toString(),
-							session.mode(), session.agentSelector())
+							session.mode(), session.agentName(), session.agentSelector())
 					: null;
 			end(server, state, session, exit.get(), message, operatorOnline ? operator : null);
 			return;
@@ -380,7 +380,7 @@ public final class PovSessionRuntime {
 					Math.sqrt(agent.position().subtract(operator.position()).horizontalDistanceSqr()));
 			if (move != BodyMove.STAY && !moveBody(server, session, operator, agent, move) && agent.level() != operator.level()) {
 				end(server, state, session, PovExitReason.AGENT_DIMENSION_CHANGED, PovExitReason.agentDimensionMessage(
-						agent.level().dimension().identifier().toString(), session.mode(), session.agentSelector()), operator);
+						agent.level().dimension().identifier().toString(), session.mode(), session.agentName(), session.agentSelector()), operator);
 				return;
 			}
 		}

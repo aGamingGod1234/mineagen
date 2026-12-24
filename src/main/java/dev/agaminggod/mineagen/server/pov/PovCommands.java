@@ -109,8 +109,8 @@ public final class PovCommands {
 			PovSession session = PovSessionRuntime.session(operator)
 					.filter(current -> current.agentId().equals(record.agentId()))
 					.orElseThrow(() -> new AgentDomainException("POV_NOT_ACTIVE",
-							"You aren't watching or playing as " + manager.displayName(record) + ". Type " + exitCommand(mode)
-									+ " to go back to your own body."));
+							"You aren't watching or playing as " + manager.displayName(record) + ". If you're with another agent, type "
+									+ exitCommand(mode) + " to go back to your own body."));
 			if (!PovSessionRuntime.exit(operator, PovExitReason.MANUAL)) {
 				throw new AgentDomainException("POV_NOT_ACTIVE", "You aren't watching or playing as " + session.agentName() + ".");
 			}
@@ -140,7 +140,7 @@ public final class PovCommands {
 		return mode == PovMode.TAKEOVER ? "takeover" : "spectate";
 	}
 
-	/** Only a player gets here, so no answer shows a code. */
+	/** These commands run as a player, so no answer shows a code. */
 	private static CommandSyntaxException commandFailure(AgentDomainException exception) {
 		return COMMAND_FAILURE.create(refusal(exception.code(), exception.getMessage()));
 	}
