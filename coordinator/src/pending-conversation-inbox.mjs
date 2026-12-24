@@ -27,6 +27,8 @@ const usableReceipt = (receipt) => {
 	if (!position(receipt.position) || !digest(receipt.digest)) throw failure('INVALID_PENDING_RECEIPT');
 	return receipt;
 };
+/** Whether a page left in an old session is a loss to whoever spoke. */
+const unread = (page) => !page.delivered && page.order !== true && saidToBot(page.entry);
 const digest = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const range = (value) => value && typeof value.generation === 'string' && value.generation.length > 0
 	&& position(value.head) && position(value.tail) && value.head <= value.tail;
@@ -50,6 +52,7 @@ function validIndex(saved) {
 			&& position(saved.staged.sequence) && (saved.staged.more === undefined || Array.isArray(saved.staged.more) && saved.staged.more.length < TOGETHER && saved.staged.more.every(position))
 			&& (saved.staged.receipt == null || position(saved.staged.receipt.position) && digest(saved.staged.receipt.digest))
 			&& (saved.staged.receipt != null || saved.rebuilt === true || saved.doubt != null || !saved.last || saved.staged.sequence > saved.last.sequence))
+		&& (saved.acted === undefined || Array.isArray(saved.acted) && saved.acted.every(position))
 		&& (saved.garbage === null || range(saved.garbage)
 			&& (saved.garbage.generation !== saved.generation || saved.garbage.tail <= saved.head));
 }
@@ -66,12 +69,13 @@ function storageFailure(error) {
  * together (switch messages.savedTogether): messages that wait for the disk are saved in one go, and so is the mark that a
  * turn has heard them; a message still counts as taken only once it and the index are saved.
  * onUnread(count) hears of messages to the bot that it will never read: those a new session leaves behind in the old one, and
- * those whose text is damaged. A message counts as read once the model's program accepted the turn that carried it.
+ * those whose text is damaged. A message counts as read once the turn that carried it was accepted, or acts (`acted`). An order
+ * is never left behind: the game keeps it until it is taken, and then the goal it became.
  * A null directory uses isolated temporary disk pages, deleted on close and written without sync.
  */
 export class PendingConversationInbox {
 	#directory; #temporary; #disk; #records; #index; #onDamaged; #onHeld; #onUnread; #lane = Promise.resolve();
-	#epoch = 0; #reservations = new Map(); #scan = 0; #accepted = new Set(); #closed = false; #together; #gathering = null;
+	#epoch = 0; #reservations = new Map(); #scan = 0; #closed = false; #together; #gathering = null;
 	constructor({ directory = null, agentId, onDamaged = null, onHeld = null, onUnread = null, together = getSwitch('messages.savedTogether').value, storeFactory = (options) => new AtomicAgentStore(options) }) {
 		this.#directory = directory === null ? null : join(directory, `pending-${hash(agentId)}`);
 		this.#temporary = directory === null;
@@ -137,7 +141,7 @@ export class PendingConversationInbox {
 	async #rebuild(scope) {
 		// Every message gets a new position: a turn that still holds old ones must not mark them.
 		this.fence();
-		const records = [], pages = new Map();
+		const records = [], pages = new Map(), left = new Set();
 		let last = null;
 		for (const record of await this.#disk.readAll()) {
 			const { name, value } = record;
@@ -151,7 +155,7 @@ export class PendingConversationInbox {
 			}
 			records.push(name);
 			// Pages from builds before the scope was saved with them could belong to this session: better twice than lost.
-			if (page.lost || (page.scope !== undefined && page.scope !== scope)) continue;
+			if (page.lost || (page.scope !== undefined && page.scope !== scope)) { if (unread(page)) left.add(page.entry.sequence); continue; }
 			if (last === null || page.entry.sequence > last.sequence) last = { sequence: page.entry.sequence, digest: hash(JSON.stringify(page.entry)) };
 			if (!page.delivered) pages.set(page.entry.sequence, page.entry);
 		}
@@ -162,6 +166,7 @@ export class PendingConversationInbox {
 		}
 		const index = { version: 1, scope, generation, head: 0, tail: entries.length, last: entries.length === 0 ? null : last, garbage: null, rebuilt: true };
 		await this.#records.write('index', summed(index));
+		if (scope !== null && left.size > 0) this.#onUnread?.(left.size);
 		// The old files are the only copy on the disk until the new ones are saved: a refusing disk holds the removals back too.
 		for (const name of records) await this.#records.remove(`${FILE}${name}`);
 		this.#onDamaged?.({ store: 'pending', file: 'index', reason: `rebuilt with ${entries.length} unread` });
@@ -215,12 +220,11 @@ export class PendingConversationInbox {
 		await this.#garbage();
 		if (this.#index?.scope === scope) return;
 		this.fence();
-		const old = this.#index, unread = this.#onUnread !== null && scope !== null && old !== null && old.scope !== null ? await this.#countUnread() : 0;
+		const old = this.#index, left = this.#onUnread !== null && scope !== null && old !== null && old.scope !== null ? await this.#countUnread() : 0;
 		await this.#save({ version: 1, scope, generation: randomUUID(), head: 0, tail: 0, last: null,
 			garbage: old ? { generation: old.generation, head: old.head, tail: old.tail } : null });
 		this.#scan = 0;
-		this.#accepted.clear();
-		if (unread > 0) this.#onUnread(unread);
+		if (left > 0) this.#onUnread(left);
 		await this.#garbage();
 	}
 	async #countUnread() {
@@ -228,7 +232,7 @@ export class PendingConversationInbox {
 		for (let at = this.#index.head; at < this.#index.tail; at++) {
 			// A page that cannot be read now was not read by the bot either. One marked as lost was told of then.
 			const page = (await this.#records.recover(this.#key(at), usablePage).catch(() => null))?.value;
-			if (page ? !page.delivered && saidToBot(page.entry) && !this.#accepted.has(page.entry.sequence) : true) count++;
+			if (page ? unread(page) && !this.#index.acted?.includes(at) : true) count++;
 		}
 		return count;
 	}
@@ -312,10 +316,11 @@ export class PendingConversationInbox {
 	}
 	async #append({ scope, entry, digest, wake, wakeReceipt }) {
 		await this.#scope(scope);
+		const order = this.#together && wake !== null ? { order: true } : {};
 		let late = false, lost = null;
 		if (this.#matchWake(entry, wake)) {
 			const receipt = await this.#receipt(entry.sequence);
-			if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry)) return true;
+			if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry, order)) return true;
 			// A read page takes its receipt along when it is cleared away. A receipt left behind the head is of a lost one.
 			if (receipt?.digest !== digest || receipt.position >= this.#index.head) return false;
 			late = true; lost = receipt;
@@ -323,7 +328,7 @@ export class PendingConversationInbox {
 		const last = this.#index.last, doubt = this.#index.doubt;
 		if (!late && last && entry.sequence <= last.sequence) {
 			const receipt = await this.#receipt(entry.sequence);
-			if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry)) return true;
+			if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry, order)) return true;
 			if (entry.sequence === last.sequence && digest === last.digest) return false;
 			if (receipt && receipt.position >= this.#index.head && receipt.position < this.#index.tail) {
 				const page = await this.#page(receipt.position);
@@ -337,7 +342,7 @@ export class PendingConversationInbox {
 		if (!Number.isSafeInteger(this.#index.tail + 1)) throw failure('INBOX_POSITION_EXHAUSTED');
 		// A bounded staging receipt lets recovery remove a partially appended page/index.
 		await this.#save({ ...this.#index, staged: { position: this.#index.tail, sequence: entry.sequence, ...(lost === null ? {} : { receipt: lost }) } });
-		await this.#records.write(this.#key(this.#index.tail), { entry, delivered: false, scope });
+		await this.#records.write(this.#key(this.#index.tail), { entry, delivered: false, scope, ...order });
 		await this.#records.write(`${this.#index.generation}:sequence:${entry.sequence}`, { position: this.#index.tail, digest });
 		// A doubted last message that would refuse this one was wrong: this one is the newest known.
 		const newest = late && !doubt?.last ? last : { sequence: entry.sequence, digest };
@@ -365,19 +370,19 @@ export class PendingConversationInbox {
 		for (let at = this.#index.head; at < this.#index.tail; at++) if ((await this.#page(at)).entry?.sequence === sequence) return { position: at };
 		return null;
 	}
-	async #page(at) {
+	async #page(at, saidAgain = false) {
 		const { value, damaged } = await this.#records.recover(this.#key(at), usablePage);
 		if (value !== null) return value;
 		// The text is gone. A page that says so lets everything behind it through.
 		if (!damaged) this.#onDamaged?.({ store: 'pending', file: 'page', reason: 'missing' });
 		await this.#records.write(this.#key(at), LOST);
-		this.#onUnread?.(1);
+		if (!saidAgain) this.#onUnread?.(1);
 		return LOST;
 	}
 	/** The server sent a lost message again: its page gets its text back and is unread. */
-	async #restoreLost(at, entry) {
-		if (at < this.#index.head || at >= this.#index.tail || (await this.#page(at)).lost !== true) return false;
-		await this.#records.write(this.#key(at), { entry, delivered: false, scope: this.#index.scope });
+	async #restoreLost(at, entry, order) {
+		if (at < this.#index.head || at >= this.#index.tail || (await this.#page(at, true)).lost !== true) return false;
+		await this.#records.write(this.#key(at), { entry, delivered: false, scope: this.#index.scope, ...order });
 		this.#scan = Math.min(this.#scan, at);
 		return true;
 	}
@@ -452,10 +457,19 @@ export class PendingConversationInbox {
 			} catch (error) { this.rollback(token); throw error; }
 		});
 	}
-	/** The link closed before the mark was saved: this session offers them again, but if there is none any more the bot has read them all the same. */
-	#acceptedLate(token) {
-		if (token !== undefined && token.generation === this.#index?.generation) for (const { sequence } of token.entries) this.#accepted.add(sequence);
-		return false;
+	/** The link closed before the mark was saved: this session offers them again, but to a new one they are read. */
+	async #acceptedLate(token) { await this.#noteActed(token); return false; }
+	/** The model acts in the turn that carries these. If the turn fails they are offered again, but in a new session nobody has to say them again. */
+	acted(token) {
+		if (token === undefined || token.acted === true || this.#onUnread === null) return;
+		token.acted = true;
+		// Only the count of what is lost hangs on it.
+		this.#run(() => this.#noteActed(token)).catch(() => {});
+	}
+	async #noteActed(token) {
+		if (this.#onUnread === null || token === undefined || token.generation !== this.#index?.generation) return;
+		const { head, acted = [] } = this.#index, fresh = token.positions.filter((at) => at >= head && !acted.includes(at));
+		if (fresh.length > 0) await this.#save({ ...this.#index, acted: [...acted.filter((at) => at >= head), ...fresh] });
 	}
 	/** Heard messages at the front leave with one save: the index moves past them all, then their files go. */
 	async #passAll(token) {

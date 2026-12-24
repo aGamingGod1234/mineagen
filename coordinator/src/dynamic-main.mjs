@@ -2580,6 +2580,7 @@ export class DynamicCoordinator extends EventEmitter {
 		call.done = new Promise((resolve) => { call.resolve = resolve; });
 		const finishPredecessors = toolRequest.tool.kind === 'finish' ? [...work.toolSupervision.values()].map((pending) => pending.done) : [];
 		work.toolSupervision.set(toolRequest.callId, call);
+		work.request.nativeConversationDelivery?.inbox.acted(work.request.nativeConversationDelivery.token); // It acts on what it read, so nobody has to say that again.
 		let supervisionToken = null;
 		let result;
 		try {
@@ -3761,8 +3762,7 @@ export class DynamicCoordinator extends EventEmitter {
 		// Recipient-side evidence for harnesses: this runtime accepted the message (and whether it wakes the agent).
 		const wakes = conversationWakes(message.payload), admitted = ingested && record !== null;
 		if (admitted) this.emit('conversationAdmitted', { agentId: record.agentId, goalRevision: record.goalRevision, sequence: message.payload.sequence, sourceId: message.payload.sourceId, wakes });
-		// Context-only chat stays unread in the inbox and rides the next wake.
-		if (admitted && wakes) {
+		if (admitted && wakes) { // Context-only chat stays unread in the inbox and rides the next wake.
 			this.#rememberPendingAttention(record.agentId, record.goalRevision, { priority: 'urgent', trigger: 'conversation' });
 			this.#scheduleNativeConversation(record, message.payload, 'conversation');
 		}

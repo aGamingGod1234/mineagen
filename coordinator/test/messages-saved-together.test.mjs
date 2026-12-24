@@ -102,6 +102,46 @@ test('of what a new session leaves behind, only messages to the bot that no turn
 	await inbox.close();
 });
 
+for (const again of [false, true]) test(`what the bot acts on when the game closes is not told as lost${again ? ', also by the next program' : ''}`, DISK_BOUND, async (t) => {
+	const { directory } = await mailbox(t), unread = [], create = () => new PendingConversationInbox({ directory, agentId: 'fixture-agent', together: true, onUnread: (count) => unread.push(count) });
+	let inbox = create();
+	await Promise.all(upTo(3).map((n) => inbox.append('one', entry(n))));
+	const { token } = await inbox.reserve();
+	inbox.trim(token, 2);
+	inbox.acted(token);
+	inbox.acted(token);
+	inbox.rollback(token);
+	assert.deepEqual(numbers((await inbox.reserve()).token.entries), upTo(3), 'in the same session a failed turn gives them back');
+	await inbox.append('one', entry(4), { transactionId: 'order-4', fingerprint: 'order-4' });
+	if (again) { await inbox.close(); inbox = create(); }
+	await inbox.open('two');
+	assert.deepEqual(unread, [1], 'only the third: the game itself says the order again, or has made it the goal');
+	await inbox.close();
+});
+
+test('a damaged index does not hide what a new session leaves behind, and an order said again is no loss', DISK_BOUND, async (t) => {
+	const { directory } = await mailbox(t), unread = [], create = () => new PendingConversationInbox({ directory, agentId: 'fixture-agent', together: true, onUnread: (count) => unread.push(count) });
+	const damage = async (text) => {
+		const [folder] = await readdir(directory);
+		for (const name of await readdir(join(directory, folder))) if ((await readFile(join(directory, folder, name), 'utf8')).includes(text)) await truncate(join(directory, folder, name));
+	};
+	const order = [entry(4), { transactionId: 'order-4', fingerprint: 'order-4' }];
+	let inbox = create();
+	await Promise.all(upTo(3).map((n) => inbox.append('one', entry(n))));
+	await inbox.append('one', ...order);
+	await inbox.close();
+	await damage('Instruction 4:');
+	inbox = create();
+	assert.equal(await inbox.append('one', ...order), true);
+	assert.deepEqual(unread, []);
+	await inbox.close();
+	await damage('"head"');
+	inbox = create();
+	await inbox.open('two');
+	assert.deepEqual(unread, [3], 'the three messages, not the order');
+	await inbox.close();
+});
+
 for (const session of ['one', 'two']) test(`a message whose text is damaged is told once, ${session === 'one' ? 'when a turn comes to it' : 'also when the session is new'}`, DISK_BOUND, async (t) => {
 	const { directory } = await mailbox(t), unread = [], create = () => new PendingConversationInbox({ directory, agentId: 'fixture-agent', together: true, onUnread: (count) => unread.push(count) });
 	const first = create();

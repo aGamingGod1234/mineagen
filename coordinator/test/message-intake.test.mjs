@@ -84,6 +84,25 @@ test('the game starts anew while messages wait: none is read, all are told', LON
 	assert.deepEqual(heard(), []);
 });
 
+test('the game closes while the bot answers a message: nobody is asked to say it again', LONG, async (t) => {
+	const ended = gate();
+	const { say, bridge, calls } = await bot(t, true, { start: async (_call, _calls, request) => {
+		void request.executeTool({ agentId: 'agent-a', goalRevision: 0, turnId: 'turn', callId: 'call', tool: { kind: 'action', actionType: 'chat', arguments: { message: 'Coming!', audience: 'direct', recipientId: '11111111-1111-4111-8111-111111111111' } } }).catch(() => {});
+		await ended.promise;
+	} });
+	await say(1);
+	await until(() => bridge.sent.some(({ type }) => type === 'action_command'), 'the answer');
+	assert.equal(calls[0].accepted, false, 'the turn still runs');
+	const open = stopDisk(), late = say(2);
+	bridge.emit('disconnected', { connectionEpoch: 1 });
+	open();
+	await late;
+	bridge.emit('ready', { serverInstanceId: 'r18-server', connectionEpoch: 2, registry: [record()] });
+	await until(() => bridge.sent.some(({ type }) => type === 'agent_notice'), 'the notice');
+	assert.deepEqual(bridge.sent.filter(({ type }) => type === 'agent_notice').map(({ payload }) => payload.message), ['A message to me was lost. Please say it again.'], 'only the second');
+	ended.resolve();
+});
+
 test('a crowd that never stops talking is heard while it talks, in a turn that is already running', LONG, async (t) => {
 	const ended = gate(), { say, heard, calls } = await bot(t, true, { start: () => ended.promise });
 	await say(1);
