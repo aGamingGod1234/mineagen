@@ -1,0 +1,7 @@
+side: server
+default: off
+status: default-off
+env: none
+reads: on-if:true/any-case
+why: With fight.huntHop: sound hops read enderman sounds by their sound id (minecraft:entity.enderman.*, not hurt or death, not within 6 blocks). Mob sounds mostly arrive with no entity attached, so the first hop rooms made 0 sound hops of 405. Stays off: see fight.shelterStare for the numbers of the whole set.
+reader: ServerFightUntilController.java HUNT_HOP_SOUND (class load)

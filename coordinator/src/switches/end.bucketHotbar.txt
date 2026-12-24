@@ -1,0 +1,6 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off/trim/any-case
+why: In the End, a body command from an idle body first swaps a water bucket stored in slots 9-35 onto the hotbar, where the fall catch can place it. off leaves the bucket where it is.
+reader: coordinator/src/system1/habits.mjs #endBucketFirst (per call)

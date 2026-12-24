@@ -22,7 +22,16 @@ public final class LiveTaskViewSync {
   final Map<UUID,CachedView> cached=new HashMap<>();
   final Map<UUID,Set<UUID>> waiting=new HashMap<>();
   final Map<UUID,Integer> requested=new HashMap<>();
+  final Map<UUID,SentView> sent=new HashMap<>();
  }
+ /** The last view a player was sent, and the server tick it left. */
+ record SentView(LiveTaskViewPayload.Snapshot view,int tick) {
+  /** An open window asks twice a second and already shows this view; one is still repeated now and then in case it lost it. */
+  static boolean stillShown(SentView last,LiveTaskViewPayload.Snapshot next,int tick) {
+   return last!=null && tick>=last.tick() && tick-last.tick()<REPEAT_TICKS && last.view().equals(next);
+  }
+ }
+ static final int REPEAT_TICKS=40;
  // Serialize once per accepted response, shared by all immediate replay recipients.
  private record CachedView(long goalRevision,String json) { }
  private LiveTaskViewSync() { }
@@ -35,7 +44,8 @@ public final class LiveTaskViewSync {
   boolean online=AgentServerRuntime.automationAvailable(server);
   CachedView cached=state.cached.get(id);
   if(cached!=null && cached.goalRevision()!=record.get().goalRevision()) { state.cached.remove(id); cached=null; }
-  send(player,id,online,online?(cached==null?"Waiting for live task data":"Connected"):offlineStatus(AgentServerRuntime.automationStatus(server),cached!=null),cached==null?"{}":cached.json());
+  var replay=new LiveTaskViewPayload.Snapshot(id,online,online?(cached==null?"Waiting for live task data":"Connected"):offlineStatus(AgentServerRuntime.automationStatus(server),cached!=null),cached==null?"{}":cached.json());
+  if(!SentView.stillShown(state.sent.get(player.getUUID()),replay,server.getTickCount())) send(player,replay);
   if(!online) { state.waiting.remove(id); return; }
   state.waiting.computeIfAbsent(id,k->new HashSet<>()).add(player.getUUID());
   if(server.getTickCount()-state.requested.getOrDefault(id,-100)>=10) {
@@ -62,8 +72,15 @@ public final class LiveTaskViewSync {
   state.waiting.remove(uuid);
   Set<UUID> present=new HashSet<>(); for(var agent:AgentManager.get(server).records()) present.add(UUID.fromString(agent.agentId().toString()));
   state.cached.keySet().retainAll(present); state.requested.keySet().retainAll(present); state.waiting.keySet().retainAll(present);
+  state.sent.keySet().removeIf(playerId->server.getPlayerList().getPlayer(playerId)==null);
  }
  private static void send(ServerPlayer player,UUID id,boolean online,String status,String json) {
-  if(ServerPlayNetworking.canSend(player,LiveTaskViewPayload.Snapshot.TYPE)) ServerPlayNetworking.send(player,new LiveTaskViewPayload.Snapshot(id,online,status,json));
+  send(player,new LiveTaskViewPayload.Snapshot(id,online,status,json));
+ }
+ private static void send(ServerPlayer player,LiveTaskViewPayload.Snapshot view) {
+  if(!ServerPlayNetworking.canSend(player,LiveTaskViewPayload.Snapshot.TYPE)) return;
+  ServerPlayNetworking.send(player,view);
+  var server=player.level().getServer();
+  STATES.computeIfAbsent(server,s->new State()).sent.put(player.getUUID(),new SentView(view,server.getTickCount()));
  }
 }
