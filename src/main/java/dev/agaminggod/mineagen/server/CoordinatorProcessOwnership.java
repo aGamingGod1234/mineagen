@@ -1,8 +1,12 @@
 package dev.agaminggod.mineagen.server;
 
+import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryIteratorException;
+import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
@@ -326,10 +330,16 @@ final class CoordinatorProcessOwnership {
 				clearIfMatching(root, ownership);
 				return 1;
 			}
-			if (Files.exists(PosixCoordinatorSession.claimFile(root, ownership.launchId()))) {
-				throw new IOException("Recorded POSIX coordinator session disappeared before proving group cleanup");
-			}
 			// The wrapper drops its claim only once the process group is empty, so no wrapper and no claim means cleaned up.
+			// After a power cut or a hard kill the claim stays, and only the processes themselves tell.
+			Path claim = PosixCoordinatorSession.claimFile(root, ownership.launchId());
+			if (Files.exists(claim)) {
+				if (maybeRuns(ownership.posixSessionIdentity().orElseThrow().pid(), claim)
+						|| groupMayRun(ownership.pid(), expectedMain)) {
+					throw new IOException("Recorded POSIX coordinator session disappeared before proving group cleanup");
+				}
+				Files.deleteIfExists(claim);
+			}
 			clearIfMatching(root, ownership);
 			return 1;
 		}
@@ -343,6 +353,67 @@ final class CoordinatorProcessOwnership {
 		}
 		clearIfMatching(root, ownership);
 		return reaped;
+	}
+
+	/**
+	 * Whether the process with this number may be the one started with `argument`. Numbers are given out again, after a
+	 * restart most of all. Start times do not settle it: they shift when the computer's clock is set.
+	 */
+	private static boolean maybeRuns(long pid, Path argument) {
+		ProcessHandle process = ProcessHandle.of(pid).filter(ProcessHandle::isAlive).orElse(null);
+		if (process == null) return false;
+		Optional<String> user = process.info().user();
+		Optional<String> own = ProcessHandle.current().info().user();
+		if (user.isPresent() && own.isPresent() && !user.equals(own)) return false;
+		if (process.info().arguments().isEmpty() && process.info().commandLine().isEmpty()) return true;
+		return ownsMain(process, argument);
+	}
+
+	/** Whether anything of the coordinator's process group may still run. A group's number is not given out while one of it runs. */
+	private static boolean groupMayRun(long rootPid, Path expectedMain) throws IOException {
+		if (!groupRuns(rootPid)) return false;
+		boolean numberGivenOut = ProcessHandle.of(rootPid).filter(ProcessHandle::isAlive).isPresent()
+				&& !maybeRuns(rootPid, expectedMain);
+		return !numberGivenOut;
+	}
+
+	private static boolean groupRuns(long groupId) throws IOException {
+		Path processes = Path.of("/proc");
+		if (Files.isReadable(processes.resolve("self/stat"))) {
+			try (DirectoryStream<Path> entries = Files.newDirectoryStream(processes, "[0-9]*")) {
+				for (Path entry : entries) {
+					String stat;
+					try {
+						stat = Files.readString(entry.resolve("stat"), StandardCharsets.ISO_8859_1);
+					} catch (IOException ended) {
+						continue;
+					}
+					// "pid (name) state parent group ...", where the name may hold spaces and brackets.
+					String[] fields = stat.substring(stat.lastIndexOf(')') + 1).strip().split(" ", 4);
+					if (runs(fields[2], fields[0], groupId)) return true;
+				}
+			} catch (DirectoryIteratorException failure) {
+				throw failure.getCause();
+			}
+			return false;
+		}
+		Process table = new ProcessBuilder("/bin/ps", "-axo", "pgid=,stat=").redirectError(ProcessBuilder.Redirect.DISCARD).start();
+		try (BufferedReader lines = table.inputReader(StandardCharsets.UTF_8)) {
+			int read = 0;
+			for (String line = lines.readLine(); line != null; line = lines.readLine()) {
+				String[] fields = line.strip().split("\\s+");
+				if (fields.length < 2) continue;
+				read += 1;
+				if (runs(fields[0], fields[1], groupId)) return true;
+			}
+			if (read == 0) throw new IOException("Could not read which processes run");
+			return false;
+		}
+	}
+
+	/** A zombie has ended and only waits to be cleared away. */
+	private static boolean runs(String group, String state, long groupId) {
+		return group.equals(Long.toString(groupId)) && !state.startsWith("Z") && !state.startsWith("X");
 	}
 
 	static void clear(Path runtimeRoot, Process process, String generationId, String launchId) throws IOException {
