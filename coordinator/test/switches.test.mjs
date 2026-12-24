@@ -277,6 +277,7 @@ const READS = [
 	['body.timeBack', 'coordinator/src/dynamic-main.mjs', "getSwitch('body.timeBack', coordinatorEnvironment)"],
 	['reflex.airFirst', 'src/main/java/dev/agaminggod/mineagen/server/runtime/reflex/AirFirst.java', 'Switches.get("reflex.airFirst")'],
 	['fight.bagSword', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/HotbarWeapons.java', 'Switches.get("fight.bagSword")'],
+	['orders.clearWording', 'coordinator/src/clear-wording-repairs.mjs', "getSwitch('orders.clearWording').value"],
 ];
 
 test('every reader reads its switch through the registry, and no switch variable is parsed anywhere else', () => {

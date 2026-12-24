@@ -701,6 +701,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'A fight and the defence only looked for a weapon on the hotbar. With neither sword, axe nor spear there, the best one in the backpack now takes an empty slot, else plain material, else a stack of blocks (never food, tools, buckets or pearls). In 26 recorded full games 13 fights away from blaze spawners ran 3 s or more with a pickaxe or an empty hand while a stone sword lay in the bag, in 5 games, and 2 of 9 deaths in a fight were among them.',
 		readers: ['HotbarWeapons.java takeFromBag (per fight, and per tick of the defence)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'Fights that start with the sword in the backpack, on against off: more mobs killed and no more health lost; then default on and drop the switch.' } }),
+	// coordinator/src/clear-wording-repairs.mjs: per order with a slip it knows.
+	entry({ name: 'orders.clearWording', env: 'MINEAGEN_ORDERS_CLEAR_WORDING', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'An order with one wrong word whose meaning is clear runs, and the answer says how it was read. Before, it was thrown back and the AI had to write it again. Each reading is clear from the order and its stated reason: mineOnArrival inside target counts as the step\'s own, build itemId is materials, find radius and blockId are within and block when a time limit is given, a dig to half a block goes to that block, a dig with no y is a tunnel. In 29 recorded full games (21 to 24 Dec) these slips cost 62 orders, and no other of the 11,329 recorded calls is read differently.',
+		readers: ['coordinator/src/clear-wording-repairs.mjs repairClearAction and repairClearStep (per order)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'Full games with it on: none of these slips thrown back, and in 30 repaired orders read by hand none did something the AI did not mean; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */
