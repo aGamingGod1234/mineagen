@@ -31,6 +31,8 @@ public final class GroundSightVerification {
 		roofsAndFloors();
 		sidesBetween();
 		standIns();
+		mobsAndItems();
+		chests();
 		return checks;
 	}
 
@@ -186,6 +188,80 @@ public final class GroundSightVerification {
 		}
 		check(GroundBuilder.standIn("red_wall_banner").equals("red_wool") && GroundBuilder.standIn("oak_wall_hanging_sign").equals("oak_planks"),
 				"a stand-in is made of the same stuff");
+	}
+
+	/** Mobs, players and items show by the same line as ore, and only while it is clear. */
+	private static void mobsAndItems() {
+		Map<BlockPos, BlockState> dug = cave();
+		check(sees(dug, 2.5, 0, 2.5, 1.95), "a zombie in the bot's room shows");
+		check(sees(dug, 7.5, 0, .5, .25), "an item on the tunnel's floor ahead shows");
+		check(!sees(dug, 8.5, 0, 6.5, 1.95), "a zombie round the tunnel's corner does not");
+		check(!sees(dug, 8.5, 0, 3.5, 1.95), "not even where the tunnel itself still shows");
+		check(!sees(dug, -7.5, 0, .5, 1.95), "a zombie in a sealed cave does not");
+		check(!sees(dug, 30.5, 0, .5, 1.95), "a mob beyond the copied blocks does not");
+		dig(dug, 0, 0, -8, 0, 1, -3);
+		check(sees(dug, .5, 0, -6.5, 1.95), "a zombie down a passage shows");
+		BlockState door = Blocks.IRON_DOOR.defaultBlockState();
+		for (BlockState shut : new BlockState[] {door, Blocks.OAK_LEAVES.defaultBlockState(), Blocks.LAVA.defaultBlockState(), Blocks.POWDER_SNOW.defaultBlockState(),
+				Blocks.STONE.defaultBlockState()}) {
+			dug.put(new BlockPos(0, 0, -4), shut);
+			dug.put(new BlockPos(0, 1, -4), shut);
+			check(!sees(dug, .5, 0, -6.5, 1.95), "a zombie behind " + shut + " does not");
+			check(!sees(dug, .5, 0, -3.5, 1.95), "a zombie inside " + shut + " does not");
+		}
+		for (BlockState clear : new BlockState[] {door.setValue(BlockStateProperties.OPEN, true), Blocks.GLASS.defaultBlockState(), Blocks.WATER.defaultBlockState(),
+				Blocks.OAK_FENCE.defaultBlockState()}) {
+			dug.put(new BlockPos(0, 0, -4), clear);
+			dug.put(new BlockPos(0, 1, -4), clear);
+			check(sees(dug, .5, 0, -6.5, 1.95), "a zombie behind " + clear + " shows");
+		}
+		// One block of wall at its feet, then one at its head: the other half is still in plain view.
+		dug.put(new BlockPos(0, 0, -4), Blocks.STONE.defaultBlockState());
+		dug.put(new BlockPos(0, 1, -4), Blocks.AIR.defaultBlockState());
+		check(sees(dug, .5, 0, -5.5, 1.95), "a zombie behind a low wall shows by its head");
+		check(!sees(dug, .5, 0, -4.9, .25), "an item behind that wall does not");
+		// Under the open sky the ground behind a hill shows, but not who stands there.
+		Map<BlockPos, BlockState> hill = new HashMap<>();
+		dig(hill, -26, 0, -26, 26, 10, 26);
+		for (int x = 5; x <= 8; x++) for (int z = -26; z <= 26; z++) for (int y = 0; y <= 5; y++) hill.remove(new BlockPos(x, y, z));
+		GroundCells outside = look(hill, 15, null, EYE);
+		check(outside.open(12, 0, 0) && !GroundSight.sees(outside, EYE, box(12.5, 0, .5, 1.95)), "a creeper behind a hill does not show, though the air there does");
+		check(GroundSight.sees(outside, EYE, box(4.5, 0, 8.5, 1.7)), "one before the hill does");
+		// A cellar below the floor.
+		Map<BlockPos, BlockState> house = cave();
+		dig(house, -2, -4, -2, 2, -2, 2);
+		check(!sees(house, .5, -4, .5, 1.95), "a zombie in a cellar under the bot's feet does not");
+	}
+
+	/** Chests and their like show where a block of stone would, no further and no less. */
+	private static void chests() {
+		for (BlockState thing : new BlockState[] {Blocks.CHEST.defaultBlockState(), Blocks.ENDER_CHEST.defaultBlockState(), Blocks.OAK_SIGN.defaultBlockState(),
+				Blocks.SKELETON_SKULL.defaultBlockState(), Blocks.SPAWNER.defaultBlockState(), Blocks.END_PORTAL.defaultBlockState()}) {
+			Map<BlockPos, BlockState> dug = cave();
+			for (BlockPos at : new BlockPos[] {new BlockPos(2, 0, 2), new BlockPos(-7, 0, 0), new BlockPos(0, -4, 0), new BlockPos(0, 0, -9)}) dug.put(at, thing);
+			check(thing(dug, 2, 0, 2), thing + " in the bot's room shows");
+			check(!thing(dug, -7, 0, 0), "one in a sealed cave does not");
+			check(!thing(dug, 0, -4, 0), "nor one buried under its feet");
+			check(!thing(dug, 0, 0, -9), "nor one buried behind a wall");
+			dig(dug, 0, 0, -8, 0, 1, -3);
+			check(thing(dug, 0, 0, -9), "one at the end of an open passage shows");
+			dug.put(new BlockPos(0, 0, -4), Blocks.STONE.defaultBlockState());
+			dug.put(new BlockPos(0, 1, -4), Blocks.STONE.defaultBlockState());
+			check(!thing(dug, 0, 0, -9), "not once the passage is shut");
+		}
+		check(!thing(cave(), 0, 0, 0), "air is no chest");
+	}
+
+	private static boolean thing(Map<BlockPos, BlockState> dug, int x, int y, int z) {
+		return GroundSight.thing(look(dug, 0, null, EYE), x, y, z);
+	}
+
+	private static boolean sees(Map<BlockPos, BlockState> dug, double x, double y, double z, double height) {
+		return GroundSight.sees(look(dug, 0, null, EYE), EYE, box(x, y, z, height));
+	}
+
+	private static net.minecraft.world.phys.AABB box(double x, double y, double z, double height) {
+		return new net.minecraft.world.phys.AABB(x - .3, y, z - .3, x + .3, y + height, z + .3);
 	}
 
 	private static void dig(Map<BlockPos, BlockState> dug, int x0, int y0, int z0, int x1, int y1, int z1) {
