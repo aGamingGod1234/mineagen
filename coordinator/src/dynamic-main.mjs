@@ -101,6 +101,8 @@ export { buildNativeEventInput, compactEventInstruction, EVENT_BLOCK_DEFAULTS, E
 
 const REPEATED_EMPTY_OBSERVATION_RETRY_MS = 15_000;
 const FAILOVER_RESTART_DELAY_MS = 1_000;
+/** Someone may buy more or sign in long before the reset the provider named, so a blocked account is asked this often. */
+const BLOCKED_ASK_AGAIN_MS = 10 * 60_000;
 const GOAL_SPEC_RETRY_BASE_MS = 1_000;
 const GOAL_SPEC_RETRY_MAX_MS = 30_000;
 const GOAL_SPEC_PROPOSAL_RETRY_MS = 5_000;
@@ -1854,6 +1856,7 @@ export class DynamicCoordinator extends EventEmitter {
 			connectionEpoch,
 			preserveState: conversationOnly,
 			conversationOnly,
+			playerSpoke: event?.kind === 'player_message',
 			nativeEvent: {
 				event: event?.kind ?? 'conversation',
 				trigger,
@@ -2857,7 +2860,7 @@ export class DynamicCoordinator extends EventEmitter {
 		if (failover.switched) this.#usageLedger.accountChanged(provider);
 		error.nextProbeAtEpochMs = failover.switched || failover.alreadySwitched
 			? now + FAILOVER_RESTART_DELAY_MS
-			: Math.max(retryAt, Number.isFinite(failover.retryAtEpochMs) ? failover.retryAtEpochMs : retryAt);
+			: Math.min(now + BLOCKED_ASK_AGAIN_MS, Math.max(retryAt, Number.isFinite(failover.retryAtEpochMs) ? failover.retryAtEpochMs : retryAt));
 		this.#writeTrace('provider_blocked', { agentId, provider, code: error.code, nextProbeAtEpochMs: error.nextProbeAtEpochMs,
 			signIns: failover.sources ?? 1, ...(failover.switched ? { switchedFrom: failover.from, switchedTo: failover.to } : {}),
 			...(failover.alreadySwitched ? { alreadySwitched: true } : {}) });
@@ -2905,7 +2908,8 @@ export class DynamicCoordinator extends EventEmitter {
 	#afterProviderProbeDeadline(record, request) {
 		const probeDeadline = this.#providerProbeDeadlines.get(record.agentId);
 		const now = safeClockRead(this.#epochNow);
-		if (probeDeadline !== undefined && now !== null && now < probeDeadline) {
+		// A player who speaks may just have bought more allowance: that is worth one try. The shared wait below still holds.
+		if (probeDeadline !== undefined && now !== null && now < probeDeadline && request.playerSpoke !== true) {
 			const deferred = this.#deferredProviderRecovery.get(record.agentId);
 			this.#deferredProviderRecovery.set(record.agentId, mergePlannerRequest(deferred, request));
 			return null;

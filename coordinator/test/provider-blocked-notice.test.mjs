@@ -146,3 +146,26 @@ test('when the AI program gave its own reason, that is the only line', async () 
 		assert.deepEqual(game.told().map(({ code }) => code), ['PROVIDER_ACCOUNT_PROBLEM']);
 	} finally { await game.stop(); }
 });
+
+test('allowance bought long before the reset is noticed within ten minutes, or at once when a player speaks', async () => {
+	for (const speaks of [false, true]) {
+		let bought = false;
+		const game = await play({ answer: () => (bought ? null : refused('usageLimitExceeded')), allowance: weekly(5) });
+		try {
+			await game.pass(MINUTE);
+			const before = game.turns();
+			assert.equal(before, 1);
+			bought = true;
+			if (speaks) {
+				game.run.bridge.emit('conversation_event', { agentId: 'agent-a', payload: { sequence: 1, kind: 'player_message', sourceId: 'player-a', sourceName: 'Alex', operator: true,
+					recipientId: 'agent-a', scope: 'direct', text: 'I bought more, go on.', goalRevision: 1, observedAtEpochMs: 1_787_184_000_001 } });
+				await eventually(() => game.turns() > before);
+			} else {
+				await game.pass(5 * MINUTE);
+				assert.equal(game.turns(), before, 'it does not knock all the time');
+				await game.pass(5 * MINUTE);
+				assert.ok(game.turns() > before);
+			}
+		} finally { await game.stop(); }
+	}
+});
