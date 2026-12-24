@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, bagCommands, drawPlaces, mcnemar, placedOrder, playable, rankSeen, stairCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, mcnemar, placedOrder, playable, rankSeen, stairCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -36,6 +36,12 @@ test('a turned order keeps its distance, and yaw, heading and offset turn the sa
 	assert.equal(out.boundaryRadius, 30);
 	const dig = placedOrder({ turn: 0, from: { ...order({ x: 95, z: -18 }), type: 'dig_to' } }, [0.5, 80, 0.5]);
 	assert.deepEqual([dig.x, dig.z], [-5, 3]);
+});
+
+test('an order asked again still aims at its first end point', () => {
+	assert.deepEqual(askedAgain({ yaw: 90, distance: 80, build: false }, [0.5, 64, 10.5]), { x: -79.5, z: 10.5, tolerance: 3, build: false });
+	const absolute = { x: 1, z: 2 };
+	assert.equal(askedAgain(absolute, [0, 0, 0]), absolute);
 });
 
 test('a near target becomes the seen block most like it, a far one keeps its offset', () => {

@@ -10,6 +10,8 @@
 //       before any arm plays it. --freeze DRAW.json BATCH_OUT/ARM/result.json --out PLACES.json joins them.
 //   PLACES.json OUT_DIR JAR --world wNNN
 //       plays the frozen places: every arm gets the same world, start, bag, health, food, hour, mobs and order.
+//       pass is the first ask, as full games count an order. An order not finished is asked again up to twice from where
+//       the body then stands (row.again, row.finishedBy: the ask that finished it, or 0): how it gets out of a spot it is stuck in.
 //   --compare A/result.json B/result.json
 //       pairs two arms place by place.
 // Launch the middle two under slot.sh live (SLOT_PORT_BASE) with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME.
@@ -20,13 +22,13 @@ import { fileURLToPath } from 'node:url';
 import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counter.mjs';
 import { finishRun } from './lib/fixture-run.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, bagCommands, drawPlaces, mcnemar, placedOrder, randomFrom, rankSeen, stairCommands, turned } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, mcnemar, placedOrder, randomFrom, rankSeen, stairCommands, turned } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
 const has = name => argv.includes(name);
 const json = async file => JSON.parse(await readFile(file, 'utf8'));
-const USAGE = 'Usage: test-random-places-live.mjs PLACES.json OUT_DIR JAR --world wNNN [--survey] | --draw POOL.jsonl --batch NAME --places N --out FILE | --freeze DRAW.json RESULT.json --out FILE | --compare A.json B.json';
+const USAGE = 'Usage: test-random-places-live.mjs PLACES.json OUT_DIR JAR --world wNNN [--survey] | --draw POOL.jsonl --batch NAME --places N --out FILE | --freeze DRAW.json RESULT.json --out FILE | --compare A.json B.json [--by-third-ask]';
 if (has('--help')) { console.log(USAGE); process.exit(0); }
 
 if (has('--draw')) {
@@ -55,13 +57,15 @@ if (has('--freeze')) {
 }
 if (has('--compare')) {
 	const at = argv.indexOf('--compare'), [a, b] = [await json(argv[at + 1]), await json(argv[at + 2])], other = new Map(b.map(row => [row.name, row]));
+	// --by-third-ask counts an order finished on any of its three asks.
+	const done = row => has('--by-third-ask') ? row.finishedBy > 0 : row.pass;
 	const usable = row => row && !row.error && !row.integrity?.length && typeof row.pass === 'boolean';
 	const count = { pairs: 0, unpaired: 0, bothDone: 0, neither: 0, onlyA: 0, onlyB: 0 };
 	for (const row of a) {
 		const twin = other.get(row.name);
 		if (!usable(row) || !usable(twin)) { count.unpaired++; continue; }
 		count.pairs++;
-		count[row.pass ? twin.pass ? 'bothDone' : 'onlyA' : twin.pass ? 'onlyB' : 'neither']++;
+		count[done(row) ? done(twin) ? 'bothDone' : 'onlyA' : done(twin) ? 'onlyB' : 'neither']++;
 	}
 	const rate = n => count.pairs ? Math.round(1000 * n / count.pairs) / 10 : null;
 	console.log(JSON.stringify({ ...count, doneA: rate(count.bothDone + count.onlyA), doneB: rate(count.bothDone + count.onlyB), p: Number(mcnemar(count.onlyA, count.onlyB).toPrecision(3)) }));
@@ -301,6 +305,21 @@ async function play(place, row) {
 	if (outcome === 'unknown') throw new Error(`no rule for ${result.state} ${result.reasonCode}`);
 	row.pass = outcome === 'done' && row.deaths === 0;
 	row[row.pass ? 'passReason' : 'failReason'] = `${outcome} ${result.reasonCode}`;
+	row.finishedBy = row.pass ? 1 : 0;
+	row.again = [];
+	const repeat = askedAgain(order, start);
+	for (let ask = 2; ask <= 3 && !row.finishedBy; ask++) {
+		if (await deaths() !== deathsBefore) break;
+		await s.fastRate();
+		// A fault here is noted and never touches the first ask's result.
+		const next = await s.act(from.type, repeat, limit * Math.max(1, 20 / s.tickRate)).catch(error => ({ state: 'ERROR', reasonCode: String(error?.message ?? error).slice(0, 120) }));
+		await s.normalRate();
+		const ended = classifyMove({ actionType: from.type, state: next.state, reasonCode: next.reasonCode, message: next.message, args: repeat });
+		row.again.push({ state: next.state, code: next.reasonCode, outcome: ended, message: String(next.message ?? '').slice(0, 300) });
+		if (next.state === 'ERROR') break;
+		if (ended === 'done' && await deaths() === deathsBefore) row.finishedBy = ask;
+	}
+	row.deathsInAll = await deaths().then(after => after === null || deathsBefore === null ? null : after - deathsBefore);
 }
 
 const results = path.join(out, 'result.json');

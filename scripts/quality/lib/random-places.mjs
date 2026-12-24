@@ -103,6 +103,13 @@ export function placedOrder(place, start, target = null) {
 	return out;
 }
 
+/** The same order asked again from wherever the body stands: a walk by heading and distance keeps its first end point. */
+export function askedAgain(order, start) {
+	if (!Number.isFinite(order.yaw) || !Number.isFinite(order.distance)) return order;
+	const { yaw, distance, ...rest } = order, angle = yaw * Math.PI / 180;
+	return { ...rest, x: round(start[0] - Math.sin(angle) * distance), z: round(start[2] + Math.cos(angle) * distance), tolerance: order.tolerance ?? 3 };
+}
+
 /** The cells of a dug staircase that ends at the feet cell: eight steps up and away from it, on a floor that holds. */
 export function stairCommands([x, y, z], turn, steps = 8) {
 	const [sx, sz] = turned([0, 1], turn), commands = [];
