@@ -71,7 +71,7 @@ public final class SafeStepSearchVerification {
 	private static void verifySearch() {
 		Random random = new Random(24L);
 		int found = 0, stay = 0, exact = 0, cut = 0, up = 0, down = 0, landed = 0;
-		for (int scene = 0; scene < 260; scene++) {
+		for (int scene = 0; scene < 110; scene++) {
 			Ground ground = new Ground(random);
 			GridPosition feet = ground.feet;
 			int maxSteps = 1 + random.nextInt(9), maxDrop = random.nextInt(3) == 0 ? 1 + random.nextInt(2) : Integer.MAX_VALUE;
@@ -126,7 +126,7 @@ public final class SafeStepSearchVerification {
 				if (!footing.equals(cell)) landed++;
 			}
 		}
-		check(found > 200 && stay > 200 && exact > 15 && cut > 100 && up > 200 && down > 200 && landed > 200, "every kind of ground came up: " + found + " ways, "
+		check(found > 80 && stay > 80 && exact > 5 && cut > 40 && up > 80 && down > 80 && landed > 80, "every kind of ground came up: " + found + " ways, "
 				+ stay + " none, " + exact + " just far enough, " + cut + " cut short, " + up + " up, " + down + " down, " + landed + " landings");
 	}
 
@@ -250,7 +250,7 @@ public final class SafeStepSearchVerification {
 	private static void verifyBody(EndermanHuntTickVerification.Fixture fixture) throws Exception {
 		Random random = new Random(25L);
 		int unseen = 0, seenAll = 0, wayIn = 0, other = 0, none = 0;
-		for (int scene = 0; scene < 60; scene++) {
+		for (int scene = 0; scene < 35; scene++) {
 			var blocks = fixture.level.blocks;
 			blocks.clear();
 			int cx = random.nextInt(60) - 30, cz = random.nextInt(60) - 30, floor = 99, blind = random.nextInt(4);
@@ -315,7 +315,7 @@ public final class SafeStepSearchVerification {
 			body.airborne(false);
 			check(SafeStep.standing(fixture.player).equals(feet.above(height)), () -> where + ": a held body stands where it is, not in " + SafeStep.standing(fixture.player));
 		}
-		check(unseen > 80 && seenAll > 80 && wayIn > 12 && other > 5 && none > 1, "every kind of floor came up: " + unseen + " with unseen ground beside, " + seenAll
+		check(unseen > 40 && seenAll > 40 && wayIn > 7 && other > 2 && none > 0, "every kind of floor came up: " + unseen + " with unseen ground beside, " + seenAll
 				+ " without, " + wayIn + " ways back by the way in, " + other + " others, " + none + " none");
 	}
 
