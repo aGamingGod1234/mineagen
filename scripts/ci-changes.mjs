@@ -116,7 +116,7 @@ const WIN_COORD_SENSITIVE_PATTERNS = [
 	/^coordinator\/scripts\//,
 	/^coordinator\/src\/(?:child-process-lifecycle|owned-windows-job|owned-job-|windows|posix-process|dynamic-main|codex-|claude-|voice|local-speech|provider-|agent-workspace|notebook-|boat-|auth|experience-store)/,
 	/^coordinator\/src\/benchmark\/windows/,
-	/^coordinator\/test\/.*(?:win|process|lifecycle|job|voice|speech|workspace|codex|claude|boat|path|file|auth|notebook|fixture-servers|public-tree)/i,
+	/^coordinator\/test\/.*(?:win|process|lifecycle|job|voice|speech|workspace|codex|claude|boat|path|file|auth|notebook|fixture-servers|public-tree|rough-)/i,
 	/^coordinator\/.*\.ps1$/,
 ];
 

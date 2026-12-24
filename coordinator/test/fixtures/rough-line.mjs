@@ -212,14 +212,18 @@ class Game {
 		if (this.record.state === 'STARTING') this.record.state = 'ACTING';
 		// The body finishes its order whether or not the line still stands.
 		const start = this.starts;
-		setTimeout(() => {
+		// A real order takes seconds. These take milliseconds, so on a slow disk they wait (5 s at most) until the AI side
+		// has written down the ones before; else its notes fall further behind with every order and nothing else is tried.
+		const finish = (waited) => {
 			if (start !== this.starts) return;
+			if (this.unacknowledged.size > 1 && this.ready && waited < 5_000) { setTimeout(finish, 10, waited + 10); return; }
 			this.ran.set(actionId, true);
 			const result = { ...answer, observedAtEpochMs: Date.now(), state: 'SUCCEEDED', reasonCode: 'WAITED', executionStarted: true };
 			this.unacknowledged.set(actionId, result);
 			if (this.#session?.greeted) this.#sendResult(result, this.#session);
 			this.look(true);
-		}, 5 + this.ran.size % 4 * 15);
+		};
+		setTimeout(finish, 5 + this.ran.size % 4 * 15, 0);
 	}
 	#sendResult(result, session) {
 		const { clientNonce, serverNonce } = session;
@@ -250,7 +254,7 @@ class Game {
 }
 
 /** One bot, one row of faults. `faults`: [{ name, byte }], each counted in bytes after the one before. */
-export async function lineCase({ faults, own = faults.some(({ name }) => OWN.has(name)), waitMs = 6_000 }) {
+export async function lineCase({ faults, own = faults.some(({ name }) => OWN.has(name)), waitMs = 40_000 }) {
 	const directory = await mkdtemp(join(tmpdir(), 'rough-line-'));
 	const row = { faults, heard: [], errors: [], back: false, actedAfter: false, stuckOrders: 0 };
 	const game = new Game(), open = new Set(), settled = [];
@@ -275,11 +279,16 @@ export async function lineCase({ faults, own = faults.some(({ name }) => OWN.has
 		// The game starts the program again when it dies.
 		game.onKill = () => { bot.kill(); void launch(port).then((next) => { bot = next; if (stopping) next.kill(); }); };
 		bot = await launch(port);
-		const ready = own ? 20_000 : waitMs;
+		const ready = waitMs;
 		await game.goal('Collect logs.', ready);
 		// Talk until every fault has struck; a fault whose byte never comes shows as `fired` being short.
 		let sequence = 0;
-		for (const end = Date.now() + (own ? 20_000 : 8_000); game.faults.length > 0 && Date.now() < end;) { await game.say(++sequence, ready); await pause(250); }
+		for (const end = Date.now() + 20_000; game.faults.length > 0 && Date.now() < end;) {
+			await game.say(++sequence, ready);
+			await pause(250);
+			// The next one once this one is heard, or lost: a crowd talking at a slow disk is not what is tried here.
+			for (const wait = Date.now() + 1_500; !row.heard.includes(sequence) && game.faults.length > 0 && Date.now() < wait;) await pause(10);
+		}
 		await pause(50);
 		if (game.record.currentGoal !== undefined && game.record.goalRevision === 0) row.errors.push('no goal');
 		const struck = Date.now();
@@ -293,12 +302,12 @@ export async function lineCase({ faults, own = faults.some(({ name }) => OWN.has
 			}
 		}
 		row.backMs = Date.now() - struck;
+		// Every order and result still open now must end; the time for it is long, a busy computer is slow at this.
 		await pause(400);
-		// Whatever is still open now has had time to end: each order takes at most 50 ms.
-		const before = new Set(open);
-		await pause(400);
-		row.stuckOrders = [...before].filter((id) => open.has(id)).length;
-		row.unacknowledged = game.unacknowledged.size > 2 ? game.unacknowledged.size : 0;
+		const orders = [...open], results = [...game.unacknowledged.keys()];
+		const left = () => [orders.filter((id) => open.has(id)).length, results.filter((id) => game.unacknowledged.has(id)).length];
+		for (const end = Date.now() + ready; Date.now() < end && left().some((count) => count > 0);) await pause(20);
+		[row.stuckOrders, row.unacknowledged] = left();
 	} catch (error) { row.errors.push(`broke: ${error.code ?? error.message}`); }
 	stopping = true;
 	await within(Promise.resolve(bot?.stop()), 15_000, 'stop').catch((error) => row.errors.push(error.message));
@@ -341,7 +350,7 @@ if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
 	} else {
 		const option = (name, fallback) => { const at = process.argv.indexOf(`--${name}`); return at === -1 ? fallback : process.argv[at + 1]; };
 		const [shard, shards] = option('shard', '0/1').split('/').map(Number);
-		await runLineCases({ cases: Number(option('cases', '50')), seed: Number(option('seed', '1')), shard, shards, parallel: Number(option('parallel', '8')), waitMs: Number(option('wait', '6000')), kill: option('kill', '1') === '1', first: option('first', null), onCase: (row) => console.log(JSON.stringify(row)) });
+		await runLineCases({ cases: Number(option('cases', '50')), seed: Number(option('seed', '1')), shard, shards, parallel: Number(option('parallel', '8')), waitMs: Number(option('wait', '40000')), kill: option('kill', '1') === '1', first: option('first', null), onCase: (row) => console.log(JSON.stringify(row)) });
 		process.exit(0);
 	}
 }

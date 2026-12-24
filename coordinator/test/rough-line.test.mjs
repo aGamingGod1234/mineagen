@@ -25,7 +25,13 @@ test('a killed AI side that starts again hears and acts', { timeout: 60_000 }, a
 });
 
 test('after a game crash the bot comes back in the older save the game starts from', { timeout: 120_000 }, async () => {
-	const rows = await runLineCases({ cases: 8, seed: 31, parallel: 3, first: 'game crashed', waitMs: 20_000 });
+	const rows = await runLineCases({ cases: 8, seed: 31, parallel: 3, first: 'game crashed' });
 	assert.ok(rows.filter(({ fired }) => fired.includes('game crashed')).length >= 7, 'the crash really happens');
 	assert.deepEqual(rows.filter(wrong), []);
+});
+
+test('the line breaks, then the game crashes and starts from a save made before both', { timeout: 60_000 }, async () => {
+	const faults = [{ name: 'cut to-game', byte: 6_000 }, { name: 'game crashed', byte: 6_000 }];
+	const row = await lineCase({ faults });
+	assert.deepEqual([row.fired, wrong(row)], [faults.map(({ name }) => name), false], JSON.stringify(row));
 });
