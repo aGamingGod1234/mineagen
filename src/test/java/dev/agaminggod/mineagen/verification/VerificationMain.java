@@ -464,6 +464,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.perception.SeenTerrainVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.DropAheadVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.VoidEdgeVerification.verify();
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.perception.DangerAheadVerification.class, dev.agaminggod.mineagen.server.perception.DangerAheadVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.FallReportVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.FightMovementVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.BlazeApproachVerification.verify();
@@ -476,6 +477,7 @@ public final class VerificationMain {
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.SpawnerHoldTickVerification.verify();
 		passedAssertions += runSuite(PerceptionGateVerification.class, PerceptionGateVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.FightMotionVerification.verify();
+		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.PushAndBreathVerification.class, dev.agaminggod.mineagen.server.runtime.controller.PushAndBreathVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.perception.EntityHitboxSightVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.CombatRiskVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.perception.VisibleAppearanceVerification.verify();
