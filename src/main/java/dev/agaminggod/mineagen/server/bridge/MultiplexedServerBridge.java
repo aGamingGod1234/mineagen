@@ -2992,6 +2992,8 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		payload.addProperty("text", event.text());
 		payload.addProperty("goalRevision", event.goalRevision());
 		payload.addProperty("observedAtEpochMs", event.observedAtEpochMs());
+		// Sent only for a message the usual rule would let wake the bot and its sender's limit does not.
+		if (event.wake() == ConversationEvent.Wake.CONTEXT) payload.addProperty("wakes", false);
 		return payload;
 	}
 
@@ -3027,7 +3029,7 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 			observationPublication.retainConversationSource(event.agentId(), event.sourceId());
 		}
 		// Public chat and others' nearby speech ride the next wake as context; they never wake the agent.
-		if (!ConversationWakePolicy.wakesRecipient(event.kind(), event.audience(), conversationRouter.isOperatorPlayer(event))) return;
+		if (!ConversationWakePolicy.wakes(event, conversationRouter.isOperatorPlayer(event))) return;
 		observationPublication.markAttention(event.agentId());
 		queueUrgentObservation(event.agentId());
 	}
