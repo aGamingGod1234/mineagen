@@ -328,6 +328,35 @@ test('terminal replay preserves three distinct durable receipts and shares exact
 	} finally { await run.coordinator.stop(); }
 });
 
+test('a result the server lost in a power cut stays as stored and is acknowledged', async (t) => {
+	const directory = await mkdtemp(path.join(tmpdir(), 'power-cut-'));
+	t.after(() => rm(directory, { recursive: true, force: true }));
+	const notebook = new ModelNotebook({ directory });
+	const identity = { worldId: 'world-a', goalRevision: 0, actionId: 'native:finished', actionType: 'wait', arguments: { durationMs: 1 } };
+	const lost = { ...identity, actionId: 'native:open' };
+	await notebook.recordDispatch('agent-a', identity);
+	await notebook.recordReceipt('agent-a', { ...identity, state: 'SUCCEEDED', reasonCode: 'DONE' });
+	await notebook.recordDispatch('agent-a', lost);
+	const bridge = new FakeBridge();
+	const acknowledged = [];
+	bridge.acknowledgeActionResult = async (_agentId, payload) => { acknowledged.push(payload.actionId); };
+	const run = await start({ bridge, memoryDirectory: directory });
+	const runtimeErrors = [];
+	run.coordinator.on('runtimeError', (error) => runtimeErrors.push(error));
+	try {
+		for (const actionId of [identity.actionId, lost.actionId]) bridge.emit('action_result', { agentId: 'agent-a',
+			payload: { goalRevision: 0, actionId, state: 'FAILED', reasonCode: 'RECOVERY_UNCERTAIN' } });
+		await eventually(() => acknowledged.length === 2);
+		assert.deepEqual(acknowledged, [identity.actionId, lost.actionId]);
+		assert.deepEqual(runtimeErrors, []);
+		const reopened = new ModelNotebook({ directory });
+		const kept = await reopened.findReceipt('agent-a', { actionId: identity.actionId });
+		assert.deepEqual([kept.state, kept.reasonCode], ['SUCCEEDED', 'DONE'], 'the finished action keeps its result');
+		const unknown = await reopened.findReceipt('agent-a', { actionId: lost.actionId });
+		assert.deepEqual([unknown.state, unknown.reasonCode], ['FAILED', 'RECOVERY_UNCERTAIN'], 'an action without a result is told as uncertain');
+	} finally { await run.coordinator.stop(); }
+});
+
 test('per-agent event intake reserves terminal-result capacity under ordinary overflow', async (t) => {
 	const directory = await mkdtemp(path.join(tmpdir(), 'terminal-capacity-receipts-'));
 	t.after(() => rm(directory, { recursive: true, force: true }));
