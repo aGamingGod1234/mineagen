@@ -127,8 +127,8 @@ public final class GoalCompiler {
 	}
 
 	/**
-	 * What an operator typed, refused when it says nothing to the AI. Checked where text comes in and not in normalizePrompt,
-	 * which saved worlds load through: a goal saved before this rule must not stop a world from loading.
+	 * What an operator typed, refused when it says nothing to the AI. The rule applies where text comes in and not in
+	 * normalizePrompt, because saved worlds load their goals through that and must keep loading.
 	 */
 	public static String requireWords(String request) {
 		String prompt = AgentValidators.normalizePrompt(request);
