@@ -185,6 +185,8 @@ async function findStart(place) {
 		const water = await passes(`${spot} if block ~ ~-1 ~ minecraft:water`);
 		const open = !await passes(`${spot} if block ~ ~-1 ~ #minecraft:logs`) && !await passes(`${spot} if block ~ ~-1 ~ minecraft:lava`);
 		if (!open || water !== (kind === 'water')) continue;
+		// Ground under low branches: a body put inside the leaves sees nothing beside itself, and no order can start.
+		if (await passes(`${spot} if block ~ ~ ~ #minecraft:leaves`) || await passes(`${spot} if block ~ ~1 ~ #minecraft:leaves`)) continue;
 		await command(`${spot} run tp ${AGENT} ~ ~ ~`);
 		const feet = await position();
 		if (feet) return { start: [cx + 0.5, Math.round(feet[1]) - (water ? 1 : 0), cz + 0.5] };
