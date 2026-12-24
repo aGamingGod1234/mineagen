@@ -49,7 +49,7 @@ import { MAX_GOAL_SPEC_CORRECTION_ATTEMPTS, fallbackCompiledDragonGoal, goalSpec
 import { GoalsBeforePlans, requestsStillWanted } from './goal-early-start.mjs';
 import { createProviderChildEnvironment } from './provider-environment.mjs';
 import { PROVIDER_CLI, ProviderCliHealthMonitor, createDisabledProviderCliHealthMonitor, programName } from './provider-cli-health.mjs';
-import { TroubleNotices, blockedNoticeText } from './provider-blocked-notice.mjs';
+import { TroubleNotices } from './provider-blocked-notice.mjs';
 import { PROVIDER_IDS, TOOL_BOUNDARY_STEER_PROVIDERS } from './provider-identity.mjs';
 import { ProviderDiscovery, createAccountReaders } from './provider-discovery.mjs';
 import { registerDiscoveredPrice } from './call-cost.mjs';
@@ -246,7 +246,11 @@ export class DynamicCoordinator extends EventEmitter {
 	#runtimeHooks;
 	#providerCliHealth;
 	#providerCliNotices = { connectionEpoch: null, agents: new Set() };
-	#troubleNotices = new TroubleNotices();
+	#troubleNotices = new TroubleNotices({
+		reaches: (agentId, connectionEpoch) => this.#isConnectionEpochCurrent(connectionEpoch) && this.#registry.get(agentId) !== null,
+		send: (connectionEpoch, agentId, notice) => this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, notice),
+		now: () => safeClockRead(this.#epochNow) ?? Date.now(),
+	});
 	#providerCliStartupLogged = false;
 	#providerDiscovery;
 	#usageLedger;
@@ -2845,16 +2849,8 @@ export class DynamicCoordinator extends EventEmitter {
 			signIns: failover.sources ?? 1, ...(failover.switched ? { switchedFrom: failover.from, switchedTo: failover.to } : {}),
 			...(failover.alreadySwitched ? { alreadySwitched: true } : {}) });
 		if (failover.switched || failover.alreadySwitched) return;
-		this.#tellTrouble(agentId, error.code, 'PROVIDER_BLOCKED', blockedNoticeText({ provider, code: error.code, errorInfo: error.codexErrorInfo,
-			// With several sign-ins the earliest one back counts, and only its try will tell.
-			backAt: (failover.sources ?? 1) > 1 ? null : this.#usageLedger.usedUpUntil(provider, now), now }));
-	}
-
-	#tellTrouble(agentId, trouble, code, message, connectionEpoch = this.#connectionEpoch, { saidByProgram = false } = {}) {
-		if (!this.#isConnectionEpochCurrent(connectionEpoch) || this.#registry.get(agentId) === null) return;
-		if (!this.#troubleNotices.due(agentId, trouble, connectionEpoch, safeClockRead(this.#epochNow) ?? Date.now(), { saidByProgram })) return;
-		void this.#sendForEpoch(connectionEpoch, 'agent_notice', agentId, { severity: 'warning', code, message })
-			.catch(() => this.#troubleNotices.unsent(agentId, trouble));
+		// With several sign-ins the earliest one back counts, and only its try will tell.
+		this.#troubleNotices.blocked(agentId, provider, error, (failover.sources ?? 1) > 1 ? null : this.#usageLedger.usedUpUntil(provider, now), this.#connectionEpoch);
 	}
 
 	#reschedulePendingNativeTurn(request, { released = false } = {}) {
@@ -3339,7 +3335,7 @@ export class DynamicCoordinator extends EventEmitter {
 		const reporter = (stage, message) => {
 			try {
 				if (stage === 'provider_event') { this.#traceProviderEvent(agentId, goalRevision, message); return; }
-				if (stage === 'account_problem') { this.#publishAccountProblem(agentId, message, connectionEpoch); return; }
+				if (stage === 'account_problem') { this.#troubleNotices.said(agentId, message, connectionEpoch); return; }
 				// Usage statistics and account limits are per agent and per account, independent of the goal revision.
 				if (stage === 'live_allowance') {
 					const allowance = JSON.parse(message);
@@ -3379,17 +3375,6 @@ export class DynamicCoordinator extends EventEmitter {
 			} catch { /* verbose reporting is observational */ }
 		};
 		return reporter;
-	}
-
-	/**
-	 * Says why a bot stopped thinking, such as used-up credit or an expired login. Minecraft shows the reason to operators
-	 * and a plain line to everyone else.
-	 */
-	#publishAccountProblem(agentId, reason, connectionEpoch) {
-		const message = sanitizeDiagnosticText(reason, { maxBytes: 400 });
-		if (message.length === 0) return;
-		// Request ids and times change from one failure to the next.
-		this.#tellTrouble(agentId, `said ${message.replace(/[^a-z ]+/gi, '').slice(0, 40)}`, 'PROVIDER_ACCOUNT_PROBLEM', message, connectionEpoch, { saidByProgram: true });
 	}
 
 	/** Provider stage timestamps (turn sent, steer delivered) ride the verbose channel so providers need no trace dependency. */
