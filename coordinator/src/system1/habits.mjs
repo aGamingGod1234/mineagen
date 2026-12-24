@@ -309,13 +309,18 @@ export class Habits {
 		const o = latest?.goalRevision === record.goalRevision ? latest.observation : null;
 		if (o?.ready !== true || o.world?.dimension !== 'minecraft:overworld' || !completeInventory(o)
 			|| (o.sighted?.portalFrames ?? []).some(frame => frame.lit === true || frame.obsidian >= frame.needed)) return null;
-		return netherMustShort(o.inventory) === null ? null : this.#askBeforeJob(record, request);
+		const asked = this.#netherAsked.get(record.agentId);
+		if (netherMustShort(o.inventory) === null || asked?.job === true && asked.scope === observationWorldId(o)) return null;
+		return this.#askBeforeJob(record, request);
 	}
 
 	async #askBeforeJob(record, request) {
 		const epoch = this.#body.epoch(record.agentId);
-		const { observation: o, freshness } = await this.#body.observe(record, { includeMetadata: false, lean: true });
+		let view = null;
+		try { view = await this.#body.observe(record, { includeMetadata: false, lean: true }); }
+		catch (error) { if (error?.code === 'STALE_NATIVE_TOOL') throw error; /* no view, no question: the job goes ahead */ }
 		if (this.#body.epoch(record.agentId) !== epoch) throw codedError('STALE_NATIVE_TOOL', 'Portal kit check outlived its lifecycle');
+		const o = view?.observation, freshness = view?.freshness;
 		if (o?.ready !== true || freshness?.fresh !== true || !completeInventory(o)) return null;
 		const short = netherMustShort(o.inventory);
 		if (short === null || this.#askedBefore(record, o, 'job')) return null;

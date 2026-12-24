@@ -150,7 +150,7 @@ const portalView = items => ({ ready: true, observedAtEpochMs: Date.now(), world
 const atPortal = portalView;
 const walk = () => normalizeMinecraftToolCall('do_step', { verb: 'travel_to', target: { x: 104.5, y: 64, z: 695.5, tolerance: 1 }, why: 'use the lit portal' });
 
-async function harness(t, { environment, items, stock = () => null, frames = [PORTAL], player = {}, onCommand = null }) {
+async function harness(t, { environment, items, stock = () => null, frames = [PORTAL], player = {}, onCommand = null, look = () => {} }) {
 	const atPortal = rows => { const o = portalView(rows); return { ...o, player: { ...o.player, ...player }, sighted: { portalFrames: frames } }; };
 	const saved = Object.fromEntries(['MINEAGEN_READY_CROSSING', 'MINEAGEN_PORTAL_DOOR', 'MINEAGEN_PREP_RULES_OFF'].map(key => [key, process.env[key]]));
 	const put = values => { for (const [key, value] of Object.entries(values)) { if (value === undefined) delete process.env[key]; else process.env[key] = value; } };
@@ -170,7 +170,7 @@ async function harness(t, { environment, items, stock = () => null, frames = [PO
 			if (type === 'action_command') setTimeout(() => runtime.onActionResult(record, { actionId: payload.actionId, goalRevision: record.goalRevision,
 				state: arrives ? 'SUCCEEDED' : 'FAILED', reasonCode: arrives ? 'ARRIVED' : 'NO_ROUTE', executionStarted: true, physicalAttempted: true }), 1);
 		} },
-		requestObservation: async () => ({ observation: atPortal(structuredClone(items)), eventSequence: ++n + 1 }) });
+		requestObservation: async () => (look(), { observation: atPortal(structuredClone(items)), eventSequence: ++n + 1 }) });
 	runtime.updateObservation(record, atPortal(structuredClone(items)), { eventSequence: ++n + 1 });
 	t.after(async () => { await runtime.dispose(record.agentId, 'test_complete'); put(saved); });
 	let call = 0;
@@ -463,6 +463,19 @@ test('a portal job chained after another order is not judged until its turn', as
 	const answer = JSON.stringify(await bare.step({ ...build(), after: legs.actionId }));
 	assert.match(answer, /NETHER_KIT_SHORT.*not on yet: shield \(1 iron\), iron_chestplate \(8 iron\);/);
 	assert.deepEqual(bare.actions(), ['equip_item']);
+});
+
+test('a portal job goes ahead when the look at the bag fails, and takes no second look once it was asked', async t => {
+	const fails = await harness(t, { environment: READY, items: gear, frames: [], look: () => { throw Object.assign(new Error('no answer'), { code: 'INSPECTION_TIMEOUT' }); } });
+	await fails.step(build()).catch(() => {});
+	assert.deepEqual(fails.actions(), ['build']);
+	assert.deepEqual(fails.traces.filter(row => row.event === 'native_portal_job_asked'), []);
+	let looks = 0, atBuild = null;
+	const h = await harness(t, { environment: READY, items: gear, frames: [], look: () => { looks++; }, onCommand: () => { atBuild ??= looks; return false; } });
+	assert.equal((await h.step(build())).reasonCode, 'NETHER_KIT_SHORT');
+	const before = looks;
+	await h.step(build());
+	assert.equal(atBuild, before);
 });
 
 test('the missing kit is said once a life: a new goal does not ask again, a death does', async t => {
