@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { drawLot, mcnemar, summarize } from '../../scripts/quality/test-place-spots-live.mjs';
+import { drawPillar, pillarCause } from '../../scripts/quality/test-pillar-lots-live.mjs';
 
 test('a lot is the same for the same seed and another for another', () => {
 	assert.deepEqual(drawLot('a', 'platform', 3), drawLot('a', 'platform', 3));
@@ -25,4 +26,14 @@ test('McNemar, two-sided and exact', () => {
 	assert.equal(mcnemar(0, 0), 1);
 	assert.ok(Math.abs(mcnemar(0, 6) - 0.03125) < 1e-12);
 	assert.equal(mcnemar(5, 5), 1);
+});
+
+test('a pillar lot is the same for the same seed, and its cause is told from the answer', () => {
+	assert.deepEqual(drawPillar('a', 'gallery', 5), drawPillar('a', 'gallery', 5));
+	const lots = Array.from({ length: 300 }, (_, index) => drawPillar('a', 'gallery', index));
+	assert.ok(lots.every(lot => lot.size >= 2 && lot.size <= 8 && Math.abs(lot.off[0]) <= 0.45 && lot.high >= 2));
+	assert.ok(lots.some(lot => lot.tool === 'none') && lots.some(lot => lot.tool === 'iron'));
+	assert.equal(pillarCause({ reasonCode: 'BUILD_BLOCKED', message: 'minecraft:stone over the head at 1,2,3 stops the pillar' }), 'OVER_HEAD');
+	assert.equal(pillarCause({ reasonCode: 'BUILD_BLOCKED', message: 'Could not pillar up at 1,2,3' }), 'STUCK');
+	assert.equal(pillarCause({ reasonCode: 'HOSTILE_NEAR', message: '' }), 'HOSTILE_NEAR');
 });

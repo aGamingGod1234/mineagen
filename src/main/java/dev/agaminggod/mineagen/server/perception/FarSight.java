@@ -570,6 +570,11 @@ public final class FarSight {
 		return kinds;
 	}
 
+	/** Whether a seen block shows that somebody built there, as the far sight tells it. */
+	public static boolean looksBuilt(ServerLevel level, BlockState state) {
+		return looksBuilt(state, dimensionClass(level));
+	}
+
 	/** Blocks that do not belong to this dimension's terrain: building blocks, or another dimension's ground. */
 	static boolean looksBuilt(BlockState state, int dimensionClass) {
 		Block block = state.getBlock();

@@ -647,6 +647,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A place_block the body cannot do from where it stands goes to where it can and then places: aside when the body is in the way, nearer, round to the side that shows a face to click, or crouched out over the edge of the block it stands on, back in the middle before the order ends. It goes only over ground it has seen, at most 12 steps and 15 s, tries at most four spots, leans over no lava it sees at any depth and over no deep drop with a mob after it, and stops when hurt; with no such spot the order fails as before. The blocks obtain and find put down for themselves are placed from where the body stands, as before. In 39 recorded games 96 of the 236 unfinished placing orders failed only because the bot stood in the wrong place (two readers).',
 		readers: ['PlaceStep.java of (per place_block)', 'coordinator/src/native-tool-runtime.mjs placeHere (per placing inside obtain and find; env only)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same new places with it on against off: more blocks placed where they were asked for (p below 0.05), with no more deaths, falls or health lost; then default on and drop the switch.' } }),
+	// PillarThrough.java of(): per build pillar the AI orders.
+	entry({ name: 'build.pillarThrough', env: 'MINEAGEN_BUILD_PILLAR_THROUGH', property: 'mineagen.build.pillarThrough', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A pillar the AI orders steps to the middle of its block before each jump and digs out the block over the head, with the best tool in the bag, then looks into the opening before it goes on. It leaves doors, chests, building blocks (a roof), protected and very hard blocks, a block with water or lava seen on or beside it or lava heard behind it, and sand or gravel that may bring more down; then the pillar stops as before and says why. When a fluid shows in the opening it puts a block back. Pillars escape and the portal builds raise for themselves stay as before. In 39 recorded games 14 of the 27 pillars that began and failed stopped under a leaf or a block of rock (one reader).',
+		readers: ['PillarThrough.java of (per build pillar)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same new places with it on against off: more pillars reach the asked height (p below 0.05), with no more deaths, falls or health lost; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

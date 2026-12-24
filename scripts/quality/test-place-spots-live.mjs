@@ -81,16 +81,16 @@ export function summarize(rows) {
 		falls: count(valid, row => row[name].fallCm >= FALL_CM || row.ground === 'platform' && row[name].sank >= FALL_CM / 100), deaths: count(valid, row => row[name].deaths !== 0), extraBlocks: count(valid, row => row[name].used > 1) });
 	return { lots: rows.length, valid: valid.length, dropped: Object.fromEntries([...new Set(rows.filter(row => !row.valid).map(row => row.why))].map(why => [why, count(rows, row => row.why === why)])),
 		off: side('off'), on: side('on'), onlyOn: only('on').length, onlyOff: only('off').length, p: mcnemar(only('on').length, only('off').length), causes, medianSecondsBothPlaced: { off: seconds('off'), on: seconds('on') },
-		byGround: Object.fromEntries(['natural', 'platform'].map(ground => [ground, valid.filter(row => row.ground === ground)]).filter(([, list]) => list.length)
+		byGround: Object.fromEntries([...new Set(valid.map(row => row.ground))].map(ground => [ground, valid.filter(row => row.ground === ground)])
 			.map(([ground, list]) => [ground, { valid: list.length, off: count(list, row => row.off.placed), on: count(list, row => row.on.placed) }])),
 		lost: only('off').map(row => row.id) };
 }
 
-async function openSide(name, dir, { jar, port, seed, property }) {
+async function openSide(name, dir, { jar, port, seed, property, tickRate }) {
 	// boot() reads the options before it first waits, and the two sides are opened one after the other.
 	process.env.REPLAY_JAVA_OPTS = `-D${property}=${name === 'on'}`;
 	const s = await boot(dir, { jar, template: process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port, seed, goalTicks: 400_000, spawnMonsters: false, readyTimeoutMs: 90_000,
-		tickRate: unshownTickRate('no round of it was played at both rates') });
+		tickRate });
 	s.name = name;
 	s.passes = async text => /passed/i.test(String(await s.command(text)));
 	s.vector = async key => String(await s.command(`data get entity ${AGENT} ${key}`)).match(/\[\s*(-?[\d.E-]+)d?,\s*(-?[\d.E-]+)d?,\s*(-?[\d.E-]+)d?\]/)?.slice(1).map(Number) ?? null;
@@ -113,9 +113,8 @@ async function openSide(name, dir, { jar, port, seed, property }) {
 	return s;
 }
 
-/** Puts the body at the lot and lets it look round, or says why the lot cannot be played. */
-async function stand(s, lot) {
-	const [x, z] = lot.column, there = `execute positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves`;
+/** Loads the ground round a column and heals, feeds and empties the body. */
+export async function ready(s, [x, z]) {
 	await s.command('forceload remove all');
 	await s.command(`forceload add ${x - 24} ${z - 24} ${x + 24} ${z + 24}`);
 	for (const [cx, cz] of [[x - 24, z - 24], [x + 24, z - 24], [x - 24, z + 24], [x + 24, z + 24], [x, z]]) {
@@ -124,6 +123,12 @@ async function stand(s, lot) {
 	await s.command(`clear ${AGENT}`);
 	await s.command(`effect give ${AGENT} minecraft:instant_health 1 5 true`);
 	await s.command(`effect give ${AGENT} minecraft:saturation 1 10 true`);
+}
+
+/** Puts the body at the lot and lets it look round, or says why the lot cannot be played. */
+async function stand(s, lot) {
+	const [x, z] = lot.column, there = `execute positioned ${x} 0 ${z} positioned over motion_blocking_no_leaves`;
+	await ready(s, lot.column);
 	let feet;
 	if (lot.ground === 'platform') {
 		const y = PLATFORM_Y;
@@ -144,10 +149,14 @@ async function stand(s, lot) {
 	}
 	await s.command(`item replace entity ${AGENT} weapon.mainhand with minecraft:${lot.item} 16`);
 	await s.idleSleep(600);
-	// It has looked about, as the bot has where it gets an order.
+	await lookAbout(s, x, feet, z);
+	return { feet, at: await s.vector('Pos') };
+}
+
+/** It has looked about, as the bot has where it gets an order. */
+export async function lookAbout(s, x, feet, z) {
 	for (const [dx, dz] of [[0, 1], [-1, 0], [0, -1], [1, 0]]) for (const dy of [-3, 1]) await s.act('look_at', { x: x + 0.5 + dx * 4, y: feet + 0.6 + dy, z: z + 0.5 + dz * 4 }).catch(() => null);
 	await s.observe();
-	return { feet, at: await s.vector('Pos') };
 }
 
 /** Whether a block can go into the cell against the drawn face: open air with something to lay it on. */
@@ -163,18 +172,19 @@ async function around(s, [x, y, z]) {
 	return seen;
 }
 
-async function order(s, lot, cell, face, stood) {
+/** Sends one order and reads what it did to the body: `done` tells from the world whether the thing asked for stands. */
+export async function order(s, item, type, args, stood, done) {
 	const before = { health: await s.health(), fall: await s.fall(), deaths: await s.deaths(), time: await s.time(), wall: Date.now() };
-	const result = await s.act('place_block', { x: cell[0], y: cell[1], z: cell[2], face, itemId: `minecraft:${lot.item}` }).catch(error => ({ state: 'ERROR', message: error.message }));
+	const result = await s.act(type, args).catch(error => ({ state: 'ERROR', message: error.message }));
 	const time = await s.time(), wall = Date.now();
 	// Whatever a wrong step costs shows within a second, a fall only once the body has landed.
 	await s.idleSleep(1000);
 	let landed = false;
 	for (let looks = 0; !landed && looks < 40; looks++) { landed = await s.health() <= 0 || /1b\s*$/.test(String(await s.command(`data get entity ${AGENT} OnGround`)).trim()); if (!landed) await s.idleSleep(250); }
 	const after = { health: await s.health(), fall: await s.fall(), deaths: await s.deaths(), at: await s.vector('Pos'), time: await s.time(), wall: Date.now() };
-	const left = Number(/(\d+)/.exec(String(await s.command(`clear ${AGENT} minecraft:${lot.item} 0`)).replace(AGENT, ''))?.[1] ?? 0), less = (a, b) => a === null || b === null ? null : a - b;
-	return { state: result.state, reasonCode: result.reasonCode ?? null, cause: result.cause ?? null, message: String(result.message ?? '').slice(0, 600), placed: await s.passes(`execute if block ${cell.join(' ')} minecraft:${lot.item}`),
-		ticks: time - before.time, ms: wall - before.wall, hurt: less(before.health, after.health), fallCm: less(after.fall, before.fall), deaths: less(after.deaths, before.deaths), used: 16 - left, landed, sank: after.at && stood ? Math.round((stood[1] - after.at[1]) * 100) / 100 : null,
+	const left = Number(/(\d+)/.exec(String(await s.command(`clear ${AGENT} minecraft:${item} 0`)).replace(AGENT, ''))?.[1] ?? 0), less = (a, b) => a === null || b === null ? null : a - b;
+	return { state: result.state, reasonCode: result.reasonCode ?? null, cause: result.cause ?? null, message: String(result.message ?? '').slice(0, 600), placed: await done(after.at),
+		ticks: time - before.time, ms: wall - before.wall, hurt: less(before.health, after.health), fallCm: less(after.fall, before.fall), deaths: less(after.deaths, before.deaths), left, landed, sank: after.at && stood ? Math.round((stood[1] - after.at[1]) * 100) / 100 : null,
 		moved: after.at && stood ? Math.round(Math.hypot(after.at[0] - stood[0], after.at[2] - stood[2]) * 100) / 100 : null, tps: Math.round((after.time - before.time) / (after.wall - before.wall) * 10_000) / 10 };
 }
 
@@ -191,13 +201,23 @@ async function playLot(sides, lot) {
 	if (!drawn) return { ...row, why: 'no cell for a block' };
 	const [one, other] = await Promise.all(sides.map(s => around(s, drawn.cell)));
 	if (one !== other || !await takes(sides[1], drawn.cell, drawn.face)) return { ...row, ...drawn, why: 'the worlds differ there' };
-	const [off, on] = await Promise.all(sides.map((s, i) => order(s, lot, drawn.cell, drawn.face, stood[i].at)));
-	const slow = [off, on].some(side => !(side.tps >= MIN_TPS)), unread = [off, on].some(side => [side.hurt, side.fallCm, side.deaths].includes(null) || side.state === 'ERROR');
-	return { ...row, ...drawn, off, on, valid: !slow && !unread, ...(slow ? { why: 'the server was slow' } : unread ? { why: 'a counter or the answer could not be read' } : {}) };
+	const [x, y, z] = drawn.cell, [off, on] = await Promise.all(sides.map(async (s, i) => {
+		const { left, ...side } = await order(s, lot.item, 'place_block', { x, y, z, face: drawn.face, itemId: `minecraft:${lot.item}` }, stood[i].at,
+			() => s.passes(`execute if block ${x} ${y} ${z} minecraft:${lot.item}`));
+		return { ...side, used: 16 - left };
+	}));
+	return judged({ ...row, ...drawn }, off, on);
 }
 
-async function main(args) {
-	if (args.includes('--help')) { console.log(`Usage: ${USAGE}\n${EDIT_LOOP_HELP}\n${FIXTURE_OUTCOME_HELP}`); return; }
+/** The row with both answers; it counts when both servers kept time and every counter could be read. */
+export function judged(row, off, on) {
+	const slow = [off, on].some(side => !(side.tps >= MIN_TPS)), unread = [off, on].some(side => [side.hurt, side.fallCm, side.deaths].includes(null) || side.state === 'ERROR');
+	return { ...row, off, on, valid: !slow && !unread, ...(slow ? { why: 'the server was slow' } : unread ? { why: 'a counter or the answer could not be read' } : {}) };
+}
+
+/** A round of lots: `draw` and `play` make and play one, `grounds` are its kinds of ground, `lost` says what a lot lost to the switch is. */
+export async function round(args, { usage, grounds, draw, play, property: switched, lost, tickRate }) {
+	if (args.includes('--help')) { console.log(`Usage: ${usage}\n${EDIT_LOOP_HELP}\n${FIXTURE_OUTCOME_HELP}`); return; }
 	if (args[0] === '--summary') {
 		const rows = [];
 		for (const dir of args.slice(1)) rows.push(...(await readFile(path.join(dir, 'lots.jsonl'), 'utf8')).trim().split('\n').map(line => JSON.parse(line)));
@@ -207,21 +227,21 @@ async function main(args) {
 	const flag = (name, fallback) => args.includes(name) ? args[args.indexOf(name) + 1] : fallback;
 	const out = path.resolve(args[0]?.startsWith('--') ? '' : args[0] ?? ''), port = Number(process.env.SLOT_PORT_BASE), seeds = flag('--seeds', '').split(',').filter(Boolean);
 	if (out === path.resolve('') || !port || !seeds.length || !process.env.ARENA_HEADLESS_SERVER_TEMPLATE || !process.env.JAVA_HOME) {
-		console.error(`Usage: ${USAGE}`);
+		console.error(`Usage: ${usage}`);
 		process.exit(2);
 	}
-	const jar = path.resolve(flag('--jar', path.join(root, MOD_JAR))), lots = Number(flag('--lots', '24')), kind = flag('--ground', 'both'), property = flag('--switch', 'mineagen.body.placeStep');
+	const jar = path.resolve(flag('--jar', path.join(root, MOD_JAR))), lots = Number(flag('--lots', '24')), kind = flag('--ground', 'both'), property = flag('--switch', switched);
 	await mkdir(out, { recursive: true });
 	if ((await readdir(out)).length) { console.error('Use a fresh output directory'); process.exit(2); }
 	const rows = [];
 	const keep = async row => { rows.push(row); await appendFile(path.join(out, 'lots.jsonl'), `${JSON.stringify(row)}\n`); console.log(row.id, row.valid ? `off ${row.off.placed ? 'placed' : row.off.cause ?? row.off.reasonCode} on ${row.on.placed ? 'placed' : row.on.cause ?? row.on.reasonCode}` : `not counted: ${row.why}`); };
 	for (const seed of seeds) {
-		const sides = [], drawn = (kind === 'both' ? ['natural', 'platform'] : [kind]).flatMap(ground => Array.from({ length: lots }, (_, index) => drawLot(seed, ground, index)));
+		const sides = [], drawn = (kind === 'both' ? grounds : [kind]).flatMap(ground => Array.from({ length: lots }, (_, index) => draw(seed, ground, index)));
 		let next = 0;
 		try {
-			for (const [i, name] of SIDES.entries()) sides.push(await openSide(name, path.join(out, `${seed}-${name}`), { jar, port: port + i * 3, seed, property }));
+			for (const [i, name] of SIDES.entries()) sides.push(await openSide(name, path.join(out, `${seed}-${name}`), { jar, port: port + i * 3, seed, property, tickRate }));
 			for (; next < drawn.length; next++) {
-				const startedAt = Date.now(), row = await playLot(sides, drawn[next]);
+				const startedAt = Date.now(), row = await play(sides, drawn[next]);
 				await keep({ ...row, startedAt, finishedAt: Date.now() });
 				// A dead body ends its goal: what is left of this world is not played, and counted as such.
 				if (row.off?.deaths || row.on?.deaths) { next++; break; }
@@ -236,12 +256,13 @@ async function main(args) {
 	}
 	const summary = summarize(rows);
 	// The verdict of a round is its card's, read from summary.json. The exit code says whether a lot was lost to the switch, or never measured.
-	const judged = rows.map(row => ({ name: row.id, startedAt: row.startedAt, finishedAt: row.finishedAt,
-		...(row.valid ? { pass: row.on.placed || !row.off.placed, failReason: 'placed off, not on' } : UNPLAYABLE.has(row.why) ? { skipped: row.why } : { measurementStatus: 'INVALID', measurementReason: row.why }) }));
-	const finished = await finishRun(judged, { file: path.join(out, 'result.json'), hits: false });
+	const outcomes = rows.map(row => ({ name: row.id, startedAt: row.startedAt, finishedAt: row.finishedAt,
+		...(row.valid ? { pass: row.on.placed || !row.off.placed, failReason: lost } : UNPLAYABLE.has(row.why) ? { skipped: row.why } : { measurementStatus: 'INVALID', measurementReason: row.why }) }));
+	const finished = await finishRun(outcomes, { file: path.join(out, 'result.json'), hits: false });
 	console.log(finished.line);
 	await writeFile(path.join(out, 'summary.json'), JSON.stringify(summary, null, 2));
 	console.log(JSON.stringify(summary, null, 2));
 }
 
-if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await main(process.argv.slice(2));
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await round(process.argv.slice(2),
+	{ usage: USAGE, grounds: ['natural', 'platform'], draw: drawLot, play: playLot, property: 'mineagen.body.placeStep', lost: 'placed off, not on', tickRate: unshownTickRate('no round of it was played at both rates') });

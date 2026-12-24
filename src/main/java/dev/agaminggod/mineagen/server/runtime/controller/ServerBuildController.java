@@ -6,6 +6,7 @@ import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.BucketReach;
 import dev.agaminggod.mineagen.server.perception.CastLava;
+import dev.agaminggod.mineagen.server.perception.FarSight;
 import dev.agaminggod.mineagen.server.perception.PoolMemory;
 import dev.agaminggod.mineagen.server.perception.SeenTerrain;
 import dev.agaminggod.mineagen.server.perception.ThreatPerception;
@@ -265,7 +266,7 @@ public final class ServerBuildController implements ServerController {
 		if (ourLava && (lavaAge > LAVA_HOLD_TICKS || !waterLands)) return CastStep.TAKE_BACK;
 		return CastStep.WATER;
 	}
-	private enum Child { NONE, CLEAR, SHELTER, UNCOVER, REVISIT, CAST_INSTEAD }
+	private enum Child { NONE, CLEAR, OPEN_HEAD, SHELTER, UNCOVER, REVISIT, CAST_INSTEAD }
 
 	private final Structure structure;
 	private final BlockPos requested;
@@ -404,6 +405,8 @@ public final class ServerBuildController implements ServerController {
 	private Direction line;
 	private int startY = Integer.MIN_VALUE, pillarGoal = Integer.MIN_VALUE, moveStage, moveTicks, glances, cells, steps;
 	private Phase pillarReturn;
+	/** Opens what is over the head of an ordered pillar (build.pillarThrough); null for every other build. */
+	private PillarThrough through;
 	private GridPosition moveFeet, lineStart;
 	private ServerNavigationController stepWalk;
 	private boolean stepSneak;
@@ -421,6 +424,12 @@ public final class ServerBuildController implements ServerController {
 		this.size = size == null ? structure == Structure.PILLAR ? DEFAULT_PILLAR : DEFAULT_BRIDGE : size;
 		this.deadline = now + timeoutMs;
 		this.environment = environment;
+	}
+
+	/** The AI's own pillar goes on through what is over the head (switch build.pillarThrough). */
+	public ServerBuildController pillarsThrough() {
+		if (structure == Structure.PILLAR) through = PillarThrough.of();
+		return this;
 	}
 
 	/** Only the last part of the order: lights a whole frame that stands at {@code origin}. */
@@ -649,6 +658,11 @@ public final class ServerBuildController implements ServerController {
 				}
 				pause = 4;
 				return running();
+			}
+			case OPEN_HEAD -> {
+				if (result.state() == State.SUCCEEDED) { cleared++; return running(); }
+				return fail(player, "BUILD_BLOCKED", "The block over the head at " + xyz(through.opened) + " did not come out (" + result.reasonCode() + " " + result.message()
+						+ "); the pillar stopped at " + (ServerTravelController.feet(player).y() - startY) + " of " + size + " blocks");
 			}
 			case CLEAR -> {
 				if (result.state() == State.SUCCEEDED) {
@@ -2583,14 +2597,19 @@ public final class ServerBuildController implements ServerController {
 			return end(player, TickResult.succeeded("PILLAR_BUILT", facts(player) + "; stood up " + (current.y() - startY) + " blocks on a pillar at "
 					+ current.x() + "," + current.y() + "," + current.z()));
 		}
+		if (through != null) {
+			TickResult first = openHead(player, current, now);
+			if (first != null) return first;
+		}
 		BlockPos head = new BlockPos(current.x(), current.y() + 2, current.z());
 		BlockState above = known(player, head);
-		if (above == null) {
+		boolean opens = through != null && PillarThrough.midStep(moveStage, player.onGround());
+		if (above == null && !opens) {
 			if (lookTicks++ < 15) { apply(player, new AgentInputStates.MotorTarget(player.getYRot(), -90.0F, false, false, false), false, now); return running(); }
 			return fail(player, "BUILD_BLOCKED", "The cell over the head at " + xyz(head) + " is unseen; the pillar stopped at " + (current.y() - startY) + " blocks");
 		}
 		lookTicks = 0;
-		if (!above.getCollisionShape(player.level(), head).isEmpty() || !above.getFluidState().isEmpty())
+		if (!opens && (!above.getCollisionShape(player.level(), head).isEmpty() || !above.getFluidState().isEmpty()))
 			return fail(player, "BUILD_BLOCKED", describe(above) + " over the head at " + xyz(head) + " stops the pillar at " + (current.y() - startY) + " of " + size + " blocks");
 		if (moveStage == 0) {
 			// No block asked: plain fillers first, so the tower never spends ore while cobblestone or dirt is left.
@@ -2627,6 +2646,65 @@ public final class ServerBuildController implements ServerController {
 		return running();
 	}
 
+
+	/** {@link PillarThrough}: to the middle of the block, then the block over the head out. Null when the step up may begin. */
+	private TickResult openHead(ServerPlayer player, GridPosition current, long now) {
+		if (PillarThrough.midStep(moveStage, player.onGround())) return null;
+		through.at(current.y());
+		double dx = current.x() + 0.5D - player.getX(), dz = current.z() + 0.5D - player.getZ();
+		if (PillarThrough.offMiddle(dx, dz) && through.steps++ < PillarThrough.STEP_TICKS) {
+			apply(player, new AgentInputStates.MotorTarget(player.getYRot(), player.getXRot(), true, false, false, (float) Math.toDegrees(Math.atan2(-dx, dz))), true, now);
+			return running();
+		}
+		BlockPos head = new BlockPos(current.x(), current.y() + 2, current.z());
+		if (through.fluid != null) return closeHead(player, head, current);
+		AgentInputStates.MotorTarget up = new AgentInputStates.MotorTarget(player.getYRot(), -90.0F, false, false, false);
+		BlockState over = known(player, head), above = known(player, head.above());
+		if (over == null) {
+			if (through.looks++ >= PillarThrough.LOOK_TICKS) return null;
+			apply(player, up, true, now);
+			return running();
+		}
+		List<BlockState> beside = new ArrayList<>();
+		for (Direction side : Direction.Plane.HORIZONTAL) beside.add(known(player, head.relative(side)));
+		boolean dug = head.equals(through.opened);
+		if (!over.getCollisionShape(player.level(), head).isEmpty()) {
+			String why = dug ? "it came down into the opening"
+					: PillarThrough.keeps(over, above, beside, FarSight.looksBuilt((ServerLevel) player.level(), over),
+							TravelBuilder.mineTicks(player, over, over.getDestroySpeed(player.level(), head))[1]);
+			if (why == null) {
+				through.opened = head;
+				try { return startChild(player, Child.OPEN_HEAD, environment.clear(player, head, Math.min(20_000L, Math.max(1L, deadline - now)))); }
+				catch (AgentDomainException refused) { why = refused.code() + " " + refused.getMessage(); }
+			}
+			return fail(player, "BUILD_BLOCKED", describe(over) + " over the head at " + xyz(head) + " stops the pillar at " + (current.y() - startY) + " of " + size + " blocks: " + why);
+		}
+		if (!dug) return null;
+		if (PillarThrough.flows(over, above, beside)) {
+			through.fluid = "a fluid showed in the opening over the head at " + xyz(head);
+			return running();
+		}
+		// It sees every side of the opening as a rule at once; one it cannot see is watched for what may flow out of it.
+		if (PillarThrough.seenAll(above, beside) || through.watched++ >= PillarThrough.WATCH_TICKS) return null;
+		apply(player, up, true, now);
+		return running();
+	}
+
+	/** Puts a block back into the opening a fluid shows in, then ends the pillar. */
+	private TickResult closeHead(ServerPlayer player, BlockPos head, GridPosition current) {
+		String item = spareItem(player), left = "; no block went back in";
+		if (full(player, head)) left = "; closed it again";
+		else if (item != null && through.plugs++ < PillarThrough.PLUG_TICKS) {
+			Vec3 aim = null;
+			try { aim = environment.aim(player, head, Direction.UP, item); }
+			catch (AgentDomainException blocked) { left += " (" + blocked.code() + ")"; }
+			if (aim != null) {
+				if (turn(player, aim, false) && place(player, head, item) == null) placed++;
+				return running();
+			}
+		}
+		return fail(player, "BUILD_BLOCKED", through.fluid + left + "; the pillar stopped at " + (current.y() - startY) + " of " + size + " blocks");
+	}
 
 	/** A 1-wide line toward x,z: travel_to's judgement of the cell ahead, its sneak-bridge for a gap, a plain step otherwise. */
 	private TickResult bridgeTick(ServerPlayer player, long now) {
