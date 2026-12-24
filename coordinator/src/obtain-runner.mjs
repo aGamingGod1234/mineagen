@@ -12,6 +12,7 @@ import { kitLeft } from './skill-fits.mjs';
 import { getSwitch } from './switches.mjs';
 import { cellKey, directBlockEvidence } from './fact-provenance.mjs';
 import { mealOf } from './meal-rule.mjs';
+import { toolWoodEnabled, toolWoodStops } from './tool-wood.mjs';
 
 export const OBTAIN_DEFAULT_TIMEOUT_MS = 900_000;
 export const OBTAIN_MAX_TIMEOUT_MS = 1_800_000;
@@ -1505,6 +1506,11 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		step(`gather ${need.count} ${need.accept.length > 3 ? need.accept[0].replace(/^[a-z]+_/, 'any ') : need.accept.join('/')}`);
 		const blockIds = [...new Set([where.blockId, ...need.blocks.map(id)])].slice(0, 8);
 		const gathered = await body.gather({ itemIds: need.accept.map(id), blockIds, count: Math.min(64, total), radius: SURFACE_RADIUS, timeoutMs: 180_000 });
+		// kit.toolWood: with trees still at hand by day, a trip for logs brings the next pickaxes' wood too.
+		if (logs && toolWoodEnabled() && gathered?.state === 'SUCCEEDED' && !body.interrupted() && !body.stopped()) {
+			const o = await body.observe();
+			await toolWood.fill({ observation: o, counts: heldCounts(o), left: left() });
+		}
 		if (gathered?.state === 'SUCCEEDED') return null;
 		if ((gathered?.broken ?? 0) > 0) return null;
 		if (body.interrupted() || body.stopped()) return 'stopped';
@@ -2003,6 +2009,7 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 	};
 	// The action danger left running (a body leg, or find's leg inside a search) goes back with every danger ending.
 	const handle = () => (running === null ? {} : { running: { actionId: running.actionId, ...(running.recoveryHint ? { recoveryHint: running.recoveryHint } : {}) } });
+	const toolWood = toolWoodStops({ gather: (args) => body.gather(args), step, now });
 	while (true) {
 		if (danger !== null && lowLeg) {
 			if (food) return end('INTERRUPTED', 'LOW_HEALTH', `Stopped at low health (${danger}); recover, then call obtain again to continue`, handle());
@@ -2120,6 +2127,8 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 		if (bodyMakesRoom) stoneKept = orderStone(target.ids, plan, counts, (spec) => fuelMembers(spec.startsWith('#') ? spec : spec.split('|')));
 
 		if (plan.unreachable.length > 0) return end('FAILED', 'NO_WAY', `No way the body can make ${plan.unreachable.join(', ')} from the game data (no recipe at a table or furnace, block in this dimension or supported mob)`);
+		// kit.toolWood: a tree at hand gives the next pickaxes' wood, unless this order goes to the trees anyway.
+		if (placed.length === 0 && !plan.needs.some((n) => n.blocks?.some((block) => /_(log|stem)$/.test(block))) && await toolWood.cut({ observation: o, counts, left: left() })) continue;
 		// Surface sources (trees, gravel, animals) before stone, stone before ore: the body is on the surface first.
 		const depth = (candidate) => candidate.kind === 'kill' || candidate.kind === 'loot' ? 0 : candidate.blocks.some((block) => ORE_BLOCKS.test(block)) ? 2 : candidate.blocks.every((block) => STONE_BLOCKS.test(block)) ? 1 : 0;
 		// A need that failed waits until the others have had their turn: gravel missed on the surface is often in the tunnels dug for iron.
