@@ -666,17 +666,11 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		if (portalOpen) return line(`enter the End portal${first}`, `portal open${lacks}`);
 		// At the frames with eyes in hand, set them first: an observation lists at most 8 blocks of a kind, so the filled
 		// count seen here is a lower bound and must not send the agent back to the Nether while it still holds eyes.
-		const empty = frame && frame.unseen === 0 && frame.empty.length <= 3 ? ` at ${frame.empty.join(' and ')}` : '';
-		if (eyesHeld > 0 && inView) return line(`set the ender_eyes in the empty End portal frames${empty}${first}`, `${eyeFacts}${lacks}`);
+		const empty = frame && frame.unseen === 0 && frame.empty.length > 0 && frame.empty.length <= 3 ? ` at ${frame.empty.join(' and ')}` : '';
+		if (eyesHeld > 0 && inView && frame?.open !== true) return line(`set the ender_eyes in the empty End portal frames${empty}${first}`, `${eyeFacts}${lacks}`);
 		// A death since the visit lost the kit: it comes back before the portal return or the rebuild below.
 		const again = rekit();
 		if (again !== null) return again;
-		// The frame is remembered (frame-count.mjs): away from it, back with what it lacks or straight in once it is open.
-		if (frame && !inView) {
-			const place = `the End portal at ${frame.x},${frame.y},${frame.z}`;
-			if (frame.open) return line(`go back to ${place} and enter it${first}`, `it is open: no more eyes needed${lacks}`);
-			if (eyesHeld > 0 && eyesNeeded === 0) return line(`go back to ${place} and set ${EYES - filled} ender_eyes in its empty frames${first}`, `${eyeFacts}${lacks}`);
-		}
 		// Eyes in hand: no trip back to the Nether until they are set. A player follows the eyes to the stronghold and sets every
 		// eye before counting what is still short, since a portal often comes with eyes already set.
 		if (EYES_HOLD() && eyesHeld > 0 && (rodsMissing > 0 || pearlsMissing > 0) && !(frame && frame.unseen === 0)) {
@@ -709,6 +703,12 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		const rebuild = ROUTE.slice(0, ROUTE.findIndex(row => row.id === 'iron_pickaxe') + 1).find(row => !['food_stock', 'trip_wood', 'iron_trip'].includes(row.id) && !done(row));
 		if (rebuild !== undefined) { const [next, why] = rebuild.next(facts); return line(next, `${why}; rebuild after the Nether visit`); }
 		if (foodAdviceNeeded(o) && food < 10) return line(`obtain cooked_beef count ${20 - food} before going on (food ${food}/10)`, eyeFacts);
+		// The frame is remembered (frame-count.mjs): in once it is open, back with what it lacks.
+		if (frame) {
+			const place = `the End portal at ${frame.x},${frame.y},${frame.z}`;
+			if (frame.open) return line(`${inView ? 'enter' : 'go back to'} ${place}${inView ? '' : ' and enter it'}${first}`, `it is open: no more eyes needed${lacks}`);
+			if (!inView && eyesHeld > 0 && eyesNeeded === 0) return line(`go back to ${place} and set ${EYES - filled} ender_eyes in its empty frames${first}`, `${eyeFacts}${lacks}`);
+		}
 		if (!frame && frames.some(b => /^minecraft:(?:(?:mossy_|cracked_)?stone_bricks|iron_bars)$/.test(b?.blockId ?? '')))
 			return line('find block end_portal_frame walks observed passages to the portal room; resume after handling danger or a blocked doorway', eyeFacts);
 		if (rodsMissing > 0 || pearlsMissing > 0) return line(`go back to the Nether for ${[rodsMissing ? `${rodsMissing} blaze_rods` : null, pearlsMissing ? `${pearlsMissing} ender_pearls` : null].filter(Boolean).join(' and ')}`, eyeFacts);

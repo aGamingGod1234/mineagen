@@ -2,7 +2,7 @@ import { FRAME_EYES } from './eye-plan.mjs';
 import { getSwitch } from './switches.mjs';
 
 // end.frameCount: which cells of an End portal frame hold an eye, kept in plan memory (known.endFrames). An eye never leaves
-// a frame, so what was seen set stays set. A sample lists at most 8 frame blocks, and none once the body has left the room.
+// a frame, so what was seen set stays set; one known only from the bot's own click goes again once its cell is seen empty. A sample lists at most 8 frame blocks, and none once the body has left the room.
 
 const FRAME = 'minecraft:end_portal_frame', EYE = 'minecraft:ender_eye', PORTAL = 'minecraft:end_portal';
 const OVERWORLD = 'minecraft:overworld', END = 'minecraft:the_end';
@@ -33,20 +33,26 @@ function frameFor(known, p, make) {
 	const rows = known.endFrames ?? [];
 	const found = rows.find(f => f.y === p.y && centres([...cellsOf(f), [p.x, p.z]]).length > 0);
 	if (found || !make) return found ?? null;
-	const frame = { y: p.y, set: [], empty: [], open: false };
+	const frame = { y: p.y, set: [], empty: [], clicked: [], open: false };
 	known.endFrames = [...rows, frame].slice(-MAX_FRAMES);
 	return frame;
 }
-function mark(frame, p, eye) {
-	const key = keyOf(p.x, p.z);
-	if (frame.set.includes(key) || !eye && frame.empty.includes(key)) return false;
-	frame.empty = frame.empty.filter(k => k !== key);
+function mark(frame, p, eye, clicked = false) {
+	const key = keyOf(p.x, p.z), wasClick = frame.clicked.includes(key);
+	if (frame.set.includes(key) ? !wasClick || clicked : !eye && frame.empty.includes(key)) return false;
+	for (const list of ['set', 'empty', 'clicked']) frame[list] = frame[list].filter(k => k !== key);
 	(eye ? frame.set : frame.empty).push(key);
-	if (frame.set.length === FRAME_EYES) frame.open = true;
+	if (clicked) frame.clicked.push(key);
 	return true;
 }
+/** open: the portal was seen or gone through; else a full frame is an open one. */
+const isOpen = frame => frame.open || frame.set.length === FRAME_EYES;
 /** Newest last: the frame the body last had to do with is the one its counts are about. */
-const latest = (known, frame) => { known.endFrames = [...known.endFrames.filter(f => f !== frame), frame]; };
+function latest(known, frame) {
+	if (known.endFrames.at(-1) === frame) return false;
+	known.endFrames = [...known.endFrames.filter(f => f !== frame), frame];
+	return true;
+}
 
 /** Frame blocks in a live sample, the portal inside them, and the step into the End. */
 export function rememberFrameEyes(known, o, environment = process.env) {
@@ -64,7 +70,7 @@ export function rememberFrameEyes(known, o, environment = process.env) {
 		const eye = b.blockId === FRAME ? eyeOf(b) : null;
 		if (eye === null) continue;
 		const frame = frameFor(known, b, true);
-		if (mark(frame, b, eye)) { latest(known, frame); changed = true; }
+		changed = [mark(frame, b, eye), latest(known, frame)].includes(true) || changed;
 	}
 	for (const b of rows) {
 		if (b.blockId !== PORTAL) continue;
@@ -102,7 +108,7 @@ export class FrameClicks {
 		const clicks = this.#clicks.splice(0);
 		if (!before || first - before.at > CLICK_LIFE_MS || before.eyes - after.eyes < clicks.length) return false;
 		let changed = false;
-		for (const c of clicks) { const frame = frameFor(known, c, false); if (frame && mark(frame, c, true)) { latest(known, frame); changed = true; } }
+		for (const c of clicks) { const frame = frameFor(known, c, false); if (frame && mark(frame, c, true, true)) { latest(known, frame); changed = true; } }
 		return changed;
 	}
 }
@@ -110,7 +116,7 @@ export class FrameClicks {
 /** Frames a saved file may hold; anything else is dropped. */
 export function restoreFrames(rows) {
 	return (Array.isArray(rows) ? rows : []).filter(f => Number.isSafeInteger(f?.y) && [f.set, f.empty].every(list => Array.isArray(list) && list.every(k => /^-?\d+,-?\d+$/.test(k))))
-		.map(f => { const set = [...new Set(f.set)]; return { y: f.y, set, empty: [...new Set(f.empty)].filter(k => !set.includes(k)), open: f.open === true }; })
+		.map(f => { const set = [...new Set(f.set)]; return { y: f.y, set, empty: [...new Set(f.empty)].filter(k => !set.includes(k)), clicked: (Array.isArray(f.clicked) ? f.clicked : []).filter(k => set.includes(k)), open: f.open === true }; })
 		.filter(f => centres(cellsOf(f)).length > 0).slice(-MAX_FRAMES);
 }
 
@@ -118,9 +124,9 @@ export function restoreFrames(rows) {
 export function frameHeld(known, environment = process.env) {
 	const frame = frameCountOn(environment) ? known?.endFrames?.at(-1) : null;
 	if (!frame) return null;
-	const cells = cellsOf(frame), at = centres(cells), [x, z] = at.length === 1 ? at[0] : cells[0];
-	return { x, y: frame.y, z, set: frame.open ? FRAME_EYES : frame.set.length, unseen: frame.open ? 0 : FRAME_EYES - cells.length, open: frame.open,
-		empty: frame.open ? [] : frame.empty.map(k => { const [a, b] = k.split(','); return `${a},${frame.y},${b}`; }) };
+	const cells = cellsOf(frame), at = centres(cells), [x, z] = at.length === 1 ? at[0] : cells[0], open = isOpen(frame);
+	return { x, y: frame.y, z, set: open ? FRAME_EYES : frame.set.length, unseen: open ? 0 : FRAME_EYES - cells.length, open,
+		empty: open ? [] : frame.empty.map(k => { const [a, b] = k.split(','); return `${a},${frame.y},${b}`; }) };
 }
 
 /** Eyes, pearls and rods a plan check may count as got: 12 fill a frame, so what it holds and any margin above 12 are not to be fetched again. */

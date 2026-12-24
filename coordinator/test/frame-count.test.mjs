@@ -79,6 +79,36 @@ test('a click that took no eye counts for nothing', () => {
 	assert.equal(frameHeld(known, ON).set, 0);
 });
 
+test('an eye counted from a click goes again once its cell is seen empty, and an open portal with it', () => {
+	const known = lookedAt(11), clicks = new FrameClicks();
+	clicks.sample(known, sample([['ender_eye', 1]], [], { at: 100 }), ON);
+	clicks.click(known, click(CELLS[11], 200, 210), place, ON);
+	clicks.sample(known, sample([], [], { at: 300 }), ON);
+	assert.equal(frameHeld(known, ON).open, true);
+	const back = restoreKnown(JSON.parse(JSON.stringify(known)));
+	for (const kept of [known, back]) {
+		assert.equal(seen(kept, CELLS.slice(11), false), true);
+		assert.deepEqual([frameHeld(kept, ON).set, frameHeld(kept, ON).open], [11, false]);
+	}
+	clicks.sample(known, sample([['ender_eye', 1]], [], { at: 400 }), ON);
+	clicks.click(known, click(CELLS[11], 500, 510), place, ON);
+	clicks.sample(known, sample([], [], { at: 600 }), ON);
+	seen(known, CELLS.slice(11), true);
+	assert.equal(seen(known, CELLS.slice(11), false), false, 'seen set since: it stays');
+	assert.equal(frameHeld(known, ON).open, true);
+});
+
+test('tools and food come before the way back to the portal; at an open frame it says enter, never set', () => {
+	const known = lookedAt(12), hurt = { player: { health: 6, foodLevel: 5, x: 0, y: 70, z: 0 } };
+	const bag = (items, extra) => { process.env.MINEAGEN_END_FRAME_COUNT = 'on'; try { return routeLine({ observation: { ...sample(items), ...extra }, known, evaluate: evaluatePlanCheck, environment: ON }); } finally { delete process.env.MINEAGEN_END_FRAME_COUNT; } };
+	assert.match(bag([['iron_pickaxe', 1]], hurt), /obtain cooked_beef/);
+	assert.match(bag([]), /obtain wooden_pickaxe/);
+	for (const eyes of [[], [['ender_eye', 2]]]) assert.match(route(eyes, known, { blocks: [frameRow(CELLS[0], true)] }), /next step: enter the End portal at 980,-36,-1381/);
+	const far = CELLS.map(c => ({ ...c, x: c.x + 900 }));
+	seen(known, far.slice(0, 5), false); seen(known, CELLS.slice(0, 3), true);
+	assert.equal(frameHeld(known, ON).x, CENTRE[0], 'the frame looked at last counts, also when nothing in it is new');
+});
+
 test('one eye short: the line asks for one eye, in the Overworld and in the Nether, and off for a full set again', () => {
 	const known = lookedAt(11);
 	assert.match(route([], known), /go back to the Nether for 1 blaze_rods and 1 ender_pearls \(rods 0\/1, pearls 0\/1, eyes 0 held \+ 11 set of 12 at 980,-36,-1381/);
