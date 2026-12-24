@@ -114,3 +114,10 @@ test('a plain log stands upright on what is drawn below it, and lies as named', 
 	const plan = compileBuildPlan({ parts: [{ cells: [[0, 1, 0], [0, 2, 0], [3, 5, 0]], block: 'oak_log' }, { cells: [[1, 2, 0]], block: 'oak_log[axis=x]' }, { cells: [[4, 1, 0]], block: 'mushroom_stem' }] });
 	assert.deepEqual([[0, 1, 0], [0, 2, 0], [3, 5, 0], [1, 2, 0], [4, 1, 0]].map((cell) => at(plan, ...cell)), ['oak_log[axis=y]', 'oak_log[axis=y]', 'oak_log', 'oak_log[axis=x]', 'mushroom_stem']);
 });
+
+test('a door or bed drawn with both halves opens nothing beyond it', () => {
+	const door = compileBuildPlan({ parts: [{ box: [0, 1, 0, 0, 4, 0], block: 'stone' }, { cells: [[0, 1, 0], [0, 2, 0]], block: 'oak_door[facing=north]' }] });
+	assert.deepEqual([1, 2, 3, 4].map((y) => at(door, 0, y, 0)), ['oak_door[facing=north]', 'air', 'stone', 'stone']);
+	const bed = compileBuildPlan({ parts: [{ box: [0, 1, -3, 0, 1, 0], block: 'stone' }, { cells: [[0, 1, -2], [0, 1, -1]], block: 'red_bed[facing=north]' }] });
+	assert.deepEqual([0, -1, -2, -3].map((z) => at(bed, 0, 1, z)), ['stone', 'red_bed[facing=north]', 'air', 'stone']);
+});

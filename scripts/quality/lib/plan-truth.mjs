@@ -41,7 +41,7 @@ export function planCells(target, at) {
 	return { cells, low: ['x', 'y', 'z'].map((axis, i) => at[i] + plan.from[axis]), high: ['x', 'y', 'z'].map((axis, i) => at[i] + plan.from[axis] + plan.size[axis] - 1) };
 }
 
-/** { blocks, asDrawn, open, opened, wrong, outside }: outside lists changed cells beyond the plan's box, null when unknown. */
+/** { blocks, asDrawn, open, opened, wrong, outside }: outside lists changed cells the plan does not draw, in the rooms and round the building, null when unknown. */
 export async function planTruth(command, target, at, ground) {
 	const { cells, low, high } = planCells(target, at);
 	// A torch asked for as "torch" stands on a wall as wall_torch.
@@ -62,7 +62,8 @@ export async function planTruth(command, target, at, ground) {
 	// The earth before and behind a door has to go.
 	const doors = cells.filter(cell => /_door\b/.test(cell.block ?? '')).map(cell => cell.at);
 	const doorway = cell => doors.some(at => Math.abs(at[0] - cell[0]) + Math.abs(at[2] - cell[2]) === 1 && (cell[1] === at[1] || cell[1] === at[1] + 1));
-	if (ground) out.outside = await changed(command, near(ground, low, high), cell => cell.every((v, i) => v >= low[i] && v <= high[i]), doorway);
+	const places = new Set(cells.map(cell => cell.at.join(' '))), drawn = cell => places.has(cell.join(' '));
+	if (ground) out.outside = await changed(command, near(ground, low, high), drawn, doorway, cell => cell.every((v, i) => v >= low[i] && v <= high[i]));
 	return out;
 }
 
@@ -74,7 +75,7 @@ const SOIL = ['#minecraft:dirt', 'minecraft:grass_block', 'minecraft:podzol', 'm
 const LOOSE = ['minecraft:gravel', '#minecraft:sand'];
 
 /** Cells that differ from the copy, by halving the boxes that differ; at most 200. */
-async function changed(command, ground, inside, allowed) {
+async function changed(command, ground, drawn, allowed, within) {
 	const found = [];
 	if (ground.low.some((v, i) => v > ground.high[i])) return null;
 	let boxes = [];
@@ -85,9 +86,7 @@ async function changed(command, ground, inside, allowed) {
 		boxes.forEach(([a, b], i) => {
 			if (same[i]) return;
 			const size = a.map((v, axis) => b[axis] - v), axis = size.indexOf(Math.max(...size));
-			if (size[axis] === 0) { if (!inside(a) && !allowed(a)) found.push(a); return; }
-			// A box wholly inside the plan is the plan's own business.
-			if (inside(a) && inside(b)) return;
+			if (size[axis] === 0) { if (!drawn(a) && !allowed(a)) found.push(a); return; }
 			const middle = a[axis] + Math.floor(size[axis] / 2);
 			next.push([a, b.map((v, i2) => i2 === axis ? middle : v)], [a.map((v, i2) => i2 === axis ? middle + 1 : v), b]);
 		});
@@ -97,7 +96,8 @@ async function changed(command, ground, inside, allowed) {
 	const rows = await all(found, async cell => {
 		const was = [cell[0] + AWAY, cell[1], cell[2]].join(' ');
 		if (passed(await command(`execute if block ${cell.join(' ')} #minecraft:air`))) {
-			for (const soft of ['#minecraft:leaves', '#minecraft:replaceable', '#minecraft:flowers', ...LOOSE]) if (passed(await command(`execute if block ${was} ${soft}`))) return null;
+			// A tree that stood in the building is felled.
+			for (const soft of [...within(cell) ? ['#minecraft:logs'] : [], '#minecraft:leaves', '#minecraft:replaceable', '#minecraft:flowers', ...LOOSE]) if (passed(await command(`execute if block ${was} ${soft}`))) return null;
 			return `${passed(await command(`execute if block ${was} #minecraft:logs`)) ? 'log ' : ''}gone at ${cell.join(',')}`;
 		}
 		// Gravel and sand hanging over a cave fall in the copy as soon as it is made.

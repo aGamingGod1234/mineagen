@@ -61,14 +61,21 @@ export function compileBuildPlan({ parts, layers, key }) {
 		parts.forEach((part, index) => readPart(part, `parts[${index}]`, put, key));
 	}
 	// A door's top half and a bed's head come with the block itself: whatever a wall or floor put there makes way.
-	for (const { x, y, z, block } of [...cells.values()]) {
-		if (block === null) continue;
-		if (block.id.endsWith('_door')) put(x, y + 1, z, null);
-		else if (block.id.endsWith('_bed')) {
+	// Drawn with both halves, the second one is that top or head and opens nothing beyond it.
+	const halves = [];
+	for (const { x, y, z, block } of cells.values()) {
+		if (block?.id.endsWith('_door')) halves.push({ x, y, z, id: block.id, step: [0, 1, 0], along: y });
+		else if (block?.id.endsWith('_bed')) {
 			const step = STEP[block.properties.get('facing') ?? ''];
 			if (!step) bad(`the bed at ${x},${y},${z} needs a facing, such as "red_bed[facing=north]": its head lies that way`);
-			put(x + step[0], y, z + step[2], null);
+			halves.push({ x, y, z, id: `${block.id} ${step}`, step, along: x * step[0] + z * step[2] });
 		}
+	}
+	const second = new Set();
+	for (const { x, y, z, id, step } of halves.sort((a, b) => a.along - b.along)) {
+		if (second.has(`${x},${y},${z} ${id}`)) continue;
+		put(x + step[0], y + step[1], z + step[2], null);
+		second.add(`${x + step[0]},${y + step[1]},${z + step[2]} ${id}`);
 	}
 	// A log or pillar named without a way it lies stands upright on what is drawn below it or on the ground, as anyone means it.
 	for (const cell of cells.values()) {

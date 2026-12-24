@@ -192,7 +192,8 @@ public final class ServerPlanController implements ServerController {
 	private record Tower(BlockPos foot, BlockPos top) { }
 	private final List<Tower> towers = new ArrayList<>();
 	private Tower goingDown;
-	private int leftStanding;
+	/** Blocks of its own pillars it did not get away. */
+	private final Set<BlockPos> stillThere = new HashSet<>();
 	private int falls;
 	private int descendTries, middled = Integer.MIN_VALUE;
 	/** Cells leaned out for in vain, or being leaned out for. */
@@ -206,6 +207,10 @@ public final class ServerPlanController implements ServerController {
 	private final Set<BlockPos> propped = new HashSet<>();
 	/** Cells left open until the block that is laid from there stands. */
 	private final Map<BlockPos, Work> held = new HashMap<>();
+	/** Blocks laid by an earlier order and not seen again since. */
+	private final Set<BlockPos> fromMemory = new HashSet<>();
+	/** So many blocks of somebody's in the drawing's place are a stray torch or fence; more are a building. */
+	private static final int MAX_FOREIGN = 3;
 	private final Set<BlockPos> cutRound = new HashSet<>();
 	/** Holes under doors and carpets, filled so that they stand. */
 	private final Set<BlockPos> footed = new HashSet<>();
@@ -292,6 +297,15 @@ public final class ServerPlanController implements ServerController {
 		towers.clear();
 		if (pillarFoot != null && pillarTop > pillarFoot.getY()) note.towers.add(new Tower(pillarFoot, pillarFoot.atY(pillarTop)));
 		pillarFoot = null;
+		// What it had begun to take down is still its own, block on block a pillar again.
+		Set<BlockPos> own = new HashSet<>(stillThere);
+		for (Work work : left) if (work.own) own.add(work.at);
+		for (BlockPos at : own) {
+			if (own.contains(at.below())) continue;
+			BlockPos top = at.above();
+			while (own.contains(top)) top = top.above();
+			if (!note.towers.contains(new Tower(at, top))) note.towers.add(new Tower(at, top));
+		}
 		for (BlockPos at : props.keySet()) if (left.stream().noneMatch(work -> work.prop && work.at.equals(at))) note.towers.add(new Tower(at, at.above()));
 		props.clear();
 	}
@@ -504,12 +518,29 @@ public final class ServerPlanController implements ServerController {
 				|| state.is(Blocks.SNOW_BLOCK) || state.is(Blocks.SNOW) || state.is(Blocks.CLAY) || state.is(Blocks.MOSS_BLOCK) || state.is(Blocks.CALCITE) || state.is(Blocks.END_STONE);
 	}
 
+	/** What only a hand makes or lays: a wall, a window, furniture, a field. */
+	private static boolean made(BlockState state) {
+		Block block = state.getBlock();
+		if (natural(state) || state.is(BlockTags.LOGS) || state.is(BlockTags.LEAVES)) return false;
+		if (state.hasBlockEntity() || block instanceof net.minecraft.world.level.block.StairBlock || block instanceof net.minecraft.world.level.block.SlabBlock || block instanceof net.minecraft.world.level.block.DoorBlock
+				|| block instanceof net.minecraft.world.level.block.FenceBlock || block instanceof net.minecraft.world.level.block.FenceGateBlock || block instanceof net.minecraft.world.level.block.WallBlock
+				|| block instanceof net.minecraft.world.level.block.BedBlock || block instanceof net.minecraft.world.level.block.CarpetBlock || block instanceof net.minecraft.world.level.block.LadderBlock
+				|| block instanceof net.minecraft.world.level.block.TrapDoorBlock || block instanceof net.minecraft.world.level.block.CropBlock || block instanceof net.minecraft.world.level.block.BaseRailBlock
+				|| block instanceof net.minecraft.world.level.block.LanternBlock || block instanceof net.minecraft.world.level.block.CraftingTableBlock || state.is(BlockTags.PLANKS) || state.is(BlockTags.WOOL)) return true;
+		String name = describe(state);
+		return name.contains("glass") || name.contains("brick") || name.contains("cobble") || name.contains("concrete") || name.contains("polished") || name.contains("smooth_") || name.contains("chiseled") || name.contains("cut_")
+				|| name.contains("torch") || name.contains("farmland") || name.contains("hay_block") || name.contains("bookshelf") || name.contains("dirt_path");
+	}
+
 	private static long key(int x, int z) { return (long) x << 32 | z & 0xFFFFFFFFL; }
 
 	/** The place is chosen: what stands already, and whether the bag holds the rest. */
 	private TickResult check(ServerPlayer player) {
 		note = notes(player).stream().filter(old -> old.hash == plan.hash && old.dimension.equals(dimension) && old.at.equals(origin)).findFirst().orElseGet(() -> new Note(dimension, plan.hash, origin));
 		note.finished = false;
+		boolean begun = !note.done.isEmpty();
+		Map<String, Integer> somebodys = new TreeMap<>();
+		fromMemory.clear();
 		left.clear();
 		solidPlan.clear();
 		drawn.clear();
@@ -526,9 +557,21 @@ public final class ServerPlanController implements ServerController {
 				if (at.getY() <= origin.getY() && filled.contains(at.below())) buried.add(at.below());
 			}
 			Work work = new Work(at, cell.kind());
-			if (done(player, work)) { if (cell.kind() != null) standing++; continue; }
+			if (done(player, work)) {
+				if (cell.kind() != null) standing++;
+				if (known(player, at) != null) note.done.add(at); else if (cell.kind() != null) fromMemory.add(at);
+				continue;
+			}
 			left.add(work);
+			BlockState there = known(player, at);
+			if (!begun && there != null && made(there) && notes(player).stream().noneMatch(old -> old.dimension.equals(dimension) && old.done.contains(at))) somebodys.merge(describe(there), 1, Integer::sum);
 			if (cell.kind() != null) (known(player, at) == null ? unseen : need).merge(cell.kind().item(), 1, Integer::sum);
+		}
+		int foreign = somebodys.values().stream().mapToInt(Integer::intValue).sum();
+		if (foreign > MAX_FOREIGN && foreign > standing) {
+			StringBuilder text = new StringBuilder();
+			somebodys.forEach((block, count) -> text.append(text.isEmpty() ? "" : ", ").append(count).append(' ').append(block));
+			return fail(player, "BUILD_BLOCKED", "Something somebody built stands there: " + text + ". Nothing was touched; name another place, or have it taken down first");
 		}
 		// On a building begun before, a cell out of sight may well stand: what it lacks is said when it is looked at.
 		if (standing == 0) unseen.forEach((item, count) -> need.merge(item, count, Integer::sum));
@@ -603,8 +646,18 @@ public final class ServerPlanController implements ServerController {
 	private TickResult missing(ServerPlayer player, Map<String, Integer> need, int up) {
 		if (partial || player.isCreative()) return null;
 		StringBuilder text = new StringBuilder();
+		// Its own pillars, still to be taken down, are in its hands again before they are needed.
+		Map<String, Integer> stacked = new HashMap<>();
+		int high = 0;
+		for (Tower tower : note.towers) for (BlockPos at = tower.foot(); at.getY() < tower.top().getY(); at = at.above()) {
+			BlockState state = known(player, at);
+			if (state == null || state.canBeReplaced()) continue;
+			stacked.merge(BuiltInRegistries.ITEM.getKey(state.getBlock().asItem()).toString(), 1, Integer::sum);
+			high++;
+		}
+		up -= high;
 		need.forEach((item, count) -> {
-			int have = ServerBuildController.carried(player, item);
+			int have = ServerBuildController.carried(player, item) + stacked.getOrDefault(item, 0);
 			if (have < count) text.append(text.isEmpty() ? "" : ", ").append(count - have).append(" more ").append(shortName(item)).append(" (").append(have).append(" of ").append(count).append(')');
 		});
 		// A tall one needs something to stand on; the body takes it away again and has it back.
@@ -1046,7 +1099,7 @@ public final class ServerPlanController implements ServerController {
 	private TickResult drop(Work work) {
 		current = null;
 		left.remove(work);
-		if (work.own) leftStanding++;
+		if (work.own) stillThere.add(work.at);
 		if (work.prop) props.remove(work.at);
 		else if (!work.trim) failed.add(work);
 		return running();
@@ -1062,7 +1115,7 @@ public final class ServerPlanController implements ServerController {
 			standing++;
 			if (byHand) { placed++; laid = work.at; laidAt = tick; }
 			note.done.add(work.at);
-		}
+		} else if (work.kind == null && !work.trim) note.done.add(work.at);
 		triedSpots.clear();
 		unreachable.clear();
 		blocked.clear();
@@ -1082,7 +1135,7 @@ public final class ServerPlanController implements ServerController {
 
 	private boolean done(ServerPlayer player, Work work) {
 		BlockState state = known(player, work.at);
-		if (state == null) return work.kind != null && note.done.contains(work.at);
+		if (state == null) return !work.trim && note.done.contains(work.at);
 		if (work.kind != null) {
 			boolean stands = work.kind.stands(state);
 			if (!stands) note.done.remove(work.at);
@@ -1540,7 +1593,7 @@ public final class ServerPlanController implements ServerController {
 			if (!(stack.getItem() instanceof BlockItem) || !ServerBuildController.pillarFiller(stack)) continue;
 			String item = BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
 			int have = ServerBuildController.carried(player, item), spare = have - need.getOrDefault(item, 0);
-			if (have >= height && spare > bestSpare) { best = item; bestSpare = spare; }
+			if (have >= height && spare > bestSpare && (asked == null || spare >= height)) { best = item; bestSpare = spare; }
 		}
 		return best;
 	}
@@ -1697,9 +1750,9 @@ public final class ServerPlanController implements ServerController {
 			for (Work work : failed) known.add(work.at);
 			for (BuildPlan.Cell cell : plan.cells) {
 				Work work = new Work(origin.offset(cell.offset()), cell.kind());
-				if (cell.kind() == null || known.contains(work.at) || done(player, work)) continue;
+				if (known.contains(work.at) || done(player, work) || cell.kind() == null && known(player, work.at) == null) continue;
 				left.add(work);
-				standing--;
+				if (cell.kind() != null) standing--;
 			}
 			if (!left.isEmpty()) return running();
 		}
@@ -1728,11 +1781,17 @@ public final class ServerPlanController implements ServerController {
 
 	private String facts() {
 		if (note == null) return "build plan";
+		int own = stillThere.size() + (pillarFoot != null ? pillarTop - pillarFoot.getY() : 0);
+		for (Work work : left) if (work.own) own++;
+		for (Tower tower : towers) own += tower.top().getY() - tower.foot().getY();
+		long unlooked = fromMemory.stream().filter(at -> !lastSeen.containsKey(at.asLong())).count();
 		return "build plan: " + standing + " of " + total + " blocks stand as drawn at " + xyz(origin) + " (the plan's 0,0,0; from " + xyz(origin.offset(plan.low)) + " to "
 				+ xyz(origin.offset(plan.high)) + "); placed " + placed + ", cleared " + opened + " cells"
 				+ (footed.isEmpty() ? "" : "; put " + footed.size() + " blocks of its own where the ground was missing under a door or carpet")
 				+ (falls > 0 ? "; fell " + falls + " times without much harm" : "")
-				+ (leftStanding > 0 ? "; " + leftStanding + " blocks of its own step-up pillar still stand" : "");
+				+ (unlooked > 0 ? "; " + unlooked + " of them are out of sight now and were taken to stand as they were left" : "")
+				+ (own > 0 ? "; " + own + " blocks of its own step-up pillar still stand" : "")
+				+ (pillarFoot != null && pillarTop > pillarFoot.getY() ? "; it stands on that pillar, " + (pillarTop - pillarFoot.getY()) + " above the ground" : "");
 	}
 
 	private double progress() {
