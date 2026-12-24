@@ -128,7 +128,7 @@ public final class CarryOnController implements ServerController {
 
 	/** The controller moving the body now: the executor's hazard and report rules look at that one. */
 	public static ServerController acting(ServerController controller) {
-		return !(controller instanceof CarryOnController carry) ? controller : carry.between != null ? carry.between : carry.inner;
+		return EscapeWalls.acting(!(controller instanceof CarryOnController carry) ? controller : carry.between != null ? carry.between : carry.inner);
 	}
 
 	@Override

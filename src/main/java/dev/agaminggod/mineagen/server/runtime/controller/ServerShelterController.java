@@ -60,6 +60,9 @@ public final class ServerShelterController implements ServerController {
 		return List.of();
 	}
 
+	/** In the message of a build that ended on a body in a wall's place. */
+	static final String IN_THE_WAY = " stands in the wall cell ";
+
 	private final BlockPos center;
 	private final Direction opening;
 	private final List<Cell> cells;
@@ -243,7 +246,7 @@ public final class ServerShelterController implements ServerController {
 		}
 		var occupant = player.level().getEntitiesOfClass(net.minecraft.world.entity.LivingEntity.class, cellBox, mob -> mob != player && mob.isAlive());
 		if (!occupant.isEmpty()) return finish(player, "SHELTER_BLOCKED", net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.getKey(occupant.getFirst().getType())
-				+ " stands in the wall cell " + at.toShortString(), false);
+				+ IN_THE_WAY + at.toShortString(), false);
 		if (++cellTicks > 80) return finish(player, crouched ? "SNEAK_SHELTER_BLOCKED" : "SHELTER_BLOCKED",
 				"Could not repair " + describe(player, at, known) + (crouched ? " while holding sneak:true; construction handed back crouched: " : ": ") + refusal, false);
 		Vec3 aim = Vec3.atCenterOf(at.relative(cell.face().getOpposite())).add(cell.face().getStepX() * 0.499D, cell.face().getStepY() * 0.499D, cell.face().getStepZ() * 0.499D);

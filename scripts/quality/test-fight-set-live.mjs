@@ -22,6 +22,10 @@
 //                       walk   the model busy elsewhere: navigate_to the far end of the place and back, again and again,
 //                              as most real fight deaths came under a travel or a walk.
 //                       flee   the model's other answer: flee_from the nearest of the mobs (14 blocks, 8 s), again and again.
+//                       escape the model asks to be brought to safety: escape, then THINK_S (default 6) seconds of thought, and again.
+//                              Each answer is kept with whether any of the mobs then had a clear line to the body (line). After the
+//                              fight or the window it orders a 15-block walk back (row.exit): a body that cannot leave its box fails there. It carries a pickaxe
+//                              besides the kit, as a body in the Nether does. The walk has room on open and bridge only.
 // Every fight arms the default reflexes as the coordinator arms them (ReflexBook), with night set so drowned and the rest
 // hunt the body, natural spawning off, the mob persistent and, for the neutral ones (piglin, zombified piglin), angered
 // at the body by a 0.5 hit from it. A fight ends when the mob is dead, the body is dead, or WINDOW_S game seconds pass.
@@ -32,8 +36,8 @@
 // firings: every reflex firing the server's danger log ended inside the fight, the one a death cut short included (the
 // once-a-second observation never carries that one: a dead body sends none). hits: the melee and other hits taken,
 // how many the shield blocked, and the damage the unblocked ones did, from the same log.
-// Env: ARENA_JAR, MOBS (default all ten), PLACES (open,tight,ledge), KITS (iron,chest,none,stone,bag), STANDINS (fight,idle,walk,flee),
-// REPEATS (default 1), DIST (default 8), WINDOW_S (default 40), GROUP, START_HEALTH (default 20). Launch under slot.sh live with
+// Env: ARENA_JAR, MOBS (default all ten), PLACES (open,tight,ledge), KITS (iron,chest,none,stone,bag), STANDINS (fight,idle,walk,flee,escape),
+// REPEATS (default 1), FIRST_REPEAT (default 1: the number the first one carries), DIST (default 8), WINDOW_S (default 40), GROUP, START_HEALTH (default 20). Launch under slot.sh live with
 // ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME set.
 import { mkdir, writeFile, readFile, readdir } from 'node:fs/promises';
 import { createReadStream } from 'node:fs';
@@ -68,7 +72,15 @@ const MOBS = {
 	zombified_piglin: { nbt: ',IsBaby:0b,equipment:{mainhand:{id:"minecraft:golden_sword",count:1}}', provoke: true, count: 3 },
 	wither_skeleton: { nbt: ',equipment:{mainhand:{id:"minecraft:stone_sword",count:1}}', count: 2 },
 	magma_cube: { nbt: ',Size:1', count: 2 },
+	// The full-grown cube (hits for 6), and a ghast shooting from past the 16 blocks the danger list reaches.
+	big_magma_cube: { type: 'magma_cube', nbt: ',Size:3', count: 2 },
+	// A ghast picks only a player within 4 blocks of its own height.
+	ghast: { nbt: '', hover: 3, count: 1, far: 20 },
 };
+// Mobs a run plays when MOBS is not set: the ten the set began with, so its older totals stay comparable.
+const FIRST_TEN = Object.keys(MOBS).filter(name => !['big_magma_cube', 'ghast'].includes(name));
+const typeOf = mob => MOBS[mob].type ?? mob;
+const THINK_S = Number(process.env.THINK_S ?? 6);
 const GROUP = process.env.GROUP === undefined ? null : Number(process.env.GROUP);
 // BEHIND: one more mob (any kind above, the same kind too) summoned 2 blocks behind the body, facing away from it: the
 // second attacker that hits from behind while the body fights, flees or walks from the group ahead. The stand-ins still
@@ -78,14 +90,15 @@ const BEHIND = process.env.BEHIND || null;
 // read before the fight's counter starts, so it is not counted.
 const START_HEALTH = Number(process.env.START_HEALTH ?? 20);
 const list = (name, fallback) => (process.env[name] ?? fallback).split(',').map(x => x.trim()).filter(Boolean);
-const MOB_LIST = list('MOBS', Object.keys(MOBS).join(',')), PLACES = list('PLACES', 'open,tight,ledge'), KITS = list('KITS', 'iron,none');
+const MOB_LIST = list('MOBS', FIRST_TEN.join(',')), PLACES = list('PLACES', 'open,tight,ledge'), KITS = list('KITS', 'iron,none');
 const STANDINS = list('STANDINS', 'fight,idle');
+const FIRST_REPEAT = Number(process.env.FIRST_REPEAT ?? 1);
 const REPEATS = Number(process.env.REPEATS ?? 1), DIST = Number(process.env.DIST ?? 8), WINDOW_S = Number(process.env.WINDOW_S ?? 40);
 for (const m of MOB_LIST) if (!MOBS[m]) { console.error(`unknown mob ${m}`); process.exit(2); }
 if (BEHIND && !MOBS[BEHIND]) { console.error(`unknown BEHIND mob ${BEHIND}`); process.exit(2); }
 for (const p of PLACES) if (!['open', 'tight', 'ledge', 'bridge'].includes(p)) { console.error(`unknown place ${p}`); process.exit(2); }
 for (const k of KITS) if (!['iron', 'chest', 'none', 'stone', 'bag'].includes(k)) { console.error(`unknown kit ${k}`); process.exit(2); }
-for (const t of STANDINS) if (!['fight', 'idle', 'walk', 'flee'].includes(t)) { console.error(`unknown stand-in ${t}`); process.exit(2); }
+for (const t of STANDINS) if (!['fight', 'idle', 'walk', 'flee', 'escape'].includes(t)) { console.error(`unknown stand-in ${t}`); process.exit(2); }
 const planned = MOB_LIST.length * PLACES.length * KITS.length * STANDINS.length * REPEATS;
 
 const hash = createHash('sha256'); for await (const chunk of createReadStream(jar)) hash.update(chunk);
@@ -101,6 +114,33 @@ const alive = async () => {
 	await s.command('execute store result storage mineagen:fightset alive int 1 if entity @e[tag=fightset]');
 	return number(await s.command('data get storage mineagen:fightset alive'));
 };
+const spot = async what => /\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/.exec(String(await s.command(what).catch(() => '')))?.slice(1).map(Number) ?? null;
+// Eye heights of the mobs an escape is staged with, and of the body.
+const EYES = { blaze: 1.53, ghast: 2.6, zombie: 1.74, skeleton: 1.74 };
+// Whether any mob of the fight can come or shoot: nothing solid between its eyes and the body's, and near enough (16 blocks,
+// blazes and ghasts 40). Read from the blocks themselves and not from the mod: true, false, or null when it cannot be read.
+async function clearLine(mob) {
+	const to = await spot('data get entity Probe Pos'), reply = String(await s.command('execute as @e[tag=fightset] run data get entity @s Pos').catch(() => ''));
+	if (!to) return null;
+	const mobs = [...reply.matchAll(/\[\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?,\s*(-?[\d.]+)d?\]/g)].map(m => m.slice(1).map(Number));
+	if (!mobs.length) return (await alive()) === 0 ? false : null;
+	to[1] += 1.62;
+	// A cube's eyes are at 0.325 a size; it splits into smaller ones under the same tag.
+	const cube = typeOf(mob) === 'magma_cube';
+	const sizes = cube ? [...String(await s.command('execute as @e[tag=fightset] run data get entity @s Size').catch(() => '')).matchAll(/data: (\d+)/g)].map(m => Number(m[1])) : [];
+	const open = new Map(), reach = ['blaze', 'ghast', 'skeleton'].includes(mob) ? 40 : 16;
+	const clear = async cell => { if (!open.has(cell)) open.set(cell, /passed/i.test(String(await s.command(`execute if block ${cell} #minecraft:replaceable`)))); return open.get(cell); };
+	for (const [n, from] of mobs.entries()) {
+		from[1] += cube ? 0.325 * ((sizes.length === mobs.length ? sizes[n] : MOBS[mob].nbt.includes('Size:3') ? 3 : 1) + 1) : EYES[mob] ?? 1.5;
+		const far = Math.hypot(...from.map((v, i) => to[i] - v)), steps = Math.ceil(far * 50);
+		if (far > reach) continue;
+		let line = true;
+		for (let i = 1; line && i < steps; i++) line = await clear(from.map((v, k) => Math.floor(v + (to[k] - v) * i / steps)).join(' '));
+		if (line) return true;
+	}
+	return false;
+}
+const WALK_BACK = 15;
 const feetY = async () => number(await s.command('data get entity Probe Pos[1]'));
 
 // The open field is wide enough that a back-out or a shove never reaches its rim: a narrow one was a plateau whose edge
@@ -219,8 +259,8 @@ try {
 		}
 		throw new Error(`default reflexes (revision ${s.revision}) never echoed with default-defend`);
 	};
-	for (const standIn of STANDINS) for (const kitName of KITS) for (const place of PLACES) for (const mob of MOB_LIST) for (let repeat = 1; repeat <= REPEATS; repeat++) {
-		const name = `${mob}${BEHIND ? `+${BEHIND}` : ''}-${place}-${kitName}-${standIn}${REPEATS > 1 ? `-${repeat}` : ''}`;
+	for (const standIn of STANDINS) for (const kitName of KITS) for (const place of PLACES) for (const mob of MOB_LIST) for (let repeat = FIRST_REPEAT; repeat < FIRST_REPEAT + REPEATS; repeat++) {
+		const name = `${mob}${BEHIND ? `+${BEHIND}` : ''}-${place}-${kitName}-${standIn}${REPEATS > 1 || FIRST_REPEAT > 1 ? `-${repeat}` : ''}`;
 		const row = { name, mob, behind: BEHIND, place, kit: kitName, standIn, repeat, startedAt: Date.now(), calls: [] };
 		try {
 			await s.normalRate();
@@ -238,6 +278,7 @@ try {
 			await build(place);
 			if (await s.command('execute if entity Probe[gamemode=spectator]').then(t => /passed/.test(t)).catch(() => false)) await s.command('gamemode survival Probe');
 			await kit(kitName);
+			if (standIn === 'escape') await s.command('item replace entity Probe hotbar.3 with minecraft:iron_pickaxe');
 			if (place === 'bridge') {
 				// Walked in along the bridge from behind, looking ahead, as a real body arrives at a fight.
 				await s.command(`tp Probe ${X0 - WALK_IN_FROM + 0.5} ${FEET} ${Z0 + 0.5} -90 0`);
@@ -254,12 +295,12 @@ try {
 			const count = GROUP ?? spec.count;
 			// A group stands across the place's width (the corridor's two lanes), a block apart along it.
 			for (let i = 0; i < count; i++) {
-				await s.command(`summon minecraft:${mob} ${X0 + DIST + 0.5 + i} ${FEET + (spec.hover ?? 0)} ${Z0 + 0.5 + (i % 2)} {Tags:["fightset"],PersistenceRequired:1b,NoAI:1b${spec.nbt}}`);
+				await s.command(`summon minecraft:${typeOf(mob)} ${X0 + (spec.far ?? DIST) + 0.5 + i} ${FEET + (spec.hover ?? 0)} ${Z0 + 0.5 + (i % 2)} {Tags:["fightset"],PersistenceRequired:1b,NoAI:1b${spec.nbt}}`);
 			}
 			let total = count;
 			if (BEHIND) {
 				const back = MOBS[BEHIND];
-				await s.command(`summon minecraft:${BEHIND} ${X0 - 1.5} ${FEET + (back.hover ?? 0)} ${Z0 + 0.5} {Tags:["fightset","fightbehind"],PersistenceRequired:1b,NoAI:1b,Rotation:[90f,0f]${back.nbt}}`);
+				await s.command(`summon minecraft:${typeOf(BEHIND)} ${X0 - 1.5} ${FEET + (back.hover ?? 0)} ${Z0 + 0.5} {Tags:["fightset","fightbehind"],PersistenceRequired:1b,NoAI:1b,Rotation:[90f,0f]${back.nbt}}`);
 				const ints = /\[I;\s*(-?\d+),\s*(-?\d+),\s*(-?\d+),\s*(-?\d+)\]/.exec(String(await s.command('data get entity @e[tag=fightbehind,limit=1] UUID') ?? ''));
 				if (!ints) throw new Error('could not read the mob behind\'s UUID');
 				const hex = ints.slice(1).map(n => (Number(n) >>> 0).toString(16).padStart(8, '0')).join('');
@@ -327,7 +368,7 @@ try {
 				if (now !== traced && row.trace.length < 400) { traced = now; row.trace.push({ atMs: Date.now(), firing: now }); }
 				const p = o?.position, v = o?.velocity, r2 = n => Math.round(Number(n) * 100) / 100;
 				if (p && row.track.length < 600) {
-					const mobs = (o.entities ?? []).filter(x => x.type === `minecraft:${mob}`).sort((a, b) => (a.distance ?? 99) - (b.distance ?? 99)).slice(0, 2);
+					const mobs = (o.entities ?? []).filter(x => x.type === `minecraft:${typeOf(mob)}`).sort((a, b) => (a.distance ?? 99) - (b.distance ?? 99)).slice(0, 2);
 					row.track.push([Date.now() - releasedMs, r2(p.x), r2(p.y), r2(p.z), r2(v?.x ?? 0), r2(v?.z ?? 0), o.player?.onGround ?? null,
 						...mobs.map(x => [x.position ? r2(x.position.x) : null, x.position ? r2(x.position.z) : null, r2(x.distance)])]);
 				}
@@ -349,7 +390,7 @@ try {
 						const o = await s.observe().catch(() => null);
 						if (!o) continue;
 						// The nearest of the fight's mobs, as a model names the one closing in.
-						const target = (o.entities ?? []).filter(x => x.type === `minecraft:${mob}` && x.uuid !== row.behindId).sort((a, b) => (a.distance ?? 99) - (b.distance ?? 99))[0];
+						const target = (o.entities ?? []).filter(x => x.type === `minecraft:${typeOf(mob)}` && x.uuid !== row.behindId).sort((a, b) => (a.distance ?? 99) - (b.distance ?? 99))[0];
 						if (!target) { await s.clock.sleep(500); continue; }
 						await s.act('select_item', { itemId: `minecraft:${weapon(kitName)}` }).catch(() => {});
 						const left = Math.min(15000, WINDOW_S * 1000 - (s.clock.now() - t0));
@@ -368,16 +409,36 @@ try {
 					} else if (standIn === 'flee') {
 						const o = await s.observe().catch(() => null);
 						if (!o) { await s.clock.sleep(500); continue; }
-						const target = (o.entities ?? []).filter(x => x.type === `minecraft:${mob}` && x.uuid !== row.behindId).sort((a, b) => (a.distance ?? 99) - (b.distance ?? 99))[0];
+						const target = (o.entities ?? []).filter(x => x.type === `minecraft:${typeOf(mob)}` && x.uuid !== row.behindId).sort((a, b) => (a.distance ?? 99) - (b.distance ?? 99))[0];
 						if (!target) { await s.clock.sleep(500); continue; }
 						// Bounded by the window left, so nothing after the window is counted as this fight's.
 						const left = Math.min(8000, WINDOW_S * 1000 - (s.clock.now() - t0));
 						if (left < 1000) { await s.clock.sleep(Math.max(0, left)); continue; }
 						const r = await s.act('flee_from', { targetId: target.uuid, distance: 14, timeoutMs: left }, left + 15000).catch(error => ({ state: 'ERROR', message: String(error?.message ?? error) }));
 						row.calls.push({ state: r.state, reasonCode: r.reasonCode, message: String(r.message ?? '').slice(0, 300) });
+					} else if (standIn === 'escape') {
+						// The mobs need about a second to pick the body as their target; the model asks once they come.
+						if (!row.calls.length) await s.clock.sleep(1000);
+						const left = Math.min(30000, WINDOW_S * 1000 - (s.clock.now() - t0));
+						if (left < 1000) { await s.clock.sleep(Math.max(0, left)); continue; }
+						const askedAt = s.clock.now();
+						const r = await s.act('escape', { timeoutMs: left }, left + 15000).catch(error => ({ state: 'ERROR', message: String(error?.message ?? error) }));
+						const ms = s.clock.now() - askedAt, line = await clearLine(mob);
+						row.calls.push({ state: r.state, reasonCode: r.reasonCode, ms, line, message: String(r.message ?? '').slice(0, 300) });
+						await s.clock.sleep(Math.max(0, Math.min(THINK_S * 1000, WINDOW_S * 1000 - (s.clock.now() - t0))));
 					} else await s.clock.sleep(1000);
 				}
 				row.ended = ended;
+				if (standIn === 'escape') {
+					// The window's own loss, read before the walk; the walk's loss, deaths and arrival stand beside it.
+					recordDamageEvidence(row, damageBefore, await readDamage(), 'damageInWindow');
+					if (ended !== 'body died') {
+						const askedAt = s.clock.now();
+						const r = await s.act('travel_to', { x: X0 + 0.5 - WALK_BACK, z: Z0 + 0.5, tolerance: 2, timeoutMs: 30000 }, 45000).catch(error => ({ state: 'ERROR', message: String(error?.message ?? error) }));
+						const at = await spot('data get entity Probe Pos'), diedNow = (await deaths().catch(() => null)) > deathsBefore;
+						row.exit = { state: r.state, reasonCode: r.reasonCode, ms: s.clock.now() - askedAt, at, blocksLeft: Number(/found (\d+)|has (\d+)/i.exec(String(await s.command('clear Probe minecraft:cobblestone 0').catch(() => '')))?.slice(1).find(Boolean) ?? NaN), arrived: !diedNow && at !== null && Math.hypot(at[0] - (X0 + 0.5 - WALK_BACK), at[2] - (Z0 + 0.5)) <= 3, message: String(r.message ?? '').slice(0, 300) };
+					}
+				}
 			} finally { clearInterval(sampler); clearInterval(watcher); if (tracer) clearInterval(tracer); watch(); }
 			row.seconds = Math.round((s.clock.now() - t0) / 1000);
 			// The log is written as rows happen; the firing a death cut short lands within a tick or two of the death. Read
