@@ -117,7 +117,7 @@ public final class ServerActionExecutor {
 			ActionType.FURNACE_TRANSACTION, ActionType.EQUIP_ITEM, ActionType.SELECT_TOOL,
 			ActionType.BLOCK_WITH_SHIELD, ActionType.USE_RANGED, ActionType.RESPAWN,
 			ActionType.FIGHT_TARGET, ActionType.FIGHT_UNTIL, ActionType.FLEE_FROM
-			, ActionType.FOLLOW_ENTITY, ActionType.GIVE_ITEM, ActionType.CLEAR_BOX, ActionType.INTERACT_BLOCK, ActionType.INTERACT_ENTITY, ActionType.DISMOUNT,
+			, ActionType.FOLLOW_ENTITY, ActionType.GIVE_ITEM, ActionType.CLEAR_BOX, ActionType.GUARD, ActionType.INTERACT_BLOCK, ActionType.INTERACT_ENTITY, ActionType.DISMOUNT,
 			ActionType.START_FALL_FLYING, ActionType.MENU_TRANSFER, ActionType.MENU_BUTTON,
 			ActionType.ANVIL_RENAME, ActionType.MENU_CLICK, ActionType.MENU_CLOSE,
 			ActionType.WAKE_UP, ActionType.SET_FLIGHT, ActionType.WRITE_SIGN, ActionType.EDIT_BOOK, ActionType.BEACON_EFFECTS
@@ -906,6 +906,8 @@ public final class ServerActionExecutor {
 			case FOLLOW_ENTITY, GIVE_ITEM -> ActiveAction.controller(request, player, followController(request, player, arguments));
 			// "Dig a hole here", "tear that down", "flatten this".
 			case CLEAR_BOX -> ActiveAction.controller(request, player, clearController(request, player, arguments));
+			// "Guard me", "guard this place".
+			case GUARD -> ActiveAction.controller(request, player, guardController(request, player, arguments));
 			case SELECT_ITEM -> ActiveAction.immediate(request, player,
 					() -> selectItem(player, string(arguments, "itemId")));
 			case USE_ITEM -> {
@@ -2233,13 +2235,7 @@ public final class ServerActionExecutor {
 				new BlockPos(integer(arguments, "toX"), integer(arguments, "toY"), integer(arguments, "toZ")), only,
 				integer(arguments, "timeoutMs"), GameClock.nowMs(), new dev.agaminggod.mineagen.server.runtime.controller.ServerClearController.Hands() {
 					@Override public ServerController walk(double x, double z, double tolerance, long timeoutMs) {
-						JsonObject trip = new JsonObject();
-						trip.addProperty("x", x);
-						trip.addProperty("z", z);
-						trip.addProperty("tolerance", tolerance);
-						trip.addProperty("build", false);
-						trip.addProperty("timeoutMs", timeoutMs);
-						return carriesOn(request, trip, false, timeoutMs, order -> travelController(request, player, order).descend(null));
+						return plainWalk(request, player, x, Double.NaN, z, tolerance, timeoutMs);
 					}
 
 					@Override public ServerController dig(ServerPlayer body, BlockPos at, long timeoutMs) {
@@ -2255,33 +2251,66 @@ public final class ServerActionExecutor {
 
 	private ServerController followController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
 		if (!dev.agaminggod.mineagen.server.Switches.get("players.followGive")) throw new AgentDomainException("UNSUPPORTED_ACTION", "Following and giving are switched off");
-		String named = string(arguments, "targetSelector");
-		ServerPlayer mate = null;
-		for (ServerPlayer one : player.level().getServer().getPlayerList().getPlayers()) {
-			if (one.getUUID().toString().equalsIgnoreCase(named) || one.getGameProfile().name().equalsIgnoreCase(named)) { mate = one; break; }
-		}
-		if (mate == null) throw new AgentDomainException("PLAYER_LEFT", "No player called " + named + " is on the server");
-		if (mate == player) throw new AgentDomainException("TARGET_NOT_FOUND", "That is you");
+		ServerPlayer mate = mate(player, string(arguments, "targetSelector"));
 		boolean gives = request.type() == ActionType.GIVE_ITEM;
 		return new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController(mate.getUUID(), mate.getGameProfile().name(),
 				gives ? 2.0D : number(arguments, "distance"),
 				gives ? new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController.Gift(string(arguments, "itemId"), arguments.has("count") ? integer(arguments, "count") : 0) : null,
-				integer(arguments, "timeoutMs"), GameClock.nowMs(), new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController.Hands() {
-					@Override public ServerController walk(double x, double y, double z, double tolerance, long timeoutMs) {
-						JsonObject trip = new JsonObject();
-						trip.addProperty("x", x);
-						if (!Double.isNaN(y)) trip.addProperty("y", y);
-						trip.addProperty("z", z);
-						trip.addProperty("tolerance", tolerance);
-						trip.addProperty("build", false);
-						trip.addProperty("timeoutMs", timeoutMs);
-						// No stairs either: the way may lead through the player's own house.
-						return carriesOn(request, trip, false, timeoutMs, order -> travelController(request, player, order).descend(null));
+				integer(arguments, "timeoutMs"), GameClock.nowMs(), followHands(request, player));
+	}
+
+	private static ServerPlayer mate(ServerPlayer player, String named) {
+		for (ServerPlayer one : player.level().getServer().getPlayerList().getPlayers()) {
+			if (!one.getUUID().toString().equalsIgnoreCase(named) && !one.getGameProfile().name().equalsIgnoreCase(named)) continue;
+			if (one == player) throw new AgentDomainException("TARGET_NOT_FOUND", "That is you");
+			return one;
+		}
+		throw new AgentDomainException("PLAYER_LEFT", "No player called " + named + " is on the server");
+	}
+
+	private dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController.Hands followHands(ServerActionRequest request, ServerPlayer player) {
+		return new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController.Hands() {
+			@Override public ServerController walk(double x, double y, double z, double tolerance, long timeoutMs) {
+				return plainWalk(request, player, x, y, z, tolerance, timeoutMs);
+			}
+
+			@Override public String drop(ServerPlayer body, int slot, int count) {
+				AdvancedInteractionService.Result thrown = advancedInteractions.drop(body, slot, count);
+				return thrown.succeeded() ? null : thrown.reasonCode() + " " + thrown.message();
+			}
+		};
+	}
+
+	/** The ordinary walk that places and digs nothing, no stairs either: the way may lead through the player's own house. y NaN for any height. */
+	private ServerController plainWalk(ServerActionRequest request, ServerPlayer player, double x, double y, double z, double tolerance, long timeoutMs) {
+		JsonObject trip = new JsonObject();
+		trip.addProperty("x", x);
+		if (!Double.isNaN(y)) trip.addProperty("y", y);
+		trip.addProperty("z", z);
+		trip.addProperty("tolerance", tolerance);
+		trip.addProperty("build", false);
+		trip.addProperty("timeoutMs", timeoutMs);
+		return carriesOn(request, trip, false, timeoutMs, order -> travelController(request, player, order).descend(null));
+	}
+
+	private ServerController guardController(ServerActionRequest request, ServerPlayer player, JsonObject arguments) {
+		if (!dev.agaminggod.mineagen.server.Switches.get("players.guard")) throw new AgentDomainException("UNSUPPORTED_ACTION", "Guarding is switched off");
+		ServerPlayer ward = arguments.has("targetSelector") ? mate(player, string(arguments, "targetSelector")) : null;
+		return new dev.agaminggod.mineagen.server.runtime.controller.ServerGuardController(ward == null ? null : ward.getUUID(), ward == null ? null : ward.getGameProfile().name(),
+				ward != null ? null : Vec3.atBottomCenterOf(new BlockPos(integer(arguments, "x"), integer(arguments, "y"), integer(arguments, "z"))),
+				integer(arguments, "timeoutMs"), GameClock.nowMs(), new dev.agaminggod.mineagen.server.runtime.controller.ServerGuardController.Hands() {
+					@Override public ServerController follow(long timeoutMs) {
+						return new dev.agaminggod.mineagen.server.runtime.controller.ServerFollowController(ward.getUUID(), ward.getGameProfile().name(), 3.0D, null,
+								timeoutMs, GameClock.nowMs(), followHands(request, player));
 					}
 
-					@Override public String drop(ServerPlayer body, int slot, int count) {
-						AdvancedInteractionService.Result thrown = advancedInteractions.drop(body, slot, count);
-						return thrown.succeeded() ? null : thrown.reasonCode() + " " + thrown.message();
+					@Override public ServerController walk(double x, double y, double z, double tolerance, long timeoutMs) {
+						return plainWalk(request, player, x, y, z, tolerance, timeoutMs);
+					}
+
+					@Override public ServerController fight(net.minecraft.world.entity.Mob mob, float fleeAtHealth, long timeoutMs) {
+						return new ServerFightController(mob, null, fleeAtHealth, false, dev.agaminggod.mineagen.server.runtime.controller.CombatPlanning.TargetPolicy.NAMED, false,
+								true, false, false, timeoutMs, GameClock.nowMs()).modelFight().answeringHits(protection::mayInteractWithEntity);
 					}
 				});
 	}

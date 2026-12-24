@@ -240,7 +240,7 @@ public final class CarryOnController implements ServerController {
 	}
 
 	/** Takes a backpack weapon onto the hotbar. */
-	private static boolean draw(ServerPlayer player) {
+	static boolean draw(ServerPlayer player) {
 		int from = weaponSlot(player);
 		if (from < 9) return from >= 0;
 		int to = HotbarWeapons.room(player);

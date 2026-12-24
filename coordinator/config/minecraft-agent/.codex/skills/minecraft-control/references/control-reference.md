@@ -819,6 +819,18 @@ Ends: CLEARED, CLEAR_PARTLY (says what stays and why), CLEAR_NOTHING_DONE, CLEAR
 {"tool":"do_step","arguments":{"verb":"clear","target":{"from":[10,60,-4],"to":[14,63,0]},"why":"Steve wants a cellar here"}}
 ```
 
+### guard
+
+Stays beside a player, or at a place, fights the mobs that come within 14 blocks of them and goes back; run it as `do_step guard` with `target` `{"player":"<name or uuid>"}` or `{"at":[x,y,z]}`, when your do_step lists that verb. You need a sword or axe. It goes no further than 18 blocks from them for a fight, and digs and builds nothing. Cancel it for "stop".
+
+Fields: `targetSelector` (do_step: `player`) or `x`,`y`,`z` (do_step: `at`), `timeoutMs` (do_step default 600000).
+
+Ends: GUARDED (time up; counts what it beat), GUARD_OUTMATCHED (names the mob it does not take on: warn them), GUARD_UNARMED, LOW_HEALTH_BAILOUT, NO_ROUTE (no way back to the place), and the ends of follow_entity.
+
+```json
+{"tool":"do_step","arguments":{"verb":"guard","target":{"player":"Steve"},"why":"Steve is building and it is getting dark"}}
+```
+
 ### escape
 
 Gets you out of danger the way a player would and hands back once safe; run it as `do_step escape` with `target` `{}` (it is not an `act` actionType). It stops the running step first, so no cancel is needed.

@@ -268,6 +268,8 @@ const READS = [
 	['players.followGive', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("players.followGive")'],
 	['work.clear', 'coordinator/src/clear-orders.mjs', "getSwitch('work.clear').value"],
 	['work.clear', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("work.clear")'],
+	['players.guard', 'coordinator/src/guard-orders.mjs', "getSwitch('players.guard').value"],
+	['players.guard', 'src/main/java/dev/agaminggod/mineagen/server/runtime/ServerActionExecutor.java', 'Switches.get("players.guard")'],
 	['body.fasterHands', 'src/main/java/dev/agaminggod/mineagen/server/runtime/input/HeldDigKey.java', 'Switches.get("body.fasterHands")'],
 	['travel.tunnelPace', 'src/main/java/dev/agaminggod/mineagen/server/runtime/controller/TunnelPace.java', 'Switches.get("travel.tunnelPace")'],
 	['body.digPauseKept', 'src/main/java/dev/agaminggod/mineagen/server/runtime/input/DigPause.java', 'Switches.get("body.digPauseKept")'],
@@ -371,6 +373,8 @@ test('every reader reads its switch through the registry, and no switch variable
 		'body.carryOnMob': { env: 'MINEAGEN_CARRY_ON_MOB', property: 'mineagen.body.carryOnMob', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'players.followGive': { env: 'MINEAGEN_PLAYERS_FOLLOW_GIVE', property: 'mineagen.players.followGive', table: [[undefined, false], [' ON ', true], ['true', false]],
+			properties: [[undefined, false], ['true', true], ['on', false]] },
+		'players.guard': { env: 'MINEAGEN_PLAYERS_GUARD', property: 'mineagen.players.guard', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
 		'work.clear': { env: 'MINEAGEN_WORK_CLEAR', property: 'mineagen.work.clear', table: [[undefined, false], [' ON ', true], ['true', false]],
 			properties: [[undefined, false], ['true', true], ['on', false]] },
@@ -629,6 +633,8 @@ public class SwitchesParity {
 				"true".equalsIgnoreCase(p.get("mineagen.players.followGive")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_PLAYERS_FOLLOW_GIVE")).trim()),
 				// work.clear is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.work.clear")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_WORK_CLEAR")).trim()),
+				// players.guard is new (no old reader): property true or env on.
+				"true".equalsIgnoreCase(p.get("mineagen.players.guard")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_PLAYERS_GUARD")).trim()),
 				// body.fasterHands is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.body.fasterHands")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_BODY_FASTER_HANDS")).trim()),
 				// travel.tunnelPace is new (no old reader): property true or env on.
@@ -662,7 +668,7 @@ public class SwitchesParity {
 				// dig.throughWater is new (no old reader): property true or env on.
 				"true".equalsIgnoreCase(p.get("mineagen.dig.throughWater")) || "on".equalsIgnoreCase(String.valueOf(env.get("MINEAGEN_DIG_THROUGH_WATER")).trim()) };
 		String[] names = { "instincts", "travel.shallowShore", "travel.skipBuried", "travel.gazeGuard", "travel.endermanFight", "fight.chargeGuard", "fight.recover", "dig.floorLavaGuard", "reflex.plugInflow", "perception.spawnerPlatform", "fight.spawnerHold", "fight.spawnerHoldOpen", "fight.spawnerKillBox",
-				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "players.followGive", "work.clear", "body.fasterHands", "travel.tunnelPace", "body.digPauseKept", "dig.stepPace", "dig.longTime", "body.passMob", "body.loneMob", "body.timeBack", "reflex.airFirst", "fight.bagSword", "players.spareMates", "travel.lowRoofSwim", "chat.hearsName", "chat.sideJobs", "travel.boat", "dig.throughWater" };
+				"fight.forestHunt", "fight.shelterStare", "fight.huntHop", "fight.huntHopWide", "fight.huntHopSound", "fight.hopShelterReturn", "fight.hopFirmSite", "fight.fullIds", "fight.skipUnreachable", "killPosition", "fight.holdBailRetreat", "rest.softGround", "creeper.guard", "reflex.holdRun", "reflex.eatThrough", "reflex.throwRoom", "dig.landingCheck", "reflex.retreatShield", "travel.directPillar", "pickup.rodStep", "watch", "end.strikeRearm", "reflex.defaultRearm", "reflex.airCeiling", "travel.retraceFightThrough", "travel.cutBamboo", "travel.handPassage", "search.heardLava", "dig.heardLavaOpen", "pool.sharedMemory", "reflex.lavaCutStep", "body.junkRoom", "travel.digNearBelow", "travel.wayOn", "travel.overtime", "build.castInstead", "travel.toolBeforeOre", "frame.clearLine", "fight.ownShelter", "dig.leaveWater", "dig.roundWater", "dig.layFloor", "dig.roundOre", "body.carryOnTool", "body.carryOnMob", "players.followGive", "work.clear", "players.guard", "body.fasterHands", "travel.tunnelPace", "body.digPauseKept", "dig.stepPace", "dig.longTime", "body.passMob", "body.loneMob", "body.timeBack", "reflex.airFirst", "fight.bagSword", "players.spareMates", "travel.lowRoofSwim", "chat.hearsName", "chat.sideJobs", "travel.boat", "dig.throughWater" };
 		StringBuilder line = new StringBuilder("switches");
 		for (int i = 0; i < names.length; i++) line.append(' ').append(names[i]).append('=').append(values[i] ? "on" : "off");
 		return line.toString();

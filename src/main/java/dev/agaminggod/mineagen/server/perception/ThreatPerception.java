@@ -119,6 +119,8 @@ public final class ThreatPerception {
 	public static final double ORDER_STRANGER_RANGE = 48.0D;
 	/** A walk stops for a mob within 6 blocks and a dig within 4; one further off is not gone out to. */
 	public static final double ORDER_LONE_NEAR = 6.0D;
+	/** A guard meets a mob this near to whom or what it guards, and lets it go once it is this much further off. */
+	public static final double GUARD_WATCH_RANGE = 14.0D, GUARD_LEASH = 18.0D;
 	/** Any mob this near is there, path or not. */
 	public static final double PASS_MOB_CLOSE = 4.0D;
 	/** A creeper lights at 3 and its blast reaches 6, and a walk may come 2 blocks nearer to it between two looks. */

@@ -170,6 +170,7 @@ public final class ProtocolCodec {
 			case FOLLOW_ENTITY -> validateRangedTargetAction(arguments);
 			case GIVE_ITEM -> validateGiveItem(arguments);
 			case CLEAR_BOX -> validateClearBox(arguments);
+			case GUARD -> validateGuard(arguments);
 			case TRANSFER_CONTAINER -> validateTransferContainer(arguments);
 			case CRAFT_INVENTORY -> validateCraftInventory(arguments);
 			case CRAFT_TABLE -> validateCraftTable(arguments);
@@ -449,6 +450,15 @@ public final class ProtocolCodec {
 			long count = requireIntegralLong(command, FIELD_COUNT);
 			if (count < 1L || count > 2304L) throw invalidField("Field 'count' must be between 1 and 2304");
 		}
+		requireDuration(command, FIELD_TIMEOUT_MS);
+	}
+
+	/** A player to stay beside, or a place to stay at. */
+	private static void validateGuard(JsonObject command) throws ProtocolException {
+		boolean player = present(command, FIELD_TARGET_SELECTOR);
+		if (player == present(command, FIELD_X)) throw invalidField("guard needs either targetSelector or x, y and z");
+		if (player) requireBoundedText(command, FIELD_TARGET_SELECTOR, ProtocolConstants.MAX_TARGET_SELECTOR_LENGTH, false);
+		else validateCoordinates(command, true);
 		requireDuration(command, FIELD_TIMEOUT_MS);
 	}
 
@@ -976,6 +986,7 @@ public final class ProtocolCodec {
 		fields.put(ActionType.FOLLOW_ENTITY, List.of(FIELD_TARGET_SELECTOR, FIELD_DISTANCE, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.GIVE_ITEM, List.of(FIELD_TARGET_SELECTOR, FIELD_ITEM_ID, FIELD_COUNT, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.CLEAR_BOX, List.of(FIELD_X, FIELD_Y, FIELD_Z, "toX", "toY", "toZ", "only", FIELD_TIMEOUT_MS));
+		fields.put(ActionType.GUARD, List.of(FIELD_TARGET_SELECTOR, FIELD_X, FIELD_Y, FIELD_Z, FIELD_TIMEOUT_MS));
 		fields.put(ActionType.TRANSFER_CONTAINER, List.of(
 				FIELD_X, FIELD_Y, FIELD_Z, FIELD_SOURCE_KIND, FIELD_SOURCE_SLOT,
 				FIELD_DESTINATION_KIND, FIELD_DESTINATION_SLOT, FIELD_COUNT, FIELD_EXPECTED_ITEM_ID, FIELD_TIMEOUT_MS

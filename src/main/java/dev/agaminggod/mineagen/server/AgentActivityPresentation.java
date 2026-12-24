@@ -40,6 +40,7 @@ public final class AgentActivityPresentation {
 			case FOLLOW_ENTITY -> "Following a target";
 			case GIVE_ITEM -> "Handing over items";
 			case CLEAR_BOX -> "Clearing blocks away";
+			case GUARD -> "Standing guard";
 			case TRANSFER_CONTAINER -> "Moving items";
 			case CRAFT_INVENTORY, CRAFT_TABLE -> "Crafting an item";
 			case FURNACE_TRANSACTION -> "Using a furnace";

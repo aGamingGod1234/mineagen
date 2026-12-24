@@ -23,6 +23,10 @@ export const FAILURE_CODES = Object.freeze({
 	CLEAR_TIMED_OUT: ['body', null],
 	CLEAR_TOO_BIG: ['cell', null],
 	CLEAR_TOO_FAR: ['cell', null],
+	// guard (ServerGuardController).
+	GUARDED: ['ok'],
+	GUARD_OUTMATCHED: ['entity', null],
+	GUARD_UNARMED: ['item', null],
 	GIVEN_NOT_TAKEN: ['ok'],
 	GIVE_TIMED_OUT: ['body', null],
 	GIVE_REFUSED: ['item', null],
