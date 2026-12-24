@@ -191,14 +191,14 @@ function reaches(stop, end) {
 
 /**
  * Whether the job a move left open was finished by a later move: one that itself ended done and ended at the same place
- * (or height). Rows are { actionType, state, reasonCode, message, args, at }, at in ms. Returns true, false, or null when
- * the stop's place is not on record.
+ * (or height). Rows are { actionType, state, reasonCode, message, args, at }, at in ms. Returns that move, undefined when
+ * there is none, or null when the stop's place is not on record.
  */
-export function laterFinished(stop, later, { withinMs = RESUME_MS } = {}) {
+export function finishedBy(stop, later, { withinMs = RESUME_MS } = {}) {
 	const places = movePlaces(stop);
 	if (places.target === null) return null;
 	const open = { ...places, tolerance: stop.args?.tolerance };
-	return later.some((row) => {
+	return later.find((row) => {
 		if (row.at !== undefined && stop.at !== undefined && (row.at <= stop.at || row.at - stop.at > withinMs)) return false;
 		const arrived = SHORT_WALKS.includes(row.actionType) && row.state === 'SUCCEEDED' && row.reasonCode === 'DESTINATION_REACHED';
 		if (!arrived && classifyMove(row) !== DONE) return false;
@@ -206,6 +206,9 @@ export function laterFinished(stop, later, { withinMs = RESUME_MS } = {}) {
 		return end !== null && reaches(open, end);
 	});
 }
+
+/** finishedBy as true, false or null. */
+export const laterFinished = (stop, later, options) => { const by = finishedBy(stop, later, options); return by === null ? null : by !== undefined; };
 
 /** Whether a later order (rows in time order) ended with at least the number of this item the open one asked for. */
 export const orderLaterFinished = (open, later) => later.some((row) => row.item === open.item && row.held >= open.asked);

@@ -12,7 +12,7 @@ import { createInterface } from 'node:readline';
 import { createGunzip } from 'node:zlib';
 import { pathToFileURL } from 'node:url';
 import { jsonPrefix } from './lib/game-counters.mjs';
-import { MOVE_CODES, MOVE_TYPES, ORDER_CODES, SHORT_WALKS, classifyMove, classifyOrder, jobVerdict, laterFinished, movePlaces, orderLaterFinished, stuckStretches } from './lib/breakdowns.mjs';
+import { MOVE_CODES, MOVE_TYPES, ORDER_CODES, SHORT_WALKS, classifyMove, classifyOrder, finishedBy, jobVerdict, movePlaces, orderLaterFinished, stuckStretches } from './lib/breakdowns.mjs';
 
 const round = (value, digits = 1) => Number.isFinite(value) ? Number(value.toFixed(digits)) : null;
 const share = (part, whole) => whole > 0 ? round(part / whole, 3) : null;
@@ -82,8 +82,9 @@ export function countGame(rows, { name = null, commands = new Map(), score = nul
 	const ends = [...moves, ...walks].sort((a, b) => a.at - b.at);
 	moves.forEach((row) => {
 		if (row.cls !== 'sensible-stop') return settle(row, false, null);
-		const later = laterFinished(row, ends);
+		const later = finishedBy(row, ends);
 		row.placeKnown = later !== null;
+		if (later) row.finishedAt = later.at;
 		if (later) return settle(row, true, 'a later move got there');
 		// A leg serves its order: with the item in hand, nobody needs the leg any more. A leg of the kit trip after it served the kit.
 		const order = row.order, afterItem = order?.kitSeconds > 0 && row.at >= order.at - (order.kitSeconds + 1) * 1000;
@@ -101,7 +102,9 @@ export function countGame(rows, { name = null, commands = new Map(), score = nul
 	const recovery = score?.game?.counters?.card?.deathRecovery ?? null;
 	// A kit that may or may not have been fetched leaves the count unknown.
 	const kitLost = recovery && !recovery.unknown ? recovery.kitDeaths - recovery.fetched : null;
-	const stuck = stuckStretches(jobs, { from, to });
+	// A short walk that finished an open job is no job of its own, but it did get something done.
+	const got = own.filter(row => row.finishedAt !== undefined).map(row => ({ at: row.finishedAt, cls: 'done' }));
+	const stuck = stuckStretches([...jobs, ...got].sort((a, b) => a.at - b.at), { from, to });
 	const other = deaths === null || kitLost === null ? null : deaths + kitLost + stuck.length;
 	const events = list => other === null ? null : list.filter(row => row.verdict === 'breakdown').length + other;
 	return { name, minutes: round(minutes), duplicates,

@@ -240,10 +240,11 @@ async function bodyState(from) {
 	await command(`effect give ${AGENT} minecraft:instant_health 1 5 true`);
 	const food = number(await command(`data get entity ${AGENT} foodLevel`));
 	if (from.food > food) await command(`effect give ${AGENT} minecraft:saturation 1 ${Math.max(0, Math.ceil((from.food - food) / 20) - 1)} true`);
-	else if (from.food < food) {
+	// Hunger's level is capped, so a well fed body needs more than one go.
+	else for (let now = food, tries = 0; from.food < now && tries < 4; now = number(await command(`data get entity ${AGENT} foodLevel`)), tries++) {
 		const spare = number(await command(`data get entity ${AGENT} foodSaturationLevel`));
 		// Hunger costs 0.005 exhaustion a tick per level and 4 exhaustion a point, saturation first; three seconds of it.
-		await command(`effect give ${AGENT} minecraft:hunger 3 ${Math.min(255, Math.max(0, Math.round(4 * (spare + food - from.food) / 0.3) - 1))} true`);
+		await command(`effect give ${AGENT} minecraft:hunger 3 ${Math.min(255, Math.max(0, Math.round(4 * (spare + now - from.food) / 0.3) - 1))} true`);
 		await s.idleSleep(3300);
 		await command(`effect clear ${AGENT} minecraft:hunger`);
 	}
@@ -269,10 +270,16 @@ async function summonMobs(place) {
 }
 
 /** The default instincts, as the coordinator arms them for a playing bot; sent anew for each place, so a death or a used-up rule never carries over. */
-let reflexRevision = 0;
+let reflexRevision = 0, book = null;
 async function armReflexes() {
-	const book = new ReflexBook({ now: () => s.clock.now() }), revision = ++reflexRevision;
+	book = new ReflexBook({ now: () => s.clock.now() });
 	if (!book.observeContext(s.record.agentId, await s.observe())) throw new Error('the default reflexes did not arm');
+	await sendReflexes();
+}
+/** The defaults follow what the body sees (a wither skeleton near raises the health it runs at), as the coordinator has them do in a game. */
+const followReflexes = async () => { if (book.observeContext(s.record.agentId, await s.observe())) await sendReflexes(); };
+async function sendReflexes() {
+	const revision = ++reflexRevision;
 	await s.bridge.send('reflex_update', s.record.agentId, { ...book.payload(s.record.agentId), revision });
 	for (let i = 0; i < 80; i++) { if ((await s.observe()).reflexes?.revision === revision) return; await sleep(25); }
 	throw new Error('the default reflexes were never echoed');
@@ -308,6 +315,7 @@ async function play(place, row) {
 	await lookRound(start);
 	await bodyState(from.start);
 	row.mobs = await summonMobs(place);
+	await followReflexes();
 	const before = await s.observe(), at = [before.position.x, before.position.y, before.position.z];
 	row.startedFrom = { at: at.map(v => round(v)), hp: before.player?.health, food: before.player?.food ?? before.player?.foodLevel, dim: before.world?.dimension };
 	if (Math.hypot(at[0] - start[0], at[2] - start[2]) > 3 || Math.abs(at[1] - start[1]) > 4) throw new Error(`not at the start: ${row.startedFrom.at} for ${start}`);
@@ -321,6 +329,7 @@ async function play(place, row) {
 	let last = null;
 	const hidden = await orderAfterOrder({ planned, before: deathsBefore, deaths, give: async nth => {
 		const asked = nth === 1 ? { from, order, start } : await following(place, nth, last);
+		if (nth > 1) await followReflexes();
 		const given = sideOrder(side.orders, asked.from.type, asked.order), ended = await ask(asked.from.type, given);
 		if (ended.outcome === 'unknown') throw new Error(`no rule for ${ended.state} ${ended.code}`);
 		const died = await deaths() !== deathsBefore, done = ended.outcome === 'done' && !died;

@@ -179,13 +179,15 @@ for (const { room, seats: pair } of seats) for (const [i, seat] of pair.entries(
  * for switches only the coordinator reads, and for every other one only the server's own line does.
  */
 const ownWord = word => HERE.some(entry => entry.side === 'coordinator' && word.startsWith(`${entry.name}=`));
-const switchesOf = name => { const { coordinator, server } = mergeSwitchRecords(records[name]); return new Set([...coordinator.flatMap(line => line.split(/\s+/)).filter(ownWord), ...server.flatMap(line => line.split(/\s+/))].filter(word => word.includes('=')).map(word => word.replace(/(@env|@property|\?)$/, ''))); };
+const switchesOf = (name, of = records[name]) => { const { coordinator, server } = mergeSwitchRecords(of); return new Set([...coordinator.flatMap(line => line.split(/\s+/)).filter(ownWord), ...server.flatMap(line => line.split(/\s+/))].filter(word => word.includes('=')).map(word => word.replace(/(@env|@property|\?)$/, ''))); };
 const places = (await json(frozen)).worlds.flatMap(world => world.places.map(place => place.id)), report = {}, mainSwitches = switchesOf('main');
 for (const name of names) {
 	const differs = [...switchesOf(name)].filter(word => !mainSwitches.has(word)), unseen = places.filter(id => !builtOn[name]?.has(id)), judged = judgeSide(look ? places : unseen, rows.main, rows[name], { combined: round.combined === true, mainDiedOf: round.mainDiedOf ?? [] });
 	// A side whose switch never took is another bot than the one asked about.
-	const unset = Object.keys(sides[name].switches).filter(key => !differs.some(word => word.startsWith(`${key}=`)));
-	if (unset.length) Object.assign(judged, { invalid: `not played with ${unset.join(', ')} changed`, verdict: 'INVALID' });
+	// Asked of every server that came home, each by its own record: one that says nothing, or says main's value, counts against it.
+	const seated = records[name].map(record => switchesOf(name, [record])), took = (words, key) => [...words].filter(word => word.startsWith(`${key}=`)), values = key => new Set(seated.flatMap(words => took(words, key)));
+	const unset = Object.keys(sides[name].switches).filter(key => values(key).size !== 1 || seated.some(words => !took(words, key).length || took(words, key).some(word => mainSwitches.has(word))));
+	if (unset.length) Object.assign(judged, { invalid: `not every server played with ${unset.join(', ')} changed`, verdict: 'INVALID' });
 	const crashed = lostServers(lostFirst.main, lostFirst[name]);
 	if (crashed) Object.assign(judged, { invalid: crashed, verdict: 'INVALID' });
 	// Nor is one whose rule changed no order.

@@ -96,6 +96,13 @@ const game = () => [
 	{ type: 'tool_result', time: 4000, callId: 'b', result: '{"state":"INTERRUPTED","reasonCode":"DANGER","held":0,"asked":1,"item":"iron_ingot"}\n{"news":1}' },
 ];
 
+test('a short walk that finishes an open job ends a stuck stretch', () => {
+	const minute = 60_000, stops = [1, 2, 3].map(m => result(m * minute, `stop${m}`, 'a', walk('FAILED', 'HOSTILE_NEAR', `zombie${at(0, 64, 0, 30, 0)}`)));
+	const play = (finish) => countGame([{ type: 'decision', time: 0, toolCalls: [{ callId: 'a', arguments: { verb: 'travel_to', target: { x: 0, z: 30 } } }] }, ...stops, ...finish, { type: 'end', time: 15 * minute }], { name: 'g' }).stuck.count;
+	assert.equal(play([]), 1);
+	assert.equal(play([result(6 * minute, 'short', 'b', { actionType: 'move_to', state: 'SUCCEEDED', reasonCode: 'DESTINATION_REACHED', message: `Arrived${at(0, 64, 30, 0, 0)}` })]), 0);
+});
+
 test('a game counts the AI\'s own jobs once and keeps unknown deaths unknown', () => {
 	const count = countGame(game(), { name: 'g' });
 	assert.equal(count.duplicates, 1);
