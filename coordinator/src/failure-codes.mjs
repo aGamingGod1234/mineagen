@@ -144,6 +144,7 @@ export const FAILURE_CODES = Object.freeze({
 	INVALID_FARM_JOB: ['rule', null],
 	INVALID_FARM_TARGET: ['rule', null],
 	NO_ANIMALS: ['entity', null],
+	NO_BABIES: ['entity', null],
 	NO_BUCKET: ['item', null],
 	NO_FOOD: ['item', null],
 	NO_HOE: ['item', null],

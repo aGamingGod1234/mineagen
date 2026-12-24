@@ -49,7 +49,7 @@ public final class ServerItemPickupController implements ServerController {
 	private int roomStacks = KillDropCollector.ROOM_STACKS;
 	private final java.util.List<String> thrownForRoom = new java.util.ArrayList<>();
 	/** The drop-collecting pickup (mine_vein, {@link KillDropCollector}) refuses to jump a gap floored by lava for a drop. */
-	private boolean refuseLavaGapJumps;
+	private boolean refuseLavaGapJumps, refuseGapJumps;
 
 	public ServerItemPickupController(ServerPlayer player, ItemEntity item, long startedAt) {
 		this(player, item, startedAt, DEFAULT_TIMEOUT_MS);
@@ -97,6 +97,11 @@ public final class ServerItemPickupController implements ServerController {
 
 	public ServerItemPickupController crouched(boolean crouched) {
 		this.crouched = crouched;
+		return this;
+	}
+
+	public ServerItemPickupController refusesGapJumps(boolean refuse) {
+		this.refuseGapJumps = refuse;
 		return this;
 	}
 
@@ -188,6 +193,7 @@ public final class ServerItemPickupController implements ServerController {
 					() -> {
 						ServerNavigationController move = walk(currentTarget, pickupRegion, nowEpochMs, remainingNavigationTimeout(timeoutMs, elapsedMs), replansSpent, crouched,
 								onDeck, startingY, knockbackHolds);
+						move.refusesGapJumps(refuseGapJumps);
 						return refuseLavaGapJumps || step != null ? move.refusesLavaGapJumps() : move;
 					}
 			);

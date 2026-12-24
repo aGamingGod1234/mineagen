@@ -152,6 +152,16 @@ public final class ServerVeinController implements ServerController {
 	}
 
 
+	/** Something else held the body for a while: health is read afresh and the block in hand begun again (farm's tree job). */
+	void pausedBefore(ServerPlayer player) {
+		lastHealth = Float.NaN;
+		if (breaking != null) breaking.cancel(player);
+		breaking = null;
+		breakingAt = null;
+		if (approach != null) approach.resumed(player);
+		enterTicks = 0;
+	}
+
 	/** A retreat can leave the named block behind the player after its sight memory expires. */
 	static AgentInputState turnToTarget(Vec3 eye, BlockPos target, double range, float yaw, float pitch, int slot, int ticks) {
 		if (ticks >= LOOK_TICKS || !VeinPlan.reachable(eye, target, range)) return null;

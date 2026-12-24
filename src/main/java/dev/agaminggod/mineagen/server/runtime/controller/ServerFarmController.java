@@ -137,7 +137,7 @@ public final class ServerFarmController extends ServerChoreController {
 				BlockState stem = known(player, at.relative(side));
 				if (stem != null && FRUIT_STEMS.contains(blockId(stem))) fruit.add(at);
 			}
-		} else if (soil && clearable(above) && !besideStem(player, at)) {
+		} else if (soil && clearable(above) && (grew.containsKey(at) || !besideStem(player, at))) {
 			if (seen.is(Blocks.FARMLAND) || seen.is(Blocks.SOUL_SAND) && (wantedCrop == Crop.NETHER_WART || grew.get(at) == Crop.NETHER_WART)) beds.add(at);
 			else if (!seen.is(Blocks.SOUL_SAND)) soils.add(at);
 		}
@@ -150,6 +150,11 @@ public final class ServerFarmController extends ServerChoreController {
 			if (stem != null && STEMS.contains(blockId(stem))) return true;
 		}
 		return false;
+	}
+
+	@Override
+	boolean tender() {
+		return true;
 	}
 
 	@Override
@@ -306,7 +311,7 @@ public final class ServerFarmController extends ServerChoreController {
 			if (cutting != null) return cutting;
 		}
 		if (seeds == 0) return shortOf("NO_SEEDS", "no " + crop.seed + " to plant" + (crop == Crop.WHEAT ? " and no more grass seen to cut for them" : ""));
-		if (field() >= wanted) return null;
+		if (field() >= wanted) return shortOf("NO_SOIL", beds.size() + " tilled plot(s) could not be planted");
 		if (!crop.onFarmland()) return shortOf("NO_SOIL", "no more open soul sand seen");
 		if (slotOf(player, stack -> stack.is(ItemTags.HOES)) < 0) return shortOf("NO_HOE", "no hoe to till with (2 sticks and 2 planks or cobblestone at a table)");
 		Set<BlockPos> open = new HashSet<>(soils);
@@ -530,8 +535,10 @@ public final class ServerFarmController extends ServerChoreController {
 			return TickResult.succeeded("NOTHING_RIPE", "Nothing to do yet" + fieldNow(player) + leftAlone());
 		}
 		String text = facts(player) + String.format(Locale.ROOT, " in %.0f s", seconds(now)) + fieldNow(player) + leftAlone();
-		if (asked > 0 && field() < asked && shortCode != null)
-			return TickResult.failed(shortCode, "Only " + field() + " of " + asked + " plots: " + shortWhy + "; " + text, progress());
+		if (asked > 0 && growing() < asked)
+			return TickResult.failed(shortCode == null ? "NO_SOIL" : shortCode, "Only " + growing() + " of " + asked + " plots planted: "
+					+ (shortWhy == null ? "no more could be planted" : shortWhy) + "; " + text, progress());
+		if (!beds.isEmpty() && shortWhy != null) text += "; left empty: " + shortWhy;
 		return TickResult.succeeded("FARM_TENDED", text);
 	}
 

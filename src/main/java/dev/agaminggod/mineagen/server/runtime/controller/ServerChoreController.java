@@ -62,7 +62,9 @@ abstract class ServerChoreController implements ServerController {
 	/** Targets a crouched walk could not get to: it neither opens gates nor steps down. */
 	private final Set<Object> upright = new HashSet<>();
 	/** A gate or door a walk opened and left open, shut before the next step so no animal gets out. */
-	private BlockPos gate;
+	private final LinkedHashSet<BlockPos> gates = new LinkedHashSet<>();
+	private List<UUID> collecting = List.of();
+	private boolean collectCrouched;
 	private final Map<Object, Integer> walks = new HashMap<>();
 	private ServerController breaking;
 	private BlockPos breakingAt;
@@ -105,6 +107,11 @@ abstract class ServerChoreController implements ServerController {
 
 	abstract double progress();
 
+	/** Whether this job's ground is spoilt by a landing, so its walks go round gaps instead of jumping them. */
+	boolean tender() {
+		return false;
+	}
+
 	/** Whether a walk from here to there goes over ground a drop or a jump would spoil: it is walked crouched. */
 	boolean careful(ServerPlayer player, Vec3 to) {
 		return false;
@@ -130,7 +137,7 @@ abstract class ServerChoreController implements ServerController {
 			TickResult walked = walkTick(player, now);
 			if (walked != null) return walked;
 		}
-		if (gate != null && shutGate(player, now)) return running();
+		if (!gates.isEmpty() && shutGate(player, now)) return running();
 		if (!arrived) {
 			if (named != null && player.position().distanceTo(Vec3.atBottomCenterOf(center)) > Math.max(3.0D, radius / 2.0D)) {
 				if (walks.getOrDefault(center, 0) >= 3) return stop(player, "NO_WAY_THERE", "No walkable way to " + cell(center) + " ("
@@ -153,7 +160,8 @@ abstract class ServerChoreController implements ServerController {
 			firstYaw = player.getYRot();
 			return running();
 		}
-		if (gate != null) skip("gate", "the gate at " + cell(gate) + " still stands open");
+		if (!gates.isEmpty() && leaveGateway(player, now)) return running();
+		for (BlockPos gate : gates) skip("gate " + cell(gate), "the gate at " + cell(gate) + " still stands open");
 		TickResult result = finish(player, now);
 		cancel(player);
 		return result;
@@ -193,7 +201,7 @@ abstract class ServerChoreController implements ServerController {
 		walkFor = target;
 		// No sprint, and crouched on a field: a jump or a step down lands hard enough to trample farmland.
 		walkCrouched = !upright.contains(target) && careful(player, to);
-		walk = new ServerNavigationController(to, tolerance, false, now, Math.max(1L, Math.min(WALK_TIMEOUT_MS, deadline - now)), false).crouched(walkCrouched);
+		walk = new ServerNavigationController(to, tolerance, false, now, Math.max(1L, Math.min(WALK_TIMEOUT_MS, deadline - now)), false).crouched(walkCrouched).refusesGapJumps(tender());
 		TickResult first = walkTick(player, now);
 		return first == null ? running() : first;
 	}
@@ -209,9 +217,10 @@ abstract class ServerChoreController implements ServerController {
 
 	/** One right click on the gate from where it is in reach, else a walk back to it; false when that is done or given up. */
 	private boolean shutGate(ServerPlayer player, long now) {
+		BlockPos gate = gates.getFirst();
 		BlockState state = known(player, gate);
 		if (state == null || !state.hasProperty(BlockStateProperties.OPEN) || !state.getValue(BlockStateProperties.OPEN)) {
-			gate = null;
+			gates.remove(gate);
 			return false;
 		}
 		// Still in the opening: the next walk goes on through it.
@@ -224,7 +233,7 @@ abstract class ServerChoreController implements ServerController {
 			try {
 				hands.useBlock(player, gate, face);
 				clicked(player, false);
-				gate = null;
+				gates.remove(gate);
 				return true;
 			} catch (AgentDomainException refused) {
 				clicked(player, false);
@@ -234,10 +243,23 @@ abstract class ServerChoreController implements ServerController {
 		}
 		if (walksFor(key) >= 3) {
 			skip(key, "the gate at " + cell(gate) + " still stands open");
-			gate = null;
+			gates.remove(gate);
 			return false;
 		}
 		walkTo(player, key, Vec3.atBottomCenterOf(gate), 2.0D, now);
+		return true;
+	}
+
+	/** The work ended in an open gateway: steps out of it on the nearer side, so it can be shut. */
+	private boolean leaveGateway(ServerPlayer player, long now) {
+		BlockPos gate = gates.getFirst();
+		BlockState state = known(player, gate);
+		String key = "gateway " + cell(gate);
+		if (state == null || !state.hasProperty(BlockStateProperties.HORIZONTAL_FACING) || walksFor(key) >= 2) return false;
+		Direction through = state.getValue(BlockStateProperties.HORIZONTAL_FACING);
+		Vec3 one = Vec3.atBottomCenterOf(gate.relative(through, 2)), other = Vec3.atBottomCenterOf(gate.relative(through, -2));
+		boolean nearer = one.distanceToSqr(player.position()) <= other.distanceToSqr(player.position());
+		walkTo(player, key, nearer == (walksFor(key) == 0) ? one : other, 0.6D, now);
 		return true;
 	}
 
@@ -249,7 +271,7 @@ abstract class ServerChoreController implements ServerController {
 		TickResult result = walk.tick(player, now);
 		if (result.state() == State.RUNNING) return running();
 		BlockPos open = walk.doorLeftOpen();
-		if (open != null) gate = open;
+		if (open != null) gates.add(open.immutable());
 		walk.cancel(player);
 		walk = null;
 		if (result.state() != State.SUCCEEDED && walkCrouched) upright.add(walkFor);
@@ -304,10 +326,16 @@ abstract class ServerChoreController implements ServerController {
 	protected final boolean collectDrops(ServerPlayer player, long now) {
 		drops.removeIf(id -> !(player.level().getEntity(id) instanceof ItemEntity item) || !item.isAlive());
 		if (drops.isEmpty() || deadline - now < 1_000L) return false;
-		collector = new KillDropCollector(List.copyOf(drops), hands::mayTake, now,
-				Math.min(60_000L, Math.min(5_000L + 1_500L * drops.size(), deadline - now - 500L))).refusingLavaGaps().crouched(careful(player, player.position()));
+		collect(player, List.copyOf(drops), careful(player, player.position()), now);
 		drops.clear();
 		return true;
+	}
+
+	private void collect(ServerPlayer player, List<UUID> items, boolean crouched, long now) {
+		collecting = items;
+		collectCrouched = crouched;
+		collector = new KillDropCollector(items, hands::mayTake, now, Math.min(60_000L, Math.min(5_000L + 1_500L * items.size(), deadline - now - 500L)))
+				.refusingLavaGaps().refusingGaps(tender()).crouched(crouched);
 	}
 
 	private TickResult collectTick(ServerPlayer player, long now) {
@@ -315,6 +343,12 @@ abstract class ServerChoreController implements ServerController {
 		if (summary == null) return running();
 		collector.cancel(player);
 		collector = null;
+		// Crouched it takes no step down: what lies lower is fetched upright.
+		List<UUID> left = collecting.stream().filter(id -> player.level().getEntity(id) instanceof ItemEntity item && item.isAlive()).toList();
+		if (collectCrouched && !left.isEmpty() && deadline - now >= 1_000L) {
+			collect(player, left, false, now);
+			return running();
+		}
 		for (String part : summary.split("; ")) if (part.startsWith("left ")) skip("drop " + part, part);
 		return running();
 	}

@@ -3,7 +3,8 @@
 // One server, one body, N places drawn from the seed (a draw on water, lava, ice or a tree top is thrown again and counted). At
 // each place, in this order: a new wheat field of 8 from a hoe, 8 seeds and a water bucket; a second visit once it is ripe; one
 // herd job (breed sheep, cows, chickens or pigs, shear, milk, by turns) with four animals put down within 9 blocks; and, where
-// the biome is woods, two trees felled and replanted. Results are read from the world and the bag, not from the order's words:
+// the biome is woods, two trees felled and replanted with carried saplings. --rooms first plays three built rooms: a fenced
+// pen with a gate, a fenced field beside a melon stem, a raised bed. Results are read from the world and the bag, not from the order's words:
 // wheat standing, animals counted, wool, milk and saplings. Peaceful by day: it tests the work, not fights.
 // Needs ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE, JAVA_HOME, SLOT_PORT_BASE. FIXTURE_TICK_RATE runs the orders faster.
 // Exit: 0 every order did its work, 1 one did not, 2 something could not be measured.
@@ -77,13 +78,67 @@ try {
 		await s.fastRate();
 		let result;
 		try { result = await s.act('farm', { timeoutMs: 600_000, ...call }, 660_000); } finally { await s.normalRate(); }
-		Object.assign(row, { call, state: result.state, code: result.reasonCode, message: String(result.message ?? ''), seconds: Math.round(await timer.elapsed() / 1000), wallSeconds: Math.round((Date.now() - wall) / 1000), hurt: await readDamage() - damage });
+		Object.assign(row, { call, state: result.state, code: result.reasonCode, message: String(result.message ?? ''), seconds: Math.round(await timer.elapsed() / 1000), wallSeconds: Math.round((Date.now() - wall) / 1000), hurt: damage === null ? null : await readDamage().then(after => after === null ? null : after - damage) });
+		if (row.hurt === null) throw new Error('the damage counter could not be read');
 		return row;
 	};
 	const push = async (row, pass) => {
 		row.pass = pass; results.rows.push(row); await save();
 		console.log(`${row.place} ${row.order} ${pass ? 'DONE' : 'MISSED'} ${row.code} ${row.seconds}s hurt ${row.hurt} ${JSON.stringify(row.world)} | ${row.message.slice(0, 330)}`);
 	};
+	if (args.includes('--rooms')) {
+		const { x, z } = await place();
+		await join1(x, z);
+		const y = 200, at = (dx, dy, dz) => `${x + dx} ${y + dy} ${z + dz}`, holds = async (cell, block) => /time is/i.test(await run(`execute if block ${cell} minecraft:${block} run time query gametime`));
+		const room = async (name, build, work) => {
+			const row = { place: 'room', order: `room-${name}` };
+			try {
+				await run('kill @e[type=!player]');
+				await run(`fill ${at(-12, 0, -12)} ${at(12, 8, 12)} minecraft:air`);
+				await run(`fill ${at(-12, -3, -12)} ${at(12, -2, 12)} minecraft:dirt`);
+				await run(`fill ${at(-12, -1, -12)} ${at(12, -1, 12)} minecraft:grass_block`);
+				await run(`tp Probe ${x + 0.5} ${y} ${z - 7.5} 0 20`);
+				await build(); await sleep(1500); await work(row);
+			} catch (error) { row.error = String(error?.stack ?? error).slice(0, 600); results.rows.push(row); await save(); console.log(`${row.order} INVALID ${row.error.split('\n')[0]}`); }
+		};
+		const fence = async () => {
+			await run(`fill ${at(-5, 0, -5)} ${at(5, 0, 5)} minecraft:oak_fence`); await run(`fill ${at(-4, 0, -4)} ${at(4, 0, 4)} minecraft:air`);
+			await run(`setblock ${at(0, 0, -5)} minecraft:oak_fence_gate[facing=south]`);
+		};
+		await room('pen', async () => {
+			await fence();
+			for (const [dx, dz] of [[-2, 0], [2, 0], [-1, 2], [1, 2]]) await run(`summon minecraft:sheep ${at(dx, 0, dz)}`);
+			await kit(['wheat 4']);
+		}, async row => {
+			await order(row, { job: 'breed', what: 'sheep', count: 2 });
+			await sleep(3000);
+			const inside = number(await run(`execute if entity @e[type=minecraft:sheep,x=${x - 5},y=${y - 1},z=${z - 5},dx=10,dy=3,dz=10]`));
+			row.world = { inside, gateShut: await holds(at(0, 0, -5), 'oak_fence_gate[open=false]') };
+			await push(row, inside >= 6 && row.world.gateShut && row.state === 'SUCCEEDED');
+		});
+		const field = async up => {
+			await run(`fill ${at(-4, up - 1, -4)} ${at(4, up - 1, 4)} minecraft:farmland[moisture=7]`); await run(`fill ${at(-4, up, -4)} ${at(4, up, 4)} minecraft:wheat[age=7]`);
+			await run(`setblock ${at(0, up, 0)} minecraft:air`); await run(`setblock ${at(0, up - 1, 0)} minecraft:water`);
+			await kit(['stone_hoe 1']);
+		};
+		const tended = async (row, up, plants) => {
+			await order(row, { job: 'crops' });
+			const wheat = await held('wheat'), again = await changed(`fill ${at(-4, up, -4)} ${at(4, up, 4)} minecraft:wheat[age=7] replace minecraft:wheat[age=0]`);
+			const soil = await changed(`fill ${at(-4, up - 1, -4)} ${at(4, up - 1, 4)} minecraft:stone replace minecraft:farmland`);
+			row.world = { wheat, again, soil };
+			return wheat >= plants * 0.95 && again >= plants * 0.95 && row.state === 'SUCCEEDED';
+		};
+		await room('field', async () => {
+			await fence(); await field(0);
+			await run(`setblock ${at(2, 0, 2)} minecraft:melon_stem[age=7]`); await run(`setblock ${at(-2, 0, 2)} minecraft:melon_stem[age=7]`);
+		}, async row => {
+			const done = await tended(row, 0, 78);
+			row.world.gateShut = await holds(at(0, 0, -5), 'oak_fence_gate[open=false]');
+			await push(row, done && row.world.gateShut);
+		});
+		await room('raised', async () => { await run(`fill ${at(-5, 0, -5)} ${at(5, 0, 5)} minecraft:dirt`); await field(1); }, async row => push(row, await tended(row, 1, 80)));
+		await run('forceload remove all');
+	}
 	for (let index = 0; index < places; index++) {
 		const { x, z } = await place(), id = `p${String(index).padStart(2, '0')}`;
 		if (!agent) await join1(x, z);
@@ -105,7 +160,7 @@ try {
 			await order(row, { job: 'crops', what: 'wheat', count: 8 });
 			wheat = await changed(`fill ${box()} minecraft:wheat[age=7] replace minecraft:wheat`);
 			row.world = { old, wheat };
-			await push(row, wheat >= 8);
+			await push(row, wheat >= 8 && row.state === 'SUCCEEDED');
 		});
 		if (wheat > 0) await guarded('ripe-field', async row => {
 			await back(); await kit(['stone_hoe 1']);
@@ -122,17 +177,19 @@ try {
 				await surface(Math.round(x + Math.cos(angle) * far), Math.round(z + Math.sin(angle) * far), `summon minecraft:${herd.what} ~ ~ ~`);
 			}
 			await sleep(1000); await kit(herd.kit);
-			const count = async () => number(await run(`execute if entity @e[type=minecraft:${herd.what}]`));
+			const count = async () => number(await run(`execute if entity @e[type=minecraft:${herd.what},x=${x},y=${feet},z=${z},distance=..48]`));
 			const before = await count();
+			if (before !== 4) throw new Error(`${before} animals stand there instead of 4`);
 			await order(row, { job: herd.job, what: herd.what, count: herd.count });
 			await sleep(4000);
 			row.world = { before, after: await count(), wool: herd.job === 'shear' ? await held('white_wool') + await held('black_wool') + await held('gray_wool') + await held('light_gray_wool') + await held('brown_wool') + await held('pink_wool') : undefined, milk: herd.job === 'milk' ? await held('milk_bucket') : undefined };
-			await push(row, before === 4 && (herd.job === 'breed' ? row.world.after >= before + herd.count : herd.job === 'shear' ? row.world.wool >= herd.count : row.world.milk >= herd.count));
+			await push(row, (herd.job === 'breed' ? row.world.after >= before + herd.count : herd.job === 'shear' ? row.world.wool >= herd.count : row.world.milk >= herd.count));
 		});
 		let woods = false;
+		const pale = /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} minecraft:dark_forest run time query gametime`)) || /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} minecraft:pale_garden run time query gametime`));
 		for (const tag of ['is_forest', 'is_taiga', 'is_jungle']) woods ||= /time is/i.test(await run(`execute if biome ${x} ${feet} ${z} #minecraft:${tag} run time query gametime`));
-		if (woods) await guarded('two-trees', async row => {
-			await back(); await kit(['stone_axe 1']);
+		if (woods && !pale) await guarded('two-trees', async row => {
+			await back(); await kit(['stone_axe 1', ...SAPLINGS.slice(0, 6).map(kind => `${kind}_sapling 2`)]);
 			await order(row, { job: 'trees', count: 2 });
 			let saplings = 0;
 			for (const kind of SAPLINGS) saplings += await changed(`fill ${box()} minecraft:${kind}_sapling[stage=1] replace minecraft:${kind}_sapling`);

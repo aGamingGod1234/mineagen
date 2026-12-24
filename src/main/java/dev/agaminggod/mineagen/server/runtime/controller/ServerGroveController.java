@@ -18,6 +18,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.tags.BlockTags;
 import net.minecraft.world.level.block.LeavesBlock;
+import net.minecraft.world.level.block.SaplingBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -47,6 +48,9 @@ public final class ServerGroveController extends ServerChoreController {
 	/** Items that lay round the tree before it was felled: somebody else's. */
 	private Set<UUID> lying = Set.of();
 	private boolean paused;
+	/** Where the body stood in this felling, to go back to after a pause; and how often it went. */
+	private Vec3 stood;
+	private int backWalks;
 	private int felled, planted, leavesCut;
 	/** The felled tree's place still to be planted, and its species. */
 	private BlockPos stump;
@@ -82,7 +86,7 @@ public final class ServerGroveController extends ServerChoreController {
 			for (Direction side : Direction.values()) if (player.level().getBlockState(at.relative(side)).is(BlockTags.LOGS)) return true;
 			return false;
 		}
-		if (live.is(BlockTags.LOGS) || live.is(BlockTags.SAPLINGS)) return speciesOf(live) != null;
+		if (live.is(BlockTags.LOGS) || live.getBlock() instanceof SaplingBlock) return speciesOf(live) != null;
 		return player.level().getBlockState(at.above()).canBeReplaced() && SOIL.contains(blockId(live));
 	}
 
@@ -171,6 +175,7 @@ public final class ServerGroveController extends ServerChoreController {
 			return running();
 		}
 		base = tree;
+		stood = null;
 		kind = speciesOf(logs.get(tree));
 		lying = java.util.stream.Stream.concat(java.util.stream.Stream.of(base), Direction.Plane.HORIZONTAL.stream().map(side -> base.relative(side, 2)))
 				.flatMap(at -> itemsNear(player, at).stream()).map(net.minecraft.world.entity.Entity::getUUID).collect(Collectors.toSet());
@@ -180,16 +185,17 @@ public final class ServerGroveController extends ServerChoreController {
 
 	private TickResult fell(ServerPlayer player, long now) {
 		if (paused) {
-			// The body lost health or moved while something else held it: the rest of the tree is a felling of its own.
+			// Something else held the body: the same felling goes on from where it stood, under the logs it still has to reach.
+			felling.pausedBefore(player);
+			if (stood != null && player.position().distanceTo(stood) > 0.5D && backWalks < 2) {
+				backWalks++;
+				return walkTo(player, "back to " + cell(base) + " " + backWalks, stood, 0.3D, now);
+			}
 			paused = false;
-			felling.cancel(player);
-			scan(player);
-			BlockPos rest = logs.keySet().stream().filter(at -> kind.equals(speciesOf(logs.get(at))) && Math.abs(at.getX() - base.getX()) <= 2
-					&& Math.abs(at.getZ() - base.getZ()) <= 2).min(Comparator.comparingInt((BlockPos at) -> at.getY()).thenComparingDouble(at -> at.distSqr(base))).orElse(null);
-			if (rest == null) return felledOne(player);
-			felling = new ServerVeinController(rest, VeinPlan.MAX_BLOCKS, remaining(now), now, hands::breakBlock);
+			backWalks = 0;
 		}
 		TickResult result = felling.tick(player, now);
+		if (player.onGround()) stood = player.position();
 		if (result.state() == State.RUNNING) return running();
 		if (result.state() != State.SUCCEEDED) {
 			// A hit, a mob, lava or a full bag ends the job; anything else is this tree's own trouble.

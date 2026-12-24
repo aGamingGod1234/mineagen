@@ -52,6 +52,8 @@ public final class ServerHerdController extends ServerChoreController {
 	private UUID target, partner;
 	private int pairs, fed, handled;
 	private long bornBy;
+	/** Where the last fed animal stood: only one near it can be its partner. */
+	private Vec3 fedAt;
 	private String shortCode, shortWhy;
 
 	public ServerHerdController(FarmPlan.Job job, String what, Integer count, BlockPos at, int radius, long timeoutMs, long now, FarmJobs.Hands hands) {
@@ -141,6 +143,7 @@ public final class ServerHerdController extends ServerChoreController {
 		return click(player, animal, food(animal), now, animal::isInLove, () -> {
 			fed++;
 			bornBy = now + BIRTH_WAIT_MS;
+			fedAt = animal.position();
 			if (partner == null) pairs++;
 			target = partner;
 			partner = null;
@@ -232,6 +235,8 @@ public final class ServerHerdController extends ServerChoreController {
 		Vec3 last = grown.get(id).at();
 		Vec3 aim = TargetSightline.entity(player.level(), CollisionContext.of(player), player.getEyePosition(), animal.getBoundingBox(), player.entityInteractionRange() - 0.2D);
 		if (aim == null) {
+			// No way to it, twice: the next one.
+			if (skipped.containsKey(id)) return lost();
 			int tries = walksFor(id);
 			if (tries >= MOST_WALKS) return give(id, "could not get to it");
 			return walkTo(player, id, last, tries % 2 == 0 ? CLICK_FROM : CLICK_FROM + 0.8D, now);
@@ -275,7 +280,9 @@ public final class ServerHerdController extends ServerChoreController {
 
 	private TickResult repair() {
 		partner = null;
-		target = grown.keySet().stream().filter(id -> !done.contains(id) && !skipped.containsKey(id)).findFirst().orElse(null);
+		target = grown.keySet().stream().filter(id -> !done.contains(id) && !skipped.containsKey(id) && grown.get(id).ready() && fedAt != null
+						&& grown.get(id).at().distanceTo(fedAt) <= PARTNER_WITHIN)
+				.min(Comparator.comparingDouble(id -> grown.get(id).at().distanceToSqr(fedAt))).orElse(null);
 		if (target == null) fed--;
 		return running();
 	}
@@ -297,6 +304,7 @@ public final class ServerHerdController extends ServerChoreController {
 		if (shortWhy == null) shortOf("NO_ANIMALS", "no more " + name() + " to go to");
 		if (got == 0) return TickResult.failed(shortCode, shortWhy + leftAlone(), 0.0D);
 		if (asked > got) return TickResult.failed(shortCode, "Only " + got + " of " + asked + ": " + shortWhy + "; " + text, progress());
+		if (job == FarmPlan.Job.BREED && born() < pairs) return TickResult.failed("NO_BABIES", "Fewer babies seen than pairs fed, maybe a fence between two; " + text, progress());
 		return TickResult.succeeded("FARM_TENDED", text);
 	}
 

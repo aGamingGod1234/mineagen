@@ -290,10 +290,16 @@ public final class MinecraftNavigationWorld implements WalkabilityView {
 		// Endpoint clearance alone misses a ceiling above the empty trench: the jump hits it and falls.
 		if (!(canJumpFrom(fx, fy, fz) && Boolean.TRUE.equals(sweptJump(fx, fy, fz, tx, ty, tz)))) return false;
 		// A drop-collecting pickup never jumps a gap whose fall it cannot prove lava-free.
-		return !refuseLavaGapJumps || gapProvenLavaFree(fx, fy, fz, tx, ty, tz);
+		return !refuseGapJumps && (!refuseLavaGapJumps || gapProvenLavaFree(fx, fy, fz, tx, ty, tz));
 	}
 
-	private boolean refuseLavaGapJumps;
+	private boolean refuseLavaGapJumps, refuseGapJumps;
+
+	/** No jump over any gap: on a field the landing tramples the soil. */
+	MinecraftNavigationWorld refusesGapJumps() {
+		refuseGapJumps = true;
+		return this;
+	}
 
 	/** Refuses gap jumps the body cannot prove lava-free, so a route never crosses lava: the drop-collecting pickup turns this on. */
 	MinecraftNavigationWorld refusesLavaGapJumps() {

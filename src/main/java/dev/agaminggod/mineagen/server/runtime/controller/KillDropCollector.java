@@ -40,7 +40,7 @@ public final class KillDropCollector {
 	private boolean ownBreaks;
 	private java.util.Set<String> keep = java.util.Set.of();
 	private int roomStacks;
-	private boolean refuseLavaGaps;
+	private boolean refuseLavaGaps, refuseGaps;
 	/** A drop over an edge: the walk stops at the brink, the body looks down at it as a player does, then walks again. */
 	private UUID lookingDown;
 	private int lookTicks;
@@ -72,6 +72,12 @@ public final class KillDropCollector {
 	/** Each drop's walk never crosses lava: a gap floored by lava is not jumped, so the drop is left rather than crossed for. */
 	public KillDropCollector refusingLavaGaps() {
 		this.refuseLavaGaps = true;
+		return this;
+	}
+
+	/** Each drop's walk goes round gaps instead of jumping them. */
+	KillDropCollector refusingGaps(boolean refuse) {
+		this.refuseGaps = refuse;
 		return this;
 	}
 
@@ -196,7 +202,7 @@ public final class KillDropCollector {
 				if (room != null) notes.add(room);
 				if (!InventoryRoom.canTake(player, item.getItem())) { notes.add("left " + label + ": INVENTORY_FULL"); continue; }
 			}
-			current = new ServerItemPickupController(player, item, nowEpochMs, left).crouched(crouched);
+			current = new ServerItemPickupController(player, item, nowEpochMs, left).crouched(crouched).refusesGapJumps(refuseGaps);
 			if (refuseLavaGaps) current.refusesLavaGapJumps();
 			if (ownBreaks) current.makingRoom(mayDrop, keep).roomStacks(ROOM_STACKS - roomStacks);
 			currentLabel = label;
