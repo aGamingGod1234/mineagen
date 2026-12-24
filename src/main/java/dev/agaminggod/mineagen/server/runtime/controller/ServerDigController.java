@@ -388,7 +388,7 @@ public final class ServerDigController implements ServerController {
 		}
 		if (dig.waterExit != null && waterExit != null) {
 			waterExit = dig.waterExit;
-			if (pattern == Pattern.TUNNEL) tunnelY = dig.feet != null ? dig.feet.getY() : dig.tunnelY != null ? dig.tunnelY : dig.startY;
+			if (pattern == Pattern.TUNNEL) tunnelY = dig.beganAfloat ? null : dig.feet != null ? (Integer) dig.feet.getY() : dig.tunnelY != null ? dig.tunnelY : dig.startY;
 			// A shaft that flooded became stairs, and stays them.
 			if (pattern == Pattern.SHAFT && dig.active == Pattern.STAIRS_DOWN) { twoColumn = true; active = Pattern.STAIRS_DOWN; }
 		}
@@ -610,6 +610,8 @@ public final class ServerDigController implements ServerController {
 		TickResult danger = danger(player);
 		if (danger != null) return danger;
 		if (waterExit != null && waterExit.handles(player) && !finishesSeal(player)) return leaveWater(player, nowEpochMs);
+		// On its feet: from here on the tunnel has a height to keep.
+		if (beganAfloat && player.onGround()) beganAfloat = false;
 		if (tunnelY != null && feet == null && player.blockPosition().getY() != tunnelY) return stop(player, "WATER_AHEAD",
 				"The tunnel ran at y" + tunnelY + " and the body is at y" + player.blockPosition().getY() + " after getting out of its way");
 		if (backWalk != null) return walkBack(player, nowEpochMs);
@@ -874,7 +876,8 @@ public final class ServerDigController implements ServerController {
 		}
 		lastHealth = health;
 		// Stopping now would leave the body under water: mobs are the way out's own to judge, the rest waits for dry ground.
-		if (gettingOut) return null;
+		// A swim to land further off takes long enough to meet one, though, and with the head up there is breath to turn from it.
+		if (gettingOut) return waterExit.swimsOff() && !player.isUnderWater() ? mobNear(player) : null;
 		// Eyes under water: the breath is running out, so the model decides.
 		if (player.isUnderWater() && (heldEnd != null || waterExit == null || !waterExit.handles(player))) return stop(player, "WATER_AHEAD", "The body is under water at " + cell(player.blockPosition())
 				+ " (air " + player.getAirSupply() + "/" + player.getMaxAirSupply() + "); not digging on");
@@ -883,6 +886,11 @@ public final class ServerDigController implements ServerController {
 			return stop(player, "LOW_FOOD", "Food " + player.getFoodData().getFoodLevel() + " is at or below " + LOW_FOOD + " (no sprinting or healing soon)");
 		// Breath first: the way out of the water begins this tick, and what is near is judged from dry ground.
 		if (waterExit != null && waterExit.handles(player)) return null;
+		return mobNear(player);
+	}
+
+	/** The stop for a mob near enough to end the dig, or null. */
+	private TickResult mobNear(ServerPlayer player) {
 		// Mid-drop nothing can be done about a mob; the stop waits for the landing.
 		if (player.tickCount % 5 == 0 && (plannedFall <= 0.0F || player.onGround()) && phase != Phase.SHAFT_FALL) {
 			Mob nearest = threat(player, climbsPast(active, heldEnd != null));

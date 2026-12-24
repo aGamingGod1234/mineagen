@@ -32,7 +32,7 @@ final class ShoreSwim implements ServerController {
 	/** Blocks a second at the top of the water, and the time kept for climbing out. */
 	private static final double SPEED = 1.6D;
 	private static final long CLIMB_MS = 5_000L;
-	private static final float TURN = 9.0F, AHEAD = 20.0F;
+	private static final float TURN = 9.0F, AHEAD = 20.0F, FACING = 30.0F;
 	private static final int COLUMNS_PER_TICK = 100, MAX_UNDER_TICKS = 100, STUCK_TICKS = 80;
 	private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger(ShoreSwim.class);
 
@@ -135,15 +135,20 @@ final class ShoreSwim implements ServerController {
 
 	private TickResult swim(ServerPlayer player) {
 		double dx = land.getX() + 0.5D - player.getX(), dz = land.getZ() + 0.5D - player.getZ(), away = Math.hypot(dx, dz);
+		float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
 		if (column == null ? away <= STOPS_OFF : player.blockPosition().getX() == column.getX() && player.blockPosition().getZ() == column.getZ()) {
-			refused.add(land);
+			if (column == null) refused.add(land);
 			return TickResult.succeeded("SHORE_NEAR", "swam to " + text(land));
+		}
+		// Turns first: what the water ahead runs into is unknown until the eye has been on it.
+		if (!faces(player.getYRot(), yaw)) {
+			apply(player, yaw, 0.0F, false);
+			return TickResult.running(0.0D);
 		}
 		if (away < nearest - 0.5D) {
 			nearest = away;
 			stuckTicks = 0;
 		} else if (++stuckTicks > STUCK_TICKS) return failed("got no nearer to " + text(land));
-		float yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
 		WalkabilityView world = new MinecraftNavigationWorld(player.level(), player);
 		if (ServerTravelController.dropAhead(world, player.getX(), Mth.floor(player.getY()), player.getZ(), yaw)) return failed("the water runs over a drop on the way to " + text(land));
 		apply(player, yaw, player.isUnderWater() ? SwimPlanning.SURFACING_PITCH : 0.0F, true);
@@ -170,6 +175,10 @@ final class ShoreSwim implements ServerController {
 	static boolean refused(List<BlockPos> refused, BlockPos land) {
 		for (BlockPos before : refused) if (Math.hypot(before.getX() - land.getX(), before.getZ() - land.getZ()) < REFUSED_APART) return true;
 		return false;
+	}
+
+	static boolean faces(float yaw, float wanted) {
+		return Math.abs(Mth.wrapDegrees(wanted - yaw)) <= FACING;
 	}
 
 	static boolean inTime(double blocks, long leftMs) {
@@ -201,15 +210,20 @@ final class ShoreSwim implements ServerController {
 	}
 
 	private TickResult failed(String why) {
-		if (land != null && swims) refused.add(land);
+		if (land != null && swims && column == null) refused.add(land);
 		return TickResult.failed("SHORE_NOT_REACHED", why, 0.0D);
 	}
 
 	@Override
 	public void resumed(ServerPlayer player) {
-		// Pushed about meanwhile: how near it was no longer counts.
+		// Pushed and turned about meanwhile: how near it was no longer counts, and a look round begins again.
 		stuckTicks = 0;
-		if (swims) nearest = Double.MAX_VALUE;
+		nearest = Double.MAX_VALUE;
+		if (swims) return;
+		columns = null;
+		next = 0;
+		turned = 0.0F;
+		land = null;
 	}
 
 	@Override

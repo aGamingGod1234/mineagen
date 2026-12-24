@@ -47,6 +47,7 @@ public final class DigPastWaterVerification {
 		check(ShoreSwim.top(new BlockPos(0, 57, 0), at -> at.getY() <= 58) == 58 && ShoreSwim.top(new BlockPos(0, 63, 0), at -> at.getY() <= 62) == 62, "the top of the water from under it and from a bob over it");
 		check(ShoreSwim.refused(List.of(wet), new BlockPos(5, 60, 5)) && !ShoreSwim.refused(List.of(wet), new BlockPos(12, 40, 0)), "land that let no body out, and the land beside it");
 		check(ShoreSwim.inTime(16.0D, 15_100L) && !ShoreSwim.inTime(16.0D, 14_900L), "only to land it reaches in the time left, with some to climb out");
+		check(ShoreSwim.faces(170.0F, -170.0F) && !ShoreSwim.faces(0.0F, 90.0F) && !ShoreSwim.faces(-20.0F, 160.0F), "turns to the land before it judges the water on the way");
 
 		DigRoundWater round = new DigRoundWater();
 		check(round.back(40) == null && round.arrivedBy() == null, "no steps dug, none to go back");

@@ -27,6 +27,7 @@ final class DigWaterExit {
 	private int exits;
 	private String how = "", noShore = "";
 	private int swims;
+	private boolean swam;
 	private BlockPos column;
 	private final List<BlockPos> refusedLand = new java.util.ArrayList<>();
 
@@ -60,18 +61,16 @@ final class DigWaterExit {
 	State tick(ServerPlayer player, long now, long leftMs) {
 		if (child == null) {
 			exits++;
+			swam = false;
 			wentUnder = player.blockPosition();
 			child = escapes.start(Math.max(1L, Math.min(EXIT_MS, leftMs)), now);
 		}
-		if (dry(player)) {
-			cancel(player);
-			return State.DRY;
-		}
+		if (dry(player)) return out(player);
 		ServerController.TickResult result = child.tick(player, now);
 		if (result.state() == ServerController.State.RUNNING) return State.RUNNING;
 		ServerController ended = child;
 		cancel(player);
-		if (dry(player)) return State.DRY;
+		if (dry(player)) return out(player);
 		if (ended instanceof ShoreSwim swim) {
 			if (result.state() == ServerController.State.SUCCEEDED) {
 				if (swim.toColumn()) return State.THERE;
@@ -88,11 +87,19 @@ final class DigWaterExit {
 		return swimAshore(player, leftMs);
 	}
 
+	/** Out on dry ground: the land that let it out may do so again. */
+	private State out(ServerPlayer player) {
+		cancel(player);
+		refusedLand.clear();
+		return State.DRY;
+	}
+
 	/** Out to land further off than the way out looks, or over open water to where the order leads. */
 	private State swimAshore(ServerPlayer player, long leftMs) {
 		swims++;
+		swam = true;
 		BlockPos over = column != null && ShoreSwim.openWater(player, column, leftMs) ? column : null;
-		column = null;
+		if (over != null) column = null;
 		child = new ShoreSwim(over, refusedLand, leftMs);
 		return State.RUNNING;
 	}
@@ -115,9 +122,14 @@ final class DigWaterExit {
 		return (int) Math.ceil(Math.max(0.0D, bodyY - bankY) * 45.0D);
 	}
 
-	/** Whether this dig has swum off to land out of the way out's own reach. */
+	/** Whether this way out has looked for land out of the escape's own reach. */
 	boolean swamAshore() {
-		return swims > 0;
+		return swam;
+	}
+
+	/** Looking for that land or swimming to it now, over open water. */
+	boolean swimsOff() {
+		return child instanceof ShoreSwim;
 	}
 
 	String how() {
