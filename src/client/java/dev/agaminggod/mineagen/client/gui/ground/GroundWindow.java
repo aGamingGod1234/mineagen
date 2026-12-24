@@ -338,7 +338,7 @@ public final class GroundWindow {
 		boolean dark = shown.dark() && !light.inWater;
 		Vector4f colour = dark ? DARK : new Vector4f(light.haze, 1F);
 		if (dark) return new RealGroundState.Haze(colour, ROOF_FADE, GroundBuilder.SPAN, NEVER, NEVER + 1);
-		if (shown.cells.indoors) return new RealGroundState.Haze(colour, light.hazeStart, light.hazeEnd, ROOF_FADE, GroundBuilder.SPAN);
+		if (shown.cells.indoors && shown.real.blocks.far == null) return new RealGroundState.Haze(colour, light.hazeStart, light.hazeEnd, ROOF_FADE, GroundBuilder.SPAN);
 		return new RealGroundState.Haze(colour, light.hazeStart, light.hazeEnd, light.land - light.landEdge(), light.land);
 	}
 

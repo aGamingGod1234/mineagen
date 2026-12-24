@@ -11,6 +11,7 @@ import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.BlockGetter;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.EntityBlock;
+import net.minecraft.world.level.block.LiquidBlock;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.level.chunk.LevelChunk;
 import net.minecraft.world.level.chunk.status.ChunkStatus;
@@ -21,7 +22,8 @@ import net.minecraft.world.phys.Vec3;
 /**
  * The land far below a bot in a high place, past the copied box: the surface under the open sky and nothing else. A
  * hollow behind a cliff's face, an ore in it and a chest under a ledge are all plain rock here, and lava, a torch or their
- * glow shows only where nothing stands between it and the bot's eyes.
+ * glow shows only where nothing stands between it and the bot's eyes. Under the Nether's roof no surface is under the open
+ * sky: there only what the bot's eyes have a free line to is drawn, and the rest is darkness.
  */
 final class GroundFar extends GroundView {
 	/** The rows of the picture this can fill: nearer ones lie in the box, further ones past what a bot could stand above. */
@@ -61,6 +63,8 @@ final class GroundFar extends GroundView {
 	}
 
 	final GroundCamera camera;
+	/** Whether this lies under a roof, as all of the Nether does. */
+	final boolean roofed;
 	/** Two far grounds with the same number look alike. */
 	final long key;
 	/** What is drawn, from the far end to the near one, by place in the box's own coordinates. */
@@ -78,6 +82,7 @@ final class GroundFar extends GroundView {
 		this.centre = centre;
 		this.land = land;
 		this.camera = camera;
+		roofed = false;
 		Arrays.fill(ground, NONE);
 		for (int row = end; row <= LAST_ROW; row++) for (int side = first(row); side <= HALF_WIDTH; side += 2) {
 			int a = (row + side) / 2, b = (row - side) / 2;
@@ -101,6 +106,62 @@ final class GroundFar extends GroundView {
 		key = blocks.isEmpty() ? 0 : mixed | 1;
 	}
 
+	/** Under a roof: every block between the picture's edges with a side towards the viewer, if the bot sees what is before that side. */
+	private GroundFar(ClientLevel level, BlockPos centre, GroundCamera camera, Land land, float away) {
+		super(level);
+		this.level = level;
+		this.centre = centre;
+		this.land = land;
+		this.camera = camera;
+		roofed = true;
+		Arrays.fill(ground, NONE);
+		long mixed = 7;
+		boolean any = false;
+		for (int row = end(away); row <= LAST_ROW; row++) {
+			// A line to the viewer climbs half as much for a step along one of the two alone.
+			int low = Math.round(row * GroundBuilder.CLIMB / 2), high = low;
+			while (GroundBuilder.onScreen(row, low - 1, low - 1)) low--;
+			while (GroundBuilder.onScreen(row, high + 1, high + 1)) high++;
+			for (int side = first(row); side <= HALF_WIDTH; side += 2) {
+				int a = (row + side) / 2, b = (row - side) / 2, x = camera.x(a, b), z = camera.z(a, b);
+				if (!land.known(x, z)) continue;
+				for (int y = high; y >= low; y--) {
+					if (GroundBuilder.inBox(a, b, y)) continue;
+					BlockState state = land.state(x, y, z);
+					if (state.isAir() || state.getBlock() instanceof EntityBlock) continue;
+					int before = state.isSolidRender() || state.getBlock() instanceof LiquidBlock ? before(a, b, y, state) : seen(x, y, z) ? 2 : 0;
+					if (before == 0) continue;
+					if (before == 2) {
+						any = true;
+						ground[column(row, side)] = y;
+					}
+					mixed = mixed * 31 + add(a, b, y, before == 2 ? state : RealGroundBlocks.MOUTH) + land.lamp(x, y + 1, z);
+				}
+			}
+		}
+		key = any ? mixed | 1 : 0;
+	}
+
+	/** What lies before the three sides of a full block or a liquid that look to the viewer: 0 nothing but the same or full blocks, 1 a place the bot does not see, 2 one it does. */
+	private int before(int a, int b, int y, BlockState state) {
+		int found = 0;
+		for (int side = 0; side < 3; side++) {
+			int x = camera.x(side == 1 ? a + 1 : a, side == 2 ? b + 1 : b), z = camera.z(side == 1 ? a + 1 : a, side == 2 ? b + 1 : b), over = side == 0 ? y + 1 : y;
+			if (!land.known(x, z)) continue;
+			BlockState beside = land.state(x, over, z);
+			if (beside.isSolidRender() || state.getBlock() instanceof LiquidBlock && beside.is(state.getBlock())) continue;
+			if (seen(x, over, z)) return 2;
+			found = 1;
+		}
+		return found;
+	}
+
+	/** Under a roof: null when the bot sees nothing past the box. */
+	static GroundFar under(ClientLevel level, BlockPos centre, GroundCamera camera, Land land, float away) {
+		GroundFar far = new GroundFar(level, centre, camera, land, away);
+		return far.key == 0 ? null : far;
+	}
+
 	/** Null when the box holds all the ground the window shows, as it does nearly everywhere. Land past {@code away} blocks is left out: the sky begins there. */
 	static GroundFar of(ClientLevel level, BlockPos centre, GroundCamera camera, Land land, float away) {
 		int end = end(away);
@@ -118,10 +179,11 @@ final class GroundFar extends GroundView {
 		return null;
 	}
 
-	/** Worker: the land past these cells; none in a cave or under the Nether's roof. */
+	/** Worker: the land past these cells; none in a cave. */
 	static GroundFar of(GroundCells cells, GroundCamera camera, GroundLight light) {
-		if (cells.indoors || cells.level.dimensionType().hasCeiling()) return null;
 		BlockPos centre = new BlockPos(cells.x, cells.y, cells.z);
+		if (cells.level.dimensionType().hasCeiling()) return under(cells.level, centre, camera, land(cells.level, centre), Math.min(light.landEnd(), light.hazeEnd));
+		if (cells.indoors) return null;
 		return of(cells.level, centre, camera, land(cells.level, centre), light.landEnd());
 	}
 
@@ -231,7 +293,8 @@ final class GroundFar extends GroundView {
 	/** A block of the surface or below it: only what makes up a cliff's face, never what somebody could look for; null for plain rock. */
 	private BlockState below(BlockState state, int dx, int dy, int dz) {
 		if (state.isAir() || state.getBlock() instanceof EntityBlock || GroundBuilder.ore(state) || GroundBuilder.brushed(state)) return null;
-		return state.getLightEmission() == 0 || seen(dx, dy, dz) ? state : null;
+		// A line to the middle of a lake's block would end in the liquid before it.
+		return state.getLightEmission() == 0 || seen(dx, state.getBlock() instanceof LiquidBlock && land.state(dx, dy + 1, dz).isAir() ? dy + 1 : dy, dz) ? state : null;
 	}
 
 	/** Whether nothing stands between the bot's eyes and this place. */
@@ -285,6 +348,12 @@ final class GroundFar extends GroundView {
 	BlockState at(int a, int b, int y) {
 		BlockState state = blocks.get(BlockPos.asLong(camera.x(a, b), y, camera.z(a, b)));
 		if (state != null) return state;
+		if (roofed) {
+			if (a + b < FIRST_ROW || a + b > LAST_ROW) return AIR;
+			// What is not drawn still hides the sides of its neighbours.
+			BlockState real = land.known(camera.x(a, b), camera.z(a, b)) ? land.state(camera.x(a, b), y, camera.z(a, b)) : AIR;
+			return real.isSolidRender() ? GroundBuilder.rock(level, centre.getY() + y) : real.getBlock() instanceof LiquidBlock ? real : AIR;
+		}
 		int at = ground(a, b);
 		return at != NONE && y <= at ? GroundBuilder.rock(level, centre.getY() + y) : AIR;
 	}
@@ -303,6 +372,7 @@ final class GroundFar extends GroundView {
 		if (at(pos).isSolidRender()) return 0;
 		if (layer == LightLayer.SKY) return level == null ? 15 : level.getBrightness(layer, pos);
 		int dx = pos.getX() - centre.getX(), dy = pos.getY() - centre.getY(), dz = pos.getZ() - centre.getZ(), lamp = land.lamp(dx, dy, dz);
-		return lamp > 0 && seen(dx, dy, dz) ? lamp : 0;
+		// Under a roof only sides that the bot sees are drawn, and with them it sees their light.
+		return lamp > 0 && (roofed || seen(dx, dy, dz)) ? lamp : 0;
 	}
 }

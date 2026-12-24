@@ -123,7 +123,7 @@ final class GroundBuilder {
 		cornerShade = minecraft.options.ambientOcclusion().get();
 		light.read(LightCoordsUtil.FULL_SKY, lit);
 		cutLight = cells.indoors ? 1F : Math.max(.3F, Math.max(lit[0], Math.max(lit[1], lit[2])));
-		if (below != null) drawFar(below);
+		if (below != null && !below.roofed) drawFar(below);
 		view = GroundView.of(this, cells);
 		draw();
 		return mesh;
