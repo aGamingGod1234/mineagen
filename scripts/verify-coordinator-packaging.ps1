@@ -51,16 +51,14 @@ try {
 		'src/voice/local-speech-requirements.txt',
 		'src/voice/local-speech-worker.py',
 		'config/minecraft-agent/AGENTS.md',
-		'config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md',
-        'node_modules/acorn/package.json',
-        'node_modules/acorn/dist/acorn.mjs'
+		'config/minecraft-agent/.codex/skills/minecraft-control/SKILL.md'
     )) {
         if ($expected -notcontains $required) { throw "Required coordinator entry is missing: $required" }
     }
 
     $forbidden = @($expected | Where-Object {
         $_ -match '(?i)(^|/)(logs?|traces?|tests?|workspaces?|runtime)(/|$)' -or
-        $_ -match '(?i)(^|/)node_modules/\.' -or
+        $_ -match '(?i)(^|/)node_modules/' -or
         $_ -match '(?i)(secret|token|credential|\.env)'
     })
     if ($forbidden.Count -ne 0) {
@@ -69,6 +67,8 @@ try {
 
 	$developmentOnly = @(
 		'src/benchmark/',
+		'src/decision-eval/',
+		'src/intervention-audit.mjs',
 		'src/headless-matrix.mjs',
 		'src/headless-world.mjs',
 		'src/headless-world-spawn.mjs',
