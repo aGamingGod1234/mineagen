@@ -198,9 +198,8 @@ jobs:
           $ProgressPreference = 'SilentlyContinue'
           $builtMod = ".\build\libs\mineagen-$env:MOD_VERSION.jar"
           $archive = ".\build\distributions\$env:DISTRIBUTION_NAME.zip"
-          .\scripts\verify-coordinator-packaging.ps1 -JarPath $builtMod
-          .\scripts\verify-distribution-runtime.ps1
-          # Run the slow normal-profile updater test (uses an isolated temp directory) alongside ZIP inspection.
+          # The slow normal-profile updater test runs beside everything else here: each works in its own temp folder. No
+          # Minecraft server may run until it ends, because both installers refuse to work beside one.
           $start = [Diagnostics.ProcessStartInfo]::new()
           $start.FileName = (Get-Process -Id $PID).Path
           $start.Arguments = '-NoProfile -NonInteractive -File ./scripts/test-install-normal-profile-update.ps1 -ProjectRoot .'
@@ -208,6 +207,8 @@ jobs:
           $start.WorkingDirectory = (Get-Location).ProviderPath
           $updater = [Diagnostics.Process]::Start($start)
           try {
+            .\scripts\verify-coordinator-packaging.ps1 -JarPath $builtMod
+            .\scripts\verify-distribution-runtime.ps1
             $unpacked = Join-Path $env:RUNNER_TEMP 'mineagen-standalone'
             Add-Type -AssemblyName System.IO.Compression.FileSystem
             [IO.Compression.ZipFile]::ExtractToDirectory((Resolve-Path -LiteralPath $archive).Path, $unpacked)
@@ -218,6 +219,8 @@ jobs:
             # SHA-256 equality guarantees identical contents to $builtMod, already checked above.
             .\scripts\verify-startup-packaging.ps1 -PackageRoot $unpacked
             .\scripts\verify-windows-distribution.ps1 -ArchivePath $archive -BuiltJarPath $builtMod
+            .\scripts\test-install-distribution.ps1 -PackageRoot $unpacked -JavaPath (Join-Path $env:JAVA_HOME 'bin\javaw.exe')
+            .\scripts\prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula
           } finally {
             $updater.WaitForExit()
             $status = $updater.ExitCode
@@ -225,12 +228,9 @@ jobs:
             Write-Host "Normal-profile updater test exited with $status"
           }
           if ($status -ne 0) { throw "Normal-profile updater test failed with exit code $status." }
-          .\scripts\test-install-distribution.ps1 -PackageRoot $unpacked -JavaPath (Join-Path $env:JAVA_HOME 'bin\javaw.exe')
       - name: Boot exact staged Fabric mod set
         shell: powershell
         run: |
-          $ProgressPreference = 'SilentlyContinue'
-          .\scripts\prepare-headless-server-template.ps1 -ProjectRoot . -SkipBuild -AcceptMinecraftEula
           .\scripts\verify-distribution-fabric-boot.ps1 `
             -PackageRoot (Join-Path $env:RUNNER_TEMP 'mineagen-standalone') `
             -ServerTemplate .\runtime\server-template `
