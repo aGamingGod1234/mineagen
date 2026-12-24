@@ -1084,6 +1084,35 @@ test('a provider CLI notice survives a goal started while the probe was still ru
 	}
 });
 
+test('an account problem goes out as one notice and never as the bot\'s words', async () => {
+	const registry = new AgentRegistry();
+	const planner = new FakePlanner(registry);
+	let turns = 0;
+	planner.requestNativeTurn = async (request) => {
+		turns += 1;
+		request.onVerbose('account_problem', `Credit balance is too low (request ${turns}) in /srv/tools/file\nAuthorization: Bearer top-secret`);
+		if (turns === 3) request.onVerbose('account_problem', 'Login expired');
+		return { status: 'completed', toolCalls: 0 };
+	};
+	const run = await start({ registry, planner });
+	const notices = () => run.bridge.sent.filter(({ type }) => type === 'agent_notice');
+	try {
+		for (const goalRevision of [1, 2, 3]) {
+			run.bridge.emit('goal_control', { agentId: 'agent-a', payload: { operation: goalRevision === 1 ? 'start' : 'replace', goalRevision, goal: 'Collect wood.' } });
+			run.bridge.emit('observation', { agentId: 'agent-a', payload: { goalRevision, eventSequence: goalRevision, observation: { player: { x: 0, y: 64, z: 0, health: 20 }, items: [], entities: [], blocks: [], inventory: { items: [], tagCounts: {} } } } });
+			await eventually(() => turns >= goalRevision);
+		}
+		await eventually(() => notices().length === 2);
+		assert.deepEqual(notices().map(({ agentId, payload }) => [agentId, payload.severity, payload.code]), Array(2).fill(['agent-a', 'warning', 'PROVIDER_ACCOUNT_PROBLEM']));
+		assert.match(notices()[0].payload.message, /^Credit balance is too low/);
+		assert.doesNotMatch(notices()[0].payload.message, /top-secret|srv|[\n\r]/);
+		assert.equal(notices()[1].payload.message, 'Login expired', 'a different problem is told at once');
+		assert.equal(run.bridge.sent.some(({ type, payload }) => type === 'verbose_event' && /Credit|Login/.test(payload.message)), false);
+	} finally {
+		await run.coordinator.stop();
+	}
+});
+
 test('a failed agent_notice send does not consume the one notice an agent gets per connection', async () => {
 	class FlakyBridge extends FakeBridge {
 		failures = 0;

@@ -62,22 +62,25 @@ public final class AgentChatReporter {
 			record.entityUuid().ifPresent(agentPlayers::add);
 			manager.findAgentPlayer(record.agentId()).ifPresent(player -> {
 				for (String warning : feed.danger(id, player.getHealth(), player.getFoodData().getFoodLevel(), player.isAlive())) {
-					report(manager, record, warning, ChatFormatting.RED);
+					boolean hurt = warning.startsWith("Health");
+					report(manager, record, warning, ChatFormatting.RED,
+							hurt ? AgentVoice.health(player.getHealth()) : AgentVoice.hungry(), AgentVoice.REDSTONE);
 				}
 				feed.body(id, player.getX(), player.getY(), player.getZ(), now);
 				if (server.getTickCount() % 20 == 0) {
-					java.util.Set<String> inventory = new java.util.HashSet<>();
+					java.util.Map<String, Integer> inventory = new java.util.HashMap<>();
 					int pack = 0;
 					for (int slot = 0; slot < player.getInventory().getContainerSize(); slot++) {
 						var stack = player.getInventory().getItem(slot);
 						if (stack.isEmpty()) continue;
 						String item = net.minecraft.core.registries.BuiltInRegistries.ITEM.getKey(stack.getItem()).toString();
-						inventory.add(item);
+						inventory.merge(item, stack.getCount(), Integer::sum);
 						pack = 31 * pack + (slot + 1) * (item.hashCode() * 31 + stack.getCount());
 					}
 					feed.pack(id, pack, now);
-					for (String item : feed.items(id, inventory)) {
-						report(manager, record, "Obtained " + item.substring(item.indexOf(':') + 1).replace('_', ' ') + ".", ChatFormatting.GREEN);
+					for (String item : feed.items(id, inventory.keySet())) {
+						report(manager, record, "Obtained " + item.substring(item.indexOf(':') + 1).replace('_', ' ') + ".", ChatFormatting.GREEN,
+								AgentVoice.got(item, inventory.get(item)), AgentVoice.EMERALD);
 					}
 					String dimension = feed.dimension(id, player.level().dimension().identifier().toString());
 					if (dimension != null) {
@@ -87,7 +90,7 @@ public final class AgentChatReporter {
 							case "minecraft:overworld" -> "the Overworld";
 							default -> dimension.substring(dimension.indexOf(':') + 1).replace('_', ' ');
 						};
-						report(manager, record, "Entered " + place + ".", ChatFormatting.LIGHT_PURPLE);
+						report(manager, record, "Entered " + place + ".", ChatFormatting.LIGHT_PURPLE, AgentVoice.entered(dimension), AgentVoice.CHALK);
 					}
 				}
 				// Between actions the server holds the agent in STARTING until the next command: the model is deciding then too.
@@ -135,10 +138,21 @@ public final class AgentChatReporter {
 		return safe.endsWith("redacted.") || safe.equals("Technical details hidden.") || safe.equals("No details.") ? null : safe;
 	}
 
-	/** Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. */
+	/** What a player who cannot control agents reads when an agent cannot think: the reason names the server's tools and folders. */
+	private static final String NOTICE_FOR_OTHERS = "The AI tool this agent uses needs an operator's attention.";
+
+	/**
+	 * Always reaches chat, bypassing progress and reason-code filters: it says why an agent cannot think at all. Only
+	 * those who can control agents read the reason.
+	 */
 	public static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message) {
+		notice(manager, record, severity, code, message, NOTICE_FOR_OTHERS, null);
+	}
+
+	/** {@code people} is null when people read the notice's own words, as they do when it is replayed to someone who joins. */
+	private static void notice(AgentManager manager, AgentRecord record, String severity, String code, String message, String forOthers, ForPeople people) {
 		Objects.requireNonNull(manager, "manager must not be null");
-		if (manager.server() != null && defer(manager.server(), () -> notice(manager, record, severity, code, message))) return;
+		if (manager.server() != null && defer(manager.server(), () -> notice(manager, record, severity, code, message, forOthers, people))) return;
 		String level = NOTICE_SEVERITIES.contains(severity) ? severity : "info";
 		String body = readableNotice(message);
 		if (record == null) {
@@ -147,14 +161,50 @@ public final class AgentChatReporter {
 		}
 		String displayName = manager.displayName(record);
 		log(level, "[" + displayName + "] " + code + ": " + body);
-		MinecraftServer server = manager.server();
-		if (server == null) return;
+		if (manager.server() == null) return;
 		try {
-			PlayerObservationEvents.activityLine(noticeLine(displayName, record.profile().provider(), level, body),
-					line -> server.getPlayerList().broadcastSystemMessage(line, false));
+			tell(manager, record, level, body, forOthers, people);
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not broadcast agent notice {} for {}", code, record.agentId(), exception);
 		}
+	}
+
+	/** What people read in place of a notice's exact words: those who can control agents, and everyone else. */
+	private record ForPeople(Component operators, Component others) { }
+
+	/** The reason an agent cannot go on, in its own voice. Only those who can control agents read the reason itself. */
+	private static ForPeople needsYou(AgentManager manager, AgentRecord record, String reasonCode, String message, String forOthers) {
+		String name = manager.displayName(record);
+		return new ForPeople(voiceLine(name, AgentVoice.needsYou(reasonCode, withoutHomeFolders(message)), AgentVoice.REDSTONE),
+				voiceLine(name, forOthers, AgentVoice.REDSTONE));
+	}
+
+	/**
+	 * Each player online reads the line for them. A bot gets the exact words, since its model can look them up later: the
+	 * reason when the bot may control agents, forOthers when not. So does a person when {@code people} is null.
+	 */
+	private static void tell(AgentManager manager, AgentRecord record, String severity, String reason, String forOthers, ForPeople people) {
+		for (var player : manager.server().getPlayerList().getPlayers()) {
+			boolean canControl = GoalControl.mayControl(player.createCommandSourceStack());
+			Component line = people == null || player instanceof carpet.patches.EntityPlayerMPFake
+					? lineFor(canControl, manager.displayName(record), record.profile().provider(), severity, reason, forOthers)
+					: canControl ? people.operators() : people.others();
+			PlayerObservationEvents.activityLine(line, player::sendSystemMessage);
+		}
+	}
+
+	/** One player's line for a notice on joining. */
+	public static Component noticeFor(boolean canControl, String displayName, String provider, String severity, String message) {
+		return lineFor(canControl, displayName, provider, severity, message, NOTICE_FOR_OTHERS);
+	}
+
+	/** Home folders name the machine's user, so nobody's line has them. */
+	private static String withoutHomeFolders(String reason) {
+		return dev.agaminggod.mineagen.control.AgentControlRedaction.redactText(reason, MAX_NOTICE_LENGTH);
+	}
+
+	private static Component lineFor(boolean canControl, String displayName, String provider, String severity, String reason, String forOthers) {
+		return noticeLine(displayName, provider, severity, canControl ? withoutHomeFolders(reason) : forOthers);
 	}
 
 	public static Component noticeLine(String displayName, String provider, String severity, String message) {
@@ -206,7 +256,7 @@ public final class AgentChatReporter {
 		if (safe.endsWith("redacted.") || safe.equals("Technical details hidden.") || safe.equals("No details.")) return;
 		if (!manager.automaticProgress(record.agentId())) return;
 		if (!feed(manager).decision(record.agentId().toString(), record.goalRevision(), safe)) return;
-		report(manager, record, safe, ChatFormatting.WHITE);
+		report(manager, record, safe, ChatFormatting.WHITE, AgentVoice.step(safe), AgentVoice.CHALK);
 	}
 
 	public static void result(AgentManager manager, AgentRecord record, ServerActionResult result) {
@@ -215,19 +265,21 @@ public final class AgentChatReporter {
 		feed.result(record.agentId().toString(), result.actionId(), result.state() == dev.agaminggod.mineagen.server.runtime.ServerActionState.SUCCEEDED, System.currentTimeMillis());
 		AgentActivityPresentation.result(result)
 				.filter(message -> feed.problem(record.agentId().toString(), result.reasonCode(), message, System.currentTimeMillis()))
-				.ifPresent(message -> report(manager, record, message, ChatFormatting.RED));
+				.ifPresent(message -> report(manager, record, message, ChatFormatting.RED,
+						AgentVoice.problem(result), AgentVoice.LANTERN));
 	}
 
 	public static void goalVerified(AgentManager manager, AgentRecord record, java.util.List<GoalEvidence.Fact> facts) {
 		if (defer(manager.server(), () -> goalVerified(manager, record, facts))) return;
 		GoalEvidence.Fact fact = firstFact(facts, true);
 		String detail = fact == null ? "server-observed requirements satisfied" : fact.expectedValue();
-		report(manager, record, "Goal verified: " + detail + ".", ChatFormatting.GREEN);
+		report(manager, record, "Goal verified: " + detail + ".", ChatFormatting.GREEN, AgentVoice.done(facts), AgentVoice.EMERALD);
 	}
 
 	public static void goalNotComplete(AgentManager manager, AgentRecord record, java.util.List<GoalEvidence.Fact> facts) {
 		if (defer(manager.server(), () -> goalNotComplete(manager, record, facts))) return;
-		report(manager, record, AgentActivityPresentation.goalNotComplete(facts), ChatFormatting.YELLOW);
+		report(manager, record, AgentActivityPresentation.goalNotComplete(facts), ChatFormatting.YELLOW,
+				AgentVoice.notDone(facts, commandName(record)), AgentVoice.LANTERN);
 	}
 
 	private static GoalEvidence.Fact firstFact(java.util.List<GoalEvidence.Fact> facts, boolean fallbackToFirst) {
@@ -241,12 +293,18 @@ public final class AgentChatReporter {
 		String safe = AgentChatSanitizer.sanitizeMessage(record, error == null ? "" : error);
 		String message = failureMessage(reasonCode, safe);
 		if (AgentFeedPolicy.severe(reasonCode)) {
-			notice(manager, record, "error", reasonCode, message);
+			notice(manager, record, "error", reasonCode, message, NOTICE_FOR_OTHERS, needsYou(manager, record, reasonCode, message, AgentVoice.CANNOT_THINK));
 			return;
 		}
 		AgentFeedPolicy.problem("continue", reasonCode, "")
 				.filter(ignored -> feed(manager).problem(record.agentId().toString(), message, System.currentTimeMillis()))
-				.ifPresent(ignored -> report(manager, record, message, ChatFormatting.RED));
+				.filter(ignored -> manager.automaticProgress(record.agentId()))
+				// The text is the coordinator's own and can name the server's settings; everyone else reads the plain reason.
+				.ifPresent(ignored -> {
+					log("error", "[" + manager.displayName(record) + "] " + reasonCode + ": " + message);
+					String plain = failureMessage(reasonCode, "");
+					tell(manager, record, "error", message, plain, needsYou(manager, record, reasonCode, message, AgentVoice.trouble(reasonCode, plain)));
+				});
 	}
 
 	static String failureMessage(String reasonCode, String safeError) {
@@ -261,21 +319,44 @@ public final class AgentChatReporter {
 
 	public static void disconnected(AgentManager manager, AgentRecord record) {
 		if (defer(manager.server(), () -> disconnected(manager, record))) return;
-		notice(manager, record, "error", "DISCONNECTED", "Connection lost. Reconnect the coordinator, then resume or restart this task.");
+		Component away = Component.literal(manager.displayName(record) + " is away: its AI can't be reached.").withColor(AgentVoice.REDSTONE);
+		notice(manager, record, "error", "DISCONNECTED", "Connection lost. Reconnect the coordinator, then resume or restart this task.", "Connection lost.",
+				new ForPeople(away, away));
 	}
 
 	private static void report(
 			AgentManager manager,
 			AgentRecord record,
 			String message,
-			ChatFormatting messageColor
+			ChatFormatting messageColor,
+			String forPeople,
+			int peopleColor
 	) {
 		if (!manager.automaticProgress(record.agentId())) return;
 		MutableComponent prefix = Component.literal("[" + manager.displayName(record) + "]")
 				.withStyle(familyColor(record.profile().provider()));
 		MutableComponent body = Component.literal(" " + (message == null || message.isBlank() ? "No details." : message))
 				.withStyle(messageColor);
-		PlayerObservationEvents.activityLine(prefix.append(body), line -> manager.server().getPlayerList().broadcastSystemMessage(line, false));
+		Component line = prefix.append(body);
+		broadcast(manager.server().getPlayerList(), line, voiceLine(manager.displayName(record), forPeople, peopleColor));
+	}
+
+	private static Component voiceLine(String displayName, String text, int color) {
+		return Component.literal("[" + displayName + "]").withColor(AgentVoice.ASH).append(Component.literal(" " + text).withColor(color));
+	}
+
+	/** The name /mineagen accepts for this agent; the one above its head may hold a space or a dot, which it doesn't. */
+	private static String commandName(AgentRecord record) {
+		return record.profile().userName().orElse(record.agentId().shortValue());
+	}
+
+	/**
+	 * One chat line for two kinds of reader. The console and every bot get {@code exact}: bots keep it in the events their
+	 * model can look up, so rewording it would change what the AI reads. People get {@code forPeople}.
+	 */
+	static void broadcast(net.minecraft.server.players.PlayerList players, Component exact, Component forPeople) {
+		PlayerObservationEvents.activityLine(exact, line -> players.broadcastSystemMessage(line,
+				player -> player instanceof carpet.patches.EntityPlayerMPFake ? line : forPeople, false));
 	}
 
 	private static ChatFormatting familyColor(String provider) {

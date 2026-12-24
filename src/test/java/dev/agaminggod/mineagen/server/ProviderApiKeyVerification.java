@@ -67,7 +67,7 @@ public final class ProviderApiKeyVerification {
 			for (String provider : ProviderApiKeyStore.PROVIDERS) ProviderApiKeyStore.update(true, true, root, provider, key);
 			Path file = root.resolve("runtime/provider-keys/codex.key");
 			check(Files.readString(file).equals(key), "without a protector the key stays a plain owner-only file");
-			check(ProviderApiKeyStore.suffix(root, "codex").equals("1234"), "only last four read for UI");
+			check(ProviderApiKeyStore.saved(root, "codex"), "the screen learns only that a key is saved");
 			if (Files.getFileStore(file).supportsFileAttributeView("posix")) {
 				check(Files.getPosixFilePermissions(file).equals(PosixFilePermissions.fromString("rw-------")), "file is owner-only");
 				check(Files.getPosixFilePermissions(file.getParent()).equals(PosixFilePermissions.fromString("rwx------")), "directory is owner-only");
@@ -85,22 +85,22 @@ public final class ProviderApiKeyVerification {
 			AgentControlSnapshot empty = new AgentControlSnapshot(AgentControlSnapshot.SCHEMA_VERSION, true, false, "offline", 1L, List.of(), List.of(), List.of());
 			AgentControlSnapshot metadata = ProviderApiKeyStore.withMetadata(empty, root);
 			String encoded = AgentControlSnapshotCodec.encode(metadata);
-			check(!encoded.contains(key) && encoded.contains("1234"), "snapshot never echoes full key even without coordinator");
+			check(!encoded.contains(key) && !encoded.contains("1234"), "snapshot carries no part of the key, even without coordinator");
 			check(metadata.providers().size() == 2, "all known providers remain visible before discovery");
 			AgentControlProvider row = AgentControlSnapshotCodec.decode(encoded).providers().getFirst();
-			check(row.apiKeyLabel().equals("API key ····1234"), "stored key label is masked");
+			check(row.apiKeySaved(), "an operator's snapshot says a key is saved");
 			check(!new ProviderApiKeyPayload("codex", key).toString().contains(key), "payload diagnostics never echo key");
 
 			// The versioned protected format round-trips through an injected protector.
 			FakeProtector fake = new FakeProtector("test", key);
 			ProviderApiKeyStore.protector = fake;
-			check(ProviderApiKeyStore.suffix(root, "codex").equals("1234"), "an old plain file still loads with a protector active");
+			check(ProviderApiKeyStore.saved(root, "codex"), "an old plain file still loads with a protector active");
 			ProviderApiKeyStore.update(true, true, root, "codex", key);
 			String stored = Files.readString(file, StandardCharsets.UTF_8);
 			check(stored.startsWith("mineagen-provider-key:1:test:"), "protected file carries the versioned header");
 			check(!stored.contains(key) && !stored.contains("1234"), "protected file never holds the key or its suffix");
 			check(fake.protectCalls == 1, "saving re-protects the old plain file");
-			check(ProviderApiKeyStore.suffix(root, "codex").equals("1234"), "protected key round-trips to its suffix");
+			check(ProviderApiKeyStore.saved(root, "codex"), "a protected key still reads as saved");
 			Map<String, String> protectedEnv = new HashMap<>();
 			ProviderApiKeyStore.configureEnvironment(root, protectedEnv);
 			check(key.equals(protectedEnv.get("OPENAI_API_KEY")), "protected key reaches the coordinator environment");
@@ -109,21 +109,21 @@ public final class ProviderApiKeyVerification {
 			}
 			// A protected file this machine cannot open is ignored, never thrown, and never treated as a plain key.
 			ProviderApiKeyStore.protector = null;
-			check(ProviderApiKeyStore.suffix(root, "codex") == null, "protected file without its protector is not loaded");
+			check(!ProviderApiKeyStore.saved(root, "codex"), "protected file without its protector is not loaded");
 			ProviderApiKeyStore.protector = new FakeProtector("other", key);
-			check(ProviderApiKeyStore.suffix(root, "codex") == null, "protected file with another scheme is not loaded");
+			check(!ProviderApiKeyStore.saved(root, "codex"), "protected file with another scheme is not loaded");
 			for (Supplier<Throwable> failure : List.<Supplier<Throwable>>of(() -> new IllegalStateException(key), () -> new UnsatisfiedLinkError(key))) {
 				FakeProtector broken = new FakeProtector("test", key);
 				broken.unprotectFailure = failure;
 				ProviderApiKeyStore.protector = broken;
-				check(ProviderApiKeyStore.suffix(root, "codex") == null, "unprotect failure reads as no key");
+				check(!ProviderApiKeyStore.saved(root, "codex"), "unprotect failure reads as no key");
 				Map<String, String> brokenEnv = new HashMap<>();
 				ProviderApiKeyStore.configureEnvironment(root, brokenEnv);
 				check(!brokenEnv.containsKey("OPENAI_API_KEY"), "unprotect failure feeds nothing to the coordinator");
 			}
 			Files.writeString(file, "mineagen-provider-key:1:test:%%%not-base64");
 			ProviderApiKeyStore.protector = fake;
-			check(ProviderApiKeyStore.suffix(root, "codex") == null, "corrupt protected file is ignored");
+			check(!ProviderApiKeyStore.saved(root, "codex"), "corrupt protected file is ignored");
 			check(warnings.stream().noneMatch(line -> line.contains(key)), "read warnings never echo key");
 
 			// A protector failure falls back to the owner-only plain file, says so once and never leaks the key.
@@ -136,7 +136,7 @@ public final class ProviderApiKeyVerification {
 				ProviderApiKeyStore.update(true, true, root, "codex", key);
 				ProviderApiKeyStore.update(true, true, root, "claude", key);
 				check(Files.readString(file).equals(key), "protector failure keeps the plain owner-only file");
-				check(ProviderApiKeyStore.suffix(root, "codex").equals("1234"), "plain fallback is read back through the plain path");
+				check(ProviderApiKeyStore.saved(root, "codex"), "plain fallback is read back through the plain path");
 				if (Files.getFileStore(file).supportsFileAttributeView("posix")) {
 					check(Files.getPosixFilePermissions(file).equals(PosixFilePermissions.fromString("rw-------")), "fallback file is owner-only");
 				}
@@ -146,16 +146,16 @@ public final class ProviderApiKeyVerification {
 			}
 
 			ProviderApiKeyStore.protector = null;
-			check(ProviderApiKeyStore.suffix(root, "codex").equals("1234"), "plain fallback file loads without a protector");
+			check(ProviderApiKeyStore.saved(root, "codex"), "plain fallback file loads without a protector");
 			ProviderApiKeyStore.update(true, true, root, "codex", "replacement-5678");
-			check(ProviderApiKeyStore.suffix(root, "codex").equals("5678"), "replacement updates suffix atomically");
+			check(ProviderApiKeyStore.saved(root, "codex") && Files.readString(file).equals("replacement-5678"), "a new key replaces the old one whole");
 			ProviderApiKeyStore.update(true, true, root, "codex", "");
-			check(!Files.exists(file) && ProviderApiKeyStore.suffix(root, "codex") == null, "remove deletes key");
+			check(!Files.exists(file) && !ProviderApiKeyStore.saved(root, "codex"), "remove deletes key");
 			Map<String, String> removed = new HashMap<>();
 			ProviderApiKeyStore.configureEnvironment(root, removed);
 			check(!removed.containsKey("OPENAI_API_KEY"), "removal restores subscription environment on coordinator restart");
 			Files.writeString(file, "bad\ncredential");
-			check(ProviderApiKeyStore.suffix(root, "codex") == null, "malformed local file ignored");
+			check(!ProviderApiKeyStore.saved(root, "codex"), "malformed local file ignored");
 			Files.delete(file);
 			if (Files.getFileStore(root).supportsFileAttributeView("posix")) {
 				Files.createSymbolicLink(file, root.resolve("outside"));
