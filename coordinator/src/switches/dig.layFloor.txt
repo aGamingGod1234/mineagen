@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A level tunnel that comes out over a gap lays floor across it at its own height, up to 12 steps, also with throughCaves false, over water, and when its goal is over the gap; never over lava seen below. Before, it ended CAVE_OPENING at the edge.
+reader: DigLayFloor.java enabled (per dig)
+retire by: 2027-01-31
+retire test: The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.

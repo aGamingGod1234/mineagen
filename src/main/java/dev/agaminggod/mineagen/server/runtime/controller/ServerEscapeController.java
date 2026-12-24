@@ -182,7 +182,7 @@ public final class ServerEscapeController implements ServerController {
 		if (climbFirst(beside, pushes, player.isUnderWater(), player.getAirSupply())) {
 			if (adjacent) { climbs++; refund = () -> climbs--; }
 			else { farClimbs++; refund = () -> farClimbs--; }
-			return startMove(player, climbOut(bank, adjacent ? 60 : 100), "climb out onto the bank at " + bank.toShortString());
+			return startMove(player, climbOut(bank, (adjacent ? 60 : 100) + DigWaterExit.sinkTicks(bank.getY(), player.getY())), "climb out onto the bank at " + bank.toShortString());
 		}
 		// A flooded step within the climb: a player wades up it, as each step brings the next and the bank in reach. A block
 		// placed there instead raises the ledge out of reach of a body afloat.
@@ -382,7 +382,14 @@ public final class ServerEscapeController implements ServerController {
 		return top == Integer.MIN_VALUE ? feet.getY() : top;
 	}
 
-	/** As a player climbs out of water; done on dry footing, failed after 3 s. */
+	/** Whether solid blocks at the bank's height close both ways round the corner to a diagonal one level with the feet: only over them is there a way. */
+	private static boolean corner(ServerPlayer player, BlockPos bank) {
+		BlockPos at = player.blockPosition();
+		return bank.getY() == at.getY() && at.getX() != bank.getX() && at.getZ() != bank.getZ() && solid(player.level(), new BlockPos(at.getX(), bank.getY(), bank.getZ()))
+				&& solid(player.level(), new BlockPos(bank.getX(), bank.getY(), at.getZ()));
+	}
+
+	/** As a player climbs out of water; done on dry footing, failed after 3 s, or longer when the body first has to sink to it. */
 	static EscapeMoves.Move climbOut(BlockPos bank, int limitTicks) {
 		int[] ticks = {0};
 		return (player, input) -> {
@@ -392,7 +399,9 @@ public final class ServerEscapeController implements ServerController {
 			float heading = net.minecraft.util.Mth.wrapDegrees((float) Math.toDegrees(Math.atan2(-dx, dz)));
 			float yaw = dev.agaminggod.mineagen.server.runtime.input.AgentInputStates.turnYaw(player.getYRot(), heading);
 			float pitch = dev.agaminggod.mineagen.server.runtime.input.AgentInputStates.turnPitch(player.getXRot(), 0.0F);
-			input.accept(new dev.agaminggod.mineagen.server.runtime.input.AgentInputState(1.0F, 0.0F, true, false, false, false, false, yaw, pitch,
+			boolean down = DigWaterExit.enabled() && !DigWaterExit.risesTo(bank.getY(), player.getY()) && !corner(player, bank);
+			if (down && !player.level().getFluidState(bank).isEmpty()) return new EscapeMoves.Result(EscapeMoves.Status.FAILED, "the bank flooded");
+			input.accept(new dev.agaminggod.mineagen.server.runtime.input.AgentInputState(1.0F, 0.0F, !down, false, false, false, false, yaw, pitch,
 					player.getInventory().getSelectedSlot(), net.minecraft.world.InteractionHand.MAIN_HAND));
 			return new EscapeMoves.Result(EscapeMoves.Status.RUNNING, "pushing onto the bank");
 		};
