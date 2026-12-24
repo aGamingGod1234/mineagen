@@ -55,6 +55,13 @@ public final class BuildPlan {
 			return true;
 		}
 
+		/** Whether the body walks through it: torches, carpets, ladders and gates. */
+		boolean passable() {
+			Block kind = BuiltInRegistries.BLOCK.getValue(Identifier.tryParse(block));
+			return kind instanceof net.minecraft.world.level.block.FenceGateBlock || kind instanceof net.minecraft.world.level.block.LadderBlock || kind instanceof net.minecraft.world.level.block.CarpetBlock
+					|| kind.defaultBlockState().getCollisionShape(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO).isEmpty();
+		}
+
 		/** Which way the body must look when it clicks what lies to {@code side}, where only that side asks for it. */
 		Direction lookAt(Direction side) {
 			String facing = desired.properties().get("facing");

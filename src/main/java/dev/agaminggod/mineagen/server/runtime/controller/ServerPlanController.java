@@ -174,6 +174,10 @@ public final class ServerPlanController implements ServerController {
 	private static final int CUT_RINGS = 3;
 	private final Set<BlockPos> cutLeaves = new HashSet<>();
 	private int cutRing;
+	/** The way down or out from the spot it stands on, and a cell thought closed while it looks for another. */
+	private List<BlockPos> wayOut = List.of();
+	private BlockPos wayFrom, shut;
+	private static final int WAY_NODES = 800;
 	private boolean cutAny;
 	/** Where it stood to look for a place, the first one first. */
 	private final List<BlockPos> scouted = new ArrayList<>();
@@ -532,7 +536,7 @@ public final class ServerPlanController implements ServerController {
 			for (Direction side : List.of(cell.kind().look(), cell.kind().look().getOpposite())) for (int rise = 0; rise < 2; rise++) {
 				BlockPos at = origin.offset(cell.offset()).relative(side).above(rise);
 				BlockState state = known(player, at);
-				if (cells.contains(at) || state == null || state.canBeReplaced() || !natural(state)) continue;
+				if (cells.contains(at) || state != null && (state.canBeReplaced() || !natural(state))) continue;
 				Work trim = new Work(at, null);
 				trim.trim = true;
 				left.add(trim);
@@ -842,6 +846,8 @@ public final class ServerPlanController implements ServerController {
 			work.why = describe(state) + " stands in it";
 			return drop(work);
 		}
+		// Not seen before, and somebody's after all.
+		if (work.trim && !work.own && !natural(state) && !state.is(BlockTags.LEAVES) && !state.canBeReplaced()) return drop(work);
 		if (work.kind == null || !state.canBeReplaced()) {
 			String kept = TravelBuilder.unmineable(state);
 			if (kept != null) { work.why = "not taken away: " + kept; return drop(work); }
@@ -864,6 +870,7 @@ public final class ServerPlanController implements ServerController {
 			return drop(work);
 		}
 		if (player.getBoundingBox().intersects(new AABB(work.at))) return giveUpHere(work, "the body stands in it");
+		if (shutsIn(player, work)) return giveUpHere(work, "it would shut the body in");
 		if (++currentTicks > 40) return giveUpHere(work, work.why.isEmpty() ? "the click never landed" : work.why);
 		if (click == null) {
 			try {
@@ -895,6 +902,46 @@ public final class ServerPlanController implements ServerController {
 		trace(player, "no luck " + xyz(work.at) + ": " + why);
 		pause = 3;
 		return running();
+	}
+
+	/** Whether this block would stand in the only way from here down or out: to a pillar it left, else to the ground beside the plan. */
+	private boolean shutsIn(ServerPlayer player, Work work) {
+		if (pillarFoot != null || work.prop || work.kind.partner() == Direction.UP || work.kind.passable()) return false;
+		BlockPos feet = player.blockPosition();
+		if (!feet.equals(wayFrom)) { wayFrom = feet.immutable(); wayOut = wayOut(player, feet, null); }
+		boolean on = false;
+		for (BlockPos at : wayOut) if (work.at.getX() == at.getX() && work.at.getZ() == at.getZ() && work.at.getY() >= at.getY() && work.at.getY() <= at.getY() + 2) { on = true; break; }
+		if (!on) return false;
+		List<BlockPos> round = wayOut(player, feet, work.at);
+		if (round.isEmpty()) return true;
+		wayOut = round;
+		return false;
+	}
+
+	/** The spots from {@code feet} to a pillar's top or out of the plan's box, with a block thought into {@code shut}; empty when there is no such way. */
+	private List<BlockPos> wayOut(ServerPlayer player, BlockPos feet, BlockPos shut) {
+		this.shut = shut;
+		try {
+			BlockPos low = origin.offset(plan.low), high = origin.offset(plan.high);
+			ArrayDeque<Node> open = new ArrayDeque<>(List.of(new Node(feet.immutable(), 0.0D, null)));
+			Set<BlockPos> seen = new HashSet<>(List.of(feet.immutable()));
+			while (!open.isEmpty() && seen.size() < WAY_NODES) {
+				Node node = open.poll();
+				BlockPos at = node.at();
+				boolean beside = at.getX() < low.getX() || at.getX() > high.getX() || at.getZ() < low.getZ() || at.getZ() > high.getZ();
+				if (beside || towers.stream().anyMatch(tower -> tower.top().equals(at))) {
+					List<BlockPos> way = new ArrayList<>();
+					for (Node back = node; back != null; back = back.from()) way.add(back.at());
+					return way;
+				}
+				for (Direction side : Direction.Plane.HORIZONTAL) { BlockPos to = step(player, at, side); if (to != null && seen.add(to)) open.add(new Node(to, 0.0D, node)); }
+				for (BlockPos to : List.of(at.above(), at.below()))
+					if ((climbable(player, at) || climbable(player, to)) && open(player, to) && open(player, to.above()) && seen.add(to)) open.add(new Node(to, 0.0D, node));
+			}
+			return List.of();
+		} finally {
+			this.shut = null;
+		}
 	}
 
 	/** Not from this spot; after three spots the cell waits for the end. */
@@ -1485,6 +1532,7 @@ public final class ServerPlanController implements ServerController {
 
 	/** Known, with room for the body and nothing that hurts; a door or gate the hand opens is no wall. */
 	private boolean open(ServerPlayer player, BlockPos at) {
+		if (at.equals(shut)) return false;
 		BlockState state = known(player, at);
 		return state != null && (state.getCollisionShape(player.level(), at).isEmpty() || state.is(BlockTags.WOODEN_DOORS) || state.is(BlockTags.CLIMBABLE))
 				&& state.getFluidState().isEmpty() && !TravelBuilder.fire(state);
