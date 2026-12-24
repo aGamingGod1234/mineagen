@@ -6,6 +6,7 @@ import dev.agaminggod.mineagen.client.navigation.TraversalType;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import dev.agaminggod.mineagen.compat.McCompat;
 import dev.agaminggod.mineagen.server.Switches;
+import dev.agaminggod.mineagen.server.WorldMemory;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.LinkedHashSet;
@@ -37,7 +38,7 @@ public final class DragonNeck {
 	/** A strike's own word on where the body stands holds this many ticks. */
 	static final int STANDS_TICKS = 3;
 
-	private static final Map<ServerPlayer, Long> STRIKING = dev.agaminggod.mineagen.server.WorldMemory.perBody();
+	private static final Map<ServerPlayer, Long> STRIKING = WorldMemory.perBody();
 
 	private DragonNeck() { }
 
