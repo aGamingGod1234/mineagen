@@ -159,7 +159,7 @@ build makes one named structure with what you carry (a nether_portal, pillar, br
 {"tool":"do_step","arguments":{"verb":"build","target":{"structure":"nether_portal"},"why":"ten obsidian and flint and steel: the way into the Nether"}}
 ```
 
-A verb outside the list, a missing why, after/keepGoing or until "seen:" on a verb that runs to its result, or an until "seen:" that contradicts target.stopWhenSeen is rejected before anything moves.
+A verb outside the list, a missing why, after on gather, craft, smelt or repair_inventory, keepGoing or until "seen:" on a verb that runs to its result, or an until "seen:" that contradicts target.stopWhenSeen is rejected before anything moves.
 
 ```json executor-bad-call
 {"tool":"do_step","arguments":{"verb":"gather","target":{"itemId":"minecraft:oak_log","count":8},"why":"wood for tools","after":"native:agent-a:3:7"}}
