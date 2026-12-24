@@ -553,7 +553,7 @@ export const SWITCHES = Object.freeze([
 	// LowRoofSwim.java enabled(): per tick of a walk or swim in water.
 	entry({ name: 'travel.lowRoofSwim', env: 'MINEAGEN_TRAVEL_LOW_ROOF_SWIM', property: 'mineagen.travel.lowRoofSwim', side: 'server', default: false, parser: ON_WORD,
 		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
-		reason: 'A swimmer inside a walk lets go of space to pass under a roof two blocks over the water, and backs out from under a ledge before it makes for the bank. Before, space or the straight line to the bank held it against the rock until the walk ended with STALLED_IN_PLACE.',
+		reason: 'A swimmer inside a walk lets go of space to pass under a roof two blocks over the floor of the next cell. Before, space held its head against the rock until the walk ended with STALLED_IN_PLACE.',
 		readers: ['LowRoofSwim.java enabled (per tick in water)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The random-places round (test-random-places-live.mjs), on against off on one build: fewer STALLED_IN_PLACE stops in water, more orders finished and no more deaths; then default on.' } }),
 	// ServerTravelController.java overtimeEnabled(): per tick of a trip.

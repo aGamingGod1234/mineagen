@@ -218,8 +218,6 @@ public final class ServerTravelController implements ServerController {
 	private float swimTurned;
 	/** Ticks spent ducking out from under a ceiling this swim, capped at PEEK_TICKS. */
 	private int peekTicks;
-	/** travel.lowRoofSwim: ticks this swim spent backing out from under a ledge. */
-	private int backOutTicks;
 	private static final int PEEK_TICKS = dev.agaminggod.mineagen.server.perception.WaterAirFacts.PEEK_TICKS;
 	/** Banks reached but not climbed onto in 4 s, never chosen again this trip. */
 	private final Set<GridPosition> refusedShores = new HashSet<>();
@@ -848,15 +846,6 @@ public final class ServerTravelController implements ServerController {
 		BlockPos peek = eyesUnder && surface == null && peekTicks < PEEK_TICKS ? dev.agaminggod.mineagen.server.perception.WaterAirFacts.peekCell(player) : null;
 		SwimStep under = eyesUnder ? underWater(air, lookup != null && lookup.searching(),
 				surface == null ? Double.NaN : surface.distance(), straightUp, shoreDistance, swimTurned >= 360.0F, peek != null) : null;
-		GridPosition open = under == SwimStep.SHORE && LowRoofSwim.enabled() && backOutTicks < LowRoofSwim.MAX_BACK_OUT_TICKS
-				? LowRoofSwim.besideLedge(world, player.getX(), player.getEyeY(), player.getZ()) : null;
-		if (open != null) {
-			// Under a ledge the straight line to the bank ends at rock: out beside it and up, then to the bank.
-			backOutTicks++;
-			yaw = (float) Math.toDegrees(Math.atan2(player.getX() - open.x() - 0.5D, open.z() + 0.5D - player.getZ()));
-			apply(player, new AgentInputStates.MotorTarget(Mth.wrapDegrees(yaw), PEEK_PITCH, true, true, false), false, false, false, nowEpochMs);
-			return TickResult.running(progress(player));
-		}
 		if (under == SwimStep.STOP) {
 			return fail(player, air <= SwimPlanning.AIR_RESERVE_TICKS ? "AIR_RESERVE_REACHED" : "BREATH_NOT_COVERED", String.format(Locale.ROOT,
 					"Under water with %.1f s of air: %s, %s; stopped before swimming farther than the air left",
@@ -1122,7 +1111,6 @@ public final class ServerTravelController implements ServerController {
 			shore = null;
 			swimTurned = 0.0F;
 			peekTicks = 0;
-			backOutTicks = 0;
 			nearShoreSince = 0L;
 			return swimTick(player, nowEpochMs);
 		}
@@ -1201,7 +1189,6 @@ public final class ServerTravelController implements ServerController {
 			shore = null;
 			swimTurned = 0.0F;
 			peekTicks = 0;
-			backOutTicks = 0;
 			nearShoreSince = 0L;
 			return swimTick(player, nowEpochMs);
 		}

@@ -4,7 +4,7 @@ import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
 import java.util.Map;
 
-/** A swimmer under low rock: when space is let go, and where it backs out from under a ledge. */
+/** A swimmer under low rock: when space is let go. */
 public final class LowRoofSwimVerification {
 	private static int assertions;
 
@@ -24,16 +24,9 @@ public final class LowRoofSwimVerification {
 		check(!LowRoofSwim.sinksUnder(open, next, 62.5D, true, false), "under open air a swimmer floats as before");
 		check(!LowRoofSwim.sinksUnder(roof, next, 62.5D, false, false), "and a walker on land is left alone");
 		check(!LowRoofSwim.sinksUnder(roof, next, 64.0D, true, false), "a dive to a way far below is not this move");
-
-		// Eyes at y 60 under dirt at y 61, dirt on three sides, a water column east.
-		WalkabilityView ledge = ground(Map.of(new GridPosition(0, 60, 0), WalkabilityView.Cell.WATER, new GridPosition(0, 61, 0), WalkabilityView.Cell.SAFE_SUPPORT,
-				new GridPosition(-1, 60, 0), WalkabilityView.Cell.SAFE_SUPPORT, new GridPosition(0, 60, 1), WalkabilityView.Cell.SAFE_SUPPORT, new GridPosition(0, 60, -1), WalkabilityView.Cell.SAFE_SUPPORT,
-				new GridPosition(1, 60, 0), WalkabilityView.Cell.WATER, new GridPosition(1, 61, 0), WalkabilityView.Cell.WATER));
-		check(new GridPosition(1, 60, 0).equals(LowRoofSwim.besideLedge(ledge, 0.3D, 60.8D, 0.3D)), "out from under a ledge by the open side");
-		check(LowRoofSwim.besideLedge(ledge, 1.5D, 60.8D, 0.5D) == null, "nothing overhead: no backing out");
-		WalkabilityView shut = ground(Map.of(new GridPosition(0, 61, 0), WalkabilityView.Cell.SAFE_SUPPORT, new GridPosition(1, 60, 0), WalkabilityView.Cell.WATER,
-				new GridPosition(1, 61, 0), WalkabilityView.Cell.SAFE_SUPPORT));
-		check(LowRoofSwim.besideLedge(shut, 0.3D, 60.8D, 0.3D) == null, "roofed on every side: left to the other moves");
+		// A swim waypoint is reached within 0.25 of 0.4 over its floor: the height the body floats at must count.
+		check(LowRoofSwim.UNDER_ROOF > 0.4D - 0.25D && LowRoofSwim.UNDER_ROOF <= 0.2D, "afloat under the roof it fits and has arrived");
+		check(!LowRoofSwim.sinksUnder(roof, next, 62.16D, true, false), "it does not sink below the height that counts as there");
 		return assertions;
 	}
 
