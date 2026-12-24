@@ -100,7 +100,8 @@ To build the package yourself, see [DEVELOPMENT.md](DEVELOPMENT.md).
 - Learning from past games is a goal. Agents keep facts, chat and task memory, but it has not been shown to make them better from one game to the next.
 - Agents run on your own Codex or Claude account, so their model calls use that account's usage.
 - Only Windows has a packaged installer. Other systems need a manual setup.
-- Agents use your CLI login by default. You can instead save an API key per provider in the control center. A saved key works only in a world you host yourself, and it never leaves your machine. On Windows it is encrypted to your Windows account; elsewhere it is a file only your account can read.
+- What an agent notices is sent to the company behind its model, OpenAI or Anthropic, under your account: the public chat of everyone on the server, messages to the agent, the names, positions and gear of players it can see, the player list, join and death messages, and the signs and books it reads. The other players are not asked, so tell them. A microphone is heard only if its own player turned it on. Mineagen sends nothing to its makers.
+- Agents use your CLI login by default. You can instead save an API key per provider in the control center. A saved key works only in a world you host yourself, and it is sent only to that provider. On Windows it is encrypted to your Windows account; elsewhere it is a file only your account can read.
 - Spectate and takeover need the Mineagen client mod.
 
 ## More
