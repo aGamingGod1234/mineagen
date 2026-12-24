@@ -387,6 +387,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(RestSpotVerification.class, RestSpotVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.CarryOnRulesVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.input.HeldDigKeyVerification.verify();
+		passedAssertions += dev.agaminggod.mineagen.server.runtime.input.DigPauseVerification.verify();
 		passedAssertions += runSuite(dev.agaminggod.mineagen.server.runtime.controller.TunnelPaceVerification.class, dev.agaminggod.mineagen.server.runtime.controller.TunnelPaceVerification::verify);
 		passedAssertions += runSuite(PoolMemoryVerification.class, PoolMemoryVerification::verify);
 		passedAssertions += dev.agaminggod.mineagen.server.runtime.controller.PoolRevisitVerification.verify();

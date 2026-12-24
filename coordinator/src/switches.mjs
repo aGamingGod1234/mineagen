@@ -653,6 +653,12 @@ export const SWITCHES = Object.freeze([
 		reason: 'A walk that tunnels goes straight into the cut when every block around it is in view, dry, whole and not loose, and mines the next block while it walks up to it. Before, it always stood 12 ticks looking in and walked with the pick at rest.',
 		readers: ['TunnelPace.java enabled (per tunnel step)'],
 		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: more orders finished, no more deaths, no more game-minutes per finished order; then default on and drop the switch.' } }),
+	// DigPause.java enabled(): per block a break action or an operator's click starts on.
+	entry({ name: 'body.digPauseKept', env: 'MINEAGEN_BODY_DIG_PAUSE_KEPT', property: 'mineagen.body.digPauseKept', side: 'server', default: false, parser: ON_WORD,
+		propertyParser: JAVA_GET_BOOLEAN, status: 'experimental',
+		reason: 'A break action and an operator click wait out the pause of a quarter second after the last broken block, as a player has to, unless the block breaks at the first touch. Before, both dropped the pause, which no player can do.',
+		readers: ['DigPause.java enabled (per block started)'],
+		temporary: { retireBy: '2027-01-31', retireTest: 'The same random places with it on against off: no fewer orders finished and no more deaths; it takes away an unfair gain, so it need not win; then default on and drop the switch.' } }),
 ]);
 
 /** The Nether preparation rules prep.rulesOff turns off together. */

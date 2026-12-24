@@ -12,6 +12,7 @@ import dev.agaminggod.mineagen.mixin.ServerGamePacketListenerImplAccessor;
 import dev.agaminggod.mineagen.pov.OperatorActionPayload;
 import dev.agaminggod.mineagen.server.AgentManager;
 import dev.agaminggod.mineagen.server.OfflineAgentPlayers;
+import dev.agaminggod.mineagen.server.runtime.input.DigPause;
 import it.unimi.dsi.fastutil.ints.Int2ObjectMaps;
 import java.util.Optional;
 import java.util.OptionalInt;
@@ -256,9 +257,10 @@ public final class OperatorActionDispatcher {
 		}
 		if (hit instanceof BlockHitResult blockHit && hit.getType() == HitResult.Type.BLOCK
 				&& !agent.level().getBlockState(blockHit.getBlockPos()).isAir()) {
-			// Carpet's blockHitDelay is vanilla's destroyDelay, which throttles only a held key: every click may start
-			// a break at once, and a short click pulse would otherwise only count the delay down.
-			((EntityPlayerActionPackAccessor) OfflineAgentPlayers.actions(agent)).mineagen$setBlockHitDelay(0);
+			// Carpet's blockHitDelay is vanilla's destroyDelay. Without body.digPauseKept every click drops it, so that a
+			// short click pulse does not only count it down.
+			if (DigPause.dropped(agent, blockHit.getBlockPos()))
+				((EntityPlayerActionPackAccessor) OfflineAgentPlayers.actions(agent)).mineagen$setBlockHitDelay(0);
 			keys.blockClicked();
 			return Outcome.BLOCK_TARGETED;
 		}
