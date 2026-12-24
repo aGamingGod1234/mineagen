@@ -221,7 +221,8 @@ public final class GroundWindow {
 		BlockState crackedBlock = cracked == null ? null : shown.real.blocks.state(cracked.getX() - shown.cells.x, cracked.getY() - shown.cells.y, cracked.getZ() - shown.cells.z);
 		if (crackedBlock != null && crackedBlock.getRenderShape() != RenderShape.MODEL) cracked = null;
 		((GuiGraphicsExtractorAccessor) (Object) graphics).mineagen$guiRenderState().addPicturesInPictureState(new RealGroundState(shown.real, camera, RealGroundMesh.view(corner), flat, yaw,
-				shown.cells.indoors, haze(), level.getGameTime(), partial, life.bodies(), life.chests(), cracked, crackedBlock, life.crack(), x0, y0, x1, y1, new ScreenRectangle(x0, y0, x1 - x0, y1 - y0)));
+				shown.cells.indoors, haze(), level.getGameTime(), partial, life.bodies(), life.chests(), cracked, crackedBlock, life.crack(), x0, y0, x1, y1,
+				new Matrix3x2f(graphics.pose()), new ScreenRectangle(x0, y0, x1 - x0, y1 - y0)));
 	}
 
 	/** In a cave the ground fades into the dark before the window's own reach ends; under the sky it meets the game's haze. */

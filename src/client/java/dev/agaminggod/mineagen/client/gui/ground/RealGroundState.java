@@ -8,6 +8,7 @@ import net.minecraft.client.renderer.state.gui.pip.PictureInPictureRenderState;
 import net.minecraft.core.BlockPos;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.Vec3;
+import org.joml.Matrix3x2f;
 import org.joml.Matrix4f;
 import org.joml.Vector4f;
 
@@ -17,7 +18,7 @@ import org.joml.Vector4f;
  */
 public record RealGroundState(RealGroundMesh mesh, Vec3 camera, Matrix4f view, Matrix4f flat, float yaw, boolean indoors, Haze haze, long time, float partial,
 		List<EntityRenderState> bodies, List<BlockEntityRenderState> chests, BlockPos cracked, BlockState crackedBlock, int crack,
-		int x0, int y0, int x1, int y1, ScreenRectangle scissorArea) implements PictureInPictureRenderState {
+		int x0, int y0, int x1, int y1, Matrix3x2f pose, ScreenRectangle scissorArea) implements PictureInPictureRenderState {
 	/** The colour where nothing is drawn, and the blocks from the bot between which the air and the end of the land fade into it. */
 	public record Haze(Vector4f colour, float airStart, float airEnd, float landStart, float landEnd) {
 	}
