@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { mkdtemp, unlink, rm, opendir, stat } from 'node:fs/promises';
+import { mkdtemp, rm, opendir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import { AtomicAgentStore } from './observed-memory-store.mjs';
@@ -8,6 +8,8 @@ import { canonicalConversationEntry, conversationWakes } from './conversation-me
 import { MAX_IDENTIFIER_LENGTH } from './constants.mjs';
 
 const PREFIX_ENTRIES = 32;
+// The key of a record known only by its file name.
+const FILE = 'file:';
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const failure = (code) => Object.assign(new Error(code), { code });
 const position = (value) => Number.isSafeInteger(value) && value >= 0;
@@ -148,8 +150,8 @@ export class PendingConversationInbox {
 		}
 		const index = { version: 1, scope, generation, head: 0, tail: entries.length, last: entries.length === 0 ? null : last, garbage: null, rebuilt: true };
 		await this.#records.write('index', summed(index));
-		// The old files are the only copy on the disk until the new ones are saved.
-		if (!this.#records.holding) for (const name of records) await unlink(join(this.#directory, name)).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+		// The old files are the only copy on the disk until the new ones are saved: a refusing disk holds the removals back too.
+		for (const name of records) await this.#records.remove(`${FILE}${name}`);
 		this.#onDamaged?.({ store: 'pending', file: 'index', reason: `rebuilt with ${entries.length} unread` });
 		return index;
 	}
@@ -158,7 +160,7 @@ export class PendingConversationInbox {
 		try { await this.#records.write('index', summed(next)); this.#index = next; }
 		catch (error) { this.#index = null; throw error; }
 	}
-	#path(key) { return join(this.#directory, `pending-${hash(key)}.json`); }
+	#path(key) { return join(this.#directory, key.startsWith(FILE) ? key.slice(FILE.length) : `pending-${hash(key)}.json`); }
 	#delete(key) { return this.#records.remove(key); }
 	async #garbage() {
 		// The durable cursor is advanced only after deletion; repeating a delete is safe.

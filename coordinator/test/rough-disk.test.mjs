@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, rm } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { mkdtemp, readdir, rm, unlink } from 'node:fs/promises';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import test from 'node:test';
@@ -48,6 +49,34 @@ test('mailbox: held messages are saved by themselves once the disk works again',
 	const killed = new PendingConversationInbox({ directory, agentId: 'a' }); await killed.open('one');
 	assert.deepEqual(await drain(killed), [entry(1), entry(2)], 'the first program never closed its mailbox');
 	await Promise.all([killed.close(), inbox.close()]);
+});
+
+for (const mode of ['full', 'locked', 'readonly']) test(`mailbox: one rebuilt while the disk refuses (${mode}) leaves no old page behind that would be heard again`, async (t) => {
+	const { directory, refuse, work } = await folder(t), create = () => new PendingConversationInbox({ directory, agentId: 'a' });
+	const loseIndex = async () => { const name = `pending-${createHash('sha256').update('index').digest('hex')}.json`; await unlink(join(directory, (await readdir(directory))[0], name)); };
+	const first = create();
+	await first.append('one', entry(1)); await first.append('one', entry(2)); await first.close();
+	await loseIndex(); refuse(mode, -1);
+	const second = create(); await second.open('one'); work();
+	assert.deepEqual(await drain(second), [entry(1), entry(2)]);
+	await second.close();
+	await loseIndex();
+	const third = create(); await third.open('one');
+	assert.deepEqual(await drain(third), [], 'both were read already');
+	await third.close();
+});
+
+test('notebook: a result that only looks saved after a restart is not taken before the disk has it', async (t) => {
+	const { directory, refuse, work } = await folder(t), receipt = { ...action(1), state: 'SUCCEEDED', reasonCode: 'WAITED' };
+	const first = new ModelNotebook({ directory });
+	await first.recordDispatch('bot', action(1)); await first.recordReceipt('bot', receipt); await first.close();
+	refuse('readonly', -1);
+	const second = new ModelNotebook({ directory });
+	assert.equal((await second.findReceipt('bot', { actionId: 'action-1' })).state, 'SUCCEEDED');
+	for (let n = 0; n < 2; n++) await assert.rejects(second.recordReceipt('bot', receipt), { code: 'EROFS' });
+	work();
+	assert.equal((await second.recordReceipt('bot', receipt)).state, 'SUCCEEDED');
+	await second.close();
 });
 
 for (const mode of MODES) test(`notebook: the bot acts while the disk refuses (${mode}); a server result is not taken before it is saved`, async (t) => {

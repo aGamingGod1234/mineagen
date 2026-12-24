@@ -148,7 +148,12 @@ export class ModelNotebook {
 			const result = operation(state);
 			// Every accepted mutation advances the revision. Retry-only operations
 			// must still run in this queue, but need no bounding or durable rewrite.
-			if (state.revision === committed.revision) { onWritten?.(); return structuredClone(result); }
+			if (state.revision === committed.revision) {
+				// Known already is not saved already: this answer too lets the server forget the result.
+				if (mustSave && this.#held.has(agentId)) { await this.#disk.startOver(agentId, committed); this.#release(agentId); }
+				onWritten?.();
+				return structuredClone(result);
+			}
 			this.#bound(state, result);
 			timing.prepareMs = performance.now() - prepareAt;
 			if (this.#held.has(agentId)) {
