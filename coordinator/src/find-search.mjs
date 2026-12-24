@@ -1,5 +1,6 @@
 // find: search the way a player does and stop the moment the target is seen. The model names what; this decides how.
 
+import { SOUND_YAW } from './sound-direction.mjs';
 import { howtoIndex } from './howto.mjs';
 import { fortressSpawnerSearch, netherCrossing as crossesNether, walkFortressFloor } from './find-fortress.mjs';
 import { eyeTarget, eyesHeld, followEyes } from './find-eyes.mjs';
@@ -123,7 +124,6 @@ const DETOUR_RISE = 8;
 const HEARD_WATER = /water/;
 const WATER_NEAR = 24;
 const MAX_WATER_TRIPS = 2;
-const SOUND_YAW = Object.freeze({ front: 0, front_right: 45, right: 90, back_right: 135, back: 180, back_left: -135, left: -90, front_left: -45 });
 const WEAPON = /(^|:)[a-z_]+_(sword|axe)$/;
 const MAX_SWAPS = 3;
 const PICK_TIERS = ['wooden', 'golden', 'stone', 'copper', 'iron', 'diamond', 'netherite'];
