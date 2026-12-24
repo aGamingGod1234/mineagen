@@ -1,5 +1,5 @@
 import { completeInventory } from './order-evidence.mjs';
-import { crossingEnabled, portalReadiness } from './portal-readiness.mjs';
+import { crossingEnabled, goInEnabled, portalReadiness } from './portal-readiness.mjs';
 import { approachAdvice, fortressDanger } from './fortress-focus.mjs';
 import { blazeCages } from './spawner-evidence.mjs';
 import { EYE_PLAN } from './eye-plan.mjs';
@@ -132,7 +132,10 @@ const entryText = (environment = process.env) => doorOn(environment) ? (netherKi
 	: netherKitEnabled(environment) ? ENTRY_KIT : ENTRY_FOOD;
 // Also the PORTAL_LIT result's hint, which cannot see the inventory, so it names the bed step's condition.
 export const portalEntryPrep = (environment = process.env) => `place and use a bed by the portal first if a bed, 3 matching wool or sheep are in reach; ${entryText(environment)}`;
-export const portalNextStage = (environment = process.env) => crossingEnabled(environment)
+const GO_IN = 'go in as you are: put on armour you carry, heal, fetch nothing';
+export const portalNextStage = (environment = process.env) => goInEnabled(environment)
+	? `Check the approach, then ${GO_IN}. Secure the exit.`
+	: crossingEnabled(environment)
 	? 'Check the approach and now.route. If ready, cross and secure the exit. Avoid supply detours.'
 	: `${PORTAL_ENTRY_NEXT}; ${portalEntryPrep(environment)}.`;
 // A respawn set this close to the portal already brings a Nether death back to it.
@@ -210,12 +213,12 @@ export function netherFoodNeed(o, tried = 0) {
 // Use the same prepared-food accounting for advice and the fresh check before dispatch.
 // A failed hunt with no animal left in view (foodReleased) lets the food go, as it does at every other gate; a piece
 // given up this life goes back to the ordinary route, which no longer asks for it.
-export function crossingPlan(o, environment = process.env, { foodReleased = false, givenUp } = {}) {
+export function crossingPlan(o, environment = process.env, { foodReleased = false, givenUp, goIn = false } = {}) {
 	if (!crossingEnabled(environment) || !completeInventory(o)) return null;
 	// The eat reflex leaves raw chicken alone from hunger 14 up (ReflexActions.topUpLacks): waiting would never end.
 	const eaten = i => i.count > 0 && EDIBLE.test(i.itemId) && !(i.itemId === 'minecraft:chicken' && o.player?.foodLevel >= 14);
 	return portalReadiness(o, { foodNeed: foodReleased ? null : netherFoodNeed(o), foodHeld: o.inventory.items.some(eaten),
-		stored: storedFoodStep(o), givenUp });
+		stored: storedFoodStep(o), givenUp, goIn });
 }
 
 // Adult meat animals in view within 32 blocks, per meat: each drops at least one.
@@ -619,13 +622,15 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 			?? ownPortal(o, 'minecraft:the_nether');
 		return line(home ? `return home through the portal at ${home.x},${home.y},${home.z}` : 'return home through the portal', planFacts);
 	}
-	const crossing = crossingPlan(o, environment, { foodReleased: facts.foodHandedBack && facts.nearbyMeat === null, givenUp: kitHandedBack });
+	// portal.goIn: until a death takes the kit. After one the ordinary re-kit line stands, but a walk in is never refused.
+	const goIn = goInEnabled(environment) && diedSincePortal !== true;
+	const crossing = crossingPlan(o, environment, { foodReleased: facts.foodHandedBack && facts.nearbyMeat === null, givenUp: kitHandedBack, goIn });
 	const atPortal = () => {
 		if (!crossing) return null;
 		if (!crossing.ready) return line(crossing.next, crossing.reason);
 		const bed = portalBed(o, known, { lit: true, frame: crossing.frame });
 		if (bed.step) return line(...bed.step);
-		return line(PORTAL_ENTRY_NEXT, 'kit ready. Secure the approach, cross, step clear and protect the exit. Skip extra supplies');
+		return line(PORTAL_ENTRY_NEXT, goIn ? `${GO_IN}. Secure the approach, step clear and protect the exit` : 'kit ready. Secure the approach, cross, step clear and protect the exit. Skip extra supplies');
 	};
 	const visitedNether = ok('visited:minecraft:the_nether') || [...(known.advancements ?? []), ...(o.advancements ?? [])]
 		.some(id => /^(minecraft:)?story\/enter_the_nether$/.test(id));
@@ -663,10 +668,10 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		if (crossing && (rodsMissing > 0 || pearlsMissing > 0)) return atPortal();
 		const portal = overworldPortal(o, memory);
 		if ((rodsMissing > 0 || pearlsMissing > 0) && portal) {
-			const stock = facts.door ? doorStock() : portalStock(true);
+			const stock = goIn ? null : facts.door ? doorStock() : portalStock(true);
 			if (stock !== null) return stock;
 			const survival = foodAdviceNeeded(o) ? `low health/hunger, food ${food} held: recover first; ` : '';
-			const entry = facts.door ? entryText(environment) : netherKit ? ENTRY_KIT : 'active portal needs no iron pick or ignition; use held tools';
+			const entry = goIn ? GO_IN : facts.door ? entryText(environment) : netherKit ? ENTRY_KIT : 'active portal needs no iron pick or ignition; use held tools';
 			return line(`return via known Overworld portal at ${portal.x},${portal.y},${portal.z} to the Nether`, `${survival}${!netherKit && !facts.door && survival === '' ? 'food stocking optional while healthy; ' : ''}${entry}`);
 		}
 		// Without a retained portal, keep the existing preparation route; no coordinates are inferred from history.
@@ -692,6 +697,7 @@ export function routeLine({ observation: o = null, approach = null, fortress = n
 		// The bed comes first: it is only offered from what is in reach now, and may be gone after a hunt.
 		const bed = portalBed(o, known, { lit: true, frame: litFrame(o, known) });
 		if (bed.step) return line(...bed.step);
+		if (goIn) return line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${GO_IN}`);
 		if (facts.door) return doorStock() ?? line(PORTAL_ENTRY_NEXT, `${bed.skip}; ${entryText(environment)}`);
 		const back = diedSincePortal === true;
 		const held = facts.floorOn && portalFoodHeld(facts, back) ? `food ${facts.foodPoints}/${portalFloor(facts, back)} points held` : netherKit ? ENTRY_KIT : ENTRY_FOOD;

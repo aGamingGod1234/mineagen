@@ -4,7 +4,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 
 import { applyWindowsOwnerOnlyDacl } from './private-artifact-permissions.mjs';
-import { crossingEnabled } from './portal-readiness.mjs';
+import { crossingEnabled, goInEnabled } from './portal-readiness.mjs';
 import { getSwitch } from './switches.mjs';
 
 const AGENTS_TEMPLATE = 'AGENTS.md';
@@ -19,18 +19,26 @@ const DOOR_RULE = `Before entering the Nether, including after a death, wear an 
 const DOOR_ONLY_RULE = `At a lit portal, ${DOOR_FOOD}`;
 const KIT_IRON = ' Casting tools and armour take 35 iron with the shield.';
 const KIT_FOLLOW = ' Follow kit preparation returned by the portal walk.';
+// portal.goIn: what comes before lighting stays; at the lit portal nothing is fetched.
+const GO_IN_RULE = 'Stock cooked food before mining. Aim for full iron and a shield before lighting. A lit portal means go in: put on armour you carry, heal, then cross as you are, step clear and guard the exit. Never leave a lit portal to fetch armour or food.';
 const HUNGER_RULE = 'At hunger or health <=14/20, eat or get food before moving on.';
 const HUNGER_NEAR = 'At hunger or health <=14/20, eat carried food or get nearby food, then resume.';
 
 export function agentInstructions(text, environment = process.env) {
 	const door = getSwitch('portal.door', environment).value;
 	const rulesOff = getSwitch('prep.rulesOff', environment).value;
-	if (crossingEnabled(environment)) return text;
-	if (!door && !rulesOff) return text.replace(KIT_RULE, FULL_KIT_RULE);
+	const goIn = goInEnabled(environment);
+	if (crossingEnabled(environment) && !goIn) return text;
+	if (!goIn && !door && !rulesOff) return text.replace(KIT_RULE, FULL_KIT_RULE);
 	const swap = (from, to) => {
 		if (!text.includes(from)) throw new Error(`AGENTS.md no longer holds the sentence portal.door or prep.rulesOff replaces: ${from.slice(0, 60)}`);
 		text = text.replace(from, to);
 	};
+	if (goIn) {
+		swap(KIT_RULE, GO_IN_RULE);
+		swap(KIT_FOLLOW, '');
+		return text;
+	}
 	swap(HUNGER_RULE, HUNGER_NEAR);
 	if (!rulesOff) swap(KIT_RULE, DOOR_RULE);
 	else {

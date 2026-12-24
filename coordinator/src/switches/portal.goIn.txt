@@ -1,0 +1,10 @@
+side: coordinator
+default: off
+status: default-off
+why: With portal.readyCrossing on, a lit Overworld portal means go in: a walk in is never refused or turned into an errand and the route line fetches no armour, food, tools or blocks there; the bot still puts on what it carries and heals first, and after a death the re-kit line stands. In the first 6 full games of 24 Dec read together, 4 lit a portal and all 4 left it for armour, went in 36 to 86 minutes later and died in there in full iron. Off, the kit is asked for at the portal as before.
+reader: coordinator/src/portal-readiness.mjs goInEnabled (per call)
+reader: coordinator/src/skill-fits.mjs routeLine and portalNextStage (per call)
+reader: coordinator/src/system1/habits.mjs #prepareNetherKit, #portalStockGate (per walk)
+reader: coordinator/src/minecraft-agent-workspace.mjs agentInstructions (per workspace)
+retire by: 2027-01-31
+retire test: Passed on 25 Dec with 13 recorded moments and the real AI, an hour each side: in sooner in 13 of 13 pairs, fortress seen in 9 rooms against 5, a death in 8 rooms against 6 (at most 2 more allowed). Now full games judge deaths: no more deaths a game, and the Nether reached sooner; then default on and drop the switch, else drop it.

@@ -7,7 +7,7 @@ import { bucketHotbarMove } from '../end-readiness.mjs';
 import { normalizeMinecraftToolCall } from '../native-minecraft-tools.mjs';
 import { missingNetherEquipment, netherKitEnabled } from '../kit-habit.mjs';
 import { nightFor, restsFirst } from '../night-cover.mjs';
-import { crossingEnabled, leavingPortal } from '../portal-readiness.mjs';
+import { crossingEnabled, goInEnabled, leavingPortal } from '../portal-readiness.mjs';
 import { completeInventory } from '../order-evidence.mjs';
 import { crossingPlan, doorOn, NETHER_FOOD_POINTS, netherFoodNeed } from '../skill-fits.mjs';
 
@@ -311,6 +311,11 @@ export class Habits {
 		const moves = tool.kind === 'sequence' ? tool.actions : [tool];
 		if (leavingPortal(sample, moves, this.#environment)) return KEEP_WALK;
 		if (tool.actionType === 'travel_to' && sameSideApproach(tool, sample, this.#knownPortals(record, sample), this.#environment)) return null;
+		// portal.goIn: a walk into a lit portal is never refused and never becomes an errand.
+		if (goInEnabled(this.#environment)) {
+			this.#body.trace('native_portal_go_in', { agentId: record.agentId, goalRevision: record.goalRevision, missing: missingNetherEquipment(sample.inventory).map(piece => piece.slot) });
+			return KEEP_WALK;
+		}
 		const plan = crossingPlan(sample, this.#environment);
 		if (plan?.ready && plan.targets(crossing.arguments)) {
 			this.#body.trace('native_portal_ready', { agentId: record.agentId, goalRevision: record.goalRevision, reason: plan.reason });
@@ -403,7 +408,7 @@ export class Habits {
 	 * per life in a world, so an obtain that cannot finish never keeps the bot out of the portal.
 	 */
 	#portalStockGate(record, request, { kitReady = false } = {}) {
-		if (this.#portalStock === null || !getSwitch('stock.portalGate', this.#environment).value) return null;
+		if (this.#portalStock === null || goInEnabled(this.#environment) || !getSwitch('stock.portalGate', this.#environment).value) return null;
 		const tool = request.tool;
 		const walks = tool?.kind === 'sequence' && Array.isArray(tool.actions) ? tool.actions
 			: ['action', 'start_action', 'replace_action'].includes(tool?.kind) ? [tool] : [];
