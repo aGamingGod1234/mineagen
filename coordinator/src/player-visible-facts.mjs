@@ -77,8 +77,12 @@ export function visibleEntity(entity) {
 	if (entity === null || typeof entity !== 'object' || typeof entity.type !== 'string' || !entity.type.startsWith('minecraft:')) return entity;
 	// Vanilla shows the player's hearts, not another living entity's exact health.
 	const { health, maxHealth, ...result } = entity;
-	// Older snapshots can still carry visual detail on a sound-only row.
-	if (result.perceivedBy === 'sound') delete result.appearance;
+	// A hunting warning can identify the threat for defence. It cannot show
+	// the exact location, box, facing, velocity or appearance of a mob behind a wall.
+	if (result.perceivedBy === 'sound') {
+		for (const field of ['appearance', 'position', 'x', 'y', 'z', 'bounds', 'velocity', 'yaw', 'pitch', 'pose']) delete result[field];
+		if (Number.isFinite(result.distance)) result.distance = Math.round(result.distance);
+	}
 	return result;
 }
 

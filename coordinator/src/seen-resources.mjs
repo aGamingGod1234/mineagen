@@ -1,6 +1,9 @@
 // The seen-resource model: every source the body has actually seen, with the nearest seen position, kept across calls.
 // Rows: { id, kind: 'block'|'container'|'mob', x, y, z, count, distance, seenAt, source, dimension, placed, opened?, stableId?, health? }
 
+import { deadSample, directBlockEvidence } from './fact-provenance.mjs';
+import { grounded } from './search-coverage.mjs';
+
 /** A remembered row is dropped after this long unseen, or when the body is this far from it. */
 export const RESOURCE_TTL_MS = 30 * 60_000;
 export const RESOURCE_KEEP_RADIUS = 256;
@@ -9,6 +12,7 @@ export const RESOURCE_KEEP_RADIUS = 256;
 const TERRAIN = /^minecraft:(air|cave_air|void_air|stone|deepslate|granite|diorite|andesite|tuff|dirt|coarse_dirt|grass_block|podzol|rooted_dirt|mud|sand|red_sand|gravel|clay|calcite|dripstone_block|netherrack|end_stone|bedrock|water|lava|short_grass|tall_grass|fern|large_fern|snow|snow_block|ice|packed_ice|blue_ice|sandstone|red_sandstone|terracotta|basalt|blackstone|soul_sand|soul_soil|bubble_column|seagrass|tall_seagrass|kelp|kelp_plant)$/;
 const CONTAINERS = new Set(['minecraft:chest', 'minecraft:trapped_chest', 'minecraft:barrel', 'minecraft:vault']);
 const ORE = /_ore$|^minecraft:ancient_debris$/;
+const MAX_SPENT_ORES = 128;
 // Mobs worth a row: anything a plan may kill for a drop. Built mobs (a village's golem) are marked placed.
 const BUILT_MOBS = new Set(['minecraft:iron_golem', 'minecraft:snow_golem']);
 // A placed block this close (horizontally) to a sighted structure's position, or within twice its seen size, belongs to it.
@@ -27,6 +31,54 @@ function list(value) {
 	return [];
 }
 
+// Use the same exact-cell evidence as the observation store, including a fresh crosshair hit.
+// The resource reader also accepts compact table rows.
+function shownBlocks(o) {
+	return directBlockEvidence({ ...o, blocks: list(o.blocks), landmarks: list(o.world?.landmarks ?? o.landmarks), nearbyContainers: list(o.nearbyContainers) });
+}
+
+// Only full, solid vanilla ores. A slab, a chest or an unknown block can share a cell with the player's feet.
+export const SOLID_ORE = /^minecraft:(?:(?:deepslate_)?(?:coal|iron|copper|gold|redstone|lapis|diamond|emerald)_ore|nether_(?:gold|quartz)_ore|ancient_debris)$/;
+
+// In an ordinary grounded stance the feet occupy this cell, never the supporting cell below.
+// This rules out a remembered solid ore but tells us nothing about the replacement. Direct evidence wins.
+export function occupiedOreCell(o, shown) {
+	if (o?.ready !== true || o.death || deadSample(o) || !o.world?.dimension || !o.world.worldId || !Number.isSafeInteger(o.world.gameTime)) return null;
+	const p = o.player, at = o.position ?? p;
+	const old = o.continuity?.rememberedSections ?? [];
+	if (old.includes('world') || old.includes('player') || old.includes('position')
+		|| p?.gameMode !== 'survival' || !(p.health > 0) || !['standing', 'crouching'].includes(p.pose)
+		|| grounded(p) !== true || p.passenger !== false || p.suffocating !== false || p.horizontalCollision !== false || p.verticalCollision !== true
+		|| !finite(at.x, at.y, at.z) || (o.position && ['x', 'y', 'z'].some((axis) => p[axis] !== undefined && p[axis] !== at[axis]))) return null;
+	const key = `${Math.floor(at.x)},${Math.floor(at.y + 1e-3)},${Math.floor(at.z)}`;
+	return shown.has(key) ? null : key;
+}
+
+// A far sight sample can repeat after the body moves away. As in search coverage, only a fresh
+// exact sighting can restore that ore. This short, per-world history never creates a block fact.
+function resourceDisproof(memory, o, dimension) {
+	const shown = shownBlocks(o);
+	const feet = occupiedOreCell(o, shown);
+	return (cell, blockId, copiedTick) => {
+		const hit = shown.get(cell);
+		if (hit && id(hit.blockId) !== blockId) return true;
+		if ((feet !== cell && !memory.spentOre?.size) || !SOLID_ORE.test(blockId)) return false;
+		const key = `${dimension}|${blockId}@${cell}`;
+		if (feet === cell) {
+			memory.spentOre ??= new Map();
+			memory.spentOre.set(key, o.world.gameTime);
+			if (memory.spentOre.size > MAX_SPENT_ORES) memory.spentOre.delete(memory.spentOre.keys().next().value);
+			return true;
+		}
+		const spent = memory.spentOre.get(key);
+		if (spent === undefined) return false;
+		const tick = hit ? hit.lastSeenTick ?? o.world?.gameTime : copiedTick;
+		if (!Number.isSafeInteger(tick) || tick < spent) return true;
+		memory.spentOre.delete(key);
+		return false;
+	};
+}
+
 function bodyOf(observation) {
 	const p = observation?.player ?? {};
 	const x = p.x ?? observation?.position?.x, y = p.y ?? observation?.position?.y, z = p.z ?? observation?.position?.z;
@@ -36,7 +88,8 @@ function bodyOf(observation) {
 function rowOf(kind, blockId, x, y, z, { count = 1, source, seenAt, dimension, placed = false, opened, stableId, health } = {}) {
 	const row = { id: id(blockId), kind, x: Math.floor(x), y: Math.floor(y), z: Math.floor(z), count: Math.max(1, Math.round(count)), distance: Infinity,
 		seenAt, source, dimension, placed };
-	if (kind === 'container') row.opened = opened === true;
+	// A block sighting alone says nothing about whether a chest's loot has rolled.
+	if (kind === 'container' && typeof opened === 'boolean') row.opened = opened;
 	// Seen along an open sight line (scan, landmark, far sight, entity): not enclosed. rememberKnownBlocks marks the rest.
 	row.enclosed = false;
 	if (kind === 'mob') { if (stableId !== undefined) row.stableId = stableId; if (Number.isFinite(health)) row.health = health; }
@@ -46,10 +99,12 @@ function rowOf(kind, blockId, x, y, z, { count = 1, source, seenAt, dimension, p
 /** Rows from one observation: what is seen now (never remembered rows). */
 export function observedResources(observation, { now = Date.now() } = {}) {
 	const body = bodyOf(observation);
-	if (body === null) return [];
+	if (body === null || deadSample(observation)) return [];
 	const { dimension } = body;
 	const out = [];
+	const remembered = observation.continuity?.rememberedSections ?? [];
 	const block = (row, source) => {
+		if (row?.visible === false || row?.stale === true || row?.perceivedBy === 'sound') return;
 		const blockId = id(row?.blockId ?? row?.id);
 		if (!finite(row?.x, row?.y, row?.z) || TERRAIN.test(blockId)) return;
 		const container = CONTAINERS.has(blockId);
@@ -58,9 +113,9 @@ export function observedResources(observation, { now = Date.now() } = {}) {
 	};
 	// The local scan and landmarks are hundreds of rows (leaves, flowers): from them only what a plan takes there and then
 	// (ores, logs, containers). Placed blocks come from far sight's resources rows.
-	for (const row of list(observation?.blocks)) if (LOCAL_KEPT.test(id(row?.blockId))) block(row, 'local');
-	for (const row of list(observation?.world?.landmarks ?? observation?.landmarks)) if (LOCAL_KEPT.test(id(row?.blockId))) block(row, 'landmark');
-	const sighted = observation?.sighted ?? {};
+	if (!remembered.includes('blocks')) for (const row of list(observation.blocks)) if (LOCAL_KEPT.test(id(row?.blockId))) block(row, 'local');
+	if (!remembered.includes('landmarks')) for (const row of list(observation.world?.landmarks ?? observation.landmarks)) if (LOCAL_KEPT.test(id(row?.blockId))) block(row, 'landmark');
+	const sighted = remembered.includes('sighted') ? {} : observation.sighted ?? {};
 	for (const row of list(sighted.resources)) block(row, 'sighted');
 	// A placed block or container inside a structure the body sees (a village's door, chest or well) names it.
 	const structures = list(sighted.structures).filter((row) => typeof row?.structure === 'string' && finite(row.x, row.z));
@@ -95,19 +150,27 @@ const keyOf = (row) => row.kind === 'mob' ? `${row.dimension}|mob|${row.stableId
  */
 export function rememberResources(memory, observation, { now = Date.now() } = {}) {
 	const body = bodyOf(observation);
-	if (body === null) return memory;
+	if (body === null || deadSample(observation)) return memory;
 	const rows = memory.rows;
 	// A cell the observation shows now with another block (or air) no longer holds what was remembered there.
-	const shown = new Map();
-	for (const row of list(observation?.blocks)) if (finite(row?.x, row?.y, row?.z)) shown.set(`${row.x},${row.y},${row.z}`, id(row.blockId));
+	const disproved = resourceDisproof(memory, observation, body.dimension);
 	for (const [key, row] of rows) {
 		if (row.kind === 'mob') continue;
-		const now_ = shown.get(`${row.x},${row.y},${row.z}`);
-		if (row.dimension === body.dimension && now_ !== undefined && now_ !== row.id) rows.delete(key);
+		if (row.dimension === body.dimension && disproved(`${row.x},${row.y},${row.z}`, row.id)) rows.delete(key);
 	}
 	for (const row of observedResources(observation, { now })) {
+		if (row.kind !== 'mob' && disproved(`${row.x},${row.y},${row.z}`, row.id)) continue;
 		const exact = keyOf(row);
-		if (exact !== null) { rows.set(exact, { ...rows.get(exact), ...row }); continue; }
+		if (exact !== null) {
+			// Far sight alone can show a different container at the same position.
+			if (row.kind === 'container') for (const other of CONTAINERS) {
+				if (other !== row.id) rows.delete(keyOf({ ...row, id: other }));
+			}
+			const prior = rows.get(exact);
+			const expired = prior?.kind === 'container' && now - prior.seenAt > RESOURCE_TTL_MS;
+			rows.set(exact, expired ? row : { ...prior, ...row });
+			continue;
+		}
 		const known = rows.get(`${row.dimension}|${row.id}@${row.x},${row.y},${row.z}`);
 		if (known?.enclosed) known.enclosed = false;
 		// A block: one row per id and neighbourhood (a MERGE-sized grid cell), at the nearest member seen. A door is its own row.
@@ -173,16 +236,15 @@ export function forgetResourceResult(memory, observation, { actionType, argument
  */
 export function rememberKnownBlocks(memory, observation, blocks, { now = Date.now(), source = 'vein', tick = null } = {}) {
 	const body = bodyOf(observation);
-	if (body === null || !Array.isArray(blocks)) return memory;
-	const shown = new Map();
-	for (const row of list(observation?.blocks)) if (finite(row?.x, row?.y, row?.z)) shown.set(`${row.x},${row.y},${row.z}`, id(row.blockId));
+	if (body === null || deadSample(observation) || !Array.isArray(blocks)) return memory;
+	const disproved = resourceDisproof(memory, observation, body.dimension);
 	for (const block of blocks) {
 		const blockId = id(block?.blockId);
 		if (!finite(block?.x, block?.y, block?.z) || TERRAIN.test(blockId)) continue;
 		if (Math.hypot(Math.floor(block.x) + 0.5 - body.x, Math.floor(block.z) + 0.5 - body.z) > RESOURCE_KEEP_RADIUS) continue;
-		const now_ = shown.get(`${Math.floor(block.x)},${Math.floor(block.y)},${Math.floor(block.z)}`);
-		if (now_ !== undefined && now_ !== blockId) continue;
-		const key = `${body.dimension}|${blockId}@${Math.floor(block.x)},${Math.floor(block.y)},${Math.floor(block.z)}`;
+		const cell = `${Math.floor(block.x)},${Math.floor(block.y)},${Math.floor(block.z)}`;
+		if (disproved(cell, blockId, block.tick)) continue;
+		const key = `${body.dimension}|${blockId}@${cell}`;
 		// The store keeps the game tick each block was last seen: its age, not the time of this copy, so a block not seen
 		// for 30 min (mined out of sight, say) ages out instead of being refreshed every few seconds.
 		const seenAt = Number.isFinite(tick) && Number.isFinite(block.tick) ? now - Math.max(0, tick - block.tick) * 50 : now;

@@ -92,3 +92,73 @@ test('review: a remembered ore joined to a cell a search marked unreachable is n
 	assert.equal(await locate(need, body, { budget: { failed: new Set() }, timeoutMs: 60_000 }), null);
 	assert.equal(searched, 1);
 });
+
+// The walk stops on sight with the ore still out of reach. The tunnel can break it before the drop arrives.
+async function throughOre(mode) {
+	const rare = mode === 'claimed', item = rare ? 'diamond' : 'coal', blockId = `minecraft:${item}_ore`;
+	const target = { x: 9, y: 64, z: 2 };
+	const calls = [];
+	let x = 0.5, dug = false, found = false, dropped = false, replaced = false, samples = 0;
+	const observe = async () => {
+		if (dug && ++samples === 4 && mode === 'late') found = true;
+		const seen = x === 4.5 || (dug && (mode === 'other' || (replaced && mode === 'replacement')));
+		const blocks = seen ? [{ ...target, blockId }] : [];
+		if (dug && mode === 'sibling') blocks.push({ ...target, x: 10, blockId });
+		return at({ player: { x, y: 64, z: 2.5, health: dug && mode === 'hurt' ? 5 : 20, foodLevel: 10, onGround: true }, blocks,
+			inventory: { selectedSlot: 0, items: [{ itemId: rare ? 'minecraft:iron_pickaxe' : 'minecraft:stone_pickaxe', slot: 0, count: 1 },
+				...(found ? [{ itemId: `minecraft:${item}`, slot: 1, count: 1 }] : [])] },
+			items: dropped ? [{ ...target, stableId: '00000000-0000-4000-8000-000000000001', itemId: `minecraft:${item}`, count: 1 }] : [],
+			seenResources: [{ ...target, id: blockId, kind: 'block' }] });
+	};
+	const body = checkedObtainBody({ observe, stopped: () => false, interrupted: () => false, note: () => {},
+		act: async (type, args) => {
+			calls.push([type, args]);
+			if (type === 'travel_to') { x = 4.5; return { state: 'SUCCEEDED', reasonCode: 'TARGET_SEEN', message: `${blockId} seen at 9,64,2, 5 blocks away` }; }
+			if (type === 'dig_to') {
+				if (mode === 'immediate' || (dug && mode === 'short')) found = true;
+				dug = true;
+				x = ['other', 'air', 'replacement', 'hidden', 'short'].includes(mode) ? 8.5 : 9.4;
+				dropped = mode === 'ground' || rare;
+				return { state: 'SUCCEEDED', reasonCode: 'DIG_GOAL_REACHED' };
+			}
+			if (type === 'pick_up_item') {
+				dropped = false;
+				if (rare) return { state: 'FAILED', reasonCode: 'ITEM_UNAVAILABLE' };
+				found = true;
+			}
+			return { state: 'SUCCEEDED' };
+		},
+		mine: async (args) => {
+			calls.push(['mine', args]);
+			if (mode === 'other' || replaced || args.x === 10) { found = true; return { state: 'SUCCEEDED', reasonCode: 'VEIN_MINED' }; }
+			replaced = mode === 'replacement' || mode === 'hidden';
+			return { state: 'FAILED', reasonCode: 'INVALID_VEIN_TARGET',
+				message: ['hidden', 'short'].includes(mode) ? 'The block at 9,64,2 is not in view from here' : 'minecraft:air at 9,64,2 is not a log, stem or ore' };
+		},
+		search: async () => ({ reasonCode: 'FIND_NOT_FOUND' }) });
+	let t = 0;
+	const result = await runObtain({ item, count: 1, timeoutMs: 60_000 }, body, { now: () => (t += 100) });
+	return { result, order: calls.map(([type, args]) => type === 'mine' ? `mine ${args.x}` : type) };
+}
+
+test('a spent ore cell occupied after a tunnel gets a pickup check before any more swings', async () => {
+	for (const mode of ['late', 'immediate', 'ground', 'missing', 'claimed', 'sibling', 'hurt']) {
+		const { result, order } = await throughOre(mode);
+		assert.equal(order.includes('mine 9'), false, `${mode}: ${order}`);
+		assert.equal(order.filter((s) => s === 'dig_to').length, 1, mode);
+		assert.equal(order.includes('pick_up_item'), ['ground', 'claimed'].includes(mode), mode);
+		assert.equal(order.includes('mine 10'), mode === 'sibling', mode);
+		if (mode === 'hurt') assert.equal(result.reasonCode, 'LOW_HEALTH');
+		if (['immediate', 'hurt'].includes(mode)) assert.equal(order.includes('look_at'), false, mode);
+		assert.equal(result.reasonCode === 'OBTAINED', !['missing', 'claimed', 'hurt'].includes(mode), mode);
+	}
+});
+
+test('a spent ore rejection differs from a hidden ore or a fresh replacement at the same cell', async () => {
+	for (const [mode, swings, digs] of [['air', 1, 1], ['other', 1, 1], ['replacement', 2, 1], ['hidden', 2, 2], ['short', 1, 2]]) {
+		const { result, order } = await throughOre(mode);
+		assert.equal(order.filter((s) => s === 'mine 9').length, swings, mode);
+		assert.equal(order.filter((s) => s === 'dig_to').length, digs, mode);
+		assert.equal(result.reasonCode === 'OBTAINED', mode !== 'air', mode);
+	}
+});

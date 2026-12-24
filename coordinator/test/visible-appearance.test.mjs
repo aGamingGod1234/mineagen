@@ -43,3 +43,29 @@ test('sound-only appearance never reaches wakes or tools, including after sight 
 		}
 	}
 });
+
+test('hearing a hunter preserves the warning without showing its exact coordinates', () => {
+	const threat = { ...blaze, perceivedBy: 'sound', distance: 4.389, x: 4, y: 70, z: 1, targetingAgent: true,
+		bounds: { minX: 3.7, minY: 70, minZ: 0.7, maxX: 4.3, maxY: 71.8, maxZ: 1.3 }, velocity: { x: 0.1, y: 0, z: 0 }, yaw: 90, pitch: 0, pose: 'standing' };
+	const observation = { entities: [threat], blocks: [] };
+	const wake = JSON.parse(buildNativeEventInput({ goalRevision: 1, currentGoal: 'Stay safe.' }, { event: 'observation', observation }).split('\n')[1]).observation;
+	const tool = JSON.parse(toolResultContent({ observation }).contentItems[0].text).observation;
+	for (const projected of [wake, tool]) {
+		const entity = projected.entities[0];
+		assert.equal(entity.targetingAgent, true);
+		assert.equal(entity.perceivedBy, 'sound');
+		assert.equal(entity.distance, 4);
+		for (const key of ['appearance', 'position', 'x', 'y', 'z', 'bounds', 'velocity', 'yaw', 'pitch', 'pose']) assert.ok(!Object.hasOwn(entity, key), key);
+	}
+	assert.equal(threat.position.x, 4, 'the presentation layer never mutates the underlying facts');
+});
+
+test('turning the camera does not promote a heard mob to a visual sighting', async () => {
+	const { sweepView, sweepSightings } = await import('../src/camera-sweep.mjs');
+	const headings = [0, 90].map(yaw => sweepView({ observation: {
+		world: { dimension: 'minecraft:the_nether' },
+		entities: [{ ...blaze, perceivedBy: 'sound' }, { ...zombie, perceivedBy: 'sight' }],
+	} }, { yaw, pitch: 0 }));
+	const mobs = sweepSightings(headings).samples.flatMap(frame => frame.entities ?? []);
+	assert.deepEqual(mobs.map(e => e.uuid), [zombie.uuid]);
+});
