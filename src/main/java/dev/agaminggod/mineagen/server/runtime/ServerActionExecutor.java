@@ -2221,6 +2221,8 @@ public final class ServerActionExecutor {
 			for (Direction face : PLAN_FACES) {
 				try {
 					BlockHitResult given = planHit(body, at, face, stack, desired), hit = given != null ? given : placementHit(body, at, face, stack, true, desired);
+					// A click on grass puts the block where the grass is.
+					if (body.level().getBlockState(hit.getBlockPos()).canBeReplaced()) throw new AgentDomainException("NO_PLACEMENT_SUPPORT", "only a plant is beside it there");
 					AgentInputState aim = AgentInputStates.lookingAt(body, hit.getLocation(), 0, 0, false, false, false, false, false, InteractionHand.MAIN_HAND);
 					Look look = requiredPlacementLook(body, (BlockItem) stack.getItem(), stack, hit, desired, new Look(aim.yaw(), aim.pitch()));
 					if (look != null && lookDistance(new Look(aim.yaw(), aim.pitch()), look) > 25.0D) throw new AgentDomainException("PLACEMENT_STATE_MISMATCH", "from here it would be turned another way");
