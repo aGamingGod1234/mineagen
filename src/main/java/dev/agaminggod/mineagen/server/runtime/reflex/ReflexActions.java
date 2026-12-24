@@ -2390,6 +2390,7 @@ final class ReflexActions {
 			if (inWater) wasInWater = true;
 			if (!wasInWater) return Step.failed("not in water");
 			surfacedTicks = player.isUnderWater() ? 0 : surfacedTicks + 1;
+			if (AirSwimOn.ON && surfacedTicks > 0) AirSwimOn.breathed(player);
 			if (surfacedTicks >= 10 || !inWater) return Step.done("surfaced");
 			ticks++;
 			var surface = airRoute(player);
@@ -2427,6 +2428,10 @@ final class ReflexActions {
 							back.x(), back.openY(), back.z(), back.path().size() - 1));
 				}
 			}
+			if (AirSwimOn.ON && surface == null && player.isUnderWater()) {
+				String on = AirSwimOn.of(player).goOn(player, input);
+				if (on != null) return Step.running(on);
+			}
 			if (searchCeiling && surface == null && player.isUnderWater()) {
 				if ((ticks == fallTick || fallEye != null) && !searching) {
 					Step retreat = leaveFall(player, input);
@@ -2448,6 +2453,8 @@ final class ReflexActions {
 					return Step.running("ducking out from under the ceiling to " + peek.toShortString());
 				}
 				case BLIND -> {
+					String on = AirSwimOn.ON && !searching && player.isUnderWater() ? AirSwimOn.of(player).pressed(player, input) : null;
+					if (on != null) return Step.running(on);
 					input.accept(riseBlind(player));
 					return Step.running("swimming up");
 				}

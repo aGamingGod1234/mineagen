@@ -176,7 +176,8 @@ public final class WaterAirFacts {
 		return cell == SwimPlanning.Cell.WATER || cell == SwimPlanning.Cell.RISING_WATER || cell == SwimPlanning.Cell.OPEN;
 	}
 
-	private static SwimPlanning.ColumnView view(ServerPlayer agent) {
+	/** What this body knows of each cell, as a swimmer sees it. */
+	public static SwimPlanning.ColumnView view(ServerPlayer agent) {
 		var seen = SeenTerrain.of(agent);
 		return (x, y, z) -> {
 			var state = seen.known(x, y, z);
