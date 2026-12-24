@@ -176,13 +176,17 @@ public final class AgentControlSync {
 					id -> AgentServerRuntime.awaitingConfirmation(server, id)
 			);
 			if (ServerPlayNetworking.canSend(player, AgentControlSnapshotPayload.TYPE)) {
-				AgentControlSnapshot withKeys = ProviderApiKeyStore.withMetadata(snapshot, ProviderApiKeyStore.runtimeRoot());
-				ServerPlayNetworking.send(player, AgentControlSnapshotPayload.fromSnapshot(
-						withKeys.withResult(AgentControlRedaction.forViewer(LATEST_RESULTS.get(player.getUUID())))));
+				ServerPlayNetworking.send(player, outgoing(snapshot, ProviderApiKeyStore.runtimeRoot(), LATEST_RESULTS.get(player.getUUID())));
 			}
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not send Mineagen control snapshot to {}", player.getScoreboardName(), exception);
 		}
+	}
+
+	/** The packet one player gets. Redaction comes last, so nothing added on the way can skip it. */
+	static AgentControlSnapshotPayload outgoing(AgentControlSnapshot snapshot, java.nio.file.Path keyRoot, AgentControlResult result) {
+		return AgentControlSnapshotPayload.fromSnapshot(AgentControlRedaction.forViewer(
+				ProviderApiKeyStore.withMetadata(snapshot, keyRoot).withResult(result)));
 	}
 
 	/** The roster as a viewer gets it, each agent marked while its finished goal waits for confirmation. */
