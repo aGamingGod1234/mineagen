@@ -10,9 +10,26 @@ const PREFIX_ENTRIES = 32;
 const hash = (value) => createHash('sha256').update(value).digest('hex');
 const failure = (code) => Object.assign(new Error(code), { code });
 const position = (value) => Number.isSafeInteger(value) && value >= 0;
+const LOST = Object.freeze({ entry: null, delivered: true, lost: true });
+/** A saved page as it may be used, or an error: the caller then counts its text as lost. */
+function usablePage(page) {
+	if (typeof page.delivered !== 'boolean') throw failure('INVALID_PENDING_PAGE');
+	if (page.lost !== true) canonicalConversationEntry(page.entry);
+	return page;
+}
+const usableReceipt = (receipt) => {
+	if (!position(receipt.position) || !digest(receipt.digest)) throw failure('INVALID_PENDING_RECEIPT');
+	return receipt;
+};
 const digest = (value) => typeof value === 'string' && /^[a-f0-9]{64}$/.test(value);
 const range = (value) => value && typeof value.generation === 'string' && value.generation.length > 0
 	&& position(value.head) && position(value.tail) && value.head <= value.tail;
+// One changed character in the scope or generation still reads as an index, of another mailbox. Older builds saved no sum.
+const summed = (index) => ({ ...index, sum: hash(JSON.stringify(index)) });
+function usableIndex({ sum, ...index }) {
+	if (!validIndex(index) || (sum !== undefined && sum !== hash(JSON.stringify(index)))) throw failure('INVALID_PENDING_INBOX');
+	return index;
+}
 function validIndex(saved) {
 	return saved?.version === 1 && range(saved)
 		&& (saved.scope === null || typeof saved.scope === 'string')
@@ -28,14 +45,16 @@ function validIndex(saved) {
 
 /**
  * Single-owner paged mailbox. One bounded message per page; no backlog-sized index.
+ * Damage costs only the messages whose own page is unreadable: the file is set aside and reported, the rest is delivered.
  * A null directory uses isolated temporary disk pages, deleted on close and written without sync.
  */
 export class PendingConversationInbox {
-	#directory; #temporary; #disk; #index; #lane = Promise.resolve();
+	#directory; #temporary; #disk; #index; #onDamaged; #lane = Promise.resolve();
 	#epoch = 0; #reservations = new Map(); #scan = 0; #closed = false;
-	constructor({ directory = null, agentId, storeFactory = (options) => new AtomicAgentStore(options) }) {
+	constructor({ directory = null, agentId, onDamaged = null, storeFactory = (options) => new AtomicAgentStore(options) }) {
 		this.#directory = directory === null ? null : join(directory, `pending-${hash(agentId)}`);
 		this.#temporary = directory === null;
+		this.#onDamaged = onDamaged;
 		this.storeFactory = storeFactory;
 	}
 	#run(operation) {
@@ -48,33 +67,64 @@ export class PendingConversationInbox {
 		this.#lane = pending.catch(() => {});
 		return pending;
 	}
-	async #load() {
+	/** scope: the session that opens the mailbox; without one a damaged index is left for the next open to repair. */
+	async #load(scope) {
 		if (this.#closed) throw failure('INBOX_CLOSED');
 		if (!this.#disk) {
 			this.#directory ??= await mkdtemp(join(tmpdir(), 'arena-pending-'));
 			// Temporary pages are deleted on close and never outlive this process, so syncing them protects nothing
 			// and only ties delivery latency to disk flushes.
-			this.#disk = this.storeFactory({ directory: this.#directory, namespace: 'pending', sync: !this.#temporary });
+			this.#disk = this.storeFactory({ directory: this.#directory, namespace: 'pending', sync: !this.#temporary, onDamaged: this.#onDamaged });
 		}
 		if (this.#index) return;
-		const saved = await this.#disk.read('index');
-		if (saved === null) {
-			// Missing and JSON-null reads are indistinguishable in AtomicAgentStore.
-			// Existing records are evidence of a damaged mailbox, never a fresh scope.
-			const directory = await opendir(this.#directory).catch((error) => {
-				if (error.code !== 'ENOENT') throw error;
-				return null;
-			});
-			if (directory) for await (const file of directory) {
-				if (file.name.startsWith('pending-') && file.name.endsWith('.json')) throw failure('INVALID_PENDING_INBOX');
-			}
-		} else if (!validIndex(saved)) throw failure('INVALID_PENDING_INBOX');
+		let { value: saved } = await this.#disk.recover('index', usableIndex);
+		// Records without an index are evidence of a damaged mailbox, never a fresh scope.
+		if (saved === null && await this.#hasRecords()) {
+			if (scope === undefined) throw failure('INVALID_PENDING_INBOX');
+			saved = await this.#rebuild(scope);
+		}
 		this.#index = saved;
 		this.#scan = saved?.head ?? 0;
 	}
+	async #hasRecords() {
+		const directory = await opendir(this.#directory).catch((error) => {
+			if (error.code !== 'ENOENT') throw error;
+			return null;
+		});
+		if (directory) for await (const file of directory) {
+			if (file.name.startsWith('pending-') && file.name.endsWith('.json')) return true;
+		}
+		return false;
+	}
+	/**
+	 * A mailbox whose index is gone: every readable unread page of this session goes into a new generation, in order.
+	 * The old files leave only after the new index is saved, so an interrupted rebuild starts over with nothing lost.
+	 */
+	async #rebuild(scope) {
+		const records = await this.#disk.readAll(), pages = new Map();
+		let last = null;
+		for (const { value } of records) {
+			let page;
+			try { page = usablePage(value); } catch { continue; }
+			// Pages from builds before the scope was saved with them could belong to this session: better twice than lost.
+			if (page.lost || (page.scope !== undefined && page.scope !== scope)) continue;
+			if (last === null || page.entry.sequence > last.sequence) last = { sequence: page.entry.sequence, digest: hash(JSON.stringify(page.entry)) };
+			if (!page.delivered) pages.set(page.entry.sequence, page.entry);
+		}
+		const entries = [...pages.values()].sort((a, b) => a.sequence - b.sequence), generation = randomUUID();
+		for (const [at, entry] of entries.entries()) {
+			await this.#disk.write(`${generation}:${at}`, { entry, delivered: false, scope });
+			await this.#disk.write(`${generation}:sequence:${entry.sequence}`, { position: at, digest: hash(JSON.stringify(entry)) });
+		}
+		const index = { version: 1, scope, generation, head: 0, tail: entries.length, last: entries.length === 0 ? null : last, garbage: null, rebuilt: true };
+		await this.#disk.write('index', summed(index));
+		for (const { name } of records) await unlink(join(this.#directory, name)).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+		this.#onDamaged?.({ store: 'pending', file: 'index', reason: `rebuilt with ${entries.length} unread` });
+		return index;
+	}
 	#key(position, generation = this.#index.generation) { return `${generation}:${position}`; }
 	async #save(next) {
-		try { await this.#disk.write('index', next); this.#index = next; }
+		try { await this.#disk.write('index', summed(next)); this.#index = next; }
 		catch (error) { this.#index = null; throw error; }
 	}
 	async #delete(key) {
@@ -86,8 +136,8 @@ export class PendingConversationInbox {
 			const garbage = this.#index.garbage;
 			if (garbage.head === garbage.tail) { await this.#save({ ...this.#index, garbage: null }); break; }
 			const key = this.#key(garbage.head, garbage.generation);
-			const page = await this.#disk.read(key);
-			if (page) await this.#delete(`${garbage.generation}:sequence:${page.entry.sequence}`);
+			const { value: page } = await this.#disk.recover(key, usablePage);
+			if (page?.entry) await this.#delete(`${garbage.generation}:sequence:${page.entry.sequence}`);
 			await this.#delete(key);
 			await this.#save({ ...this.#index, garbage: { ...garbage, head: garbage.head + 1 } });
 		}
@@ -100,7 +150,7 @@ export class PendingConversationInbox {
 		await this.#save({ ...this.#index, staged: null });
 	}
 	async #scope(scope) {
-		await this.#load();
+		await this.#load(scope);
 		await this.#staged();
 		await this.#garbage();
 		if (this.#index?.scope === scope) return;
@@ -135,22 +185,26 @@ export class PendingConversationInbox {
 			await this.#scope(scope);
 			if (this.#matchWake(entry, wake)) return false;
 			const last = this.#index.last;
+			let late = false;
 			if (last && entry.sequence <= last.sequence) {
+				const receipt = await this.#receipt(entry.sequence);
+				if (receipt?.digest === digest && await this.#restoreLost(receipt.position, entry)) return true;
 				if (entry.sequence === last.sequence && digest === last.digest) return false;
-				const receipt = await this.#disk.read(`${this.#index.generation}:sequence:${entry.sequence}`);
 				if (receipt && receipt.position >= this.#index.head && receipt.position < this.#index.tail) {
 					const page = await this.#page(receipt.position);
 					if (receipt.digest === digest && hash(JSON.stringify(page.entry)) === digest) return false;
 					throw failure('CONVERSATION_COLLISION');
 				}
-				throw failure(entry.sequence === last.sequence ? 'CONVERSATION_COLLISION' : 'CONVERSATION_OUT_OF_ORDER');
+				// A rebuilt mailbox cannot tell a read message from a lost one. The server still waits for this wake: take it again.
+				late = this.#index.rebuilt === true && wake !== null && receipt === null && entry.sequence !== last.sequence;
+				if (!late) throw failure(entry.sequence === last.sequence ? 'CONVERSATION_COLLISION' : 'CONVERSATION_OUT_OF_ORDER');
 			}
 			if (!Number.isSafeInteger(this.#index.tail + 1)) throw failure('INBOX_POSITION_EXHAUSTED');
 			// A bounded staging receipt lets recovery remove a partially appended page/index.
 			await this.#save({ ...this.#index, staged: { position: this.#index.tail, sequence: entry.sequence } });
-			await this.#disk.write(this.#key(this.#index.tail), { entry, delivered: false });
+			await this.#disk.write(this.#key(this.#index.tail), { entry, delivered: false, scope });
 			await this.#disk.write(`${this.#index.generation}:sequence:${entry.sequence}`, { position: this.#index.tail, digest });
-			await this.#save({ ...this.#index, tail: this.#index.tail + 1, staged: null, last: { sequence: entry.sequence, digest },
+			await this.#save({ ...this.#index, tail: this.#index.tail + 1, staged: null, last: late ? last : { sequence: entry.sequence, digest },
 				...(wakeReceipt === null ? {} : { wake: wakeReceipt }) });
 			return true;
 		});
@@ -158,23 +212,35 @@ export class PendingConversationInbox {
 	needsDelivery(sequence) {
 		return this.#run(async () => {
 			await this.#load();
-			const receipt = await this.#disk.read(`${this.#index.generation}:sequence:${sequence}`);
-			if (!receipt) {
-				// The final admitted page is still retained until head reaches tail.
-				// Its missing receipt cannot be interpreted as successful consumption.
-				if (sequence === this.#index.last?.sequence && this.#index.head < this.#index.tail) throw failure('INVALID_PENDING_RECEIPT');
-				return false;
-			}
+			// A missing receipt cannot be interpreted as successful consumption: the page itself still tells.
+			const receipt = await this.#receipt(sequence) ?? await this.#findPage(sequence);
+			if (!receipt) return false;
 			if (receipt.position < this.#index.head || receipt.position >= this.#index.tail) return false;
 			if ([...this.#reservations.values()].some((token) => token.positions.includes(receipt.position))) return false;
 			return !(await this.#page(receipt.position)).delivered;
 		});
 	}
+	async #receipt(sequence) {
+		return (await this.#disk.recover(`${this.#index.generation}:sequence:${sequence}`, usableReceipt)).value;
+	}
+	async #findPage(sequence) {
+		for (let at = this.#index.head; at < this.#index.tail; at++) if ((await this.#page(at)).entry?.sequence === sequence) return { position: at };
+		return null;
+	}
 	async #page(at) {
-		const page = await this.#disk.read(this.#key(at));
-		if (!page || typeof page.delivered !== 'boolean') throw failure('INVALID_PENDING_PAGE');
-		canonicalConversationEntry(page.entry);
-		return page;
+		const { value, damaged } = await this.#disk.recover(this.#key(at), usablePage);
+		if (value !== null) return value;
+		// The text is gone. A page that says so lets everything behind it through.
+		if (!damaged) this.#onDamaged?.({ store: 'pending', file: 'page', reason: 'missing' });
+		await this.#disk.write(this.#key(at), LOST);
+		return LOST;
+	}
+	/** The server sent a lost message again: its page gets its text back and is unread. */
+	async #restoreLost(at, entry) {
+		if (at < this.#index.head || at >= this.#index.tail || (await this.#page(at)).lost !== true) return false;
+		await this.#disk.write(this.#key(at), { entry, delivered: false, scope: this.#index.scope });
+		this.#scan = Math.min(this.#scan, at);
+		return true;
 	}
 	/** Pagination is a delivery limit, never evidence that pending context can wake a model. */
 	hasUnreadWake() {
@@ -233,7 +299,7 @@ export class PendingConversationInbox {
 			try {
 				for (let i = 0; i < token.positions.length; i++) {
 					if (token.epoch !== this.#epoch) return false;
-					await this.#disk.write(this.#key(token.positions[i]), { entry: token.entries[i], delivered: true });
+					await this.#disk.write(this.#key(token.positions[i]), { entry: token.entries[i], delivered: true, scope: this.#index.scope });
 				}
 				this.#reservations.delete(token.id);
 				await this.#reclaim();
@@ -257,16 +323,20 @@ export class PendingConversationInbox {
 		this.fence();
 		return this.#run(async () => {
 			if (!isCurrent()) return;
-			await this.#load();
+			await this.#load(null);
 			if (isCurrent() && this.#index) await this.#scope(null);
 		});
+	}
+	/** Closing only tidies up: a mailbox damaged since its last use waits for the next open. */
+	async #loadedOrDamaged() {
+		try { await this.#load(); return true; }
+		catch (error) { if (error.code === 'INVALID_PENDING_INBOX') return false; throw error; }
 	}
 	async close() {
 		this.fence();
 		await this.#lane;
 		try {
-			if (!this.#temporary) {
-				await this.#load();
+			if (!this.#temporary && await this.#loadedOrDamaged()) {
 				if (this.#index) {
 					await this.#staged(); await this.#garbage();
 					let previous;

@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { mkdir, open, readFile } from 'node:fs/promises';
-import { join, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { performance } from 'node:perf_hooks';
-import { AtomicAgentStore } from './observed-memory-store.mjs';
+import { AtomicAgentStore, setFileAside } from './observed-memory-store.mjs';
 
 const CHECKPOINT_RECORDS = 128;
 const CHECKPOINT_BYTES = 1_048_576;
@@ -16,42 +16,63 @@ const digest = bytes => createHash('sha256').update(bytes).digest('hex');
  * Checkpoint publication precedes log truncation, so either side of a crash replays the same committed revisions.
  */
 export class NotebookActionJournal {
-	#directory; #disk; #logs = new Map(); #directoryReady = false;
-	constructor({ directory = null } = {}) {
+	#directory; #disk; #logs = new Map(); #directoryReady = false; #onDamaged;
+	constructor({ directory = null, onDamaged = null } = {}) {
+		this.#onDamaged = onDamaged;
 		this.#directory = directory === null ? null : resolve(directory);
-		this.#disk = new AtomicAgentStore({ directory, namespace: 'notebook' });
+		this.#disk = new AtomicAgentStore({ directory, namespace: 'notebook', onDamaged });
 	}
-	async read(agentId) {
-		let state = await this.#disk.read(agentId);
+	/**
+	 * The saved notebook, or null. check(state) returns the usable state or throws. Damage never stops the owner: every
+	 * record that still proves itself by its checksum is kept, the rest is set aside and reported.
+	 */
+	async read(agentId, check = (state) => state) {
+		const saved = await this.#disk.recover(agentId, check);
+		let state = saved.value;
 		if (this.#directory === null) return state;
 		let bytes;
 		try { bytes = await readFile(this.#path(agentId)); }
 		catch (error) { if (error.code !== 'ENOENT') throw error; bytes = Buffer.alloc(0); }
-		if (bytes.length > CHECKPOINT_BYTES + MAX_RECORD_BYTES) throw new Error('ACTION_JOURNAL_TOO_LARGE');
-		const checkpointRevision = state?.revision ?? 0;
-		let offset = 0, records = 0, previousRevision = -1;
+		const checkpoint = state, checkpointRevision = state?.revision ?? 0;
+		let offset = 0, records = 0, previousRevision = -1, damage = bytes.length > CHECKPOINT_BYTES + MAX_RECORD_BYTES ? 'ACTION_JOURNAL_TOO_LARGE' : null;
 		while (offset < bytes.length) {
 			const end = bytes.indexOf(10, offset);
-			if (end === -1) break; // Only an unterminated final record is a torn tail.
-			if (end - offset > MAX_RECORD_BYTES) throw new Error('INVALID_ACTION_JOURNAL');
-			const line = bytes.subarray(offset, end).toString('utf8');
-			const separator = line.indexOf(' ');
-			const encoded = line.slice(separator + 1);
-			if (separator !== 64 || digest(encoded) !== line.slice(0, separator)) throw new Error('INVALID_ACTION_JOURNAL');
-			const event = JSON.parse(encoded);
-			if (event.version !== 1 || !Number.isSafeInteger(event.revision) || event.revision <= previousRevision) throw new Error('INVALID_ACTION_JOURNAL');
+			if (end === -1) {
+				// An unterminated final record is an ordinary torn tail; bytes no append could have started are not.
+				if (!/^[0-9a-f]{1,64}$/.test(bytes.toString('latin1', offset, offset + 64))) damage ??= 'INVALID_ACTION_JOURNAL';
+				break;
+			}
+			const line = bytes.subarray(offset, end);
+			offset = end + 1; records++;
+			const event = decodeRecord(line, previousRevision);
+			if (event === null) { damage ??= 'INVALID_ACTION_JOURNAL'; continue; }
 			previousRevision = event.revision;
 			if (event.revision > checkpointRevision) {
 				state ??= emptyNotebook();
-				if (event.revision !== state.revision + 1) throw new Error('ACTION_JOURNAL_REVISION_GAP');
+				if (event.revision !== state.revision + 1) damage ??= 'ACTION_JOURNAL_REVISION_GAP';
 				state = applyDelta(state, event);
 			}
-			offset = end + 1; records++;
 		}
+		if (state !== null && records > 0) {
+			try { state = check(damage === null && !saved.damaged ? state : newestOnly(state)); }
+			catch (error) { damage = error.message; state = checkpoint; }
+		}
+		if (damage !== null || saved.damaged) return this.#restart(agentId, state ?? emptyNotebook(), damage);
 		// A previous owner's sync/rollback may have failed after a complete write.
 		// Re-sync recovery before any idempotent retry can release a send or ACK.
 		if (bytes.length > 0) await this.#truncate(agentId, offset);
 		this.#logs.set(agentId, { bytes: offset, records, poisoned: false });
+		return state;
+	}
+	/** Publishes what survived as the new checkpoint before the log is moved away, so a crash in between repeats this read. */
+	async #restart(agentId, state, damage) {
+		await this.checkpoint(agentId, state);
+		const path = this.#path(agentId);
+		if (damage !== null) {
+			await setFileAside(path);
+			this.#onDamaged?.({ store: 'notebook-actions', file: basename(path), reason: damage });
+		} else await this.#truncate(agentId, 0).catch((error) => { if (error.code !== 'ENOENT') throw error; });
+		this.#logs.set(agentId, { bytes: 0, records: 0, poisoned: false });
 		return state;
 	}
 	/** True after an append whose outcome on disk is uncertain; the owner must replay the log before mutating again. */
@@ -146,13 +167,31 @@ function delta(previous, state) {
 	}
 	return event;
 }
+/** The event of one complete log line, or null when the line cannot be trusted. */
+function decodeRecord(bytes, previousRevision) {
+	if (bytes.length > MAX_RECORD_BYTES) return null;
+	const line = bytes.toString('utf8'), encoded = line.slice(65);
+	if (line[64] !== ' ' || digest(encoded) !== line.slice(0, 64)) return null;
+	const event = JSON.parse(encoded);
+	const usable = event?.version === 1 && Number.isSafeInteger(event.revision) && event.revision > previousRevision
+		&& COLLECTIONS.every(key => Array.isArray(event[key]?.remove) && Array.isArray(event[key]?.put)
+			&& event[key].put.every(entry => Number.isSafeInteger(entry?.revision) && typeof entry.worldId === 'string'));
+	return usable ? event : null;
+}
+/** A lost record may have removed an older version of an entry: only the newest version of each may stay. */
+function newestOnly(state) {
+	const newest = new Map(), key = entry => JSON.stringify([entry.kind, entry.worldId, entry.actionId ?? entry.key]);
+	for (const entry of COLLECTIONS.flatMap(name => state[name] ?? [])) {
+		if (!(newest.get(key(entry))?.revision >= entry.revision)) newest.set(key(entry), entry);
+	}
+	return { ...state, ...Object.fromEntries(COLLECTIONS.map(name => [name, (state[name] ?? []).filter(entry => newest.get(key(entry)) === entry)])) };
+}
 function applyDelta(state, event) {
 	const next = { ...state, revision: event.revision, evictedReceipts: event.evictedReceipts, evictedNotes: event.evictedNotes };
 	// Absent in events from before stale unknowns could be evicted; the count never decreases.
 	if (Number.isSafeInteger(event.evictedUnresolved)) next.evictedUnresolved = event.evictedUnresolved;
 	for (const key of COLLECTIONS) {
 		const patch = event[key];
-		if (!patch || !Array.isArray(patch.remove) || !Array.isArray(patch.put)) throw new Error('INVALID_ACTION_JOURNAL');
 		const removed = new Set(patch.remove);
 		next[key] = [...(state[key] ?? []).filter(entry => !removed.has(entry.revision)), ...patch.put];
 	}

@@ -30,12 +30,17 @@ const taskPartitions = {
 		for (const agentId of manifest.owners) requireAgent({ agentId });
 		return manifest.owners;
 	},
+	checkPart(manifest, agentId, part) {
+		if (part.version !== 1 || part.worldId !== manifest.worldId || part.dimension !== manifest.dimension || part.agentId !== agentId
+			|| !Array.isArray(part.entries) || part.entries.some(entry => entry.agentId !== agentId || !Number.isSafeInteger(entry.order) || !Number.isSafeInteger(entry.updatedRevision))) throw new Error('INVALID_TASK_MEMORY');
+		validateSavedEntries(part.entries);
+		if (part.agent !== null) validateSavedAgent(agentId, part.agent);
+	},
+	/** Owners missing from `parts` lost their own file; the rest of the world is still good. */
 	join(manifest, parts) {
 		const state = { version: 1, worldId: manifest.worldId, dimension: manifest.dimension, revision: manifest.revision,
 			agents: {}, entries: [], assets: manifest.assets };
 		for (const [agentId, part] of parts) {
-			if (!part || part.version !== 1 || part.worldId !== state.worldId || part.dimension !== state.dimension || part.agentId !== agentId
-				|| !Array.isArray(part.entries) || part.entries.some(entry => entry.agentId !== agentId || !Number.isSafeInteger(entry.order) || !Number.isSafeInteger(entry.updatedRevision))) throw new Error('INVALID_TASK_MEMORY');
 			if (part.agent !== null) state.agents[agentId] = part.agent;
 			state.entries.push(...part.entries);
 		}
@@ -56,15 +61,18 @@ export class TaskMemoryStore {
 	#lifecycleDisk; #books = new Map(); #bookLoads = new Map(); #bookWrites = new Map(); #bookDirty = new Set(); #bookUrgent = new Set(); #bookErrors = new Map();
 	// Each agent's latest sample clock: the "now" that summary ages are measured against.
 	#clocks = new Map();
-	constructor({ directory = null } = {}) {
-		this.#disk = new AtomicAgentStore({ directory, namespace: 'task-world', partition: taskPartitions });
-		this.#lifecycleDisk = new AtomicAgentStore({ directory, namespace: 'task-lifecycle' });
+	constructor({ directory = null, onDamaged = null } = {}) {
+		this.#disk = new AtomicAgentStore({ directory, namespace: 'task-world', partition: taskPartitions, onDamaged });
+		this.#lifecycleDisk = new AtomicAgentStore({ directory, namespace: 'task-lifecycle', onDamaged });
 	}
 	async #book(agentId) {
 		if (this.#books.has(agentId)) return this.#books.get(agentId);
 		if (!this.#bookLoads.has(agentId)) {
-			const pending = this.#lifecycleDisk.read(agentId).then((saved) => {
-				const book = validLifecycleBook(saved?.book) ? saved.book : createLifecycleBook();
+			const pending = this.#lifecycleDisk.recover(agentId, (saved) => {
+				if (!validLifecycleBook(saved.book)) throw new Error('INVALID_TASK_LIFECYCLE');
+				return saved.book;
+			}).then(({ value }) => {
+				const book = value ?? createLifecycleBook();
 				if (!this.#books.has(agentId)) this.#books.set(agentId, book);
 				return this.#books.get(agentId);
 			}).finally(() => { if (this.#bookLoads.get(agentId) === pending) this.#bookLoads.delete(agentId); });
@@ -105,16 +113,28 @@ export class TaskMemoryStore {
 		const key = scopeKey(scope);
 		if (this.#worlds.has(key)) return this.#worlds.get(key);
 		if (!this.#loads.has(key)) {
-			const pending = this.#disk.read(key).then((saved) => {
-				if (saved !== null) validateSavedState(saved, scope);
-				const state = saved ?? { version: 1, revision: 0, worldId: scope.worldId, dimension: scope.dimension, agents: {}, entries: [], assets: [] };
+			const pending = this.#disk.recover(key, (saved) => { validateSavedState(saved, scope); return saved; }).then(async ({ value, damaged }) => {
+				const state = value ?? await this.#withoutManifest(scope, damaged);
 				// Legacy records used insertion order. Preserve it for pagination.
 				state.entries.forEach((entry, index) => { entry.order ??= index; entry.updatedRevision ??= 0; });
-				this.#worlds.set(key, state); return state;
+				this.#worlds.set(key, state);
+				// The owners' files are only found through their list, so a rebuilt list is saved before anything else can fail.
+				if (damaged) this.#save(scope, state);
+				return state;
 			}).finally(() => { if (this.#loads.get(key) === pending) this.#loads.delete(key); });
 			this.#loads.set(key, pending);
 		}
 		return this.#loads.get(key);
+	}
+	/** A world whose list of owners is new, or was damaged: then every owner's own readable file still counts. */
+	async #withoutManifest(scope, damaged) {
+		const manifest = { worldId: scope.worldId, dimension: scope.dimension, revision: 0, assets: [] }, parts = new Map();
+		for (const { value } of damaged ? await this.#disk.readAll() : []) {
+			if (typeof value?.agentId !== 'string') continue;
+			try { taskPartitions.checkPart(manifest, value.agentId, value); } catch { continue; }
+			parts.set(value.agentId, value);
+		}
+		return taskPartitions.join(manifest, parts);
 	}
 	#save(scope, state, ownerId = null) {
 		const key = scopeKey(scope);
@@ -515,19 +535,23 @@ function compactEntry({ waypoints, summary, order, updatedRevision, source, hist
 }
 function validateSavedState(saved, scope) {
 	if (saved.version !== 1 || saved.worldId !== scope.worldId || saved.dimension !== scope.dimension || !Number.isSafeInteger(saved.revision) || saved.revision < 0 || !Array.isArray(saved.entries) || !Array.isArray(saved.assets) || saved.assets.length > 128 || !saved.agents || typeof saved.agents !== 'object' || Array.isArray(saved.agents)) throw new Error('INVALID_TASK_MEMORY');
+	validateSavedEntries(saved.entries);
+	for (const a of saved.assets) if (!vector(a.position) || typeof a.blockId !== 'string' || !Array.isArray(a.seenBy) || a.seenBy.some((agentId) => { try { requireAgent({ agentId }); return false; } catch { return true; } })) throw new Error('INVALID_TASK_MEMORY');
+	for (const [agentId, agent] of Object.entries(saved.agents)) validateSavedAgent(agentId, agent);
+}
+function validateSavedEntries(entries) {
 	const counts = new Map();
-	for (const e of saved.entries) {
+	for (const e of entries) {
 		const { agentId, goalRevision, source, historical, order, updatedRevision, writtenAtEpochMs, ...entry } = e;
 		requireAgent({ agentId }); validateTaskEntry(entry);
 		if ([order, updatedRevision, writtenAtEpochMs].some(value => value !== undefined && (!Number.isSafeInteger(value) || value < 0))) throw new Error('INVALID_TASK_MEMORY');
 		counts.set(agentId, (counts.get(agentId) ?? 0) + 1);
 		if (counts.get(agentId) > MAX_ENTRIES) throw new Error('INVALID_TASK_MEMORY');
 	}
-	for (const a of saved.assets) if (!vector(a.position) || typeof a.blockId !== 'string' || !Array.isArray(a.seenBy) || a.seenBy.some((agentId) => { try { requireAgent({ agentId }); return false; } catch { return true; } })) throw new Error('INVALID_TASK_MEMORY');
-	for (const [agentId, agent] of Object.entries(saved.agents)) {
-		requireAgent({ agentId });
-		if (!Array.isArray(agent.trail) || agent.trail.length > MAX_TRAIL || agent.trail.some((p) => !vector(p)) || !Array.isArray(agent.deaths) || agent.deaths.length > 32 || agent.deaths.some((d) => !vector(d.position) || typeof d.key !== 'string' || typeof d.cause !== 'string' || !Array.isArray(d.outboundTrail) || d.outboundTrail.length > MAX_TRAIL || d.outboundTrail.some((p) => !vector(p)) || !Array.isArray(d.lostInventory) || d.lostInventory.length > 64)) throw new Error('INVALID_TASK_MEMORY');
-	}
+}
+function validateSavedAgent(agentId, agent) {
+	requireAgent({ agentId });
+	if (!Array.isArray(agent.trail) || agent.trail.length > MAX_TRAIL || agent.trail.some((p) => !vector(p)) || !Array.isArray(agent.deaths) || agent.deaths.length > 32 || agent.deaths.some((d) => !vector(d.position) || typeof d.key !== 'string' || typeof d.cause !== 'string' || !Array.isArray(d.outboundTrail) || d.outboundTrail.length > MAX_TRAIL || d.outboundTrail.some((p) => !vector(p)) || !Array.isArray(d.lostInventory) || d.lostInventory.length > 64)) throw new Error('INVALID_TASK_MEMORY');
 }
 // The corpse's inventory belongs to this death unless the body came back before it.
 function deathInventory(agent, death) {
