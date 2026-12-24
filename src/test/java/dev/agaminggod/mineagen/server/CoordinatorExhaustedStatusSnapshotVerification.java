@@ -36,6 +36,7 @@ public final class CoordinatorExhaustedStatusSnapshotVerification {
 		assertions += 3;
 		// Every startup failure must fit the snapshot, or the control center never leaves "Syncing".
 		for (String code : List.of("NODE_RUNTIME_NOT_FOUND", "NODE_RUNTIME_RECOVERY_FAILED",
+				"NODE_RUNTIME_VERSION_UNSUPPORTED", "NODE_RUNTIME_EXPLICIT_INVALID",
 				"BRIDGE_SECRET_PATH_CONFLICT", "COORDINATOR_RESTART_EXHAUSTED", "UNKNOWN_FAILURE")) {
 			String failure = (String) statusMethod.invoke(null, code);
 			AgentControlSnapshot snapshot = AgentControlSnapshot.fromRecords(
@@ -46,6 +47,12 @@ public final class CoordinatorExhaustedStatusSnapshotVerification {
 		String node = (String) statusMethod.invoke(null, "NODE_RUNTIME_NOT_FOUND");
 		assertTrue(node.contains("Node.js 22+") && node.contains("mineagen.nodePath"), "Node status keeps its fix");
 		assertions++;
+		for (String code : List.of("NODE_RUNTIME_VERSION_UNSUPPORTED", "NODE_RUNTIME_EXPLICIT_INVALID")) {
+			String own = (String) statusMethod.invoke(null, code);
+			assertTrue(!own.contains("not found") && own.contains("Node.js 22+") && own.contains("mineagen.nodePath")
+					&& own.contains("restart Minecraft"), code + " does not claim that Node.js is missing, and says what to do");
+			assertions++;
+		}
 		String starting = AgentControlSnapshot.STATUS_CONNECTING;
 		assertTrue(AgentServerRuntime.waitingStatus(CoordinatorRecoveryState.STARTING, false, false).equals(starting),
 				"preparing the runtime, before the bridge exists, is starting");

@@ -85,7 +85,7 @@ public final class CommandVoice {
 	private static String asleep(String message) {
 		if (message.equals(AgentControlSnapshot.STATUS_CONNECTING)) return "Your agents are still waking up. Try again in a few seconds.";
 		if (message.contains("Node.js")) {
-			return "Your agents can't think without Node.js 22 or newer, and Mineagen can't find it on the computer running this world.";
+			return "Your agents can't think right now. " + message.replaceFirst("^Automation is offline: ", "");
 		}
 		if (message.contains("set not to start")) return "Your agents can't think right now, because Minecraft is set not to start their AI.";
 		return "Your agents can't think right now. Restart Minecraft to wake them up; if that doesn't help, the reason is in"

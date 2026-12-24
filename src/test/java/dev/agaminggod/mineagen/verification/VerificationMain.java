@@ -47,6 +47,7 @@ import dev.agaminggod.mineagen.server.CoordinatorProcessOwnershipVerification;
 import dev.agaminggod.mineagen.server.CoordinatorStartupSmokeVerification;
 import dev.agaminggod.mineagen.server.CoordinatorLogRotationVerification;
 import dev.agaminggod.mineagen.server.NodeRuntimeLocatorVerification;
+import dev.agaminggod.mineagen.server.SystemOwnedFileVerification;
 import dev.agaminggod.mineagen.server.CoordinatorLaunchPolicyVerification;
 import dev.agaminggod.mineagen.server.CoordinatorExhaustedStatusSnapshotVerification;
 import dev.agaminggod.mineagen.server.CoordinatorVoiceEndpointVerification;
@@ -301,6 +302,7 @@ public final class VerificationMain {
 		passedAssertions += runSuite(CoordinatorRecoveryFaultMatrixVerification.class, CoordinatorRecoveryFaultMatrixVerification::verify);
 		passedAssertions += CoordinatorLogRotationVerification.verify();
 		passedAssertions += NodeRuntimeLocatorVerification.verify();
+		passedAssertions += SystemOwnedFileVerification.verify();
 		passedAssertions += CoordinatorLaunchPolicyVerification.verify();
 		passedAssertions += CoordinatorExhaustedStatusSnapshotVerification.verify();
 		passedAssertions += runSuite(RetreatEmergencyPriorityVerification.class, RetreatEmergencyPriorityVerification::verify);

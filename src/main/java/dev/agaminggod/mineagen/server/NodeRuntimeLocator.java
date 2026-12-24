@@ -6,6 +6,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -20,6 +22,8 @@ final class NodeRuntimeLocator {
 	// Runs off the game thread. A busy PC, or a virus scan of a runtime it just unpacked, can hold the first start for seconds.
 	private static final Duration VERSION_PROBE_TIMEOUT = Duration.ofSeconds(10);
 	private static final Pattern VERSION = Pattern.compile("^v?(\\d+)(?:\\..*)?\\s*$");
+	/** Where an installer puts Node.js for the whole computer. The search path is never asked; tests replace this list. */
+	static volatile List<Path> systemPlaces = defaultSystemPlaces();
 	private static CacheEntry productionCache;
 
 	private NodeRuntimeLocator() {
@@ -29,10 +33,37 @@ final class NodeRuntimeLocator {
 		Path root = requireRoot(packageRoot);
 		String explicit = System.getProperty(PROPERTY);
 		CacheKey key = cacheKey(root, explicit);
-		if (productionCache != null && productionCache.key().equals(key)) return productionCache.node();
+		if (productionCache != null && productionCache.key().equals(key) && stillTrusted(productionCache.node())) {
+			return productionCache.node();
+		}
 		LocatedNode located = locate(root, explicit, NodeRuntimeLocator::probeVersion);
 		productionCache = new CacheEntry(key, located);
 		return located;
+	}
+
+	private static List<Path> defaultSystemPlaces() {
+		String os = System.getProperty("os.name", "").toLowerCase(java.util.Locale.ROOT);
+		if (SystemOwnedFile.isWindows()) return List.of(Path.of("C:\\Program Files\\nodejs\\node.exe"));
+		if (os.contains("mac")) {
+			return List.of(Path.of("/usr/local/bin/node"), Path.of("/opt/homebrew/bin/node"), Path.of("/opt/local/bin/node"));
+		}
+		return List.of(Path.of("/usr/bin/node"), Path.of("/usr/local/bin/node"));
+	}
+
+	/** The system places when they decide which Node.js runs: nothing is configured and none lies in the package. */
+	static List<Path> placesInUse(Path packageRoot) {
+		String explicit = System.getProperty(PROPERTY);
+		return explicit != null && !explicit.isBlank() || Files.exists(bundledCandidate(packageRoot)) ? List.of() : systemPlaces;
+	}
+
+	/** Rights can change without the file changing, so a Node.js from a system place is checked again on every use. */
+	private static boolean stillTrusted(LocatedNode node) {
+		if (node.source() != Source.SYSTEM_PLACE) return true;
+		try {
+			return SystemOwnedFile.resolve(node.executable()).equals(node.executable());
+		} catch (SystemOwnedFile.Refused refused) {
+			return false;
+		}
 	}
 
 	private static CacheKey cacheKey(Path root, String explicitPath) {
@@ -45,7 +76,9 @@ final class NodeRuntimeLocator {
 				candidate = null;
 			}
 		}
-		return new CacheKey(root, configured, fileIdentity(candidate));
+		StringBuilder identity = new StringBuilder(fileIdentity(candidate));
+		for (Path place : placesInUse(root)) identity.append('|').append(fileIdentity(place));
+		return new CacheKey(root, configured, identity.toString());
 	}
 
 	private static String fileIdentity(Path candidate) {
@@ -60,6 +93,10 @@ final class NodeRuntimeLocator {
 	}
 
 	static LocatedNode locate(Path packageRoot, String explicitPath, Probe probe) {
+		return locate(packageRoot, explicitPath, probe, systemPlaces, SystemOwnedFile::resolve);
+	}
+
+	static LocatedNode locate(Path packageRoot, String explicitPath, Probe probe, List<Path> places, Trust trust) {
 		Path root = requireRoot(packageRoot);
 		String configured = explicitPath == null ? "" : explicitPath.trim();
 		if (!configured.isEmpty()) {
@@ -81,9 +118,26 @@ final class NodeRuntimeLocator {
 		if (Files.exists(bundled)) {
 			return inspect(bundled, Source.BUNDLED_PROFILE, probe);
 		}
-		throw failure("NODE_RUNTIME_NOT_FOUND",
-				"Node.js 22+ was not found; set -Dmineagen.nodePath to an absolute executable "
-						+ "or install/ship the bundled profile runtime");
+		return fromSystemPlaces(bundled, probe, places, trust);
+	}
+
+	/** The first Node.js 22+ in a system place that only the system can change. A place that doesn't fit is passed over. */
+	private static LocatedNode fromSystemPlaces(Path bundled, Probe probe, List<Path> places, Trust trust) {
+		List<String> passedOver = new ArrayList<>();
+		boolean tooOld = false;
+		for (Path place : places) {
+			try {
+				return inspect(trust.realFile(place), Source.SYSTEM_PLACE, probe);
+			} catch (SystemOwnedFile.Refused refused) {
+				if (refused.reason() != SystemOwnedFile.Reason.MISSING) passedOver.add(place + ": " + refused.getMessage());
+			} catch (NodeRuntimeFailure unfit) {
+				tooOld |= unfit.code().equals("NODE_RUNTIME_VERSION_UNSUPPORTED");
+				passedOver.add(place + ": " + unfit.getMessage());
+			}
+		}
+		throw failure(tooOld ? "NODE_RUNTIME_VERSION_UNSUPPORTED" : "NODE_RUNTIME_NOT_FOUND",
+				"Node.js 22+ was not found; put it at " + bundled + " or set -Dmineagen.nodePath to its full path"
+						+ (passedOver.isEmpty() ? "" : ". Not used: " + String.join("; ", passedOver)));
 	}
 
 	private static Path requireRoot(Path packageRoot) {
@@ -100,19 +154,13 @@ final class NodeRuntimeLocator {
 
 	private static LocatedNode inspect(Path candidate, Source source, Probe probe) {
 		if (!Files.isRegularFile(candidate) || !Files.isExecutable(candidate)) {
-			String code = source == Source.EXPLICIT_PROPERTY
-					? "NODE_RUNTIME_EXPLICIT_INVALID"
-					: "NODE_RUNTIME_BUNDLED_INVALID";
-			throw failure(code, remediation(source) + ": " + candidate);
+			throw failure(invalidCode(source), remediation(source) + ": " + candidate);
 		}
 		String version;
 		try {
 			version = probe.version(candidate);
 		} catch (Exception exception) {
-			String code = source == Source.EXPLICIT_PROPERTY
-					? "NODE_RUNTIME_EXPLICIT_INVALID"
-					: "NODE_RUNTIME_BUNDLED_INVALID";
-			throw failure(code, "Could not run Node.js --version for " + candidate + " (" + exception.getMessage() + ")", exception);
+			throw failure(invalidCode(source), "Could not run Node.js --version for " + candidate + " (" + exception.getMessage() + ")", exception);
 		}
 		Matcher matcher = VERSION.matcher(version == null ? "" : version.trim());
 		if (!matcher.matches()) {
@@ -131,10 +179,19 @@ final class NodeRuntimeLocator {
 		return new LocatedNode(candidate, source, major);
 	}
 
+	private static String invalidCode(Source source) {
+		return switch (source) {
+			case EXPLICIT_PROPERTY -> "NODE_RUNTIME_EXPLICIT_INVALID";
+			case BUNDLED_PROFILE -> "NODE_RUNTIME_BUNDLED_INVALID";
+			case SYSTEM_PLACE -> "NODE_RUNTIME_NOT_FOUND";
+		};
+	}
+
 	private static String remediation(Source source) {
 		return switch (source) {
 			case EXPLICIT_PROPERTY -> "Configured Node executable is missing or not executable";
 			case BUNDLED_PROFILE -> "Bundled profile Node executable is missing or not executable";
+			case SYSTEM_PLACE -> "Installed Node executable is missing or not executable";
 		};
 	}
 
@@ -180,7 +237,8 @@ final class NodeRuntimeLocator {
 
 	enum Source {
 		EXPLICIT_PROPERTY,
-		BUNDLED_PROFILE
+		BUNDLED_PROFILE,
+		SYSTEM_PLACE
 	}
 
 	record LocatedNode(Path executable, Source source, int majorVersion) {
@@ -199,6 +257,12 @@ final class NodeRuntimeLocator {
 	@FunctionalInterface
 	interface Probe {
 		String version(Path executable) throws Exception;
+	}
+
+	@FunctionalInterface
+	interface Trust {
+		/** The real file behind a place, if only the system can change it. */
+		Path realFile(Path place) throws SystemOwnedFile.Refused;
 	}
 
 	static final class NodeRuntimeFailure extends IllegalStateException {
