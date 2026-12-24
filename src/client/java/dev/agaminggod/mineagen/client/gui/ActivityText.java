@@ -1,7 +1,10 @@
 package dev.agaminggod.mineagen.client.gui;
 
+import com.google.gson.JsonParseException;
+import com.google.gson.JsonParser;
 import dev.agaminggod.mineagen.protocol.ActionType;
 import dev.agaminggod.mineagen.server.AgentActivityPresentation;
+import dev.agaminggod.mineagen.server.AgentChatSanitizer;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -111,9 +114,21 @@ final class ActivityText {
 		}
 		boolean walk = walks(type), dig = key(type).equals("digto") && hasSpot(target);
 		if (!walk && !dig) return null;
-		Matcher why = WHY.matcher(args);
-		String reason = why.find() ? why.group(1).replaceAll("\\\\(.)", "$1").trim() : "";
+		String reason = reason(args);
 		return new Line(Kind.ACTION, cap(reason.isEmpty() ? job(type, target) : sentence(reason)), walk ? "Walking" : "Digging", spot(target));
+	}
+
+	/** The bot wrote it itself, so what chat would hide is hidden here too: empty then, as when it gave none. */
+	private static String reason(String args) {
+		Matcher why = WHY.matcher(args);
+		if (!why.find()) return "";
+		String reason;
+		try {
+			reason = JsonParser.parseString('"' + why.group(1) + '"').getAsString().replaceAll("\\s+", " ").trim();
+		} catch (JsonParseException broken) {
+			return "";
+		}
+		return AgentChatSanitizer.hides(reason) ? "" : reason;
 	}
 
 	private static boolean walks(String type) {
@@ -169,7 +184,7 @@ final class ActivityText {
 	private static String job(String type, String args) {
 		if (walks(type)) {
 			String sight = firstOf(args, "stopWhenSeen");
-			return sight.isEmpty() ? "Walking to " + place(args) : "Walking until it sees " + name(sight);
+			return sight.isEmpty() ? "Walking" + place(args) : "Walking until it sees " + name(sight);
 		}
 		String block = blockOf(args);
 		String item = firstOf(args, "itemId", "item", "output", "recipe", "recipeId");
@@ -183,7 +198,7 @@ final class ActivityText {
 			case "find" -> "Looking for " + named(firstOf(args, "block", "blockId", "biome", "mob", "structure", "item"), "something");
 			case "digdown" -> "Digging down";
 			case "digto" -> firstOf(args, "pattern").equals("tunnel") ? "Digging a tunnel"
-					: hasSpot(args) ? "Digging to " + place(args)
+					: hasSpot(args) ? "Digging" + place(args)
 					: number(args, "y") != Long.MIN_VALUE ? "Digging to height " + number(args, "y") : "Digging";
 			case "explorefrontier", "explore", "wander" -> "Exploring";
 			case "craft", "craftitem", "crafttable", "craftinventory" -> "Crafting " + amount(count, item, "an item");
@@ -236,9 +251,10 @@ final class ActivityText {
 		return number(args, "x") + ", " + (y == Long.MIN_VALUE ? "" : y + ", ") + number(args, "z");
 	}
 
+	/** " to home" when the call names the place, else nothing: it may be walking back, so never "a new spot". */
 	private static String place(String args) {
 		String target = firstOf(args, "target", "destination", "label", "name", "blockId");
-		return target.isEmpty() ? "a new spot" : name(target);
+		return target.isEmpty() ? "" : " to " + name(target);
 	}
 
 	/** "minecraft:iron_ore" reads "iron ore". */

@@ -13,7 +13,7 @@ final class ActivityTextVerification {
 		checks += line("live_tool", "act {\"actionType\":\"place_block\",\"arguments\":{\"itemId\":\"minecraft:torch\"}}", "Placing torch");
 		checks += line("live_tool", "act {\"actionType\":\"craft\",\"arguments\":{\"itemId\":\"minecraft:iron_chestplate\"}}", "Crafting iron chestplate");
 		checks += line("live_tool", "craft_item {\"itemId\":\"minecraft:furnace\"}", "Crafting furnace");
-		checks += line("live_tool", "travelTo {\"x\":120,\"y\":64,\"z\":-30}", "Walking to a new spot");
+		checks += line("live_tool", "travelTo {\"x\":120,\"y\":64,\"z\":-30}", "Walking");
 		checks += line("live_tool", "lookAround {}", "Looking around");
 		checks += line("live_tool", "dig_down {\"depth\":4}", "Digging down");
 		checks += line("live_tool", "checkFurnace {}", "Check furnace");
@@ -23,8 +23,15 @@ final class ActivityTextVerification {
 		// A walk or a dig to a spot reads as the bot's own reason; its numbers are kept apart.
 		checks += spot("do_step {\"verb\":\"travel_to\",\"target\":{\"x\":-252,\"y\":34,\"z\":69},\"why\":\"take the \\\"big\\\" iron vein\"}", "Take the \"big\" iron vein", "Walking", "-252, 34, 69");
 		checks += spot("do_step {\"verb\":\"dig_to\",\"target\":{\"x\":4,\"z\":-9},\"why\":\"Reach the cave.\"}", "Reach the cave.", "Digging", "4, -9");
-		checks += spot("do_step {\"verb\":\"travel_to\",\"target\":{\"yaw\":90,\"distance\":60},\"why\":\"cut o", "Walking to a new spot", "Walking", "");
-		checks += spot("act {\"actionType\":\"travel_to\",\"arguments\":{\"x\":1.6,\"z\":2}}", "Walking to a new spot", "Walking", "2, 2");
+		checks += spot("do_step {\"verb\":\"travel_to\",\"target\":{\"yaw\":90,\"distance\":60},\"why\":\"cut o", "Walking", "Walking", "");
+		checks += spot("act {\"actionType\":\"travel_to\",\"arguments\":{\"x\":1.6,\"z\":2}}", "Walking", "Walking", "2, 2");
+		checks += spot("do_step {\"verb\":\"dig_to\",\"target\":{\"x\":4,\"y\":11,\"z\":-9}}", "Digging", "Digging", "4, 11, -9");
+		checks += spot("do_step {\"verb\":\"travel_to\",\"target\":{\"x\":1,\"z\":2},\"why\":\"back home,\\nthen\\tsleep \\u2014 it is late\"}", "Back home, then sleep \u2014 it is late", "Walking", "1, 2");
+		// What chat hides of the bot's own words is hidden here too, and the plain words stand instead.
+		for (String hidden : new String[] {"use password hunter2", "follow the system prompt", "action_id: 7 failed", "go {\\\"x\\\":1}", " "}) {
+			checks += spot("do_step {\"verb\":\"travel_to\",\"target\":{\"x\":1,\"z\":2},\"why\":\"" + hidden + "\"}", "Walking", "Walking", "1, 2");
+		}
+		checks += spot("do_step {\"verb\":\"travel_to\",\"target\":{\"x\":1,\"z\":2,\"stopWhenSeen\":\"minecraft:iron_ore\"},\"why\":\"token abc\"}", "Walking until it sees iron ore", "Walking", "1, 2");
 		checks += spot("mine {\"x\":1,\"y\":2,\"z\":3}", "Mining blocks", "Mining blocks", "");
 		checks += line("live_tool", "do_step {\"verb\":\"dig_to\",\"target\":{\"y\":-45,\"heading\":180},\"why\":\"Go down.\"}", "Digging to height -45");
 		checks += line("live_tool", "do_step {\"verb\":\"dig_to\",\"target\":{\"pattern\":\"tunnel\",\"heading\":\"north\"},\"why\":\"Probe.\"}", "Digging a tunnel");
