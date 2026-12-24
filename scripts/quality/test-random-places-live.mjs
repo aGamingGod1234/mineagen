@@ -11,7 +11,8 @@
 //   PLACES.json OUT_DIR JAR --world wNNN
 //       plays the frozen places: every arm gets the same world, start, bag, health, food, hour, mobs and first order.
 //       Then three more orders (--orders at the draw) with nothing reset, each drawn as the games followed an order that
-//       ended that way, asking again for the same target as often as they did (nextOrder). row.finished counts them.
+//       ended that way, asking again for the same target about as often as they did (nextOrder), but never for one the body
+//       already stands at unless the recorded walk began at its goal too (freeFinish). row.finished counts them.
 //   --compare A/result.json B/result.json --planned PLACES.json
 //       orders finished, compared place by place: the place is the unit, however many orders it holds.
 // Launch the middle two under slot.sh live (SLOT_PORT_BASE) with ARENA_HEADLESS_SERVER_TEMPLATE and JAVA_HOME.
@@ -22,12 +23,13 @@ import { createHash } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { cp, readFile, rename, stat, writeFile, mkdir, readdir, rm } from 'node:fs/promises';
 import path from 'node:path';
+import { setTimeout as pause } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counter.mjs';
 import { FIXTURE_OUTCOME_HELP, finishRun } from './lib/fixture-run.mjs';
 import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, asCounted, bagCommands, cameOut, comparePlaces, drawPlaces, nextOrder, orderAfterOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, sideOrder, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, asCounted, bagCommands, cameOut, comparePlaces, drawPlaces, freeFinish, nextOrder, orderAfterOrder, pickaxeOf, placedOrder, randomFrom, rankSeen, recordedRuns, sameTarget, seenGoals, sideOrder, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
@@ -368,13 +370,16 @@ async function survey(place) {
 		const { end } = tunnelCells(place, start);
 		if (end) target = { x: end[0], y: end[1], z: end[2] };
 	} else if (place.from.type === 'travel_to' && aimsAtSeen(want)) {
-		const ranked = rankSeen(await lookRound(start), start, want);
+		const ranked = seenGoals(rankSeen(await lookRound(start), start, want), place.from, start);
 		if (!ranked.length) return { dropped: 'nothing in view to walk to' };
 		target = ranked[0];
 		// The top of a floor block is where the body stands; a wall block or an ore is aimed at itself.
 		if (await passes(`execute in ${place.from.start.dim} if block ${target.x} ${target.y + 1} ${target.z} #minecraft:air`)) target = { ...target, y: target.y + 1 };
 	}
-	return { place: { start, target, order: placedOrder(place, start, target) } };
+	const at = goal => placedOrder(place, start, goal), free = order => freeFinish(place.from, order, start);
+	// The dug way goes by whole blocks, so its end can lie nearer than the recorded offset did.
+	if (target && free(at(target)) && place.kind === 'tunnel') target = null;
+	return free(at(target)) ? { dropped: 'its goal is where the body stands' } : { place: { start, target, order: at(target) } };
 }
 
 async function play(place, row) {
@@ -384,9 +389,9 @@ async function play(place, row) {
 	// Without the last place's reflexes: a hungry body would eat from the bag it is being given.
 	await sendReflexes({ rules: [], yield: false });
 	await dress(place); mark('dress');
-	await armReflexes(); mark('reflexes');
 	await lookRound(start); mark('look');
 	await bodyState(from.start); mark('body');
+	await armReflexes(); mark('reflexes');
 	row.mobs = await summonMobs(place); mark('mobs');
 	await followReflexes();
 	row.setupS = at0;
@@ -408,7 +413,7 @@ async function play(place, row) {
 		if (ended.outcome === 'unknown') throw new Error(`no rule for ${ended.state} ${ended.code}`);
 		const died = await deaths() !== deathsBefore, done = ended.outcome === 'done' && !died;
 		const end = (await position())?.map(v => round(v)) ?? null, outside = cameOut({ code: ended.code, died, end }, before.world?.dimension);
-		row.orders.push({ position: nth, type: asked.from.type, order: asked.order, given, start: asked.start, again: asked.again, pauseS: asked.pauseS, recorded: { game: asked.from.game, id: asked.from.id }, ...ended, done: done || outside, ...(outside ? { cameOut: true } : {}), died, end });
+		row.orders.push({ position: nth, type: asked.from.type, order: asked.order, given, start: asked.start, again: asked.again, pauseS: asked.pauseS, ...(asked.redrawn ? { redrawn: asked.redrawn } : {}), recorded: { game: asked.from.game, id: asked.from.id }, ...ended, done: done || outside, ...(outside ? { cameOut: true } : {}), died, end });
 		// What follows is still drawn as the games went on after such a stop.
 		last = { type: asked.from.type, code: ended.code, done, order: asked.order, start: asked.start };
 	} });
@@ -429,12 +434,13 @@ async function ask(type, order) {
 	// Ten minutes is the body's own limit for a walk that names none; it must end the order before this wait does.
 	const timer = await s.gameTimer({ worldTicks: true }), wall = Date.now(), limit = (order.timeoutMs ?? 600_000) + 60_000;
 	let result, rates = null, lowestAir = null, asking = true;
+	const over = new AbortController();
 	// The least breath left while the order ran (300 is full), read four times a second and the same on every side.
 	const breath = (async () => {
 		while (asking) {
 			const air = number(await command(`data get entity ${AGENT} Air`).catch(() => ''));
 			if (Number.isFinite(air)) lowestAir = Math.min(lowestAir ?? air, air);
-			await sleep(250);
+			await pause(250, null, { signal: over.signal }).catch(() => {});
 		}
 	})();
 	try {
@@ -445,10 +451,14 @@ async function ask(type, order) {
 			await s.idleSleep(500);
 		}
 	} finally {
+		// The clock slows before anything else (with RANDOM_PLACES_SETUP=fast it runs on): at full speed hundreds of ticks pass
+		// while the harness tidies up, more the faster the machine, and the next order would start that much later in the game
+		// than it does at 60 ticks a second.
 		asking = false;
-		await breath;
-		rates = await timer.rates().catch(() => null);
+		over.abort();
 		await setupRate();
+		rates = await timer.rates().catch(() => null);
+		await breath;
 	}
 	return { state: result.state, code: result.reasonCode, message: String(result.message ?? '').slice(0, 600), rates, lowestAir,
 		outcome: classifyMove({ actionType: type, state: result.state, reasonCode: result.reasonCode, message: result.message, args: order }),
@@ -459,18 +469,29 @@ async function ask(type, order) {
 async function following(place, nth, last) {
 	const dim = place.from.start.dim;
 	// The pickaxe is the start's, also when it has broken since: the orders of games without one are nearly all walks, so a side would gain by losing its tool.
-	const next = nextOrder({ links: drawn.links, id: place.id, position: nth, last, body: { at: await position(), dim, pickaxe: pickaxeOf(place.from.start) } });
-	if (next.pauseS > 0) { await s.fastRate(); await s.idleSleep(next.pauseS * 1000); await setupRate(); }
-	const start = (await position()).map(v => round(v)), want = aim(next);
-	if (next.again) return { ...next, start, order: sameTarget(next.from.args, last) };
+	const draw = async id => nextOrder({ links: drawn.links, id, position: nth, last, body: { at: await position(), dim, pickaxe: pickaxeOf(place.from.start) } });
+	let next = await draw(place.id);
+	if (next.pauseS > 0) await s.idleSleep(next.pauseS * 1000);
+	const { pauseS } = next, start = (await position()).map(v => round(v));
+	// A walk that would end where the body already stands is drawn again: most often a goal just reached, asked for once more.
+	for (let go = 1; ; go++) {
+		const order = await placedNext(next, start, last, dim);
+		if (go > 5 || !freeFinish(next.from, order, start)) return { ...next, pauseS, start, order, redrawn: go - 1 };
+		next = await draw(`${place.id}/${go}`);
+	}
+}
+
+async function placedNext(next, start, last, dim) {
+	if (next.again) return sameTarget(next.from.args, last);
+	const want = aim(next);
 	let target = null;
 	if (next.from.type === 'travel_to' && aimsAtSeen(want)) {
 		// Something in view at about the recorded distance; with nothing like it in view, the recorded offset stands.
 		const flat = Math.hypot(want.dx, want.dz);
-		target = rankSeen(await lookRound(start), start, want).find(seen => Math.abs(Math.hypot(seen.x + 0.5 - start[0], seen.z + 0.5 - start[2]) - flat) <= Math.max(2, flat / 2) && Math.abs(seen.y + 1 - start[1] - want.dy) <= 4) ?? null;
+		target = seenGoals(rankSeen(await lookRound(start), start, want), next.from, start).find(seen => Math.abs(Math.hypot(seen.x + 0.5 - start[0], seen.z + 0.5 - start[2]) - flat) <= Math.max(2, flat / 2) && Math.abs(seen.y + 1 - start[1] - want.dy) <= 4) ?? null;
 		if (target && await passes(`execute in ${dim} if block ${target.x} ${target.y + 1} ${target.z} #minecraft:air`)) target = { ...target, y: target.y + 1 };
 	}
-	return { ...next, start, order: placedOrder(next, start, target) };
+	return placedOrder(next, start, target);
 }
 
 const results = path.join(out, 'result.json');

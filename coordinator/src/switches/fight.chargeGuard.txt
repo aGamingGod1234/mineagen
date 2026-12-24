@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+env: none
+reads: off-if:false
+why: Raises the shield before a charged blaze's volley; false is the fixture A/B off arm.
+reader: ServerFightUntilController.java CHARGE_GUARD (class load)

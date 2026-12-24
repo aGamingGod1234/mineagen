@@ -60,25 +60,7 @@ public final class AgentControlSync {
 		PayloadTypeRegistry.serverboundPlay().register(dev.agaminggod.mineagen.control.ProviderApiKeyPayload.TYPE,
 				dev.agaminggod.mineagen.control.ProviderApiKeyPayload.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(dev.agaminggod.mineagen.control.ProviderApiKeyPayload.TYPE,
-				(payload, context) -> context.server().execute(() -> {
-					try {
-						ProviderApiKeyStore.update(GoalControl.mayControl(context.player().createCommandSourceStack()),
-								isLocalKeyHost(context.server(), context.player()),
-								ProviderApiKeyStore.runtimeRoot(), payload.provider(), payload.key());
-						AgentServerRuntime.reloadProviderCredentials(context.server());
-						context.player().sendSystemMessage(Component.literal("Provider API key updated. Scanning model CLIs..."));
-						storeResult(context.player().getUUID(), true, "Provider API key updated. Scanning model CLIs...");
-					} catch (ProviderApiKeyStore.LocalOnlyException refused) {
-						context.player().sendSystemMessage(Component.literal(ProviderApiKeyStore.LOCAL_ONLY_MESSAGE));
-						storeResult(context.player().getUUID(), false, ProviderApiKeyStore.LOCAL_ONLY_MESSAGE);
-					} catch (RuntimeException failure) {
-						// Never attach the exception or payload: neither diagnostics nor chat may echo credentials.
-						String rejected = "API key change rejected. Operator permission and a valid key are required; check server file access.";
-						context.player().sendSystemMessage(Component.literal(rejected));
-						storeResult(context.player().getUUID(), false, rejected);
-					}
-					sendSnapshot(context.player());
-				}));
+				(payload, context) -> context.server().execute(() -> changeKey(context.server(), context.player(), payload.provider(), payload.key())));
 		PayloadTypeRegistry.serverboundPlay().register(dev.agaminggod.mineagen.control.BoatControlPayload.TYPE,
 				dev.agaminggod.mineagen.control.BoatControlPayload.CODEC);
 		ServerPlayNetworking.registerGlobalReceiver(dev.agaminggod.mineagen.control.BoatControlPayload.TYPE,
@@ -106,6 +88,34 @@ public final class AgentControlSync {
 		}
 		ServerTickEvents.END_SERVER_TICK.register(AgentControlSync::sendDeferredSnapshots);
 		registered = true;
+	}
+
+	/** Saves or clears a key: who asks is checked here, the file is written on the menu's own thread, and the answer is given back here. */
+	private static void changeKey(MinecraftServer server, ServerPlayer player, String provider, String key) {
+		boolean canControl = GoalControl.mayControl(player.createCommandSourceStack());
+		boolean localHost = isLocalKeyHost(server, player);
+		MenuFiles.thread().execute(() -> {
+			boolean saved = false;
+			String answer;
+			try {
+				ProviderApiKeyStore.update(canControl, localHost, ProviderApiKeyStore.runtimeRoot(), provider, key);
+				saved = true;
+				answer = "Provider API key updated. Scanning model CLIs...";
+			} catch (ProviderApiKeyStore.LocalOnlyException refused) {
+				answer = ProviderApiKeyStore.LOCAL_ONLY_MESSAGE;
+			} catch (RuntimeException failure) {
+				// Never attach the exception or payload: neither diagnostics nor chat may echo credentials.
+				answer = "API key change rejected. Operator permission and a valid key are required; check server file access.";
+			}
+			boolean accepted = saved;
+			String message = answer;
+			server.execute(() -> {
+				if (accepted) AgentServerRuntime.reloadProviderCredentials(server);
+				player.sendSystemMessage(Component.literal(message));
+				storeResult(player.getUUID(), accepted, message);
+				sendSnapshot(player);
+			});
+		});
 	}
 
 	/** True only for the player hosting this integrated world over the in-memory connection, never a LAN guest or a remote client. */
@@ -160,6 +170,10 @@ public final class AgentControlSync {
 		return System.nanoTime() / 1_000_000L;
 	}
 
+	/**
+	 * Takes the snapshot now and sends it once the saved keys were looked up on the menu's own thread, about a tick later.
+	 * Snapshots go out in the order they were taken, one for each call.
+	 */
 	public static void sendSnapshot(ServerPlayer player) {
 		try {
 			var server = player.level().getServer();
@@ -175,12 +189,27 @@ public final class AgentControlSync {
 					manager::findAgentPlayer,
 					id -> AgentServerRuntime.awaitingConfirmation(server, id)
 			);
-			if (ServerPlayNetworking.canSend(player, AgentControlSnapshotPayload.TYPE)) {
-				ServerPlayNetworking.send(player, outgoing(snapshot.withProviders(AgentServerRuntime.providerRows(server)), ProviderApiKeyStore.runtimeRoot(), LATEST_RESULTS.get(player.getUUID())));
-			}
+			if (!ServerPlayNetworking.canSend(player, AgentControlSnapshotPayload.TYPE)) return;
+			AgentControlSnapshot built = snapshot.withProviders(AgentServerRuntime.providerRows(server));
+			AgentControlResult result = LATEST_RESULTS.get(player.getUUID());
+			MenuFiles.thread().execute(() -> {
+				try {
+					AgentControlSnapshotPayload payload = outgoing(built, ProviderApiKeyStore.runtimeRoot(), result);
+					server.execute(() -> deliver(server, player, payload));
+				} catch (RuntimeException exception) {
+					LOGGER.warn("Could not send Mineagen control snapshot to {}", player.getScoreboardName(), exception);
+				}
+			});
 		} catch (RuntimeException exception) {
 			LOGGER.warn("Could not send Mineagen control snapshot to {}", player.getScoreboardName(), exception);
 		}
+	}
+
+	/** The player may have left, or come back on another connection, whose first request this must not answer. */
+	private static void deliver(MinecraftServer server, ServerPlayer asked, AgentControlSnapshotPayload payload) {
+		ServerPlayer player = server.getPlayerList().getPlayer(asked.getUUID());
+		if (player == null || player.connection != asked.connection || !ServerPlayNetworking.canSend(player, AgentControlSnapshotPayload.TYPE)) return;
+		ServerPlayNetworking.send(player, payload);
 	}
 
 	/** The packet one player gets. Redaction comes last, so nothing added on the way can skip it. */

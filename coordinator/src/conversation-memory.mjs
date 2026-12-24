@@ -114,6 +114,9 @@ export function conversationWakes(entry) {
 	return entry?.scope === 'direct' || (entry?.operator === true && entry?.kind === 'proximity_speech' && entry?.scope === 'proximity');
 }
 
+/** Whether it was said to the bot, so whoever said it must hear if it is lost: what wakes the bot, also when it is over its sender's limit. */
+export function saidToBot(entry) { return conversationWakes({ ...entry, wakes: true }); }
+
 /** Shared validation for bounded display history and durable admission. */
 export function canonicalConversationEntry(value) {
 	if (value === null || typeof value !== 'object' || Array.isArray(value)) throw new TypeError('conversation event must be an object');

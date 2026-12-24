@@ -878,6 +878,11 @@ public final class MultiplexedServerBridge implements AgentRuntimeHooks, AutoClo
 		}
 	}
 
+	/** The world is about to be saved: the record of the orders it holds starts for the disk too, without waiting for it. */
+	public void worldSaving() {
+		actionJournal.worldSaving();
+	}
+
 	private void closeTransport() {
 		List<Session> candidates;
 		synchronized (publicationLock) {

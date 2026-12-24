@@ -416,7 +416,7 @@ flowchart LR
 
 ## Distribution
 
-- `scripts/install-distribution.ps1` is the Windows installer inside the release ZIP. The Gradle task `packageWindowsDistribution` builds that ZIP.
+- `scripts/install-distribution.ps1` is the Windows installer inside the release ZIP. The Gradle task `packageWindowsDistribution` builds that ZIP. `packageLauncherPack` builds the one-file pack for Prism Launcher and the Modrinth app from the same files.
 - `server-template/` is the skeleton for headless test servers; `runtime/` holds local state and is mostly ignored by git.
 - `voice-addon/` is the optional Mineagen Voice mod, which gives agents spatial voice through Simple Voice Chat.
 

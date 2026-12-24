@@ -1,0 +1,7 @@
+side: server
+default: on
+status: default-on
+why: A trip that mines through an ore takes the right pickaxe from the bag first and stops for ORE_TOOL_REQUIRED only when none harvests it. Before, it judged the item in the hand. In 24 full games on main (18 to 22 Dec) 5 trips in 4 games stopped at an ore with the right pickaxe in the bag.
+reader: ServerTravelController.java toolBeforeOre (per call)
+retire by: 2027-01-31
+retire test: On by default since 22 Dec. Keep it if no trip in the full games stops at an ore with the right pickaxe in the bag (5 trips in 24 games before) and no trip gets worse; then drop the switch.

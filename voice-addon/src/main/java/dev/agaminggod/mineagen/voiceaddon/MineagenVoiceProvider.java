@@ -110,33 +110,35 @@ public final class MineagenVoiceProvider implements VoiceSubsystemProvider, Voic
 			MinecraftServer server = legacyMinecraftServer;
 			if (server == null) return;
 			MicrophonePacketSnapshot packet = captured.forServer(server);
-			server.execute(() -> acceptLegacyPacketOnServer(server, packet));
+			// Reads the secret's file the first time: here on the voice chat's thread, never on the game's.
+			HumanSpeechCapture capture = legacySpeechCapture();
+			server.execute(() -> acceptLegacyPacketOnServer(server, capture, packet));
 		} catch (RuntimeException exception) {
 			LOGGER.error("Mineagen proximity speech capture could not start", exception);
 		}
 	}
 
-	private void acceptLegacyPacketOnServer(MinecraftServer server, MicrophonePacketSnapshot packet) {
+	private void acceptLegacyPacketOnServer(MinecraftServer server, HumanSpeechCapture capture, MicrophonePacketSnapshot packet) {
 		try {
 			if (dev.agaminggod.mineagen.server.voice.VoiceSubsystemRuntime.isAgentPlayer(server, packet.playerId())) return;
-			HumanSpeechCapture capture = legacySpeechCapture;
-			if (capture == null) {
-				synchronized (MineagenVoiceProvider.class) {
-					capture = legacySpeechCapture;
-					if (capture == null) {
-						LegacyConfiguration configuration = legacyConfiguration();
-						URI speechEndpoint = legacySpeechEndpoint(configuration.endpoint());
-						capture = new HumanSpeechCapture(new SpeechWorkerClient(
-								defaultHttpClient(), speechEndpoint, configuration.secret(),
-								configuration.requestTimeout()
-						));
-						legacySpeechCapture = capture;
-					}
-				}
-			}
 			capture.accept(packet);
 		} catch (RuntimeException exception) {
 			LOGGER.error("Mineagen proximity speech capture could not start", exception);
+		}
+	}
+
+	private static HumanSpeechCapture legacySpeechCapture() {
+		HumanSpeechCapture capture = legacySpeechCapture;
+		if (capture != null) return capture;
+		synchronized (MineagenVoiceProvider.class) {
+			if (legacySpeechCapture == null) {
+				LegacyConfiguration configuration = legacyConfiguration();
+				legacySpeechCapture = new HumanSpeechCapture(new SpeechWorkerClient(
+						defaultHttpClient(), legacySpeechEndpoint(configuration.endpoint()), configuration.secret(),
+						configuration.requestTimeout()
+				));
+			}
+			return legacySpeechCapture;
 		}
 	}
 

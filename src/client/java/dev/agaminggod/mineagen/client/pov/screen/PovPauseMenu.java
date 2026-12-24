@@ -4,6 +4,7 @@ import dev.agaminggod.mineagen.client.compat.McClientCompat;
 import dev.agaminggod.mineagen.client.pov.PovClient;
 import java.util.List;
 import net.fabricmc.fabric.api.client.screen.v1.Screens;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.components.AbstractWidget;
 import net.minecraft.client.gui.components.Button;
@@ -28,6 +29,8 @@ final class PovPauseMenu {
 		// The pause layout differs between 26.x drops and mods add rows, so the button goes under the lowest.
 		int bottom = 0;
 		for (AbstractWidget widget : widgets) if (McClientCompat.visible(widget)) bottom = Math.max(bottom, widget.getBottom());
+		// Replay Mod draws its recording buttons in the row under the lowest, outside this list.
+		if (bottom > 0 && FabricLoader.getInstance().isModLoaded("replaymod")) bottom += GAP + BUTTON_HEIGHT;
 		int y = bottom + GAP;
 		Button.Builder builder = Button.builder(LEAVE, button -> leave(client));
 		if (bottom > 0 && y + BUTTON_HEIGHT <= height - GAP) builder.bounds((width - FULL_WIDTH) / 2, y, FULL_WIDTH, BUTTON_HEIGHT);

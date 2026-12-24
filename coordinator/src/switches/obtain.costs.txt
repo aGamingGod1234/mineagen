@@ -1,0 +1,6 @@
+side: coordinator
+default: on
+status: default-on
+reads: off-if:off
+why: Off plans as before chest looting, the seen-source cost model and the one-trip kit iron, for A/B rooms (#115).
+reader: coordinator/src/obtain-runner.mjs OBTAIN_COSTS (module load, process.env only)

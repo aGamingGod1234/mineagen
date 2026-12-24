@@ -1,3 +1,4 @@
+import groovy.json.JsonOutput
 import java.security.MessageDigest
 
 plugins {
@@ -124,7 +125,21 @@ tasks.register('verifyLocalDependencies') {
 	}
 }
 
+// One file per gameplay switch, joined into the jar for Switches.java in the order coordinator/src/switches.mjs uses.
+def joinSwitchFiles = tasks.register('joinSwitchFiles') {
+	def folder = layout.projectDirectory.dir('coordinator/src/switches')
+	def joined = layout.buildDirectory.file('generated/switches/mineagen-switches.txt')
+	inputs.dir(folder).withPathSensitivity(PathSensitivity.RELATIVE)
+	outputs.file(joined)
+	doLast {
+		def files = folder.asFile.listFiles().findAll { it.name.endsWith('.txt') }.sort { it.name[0..-5] }
+		if (files.isEmpty()) throw new GradleException("No switch files in ${folder.asFile}")
+		joined.get().asFile.setText(files.collect { "[${it.name[0..-5]}]\n${it.getText('UTF-8').trim()}\n" }.join('\n'), 'UTF-8')
+	}
+}
+
 processResources {
+	from(joinSwitchFiles)
 	def version = project.version
 	def minecraftRange = project.minecraft_dependency
 	def carpetRange = project.carpet_dependency
@@ -323,6 +338,52 @@ tasks.register('packageWindowsDistribution', Zip) {
 	reproducibleFileOrder = true
 }
 
+// One file that Prism Launcher and the Modrinth app import: they fetch Java, Minecraft and Fabric Loader themselves.
+// It holds the same mods and Node.js runtime as the Windows ZIP. Node.js sits where NodeRuntimeLocator looks for it.
+def launcherPackIndex = layout.buildDirectory.file('generated/launcher-pack/modrinth.index.json')
+
+tasks.register('generateLauncherPackIndex') {
+	group = 'distribution'
+	description = 'Writes the index that tells a launcher which Minecraft and Fabric Loader the pack needs.'
+	def index = [
+			formatVersion: 1,
+			game         : 'minecraft',
+			versionId    : project.version.toString(),
+			name         : 'Mineagen',
+			summary      : 'AI agents that play Minecraft beside you.',
+			files        : [],
+			dependencies : [minecraft: project.minecraft_version, 'fabric-loader': project.loader_version]
+	]
+	inputs.property 'index', index.toString()
+	outputs.file launcherPackIndex
+
+	doLast {
+		def output = launcherPackIndex.get().asFile
+		output.parentFile.mkdirs()
+		output.setText(JsonOutput.prettyPrint(JsonOutput.toJson(index)) + '\n', 'UTF-8')
+	}
+}
+
+tasks.register('packageLauncherPack', Zip) {
+	group = 'distribution'
+	description = 'Builds the one-file Windows pack for Prism Launcher and the Modrinth app.'
+	dependsOn tasks.named('stageWindowsDistribution'), tasks.named('generateLauncherPackIndex')
+	onlyIf { isWindowsHost }
+	from(launcherPackIndex)
+	from(stagedStandaloneDistribution) {
+		include 'mods/**'
+		into 'overrides'
+	}
+	from(stagedStandaloneDistribution) {
+		include 'runtime/toolchains/node/**'
+		into 'overrides/mineagen-runtime'
+	}
+	archiveFileName = "mineagen-${project.version}-windows.mrpack"
+	destinationDirectory = layout.buildDirectory.dir('distributions')
+	preserveFileTimestamps = false
+	reproducibleFileOrder = true
+}
+
 def entrypointClassFiles = [
 	layout.buildDirectory.file('classes/java/main/dev/agaminggod/mineagen/Mineagen.class'),
 	layout.buildDirectory.file('classes/java/client/dev/agaminggod/mineagen/client/MineagenClient.class')
@@ -350,6 +411,15 @@ def coreVerificationClassFile = layout.buildDirectory.file(
 	"classes/java/test/${coreVerificationMainClass.replace('.', '/')}.class"
 )
 
+// A switch file that is missing or cannot be read stops the build here, so no such jar is made.
+def checkSwitchFiles = tasks.register('checkSwitchFiles', JavaExec) {
+	dependsOn tasks.named('compileJava'), joinSwitchFiles
+	classpath = files(sourceSets.main.java.classesDirectory, layout.buildDirectory.dir('generated/switches'))
+	mainClass = 'dev.agaminggod.mineagen.server.Switches'
+	args 'src/main/java', 'src/client/java', 'coordinator/src'
+}
+tasks.named('jar') { dependsOn checkSwitchFiles }
+
 tasks.register('verifyShippingCore', JavaExec) {
 	group = 'verification'
 	description = 'Runs controller/reflex contracts with production classes loaded from the shipping jar.'
@@ -367,7 +437,7 @@ def strategyGuide = layout.projectDirectory.file('coordinator/config/minecraft-a
 tasks.register('verifyCore', JavaExec) {
 	group = 'verification'
 	description = 'Runs core verification, including the coordinator startup smoke test.'
-	dependsOn tasks.named('testClasses')
+	dependsOn tasks.named('testClasses'), checkSwitchFiles
 	classpath = sourceSets.test.runtimeClasspath
 	mainClass.set(coreVerificationMainClass)
 	jvmArgs '-XX:TieredStopAtLevel=1', '--enable-native-access=ALL-UNNAMED'

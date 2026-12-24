@@ -253,6 +253,10 @@ export function classifyChanges(files, { event = 'push', draft = false } = {}) {
 			coordWinSensitive = true;
 			continue;
 		}
+		if (file.startsWith('coordinator/src/switches/')) {
+			// The mod's jar carries these files too, and Switches.java reads them.
+			java263 = true;
+		}
 		if (isCoordinatorRuntimeFile(file)) {
 			coordRuntime = true;
 			coordFiles = true;
