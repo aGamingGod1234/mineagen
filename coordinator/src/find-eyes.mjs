@@ -1,5 +1,6 @@
 // Eye guidance uses only the thrower's visible-flight receipts, never a server structure lookup.
 import { getSwitch } from './switches.mjs';
+import { FEW_SPOTS, STAIRS_IN, addLine, eyeLine, eyeSpot, eyeSpots, fitTogether, knownSpot, nextThrowAt, spotsLine, throwTells } from './eye-lines.mjs';
 
 const EYE = 'minecraft:ender_eye';
 export const longLegs = (environment = process.env) => getSwitch('find.eyeLongLegs', environment).value;
@@ -61,6 +62,11 @@ export const CROSS_SHORT_BLOCKS = 16;
 export const SEA_SKIPS = 3;
 // The extra leg walked on along the last heading instead of a throw over the sea.
 export const SEA_LEG_BLOCKS = 64;
+// find.eyeSpot: after this many walks to a throwing place that led nowhere the search goes on the old way, and after this many
+// walks toward one place it throws where it stands.
+const SPOT_FAILS = 4, SPOT_WALKS = 12;
+// Two or three eyes leave a handful of spots at most; past this many with more left the world does not follow the usual rule.
+const SPOT_THROWS = 5;
 export const seaBiome = biome => /(?:^|:)(?:deep_)?(?:warm_|lukewarm_|cold_|frozen_)?ocean$|(?:^|:)(?:frozen_)?river$/.test(String(biome ?? ''));
 const angleBetween = (a, b) => Math.abs(((a - b) % 360 + 540) % 360 - 180);
 const yawToward = (from, to) => Math.atan2(-(to.x - from.x), to.z - from.z) * 180 / Math.PI;
@@ -100,7 +106,13 @@ export async function followEyes(target, body, { observation: initial, deadline,
 	state.filled ??= [];
 	state.phase ??= 'throw';
 	const left = () => deadline - body.now();
-	const long = longLegs();
+	const long = longLegs(), spotOn = eyeSpot();
+	if (spotOn) { state.lines ??= []; state.rejected ??= []; }
+	const spots = () => {
+		if (!spotOn || (state.spotFails ?? 0) >= SPOT_FAILS) return [];
+		const fit = eyeSpots(state.lines, state.rejected);
+		return state.throws.length >= SPOT_THROWS && fit.length > FEW_SPOTS ? [] : fit;
+	};
 	let blocked = 0, steppedFor = 0;
 	// An eye that was seen and hid says something about the spot; one never seen in flight does not (the next find just throws again).
 	const hiddenThrows = () => state.throws.filter(t => !Number.isFinite(t.yaw) && t.outcome !== 'not_observed');
@@ -111,6 +123,8 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		const last = state.throws.at(-1);
 		const update = last?.flightId == null ? null : flights(o).findLast(e => e.flightId === last.flightId);
 		if (update && update.sequence > (last.sequence ?? -1)) Object.assign(last, update);
+		// Also the eyes the AI threw itself: a line is a line.
+		if (spotOn) for (const e of flights(o)) if (e.dimension === undefined || e.dimension === 'minecraft:overworld') addLine(state.lines, eyeLine(e));
 		for (const r of [...(o.blocks ?? []), ...(o.landmarks ?? []), ...(survey?.blocks ?? []), ...(body.known?.(o, /^minecraft:end_portal_frame$/)?.blocks ?? [])]) {
 			if (r.blockId === 'minecraft:end_portal_frame' && ([true, 'true'].includes(r.state?.eye) || /["\[]eye["=:\s]+(?:"?true)/.test(r.blockState ?? ''))) {
 				const key = `${r.x},${r.y},${r.z}`;
@@ -130,9 +144,10 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		const facts = { throwsMade: state.throws.length, eyesLeft: eyesHeld(o), throws: structuredClone(state.throws), lastHeading: state.throws.at(-1)?.yaw ?? null,
 			...(left.length ? { eyesLeftBehind: left.map(at => ({ x: Math.floor(at.x), y: Math.floor(at.y), z: Math.floor(at.z) })) } : {}),
 			estimatedStronghold: state.estimate ?? null, travelled: Math.round(state.walked), stoppedBy: stop, reserve: reserve(), allowEyeReserveUse: target.allowEyeReserveUse === true, phase: state.phase };
+		const known = spotOn ? spotsLine(spots(), knownSpot(spots(), state.throws.at(-1))) : null;
 		const bearings = state.throws.map((t, i) => `#${i + 1} at ${['x', 'y', 'z'].map(k => Math.round(t.from[k])).join(',')}: ${t.yaw ?? '?'} degrees, ${t.eyesAfter ?? '?'} eyes after throw`).join('; ');
 		return { state: reasonCode === 'FIND_SEEN' ? 'SUCCEEDED' : 'FAILED', reasonCode,
-			message: `${stop}; throws ${facts.throwsMade}, eyes left ${facts.eyesLeft}; ${bearings || 'no headings yet'}; estimated stronghold ${state.estimate ? `${state.estimate.x},${state.estimate.z}${state.estimateTrusted && !state.estimateRejected ? ' (two throws cross)' : ''}` : 'unknown'}; ${left.length ? `eye left at ${left.map(at => ['x', 'y', 'z'].map(k => Math.floor(at[k])).join(',')).join('; ')}; ` : ''}travelled ${facts.travelled} blocks. Reserve ${reserve()} (11 minus known filled frames; the portal takes 12 minus its filled frames); throwing below reserve requires allowEyeReserveUse:true.`,
+			message: `${stop}; throws ${facts.throwsMade}, eyes left ${facts.eyesLeft}; ${bearings || 'no headings yet'}; estimated stronghold ${state.estimate ? `${state.estimate.x},${state.estimate.z}${state.estimateTrusted && !state.estimateRejected ? ' (two throws cross)' : ''}` : 'unknown'}; ${known ? `${known}; ` : ''}${left.length ? `eye left at ${left.map(at => ['x', 'y', 'z'].map(k => Math.floor(at[k])).join(',')).join('; ')}; ` : ''}travelled ${facts.travelled} blocks. Reserve ${reserve()} (11 minus known filled frames; the portal takes 12 minus its filled frames); throwing below reserve requires allowEyeReserveUse:true.`,
 			find: { target: 'stronghold', eyes: facts, covered: { walked: facts.travelled }, ...(found ? { seen: { ...found, id: found.blockId, via: 'eye search' } } : {}) } };
 	};
 	const safety = () => {
@@ -172,7 +187,9 @@ export async function followEyes(target, body, { observation: initial, deadline,
 	// With long legs the circle reaches `within` past the newest throw, not the first: each throw says "on that way".
 	const radius = () => {
 		const from = state.throws.findLast(t => point(t.from))?.from;
-		return long && from ? within + Math.hypot(from.x - state.origin.x, from.z - state.origin.z) : within;
+		const reach = long && from ? within + Math.hypot(from.x - state.origin.x, from.z - state.origin.z) : within;
+		// A spot the eyes point at lies inside the search, however far.
+		return Math.max(reach, state.spotReach ?? 0);
 	};
 	const bounded = args => ({ ...args, boundaryX: state.origin.x, boundaryZ: state.origin.z, boundaryRadius: radius() });
 	// How far along unit heading d from `from` stays inside the search circle with 2 blocks to brake.
@@ -181,6 +198,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		const b = fx * d.x + fz * d.z, c = fx * fx + fz * fz - r * r, disc = b * b - c;
 		return disc < 0 ? 0 : Math.max(0, -b + Math.sqrt(disc));
 	};
+	const reachSpot = at => { state.spotReach = Math.max(state.spotReach ?? 0, Math.hypot(at.x - state.origin.x, at.z - state.origin.z) + 32); };
 	// None of these after a use click means something at hand took the click (a villager's trade, a door) and nothing was thrown.
 	const notThrown = t => Number.isFinite(t?.eyesBefore) && eyesHeld(o) >= t.eyesBefore
 		&& !(o.entities ?? []).some(r => r.type === 'minecraft:eye_of_ender')
@@ -198,6 +216,11 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		for (const earlier of state.throws.slice(0, -1).reverse()) {
 			const cross = intersectEyes(earlier, t);
 			if (cross) { state.estimate = cross; state.estimateTrusted = trustedCross(earlier, t); break; }
+		}
+		// Two eyes of one search that fit no common corner: this world does not follow the usual rule, so on the old way.
+		if (spotOn) {
+			const [before, now] = state.throws.filter(e => Number.isFinite(e.yaw)).slice(-2).map(eyeLine);
+			if (before && now && !fitTogether(before, now)) { state.spotFails = SPOT_FAILS; delete state.destination; state.spotWalk = false; }
 		}
 		// An eye lost from view still ends about 12 blocks along its heading and drops there 4 times in 5 (vanilla).
 		if (!t.droppedAt && t.outcome === 'unseen' && Number.isFinite(t.yaw) && point(t.from)) {
@@ -365,7 +388,34 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		if (state.phase === 'leg') {
 			// A sea walk goes on along its own heading first: a crossing or bracket behind it would lead back over the water.
 			const sea = Number.isFinite(state.seaYaw) && state.destination;
-			if (!sea && state.estimateTrusted && !state.estimateRejected && point({ ...state.estimate, y: 0 }) && eyeLeg(last, state.throws.length) !== 0) {
+			// A walk cut short by a mob goes on to the same place, unless another eye was seen meanwhile.
+			if (state.spotWalk && state.spotWalkLines !== state.lines?.at(-1)?.id) { delete state.destination; state.spotWalk = false; }
+			if (spotOn && !sea && !state.spotWalk) {
+				state.spotWalkLines = state.lines.at(-1)?.id;
+				const fit = spots(), known = knownSpot(fit, last);
+				if (known) {
+					const stairs = { x: known.x + STAIRS_IN, z: known.z + STAIRS_IN }, off = () => Math.hypot(stairs.x + 0.5 - o.player.x, stairs.z + 0.5 - o.player.z);
+					state.estimate = { ...known }; state.estimateTrusted = true; state.estimateRejected = false;
+					// Under a tree, at a wall: from this near the stair goes down all the same.
+					if (off() <= 4 || state.spotBlocked && off() <= ESTIMATE_DIG_BLOCKS) {
+						state.phase = 'dig'; state.digAt = { ...known }; state.digCentre = { ...stairs }; state.digWest = undefined;
+						delete state.destination; delete state.spotBlocked;
+						body.progress?.({ label: `Digging down to the entrance staircase the eyes point at, ${stairs.x},${stairs.z}` });
+						continue;
+					}
+					state.destination = stairs; state.spotWalk = 'known';
+					reachSpot(stairs);
+				} else if (fit.length > 1) {
+					state.destination = nextThrowAt(o.player, fit, state.spotSide ?? 1);
+					state.spotWalk = 'tell';
+					reachSpot(state.destination);
+				}
+				if (state.spotWalk) body.progress?.({ label: known ? `The eyes seen so far point at one spot: walking to the entrance staircase at ${state.destination.x},${state.destination.z}`
+					: `The eyes seen so far fit ${fit.length} spots: walking to ${Math.round(state.destination.x)},${Math.round(state.destination.z)}, where the next eye tells them apart` });
+			}
+			const spotWalk = spotOn && !sea && state.spotWalk;
+			if (!last && !spotWalk) { state.phase = 'throw'; continue; }
+			if (!sea && !spotWalk && state.estimateTrusted && !state.estimateRejected && point({ ...state.estimate, y: 0 }) && eyeLeg(last, state.throws.length) !== 0) {
 				const near = () => Math.hypot(state.estimate.x - o.player.x, state.estimate.z - o.player.z) <= ESTIMATE_DIG_BLOCKS;
 				if (!near()) {
 					const end = await act('travel_to', bounded({ x: state.estimate.x, z: state.estimate.z, build: true, tolerance: 3 }), { soft: true });
@@ -375,7 +425,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				continue;
 			}
 			state.bracket = eyeBracket(state.bracket, state.throws.at(-2), last) ?? state.bracket;
-			if (!sea && state.bracket && eyeLeg(last, state.throws.length) !== 0) {
+			if (!sea && !spotWalk && state.bracket && eyeLeg(last, state.throws.length) !== 0) {
 				const { a, b } = state.bracket, middle = { x: (a.x + b.x) / 2, z: (a.z + b.z) / 2 };
 				const end = await act('travel_to', bounded({ ...middle, build: true, tolerance: 2 }), { soft: true });
 				if (end) return end;
@@ -383,7 +433,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				if (state.phase === 'dig') state.digCentre = middle;
 				continue;
 			}
-			const distance = sea ? SEA_LEG_BLOCKS : long ? eyeLegLong(last, state.throws.length, state.throws.at(-2), state.lastLeg) : eyeLeg(last, state.throws.length);
+			const distance = spotWalk ? Math.hypot(state.destination.x - o.player.x, state.destination.z - o.player.z) || 1 : sea ? SEA_LEG_BLOCKS : long ? eyeLegLong(last, state.throws.length, state.throws.at(-2), state.lastLeg) : eyeLeg(last, state.throws.length);
 			if (distance === 0) {
 				if (point(last.to)) {
 					const end = await act('travel_to', bounded({ x: last.to.x, z: last.to.z, tolerance: 2, build: true }));
@@ -393,8 +443,8 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				state.phase = 'dig'; continue;
 			}
 			// A flight that came back with no heading (thrown from water, the eye lost from view at once) would leave every later find refusing here.
-			const shown = !sea && !Number.isFinite(last.yaw) && unseenHeading() ? state.throws.findLast(t => Number.isFinite(t.yaw)) : null;
-			if (!sea && !Number.isFinite(last.yaw) && unseenHeading() && !shown) {
+			const shown = !sea && !spotWalk && !Number.isFinite(last.yaw) && unseenHeading() ? state.throws.findLast(t => Number.isFinite(t.yaw)) : null;
+			if (!sea && !spotWalk && !Number.isFinite(last.yaw) && unseenHeading() && !shown) {
 				// One more eye at most, and never from the spot that just hid one.
 				const hidden = hiddenThrows().length, moved = () => !hidEyeHere();
 				if (hidden >= HEADLESS_THROWS) return finish('FIND_BLOCKED', `Eye heading not observed ${hidden} times; no more eyes are spent on this`);
@@ -416,11 +466,12 @@ export async function followEyes(target, body, { observation: initial, deadline,
 				state.phase = 'throw';
 				continue;
 			}
-			if (!sea && !shown && !Number.isFinite(last.yaw)) return finish('FIND_BLOCKED', 'Eye heading not observed');
-			const d = direction(sea ? state.seaYaw : shown ? shown.yaw : last.yaw);
+			if (!sea && !spotWalk && !shown && !Number.isFinite(last.yaw)) return finish('FIND_BLOCKED', 'Eye heading not observed');
+			const d = spotWalk ? { x: (state.destination.x - o.player.x) / distance, z: (state.destination.z - o.player.z) / distance } : direction(sea ? state.seaYaw : shown ? shown.yaw : last.yaw);
 			if (!state.destination) state.lastLeg = distance;
 			state.destination ??= { x: last.from.x + d.x * distance, z: last.from.z + d.z * distance };
-			let end = await act('travel_to', bounded({ ...state.destination, build: true, tolerance: 3 }), { soft: true });
+			const legTolerance = spotWalk === 'known' ? 2 : 3;
+			let end = await act('travel_to', bounded({ ...state.destination, build: true, tolerance: legTolerance }), { soft: true });
 			// Stopped at the edge of water it could not bridge (out of blocks, or travel will not build there): swim the rest.
 			if (SOFT_LEG_CODES.has(end?.find?.eyes?.stoppedBy)) {
 				// travel_to walks only on seen standing spots; move_to swims at the surface, at most 12 hops (about 100 blocks).
@@ -441,7 +492,24 @@ export async function followEyes(target, body, { observation: initial, deadline,
 					if (Math.hypot(o.player.x - from.x, o.player.z - from.z) < 3) break;
 					if (o.player.underWater !== true && o.player.inWater !== true) break;
 				}
-				end = await act('travel_to', bounded({ ...state.destination, build: true, tolerance: 3 }), { soft: true });
+				end = await act('travel_to', bounded({ ...state.destination, build: true, tolerance: legTolerance }), { soft: true });
+			}
+			if (spotWalk) {
+				const to = state.destination, still = Math.hypot(to.x - o.player.x, to.z - o.player.z), stopped = end?.reasonCode === 'FIND_BLOCKED';
+				if (end && !stopped) return end;
+				if (spotWalk === 'tell') state.spotWalks = (state.spotWalks ?? 0) + 1;
+				// Cut short by its time with ground covered: on to the same place.
+				if (!stopped && still > legTolerance + 1 && distance - still >= 8 && state.spotWalks < SPOT_WALKS && spotWalk === 'tell') continue;
+				// The spots are worked out anew from where the body stands now.
+				delete state.destination; state.spotWalk = false;
+				if (spotWalk === 'known') {
+					if (still <= ESTIMATE_DIG_BLOCKS && (stopped || !end && distance - still < 1)) { state.spotBlocked = true; continue; }
+				} else if (stopped) {
+					// No way there: the next walk goes to the other side of the line, once in this same call.
+					state.spotSide = -(state.spotSide ?? 1);
+					state.spotFails = (state.spotFails ?? 0) + 1;
+					if (state.spotFails % 2 === 1) continue;
+				} else state.throwHere = { x: o.player.x, z: o.player.z };
 			}
 			if (end) return end;
 			delete state.destination; delete state.seaYaw;
@@ -451,6 +519,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		if (state.phase === 'dig') {
 			if (o.player.y <= -54) {
 				// A crossing that led nowhere is dropped: the next find climbs to open sky and throws again.
+				if (spotOn && state.digAt) state.rejected.push({ ...state.digAt });
 				if (state.digAt) { state.estimateRejected = true; delete state.digAt; state.phase = 'throw'; }
 				return finish('FIND_NOT_FOUND', 'Staircase reached y-54 without stronghold blocks');
 			}
@@ -465,6 +534,11 @@ export async function followEyes(target, body, { observation: initial, deadline,
 			state.digWest = !state.digWest;
 			if (o.player.y >= before - 1) return finish('FIND_BLOCKED', 'Staircase made no downward progress');
 			continue;
+		}
+		// An eye is thrown only where its heading tells the spots left apart; one spot left needs no eye at all.
+		if (spotOn) {
+			const fit = spots(), throwHere = state.throwHere && Math.hypot(state.throwHere.x - o.player.x, state.throwHere.z - o.player.z) <= 24;
+			if (knownSpot(fit, last) || fit.length > 1 && !throwHere && !throwTells(o.player, fit)) { state.phase = 'leg'; continue; }
 		}
 		if (o.player.skyOpen !== true) {
 			const sky = body.openSky?.();
@@ -538,6 +612,7 @@ export async function followEyes(target, body, { observation: initial, deadline,
 		state.eyeWaits = 0;
 		state.beforeFlights = flights(o).map(e => e.flightId ?? e.sequence);
 		state.seaSkips = 0;
+		if (spotOn) { state.spotWalks = 0; delete state.throwHere; }
 		state.throws.push({ from: { x: o.player.x, y: o.player.y, z: o.player.z }, eyesBefore: eyesHeld(o) });
 		state.phase = 'flight';
 		state.waited = false;

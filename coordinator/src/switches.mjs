@@ -147,6 +147,11 @@ export const SWITCHES = Object.freeze([
 		reason: 'The eye search\'s swim hops from a bank aim up to 8 blocks below the feet, not 2, so a body stopped on its own bridge high over a lake with no blocks drops into the water and swims on. In eye room g6 main stalled at that gap in 6 of 10 runs (about 650 refusals in 15 min).',
 		readers: ['coordinator/src/find-eyes.mjs swimDrop (per call)'],
 		temporary: { retireBy: '2027-01-15', retireTest: 'Eye room g6, 10 runs a arm: runs that stall at a lake gap main 6/10 v branch 0/10, room passes no worse, and two water rooms no worse; then default on.' } }),
+	// coordinator/src/eye-lines.mjs eyeSpot(): per call.
+	entry({ name: 'find.eyeSpot', env: 'MINEAGEN_FIND_EYE_SPOT', side: 'coordinator', default: false, parser: ON_WORD, status: 'experimental',
+		reason: 'Every seen eye heading, the AI\'s own throws too, is kept as an exact line to a chunk corner of the stronghold (204 of 204 recorded throws in 7 worlds). The search steps aside after the first eye so the second crosses it, throws only where the heading tells the corners left apart, and digs at the entrance staircase 4 blocks inside the corner (21 of 21 strongholds). Today it throws along one straight line: 29 of 61 recorded pairs were under 8 blocks apart sideways.',
+		readers: ['coordinator/src/eye-lines.mjs eyeSpot (per call)'],
+		temporary: { retireBy: '2027-01-15', retireTest: 'Staged starts 1,000 to 1,600 blocks from strongholds with 16 eyes, both sides on each: more bodies at the entrance staircase, fewer digs at a wrong place, deaths no worse; then default on.' } }),
 	// coordinator/src/skill-fits.mjs routeLine and coordinator/src/live-task-view.mjs openOrder: per call.
 	entry({ name: 'route.eyesHold', env: 'MINEAGEN_EYES_HOLD', side: 'coordinator', default: true,
 		parser: Object.freeze({ id: 'off-if:0|off', kind: 'boolean', unset: true, parse: (raw) => !['0', 'off'].includes(String(raw)) }), status: 'default-on',
