@@ -2168,7 +2168,7 @@ public final class ServerActionExecutor {
 						return planClick(body, at, item, desired);
 					}
 					public String place(ServerPlayer body, BlockPos at, Direction face, String item, DesiredBlockState desired) {
-						return placeBlock(protection, body, at, face, item, desired, true, planHalfHit(body, at, face, desired)).placed() ? null : "the click did not place it";
+						return placeBlock(protection, body, at, face, item, desired, true, planHit(body, at, face, placementStack(body, item), desired)).placed() ? null : "the click did not place it";
 					}
 					public ServerController clear(ServerPlayer body, BlockPos at, long timeoutMs) { return buildEnvironment(request).clear(body, at, timeoutMs); }
 					public dev.agaminggod.mineagen.server.runtime.controller.ServerBuildController.Environment building() { return buildEnvironment(request); }
@@ -2185,6 +2185,32 @@ public final class ServerActionExecutor {
 		return new BlockHitResult(point, face, support, false);
 	}
 
+	/** The click a plan block needs: on its drawn half, or where the look at it turns it as drawn; null when any point will do. */
+	private static BlockHitResult planHit(ServerPlayer body, BlockPos at, Direction face, ItemStack stack, DesiredBlockState desired) {
+		BlockHitResult half = planHalfHit(body, at, face, desired);
+		String facing = desired.properties().get("facing");
+		if (half != null || facing == null || !(stack.getItem() instanceof BlockItem item)) return half;
+		BlockPos support = placementSupport(at, face);
+		Vec3 eye = body.getEyePosition();
+		BlockHitResult best = null;
+		double nearest = Double.MAX_VALUE;
+		for (double a : PLAN_POINTS) for (double b : PLAN_POINTS) {
+			double on = face.getAxisDirection() == Direction.AxisDirection.POSITIVE ? 1.0D : 0.0D;
+			Vec3 point = Vec3.atLowerCornerOf(support).add(switch (face.getAxis()) { case X -> new Vec3(on, a, b); case Y -> new Vec3(a, on, b); case Z -> new Vec3(a, b, on); });
+			double middle = Math.abs(a - 0.5D) + Math.abs(b - 0.5D);
+			if (middle >= nearest || point.distanceTo(eye) > body.blockInteractionRange()) continue;
+			BlockHitResult hit = body.level().clip(new net.minecraft.world.level.ClipContext(eye, point.add(point.subtract(eye).normalize().scale(0.05D)),
+					net.minecraft.world.level.ClipContext.Block.OUTLINE, net.minecraft.world.level.ClipContext.Fluid.NONE, CollisionContext.of(body)));
+			if (hit.getType() != net.minecraft.world.phys.HitResult.Type.BLOCK || !hit.getBlockPos().equals(support) || hit.getDirection() != face) continue;
+			AgentInputState aim = AgentInputStates.lookingAt(body, hit.getLocation(), 0, 0, false, false, false, false, false, InteractionHand.MAIN_HAND);
+			if (!placementMatchesAt(body, item, stack, hit, desired, new Look(aim.yaw(), aim.pitch()))) continue;
+			best = hit;
+			nearest = middle;
+		}
+		return best;
+	}
+
+	private static final double[] PLAN_POINTS = { 0.5D, 0.25D, 0.75D, 0.06D, 0.94D };
 	private static final Direction[] PLAN_FACES = { Direction.UP, Direction.NORTH, Direction.SOUTH, Direction.WEST, Direction.EAST, Direction.DOWN };
 
 	/** The first face in sight on which the item goes in as {@code desired}, with the look that gives it that state. */
@@ -2194,7 +2220,7 @@ public final class ServerActionExecutor {
 			ItemStack stack = body.getMainHandItem();
 			for (Direction face : PLAN_FACES) {
 				try {
-					BlockHitResult half = planHalfHit(body, at, face, desired), hit = half != null ? half : placementHit(body, at, face, stack, true, desired);
+					BlockHitResult given = planHit(body, at, face, stack, desired), hit = given != null ? given : placementHit(body, at, face, stack, true, desired);
 					AgentInputState aim = AgentInputStates.lookingAt(body, hit.getLocation(), 0, 0, false, false, false, false, false, InteractionHand.MAIN_HAND);
 					Look look = requiredPlacementLook(body, (BlockItem) stack.getItem(), stack, hit, desired, new Look(aim.yaw(), aim.pitch()));
 					if (look != null && lookDistance(new Look(aim.yaw(), aim.pitch()), look) > 25.0D) throw new AgentDomainException("PLACEMENT_STATE_MISMATCH", "from here it would be turned another way");

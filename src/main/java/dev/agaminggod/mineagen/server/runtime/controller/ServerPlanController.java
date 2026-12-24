@@ -126,7 +126,7 @@ public final class ServerPlanController implements ServerController {
 
 	private List<Work> left = new ArrayList<>();
 	private final List<Work> failed = new ArrayList<>();
-	private final Set<BlockPos> solidPlan = new HashSet<>();
+	private final Set<BlockPos> solidPlan = new HashSet<>(), drawn = new HashSet<>();
 	/** Cells of a footing two or more deep: what lies over them has to come out before they can be laid. */
 	private final Set<BlockPos> buried = new HashSet<>();
 	private int total, standing, placed, opened, retriedAt = -1, activeStage;
@@ -399,6 +399,7 @@ public final class ServerPlanController implements ServerController {
 		note.finished = false;
 		left.clear();
 		solidPlan.clear();
+		drawn.clear();
 		Map<String, Integer> need = new TreeMap<>(), unseen = new TreeMap<>();
 		Set<BlockPos> filled = new HashSet<>(), cells = new HashSet<>();
 		for (BuildPlan.Cell cell : plan.cells) if (cell.kind() != null) filled.add(origin.offset(cell.offset()));
@@ -406,6 +407,7 @@ public final class ServerPlanController implements ServerController {
 			BlockPos at = origin.offset(cell.offset());
 			cells.add(at);
 			if (cell.kind() != null) {
+				drawn.add(at);
 				total++;
 				if (cell.kind().late() == 0) solidPlan.add(at);
 				if (at.getY() <= origin.getY() && filled.contains(at.below())) buried.add(at.below());
@@ -656,7 +658,8 @@ public final class ServerPlanController implements ServerController {
 		if (work.kind == null || work.kind.look() == null) return true;
 		double x = work.at.getX() + 0.5D - eye.x, z = work.at.getZ() + 0.5D - eye.z;
 		double along = x * work.kind.look().getStepX() + z * work.kind.look().getStepZ();
-		// The look goes to a face, not to the middle: a little room to both sides.
+		// The look goes to a face, not to the middle: a little room to both sides, and all of it where any point of the face will do.
+		if (work.kind.top() == null) return along > 0.2D && along + 0.4D >= Math.abs(work.kind.look().getStepX() == 0 ? x : z) - 0.4D;
 		return along > 0.2D && along * 1.15D >= Math.abs(work.kind.look().getStepX() == 0 ? x : z);
 	}
 
@@ -931,7 +934,7 @@ public final class ServerPlanController implements ServerController {
 		if (s.best != null) return climb(player, s, now);
 		// From a roof the rest may only be reached from the ground.
 		if (climbDown(player, s, now)) return running();
-		if (prop(player, s.active)) {
+		if (cutLeaves(player, s.active) || prop(player, s.active)) {
 			triedSpots.clear();
 			search = null;
 			phase = Phase.WORK;
@@ -1031,13 +1034,47 @@ public final class ServerPlanController implements ServerController {
 			leaned.add(work.at);
 			childFor = work;
 			leaning = true;
-			child = new EdgeLean(spot, way, work.at, work.kind.item(), work.kind.desired(), hands);
+			child = new EdgeLean(spot, way, work.at, work.kind.item(), work.kind.desired(), EdgeLean.OUT, hands);
 			trace(player, "leans out " + way.getSerializedName() + " for " + xyz(work.at));
 			search = null;
 			phase = Phase.WORK;
 			return true;
 		}
+		// A bed or stairs with a wall behind: from the cell beside it, back against that wall, it is still looked at the right way.
+		for (Work work : due.values()) {
+			if (work.kind.look() == null || leaned.contains(work.at)) continue;
+			for (Direction side : List.of(work.kind.look().getClockWise(), work.kind.look().getCounterClockWise())) {
+				BlockPos spot = work.at.relative(side);
+				if (unreachable.contains(spot) || s.spots.stream().noneMatch(node -> node.at().equals(spot))) continue;
+				if (!spot.equals(player.blockPosition())) { walkTo(player, spot, now); return true; }
+				leaned.add(work.at);
+				childFor = work;
+				leaning = true;
+				child = new EdgeLean(spot, work.kind.look().getOpposite(), work.at, work.kind.item(), work.kind.desired(), EdgeLean.STEP_BACK, hands);
+				trace(player, "steps back for " + xyz(work.at));
+				search = null;
+				phase = Phase.WORK;
+				return true;
+			}
+		}
 		return false;
+	}
+
+	/** Leaves round the cells that found no spot hide them: they are cut. */
+	private boolean cutLeaves(ServerPlayer player, List<Work> active) {
+		boolean any = false;
+		for (Work work : active) {
+			if (work.kind == null || digs(player, work)) continue;
+			for (BlockPos at : BlockPos.betweenClosed(work.at.offset(-3, -2, -3), work.at.offset(3, 2, 3))) {
+				BlockState state = lastSeen.get(at.asLong());
+				if (state == null || !state.is(BlockTags.LEAVES) || drawn.contains(at) || !uncovered.add(at.immutable())) continue;
+				Work trim = new Work(at.immutable(), null);
+				trim.trim = true;
+				left.add(trim);
+				any = true;
+			}
+		}
+		return any;
 	}
 
 	/** The lowest pillar on this spot from which a cell due comes into reach. */
@@ -1257,6 +1294,8 @@ public final class ServerPlanController implements ServerController {
 		BlockPos level = from.relative(way);
 		if (standable(player, level)) return level;
 		if (standable(player, level.above()) && open(player, from.above(2))) return level.above();
+		// Over a ladder, to go down it.
+		if (climbable(player, level.below()) && open(player, level) && open(player, level.above())) return level;
 		if (!open(player, level) || !open(player, level.above())) return null;
 		for (int down = 1; down <= 3; down++) {
 			BlockPos at = level.below(down);
@@ -1305,7 +1344,7 @@ public final class ServerPlanController implements ServerController {
 	/** On a ladder with nothing underfoot, or in a doorway: a way through, no place to work from. */
 	private boolean hangs(ServerPlayer player, BlockPos at) {
 		BlockState state = known(player, at);
-		return state != null && (state.is(BlockTags.CLIMBABLE) || state.is(BlockTags.WOODEN_DOORS));
+		return state != null && (state.is(BlockTags.CLIMBABLE) || state.is(BlockTags.WOODEN_DOORS)) || climbable(player, at.below());
 	}
 
 	private boolean inBounds(ServerPlayer player, BlockPos at) {

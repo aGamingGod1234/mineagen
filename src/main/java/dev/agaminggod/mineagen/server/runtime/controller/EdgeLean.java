@@ -16,11 +16,14 @@ import net.minecraft.world.phys.Vec3;
 
 /**
  * One block laid out over an edge: the body crouches (vanilla then holds it at the lip), leans past the side of the block it
- * stands on, clicks that side and steps back to the middle. For {@link ServerPlanController}, switch build.plan.
+ * stands on, clicks that side and steps back to the middle. Less far, it turns a bed or stairs set beside it. For {@link ServerPlanController}, switch build.plan.
  */
 final class EdgeLean implements ServerController {
 	/** Past the lip by this much the side shows, with the body still held up. */
-	private static final double OUT = 0.72D, BACK = 0.2D;
+	static final double OUT = 0.72D;
+	/** Back against a wall, so that a block set beside the body is looked at from behind. */
+	static final double STEP_BACK = 0.17D;
+	private static final double BACK = 0.1D;
 	private static final int MOVE_TICKS = 60, AIM_TICKS = 60;
 
 	private final BlockPos spot, at;
@@ -28,6 +31,7 @@ final class EdgeLean implements ServerController {
 	private final String item;
 	private final DesiredBlockState desired;
 	private final ServerPlanController.Hands hands;
+	private final double far;
 	private AgentInputStates.MotorState motor;
 	private InputLease lease;
 	private LeasedServerInputController input;
@@ -36,12 +40,13 @@ final class EdgeLean implements ServerController {
 	private String why = "";
 	private boolean stands;
 
-	EdgeLean(BlockPos spot, Direction way, BlockPos at, String item, DesiredBlockState desired, ServerPlanController.Hands hands) {
+	EdgeLean(BlockPos spot, Direction way, BlockPos at, String item, DesiredBlockState desired, double far, ServerPlanController.Hands hands) {
 		this.spot = spot;
 		this.way = way;
 		this.at = at;
 		this.item = item;
 		this.desired = desired;
+		this.far = far;
 		this.hands = hands;
 	}
 
@@ -56,7 +61,7 @@ final class EdgeLean implements ServerController {
 		if (player.getY() < spot.getY() - 0.6D) return end(player, TickResult.failed("FELL", "it slipped off the edge at " + spot.toShortString(), 0.0D));
 		return switch (stage) {
 			case 0 -> {
-				if (out(player) >= OUT && player.onGround()) { stage = 1; ticks = 0; hold(player, now); yield TickResult.running(0.3D); }
+				if (out(player) >= far && player.onGround()) { stage = 1; ticks = 0; hold(player, now); yield TickResult.running(0.3D); }
 				if (ticks > MOVE_TICKS) { why = "it could not lean out past the edge"; back(); yield TickResult.running(0.3D); }
 				move(player, 1, now);
 				yield TickResult.running(0.1D);

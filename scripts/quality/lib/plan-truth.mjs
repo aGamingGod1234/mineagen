@@ -68,6 +68,9 @@ export async function planTruth(command, target, at, ground) {
 const ROUND = 7;
 const near = (ground, low, high) => ({ low: ground.low.map((v, i) => Math.max(v, low[i] - ROUND)), high: ground.high.map((v, i) => Math.min(v, high[i] + ROUND)) });
 
+const SOIL = ['#minecraft:dirt', 'minecraft:grass_block', 'minecraft:podzol', 'minecraft:mycelium'];
+const LOOSE = ['minecraft:gravel', '#minecraft:sand'];
+
 /** Cells that differ from the copy, by halving the boxes that differ; at most 200. */
 async function changed(command, ground, inside) {
 	const found = [];
@@ -92,11 +95,15 @@ async function changed(command, ground, inside) {
 	const rows = await all(found, async cell => {
 		const was = [cell[0] + AWAY, cell[1], cell[2]].join(' ');
 		if (passed(await command(`execute if block ${cell.join(' ')} #minecraft:air`))) {
-			for (const soft of ['#minecraft:leaves', '#minecraft:replaceable', '#minecraft:flowers']) if (passed(await command(`execute if block ${was} ${soft}`))) return null;
+			for (const soft of ['#minecraft:leaves', '#minecraft:replaceable', '#minecraft:flowers', ...LOOSE]) if (passed(await command(`execute if block ${was} ${soft}`))) return null;
 			return `${passed(await command(`execute if block ${was} #minecraft:logs`)) ? 'log ' : ''}gone at ${cell.join(',')}`;
 		}
+		// Gravel and sand hanging over a cave fall in the copy as soon as it is made.
+		for (const loose of LOOSE) if (passed(await command(`execute if block ${cell.join(' ')} ${loose}`))) return null;
 		// Covered grass turns to dirt, grass spreads, leaves count their distance to a trunk.
-		for (const live of ['#minecraft:leaves', '#minecraft:dirt', '#minecraft:replaceable']) if (passed(await command(`execute if block ${was} ${live}`)) && passed(await command(`execute if block ${cell.join(' ')} ${live}`))) return null;
+		for (const live of ['#minecraft:leaves', '#minecraft:replaceable']) if (passed(await command(`execute if block ${was} ${live}`)) && passed(await command(`execute if block ${cell.join(' ')} ${live}`))) return null;
+		const soil = async at => { for (const kind of SOIL) if (passed(await command(`execute if block ${at} ${kind}`))) return true; return false; };
+		if (await soil(was) && await soil(cell.join(' '))) return null;
 		return `placed or changed at ${cell.join(',')}`;
 	});
 	return rows.filter(Boolean);
