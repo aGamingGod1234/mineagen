@@ -2528,7 +2528,7 @@ public final class AgentControlScreen extends Screen {
 		return CANNOT_THINK + " " + plainReason(snapshot.automationStatus().replaceFirst("^Automation is offline[.:] *", ""));
 	}
 
-	private static final String LOG = "the reason is in logs/mineagen-coordinator-error.log.";
+	private static final String LOG = "the reason is in logs/mineagen-coordinator-error.log or logs/latest.log.";
 	private static final java.util.regex.Pattern STOPPED_OFTEN = java.util.regex.Pattern.compile("^Coordinator stopped repeatedly; retrying every (\\d+ minutes)\\..*");
 
 	/** The server's reason in a player's words. One that names what is missing, such as Node.js, stays as it is. */
