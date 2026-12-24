@@ -504,8 +504,8 @@ public final class ServerDigController implements ServerController {
 	}
 
 	private TickResult crossTick(ServerPlayer player, long nowEpochMs) {
-		// Out of the water while there is still time for it.
-		boolean late = afloat(player) && waterExit.more() && timeLeft(nowEpochMs) < CROSSING_MS;
+		// Out of the water while there is still time for it, and not off the bank any more.
+		boolean late = timeLeft(nowEpochMs) < CROSSING_MS && (afloat(player) ? waterExit.more() : crossing.swimsNext());
 		if (late) crossing.giveUp(player, "no time left for it");
 		WaterCrossing.State state = late ? WaterCrossing.State.FAILED : crossing.tick(player);
 		blocksMined += crossing.mined() - crossingMined;
