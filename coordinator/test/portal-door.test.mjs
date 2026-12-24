@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import test from 'node:test';
 import { agentInstructions } from '../src/minecraft-agent-workspace.mjs';
+import { LiveTaskViews } from '../src/live-task-view.mjs';
 import { normalizeMinecraftToolCall } from '../src/native-minecraft-tools.mjs';
 import { NativeToolRuntime } from '../src/native-tool-runtime.mjs';
 import { emptyKnown, evaluatePlanCheck } from '../src/plan-checks.mjs';
@@ -261,6 +262,38 @@ test('a failed food hunt with no animal left in view does not keep the bot at th
 	assert.match(route(atPortal(short), { environment: READY }), /obtain cooked_beef count 9/);
 	assert.ok(enters(route(atPortal(short), { environment: READY, foodHandedBack: true })));
 	assert.match(route({ ...atPortal(short), entities: [cow(1)] }, { environment: READY, foodHandedBack: true }), /obtain cooked_beef/);
+});
+
+test('a hungry bot with nothing to eat gets food at the portal instead of a wait that cannot end', () => {
+	const bare = full.slice(0, -1), hungry = (items, player = {}, more = {}) => {
+		const o = { ...atPortal(items), ...more };
+		Object.assign(o.player, { foodLevel: 12 }, player);
+		return o;
+	};
+	for (const player of [{}, { health: 11 }]) {
+		assert.match(route(hungry(bare, player), { environment: READY }), /obtain cooked_\w+ count \d+ before crossing/);
+		// The hunt failed and no animal is in view: the ordinary route takes over, as before the exception.
+		assert.equal(route(hungry(bare, player), { environment: READY, foodHandedBack: true }), route(hungry(bare, player), { environment: STRICT, foodHandedBack: true }));
+		assert.match(route(hungry(bare, player, { entities: [cow(1)] }), { environment: READY, foodHandedBack: true }), /obtain cooked_beef/);
+	}
+	assert.match(route(hungry(full), { environment: READY }), /take cover, recover/, 'food in hand is eaten first');
+	assert.match(route(hungry(bare, { threats: [{ targeting: true }] }), { environment: READY }), /take cover/, 'danger still comes first');
+});
+
+test('a piece whose obtain failed this life no longer holds the bot at the portal', async () => {
+	for (const [slot, id] of [['offhand', 'shield'], ['chest', 'iron_chestplate'], ['legs', 'iron_leggings'], [0, 'stone_pickaxe'], [1, 'stone_sword']]) {
+		const o = atPortal(full.filter(i => i.slot !== slot)), kitHandedBack = new Set([`minecraft:${id}`]);
+		assert.match(route(o, { environment: READY }), new RegExp(`obtain ${id}`));
+		const text = route(o, { environment: READY, kitHandedBack });
+		assert.equal(text, route(o, { environment: STRICT, kitHandedBack }), id);
+		assert.doesNotMatch(text, new RegExp(`obtain ${id}`));
+	}
+	// The failed obtain itself is what gives the piece up.
+	const v = new LiveTaskViews({ environment: READY }), record = { agentId: 'a', goalRevision: 1, currentGoal: 'beat the game', currentGoalSpec: { predicate: { type: 'entity_killed_by_agent', entityType: 'minecraft:ender_dragon' } } };
+	await v.observe(record, atPortal(full.filter(i => i.slot !== 'offhand')));
+	assert.match(v.continuity(record).route, /obtain shield/);
+	v.noteFoodHandback(record, { kind: 'obtain', arguments: { item: 'shield' } }, { state: 'FAILED', reasonCode: 'NO_SOURCE', item: 'shield' });
+	assert.doesNotMatch(v.continuity(record).route, /obtain shield/);
 });
 
 test('a worn tool is replaced by asking for one more than obtain still counts', () => {

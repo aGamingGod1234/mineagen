@@ -4,17 +4,19 @@ import { completeInventory } from './order-evidence.mjs';
 import { evaluatePlanCheck } from './plan-checks.mjs';
 import { threatRows } from './search-danger.mjs';
 import { blazeCages, currentLandmark } from './spawner-evidence.mjs';
+import { getSwitch } from './switches.mjs';
 
 // Keep one local lead while a shield, retreat or shelter interrupts the search. This is
 // deliberately shorter lived than the plan's "seen fortress" fact, which survives death.
 const LOCAL_BLOCKS = 64;
 const SEARCH_WINDOW_MS = 120_000;
 const NETHER = 'minecraft:the_nether';
+const focusOn = () => getSwitch('fortress.focus').value;
 
 export function rememberFortress(previous, o) {
 	const world = o?.world, at = o?.observedAtEpochMs, here = o?.position ?? o?.player?.position ?? o?.player;
 	const carried = o?.continuity?.rememberedSections ?? [];
-	if (!world?.worldId || world.dimension !== NETHER || o.ready !== true || deadSample(o)
+	if (!focusOn() || !world?.worldId || world.dimension !== NETHER || o.ready !== true || deadSample(o)
 		|| carried.some(k => ['world', 'player', 'position'].includes(k))
 		|| ![at, here?.x, here?.y, here?.z].every(Number.isFinite)) return null;
 	const clock = evidenceClock(null, o);
@@ -44,7 +46,7 @@ function needsFortress(step, plan, seen = new Set()) {
 
 export function stepCheck(step, state, o = state.observation) {
 	const { known, plan, fortress } = state;
-	if (!step.check?.split(' ').includes('seen:minecraft:spawner') || !needsFortress(step, plan))
+	if (!step.check?.split(' ').includes('seen:minecraft:spawner') || !needsFortress(step, plan) || !focusOn())
 		return evaluatePlanCheck(step.check, o, known);
 	const past = known.structuresSeen.find(r => r.id === 'minecraft:fortress' && r.dimension === NETHER);
 	// Only the first fortress is remembered. Once the local lead lapses, a cage identified as a blaze's may belong to
@@ -67,9 +69,10 @@ export function localSpawner(state, facts) {
 	return needsRods ? step.id : null;
 }
 
-export function fortressDanger(o) {
-	return Boolean(bodyDanger(o) || !(o.player?.health >= 16) || o.reflexes?.firing?.id
-		|| threatRows(o)?.some(t => t.alive !== false && (t.targeting || t.swelling || t.signals?.includes('attacked'))));
+// At a known blaze spawner a blaze aiming at the body is the fight it came for, not a reason to leave.
+export function fortressDanger(o, atSpawner = false) {
+	return focusOn() && Boolean(bodyDanger(o) || !(o.player?.health >= 16) || o.reflexes?.firing?.id
+		|| threatRows(o)?.some(t => t.alive !== false && !(atSpawner && t.type === 'minecraft:blaze') && (t.targeting || t.swelling || t.signals?.includes('attacked'))));
 }
 
 export function approachAdvice({ x, y, z }, o) {

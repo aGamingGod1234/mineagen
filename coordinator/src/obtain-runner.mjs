@@ -1637,9 +1637,10 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				// Kept to the structure: legs of half the radius, a hand-back at its edge.
 				const result = await body.search({ block: 'minecraft:chest' }, { timeoutMs: Math.min(60_000, left()), within: Math.min(48, reach) });
 				const at = result?.find?.seen;
-				// Only a chest inside this structure, not yet opened or given up on: a chest elsewhere is someone's storage.
+				const spent = notWorthReturning(await body.observe());
+				// Only a chest inside this structure, not yet opened, given up on or left with nothing wanted: a chest elsewhere is someone's storage.
 				if (result?.reasonCode === 'FIND_SEEN' && at && [at.x, at.y, at.z].every(Number.isFinite) && !looted.opened.includes(cellKey(at))
-					&& !budget.failed.has(cellKey(at)) && Math.hypot(at.x - source.x, at.z - source.z) <= structureReach(source.name)) chest = { x: at.x, y: at.y, z: at.z };
+					&& !budget.failed.has(cellKey(at)) && !spent.includes(cellKey(at)) && Math.hypot(at.x - source.x, at.z - source.z) <= structureReach(source.name)) chest = { x: at.x, y: at.y, z: at.z };
 			}
 			if (body.interrupted() || body.stopped()) return 'stopped';
 			if (chest === null) {

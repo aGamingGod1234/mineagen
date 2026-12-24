@@ -4,6 +4,8 @@ const SPAWNER = 'minecraft:spawner';
 const BLAZE = 'minecraft:blaze';
 const NETHER = 'minecraft:the_nether';
 const MAX_CAGES = 16;
+// One fortress spreads its bridges over well more than the 64 blocks that vouch for an unidentified cage.
+const CAGE_NEAR = 64, FORTRESS_SPREAD = 200;
 const cell = r => [r?.x, r?.y, r?.z].every(Number.isSafeInteger);
 const same = (a, b) => a.x === b.x && a.y === b.y && a.z === b.z;
 
@@ -68,11 +70,9 @@ export function blazeCages(o, remembered, fortress) {
 	const gone = rows.filter(r => r.gone && !current.some(v => same(v, r)));
 	return [...current, ...rows].filter(row => {
 		if (gone.some(r => same(r, row)) || blocks.some(b => b.blockId !== SPAWNER && same(b, row))) return false;
-		const local = fortress && Math.hypot(row.x - fortress.x, row.z - fortress.z,
-			Number.isFinite(fortress.y) ? row.y - fortress.y : 0) <= 64;
-		if (fortress && !local) return false;
+		const away = fortress ? Math.hypot(row.x - fortress.x, row.z - fortress.z, Number.isFinite(fortress.y) ? row.y - fortress.y : 0) : Infinity;
 		const mobs = list => list.filter(v => same(v, row)).map(v => v.appearance?.mob ?? v.mob).filter(Boolean);
 		const seen = mobs(current), types = seen.length ? seen : mobs(rows);
-		return types.length ? types.every(mob => mob === BLAZE) : Boolean(local);
+		return types.length ? (!fortress || away <= FORTRESS_SPREAD) && types.every(mob => mob === BLAZE) : away <= CAGE_NEAR;
 	});
 }
