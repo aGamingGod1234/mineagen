@@ -6,7 +6,6 @@ import { ownSighting } from './search-coverage.mjs';
 import { retainedDangerFooting } from './danger-steer-coalescer.mjs';
 import { carryNativeWakeEvents } from './native-wake-events.mjs';
 import { DRAGON_PERCHED_TRIGGER } from './dragon-fight-facts.mjs';
-import { getSwitch } from './switches.mjs';
 // Never held for a running action (see classifyObservationTrigger).
 export const DIMENSION_CHANGED_TRIGGER = 'dimension_changed';
 // A seen lava flow due at the body within seconds (player.lavaFlow): the last moment a reply can still move it out.
@@ -489,11 +488,8 @@ function mergePlannerRequestFacts(previous, next) {
 			&& fallDistance > (next.nativeEvent?.observation?.player?.fallDistance ?? 0))
 		previous = { ...previous, dangerSummary: { ...previous.dangerSummary, fallDistance } };
 	const priority = previous.priority === 'urgent' || next.priority === 'urgent' ? 'urgent' : 'ordinary';
-	// A queued dimension change stays named over a later routine wake, which would otherwise be held for an action. So does
-	// a respawn under wake.respawnLead: the model presses respawn inside its own turn, so its wake waits in the queue, and on
-	// 20 Dec a routine wake replaced it after 8 of 8 such respawns, leaving the turn without its respawn lead.
-	const keepsName = previous.priority === next.priority && (previous.trigger === DIMENSION_CHANGED_TRIGGER
-		|| previous.trigger === 'respawn' && getSwitch('wake.respawnLead', process.env).value);
+	// A queued dimension change stays named over a later routine wake, which would otherwise be held for an action.
+	const keepsName = previous.priority === next.priority && previous.trigger === DIMENSION_CHANGED_TRIGGER;
 	const winner = keepsName && dangerWakeRank(next) === 0 ? previous : attentionWinner(previous, next, priority);
 	let dangerSummary = mergeDangerSummary(previous.dangerSummary, next.dangerSummary);
 	const footing = retainedDangerFooting(previous, next);

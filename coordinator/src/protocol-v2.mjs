@@ -8,6 +8,7 @@ import { MAX_REFLEX_RULES } from './reflexes.mjs';
 
 import {
 	DEFAULT_AGENT_MESSAGE_QUEUE_CAP,
+	DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP,
 	DEFAULT_CONNECTION_QUEUE_CAP,
 	BLOCK_FACES,
 	LOOPBACK_HOST,
@@ -103,6 +104,18 @@ const TERMINAL_ACTION_STATES = new Set(['SUCCEEDED', 'FAILED', 'CANCELLED', 'TIM
 // is dropped and reported instead of closing the session: a reconnect cannot cure an emitter and schema that disagree.
 const SUPERSEDED_INBOUND_TYPES = new Set(['observation', 'action_progress']);
 const MAX_CONSECUTIVE_SNAPSHOT_REJECTIONS = 8;
+// Their content comes from whoever is talking or typed the goal, so a refused payload costs only itself, however many are
+// refused in a row, and the link every agent shares stays up. A conversation_wake stays strict: it moves the goal revision
+// in Minecraft, so dropping one would leave the two sides on different goals. A goal_spec_request moves nothing: it only asks
+// for a goal to be worked out.
+const COSTS_ONLY_ITSELF = new Set(['conversation_event', 'goal_spec_request']);
+// Messages waiting for one agent: enough for thirty people in one second while its inbox waits for a busy disk. Without a share
+// of their own, enough people talking at once would fill the queue that results and observations need, and a full queue closes
+// the link. An operator's message may use more, so a crowd cannot keep an operator from being heard.
+const WAITING_CONVERSATIONS = Object.freeze({ perAgent: 16, agentShare: 0.5, linkShare: 0.5 });
+const WAITING_OPERATOR_CONVERSATIONS = Object.freeze({ perAgent: 24, agentShare: 0.75, linkShare: 0.625 });
+// The same blank characters as ConversationEvent.isBlank in Java, so neither side accepts what the other refuses.
+const BLANK_CONVERSATION_TEXT = /^[\s\u001c-\u001f]*$/u;
 // Only these errors supply a repair that removes schema drift from a private validation copy.
 // Missing or mistyped facts, bad numbers/identifiers and oversized arrays never supply a repair.
 const SCHEMA_DRIFT_REPAIRS = new WeakMap();
@@ -697,6 +710,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 	#writeBlocked = false;
 	#blockedWriteEntry = null;
 	#inboundQueue = [];
+	#waitingConversations = new Map();
+	#waitingConversationCount = 0;
 	#inboundEntries = new Set();
 	#inboundQueuedByAgent = new Map();
 	#inboundDispatchScheduled = false;
@@ -755,7 +770,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		this.#connectionQueueCap = positiveInteger(config.connectionQueueCap ?? DEFAULT_CONNECTION_QUEUE_CAP, 'connectionQueueCap');
 		this.#agentQueueCap = positiveInteger(config.agentQueueCap ?? DEFAULT_AGENT_MESSAGE_QUEUE_CAP, 'agentQueueCap');
 		this.#inboundConnectionQueueCap = positiveInteger(config.inboundConnectionQueueCap ?? DEFAULT_CONNECTION_QUEUE_CAP, 'inboundConnectionQueueCap');
-		this.#inboundAgentQueueCap = positiveInteger(config.inboundAgentQueueCap ?? DEFAULT_AGENT_MESSAGE_QUEUE_CAP, 'inboundAgentQueueCap');
+		this.#inboundAgentQueueCap = positiveInteger(config.inboundAgentQueueCap ?? DEFAULT_INBOUND_AGENT_MESSAGE_QUEUE_CAP, 'inboundAgentQueueCap');
 		this.#inboundDispatchBatch = positiveInteger(config.inboundDispatchBatch ?? DEFAULT_INBOUND_DISPATCH_BATCH, 'inboundDispatchBatch');
 		this.#trackedTerminalActionIdCap = positiveInteger(config.trackedTerminalActionIdCap ?? MAX_TRACKED_TERMINAL_ACTION_IDS, 'trackedTerminalActionIdCap');
 		this.#messageIds = dependencies.messageIds ?? new MessageIdGenerator('coordinator-v2');
@@ -874,11 +889,9 @@ export class MultiplexedServerBridge extends EventEmitter {
 			for (const value of messages) {
 				try {
 					if (!this.#isCurrentConnection(socket, connectionEpoch)) return;
-					if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap
-							|| (this.#inboundQueuedByAgent.get(value?.agentId) ?? 0) >= this.#inboundAgentQueueCap) {
+					if (this.#inboundFull(value)) {
 						this.#drainInbound();
-						if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap
-								|| (this.#inboundQueuedByAgent.get(value?.agentId) ?? 0) >= this.#inboundAgentQueueCap) {
+						if (this.#inboundFull(value)) {
 							// Let already-resolved waitUntil work finish while reads are paused before applying the hard cap.
 							socket.pause?.();
 							this.#inboundReadPaused = true;
@@ -902,15 +915,20 @@ export class MultiplexedServerBridge extends EventEmitter {
 	#accept(value, socket, connectionEpoch) {
 		let envelope;
 		let payloadError = null;
+		let resultError = null;
 		let corruptSnapshot = false;
 		try {
 			envelope = validateProtocolV2Envelope(value, { direction: 'server_to_coordinator' });
 		} catch (error) {
 			if (!this.#ready) throw error;
 			const header = validateEnvelopeHeader(value, 'server_to_coordinator');
-			if (!SUPERSEDED_INBOUND_TYPES.has(header.type)) throw error;
-			payloadError = error;
-			if (SCHEMA_DRIFT_REPAIRS.has(error)) {
+			const readable = header.type === 'action_result' ? readableActionResult(value.payload) : null;
+			if (readable === null && !SUPERSEDED_INBOUND_TYPES.has(header.type) && !COSTS_ONLY_ITSELF.has(header.type)) throw error;
+			if (readable !== null) {
+				envelope = validateProtocolV2Envelope({ ...value, payload: readable }, { direction: 'server_to_coordinator' });
+				resultError = error;
+			} else payloadError = error;
+			if (readable === null && SCHEMA_DRIFT_REPAIRS.has(error)) {
 				// This copy is never delivered: the whole snapshot is rejected below.
 				const payload = structuredClone(value.payload);
 				for (;;) {
@@ -926,8 +944,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 				}
 			}
 			if (envelope === undefined) {
-				// The guards below still need a valid goal revision, so a missing or bad revision stays fatal.
-				corruptSnapshot = true;
+				// The guards below still need a valid goal revision, so a snapshot's missing or bad revision stays fatal.
+				corruptSnapshot = !COSTS_ONLY_ITSELF.has(header.type);
 				envelope = { ...header, payload: { goalRevision: value.payload.goalRevision } };
 			}
 		}
@@ -954,8 +972,16 @@ export class MultiplexedServerBridge extends EventEmitter {
 		}
 		if (envelope.serverInstanceId !== this.#serverInstanceId) throw new ProtocolV2Error('SERVER_INSTANCE_MISMATCH', 'Server instance changed during an authenticated session');
 		this.#trackInboundRevision(envelope);
-		this.#assertRevision(envelope, REVISION_GUARDED_INBOUND_TYPES);
-		if (this.#trackTerminalResult(envelope)) {
+		try {
+			this.#assertRevision(envelope, REVISION_GUARDED_INBOUND_TYPES);
+		} catch (error) {
+			if (!COSTS_ONLY_ITSELF.has(envelope.type)) throw error;
+			payloadError ??= error;
+		}
+		let known;
+		try { known = this.#trackTerminalResult(envelope); }
+		catch (error) { throw resultError ?? error; }
+		if (known) {
 			void this.acknowledgeActionResult(envelope.agentId, envelope.payload, { connectionEpoch }).catch(() => {});
 			return;
 		}
@@ -999,6 +1025,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 			this.#reportRejectedPayload(envelope, value, payloadError, connectionEpoch);
 			return;
 		}
+		if (resultError !== null) this.#reportRejectedPayload(envelope, value, resultError, connectionEpoch, 'Kept only the outcome of');
 		this.#snapshotRejectionStreaks.delete(streak);
 		if (envelope.type === 'observation' && envelope.payload.eventSequence !== undefined) {
 			this.#acceptedObservationSequence.delete(envelope.agentId);
@@ -1035,7 +1062,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 	}
 
 	/** Report drift only after the normal delivery, identity and revision guards have passed. */
-	#reportRejectedPayload(header, value, error, connectionEpoch) {
+	#reportRejectedPayload(header, value, error, connectionEpoch, what = 'Dropped') {
 		const key = `${header.type}\0${error.message}`;
 		const count = (this.#payloadRejections.get(key) ?? 0) + 1;
 		this.#payloadRejections.delete(key);
@@ -1045,7 +1072,7 @@ export class MultiplexedServerBridge extends EventEmitter {
 		if ((count & (count - 1)) !== 0) return;
 		const contextual = withInboundEnvelopeContext(error, value);
 		const rejected = new ProtocolV2Error('INBOUND_MESSAGE_REJECTED',
-			`Dropped one ${header.type}, connection kept (${count} so far with this error): ${error.code ?? 'PROTOCOL_ERROR'} ${contextual.message}`,
+			`${what} one ${header.type}, connection kept (${count} so far with this error): ${error.code ?? 'PROTOCOL_ERROR'} ${contextual.message}`,
 			{ cause: error });
 		this.#emitSafely('messageRejected', { error: rejected, type: header.type, agentId: header.agentId, messageId: header.messageId, count, connectionEpoch });
 	}
@@ -1261,6 +1288,10 @@ export class MultiplexedServerBridge extends EventEmitter {
 				return;
 			}
 		}
+		if (this.#conversationsFull(event)) {
+			this.#reportRejectedPayload(event, event, new ProtocolV2Error('CONVERSATION_BACKPRESSURE', 'Too many messages are already waiting'), connectionEpoch);
+			return;
+		}
 		if (this.#inboundEntries.size >= this.#inboundConnectionQueueCap
 				|| (this.#inboundQueuedByAgent.get(event.agentId) ?? 0) >= this.#inboundAgentQueueCap) {
 			this.#drainInbound();
@@ -1277,11 +1308,30 @@ export class MultiplexedServerBridge extends EventEmitter {
 		this.#inboundQueue.push(entry);
 		this.#inboundEntries.add(entry);
 		this.#inboundQueuedByAgent.set(event.agentId, agentCount + 1);
+		if (event.type === 'conversation_event') {
+			this.#waitingConversations.set(event.agentId, (this.#waitingConversations.get(event.agentId) ?? 0) + 1);
+			this.#waitingConversationCount++;
+		}
 		if (!this.#inboundReadPaused && this.#inboundEntries.size >= Math.max(1, Math.floor(this.#inboundConnectionQueueCap * 0.75))) {
 			socket.pause?.();
 			this.#inboundReadPaused = true;
 		}
 		if (!this.#receivingData) this.#scheduleInboundDrain();
+	}
+
+	/** Read before validation too, so nothing about the message is certain here. */
+	#inboundFull(message) {
+		return this.#inboundEntries.size >= this.#inboundConnectionQueueCap
+			|| (this.#inboundQueuedByAgent.get(message?.agentId) ?? 0) >= this.#inboundAgentQueueCap
+			|| this.#conversationsFull(message);
+	}
+
+	/** Whether the messages waiting for this agent, or for all agents together, already use their share of the room. */
+	#conversationsFull(message) {
+		if (message?.type !== 'conversation_event') return false;
+		const limit = message.payload?.operator === true ? WAITING_OPERATOR_CONVERSATIONS : WAITING_CONVERSATIONS;
+		return (this.#waitingConversations.get(message.agentId) ?? 0) >= Math.min(limit.perAgent, Math.ceil(this.#inboundAgentQueueCap * limit.agentShare))
+			|| this.#waitingConversationCount >= Math.ceil(this.#inboundConnectionQueueCap * limit.linkShare);
 	}
 
 	#scheduleInboundDrain() {
@@ -1322,13 +1372,21 @@ export class MultiplexedServerBridge extends EventEmitter {
 		const count = this.#inboundQueuedByAgent.get(entry.event.agentId) ?? 0;
 		if (count <= 1) this.#inboundQueuedByAgent.delete(entry.event.agentId);
 		else this.#inboundQueuedByAgent.set(entry.event.agentId, count - 1);
+		if (entry.event.type === 'conversation_event') {
+			const waiting = this.#waitingConversations.get(entry.event.agentId) ?? 0;
+			if (waiting <= 1) this.#waitingConversations.delete(entry.event.agentId);
+			else this.#waitingConversations.set(entry.event.agentId, waiting - 1);
+			this.#waitingConversationCount--;
+		}
 		this.#resumeInboundReads(entry.socket, entry.connectionEpoch);
 	}
 
+	/** Waiting messages have their own limit, so they alone never keep the link unread: everything else on it comes the same way. */
 	#resumeInboundReads(socket, connectionEpoch) {
 		if (this.#inboundReadPaused && !this.#receivingData
 				&& this.#isCurrentConnection(socket, connectionEpoch)
-				&& this.#inboundEntries.size <= Math.floor(this.#inboundConnectionQueueCap * 0.5)) {
+				&& this.#inboundEntries.size < Math.max(1, Math.floor(this.#inboundConnectionQueueCap * 0.75))
+				&& this.#inboundEntries.size - this.#waitingConversationCount <= Math.floor(this.#inboundConnectionQueueCap * 0.5)) {
 			this.#inboundReadPaused = false;
 			socket.resume?.();
 		}
@@ -1341,6 +1399,8 @@ export class MultiplexedServerBridge extends EventEmitter {
 		this.#inboundQueue = [];
 		this.#inboundEntries.clear();
 		this.#inboundQueuedByAgent.clear();
+		this.#waitingConversations.clear();
+		this.#waitingConversationCount = 0;
 		this.#inboundDispatchScheduled = false;
 		this.#inboundReadPaused = false;
 	}
@@ -2153,12 +2213,15 @@ function normalizeDeath(value) {
 function normalizeConversationEvent(value) {
 	exactKeys(
 		value,
-		['sequence', 'kind', 'sourceId', 'sourceName', 'operator', 'recipientId', 'scope', 'text', 'goalRevision', 'observedAtEpochMs'],
+		['sequence', 'kind', 'sourceId', 'sourceName', 'operator', 'recipientId', 'scope', 'text', 'goalRevision', 'observedAtEpochMs', 'wakes'],
 		['sequence', 'kind', 'sourceId', 'recipientId', 'scope', 'text', 'goalRevision', 'observedAtEpochMs'],
 		'conversation_event',
 	);
 	if (value.operator !== undefined && typeof value.operator !== 'boolean') {
 		throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.operator must be boolean');
+	}
+	if (value.wakes !== undefined && typeof value.wakes !== 'boolean') {
+		throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.wakes must be boolean');
 	}
 	const kind = requireIdentifier(value.kind, 'conversation_event.kind');
 	if (!['agent_message', 'player_message', 'player_steer', 'proximity_speech'].includes(kind)) {
@@ -2168,6 +2231,8 @@ function normalizeConversationEvent(value) {
 	if (!['public', 'direct', 'proximity'].includes(scope)) {
 		throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.scope is invalid');
 	}
+	const text = boundedCodePointText(value.text, 'conversation_event.text', MAX_CONVERSATION_LENGTH);
+	if (BLANK_CONVERSATION_TEXT.test(text)) throw new ProtocolV2Error('INVALID_PAYLOAD', 'conversation_event.text must not be blank');
 	return {
 		sequence: nonnegativeInteger(value.sequence, 'conversation_event.sequence'),
 		kind,
@@ -2176,9 +2241,10 @@ function normalizeConversationEvent(value) {
 		...(value.operator === true ? { operator: true } : {}),
 		recipientId: boundedText(value.recipientId, 'conversation_event.recipientId', MAX_IDENTIFIER_LENGTH),
 		scope,
-		text: boundedCodePointText(value.text, 'conversation_event.text', MAX_CONVERSATION_LENGTH),
+		text,
 		goalRevision: revision(value.goalRevision, 'conversation_event.goalRevision'),
 		observedAtEpochMs: nonnegativeInteger(value.observedAtEpochMs, 'conversation_event.observedAtEpochMs'),
+		...(value.wakes === undefined ? {} : { wakes: value.wakes }),
 	};
 }
 
@@ -2967,6 +3033,32 @@ function normalizeActionTiming(value) {
 	const keys = ['acceptedAtEpochMs', 'startedAtEpochMs', 'startedTick', 'endedTick'];
 	exactKeys(value, keys, [], 'action_result.timing');
 	return Object.fromEntries(keys.filter((key) => value[key] !== undefined).map((key) => [key, nonnegativeInteger(value[key], `timing.${key}`)]));
+}
+
+/**
+ * What can still be used of a terminal result that fails validation, or null. The server sends a result again on every
+ * connection until it is acknowledged, so refusing one for a detail would close the link for ever. Which action it is, how
+ * it ended and the proof must be right; of the rest, each fact that can be read stays. The same result always reads the
+ * same, also when the server has dropped its timing meanwhile.
+ */
+function readableActionResult(value) {
+	const { goalRevision, actionId, commandId, actionType, state, replayProof } = value;
+	const usable = (read, otherwise) => { try { return read(); } catch { return otherwise; } };
+	let kept = usable(() => normalizeActionResult({
+		goalRevision, actionId, commandId, actionType, state, ...(replayProof === undefined ? {} : { replayProof }),
+		traceId: usable(() => requireTraceId(value.traceId), actionId),
+		reasonCode: usable(() => boundedText(value.reasonCode, 'reasonCode', MAX_REASON_CODE_LENGTH), 'RESULT_UNREADABLE'),
+		message: usable(() => boundedText(value.message, 'message', MAX_RESULT_MESSAGE_LENGTH, 0), ''),
+		elapsedMs: usable(() => nonnegativeInteger(value.elapsedMs, 'elapsedMs'), 0),
+		observedAtEpochMs: usable(() => nonnegativeInteger(value.observedAtEpochMs, 'observedAtEpochMs'), 0),
+	}), null);
+	if (kept === null) return null;
+	// "Never started" beside "did something" is no evidence for either: saying nothing leaves the bot to look for itself.
+	const started = value.physicalAttempted === true && value.executionStarted !== true ? [] : ['executionStarted', 'physicalAttempted'];
+	for (const fact of [...started, 'timing', 'actionObservation', 'breakOutcome', 'cause', 'pausedBy']) {
+		if (value[fact] !== undefined) kept = usable(() => normalizeActionResult({ ...kept, [fact]: value[fact] }), kept);
+	}
+	return kept;
 }
 
 function terminalResultFingerprint(payload) {
