@@ -21,6 +21,7 @@ import dev.agaminggod.mineagen.client.gui.AgentRosterGridLayoutVerification;
 import dev.agaminggod.mineagen.client.gui.AgentRosterGridVerification;
 import dev.agaminggod.mineagen.client.gui.ConsoleThemeVerification;
 import dev.agaminggod.mineagen.client.gui.LocalizationVerification;
+import dev.agaminggod.mineagen.client.gui.ground.GroundSightVerification;
 import dev.agaminggod.mineagen.client.control.AgentClientPresentationVerification;
 import dev.agaminggod.mineagen.client.navigation.LocalPathfinderVerification;
 import dev.agaminggod.mineagen.control.AgentControlVerification;
@@ -313,6 +314,7 @@ public final class VerificationMain {
 		passedAssertions += AgentControlSelectionStateVerification.verify();
 		passedAssertions += AgentRosterViewStateVerification.verify();
 		passedAssertions += runSuite(AgentControlLayoutVerification.class, AgentControlLayoutVerification::verify);
+		passedAssertions += runSuite(GroundSightVerification.class, GroundSightVerification::verify);
 		passedAssertions += AgentNowCardLayoutVerification.verify();
 		passedAssertions += dev.agaminggod.mineagen.control.AgentNowCardVerification.verify();
 		passedAssertions += AgentControlSubmissionVerification.verify();

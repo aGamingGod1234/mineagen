@@ -8,6 +8,7 @@
     "EntityRendererRiskMixin",
     "CameraEyeHeightAccessor",
     "ClientPlayerDisplayNameMixin",
+    "GuiGraphicsExtractorAccessor",
     "PlayerInfoMixin",
     "PlanItemIconsRenderMixin",
     "SkinManagerMixin",
