@@ -43,6 +43,7 @@ test('with work.farm on do_step farm is one background order with a ten minute l
 	const step = JSON.parse(on.text).find((tool) => tool.name === 'do_step').inputSchema.properties;
 	assert.ok(step.verb.enum.includes('farm'));
 	assert.match(step.target.description, /farm \{job:crops\|breed\|shear\|milk\|trees/);
+	assert.match(step.target.description, /Only when asked, or on what you planted or bred yourself/);
 	assert.equal(on.actions[0].call, 'do_step {verb:"farm",target:{job:"crops"}}');
 	assert.deepEqual(on.crops, { kind: 'start_action', actionType: 'farm', arguments: { timeoutMs: 600_000, job: 'crops', what: 'wheat', count: 12 }, after: 'act-1' });
 	assert.equal(on.timed.arguments.timeoutMs, 60_000);
