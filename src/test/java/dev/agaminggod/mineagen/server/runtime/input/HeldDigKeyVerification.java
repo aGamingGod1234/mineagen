@@ -2,6 +2,8 @@ package dev.agaminggod.mineagen.server.runtime.input;
 
 import static dev.agaminggod.mineagen.verification.Verify.check;
 
+import net.minecraft.world.item.Items;
+
 /** The pause after a broken block runs out as it does for a client whose attack key stays held, and never sooner. */
 public final class HeldDigKeyVerification {
 	private HeldDigKeyVerification() { }
@@ -29,6 +31,10 @@ public final class HeldDigKeyVerification {
 		hits.tick(5, true, true, () -> true);
 		check(hits.tick(5, false, true, () -> true) == 5, "a press spent on a mob was a new one");
 		check(new HeldDigKey().tick(3, false, true, () -> true) == 3, "no press seen, no key held");
-		return 14;
+		HeldDigKey hand = new HeldDigKey();
+		hand.sameHand(0, Items.IRON_PICKAXE);
+		check(hand.sameHand(0, Items.IRON_PICKAXE) && hand.sameHand(3, Items.IRON_SHOVEL), "the same tool, or another slot by its key, keeps the key held");
+		check(!hand.sameHand(3, Items.STONE_SHOVEL), "a tool swapped in from the bag needs the inventory open");
+		return 16;
 	}
 }

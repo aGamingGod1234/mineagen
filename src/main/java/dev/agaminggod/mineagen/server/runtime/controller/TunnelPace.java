@@ -2,22 +2,24 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 
 import dev.agaminggod.mineagen.server.Switches;
 import dev.agaminggod.mineagen.server.runtime.OreHarvestFacts;
+import java.util.function.BiPredicate;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.server.level.ServerPlayer;
-import net.minecraft.world.level.block.FallingBlock;
+import net.minecraft.world.level.block.Fallable;
 import net.minecraft.world.level.block.state.BlockState;
 import net.minecraft.world.phys.BlockHitResult;
 
 /**
- * The pace of a walk's tunnel, never its shape. A cut whose every wall is in view, dry and full needs no wait for a flow
+ * The pace of a walk's tunnel, never its shape. A cut whose every wall is in view, dry and firm needs no wait for a flow
  * or a fall, and on the way through it the pick already works on the block it leads to, as a player holds forward and
  * attack. Anything unseen, wet, open or loose beside the cut keeps the wait.
  */
 final class TunnelPace {
-	private BlockPos ahead;
+	private BlockPos ahead, opened;
+	private boolean pressed;
 
 	/** Off unless -Dmineagen.travel.tunnelPace=true. */
 	static boolean enabled() {
@@ -38,7 +40,8 @@ final class TunnelPace {
 				BlockPos wall = cell.relative(side);
 				BlockState state = now.apply(wall);
 				if (state == null || !state.getFluidState().isEmpty() || !fullBlock.test(wall)) return false;
-				if (side == Direction.UP && state.getBlock() instanceof FallingBlock) return false;
+				// Loose ground hangs where the block that held it was just mined: a floor of it falls two ticks later.
+				if (state.getBlock() instanceof Fallable) return false;
 			}
 		}
 		return true;
@@ -53,20 +56,47 @@ final class TunnelPace {
 	/** The head block the tunnel goes on with past {@code goal}, or null: the caller has judged that the tunnel does. */
 	void walksTo(BlockPos head) {
 		ahead = head;
+		opened = null;
+		pressed = false;
 	}
 
-	/** The block to mine while walking up to it, with the tool in hand; null when there is none to begin on. */
-	BlockPos mineAhead(ServerPlayer player) {
+	/** The block to mine while walking up to it, with the tool in hand; null when there is none to begin on. Asked every tick. */
+	BlockPos mineAhead(ServerPlayer player, BiPredicate<ServerPlayer, BlockPos> mayModify) {
 		if (ahead == null) return null;
 		BlockState state = player.level().getBlockState(ahead);
-		if (state.isAir() || !state.getFluidState().isEmpty() || !state.isCollisionShapeFullBlock(player.level(), ahead)
-				|| state.getBlock() instanceof FallingBlock || TravelBuilder.toolSlot(player, state) != player.getInventory().getSelectedSlot()
+		if (state.isAir() || !state.getFluidState().isEmpty()) {
+			opened = ahead;
+			return ahead = null;
+		}
+		// The questions the tunnel step asks of every block on every tick: lava may have come into view on the way.
+		if (!state.isCollisionShapeFullBlock(player.level(), ahead) || state.getBlock() instanceof Fallable || TravelBuilder.unmineable(state) != null
+				|| TravelBuilder.seenLavaBeside(new MinecraftNavigationWorld(player.level(), player), ahead) || !mayModify.test(player, ahead)
+				|| TravelBuilder.mineTicks(player, state, state.getDestroySpeed(player.level(), ahead))[1] > TravelBuilder.maximumTunnelMineTicks(state)
+				|| TravelBuilder.toolSlot(player, state) != player.getInventory().getSelectedSlot()
 				|| OreHarvestFacts.stopReason(player, state, ahead) != null) return ahead = null;
 		return player.getEyePosition().distanceTo(net.minecraft.world.phys.Vec3.atCenterOf(ahead)) > 4.5D ? null : ahead;
 	}
 
-	static boolean aimedAt(ServerPlayer player, BlockPos block) {
+	/** Whether the crosshair is on the block to mine, and so the attack key goes down. */
+	boolean press(ServerPlayer player, BlockPos block) {
 		BlockHitResult hit = TravelBuilder.crosshair(player);
-		return hit != null && hit.getBlockPos().equals(block);
+		return pressed = hit != null && hit.getBlockPos().equals(block);
+	}
+
+	/** On arrival: whether the key is still down with its block gone, so that it would start on whatever stands behind. */
+	boolean letGo(ServerPlayer player) {
+		boolean stale = pressed && (ahead == null || player.level().getBlockState(ahead).isAir());
+		pressed = false;
+		return stale;
+	}
+
+	/** The block mined on the way, once fluid stands in it; the walk backs off as from a flooded cut. */
+	BlockPos flooded(ServerPlayer player) {
+		return opened != null && !player.level().getBlockState(opened).getFluidState().isEmpty() ? opened : null;
+	}
+
+	/** Whether the block mined on the way opened onto lava in view: the walk goes no nearer. */
+	boolean lavaBehind(ServerPlayer player) {
+		return opened != null && TravelBuilder.seenLavaBeside(new MinecraftNavigationWorld(player.level(), player), opened);
 	}
 }

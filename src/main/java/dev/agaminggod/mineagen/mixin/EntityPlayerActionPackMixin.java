@@ -5,6 +5,7 @@ import carpet.patches.EntityPlayerMPFake;
 import dev.agaminggod.mineagen.server.runtime.controller.BrinkGuard;
 import dev.agaminggod.mineagen.server.runtime.input.CarpetActionArbitration;
 import dev.agaminggod.mineagen.server.runtime.input.CarpetInputStateSink;
+import dev.agaminggod.mineagen.server.runtime.input.DigPause;
 import dev.agaminggod.mineagen.server.runtime.input.HeldDigKey;
 import dev.agaminggod.mineagen.server.runtime.input.ModelPlayerInputBridge;
 import dev.agaminggod.mineagen.server.runtime.input.VanillaMoveInput;
@@ -21,7 +22,7 @@ import org.spongepowered.asm.mixin.injection.Inject;
 import org.spongepowered.asm.mixin.injection.callback.CallbackInfo;
 
 @Mixin(value = EntityPlayerActionPack.class, remap = false)
-abstract class EntityPlayerActionPackMixin {
+abstract class EntityPlayerActionPackMixin implements DigPause.Pack {
 	@Inject(method = "getTarget", at = @At("HEAD"), cancellable = true)
 	private static void mineagen$reuseAttackTarget(ServerPlayer player,
 			org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable<net.minecraft.world.phys.HitResult> callback) {
@@ -55,6 +56,16 @@ abstract class EntityPlayerActionPackMixin {
 	@Unique
 	private final HeldDigKey mineagen$heldDigKey = new HeldDigKey();
 
+	/** What is left of the pause after a broken block while a block that breaks at the first touch is hit. */
+	@Unique
+	private int mineagen$owedPause;
+
+	@Override
+	public void mineagen$passPause(boolean owed) {
+		mineagen$owedPause = owed ? blockHitDelay : 0;
+		blockHitDelay = 0;
+	}
+
 	@Inject(method = "onUpdate", at = @At("TAIL"))
 	private void mineagen$applyAuthoredVehicleInputs(CallbackInfo callback) {
 		// Replaces Carpet's sneak-only 0.3 with the client's item-use, crouch/crawl and Swift Sneak scaling.
@@ -75,6 +86,10 @@ abstract class EntityPlayerActionPackMixin {
 			if (player.isSprinting() != keep) player.setSprinting(keep);
 		}
 		ModelPlayerInputBridge.tickPlayer(player);
+		if (mineagen$owedPause > 0 && actions.containsKey(EntityPlayerActionPack.ActionType.ATTACK)) {
+			blockHitDelay = Math.max(blockHitDelay, mineagen$owedPause);
+			mineagen$owedPause = 0;
+		}
 		if (player instanceof EntityPlayerMPFake)
 			blockHitDelay = mineagen$heldDigKey.tick(player, blockHitDelay, actions.containsKey(EntityPlayerActionPack.ActionType.ATTACK));
 	}

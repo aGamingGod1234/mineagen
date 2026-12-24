@@ -259,8 +259,7 @@ public final class OperatorActionDispatcher {
 				&& !agent.level().getBlockState(blockHit.getBlockPos()).isAir()) {
 			// Carpet's blockHitDelay is vanilla's destroyDelay. Without body.digPauseKept every click drops it, so that a
 			// short click pulse does not only count it down.
-			if (DigPause.dropped(agent, blockHit.getBlockPos()))
-				((EntityPlayerActionPackAccessor) OfflineAgentPlayers.actions(agent)).mineagen$setBlockHitDelay(0);
+			DigPause.press(agent, blockHit.getBlockPos());
 			keys.blockClicked();
 			return Outcome.BLOCK_TARGETED;
 		}

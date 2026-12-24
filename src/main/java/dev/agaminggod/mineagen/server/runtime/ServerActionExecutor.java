@@ -4262,8 +4262,7 @@ public final class ServerActionExecutor {
 		 * action drops it; with it only a block that breaks at the first touch does, as on a client.
 		 */
 		private void clearPostBreakDelay() {
-			if (!DigPause.dropped(player, block)) return;
-			((EntityPlayerActionPackAccessor) (Object) OfflineAgentPlayers.actions(player)).mineagen$setBlockHitDelay(0);
+			DigPause.press(player, block);
 		}
 
 		/** A changed plant counts only with this action's removal receipt; the next target is revalidated afterward. */
