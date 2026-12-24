@@ -43,8 +43,6 @@ public final class GameThreadWaitVerification {
 			Map.entry("CoordinatorProcessSupervisor.OwnedMaintenanceWorker.close", "ends its own thread at the stop"),
 			Map.entry("lock FixtureServerHost.lifecycleLock", "a test host, between games"),
 			Map.entry("FixtureServerHost.loadWorldData", "a test host, before it starts a game"),
-			Map.entry("FixtureHostMinecraftServerMixin.mineagen$skipChunkSaveWhenDiscarding", "Minecraft's own save at the stop, which a test host can leave out"),
-			Map.entry("FixtureHostMinecraftServerMixin.mineagen$skipPlayerSaveWhenDiscarding", "Minecraft's own save at the stop, which a test host can leave out"),
 			Map.entry("AgentSavedData.get", SAVED),
 			Map.entry("ObservedWorldIdentity.get", SAVED),
 			Map.entry("PovParkedHomes.get", SAVED),
