@@ -45,6 +45,7 @@ public final class AgentControlClient {
 	private static int refreshCountdown;
 	private static int snapshotContentHash;
 	private static String snapshotError = "";
+	private static boolean serverHasOtherVersion;
 	private static final SnapshotAcknowledgements SNAPSHOT_ACKNOWLEDGEMENTS = new SnapshotAcknowledgements();
 
 	private AgentControlClient() {
@@ -89,6 +90,7 @@ public final class AgentControlClient {
 	}
 
 	public static Optional<String> snapshotError() {
+		if (serverHasOtherVersion) return Optional.of("This server has another version of Mineagen. Ask its owner which one, and use the same.");
 		return Optional.of(snapshotError).filter(value -> !value.isBlank());
 	}
 
@@ -190,7 +192,8 @@ public final class AgentControlClient {
 	}
 
 	private static void acceptSnapshot(AgentControlSnapshot nextSnapshot) {
-		Objects.requireNonNull(nextSnapshot, "nextSnapshot must not be null");
+		serverHasOtherVersion = nextSnapshot == null;
+		if (nextSnapshot == null) return;
 		long acknowledgedMutationId = SNAPSHOT_ACKNOWLEDGEMENTS.acceptSnapshot();
 		AgentControlSnapshot previous = SNAPSHOTS.current().orElse(null);
 		if (!SnapshotRevisionPolicy.isNewer(previous, nextSnapshot)) return;
@@ -229,6 +232,7 @@ public final class AgentControlClient {
 		refreshCountdown = 0;
 		snapshotContentHash = 0;
 		snapshotError = "";
+		serverHasOtherVersion = false;
 		SNAPSHOT_ACKNOWLEDGEMENTS.clear();
 	}
 

@@ -64,6 +64,8 @@ Stop the server, copy the world and `mineagen-runtime` somewhere safe, replace t
 
 Your settings file is never changed by an update, so new defaults, such as newer Claude models, do not reach you. To get them, stop the server, rename `dynamic-agents.json` and start: Mineagen writes a fresh one, and you copy your own changes over.
 
+Tell your players which version you run now: everybody needs the same one. With another one they can still play, but if the two versions don't understand each other, the control center says so and stays empty.
+
 If a new version's AI side fails three times at the start, Mineagen goes back to the one that worked before.
 
 If a version can't read one of your saved agents, for example after you went back to an older Mineagen, the others stay. The console names the missing one, and the saved file is kept beside the new one as `codex_agents-unread-<date>.dat`, in `dimensions/minecraft/overworld/data/mineagen` in the world folder.
