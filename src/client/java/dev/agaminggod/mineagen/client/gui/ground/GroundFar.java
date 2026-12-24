@@ -41,6 +41,9 @@ final class GroundFar extends GroundView {
 		int top(int dx, int dz);
 
 		BlockState state(int dx, int dy, int dz);
+
+		/** Sky light and lamp light together, 0 to 30. New land comes without its light, which follows a little later. */
+		int light(int dx, int dy, int dz);
 	}
 
 	final GroundCamera camera;
@@ -69,6 +72,7 @@ final class GroundFar extends GroundView {
 			int a = (row + side) / 2, b = (row - side) / 2, x = camera.x(a, b), z = camera.z(a, b);
 			int low = Math.max(at - FACE, Math.min(at, Math.min(groundOr(a + 1, b, at), groundOr(a, b + 1, at)) + 1));
 			if (!GroundBuilder.onScreen(row, low - WATER, at + PLANTS)) continue;
+			mixed = mixed * 31 + land.light(x, at + 1, z);
 			for (int y = low; y <= at; y++) mixed = mixed * 31 + add(a, b, y, below(land.state(x, y, z)));
 			for (int y = low - 1; y > low - WATER && !land.state(x, y + 1, z).getFluidState().isEmpty(); y--) mixed = mixed * 31 + add(a, b, y, below(land.state(x, y, z)));
 			for (int y = at + 1, top = Math.min(land.top(x, z), at + PLANTS); y <= top; y++) {
@@ -140,6 +144,12 @@ final class GroundFar extends GroundView {
 				BlockPos pos = centre.offset(dx, dy, dz);
 				LevelChunk chunk = chunk(pos.getX(), pos.getZ());
 				return chunk == null ? AIR : chunk.getBlockState(pos);
+			}
+
+			@Override
+			public int light(int dx, int dy, int dz) {
+				BlockPos pos = centre.offset(dx, dy, dz);
+				return level.getBrightness(LightLayer.SKY, pos) + level.getBrightness(LightLayer.BLOCK, pos);
 			}
 		};
 	}

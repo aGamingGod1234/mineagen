@@ -215,6 +215,7 @@ public final class GroundSightVerification {
 			land.clear();
 			GroundFar whole = GroundFar.of(null, BlockPos.ZERO, camera, plain);
 			check(whole != null && !whole.blocks.isEmpty(), "land far below shows, from " + camera);
+			check(GroundFar.of(null, BlockPos.ZERO, camera, far(height, land, 0)).key != whole.key, "land whose light comes late is looked at again, from " + camera);
 			check(whole.heightAt(80) <= -29 && whole.heightAt(80) >= -35, "the sky begins over the land as high as it lies, from " + camera);
 			int faces = 0;
 			for (long at : whole.blocks.keySet()) {
@@ -267,6 +268,10 @@ public final class GroundSightVerification {
 	}
 
 	private static GroundFar.Land far(java.util.function.ToIntFunction<BlockPos> height, Map<BlockPos, BlockState> land) {
+		return far(height, land, 15);
+	}
+
+	private static GroundFar.Land far(java.util.function.ToIntFunction<BlockPos> height, Map<BlockPos, BlockState> land, int light) {
 		return new GroundFar.Land() {
 			@Override
 			public int ground(int dx, int dz) {
@@ -276,6 +281,11 @@ public final class GroundSightVerification {
 			@Override
 			public int top(int dx, int dz) {
 				return ground(dx, dz);
+			}
+
+			@Override
+			public int light(int dx, int dy, int dz) {
+				return light;
 			}
 
 			@Override
