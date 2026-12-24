@@ -3,6 +3,7 @@ package dev.agaminggod.mineagen.server.runtime.controller;
 import dev.agaminggod.mineagen.client.navigation.GridPosition;
 import dev.agaminggod.mineagen.client.navigation.LocalPathfinder;
 import dev.agaminggod.mineagen.client.navigation.WalkabilityView;
+import dev.agaminggod.mineagen.server.perception.ThreatPerception;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -15,10 +16,6 @@ import java.util.function.Predicate;
 final class HopDown {
 	/** Deepest drop taken; vanilla costs a point of health for each block past the third. */
 	static final int MAX_DROP = 5;
-	/** Health a trip keeps after its next hop. */
-	static final float HEALTH_LEFT = 12.0F;
-	/** Health all hops of one trip may cost. */
-	static final float MAX_LOST = 6.0F;
 	static final int MAX_HOPS = 4;
 	static final int MAX_PEEKS = 6;
 	/** Steps to an edge worth looking over. */
@@ -54,7 +51,7 @@ final class HopDown {
 
 	/** Whether the body can afford the deepest hop, and the trip has not already asked from about here. */
 	boolean mayStart(float health, double left) {
-		return hops < MAX_HOPS && health - damage(MAX_DROP) >= HEALTH_LEFT && lost + damage(MAX_DROP) <= MAX_LOST
+		return hops < MAX_HOPS && health - damage(MAX_DROP) >= ThreatPerception.HOP_HEALTH_LEFT && lost + damage(MAX_DROP) <= ThreatPerception.HOP_HEALTH_SPENT
 				&& !(left > spentLeft - GAIN);
 	}
 
@@ -84,7 +81,7 @@ final class HopDown {
 
 	/** Whether this loss is the fall the hop was taken for. */
 	boolean takes(String source, boolean fromEntity, float loss) {
-		if (!falling || fromEntity || !"fall".equals(source) || loss > damage(MAX_DROP) + 0.01F || lost + loss > MAX_LOST + 0.01F) return false;
+		if (!falling || fromEntity || !"fall".equals(source) || loss > damage(MAX_DROP) + 0.01F || lost + loss > ThreatPerception.HOP_HEALTH_SPENT + 0.01F) return false;
 		lost += loss;
 		return true;
 	}
