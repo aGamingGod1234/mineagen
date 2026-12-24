@@ -752,7 +752,8 @@ public final class AgentCommands {
 	}
 
 	private static String status(CommandContext<CommandSourceStack> context, AgentRecord record) {
-		return CommandVoice.status(who(context, record), record.currentGoal().map(goal -> goal.prompt()).orElse(""), record.queuedGoals().size());
+		return CommandVoice.status(who(context, record), record.currentGoal().map(goal -> goal.prompt()).orElse(""), record.queuedGoals().size(),
+				AgentServerRuntime.awaitingConfirmation(context.getSource().getServer(), record.agentId()));
 	}
 
 	private static String formatStatus(AgentRecord record) {
