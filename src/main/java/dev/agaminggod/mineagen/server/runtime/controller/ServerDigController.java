@@ -1052,7 +1052,7 @@ public final class ServerDigController implements ServerController {
 		return refilled.equals(opening) || refilled.equals(opening.above()) ? opening : null;
 	}
 
-	/** Keep the ceiling intact and close the opening at eye level. Never dig the plug straight back out. */
+	/** Keep the ceiling intact and close the opening at eye level, then stop. A new climb may choose this heading again. */
 	private TickResult closeFloodedStep(ServerPlayer player, BlockPos opening) {
 		String why = "Water flowed into the step at " + cell(opening) + "; stopped before opening the roof";
 		if (sealFluids && sealsThisStep < MAX_SEALS_PER_STEP && seals < MAX_SEALS

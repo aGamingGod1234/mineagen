@@ -2243,6 +2243,8 @@ final class ReflexActions {
 		private static final int LOOK_TICKS = (int) Math.ceil(360 / AgentInputStates.MAX_TURN_STEP_DEGREES);
 		private static final int RETREAT_TICKS = LOOK_TICKS + 2 * SwimPlanning.AIR_TICKS_PER_SECOND;
 		private BlockPos fallEye;
+		/** The tick the first air search ended: the waterfall is judged then, and its look and retreat run from there. */
+		private int fallTick;
 		private BlockPos lowerAir;
 
 		/** Try a single step down through a waterfall only when the column overhead is known to end in rock. */
@@ -2305,18 +2307,18 @@ final class ReflexActions {
 			var seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player);
 			java.util.function.Function<BlockPos, BlockState> known = p -> seen.known(p.getX(), p.getY(), p.getZ());
 			var eye = BlockPos.containing(player.getEyePosition());
-			if (ticks == 1 && player.getAirSupply() >= 3 * SwimPlanning.AIR_TICKS_PER_SECOND && !player.isSwimming()
+			if (ticks == fallTick && player.getAirSupply() >= 3 * SwimPlanning.AIR_TICKS_PER_SECOND && !player.isSwimming()
 					&& cappedFall(eye, known)) fallEye = eye;
 			if (fallEye == null || lowerAir == null && !eye.equals(fallEye)) return null;
 			BlockPos door = lowerDoor(fallEye, known);
-			if (lowerAir == null && door == null && ticks <= LOOK_TICKS) {
+			if (lowerAir == null && door == null && ticks - fallTick < LOOK_TICKS) {
 				// Look around once before rising. Don't move into an unknown gap.
 				input.accept(new AgentInputState(0, 0, false, false, false, false, false,
 						Mth.wrapDegrees(player.getYRot() + AgentInputStates.MAX_TURN_STEP_DEGREES),
 						AgentInputStates.turnPitch(player.getXRot(), 30), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
 				return Step.running("looking for air below the waterfall");
 			}
-			if (door == null || lowerAir != null && !door.equals(lowerAir) || ticks > RETREAT_TICKS
+			if (door == null || lowerAir != null && !door.equals(lowerAir) || ticks - fallTick >= RETREAT_TICKS
 					|| !onApproach(fallEye, door, eye)) return null;
 			lowerAir = door;
 			// Crouching on the lip prevents walking off it. Let the current carry us down, never jump into the roof.
@@ -2342,6 +2344,8 @@ final class ReflexActions {
 			if (surfacedTicks >= 10 || !inWater) return Step.done("surfaced");
 			ticks++;
 			var surface = airRoute(player);
+			boolean searching = player.isUnderWater() && WaterAirFacts.surface(player).searching();
+			if (fallTick == 0 && !searching) fallTick = ticks;
 			if (lowerAir == null && (surface != null || !player.isUnderWater())) fallEye = null;
 			// Finish a confirmed short crossing even as the old breath disappears behind us.
 			if (lowerAir != null) {
@@ -2375,7 +2379,7 @@ final class ReflexActions {
 				}
 			}
 			if (searchCeiling && surface == null && player.isUnderWater()) {
-				if ((ticks == 1 || fallEye != null) && !WaterAirFacts.surface(player).searching()) {
+				if ((ticks == fallTick || fallEye != null) && !searching) {
 					Step retreat = leaveFall(player, input);
 					if (retreat != null) return retreat;
 					fallEye = null;
