@@ -31,7 +31,7 @@ abstract class GroundView implements BlockAndTintGetter {
 			public BlockState getBlockState(BlockPos pos) {
 				int dx = pos.getX() - cells.x, dy = pos.getY() - cells.y, dz = pos.getZ() - cells.z;
 				BlockState real = cells.state(dx, dy, dz);
-				if (real == null) return AIR;
+				if (real == null || builder.cutAway(dx, dy, dz)) return AIR;
 				return cells.open(dx, dy, dz) ? real : builder.shown(real, dx, dy, dz);
 			}
 

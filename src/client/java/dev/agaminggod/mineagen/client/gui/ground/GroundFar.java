@@ -1,9 +1,12 @@
 package dev.agaminggod.mineagen.client.gui.ground;
 
 import it.unimi.dsi.fastutil.longs.Long2ObjectLinkedOpenHashMap;
+import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
+import it.unimi.dsi.fastutil.longs.LongSet;
 import java.util.Arrays;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.SectionPos;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.block.EntityBlock;
 import net.minecraft.world.level.block.state.BlockState;
@@ -90,8 +93,21 @@ final class GroundFar extends GroundView {
 		return null;
 	}
 
-	/** Client thread: the land round the bot as the client knows it. */
-	static Land land(ClientLevel level, BlockPos centre) {
+	/** Worker: the land past these cells; none in a cave or under the Nether's roof. */
+	static GroundFar of(GroundCells cells, GroundCamera camera) {
+		if (cells.indoors || cells.level.dimensionType().hasCeiling()) return null;
+		BlockPos centre = new BlockPos(cells.x, cells.y, cells.z);
+		return of(cells.level, centre, camera, land(cells.level, centre));
+	}
+
+	/** Worker: whether the land far below has changed since this picture. */
+	static boolean changed(GroundMesh before) {
+		GroundFar now = of(before.cells, before.camera);
+		return (now == null ? 0 : now.key) != before.far;
+	}
+
+	/** The land round the bot as the client knows it now. */
+	private static Land land(ClientLevel level, BlockPos centre) {
 		return new Land() {
 			private LevelChunk last;
 
@@ -157,6 +173,18 @@ final class GroundFar extends GroundView {
 		return (x * 31 + y) * 31 + z ^ System.identityHashCode(state);
 	}
 
+	/** What is drawn at a place past the box: the surface, plain rock under it, air over it and where the client has no land. */
+	BlockState state(int dx, int dy, int dz) {
+		return at(dx * camera.ax + dz * camera.az, dx * camera.bx + dz * camera.bz, dy);
+	}
+
+	/** The world's 16 block cubes that hold anything of this land that is drawn, as the game numbers them. */
+	LongSet sections() {
+		LongSet sections = new LongOpenHashSet();
+		for (long at : blocks.keySet()) sections.add(SectionPos.asLong(centre.getX() + BlockPos.getX(at) >> 4, centre.getY() + BlockPos.getY(at) >> 4, centre.getZ() + BlockPos.getZ(at) >> 4));
+		return sections;
+	}
+
 	BlockState at(int a, int b, int y) {
 		BlockState state = blocks.get(BlockPos.asLong(camera.x(a, b), y, camera.z(a, b)));
 		if (state != null) return state;
@@ -165,8 +193,7 @@ final class GroundFar extends GroundView {
 	}
 
 	private BlockState at(BlockPos pos) {
-		int dx = pos.getX() - centre.getX(), dz = pos.getZ() - centre.getZ();
-		return at(dx * camera.ax + dz * camera.az, dx * camera.bx + dz * camera.bz, pos.getY() - centre.getY());
+		return state(pos.getX() - centre.getX(), pos.getY() - centre.getY(), pos.getZ() - centre.getZ());
 	}
 
 	@Override

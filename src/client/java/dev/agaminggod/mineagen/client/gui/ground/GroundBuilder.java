@@ -96,7 +96,7 @@ final class GroundBuilder {
 	private final int[] faceColour = new int[4];
 
 	/** {@code before} is the last picture, null for the first. */
-	GroundMesh build(GroundCells cells, float edge, GroundLight light, GroundFar below, Vec3 eye, float yaw, GroundMesh before, BlockStateModelSet set, boolean mayTurn) {
+	GroundMesh build(GroundCells cells, float edge, GroundLight light, Vec3 eye, float yaw, GroundMesh before, BlockStateModelSet set, boolean mayTurn) {
 		GroundCamera current = before == null ? null : before.camera;
 		if (set != modelSet) {
 			modelSet = set;
@@ -105,8 +105,8 @@ final class GroundBuilder {
 		this.light = light;
 		findWhatIsSeen(cells, before == null ? null : before.cells, eye);
 		camera = current == null || mayTurn ? choose(yaw, current) : current;
-		boolean high = below != null && below.camera == camera;
-		mesh = new GroundMesh(cells, camera, edge, light, high ? below.key : 0, set);
+		GroundFar below = GroundFar.of(cells, camera);
+		mesh = new GroundMesh(cells, camera, edge, light, below == null ? 0 : below.key, set);
 		Minecraft minecraft = Minecraft.getInstance();
 		lighter = new BlockModelLighter();
 		fluids = new FluidRenderer(minecraft.getModelManager().getFluidStateModelSet());
@@ -114,7 +114,7 @@ final class GroundBuilder {
 		light.read(LightCoordsUtil.FULL_SKY, lit);
 		cutLight = cells.indoors ? 1F : Math.max(.3F, Math.max(lit[0], Math.max(lit[1], lit[2])));
 		columns();
-		if (high) drawFar(below);
+		if (below != null) drawFar(below);
 		view = GroundView.of(this, cells);
 		draw();
 		return mesh;
@@ -158,10 +158,10 @@ final class GroundBuilder {
 			if (!plain) plain = cells.open(dx + side.getStepX(), dy + side.getStepY(), dz + side.getStepZ())
 					&& (state.isSolidRender() || state.is(BlockTags.LEAVES) || GroundCells.walled(state, side));
 		}
-		if (ore(state)) return seenOres.contains(key(dx, dy, dz)) ? state : rock(cells.level, cells.y + dy);
+		if (ore(state)) return seenOres.contains(key(dx, dy, dz)) ? state : rock(dy);
 		if (plain) return state;
 		if (ground(state)) return state;
-		return rock(cells.level, cells.y + dy);
+		return rock(dy);
 	}
 
 	/**
@@ -183,6 +183,10 @@ final class GroundBuilder {
 				|| state.is(BlockTags.DIRT) || state.is(BlockTags.SAND) && !brushed(state) || state.is(BlockTags.TERRACOTTA) || state.is(BlockTags.LOGS)
 				|| state.is(Blocks.GRASS_BLOCK) || state.is(Blocks.GRAVEL) || state.is(Blocks.SANDSTONE) || state.is(Blocks.END_STONE)
 				|| state.is(Blocks.SOUL_SOIL));
+	}
+
+	private BlockState rock(int dy) {
+		return rock(cells.level, cells.y + dy);
 	}
 
 	/** Sand and gravel with something hidden in it. */
@@ -305,7 +309,15 @@ final class GroundBuilder {
 		if (floors[at] == NO_COLUMN) return y < (row >= 0 ? 0 : cells.indoors ? 2 : TOP);
 		if (y < floors[at]) return !front || y < 0;
 		if (y <= ceilings[at]) return !front || y <= 1 || !tree;
-		return !cells.indoors && !front && cells.sky(camera.x(a, b), ceilings[at], camera.z(a, b)) > 3;
+		// Above ground a hill keeps its top, or the window would open every hollow in it.
+		return !cells.indoors && !front;
+	}
+
+	/** Whether the window has cut away what is here, so that it shades nothing either. */
+	boolean cutAway(int dx, int dy, int dz) {
+		if (camera == null) return false;
+		int a = dx * camera.ax + dz * camera.az, b = dx * camera.bx + dz * camera.bz;
+		return dy >= BOTTOM && dy <= TOP && Math.abs(a) <= SPAN && Math.abs(b) <= SPAN && inRegion(a, b) && !keep(a, b, dy);
 	}
 
 	private boolean solid(int a, int b, int y) {
@@ -363,7 +375,7 @@ final class GroundBuilder {
 		if (!open && solid(a + 1, b, y) && solid(a, b + 1, y) && solid(a, b, y + 1)) return;
 		BlockState real = cells.state(dx, y, dz);
 		BlockState state = open ? real : shown(real, dx, y, dz);
-		hole = !open && hole(dx, y, dz);
+		hole = !open && !cells.indoors && hole(dx, y, dz);
 		BlockPos pos = new BlockPos(cells.x + dx, cells.y + y, cells.z + dz);
 		// The game draws the End's portals in a way of their own and marks them invisible.
 		if (state.getRenderShape() != RenderShape.INVISIBLE || state.is(Blocks.END_PORTAL) || state.is(Blocks.END_GATEWAY)) block(a, b, y, state, open, pos);
@@ -508,7 +520,7 @@ final class GroundBuilder {
 	private void cut(int kind, int a, int b, int y, int na, int nb, int ny, int tint) {
 		boolean near = false;
 		for (int i = -1; i <= 1 && !near; i++) for (int j = -1; j <= 1 && !near; j++) for (int k = -1; k <= 1 && !near; k++) near = openAt(na + i, nb + j, ny + k);
-		float dark = (near ? .60F : .36F) * cutLight / 255F;
+		float dark = (near ? .34F : .15F) * cutLight / 255F;
 		Arrays.fill(faceColour, GroundLight.pack(ARGB.red(tint) * dark, ARGB.green(tint) * dark * .97F, ARGB.blue(tint) * dark * 1.08F));
 		emit(mesh.solid, a, b, y);
 	}
