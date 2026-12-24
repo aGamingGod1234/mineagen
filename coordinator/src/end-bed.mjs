@@ -7,8 +7,8 @@ import { getSwitch } from './switches.mjs';
 /**
  * end.bedByPortal: with the eyes to open the End portal in the bag, the body puts the bed it carries on the portal room's
  * floor and uses it once, so a death in the End wakes it beside the open portal. There is no other quick way back: in the
- * recorded games it woke 700 to 2,573 blocks away 20 times, and got back in 9 times, after 15 to 24 minutes. The body does not walk
- * for it: in 23 of 23 recorded visits it stood still on that floor before it stepped in, in 21 of them where the bed fits.
+ * recorded games it died there 20 times, woke 717 to 2,573 blocks away, and got back in 9 times, after 15 to 24 minutes. The body does not walk
+ * for it: in about 20 of 23 recorded visits it stood still on that floor, where the bed fits, before it stepped in.
  */
 
 const OVERWORLD = 'minecraft:overworld', EYE = 'minecraft:ender_eye', FRAME = 'minecraft:end_portal_frame', PORTAL = 'minecraft:end_portal';
