@@ -91,7 +91,7 @@ public final class CommandAnswersVerification {
 			answers(empty, "goal cancel nonsense", "INVALID_GOAL_DRAFT_ID: Draft ID must be a UUID", "That isn't a task you can answer. Use the command from the message.");
 			answers(ready, "status Rook", "Rook | Ready. Current task: none. Queued tasks: 0.", "Rook has nothing to do yet.");
 			answers(ready, "list", "Rook | Ready. Current task: none. Queued tasks: 0.", "Rook has nothing to do yet.");
-			answers(ready, "stop Rook", "Stopped Rook's current action (no task to pause).", "Rook has stopped. It had no task to pause.");
+			answers(ready, "stop Rook", "Stopped Rook's current action (no task to pause).", "Rook has stopped. There was nothing to pause.");
 			answers(ready, "resume Rook", "AUTOMATION_UNAVAILABLE: Automation is offline. Restart Minecraft after checking the bridge setup.",
 					"Your agents can't think right now. Restart Minecraft to wake them up; if that doesn't help, the reason is in logs/mineagen-coordinator-error.log.");
 			answers(ready, "respawn Rook", "AGENT_NOT_DEAD: Only a dead agent can be respawned", "Rook isn't dead, so there's nothing to bring back.");
@@ -176,6 +176,7 @@ public final class CommandAnswersVerification {
 				CommandVoice.status(working, "Build a house.", 0, true));
 		says("Rook is waking up.", CommandVoice.status(new CommandVoice.Who("Rook", "Rook", AgentLifecycleState.STARTING), "", 0, false));
 		says("Rook is already paused.", CommandVoice.transition("stop", new CommandVoice.Who("Rook", "Rook", AgentLifecycleState.PAUSED), false, 0));
+		says("You've agreed that Rook 2 is done. If part of the task is still missing, it keeps going.", CommandVoice.confirmed(working));
 	}
 
 	private static void says(String expected, String actual) { check(expected.equals(actual), "expected: " + expected + "\n   heard: " + actual); }
