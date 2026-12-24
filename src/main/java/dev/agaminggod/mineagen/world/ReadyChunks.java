@@ -3,7 +3,10 @@ package dev.agaminggod.mineagen.world;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import it.unimi.dsi.fastutil.longs.LongOpenHashSet;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.function.Predicate;
+import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.core.BlockPos;
 import net.minecraft.server.level.ChunkHolder;
 import net.minecraft.server.MinecraftServer;
@@ -22,12 +25,19 @@ import net.minecraft.world.phys.AABB;
  * not reached a player's screen either, so it counts as not loaded.
  */
 public final class ReadyChunks {
+	/** Mods with a chunk system of their own: the holder method that reports a drop is there, but never called. */
+	private static final List<String> OWN_CHUNK_SYSTEM = List.of("moonrise", "c2me");
 	/** Whether this server's chunk holders report drops below full status (false for verification doubles). */
-	private static final boolean DEMOTIONS_REPORTED = ChunkDemotionHook.class.isAssignableFrom(ChunkHolder.class);
+	public static final boolean DEMOTIONS_REPORTED = ChunkDemotionHook.class.isAssignableFrom(ChunkHolder.class)
+			&& gameChunkSystem(FabricLoader.getInstance()::isModLoaded);
 	/** Only touched on the server thread. */
 	private static final Map<ServerLevel, Known> KNOWN = WorldMemory.perWorld(new IdentityHashMap<>());
 
 	private ReadyChunks() {
+	}
+
+	static boolean gameChunkSystem(Predicate<String> modLoaded) {
+		return OWN_CHUNK_SYSTEM.stream().noneMatch(modLoaded);
 	}
 
 	/**
@@ -71,7 +81,7 @@ public final class ReadyChunks {
 		}
 	}
 
-	/** A chunk of {@code level} dropped a full status (ChunkHolderDemotionMixin, on the server thread). */
+	/** A chunk of {@code level} dropped a full status (ChunkHolderDemotionMixin) or unloaded, on the server thread. */
 	public static void demoted(ServerLevel level, long key) {
 		Known known = KNOWN.get(level);
 		if (known != null) known.forget(key, level.getServer().getTickCount());

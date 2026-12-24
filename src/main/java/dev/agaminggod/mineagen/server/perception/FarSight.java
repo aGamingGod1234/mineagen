@@ -5,7 +5,6 @@ import com.google.gson.JsonObject;
 import dev.agaminggod.mineagen.agent.AgentDomainException;
 import dev.agaminggod.mineagen.server.WorldMemory;
 import dev.agaminggod.mineagen.server.perception.SightedFeatures.Cell;
-import dev.agaminggod.mineagen.world.ChunkDemotionHook;
 import dev.agaminggod.mineagen.world.ChunkMutationRevisionAccess;
 import dev.agaminggod.mineagen.world.LevelReads;
 import dev.agaminggod.mineagen.world.ReadyChunks;
@@ -448,7 +447,7 @@ public final class FarSight {
 			if (scan == null || scan.chunk.get() != chunk) {
 				scan = new ChunkScan(chunk);
 				chunks.put(key, scan);
-				if (unchecked == null && DEMOTIONS_REPORTED && chunk.getLevel() instanceof ServerLevel level) listen(level, this);
+				if (unchecked == null && ReadyChunks.DEMOTIONS_REPORTED && chunk.getLevel() instanceof ServerLevel level) listen(level, this);
 				if (unchecked != null) unchecked.add(key);
 			}
 			return scan;
@@ -510,8 +509,6 @@ public final class FarSight {
 		}
 	}
 
-	/** Whether this server's chunk holders report drops below full status (false for verification doubles). */
-	private static final boolean DEMOTIONS_REPORTED = ChunkDemotionHook.class.isAssignableFrom(net.minecraft.server.level.ChunkHolder.class);
 	private static final Map<ServerLevel, List<java.lang.ref.WeakReference<LevelIndex>>> LISTENING = WorldMemory.perWorld(new java.util.WeakHashMap<>());
 
 	// Called with the index's lock held, before its first scan, so no demotion of a scanned chunk is missed.

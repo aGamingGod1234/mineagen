@@ -144,7 +144,9 @@ public final class LevelReadsVerification {
 		}
 		assertEquals(0, wrong, "a kept chunk is always the one the game has");
 		assertTrue(kept > 5_000, "chunks were kept, " + kept);
-		return 7;
+		assertTrue(ReadyChunks.gameChunkSystem("fabric-api"::equals), "chunks are kept beside mods that leave the game's chunk system alone");
+		for (String mod : List.of("moonrise", "c2me")) assertTrue(!ReadyChunks.gameChunkSystem(mod::equals), "no chunk is kept beside " + mod + ", which reports no drop");
+		return 10;
 	}
 
 	private static Vec3 point(Random random) {
