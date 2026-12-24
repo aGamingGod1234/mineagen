@@ -23,7 +23,7 @@ import { damageCounter, damageEvidence, deathCounter } from './lib/damage-counte
 import { finishRun } from './lib/fixture-run.mjs';
 import { regionFiles } from './lib/room-worlds.mjs';
 import { classifyMove } from './lib/breakdowns.mjs';
-import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, mcnemar, placedOrder, randomFrom, rankSeen, stairCommands, turned } from './lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, mcnemar, placedOrder, randomFrom, rankSeen, tunnelBox, tunnelCells, tunnelCommands } from './lib/random-places.mjs';
 
 const argv = process.argv.slice(2);
 const flag = (name, fallback = null) => { const i = argv.indexOf(name); return i < 0 ? fallback : argv[i + 1]; };
@@ -153,8 +153,7 @@ async function findStart(place) {
 			const cell = [x + Math.round((random() - 0.5) * 48), Math.max(-58, wantY), z + Math.round((random() - 0.5) * 48)];
 			// Water or lava touching the carved stair would pour into it; further off it stays, as real tunnels meet it too.
 			// The fill is a count: a spot it changes is not used.
-			const [sx, sz] = turned([0, 1], place.stairs), ends = [cell, [cell[0] + 8 * sx, cell[1] + 10, cell[2] + 8 * sz]];
-			const box = [...[0, 1, 2].map(axis => Math.min(ends[0][axis], ends[1][axis]) - 2), ...[0, 1, 2].map(axis => Math.max(ends[0][axis], ends[1][axis]) + 2)].join(' ');
+			const box = tunnelBox(tunnelCells(place, cell).cells).join(' ');
 			let wet = false;
 			for (const fluid of ['lava', 'water']) wet ||= /Successfully filled/i.test(String(await command(`${at} run fill ${box} minecraft:stone replace minecraft:${fluid}`)));
 			if (wet) { x += 40; await loadGround(dim, x, z); continue; }
@@ -199,7 +198,7 @@ async function dress(place) {
 	}
 	await command(`time set ${from.day}`);
 	await command(`weather ${from.rain ? 'rain' : 'clear'}`);
-	if (place.kind === 'tunnel') for (const text of stairCommands([Math.floor(x), y, Math.floor(z)], place.stairs)) await command(`execute in ${from.dim} run ${text}`);
+	if (place.kind === 'tunnel') for (const text of tunnelCommands(tunnelCells(place, place.start).cells)) await command(`execute in ${from.dim} run ${text}`);
 	await command(`execute in ${from.dim} run tp ${AGENT} ${x} ${y} ${z}`);
 	// A change of dimension leaves the body unhurtable for 60 ticks.
 	await s.idleSleep(3500);
@@ -267,7 +266,11 @@ async function survey(place) {
 	if (!feet || Math.hypot(feet[0] - found.start[0], feet[2] - found.start[2]) > 1.5 || Math.abs(feet[1] - found.start[1]) > 3) return { dropped: 'the body did not stay at the start' };
 	const start = [found.start[0], place.kind === 'water' ? found.start[1] : round(feet[1]), found.start[2]], want = aim(place);
 	let target = null;
-	if (place.from.type === 'travel_to' && aimsAtSeen(want)) {
+	if (place.kind === 'tunnel') {
+		// Its way there was dug for it; with none (openWay false) the order keeps its offset, through rock.
+		const { end } = tunnelCells(place, start);
+		if (end) target = { x: end[0], y: end[1], z: end[2] };
+	} else if (place.from.type === 'travel_to' && aimsAtSeen(want)) {
 		const ranked = rankSeen(await lookRound(start), start, want);
 		if (!ranked.length) return { dropped: 'nothing in view to walk to' };
 		target = ranked[0];

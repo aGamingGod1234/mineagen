@@ -20,6 +20,8 @@ const OVERWORLD = 'minecraft:overworld';
 export const UNDERGROUND_BELOW = 60;
 /** Of the recorded covered starts below y 62, 2,285 of 3,072 were within 4 blocks of where the bot had dug before. */
 export const OWN_TUNNEL_SHARE = 0.74;
+/** Of the recorded underground walks to something within view, the rest (14%) dug their way there through rock. */
+export const OPEN_WAY_SHARE = 0.86;
 
 /**
  * An order that can be given in a new world. Left out: one into another dimension (it needs that game's own portal) and a
@@ -46,7 +48,7 @@ export function drawPlaces({ pool, batch, places, perWorld = 8 }) {
 		// Places of one world lie on a grid 1,500 blocks apart, so none sees another's ground.
 		const slot = n % perWorld;
 		const center = [Math.round((slot % 4 - 1.5) * 1500 + (random() - 0.5) * 600), Math.round((Math.floor(slot / 4) - 0.5) * 1500 + (random() - 0.5) * 600)];
-		worlds[w].places.push({ id: `${batch}-${String(n).padStart(4, '0')}`, center, turn: Math.floor(random() * 4), stairs: Math.floor(random() * 4), kind: startKind(row.start, random), from: row });
+		worlds[w].places.push({ id: `${batch}-${String(n).padStart(4, '0')}`, center, turn: Math.floor(random() * 4), stairs: Math.floor(random() * 4), kind: startKind(row.start, random), openWay: random() < OPEN_WAY_SHARE, from: row });
 	}
 	return worlds;
 }
@@ -110,15 +112,37 @@ export function askedAgain(order, start) {
 	return { ...rest, x: round(start[0] - Math.sin(angle) * distance), z: round(start[2] + Math.cos(angle) * distance), tolerance: order.tolerance ?? 3 };
 }
 
-/** The cells of a dug staircase that ends at the feet cell: eight steps up and away from it, on a floor that holds. */
-export function stairCommands([x, y, z], turn, steps = 8) {
-	const [sx, sz] = turned([0, 1], turn), commands = [];
-	for (let i = 0; i <= steps; i++) {
-		const cx = x + sx * i, cz = z + sz * i, cy = y + i;
-		commands.push(`fill ${cx} ${cy} ${cz} ${cx} ${cy + 2} ${cz} minecraft:air`, `fill ${cx} ${cy - 1} ${cz} ${cx} ${cy - 1} ${cz} minecraft:cobblestone replace #minecraft:replaceable`);
+/**
+ * The feet cells of the tunnel a body starts in. A walk to something in view gets an open way to where the recorded
+ * order aimed, along one axis and then the other, at most a block up or down a step; anything else, or steeper, gets the
+ * staircase the bot came down: eight steps up and away.
+ */
+export function tunnelCells(place, start) {
+	const [x, y, z] = start.map(Math.floor), want = aim(place), cells = [[x, y, z]];
+	const dx = Math.round(want.dx ?? 0), dz = Math.round(want.dz ?? 0), rise = Math.round(want.dy ?? 0), length = Math.abs(dx) + Math.abs(dz);
+	if (place.openWay && place.from.type === 'travel_to' && aimsAtSeen({ ...want, dy: rise }) && length > 0 && Math.abs(rise) <= length) {
+		for (let i = 1; i <= length; i++) {
+			const alongX = Math.min(i, Math.abs(dx));
+			cells.push([x + Math.sign(dx) * alongX, y + Math.round(rise * i / length), z + Math.sign(dz) * (i - alongX)]);
+		}
+		return { cells, end: cells.at(-1) };
 	}
-	return commands;
+	const [sx, sz] = turned([0, 1], place.stairs);
+	for (let i = 1; i <= 8; i++) cells.push([x + sx * i, y + i, z + sz * i]);
+	return { cells, end: null };
 }
+
+/** Digs those cells three high, on a floor that holds. Floors go first, so a drop's floor never fills the step before it. */
+export const tunnelCommands = cells => [
+	...cells.map(([x, y, z]) => `fill ${x} ${y - 1} ${z} ${x} ${y - 1} ${z} minecraft:cobblestone replace #minecraft:replaceable`),
+	...cells.map(([x, y, z]) => `fill ${x} ${y} ${z} ${x} ${y + 2} ${z} minecraft:air`)
+];
+
+/** The box round those cells that must hold no liquid. */
+export const tunnelBox = cells => [
+	...[0, 1, 2].map(axis => Math.min(...cells.map(cell => cell[axis])) - 2),
+	...[0, 1, 2].map(axis => Math.max(...cells.map(cell => cell[axis])) + (axis === 1 ? 4 : 2))
+];
 
 /** Puts the recorded bag back slot by slot, with the wear on its tools. */
 export function bagCommands(agent, { bag = [], sel = 0 }) {

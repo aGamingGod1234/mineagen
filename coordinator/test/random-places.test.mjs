@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, mcnemar, placedOrder, playable, rankSeen, stairCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
+import { aim, aimsAtSeen, askedAgain, bagCommands, drawPlaces, mcnemar, placedOrder, playable, rankSeen, tunnelBox, tunnelCells, tunnelCommands, turned, turnedHeading, turnedYaw } from '../../scripts/quality/lib/random-places.mjs';
 
 const start = { at: [100.5, 64, -20.5], dim: 'minecraft:overworld', sky: true, water: false, hp: 20, food: 20, bag: [], sel: 0 };
 const order = (args, more = {}) => ({ game: 'g', id: 'a', type: 'travel_to', state: 'FAILED', code: 'NO_ROUTE', args, start: { ...start, ...more } });
@@ -38,6 +38,24 @@ test('a turned order keeps its distance, and yaw, heading and offset turn the sa
 	assert.deepEqual([dig.x, dig.z], [-5, 3]);
 });
 
+test('a tunnel start gets an open way to where the recorded walk aimed, or the stair it came down', () => {
+	const way = (args, more = {}) => ({ from: order(args), turn: 0, stairs: 0, openWay: true, ...more });
+	const { cells, end } = tunnelCells(way({ x: 104.5, y: 62, z: -23.5 }), [0.5, 20, 0.5]);
+	assert.deepEqual(end, [4, 18, -3]);
+	assert.equal(cells.length, 8);
+	for (const [i, cell] of cells.slice(1).entries()) {
+		assert.equal(Math.abs(cell[0] - cells[i][0]) + Math.abs(cell[2] - cells[i][2]), 1);
+		assert.ok(Math.abs(cell[1] - cells[i][1]) <= 1);
+	}
+	for (const place of [way({ x: 104.5, y: 62, z: -23.5 }, { openWay: false }), way({ x: 101.5, y: 74, z: -20.5 }), way({ yaw: 0, distance: 40 })]) {
+		const stair = tunnelCells(place, [0.5, 20, 0.5]);
+		assert.equal(stair.end, null);
+		assert.deepEqual(stair.cells.at(-1), [0, 28, 8]);
+	}
+	assert.equal(tunnelCommands(cells).length, 16);
+	assert.deepEqual(tunnelBox(cells), [-2, 16, -5, 6, 24, 2]);
+});
+
 test('an order asked again still aims at its first end point', () => {
 	assert.deepEqual(askedAgain({ yaw: 90, distance: 80, build: false }, [0.5, 64, 10.5]), { x: -79.5, z: 10.5, tolerance: 3, build: false });
 	const absolute = { x: 1, z: 2 };
@@ -60,7 +78,6 @@ test('the bag goes back slot by slot with its wear', () => {
 		'item replace entity Probe hotbar.6 with minecraft:stone_pickaxe[minecraft:damage=40] 1', 'item replace entity Probe hotbar.0 with minecraft:dirt 12',
 		'item replace entity Probe inventory.0 with minecraft:coal 3', 'item replace entity Probe weapon.offhand with minecraft:shield 1',
 		'item replace entity Probe armor.chest with minecraft:iron_chestplate[minecraft:damage=5] 1']);
-	assert.equal(stairCommands([0, 10, 0], 0, 2).length, 6);
 });
 
 test('the paired test matches exact values', () => {
