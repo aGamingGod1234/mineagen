@@ -88,6 +88,17 @@ public final class BrinkGuardVerification {
 		BrinkGuard.Fall burning = BrinkGuard.fall(fire, body(0.5D, 1.5D), -64, voids, 0.0D, 20.0D);
 		check(burning != null && burning.drop() == 1, "an unknown hazard state below is counted as burning");
 		assertions++;
+		// Digging out the floor: water 24 blocks down takes a killing fall's damage away, a stone rim met first does not.
+		WalkabilityView pool = position -> position.y() > 40 ? position.x() >= 1 && position.y() == 41
+				? WalkabilityView.Cell.SAFE_SUPPORT : WalkabilityView.Cell.CLEAR : WalkabilityView.Cell.WATER;
+		check(BrinkGuard.fall(pool, body(0.5D, 1.5D), -64, voids, 2.0D, 20.0D, true) == null, "deep water below a dug floor is a landing");
+		assertions++;
+		check(BrinkGuard.fall(pool, body(1.0D, 1.5D), -64, voids, 2.0D, 20.0D, true) != null, "the rim above the water kills first");
+		assertions++;
+		WalkabilityView level = position -> position.y() > 40 ? WalkabilityView.Cell.CLEAR
+				: position.x() >= 1 ? WalkabilityView.Cell.SAFE_SUPPORT : WalkabilityView.Cell.WATER;
+		check(BrinkGuard.fall(level, body(1.0D, 1.5D), -64, voids, 2.0D, 20.0D, true) != null, "half over the shore the body still meets stone");
+		assertions++;
 
 		check(BrinkGuard.levelFooting(world, 0.5D, 64.0D, -0.5D, new double[]{0, -1}), "a brace can lean inward on known level floor");
 		check(!BrinkGuard.levelFooting(world, -0.5D, 64.0D, -0.5D, new double[]{0, 1}), "a brace refuses even a survivable drop off this level");

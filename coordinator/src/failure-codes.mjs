@@ -16,6 +16,7 @@ export const FAILURE_CODES = Object.freeze({
 	ESCAPE_NO_SHORE: ['body', null],
 	ESCAPE_NO_WAY: ['body', null],
 	ESCAPE_EXPOSED: ['body', null],
+	ESCAPE_BURNING: ['body', null],
 	ESCAPE_TIMEOUT: ['body', null],
 	ESCAPE_STEP_REFUSED: ['body', null],
 	// ServerActionExecutor: a reflex held the running action paused past REFLEX_HOLD_LIMIT_MS.

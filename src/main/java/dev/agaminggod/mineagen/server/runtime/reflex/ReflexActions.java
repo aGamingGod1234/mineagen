@@ -1990,6 +1990,22 @@ final class ReflexActions {
 		@Override
 		public boolean doneAtMaxS() { return heldWater != null; }
 
+		/** Only pour at the feet on stable, permitted ground. After a pour the source still needs scooping. */
+		Step douse(Context context, Consumer<AgentInputState> input, java.util.function.BiPredicate<ServerPlayer, BlockPos> allowed) {
+			ServerPlayer player = context.player();
+			if (placedWater != null) {
+				if (!allowed.test(player, placedWater)) return Step.failed("cannot collect water from protected ground");
+				return tick(context, input);
+			}
+			if (!player.isOnFire() || HazardExits.fireResistant(player)) return Step.done("no harmful burn");
+			if (!player.onGround() || !LeaveFire.safeFooting(player) || !LeaveFire.canDouse(player)) return Step.failed("cannot pour water here");
+			BlockPos feet = player.blockPosition();
+			Click click = waterBelow(player);
+			if (click == null || !click.against().above().equals(feet) || !player.level().getBlockState(feet).isAir()
+					|| !allowed.test(player, feet)) return Step.failed("no permitted water placement at the feet");
+			return tick(context, input);
+		}
+
 		@Override
 		public Step tick(Context context, Consumer<AgentInputState> input) {
 			ServerPlayer player = context.player();
@@ -2224,6 +2240,96 @@ final class ReflexActions {
 		private boolean backing;
 		private final SwimAirProgress progress = new SwimAirProgress();
 
+		private static final int LOOK_TICKS = (int) Math.ceil(360 / AgentInputStates.MAX_TURN_STEP_DEGREES);
+		private static final int RETREAT_TICKS = LOOK_TICKS + 2 * SwimPlanning.AIR_TICKS_PER_SECOND;
+		private BlockPos fallEye;
+		/** The tick the first air search ended: the waterfall is judged then, and its look and retreat run from there. */
+		private int fallTick;
+		private BlockPos lowerAir;
+
+		/** Try a single step down through a waterfall only when the column overhead is known to end in rock. */
+		static boolean cappedFall(BlockPos eye, java.util.function.Function<BlockPos, BlockState> known) {
+			BlockState current = known.apply(eye);
+			if (!water(current) || current.getValue(net.minecraft.world.level.block.LiquidBlock.LEVEL) < 8
+					|| !water(known.apply(eye.below())) || !footing(known.apply(eye.below(2)))) return false;
+			for (int i = 1; i <= SwimPlanning.SURFACE_SEARCH_DEPTH; i++) {
+				BlockState state = known.apply(eye.above(i));
+				if (!water(state)) return i > 1 && footing(state);
+			}
+			return false;
+		}
+
+		private static boolean water(BlockState state) {
+			return state != null && state.is(Blocks.WATER);
+		}
+
+		private static boolean footing(BlockState state) {
+			return state != null && state.getFluidState().isEmpty() && !HazardExits.hotFloor(state)
+					&& state.isCollisionShapeFullBlock(net.minecraft.world.level.EmptyBlockGetter.INSTANCE, BlockPos.ZERO);
+		}
+
+		private static boolean landing(BlockPos head, java.util.function.Function<BlockPos, BlockState> known) {
+			BlockState air = known.apply(head);
+			if (air == null || !air.isAir()) return false;
+			BlockState feet = known.apply(head.below());
+			return feet != null && (water(feet) || feet.isAir()) && footing(known.apply(head.below(2)));
+		}
+
+		/** One water column between the eyes and air one block lower. Both landings must have a floor. */
+		static BlockPos lowerDoor(BlockPos eye, java.util.function.Function<BlockPos, BlockState> known) {
+			// Turning can reveal air that the last surface search missed. Give a level exit priority.
+			boolean checked = true;
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				BlockState beside = known.apply(eye.relative(side));
+				if (beside == null || beside.isAir()) checked = false;
+			}
+			if (!checked) return null;
+			for (Direction side : Direction.Plane.HORIZONTAL) {
+				BlockPos through = eye.relative(side);
+				BlockPos door = through.relative(side).below();
+				if (!landing(door, known)) continue;
+				// A current can carry the body past the first breath. Require a wall or room to coast.
+				BlockPos beyond = door.relative(side);
+				if ((footing(known.apply(beyond)) || landing(beyond, known))
+						&& water(known.apply(through)) && water(known.apply(through.below()))
+						&& water(known.apply(through.below(2))) && footing(known.apply(through.below(3)))) return door;
+			}
+			return null;
+		}
+
+		static boolean onApproach(BlockPos start, BlockPos door, BlockPos eye) {
+			if (eye.equals(start) || eye.equals(door)) return true;
+			BlockPos through = new BlockPos((start.getX() + door.getX()) / 2, start.getY(), (start.getZ() + door.getZ()) / 2);
+			return eye.equals(through) || eye.equals(through.below());
+		}
+
+		private Step leaveFall(ServerPlayer player, Consumer<AgentInputState> input) {
+			var seen = dev.agaminggod.mineagen.server.perception.SeenTerrain.of(player);
+			java.util.function.Function<BlockPos, BlockState> known = p -> seen.known(p.getX(), p.getY(), p.getZ());
+			var eye = BlockPos.containing(player.getEyePosition());
+			if (ticks == fallTick && player.getAirSupply() >= 3 * SwimPlanning.AIR_TICKS_PER_SECOND && !player.isSwimming()
+					&& cappedFall(eye, known)) fallEye = eye;
+			if (fallEye == null || lowerAir == null && !eye.equals(fallEye)) return null;
+			BlockPos door = lowerDoor(fallEye, known);
+			if (lowerAir == null && door == null && ticks - fallTick < LOOK_TICKS) {
+				// Look around once before rising. Don't move into an unknown gap.
+				input.accept(new AgentInputState(0, 0, false, false, false, false, false,
+						Mth.wrapDegrees(player.getYRot() + AgentInputStates.MAX_TURN_STEP_DEGREES),
+						AgentInputStates.turnPitch(player.getXRot(), 30), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
+				return Step.running("looking for air below the waterfall");
+			}
+			if (door == null || lowerAir != null && !door.equals(lowerAir) || ticks - fallTick >= RETREAT_TICKS
+					|| !onApproach(fallEye, door, eye)) return null;
+			lowerAir = door;
+			// Crouching on the lip prevents walking off it. Let the current carry us down, never jump into the roof.
+			float heading = WaterAirFacts.peekYaw(player, door);
+			float yaw = AgentInputStates.turnYaw(player.getYRot(), heading);
+			float forward = Math.abs(AgentInputStates.shortestAngleDelta(yaw, heading)) < 10 ? 1 : 0;
+			input.accept(new AgentInputState(forward, 0, false, player.getY() < fallEye.getY() - 1, false, false, false,
+					yaw, AgentInputStates.turnPitch(player.getXRot(), 25), player.getInventory().getSelectedSlot(), InteractionHand.MAIN_HAND));
+			return Step.running("swimming down through the waterfall to air at " + door.toShortString());
+		}
+
 		SwimUp(boolean searchCeiling) {
 			this.searchCeiling = searchCeiling;
 		}
@@ -2238,6 +2344,15 @@ final class ReflexActions {
 			if (surfacedTicks >= 10 || !inWater) return Step.done("surfaced");
 			ticks++;
 			var surface = airRoute(player);
+			boolean searching = player.isUnderWater() && WaterAirFacts.surface(player).searching();
+			if (fallTick == 0 && !searching) fallTick = ticks;
+			if (lowerAir == null && (surface != null || !player.isUnderWater())) fallEye = null;
+			// Finish a confirmed short crossing even as the old breath disappears behind us.
+			if (lowerAir != null) {
+				Step retreat = player.isUnderWater() ? leaveFall(player, input) : null;
+				if (retreat != null) return retreat;
+				fallEye = lowerAir = null;
+			}
 			if (searchCeiling && surface == null && player.isUnderWater()) {
 				BlockPos door = WaterAirFacts.dryEntry(player);
 				if (door != null && !progress.stalled(door, player.getEyePosition().distanceTo(Vec3.atCenterOf(door)), ticks)) {
@@ -2264,6 +2379,11 @@ final class ReflexActions {
 				}
 			}
 			if (searchCeiling && surface == null && player.isUnderWater()) {
+				if ((ticks == fallTick || fallEye != null) && !searching) {
+					Step retreat = leaveFall(player, input);
+					if (retreat != null) return retreat;
+					fallEye = null;
+				}
 				BlockPos step = WaterAirFacts.ceilingStep(player);
 				if (step != null) {
 					boolean here = step.equals(BlockPos.containing(player.getEyePosition()));
@@ -4624,7 +4744,7 @@ final class ReflexActions {
 		}
 
 		/** Out of fire and lava, off a hot floor, where the seen flow does not reach soon. */
-		private boolean safeFooting(ServerPlayer player) {
+		static boolean safeFooting(ServerPlayer player) {
 			if (HazardExits.contact(player) != null || HazardExits.inHazardBlock(player)) return false;
 			if (!player.onGround() && !player.isInWater()) return false;
 			LavaSpread.Arrival coming = LavaSpread.of(player).box(player.getBoundingBox());

@@ -1164,7 +1164,8 @@ export async function runObtain({ item, count = 1, timeoutMs = OBTAIN_DEFAULT_TI
 				return;
 			}
 			if (breaks === 0) step(`down off the tree canopy (${fall} blocks above the ground)`);
-			const broken = await act('break_block', { x: feet.x, y: feet.y, z: feet.z, expectedBlockId: under.blockId, timeoutMs: 10_000 });
+			// The cell under this leaf is hidden, so the server would refuse the break as an unseen drop. The fall and lava round the tree are checked above.
+			const broken = await act('break_block', { x: feet.x, y: feet.y, z: feet.z, expectedBlockId: under.blockId, timeoutMs: 10_000, acceptLavaRisk: true });
 			if (broken?.state !== 'SUCCEEDED' || body.interrupted() || body.stopped()) return;
 			await act('wait', { durationMs: 600 });
 		}
