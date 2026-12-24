@@ -30,7 +30,15 @@ final class ActivityTextVerification {
 		checks += line("live_tool", "startAction {\"actionType\":\"fight_target\",\"arguments\":{\"targetId\":\"d6bc0b47-89d1-4d3e-91db-b63b1d89ca96\"}}", "Fighting a mob");
 		checks += line("live_tool", "replaceAction {\"actionId\":\"native:1\",\"actionType\":\"flee_from\",\"arguments\":{\"distance\":35}}", "Moving to safety");
 		checks += line("live_tool", "sequence {\"actions\":[{\"actionType\":\"set_door\",\"arguments\":{\"x\":1}},{\"actionType\":\"equip_item\",\"arguments\":{\"itemId\":\"minecraft:shield\"}}]}", "Using a door");
+		checks += line("live_tool", "sequence {\"actions\":[{\"actionType\":\"equip_item\",\"arguments\":{\"expectedItemId\":\"minecraft:shield\"}},{\"actionType\":\"place_block\",\"arguments\":{\"itemId\":\"minecraft:torch\"}}]}", "Equipping gear");
+		checks += line("live_tool", "act {\"arguments\":{\"itemId\":\"minecraft:torch\"},\"actionType\":\"place_block\"}", "Placing torch");
+		checks += line("live_tool", "do_step {\"verb\":\"mine\",\"target\":{\"x\":1,\"y\":2,\"z\":3},\"reflexes\":[{\"do\":{\"type\":\"place\",\"item\":\"minecraft:water_bucket\"}}]}", "Mining blocks");
+		checks += line("live_tool", "do_step {\"reflexes\":[{\"do\":{\"type\":\"place\",\"item\":\"minecraft:water_bucket\"}}],\"verb\":\"mine\",\"target\":{\"x\":1,\"y\":2,\"z\":3}}", "Mining blocks");
+		checks += line("live_tool", "do_step {\"verb\":\"obtain\",\"target\":{\"item\":\"#logs\",\"count\":4}}", "Getting 4 logs");
+		checks += line("live_tool", "takeTask {\"request\":\"get wood\",\"resume\":true}", "Taking on a task");
+		checks += line("live_tool", "taskMemory {\"operation\":\"query\"}", "Checking its notes");
 		if (ActivityText.of("live_tool", "act {\"actionType\":\"chat\",\"arguments\":{\"message\":\"hi\"}}") != null) throw new AssertionError("chat is shown by its message");
+		if (ActivityText.of("live_tool", "taskMemory {\"operation\":\"remember\"}") != null) throw new AssertionError("writing a note is not checking one");
 		if (ActivityText.of("live_tool", "capabilities {\"section\":\"control\"}") != null) throw new AssertionError("reading the manual is not something the bot does in the world");
 		checks += line("agent_message", "Found a second iron vein", "Said: Found a second iron vein");
 		checks += line("lifecycle", "Goal lifecycle operation 'start' accepted.", "Started a new task");
@@ -51,7 +59,7 @@ final class ActivityTextVerification {
 		if (ActivityText.of("live_delta", "  ") != null) throw new AssertionError("an empty thought is dropped");
 		ActivityText.Line thought = ActivityText.of("live_delta", "Torches are low");
 		if (thought == null || thought.kind() != ActivityText.Kind.THOUGHT) throw new AssertionError("thinking reads as a thought");
-		return checks + 7;
+		return checks + 8;
 	}
 
 	private static int line(String stage, String message, String expected) {

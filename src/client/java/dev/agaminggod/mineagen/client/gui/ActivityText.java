@@ -68,17 +68,19 @@ final class ActivityText {
 		String args = space < 0 ? "" : text.substring(space + 1);
 		String phrase = switch (key(name)) {
 			// These wrap a job: the verb or the first action type says which.
-			case "dostep", "step" -> wrapped(firstOf(args, "verb"), args, "Working on the plan");
+			case "dostep", "step" -> wrapped(firstOf(args, "verb"), jobArguments(args), "Working on the plan");
 			case "act", "startaction", "replaceaction", "sequence" -> firstAction(args);
 			case "observe", "inspect", "lookaround", "survey", "scan", "look" -> "Looking around";
 			case "wait", "sleep", "idle" -> "Waiting";
 			case "taskplan", "plan", "updateplan" -> "Planning the task";
-			case "taskmemory", "querymemory", "notebook" -> "Checking its notes";
+			case "querymemory" -> "Checking its notes";
+			case "taskmemory" -> firstOf(args, "operation").equals("query") ? "Checking its notes" : null;
+			case "taketask" -> "Taking on a task";
 			case "finish", "done", "complete" -> "Wrapping up the task";
 			case "runprogram", "program" -> "Running a routine";
 			case "inventory", "checkinventory" -> "Checking its inventory";
 			case "cancelaction" -> "Stopping what it was doing";
-			case "say", "chat", "capabilities", "actionstatus", "reflexes" -> null;
+			case "say", "chat", "capabilities", "actionstatus", "reflexes", "notebook" -> null;
 			default -> job(name, args);
 		};
 		return phrase == null || phrase.isBlank() ? null : new Line(Kind.ACTION, cap(phrase.trim()));
@@ -86,14 +88,23 @@ final class ActivityText {
 
 	/** A sequence reads as its first action, so a later action's item never lands in the first one's line. */
 	private static String firstAction(String args) {
+		args = jobArguments(args);
 		Matcher types = ACTION_TYPE.matcher(args);
 		String type = firstOf(args, "actionType", "type", "action");
 		if (types.find()) {
 			type = types.group(1);
 			int start = types.start();
-			args = types.find() ? args.substring(start, types.start()) : args.substring(start);
+			if (types.find()) args = args.substring(start, types.start());
 		}
 		return wrapped(type, args, "Acting");
+	}
+
+	/** A do_step's target, without the reflex rules a call can carry: those name items for another moment. */
+	private static String jobArguments(String args) {
+		int target = args.indexOf("\"target\":{");
+		String job = target < 0 ? args : args.substring(target);
+		int reflexes = job.indexOf("\"reflexes\":[");
+		return reflexes < 0 ? job : job.substring(0, reflexes);
 	}
 
 	private static String wrapped(String type, String args, String fallback) {
@@ -166,7 +177,7 @@ final class ActivityText {
 
 	/** "minecraft:iron_ore" reads "iron ore". */
 	static String name(String id) {
-		String path = id.substring(id.indexOf(':') + 1);
+		String path = id.substring(id.indexOf(':') + 1).replace("#", "");
 		return path.replace('_', ' ').replace('/', ' ').trim().toLowerCase(Locale.ROOT);
 	}
 

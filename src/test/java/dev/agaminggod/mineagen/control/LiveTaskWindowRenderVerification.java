@@ -64,6 +64,7 @@ public final class LiveTaskWindowRenderVerification {
     var center = (java.awt.Point) centerOf.invoke(graph, "iron");
     graph.dispatchEvent(new MouseEvent(graph, MouseEvent.MOUSE_CLICKED, 0, 0, center.x, center.y, 1, false));
     if (!detail(outer).contains("Iron tools/armor")) throw new AssertionError("Graph click did not select the step");
+    if (!detail(outer).contains("State: Lost: recovery needed")) throw new AssertionError("Selected detail shows a raw state, not the card's words");
     snapshot.getAsJsonObject("plan").getAsJsonArray("steps").get(3).getAsJsonObject().addProperty("status", "complete");
     setData.invoke(graph, snapshot);
     if (!detail(outer).contains("State: In inventory")) throw new AssertionError("Selected detail did not refresh after revision");
