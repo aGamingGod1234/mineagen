@@ -10,12 +10,18 @@
 // Exit: 0 every order did its work, 1 one did not, 2 something could not be measured.
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { finishRun, EDIT_LOOP_HELP, FIXTURE_OUTCOME_HELP } from './lib/fixture-run.mjs';
 
+const args = process.argv.slice(2);
+if (args.includes('--help')) { console.log('Usage: test-animals-live.mjs OUT_DIR [--places N] [--seed S] [--only tame|told|lead|theirs|ride]\n' + EDIT_LOOP_HELP + '\n' + FIXTURE_OUTCOME_HELP); process.exit(0); }
+if (!args[0] || !process.env.ARENA_JAR || !process.env.ARENA_HEADLESS_SERVER_TEMPLATE || !process.env.SLOT_PORT_BASE) {
+	console.error('needs OUT_DIR, ARENA_JAR, ARENA_HEADLESS_SERVER_TEMPLATE and SLOT_PORT_BASE: nothing can be measured');
+	process.exit(2);
+}
 process.env.MINEAGEN_WORK_ANIMALS ??= 'on';
 const { boot, fixtureTickRate } = await import('./watch-replay.mjs');
 const { damageCounter, deathCounter } = await import('./lib/damage-counter.mjs');
-
-const args = process.argv.slice(2), option = (name, fallback) => args.includes(name) ? args[args.indexOf(name) + 1] : fallback;
+const option = (name, fallback) => args.includes(name) ? args[args.indexOf(name) + 1] : fallback;
 const out = resolve(args[0]), places = Number(option('--places', 10)), seed = Number(option('--seed', 25122026)), only = option('--only', null);
 const jar = resolve(process.env.ARENA_JAR), template = process.env.ARENA_HEADLESS_SERVER_TEMPLATE;
 await mkdir(out, { recursive: true });
@@ -194,4 +200,6 @@ try {
 const tally = {};
 for (const row of results.rows) { const t = tally[row.order] ??= { orders: 0, done: 0, invalid: 0 }; t.orders++; if (row.error) t.invalid++; else if (row.pass) t.done++; }
 console.log(JSON.stringify({ deaths: results.deaths, thrownAgain: results.thrownAgain, tally }));
-process.exitCode = !results.finished || results.rows.some(row => row.error) ? 2 : results.deaths === 0 && results.rows.every(row => row.pass) ? 0 : 1;
+if (results.deaths !== 0) results.rows.push({ name: 'deaths', pass: results.deaths === null ? null : false, failReason: `${results.deaths} deaths` });
+if (!results.finished) results.rows.push({ name: 'run', error: 'the run stopped before its last place' });
+await finishRun(results.rows.map((row, index) => ({ name: `${row.place ?? ''}-${row.order ?? row.name}`, failReason: row.message, startedAt: index, finishedAt: index, ...row })), { file: join(out, 'result.json') });

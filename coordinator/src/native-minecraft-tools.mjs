@@ -43,6 +43,8 @@ const FARM_ON = getSwitch('work.farm').value;
 // work.animals: the same for animal.
 const ANIMALS_ON = getSwitch('work.animals').value;
 const NATIVE_ACTION_TYPES = Object.freeze(Object.keys(ACTION_FIELDS).filter(type => (type !== 'farm' || FARM_ON) && (type !== 'animal' || ANIMALS_ON)));
+/** Actions the body knows whose switch is off: named nowhere the AI can see, refused if called. */
+export const SWITCHED_OFF_ACTIONS = Object.freeze(new Set(Object.keys(ACTION_FIELDS).filter(type => !NATIVE_ACTION_TYPES.includes(type))));
 // Generated from the validated field table, so the first call can be well-formed without a reference read.
 // escape runs only as do_step escape: one way in keeps the action enum (embedded four times in the tool list) short.
 export const STEP_ONLY_ACTIONS = Object.freeze(new Set(['escape', ...(FARM_ON ? ['farm'] : []), ...(ANIMALS_ON ? ['animal'] : [])]));

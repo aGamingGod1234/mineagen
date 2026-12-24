@@ -12,6 +12,7 @@ import {
 	minecraftCapabilities,
 	UNSEARCHABLE_BLOCKS,
 	STEP_ONLY_ACTIONS,
+	SWITCHED_OFF_ACTIONS,
 } from '../src/native-minecraft-tools.mjs';
 import { ACTION_FIELDS } from '../src/constants.mjs';
 import { goalSpecFingerprint, parseGoalSpec } from '../src/goal-spec.mjs';
@@ -93,7 +94,8 @@ test('oversized recovery compaction retains remembered provenance and reports om
 });
 
 test('every native actionType entry point advertises exactly the catalogue enum and admits the same set', () => {
-	const catalogue = Object.keys(ACTION_FIELDS);
+	const catalogue = Object.keys(ACTION_FIELDS).filter(type => !SWITCHED_OFF_ACTIONS.has(type));
+	assert.deepEqual([...SWITCHED_OFF_ACTIONS], ['farm', 'animal']); // work.farm and work.animals are off by default
 	const schemas = {
 		act: MINECRAFT_DYNAMIC_TOOLS.find(({ name }) => name === 'act').inputSchema.properties.actionType,
 		startAction: MINECRAFT_DYNAMIC_TOOLS.find(({ name }) => name === 'startAction').inputSchema.properties.actionType,
@@ -120,7 +122,7 @@ test('every native actionType entry point advertises exactly the catalogue enum 
 });
 
 test('capabilities reflect the shared action contract without inventing fields', () => {
-	assert.deepEqual(minecraftCapabilities().actions.map(({ actionType, fields }) => ({ actionType, fields })), Object.entries(ACTION_FIELDS).map(([actionType, fields]) => ({ actionType, fields: [...fields] })));
+	assert.deepEqual(minecraftCapabilities().actions.map(({ actionType, fields }) => ({ actionType, fields })), Object.entries(ACTION_FIELDS).filter(([actionType]) => !SWITCHED_OFF_ACTIONS.has(actionType)).map(([actionType, fields]) => ({ actionType, fields: [...fields] })));
 	assert.deepEqual(minecraftCapabilities().actions.find(({ actionType }) => actionType === 'use_item').optionalFields, ['hand', 'expectedItemId', 'mode', 'aimX', 'aimY', 'aimZ', 'acceptLavaRisk']);
 	assert.deepEqual(minecraftCapabilities().actions.find(({ actionType }) => actionType === 'move_to').optionalFields, ['sprint']);
 	const copy = minecraftCapabilities();
@@ -330,8 +332,8 @@ test('advertised native actions exactly match Java model-authored dispatch', asy
 		.sort();
 	const advertisedActions = advertisedActionTypes().toSorted();
 
-	assert.deepEqual(advertisedActions, javaActions.filter(type => !STEP_ONLY_ACTIONS.has(type)));
-	for (const type of STEP_ONLY_ACTIONS) assert.ok(javaActions.includes(type), `${type} runs from do_step`);
+	assert.deepEqual(advertisedActions, javaActions.filter(type => !STEP_ONLY_ACTIONS.has(type) && !SWITCHED_OFF_ACTIONS.has(type)));
+	for (const type of [...STEP_ONLY_ACTIONS, ...SWITCHED_OFF_ACTIONS]) assert.ok(javaActions.includes(type), `${type} runs from do_step`);
 	assert.ok(advertisedActions.includes('pick_up_item'), 'working Java pickup controller remains reachable');
 	assert.ok(advertisedActions.includes('fight_target') && advertisedActions.includes('flee_from'), 'Java fight/flee controllers are reachable');
 	for (const unsupportedComposite of ['build_sequence', 'follow_entity']) {
@@ -649,7 +651,7 @@ test('act advertises every action field signature exactly as validation requires
 	const { description } = MINECRAFT_DYNAMIC_TOOLS.find(({ name }) => name === 'act').inputSchema.properties.arguments;
 	const advertised = Object.fromEntries([...description.matchAll(/([a-z_]+)\(([^)]*)\)/g)]
 		.map(([, type, fields]) => [type, fields ? fields.split(',') : []]));
-	assert.deepEqual(Object.keys(advertised), Object.keys(ACTION_FIELDS).filter(type => !STEP_ONLY_ACTIONS.has(type)));
+	assert.deepEqual(Object.keys(advertised), Object.keys(ACTION_FIELDS).filter(type => !STEP_ONLY_ACTIONS.has(type) && !SWITCHED_OFF_ACTIONS.has(type)));
 	for (const [type, fields] of Object.entries(advertised)) {
 		const { requiredFields, optionalFields } = minecraftCapabilities().actions.find(({ actionType }) => actionType === type);
 		assert.deepEqual(fields.filter((field) => !field.endsWith('?')), requiredFields, `${type} required fields`);
