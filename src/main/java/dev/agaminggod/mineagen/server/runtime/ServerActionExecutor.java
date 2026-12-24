@@ -847,7 +847,7 @@ public final class ServerActionExecutor {
        (body, cell) -> protection.mayModifyBlock(body,body.level(),cell),
        toY -> {
         JsonObject shaft=new JsonObject();shaft.addProperty("pattern","shaft");shaft.addProperty("y",toY);shaft.addProperty("maxShaftY",toY);for (String option : java.util.List.of("throughCaves", "discard", "keep", "sealFluids", "stopWhenSeen")) if (arguments.has(option)) shaft.add(option, arguments.get(option).deepCopy());shaft.addProperty("timeoutMs",arguments.has("timeoutMs")?integer(arguments,"timeoutMs"):300_000L);
-        return digController(shaft);
+        return digController(request, shaft);
        },GameClock.nowMs()).resumeWith(arguments.toString())
        // Off (the default): retrace legs keep no fight settings and stop for any hostile.
        .fights(dev.agaminggod.mineagen.server.Switches.get("travel.retraceFightThrough"),arguments.has("fightThrough") && bool(arguments,"fightThrough"),
@@ -868,10 +868,10 @@ public final class ServerActionExecutor {
 						.fightsBeatable(!arguments.has("fightThrough") && dev.agaminggod.mineagen.server.runtime.reflex.Instincts.enabled())
 						.fightThroughOff(arguments.has("fightThrough") && !bool(arguments, "fightThrough"))
 						.keepsKnockbackMargin()
-						.descend((y, x, z, digTimeoutMs) -> digController(dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
+						.descend((y, x, z, digTimeoutMs) -> digController(request, dev.agaminggod.mineagen.server.runtime.controller.ServerTravelController.staircase(
 								arguments, y, x, z, digTimeoutMs, player.blockPosition().getY()))));
 			}
-			case DIG_TO -> ActiveAction.controller(request, player, digController(arguments));
+			case DIG_TO -> ActiveAction.controller(request, player, digController(request, arguments));
 			case MINE_VEIN -> {
 				BlockPos at = blockPosition(arguments);
 				int maxBlocks = arguments.has("maxBlocks") ? integer(arguments, "maxBlocks")
@@ -1939,7 +1939,7 @@ public final class ServerActionExecutor {
 				JsonObject args = new JsonObject();
 				args.addProperty("pattern", "stairs_up"); args.addProperty("y", y); args.addProperty("heading", heading.getName());
 				args.addProperty("sealFluids", true); args.addProperty("timeoutMs", timeoutMs);
-				return digController(args).climbsInTheOpen(true);
+				return digController(parent, args).climbsInTheOpen(true).staysInEscape();
 			}
 			public Vec3 aim(ServerPlayer body, BlockPos at, Direction face, String itemId) { return shelterEnvironment(parent, itemId).aim(body, at, face); }
 			public String place(ServerPlayer body, BlockPos at, Direction face, String itemId) { return shelterEnvironment(parent, itemId).place(body, at, face); }
@@ -2024,7 +2024,7 @@ public final class ServerActionExecutor {
 			public dev.agaminggod.mineagen.server.runtime.controller.ServerController climb(ServerPlayer body, int y, long timeoutMs) {
 				JsonObject args = new JsonObject();
 				args.addProperty("pattern", "stairs_up"); args.addProperty("y", y); args.addProperty("timeoutMs", timeoutMs);
-				return digController(args);
+				return digController(parent, args);
 			}
 		};
 	}
@@ -2213,7 +2213,7 @@ public final class ServerActionExecutor {
 		};
 	}
 
-	private ServerDigController digController(JsonObject arguments) {
+	private ServerDigController digController(ServerActionRequest parent, JsonObject arguments) {
 		Integer y = arguments.has("y") ? (int) Math.floor(number(arguments, "y")) : null;
 		Integer x = arguments.has("x") ? (int) Math.floor(number(arguments, "x")) : null;
 		Integer z = arguments.has("z") ? (int) Math.floor(number(arguments, "z")) : null;
@@ -2252,7 +2252,8 @@ public final class ServerActionExecutor {
 							ServerDigController.sealFluidsOption(arguments),
 							arguments.has("discard") ? java.util.stream.StreamSupport.stream(arguments.getAsJsonArray("discard").spliterator(), false).map(value -> value.getAsString()).toList() : java.util.List.of())
 					.acceptUnseenBelow(arguments.has("throughCaves") && arguments.get("throughCaves").getAsJsonPrimitive().isBoolean() && bool(arguments, "throughCaves"))
-					.inferDirection(nullableString(arguments, "pattern") == null);
+					.inferDirection(nullableString(arguments, "pattern") == null)
+					.leavesWater((escapeMs, now) -> new dev.agaminggod.mineagen.server.runtime.controller.ServerEscapeController(escapeMs, now, escapeEnvironment(parent)));
 			return arguments.has("discard") || !KillDropCollector.junkRoom() ? dig : dig.ownRoomRule(KillDropCollector.kept(arguments));
 		} catch (IllegalArgumentException invalid) {
 			throw new AgentDomainException("INVALID_DIG_GOAL", invalid.getMessage());

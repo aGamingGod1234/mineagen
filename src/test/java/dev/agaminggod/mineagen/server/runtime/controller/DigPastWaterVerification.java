@@ -1,0 +1,92 @@
+package dev.agaminggod.mineagen.server.runtime.controller;
+
+import java.util.List;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
+import net.minecraft.world.level.block.Blocks;
+
+/** The choices a dig makes past water and gaps: which way on, how far back, and never over lava. */
+public final class DigPastWaterVerification {
+	private DigPastWaterVerification() {
+	}
+
+	private static int passed;
+
+	private static void check(boolean ok, String what) {
+		if (!ok) throw new AssertionError(what);
+		passed++;
+	}
+
+	public static int verify() {
+		passed = 0;
+		BlockPos wet = new BlockPos(0, 40, 0), dry = new BlockPos(0, 43, 3);
+		check(DigWaterExit.onward(wet, dry, Direction.NORTH, null) == Direction.WEST, "out to the south: on to one side, not back at the water");
+		check(DigWaterExit.onward(wet, dry, Direction.NORTH, Direction.EAST) == Direction.EAST, "the side nearer the target");
+		check(DigWaterExit.onward(wet, dry, Direction.NORTH, Direction.SOUTH) == Direction.SOUTH, "a target straight away from the water");
+		check(DigWaterExit.onward(wet, dry, Direction.NORTH, Direction.NORTH) == Direction.WEST, "a target behind the water is reached round it");
+		check(DigWaterExit.onward(wet, wet.above(4), Direction.NORTH, null) == Direction.NORTH, "straight up keeps the heading");
+		check(DigWaterExit.sides(Direction.NORTH, Direction.EAST).equals(List.of(Direction.WEST, Direction.SOUTH)), "never back up the cut");
+		check(DigWaterExit.sides(Direction.NORTH, null).size() == 3, "every other way from the first step");
+
+		check(DigWaterExit.ways(wet, dry, Direction.NORTH, null).equals(List.of(Direction.WEST, Direction.SOUTH, Direction.EAST)), "the other ways on from a wet shore, never back at the water");
+		check(DigWaterExit.ways(wet, wet.above(4), Direction.NORTH, null).size() == 4, "straight up out of the water, any way may be dry");
+
+		DigRoundWater round = new DigRoundWater();
+		check(round.back(40) == null && round.arrivedBy() == null, "no steps dug, none to go back");
+		round.levelOff(true);
+		for (int step = 0; step < DigRoundWater.LEVEL_STEPS; step++) {
+			check(round.level(), "level while under the water");
+			round.stepped(new BlockPos(step, 40, 0), Direction.EAST);
+		}
+		check(!round.level(), "then up again");
+		for (int step = 0; step < DigRoundWater.LEVEL_STEPS; step++)
+			check(round.back(40).from().getX() == DigRoundWater.LEVEL_STEPS - 1 - step, "back along the steps, last first");
+		check(round.back(40) == null, "not past the start of the dig");
+		for (int step = 0; step < 9; step++) round.stepped(new BlockPos(step, 40, 0), Direction.EAST);
+		int backs = 0;
+		while (round.back(40) != null) backs++;
+		check(backs == DigRoundWater.MAX_BACKS - DigRoundWater.LEVEL_STEPS, "a bounded number of steps back in one dig");
+
+		round.tried(wet).add(Direction.NORTH);
+		round.forget();
+		check(round.tried(new BlockPos(0, 40, 0)).equals(java.util.Set.of(Direction.NORTH)), "a heading found wet stays tried for the whole dig");
+		DigRoundWater steep = new DigRoundWater();
+		steep.stepped(new BlockPos(0, 42, 0), Direction.EAST);
+		check(steep.back(40) == null && steep.back(41) != null, "no way back up a two-block step");
+
+		DigRoundWater under = new DigRoundWater();
+		for (int run : new int[] {4, 8, 16, 16}) {
+			check(under.levelOff(true) == run, "says how long it goes level");
+			int went = 0;
+			while (under.level()) { under.stepped(new BlockPos(went, 40, 0), Direction.EAST); went++; }
+			check(went == run, "further level each time the climb meets the lake again");
+		}
+
+		DigRoundWater lake = new DigRoundWater();
+		lake.plugged(wet);
+		check(lake.holdsWater(new BlockPos(0, 40, 0)) && !lake.holdsWater(dry), "its own plugs stay in");
+		for (int meet = 1; meet <= DigRoundWater.MAX_MEETS; meet++) {
+			check(lake.another(20, meet), "a bounded number of turns for water");
+			check(lake.detour(4) == (meet < 3 ? 4 : meet < 6 ? 8 : 16), "a longer way along the water each few times");
+		}
+		check(!lake.another(20, 20L), "then it stops");
+		DigRoundWater deep = new DigRoundWater();
+		for (int meet = 1; meet <= 3 * DigRoundWater.MAX_MEETS; meet++)
+			check(deep.another(100 - meet, meet * 2_000L), "water met again and again does not stop a dig that comes nearer");
+		check(under.levelOff(false) == DigRoundWater.LEVEL_STEPS, "an ore overhead takes a short run, however much water came before");
+		check(DigRoundOre.sameOre("minecraft:deepslate_diamond_ore", "minecraft:diamond_ore") && !DigRoundOre.sameOre("minecraft:copper_ore", "minecraft:diamond_ore")
+				&& !DigRoundOre.sameOre("minecraft:copper_ore", null), "the ore looked for in either rock is not passed");
+		DigRoundWater endless = new DigRoundWater();
+		check(endless.another(20, 5_000L) && endless.another(20, 5_000L + DigRoundWater.NO_GAIN_TICKS), "a detour has its time");
+		check(!endless.another(21, 5_001L + DigRoundWater.NO_GAIN_TICKS), "a dig that came no nearer along the water stops");
+
+		var air = Blocks.AIR.defaultBlockState();
+		var stone = Blocks.STONE.defaultBlockState();
+		check(DigLayFloor.lavaUnder(wet, at -> at.getY() > 30 ? air : Blocks.LAVA.defaultBlockState()), "lava under the gap refuses the floor");
+		check(DigLayFloor.lavaUnder(wet, at -> at.getX() == 1 && at.getY() < 38 ? Blocks.LAVA.defaultBlockState() : at.getY() > 30 ? air : stone), "so does lava beside the way across");
+		check(!DigLayFloor.lavaUnder(wet, at -> at.getY() > 30 ? air : at.getY() == 30 ? stone : Blocks.LAVA.defaultBlockState()), "a floor over the lava does not");
+		check(!DigLayFloor.lavaUnder(wet, at -> at.getY() > 38 ? air : Blocks.WATER.defaultBlockState()), "water is laid over");
+		check(!DigLayFloor.lavaUnder(wet, at -> null), "a gap whose bottom is out of sight is laid over crouched, as a cave crossing is");
+		return passed;
+	}
+}
