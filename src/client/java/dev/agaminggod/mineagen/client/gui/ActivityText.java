@@ -14,7 +14,8 @@ import java.util.regex.Pattern;
  * characters, so arguments are read field by field; plumbing and unknown events are dropped rather than shown raw.
  */
 final class ActivityText {
-	enum Kind { ACTION, THOUGHT, SAID, LIFE, WARNING, ERROR }
+	/** {@code ASIDE} is an action of the head alone, such as a look or a plan: the body may be walking meanwhile. */
+	enum Kind { ACTION, ASIDE, THOUGHT, SAID, LIFE, WARNING, ERROR }
 
 	/** {@code job} is the text in a word or two when the text is the bot's own reason; {@code spot} is where it goes, in numbers. */
 	record Line(Kind kind, String text, String job, String spot) {
@@ -93,7 +94,12 @@ final class ActivityText {
 			case "say", "chat", "capabilities", "actionstatus", "reflexes", "notebook" -> null;
 			default -> job(name, args);
 		};
-		return phrase == null || phrase.isBlank() ? null : new Line(Kind.ACTION, cap(phrase.trim()));
+		if (phrase == null || phrase.isBlank()) return null;
+		boolean aside = switch (key(name)) {
+			case "observe", "inspect", "lookaround", "survey", "scan", "look", "taskplan", "plan", "updateplan", "querymemory", "taskmemory", "inventory", "checkinventory" -> true;
+			default -> false;
+		};
+		return new Line(aside ? Kind.ASIDE : Kind.ACTION, cap(phrase.trim()));
 	}
 
 	/** The first word of a call, without the server Claude puts before it: {@code mcp__minecraft__observe} is {@code observe}. */

@@ -223,23 +223,35 @@ jobs:
         run: ./scripts/fetch-libs.sh ${{ matrix.mc }}
       # Gradle's build depends on check, which runs verifyCore and installs locked coordinator dependencies once.
       - name: Build, check and verify mixin targets for ${{ matrix.mc }}
-        run: ./gradlew -Pmc=${{ matrix.mc }} build verifyMixinTargets ${{ matrix.mc != '26.3' && 'verifyPovPorts' || '' }} --no-daemon --console=plain -x sourcesJar
+        run: ./gradlew -Pmc=${{ matrix.mc }} build verifyMixinTargets ${{ matrix.mc != '26.3' && 'verifyPovPorts' || '' }} writeServerLaunch --no-daemon --console=plain -x sourcesJar
       - name: Test mixin checker and door closing
         if: matrix.mc == '26.2' && needs.gate.outputs.run_python_script_tests == 'true'
         run: |
           python3 -B -W ignore::ResourceWarning -m unittest discover -s scripts -p 'test_mixin_*.py'
           python3 scripts/test-door-close.py
-      - name: Test reviewed server harness
-        if: matrix.mc == '26.3' && needs.gate.outputs.run_python_script_tests == 'true'
-        run: python3 -B -m unittest discover -s scripts/tests -p 'test_*.py'
-      # --skip-build avoids launching an extra cold Gradle JVM for :voice-addon:jar right after build finished.
+      # --from-build starts the server writeServerLaunch described, without a second cold Gradle.
       - name: Boot a live ${{ matrix.mc }} server with the mod set
-        run: python3 scripts/live-server.py --target ${{ matrix.mc }} --skip-build
-      # A fixed script plays through the real coordinator, bridge and server: no model or account is used.
-      - name: Gather, mine and respawn through the live coordinator
+        if: matrix.mc != '26.3'
+        run: python3 scripts/live-server.py --target ${{ matrix.mc }} --from-build
+      # Two lanes side by side, because both mostly wait: the plain boot and then the harness tests, and a fixed script
+      # that plays through the real coordinator, bridge and server (no model or account is used).
+      - name: Boot a live 26.3 server; gather, mine and respawn through the live coordinator
         if: matrix.mc == '26.3'
         timeout-minutes: 8
-        run: python3 -B scripts/live-server.py --target 26.3 --skip-build --survival
+        env:
+          HARNESS_TESTS: ${{ needs.gate.outputs.run_python_script_tests }}
+        run: |
+          boot_and_harness() {
+            python3 -B scripts/live-server.py --target 26.3 --from-build || return 1
+            [ "$HARNESS_TESTS" != true ] || python3 -B -m unittest discover -s scripts/tests -p 'test_*.py'
+          }
+          boot_and_harness > "$RUNNER_TEMP/boot.log" 2>&1 &
+          boot=$!
+          status=0
+          python3 -B scripts/live-server.py --target 26.3 --from-build --survival || { echo "FAIL: scripted game"; status=1; }
+          wait "$boot" || { echo "FAIL: server boot or harness tests"; status=1; }
+          cat "$RUNNER_TEMP/boot.log"
+          exit "$status"
       - name: Prune transient Gradle cache locks
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && steps.gradle-cache.outputs.cache-hit != 'true'
         run: |
