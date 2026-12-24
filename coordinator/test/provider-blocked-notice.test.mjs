@@ -16,7 +16,7 @@ async function play({ answer, provider = 'codex', failover, allowance, bridge })
 	planner.requestNativeTurn = async (request) => {
 		turns += 1;
 		if (allowance !== undefined) request.onVerbose('live_allowance', JSON.stringify(allowance(now)));
-		const error = answer(turns, request);
+		const error = await answer(turns, request);
 		if (error) throw error;
 		return { status: 'completed', toolCalls: 1 };
 	};
@@ -104,6 +104,28 @@ test('a second trouble of another kind is told, and so is the same one after the
 	try {
 		await game.pass(30 * MINUTE);
 		assert.deepEqual(game.told().map(({ message }) => /usage/.test(message) ? 'usage' : 'login'), ['usage', 'login', 'usage']);
+	} finally { await game.stop(); }
+});
+
+test('a busy moment that turns into a spending limit is told, because now someone has to act', async () => {
+	const game = await play({ answer: (turn) => refused(turn === 1 ? 'rateLimitExceeded' : 'projectSpendLimitExceeded') });
+	try {
+		await game.pass(45 * MINUTE);
+		assert.deepEqual(game.told().map(({ message }) => /spending limit/.test(message) ? 'spending limit' : 'busy'), ['busy', 'spending limit']);
+	} finally { await game.stop(); }
+});
+
+test('an old Codex turn refused after the link came back does not blame Claude Code', async () => {
+	let refuse;
+	const game = await play({ answer: (turn) => (turn === 1 ? new Promise((resolve) => { refuse = () => resolve(refused('unauthorized')); }) : null) });
+	try {
+		const [bot] = game.run.registry.list();
+		game.run.bridge.emit('disconnected', {});
+		game.run.bridge.emit('ready', { serverInstanceId: 'test', connectionEpoch: 2, registry: [{ ...bot, provider: 'claude' }] });
+		await eventually(() => game.run.registry.get('agent-a')?.provider === 'claude');
+		refuse();
+		await game.pass(MINUTE);
+		assert.deepEqual(game.told(), []);
 	} finally { await game.stop(); }
 });
 

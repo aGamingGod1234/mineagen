@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A dig that meets an ore no carried tool can harvest leaves it in the wall, notes it and digs round it. Before, it ended ORE_TOOL_REQUIRED there. The ore the order looks for still ends it.
+reader: DigRoundOre.java enabled (per dig)
+retire by: 2027-01-31
+retire test: The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.

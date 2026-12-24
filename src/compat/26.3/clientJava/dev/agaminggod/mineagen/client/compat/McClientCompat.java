@@ -19,6 +19,9 @@ public final class McClientCompat {
 	private McClientCompat() {
 	}
 
+	/** Where this version keeps the switch that lets a world's host use operator commands. */
+	public static final String ALLOW_CHEATS = "Press Esc, World Options and turn on Allow Cheats.";
+
 	public static final InputConstants.Type KEYBOARD = InputConstants.Type.KEYBOARD;
 
 	/** Ticks the HUD still blinks the hearts after a hit. */

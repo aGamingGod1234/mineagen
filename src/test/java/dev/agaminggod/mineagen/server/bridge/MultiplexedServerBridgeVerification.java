@@ -206,7 +206,7 @@ public final class MultiplexedServerBridgeVerification {
 		verifyPendingRegistrationMarkerIsFenced();
 		verifyAtomicPublicationRacesSessionClose();
 		verifyObservationWriterRacesSessionClose();
-		return 407 + dropSampleAssertions;
+		return 410 + dropSampleAssertions;
 	}
 
 	@SuppressWarnings("unchecked")
@@ -700,6 +700,18 @@ public final class MultiplexedServerBridgeVerification {
 					assertTrue(!"action_result".equals(codec.decode(replacementReader.readLine()).type()),
 							"acknowledged terminal result is not replayed again");
 				}
+
+				// A new order went out while the AI side sent this one, so its refusal reaches an AI side that has already
+				// forgotten the old order's steps. Without the proof that side closes the line, for every bot.
+				BridgeEnvelope late = tapCommand(started, "late-for-the-old-order");
+				writeEnvelope(replacement, codec, new BridgeEnvelope(2, replacementAck.serverInstanceId(), late.agentId(), late.type(), late.messageId(), late.payload()));
+				BridgeEnvelope refusal = pollBridgeResponseOfType(bridge, replacement, replacementReader, codec, "action_result", null);
+				assertEquals("STALE_REVISION", refusal.payload().get("reasonCode").getAsString(), "a step of the old order is refused");
+				assertTrue(refusal.payload().has("replayProof"), "a refused step carries the proof every other result has");
+				assertEquals(MultiplexedServerBridge.actionResultReplayProof(
+						secret, replacementExchange.clientNonce(), replacementExchange.serverNonce(),
+						replacementAck.serverInstanceId(), late.agentId(), started.goalRevision(), "late-for-the-old-order"
+				), refusal.payload().get("replayProof").getAsString(), "the proof is that of this step and this connection");
 			}
 		} catch (Exception exception) {
 			throw new AssertionError("terminal replay disconnect revision verification failed", exception);

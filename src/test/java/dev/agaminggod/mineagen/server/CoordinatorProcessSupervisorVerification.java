@@ -77,6 +77,12 @@ public final class CoordinatorProcessSupervisorVerification {
 		verifyEightCrashesStillRecover();
 		int budgetAssertions = verifyCrashLoopSpendsRestartBudget();
 		budgetAssertions += verifyChangedRuntimeRetriesSpentBudget();
+		try {
+			verifySettingsMistakeWaitsForTheOwner();
+			verifySettingsFileIsReadInTheOwnersWords();
+		} catch (IOException failure) {
+			throw new java.io.UncheckedIOException(failure);
+		}
 		verifySupervisorIdentityLifecycle();
 		verifyHungAuthenticationIsReplaced();
 		verifyStaleLaunchAuthenticationIsRejected();
@@ -1731,6 +1737,81 @@ public final class CoordinatorProcessSupervisorVerification {
 				"the changed runtime starts with a fresh budget");
 		fixture.supervisor.close();
 		return assertions + 5;
+	}
+
+	/** A refused settings file is the owner's to correct: no crash loop, no blame on a new version, and a saved file starts it at once. */
+	private static void verifySettingsMistakeWaitsForTheOwner() throws IOException {
+		Path game = Files.createTempDirectory("mineagen-settings-mistake");
+		Path log = game.resolve(CoordinatorProcessSupervisor.COORDINATOR_ERROR_LOG);
+		Files.createDirectories(log.getParent());
+		FakeClock clock = new FakeClock();
+		MutableDependencies dependencies = MutableDependencies.candidate(true);
+		FakeLauncher launcher = new FakeLauncher();
+		FakeGenerationController generations = new FakeGenerationController();
+		CoordinatorProcessSupervisor supervisor = new CoordinatorProcessSupervisor(
+				game, Map.of(), clock, dependencies, launcher,
+				new SequentialLaunchIds(471), Runnable::run, runtimeRoot -> 0, task -> { }, generations
+		);
+		clock.advance(STARTUP_GRACE_MS);
+		supervisor.tick(false, null, 0L);
+		assertEquals(1, launcher.launches.size(), "the coordinator is launched with the owner's file");
+		Files.writeString(log, "[dynamic-coordinator] COORDINATOR_SETTINGS_INVALID: an older mistake phase=startup\nError: x\n"
+				+ "[dynamic-coordinator] COORDINATOR_SETTINGS_INVALID: limits.agentCap must not exceed 16 phase=startup\nError: y\n    at z\n");
+		launcher.latest().exit(CoordinatorProcessSupervisor.SETTINGS_INVALID_EXIT_CODE);
+		supervisor.tick(false, null, 0L, false);
+		assertEquals(CoordinatorProcessSupervisor.SETTINGS_INVALID, supervisor.failureCode(), "a refused file is named as such");
+		assertEquals("limits.agentCap must not exceed 16", supervisor.failureMessage(), "with the newest reason from the error log");
+		for (int wait = 0; wait < 19; wait++) {
+			clock.advance(30_000L);
+			supervisor.tick(false, null, 0L, false);
+		}
+		assertEquals(1, launcher.launches.size(), "nothing is started again while the file stays as it is");
+		for (int save = 2; save <= 6; save++) {
+			dependencies.fingerprint = "saved-" + save;
+			supervisor.publishDependencyFingerprintChange();
+			supervisor.tick(false, null, 0L, false);
+			assertEquals(save, launcher.launches.size(), "a saved file starts the coordinator at once");
+			assertEquals(null, supervisor.failureCode(), "and the old mistake is no longer shown");
+			launcher.latest().exit(CoordinatorProcessSupervisor.SETTINGS_INVALID_EXIT_CODE);
+			supervisor.tick(false, null, 0L, false);
+			assertEquals(CoordinatorProcessSupervisor.SETTINGS_INVALID, supervisor.failureCode(), "a second mistake is named again");
+		}
+		assertEquals(0, generations.rollbacks, "six refused files never put the old version back");
+		supervisor.close();
+		assertEquals(null, CoordinatorProcessSupervisor.settingsMistakeIn(game.resolve("no-such.log")), "no log, no reason");
+		Files.writeString(log, "[dynamic-coordinator] ERROR: something else\n");
+		assertEquals(null, CoordinatorProcessSupervisor.settingsMistakeIn(log), "another failure is no settings mistake");
+		Files.writeString(log, "x".repeat(40_000) + "\n[dynamic-coordinator] COORDINATOR_SETTINGS_INVALID: at the end phase=startup\n");
+		assertEquals("at the end", CoordinatorProcessSupervisor.settingsMistakeIn(log), "the end of a long log is enough");
+	}
+
+	private static void verifySettingsFileIsReadInTheOwnersWords() throws IOException {
+		Path file = Files.createTempDirectory("mineagen-settings").resolve("dynamic-agents.json");
+		String bridge = "{\"bridge\":{\"port\":25570},";
+		assertRefused(file, "{\"bridge\": {\"secret\": \"hunter2\"", "the file is not valid JSON at line 1 column ");
+		assertRefused(file, "[]", "the file must hold one { ... } object");
+		assertRefused(file, "{\"bridge\":{\"port\":80}}", "bridge.port must be a whole number from 1024 to 65535");
+		assertRefused(file, "{\"bridge\":7}", "bridge.port must be a whole number from 1024 to 65535");
+		for (Map.Entry<String, Integer> entry : Map.of("4", 4, "1", 1, "16", 16, "40", 16, "0", 16, "2.5", 16, "\"many\"", 16).entrySet()) {
+			Files.writeString(file, bridge + "\"limits\":{\"agentCap\":" + entry.getKey() + "}}");
+			CoordinatorProcessSupervisor.DefaultDependencyResolver.validateConfig(file);
+			assertEquals(entry.getValue(), CoordinatorProcessSupervisor.DefaultDependencyResolver.agentLimit(file),
+					"limits.agentCap " + entry.getKey());
+		}
+		Files.writeString(file, bridge + "\"codex\":{}}");
+		assertEquals(16, CoordinatorProcessSupervisor.DefaultDependencyResolver.agentLimit(file), "no limits section");
+	}
+
+	private static void assertRefused(Path file, String text, String reason) throws IOException {
+		Files.writeString(file, text);
+		try {
+			CoordinatorProcessSupervisor.DefaultDependencyResolver.validateConfig(file);
+		} catch (CoordinatorProcessSupervisor.SettingsMistake mistake) {
+			assertTrue(mistake.getMessage().startsWith(reason), "reason for " + text + ": " + mistake.getMessage());
+			assertFalse(mistake.getMessage().contains("hunter2"), "the reason never quotes the file");
+			return;
+		}
+		throw new AssertionError("accepted: " + text);
 	}
 
 	private static void verifySupervisorIdentityLifecycle() {

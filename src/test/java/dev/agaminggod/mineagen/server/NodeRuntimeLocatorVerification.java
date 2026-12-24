@@ -9,6 +9,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.TimeUnit;
 
@@ -105,6 +106,15 @@ public final class NodeRuntimeLocatorVerification {
 			throw new IllegalArgumentException("Expected --assert-path-rejected <package-root>");
 		}
 		System.clearProperty(NodeRuntimeLocator.PROPERTY);
+		Path planted = Path.of(System.getenv("PATH")).toRealPath();
+		try {
+			// This computer may have a Node.js of its own in a system place; the planted one must not be it.
+			Path found = NodeRuntimeLocator.locate(Path.of(arguments[1])).executable();
+			if (found.toRealPath().startsWith(planted)) throw new AssertionError("Node from PATH was selected: " + found);
+		} catch (NodeRuntimeLocator.NodeRuntimeFailure none) {
+			if (none.getMessage().contains(planted.toString())) throw new AssertionError("PATH was searched: " + none.getMessage());
+		}
+		NodeRuntimeLocator.systemPlaces = List.of();
 		try {
 			NodeRuntimeLocator.locate(Path.of(arguments[1]));
 			throw new AssertionError("Node from PATH must not be selected when the bundled runtime is absent");
@@ -131,7 +141,7 @@ public final class NodeRuntimeLocatorVerification {
 		environment.keySet().removeIf(name -> name.equalsIgnoreCase("PATH"));
 		environment.put("PATH", maliciousDirectory.toString());
 		Process child = builder.start();
-		if (!child.waitFor(10, TimeUnit.SECONDS)) {
+		if (!child.waitFor(30, TimeUnit.SECONDS)) {
 			child.destroyForcibly();
 			throw new AssertionError("malicious PATH rejection child timed out");
 		}

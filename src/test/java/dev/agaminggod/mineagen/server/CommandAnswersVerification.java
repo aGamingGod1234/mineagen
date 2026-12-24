@@ -93,7 +93,7 @@ public final class CommandAnswersVerification {
 			answers(ready, "list", "Rook | Ready. Current task: none. Queued tasks: 0.", "Rook has nothing to do yet.");
 			answers(ready, "stop Rook", "Stopped Rook's current action (no task to pause).", "Rook has stopped. There was nothing to pause.");
 			answers(ready, "resume Rook", "AUTOMATION_UNAVAILABLE: Automation is offline. Restart Minecraft after checking the bridge setup.",
-					"Your agents can't think right now. Restart Minecraft to wake them up; if that doesn't help, the reason is in logs/mineagen-coordinator-error.log.");
+					"Your agents can't think right now. Restart Minecraft to wake them up; if that doesn't help, the reason is in logs/mineagen-coordinator-error.log or logs/latest.log.");
 			answers(ready, "respawn Rook", "AGENT_NOT_DEAD: Only a dead agent can be respawned", "Rook isn't dead, so there's nothing to bring back.");
 			answers(ready, "auto Rook", "Automatic agent progress disabled", "Rook will keep quiet in chat now.");
 			answers(quiet, "auto Rook", "Automatic agent progress enabled", "Rook will tell you what it's doing again.");
@@ -158,8 +158,18 @@ public final class CommandAnswersVerification {
 		for (String operation : List.of("stop", "steer")) {
 			says("Rook is dead. Type /mineagen respawn Rook to bring it back.", CommandVoice.transition(operation, dead, true, 0));
 		}
+		says("Your agents can't think right now. Node.js 22+ not found. Put it in the folder.", CommandVoice.refusal("AUTOMATION_UNAVAILABLE",
+				"Automation is offline: Node.js 22+ not found. Put it in the folder.", working));
 		says("Your agents can't think right now, because Minecraft is set not to start their AI.", CommandVoice.refusal("AUTOMATION_UNAVAILABLE",
 				"Automation is offline. Minecraft is set not to start the coordinator, and none is connected.", working));
+		says("Your agents can't think, because Mineagen's settings file has a mistake: limits.agentCap must not exceed 16. Correct it in"
+				+ " mineagen-runtime/runtime/dynamic-agents.json. They wake up by themselves once it's saved.", CommandVoice.refusal("AUTOMATION_UNAVAILABLE",
+				AgentServerRuntime.settingsMistakeStatus("limits.agentCap must not exceed 16"), working));
+		says("Your agents can't think right now. Another program or server has Mineagen's port. Set another bridge.port in"
+				+ " mineagen-runtime/runtime/dynamic-agents.json.", CommandVoice.refusal("AUTOMATION_UNAVAILABLE", "Automation is offline. "
+				+ AgentServerRuntime.PORT_TAKEN + "Set another bridge.port in mineagen-runtime/runtime/dynamic-agents.json.", working));
+		says("Rook is inside this server's spawn protection, so it can't dig or build here. Send it further out, or set spawn-protection=0"
+				+ " in server.properties and restart the server.", CommandVoice.spawnProtected("Rook"));
 		says("Rook 2's list is full, with 16 tasks waiting. Let it finish one first.", CommandVoice.refusal("QUEUE_FULL", "Agent queue limit reached: 16", working));
 		says("Your world is full of agents already (8 is the most). Remove one to make room.", CommandVoice.refusal("AGENT_LIMIT_REACHED", "Agent limit reached: 8", null));
 		says("That's too long. Keep it to 64 characters.", CommandVoice.refusal("VALUE_TOO_LONG", "name must not exceed 64 characters", null));

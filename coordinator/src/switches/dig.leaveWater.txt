@@ -1,0 +1,7 @@
+side: server
+default: off
+status: experimental
+why: A dig whose eyes go under water gets the body out with the moves of escape and digs on to the same goal from dry footing, at most 4 times a dig. Before, it ended WATER_AHEAD at once, also when the order began with the head under water.
+reader: DigWaterExit.java enabled (per dig)
+retire by: 2027-01-31
+retire test: The same random places with it on against off: more orders finished, no more deaths or drownings, no more game-minutes per finished order; then default on and drop the switch.
