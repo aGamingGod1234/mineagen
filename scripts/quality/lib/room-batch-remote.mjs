@@ -156,6 +156,9 @@ async function serverLogs(dir) {
 	return found;
 }
 
+/** Programs the system has killed for lack of memory since the machine started; null where it does not count them. */
+const memoryKills = async () => { const count = /^oom_kill (\d+)$/m.exec(await readFile('/proc/vmstat', 'utf8').catch(() => ''))?.[1]; return count === undefined ? null : Number(count); };
+const killsBefore = await memoryKills();
 let minAvailableMb = await memAvailableMb();
 const sampler = setInterval(async () => { const now = await memAvailableMb(); if (now !== null) minAvailableMb = Math.min(minAvailableMb ?? now, now); }, 5000);
 const startedAt = Date.now();
@@ -210,6 +213,6 @@ for (const run of await Promise.all(runs)) {
 }
 clearInterval(sampler);
 const done = { room: job.room, wrapper: job.wrapper ?? [], portBase, template: path.basename(job.template), startedAt, finishedAt: Date.now(), seconds: Math.round((Date.now() - startedAt) / 1000), arms,
-	machine: { cpus: os.cpus().length, memoryMb: Math.round(os.totalmem() / 2 ** 20), minAvailableMb } };
+	machine: { cpus: os.cpus().length, memoryMb: Math.round(os.totalmem() / 2 ** 20), minAvailableMb, memoryKills: killsBefore === null ? null : await memoryKills() - killsBefore } };
 await writeFile(path.join(job.outDir, 'done.json.tmp'), JSON.stringify(done, null, 2) + '\n');
 await rename(path.join(job.outDir, 'done.json.tmp'), path.join(job.outDir, 'done.json'));

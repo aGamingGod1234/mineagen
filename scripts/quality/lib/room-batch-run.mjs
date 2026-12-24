@@ -20,6 +20,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { BARREN_AFTER, barrenWatch, formatSummary, mergeArms, runQueue, topUp } from './room-batch-core.mjs';
 import { slimRoom } from './room-worlds.mjs';
+import { batchCost, billedShare, costText } from './batch-cost.mjs';
 import { settleText, settleWatch } from './settle.mjs';
 
 const sleep = ms => new Promise(done => setTimeout(done, ms));
@@ -62,7 +63,9 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	const lostOn = new Set();
 	const bringUp = async () => {
 		if (signal?.aborted) throw new Error('batch stopped');
+		const leasedAt = Date.now();
 		const vm = await pool.create({ signal, avoid: [...lostOn] });
+		vm.leasedAt = leasedAt;
 		machines.push(vm);
 		log(`machine ${vm.id} created`);
 		if (signal?.aborted) { await retire(vm, 'batch stopped'); throw new Error('batch stopped'); }
@@ -93,6 +96,7 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 		if (vm.retired) return;
 		vm.retired = true;
 		vm.usage = await Promise.resolve().then(() => pool.usage(vm)).catch(error => ({ error: error.message }));
+		vm.billed = billedShare(vm.usage, vm.leasedAt);
 		if (pool.release && !vm.unsafe) {
 			try {
 				if (await pool.release(vm)) { vm.returned = true; log(`machine ${vm.id} returned to the pool (${why})`); }
@@ -136,7 +140,7 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 			log(`room ${room.room} -> ${vm.id} (try ${tries})`);
 			// A machine that cannot start a room leaves the batch now, not at its end (deleted, or checked and kept by a warm pool); the room is re-queued.
 			// The pool checks the cutoff again just before it launches, after uploads that may outlast it.
-			try { await pool.start(vm, job, { closed }); }
+			try { await pool.start(vm, job, { closed, signal }); }
 			catch (error) {
 				if (closed()) { await retire(vm, 'cutoff'); return { lost: true, requeue: true, reason: 'its machine reached its cutoff while the room started' }; }
 				await retire(vm, 'start failed'); return { lost: true, reason: `start failed: ${error.message}` };
@@ -231,6 +235,10 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 	if (settledRooms) text += `\n${settleText(settledRooms)}`;
 	const mods = serverModsLine(outcomes);
 	if (mods) text += `\n${mods}`;
+	const killed = memoryKillsLine(outcomes);
+	if (killed) text += `\n${killed}`;
+	const cost = batchCost({ machines, outcomes, merged });
+	if (cost) text += `\n${costText(cost)}`;
 	if (barren?.reached()) text += `\nSTOPPED, NO ANSWER: ${barren.reason()}. Find out why before playing on (${outcomes.filter(outcome => outcome?.skipped).length} rooms not played; --play-all plays every room)`;
 	let verdict = null;
 	if (card) {
@@ -243,7 +251,13 @@ export async function runBatch({ batch, rooms, arms, pool, vms, out, roomTimeout
 		verdict = card.watch.report({ skipped: outcomes.filter(outcome => outcome?.skipped).length, userStopped: Boolean(signal?.aborted) });
 		text += `\n${card.line(verdict)}`;
 	}
-	return { outcomes, verdict, settled: settledRooms, barren: barren?.report() ?? null, topUps: topUps?.report() ?? null, merged, wallSeconds, text, machines: machines.map(vm => ({ id: vm.id, reused: !!vm.reused, returned: !!vm.returned, destroyed: !!vm.destroyed, destroyError: vm.destroyError ?? null, usage: vm.usage ?? null })) };
+	return { outcomes, verdict, settled: settledRooms, barren: barren?.report() ?? null, topUps: topUps?.report() ?? null, cost, merged, wallSeconds, text, machines: machines.map(vm => ({ id: vm.id, reused: !!vm.reused, returned: !!vm.returned, destroyed: !!vm.destroyed, destroyError: vm.destroyError ?? null, usage: vm.usage ?? null, billed: vm.billed ?? null })) };
+}
+
+/** The rooms during which the system killed a program for lack of memory: such a room may have lost its server. */
+export function memoryKillsLine(outcomes) {
+	const rooms = (outcomes ?? []).filter(outcome => outcome?.machine?.memoryKills > 0);
+	return rooms.length ? `out of memory: the system killed ${rooms.reduce((sum, outcome) => sum + outcome.machine.memoryKills, 0)} programs, during ${rooms.map(outcome => outcome.room).join(', ')}` : null;
 }
 
 /** Per added server mod (Lithium), in how many arms' server logs it was listed; arms short of it are named. */
