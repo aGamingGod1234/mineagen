@@ -197,11 +197,11 @@ export async function runCases({ cases, seed, shard = 0, shards = 1, parallel = 
 					if (again) outcome.again = await restartOn(made.directory, { waitMs, message: PENDING + 2 });
 					const row = { index: next.index, kind: next.file?.kind ?? 'control', damage: next.damage ?? 'none', detail: made.detail, ...outcome };
 					results.push(row); onCase(row);
-				} finally { await rm(made.directory, { recursive: true, force: true }); }
+				} finally { await rm(made.directory, { recursive: true, force: true, maxRetries: 10 }); }
 			}
 		}));
 		return { files, results };
-	} finally { await rm(healthy, { recursive: true, force: true }); }
+	} finally { await rm(healthy, { recursive: true, force: true, maxRetries: 10 }); }
 }
 
 if (import.meta.url === pathToFileURL(process.argv[1] ?? '').href) {
