@@ -99,7 +99,7 @@ public final class ServerPlanController implements ServerController {
 		boolean early;
 		/** The trunk of a tree in the way. */
 		boolean tree;
-		int tries;
+		int tries, waited;
 		String why = "";
 		Work(BlockPos at, BuildPlan.Kind kind) { this.at = at; this.kind = kind; }
 	}
@@ -914,7 +914,7 @@ public final class ServerPlanController implements ServerController {
 		Work work = current;
 		BlockState state = known(player, work.at);
 		if (state != null && done(player, work)) { finished(work, false); left.remove(work); current = null; return running(); }
-		if (state == null) return giveUpHere(work, "it went out of sight");
+		if (state == null) return giveUpHere(player, work, "it went out of sight");
 		if (work.kind == null ? !state.getFluidState().isEmpty() : false) {
 			// Water in a cell to open is left as it is: there is nothing to dig.
 			work.why = describe(state) + " stands in it";
@@ -932,25 +932,25 @@ public final class ServerPlanController implements ServerController {
 				child = null;
 				if (work.kind == null && "TARGET_AIR".equals(refused.code())) { finished(work, false); left.remove(work); current = null; return running(); }
 				if ("TARGET_NOT_VISIBLE".equals(refused.code()) && currentTicks++ < 10) { ServerLookController.turnToward(player, Vec3.atCenterOf(work.at)); return running(); }
-				return giveUpHere(work, refused.code() + " " + refused.getMessage());
+				return giveUpHere(player, work, refused.code() + " " + refused.getMessage());
 			}
 			return running();
 		}
 		if (!player.isCreative() && ServerBuildController.carried(player, work.kind.item()) == 0) {
 			String none = "no " + shortName(work.kind.item()) + " left";
 			// Some of it may be in the pillar under the feet.
-			if (pillarFoot != null || !towers.isEmpty()) return giveUpHere(work, none);
+			if (pillarFoot != null || !towers.isEmpty()) return giveUpHere(player, work, none);
 			work.why = none;
 			return drop(work);
 		}
-		if (player.getBoundingBox().intersects(new AABB(work.at))) return giveUpHere(work, "the body stands in it");
-		if (shutsIn(player, work)) return giveUpHere(work, "it would shut the body in");
-		if (++currentTicks > 40) return giveUpHere(work, work.why.isEmpty() ? "the click never landed" : work.why);
+		if (player.getBoundingBox().intersects(new AABB(work.at))) return giveUpHere(player, work, "the body stands in it");
+		if (shutsIn(player, work)) return giveUpHere(player, work, "it would shut the body in");
+		if (++currentTicks > 40) return giveUpHere(player, work, work.why.isEmpty() ? "the click never landed" : work.why);
 		if (click == null) {
 			try {
 				click = hands.aim(player, work.at, work.kind.item(), work.kind.desired());
 			} catch (AgentDomainException refused) {
-				return giveUpHere(work, refused.code() + " " + refused.getMessage());
+				return giveUpHere(player, work, refused.code() + " " + refused.getMessage());
 			}
 		}
 		if (!ServerLookController.turnToward(player, click.look())) return running();
@@ -970,7 +970,7 @@ public final class ServerPlanController implements ServerController {
 			pause = 2;
 			return running();
 		}
-		if (why.equals(work.why) && ++sameLuck >= 3) { sameLuck = 0; return giveUpHere(work, why); }
+		if (why.equals(work.why) && ++sameLuck >= 3) { sameLuck = 0; return giveUpHere(player, work, why); }
 		if (!why.equals(work.why)) sameLuck = 0;
 		work.why = why;
 		trace(player, "no luck " + xyz(work.at) + ": " + why);
@@ -1025,13 +1025,22 @@ public final class ServerPlanController implements ServerController {
 	}
 
 	/** Not from this spot; after three spots the cell waits for the end. */
-	private TickResult giveUpHere(Work work, String why) {
+	private TickResult giveUpHere(ServerPlayer player, Work work, String why) {
 		if (TRACE) LOGGER.info("[plan-trace] t{} not from here {} {}: {}", tick, xyz(work.at), work.kind == null ? "open" : work.kind.item(), why);
 		work.why = why;
 		stuckHere.add(work.at);
 		current = null;
+		// A sheep on the spot walks on: that cell is not to blame, and must not be walled over.
+		if (work.waited < ANIMAL_WAITS && animalInTheWay(player, work, why)) { work.waited++; pause = ANIMAL_PAUSE; return running(); }
 		if (++work.tries >= CELL_TRIES) return drop(work);
 		return running();
+	}
+
+	private static final int ANIMAL_WAITS = 12, ANIMAL_PAUSE = 30;
+
+	private static boolean animalInTheWay(ServerPlayer player, Work work, String why) {
+		if (why.startsWith("TARGET_NOT_VISIBLE") && why.contains(" is in the way") && !why.contains(" at ")) return true;
+		return !player.level().getEntities(player, new AABB(work.at), entity -> entity instanceof net.minecraft.world.entity.LivingEntity).isEmpty();
 	}
 
 	private TickResult drop(Work work) {
@@ -1596,7 +1605,7 @@ public final class ServerPlanController implements ServerController {
 			return running();
 		}
 		click = null;
-		if (result.state() != State.SUCCEEDED && current == work) return giveUpHere(work, result.reasonCode() + " " + result.message());
+		if (result.state() != State.SUCCEEDED && current == work) return giveUpHere(player, work, result.reasonCode() + " " + result.message());
 		opened++;
 		trace(player, "cleared " + xyz(work.at));
 		// The next block waits for its turn: the rest in the way comes out first.
