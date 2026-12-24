@@ -86,11 +86,11 @@ export function summarize(rows) {
 		lost: only('off').map(row => row.id) };
 }
 
-async function openSide(name, dir, { jar, port, seed, property }) {
+async function openSide(name, dir, { jar, port, seed, property, tickRate }) {
 	// boot() reads the options before it first waits, and the two sides are opened one after the other.
 	process.env.REPLAY_JAVA_OPTS = `-D${property}=${name === 'on'}`;
 	const s = await boot(dir, { jar, template: process.env.ARENA_HEADLESS_SERVER_TEMPLATE, port, seed, goalTicks: 400_000, spawnMonsters: false, readyTimeoutMs: 90_000,
-		tickRate: unshownTickRate('no round of it was played at both rates') });
+		tickRate });
 	s.name = name;
 	s.passes = async text => /passed/i.test(String(await s.command(text)));
 	s.vector = async key => String(await s.command(`data get entity ${AGENT} ${key}`)).match(/\[\s*(-?[\d.E-]+)d?,\s*(-?[\d.E-]+)d?,\s*(-?[\d.E-]+)d?\]/)?.slice(1).map(Number) ?? null;
@@ -216,7 +216,7 @@ export function judged(row, off, on) {
 }
 
 /** A round of lots: `draw` and `play` make and play one, `grounds` are its kinds of ground, `lost` says what a lot lost to the switch is. */
-export async function round(args, { usage, grounds, draw, play, property: switched, lost }) {
+export async function round(args, { usage, grounds, draw, play, property: switched, lost, tickRate }) {
 	if (args.includes('--help')) { console.log(`Usage: ${usage}\n${EDIT_LOOP_HELP}\n${FIXTURE_OUTCOME_HELP}`); return; }
 	if (args[0] === '--summary') {
 		const rows = [];
@@ -239,7 +239,7 @@ export async function round(args, { usage, grounds, draw, play, property: switch
 		const sides = [], drawn = (kind === 'both' ? grounds : [kind]).flatMap(ground => Array.from({ length: lots }, (_, index) => draw(seed, ground, index)));
 		let next = 0;
 		try {
-			for (const [i, name] of SIDES.entries()) sides.push(await openSide(name, path.join(out, `${seed}-${name}`), { jar, port: port + i * 3, seed, property }));
+			for (const [i, name] of SIDES.entries()) sides.push(await openSide(name, path.join(out, `${seed}-${name}`), { jar, port: port + i * 3, seed, property, tickRate }));
 			for (; next < drawn.length; next++) {
 				const startedAt = Date.now(), row = await play(sides, drawn[next]);
 				await keep({ ...row, startedAt, finishedAt: Date.now() });
@@ -265,4 +265,4 @@ export async function round(args, { usage, grounds, draw, play, property: switch
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) await round(process.argv.slice(2),
-	{ usage: USAGE, grounds: ['natural', 'platform'], draw: drawLot, play: playLot, property: 'mineagen.body.placeStep', lost: 'placed off, not on' });
+	{ usage: USAGE, grounds: ['natural', 'platform'], draw: drawLot, play: playLot, property: 'mineagen.body.placeStep', lost: 'placed off, not on', tickRate: unshownTickRate('no round of it was played at both rates') });
