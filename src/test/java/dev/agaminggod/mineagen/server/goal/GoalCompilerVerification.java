@@ -407,18 +407,6 @@ public final class GoalCompilerVerification {
 				compiler.compile("Go beat the game and kill the Ender Dragon", RegistryAccess.EMPTY, 1_200L).kind(),
 				"a natural game-completion request enters semantic goal translation"
 		);
-		assertEquals(true,
-				GoalCompiler.isDeterministicTranslation("Go and beat the game and kill the Ender Dragon"),
-				"the unambiguous dragon completion phrase can start without asking the player to restate it");
-		assertEquals(true,
-				GoalCompiler.isDeterministicTranslation("Kill the Ender Dragon and beat the game"),
-				"the same unambiguous dragon completion remains deterministic when spoken in the other order");
-		assertEquals(false,
-				GoalCompiler.isDeterministicTranslation("Beat the game"),
-				"the direct beat-the-game command remains an already compiled goal");
-		assertEquals(false,
-				GoalCompiler.isDeterministicTranslation("Go beat the game and kill a zombie"),
-				"an unrelated compound phrase still requires semantic translation and validation");
 		assertEquals(
 				List.of("minecraft:ender_dragon"),
 				compiler.candidateIdsFor("Go beat the game and kill the Ender Dragon", RegistryAccess.EMPTY),

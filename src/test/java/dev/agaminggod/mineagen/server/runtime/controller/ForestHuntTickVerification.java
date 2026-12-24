@@ -261,8 +261,6 @@ public final class ForestHuntTickVerification {
 	 * off the quiet spell, and does not cut the relocation walk short.
 	 */
 	private static void verifyUnreachablePassedOver() throws Exception {
-		String saved = System.getProperty(UnreachableTargets.PROPERTY);
-		System.clearProperty(UnreachableTargets.PROPERTY);
 		List<LivingEntity> engaged = new ArrayList<>();
 		try (Fixture fixture = Fixture.create()) {
 			int[] failedAt = {-1};
@@ -294,7 +292,6 @@ public final class ForestHuntTickVerification {
 			check(fixture.cancelledWalks == 0, "the passed-over enderman does not end the walk");
 		} finally {
 			ServerFightUntilController.scriptedMelee = null;
-			if (saved != null) System.setProperty(UnreachableTargets.PROPERTY, saved);
 		}
 	}
 

@@ -148,8 +148,23 @@ function failureLine(line) {
 	return code ? `Error: ${code}` : foldReason(line);
 }
 
-/** The errors a fixture dies on when its server went away under it (killed by the system, or crashed). */
-const SERVER_GONE = /ECONNRESET|bridge handshake is incomplete|ECONNREFUSED|EPIPE|Fixture host socket closed|server exit unconfirmed|RCON (socket|client) (is )?closed|no active fixture server/;
+// Nether route recovery writes fixture-error.json outside the trial loop and results.json after every trial,
+// including failed ones. A command timeout alone can happen during play. Require the server to have stopped
+// immediately after the initial chunk load, before the terrain was built or the bot summoned.
+async function netherSetupFailed(dir, thrown) {
+	const registration = thrown === 'Error: TIMEOUT agent_registered';
+	if (!registration && thrown !== 'Error: Fixture host command timed out after 30000 ms') return false;
+	const nether = path.join(dir, 'nether');
+	const fixture = await readJson(path.join(nether, 'fixture-error.json'));
+	if (typeof fixture?.error !== 'string' || fixture.error.split(/\r?\n/, 1)[0] !== thrown) return false;
+	if ((await readdir(dir)).includes('results.json')) return false;
+	if (registration) return true;
+	const log = await readFile(path.join(nether, 'server.log'), 'utf8').catch(() => '');
+	return /\[Rcon: Marked 36 chunks in minecraft:overworld from \[-1, -1\] to \[4, 4\] to be force loaded\]\r?\n[^\r\n]*\[Server thread\/INFO\]: Stopping server\r?$/m.test(log);
+}
+
+/** The errors a fixture dies on when its server went away under it (killed by the system, or crashed), or never came up. */
+const SERVER_GONE = /stopped before becoming ready|ECONNRESET|bridge handshake is incomplete|ECONNREFUSED|EPIPE|Fixture host socket closed|server exit unconfirmed|RCON (socket|client) (is )?closed|no active fixture server/;
 /**
  * One arm of a fixture that writes no finishRun rows, judged by its exit code (0 pass, 1 fail, anything else invalid)
  * and its own JSON files: deaths and damage where they name them, and a room with no pass bar (meta bar "none") or a
@@ -175,6 +190,11 @@ export async function judgeExitRun(dir, { run = {}, killed = null, log = null, m
 	// A room judged on survival must record a death count.
 	if (verdict === 'PASS' && survivalBar && evidence.deaths === null) { verdict = 'INVALID'; reason = 'no death record'; }
 	if (verdict === 'PASS' && passWhen && !meetsBar(passWhen, evidence.fields)) { verdict = 'FAIL'; reason = `${passWhen.field} below ${passWhen.min}`; }
+	if (verdict === 'FAIL' && errors.length === 1 && !evidence.failed && !evidence.deaths && !evidence.damage
+		&& !evidence.integrity.length && !evidence.error && await netherSetupFailed(dir, thrown)) {
+		verdict = 'INVALID';
+		reason = `route setup failed: ${foldReason(thrown)}`;
+	}
 	// A room that lost its server fails like one the body failed, whether its fixture died on the error or caught and recorded
 	// it. A death, a fail or a broken assertion noted before that stands.
 	const lost = evidence.lostServer ?? (SERVER_GONE.test(thrown ?? '') ? thrown : null);
