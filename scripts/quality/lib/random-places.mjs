@@ -369,26 +369,32 @@ export const causesOf = row => { const lethal = Object.entries(row.hits?.byAttac
  * Minutes in the other finished orders are the work itself, so they are printed and have no limit. `laterStops` is for
  * a side that may join: its later stops for anything but a tool, over main's.
  */
-export const LIMITS = { deaths: 4, sameOrders: 1.05, lostPerExtra: 0.5, lostPer400: 15, laterStops: 1.05 };
+export const LIMITS = { deaths: 4, sameOrders: 1.05, sameShare: 2 / 3, lostPerExtra: 0.5, lostPer400: 15, laterStops: 1.05 };
 /** Stops for a worn or missing tool: a side that digs on for longer wears its pickaxe out sooner, and no place hands out another. */
 const TOOL_STOPS = ['NO_TOOL', 'TOOL_WORN'];
 
-/** Whether two bots had the same order: after different endings the next ones are drawn apart, and a longer walk is not a slower bot. */
-const sameOrder = (one, two) => one.recorded?.id === two.recorded?.id && JSON.stringify(one.order) === JSON.stringify(two.order);
+/**
+ * Whether two bots had the same order from the same spot, within 3 blocks: after different endings the next ones are drawn
+ * apart, and a longer walk is not a slower bot.
+ */
+const sameOrder = (one, two) => one.recorded?.id === two.recorded?.id && JSON.stringify(one.order) === JSON.stringify(two.order) && Math.hypot(...[0, 1, 2].map(axis => one.start?.[axis] - two.start?.[axis])) <= 3;
 
 /**
  * Game-minutes of two bots, order by order: in the same orders both finished, in each one's unfinished ones, and in the rest
- * (finished by one, or another order for each). Null when an order's time is unknown.
+ * (finished by one, or another order for each). `shared` is every order both finished at the same place in the row, the same
+ * or not. Null when an order's time is unknown.
  */
 export function minutesOf(pairs) {
-	const out = { both: { orders: 0, main: 0, side: 0 }, lost: { main: 0, side: 0 }, only: { main: 0, side: 0 } };
+	const out = { both: { orders: 0, main: 0, side: 0 }, shared: { orders: 0, main: 0, side: 0 }, lost: { main: 0, side: 0 }, only: { main: 0, side: 0 } };
 	for (const [one, two] of pairs) for (let i = 0; i < Math.max(one.orders.length, two.orders.length); i++) {
-		const orders = { main: one.orders[i], side: two.orders[i] }, both = Boolean(orders.main?.done && orders.side?.done && sameOrder(orders.main, orders.side));
+		const orders = { main: one.orders[i], side: two.orders[i] }, shared = Boolean(orders.main?.done && orders.side?.done), both = shared && sameOrder(orders.main, orders.side);
 		if (both) out.both.orders++;
+		if (shared) out.shared.orders++;
 		for (const [who, order] of Object.entries(orders)) {
 			if (!order) continue; // dead by then
 			if (!Number.isFinite(order.gameSeconds)) return null;
 			(both ? out.both : order.done ? out.only : out.lost)[who] += order.gameSeconds / 60;
+			if (shared) out.shared[who] += order.gameSeconds / 60;
 		}
 	}
 	return out;
@@ -418,7 +424,7 @@ export function judgeSide(names, main, side, { combined = false, mainDiedOf = []
 	const first = both.map(name => [main, side].map(rows => Boolean(rows.get(name).orders[0]?.done))), only = (x, y) => first.filter(([a, b]) => a === x && b === y).length;
 	const firstOrders = { places: both.length, main: only(true, true) + only(true, false), side: only(true, true) + only(false, true), p: Number(mcnemar(only(true, false), only(false, true)).toPrecision(3)) };
 	const costs = { main: cost(main), side: cost(side) }, minutes = minutesOf(both.map(name => [main.get(name), side.get(name)])), extra = costs.side.finished - costs.main.finished, lostLimit = Math.max(LIMITS.lostPer400 * both.length / 400, LIMITS.lostPerExtra * extra);
-	const over = [result.deathsB > result.deathsA + LIMITS.deaths ? 'more deaths' : null, ...(minutes ? [minutes.both.side > minutes.both.main * LIMITS.sameOrders ? 'slower at orders both finish' : null,
+	const over = [result.deathsB > result.deathsA + LIMITS.deaths ? 'more deaths' : null, ...(minutes ? [minutes.both.orders < minutes.shared.orders * LIMITS.sameShare ? 'the time limit could not be judged: too few orders were the same on both sides' : minutes.both.side > minutes.both.main * LIMITS.sameOrders ? 'slower at orders both finish' : null,
 		minutes.lost.side - minutes.lost.main > lostLimit ? 'more time lost in unfinished orders' : null] : ['game time unknown'])].filter(Boolean);
 	const gains = result.gap > 0 && result.p < 0.05, joins = !combined && firstOrders.side > firstOrders.main && firstOrders.p < 0.05 && extra >= 0 && costs.side.later.other <= costs.main.later.other * LIMITS.laterStops;
 	const known = new Set([...mainDiedOf, ...costs.main.causes.flatMap(death => death.cause)]);
@@ -438,6 +444,7 @@ export function sideLines(name, { costs, minutes, extra, lostLimit, firstOrders,
 		`  orders finished: main ${result.finishedA}%, ${name} ${result.finishedB}% (${result.gap > 0 ? '+' : ''}${result.gap} points, p ${result.p}) over ${result.places} places; finished more in ${result.placesBWon}, fewer in ${result.placesAWon}`,
 		`  first orders alone: ${firstOrders.main} to ${firstOrders.side} of ${firstOrders.places} finished (p ${firstOrders.p}); orders lost to a missing or worn-out tool: ${noTool(costs.main)} to ${noTool(costs.side)}; later orders stopped by anything else: ${costs.main.later.other} to ${costs.side.later.other}`,
 		minutes ? `  game-minutes: the ${minutes.both.orders} same orders both finish ${min(minutes.both.main)} to ${min(minutes.both.side)}; lost in unfinished orders ${min(minutes.lost.main)} to ${min(minutes.lost.side)}, for ${extra} more orders finished (limit ${min(lostLimit)} more); in the other finished orders ${min(minutes.only.main)} and ${min(minutes.only.side)} (no limit)` : '  game-minutes: unknown for an order',
+		...(minutes ? [`  for reading only: ${minutes.shared.orders - minutes.both.orders} of the ${minutes.shared.orders} orders both finished were not the same order from the same spot and are left out of the time limit${minutes.both.orders < minutes.shared.orders * LIMITS.sameShare ? ' (more than a third: the limit could not be judged)' : ''}; all ${minutes.shared.orders} took ${min(minutes.shared.main)} to ${min(minutes.shared.side)} minutes`] : []),
 		`  climbs that came out on open ground, counted as finished: ${costs.main.cameOut} and ${costs.side.cameOut} (without them ${strict(costs.main, result.finishedA)} and ${strict(costs.side, result.finishedB)}); tunnels that turned back, counted as unfinished: ${costs.main.turnedBack} and ${costs.side.turnedBack}`,
 		`  deaths ${result.deathsA} to ${result.deathsB}; game-minutes per finished order ${costs.main.minutesPerFinished ?? 'unknown'} to ${costs.side.minutesPerFinished ?? 'unknown'}; blocks placed ${costs.main.blocksPlaced ?? 'unknown'} to ${costs.side.blocksPlaced ?? 'unknown'}; places lost ${result.lostA} and ${result.lostB} of ${result.planned}`,
 		`  drownings ${drowned(costs.main)} to ${drowned(costs.side)}; places where the breath ran out ${costs.main.outOfAir ?? 'unknown'} to ${costs.side.outOfAir ?? 'unknown'}`,
