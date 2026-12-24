@@ -19,8 +19,8 @@ import org.spongepowered.asm.mixin.injection.At;
  *
  * Mods that send chunks their own way (VMP) empty both methods. require = 0 then leaves the view on the body instead of
  * stopping the server, and the priority is above theirs (VMP: 1005), because Mixin refuses to hook a method that a mixin
- * of the same or a higher priority replaced; {@link PovViewRedirect#chunkViewFollows()} tells the operator. verifyMixinTargets still fails the
- * build when Minecraft itself moves a target.
+ * of the same or a higher priority replaced. {@link PovViewRedirect#chunkViewFollows()} tells the operator, and
+ * verifyMixinTargets still fails the build when Minecraft itself moves a target.
  */
 @Mixin(value = ChunkMap.class, priority = 1500)
 abstract class ChunkMapPovViewMixin {
